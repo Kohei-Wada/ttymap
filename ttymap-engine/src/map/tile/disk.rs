@@ -11,11 +11,11 @@
 //!   worker queue matters under fast zoom where overflow drop would
 //!   otherwise discard legitimate disk-resident tiles.
 //!
-//! Layout (unchanged from the pre-refactor scheme so existing user
-//! caches keep working):
+//! Layout, where `dir` is the per-source directory
+//! (`{cache_root}/{source}`, see [`super::build`]):
 //!
 //! ```text
-//!   {cache_dir}/{z}/{x}-{y}.pbf
+//!   {dir}/{z}/{x}-{y}.pbf
 //! ```
 
 use std::fs;

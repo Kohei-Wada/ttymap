@@ -21,6 +21,7 @@ use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::RenderPipeline;
 use ttymap_engine::map::styler::Styler;
+use ttymap_engine::map::tile::TileSource;
 use ttymap_engine::map::{MapState, MapStateOptions};
 use ttymap_engine::theme::ThemeId;
 
@@ -57,6 +58,10 @@ pub struct SnapArgs {
     /// Style preset (dark, bright). Defaults to the config value.
     #[arg(long)]
     pub style: Option<String>,
+
+    /// Tile source (openfreemap, mapscii). Defaults to the config value.
+    #[arg(long)]
+    pub source: Option<String>,
 
     /// Label language (e.g. "en", "ja"). Defaults to the config value.
     #[arg(long)]
@@ -95,6 +100,9 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     if let Some(s) = args.style {
         config.engine.render.style = s;
     }
+    if let Some(src) = args.source {
+        config.engine.tile.source = TileSource::from_name(&src);
+    }
     if let Some(lang) = args.language {
         config.engine.render.language = lang;
     }
@@ -117,7 +125,7 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     let (tile_cache, _wake_rx) =
         ttymap_engine::map::tile::build(&config.engine, cache_dir.as_deref())?;
     let theme_id = ThemeId::from_name(&config.engine.render.style);
-    let styler = Arc::new(Styler::new(theme_id));
+    let styler = Arc::new(Styler::new(theme_id, config.engine.tile.source.schema()));
     let mut pipeline = RenderPipeline::new(
         tile_cache,
         styler,

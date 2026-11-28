@@ -40,6 +40,7 @@ use mlua::{Lua, Table};
 
 use ttymap_config::Config;
 use ttymap_config::KeybindingOverrides;
+use ttymap_engine::map::tile::TileSource;
 
 /// Snapshot config from the user init.lua only — no system init.lua,
 /// no API surface, no plugin requires. Used by the `snap` subcommand
@@ -189,6 +190,10 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     cache.set("memory_tiles", d.engine.cache.memory_tiles)?;
     opt.set("cache", cache)?;
 
+    let tile = lua.create_table()?;
+    tile.set("source", d.engine.tile.source.name())?;
+    opt.set("tile", tile)?;
+
     let runtime = lua.create_table()?;
     runtime.set("poll_timeout_ms", d.runtime.poll_timeout_ms)?;
     runtime.set("overlay_redraw_ms", d.runtime.overlay_redraw_ms)?;
@@ -286,6 +291,11 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
             cfg.engine.cache.memory_tiles = v;
         }
     }
+    if let Ok(t) = opt.get::<Table>("tile")
+        && let Ok(v) = t.get::<String>("source")
+    {
+        cfg.engine.tile.source = TileSource::from_name(&v);
+    }
     if let Ok(t) = opt.get::<Table>("runtime") {
         if let Ok(v) = t.get::<u64>("poll_timeout_ms") {
             cfg.runtime.poll_timeout_ms = v;
@@ -337,6 +347,18 @@ mod tests {
     fn opt_render_style_overrides_default() {
         let (cfg, _) = run(r#"ttymap.opt.render.style = "bright""#);
         assert_eq!(cfg.engine.render.style, "bright");
+    }
+
+    #[test]
+    fn opt_tile_source_overrides_default() {
+        let (cfg, _) = run(r#"ttymap.opt.tile.source = "mapscii""#);
+        assert_eq!(cfg.engine.tile.source, TileSource::Mapscii);
+    }
+
+    #[test]
+    fn opt_tile_source_unknown_falls_back_to_default() {
+        let (cfg, _) = run(r#"ttymap.opt.tile.source = "nope""#);
+        assert_eq!(cfg.engine.tile.source, TileSource::DEFAULT);
     }
 
     #[test]

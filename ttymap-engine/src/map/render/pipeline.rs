@@ -191,7 +191,7 @@ impl RenderPipeline {
     /// Collect features from tile cache for visible tiles.
     /// Bridge between tile subsystem and renderer.
     fn collect_tile_data(&mut self, visible: &[VisibleTile], zoom: f64) -> Vec<TileData> {
-        let draw_order = Renderer::draw_order(zoom);
+        let draw_order = self.renderer.draw_order(zoom);
         let width = self.renderer.width();
         let height = self.renderer.height();
         let mut result = Vec::new();
@@ -211,7 +211,7 @@ impl RenderPipeline {
             let tile_size = vis.size;
             let mut layers: Vec<LayerData> = Vec::new();
 
-            for layer_name in &draw_order {
+            for layer_name in draw_order {
                 let name = layer_name.to_string();
                 if let Some(tile_layer) = decoded.layers.get(&name) {
                     let extent = tile_layer.extent as f64;

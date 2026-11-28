@@ -11,8 +11,8 @@
 //!   provides this interface for free, so adding a new backend is
 //!   just one [`TileFetcher`] impl.
 //!
-//! Today the only backend is [`http::HttpFetcher`] (MVT over HTTP,
-//! default base `mapscii.me`). When a second backend lands (mbtiles,
+//! Today the only backend is [`http::HttpFetcher`] (MVT over HTTP
+//! from a [`crate::map::tile::TileSource`]). When a second backend lands (mbtiles,
 //! pmtiles, local dirs), route selection (from config or from the
 //! file extension of a user-supplied path) lives here.
 

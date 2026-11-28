@@ -12,6 +12,7 @@
 //! Modules:
 //!   key.rs       — `TileKey` (z, x, y) universal address
 //!   property.rs  — feature property value type and accessors
+//!   source.rs    — named tile sources (endpoint + schema + attribution)
 //!   decode/      — pure protobuf → `DecodedTile` (geometry / tags / decompress)
 //!   decoder.rs   — relay thread: bytes → `DecodedTile`, off the render thread
 //!   cache.rs     — memory LRU + view state (orchestrator)
@@ -26,11 +27,13 @@ pub mod disk;
 pub mod fetch;
 pub mod key;
 pub mod property;
+pub mod source;
 
 pub use cache::TileCache;
 pub use decode::Feature;
 pub use key::TileKey;
 pub use property::PropertyValue;
+pub use source::TileSource;
 
 use crate::config::Config;
 
@@ -75,14 +78,17 @@ pub fn build(
     // means the caller passes `None`; we also tolerate
     // `cache_dir == None` from a caller that couldn't resolve a home
     // dir at all. Either way, no on-disk caching.
+    // Each source gets its own directory so tiles of different
+    // schemas never mix.
+    let source = config.tile.source;
     let cache_dir = if config.cache.tiles {
-        match cache_dir {
+        match cache_dir.map(|d| d.join(source.name())) {
             Some(dir) => {
-                fs::create_dir_all(dir).map_err(|source| crate::EngineError::CacheDir {
-                    path: dir.to_path_buf(),
+                fs::create_dir_all(&dir).map_err(|source| crate::EngineError::CacheDir {
+                    path: dir.clone(),
                     source,
                 })?;
-                Some(dir.to_path_buf())
+                Some(dir)
             }
             None => None,
         }
@@ -91,7 +97,7 @@ pub fn build(
     };
 
     let (bytes_tx, bytes_rx) = std::sync::mpsc::channel();
-    let http = HttpFetcher::new()?;
+    let http = HttpFetcher::new(source, cache_dir.clone())?;
 
     // The lane wraps an HTTP fetcher; if disk cache is enabled, layer
     // a `DiskCachedFetcher` decorator on top so worker-side hits

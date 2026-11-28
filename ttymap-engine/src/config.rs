@@ -1,7 +1,8 @@
 //! Engine-side configuration.
 //!
 //! Subset of the binary's settings that the rendering engine actually
-//! consumes: tile cache, initial viewport, render style/language. The
+//! consumes: tile source and cache, initial viewport, render
+//! style/language. The
 //! binary wraps this with its own runtime (poll timeout / sidebar
 //! width / …) and plugin-disable list.
 //!
@@ -10,11 +11,27 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::map::tile::TileSource;
+
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub cache: CacheConfig,
     pub map: MapConfig,
     pub render: RenderConfig,
+    pub tile: TileConfig,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TileConfig {
+    pub source: TileSource,
+}
+
+impl Default for TileConfig {
+    fn default() -> Self {
+        Self {
+            source: TileSource::DEFAULT,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
