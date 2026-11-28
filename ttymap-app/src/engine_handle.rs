@@ -24,7 +24,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ttymap_engine::Config as EngineConfig;
 use ttymap_engine::ipc::{EngineCommand, EngineEvent, read_message, write_message};
@@ -33,6 +33,10 @@ use ttymap_engine::map::render::overlay::UserPolyline;
 use ttymap_engine::theme::ThemeId;
 
 use crate::app::AppEvent;
+
+/// How long [`EngineHandle::teardown`] waits for a cooperative exit
+/// before killing the child. A clean exit takes milliseconds.
+const KILL_DEADLINE: Duration = Duration::from_secs(1);
 
 /// Errors surfaced from [`EngineHandle::spawn`] / [`EngineHandle::restart`].
 /// Anything that happens after a successful connect (writer / reader
@@ -169,13 +173,13 @@ impl EngineHandle {
         Ok(())
     }
 
-    /// Cooperative teardown of the live connection: send Shutdown,
-    /// drop the command tx so the writer thread exits (closes child
-    /// stdin → child breaks its read loop → exits → stdout EOF →
-    /// reader returns), join both threads, reap the child with a
-    /// bounded wait. Idempotent — every field is an `Option` taken on
-    /// the way out, so a second call is a no-op. Shared by `Drop` and
-    /// `restart`.
+    /// Teardown of the live connection, bounded by [`KILL_DEADLINE`]:
+    /// send Shutdown, give the child until the deadline to exit and kill
+    /// it otherwise, and only then join the IPC threads — they return
+    /// once the child's pipes close. Joining them first would tie the
+    /// teardown to the child's cooperation. Idempotent — every field is
+    /// an `Option` taken on the way out, so a second call is a no-op.
+    /// Shared by `Drop` and `restart`.
     fn teardown(&mut self) {
         // Mark this an intentional exit *before* the child can close
         // its stream, so the reader thread stays silent instead of
@@ -185,34 +189,15 @@ impl EngineHandle {
         }
         if let Some(tx) = self.command_tx.take() {
             let _ = tx.send(EngineCommand::Shutdown);
-            drop(tx);
+        }
+        if let Some(mut child) = self.child.take() {
+            reap_within(&mut child, KILL_DEADLINE);
         }
         if let Some(w) = self.writer.take() {
             let _ = w.join();
         }
         if let Some(r) = self.reader.take() {
             let _ = r.join();
-        }
-        if let Some(mut child) = self.child.take() {
-            // Bounded wait — if the child hangs we shouldn't block
-            // forever. 1 s is generous: cooperative exit should take
-            // milliseconds. A runaway engine (the reason to restart)
-            // still exits here because the command loop is responsive;
-            // process exit then frees every thread it leaked.
-            let deadline = std::time::Instant::now() + Duration::from_secs(1);
-            loop {
-                match child.try_wait() {
-                    Ok(Some(_)) => break,
-                    Ok(None) if std::time::Instant::now() >= deadline => {
-                        log::warn!("engine-worker did not exit within 1s; killing");
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break;
-                    }
-                    Ok(None) => thread::sleep(Duration::from_millis(20)),
-                    Err(_) => break,
-                }
-            }
         }
     }
 
@@ -357,6 +342,23 @@ fn connect(
     })
 }
 
+/// Wait up to `timeout` for `child` to exit, then kill and reap it.
+fn reap_within(child: &mut Child, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) if Instant::now() >= deadline => {
+                log::warn!("engine-worker did not exit within {timeout:?}; killing");
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
 fn writer_loop(mut stdin: BufWriter<impl Write>, rx: mpsc::Receiver<EngineCommand>) {
     while let Ok(cmd) = rx.recv() {
         if write_message(&mut stdin, &cmd).is_err() {
@@ -398,5 +400,59 @@ fn reader_loop(
     if !shutting_down.load(Ordering::Relaxed) {
         log::error!("engine-worker stream ended unexpectedly; engine died");
         let _ = event_tx.send(AppEvent::EngineDied);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A child that never reads stdin nor closes stdout stands in for
+    /// a worker stuck in a long frame (#445).
+    fn handle_with_stuck_child(event_tx: mpsc::Sender<AppEvent>) -> EngineHandle {
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn sleep");
+        let stdin = BufWriter::new(child.stdin.take().unwrap());
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let (command_tx, command_rx) = mpsc::channel();
+        let shutting_down = Arc::new(AtomicBool::new(false));
+        let reader_flag = shutting_down.clone();
+        let reader_tx = event_tx.clone();
+        EngineHandle {
+            command_tx: Some(command_tx),
+            attribution: None,
+            child: Some(child),
+            writer: Some(thread::spawn(move || writer_loop(stdin, command_rx))),
+            reader: Some(thread::spawn(move || {
+                reader_loop(stdout, reader_tx, reader_flag)
+            })),
+            shutting_down: Some(shutting_down),
+            config: EngineConfig::default(),
+            cache_dir: None,
+            event_tx,
+        }
+    }
+
+    #[test]
+    fn teardown_is_bounded_by_the_kill_deadline() {
+        let (event_tx, event_rx) = mpsc::channel();
+        let handle = handle_with_stuck_child(event_tx);
+
+        let started = Instant::now();
+        drop(handle);
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < KILL_DEADLINE + Duration::from_secs(2),
+            "teardown took {elapsed:?}"
+        );
+        assert!(
+            !matches!(event_rx.try_recv(), Ok(AppEvent::EngineDied)),
+            "an intentional teardown must not report EngineDied"
+        );
     }
 }
