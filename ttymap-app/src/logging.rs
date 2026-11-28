@@ -26,7 +26,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use chrono::Local;
+use jiff::ZonedDateTime;
 use log::{LevelFilter, Log, Metadata, Record};
 use ttymap_config::AppDirs;
 
@@ -40,7 +40,7 @@ impl Log for FileLogger {
     }
 
     fn log(&self, record: &Record) {
-        let t = Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
+        let t = ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S%.3f");
         if let Ok(mut f) = self.file.lock() {
             let _ = writeln!(
                 f,
