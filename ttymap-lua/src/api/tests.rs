@@ -515,7 +515,7 @@ fn api_card_open_pushes_component_and_returns_handle() {
     // `ttymap.api.card.open(spec)` must do two things on the same
     // call: enqueue an `Op::Push` onto the shared `OpsBuffer` so
     // the App can push the component onto the compositor stack,
-    // and hand back a `CardHandle` whose `:close()` enqueues
+    // and hand back an `OpsCloseHandle` whose `:close()` enqueues
     // `Op::Close` keyed by the same id. Both behaviours are
     // independent of any `App` plumbing — this is the unit-level
     // proof that the primitive itself is wired right.
@@ -558,7 +558,7 @@ fn api_palette_open_pushes_component_and_returns_handle() {
     // Mirror of `api_card_open_pushes_component_and_returns_handle`:
     // `ttymap.api.palette.open(spec)` must enqueue an `Op::Push`
     // for the wrapped `PaletteComponent` and hand back a
-    // `PaletteHandle` whose `:close()` enqueues `Op::Close` keyed
+    // `OpsCloseHandle` whose `:close()` enqueues `Op::Close` keyed
     // by the same id — no `App` plumbing required.
     let (lua, _handles, ops) = install_for_test();
     lua.load(

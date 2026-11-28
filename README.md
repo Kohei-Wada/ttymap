@@ -107,6 +107,30 @@ yay -S ttymap
 
 Or any other AUR helper / plain `makepkg` against [`aur.archlinux.org/ttymap.git`](https://aur.archlinux.org/packages/ttymap). Installs `/usr/bin/ttymap` + `/usr/share/ttymap/` (bundled runtime).
 
+### Prebuilt binaries
+
+Each [release](https://github.com/Kohei-Wada/ttymap/releases) ships archives for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (`.tar.gz`) and `x86_64-pc-windows-msvc` (`.zip`), plus a `SHA256SUMS` file. Each archive unpacks to `ttymap-<version>-<target>/` holding the binary and the bundled `runtime/` tree, which the binary needs to start.
+
+```bash
+version=v0.3.2 target=x86_64-unknown-linux-gnu
+base=https://github.com/Kohei-Wada/ttymap/releases/download/$version
+curl -LO "$base/ttymap-$version-$target.tar.gz" -LO "$base/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+tar -xzf "ttymap-$version-$target.tar.gz"
+cd "ttymap-$version-$target"
+TTYMAP_RUNTIME="$PWD/runtime" ./ttymap
+```
+
+The binary doesn't look for `runtime/` next to itself. Either keep `TTYMAP_RUNTIME` pointing at the unpacked `runtime/`, or copy its contents into the data dir it searches by default and put the binary on your `PATH`:
+
+```bash
+mkdir -p ~/.local/share/ttymap                 # macOS: ~/Library/Application Support/ttymap
+cp -r runtime/. ~/.local/share/ttymap/
+install -m755 ttymap ~/.local/bin/ttymap
+```
+
+On Windows, unpack the `.zip` and set `TTYMAP_RUNTIME` to the unpacked `runtime` folder.
+
 ### From source
 
 ```bash
@@ -148,6 +172,17 @@ ttymap snap --lat 35.68 --lon 139.76 --zoom 12 -o tokyo.ans  # → file
 ```
 
 `snap` emits raw xterm-256 ANSI; `cat` the file in any compatible terminal or pipe to `less -R`.
+
+**External control (Unix only, opt-in):**
+
+```bash
+ttymap --listen                  # $XDG_RUNTIME_DIR/ttymap.sock (or --listen PATH / TTYMAP_LISTEN=PATH)
+echo '{"type":"Map","args":"PanLeft"}'    | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
+echo '{"type":"Map","args":{"ZoomBy":1}}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
+echo '{"type":"SetTheme","args":"Bright"}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
+```
+
+The socket (mode `0600`) takes one JSON command per line, shaped like the internal `UserCommand` enum (`ttymap-shared/src/command.rs`); that shape may still change between releases. Malformed lines are logged and dropped.
 
 Press `?` in interactive mode for the live keymap cheatsheet.
 

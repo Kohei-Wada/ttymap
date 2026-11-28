@@ -18,7 +18,7 @@
 //! only; map paint and async drain run in the per-frame tick on the
 //! main thread.
 //!
-//! Lifetime: the matching [`CardHandle`](super::card_handle::CardHandle)
+//! Lifetime: the matching [`OpsCloseHandle`](super::ops_close_handle::OpsCloseHandle)
 //! (returned to Lua by `card.open`) holds the same
 //! [`CardId`](ttymap_tui::compositor::CardId) reserved at the
 //! call site. Lua-side `handle:close()` enqueues an
@@ -59,7 +59,7 @@ use ttymap_tui::theme::StyleKind;
 
 /// A [`Component`] backed by a Lua spec table. Pushed onto the
 /// compositor stack by `ttymap.api.card.open(spec)`; popped when
-/// the matching [`CardHandle`](super::card_handle::CardHandle)
+/// the matching [`OpsCloseHandle`](super::ops_close_handle::OpsCloseHandle)
 /// enqueues an [`Op::Close`](ttymap_tui::compositor::op::Op::Close) keyed by the
 /// reserved [`CardId`](ttymap_tui::compositor::CardId), or when
 /// the spec's `handle_key` returns `{ close = true }`.
@@ -673,7 +673,7 @@ mod tests {
         assert_eq!(c.dispatch_key(key(KeyCode::Char('z'))), KeyAction::Consume);
     }
 
-    // Close coverage moved to `card_handle::tests::close_enqueues_op_close_idempotent`:
+    // Close coverage moved to `ops_close_handle::tests::close_enqueues_op_close_idempotent`:
     // the close path no longer goes through Component::poll, so the
     // CloseFlag polling tests retire with the flag itself.
 

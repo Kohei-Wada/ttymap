@@ -9,14 +9,17 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use log::debug;
 
 use super::canvas::Canvas;
 use super::frame::MapFrame;
+use super::overlay::{UserPolyline, project_polyline_continuous, split_antimeridian};
 use super::polygon::classify_polygon_groups;
 use super::project::scale_ring_into;
 use super::view::VisibleTile;
+use crate::geo::LonLat;
 use crate::map::styler::{StyleRule, StyleType, Styler};
 use crate::map::tile::decode::Feature;
 use crate::map::tile::property::{extract_label, extract_sort};
@@ -75,6 +78,23 @@ struct DrawCtx<'a> {
     scratches: &'a mut Scratches,
     width: usize,
     height: usize,
+}
+
+/// Time budget for one `draw`. Every pass stops early once it has
+/// passed so a pathological tile or overlay can't starve the next frame.
+const RENDER_BUDGET: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Copy)]
+struct Deadline(Instant);
+
+impl Deadline {
+    fn after(budget: Duration) -> Self {
+        Self(Instant::now() + budget)
+    }
+
+    fn passed(self) -> bool {
+        Instant::now() > self.0
+    }
 }
 
 pub struct Renderer {
@@ -178,8 +198,8 @@ impl Renderer {
         &mut self,
         tile_data: &[TileData],
         zoom: f64,
-        center: crate::geo::LonLat,
-        overlays: &[crate::map::render::overlay::UserPolyline],
+        center: LonLat,
+        overlays: &[UserPolyline],
     ) -> Option<MapFrame> {
         // Clear canvas
         self.canvas.clear();
@@ -195,17 +215,28 @@ impl Renderer {
             .sum();
         debug!("draw: tiles={}, features={}", tiles_found, total_features);
 
-        // Time-budget for drawing
-        const RENDER_BUDGET_MS: u64 = 100;
-        let deadline =
-            std::time::Instant::now() + std::time::Duration::from_millis(RENDER_BUDGET_MS);
+        let deadline = Deadline::after(RENDER_BUDGET);
+        let symbols = self.draw_features(tile_data, zoom, deadline);
+        self.draw_symbols(symbols, deadline);
+        self.draw_overlays(overlays, center, zoom, deadline);
 
-        // First pass: non-symbol features draw immediately.
-        // Symbol features are collected for a second pass so they can be
-        // drawn on top in `sort` order.
+        let frame = self.canvas.to_map_frame();
+        debug!("draw: frame ready ({}x{})", frame.cols, frame.rows);
+        Some(frame)
+    }
+
+    /// First pass: non-symbol features draw immediately. Symbol
+    /// features are returned so they can be drawn on top in `sort`
+    /// order.
+    fn draw_features<'a>(
+        &mut self,
+        tile_data: &'a [TileData],
+        zoom: f64,
+        deadline: Deadline,
+    ) -> Vec<ResolvedSymbol<'a>> {
         let mut symbols: Vec<ResolvedSymbol> = Vec::new();
 
-        'outer: for td in tile_data {
+        for td in tile_data {
             let tile_size = td.vis.size;
             for layer in &td.layers {
                 if self.hidden_layers.contains(&layer.name) {
@@ -213,9 +244,9 @@ impl Renderer {
                 }
                 let extent = layer.extent as f64;
                 for feature in &layer.features {
-                    if std::time::Instant::now() > deadline {
+                    if deadline.passed() {
                         debug!("draw: time budget exceeded");
-                        break 'outer;
+                        return symbols;
                     }
                     let Some(rule) = self
                         .styler
@@ -259,54 +290,51 @@ impl Renderer {
                 }
             }
         }
+        symbols
+    }
 
+    fn draw_symbols(&mut self, mut symbols: Vec<ResolvedSymbol>, deadline: Deadline) {
         symbols.sort_by_key(|s| s.sort);
         for resolved in &symbols {
-            if std::time::Instant::now() > deadline {
+            if deadline.passed() {
                 break;
             }
             self.draw_symbol(resolved);
         }
+    }
 
-        // Third pass: user overlays from Lua plugins. Drawn on the same
-        // canvas as tile features so dots OR-merge / punching applies.
-        // Same render budget applies — pathological coord lists stop
-        // early instead of starving the next frame.
-        //
-        // For each polyline:
-        // 1. Split at antimeridian crossings (segments with |dlon| > 180)
-        //    so each sub-polyline takes the shorter great-circle arc.
-        // 2. Project each sub-polyline continuously (first point centre-
-        //    aware, subsequent points anchored to previous) so adjacent
-        //    points stay near each other in subpixel space — no Bresenham
-        //    "teleport" across the canvas when one point lands on the
-        //    far left and the other on the far right.
-        let mut buf: Vec<(i32, i32)> = std::mem::take(&mut self.scratches.line);
+    /// Third pass: user overlays from Lua plugins. Drawn on the same
+    /// canvas as tile features so dots OR-merge / punching applies.
+    ///
+    /// For each polyline:
+    /// 1. Split at antimeridian crossings (segments with |dlon| > 180)
+    ///    so each sub-polyline takes the shorter great-circle arc.
+    /// 2. Project each sub-polyline continuously (first point centre-
+    ///    aware, subsequent points anchored to previous) so adjacent
+    ///    points stay near each other in subpixel space — no Bresenham
+    ///    "teleport" across the canvas when one point lands on the
+    ///    far left and the other on the far right.
+    fn draw_overlays(
+        &mut self,
+        overlays: &[UserPolyline],
+        center: LonLat,
+        zoom: f64,
+        deadline: Deadline,
+    ) {
         for poly in overlays {
-            if std::time::Instant::now() > deadline {
+            if deadline.passed() {
                 break;
             }
-            for sub in crate::map::render::overlay::split_antimeridian(&poly.coords) {
-                if std::time::Instant::now() > deadline {
+            for sub in split_antimeridian(&poly.coords) {
+                if deadline.passed() {
                     break;
                 }
-                buf = crate::map::render::overlay::project_polyline_continuous(
-                    &sub,
-                    center,
-                    zoom,
-                    self.width,
-                    self.height,
-                );
+                let buf = project_polyline_continuous(&sub, center, zoom, self.width, self.height);
                 if buf.len() >= 2 {
                     self.canvas.polyline_punching(&buf, poly.color);
                 }
             }
         }
-        self.scratches.line = buf;
-
-        let frame = self.canvas.to_map_frame();
-        debug!("draw: frame ready ({}x{})", frame.cols, frame.rows);
-        Some(frame)
     }
 
     // ── Feature drawing ───────────────────────────────────────────────────
