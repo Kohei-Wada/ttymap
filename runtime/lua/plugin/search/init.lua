@@ -27,10 +27,15 @@ local tick_handle = nil  -- on_tick subscription while a fetch is in flight
 
 local function drain(_map)
     if not state.job then return end
-    local body = state.job:try_take()
-    if body then
-        local payload = ttymap.json:parse(body)
-        if not payload then
+    local body, err = state.job:try_take()
+    if body or err then
+        local payload = body and ttymap.json:parse(body)
+        if err then
+            ttymap.notify("search: Nominatim fetch failed (" .. err .. ")",
+                          { level = "warn" })
+            state.pending = false
+            state.job = nil
+        elseif not payload then
             -- Short-circuit so we don't follow up with a
             -- misleading `No results for "X"` info popup —
             -- there may well be results, we just couldn't read

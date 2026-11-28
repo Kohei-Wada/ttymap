@@ -156,7 +156,7 @@ camera, the engine holds the tiles.
 | parent (UI) | engine-reader | child stdout → `AppEvent::FrameReady` etc. |
 | parent (UI) | input | block on `crossterm::event::read()` |
 | parent (UI) | frame-timer | per-iteration wake source |
-| parent (UI) | Lua `ttymap.http:fetch` | one short-lived OS thread per request (Nominatim / Wikipedia / geoip / ADS-B / TLE / USGS) — Lua side polls `job:try_take()` |
+| parent (UI) | Lua `ttymap.http:fetch` | one short-lived OS thread per request (Nominatim / Wikipedia / geoip / ADS-B / TLE / USGS) — Lua side polls `job:try_take()` → `body, err` |
 | child (engine) | main | stdin → `EngineCommand` dispatch |
 | child (engine) | writer | mpsc → child stdout (single-writer fan-in for engine events) |
 | child (engine) | render | MapFrame generation (tile fetch + draw) |
