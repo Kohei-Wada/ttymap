@@ -41,8 +41,36 @@ fn rule(
         filter,
         min_zoom,
         max_zoom: None,
+        label_priority: 0,
     }
 }
+
+fn label(
+    layer: &str,
+    color: u8,
+    filter: Filter,
+    min_zoom: Option<f64>,
+    label_priority: u8,
+) -> StyleRule {
+    StyleRule {
+        label_priority,
+        ..rule(layer, StyleType::Symbol, color, filter, min_zoom)
+    }
+}
+
+// Label placement order. OpenMapTiles `rank` restarts per layer (and
+// per grid cell in `poi`), so it only orders labels within one class.
+const COUNTRY: u8 = 0;
+const CITY: u8 = 1;
+const TOWN: u8 = 2;
+const STATION: u8 = 3;
+const LOCALITY: u8 = 4;
+const AIRPORT: u8 = 5;
+const WATER: u8 = 6;
+const STATION_EXIT: u8 = 7;
+const POI: u8 = 8;
+const ROAD: u8 = 9;
+const HOUSENUMBER: u8 = 10;
 
 fn line() -> Filter {
     Filter::Eq("$type".into(), s("LineString"))
@@ -59,7 +87,7 @@ fn class_in(vs: &[&str]) -> Filter {
 const MARINE: &[&str] = &["ocean", "sea", "bay", "strait"];
 
 pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
-    use StyleType::{Fill, Line, Symbol};
+    use StyleType::{Fill, Line};
 
     let non_maritime = || Filter::NotEq("maritime".into(), n(1.0));
     let maritime = || Filter::Eq("maritime".into(), n(1.0));
@@ -261,89 +289,100 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             None,
         ),
         // water names
-        rule("water_name", Symbol, p.marine_label, class_in(MARINE), None),
-        rule("water_name", Symbol, p.water_label, point(), None),
+        label("water_name", p.marine_label, class_in(MARINE), None, WATER),
+        label("water_name", p.water_label, point(), None, WATER),
         // place
-        rule("place", Symbol, p.accent, class_in(&["country"]), None),
-        rule("place", Symbol, p.place_city, class_in(&["city"]), None),
-        rule("place", Symbol, p.place_town, class_in(&["town"]), None),
-        rule(
+        label("place", p.accent, class_in(&["country"]), None, COUNTRY),
+        label("place", p.place_city, class_in(&["city"]), None, CITY),
+        label("place", p.place_town, class_in(&["town"]), None, TOWN),
+        label("place", p.place_village, class_in(&["village"]), None, TOWN),
+        label(
             "place",
-            Symbol,
-            p.place_village,
-            class_in(&["village"]),
-            None,
-        ),
-        rule(
-            "place",
-            Symbol,
             p.place_other,
             class_in(&["hamlet", "suburb", "island", "islet"]),
             None,
+            LOCALITY,
         ),
-        rule(
+        label(
             "place",
-            Symbol,
             p.place_other,
             class_in(&["quarter", "neighbourhood"]),
             Some(14.0),
+            LOCALITY,
         ),
         // airports
-        rule(
+        label(
             "aerodrome_label",
-            Symbol,
             p.airport_label,
             point(),
             Some(11.0),
+            AIRPORT,
         ),
-        // poi: stations first, then the rest gated by in-tile rank
-        // (1 = most important in its grid cell)
-        rule(
+        // poi: stations and their exits (mapscii's rail_station_label),
+        // then the rest gated by in-tile rank (1 = most important in
+        // its grid cell)
+        label(
             "poi",
-            Symbol,
             p.rail_station_label,
             Filter::All(vec![
                 class_in(&["railway"]),
-                Filter::In("subclass".into(), strs(&["station", "halt", "subway"])),
+                Filter::In(
+                    "subclass".into(),
+                    strs(&["station", "halt", "subway", "tram_stop"]),
+                ),
             ]),
             None,
+            STATION,
         ),
-        rule(
+        label(
             "poi",
-            Symbol,
+            p.rail_station_label,
+            Filter::All(vec![
+                class_in(&["entrance"]),
+                Filter::In(
+                    "subclass".into(),
+                    strs(&["subway_entrance", "train_station_entrance"]),
+                ),
+            ]),
+            None,
+            STATION_EXIT,
+        ),
+        label(
+            "poi",
             p.poi_label_1,
             Filter::Eq("rank".into(), n(1.0)),
             Some(14.0),
+            POI,
         ),
-        rule(
+        label(
             "poi",
-            Symbol,
             p.poi_label_2,
             Filter::Lte("rank".into(), 3.0),
             Some(15.0),
+            POI,
         ),
-        rule(
+        label(
             "poi",
-            Symbol,
             p.poi_label_3,
             Filter::Lte("rank".into(), 10.0),
             Some(16.0),
+            POI,
         ),
-        rule("poi", Symbol, p.poi_label_4, Filter::Always, Some(17.0)),
+        label("poi", p.poi_label_4, Filter::Always, Some(17.0), POI),
         // road names
-        rule(
+        label(
             "transportation_name",
-            Symbol,
             p.road_label,
             Filter::NotIn("class".into(), strs(&["ferry", "path"])),
             Some(15.5),
+            ROAD,
         ),
-        rule(
+        label(
             "housenumber",
-            Symbol,
             p.housenum_label,
             Filter::Always,
             Some(16.5),
+            HOUSENUMBER,
         ),
     ]
 }

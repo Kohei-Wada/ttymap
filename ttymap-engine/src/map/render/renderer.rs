@@ -125,7 +125,7 @@ struct ResolvedSymbol<'a> {
     vis: &'a VisibleTile,
     feature: &'a Feature,
     color: u8,
-    sort: i64,
+    sort: (u8, i64),
     extent: f64,
 }
 
@@ -274,7 +274,7 @@ impl Renderer {
                                 vis: &td.vis,
                                 feature,
                                 color: rule.color,
-                                sort: extract_sort(&feature.properties),
+                                sort: (rule.label_priority, extract_sort(&feature.properties)),
                                 extent,
                             });
                         }
@@ -716,6 +716,75 @@ mod tests {
 
         assert_eq!(baseline, cells(2048));
         assert_eq!(baseline, cells(8192));
+    }
+
+    /// Issue #449. OpenMapTiles `rank` restarts per layer, so a ward
+    /// (`place` rank 12) must still beat a bus stop (`poi` rank 1)
+    /// placed on the same spot.
+    #[test]
+    fn openmaptiles_place_label_beats_lower_ranked_poi() {
+        use std::collections::HashMap;
+
+        use crate::map::render::view::VisibleTile;
+        use crate::map::tile::decode::{Feature, TilePoint};
+        use crate::map::tile::property::PropertyValue;
+
+        let feature = |layer: &str, class: &str, rank: f64, name: &str| {
+            let props: HashMap<Arc<str>, PropertyValue> = [
+                ("class", PropertyValue::String(class.into())),
+                ("rank", PropertyValue::Number(rank)),
+                ("name", PropertyValue::String(name.into())),
+                ("$type", PropertyValue::String("Point".into())),
+            ]
+            .into_iter()
+            .map(|(k, v)| (Arc::from(k), v))
+            .collect();
+            Feature {
+                layer_name: Arc::from(layer),
+                properties: Arc::new(props),
+                points: Arc::new(vec![vec![TilePoint { x: 2048, y: 2048 }]]),
+                min_x: 0.0,
+                max_x: 0.0,
+                min_y: 0.0,
+                max_y: 0.0,
+            }
+        };
+        let layer = |name: &str, f: Feature| LayerData {
+            name: name.to_string(),
+            extent: 4096,
+            features: vec![f],
+        };
+        let tile = TileData {
+            vis: VisibleTile {
+                x: 0,
+                y: 0,
+                z: 14,
+                pos_x: 0.0,
+                pos_y: 0.0,
+                size: 256.0,
+            },
+            layers: vec![
+                layer("poi", feature("poi", "bus", 1.0, "BUSSTOP")),
+                layer("place", feature("place", "city", 12.0, "WARD")),
+            ],
+        };
+
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::OpenMapTiles,
+        ));
+        let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
+        let frame = renderer
+            .draw(
+                &[tile],
+                14.0,
+                crate::geo::LonLat { lon: 0.0, lat: 0.0 },
+                &[],
+            )
+            .expect("frame");
+        let text: String = frame.cells.iter().map(|c| c.ch).collect();
+        assert!(text.contains("WARD"), "ward label must be placed");
+        assert!(!text.contains("BUSSTOP"), "bus stop collides and loses");
     }
 
     /// `set_layer_visible(name, false)` must drop every feature whose
