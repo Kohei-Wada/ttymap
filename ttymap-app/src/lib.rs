@@ -24,5 +24,10 @@ pub mod app;
 /// split.
 pub mod engine_handle;
 
+/// Opt-in Unix-socket control channel that feeds `UserCommand`s
+/// into the event loop (`--listen`).
+#[cfg(unix)]
+pub mod control;
+
 /// File-based logging to XDG state directory.
 pub mod logging;

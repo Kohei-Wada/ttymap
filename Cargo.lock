@@ -3240,6 +3240,7 @@ dependencies = [
  "jiff",
  "log",
  "ratatui",
+ "serde_json",
  "ttymap-cli",
  "ttymap-config",
  "ttymap-engine",
@@ -3315,6 +3316,7 @@ name = "ttymap-shared"
 version = "0.3.1"
 dependencies = [
  "log",
+ "serde",
  "ttymap-engine",
 ]
 

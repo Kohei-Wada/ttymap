@@ -51,6 +51,12 @@ struct Cli {
     /// no logger is installed (log macros become no-ops).
     #[arg(long, value_name = "LEVEL", num_args = 0..=1, default_missing_value = "debug", global = true)]
     log: Option<String>,
+
+    /// Accept JSON `UserCommand`s, one per line, on a Unix socket
+    /// (default: $XDG_RUNTIME_DIR/ttymap.sock). Off unless given.
+    #[cfg(unix)]
+    #[arg(long, value_name = "PATH", env = "TTYMAP_LISTEN", num_args = 0..=1)]
+    listen: Option<Option<std::path::PathBuf>>,
 }
 
 fn main() {
@@ -165,6 +171,20 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     );
 
     let (event_tx, event_rx) = std::sync::mpsc::channel();
+
+    #[cfg(unix)]
+    let _control = match cli.listen {
+        Some(path) => {
+            let path = path
+                .or_else(ttymap_app::control::default_socket_path)
+                .ok_or("--listen: no PATH given and $XDG_RUNTIME_DIR is unset")?;
+            Some(
+                ttymap_app::control::ControlListener::bind(path.clone(), event_tx.clone())
+                    .map_err(|e| format!("--listen {}: {e}", path.display()))?,
+            )
+        }
+        None => None,
+    };
 
     // Active theme — owned by App, consumed by the map only at
     // construction (initial styler) and on theme switch.

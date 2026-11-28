@@ -173,6 +173,17 @@ ttymap snap --lat 35.68 --lon 139.76 --zoom 12 -o tokyo.ans  # → file
 
 `snap` emits raw xterm-256 ANSI; `cat` the file in any compatible terminal or pipe to `less -R`.
 
+**External control (Unix only, opt-in):**
+
+```bash
+ttymap --listen                  # $XDG_RUNTIME_DIR/ttymap.sock (or --listen PATH / TTYMAP_LISTEN=PATH)
+echo '{"type":"Map","args":"PanLeft"}'    | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
+echo '{"type":"Map","args":{"ZoomBy":1}}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
+echo '{"type":"SetTheme","args":"Bright"}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
+```
+
+The socket (mode `0600`) takes one JSON command per line, shaped like the internal `UserCommand` enum (`ttymap-shared/src/command.rs`); that shape may still change between releases. Malformed lines are logged and dropped.
+
 Press `?` in interactive mode for the live keymap cheatsheet.
 
 ## Build
