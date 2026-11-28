@@ -17,6 +17,10 @@ ignore = [
     # ttymap-engine moved to 0.18. Drop this entry once ratatui ships a
     # lru >= 0.18.2 bump.
     "RUSTSEC-2026-0253",
+    # RUSTSEC-2026-0543 — chrono is unmaintained, no patched version.
+    # ttymap-app uses it directly, ttymap-lua declares it, and sgp4
+    # 2.4.0 (latest) depends on it. Remove once #432 lands.
+    "RUSTSEC-2026-0543",
 ]
 
 [licenses]
