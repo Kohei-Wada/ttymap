@@ -18,6 +18,8 @@
 //!   `export.lua`) decide where / how to persist it.
 //! - `ttymap.api.frame.on_tick(fn)` — subscribe a per-frame callback
 //!   (sugar for `ttymap.on_event("tick", fn)`).
+//! - `ttymap.api.frame.tick_stats() -> table` — per-subscriber and
+//!   whole-fan-out tick cost.
 //!
 //! The activation surfaces (`register_palette_command` /
 //! `register_keybind` / `on_event`) live in [`super::register`] —
@@ -33,7 +35,7 @@ use crate::bridge::card_component::LuaCardComponent;
 use crate::bridge::ops_close_handle::OpsCloseHandle;
 use crate::bridge::palette_provider::LuaPaletteProvider;
 use crate::host::LuaHostShared;
-use crate::tick::TickRegistry;
+use crate::tick::{TICK_BUDGET, TickRegistry, TickStat};
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
 use ttymap_tui::compositor::{CardId, Component};
 use ttymap_tui::palette::PaletteComponent;
@@ -137,6 +139,28 @@ fn build_frame_table(
     // Subscribes against the [`TickRegistry`] (not the typed-event
     // bus) at call time and returns an [`EventHandle`] whose
     // `:remove()` drops the subscriber.
+    // `tick_stats()` returns the per-frame Lua cost: the whole
+    // fan-out plus one entry per `on_tick` subscriber, labelled by
+    // where its callback was defined. Durations are milliseconds.
+    let ticks_for_stats = Rc::clone(&ticks);
+    frame_api.set(
+        "tick_stats",
+        lua.create_function(move |lua, _: ()| -> mlua::Result<Table> {
+            let stats = ticks_for_stats.stats();
+            let out = lua.create_table()?;
+            out.set("budget_ms", TICK_BUDGET.as_secs_f64() * 1000.0)?;
+            out.set("total", tick_stat_table(lua, &stats.total)?)?;
+            let subs = lua.create_table()?;
+            for sub in &stats.subscribers {
+                let t = tick_stat_table(lua, &sub.stat)?;
+                t.set("label", sub.label.as_str())?;
+                subs.push(t)?;
+            }
+            out.set("subscribers", subs)?;
+            Ok(out)
+        })?,
+    )?;
+
     let ticks_for_on_tick = ticks;
     frame_api.set(
         "on_tick",
@@ -155,4 +179,15 @@ fn build_frame_table(
         )?,
     )?;
     Ok(frame_api)
+}
+
+fn tick_stat_table(lua: &Lua, stat: &TickStat) -> mlua::Result<Table> {
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+    let t = lua.create_table()?;
+    t.set("last_ms", ms(stat.last))?;
+    t.set("avg_ms", ms(stat.avg))?;
+    t.set("max_ms", ms(stat.max))?;
+    t.set("calls", stat.calls)?;
+    t.set("over_budget", stat.over_budget)?;
+    Ok(t)
 }
