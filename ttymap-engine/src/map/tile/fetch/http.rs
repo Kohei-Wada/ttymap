@@ -20,7 +20,7 @@ use serde::Deserialize;
 use super::{FetchError, TileFetcher};
 use crate::map::tile::key::TileKey;
 use crate::map::tile::source::{Endpoint, TileSource};
-use crate::shared::http::HttpClient;
+use crate::shared::http::{FetchError as HttpError, HttpClient};
 
 const RESOLVE_RETRY: Duration = Duration::from_secs(30);
 const TILEJSON_FILE: &str = "tilejson.json";
@@ -75,7 +75,7 @@ impl HttpFetcher {
         if r.last_failure
             .is_some_and(|at| at.elapsed() < RESOLVE_RETRY)
         {
-            return Err(FetchError::new("tile URL template unresolved"));
+            return Err(FetchError::Failed("tile URL template unresolved".into()));
         }
         match self.resolve(url) {
             Ok(t) => {
@@ -97,7 +97,7 @@ impl HttpFetcher {
                     .tilejson_cache
                     .as_ref()
                     .and_then(|p| std::fs::read(p).ok())
-                    .ok_or_else(|| FetchError::new(format!("TileJSON {url}: {e}")))?;
+                    .ok_or_else(|| FetchError::Failed(format!("TileJSON {url}: {e}")))?;
                 log::warn!("TileJSON {url}: {e}; using cached copy");
                 (cached, false)
             }
@@ -113,11 +113,11 @@ impl HttpFetcher {
 
 fn parse_template(body: &[u8]) -> Result<String, FetchError> {
     let doc: TileJson =
-        serde_json::from_slice(body).map_err(|e| FetchError::new(format!("TileJSON: {e}")))?;
+        serde_json::from_slice(body).map_err(|e| FetchError::Failed(format!("TileJSON: {e}")))?;
     doc.tiles
         .into_iter()
         .next()
-        .ok_or_else(|| FetchError::new("TileJSON has no tiles URL"))
+        .ok_or_else(|| FetchError::Failed("TileJSON has no tiles URL".into()))
 }
 
 fn fill(template: &str, key: &TileKey) -> String {
@@ -135,7 +135,10 @@ impl TileFetcher for HttpFetcher {
         let headers = [("Accept-Encoding".to_string(), "gzip".to_string())];
         self.http
             .request_bytes("GET", &url, &headers, &[])
-            .map_err(|e| FetchError::new(e.to_string()))
+            .map_err(|e| match e {
+                HttpError::Http(404) => FetchError::Missing,
+                e => FetchError::Failed(e.to_string()),
+            })
     }
 
     fn attribution(&self) -> &str {
