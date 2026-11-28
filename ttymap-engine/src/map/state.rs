@@ -81,10 +81,14 @@ impl MapState {
 
     /// Process a map action. Returns true if redraw needed.
     pub fn process_action(&mut self, action: &MapAction) -> bool {
-        let step = 8.0 / 2.0_f64.powf(self.zoom);
-        let zoom_step = self.zoom_step;
-        let max_zoom = self.max_zoom;
+        let before = (self.center, self.zoom);
+        self.apply(action);
+        // `Jump` always redraws, even onto the current centre.
+        matches!(action, MapAction::Jump(_)) || (self.center, self.zoom) != before
+    }
 
+    fn apply(&mut self, action: &MapAction) {
+        let step = 8.0 / 2.0_f64.powf(self.zoom);
         match action {
             MapAction::PanLeft => self.pan(step, -1.0, 0.0),
             MapAction::PanRight => self.pan(step, 1.0, 0.0),
@@ -94,58 +98,26 @@ impl MapState {
             MapAction::PanRightFast => self.pan(step, 10.0, 0.0),
             MapAction::PanUpHalf => self.pan(step, 0.0, 7.5),
             MapAction::PanDownHalf => self.pan(step, 0.0, -7.5),
-            MapAction::ZoomBy(dir) => {
-                let old = self.zoom;
-                let delta = f64::from(*dir) * zoom_step;
-                self.zoom = (self.zoom + delta).clamp(self.min_zoom, max_zoom);
-                self.zoom != old
-            }
-            MapAction::ZoomToWorld => {
-                let old = self.zoom;
-                self.zoom = self.min_zoom;
-                self.zoom != old
-            }
+            MapAction::ZoomBy(dir) => self.zoom_by(f64::from(*dir) * self.zoom_step),
+            MapAction::ZoomToWorld => self.zoom = self.min_zoom,
             MapAction::ResetPosition => {
-                let old_center = self.center;
-                let old_zoom = self.zoom;
                 self.center = LonLat {
                     lon: self.initial_lon,
                     lat: self.initial_lat,
                 };
                 self.zoom = self.initial_zoom.unwrap_or(self.min_zoom);
-                self.center != old_center || self.zoom != old_zoom
             }
-            MapAction::PanCells(dx, dy) => {
-                let old = self.center;
-                self.pan_by_cells(*dx, *dy);
-                self.center != old
-            }
+            MapAction::PanCells(dx, dy) => self.pan_by_cells(*dx, *dy),
             MapAction::ZoomAt {
                 anchor_dx,
                 anchor_dy,
                 dir,
-            } => {
-                let delta = f64::from(*dir) * zoom_step;
-                let old_zoom = self.zoom;
-                let old_center = self.center;
-                self.zoom_towards(*anchor_dx, *anchor_dy, delta);
-                self.zoom != old_zoom || self.center != old_center
-            }
-            MapAction::Jump(loc) => {
-                self.jump_to(*loc);
-                true
-            }
-            MapAction::SetZoom(z) => {
-                let old = self.zoom;
-                self.zoom = z.clamp(self.min_zoom, max_zoom);
-                self.zoom != old
-            }
+            } => self.zoom_towards(*anchor_dx, *anchor_dy, f64::from(*dir) * self.zoom_step),
+            MapAction::Jump(loc) => self.jump_to(*loc),
+            MapAction::SetZoom(z) => self.zoom = z.clamp(self.min_zoom, self.max_zoom),
             MapAction::FlyTo { center, zoom } => {
-                let old_center = self.center;
-                let old_zoom = self.zoom;
                 self.center = *center;
-                self.zoom = zoom.clamp(self.min_zoom, max_zoom);
-                self.center != old_center || self.zoom != old_zoom
+                self.zoom = zoom.clamp(self.min_zoom, self.max_zoom);
             }
         }
     }
@@ -173,12 +145,10 @@ impl MapState {
         }
     }
 
-    fn pan(&mut self, step: f64, dlon: f64, dlat: f64) -> bool {
-        let old = self.center;
+    fn pan(&mut self, step: f64, dlon: f64, dlat: f64) {
         self.center.lon += step * dlon;
         self.center.lat += step * dlat;
         self.center = geo::normalize(self.center);
-        self.center != old
     }
 
     /// Pan the map by terminal cell offsets (for mouse drag).
@@ -316,5 +286,43 @@ mod tests {
         assert!((map.center.lon - target.lon).abs() < 1e-9);
         assert!((map.center.lat - target.lat).abs() < 1e-9);
         assert!((map.zoom - map.max_zoom).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn process_action_reports_whether_view_changed() {
+        let mut map = default_core();
+        assert!(map.process_action(&MapAction::PanRight));
+        assert!(map.process_action(&MapAction::PanCells(3, -2)));
+        assert!(map.process_action(&MapAction::ZoomBy(1)));
+        assert!(map.process_action(&MapAction::ZoomAt {
+            anchor_dx: 5.0,
+            anchor_dy: 2.0,
+            dir: 1,
+        }));
+        assert!(map.process_action(&MapAction::ResetPosition));
+        assert!(!map.process_action(&MapAction::ResetPosition));
+        assert!(!map.process_action(&MapAction::ZoomToWorld));
+        assert!(!map.process_action(&MapAction::ZoomBy(-1)));
+        assert!(!map.process_action(&MapAction::PanCells(0, 0)));
+        assert!(!map.process_action(&MapAction::SetZoom(map.zoom)));
+        let here = map.center;
+        assert!(!map.process_action(&MapAction::FlyTo {
+            center: here,
+            zoom: map.zoom,
+        }));
+        assert!(map.process_action(&MapAction::SetZoom(99.0)));
+        assert!(!map.process_action(&MapAction::ZoomBy(1)));
+        assert!(!map.process_action(&MapAction::ZoomAt {
+            anchor_dx: 5.0,
+            anchor_dy: 2.0,
+            dir: 1,
+        }));
+    }
+
+    #[test]
+    fn jump_always_requests_redraw() {
+        let mut map = default_core();
+        let here = map.center;
+        assert!(map.process_action(&MapAction::Jump(here)));
     }
 }

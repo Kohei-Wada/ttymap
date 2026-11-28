@@ -120,7 +120,7 @@ impl Component for BaseLayer {
         // Activation keys: clone the spawn factory out (cheap Rc
         // bump), then invoke. Holding only the cloned factory
         // means the plugin's own callback can mutably borrow the
-        // registry (e.g. via `KeybindHandle:remove()`) without
+        // registry (e.g. via `RegistryRemoveHandle:remove()`) without
         // tripping a `RefCell` re-entry panic. Some factories (Lua
         // plugins behind a `register_keybind` callback) may decline
         // by returning `None`; the key is still consumed so it
@@ -309,7 +309,7 @@ mod tests {
         assert_eq!(fired.get(), 1);
 
         // Drop the activation by id — simulating
-        // KeybindHandle:remove() from Lua via the index trait.
+        // RegistryRemoveHandle:remove() from Lua via the index trait.
         assert!(index.remove(id));
 
         let ops = dispatch(&mut bg, KeyCode::Char('Z'));

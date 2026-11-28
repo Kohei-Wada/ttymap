@@ -29,7 +29,7 @@ use super::component::{Component, Context};
 /// can clone the factory out under a short borrow and invoke it
 /// after the borrow drops — letting a Lua plugin's activation
 /// callback safely call `:remove()` on its own
-/// `KeybindHandle` / `PaletteCommandHandle` without `RefCell`
+/// `RegistryRemoveHandle` without `RefCell`
 /// re-entry panicking. The clone is a cheap reference-count bump.
 pub type SpawnComponent = Rc<dyn Fn(&Context) -> Option<Box<dyn Component>>>;
 
