@@ -482,10 +482,10 @@ palette provider (`search`), or quick game (`geo_quiz`):
 
 ```
 aircraft/        antipode.lua     attribution.lua    autospin.lua
-center.lua       export.lua       geo_quiz.lua      help.lua
-here.lua         info.lua         ping_simulation.lua  quake.lua
-satellite/       scalebar.lua     search/            terminator.lua
-travel/          wiki/
+center.lua       export.lua       geo_quiz.lua       geohash/
+help.lua         here.lua         info.lua           ping_simulation.lua
+quake.lua        satellite/       scalebar.lua       search/
+terminator.lua   travel/          wiki/
 ```
 
 The toast renderer for `ttymap.notify(...)` lives as a lib at
@@ -494,8 +494,8 @@ infrastructure for every plugin's notify calls, with knobs that
 naturally belong on a `setup({...})` call. `runtime/init.lua`
 wires it up via `require("ttymap.notify").setup()`.
 
-Directory plugins (`aircraft/`, `satellite/`, `search/`, `travel/`,
-`wiki/`) use `<plugin>/init.lua` as the entry; sibling files load via
+Directory plugins (`aircraft/`, `geohash/`, `satellite/`, `search/`,
+`travel/`, `wiki/`) use `<plugin>/init.lua` as the entry; sibling files load via
 `require "<plugin>.<name>"`.
 
 `satellite` is a **single multi-sat tracker** — one palette entry,
