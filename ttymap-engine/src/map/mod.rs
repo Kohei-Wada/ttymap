@@ -25,7 +25,7 @@ use std::sync::Arc;
 use crate::config::Config;
 use crate::map::render::pipeline::RenderPipeline;
 use crate::map::render::thread::{FrameSink, RenderClient, RenderHandle};
-use crate::map::styler::Styler;
+use crate::map::styler::{Schema, Styler};
 use crate::theme::ThemeId;
 
 /// Runtime handle to the map subsystem.
@@ -44,6 +44,9 @@ use crate::theme::ThemeId;
 /// called.
 pub struct MapHandle {
     render_client: RenderClient,
+    /// Schema of the active tile source; theme switches rebuild the
+    /// styler over it.
+    schema: Schema,
     /// Tile-source attribution string. The Lua subsystem reads this
     /// once at register time (passed to plugin shared state); main
     /// is the sole reader after construction.
@@ -66,7 +69,7 @@ impl MapHandle {
     /// by the caller (App); the map only needs it transiently
     /// to construct a [`Styler`].
     pub fn set_theme(&self, new_id: ThemeId) {
-        let styler = Arc::new(Styler::new(new_id));
+        let styler = Arc::new(Styler::new(new_id, self.schema));
         self.render_client.set_styler(styler);
     }
 
@@ -115,7 +118,8 @@ pub fn build(
     let (tile_cache, wake_rx) = tile::build(config, cache_dir)?;
     let attribution = tile_cache.attribution();
 
-    let styler = Arc::new(Styler::new(theme_id));
+    let schema = config.tile.source.schema();
+    let styler = Arc::new(Styler::new(theme_id, schema));
 
     let pipeline = RenderPipeline::new(
         tile_cache,
@@ -131,6 +135,7 @@ pub fn build(
         render_handle,
         MapHandle {
             render_client,
+            schema,
             attribution,
         },
     ))

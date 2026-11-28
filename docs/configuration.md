@@ -58,6 +58,7 @@ Top-level namespaces:
 | `ttymap.opt.map` | initial lat/lon/zoom + zoom envelope |
 | `ttymap.opt.render` | style preset, label language |
 | `ttymap.opt.cache` | LRU size, on-disk persist toggle |
+| `ttymap.opt.tile` | tile source: `"openfreemap"` (default, weekly OSM builds) or `"mapscii"` (`mapscii.me`, old osm2vectortiles data missing 2018+ features) |
 | `ttymap.opt.runtime` | poll/redraw cadence, sidebar width, UI chrome visibility |
 | `require("ttymap.<plugin>")` | per-plugin config holder libs (e.g. `ttymap.here.endpoint`) |
 | `ttymap.keymap.set(action, keys)` | rebind a built-in action |

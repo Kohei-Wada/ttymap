@@ -41,6 +41,10 @@ struct Cli {
     #[arg(long)]
     style: Option<String>,
 
+    /// Tile source (openfreemap, mapscii)
+    #[arg(long)]
+    source: Option<String>,
+
     /// Hide UI chrome: world border, footer, info readouts, scale bar, attribution
     #[arg(long)]
     no_ui: bool,
@@ -153,6 +157,9 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         // Unknown values get normalised to "dark" by the styler's
         // fallback at construction time; just hand the raw string in.
         config.engine.render.style = v;
+    }
+    if let Some(v) = cli.source {
+        config.engine.tile.source = ttymap_engine::map::tile::TileSource::from_name(&v);
     }
     if cli.no_ui {
         config.runtime.show_ui = false;
