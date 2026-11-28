@@ -155,9 +155,8 @@ impl TileCache {
         }
 
         if let Some(fast) = &self.disk_fast_path
-            && let Some(bytes) = disk::read_disk(&fast.cache_dir, &key)
+            && let Some((bytes, decoded)) = disk::read_tile(&fast.cache_dir, &key)
         {
-            let decoded = super::decode::decode(&bytes);
             debug!(
                 "cache: disk hit {} ({} bytes, {} layers)",
                 key,
@@ -341,12 +340,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ttymap-cache-fastpath-{}", nanos));
         std::fs::create_dir_all(&dir).unwrap();
 
-        // Plant a (degenerate but parseable) tile: empty PBF body
-        // decodes to `DecodedTile { layers: empty }`, which is
-        // enough to verify the fast path inserted *something* into
-        // the LRU.
         let key = TileKey::new(3, 1, 2);
-        super::disk::write_disk(&dir, &key, b"");
+        super::disk::write_disk(
+            &dir,
+            &key,
+            include_bytes!("../../../benches/fixtures/z14.pbf"),
+        );
 
         let enqueue_calls = Arc::new(Mutex::new(0usize));
         let client: Box<dyn TileFetchLane> = Box::new(CountingLane(enqueue_calls.clone()));

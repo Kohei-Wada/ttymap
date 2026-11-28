@@ -31,7 +31,7 @@ impl<F: TileFetcher> DiskCachedFetcher<F> {
 impl<F: TileFetcher> TileFetcher for DiskCachedFetcher<F> {
     fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
         // Read-through.
-        if let Some(bytes) = disk::read_disk(&self.cache_dir, key) {
+        if let Some((bytes, _)) = disk::read_tile(&self.cache_dir, key) {
             return Ok(bytes);
         }
         // Miss: ask the inner fetcher (HTTP, …).
@@ -55,6 +55,8 @@ mod tests {
     use std::{env, fs};
 
     use super::*;
+
+    const TILE: &[u8] = include_bytes!("../../../../benches/fixtures/z14.pbf");
 
     /// Stdlib-only TempDir.
     struct TempDir(PathBuf);
@@ -100,7 +102,7 @@ mod tests {
     impl TileFetcher for RecordingFetcher {
         fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
             self.0.lock().unwrap().push(key.clone());
-            Ok(b"fresh".to_vec())
+            Ok(TILE.to_vec())
         }
         fn attribution(&self) -> &str {
             ""
@@ -112,7 +114,7 @@ mod tests {
         let dir = TempDir::new();
         let key = TileKey::new(3, 1, 2);
         // Plant a tile on disk.
-        disk::write_disk(&dir.0, &key, b"on-disk");
+        disk::write_disk(&dir.0, &key, TILE);
 
         let calls = Arc::new(AtomicUsize::new(0));
         let inner = CannedFetcher {
@@ -123,7 +125,7 @@ mod tests {
         let fetcher = DiskCachedFetcher::new(inner, dir.0.clone());
 
         let got = fetcher.fetch(&key).expect("disk hit");
-        assert_eq!(got, b"on-disk");
+        assert_eq!(got, TILE);
         assert_eq!(
             calls.load(Ordering::SeqCst),
             0,
@@ -138,7 +140,7 @@ mod tests {
 
         let calls = Arc::new(AtomicUsize::new(0));
         let inner = CannedFetcher {
-            bytes: b"fresh".to_vec(),
+            bytes: TILE.to_vec(),
             calls: calls.clone(),
             attribution: "test",
         };
@@ -146,11 +148,11 @@ mod tests {
 
         // First call: miss → inner fetcher → write-through.
         let got = fetcher.fetch(&key).expect("inner fetch");
-        assert_eq!(got, b"fresh");
+        assert_eq!(got, TILE);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(
             disk::read_disk(&dir.0, &key),
-            Some(b"fresh".to_vec()),
+            Some(TILE.to_vec()),
             "miss path must persist bytes for next time"
         );
     }
@@ -162,7 +164,7 @@ mod tests {
 
         let calls = Arc::new(AtomicUsize::new(0));
         let inner = CannedFetcher {
-            bytes: b"once".to_vec(),
+            bytes: TILE.to_vec(),
             calls: calls.clone(),
             attribution: "test",
         };
@@ -175,6 +177,26 @@ mod tests {
             1,
             "second fetch must be served from disk, not inner"
         );
+    }
+
+    #[test]
+    fn undecodable_file_on_disk_is_refetched_and_replaced() {
+        let dir = TempDir::new();
+        let key = TileKey::new(4, 5, 6);
+        fs::create_dir_all(dir.0.join("4")).unwrap();
+        fs::write(dir.0.join("4").join("5-6.pbf"), &TILE[..TILE.len() / 2]).unwrap();
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let inner = CannedFetcher {
+            bytes: TILE.to_vec(),
+            calls: calls.clone(),
+            attribution: "test",
+        };
+        let fetcher = DiskCachedFetcher::new(inner, dir.0.clone());
+
+        assert_eq!(fetcher.fetch(&key).unwrap(), TILE);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(disk::read_disk(&dir.0, &key), Some(TILE.to_vec()));
     }
 
     #[test]
