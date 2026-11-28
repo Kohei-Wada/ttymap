@@ -81,14 +81,10 @@ impl MapState {
 
     /// Process a map action. Returns true if redraw needed.
     pub fn process_action(&mut self, action: &MapAction) -> bool {
-        // `Jump` always redraws, even onto the current centre.
-        if let MapAction::Jump(loc) = action {
-            self.jump_to(*loc);
-            return true;
-        }
         let before = (self.center, self.zoom);
         self.apply(action);
-        (self.center, self.zoom) != before
+        // `Jump` always redraws, even onto the current centre.
+        matches!(action, MapAction::Jump(_)) || (self.center, self.zoom) != before
     }
 
     fn apply(&mut self, action: &MapAction) {
