@@ -110,18 +110,17 @@ fn calculate_bounds(points: &[Vec<TilePoint>]) -> (f64, f64, f64, f64) {
 
 /// Pure MVT decode: parse protobuf and build an R-tree per layer. Does not
 /// consult any styler — styling, min/max-zoom filtering, and label extraction
-/// all happen at render time.
+/// all happen at render time. Undecodable bytes yield an empty tile; see
+/// [`try_decode`] to tell them apart.
 pub fn decode(buffer: &[u8]) -> DecodedTile {
-    let data = decompress::maybe_decompress(buffer);
+    try_decode(buffer).unwrap_or_else(DecodedTile::empty)
+}
 
-    let tile = match proto::Tile::decode(data.as_slice()) {
-        Ok(t) => t,
-        Err(_) => {
-            return DecodedTile {
-                layers: HashMap::new(),
-            };
-        }
-    };
+/// [`decode`], but `None` when the bytes are not a valid (possibly
+/// gzipped) MVT tile — e.g. a truncated file.
+pub fn try_decode(buffer: &[u8]) -> Option<DecodedTile> {
+    let data = decompress::maybe_decompress(buffer)?;
+    let tile = proto::Tile::decode(data.as_slice()).ok()?;
 
     let mut decoded_layers: HashMap<String, TileLayer> = HashMap::new();
 
@@ -182,9 +181,9 @@ pub fn decode(buffer: &[u8]) -> DecodedTile {
         }
     }
 
-    DecodedTile {
+    Some(DecodedTile {
         layers: decoded_layers,
-    }
+    })
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────────
