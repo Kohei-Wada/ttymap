@@ -6,22 +6,72 @@
 //! By keeping queue / worker / dedup logic here, every concrete
 //! backend (HTTP, mbtiles, pmtiles, …) only writes its `TileFetcher`
 //! impl and is automatically wired up with priority queueing,
-//! reprioritize-on-view-change, in-flight dedup, and overflow drop.
+//! reprioritize-on-view-change, in-flight dedup, overflow drop, and
+//! retry with backoff for failed fetches.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use log::debug;
 
 use super::priority::TilePriority;
 use super::queue::{PriorityFn, PriorityQueue};
-use super::{TileFetchLane, TileFetcher};
+use super::{FetchError, TileFetchLane, TileFetcher};
 use crate::map::tile::key::TileKey;
 
+/// Delay before the first retry of a failed fetch; doubles per
+/// consecutive failure up to [`RETRY_MAX_DELAY`].
+const RETRY_BASE_DELAY: Duration = Duration::from_secs(1);
+const RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
+/// Consecutive failures after which a key is dropped. It is not
+/// cached, so the next request for it starts over.
+const MAX_ATTEMPTS: u32 = 8;
+
+struct Retry {
+    due: Instant,
+    priority: TilePriority,
+}
+
+#[derive(Default)]
+struct Work {
+    queue: PriorityQueue<TileKey, TilePriority>,
+    /// Failed keys waiting out their backoff before re-entering `queue`.
+    retry: HashMap<TileKey, Retry>,
+    /// Consecutive failures per key, cleared on any definitive answer.
+    failures: HashMap<TileKey, u32>,
+}
+
+impl Work {
+    fn promote_due(&mut self, now: Instant) {
+        let due: Vec<TileKey> = self
+            .retry
+            .iter()
+            .filter(|(_, r)| r.due <= now)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in due {
+            if let Some(r) = self.retry.remove(&key) {
+                self.queue.push(key, r.priority);
+            }
+        }
+    }
+
+    fn next_due(&self) -> Option<Instant> {
+        self.retry.values().map(|r| r.due).min()
+    }
+}
+
+fn retry_delay(failures: u32) -> Duration {
+    RETRY_BASE_DELAY
+        .saturating_mul(1 << failures.saturating_sub(1).min(16))
+        .min(RETRY_MAX_DELAY)
+}
+
 struct SharedState {
-    queue: Mutex<PriorityQueue<TileKey, TilePriority>>,
+    work: Mutex<Work>,
     condvar: Condvar,
     in_flight: Mutex<HashSet<TileKey>>,
     shutdown: AtomicBool,
@@ -31,8 +81,8 @@ impl SharedState {
     // Poison = a worker panicked mid-update; crash rather than risk
     // serving corrupted queue state ("Mutex poison = process death"
     // in docs/design.md).
-    fn lock_queue(&self) -> MutexGuard<'_, PriorityQueue<TileKey, TilePriority>> {
-        self.queue.lock().expect("tile worker mutex poisoned")
+    fn lock_work(&self) -> MutexGuard<'_, Work> {
+        self.work.lock().expect("tile worker mutex poisoned")
     }
 
     fn lock_in_flight(&self) -> MutexGuard<'_, HashSet<TileKey>> {
@@ -48,12 +98,12 @@ pub struct FetchLane<F: TileFetcher> {
 
 impl<F: TileFetcher + 'static> FetchLane<F> {
     /// Wrap `fetcher` in a `num_workers`-sized worker pool. Each
-    /// worker forwards completed fetches as `(key, bytes)` to `tx`;
-    /// failures arrive as `(key, Vec::new())` so the cache can
-    /// negative-cache them.
+    /// worker forwards completed fetches as `(key, bytes)` to `tx`.
+    /// A tile the source doesn't have arrives as `(key, Vec::new())`;
+    /// a failed fetch sends nothing and is retried with backoff.
     pub fn new(fetcher: F, num_workers: usize, tx: mpsc::Sender<(TileKey, Vec<u8>)>) -> Self {
         let shared = Arc::new(SharedState {
-            queue: Mutex::new(PriorityQueue::new()),
+            work: Mutex::new(Work::default()),
             condvar: Condvar::new(),
             in_flight: Mutex::new(HashSet::new()),
             shutdown: AtomicBool::new(false),
@@ -86,9 +136,12 @@ impl<F: TileFetcher + 'static> TileFetchLane for FetchLane<F> {
                 return;
             }
         }
-        let mut queue = self.shared.lock_queue();
-        queue.push(key.clone(), priority);
-        drop(queue);
+        let mut work = self.shared.lock_work();
+        if work.retry.contains_key(key) {
+            return;
+        }
+        work.queue.push(key.clone(), priority);
+        drop(work);
         self.shared.condvar.notify_one();
     }
 
@@ -96,8 +149,11 @@ impl<F: TileFetcher + 'static> TileFetchLane for FetchLane<F> {
     /// `zoom_diff` sinks the entry to the back, where overflow drop
     /// will evict it as new work arrives.
     fn update_view(&self, priority_fn: &dyn PriorityFn<TileKey, TilePriority>) {
-        let mut queue = self.shared.lock_queue();
-        queue.reprioritize(priority_fn);
+        let mut work = self.shared.lock_work();
+        work.queue.reprioritize(priority_fn);
+        for (key, retry) in work.retry.iter_mut() {
+            retry.priority = priority_fn.priority(key);
+        }
     }
 
     fn attribution(&self) -> &str {
@@ -105,9 +161,9 @@ impl<F: TileFetcher + 'static> TileFetchLane for FetchLane<F> {
     }
 
     fn is_idle(&self) -> bool {
-        let queue = self.shared.lock_queue();
+        let work = self.shared.lock_work();
         let in_flight = self.shared.lock_in_flight();
-        queue.is_empty() && in_flight.is_empty()
+        work.queue.is_empty() && work.retry.is_empty() && in_flight.is_empty()
     }
 }
 
@@ -126,36 +182,52 @@ fn worker_loop<F: TileFetcher + ?Sized>(
     fetcher: &F,
 ) {
     loop {
-        let key = {
-            let mut queue = shared.lock_queue();
+        let (key, priority) = {
+            let mut work = shared.lock_work();
             loop {
                 if shared.shutdown.load(Ordering::Relaxed) {
                     return;
                 }
-                if let Some(key) = queue.pop() {
+                let now = Instant::now();
+                work.promote_due(now);
+                if let Some((key, priority)) = work.queue.pop() {
                     let mut in_flight = shared.lock_in_flight();
                     if in_flight.contains(&key) {
                         drop(in_flight);
                         continue;
                     }
                     in_flight.insert(key.clone());
-                    break key;
+                    break (key, priority);
                 }
-                queue = shared
-                    .condvar
-                    .wait(queue)
-                    .expect("tile worker condvar poisoned");
+                work = match work.next_due() {
+                    Some(due) => {
+                        shared
+                            .condvar
+                            .wait_timeout(work, due.saturating_duration_since(now))
+                            .expect("tile worker condvar poisoned")
+                            .0
+                    }
+                    None => shared
+                        .condvar
+                        .wait(work)
+                        .expect("tile worker condvar poisoned"),
+                };
             }
         };
 
         debug!("worker: fetching {}", key);
         let bytes = match fetcher.fetch(&key) {
             Ok(b) => b,
-            Err(e) => {
-                log::warn!("tile: fetch failed for {}: {}", key, e);
+            Err(FetchError::Missing) => {
+                debug!("worker: {} not found at source", key);
                 Vec::new()
             }
+            Err(FetchError::Failed(e)) => {
+                schedule_retry(shared, key, priority, &e);
+                continue;
+            }
         };
+        shared.lock_work().failures.remove(&key);
 
         // Remove from in-flight before sending so a re-enqueue racing
         // with `tx.send` doesn't dedup-skip on a stale entry.
@@ -167,6 +239,32 @@ fn worker_loop<F: TileFetcher + ?Sized>(
             return;
         }
     }
+}
+
+fn schedule_retry(shared: &SharedState, key: TileKey, priority: TilePriority, error: &str) {
+    let mut work = shared.lock_work();
+    let failures = {
+        let n = work.failures.entry(key.clone()).or_insert(0);
+        *n += 1;
+        *n
+    };
+    if failures >= MAX_ATTEMPTS {
+        work.failures.remove(&key);
+        log::warn!("tile: fetch failed for {key}: {error}; giving up after {failures} attempts");
+    } else {
+        let delay = retry_delay(failures);
+        log::warn!("tile: fetch failed for {key}: {error}; retry in {delay:?}");
+        work.retry.insert(
+            key.clone(),
+            Retry {
+                due: Instant::now() + delay,
+                priority,
+            },
+        );
+    }
+    drop(work);
+    shared.lock_in_flight().remove(&key);
+    shared.condvar.notify_all();
 }
 
 #[cfg(test)]
@@ -189,11 +287,38 @@ mod tests {
         }
     }
 
-    /// Fetcher that always errors — exercises the negative-cache path.
     struct FailingFetcher;
     impl TileFetcher for FailingFetcher {
         fn fetch(&self, _key: &TileKey) -> Result<Vec<u8>, FetchError> {
-            Err(FetchError::new("nope"))
+            Err(FetchError::Failed("nope".into()))
+        }
+        fn attribution(&self) -> &str {
+            ""
+        }
+    }
+
+    struct MissingFetcher;
+    impl TileFetcher for MissingFetcher {
+        fn fetch(&self, _key: &TileKey) -> Result<Vec<u8>, FetchError> {
+            Err(FetchError::Missing)
+        }
+        fn attribution(&self) -> &str {
+            ""
+        }
+    }
+
+    /// Fails the first `fail_first` calls, then echoes the key.
+    struct FlakyFetcher {
+        calls: std::sync::atomic::AtomicU32,
+        fail_first: u32,
+    }
+    impl TileFetcher for FlakyFetcher {
+        fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) < self.fail_first {
+                Err(FetchError::Failed("transient".into()))
+            } else {
+                Ok(format!("{}", key).into_bytes())
+            }
         }
         fn attribution(&self) -> &str {
             ""
@@ -220,7 +345,7 @@ mod tests {
         lane.enqueue(&TileKey::new(2, 3, 4), p());
 
         let (key, bytes) = rx
-            .recv_timeout(std::time::Duration::from_secs(2))
+            .recv_timeout(Duration::from_secs(2))
             .expect("worker should forward result");
         assert_eq!(key, TileKey::new(2, 3, 4));
         assert_eq!(bytes, b"2/3/4");
@@ -244,22 +369,83 @@ mod tests {
 
         lane.enqueue(&key, p());
 
-        let queued = lane.shared.lock_queue().len();
+        let queued = lane.shared.lock_work().queue.len();
         assert_eq!(queued, 0, "in-flight key must not be re-enqueued");
     }
 
     #[test]
-    fn fetch_error_yields_empty_bytes_on_channel() {
+    fn missing_tile_yields_empty_bytes_on_channel() {
         let (tx, rx) = mpsc::channel();
-        let lane = FetchLane::new(FailingFetcher, 1, tx);
+        let lane = FetchLane::new(MissingFetcher, 1, tx);
         lane.enqueue(&TileKey::new(0, 0, 0), p());
         let (_, bytes) = rx
-            .recv_timeout(std::time::Duration::from_secs(2))
-            .expect("worker should forward empty result on error");
-        assert!(
-            bytes.is_empty(),
-            "fetch failure must surface as empty bytes (negative cache)"
+            .recv_timeout(Duration::from_secs(2))
+            .expect("worker should forward an empty tile for a missing key");
+        assert!(bytes.is_empty());
+    }
+
+    #[test]
+    fn failed_fetch_is_not_forwarded_and_is_retried() {
+        let (tx, rx) = mpsc::channel();
+        let lane = FetchLane::new(
+            FlakyFetcher {
+                calls: Default::default(),
+                fail_first: 1,
+            },
+            1,
+            tx,
         );
+        let key = TileKey::new(2, 3, 4);
+        lane.enqueue(&key, p());
+
+        assert!(
+            rx.recv_timeout(RETRY_BASE_DELAY / 2).is_err(),
+            "a failed fetch must not reach the cache"
+        );
+        assert!(!lane.is_idle(), "a pending retry keeps the lane busy");
+
+        let (got, bytes) = rx
+            .recv_timeout(RETRY_BASE_DELAY * 3)
+            .expect("retry after backoff should deliver the tile");
+        assert_eq!(got, key);
+        assert_eq!(bytes, b"2/3/4");
+        assert!(lane.shared.lock_work().failures.is_empty());
+    }
+
+    #[test]
+    fn enqueue_skips_key_waiting_for_retry() {
+        let (tx, _rx) = mpsc::channel();
+        let lane = FetchLane::new(FailingFetcher, 0, tx);
+        let key = TileKey::new(1, 1, 1);
+        schedule_retry(&lane.shared, key.clone(), p(), "boom");
+
+        lane.enqueue(&key, p());
+
+        let work = lane.shared.lock_work();
+        assert!(work.queue.is_empty(), "backoff must not be bypassed");
+        assert!(work.retry.contains_key(&key));
+    }
+
+    #[test]
+    fn gives_up_after_max_attempts() {
+        let (tx, _rx) = mpsc::channel();
+        let lane = FetchLane::new(FailingFetcher, 0, tx);
+        let key = TileKey::new(1, 0, 0);
+        for _ in 0..MAX_ATTEMPTS {
+            lane.shared.lock_work().retry.clear();
+            schedule_retry(&lane.shared, key.clone(), p(), "boom");
+        }
+        let work = lane.shared.lock_work();
+        assert!(work.retry.is_empty());
+        assert!(work.failures.is_empty());
+    }
+
+    #[test]
+    fn retry_delay_doubles_and_caps() {
+        assert_eq!(retry_delay(1), RETRY_BASE_DELAY);
+        assert_eq!(retry_delay(2), RETRY_BASE_DELAY * 2);
+        assert_eq!(retry_delay(3), RETRY_BASE_DELAY * 4);
+        assert_eq!(retry_delay(MAX_ATTEMPTS), RETRY_MAX_DELAY);
     }
 
     #[test]
@@ -285,7 +471,10 @@ mod tests {
         let lane = FetchLane::new(FailingFetcher, 0, tx);
         assert!(<FetchLane<FailingFetcher> as TileFetchLane>::is_idle(&lane));
 
-        lane.shared.lock_queue().push(TileKey::new(0, 0, 0), p());
+        lane.shared
+            .lock_work()
+            .queue
+            .push(TileKey::new(0, 0, 0), p());
         assert!(!<FetchLane<FailingFetcher> as TileFetchLane>::is_idle(
             &lane
         ));

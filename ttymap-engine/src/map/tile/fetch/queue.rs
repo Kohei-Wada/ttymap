@@ -57,12 +57,14 @@ impl<T: PartialEq, P: PartialOrd> PriorityQueue<T, P> {
         self.entries.insert(pos, Entry { item, priority });
     }
 
-    /// Pop the highest priority item (lowest priority value).
-    pub fn pop(&mut self) -> Option<T> {
+    /// Pop the highest priority item (lowest priority value) together
+    /// with its priority.
+    pub fn pop(&mut self) -> Option<(T, P)> {
         if self.entries.is_empty() {
             None
         } else {
-            Some(self.entries.remove(0).item)
+            let e = self.entries.remove(0);
+            Some((e.item, e.priority))
         }
     }
 
@@ -108,9 +110,9 @@ mod tests {
         q.push("close", 1.0);
         q.push("medium", 50.0);
 
-        assert_eq!(q.pop(), Some("close"));
-        assert_eq!(q.pop(), Some("medium"));
-        assert_eq!(q.pop(), Some("far"));
+        assert_eq!(q.pop().map(|(t, _)| t), Some("close"));
+        assert_eq!(q.pop().map(|(t, _)| t), Some("medium"));
+        assert_eq!(q.pop().map(|(t, _)| t), Some("far"));
     }
 
     #[test]
@@ -124,7 +126,7 @@ mod tests {
         // Push high-priority item — should displace lowest
         q.push(999, -1.0);
         assert_eq!(q.len(), MAX_QUEUE_SIZE);
-        assert_eq!(q.pop(), Some(999)); // highest priority
+        assert_eq!(q.pop().map(|(t, _)| t), Some(999)); // highest priority
     }
 
     #[test]
@@ -146,10 +148,10 @@ mod tests {
         // Reprioritize so smaller value = higher priority.
         q.reprioritize(&|x: &i32| *x as f64);
         assert_eq!(q.len(), 4);
-        assert_eq!(q.pop(), Some(1));
-        assert_eq!(q.pop(), Some(2));
-        assert_eq!(q.pop(), Some(3));
-        assert_eq!(q.pop(), Some(4));
+        assert_eq!(q.pop().map(|(t, _)| t), Some(1));
+        assert_eq!(q.pop().map(|(t, _)| t), Some(2));
+        assert_eq!(q.pop().map(|(t, _)| t), Some(3));
+        assert_eq!(q.pop().map(|(t, _)| t), Some(4));
     }
 
     /// Composite priority: (zoom_diff, distance). Smaller first field wins
@@ -183,7 +185,7 @@ mod tests {
             },
         );
 
-        assert_eq!(q.pop(), Some("far-current"));
-        assert_eq!(q.pop(), Some("near-stale"));
+        assert_eq!(q.pop().map(|(t, _)| t), Some("far-current"));
+        assert_eq!(q.pop().map(|(t, _)| t), Some("near-stale"));
     }
 }
