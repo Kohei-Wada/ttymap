@@ -24,14 +24,19 @@
 //! they sit at `ttymap.X`, not under `ttymap.api`, because they're
 //! *script-load-time* declarations, not runtime imperative calls.
 
-use mlua::{Lua, Table};
+use mlua::{Function, Lua, Table};
 
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::bridge::card_component::LuaCardComponent;
+use crate::bridge::ops_close_handle::OpsCloseHandle;
+use crate::bridge::palette_provider::LuaPaletteProvider;
 use crate::host::LuaHostShared;
 use crate::tick::TickRegistry;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
+use ttymap_tui::compositor::{CardId, Component};
+use ttymap_tui::palette::PaletteComponent;
 
 /// Build the `ttymap.api` sub-table and attach it. Called from
 /// [`super::install`] after activation surfaces are registered.
@@ -56,34 +61,9 @@ fn build_card_table(lua: &Lua, ops: OpsBuffer) -> mlua::Result<Table> {
     let card_api = lua.create_table()?;
     card_api.set(
         "open",
-        lua.create_function(
-            move |lua,
-                  spec: Table|
-                  -> mlua::Result<crate::bridge::ops_close_handle::OpsCloseHandle> {
-                use crate::bridge::card_component::LuaCardComponent;
-                use crate::bridge::ops_close_handle::OpsCloseHandle;
-                use ttymap_tui::compositor::CardId;
-                // Reserve the [`CardId`] at the call site so the
-                // handle returned to Lua can target this exact
-                // component for close, even though the actual push
-                // applies when the App drains the `OpsBuffer` next
-                // iteration.
-                let id = CardId::next();
-                // Build the component on the **same** Lua VM that ran
-                // `card.open` — i.e. the shared Lua state. The spec's
-                // callbacks (`render`, `handle_key`, …) capture
-                // upvalues in this state, so the per-window Lua handle
-                // must be a clone of it (cheap Arc bump, no copy of the
-                // VM). When `LuaCardComponent` later calls into those
-                // callbacks, the same upvalue scope is in scope.
-                let component = LuaCardComponent::from_spec(lua.clone(), spec, "lua")?;
-                ops.borrow_mut().push(Op::Push {
-                    id,
-                    component: Box::new(component) as Box<dyn ttymap_tui::compositor::Component>,
-                });
-                Ok(OpsCloseHandle::new(id, ops.clone()))
-            },
-        )?,
+        install_open_for(lua, ops, |lua, spec| {
+            LuaCardComponent::from_spec(lua, spec, "lua")
+        })?,
     )?;
     Ok(card_api)
 }
@@ -92,33 +72,38 @@ fn build_palette_table(lua: &Lua, ops: OpsBuffer) -> mlua::Result<Table> {
     let palette_api = lua.create_table()?;
     palette_api.set(
         "open",
-        lua.create_function(
-            move |lua,
-                  spec: Table|
-                  -> mlua::Result<crate::bridge::ops_close_handle::OpsCloseHandle> {
-                use crate::bridge::ops_close_handle::OpsCloseHandle;
-                use crate::bridge::palette_provider::LuaPaletteProvider;
-                use ttymap_tui::compositor::CardId;
-                // Reserve the id up-front so the returned [`OpsCloseHandle`]
-                // can target this exact PaletteComponent for close.
-                let id = CardId::next();
-                // Build the provider on the **same** Lua VM that ran
-                // `palette.open` — the shared Lua state. The spec's
-                // callbacks (`filter`, `items`, `execute`, …) capture
-                // upvalues there, so the per-provider Lua handle must
-                // be a clone of it (cheap Arc bump).
-                let provider = LuaPaletteProvider::from_spec(lua.clone(), spec, "lua")?;
-                let palette =
-                    ttymap_tui::palette::PaletteComponent::with_provider(Box::new(provider));
-                ops.borrow_mut().push(Op::Push {
-                    id,
-                    component: Box::new(palette) as Box<dyn ttymap_tui::compositor::Component>,
-                });
-                Ok(OpsCloseHandle::new(id, ops.clone()))
-            },
-        )?,
+        install_open_for(lua, ops, |lua, spec| {
+            let provider = LuaPaletteProvider::from_spec(lua, spec, "lua")?;
+            Ok(PaletteComponent::with_provider(Box::new(provider)))
+        })?,
     )?;
     Ok(palette_api)
+}
+
+/// Build an `open(spec) -> OpsCloseHandle` Lua function: reserve a
+/// [`CardId`], build the component from `spec`, enqueue
+/// [`Op::Push`], and return a handle that closes that id.
+///
+/// The id is reserved at the call site so the handle can target this
+/// exact component even though the push applies only when the App
+/// drains the [`OpsBuffer`] next iteration. `build` receives a clone
+/// of the **same** Lua VM that ran `open` (cheap Arc bump): the
+/// spec's callbacks capture upvalues in this state, so the
+/// component must call back into it.
+fn install_open_for<C, F>(lua: &Lua, ops: OpsBuffer, build: F) -> mlua::Result<Function>
+where
+    C: Component + 'static,
+    F: Fn(Lua, Table) -> mlua::Result<C> + 'static,
+{
+    lua.create_function(move |lua, spec: Table| -> mlua::Result<OpsCloseHandle> {
+        let id = CardId::next();
+        let component = build(lua.clone(), spec)?;
+        ops.borrow_mut().push(Op::Push {
+            id,
+            component: Box::new(component),
+        });
+        Ok(OpsCloseHandle::new(id, ops.clone()))
+    })
 }
 
 fn build_frame_table(
