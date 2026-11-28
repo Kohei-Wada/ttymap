@@ -137,8 +137,11 @@ ttymap.api.frame.on_tick(function(map)
 
     -- Drain the in-flight reverse-geocode job, if any.
     if state.job then
-        local body = state.job:try_take()
-        if body then
+        local body, err = state.job:try_take()
+        if err then
+            ttymap.log:warn("info: reverse geocode failed: " .. err)
+            state.job = nil
+        elseif body then
             local payload = ttymap.json:parse(body)
             state.place_name = format_place(payload)
             state.job = nil

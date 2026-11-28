@@ -104,10 +104,17 @@ end
 
 local function drain()
     if not _job then return end
-    local body = _job:try_take()
-    if not body then return end
+    local body, err = _job:try_take()
+    if not body and not err then return end
 
     clear_job()
+
+    if err then
+        ttymap.notify("location: geoip fetch failed (" .. err .. ")",
+                      { level = "warn" })
+        notify_waiters(nil, nil, "error")
+        return
+    end
 
     local parsed = ttymap.json:parse(body)
     if parsed

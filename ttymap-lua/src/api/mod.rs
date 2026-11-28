@@ -21,9 +21,11 @@
 //!
 //! ```text
 //! ttymap.http   :fetch(url) -> Job          background HTTP GET (UTF-8 body).
-//!                                            Job: :try_take() polls; :cancel()
+//!                                            Job: :try_take() -> body, err
+//!                                            polls (nil, nil in flight;
+//!                                            nil, err on failure); :cancel()
 //!                                            disposes (idempotent — buffered
-//!                                            body becomes unreachable from
+//!                                            outcome becomes unreachable from
 //!                                            try_take after cancel).
 //! ttymap.http   :fetch_cached(url, ttl) -> Job  disk-cached GET; on HTTP
 //!                                            error falls back to the
