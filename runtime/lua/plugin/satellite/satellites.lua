@@ -235,7 +235,8 @@ function M.make(specs)
             -- TLE fetch: kick off once, only for visible sats.
             -- An invisible entry that the user toggles on later
             -- starts its fetch the next loop tick.
-            if sat.visible and not sat.tles and not sat.fetch_job then
+            if sat.visible and not sat.tles and not sat.fetch_job
+                and os.time() >= (sat.retry_at or 0) then
                 local url = sat.kind == "group"
                     and group_url(sat.group)
                     or single_url(sat.norad_id)
@@ -250,8 +251,15 @@ function M.make(specs)
                 sat.fetch_job = ttymap.http:fetch_cached(url, 3600)
             end
             if sat.fetch_job then
-                local body = sat.fetch_job:try_take()
-                if body then
+                local body, err = sat.fetch_job:try_take()
+                if err then
+                    ttymap.notify(string.format(
+                        "satellite: TLE fetch failed for %s (%s)",
+                        sat.display or "satellite", err
+                    ), { level = "warn" })
+                    sat.fetch_job = nil
+                    sat.retry_at = os.time() + 60
+                elseif body then
                     if sat.kind == "group" then
                         sat.tles = ttymap.sgp4:parse_tles(body)
                     else

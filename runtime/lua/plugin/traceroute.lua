@@ -169,8 +169,11 @@ end
 local function drain_jobs(s)
     for _, h in ipairs(s.hops) do
         if h.status == "pending" and h.job then
-            local body = h.job:try_take()
-            if body then
+            local body, err = h.job:try_take()
+            if err then
+                h.status = "geoip_failed"
+                h.job = nil
+            elseif body then
                 local lon, lat = config.geoip_parse(body)
                 if lon and lat then
                     h.lon, h.lat = lon, lat

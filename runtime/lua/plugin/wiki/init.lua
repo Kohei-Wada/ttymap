@@ -19,6 +19,7 @@ local anim = require "ttymap.animation"
 
 local LANGUAGE = "en"
 local LIMIT = 50
+local RETRY_SEC = 30
 
 local state = {
     articles = {},
@@ -120,7 +121,15 @@ end
 
 local function step_state_machine()
     if not state.job then return end
-    local body = state.job:try_take()
+    local body, err = state.job:try_take()
+    if err then
+        ttymap.notify("wiki: fetch failed (" .. err .. ")", { level = "warn" })
+        state.job = nil
+        state.pending_pages = nil
+        state.phase = "idle"
+        state.retry_at = os.time() + RETRY_SEC
+        return
+    end
     if not body then return end
 
     if state.phase == "geosearching" then
@@ -236,7 +245,8 @@ local function on_tick(map)
     end
     step_state_machine()
     -- Initial fetch on first tick after open.
-    if #state.articles == 0 and not state.job and state.phase == "idle" then
+    if #state.articles == 0 and not state.job and state.phase == "idle"
+        and os.time() >= (state.retry_at or 0) then
         start_refresh()
     end
     for i, a in ipairs(state.articles) do
