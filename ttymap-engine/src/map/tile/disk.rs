@@ -26,9 +26,52 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 
 use super::decode::{self, DecodedTile};
 use super::key::TileKey;
+
+/// The directory the disk cache currently reads and writes. Fixed for
+/// a fixed-template source; for a TileJSON source it names the build
+/// in use (`None` until one is known) and moves when a different build
+/// resolves. `generation` counts such moves so the memory cache can
+/// drop tiles of the old build.
+#[derive(Clone, Default)]
+pub struct TileDir(Arc<TileDirState>);
+
+#[derive(Default)]
+struct TileDirState {
+    dir: RwLock<Option<PathBuf>>,
+    generation: AtomicU64,
+}
+
+impl TileDir {
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        Self(Arc::new(TileDirState {
+            dir: RwLock::new(dir),
+            generation: AtomicU64::new(0),
+        }))
+    }
+
+    pub fn get(&self) -> Option<PathBuf> {
+        self.0.dir.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.0.generation.load(Ordering::Acquire)
+    }
+
+    /// Point at `dir`. Returns whether it replaced a different one.
+    pub fn set(&self, dir: PathBuf) -> bool {
+        let mut cur = self.0.dir.write().unwrap_or_else(|e| e.into_inner());
+        let moved = cur.as_ref().is_some_and(|c| *c != dir);
+        *cur = Some(dir);
+        if moved {
+            self.0.generation.fetch_add(1, Ordering::AcqRel);
+        }
+        moved
+    }
+}
 
 fn tile_path(dir: &Path, key: &TileKey) -> PathBuf {
     dir.join(key.z.to_string())

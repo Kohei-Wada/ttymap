@@ -11,34 +11,37 @@
 //! readers stay consistent because they share the helpers in
 //! `tile::disk`.
 
-use std::path::PathBuf;
-
 use super::{FetchError, TileFetcher};
-use crate::map::tile::disk;
+use crate::map::tile::disk::{self, TileDir};
 use crate::map::tile::key::TileKey;
 
 pub struct DiskCachedFetcher<F: TileFetcher> {
     inner: F,
-    cache_dir: PathBuf,
+    dir: TileDir,
 }
 
 impl<F: TileFetcher> DiskCachedFetcher<F> {
-    pub fn new(inner: F, cache_dir: PathBuf) -> Self {
-        Self { inner, cache_dir }
+    pub fn new(inner: F, dir: TileDir) -> Self {
+        Self { inner, dir }
     }
 }
 
 impl<F: TileFetcher> TileFetcher for DiskCachedFetcher<F> {
     fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
         // Read-through.
-        if let Some((bytes, _)) = disk::read_tile(&self.cache_dir, key) {
+        if let Some(dir) = self.dir.get()
+            && let Some((bytes, _)) = disk::read_tile(&dir, key)
+        {
             return Ok(bytes);
         }
         // Miss: ask the inner fetcher (HTTP, …).
         let bytes = self.inner.fetch(key)?;
-        // Write-through. Best-effort; disk failures don't fail the
-        // fetch — see `disk::write_disk`.
-        disk::write_disk(&self.cache_dir, key, &bytes);
+        // Write-through, to the directory as of after the fetch: the
+        // inner fetch is what resolves a TileJSON source's build.
+        // Best-effort; disk failures don't fail the fetch.
+        if let Some(dir) = self.dir.get() {
+            disk::write_disk(&dir, key, &bytes);
+        }
         Ok(bytes)
     }
 
@@ -49,6 +52,7 @@ impl<F: TileFetcher> TileFetcher for DiskCachedFetcher<F> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -122,7 +126,7 @@ mod tests {
             calls: calls.clone(),
             attribution: "test",
         };
-        let fetcher = DiskCachedFetcher::new(inner, dir.0.clone());
+        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())));
 
         let got = fetcher.fetch(&key).expect("disk hit");
         assert_eq!(got, TILE);
@@ -144,7 +148,7 @@ mod tests {
             calls: calls.clone(),
             attribution: "test",
         };
-        let fetcher = DiskCachedFetcher::new(inner, dir.0.clone());
+        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())));
 
         // First call: miss → inner fetcher → write-through.
         let got = fetcher.fetch(&key).expect("inner fetch");
@@ -168,7 +172,7 @@ mod tests {
             calls: calls.clone(),
             attribution: "test",
         };
-        let fetcher = DiskCachedFetcher::new(inner, dir.0.clone());
+        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())));
 
         let _ = fetcher.fetch(&key).unwrap();
         let _ = fetcher.fetch(&key).unwrap();
@@ -192,7 +196,7 @@ mod tests {
             calls: calls.clone(),
             attribution: "test",
         };
-        let fetcher = DiskCachedFetcher::new(inner, dir.0.clone());
+        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())));
 
         assert_eq!(fetcher.fetch(&key).unwrap(), TILE);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -207,7 +211,7 @@ mod tests {
             calls: Arc::new(AtomicUsize::new(0)),
             attribution: "© Some Source",
         };
-        let fetcher = DiskCachedFetcher::new(inner, dir.0.clone());
+        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())));
         assert_eq!(fetcher.attribution(), "© Some Source");
     }
 
@@ -215,7 +219,10 @@ mod tests {
     fn forwards_each_distinct_key_only_to_inner_when_uncached() {
         let dir = TempDir::new();
         let log = Arc::new(Mutex::new(Vec::new()));
-        let fetcher = DiskCachedFetcher::new(RecordingFetcher(log.clone()), dir.0.clone());
+        let fetcher = DiskCachedFetcher::new(
+            RecordingFetcher(log.clone()),
+            TileDir::new(Some(dir.0.clone())),
+        );
 
         let keys = [
             TileKey::new(0, 0, 0),

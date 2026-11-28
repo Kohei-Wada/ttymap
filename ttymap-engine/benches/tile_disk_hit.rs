@@ -143,7 +143,7 @@ fn bench_memory_hit(c: &mut Criterion) {
         4096,
         usize::MAX,
         Some(DiskFastPath {
-            cache_dir: dir.0.clone(),
+            dir: disk::TileDir::new(Some(dir.0.clone())),
         }),
     );
 
