@@ -20,15 +20,112 @@
 //! [`Self::remove`] (or `subscribe` a new entry) from inside without
 //! disturbing the in-flight dispatch.
 //!
+//! # Cost accounting
+//!
+//! Every callback runs on the main thread, so one slow plugin stalls
+//! input and paint for everyone. `dispatch` times each subscriber,
+//! keeps per-subscriber [`TickStat`]s (exposed to Lua as
+//! `ttymap.api.frame.tick_stats()`), and warns — at most once per
+//! [`WARN_INTERVAL`] per subscriber — when one exceeds
+//! [`TICK_BUDGET`]. Nothing is killed or disabled: a runaway callback
+//! can't be preempted without cooperative yield points, so this is
+//! observability only.
+//!
 //! [`EventBus`]: ttymap_shared::event::EventBus
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use mlua::{Lua, RegistryKey};
 
 use crate::MapApi;
 use crate::api::map;
+
+/// One frame at 60 fps. A single subscriber, or the whole tick
+/// fan-out, taking longer than this drops frames.
+pub const TICK_BUDGET: Duration = Duration::from_millis(16);
+
+/// Minimum gap between two over-budget warnings for the same source,
+/// so a consistently slow plugin logs a summary instead of a line
+/// per frame.
+const WARN_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Weight of the newest sample in [`TickStat::avg`].
+const AVG_ALPHA: f64 = 0.1;
+
+/// Running cost of one tick source (a subscriber, or the whole
+/// fan-out).
+#[derive(Clone, Debug, Default)]
+pub struct TickStat {
+    /// Duration of the most recent call.
+    pub last: Duration,
+    /// Exponential moving average of the call duration.
+    pub avg: Duration,
+    /// Longest call seen.
+    pub max: Duration,
+    /// Number of calls.
+    pub calls: u64,
+    /// Number of calls longer than [`TICK_BUDGET`].
+    pub over_budget: u64,
+}
+
+impl TickStat {
+    fn record(&mut self, elapsed: Duration) {
+        self.avg = if self.calls == 0 {
+            elapsed
+        } else {
+            self.avg.mul_f64(1.0 - AVG_ALPHA) + elapsed.mul_f64(AVG_ALPHA)
+        };
+        self.last = elapsed;
+        self.max = self.max.max(elapsed);
+        self.calls += 1;
+        if elapsed > TICK_BUDGET {
+            self.over_budget += 1;
+        }
+    }
+}
+
+/// Rate limiter for over-budget warnings: counts overruns between
+/// warnings and reports when [`WARN_INTERVAL`] has passed.
+#[derive(Default)]
+struct BudgetWarner {
+    last_warn: Option<Instant>,
+    overruns_since_warn: u64,
+}
+
+impl BudgetWarner {
+    /// Count one overrun. Returns the number of overruns to report
+    /// when a warning is due now.
+    fn overrun(&mut self, now: Instant) -> Option<u64> {
+        self.overruns_since_warn += 1;
+        if self
+            .last_warn
+            .is_some_and(|t| now.duration_since(t) < WARN_INTERVAL)
+        {
+            return None;
+        }
+        self.last_warn = Some(now);
+        Some(std::mem::take(&mut self.overruns_since_warn))
+    }
+}
+
+/// One subscriber's entry in [`TickRegistry::stats`].
+#[derive(Clone, Debug)]
+pub struct SubscriberStat {
+    /// Where the callback was defined, e.g. `plugin/info.lua:138`.
+    pub label: String,
+    pub stat: TickStat,
+}
+
+/// Snapshot returned by [`TickRegistry::stats`].
+#[derive(Clone, Debug, Default)]
+pub struct TickStats {
+    /// The whole fan-out per dispatch.
+    pub total: TickStat,
+    /// Per subscriber, in registration order.
+    pub subscribers: Vec<SubscriberStat>,
+}
 
 /// One subscriber to the per-frame `tick` — a Lua callback paired
 /// with the Lua VM it was registered from.
@@ -36,6 +133,29 @@ struct TickSubscriber {
     id: u64,
     lua: Lua,
     callback: RegistryKey,
+    label: String,
+    stat: TickStat,
+    warner: BudgetWarner,
+}
+
+/// `plugin/<name>.lua:<line>` for a callback defined in a runtime
+/// file; falls back to Lua's `short_src` for anything else.
+fn callback_label(f: &mlua::Function) -> String {
+    let info = f.info();
+    let src = info
+        .source
+        .as_deref()
+        .and_then(|s| s.strip_prefix('@'))
+        .map(|path| match path.rfind("/lua/") {
+            Some(i) => path[i + "/lua/".len()..].to_string(),
+            None => path.to_string(),
+        })
+        .or(info.short_src)
+        .unwrap_or_else(|| "?".to_string());
+    match info.line_defined {
+        Some(line) => format!("{src}:{line}"),
+        None => src,
+    }
 }
 
 /// Lua-only registry of per-frame `tick` callbacks.
@@ -49,6 +169,8 @@ struct TickSubscriber {
 pub struct TickRegistry {
     subscribers: RefCell<Vec<TickSubscriber>>,
     next_id: AtomicU64,
+    total: RefCell<TickStat>,
+    total_warner: RefCell<BudgetWarner>,
 }
 
 impl TickRegistry {
@@ -56,10 +178,35 @@ impl TickRegistry {
     /// that can be passed to [`Self::remove`].
     pub fn subscribe(&self, lua: Lua, callback: RegistryKey) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.subscribers
-            .borrow_mut()
-            .push(TickSubscriber { id, lua, callback });
+        let label = lua
+            .registry_value::<mlua::Function>(&callback)
+            .map(|f| callback_label(&f))
+            .unwrap_or_else(|_| "?".to_string());
+        self.subscribers.borrow_mut().push(TickSubscriber {
+            id,
+            lua,
+            callback,
+            label,
+            stat: TickStat::default(),
+            warner: BudgetWarner::default(),
+        });
         id
+    }
+
+    /// Snapshot of the per-subscriber and whole-fan-out tick cost.
+    pub fn stats(&self) -> TickStats {
+        TickStats {
+            total: self.total.borrow().clone(),
+            subscribers: self
+                .subscribers
+                .borrow()
+                .iter()
+                .map(|s| SubscriberStat {
+                    label: s.label.clone(),
+                    stat: s.stat.clone(),
+                })
+                .collect(),
+        }
     }
 
     /// Remove one subscriber by ID. Returns true if a matching entry
@@ -87,6 +234,7 @@ impl TickRegistry {
     /// Errors are logged + swallowed per callback so a single broken
     /// plugin can't freeze the loop.
     pub fn dispatch(&self, map: &mut MapApi<'_>) {
+        let dispatch_start = Instant::now();
         let cell = RefCell::new(map);
         let ids: Vec<u64> = self.subscribers.borrow().iter().map(|s| s.id).collect();
 
@@ -109,16 +257,58 @@ impl TickRegistry {
             };
 
             if let Some((lua, f)) = extracted {
+                let start = Instant::now();
                 let result: mlua::Result<()> = lua.scope(|scope| {
                     let map_table = map::make_map_table(&lua, scope, &cell)?;
                     f.call::<()>(map_table)
                 });
+                let elapsed = start.elapsed();
+                self.record_subscriber(id, elapsed);
                 if let Err(e) = result {
                     log::warn!("lua: tick subscriber failed: {}", e);
                 }
             }
         }
+
+        let elapsed = dispatch_start.elapsed();
+        self.total.borrow_mut().record(elapsed);
+        log::trace!("lua: tick fan-out took {:.2} ms", ms(elapsed));
+        if elapsed > TICK_BUDGET
+            && let Some(n) = self.total_warner.borrow_mut().overrun(Instant::now())
+        {
+            log::warn!(
+                "lua: tick fan-out took {:.1} ms (budget {} ms); {} over budget since last warning",
+                ms(elapsed),
+                TICK_BUDGET.as_millis(),
+                n,
+            );
+        }
     }
+
+    /// Fold one call's duration into the subscriber's stats. A
+    /// subscriber that removed itself during the call is skipped.
+    fn record_subscriber(&self, id: u64, elapsed: Duration) {
+        let mut subs = self.subscribers.borrow_mut();
+        let Some(s) = subs.iter_mut().find(|s| s.id == id) else {
+            return;
+        };
+        s.stat.record(elapsed);
+        if elapsed > TICK_BUDGET
+            && let Some(n) = s.warner.overrun(Instant::now())
+        {
+            log::warn!(
+                "lua: tick subscriber {} took {:.1} ms (budget {} ms); {} over budget since last warning",
+                s.label,
+                ms(elapsed),
+                TICK_BUDGET.as_millis(),
+                n,
+            );
+        }
+    }
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
 }
 
 #[cfg(test)]
@@ -225,5 +415,67 @@ mod tests {
         let c: i64 = lua.globals().get("c").expect("read c");
         assert_eq!(c, 1, "removed subscriber must not fire on next dispatch");
         assert!(!ticks.remove(id), "second remove returns false");
+    }
+
+    #[test]
+    fn dispatch_records_per_subscriber_cost_and_overruns() {
+        let lua = mlua::Lua::new();
+        let sleep = lua
+            .create_function(|_, ms: u64| {
+                std::thread::sleep(Duration::from_millis(ms));
+                Ok(())
+            })
+            .unwrap();
+        lua.globals().set("sleep_ms", sleep).unwrap();
+        lua.load(
+            r#"
+            function fast(_map) end
+            function slow(_map) sleep_ms(20) end
+            "#,
+        )
+        .set_name("@/x/runtime/lua/plugin/demo.lua")
+        .exec()
+        .unwrap();
+        let ticks = TickRegistry::default();
+        for name in ["fast", "slow"] {
+            let f: mlua::Function = lua.globals().get(name).unwrap();
+            ticks.subscribe(lua.clone(), lua.create_registry_value(f).unwrap());
+        }
+
+        let (mut buf, area, frame, theme) = fixture(20, 5);
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        ticks.dispatch(&mut api);
+        ticks.dispatch(&mut api);
+
+        let stats = ticks.stats();
+        let labels: Vec<&str> = stats.subscribers.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, vec!["plugin/demo.lua:2", "plugin/demo.lua:3"]);
+        let (fast, slow) = (&stats.subscribers[0].stat, &stats.subscribers[1].stat);
+        assert_eq!((fast.calls, fast.over_budget), (2, 0));
+        assert_eq!((slow.calls, slow.over_budget), (2, 2));
+        assert!(slow.last > TICK_BUDGET && slow.max >= slow.last);
+        assert_eq!(stats.total.calls, 2);
+        assert_eq!(stats.total.over_budget, 2);
+    }
+
+    #[test]
+    fn budget_warner_reports_once_per_interval_with_count() {
+        let mut w = BudgetWarner::default();
+        let t0 = Instant::now();
+        assert_eq!(w.overrun(t0), Some(1));
+        assert_eq!(w.overrun(t0 + Duration::from_secs(1)), None);
+        assert_eq!(w.overrun(t0 + Duration::from_secs(2)), None);
+        assert_eq!(w.overrun(t0 + WARN_INTERVAL), Some(3));
+    }
+
+    #[test]
+    fn removed_subscriber_drops_out_of_stats() {
+        let (lua, key) = lua_with_counter("d");
+        let ticks = TickRegistry::default();
+        let id = ticks.subscribe(lua, key);
+        assert_eq!(ticks.stats().subscribers.len(), 1);
+        ticks.remove(id);
+        assert!(ticks.stats().subscribers.is_empty());
     }
 }
