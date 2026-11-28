@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -52,8 +52,9 @@ struct Shared {
     logged: AtomicBool,
 }
 
-/// Loader handle. [`Self::request`] starts the background load;
-/// [`Self::take`] hands the tiles over once, when they're ready.
+/// Loader handle. [`Self::request`] loads a cached file in place, else
+/// starts a background fetch; [`Self::take`] hands the tiles over once,
+/// when they're ready.
 pub struct Maritime {
     shared: Arc<Shared>,
     file: Option<PathBuf>,
@@ -78,8 +79,9 @@ impl Maritime {
         self.shared.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Start loading unless a load is running, done, or failed less
-    /// than [`RETRY`] ago.
+    /// Load unless a load is running, done, or failed less than
+    /// [`RETRY`] ago. A cached file is read synchronously (~5 ms) so
+    /// the first z0–z3 frame already has the lines.
     pub fn request(&self) {
         let mut state = self.state();
         match *state {
@@ -87,12 +89,17 @@ impl Maritime {
             State::Failed(at) if at.elapsed() >= RETRY => {}
             _ => return,
         }
+        if let Some(tiles) = self.file.as_deref().and_then(cached) {
+            log::info!("maritime overlay: {} tiles", tiles.len());
+            *state = State::Ready(tiles);
+            return;
+        }
         *state = State::Loading;
         let shared = self.shared.clone();
         let file = self.file.clone();
         let wake = self.wake.clone();
         std::thread::spawn(move || {
-            let result = load(file);
+            let result = fetch(file);
             let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
             match result {
                 Ok(tiles) => {
@@ -128,15 +135,17 @@ impl Maritime {
     }
 }
 
-fn load(file: Option<PathBuf>) -> Result<Tiles, String> {
-    if let Some(path) = &file
-        && let Ok(bytes) = fs::read(path)
-    {
-        if verified(&bytes) {
-            return parse(&bytes);
-        }
+/// The tiles from the cache file, if it is there and current.
+fn cached(path: &Path) -> Option<Tiles> {
+    let bytes = fs::read(path).ok()?;
+    if !verified(&bytes) {
         log::info!("maritime overlay: {} is stale, refetching", path.display());
+        return None;
     }
+    parse(&bytes).ok()
+}
+
+fn fetch(file: Option<PathBuf>) -> Result<Tiles, String> {
     let bytes = HttpClient::with_timeout("maritime", Duration::from_secs(30))
         .map_err(|e| e.to_string())?
         .get_bytes(URL)
