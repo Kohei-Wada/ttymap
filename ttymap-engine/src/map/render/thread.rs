@@ -127,29 +127,24 @@ impl RenderHandle {
     /// (e.g. `AppEvent::FrameReady`); the engine itself stays
     /// oblivious. Returning `false` from the closure signals the
     /// consumer is gone and the thread should exit.
+    ///
+    /// `on_panic` receives the panic message if the render loop
+    /// panics. The thread is gone afterwards, so no more frames come.
     pub fn spawn(
         pipeline: RenderPipeline,
         wake_rx: cb::Receiver<()>,
         frame_sink: impl FnMut(MapFrame) -> bool + Send + 'static,
+        on_panic: impl FnOnce(String) + Send + 'static,
     ) -> Self {
         let (task_tx, task_rx) = cb::unbounded();
         let should_quit = Arc::new(AtomicBool::new(false));
         let should_quit_clone = should_quit.clone();
 
         let thread = thread::spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_loop(task_rx, wake_rx, frame_sink, should_quit_clone, pipeline);
-            }));
-            if let Err(e) = result {
-                let msg = if let Some(s) = e.downcast_ref::<String>() {
-                    s.clone()
-                } else if let Some(s) = e.downcast_ref::<&str>() {
-                    s.to_string()
-                } else {
-                    "unknown panic".to_string()
-                };
-                error!("RENDER THREAD PANICKED: {}", msg);
-            }
+            report_panic(
+                || run_loop(task_rx, wake_rx, frame_sink, should_quit_clone, pipeline),
+                on_panic,
+            );
         });
 
         RenderHandle {
@@ -186,6 +181,21 @@ impl Drop for RenderHandle {
 }
 
 // ── Internal ──────────────────────────────────────────────────────────────────
+
+fn report_panic(body: impl FnOnce(), on_panic: impl FnOnce(String)) {
+    let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) else {
+        return;
+    };
+    let msg = if let Some(s) = e.downcast_ref::<String>() {
+        s.clone()
+    } else if let Some(s) = e.downcast_ref::<&str>() {
+        s.to_string()
+    } else {
+        "unknown panic".to_string()
+    };
+    error!("RENDER THREAD PANICKED: {}", msg);
+    on_panic(msg);
+}
 
 /// What a single `RenderTask` leaves for the run loop to act on.
 /// Draw is deferred to the caller because the two callers treat it
@@ -391,5 +401,19 @@ mod tests {
             "Drop must wait for the render thread to finish (join), \
              not detach (drop the JoinHandle)"
         );
+    }
+
+    #[test]
+    fn render_panic_is_reported_with_its_message() {
+        let mut reported = None;
+        report_panic(|| panic!("boom at z14"), |msg| reported = Some(msg));
+        assert_eq!(reported.as_deref(), Some("boom at z14"));
+    }
+
+    #[test]
+    fn clean_exit_reports_nothing() {
+        let mut reported = false;
+        report_panic(|| {}, |_| reported = true);
+        assert!(!reported);
     }
 }
