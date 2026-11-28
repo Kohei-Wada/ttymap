@@ -17,31 +17,82 @@
 //! ```text
 //!   {dir}/{z}/{x}-{y}.pbf
 //! ```
+//!
+//! Writes go to a unique temp file in the same directory and are
+//! renamed into place, so a killed process or a second instance never
+//! leaves a half-written `.pbf` behind. Files that fail to decode
+//! anyway (left by older versions) are treated as misses and removed.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::decode::{self, DecodedTile};
 use super::key::TileKey;
 
-/// Read a tile's bytes from disk. `None` if the file is absent or
+fn tile_path(dir: &Path, key: &TileKey) -> PathBuf {
+    dir.join(key.z.to_string())
+        .join(format!("{}-{}.pbf", key.x, key.y))
+}
+
+/// Read a tile's raw bytes from disk. `None` if the file is absent or
 /// can't be opened — disk failures are non-fatal and fall through to
 /// the next layer.
 pub fn read_disk(dir: &Path, key: &TileKey) -> Option<Vec<u8>> {
-    fs::read(
-        dir.join(key.z.to_string())
-            .join(format!("{}-{}.pbf", key.x, key.y)),
-    )
-    .ok()
+    fs::read(tile_path(dir, key)).ok()
 }
 
-/// Write a tile's bytes to disk. Best-effort: a failure to create
-/// the per-zoom subdirectory or write the file is silently dropped
-/// (the in-memory cache will still see this tile, and the next
-/// process will just refetch from origin).
+/// Read and decode a cached tile. A file that is empty or doesn't
+/// decode is deleted and reported as a miss, so the caller refetches
+/// it instead of caching a broken tile.
+pub fn read_tile(dir: &Path, key: &TileKey) -> Option<(Vec<u8>, DecodedTile)> {
+    let path = tile_path(dir, key);
+    let bytes = fs::read(&path).ok()?;
+    match (!bytes.is_empty())
+        .then(|| decode::try_decode(&bytes))
+        .flatten()
+    {
+        Some(decoded) => Some((bytes, decoded)),
+        None => {
+            log::warn!(
+                "tile cache: dropping undecodable {} ({} bytes)",
+                path.display(),
+                bytes.len()
+            );
+            let _ = fs::remove_file(&path);
+            None
+        }
+    }
+}
+
+/// Write a tile's bytes to disk atomically (temp file + rename).
+/// Best-effort: any failure is logged and dropped (the in-memory
+/// cache still has the tile; the next process refetches it). Empty
+/// bodies are not written, so an empty file on disk is always a
+/// broken one.
 pub fn write_disk(dir: &Path, key: &TileKey, bytes: &[u8]) {
-    let tile_dir = dir.join(key.z.to_string());
-    let _ = fs::create_dir_all(&tile_dir);
-    let _ = fs::write(tile_dir.join(format!("{}-{}.pbf", key.x, key.y)), bytes);
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    if bytes.is_empty() {
+        return;
+    }
+    let path = tile_path(dir, key);
+    let Some(tile_dir) = path.parent() else {
+        return;
+    };
+    let tmp = tile_dir.join(format!(
+        ".{}-{}.pbf.{}.{}.tmp",
+        key.x,
+        key.y,
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = fs::create_dir_all(tile_dir)
+        .and_then(|()| fs::write(&tmp, bytes))
+        .and_then(|()| fs::rename(&tmp, &path));
+    if let Err(e) = result {
+        log::debug!("tile cache: write {} failed: {e}", path.display());
+        let _ = fs::remove_file(&tmp);
+    }
 }
 
 #[cfg(test)]
@@ -96,6 +147,57 @@ mod tests {
         let key = TileKey::new(8, 42, 99);
         write_disk(&dir.0, &key, b"x");
         assert!(dir.0.join("8").join("42-99.pbf").exists());
+    }
+
+    const SAMPLE: &[u8] = include_bytes!("../../../benches/fixtures/z14.pbf");
+
+    #[test]
+    fn write_leaves_no_temp_files() {
+        let dir = TempDir::new("disk-no-tmp");
+        let key = TileKey::new(6, 1, 2);
+        write_disk(&dir.0, &key, SAMPLE);
+        write_disk(&dir.0, &key, SAMPLE);
+        let names: Vec<_> = fs::read_dir(dir.0.join("6"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec!["1-2.pbf"]);
+    }
+
+    #[test]
+    fn empty_body_is_not_written() {
+        let dir = TempDir::new("disk-empty");
+        let key = TileKey::new(6, 1, 2);
+        write_disk(&dir.0, &key, b"");
+        assert!(read_disk(&dir.0, &key).is_none());
+    }
+
+    #[test]
+    fn read_tile_decodes_a_valid_file() {
+        let dir = TempDir::new("disk-valid");
+        let key = TileKey::new(14, 1, 2);
+        write_disk(&dir.0, &key, SAMPLE);
+        let (bytes, decoded) = read_tile(&dir.0, &key).expect("valid tile");
+        assert_eq!(bytes, SAMPLE);
+        assert!(!decoded.layers.is_empty());
+    }
+
+    #[test]
+    fn read_tile_drops_truncated_and_empty_files() {
+        let dir = TempDir::new("disk-broken");
+        let truncated = TileKey::new(14, 1, 1);
+        let empty = TileKey::new(14, 1, 2);
+        fs::create_dir_all(dir.0.join("14")).unwrap();
+        fs::write(tile_path(&dir.0, &truncated), &SAMPLE[..SAMPLE.len() / 2]).unwrap();
+        fs::write(tile_path(&dir.0, &empty), b"").unwrap();
+
+        for key in [&truncated, &empty] {
+            assert!(read_tile(&dir.0, key).is_none());
+            assert!(
+                !tile_path(&dir.0, key).exists(),
+                "broken file must be removed so it is refetched"
+            );
+        }
     }
 
     #[test]
