@@ -29,6 +29,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("class".into(), s("national_park")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // landuse_park
         StyleRule {
@@ -38,6 +39,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("class".into(), s("park")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // landuse_cemetery
         StyleRule {
@@ -47,6 +49,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("class".into(), s("cemetery")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // landuse_hospital
         StyleRule {
@@ -56,6 +59,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("class".into(), s("hospital")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // landuse_school
         StyleRule {
@@ -65,6 +69,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("class".into(), s("school")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // landuse_wood
         StyleRule {
@@ -74,6 +79,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("class".into(), s("wood")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // waterway (everything except river/stream/canal)
         StyleRule {
@@ -87,6 +93,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // waterway_river
         StyleRule {
@@ -96,6 +103,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("class".into(), s("river")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // waterway_stream_canal
         StyleRule {
@@ -105,6 +113,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::In("class".into(), vec![s("stream"), s("canal")]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // water
         StyleRule {
@@ -114,6 +123,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Always,
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // aeroway_fill
         StyleRule {
@@ -123,6 +133,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("$type".into(), s("Polygon")),
             min_zoom: Some(11.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // aeroway_runway
         StyleRule {
@@ -135,6 +146,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: Some(11.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // aeroway_taxiway
         StyleRule {
@@ -147,6 +159,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: Some(11.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // building
         StyleRule {
@@ -156,6 +169,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Always,
             min_zoom: Some(14.5),
             max_zoom: None,
+            label_priority: 0,
         },
         // tunnel_path_pedestrian
         StyleRule {
@@ -171,6 +185,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // tunnel_motorway_link
         StyleRule {
@@ -183,6 +198,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // tunnel_service_track
         StyleRule {
@@ -195,6 +211,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // tunnel_link
         StyleRule {
@@ -207,6 +224,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // tunnel_street
         StyleRule {
@@ -219,6 +237,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // tunnel_secondary_tertiary
         StyleRule {
@@ -231,6 +250,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // tunnel_trunk_primary
         StyleRule {
@@ -243,6 +263,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // tunnel_motorway
         StyleRule {
@@ -255,6 +276,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // tunnel_major_rail
         StyleRule {
@@ -267,6 +289,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // tunnel_major_rail_hatching
         StyleRule {
@@ -279,6 +302,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // road_path_pedestrian
         StyleRule {
@@ -294,6 +318,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // road_motorway_link
         StyleRule {
@@ -306,6 +331,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: Some(12.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // road_service_track
         StyleRule {
@@ -318,6 +344,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // road_link
         StyleRule {
@@ -330,6 +357,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: Some(13.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // road_street
         StyleRule {
@@ -345,6 +373,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // road_secondary_tertiary
         StyleRule {
@@ -357,6 +386,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // road_trunk_primary
         StyleRule {
@@ -369,6 +399,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // road_motorway
         StyleRule {
@@ -381,6 +412,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: Some(5.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // road_major_rail
         StyleRule {
@@ -393,6 +425,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // road_major_rail_hatching
         StyleRule {
@@ -405,6 +438,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // bridge_path_pedestrian
         StyleRule {
@@ -420,6 +454,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // bridge_motorway_link
         StyleRule {
@@ -432,6 +467,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // bridge_service_track
         StyleRule {
@@ -444,6 +480,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // bridge_link
         StyleRule {
@@ -456,6 +493,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // bridge_street
         StyleRule {
@@ -468,6 +506,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // bridge_secondary_tertiary
         StyleRule {
@@ -480,6 +519,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // bridge_trunk_primary
         StyleRule {
@@ -492,6 +532,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // bridge_motorway
         StyleRule {
@@ -504,6 +545,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // bridge_major_rail
         StyleRule {
@@ -516,6 +558,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // bridge_major_rail_hatching
         StyleRule {
@@ -528,6 +571,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // admin_level_4 (admin_level >= 4, non-maritime)
         StyleRule {
@@ -540,6 +584,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // admin_level_3 (admin_level == 3, non-maritime)
         StyleRule {
@@ -552,6 +597,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // admin_level_2 (national, non-disputed, non-maritime)
         StyleRule {
@@ -565,6 +611,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // admin_level_2_disputed
         StyleRule {
@@ -578,6 +625,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // admin_level_3_maritime (admin_level >= 3, maritime)
         StyleRule {
@@ -590,6 +638,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // admin_level_2_maritime
         StyleRule {
@@ -602,6 +651,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // water_label
         StyleRule {
@@ -611,6 +661,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("$type".into(), s("Point")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // poi_label_4
         StyleRule {
@@ -623,6 +674,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: Some(16.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // poi_label_3
         StyleRule {
@@ -635,6 +687,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: Some(15.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // poi_label_2
         StyleRule {
@@ -647,6 +700,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: Some(14.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // rail_station_label
         StyleRule {
@@ -656,6 +710,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Always,
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // poi_label_1
         StyleRule {
@@ -668,6 +723,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: Some(13.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // airport_label
         StyleRule {
@@ -680,6 +736,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: Some(11.0),
             max_zoom: None,
+            label_priority: 0,
         },
         // road_label
         StyleRule {
@@ -689,6 +746,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::NotEq("class".into(), s("ferry")),
             min_zoom: Some(15.5),
             max_zoom: None,
+            label_priority: 0,
         },
         // housenum_label
         StyleRule {
@@ -698,6 +756,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Always,
             min_zoom: Some(16.5),
             max_zoom: None,
+            label_priority: 0,
         },
         // place_label_other (hamlet/suburb/neighbourhood/island/islet)
         StyleRule {
@@ -716,6 +775,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // place_label_village
         StyleRule {
@@ -725,6 +785,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("type".into(), s("village")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // place_label_town
         StyleRule {
@@ -734,6 +795,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("type".into(), s("town")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // place_label_city
         StyleRule {
@@ -743,6 +805,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("type".into(), s("city")),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // marine_label_line_4 (labelrank >= 4)
         StyleRule {
@@ -755,6 +818,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // marine_label_4
         StyleRule {
@@ -767,6 +831,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // marine_label_line_3
         StyleRule {
@@ -779,6 +844,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // marine_label_point_3
         StyleRule {
@@ -791,6 +857,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // marine_label_line_2
         StyleRule {
@@ -803,6 +870,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // marine_label_point_2
         StyleRule {
@@ -815,6 +883,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // marine_label_line_1
         StyleRule {
@@ -827,6 +896,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // marine_label_point_1
         StyleRule {
@@ -839,6 +909,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             ]),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // country_label_4 (scalerank >= 4)
         StyleRule {
@@ -848,6 +919,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Gte("scalerank".into(), 4.0),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // country_label_3
         StyleRule {
@@ -857,6 +929,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("scalerank".into(), n(3.0)),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // country_label_2
         StyleRule {
@@ -866,6 +939,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("scalerank".into(), n(2.0)),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
         // country_label_1
         StyleRule {
@@ -875,6 +949,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             filter: Filter::Eq("scalerank".into(), n(1.0)),
             min_zoom: None,
             max_zoom: None,
+            label_priority: 0,
         },
     ]
 }

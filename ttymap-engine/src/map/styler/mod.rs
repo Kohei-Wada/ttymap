@@ -27,6 +27,10 @@ pub struct StyleRule {
     pub filter: Filter,
     pub min_zoom: Option<f64>,
     pub max_zoom: Option<f64>,
+    /// Labels are placed in ascending `(label_priority, rank)` order,
+    /// so a lower value wins collisions whatever the feature's own
+    /// rank, which is only comparable within one layer.
+    pub label_priority: u8,
 }
 
 pub struct Styler {
@@ -416,6 +420,52 @@ mod tests {
         let rule = styler.get_style_for("poi", &p).unwrap();
         assert_eq!(rule.color, ThemeId::Dark.palette().rail_station_label);
         assert_eq!(rule.min_zoom, None);
+    }
+
+    #[test]
+    fn openmaptiles_subway_exit_is_station_label() {
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        let p = props(&[
+            ("class", st("entrance")),
+            ("subclass", st("subway_entrance")),
+            ("rank", PropertyValue::Number(130.0)),
+        ]);
+        let rule = styler.get_style_for("poi", &p).unwrap();
+        assert_eq!(rule.color, ThemeId::Dark.palette().rail_station_label);
+        assert_eq!(rule.min_zoom, None);
+    }
+
+    #[test]
+    fn openmaptiles_label_priority_orders_across_layers() {
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        let priority = |layer: &str, class: &str, subclass: &str| {
+            let p = props(&[
+                ("class", st(class)),
+                ("subclass", st(subclass)),
+                ("rank", PropertyValue::Number(1.0)),
+                ("$type", st("Point")),
+            ]);
+            styler.get_style_for(layer, &p).unwrap().label_priority
+        };
+        let city = priority("place", "city", "");
+        let station = priority("poi", "railway", "subway");
+        let exit = priority("poi", "entrance", "subway_entrance");
+        let bus_stop = priority("poi", "bus", "bus_stop");
+        assert!(city < station);
+        assert!(station < exit);
+        assert!(exit < bus_stop);
+    }
+
+    #[test]
+    fn mapscii_labels_keep_rank_only_order() {
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
+        assert!(
+            styler
+                .rules_by_layer
+                .values()
+                .flatten()
+                .all(|r| r.label_priority == 0)
+        );
     }
 
     #[test]
