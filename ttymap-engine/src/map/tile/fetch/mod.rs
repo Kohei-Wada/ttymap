@@ -71,26 +71,23 @@ pub trait TileFetchLane: Send + Sync {
     fn is_idle(&self) -> bool;
 }
 
-/// Errors a `TileFetcher` may report. Intentionally a thin
-/// `String`-carrying type — the worker logs the message and emits an
-/// empty `Vec<u8>` on the result channel (negative cache), so we
-/// don't need fine-grained variants today.
+/// Errors a `TileFetcher` may report. The lane caches `Missing` as an
+/// empty tile and retries `Failed` with backoff, so a transient
+/// failure never sticks as a hole in the map.
 #[derive(Debug)]
-pub struct FetchError {
-    pub message: String,
-}
-
-impl FetchError {
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
-    }
+pub enum FetchError {
+    /// The source has no tile at this key (e.g. HTTP 404). Definitive.
+    Missing,
+    /// Anything else: network, server error, unresolved endpoint.
+    Failed(String),
 }
 
 impl fmt::Display for FetchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+        match self {
+            Self::Missing => f.write_str("tile not found"),
+            Self::Failed(message) => f.write_str(message),
+        }
     }
 }
 
