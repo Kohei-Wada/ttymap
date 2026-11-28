@@ -1,40 +1,42 @@
 name: Release
 
-# Tag-triggered: push `vX.Y.Z` and a GitHub Release with auto-generated
-# notes is created. Notes come from git-cliff reading Conventional
-# Commit subjects between the previous tag and this one (config in
-# cliff.toml at repo root).
+# Tag-triggered: push `vX.Y.Z` and a GitHub Release is created with
+# git-cliff notes (Conventional Commit subjects between the previous
+# tag and this one, config in cliff.toml) plus prebuilt archives and
+# a SHA256SUMS file.
+#
+# Manual run: with `tag` set, re-generates notes and re-uploads the
+# archives for that existing tag. With `tag` empty, only builds the
+# archives from the selected branch and keeps them as workflow
+# artifacts; no release is touched.
 on:
   push:
     tags: ["v*.*.*"]
-  # Manual run for re-generating notes against an existing tag.
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to release (e.g. v0.1.0)"
-        required: true
+        description: "Tag to release (e.g. v0.1.0). Empty = build-only, no release."
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+
 jobs:
   release:
+    if: ${{ github.event_name == 'push' || inputs.tag != '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.TAG }}
           # git-cliff needs the full history + all tags to compute the
           # range between the previous tag and HEAD.
           fetch-depth: 0
-
-      - name: Resolve tag
-        id: tag
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Generate release notes
         id: cliff
@@ -52,6 +54,101 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.name }}
-          name: ${{ steps.tag.outputs.name }}
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
           body_path: ${{ steps.cliff.outputs.changelog }}
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          # Cross-compiled on the arm64 runner; native-tls uses the
+          # Security framework on macOS, so no openssl to cross-build.
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-${{ matrix.target }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      # The binary has no exe-relative runtime lookup, so the archive
+      # ships `runtime/` next to it and the README tells users to
+      # point TTYMAP_RUNTIME at it or copy it into the data dir.
+      - name: Package
+        id: package
+        shell: bash
+        run: |
+          version="${TAG:-dev-${GITHUB_SHA::7}}"
+          name="ttymap-${version}-${{ matrix.target }}"
+          mkdir -p "dist/${name}"
+          cp -r runtime README.md LICENSE-MIT LICENSE-APACHE "dist/${name}/"
+          cd dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "../target/${{ matrix.target }}/release/ttymap.exe" "${name}/"
+            7z a -tzip "${name}.zip" "${name}" > /dev/null
+            echo "archive=dist/${name}.zip" >> "$GITHUB_OUTPUT"
+          else
+            cp "../target/${{ matrix.target }}/release/ttymap" "${name}/"
+            tar -czf "${name}.tar.gz" "${name}"
+            echo "archive=dist/${name}.tar.gz" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+
+  dist:
+    needs: [release, build]
+    # `release` is skipped on a build-only run; still collect the archives.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.release.result != 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Upload to GitHub Release
+        if: ${{ needs.release.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "${{ github.repository }}"
