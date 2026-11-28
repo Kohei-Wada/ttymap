@@ -48,7 +48,7 @@ impl LabelBuffer {
         let area = Self::calculate_area(text, x, y, margin.unwrap_or(self.default_margin));
         let envelope = area.envelope();
         self.tree
-            .locate_in_envelope_intersecting(&envelope)
+            .locate_in_envelope_intersecting(envelope)
             .next()
             .is_none()
     }
