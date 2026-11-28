@@ -202,11 +202,18 @@ impl DiskBudget {
         }
         let this = self.clone();
         std::thread::spawn(move || {
+            // Reset even if the pass panics, or no pass would run again.
+            struct Done<'a>(&'a AtomicBool);
+            impl Drop for Done<'_> {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::Release);
+                }
+            }
+            let _done = Done(&this.running);
             if startup {
                 remove_legacy_layout(&this.root);
             }
             evict(&this.root, this.max_bytes);
-            this.running.store(false, Ordering::Release);
         });
     }
 }
