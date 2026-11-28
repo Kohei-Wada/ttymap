@@ -147,7 +147,7 @@ userdatas:
 
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
-| `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)` |
+| `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
 | `ttymap.map`     | `:jump(lon, lat)`, `:zoom(level)`, `:zoom()` getter, `:fly_to(lon, lat, zoom)`, `:center()`    |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
@@ -578,8 +578,9 @@ sessions, TTL-bounded — default 24h), and an HTTP fetch against
 `require("ttymap.here").endpoint` (the canonical source, shared
 with the `here` plugin). Concurrent `loc.get` calls coalesce onto
 a single in-flight job; the cb fires sync on cache hit or once the
-shared response lands. Errors surface as `cb(nil, nil, "error")`
-plus a `ttymap.notify` warning. `loc.refresh(cb)` skips the TTL
+shared response lands. A failed fetch (network error, non-2xx
+status, or a response without lat/lon) fires `cb(nil, nil, "error")`
+plus a `ttymap.notify` warning, and the next `loc.get` retries. `loc.refresh(cb)` skips the TTL
 and always re-fetches; `loc.cached()` is a sync read that returns
 `nil, nil` on miss / stale and never starts a fetch.
 

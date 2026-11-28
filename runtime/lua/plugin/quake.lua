@@ -34,6 +34,7 @@ local state = {
     job = nil,
     last_fetch_sec = 0,
     initial_jump_done = false,
+    failing = false,  -- last fetch failed (warn once per streak)
 }
 
 local function parse_features(payload)
@@ -132,8 +133,16 @@ end
 -- is independent — closing the panel doesn't pause the feed.
 local function on_tick(map)
     if state.job then
-        local body = state.job:try_take()
-        if body then
+        local body, err = state.job:try_take()
+        if err then
+            state.job = nil
+            if not state.failing then
+                state.failing = true
+                ttymap.notify("quake: USGS fetch failed (" .. err
+                              .. "), retrying", { level = "warn" })
+            end
+        elseif body then
+            state.failing = false
             local payload = ttymap.json:parse(body)
             if not payload then
                 ttymap.notify("quake: USGS response unparseable",
