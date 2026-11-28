@@ -1,16 +1,16 @@
-//! `ttymap.register_palette_command(spec) -> PaletteCommandHandle`
-//! and `ttymap.register_keybind(key, fn) -> KeybindHandle` —
-//! Lua-facing handles for the two registrar-backed registration
+//! `ttymap.register_palette_command(spec)` /
+//! `ttymap.register_keybind(key, fn)` -> `RegistryRemoveHandle` —
+//! the Lua-facing handle for the two registrar-backed registration
 //! surfaces.
 //!
-//! Both handles expose a single `:remove()` method that drops the
+//! The handle exposes a single `:remove()` method that drops the
 //! matching entry from the live
 //! [`LuaRegistry`](crate::registrar::LuaRegistry). The
 //! verb matches [`super::event_handle::EventHandle::remove`] so a
 //! plugin author can dispose any registration uniformly. Idempotent
 //! — `:remove()` on an already-removed handle is a no-op.
 //!
-//! Each handle carries an `id: u64` allocated at registration call
+//! The handle carries an `id: u64` allocated at registration call
 //! site (the same id stored alongside the entry in the registry),
 //! plus a clone of the `Rc<RefCell<LuaRegistry>>` so `:remove()`
 //! can mutably borrow and find the entry by ID.
@@ -34,55 +34,30 @@ pub fn allocate_handle_id() -> u64 {
     NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Lua-facing handle returned by `ttymap.register_palette_command(...)`.
+/// Lua-facing handle returned by `ttymap.register_palette_command(...)`
+/// and `ttymap.register_keybind(...)`.
 ///
 /// `:remove()` calls
-/// [`LuaRegistry::remove_palette_entry`](crate::registrar::LuaRegistry::remove_palette_entry)
-/// — the entry is gone from the next palette open. If the palette
-/// is already on screen with the entry visible, selecting it after
-/// removal silently no-ops (the registry lookup at execute time
-/// returns `None`).
-pub struct PaletteCommandHandle {
+/// [`LuaRegistry::remove`](crate::registrar::LuaRegistry::remove).
+/// A removed palette entry is gone from the next palette open (if
+/// the palette is already on screen, selecting it silently no-ops);
+/// a removed keybind falls through to the keymap on the next
+/// keypress as if the plugin had never bound it.
+pub struct RegistryRemoveHandle {
     id: u64,
     registry: LuaRegistryHandle,
 }
 
-impl PaletteCommandHandle {
+impl RegistryRemoveHandle {
     pub fn new(id: u64, registry: LuaRegistryHandle) -> Self {
         Self { id, registry }
     }
 }
 
-impl UserData for PaletteCommandHandle {
+impl UserData for RegistryRemoveHandle {
     fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("remove", |_, this, _: ()| {
-            this.registry.borrow_mut().remove_palette_entry(this.id);
-            Ok(())
-        });
-    }
-}
-
-/// Lua-facing handle returned by `ttymap.register_keybind(...)`.
-///
-/// `:remove()` calls
-/// [`LuaRegistry::remove_activation`](crate::registrar::LuaRegistry::remove_activation)
-/// — the next keypress for that key falls through to the keymap as
-/// if the plugin had never bound it.
-pub struct KeybindHandle {
-    id: u64,
-    registry: LuaRegistryHandle,
-}
-
-impl KeybindHandle {
-    pub fn new(id: u64, registry: LuaRegistryHandle) -> Self {
-        Self { id, registry }
-    }
-}
-
-impl UserData for KeybindHandle {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method("remove", |_, this, _: ()| {
-            this.registry.borrow_mut().remove_activation(this.id);
+            this.registry.borrow_mut().remove(this.id);
             Ok(())
         });
     }
@@ -122,7 +97,7 @@ mod tests {
 
         let lua = mlua::Lua::new();
         let ud = lua
-            .create_userdata(PaletteCommandHandle::new(id, registry.clone()))
+            .create_userdata(RegistryRemoveHandle::new(id, registry.clone()))
             .unwrap();
         // Two calls in a row must not error (idempotent).
         lua.load("local h = ...; h:remove(); h:remove()")
@@ -144,7 +119,7 @@ mod tests {
 
         let lua = mlua::Lua::new();
         let ud = lua
-            .create_userdata(KeybindHandle::new(id, registry.clone()))
+            .create_userdata(RegistryRemoveHandle::new(id, registry.clone()))
             .unwrap();
         lua.load("local h = ...; h:remove(); h:remove()")
             .call::<()>(ud)

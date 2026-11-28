@@ -91,11 +91,12 @@ ttymap-lua/src/
     handle.rs           shared dispatch plumbing
     card_component.rs   LuaCardComponent: Component for a Lua spec
     palette_provider.rs LuaPaletteProvider: PaletteProvider for a spec
-    card_handle.rs      CardHandle + CloseFlag + CloseFlagWrapper
     card_parse.rs       Lua-table → CardSpec parsing helpers
-    palette_handle.rs   PaletteHandle (mirror of CardHandle)
+    ops_close_handle.rs OpsCloseHandle returned by card.open /
+                        palette.open — :close() enqueues Op::Close
     event_handle.rs     EventHandle returned by on_event / on_tick
-    registrar_handle.rs PaletteCommandHandle / KeybindHandle —
+    registrar_handle.rs RegistryRemoveHandle returned by
+                        register_palette_command / register_keybind —
                         :remove() drops the matching entry from the
                         live PluginRegistry by ID
 ```
@@ -113,13 +114,13 @@ frame; `EventBus::publish(Event::*)` drives every other event.
   `ttymap.api.card.open(spec)` call.
 - **`LuaPaletteProvider`** (`bridge/palette_provider.rs`) — same idea
   for `PaletteProvider`. Built by `from_spec`.
-- **`CardHandle`** / **`PaletteHandle`** — userdata returned to Lua
-  by `api.card.open` / `api.palette.open`. `:close()` flips a shared
-  `CloseFlag` that the host polls each frame to pop the component
-  (idempotent).
-- **`CloseFlagWrapper`** (`bridge/card_handle.rs`) — a `Component`
-  decorator that observes a `CloseFlag` from outside the inner
-  component (used for palette providers, which have no `poll`).
+- **`OpsCloseHandle`** (`bridge/ops_close_handle.rs`) — userdata
+  returned to Lua by `api.card.open` / `api.palette.open`. `:close()`
+  enqueues `Op::Close(id)` on the shared `OpsBuffer`; the App pops
+  the matching component on its next drain (idempotent).
+- **`RegistryRemoveHandle`** (`bridge/registrar_handle.rs`) — userdata
+  returned to Lua by `register_palette_command` / `register_keybind`.
+  `:remove()` drops the entry from the live registry by ID.
 - **`LuaHandle`** (`bridge/handle.rs`) — shared dispatch plumbing for
   both window and palette callback paths.
 - **`EventBus`** (`crate::event::EventBus`, `ttymap-app/src/event/bus.rs`)
@@ -137,8 +138,7 @@ frame; `EventBus::publish(Event::*)` drives every other event.
   registry of activations + palette entries that `ttymap.register_*`
   push directly into. `BaseLayer` borrows it on each keypress; the
   `:` palette-installer borrows it on each open; Lua-side
-  `KeybindHandle:remove()` / `PaletteCommandHandle:remove()`
-  mutably borrow it to drop entries by ID.
+  `RegistryRemoveHandle:remove()` mutably borrow it to drop entries by ID.
 
 ## Plugin runtime API (`ttymap` global)
 
@@ -170,11 +170,11 @@ plugin lifetime uniformly.
   event-name set. `:remove()` drops the subscriber from the bus.
 - `ttymap.api.frame.on_tick(fn) -> EventHandle` — sugar for
   `ttymap.on_event("tick", fn)`. `:remove()` drops the subscriber.
-- `ttymap.register_palette_command({ label, invoke, hint }) -> PaletteCommandHandle`
+- `ttymap.register_palette_command({ label, invoke, hint }) -> RegistryRemoveHandle`
   — adds a palette row whose `invoke` callback runs in the shared
   Lua state when selected. `:remove()` drops the entry from the
   live `PluginRegistry`; the next palette open won't list it.
-- `ttymap.register_keybind(key, callback) -> KeybindHandle` —
+- `ttymap.register_keybind(key, callback) -> RegistryRemoveHandle` —
   single-char top-level keybind. `:remove()` drops the activation
   from the live `PluginRegistry`; the next keypress for that key
   falls through to the keymap as if the plugin had never bound it.
@@ -216,10 +216,10 @@ dispatch loop continues.
 
 Called from inside callbacks (palette invoke, keybind, on_tick):
 
-- **`ttymap.api.card.open(spec) -> CardHandle`** — push a focused
+- **`ttymap.api.card.open(spec) -> OpsCloseHandle`** — push a focused
   side-panel `LuaCardComponent` onto the compositor stack. Spec
   carries `layout`, `render`, `handle_key`, `footer_hints`, `name`.
-- **`ttymap.api.palette.open(spec) -> PaletteHandle`** — push a
+- **`ttymap.api.palette.open(spec) -> OpsCloseHandle`** — push a
   palette-mode component. Spec carries `prompt`, `submit_mode`,
   `filter`, `items`, `execute`, `cancel`, `is_loading`. (No `poll` —
   async drain belongs in `on_tick`.) `cancel` fires on Esc and
