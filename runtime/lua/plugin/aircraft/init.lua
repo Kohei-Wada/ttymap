@@ -16,6 +16,7 @@ local state = {
     job            = nil, -- pending fetch
     last_fetch_sec = 0,   -- wall-clock second of last fetch start
     initial_done   = false, -- whether the first fetch after open landed
+    failing        = false, -- last fetch failed (warn once per streak)
     selected_icao  = nil, -- icao24 of the selected plane (pins selection
                           -- across refreshes; index alone points elsewhere)
     cur_col        = nil, -- last cursor cell (for hover-select movement gate)
@@ -63,8 +64,16 @@ local function on_tick(map)
     opensky.poll_auth()
     -- Drain any in-flight fetch.
     if state.job then
-        local body = state.job:try_take()
-        if body then
+        local body, err = state.job:try_take()
+        if err then
+            state.job = nil
+            if not state.failing then
+                state.failing = true
+                ttymap.notify("aircraft: OpenSky fetch failed (" .. err
+                              .. "), retrying", { level = "warn" })
+            end
+        elseif body then
+            state.failing = false
             local payload = ttymap.json:parse(body)
             if not payload then
                 -- Short-circuit so we don't follow up the warn with

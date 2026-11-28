@@ -110,8 +110,13 @@ end
 
 local function on_tick(map)
     if pending then
-        local body = pending.job and pending.job:try_take()
-        if body then
+        local body, err
+        if pending.job then body, err = pending.job:try_take() end
+        if err then
+            ttymap.notify("geohash: DJIA fetch failed (" .. err .. ")", { level = "warn" })
+            stop()
+            return
+        elseif body then
             local djia = body:match("^%s*(%d+%.%d%d)%s*$")
             if djia then
                 djia_memo[pending.djia_date] = djia

@@ -81,10 +81,10 @@ function M.poll_auth()
     if not configured() then return end
 
     if auth.job then
-        local body = auth.job:try_take()
-        if body then
+        local body, err = auth.job:try_take()
+        if body or err then
             auth.job = nil
-            local payload = ttymap.json:parse(body)
+            local payload = body and ttymap.json:parse(body)
             if payload and payload.access_token then
                 auth.token = payload.access_token
                 local ttl = tonumber(payload.expires_in) or 1800
@@ -98,7 +98,8 @@ function M.poll_auth()
                 auth.token = nil
                 auth.expires_at = os.time() + 60
                 ttymap.notify(
-                    "aircraft: OpenSky token fetch failed (check credentials)",
+                    "aircraft: OpenSky token fetch failed ("
+                        .. (err or "check credentials") .. ")",
                     { level = "warn" }
                 )
             end
