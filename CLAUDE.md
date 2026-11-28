@@ -216,7 +216,8 @@ the heavy async data state (tile cache + fetch/decode pipeline).
 See #348 for
 the full design; `docs/architecture.md` for the threads-per-process
 breakdown. `snap` is the exception — that short-lived subcommand
-keeps using `ttymap_engine::map::build` in-process.
+drives the engine in-process (`tile::build` + `RenderPipeline`, no
+render thread).
 
 1. **Parent main thread** (`ttymap-app/src/app/`): Runs the event loop — drains completed frames from the engine-reader thread (which reads them from the child's stdout), polls plugins for async work, processes keyboard/mouse/resize events via crossterm, and asks ratatui to paint. State changes flow through `App::dispatch` (the single state-mutation entry point), which speaks the `UserCommand` vocabulary defined at the crate root in `ttymap-shared/src/command.rs` (placed there so every emission site reaches it via `crate::UserCommand` without depending upward on `app/`).
 
