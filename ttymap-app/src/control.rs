@@ -8,12 +8,14 @@
 //! `{"type":"Map","args":"PanLeft"}`, `{"type":"Map","args":{"ZoomBy":1}}`,
 //! `{"type":"SetTheme","args":"Bright"}`, `{"type":"Quit"}`.
 //! Empty lines are ignored; malformed lines are logged and dropped.
+//! `Resize` / `CursorMoved` are terminal-derived and not accepted.
+//! A line over [`MAX_LINE_BYTES`] closes the connection.
 //!
 //! The socket is created with mode `0600` and removed when the
 //! [`ControlListener`] is dropped.
 
 use std::fs;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -25,6 +27,8 @@ use std::thread::{self, JoinHandle};
 use log::{info, warn};
 use ttymap_shared::UserCommand;
 use ttymap_tui::app_event::AppEvent;
+
+const MAX_LINE_BYTES: u64 = 64 * 1024;
 
 type Connections = Arc<Mutex<Vec<(UnixStream, JoinHandle<()>)>>>;
 
@@ -76,7 +80,8 @@ impl Drop for ControlListener {
         if let Some(handle) = self.accept.take() {
             let _ = handle.join();
         }
-        let connections = std::mem::take(&mut *self.connections.lock().unwrap());
+        let connections =
+            std::mem::take(&mut *self.connections.lock().unwrap_or_else(|e| e.into_inner()));
         for (stream, handle) in connections {
             let _ = stream.shutdown(std::net::Shutdown::Both);
             let _ = handle.join();
@@ -130,22 +135,33 @@ fn accept_loop(
             continue;
         };
         let tx = event_tx.clone();
-        let handle = thread::spawn(move || read_commands(stream, tx));
+        let handle = thread::spawn(move || {
+            read_commands(&stream, tx);
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        });
         let mut conns = connections.lock().unwrap();
         conns.retain(|(_, h)| !h.is_finished());
         conns.push((shutdown_handle, handle));
     }
 }
 
-fn read_commands(stream: UnixStream, event_tx: Sender<AppEvent>) {
-    for line in BufReader::new(stream).lines() {
-        let line = match line {
-            Ok(l) => l,
+fn read_commands(stream: &UnixStream, event_tx: Sender<AppEvent>) {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match (&mut reader).take(MAX_LINE_BYTES + 1).read_line(&mut line) {
+            Ok(0) => return,
+            Ok(n) if n as u64 > MAX_LINE_BYTES => {
+                warn!("control: line exceeds {MAX_LINE_BYTES} bytes, closing connection");
+                return;
+            }
+            Ok(_) => {}
             Err(e) => {
                 warn!("control: read failed: {e}");
                 return;
             }
-        };
+        }
         let Some(cmd) = parse_line(&line) else {
             continue;
         };
@@ -196,6 +212,8 @@ mod tests {
         assert_eq!(parse_line("   "), None);
         assert_eq!(parse_line("not json"), None);
         assert_eq!(parse_line(r#"{"type":"Nope"}"#), None);
+        assert_eq!(parse_line(r#"{"type":"Resize","args":[0,0]}"#), None);
+        assert_eq!(parse_line(r#"{"type":"CursorMoved","args":[1,1]}"#), None);
     }
 
     #[test]
@@ -216,6 +234,13 @@ mod tests {
             AppEvent::Command(cmd) => assert_eq!(cmd, UserCommand::Map(MapAction::PanUp)),
             other => panic!("unexpected event {other:?}"),
         }
+
+        let mut big = UnixStream::connect(&path).unwrap();
+        big.write_all(&vec![b'x'; MAX_LINE_BYTES as usize + 1])
+            .unwrap();
+        let mut sink = [0u8; 1];
+        big.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(big.read(&mut sink).unwrap(), 0);
 
         drop(listener);
         assert!(!path.exists());

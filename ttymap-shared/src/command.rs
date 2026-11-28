@@ -40,7 +40,7 @@
 //! off `UserCommand` means the focus state machine isn't coupled to
 //! the dispatch table.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use ttymap_engine::map::MapAction;
 use ttymap_engine::theme::ThemeId;
 
@@ -55,7 +55,7 @@ use ttymap_engine::theme::ThemeId;
 /// Other variants sit at the top level: each is handled directly by
 /// an `App::dispatch` arm and there is no intermediate sub-system to
 /// delegate to.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", content = "args")]
 pub enum UserCommand {
     /// Dispatch a map-state action (pan, zoom, reset, jump, ...).
@@ -72,6 +72,7 @@ pub enum UserCommand {
     /// mouse adapter on every event so the overlay cursor readout
     /// goes through dispatch like every other user-command state
     /// change.
+    #[serde(skip)]
     CursorMoved(u16, u16),
     /// Cycle focus across visible plugins. `true` = forward (Tab),
     /// `false` = backward (Shift-Tab).
@@ -79,6 +80,7 @@ pub enum UserCommand {
     /// Terminal resized — update the map viewport and the render
     /// thread's canvas dimensions. Arguments are the new terminal
     /// size in cells.
+    #[serde(skip)]
     Resize(u16, u16),
     /// Show / hide the left sidebar. Toggling re-computes the map
     /// canvas dimensions so the render pipeline allocates the right
