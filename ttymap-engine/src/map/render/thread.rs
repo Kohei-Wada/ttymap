@@ -20,13 +20,6 @@ use super::pipeline::RenderPipeline;
 use crate::map::Viewport;
 use crate::map::styler::Styler;
 
-/// Callback the render thread invokes for every completed frame.
-/// Returns `false` to signal "consumer is gone, stop the thread".
-/// The binary supplies a closure that wraps `MapFrame` into its own
-/// bus protocol (e.g. `AppEvent::FrameReady`); the engine itself
-/// stays oblivious to whatever bus the binary is using.
-pub type FrameSink = Box<dyn FnMut(MapFrame) -> bool + Send>;
-
 pub enum RenderTask {
     Draw {
         viewport: Viewport,
@@ -137,7 +130,7 @@ impl RenderHandle {
     pub fn spawn(
         pipeline: RenderPipeline,
         wake_rx: cb::Receiver<()>,
-        frame_sink: FrameSink,
+        frame_sink: impl FnMut(MapFrame) -> bool + Send + 'static,
     ) -> Self {
         let (task_tx, task_rx) = cb::unbounded();
         let should_quit = Arc::new(AtomicBool::new(false));
@@ -251,10 +244,10 @@ fn drain_tasks(
     Ok(latest_draw)
 }
 
-/// Hand a completed `MapFrame` to the [`FrameSink`] callback the
+/// Hand a completed `MapFrame` to the frame-sink callback the
 /// binary supplied. Returns `false` only when the consumer has gone
 /// (closure returned `false`) — the run loop exits.
-fn send_frame(sink: &mut FrameSink, frame: Option<MapFrame>) -> bool {
+fn send_frame(sink: &mut impl FnMut(MapFrame) -> bool, frame: Option<MapFrame>) -> bool {
     if let Some(frame) = frame
         && !sink(frame)
     {
@@ -266,7 +259,7 @@ fn send_frame(sink: &mut FrameSink, frame: Option<MapFrame>) -> bool {
 fn run_loop(
     task_rx: cb::Receiver<RenderTask>,
     wake_rx: cb::Receiver<()>,
-    mut frame_sink: FrameSink,
+    mut frame_sink: impl FnMut(MapFrame) -> bool,
     should_quit: Arc<AtomicBool>,
     mut pipeline: RenderPipeline,
 ) {

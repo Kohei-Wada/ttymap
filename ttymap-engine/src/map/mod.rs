@@ -23,8 +23,9 @@ pub use state::{MapState, MapStateOptions, Viewport};
 use std::sync::Arc;
 
 use crate::config::Config;
+use crate::map::render::frame::MapFrame;
 use crate::map::render::pipeline::RenderPipeline;
-use crate::map::render::thread::{FrameSink, RenderClient, RenderHandle};
+use crate::map::render::thread::{RenderClient, RenderHandle};
 use crate::map::styler::Styler;
 use crate::theme::ThemeId;
 
@@ -107,7 +108,7 @@ pub fn build(
     cache_dir: Option<&std::path::Path>,
     width: usize,
     height: usize,
-    frame_sink: FrameSink,
+    frame_sink: impl FnMut(MapFrame) -> bool + Send + 'static,
     theme_id: ThemeId,
 ) -> Result<(RenderHandle, MapHandle), crate::EngineError> {
     log::info!("canvas size: {}x{}", width, height);
