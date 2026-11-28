@@ -144,8 +144,7 @@ pub fn read_message<T: DeserializeOwned, R: Read>(r: &mut R) -> io::Result<T> {
 /// (EOF) or sends [`EngineCommand::Shutdown`]. Never returns.
 ///
 /// All event writes funnel through one writer thread + an mpsc
-/// channel so the render thread's [`FrameSink`](crate::map::render::thread::FrameSink)
-/// and the command loop don't contend on stdout.
+/// channel so the render thread's frame sink and the command loop don't contend on stdout.
 pub fn run_as_subprocess() -> ! {
     let stdin = io::stdin();
     let mut reader = io::BufReader::new(stdin.lock());
@@ -222,10 +221,9 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<EngineEvent>) ->
         }
     };
 
-    // Build the engine. FrameSink routes frames into the event channel.
+    // Build the engine. The frame sink routes frames into the event channel.
     let frame_tx = event_tx.clone();
-    let frame_sink: crate::map::render::thread::FrameSink =
-        Box::new(move |frame| frame_tx.send(EngineEvent::FrameReady(frame)).is_ok());
+    let frame_sink = move |frame| frame_tx.send(EngineEvent::FrameReady(frame)).is_ok();
     let (_render_handle, map) = match crate::map::build(
         &config,
         cache_dir.as_deref(),

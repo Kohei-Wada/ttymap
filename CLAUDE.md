@@ -193,7 +193,7 @@ packaging/                    reference PKGBUILD for the AUR (the published
 The single layering rule: **the engine crate does not depend on
 ratatui or crossterm**. The binary owns the event loop and all UI
 adapters; the engine produces `MapFrame`s and is driven by a
-`FrameSink` callback. Inside the binary, modules are flat peers
+frame-sink callback (`FnMut(MapFrame) -> bool`). Inside the binary, modules are flat peers
 named for what they do.
 
 ### Two-process model
