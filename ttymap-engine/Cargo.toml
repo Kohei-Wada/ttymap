@@ -11,12 +11,12 @@ repository.workspace = true
 crossbeam-channel = "0.5"
 flate2 = "1"
 prost = "0.14"
-rstar = "0.12"
+rstar = "0.14"
 earcut = "0.4"
 serde = { version = "1", features = ["derive"] }
 
 log = { version = "0.4", features = ["std"] }
-lru = "0.16"
+lru = "0.18"
 indexmap = "2.14.0"
 unicode-width = "0.2"
 reqwest = { version = "0.12", features = ["blocking", "json"] }

@@ -225,7 +225,7 @@ impl RenderPipeline {
                     );
                     let features: Vec<Feature> = tile_layer
                         .tree
-                        .locate_in_envelope_intersecting(&envelope)
+                        .locate_in_envelope_intersecting(envelope)
                         .cloned()
                         .collect();
                     if !features.is_empty() {
