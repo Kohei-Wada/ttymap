@@ -102,7 +102,7 @@ cycling — only which component receives keys first.
 **No framework-side dedup.** nvim-style: pressing an activation key
 twice produces two instances of the plugin on the stack. Plugins
 that want toggle behavior close themselves in their own
-`handle_key` (typically: capture the `CardHandle` returned by
+`handle_key` (typically: capture the `OpsCloseHandle` returned by
 `api.card.open`, and on the activation key call `:close()` and nil
 out the handle). This keeps the Rust core ignorant of plugin
 identity — the concrete-type / `dedup_tag` schemes the compositor
