@@ -596,3 +596,28 @@ fn api_palette_open_pushes_component_and_returns_handle() {
         }
     }
 }
+
+#[test]
+fn api_frame_tick_stats_lists_on_tick_subscribers() {
+    let (lua, _handles, _ops) = install_for_test();
+    lua.load(
+        r#"
+        ttymap.api.frame.on_tick(function() end)
+        local s = ttymap.api.frame.tick_stats()
+        stats_budget = s.budget_ms
+        stats_count = #s.subscribers
+        stats_label = s.subscribers[1].label
+        stats_calls = s.subscribers[1].calls
+        stats_total_calls = s.total.calls
+        "#,
+    )
+    .set_name("@/x/lua/plugin/demo.lua")
+    .exec()
+    .expect("exec");
+    let g = lua.globals();
+    assert_eq!(g.get::<f64>("stats_budget").unwrap(), 16.0);
+    assert_eq!(g.get::<i64>("stats_count").unwrap(), 1);
+    assert_eq!(g.get::<String>("stats_label").unwrap(), "plugin/demo.lua:2");
+    assert_eq!(g.get::<i64>("stats_calls").unwrap(), 0);
+    assert_eq!(g.get::<i64>("stats_total_calls").unwrap(), 0);
+}

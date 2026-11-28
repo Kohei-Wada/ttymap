@@ -232,6 +232,15 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   how to persist it.
 - **`ttymap.api.frame.on_tick(fn)`** — subscribe a per-frame callback
   receiving a `MapApi` table. Stacks across calls.
+- **`ttymap.api.frame.tick_stats() -> table`** — per-frame Lua cost.
+  `{ budget_ms, total = stat, subscribers = { stat + label, ... } }`
+  where `stat` is `{ last_ms, avg_ms, max_ms, calls, over_budget }`
+  (`avg_ms` is a moving average) and `label` is where the callback
+  was defined (`plugin/info.lua:138`). `total` covers the whole
+  tick fan-out. A subscriber or fan-out over the 16 ms budget logs a
+  warning at most once per 10 s with the overrun count; nothing is
+  killed or disabled. The bundled `info` plugin shows `total.avg_ms`
+  and, over budget, the slowest subscriber.
 
 `ttymap.notify(msg [, opts])` is a top-level function on the
 `ttymap` global (not under `ttymap.api`) — it enqueues a `notify`

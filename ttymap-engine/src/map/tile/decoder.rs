@@ -12,9 +12,10 @@
 //! per-tile decode cost — the main thread now only does
 //! `LruCache::put` on arrivals.
 //!
-//! Empty bytes (negative cache from failed fetches) bypass `decode()`
-//! and surface as `DecodedTile::empty()` so the cache still records
-//! "we tried" and doesn't keep re-enqueueing.
+//! Empty bytes (a tile the source doesn't have) bypass `decode()` and
+//! surface as `DecodedTile::empty()` so the cache records it and
+//! doesn't keep re-enqueueing. Failed fetches never arrive here; the
+//! fetch lane retries them.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc;
@@ -71,7 +72,7 @@ fn decoder_loop(
         // stalls. Surface the failure as an empty tile and a log
         // line, and keep the loop running.
         let decoded = if bytes.is_empty() {
-            // Negative cache from a failed fetch — `decode()` would
+            // A tile the source doesn't have — `decode()` would
             // also yield empty here, but skipping the call keeps the
             // hot path snappy.
             DecodedTile::empty()
