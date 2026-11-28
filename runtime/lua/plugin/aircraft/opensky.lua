@@ -98,7 +98,8 @@ function M.poll_auth()
                 auth.token = nil
                 auth.expires_at = os.time() + 60
                 ttymap.notify(
-                    "aircraft: OpenSky token fetch failed (check credentials)",
+                    "aircraft: OpenSky token fetch failed ("
+                        .. (err or "check credentials") .. ")",
                     { level = "warn" }
                 )
             end

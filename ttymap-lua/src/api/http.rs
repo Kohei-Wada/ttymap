@@ -387,6 +387,7 @@ mod tests {
             }
         });
         let cache = std::env::temp_dir().join(format!("ttymap-http-test-{port}"));
+        let _ = std::fs::remove_dir_all(&cache);
         let http = HttpClient::new("test").expect("client");
         let job = LuaJob::spawn(
             &http,
