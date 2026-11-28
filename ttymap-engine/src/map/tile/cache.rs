@@ -16,14 +16,13 @@
 //! and this fast path) share the layout in `super::disk`.
 
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
 use std::sync::mpsc;
 
 use log::debug;
 use lru::LruCache;
 
 use super::decode::DecodedTile;
-use super::disk;
+use super::disk::{self, TileDir};
 use super::fetch::{TileFetchLane, TilePriority};
 use super::key::TileKey;
 
@@ -33,7 +32,7 @@ use super::key::TileKey;
 /// frame instead of paying a poll-cycle round trip through the
 /// decoder lane.
 pub struct DiskFastPath {
-    pub cache_dir: PathBuf,
+    pub dir: TileDir,
 }
 
 pub struct TileCache {
@@ -47,6 +46,8 @@ pub struct TileCache {
     center_y: f64,
     rx: mpsc::Receiver<(TileKey, DecodedTile)>,
     disk_fast_path: Option<DiskFastPath>,
+    /// `TileDir::generation` the memory cache was filled under.
+    disk_generation: u64,
 }
 
 impl TileCache {
@@ -80,6 +81,7 @@ impl TileCache {
             center_x: 0.0,
             center_y: 0.0,
             rx,
+            disk_generation: disk_fast_path.as_ref().map_or(0, |f| f.dir.generation()),
             disk_fast_path,
         }
     }
@@ -181,13 +183,28 @@ impl TileCache {
     pub fn get_tile(&mut self, z: u32, x: i32, y: i32) -> Option<&DecodedTile> {
         let key = TileKey::new(z, x, y);
 
+        if let Some(fast) = &self.disk_fast_path
+            && fast.dir.generation() != self.disk_generation
+        {
+            // The source moved to a new build: drop the old build's
+            // tiles so the two never meet at a tile border.
+            self.disk_generation = fast.dir.generation();
+            debug!(
+                "cache: tile build changed, clearing {} tiles",
+                self.memory_cache.len()
+            );
+            self.memory_cache.clear();
+            self.memory_bytes = 0;
+        }
+
         if self.memory_cache.contains(&key) {
             debug!("cache: memory hit {}", key);
             return self.memory_cache.get(&key).map(|(t, _)| t);
         }
 
         if let Some(fast) = &self.disk_fast_path
-            && let Some((bytes, decoded)) = disk::read_tile(&fast.cache_dir, &key)
+            && let Some(dir) = fast.dir.get()
+            && let Some((bytes, decoded)) = disk::read_tile(&dir, &key)
         {
             debug!(
                 "cache: disk hit {} ({} bytes, {} layers)",
@@ -448,7 +465,7 @@ mod tests {
             4,
             usize::MAX,
             Some(DiskFastPath {
-                cache_dir: dir.clone(),
+                dir: TileDir::new(Some(dir.clone())),
             }),
         );
 
@@ -466,6 +483,32 @@ mod tests {
 
         // Cleanup
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_change_clears_memory_cache() {
+        let (tx, rx) = mpsc::channel();
+        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-a")));
+        let mut cache = TileCache::new(
+            Box::new(NoopLane),
+            rx,
+            8,
+            usize::MAX,
+            Some(DiskFastPath {
+                dir: tile_dir.clone(),
+            }),
+        );
+        let key = TileKey::new(1, 0, 0);
+        tx.send((key.clone(), DecodedTile::empty())).unwrap();
+        cache.poll_completed();
+        assert!(cache.get_tile(key.z, key.x, key.y).is_some());
+
+        assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-b")));
+
+        assert!(
+            cache.get_tile(key.z, key.x, key.y).is_none(),
+            "tiles of the previous build must not be served"
+        );
     }
 
     /// Disk miss with `disk_fast_path = Some(...)` must fall through
@@ -505,7 +548,7 @@ mod tests {
             4,
             usize::MAX,
             Some(DiskFastPath {
-                cache_dir: dir.clone(),
+                dir: TileDir::new(Some(dir.clone())),
             }),
         );
 

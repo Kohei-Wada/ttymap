@@ -97,12 +97,16 @@ pub fn build(
     };
 
     let (bytes_tx, bytes_rx) = std::sync::mpsc::channel();
-    let http = HttpFetcher::new(source, cache_dir.clone())?;
+    let tile_dir = cache_dir
+        .as_ref()
+        .map(|root| disk::TileDir::new(fetch::http::initial_tile_dir(source, root)));
+    let http = HttpFetcher::new(source, cache_dir.clone().zip(tile_dir.clone()))?;
+    http.resolve_in_background();
 
     // The lane wraps an HTTP fetcher; if disk cache is enabled, layer
     // a `DiskCachedFetcher` decorator on top so worker-side hits
     // short-circuit the network and on miss we write through.
-    let lane: Box<dyn TileFetchLane> = match cache_dir.clone() {
+    let lane: Box<dyn TileFetchLane> = match tile_dir.clone() {
         Some(dir) => Box::new(FetchLane::new(
             DiskCachedFetcher::new(http, dir),
             HTTP_WORKERS,
@@ -118,7 +122,7 @@ pub fn build(
     // LRU in the same render frame. This restores pre-refactor disk-
     // hit responsiveness; HTTP fetches still flow through the slow
     // lane below.
-    let disk_fast_path = cache_dir.map(|cache_dir| DiskFastPath { cache_dir });
+    let disk_fast_path = tile_dir.map(|dir| DiskFastPath { dir });
 
     Ok((
         TileCache::new(
