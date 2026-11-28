@@ -59,13 +59,11 @@ use ttymap_tui::theme::{ThemeId, UiTheme};
 use crate::engine_handle::EngineHandle;
 
 pub struct App {
-    /// UI-side mirror of the engine's viewport state. `dispatch`
-    /// mutates this synchronously, then forwards the same
-    /// `MapAction` to the engine via `self.map.send_action`. The
-    /// child runs the identical transitions on the same inputs, so
-    /// the two stay coherent by construction — Lua's same-tick
-    /// getters (`ttymap.map:center()` etc.) read this mirror and
-    /// never block on IPC.
+    /// The sole camera. `dispatch` mutates it synchronously and
+    /// ships the resulting `Viewport` to the engine inside each
+    /// `EngineCommand::Draw`; the engine keeps no camera state of its
+    /// own. Lua's same-tick getters (`ttymap.map:center()` etc.) read
+    /// it directly and never block on IPC.
     map_state: MapState,
     /// Pure IPC transport to the `ttymap engine-worker` subprocess.
     /// The App owns its own `MapState`; this handle just sends
