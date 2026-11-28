@@ -188,6 +188,7 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     let cache = lua.create_table()?;
     cache.set("tiles", d.engine.cache.tiles)?;
     cache.set("memory_tiles", d.engine.cache.memory_tiles)?;
+    cache.set("memory_mb", d.engine.cache.memory_mb)?;
     opt.set("cache", cache)?;
 
     let tile = lua.create_table()?;
@@ -290,6 +291,9 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
         if let Ok(v) = t.get::<usize>("memory_tiles") {
             cfg.engine.cache.memory_tiles = v;
         }
+        if let Ok(v) = t.get::<usize>("memory_mb") {
+            cfg.engine.cache.memory_mb = v;
+        }
     }
     if let Ok(t) = opt.get::<Table>("tile")
         && let Ok(v) = t.get::<String>("source")
@@ -365,6 +369,16 @@ mod tests {
     fn opt_cache_memory_tiles_overrides_default() {
         let (cfg, _) = run(r#"ttymap.opt.cache.memory_tiles = 1024"#);
         assert_eq!(cfg.engine.cache.memory_tiles, 1024);
+    }
+
+    #[test]
+    fn opt_cache_memory_mb_overrides_default() {
+        let (cfg, _) = run(r#"ttymap.opt.cache.memory_mb = 128"#);
+        assert_eq!(cfg.engine.cache.memory_mb, 128);
+        assert_eq!(
+            cfg.engine.cache.memory_tiles,
+            Config::default().engine.cache.memory_tiles
+        );
     }
 
     #[test]

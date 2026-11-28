@@ -141,6 +141,7 @@ fn bench_memory_hit(c: &mut Criterion) {
         Box::new(NoopLane),
         decoded_rx,
         4096,
+        usize::MAX,
         Some(DiskFastPath {
             cache_dir: dir.0.clone(),
         }),
@@ -169,7 +170,7 @@ fn bench_memory_hit(c: &mut Criterion) {
     // cache that owns a side-channel sender.
     let key = TileKey::new(14, 14552, 6451);
     let (seed_tx, seed_rx) = mpsc::channel();
-    let mut warm_cache = TileCache::new(Box::new(NoopLane), seed_rx, 4096, None);
+    let mut warm_cache = TileCache::new(Box::new(NoopLane), seed_rx, 4096, usize::MAX, None);
     warm_cache.set_view(139.76, 35.68, 14);
     seed_tx.send((key.clone(), decode::decode(SAMPLE))).unwrap();
     warm_cache.poll_completed();

@@ -121,7 +121,13 @@ pub fn build(
     let disk_fast_path = cache_dir.map(|cache_dir| DiskFastPath { cache_dir });
 
     Ok((
-        TileCache::new(lane, decoded_rx, config.cache.memory_tiles, disk_fast_path),
+        TileCache::new(
+            lane,
+            decoded_rx,
+            config.cache.memory_tiles,
+            config.cache.memory_mb.saturating_mul(1 << 20),
+            disk_fast_path,
+        ),
         wake_rx,
     ))
 }

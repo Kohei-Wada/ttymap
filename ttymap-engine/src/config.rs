@@ -88,6 +88,10 @@ pub struct CacheConfig {
     /// Raise further if working with very large viewports or long
     /// pan trails.
     pub memory_tiles: usize,
+    /// Upper bound on decoded tiles held in memory, in MiB. Decoded
+    /// OpenFreeMap tiles run 3–6 MiB each in dense areas (mapscii's
+    /// ~0.2 MiB), so this usually binds before `memory_tiles`.
+    pub memory_mb: usize,
 }
 
 impl Default for CacheConfig {
@@ -95,6 +99,7 @@ impl Default for CacheConfig {
         Self {
             tiles: true,
             memory_tiles: 512,
+            memory_mb: 512,
         }
     }
 }

@@ -38,7 +38,10 @@ pub struct DiskFastPath {
 
 pub struct TileCache {
     client: Box<dyn TileFetchLane>,
-    memory_cache: LruCache<TileKey, DecodedTile>,
+    /// Each entry carries its `approx_bytes`, summed in `memory_bytes`.
+    memory_cache: LruCache<TileKey, (DecodedTile, usize)>,
+    memory_bytes: usize,
+    max_bytes: usize,
     current_z: u32,
     center_x: f64,
     center_y: f64,
@@ -54,10 +57,15 @@ impl TileCache {
     /// the composition root passes a `DiskFastPath` that lets the
     /// cache short-circuit memory misses against disk on the render
     /// thread, sending the bytes straight to the decoder.
+    ///
+    /// The memory LRU holds at most `cache_size` tiles and roughly
+    /// `max_bytes` of decoded data, whichever binds first; the most
+    /// recent tile is always kept even if it alone exceeds `max_bytes`.
     pub fn new(
         client: Box<dyn TileFetchLane>,
         rx: mpsc::Receiver<(TileKey, DecodedTile)>,
         cache_size: usize,
+        max_bytes: usize,
         disk_fast_path: Option<DiskFastPath>,
     ) -> Self {
         // `cache_size` may legitimately be configured to 0 by paranoid
@@ -66,6 +74,8 @@ impl TileCache {
         TileCache {
             client,
             memory_cache: LruCache::new(capacity),
+            memory_bytes: 0,
+            max_bytes,
             current_z: 0,
             center_x: 0.0,
             center_y: 0.0,
@@ -124,11 +134,33 @@ impl TileCache {
                 debug!("poll_completed: {} ({} layers)", key, decoded.layers.len());
                 any_new = true;
             }
-            // `LruCache::put` evicts the least-recently-used entry
-            // when at capacity and treats the inserted key as MRU.
-            self.memory_cache.put(key, decoded);
+            self.insert(key, decoded);
         }
         any_new
+    }
+
+    /// Insert as MRU, then evict least-recently-used tiles until both
+    /// the count and the byte budget hold.
+    fn insert(&mut self, key: TileKey, tile: DecodedTile) {
+        let size = tile.approx_bytes();
+        // `push` hands back the replaced value for an existing key, or
+        // the LRU entry it evicted at count capacity.
+        if let Some((_, (_, old))) = self.memory_cache.push(key, (tile, size)) {
+            self.memory_bytes -= old;
+        }
+        self.memory_bytes += size;
+        while self.memory_bytes > self.max_bytes && self.memory_cache.len() > 1 {
+            let Some((evicted, (_, freed))) = self.memory_cache.pop_lru() else {
+                break;
+            };
+            self.memory_bytes -= freed;
+            debug!(
+                "cache: evicted {} ({} KiB) to stay under {} MiB",
+                evicted,
+                freed / 1024,
+                self.max_bytes >> 20
+            );
+        }
     }
 
     /// Get a tile.
@@ -151,7 +183,7 @@ impl TileCache {
 
         if self.memory_cache.contains(&key) {
             debug!("cache: memory hit {}", key);
-            return self.memory_cache.get(&key);
+            return self.memory_cache.get(&key).map(|(t, _)| t);
         }
 
         if let Some(fast) = &self.disk_fast_path
@@ -163,8 +195,8 @@ impl TileCache {
                 bytes.len(),
                 decoded.layers.len()
             );
-            self.memory_cache.put(key.clone(), decoded);
-            return self.memory_cache.get(&key);
+            self.insert(key.clone(), decoded);
+            return self.memory_cache.get(&key).map(|(t, _)| t);
         }
 
         let grid_size = crate::geo::tile_grid_size(self.current_z);
@@ -216,7 +248,7 @@ mod tests {
         // With LRU, B is evicted; A survives. With FIFO, A (oldest
         // insert) is evicted regardless of the hit.
         let (tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(Box::new(NoopLane), rx, 2, None);
+        let mut cache = TileCache::new(Box::new(NoopLane), rx, 2, usize::MAX, None);
 
         let a = TileKey::new(0, 0, 0);
         let b = TileKey::new(0, 1, 0);
@@ -237,6 +269,65 @@ mod tests {
             "recently-accessed tile A must survive when C displaces \
              the LRU entry (B), not the most-recently-touched one"
         );
+    }
+
+    fn sample_tile() -> DecodedTile {
+        super::super::decode::decode(include_bytes!("../../../benches/fixtures/z14.pbf"))
+    }
+
+    #[test]
+    fn byte_budget_evicts_lru_tiles() {
+        let size = sample_tile().approx_bytes();
+        let (tx, rx) = mpsc::channel();
+        let mut cache = TileCache::new(Box::new(NoopLane), rx, 512, size * 5 / 2, None);
+
+        let keys: Vec<_> = (0..3).map(|x| TileKey::new(14, x, 0)).collect();
+        for k in &keys {
+            tx.send((k.clone(), sample_tile())).unwrap();
+        }
+        cache.poll_completed();
+
+        assert_eq!(
+            cache.memory_cache.len(),
+            2,
+            "third tile must push out the first"
+        );
+        assert!(!cache.memory_cache.contains(&keys[0]));
+        assert_eq!(cache.memory_bytes, 2 * size);
+    }
+
+    #[test]
+    fn replacing_a_tile_does_not_double_count() {
+        let size = sample_tile().approx_bytes();
+        let (tx, rx) = mpsc::channel();
+        let mut cache = TileCache::new(Box::new(NoopLane), rx, 512, usize::MAX, None);
+        let key = TileKey::new(14, 1, 1);
+        tx.send((key.clone(), sample_tile())).unwrap();
+        tx.send((key, sample_tile())).unwrap();
+        cache.poll_completed();
+        assert_eq!(cache.memory_bytes, size);
+    }
+
+    #[test]
+    fn count_eviction_releases_bytes() {
+        let size = sample_tile().approx_bytes();
+        let (tx, rx) = mpsc::channel();
+        let mut cache = TileCache::new(Box::new(NoopLane), rx, 2, usize::MAX, None);
+        for x in 0..5 {
+            tx.send((TileKey::new(14, x, 0), sample_tile())).unwrap();
+        }
+        cache.poll_completed();
+        assert_eq!(cache.memory_bytes, 2 * size);
+    }
+
+    #[test]
+    fn oversized_tile_is_still_kept() {
+        let (tx, rx) = mpsc::channel();
+        let mut cache = TileCache::new(Box::new(NoopLane), rx, 512, 1, None);
+        let key = TileKey::new(14, 1, 1);
+        tx.send((key.clone(), sample_tile())).unwrap();
+        cache.poll_completed();
+        assert!(cache.get_tile(key.z, key.x, key.y).is_some());
     }
 
     /// Proves `TileCache` drives its backend purely through the
@@ -261,7 +352,7 @@ mod tests {
         let log = Arc::new(Mutex::new(Vec::<TileKey>::new()));
         let client: Box<dyn TileFetchLane> = Box::new(RecordingLane(log.clone()));
         let (_tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(client, rx, 64, None);
+        let mut cache = TileCache::new(client, rx, 64, usize::MAX, None);
 
         cache.get_tile(3, 1, 2);
         cache.get_tile(3, 5, 6);
@@ -293,7 +384,7 @@ mod tests {
         let calls = Arc::new(Mutex::new(0usize));
         let client: Box<dyn TileFetchLane> = Box::new(CountingLane(calls.clone()));
         let (tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(client, rx, 4, None);
+        let mut cache = TileCache::new(client, rx, 4, usize::MAX, None);
 
         let key = TileKey::new(2, 1, 1);
         tx.send((key.clone(), DecodedTile::empty())).unwrap();
@@ -355,6 +446,7 @@ mod tests {
             client,
             decoded_rx,
             4,
+            usize::MAX,
             Some(DiskFastPath {
                 cache_dir: dir.clone(),
             }),
@@ -411,6 +503,7 @@ mod tests {
             client,
             decoded_rx,
             4,
+            usize::MAX,
             Some(DiskFastPath {
                 cache_dir: dir.clone(),
             }),
