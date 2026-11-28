@@ -22,14 +22,19 @@
 //! renamed into place, so a killed process or a second instance never
 //! leaves a half-written `.pbf` behind. Files that fail to decode
 //! anyway (left by older versions) are treated as misses and removed.
+//!
+//! [`DiskBudget`] caps the whole cache root: least-recently-used tiles
+//! (by mtime, bumped on read) are deleted off the hot path.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::{Duration, SystemTime};
 
 use super::decode::{self, DecodedTile};
 use super::key::TileKey;
+use super::source::TileSource;
 
 /// The directory the disk cache currently reads and writes. Fixed for
 /// a fixed-template source; for a TileJSON source it names the build
@@ -95,7 +100,10 @@ pub fn read_tile(dir: &Path, key: &TileKey) -> Option<(Vec<u8>, DecodedTile)> {
         .then(|| decode::try_decode(&bytes))
         .flatten()
     {
-        Some(decoded) => Some((bytes, decoded)),
+        Some(decoded) => {
+            touch(&path);
+            Some((bytes, decoded))
+        }
         None => {
             log::warn!(
                 "tile cache: dropping undecodable {} ({} bytes)",
@@ -136,6 +144,171 @@ pub fn write_disk(dir: &Path, key: &TileKey, bytes: &[u8]) {
         log::debug!("tile cache: write {} failed: {e}", path.display());
         let _ = fs::remove_file(&tmp);
     }
+}
+
+/// A read bumps the mtime only when it is older than this, so eviction
+/// sees recency without a metadata write on every hit.
+const TOUCH_AFTER: Duration = Duration::from_secs(3600);
+/// Temp files older than this are leftovers of a killed writer.
+const STALE_TMP: Duration = Duration::from_secs(600);
+/// Writes between two background budget checks.
+const CHECK_EVERY: u64 = 256;
+
+fn touch(path: &Path) {
+    let old = fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > TOUCH_AFTER));
+    if old {
+        let _ = fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.set_modified(SystemTime::now()));
+    }
+}
+
+/// Size cap for everything under the cache root, enforced on a
+/// background thread at startup and every [`CHECK_EVERY`] writes.
+pub struct DiskBudget {
+    root: PathBuf,
+    max_bytes: u64,
+    writes: AtomicU64,
+    running: AtomicBool,
+}
+
+impl DiskBudget {
+    pub fn new(root: PathBuf, max_bytes: u64) -> Arc<Self> {
+        Arc::new(Self {
+            root,
+            max_bytes,
+            writes: AtomicU64::new(0),
+            running: AtomicBool::new(false),
+        })
+    }
+
+    /// Startup pass: drop the pre-#443 layout, then enforce the cap.
+    pub fn start(self: &Arc<Self>) {
+        self.spawn(true);
+    }
+
+    pub fn note_write(self: &Arc<Self>) {
+        if self.writes.fetch_add(1, Ordering::Relaxed) % CHECK_EVERY == CHECK_EVERY - 1 {
+            self.spawn(false);
+        }
+    }
+
+    fn spawn(self: &Arc<Self>, startup: bool) {
+        if self.running.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let this = self.clone();
+        std::thread::spawn(move || {
+            if startup {
+                remove_legacy_layout(&this.root);
+            }
+            evict(&this.root, this.max_bytes);
+            this.running.store(false, Ordering::Release);
+        });
+    }
+}
+
+/// Before #443 tiles lived in `{root}/{z}/` with no source directory.
+/// Those can't be attributed to a source; delete them.
+pub fn remove_legacy_layout(root: &Path) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let legacy = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if legacy && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let path = entry.path();
+            let (files, bytes) = tree_size(&path);
+            match fs::remove_dir_all(&path) {
+                Ok(()) => log::info!(
+                    "tile cache: removed legacy {} ({files} files, {} KiB)",
+                    path.display(),
+                    bytes / 1024
+                ),
+                Err(e) => log::warn!("tile cache: removing legacy {} failed: {e}", path.display()),
+            }
+        }
+    }
+}
+
+fn tree_size(dir: &Path) -> (usize, u64) {
+    let mut files = Vec::new();
+    walk(dir, &mut files);
+    (files.len(), files.iter().map(|f| f.1).sum())
+}
+
+/// Every regular file under `dir` as `(path, len, mtime)`. Symlinks
+/// are not followed.
+fn walk(dir: &Path, out: &mut Vec<(PathBuf, u64, SystemTime)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(t) = entry.file_type() else { continue };
+        if t.is_dir() {
+            walk(&entry.path(), out);
+        } else if t.is_file()
+            && let Ok(m) = entry.metadata()
+        {
+            out.push((
+                entry.path(),
+                m.len(),
+                m.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            ));
+        }
+    }
+}
+
+/// Delete stale temp files, then the least-recently-used tiles until
+/// the `.pbf` files of all sources under the cache `root` total at
+/// most 90% of `max_bytes` (headroom so the next check isn't due right
+/// away). Other directories under `root` are not touched. Returns the
+/// number of tiles and bytes deleted.
+pub fn evict(root: &Path, max_bytes: u64) -> (usize, u64) {
+    let mut files = Vec::new();
+    for source in TileSource::ALL {
+        walk(&root.join(source.name()), &mut files);
+    }
+    let now = SystemTime::now();
+    let mut tiles = Vec::new();
+    for (path, len, mtime) in files {
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("pbf") => tiles.push((path, len, mtime)),
+            Some("tmp") if now.duration_since(mtime).is_ok_and(|age| age > STALE_TMP) => {
+                let _ = fs::remove_file(&path);
+            }
+            _ => {}
+        }
+    }
+    let mut total: u64 = tiles.iter().map(|t| t.1).sum();
+    if total <= max_bytes {
+        return (0, 0);
+    }
+    let target = max_bytes / 10 * 9;
+    tiles.sort_by_key(|t| t.2);
+    let (mut n, mut freed) = (0, 0);
+    for (path, len, _) in tiles {
+        if total <= target {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total -= len;
+            freed += len;
+            n += 1;
+        }
+    }
+    log::info!(
+        "tile cache: evicted {n} tiles ({} MiB) to stay under {} MiB",
+        freed >> 20,
+        max_bytes >> 20
+    );
+    (n, freed)
 }
 
 #[cfg(test)]
@@ -241,6 +414,132 @@ mod tests {
                 "broken file must be removed so it is refetched"
             );
         }
+    }
+
+    fn plant(path: &Path, len: usize, age: Duration) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![1u8; len]).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - age)
+            .unwrap();
+    }
+
+    #[test]
+    fn evict_deletes_oldest_tiles_down_to_90_percent() {
+        let root = TempDir::new("disk-evict");
+        let hour = Duration::from_secs(3600);
+        for i in 0..10u32 {
+            let p = root.0.join("openfreemap/b1/14").join(format!("{i}-0.pbf"));
+            plant(&p, 1000, hour * (10 - i));
+        }
+        plant(&root.0.join("mapscii/3/0-0.pbf"), 1000, hour * 20);
+        plant(&root.0.join("lua-http/x.pbf"), 50_000, hour * 30);
+
+        let (n, freed) = evict(&root.0, 8000);
+
+        // 11 tiles = 11000 B over an 8000 B cap: delete down to 7200.
+        assert_eq!((n, freed), (4, 4000));
+        assert!(
+            !root.0.join("mapscii/3/0-0.pbf").exists(),
+            "oldest goes first"
+        );
+        for i in 0..3 {
+            assert!(!root.0.join(format!("openfreemap/b1/14/{i}-0.pbf")).exists());
+        }
+        assert!(root.0.join("openfreemap/b1/14/3-0.pbf").exists());
+        assert!(
+            root.0.join("lua-http/x.pbf").exists(),
+            "non-tile dirs are left alone"
+        );
+    }
+
+    #[test]
+    fn evict_under_budget_deletes_nothing_but_stale_temp_files() {
+        let root = TempDir::new("disk-evict-tmp");
+        let dir = root.0.join("openfreemap/b1/14");
+        plant(&dir.join("1-1.pbf"), 10, Duration::ZERO);
+        plant(&dir.join(".1-2.pbf.1.0.tmp"), 10, STALE_TMP * 2);
+        plant(&dir.join(".1-3.pbf.1.1.tmp"), 10, Duration::ZERO);
+
+        assert_eq!(evict(&root.0, 1 << 20), (0, 0));
+        assert!(dir.join("1-1.pbf").exists());
+        assert!(!dir.join(".1-2.pbf.1.0.tmp").exists());
+        assert!(
+            dir.join(".1-3.pbf.1.1.tmp").exists(),
+            "a live write is not touched"
+        );
+    }
+
+    #[test]
+    fn every_256th_write_enforces_the_budget() {
+        let root = TempDir::new("disk-budget");
+        for i in 0..4 {
+            plant(
+                &root.0.join(format!("mapscii/3/{i}-0.pbf")),
+                1000,
+                Duration::from_secs(i),
+            );
+        }
+        let budget = DiskBudget::new(root.0.clone(), 2000);
+        for _ in 0..CHECK_EVERY - 1 {
+            budget.note_write();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(tree_size(&root.0).0, 4, "no pass before the 256th write");
+
+        budget.note_write();
+        let deadline = SystemTime::now() + Duration::from_secs(5);
+        while tree_size(&root.0).1 > 1800 {
+            assert!(SystemTime::now() < deadline, "budget pass must run");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn legacy_layout_is_removed_and_sources_are_kept() {
+        let root = TempDir::new("disk-legacy");
+        plant(&root.0.join("12/1-1.pbf"), 10, Duration::ZERO);
+        plant(&root.0.join("3/0-0.pbf"), 10, Duration::ZERO);
+        plant(
+            &root.0.join("openfreemap/b1/12/1-1.pbf"),
+            10,
+            Duration::ZERO,
+        );
+        plant(&root.0.join("mapscii/12/1-1.pbf"), 10, Duration::ZERO);
+
+        remove_legacy_layout(&root.0);
+
+        assert!(!root.0.join("12").exists());
+        assert!(!root.0.join("3").exists());
+        assert!(root.0.join("openfreemap/b1/12/1-1.pbf").exists());
+        assert!(root.0.join("mapscii/12/1-1.pbf").exists());
+    }
+
+    #[test]
+    fn read_tile_refreshes_an_old_mtime() {
+        let dir = TempDir::new("disk-touch");
+        let key = TileKey::new(14, 1, 2);
+        write_disk(&dir.0, &key, SAMPLE);
+        let path = tile_path(&dir.0, &key);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - TOUCH_AFTER * 2)
+            .unwrap();
+
+        read_tile(&dir.0, &key).unwrap();
+
+        let age = fs::metadata(&path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap();
+        assert!(age < TOUCH_AFTER, "a read must count as a use for eviction");
     }
 
     #[test]

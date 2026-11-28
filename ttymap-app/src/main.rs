@@ -18,7 +18,7 @@ use ttymap_tui::input::thread::InputHandle;
         User plugins:   ~/.config/ttymap/lua/plugin/  (activate via `require \"plugin.<name>\"` in init.lua)\n\
         Bundled runtime: ~/.local/share/ttymap/lua/\n\
         Log file:       ~/.local/state/ttymap/ttymap.log\n\
-        Tile cache:     ~/.cache/ttymap/",
+        Tile cache:     ~/.cache/ttymap/  (capped by ttymap.opt.cache.disk_mb, default 512 MiB)",
     version
 )]
 struct Cli {
