@@ -138,6 +138,14 @@ pub fn read_message<T: DeserializeOwned, R: Read>(r: &mut R) -> io::Result<T> {
 // Worker entry
 // ---------------------------------------------------------------------------
 
+/// What the worker's stdout writer thread is asked to do. `Exit` lets
+/// a thread end the process only after every event queued before it
+/// has reached the parent.
+enum Outbound {
+    Event(EngineEvent),
+    Exit(i32),
+}
+
 /// Worker-role entry point. Reads `EngineCommand`s from stdin and
 /// emits `EngineEvent`s on stdout until the parent closes the pipe
 /// (EOF) or sends [`EngineCommand::Shutdown`]. Never returns.
@@ -148,7 +156,7 @@ pub fn run_as_subprocess() -> ! {
     let stdin = io::stdin();
     let mut reader = io::BufReader::new(stdin.lock());
 
-    let (event_tx, event_rx) = mpsc::channel::<EngineEvent>();
+    let (event_tx, event_rx) = mpsc::channel::<Outbound>();
 
     // Writer-thread spawn failure (resource exhaustion / ulimit) is
     // unrecoverable from inside the worker — we can't send an
@@ -176,11 +184,19 @@ pub fn run_as_subprocess() -> ! {
 }
 
 /// Drain `EngineEvent`s to stdout. Exits when the channel closes
-/// (no more senders) or stdout breaks (parent dropped its end).
-fn writer_loop(rx: mpsc::Receiver<EngineEvent>) {
+/// (no more senders) or stdout breaks (parent dropped its end);
+/// ends the process on [`Outbound::Exit`].
+fn writer_loop(rx: mpsc::Receiver<Outbound>) {
     let stdout = io::stdout();
     let mut writer = io::BufWriter::new(stdout.lock());
-    while let Ok(ev) = rx.recv() {
+    while let Ok(out) = rx.recv() {
+        let ev = match out {
+            Outbound::Event(ev) => ev,
+            Outbound::Exit(code) => {
+                let _ = writer.flush();
+                std::process::exit(code);
+            }
+        };
         if write_message(&mut writer, &ev).is_err() {
             return;
         }
@@ -197,7 +213,7 @@ fn writer_loop(rx: mpsc::Receiver<EngineEvent>) {
 
 /// Main command-dispatch loop. Returns the exit code when the engine
 /// fails to start; once it is running, exits the process itself.
-fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<EngineEvent>) -> i32 {
+fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i32 {
     // Init handshake. First message must be Init (or Shutdown for a
     // bare-bones spawn-and-exit smoke test).
     let cmd: EngineCommand = match read_message(reader) {
@@ -214,35 +230,52 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<EngineEvent>) ->
         } => (config, cache_dir, width, height, theme),
         EngineCommand::Shutdown => return 0,
         _ => {
-            let _ = event_tx.send(EngineEvent::Error(
+            let _ = event_tx.send(Outbound::Event(EngineEvent::Error(
                 "first command must be Init or Shutdown".into(),
-            ));
+            )));
             return 1;
         }
     };
 
     // Build the engine. The frame sink routes frames into the event channel.
     let frame_tx = event_tx.clone();
-    let frame_sink = move |frame| frame_tx.send(EngineEvent::FrameReady(frame)).is_ok();
+    let frame_sink = move |frame| {
+        frame_tx
+            .send(Outbound::Event(EngineEvent::FrameReady(frame)))
+            .is_ok()
+    };
+    // A panicked render thread produces no more frames. Report it and
+    // exit, so the parent shows the error and its reader's EOF raises
+    // `EngineDied`, whose recovery is `RestartEngine` (#446).
+    let panic_tx = event_tx.clone();
+    let on_panic = move |msg: String| {
+        let _ = panic_tx.send(Outbound::Event(EngineEvent::Error(format!(
+            "render thread panicked: {msg}"
+        ))));
+        let _ = panic_tx.send(Outbound::Exit(101));
+    };
     let (_render_handle, map) = match crate::map::build(
         &config,
         cache_dir.as_deref(),
         width,
         height,
         frame_sink,
+        on_panic,
         theme,
     ) {
         Ok(pair) => pair,
         Err(e) => {
-            let _ = event_tx.send(EngineEvent::Error(format!("engine build failed: {e}")));
+            let _ = event_tx.send(Outbound::Event(EngineEvent::Error(format!(
+                "engine build failed: {e}"
+            ))));
             return 1;
         }
     };
 
     if event_tx
-        .send(EngineEvent::Ready {
+        .send(Outbound::Event(EngineEvent::Ready {
             attribution: map.attribution.clone(),
-        })
+        }))
         .is_err()
     {
         return 1;

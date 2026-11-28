@@ -112,6 +112,7 @@ pub fn build(
     width: usize,
     height: usize,
     frame_sink: impl FnMut(MapFrame) -> bool + Send + 'static,
+    on_panic: impl FnOnce(String) + Send + 'static,
     theme_id: ThemeId,
 ) -> Result<(RenderHandle, MapHandle), crate::EngineError> {
     log::info!("canvas size: {}x{}", width, height);
@@ -129,7 +130,7 @@ pub fn build(
         width,
         height,
     );
-    let render_handle = RenderHandle::spawn(pipeline, wake_rx, frame_sink);
+    let render_handle = RenderHandle::spawn(pipeline, wake_rx, frame_sink, on_panic);
     let render_client = render_handle.client();
 
     Ok((
