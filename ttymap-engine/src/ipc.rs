@@ -68,9 +68,8 @@ pub enum EngineCommand {
         viewport: Viewport,
         overlays: Vec<UserPolyline>,
     },
-    /// Cooperative shutdown. The child drops engine handles (which
-    /// joins the render thread via `Drop`) and exits. EOF on stdin
-    /// is treated the same way.
+    /// Cooperative shutdown. The child exits at once, abandoning any
+    /// in-flight frame. EOF on stdin is treated the same way.
     Shutdown,
 }
 
@@ -196,7 +195,8 @@ fn writer_loop(rx: mpsc::Receiver<EngineEvent>) {
     let _ = writer.flush();
 }
 
-/// Main command-dispatch loop. Returns the process exit code.
+/// Main command-dispatch loop. Returns the exit code when the engine
+/// fails to start; once it is running, exits the process itself.
 fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<EngineEvent>) -> i32 {
     // Init handshake. First message must be Init (or Shutdown for a
     // bare-bones spawn-and-exit smoke test).
@@ -271,11 +271,10 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<EngineEvent>) ->
             EngineCommand::Shutdown => break,
         }
     }
-    // Drop `map` first (releases RenderClient → render thread can exit
-    // when its `_render_handle` is dropped at end of scope below).
-    drop(map);
-    drop(_render_handle);
-    0
+    // Exit without dropping `_render_handle`: its `Drop` joins the
+    // render thread, which only sees the shutdown between frames, so a
+    // slow frame would hold the parent's teardown hostage (#445).
+    std::process::exit(0)
 }
 
 #[cfg(test)]
