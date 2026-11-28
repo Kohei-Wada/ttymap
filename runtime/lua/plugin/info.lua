@@ -121,6 +121,22 @@ local function tick_speed(lat, lon)
     state.speed_anchor_sec = now
 end
 
+-- Moving-average Lua tick cost from the previous frames. Over budget,
+-- name the slowest subscriber so the culprit is visible without logs.
+local function tick_cost_line()
+    local stats = ttymap.api.frame.tick_stats()
+    local total = stats.total.avg_ms
+    if total <= stats.budget_ms then
+        return string.format(" lua: %.1f ms ", total), "accent"
+    end
+    local worst
+    for _, sub in ipairs(stats.subscribers) do
+        if not worst or sub.avg_ms > worst.avg_ms then worst = sub end
+    end
+    return string.format(" lua: %.1f ms > %d ms, slowest %s %.1f ms ",
+        total, stats.budget_ms, worst.label, worst.avg_ms), "accent_alt"
+end
+
 local function refresh(lat, lon)
     -- Always-running plugin; only kick a new fetch when the throttle
     -- window has elapsed and no other request is in flight.
@@ -160,6 +176,7 @@ ttymap.api.frame.on_tick(function(map)
     --   row  4     motion    (speed + bearing)
     --   rows 6-7   environment (solar time / place name)
     --   row  9     relation  (distance from user's home)
+    --   row  11    cost      (Lua tick time, slowest plugin when over budget)
     map:text_anchored("top-right", 0,
         string.format(" center: %.3f, %.3f ", lat, lon), "accent")
 
@@ -203,4 +220,6 @@ ttymap.api.frame.on_tick(function(map)
         from_here_line = " from here: unknown "
     end
     map:text_anchored("top-right", 9, from_here_line, "accent")
+
+    map:text_anchored("top-right", 11, tick_cost_line())
 end)

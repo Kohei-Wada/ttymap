@@ -77,9 +77,8 @@ pub struct DecodedTile {
 }
 
 impl DecodedTile {
-    /// A `DecodedTile` with no layers — used as the negative-cache
-    /// sentinel for failed fetches and as the result for genuinely
-    /// empty tile bodies.
+    /// A `DecodedTile` with no layers — the result for a tile the
+    /// source doesn't have and for genuinely empty tile bodies.
     pub fn empty() -> Self {
         Self {
             layers: HashMap::new(),
