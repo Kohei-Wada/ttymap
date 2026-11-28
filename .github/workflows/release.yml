@@ -120,7 +120,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
+          name: archive-${{ matrix.target }}
           path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
 
@@ -132,6 +132,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          # Only the per-target archives, not a `dist` artifact left by an
+          # earlier attempt of this run.
+          pattern: archive-*
           path: dist
           merge-multiple: true
 
@@ -146,6 +149,7 @@ jobs:
           name: dist
           path: dist/*
           if-no-files-found: error
+          overwrite: true
 
       - name: Upload to GitHub Release
         if: ${{ needs.release.result == 'success' }}
