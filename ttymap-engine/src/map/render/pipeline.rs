@@ -11,7 +11,8 @@ use super::renderer::{LayerData, Renderer, TileData};
 use super::view::{VisibleTile, visible_tiles};
 use crate::map::Viewport;
 use crate::map::styler::Styler;
-use crate::map::tile::{Feature, TileCache};
+use crate::map::tile::decode::TileLayer;
+use crate::map::tile::{Feature, TileCache, TileKey, maritime};
 
 pub struct RenderPipeline {
     tile_cache: TileCache,
@@ -190,47 +191,45 @@ impl RenderPipeline {
 
     /// Collect features from tile cache for visible tiles.
     /// Bridge between tile subsystem and renderer.
+    ///
+    /// At z0–z3 the maritime overlay's `boundary` features join the
+    /// tile's own, as a second `boundary` layer right after it.
     fn collect_tile_data(&mut self, visible: &[VisibleTile], zoom: f64) -> Vec<TileData> {
         let draw_order = self.renderer.draw_order(zoom);
         let width = self.renderer.width();
         let height = self.renderer.height();
         let mut result = Vec::new();
 
+        if visible.iter().any(|v| v.z <= maritime::MAX_Z) {
+            self.tile_cache.request_maritime();
+        }
+
         for vis in visible {
-            let decoded = match self.tile_cache.get_tile(vis.z, vis.x, vis.y) {
-                Some(t) => t,
-                None => {
-                    result.push(TileData {
-                        vis: vis.clone(),
-                        layers: Vec::new(),
-                    });
-                    continue;
-                }
+            let key = TileKey::new(vis.z, vis.x, vis.y);
+            if self.tile_cache.get_tile(vis.z, vis.x, vis.y).is_none() {
+                result.push(TileData {
+                    vis: vis.clone(),
+                    layers: Vec::new(),
+                });
+                continue;
+            }
+            let Some(decoded) = self.tile_cache.peek_tile(&key) else {
+                continue;
             };
 
-            let tile_size = vis.size;
             let mut layers: Vec<LayerData> = Vec::new();
-
             for layer_name in draw_order {
-                let name = layer_name.to_string();
-                if let Some(tile_layer) = decoded.layers.get(&name) {
-                    let extent = tile_layer.extent as f64;
-                    let scale = extent / tile_size;
-                    let envelope = AABB::from_corners(
-                        [-vis.pos_x * scale, -vis.pos_y * scale],
-                        [
-                            (width as f64 - vis.pos_x) * scale,
-                            (height as f64 - vis.pos_y) * scale,
-                        ],
-                    );
-                    let features: Vec<Feature> = tile_layer
-                        .tree
-                        .locate_in_envelope_intersecting(envelope)
-                        .cloned()
-                        .collect();
+                let sources = [
+                    decoded.layers.get(*layer_name),
+                    (*layer_name == "boundary")
+                        .then(|| self.tile_cache.maritime_layer(&key))
+                        .flatten(),
+                ];
+                for tile_layer in sources.into_iter().flatten() {
+                    let features = query(tile_layer, vis, width, height);
                     if !features.is_empty() {
                         layers.push(LayerData {
-                            name,
+                            name: layer_name.to_string(),
                             extent: tile_layer.extent,
                             features,
                         });
@@ -246,4 +245,21 @@ impl RenderPipeline {
 
         result
     }
+}
+
+/// Features of `layer` intersecting the canvas.
+fn query(layer: &TileLayer, vis: &VisibleTile, width: usize, height: usize) -> Vec<Feature> {
+    let scale = layer.extent as f64 / vis.size;
+    let envelope = AABB::from_corners(
+        [-vis.pos_x * scale, -vis.pos_y * scale],
+        [
+            (width as f64 - vis.pos_x) * scale,
+            (height as f64 - vis.pos_y) * scale,
+        ],
+    );
+    layer
+        .tree
+        .locate_in_envelope_intersecting(envelope)
+        .cloned()
+        .collect()
 }

@@ -47,15 +47,29 @@ pub fn spawn_decoder(
     cb::Receiver<()>,
     thread::JoinHandle<()>,
 ) {
-    let (decoded_tx, decoded_rx) = mpsc::channel();
     // Bounded(1): a single pending wake is enough — multiple back-
     // to-back arrivals coalesce into a single render-thread wake-up.
     // The render thread drains all decoded tiles on the next
     // `poll_completed`, so missing wake pings don't lose data, only
     // batch them.
     let (wake_tx, wake_rx) = cb::bounded::<()>(1);
-    let handle = thread::spawn(move || decoder_loop(bytes_rx, decoded_tx, wake_tx));
+    let (decoded_rx, handle) = spawn_decoder_with_wake(bytes_rx, wake_tx);
     (decoded_rx, wake_rx, handle)
+}
+
+/// [`spawn_decoder`] pinging a caller-owned wake channel, so other
+/// producers (the maritime overlay loader) can wake the same render
+/// loop.
+pub fn spawn_decoder_with_wake(
+    bytes_rx: mpsc::Receiver<(TileKey, Vec<u8>)>,
+    wake_tx: cb::Sender<()>,
+) -> (
+    mpsc::Receiver<(TileKey, DecodedTile)>,
+    thread::JoinHandle<()>,
+) {
+    let (decoded_tx, decoded_rx) = mpsc::channel();
+    let handle = thread::spawn(move || decoder_loop(bytes_rx, decoded_tx, wake_tx));
+    (decoded_rx, handle)
 }
 
 fn decoder_loop(

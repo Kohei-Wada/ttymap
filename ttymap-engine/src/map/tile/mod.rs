@@ -13,6 +13,7 @@
 //!   key.rs       — `TileKey` (z, x, y) universal address
 //!   property.rs  — feature property value type and accessors
 //!   source.rs    — named tile sources (endpoint + schema + attribution)
+//!   maritime.rs  — fetched z0-z3 maritime boundaries for OpenFreeMap
 //!   decode/      — pure protobuf → `DecodedTile` (geometry / tags / decompress)
 //!   decoder.rs   — relay thread: bytes → `DecodedTile`, off the render thread
 //!   cache.rs     — memory LRU + view state (orchestrator)
@@ -26,6 +27,7 @@ pub mod decoder;
 pub mod disk;
 pub mod fetch;
 pub mod key;
+pub mod maritime;
 pub mod property;
 pub mod source;
 
@@ -123,7 +125,10 @@ pub fn build(
         None => Box::new(FetchLane::new(http, HTTP_WORKERS, bytes_tx.clone())),
     };
 
-    let (decoded_rx, wake_rx, _decoder_handle) = decoder::spawn_decoder(bytes_rx);
+    let (wake_tx, wake_rx) = crossbeam_channel::bounded::<()>(1);
+    let (decoded_rx, _decoder_handle) = decoder::spawn_decoder_with_wake(bytes_rx, wake_tx.clone());
+    let maritime = (source == TileSource::OpenFreeMap)
+        .then(|| maritime::Maritime::new(cache_dir.clone(), wake_tx));
 
     // The render-thread fast path: on a memory miss the cache reads
     // and decodes the file synchronously, putting the tile into the
@@ -139,7 +144,8 @@ pub fn build(
             config.cache.memory_tiles,
             config.cache.memory_mb.saturating_mul(1 << 20),
             disk_fast_path,
-        ),
+        )
+        .with_maritime(maritime),
         wake_rx,
     ))
 }

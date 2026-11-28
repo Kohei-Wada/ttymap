@@ -21,10 +21,11 @@ use std::sync::mpsc;
 use log::debug;
 use lru::LruCache;
 
-use super::decode::DecodedTile;
+use super::decode::{DecodedTile, TileLayer};
 use super::disk::{self, TileDir};
 use super::fetch::{TileFetchLane, TilePriority};
 use super::key::TileKey;
+use super::maritime::{self, Maritime};
 
 /// The render-thread fast path for disk-resident tiles. On a
 /// memory miss the cache reads + decodes the file synchronously and
@@ -48,6 +49,8 @@ pub struct TileCache {
     disk_fast_path: Option<DiskFastPath>,
     /// `TileDir::generation` the memory cache was filled under.
     disk_generation: u64,
+    maritime: Option<Maritime>,
+    maritime_tiles: maritime::Tiles,
 }
 
 impl TileCache {
@@ -83,7 +86,32 @@ impl TileCache {
             rx,
             disk_generation: disk_fast_path.as_ref().map_or(0, |f| f.dir.generation()),
             disk_fast_path,
+            maritime: None,
+            maritime_tiles: maritime::Tiles::new(),
         }
+    }
+
+    /// Attach the low-zoom maritime overlay (OpenFreeMap only).
+    pub fn with_maritime(mut self, maritime: Option<Maritime>) -> Self {
+        self.maritime = maritime;
+        self
+    }
+
+    /// Start loading the maritime overlay if this source has one.
+    pub fn request_maritime(&self) {
+        if let Some(m) = &self.maritime {
+            m.request();
+        }
+    }
+
+    /// A memory-resident tile, without touching LRU order or fetching.
+    pub fn peek_tile(&self, key: &TileKey) -> Option<&DecodedTile> {
+        self.memory_cache.peek(key).map(|(t, _)| t)
+    }
+
+    /// The overlay's `boundary` layer for `key`, once loaded.
+    pub fn maritime_layer(&self, key: &TileKey) -> Option<&TileLayer> {
+        self.maritime_tiles.get(key)
     }
 
     /// Update view state. Reprioritizes any queued fetch entries.
@@ -112,7 +140,7 @@ impl TileCache {
     /// `true` means the queue is empty and no tiles are in-flight —
     /// there will be no more tile arrivals without a new request.
     pub fn is_fetch_idle(&self) -> bool {
-        self.client.is_idle()
+        self.client.is_idle() && !self.maritime.as_ref().is_some_and(Maritime::is_loading)
     }
 
     /// Active tile backend's attribution string (typically
@@ -130,6 +158,10 @@ impl TileCache {
     /// should redraw).
     pub fn poll_completed(&mut self) -> bool {
         let mut any_new = false;
+        if let Some(tiles) = self.maritime.as_ref().and_then(Maritime::take) {
+            self.maritime_tiles = tiles;
+            any_new = true;
+        }
         while let Ok((key, decoded)) = self.rx.try_recv() {
             let is_current = key.z.abs_diff(self.current_z) <= 1;
             if is_current {
