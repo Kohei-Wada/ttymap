@@ -1,6 +1,8 @@
 pub mod filter;
 mod schema;
 
+pub use schema::Schema;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,17 +31,21 @@ pub struct StyleRule {
 
 pub struct Styler {
     theme: ThemeId,
+    schema: Schema,
     pub(crate) rules_by_layer: HashMap<String, Vec<StyleRule>>,
     pub background_color: Option<u8>,
 }
 
 impl Styler {
-    /// Build a styler for the given theme. Pair with
-    /// [`ThemeId::palette`] to feed the same color set into the UI
-    /// layer.
-    pub fn new(theme: ThemeId) -> Self {
+    /// Build a styler for the given theme over tiles of `schema`.
+    /// Pair with [`ThemeId::palette`] to feed the same color set into
+    /// the UI layer.
+    pub fn new(theme: ThemeId, schema: Schema) -> Self {
         let p = theme.palette();
-        let rules = schema::mapscii::rules(p);
+        let rules = match schema {
+            Schema::Mapscii => schema::mapscii::rules(p),
+            Schema::OpenMapTiles => schema::openmaptiles::rules(p),
+        };
 
         let mut rules_by_layer: HashMap<String, Vec<StyleRule>> = HashMap::new();
         for rule in rules {
@@ -51,6 +57,7 @@ impl Styler {
 
         Styler {
             theme,
+            schema,
             rules_by_layer,
             background_color: Some(p.background),
         }
@@ -58,6 +65,18 @@ impl Styler {
 
     pub fn theme(&self) -> ThemeId {
         self.theme
+    }
+
+    pub fn schema(&self) -> Schema {
+        self.schema
+    }
+
+    /// Source layers in paint order for `zoom`.
+    pub fn draw_order(&self, zoom: f64) -> &'static [&'static str] {
+        match self.schema {
+            Schema::Mapscii => schema::mapscii::draw_order(zoom),
+            Schema::OpenMapTiles => schema::openmaptiles::draw_order(zoom),
+        }
     }
 
     pub fn name(&self) -> &'static str {
@@ -87,21 +106,21 @@ mod tests {
 
     #[test]
     fn test_new_dark() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         assert_eq!(styler.name(), "dark");
         assert!(styler.background_color.is_some());
     }
 
     #[test]
     fn test_new_bright() {
-        let styler = Styler::new(ThemeId::Bright);
+        let styler = Styler::new(ThemeId::Bright, Schema::Mapscii);
         assert_eq!(styler.name(), "bright");
         assert!(styler.background_color.is_some());
     }
 
     #[test]
     fn test_get_style_water() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let props = HashMap::new();
         let rule = styler.get_style_for("water", &props);
         assert!(rule.is_some());
@@ -110,7 +129,7 @@ mod tests {
 
     #[test]
     fn test_filter_match_road() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let mut props = HashMap::new();
         props.insert(
             Arc::from("class"),
@@ -126,7 +145,7 @@ mod tests {
 
     #[test]
     fn test_unknown_layer() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let props = HashMap::new();
         assert!(styler.get_style_for("nonexistent", &props).is_none());
     }
@@ -135,7 +154,7 @@ mod tests {
 
     #[test]
     fn dark_has_water_fill() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let props = HashMap::new();
         let rule = styler.get_style_for("water", &props).unwrap();
         assert_eq!(rule.style_type, StyleType::Fill);
@@ -143,7 +162,7 @@ mod tests {
 
     #[test]
     fn dark_road_motorway_matches() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let mut props = HashMap::new();
         props.insert(
             Arc::from("class"),
@@ -159,7 +178,7 @@ mod tests {
 
     #[test]
     fn dark_road_tunnel_motorway_matches() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let mut props = HashMap::new();
         props.insert("class".into(), PropertyValue::String("motorway".into()));
         props.insert("structure".into(), PropertyValue::String("tunnel".into()));
@@ -169,7 +188,7 @@ mod tests {
 
     #[test]
     fn dark_admin_level_2() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let mut props = HashMap::new();
         props.insert("admin_level".into(), PropertyValue::Number(2.0));
         props.insert("disputed".into(), PropertyValue::Number(0.0));
@@ -180,7 +199,7 @@ mod tests {
 
     #[test]
     fn dark_place_label_city() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let mut props = HashMap::new();
         props.insert("type".into(), PropertyValue::String("city".into()));
         let rule = styler.get_style_for("place_label", &props).unwrap();
@@ -189,7 +208,7 @@ mod tests {
 
     #[test]
     fn dark_aeroway_runway() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let mut props = HashMap::new();
         props.insert("$type".into(), PropertyValue::String("LineString".into()));
         props.insert("type".into(), PropertyValue::String("runway".into()));
@@ -200,7 +219,7 @@ mod tests {
 
     #[test]
     fn dark_building() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let props = HashMap::new();
         let rule = styler.get_style_for("building", &props).unwrap();
         assert_eq!(rule.style_type, StyleType::Line);
@@ -208,7 +227,7 @@ mod tests {
 
     #[test]
     fn dark_poi_label_scalerank_filter() {
-        let styler = Styler::new(ThemeId::Dark);
+        let styler = Styler::new(ThemeId::Dark, Schema::Mapscii);
         let mut props = HashMap::new();
         props.insert("$type".into(), PropertyValue::String("Point".into()));
         props.insert("scalerank".into(), PropertyValue::Number(1.0));
@@ -220,7 +239,7 @@ mod tests {
 
     #[test]
     fn bright_has_water_fill() {
-        let styler = Styler::new(ThemeId::Bright);
+        let styler = Styler::new(ThemeId::Bright, Schema::Mapscii);
         let props = HashMap::new();
         let rule = styler.get_style_for("water", &props).unwrap();
         assert_eq!(rule.style_type, StyleType::Fill);
@@ -228,7 +247,7 @@ mod tests {
 
     #[test]
     fn bright_road_motorway_matches() {
-        let styler = Styler::new(ThemeId::Bright);
+        let styler = Styler::new(ThemeId::Bright, Schema::Mapscii);
         let mut props = HashMap::new();
         props.insert(
             Arc::from("class"),
@@ -244,7 +263,7 @@ mod tests {
 
     #[test]
     fn bright_building_has_minzoom() {
-        let styler = Styler::new(ThemeId::Bright);
+        let styler = Styler::new(ThemeId::Bright, Schema::Mapscii);
         let props = HashMap::new();
         let rule = styler.get_style_for("building", &props).unwrap();
         assert_eq!(rule.min_zoom, Some(14.5));
@@ -252,7 +271,7 @@ mod tests {
 
     #[test]
     fn bright_housenum_label() {
-        let styler = Styler::new(ThemeId::Bright);
+        let styler = Styler::new(ThemeId::Bright, Schema::Mapscii);
         let props = HashMap::new();
         let rule = styler.get_style_for("housenum_label", &props).unwrap();
         assert_eq!(rule.style_type, StyleType::Symbol);
@@ -262,16 +281,16 @@ mod tests {
 
     #[test]
     fn both_presets_have_background_color() {
-        let dark = Styler::new(ThemeId::Dark);
-        let bright = Styler::new(ThemeId::Bright);
+        let dark = Styler::new(ThemeId::Dark, Schema::Mapscii);
+        let bright = Styler::new(ThemeId::Bright, Schema::Mapscii);
         assert!(dark.background_color.is_some());
         assert!(bright.background_color.is_some());
     }
 
     #[test]
     fn unknown_layer_returns_none_both_presets() {
-        let dark = Styler::new(ThemeId::Dark);
-        let bright = Styler::new(ThemeId::Bright);
+        let dark = Styler::new(ThemeId::Dark, Schema::Mapscii);
+        let bright = Styler::new(ThemeId::Bright, Schema::Mapscii);
         let props = HashMap::new();
         assert!(dark.get_style_for("nonexistent", &props).is_none());
         assert!(bright.get_style_for("nonexistent", &props).is_none());
@@ -302,7 +321,7 @@ mod tests {
         ];
 
         for theme in [ThemeId::Dark, ThemeId::Bright] {
-            let styler = Styler::new(theme);
+            let styler = Styler::new(theme, Schema::Mapscii);
             let name = theme.name();
             for layer in &layers {
                 assert!(
@@ -320,8 +339,8 @@ mod tests {
         // Structural guard: schema/theme orthogonality means every rule
         // exists in both themes. If this assertion fires, someone added a
         // theme-conditional rule path — see `docs/design.md`.
-        let dark = Styler::new(ThemeId::Dark);
-        let bright = Styler::new(ThemeId::Bright);
+        let dark = Styler::new(ThemeId::Dark, Schema::Mapscii);
+        let bright = Styler::new(ThemeId::Bright, Schema::Mapscii);
 
         let dark_layers: std::collections::BTreeSet<_> = dark.rules_by_layer.keys().collect();
         let bright_layers: std::collections::BTreeSet<_> = bright.rules_by_layer.keys().collect();
@@ -335,5 +354,84 @@ mod tests {
                 layer
             );
         }
+    }
+
+    // --- OpenMapTiles schema ---
+
+    fn props(pairs: &[(&str, PropertyValue)]) -> HashMap<Arc<str>, PropertyValue> {
+        pairs
+            .iter()
+            .map(|(k, v)| (Arc::from(*k), v.clone()))
+            .collect()
+    }
+
+    fn st(v: &str) -> PropertyValue {
+        PropertyValue::String(Arc::from(v))
+    }
+
+    #[test]
+    fn openmaptiles_draw_order_layers_have_rules() {
+        for theme in [ThemeId::Dark, ThemeId::Bright] {
+            let styler = Styler::new(theme, Schema::OpenMapTiles);
+            for zoom in [1.0, 14.0] {
+                for layer in styler.draw_order(zoom) {
+                    assert!(
+                        styler.rules_by_layer.contains_key(*layer),
+                        "openmaptiles missing rules for layer '{layer}'"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn openmaptiles_motorway_uses_motorway_colour() {
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        let p = props(&[("class", st("motorway")), ("$type", st("LineString"))]);
+        let rule = styler.get_style_for("transportation", &p).unwrap();
+        assert_eq!(rule.color, ThemeId::Dark.palette().road_motorway);
+        assert_eq!(rule.min_zoom, Some(5.0));
+    }
+
+    #[test]
+    fn openmaptiles_tunnel_beats_generic_class() {
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        let p = props(&[
+            ("class", st("motorway")),
+            ("brunnel", st("tunnel")),
+            ("$type", st("LineString")),
+        ]);
+        let rule = styler.get_style_for("transportation", &p).unwrap();
+        assert_eq!(rule.color, ThemeId::Dark.palette().tunnel_motorway);
+    }
+
+    #[test]
+    fn openmaptiles_station_poi_is_station_label() {
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        let p = props(&[
+            ("class", st("railway")),
+            ("subclass", st("station")),
+            ("rank", PropertyValue::Number(40.0)),
+        ]);
+        let rule = styler.get_style_for("poi", &p).unwrap();
+        assert_eq!(rule.color, ThemeId::Dark.palette().rail_station_label);
+        assert_eq!(rule.min_zoom, None);
+    }
+
+    #[test]
+    fn openmaptiles_state_lines_hidden_at_world_zoom() {
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        let p = props(&[
+            ("admin_level", PropertyValue::Number(4.0)),
+            ("maritime", PropertyValue::Number(0.0)),
+        ]);
+        let rule = styler.get_style_for("boundary", &p).unwrap();
+        assert_eq!(rule.min_zoom, Some(4.0));
+    }
+
+    #[test]
+    fn mapscii_layers_unstyled_under_openmaptiles() {
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        assert!(styler.get_style_for("road", &HashMap::new()).is_none());
     }
 }

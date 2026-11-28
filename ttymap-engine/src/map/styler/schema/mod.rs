@@ -1,15 +1,26 @@
 //! Per-schema rule tables.
 //!
-//! A schema (`mapscii`, future `protomaps`, …) defines what
+//! A schema (`mapscii`, `openmaptiles`, …) defines what
 //! `source_layer` names and `class` values exist in the tiles a given
 //! tile backend produces. Each schema lives in its own module and
-//! exposes a single `rules(palette) -> Vec<StyleRule>` function. The
-//! palette swap is the **theme** axis (dark / bright / …); the rule
-//! shape is owned by the schema.
+//! exposes `rules(palette) -> Vec<StyleRule>` plus its layer
+//! `draw_order(zoom)`. The palette swap is the **theme** axis
+//! (dark / bright / …); the rule shape is owned by the schema.
 //!
-//! No `Schema` enum on purpose (#46 wontfix) — schema is named via
-//! the constructor that called it (today `Styler::new` always uses
-//! mapscii). When a second schema lands, add `Styler::for_protomaps`
-//! and let the tile backend factory pick which constructor to call.
+//! The schema is never picked on its own: a
+//! [`crate::map::tile::TileSource`] names the schema its tiles use, so
+//! source and schema can't be combined into a pairing that renders
+//! nothing (#46).
 
 pub mod mapscii;
+pub mod openmaptiles;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Schema {
+    /// osm2vectortiles / Mapbox Streets v6 layer names (`road`,
+    /// `admin`, `place_label`, …), served by `mapscii.me`.
+    Mapscii,
+    /// OpenMapTiles layer names (`transportation`, `boundary`,
+    /// `place`, …), served by OpenFreeMap.
+    OpenMapTiles,
+}

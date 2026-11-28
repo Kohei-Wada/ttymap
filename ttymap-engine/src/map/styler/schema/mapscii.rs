@@ -878,3 +878,32 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
         },
     ]
 }
+
+/// Layer paint order: fills and lines first, labels last. Below z2
+/// only the world-scale layers are drawn.
+pub fn draw_order(zoom: f64) -> &'static [&'static str] {
+    if zoom < 2.0 {
+        &["admin", "water", "country_label", "marine_label"]
+    } else {
+        &[
+            "landuse",
+            "landuse_overlay",
+            "water",
+            "waterway",
+            "marine_label",
+            "aeroway",
+            "building",
+            "road",
+            "admin",
+            "country_label",
+            "state_label",
+            "water_label",
+            "place_label",
+            "rail_station_label",
+            "airport_label",
+            "poi_label",
+            "road_label",
+            "housenum_label",
+        ]
+    }
+}

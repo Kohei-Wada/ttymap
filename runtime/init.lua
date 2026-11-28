@@ -38,6 +38,11 @@ ttymap.opt.cache.tiles        = true  -- Persist decoded tiles under ~/.cache/tt
 ttymap.opt.cache.memory_tiles = 512   -- Decoded-tile LRU capacity. ~22 tiles per view.
 
 ------------------------------------------------------------
+-- ttymap.opt.tile — where map tiles come from.
+------------------------------------------------------------
+ttymap.opt.tile.source = "openfreemap" -- "openfreemap" (weekly OSM builds) | "mapscii" (mapscii.me, frozen data)
+
+------------------------------------------------------------
 -- ttymap.opt.runtime — event-loop / overlay redraw rates.
 ------------------------------------------------------------
 ttymap.opt.runtime.poll_timeout_ms   = 50   -- Main loop wake interval (20 Hz).

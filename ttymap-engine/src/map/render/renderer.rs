@@ -433,49 +433,14 @@ impl Renderer {
         }
     }
 
-    pub(super) fn draw_order(zoom: f64) -> Vec<&'static str> {
-        if zoom < 2.0 {
-            vec!["admin", "water", "country_label", "marine_label"]
-        } else {
-            vec![
-                "landuse",
-                "landuse_overlay",
-                "water",
-                "waterway",
-                "marine_label",
-                "aeroway",
-                "building",
-                "road",
-                "admin",
-                "country_label",
-                "state_label",
-                "water_label",
-                "place_label",
-                "rail_station_label",
-                "airport_label",
-                "poi_label",
-                "road_label",
-                "housenum_label",
-            ]
-        }
+    pub(super) fn draw_order(&self, zoom: f64) -> &'static [&'static str] {
+        self.styler.draw_order(zoom)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_draw_order_low_zoom() {
-        let order = Renderer::draw_order(1.5);
-        assert_eq!(order.len(), 4);
-    }
-
-    #[test]
-    fn test_draw_order_high_zoom() {
-        let order = Renderer::draw_order(5.0);
-        assert!(order.len() >= 18);
-    }
 
     // `signed_area`, `classify_polygon_groups`, and `scale_ring_into`
     // now live in `super::polygon` and `super::project`; their unit
@@ -538,7 +503,10 @@ mod tests {
             }],
         };
 
-        let styler = Arc::new(Styler::new(crate::theme::ThemeId::Dark));
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::Mapscii,
+        ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
         let frame = renderer
             .draw(
@@ -577,7 +545,10 @@ mod tests {
         // Empty tile data still produces a (background-only) frame so
         // overlays (coords / scale bar / place) keep refreshing while
         // tiles are in flight. Cf. `draw` doc comment.
-        let styler = Arc::new(Styler::new(crate::theme::ThemeId::Dark));
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::Mapscii,
+        ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 80, 40);
         assert!(
             renderer
@@ -637,7 +608,10 @@ mod tests {
         // Canvas dims are in *pixels* (braille sub-pixels), not cells —
         // 320×320 px ≈ 160×80 cells. Comfortably larger than `vis.size`
         // so the test geometry lands inside the frame.
-        let styler = Arc::new(Styler::new(crate::theme::ThemeId::Dark));
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::Mapscii,
+        ));
         let cells = |extent: u32| -> Vec<(char, u8, u8)> {
             let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 320, 320);
             let f = r
@@ -715,7 +689,10 @@ mod tests {
             }
         }
 
-        let styler = Arc::new(Styler::new(crate::theme::ThemeId::Dark));
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::Mapscii,
+        ));
         let cells = |extent: u32| -> Vec<(char, u8, u8)> {
             let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 320, 320);
             let f = r
@@ -792,7 +769,10 @@ mod tests {
         };
         let center = LonLat { lon: 0.0, lat: 0.0 };
 
-        let styler = Arc::new(Styler::new(crate::theme::ThemeId::Dark));
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::Mapscii,
+        ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
 
         const EMPTY: char = '⠀';
@@ -836,7 +816,10 @@ mod tests {
     /// whether this schema has it").
     #[test]
     fn hiding_unknown_layer_is_a_silent_no_op() {
-        let styler = Arc::new(Styler::new(crate::theme::ThemeId::Dark));
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::Mapscii,
+        ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 80, 40);
         let center = crate::geo::LonLat { lon: 0.0, lat: 0.0 };
 
@@ -872,7 +855,10 @@ mod tests {
         use crate::geo::LonLat;
         use crate::map::render::overlay::UserPolyline;
 
-        let styler = Arc::new(Styler::new(crate::theme::ThemeId::Dark));
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::Mapscii,
+        ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
         let center = LonLat { lon: 0.0, lat: 0.0 };
         let overlays = vec![UserPolyline {
@@ -959,7 +945,10 @@ mod tests {
             color: 222,
         };
 
-        let styler = Arc::new(Styler::new(crate::theme::ThemeId::Dark));
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::Mapscii,
+        ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
         let tile_only = renderer
             .draw(std::slice::from_ref(&tile), 6.0, center, &[])
@@ -1000,7 +989,10 @@ mod tests {
     fn empty_overlays_match_baseline() {
         use crate::geo::LonLat;
 
-        let styler = Arc::new(Styler::new(crate::theme::ThemeId::Dark));
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::Mapscii,
+        ));
         let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 80, 40);
         let center = LonLat { lon: 0.0, lat: 0.0 };
         let baseline = r.draw(&[], 4.0, center, &[]).expect("frame");

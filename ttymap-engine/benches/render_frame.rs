@@ -10,7 +10,7 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::render::renderer::{LayerData, Renderer, TileData};
 use ttymap_engine::map::render::view::VisibleTile;
-use ttymap_engine::map::styler::Styler;
+use ttymap_engine::map::styler::{Schema, Styler};
 use ttymap_engine::map::tile::decode;
 use ttymap_engine::theme::ThemeId;
 
@@ -46,7 +46,7 @@ fn build_tile_data(decoded: ttymap_engine::map::tile::decode::DecodedTile) -> Ve
 fn bench_render_frame(c: &mut Criterion) {
     let decoded = decode::decode(SAMPLE);
     let tile_data = build_tile_data(decoded);
-    let styler = Arc::new(Styler::new(ThemeId::Dark));
+    let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::Mapscii));
     // Typical terminal: 200×80 cells → 400×320 braille pixels.
     let mut renderer = Renderer::new(styler, "en".to_string(), 400, 320);
 
