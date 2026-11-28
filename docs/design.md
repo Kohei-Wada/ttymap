@@ -211,7 +211,7 @@ themselves (toggle behavior for re-press of the activation key),
 and plugins that legitimately wanted multiple instances (multi-card
 panels) were fighting the dedup. The Rust core now stays ignorant of
 plugin identity; toggle is a plugin-side policy decision (capture
-the `CardHandle` returned by `open`, call `:close()` on the same
+the `OpsCloseHandle` returned by `open`, call `:close()` on the same
 key). See [architecture.md](architecture.md) for the focus model.
 
 ## Cleanup via `Drop`, not manual

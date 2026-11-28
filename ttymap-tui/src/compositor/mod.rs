@@ -13,7 +13,7 @@
 //! through [`crate::lua::tick::dispatch_tick`] (called from
 //! [`crate::app::ui::draw`]) which hands the plugin a [`MapApi`] it
 //! draws into directly — tying map-side rendering to plugin
-//! lifetime is plugin-side policy (a captured `CardHandle` that's
+//! lifetime is plugin-side policy (a captured `OpsCloseHandle` that's
 //! nil while closed), not a framework hook.
 //!
 //! Plugin activation primitives ([`Activation`], [`PaletteEntry`])

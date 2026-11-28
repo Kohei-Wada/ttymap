@@ -10,16 +10,16 @@
 //! - [`handle::LuaBridgeHandle`] — shared dispatch plumbing reused by both
 //! - [`event_handle::EventHandle`] — disposable for one bus subscription
 //!   (`ttymap.on_event` / `ttymap.api.frame.on_tick`)
-//! - [`registrar_handle::PaletteCommandHandle`] /
-//!   [`registrar_handle::KeybindHandle`] — disposable shape for the
-//!   registrar-backed surfaces (today `:remove()` is a stubbed warn,
-//!   pending the live-registry refactor)
+//! - [`ops_close_handle::OpsCloseHandle`] — `:close()` for one
+//!   compositor stack entry (`ttymap.api.card.open` /
+//!   `ttymap.api.palette.open`)
+//! - [`registrar_handle::RegistryRemoveHandle`] — `:remove()` for one
+//!   registrar entry (`register_palette_command` / `register_keybind`)
 
 pub mod card_component;
-pub mod card_handle;
 pub mod card_parse;
 pub mod event_handle;
 pub mod handle;
-pub mod palette_handle;
+pub mod ops_close_handle;
 pub mod palette_provider;
 pub mod registrar_handle;

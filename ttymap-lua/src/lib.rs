@@ -66,8 +66,8 @@ pub struct LuaSubsystem {
     /// Live registry of Lua-registered activations + palette
     /// entries. Cloned into `BaseLayer` (for keypress dispatch) and
     /// the palette installer (for the `:` activation's per-open
-    /// `CommandSeed` snapshot). Lua-side `PaletteCommandHandle:remove()`
-    /// / `KeybindHandle:remove()` mutably borrow it to drop entries.
+    /// `CommandSeed` snapshot). Lua-side `RegistryRemoveHandle:remove()`
+    /// mutably borrow it to drop entries.
     pub registry: LuaRegistryHandle,
     /// `[<key> <label>]` footer hints harvested from the registry's
     /// palette entries at startup. Static for the program lifetime —

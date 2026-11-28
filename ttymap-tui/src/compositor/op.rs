@@ -41,7 +41,7 @@ pub enum Op {
         component: Box<dyn Component>,
     },
     /// Pop the component matching `id` off the compositor stack.
-    /// Emitted by `CardHandle::close` / `PaletteHandle::close`. Silent
+    /// Emitted by `OpsCloseHandle::close`. Silent
     /// no-op when `id` is not on the stack (handle closed twice, or
     /// the component already self-closed via `win.close()`).
     Close(CardId),
@@ -80,7 +80,7 @@ impl std::fmt::Debug for Op {
 ///
 /// `Rc<RefCell<...>>`: same-thread sharing across the API closures
 /// (held inside the Lua VM via captured clones), the returned handles
-/// (`CardHandle` / `PaletteHandle`), and the runtime [`LuaHandle`]
+/// (`OpsCloseHandle`), and the runtime [`LuaHandle`]
 /// (read by App). The Lua VM is single-threaded by mlua design,
 /// and the buffer never crosses threads.
 pub type OpsBuffer = Rc<RefCell<Vec<Op>>>;
