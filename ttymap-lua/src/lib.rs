@@ -826,6 +826,7 @@ mod tests {
             "geo quiz",
             "antipode",
             "autospin",
+            "geohash",
         ] {
             assert!(
                 palette.iter().any(|l| l.contains(stem)),

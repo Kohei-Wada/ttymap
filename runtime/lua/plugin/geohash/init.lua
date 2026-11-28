@@ -41,6 +41,7 @@ local function card_lines()
         }
     end
     local c = current
+    if not c then return {} end
     local lines = {
         { { text = "geohash · " .. c.date, style = "accent" } },
         { { text = string.format("graticule  %s, %s",
