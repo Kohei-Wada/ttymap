@@ -97,10 +97,14 @@ impl TileCache {
         self
     }
 
-    /// Start loading the maritime overlay if this source has one.
-    pub fn request_maritime(&self) {
+    /// Load the maritime overlay if this source has one. Tiles read
+    /// from the disk cache are available on return.
+    pub fn request_maritime(&mut self) {
         if let Some(m) = &self.maritime {
             m.request();
+            if let Some(tiles) = m.take() {
+                self.maritime_tiles = tiles;
+            }
         }
     }
 
