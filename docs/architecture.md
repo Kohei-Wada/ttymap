@@ -10,19 +10,22 @@ decisions and trade-offs see [design.md](design.md).
 The canonical source-tree layout and layering rule live in
 [../CLAUDE.md → Workspace layout / Source tree](../CLAUDE.md). In short:
 
-- The workspace has two crates: `ttymap-engine/` (headless render
-  pipeline, ratatui- and crossterm-free) and `ttymap-app/` (TUI
-  binary; produces the `ttymap` executable).
-- The single layering rule is enforced at the **crate** level: the
-  engine doesn't depend on ratatui or crossterm. Inside the binary,
-  modules are flat peers (`app/`, `cli/`, `compositor/`, `input/`,
-  `palette/`, `theme/`, `lua/`, `shared/`).
+- The workspace has seven crates in a linear dependency chain (#351):
+  `ttymap-engine` (headless render pipeline, ratatui- and
+  crossterm-free) → `ttymap-shared` (`UserCommand`, `EventBus`) →
+  `ttymap-config` → `ttymap-tui` (UI primitives) → `ttymap-lua`
+  (plugin runtime) → `ttymap-cli` (`snap`, `engine-worker`) →
+  `ttymap-app` (composition root; produces the `ttymap` executable).
+- Layering is enforced at the **crate** level: Cargo rejects
+  dependency cycles, so no crate can reach a crate above it, and the
+  engine doesn't depend on ratatui, crossterm or mlua.
+  Inside each crate, modules are flat peers named for what they do.
 - The earlier `core/` / `front/` split (issue #212 Phase 4) was
-  reverted to a flat layout — see CLAUDE.md for the rationale.
+  reverted — see CLAUDE.md for the rationale.
 
-Per-module roles are described once, in [../CLAUDE.md → Key
-modules](../CLAUDE.md). This document focuses on cross-module
-mechanics (message flow, render flow, focus, threads).
+Per-crate and per-module roles are described once, in [../CLAUDE.md →
+Workspace layout / Source tree](../CLAUDE.md). This document focuses on
+cross-module mechanics (message flow, render flow, focus, threads).
 
 ## Message flow
 
@@ -144,8 +147,9 @@ never round-tripping IPC. The engine still owns the heavy async data
 state (tile cache + fetch / decode pipeline) — the parent holds the
 camera, the engine holds the tiles.
 
-`snap` is the exception: that subcommand is short-lived and uses
-`ttymap_engine::map::build` in-process, skipping the spawn overhead.
+`snap` is the exception: that subcommand is short-lived and drives
+the engine in-process (`tile::build` + `RenderPipeline`, no render
+thread), skipping the spawn overhead.
 
 ### Threads (per process)
 

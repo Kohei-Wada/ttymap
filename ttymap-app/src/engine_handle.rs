@@ -15,8 +15,8 @@
 //! the child without any state replay: the App's next redraw carries
 //! the preserved viewport.
 //!
-//! `snap` keeps using `ttymap_engine::map::build` in-process; only
-//! the long-lived TUI takes the subprocess path. See #348 for the
+//! `snap` drives the engine in-process (tile cache + `RenderPipeline`,
+//! no render thread); only the long-lived TUI takes the subprocess path. See #348 for the
 //! full multi-process design.
 
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -218,11 +218,10 @@ impl EngineHandle {
 
     // ── Wire-format senders ─────────────────────────────────────────────
     //
-    // Each `send_*` is a thin shim around the underlying `send` —
-    // the App mutates its own `MapState` mirror first, then calls
-    // these to forward the same intent to the child. The two sides
-    // run identical transitions on identical inputs and stay
-    // coherent by construction.
+    // Each method is a thin shim around `send`. The App owns the
+    // camera and passes the `Viewport` explicitly in
+    // `request_redraw`; the rest only change engine-side render
+    // settings.
 
     pub fn send_resize(&self, width: usize, height: usize) {
         self.send(EngineCommand::Resize { width, height });
