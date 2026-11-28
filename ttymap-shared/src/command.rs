@@ -40,6 +40,7 @@
 //! off `UserCommand` means the focus state machine isn't coupled to
 //! the dispatch table.
 
+use serde::{Deserialize, Serialize};
 use ttymap_engine::map::MapAction;
 use ttymap_engine::theme::ThemeId;
 
@@ -54,7 +55,8 @@ use ttymap_engine::theme::ThemeId;
 /// Other variants sit at the top level: each is handled directly by
 /// an `App::dispatch` arm and there is no intermediate sub-system to
 /// delegate to.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "args")]
 pub enum UserCommand {
     /// Dispatch a map-state action (pan, zoom, reset, jump, ...).
     Map(MapAction),
