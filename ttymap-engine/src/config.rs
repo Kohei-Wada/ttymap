@@ -92,6 +92,9 @@ pub struct CacheConfig {
     /// OpenFreeMap tiles run 3–6 MiB each in dense areas (mapscii's
     /// ~0.2 MiB), so this usually binds before `memory_tiles`.
     pub memory_mb: usize,
+    /// Size cap for the on-disk tile cache (all sources), in MiB.
+    /// Least-recently-used tiles are deleted in the background.
+    pub disk_mb: usize,
 }
 
 impl Default for CacheConfig {
@@ -100,6 +103,7 @@ impl Default for CacheConfig {
             tiles: true,
             memory_tiles: 512,
             memory_mb: 512,
+            disk_mb: 512,
         }
     }
 }

@@ -81,6 +81,14 @@ pub fn build(
     // Each source gets its own directory so tiles of different
     // schemas never mix.
     let source = config.tile.source;
+    let budget = cache_dir.filter(|_| config.cache.tiles).map(|root| {
+        let budget = disk::DiskBudget::new(
+            root.to_path_buf(),
+            (config.cache.disk_mb as u64).saturating_mul(1 << 20),
+        );
+        budget.start();
+        budget
+    });
     let cache_dir = if config.cache.tiles {
         match cache_dir.map(|d| d.join(source.name())) {
             Some(dir) => {
@@ -108,7 +116,7 @@ pub fn build(
     // short-circuit the network and on miss we write through.
     let lane: Box<dyn TileFetchLane> = match tile_dir.clone() {
         Some(dir) => Box::new(FetchLane::new(
-            DiskCachedFetcher::new(http, dir),
+            DiskCachedFetcher::new(http, dir, budget),
             HTTP_WORKERS,
             bytes_tx.clone(),
         )),

@@ -11,18 +11,21 @@
 //! readers stay consistent because they share the helpers in
 //! `tile::disk`.
 
+use std::sync::Arc;
+
 use super::{FetchError, TileFetcher};
-use crate::map::tile::disk::{self, TileDir};
+use crate::map::tile::disk::{self, DiskBudget, TileDir};
 use crate::map::tile::key::TileKey;
 
 pub struct DiskCachedFetcher<F: TileFetcher> {
     inner: F,
     dir: TileDir,
+    budget: Option<Arc<DiskBudget>>,
 }
 
 impl<F: TileFetcher> DiskCachedFetcher<F> {
-    pub fn new(inner: F, dir: TileDir) -> Self {
-        Self { inner, dir }
+    pub fn new(inner: F, dir: TileDir, budget: Option<Arc<DiskBudget>>) -> Self {
+        Self { inner, dir, budget }
     }
 }
 
@@ -41,6 +44,9 @@ impl<F: TileFetcher> TileFetcher for DiskCachedFetcher<F> {
         // Best-effort; disk failures don't fail the fetch.
         if let Some(dir) = self.dir.get() {
             disk::write_disk(&dir, key, &bytes);
+            if let Some(budget) = &self.budget {
+                budget.note_write();
+            }
         }
         Ok(bytes)
     }
@@ -126,7 +132,7 @@ mod tests {
             calls: calls.clone(),
             attribution: "test",
         };
-        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())));
+        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())), None);
 
         let got = fetcher.fetch(&key).expect("disk hit");
         assert_eq!(got, TILE);
@@ -148,7 +154,7 @@ mod tests {
             calls: calls.clone(),
             attribution: "test",
         };
-        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())));
+        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())), None);
 
         // First call: miss → inner fetcher → write-through.
         let got = fetcher.fetch(&key).expect("inner fetch");
@@ -172,7 +178,7 @@ mod tests {
             calls: calls.clone(),
             attribution: "test",
         };
-        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())));
+        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())), None);
 
         let _ = fetcher.fetch(&key).unwrap();
         let _ = fetcher.fetch(&key).unwrap();
@@ -196,7 +202,7 @@ mod tests {
             calls: calls.clone(),
             attribution: "test",
         };
-        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())));
+        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())), None);
 
         assert_eq!(fetcher.fetch(&key).unwrap(), TILE);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -211,7 +217,7 @@ mod tests {
             calls: Arc::new(AtomicUsize::new(0)),
             attribution: "© Some Source",
         };
-        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())));
+        let fetcher = DiskCachedFetcher::new(inner, TileDir::new(Some(dir.0.clone())), None);
         assert_eq!(fetcher.attribution(), "© Some Source");
     }
 
@@ -222,6 +228,7 @@ mod tests {
         let fetcher = DiskCachedFetcher::new(
             RecordingFetcher(log.clone()),
             TileDir::new(Some(dir.0.clone())),
+            None,
         );
 
         let keys = [

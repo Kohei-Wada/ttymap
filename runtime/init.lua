@@ -37,6 +37,7 @@ ttymap.opt.render.language = "en"     -- MVT label tag suffix, e.g. "en", "ja", 
 ttymap.opt.cache.tiles        = true  -- Persist decoded tiles under ~/.cache/ttymap/
 ttymap.opt.cache.memory_tiles = 512   -- Decoded-tile LRU capacity. ~22 tiles per view.
 ttymap.opt.cache.memory_mb    = 512   -- ...and its size cap in MiB; a dense OpenFreeMap tile decodes to 3-6 MiB.
+ttymap.opt.cache.disk_mb      = 512   -- Size cap of ~/.cache/ttymap/ tiles in MiB; least-recently-used go first.
 
 ------------------------------------------------------------
 -- ttymap.opt.tile — where map tiles come from.
