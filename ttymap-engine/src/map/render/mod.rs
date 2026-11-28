@@ -32,7 +32,7 @@ pub fn borderless_canvas_size(cols: u16, rows: u16) -> (usize, usize) {
 pub fn canvas_size(cols: u16, rows: u16) -> (usize, usize) {
     let inner_cols = cols.saturating_sub(2) as usize;
     let inner_rows = rows.saturating_sub(3) as usize; // 2 border + 1 footer
-    let width = (inner_cols / 2) * 4;
+    let width = inner_cols * 2;
     let height = inner_rows * 4;
     (width.max(4), height.max(4))
 }
@@ -49,5 +49,10 @@ mod tests {
     #[test]
     fn framed_canvas_reserves_border_and_footer() {
         assert_eq!(canvas_size(80, 24), (156, 84));
+    }
+
+    #[test]
+    fn framed_canvas_fills_odd_inner_width() {
+        assert_eq!(canvas_size(81, 24), (158, 84));
     }
 }
