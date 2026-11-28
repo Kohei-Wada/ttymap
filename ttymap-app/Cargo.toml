@@ -37,10 +37,11 @@ ttymap-lua = { path = "../ttymap-lua", version = "0.3.1" }
 ttymap-cli = { path = "../ttymap-cli", version = "0.3.1" }
 crossterm = "0.29"
 ratatui = "0.30"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 log = { version = "0.4", features = ["std"] }
 jiff = "1"
 crossbeam-channel = "0.5"
+serde_json = "1"
 
 [dev-dependencies.cargo-husky]
 version = "1"
