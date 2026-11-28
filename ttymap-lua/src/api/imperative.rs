@@ -4,10 +4,10 @@
 //!
 //! Sub-tables installed here:
 //!
-//! - `ttymap.api.card.open(spec) -> CardHandle` — push a focused
+//! - `ttymap.api.card.open(spec) -> OpsCloseHandle` — push a focused
 //!   [`LuaCardComponent`](crate::bridge::card_component::LuaCardComponent)
 //!   onto the compositor stack.
-//! - `ttymap.api.palette.open(spec) -> PaletteHandle` — push a
+//! - `ttymap.api.palette.open(spec) -> OpsCloseHandle` — push a
 //!   palette provider (a `PaletteComponent` wrapping a
 //!   [`LuaPaletteProvider`](crate::bridge::palette_provider::LuaPaletteProvider))
 //!   onto the stack. Returning `{ switch = sub_spec }` from the
@@ -57,9 +57,11 @@ fn build_card_table(lua: &Lua, ops: OpsBuffer) -> mlua::Result<Table> {
     card_api.set(
         "open",
         lua.create_function(
-            move |lua, spec: Table| -> mlua::Result<crate::bridge::card_handle::CardHandle> {
+            move |lua,
+                  spec: Table|
+                  -> mlua::Result<crate::bridge::ops_close_handle::OpsCloseHandle> {
                 use crate::bridge::card_component::LuaCardComponent;
-                use crate::bridge::card_handle::CardHandle;
+                use crate::bridge::ops_close_handle::OpsCloseHandle;
                 use ttymap_tui::compositor::CardId;
                 // Reserve the [`CardId`] at the call site so the
                 // handle returned to Lua can target this exact
@@ -79,7 +81,7 @@ fn build_card_table(lua: &Lua, ops: OpsBuffer) -> mlua::Result<Table> {
                     id,
                     component: Box::new(component) as Box<dyn ttymap_tui::compositor::Component>,
                 });
-                Ok(CardHandle::new(id, ops.clone()))
+                Ok(OpsCloseHandle::new(id, ops.clone()))
             },
         )?,
     )?;
@@ -91,11 +93,13 @@ fn build_palette_table(lua: &Lua, ops: OpsBuffer) -> mlua::Result<Table> {
     palette_api.set(
         "open",
         lua.create_function(
-            move |lua, spec: Table| -> mlua::Result<crate::bridge::palette_handle::PaletteHandle> {
-                use crate::bridge::palette_handle::PaletteHandle;
+            move |lua,
+                  spec: Table|
+                  -> mlua::Result<crate::bridge::ops_close_handle::OpsCloseHandle> {
+                use crate::bridge::ops_close_handle::OpsCloseHandle;
                 use crate::bridge::palette_provider::LuaPaletteProvider;
                 use ttymap_tui::compositor::CardId;
-                // Reserve the id up-front so the returned [`PaletteHandle`]
+                // Reserve the id up-front so the returned [`OpsCloseHandle`]
                 // can target this exact PaletteComponent for close.
                 let id = CardId::next();
                 // Build the provider on the **same** Lua VM that ran
@@ -110,7 +114,7 @@ fn build_palette_table(lua: &Lua, ops: OpsBuffer) -> mlua::Result<Table> {
                     id,
                     component: Box::new(palette) as Box<dyn ttymap_tui::compositor::Component>,
                 });
-                Ok(PaletteHandle::new(id, ops.clone()))
+                Ok(OpsCloseHandle::new(id, ops.clone()))
             },
         )?,
     )?;

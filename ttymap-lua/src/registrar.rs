@@ -4,7 +4,7 @@
 //! Lua scripts call `ttymap.register_keybind(key, fn)` /
 //! `ttymap.register_palette_command(spec)` and each call pushes
 //! directly into [`LuaRegistry`] paired with a monotonic handle
-//! ID. The Lua-facing handle (`KeybindHandle` / `PaletteCommandHandle`)
+//! ID. The Lua-facing handle (`RegistryRemoveHandle`)
 //! exposes `:remove()` which finds and drops the entry by that ID.
 //! The host has no notion of "plugin" — that's purely a Lua-side
 //! organisational unit (a `.lua` file's worth of `register_*` calls).
@@ -15,7 +15,7 @@
 //!   dispatch
 //! - The `:` palette installer borrows it on each open to build a
 //!   fresh `CommandSeed` snapshot
-//! - `PaletteCommandHandle:remove()` / `KeybindHandle:remove()` from
+//! - `RegistryRemoveHandle:remove()` from
 //!   Lua mutably borrow it to drop the matching entry by ID
 //!
 //! `LuaRegistry` stays alive for the program's lifetime, owned
@@ -64,20 +64,15 @@ impl LuaRegistry {
         self.palette_entries.push((id, e));
     }
 
-    /// Drop the activation registered with `id`. Returns true if a
-    /// matching entry was found.
-    pub fn remove_activation(&mut self, id: u64) -> bool {
-        let before = self.activations.len();
+    /// Drop the activation or palette entry registered with `id`.
+    /// Returns true if a matching entry was found. Handle IDs come
+    /// from one process-global counter, so an id names at most one
+    /// entry across both lists.
+    pub fn remove(&mut self, id: u64) -> bool {
+        let before = self.activations.len() + self.palette_entries.len();
         self.activations.retain(|(i, _)| *i != id);
-        before != self.activations.len()
-    }
-
-    /// Drop the palette entry registered with `id`. Returns true if
-    /// a matching entry was found.
-    pub fn remove_palette_entry(&mut self, id: u64) -> bool {
-        let before = self.palette_entries.len();
         self.palette_entries.retain(|(i, _)| *i != id);
-        before != self.palette_entries.len()
+        before != self.activations.len() + self.palette_entries.len()
     }
 
     /// Find the first activation matching `(code, modifiers)`.
@@ -190,7 +185,7 @@ mod tests {
         r.add_activation(8, fake_activation('b'));
         assert_eq!(r.activation_count(), 2);
 
-        assert!(r.remove_activation(7));
+        assert!(r.remove(7));
         assert_eq!(r.activation_count(), 1);
         assert!(
             r.find_activation(KeyCode::Char('a'), KeyModifiers::NONE)
@@ -201,8 +196,8 @@ mod tests {
                 .is_some()
         );
 
-        assert!(!r.remove_activation(7), "second remove returns false");
-        assert!(!r.remove_activation(999), "missing id returns false");
+        assert!(!r.remove(7), "second remove returns false");
+        assert!(!r.remove(999), "missing id returns false");
     }
 
     #[test]
@@ -212,7 +207,7 @@ mod tests {
         r.add_palette_entry(12, fake_palette_entry("beta"));
         assert_eq!(r.palette_entry_count(), 2);
 
-        assert!(r.remove_palette_entry(11));
+        assert!(r.remove(11));
         assert!(r.palette_entry(11).is_none());
         assert_eq!(r.palette_entry(12).map(|e| e.label.as_str()), Some("beta"));
     }

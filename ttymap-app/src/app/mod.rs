@@ -132,7 +132,7 @@ impl App {
         // object — today backed by the Lua-side registry through
         // `LuaActivationIndex`, but the compositor itself stays
         // unaware that Lua is the source. Plugin
-        // `KeybindHandle:remove()` updates are visible on the next
+        // `RegistryRemoveHandle:remove()` updates are visible on the next
         // keypress because the wrapper holds a clone of the same
         // `LuaRegistryHandle`. Built-in activations (today: just `:`
         // for the palette) are kept in their own Vec so plugins

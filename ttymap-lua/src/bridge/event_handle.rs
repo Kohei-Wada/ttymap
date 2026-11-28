@@ -15,10 +15,10 @@
 //! from any clone. Cleared to a no-op closure after the first call
 //! to short-circuit follow-up borrows on a stale registry.
 //!
-//! Distinct type from [`super::card_handle::CardHandle`] /
-//! [`super::palette_handle::PaletteHandle`] because the receptacle
-//! and verb differ — the latter close compositor stack entries
-//! (`Op::Close`), this one removes a subscription. Same pattern,
+//! Distinct type from [`super::ops_close_handle::OpsCloseHandle`]
+//! because the receptacle and verb differ — the latter closes
+//! compositor stack entries (`Op::Close`), this one removes a
+//! subscription. Same pattern,
 //! intentionally different identity so `:remove()` vs `:close()`
 //! reads naturally to plugin authors.
 //!

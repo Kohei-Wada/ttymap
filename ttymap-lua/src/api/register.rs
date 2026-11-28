@@ -22,7 +22,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use mlua::{Lua, Table};
 
 use crate::bridge::event_handle::EventHandle;
-use crate::bridge::registrar_handle::{KeybindHandle, PaletteCommandHandle, allocate_handle_id};
+use crate::bridge::registrar_handle::{RegistryRemoveHandle, allocate_handle_id};
 use crate::host::{HelpEntry, LuaHostShared};
 use crate::registrar::LuaRegistryHandle;
 use crate::tick::TickRegistry;
@@ -73,7 +73,7 @@ fn install_register_palette_command(
     ttymap.set(
         "register_palette_command",
         lua.create_function(
-            move |lua, spec: Table| -> mlua::Result<PaletteCommandHandle> {
+            move |lua, spec: Table| -> mlua::Result<RegistryRemoveHandle> {
                 let label: String = spec.get("label").map_err(|_| {
                     mlua::Error::external("ttymap.register_palette_command: spec.label is required")
                 })?;
@@ -105,7 +105,7 @@ fn install_register_palette_command(
                         spawn: factory,
                     },
                 );
-                Ok(PaletteCommandHandle::new(id, registry.clone()))
+                Ok(RegistryRemoveHandle::new(id, registry.clone()))
             },
         )?,
     )
@@ -119,7 +119,9 @@ fn install_register_keybind(
     ttymap.set(
         "register_keybind",
         lua.create_function(
-            move |lua, (key, callback): (String, mlua::Function)| -> mlua::Result<KeybindHandle> {
+            move |lua,
+                  (key, callback): (String, mlua::Function)|
+                  -> mlua::Result<RegistryRemoveHandle> {
                 let Some(c) = key.chars().next() else {
                     return Err(mlua::Error::external(
                         "ttymap.register_keybind: key must be a non-empty string",
@@ -137,7 +139,7 @@ fn install_register_keybind(
                         spawn: factory,
                     },
                 );
-                Ok(KeybindHandle::new(id, registry.clone()))
+                Ok(RegistryRemoveHandle::new(id, registry.clone()))
             },
         )?,
     )
