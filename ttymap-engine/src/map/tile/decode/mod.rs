@@ -84,6 +84,28 @@ impl DecodedTile {
             layers: HashMap::new(),
         }
     }
+
+    /// Rough heap footprint, used to bound the memory cache by bytes.
+    /// Counts each feature's struct, R-tree slot, geometry and
+    /// property map; within a few percent of the allocator's view.
+    pub fn approx_bytes(&self) -> usize {
+        const FEATURE: usize = 2 * std::mem::size_of::<Feature>();
+        const ARC_VEC: usize = 16 + std::mem::size_of::<Vec<()>>();
+        const PROPERTY: usize =
+            std::mem::size_of::<(Arc<str>, PropertyValue)>() + std::mem::size_of::<u64>();
+        let features: usize = self
+            .layers
+            .values()
+            .flat_map(|l| l.tree.iter())
+            .map(|f| {
+                let rings = f.points.capacity() * std::mem::size_of::<Vec<TilePoint>>();
+                let points: usize = f.points.iter().map(Vec::capacity).sum::<usize>()
+                    * std::mem::size_of::<TilePoint>();
+                FEATURE + 2 * ARC_VEC + rings + points + f.properties.capacity() * PROPERTY
+            })
+            .sum();
+        std::mem::size_of::<Self>() + features
+    }
 }
 
 // ── Bounds calculator ──────────────────────────────────────────────────────────
