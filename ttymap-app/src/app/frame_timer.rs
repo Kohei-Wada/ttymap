@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::AppEvent;
 
@@ -72,5 +72,127 @@ fn run_loop(event_tx: mpsc::Sender<AppEvent>, interval: Duration, should_quit: A
             // App has dropped the receiver — teardown.
             return;
         }
+    }
+}
+
+/// Decides when the main loop may paint (and so fire the Lua `tick`).
+///
+/// Without a cap the loop paints once per event, and every
+/// `FrameReady` is an event: a plugin that moves the camera from
+/// `on_tick` (autospin) closes the loop tick → Draw → FrameReady →
+/// tick and runs it as fast as the engine renders (#343). So paints
+/// are spaced by `min_interval`, and while a requested map frame is
+/// on its way the paint waits for it (up to `max_frame_wait`) rather
+/// than spending the budget on the stale frame.
+pub struct PaintPacer {
+    min_interval: Duration,
+    max_frame_wait: Duration,
+    last_paint: Option<Instant>,
+    awaiting_frame_since: Option<Instant>,
+}
+
+impl PaintPacer {
+    pub fn new(min_interval: Duration, max_frame_wait: Duration) -> Self {
+        Self {
+            min_interval,
+            max_frame_wait,
+            last_paint: None,
+            awaiting_frame_since: None,
+        }
+    }
+
+    /// Time left until the next paint is allowed, or `None` if it may
+    /// run now.
+    pub fn wait(&self, now: Instant) -> Option<Duration> {
+        let interval = self.last_paint.map(|t| t + self.min_interval);
+        let frame = self.awaiting_frame_since.map(|t| t + self.max_frame_wait);
+        interval
+            .max(frame)?
+            .checked_duration_since(now)
+            .filter(|d| !d.is_zero())
+    }
+
+    pub fn painted(&mut self, at: Instant) {
+        self.last_paint = Some(at);
+    }
+
+    /// A map Draw went out. Keeps the oldest outstanding request so a
+    /// stream of requests can't postpone the paint indefinitely.
+    pub fn frame_requested(&mut self, at: Instant) {
+        let stale = self
+            .awaiting_frame_since
+            .is_some_and(|t| at.duration_since(t) >= self.max_frame_wait);
+        if self.awaiting_frame_since.is_none() || stale {
+            self.awaiting_frame_since = Some(at);
+        }
+    }
+
+    pub fn frame_arrived(&mut self) {
+        self.awaiting_frame_since = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: Duration = Duration::from_millis(16);
+    const MAX_WAIT: Duration = Duration::from_millis(50);
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn first_paint_is_not_delayed() {
+        let pacer = PaintPacer::new(MIN, MAX_WAIT);
+        assert_eq!(pacer.wait(Instant::now()), None);
+    }
+
+    #[test]
+    fn paint_right_after_a_paint_waits_out_the_interval() {
+        let t0 = Instant::now();
+        let mut pacer = PaintPacer::new(MIN, MAX_WAIT);
+        pacer.painted(t0);
+        assert_eq!(pacer.wait(t0), Some(MIN));
+        assert_eq!(pacer.wait(t0 + ms(10)), Some(ms(6)));
+        assert_eq!(pacer.wait(t0 + MIN), None);
+    }
+
+    #[test]
+    fn requested_frame_holds_the_paint_until_it_arrives() {
+        let t0 = Instant::now();
+        let mut pacer = PaintPacer::new(MIN, MAX_WAIT);
+        pacer.painted(t0);
+        pacer.frame_requested(t0 + ms(100));
+        assert_eq!(pacer.wait(t0 + ms(104)), Some(ms(46)));
+        pacer.frame_arrived();
+        assert_eq!(pacer.wait(t0 + ms(104)), None);
+    }
+
+    #[test]
+    fn missing_frame_stops_holding_after_max_wait() {
+        let t0 = Instant::now();
+        let mut pacer = PaintPacer::new(MIN, MAX_WAIT);
+        pacer.frame_requested(t0);
+        assert_eq!(pacer.wait(t0 + MAX_WAIT), None);
+    }
+
+    #[test]
+    fn repeated_requests_do_not_extend_the_hold() {
+        let t0 = Instant::now();
+        let mut pacer = PaintPacer::new(MIN, MAX_WAIT);
+        pacer.frame_requested(t0);
+        pacer.frame_requested(t0 + ms(30));
+        assert_eq!(pacer.wait(t0 + ms(30)), Some(ms(20)));
+    }
+
+    #[test]
+    fn request_after_an_unanswered_one_starts_a_new_hold() {
+        let t0 = Instant::now();
+        let mut pacer = PaintPacer::new(MIN, MAX_WAIT);
+        pacer.frame_requested(t0);
+        pacer.frame_requested(t0 + ms(200));
+        assert_eq!(pacer.wait(t0 + ms(210)), Some(ms(40)));
     }
 }

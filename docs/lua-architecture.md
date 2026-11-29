@@ -231,7 +231,10 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   arrived yet. Producers (today: bundled `export.lua`) decide where +
   how to persist it.
 - **`ttymap.api.frame.on_tick(fn)`** — subscribe a per-frame callback
-  receiving a `MapApi` table. Stacks across calls.
+  receiving a `MapApi` table. Stacks across calls. Frames are paced
+  to at most ~60 Hz (20 Hz when idle), so a callback that moves the
+  camera every tick runs at that rate, not at the engine's render
+  rate (#343).
 - **`ttymap.api.frame.tick_stats() -> table`** — per-frame Lua cost.
   `{ budget_ms, total = stat, subscribers = { stat + label, ... } }`
   where `stat` is `{ last_ms, avg_ms, max_ms, calls, over_budget }`
