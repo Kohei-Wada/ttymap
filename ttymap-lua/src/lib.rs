@@ -240,7 +240,7 @@ pub fn build_subsystem(defaults: Config) -> (LuaSubsystem, Config, KeybindingOve
 
 #[cfg(test)]
 mod tests {
-    use super::vm::{install_builtin_searcher, prepend_package_path};
+    use super::vm::{extend_package_path, install_builtin_searcher, prepend_package_path};
     use super::*;
     use mlua::{Lua, Result};
     use std::path::PathBuf;
@@ -628,6 +628,33 @@ mod tests {
             .eval()
             .expect("require should find helper.lua via prepended package.path");
         assert_eq!(greeting, "hi world");
+    }
+
+    #[test]
+    fn higher_priority_layer_shadows_lower_through_package_path() {
+        // Mirrors new_lua: builtin searcher appended, then package.path
+        // extended. The stdlib package.path searcher runs first, so it
+        // decides which layer wins.
+        let high = temp_layer("pkgpath-order-high");
+        let low = temp_layer("pkgpath-order-low");
+        for (layer, tag) in [(&high, "high"), (&low, "low")] {
+            std::fs::create_dir_all(layer.join("lua")).expect("mkdir lua");
+            std::fs::write(
+                layer.join("lua").join("shadowed.lua"),
+                format!("return '{tag}'"),
+            )
+            .expect("write module");
+        }
+
+        runtimepath::ensure_runtime_path_for_tests();
+        let lua = Lua::new();
+        install_builtin_searcher(&lua).expect("install searcher");
+        extend_package_path(&lua, &[high, low]);
+        let got: String = lua
+            .load(r#"return require("shadowed")"#)
+            .eval()
+            .expect("require shadowed");
+        assert_eq!(got, "high");
     }
 
     #[test]
