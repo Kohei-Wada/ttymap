@@ -24,7 +24,7 @@ pub mod queue;
 
 pub use disk_cached::DiskCachedFetcher;
 pub use http::HttpFetcher;
-pub use lane::FetchLane;
+pub use lane::{FetchLane, Undelivered};
 pub use priority::TilePriority;
 
 use std::fmt;
@@ -66,7 +66,8 @@ pub trait TileFetchLane: Send + Sync {
     fn attribution(&self) -> &str;
 
     /// Whether the lane has finished all outstanding fetches: queue
-    /// empty **and** nothing in-flight. Used by headless callers
+    /// empty, nothing in-flight, and every fetched tile received by the
+    /// cache (see [`Undelivered`]). Used by headless callers
     /// (`ttymap snap`) to decide when a frame is safe to commit.
     fn is_idle(&self) -> bool;
 }

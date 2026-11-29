@@ -116,13 +116,21 @@ pub fn build(
     // The lane wraps an HTTP fetcher; if disk cache is enabled, layer
     // a `DiskCachedFetcher` decorator on top so worker-side hits
     // short-circuit the network and on miss we write through.
-    let lane: Box<dyn TileFetchLane> = match tile_dir.clone() {
-        Some(dir) => Box::new(FetchLane::new(
-            DiskCachedFetcher::new(http, dir, budget),
-            HTTP_WORKERS,
-            bytes_tx.clone(),
-        )),
-        None => Box::new(FetchLane::new(http, HTTP_WORKERS, bytes_tx.clone())),
+    let (lane, undelivered): (Box<dyn TileFetchLane>, _) = match tile_dir.clone() {
+        Some(dir) => {
+            let lane = FetchLane::new(
+                DiskCachedFetcher::new(http, dir, budget),
+                HTTP_WORKERS,
+                bytes_tx.clone(),
+            );
+            let undelivered = lane.undelivered();
+            (Box::new(lane), undelivered)
+        }
+        None => {
+            let lane = FetchLane::new(http, HTTP_WORKERS, bytes_tx.clone());
+            let undelivered = lane.undelivered();
+            (Box::new(lane), undelivered)
+        }
     };
 
     let (wake_tx, wake_rx) = crossbeam_channel::bounded::<()>(1);
@@ -145,6 +153,7 @@ pub fn build(
             config.cache.memory_mb.saturating_mul(1 << 20),
             disk_fast_path,
         )
+        .with_undelivered(undelivered)
         .with_maritime(maritime),
         wake_rx,
     ))

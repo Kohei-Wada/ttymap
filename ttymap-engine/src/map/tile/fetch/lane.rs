@@ -10,7 +10,7 @@
 //! retry with backoff for failed fetches.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -70,10 +70,32 @@ fn retry_delay(failures: u32) -> Duration {
         .min(RETRY_MAX_DELAY)
 }
 
+/// Tiles a lane has sent toward the cache that the cache hasn't
+/// received yet, i.e. still in the channel or the decoder. The cache
+/// calls [`Undelivered::received`] for each tile it drains, so the
+/// lane stays busy until its output has actually landed (#465).
+#[derive(Clone, Default)]
+pub struct Undelivered(Arc<AtomicUsize>);
+
+impl Undelivered {
+    fn sent(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn received(&self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == 0
+    }
+}
+
 struct SharedState {
     work: Mutex<Work>,
     condvar: Condvar,
     in_flight: Mutex<HashSet<TileKey>>,
+    undelivered: Undelivered,
     shutdown: AtomicBool,
 }
 
@@ -106,6 +128,7 @@ impl<F: TileFetcher + 'static> FetchLane<F> {
             work: Mutex::new(Work::default()),
             condvar: Condvar::new(),
             in_flight: Mutex::new(HashSet::new()),
+            undelivered: Undelivered::default(),
             shutdown: AtomicBool::new(false),
         });
         let fetcher = Arc::new(fetcher);
@@ -125,6 +148,11 @@ impl<F: TileFetcher + 'static> FetchLane<F> {
             shared,
             _workers: workers,
         }
+    }
+
+    /// The counter the receiving cache must decrement per arrival.
+    pub fn undelivered(&self) -> Undelivered {
+        self.shared.undelivered.clone()
     }
 }
 
@@ -163,7 +191,10 @@ impl<F: TileFetcher + 'static> TileFetchLane for FetchLane<F> {
     fn is_idle(&self) -> bool {
         let work = self.shared.lock_work();
         let in_flight = self.shared.lock_in_flight();
-        work.queue.is_empty() && work.retry.is_empty() && in_flight.is_empty()
+        work.queue.is_empty()
+            && work.retry.is_empty()
+            && in_flight.is_empty()
+            && self.shared.undelivered.is_empty()
     }
 }
 
@@ -229,8 +260,11 @@ fn worker_loop<F: TileFetcher + ?Sized>(
         };
         shared.lock_work().failures.remove(&key);
 
-        // Remove from in-flight before sending so a re-enqueue racing
-        // with `tx.send` doesn't dedup-skip on a stale entry.
+        // Count before leaving in-flight so `is_idle` never sees the
+        // tile in neither. Remove from in-flight before sending so a
+        // re-enqueue racing with `tx.send` doesn't dedup-skip on a
+        // stale entry.
+        shared.undelivered.sent();
         shared.lock_in_flight().remove(&key);
 
         debug!("worker: fetched {} ({} bytes)", key, bytes.len());
@@ -463,6 +497,28 @@ mod tests {
             <FetchLane<EchoFetcher> as TileFetchLane>::attribution(&lane),
             "© Some Source"
         );
+    }
+
+    #[test]
+    fn lane_is_busy_until_the_cache_receives_the_tile() {
+        let (tx, rx) = mpsc::channel();
+        let lane = FetchLane::new(
+            EchoFetcher {
+                attribution: "test",
+            },
+            1,
+            tx,
+        );
+        let undelivered = lane.undelivered();
+        lane.enqueue(&TileKey::new(1, 0, 0), p());
+
+        // The test thread stands in for the decoder holding the bytes.
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("worker should forward result");
+        assert!(!lane.is_idle(), "a tile still decoding keeps the lane busy");
+
+        undelivered.received();
+        assert!(lane.is_idle());
     }
 
     #[test]
