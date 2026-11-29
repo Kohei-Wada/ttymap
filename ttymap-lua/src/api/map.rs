@@ -151,6 +151,17 @@ impl UserData for HostMap {
                 Ok(())
             },
         );
+
+        // `ttymap.map:set_relief_visible(b)` — show / hide the red
+        // relief layer drawn from GSI elevation tiles (Japan only).
+        // Area fills are skipped while it is on. Paired with
+        // `request_map_redraw` by the dispatcher like the toggles above.
+        methods.add_method("set_relief_visible", |_, this, visible: bool| {
+            this.ops
+                .borrow_mut()
+                .push(Op::Command(UserCommand::SetReliefVisible(visible)));
+            Ok(())
+        });
     }
 }
 

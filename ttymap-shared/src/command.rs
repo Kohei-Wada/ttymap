@@ -99,6 +99,9 @@ pub enum UserCommand {
     /// view mode). Unknown layer names are accepted silently so the
     /// API stays forward-compatible with schemas added later.
     SetLayerVisible { layer: String, visible: bool },
+    /// Show / hide the red relief layer (GSI elevation, Japan only).
+    /// Plugin-driven — `ttymap.map:set_relief_visible(b)`.
+    SetReliefVisible(bool),
     /// Tear down and respawn the engine-worker subprocess. An
     /// app-lifetime concern (peer to [`Self::Quit`]), not a map-data
     /// one: the App's `MapState` survives, so the view is preserved;

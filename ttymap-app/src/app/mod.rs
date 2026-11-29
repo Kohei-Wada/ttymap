@@ -448,6 +448,10 @@ impl App {
                 self.map.set_layer_visible(&layer, visible);
                 self.request_map_redraw();
             }
+            UserCommand::SetReliefVisible(visible) => {
+                self.map.set_relief_visible(visible);
+                self.request_map_redraw();
+            }
             UserCommand::RestartEngine => self.restart_engine(),
         }
     }

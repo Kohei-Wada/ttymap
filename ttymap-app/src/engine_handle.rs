@@ -227,6 +227,10 @@ impl EngineHandle {
         });
     }
 
+    pub fn set_relief_visible(&self, visible: bool) {
+        self.send(EngineCommand::SetReliefVisible(visible));
+    }
+
     pub fn request_redraw(&self, viewport: Viewport, overlays: Vec<UserPolyline>) {
         self.send(EngineCommand::Draw { viewport, overlays });
     }

@@ -282,6 +282,7 @@ pub fn evict(root: &Path, max_bytes: u64) -> (usize, u64) {
     for source in TileSource::ALL {
         walk(&root.join(source.name()), &mut files);
     }
+    walk(&root.join(crate::map::relief::source::DIR), &mut files);
     let now = SystemTime::now();
     let mut tiles = Vec::new();
     for (path, len, mtime) in files {

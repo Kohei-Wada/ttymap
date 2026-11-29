@@ -60,6 +60,9 @@ pub enum EngineCommand {
     /// are accepted silently so the API stays forward-compatible
     /// with schemas added later.
     SetLayerVisible { layer: String, visible: bool },
+    /// Show / hide the red relief layer. Caller is responsible for
+    /// the follow-up [`EngineCommand::Draw`].
+    SetReliefVisible(bool),
     /// Render a fresh frame at the supplied viewport. `overlays` is
     /// the per-frame batch of Lua-pushed polylines drained by the
     /// App after each `ui::draw`. The App owns the camera; the engine
@@ -298,6 +301,9 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
             EngineCommand::SetLayerVisible { layer, visible } => {
                 map.set_layer_visible(&layer, visible);
             }
+            EngineCommand::SetReliefVisible(visible) => {
+                map.set_relief_visible(visible);
+            }
             EngineCommand::Draw { viewport, overlays } => {
                 map.request_draw(viewport, overlays);
             }
@@ -402,6 +408,14 @@ mod tests {
                 assert!(!visible);
             }
             _ => panic!("expected SetLayerVisible"),
+        });
+    }
+
+    #[test]
+    fn command_set_relief_visible_round_trips() {
+        roundtrip(&EngineCommand::SetReliefVisible(true), |d| match d {
+            EngineCommand::SetReliefVisible(v) => assert!(v),
+            _ => panic!("expected SetReliefVisible"),
         });
     }
 

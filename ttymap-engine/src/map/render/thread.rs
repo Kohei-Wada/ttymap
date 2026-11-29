@@ -44,6 +44,8 @@ pub enum RenderTask {
         layer: String,
         visible: bool,
     },
+    /// Show / hide the red relief layer; ordered like `SetLabelsVisible`.
+    SetReliefVisible(bool),
     Shutdown,
 }
 
@@ -101,6 +103,12 @@ impl RenderClient {
             },
             "set_layer_visible",
         );
+    }
+
+    /// Show / hide the red relief layer on the render thread. Caller
+    /// must follow up with a `request_draw` to see the change.
+    pub fn set_relief_visible(&self, visible: bool) {
+        self.send(RenderTask::SetReliefVisible(visible), "set_relief_visible");
     }
 }
 
@@ -227,6 +235,10 @@ fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
         }
         RenderTask::SetLayerVisible { layer, visible } => {
             pipeline.set_layer_visible(&layer, visible);
+            TaskOutcome::Continue
+        }
+        RenderTask::SetReliefVisible(visible) => {
+            pipeline.set_relief_visible(visible);
             TaskOutcome::Continue
         }
         RenderTask::Shutdown => TaskOutcome::Shutdown,

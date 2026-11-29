@@ -20,6 +20,7 @@ use super::polygon::classify_polygon_groups;
 use super::project::scale_ring_into;
 use super::view::VisibleTile;
 use crate::geo::LonLat;
+use crate::map::relief::{self, Raster};
 use crate::map::styler::{StyleRule, StyleType, Styler};
 use crate::map::tile::decode::Feature;
 use crate::map::tile::property::{extract_label, extract_sort};
@@ -116,6 +117,9 @@ pub struct Renderer {
     /// Plugins flip entries through `RenderHandle::set_layer_visible`.
     /// Default: empty (every layer renders).
     hidden_layers: HashSet<String>,
+    /// Red relief raster for the next `draw`, laid under the vector
+    /// features; fills are skipped while it is set.
+    relief: Option<Arc<Raster>>,
 }
 
 /// A symbol feature that survived the first pass. Holds the resolved
@@ -140,6 +144,7 @@ impl Renderer {
             scratches: Scratches::new(),
             labels_visible: true,
             hidden_layers: HashSet::new(),
+            relief: None,
         }
     }
 
@@ -178,6 +183,11 @@ impl Renderer {
         } else {
             self.hidden_layers.insert(layer.to_string());
         }
+    }
+
+    /// Set (or clear) the red relief raster for the following draws.
+    pub fn set_relief(&mut self, relief: Option<Arc<Raster>>) {
+        self.relief = relief;
     }
 
     pub fn width(&self) -> usize {
@@ -220,7 +230,14 @@ impl Renderer {
         self.draw_symbols(symbols, deadline);
         self.draw_overlays(overlays, center, zoom, deadline);
 
-        let frame = self.canvas.to_map_frame();
+        let mut frame = self.canvas.to_map_frame();
+        if let Some(raster) = &self.relief {
+            relief::compose(
+                &mut frame,
+                raster,
+                self.styler.background_color.unwrap_or(0),
+            );
+        }
         debug!("draw: frame ready ({}x{})", frame.cols, frame.rows);
         Some(frame)
     }
@@ -235,6 +252,9 @@ impl Renderer {
         deadline: Deadline,
     ) -> Vec<ResolvedSymbol<'a>> {
         let mut symbols: Vec<ResolvedSymbol> = Vec::new();
+        // Area fills would hide the relief entirely; outside its
+        // coverage (no data at all) the map keeps them.
+        let skip_fills = self.relief.as_ref().is_some_and(|r| r.has_data());
 
         for td in tile_data {
             let tile_size = td.vis.size;
@@ -265,6 +285,9 @@ impl Renderer {
                         continue;
                     }
 
+                    if skip_fills && rule.style_type == StyleType::Fill {
+                        continue;
+                    }
                     if rule.style_type == StyleType::Symbol {
                         // Skip the entire symbol pass when labels
                         // are hidden — the Vec stays empty so the

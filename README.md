@@ -56,6 +56,7 @@ Tokyo zoomed in with the wiki panel open:
 | `info` | Top-right readouts: center / cursor / zoom / pan speed + bearing / solar time / distance from your geoip home / reverse-geocoded place name. |
 | `ping_simulation` | "Cyber-attack visualisation"-style growing lines pinging between cities — reference for animated polyline overlays. |
 | `quake` | USGS magnitude-2.5+ earthquakes from the past 24 hours; colored markers + sidebar list, auto-jumps to the highest-magnitude event. |
+| `red_relief` | `:` palette → "Toggle red relief": a red relief image map (赤色立体地図: slope as red, openness as lightness) under the roads and labels, computed from [GSI elevation tiles](https://maps.gsi.go.jp/development/ichiran.html) (1 m / 5 m / 10 m, Japan only; elsewhere the map is unchanged). Source: 国土地理院. |
 | `satellite` | Multi-sat tracker (ISS, Hubble, …) with TLE fetch from CelesTrak and SGP4 propagation in Lua. |
 | `scalebar` | Bottom-right scale ruler that adapts to current zoom. |
 | `search` | Forward geocoding via Nominatim, palette-provider style with debounced input. |

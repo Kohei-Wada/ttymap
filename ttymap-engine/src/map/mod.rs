@@ -7,11 +7,13 @@
 //! - `tile/`    — MVT fetch + cache + decode
 //! - `styler/`  — GL-style rules (dark / bright presets)
 //! - `render/`  — render thread + pipeline + drawing primitives
+//! - `relief/`  — red relief raster layer from GSI elevation tiles
 //!
 //! Everything map-specific lives under this module; the UI consumes
 //! `MapFrame` (from `render`) without knowing how it was produced.
 
 pub mod action;
+pub mod relief;
 pub mod render;
 pub mod state;
 pub mod styler;
@@ -86,6 +88,12 @@ impl MapHandle {
     /// — updating the hidden set alone won't redraw the visible frame.
     pub fn set_layer_visible(&self, layer: &str, visible: bool) {
         self.render_client.set_layer_visible(layer, visible);
+    }
+
+    /// Show / hide the red relief layer on the render thread. Caller
+    /// is responsible for the follow-up redraw.
+    pub fn set_relief_visible(&self, visible: bool) {
+        self.render_client.set_relief_visible(visible);
     }
 
     /// Queue a fresh `RenderTask::Draw` at the supplied `viewport`,

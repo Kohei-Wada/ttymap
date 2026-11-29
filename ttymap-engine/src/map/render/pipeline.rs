@@ -10,6 +10,7 @@ use super::frame::MapFrame;
 use super::renderer::{LayerData, Renderer, TileData};
 use super::view::{VisibleTile, visible_tiles};
 use crate::map::Viewport;
+use crate::map::relief::Relief;
 use crate::map::styler::Styler;
 use crate::map::tile::decode::TileLayer;
 use crate::map::tile::{Feature, TileCache, TileKey, maritime};
@@ -17,6 +18,8 @@ use crate::map::tile::{Feature, TileCache, TileKey, maritime};
 pub struct RenderPipeline {
     tile_cache: TileCache,
     renderer: Renderer,
+    relief: Relief,
+    relief_visible: bool,
 }
 
 impl RenderPipeline {
@@ -34,6 +37,8 @@ impl RenderPipeline {
         Self {
             tile_cache,
             renderer,
+            relief: Relief::default(),
+            relief_visible: false,
         }
     }
 
@@ -48,6 +53,17 @@ impl RenderPipeline {
         self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
         let visible = self.visible_tiles_for(vp);
         let tile_data = self.collect_tile_data(&visible, vp.zoom);
+        let raster = match self.tile_cache.dem_mut() {
+            Some(dem) if self.relief_visible => self.relief.raster(
+                dem,
+                vp.center,
+                vp.zoom,
+                self.renderer.width() / 2,
+                self.renderer.height() / 4,
+            ),
+            _ => None,
+        };
+        self.renderer.set_relief(raster);
         self.renderer
             .draw(&tile_data, vp.zoom, vp.center, overlays)
             .map(|mut f| {
@@ -170,6 +186,11 @@ impl RenderPipeline {
     /// the per-layer draw branch; decoded features stay in cache.
     pub fn set_layer_visible(&mut self, layer: &str, visible: bool) {
         self.renderer.set_layer_visible(layer, visible);
+    }
+
+    /// Show / hide the red relief layer. Off by default.
+    pub fn set_relief_visible(&mut self, visible: bool) {
+        self.relief_visible = visible;
     }
 
     // ── Private ──────────────────────────────────────────────────────────

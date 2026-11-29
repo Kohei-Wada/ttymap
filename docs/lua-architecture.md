@@ -148,7 +148,7 @@ userdatas:
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
 | `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
-| `ttymap.map`     | `:jump(lon, lat)`, `:zoom(level)`, `:zoom()` getter, `:fly_to(lon, lat, zoom)`, `:center()`    |
+| `ttymap.map`     | `:jump(lon, lat)`, `:zoom(level)`, `:zoom()` getter, `:fly_to(lon, lat, zoom)`, `:center()`, `:set_relief_visible(b)` |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
 | `ttymap.tile`    | `:attribution()`                                                                               |
@@ -496,8 +496,8 @@ palette provider (`search`), or quick game (`geo_quiz`):
 aircraft/        antipode.lua     attribution.lua    autospin.lua
 center.lua       export.lua       geo_quiz.lua       geohash/
 help.lua         here.lua         info.lua           ping_simulation.lua
-quake.lua        satellite/       scalebar.lua       search/
-terminator.lua   travel/          wiki/
+quake.lua        red_relief.lua   satellite/         scalebar.lua
+search/          terminator.lua   travel/            wiki/
 ```
 
 The toast renderer for `ttymap.notify(...)` lives as a lib at
