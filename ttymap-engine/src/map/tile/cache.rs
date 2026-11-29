@@ -23,7 +23,7 @@ use lru::LruCache;
 
 use super::decode::{DecodedTile, TileLayer};
 use super::disk::{self, TileDir};
-use super::fetch::{TileFetchLane, TilePriority};
+use super::fetch::{TileFetchLane, TilePriority, Undelivered};
 use super::key::TileKey;
 use super::maritime::{self, Maritime};
 
@@ -46,6 +46,8 @@ pub struct TileCache {
     center_x: f64,
     center_y: f64,
     rx: mpsc::Receiver<(TileKey, DecodedTile)>,
+    /// The lane's count of tiles still on their way through `rx`.
+    undelivered: Option<Undelivered>,
     disk_fast_path: Option<DiskFastPath>,
     /// `TileDir::generation` the memory cache was filled under.
     disk_generation: u64,
@@ -84,11 +86,19 @@ impl TileCache {
             center_x: 0.0,
             center_y: 0.0,
             rx,
+            undelivered: None,
             disk_generation: disk_fast_path.as_ref().map_or(0, |f| f.dir.generation()),
             disk_fast_path,
             maritime: None,
             maritime_tiles: maritime::Tiles::new(),
         }
+    }
+
+    /// Report each arrival on `rx` to the lane feeding it, so the lane
+    /// isn't idle while a tile is still decoding.
+    pub fn with_undelivered(mut self, undelivered: Undelivered) -> Self {
+        self.undelivered = Some(undelivered);
+        self
     }
 
     /// Attach the low-zoom maritime overlay (OpenFreeMap only).
@@ -141,7 +151,8 @@ impl TileCache {
     }
 
     /// Whether the fetch backend has finished all outstanding work.
-    /// `true` means the queue is empty and no tiles are in-flight —
+    /// `true` means the queue is empty, no tiles are in-flight and every
+    /// fetched tile has been drained by [`Self::poll_completed`] —
     /// there will be no more tile arrivals without a new request.
     pub fn is_fetch_idle(&self) -> bool {
         self.client.is_idle() && !self.maritime.as_ref().is_some_and(Maritime::is_loading)
@@ -167,6 +178,9 @@ impl TileCache {
             any_new = true;
         }
         while let Ok((key, decoded)) = self.rx.try_recv() {
+            if let Some(u) = &self.undelivered {
+                u.received();
+            }
             let is_current = key.z.abs_diff(self.current_z) <= 1;
             if is_current {
                 debug!("poll_completed: {} ({} layers)", key, decoded.layers.len());
@@ -381,6 +395,46 @@ mod tests {
         tx.send((key.clone(), sample_tile())).unwrap();
         cache.poll_completed();
         assert!(cache.get_tile(key.z, key.x, key.y).is_some());
+    }
+
+    /// Regression for #465: `ttymap snap` stops at the first idle
+    /// check, so the cache must not report idle while a fetched tile
+    /// is still between the lane and `poll_completed`.
+    #[test]
+    fn fetch_is_not_idle_while_a_tile_is_decoding() {
+        use std::time::Duration;
+
+        use super::super::fetch::{FetchError, FetchLane, TileFetcher};
+
+        struct OneByteFetcher;
+        impl TileFetcher for OneByteFetcher {
+            fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, FetchError> {
+                Ok(vec![0])
+            }
+            fn attribution(&self) -> &str {
+                ""
+            }
+        }
+
+        let (bytes_tx, bytes_rx) = mpsc::channel();
+        let lane = FetchLane::new(OneByteFetcher, 1, bytes_tx);
+        let undelivered = lane.undelivered();
+        let (decoded_tx, decoded_rx) = mpsc::channel();
+        let mut cache = TileCache::new(Box::new(lane), decoded_rx, 4, usize::MAX, None)
+            .with_undelivered(undelivered);
+
+        assert!(cache.get_tile(1, 0, 0).is_none());
+        // The test thread stands in for a decoder that is still busy.
+        let (key, _) = bytes_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("lane should forward the fetched bytes");
+        assert!(!cache.is_fetch_idle(), "tile is still decoding");
+
+        decoded_tx.send((key, DecodedTile::empty())).unwrap();
+        assert!(!cache.is_fetch_idle(), "tile is not drained yet");
+        assert!(cache.poll_completed());
+        assert!(cache.is_fetch_idle());
+        assert!(cache.get_tile(1, 0, 0).is_some());
     }
 
     /// Proves `TileCache` drives its backend purely through the
