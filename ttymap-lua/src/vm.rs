@@ -24,7 +24,7 @@
 //! "plugin" is just a Lua-side organisational unit (a `.lua` file
 //! that calls `register_*`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mlua::{Lua, Table};
 
@@ -51,13 +51,17 @@ pub fn new_lua() -> Lua {
     if let Err(e) = install_builtin_searcher(&lua) {
         log::warn!("lua: failed to install builtin searcher: {}", e);
     }
-    // Higher-priority layers first — `package.path` is searched in
-    // order, so a user-tier `lua/ttymap/fmt.lua` shadows the bundled
-    // one.
-    for layer in runtime_path() {
-        prepend_package_path(&lua, &layer.join("lua"));
-    }
+    extend_package_path(&lua, runtime_path());
     lua
+}
+
+/// Put every layer's `lua/` in front of `package.path`, keeping
+/// `layers` (highest priority first) in that order. Each prepend
+/// lands in front of the previous one, so walk lowest priority first.
+pub(super) fn extend_package_path(lua: &Lua, layers: &[PathBuf]) {
+    for layer in layers.iter().rev() {
+        prepend_package_path(lua, &layer.join("lua"));
+    }
 }
 
 /// Append a `package.searchers` entry that resolves `require "x.y"`
