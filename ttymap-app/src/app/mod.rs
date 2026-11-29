@@ -37,7 +37,8 @@ pub mod ui;
 
 use std::io;
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as CrosstermEvent, KeyCode, KeyEvent, KeyModifiers};
 use log::{debug, info};
@@ -57,6 +58,7 @@ use ttymap_tui::sidebar::SidebarPolicy;
 use ttymap_tui::theme::{ThemeId, UiTheme};
 
 use crate::engine_handle::EngineHandle;
+use frame_timer::PaintPacer;
 
 pub struct App {
     /// The sole camera. `dispatch` mutates it synchronously and
@@ -96,7 +98,13 @@ pub struct App {
     /// because `main` reads it to align the input thread / frame
     /// timer cadences.
     poll_timeout: Duration,
+    paint_pacer: PaintPacer,
 }
+
+/// Paint at most ~60 Hz, the rate a terminal emulator redraws at.
+const MIN_PAINT_INTERVAL: Duration = Duration::from_micros(16_667);
+/// Longest a paint waits for a requested map frame that never comes.
+const MAX_FRAME_WAIT: Duration = Duration::from_millis(50);
 
 impl App {
     /// Build the App.
@@ -163,6 +171,7 @@ impl App {
             pending_events: Vec::new(),
             bus,
             poll_timeout: Duration::from_millis(config.runtime.poll_timeout_ms),
+            paint_pacer: PaintPacer::new(MIN_PAINT_INTERVAL, MAX_FRAME_WAIT),
         }
     }
 
@@ -206,6 +215,22 @@ impl App {
                 self.handle_event(event, event_tx);
             }
 
+            // Hold the paint until the pacer allows it, still handling
+            // events meanwhile so input reaches the engine without
+            // waiting for the paint.
+            while self.running
+                && let Some(wait) = self.paint_pacer.wait(Instant::now())
+            {
+                match event_rx.recv_timeout(wait) {
+                    Ok(event) => self.handle_event(event, event_tx),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                }
+            }
+            if !self.running {
+                break;
+            }
+
             // Component poll: any handler-returned `Op`s apply through
             // the accumulator; any `Op::Publish` lands in
             // `pending_events` and ships out at the next drain.
@@ -229,6 +254,7 @@ impl App {
             // Render a frame. Inside `ui::draw`, the per-frame Lua
             // `tick` event fires against the live MapApi.
             self.render_into(terminal)?;
+            self.paint_pacer.painted(Instant::now());
 
             // If plugin `on_tick` callbacks pushed polylines, throttle
             // the redraw request to the configured interval.
@@ -284,6 +310,7 @@ impl App {
     /// Mirror the latest [`MapFrame`] into the Lua-readable cell and
     /// update the App-visible cache used by `render_into`.
     fn accept_frame(&mut self, frame: MapFrame) {
+        self.paint_pacer.frame_arrived();
         self.lua.set_current_frame(frame.clone());
         self.map_frame = Some(frame);
     }
@@ -479,6 +506,7 @@ impl App {
             .sync_view(self.map_state.center(), self.map_state.zoom());
         let overlays = self.overlay.drain();
         self.map.request_redraw(self.map_state.viewport(), overlays);
+        self.paint_pacer.frame_requested(Instant::now());
     }
 
     /// Build the [`Context`] snapshot read by component hooks.
