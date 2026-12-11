@@ -119,8 +119,14 @@ local function write_lock(p, commit)
     return lock.write(packages, lock.path(p))
 end
 
-local function without_credentials(text)
-    return (text:gsub("://[^/%s]*@", "://"))
+-- `text` on one line, without the credentials of a URL in it.
+function M.clean(text)
+    text = text:gsub("://[^/%s]*@", "://"):gsub("%s+", " ")
+    return text:match("^ ?(.-) ?$")
+end
+
+local function set_failed(p, message)
+    p.state, p.message = "failed", M.clean(message)
 end
 
 -- The whole operation; runs inside the coroutine.
@@ -131,7 +137,9 @@ local function operate(kind, packages, hooks, locked)
     local function fail(p, what, detail)
         failed = failed + 1
         local msg = p.name .. ": " .. what
-        ttymap.log:warn("pack: " .. msg .. ": " .. without_credentials(detail or ""))
+        detail = M.clean(detail or "")
+        set_failed(p, detail == "" and what or (what .. ": " .. detail))
+        ttymap.log:warn("pack: " .. msg .. ": " .. detail)
         hooks.notify(msg, "warn")
     end
 
@@ -139,8 +147,12 @@ local function operate(kind, packages, hooks, locked)
         local entry = locked[lock.name(p)][p.id]
         local before = M.head(p.dir)
         local at_lock = before and lock.matches(entry, p, before)
-        if kind == "restore" and at_lock then return end
+        if kind == "restore" and at_lock then
+            p.state, p.message = "ok", nil
+            return
+        end
 
+        p.state = "working"
         local target = p.version or "HEAD"
         if kind ~= "update" and lock.declares(entry, p) then
             target = entry.commit
@@ -153,6 +165,7 @@ local function operate(kind, packages, hooks, locked)
             return
         end
 
+        p.state, p.message, p.commit = "ok", nil, commit
         if commit ~= before then changed = changed + 1 end
         local ok, err = write_lock(p, commit)
         if not ok then fail(p, "lock failed", err) end
@@ -165,7 +178,12 @@ local function operate(kind, packages, hooks, locked)
     end
 
     for _, p in ipairs(packages) do
-        if git_missing then hooks.failed(p) else process(p) end
+        if git_missing then
+            set_failed(p, "cannot run git")
+            hooks.failed(p)
+        else
+            process(p)
+        end
     end
 
     if kind ~= "install" then
@@ -191,6 +209,7 @@ local function with_lockfile(packages, hooks, locked)
         if locked[name] then
             usable[#usable + 1] = p
         else
+            set_failed(p, "cannot read " .. name)
             hooks.failed(p)
         end
     end
@@ -201,7 +220,8 @@ end
 --
 -- `kind` is "install", "restore" or "update"; `hooks` has
 -- `load(package)`, `failed(package)` for one that could not be installed,
--- and `notify(msg, level)`. `locked` is the content of the lockfiles the
+-- and `notify(msg, level)`. Each package's `state`, `message` and `commit`
+-- follow the operation, for `ttymap.pack.list`. `locked` is the content of the lockfiles the
 -- caller has just read, by `lock.name`.
 function M.start(kind, packages, hooks, locked)
     if running then
@@ -213,6 +233,7 @@ function M.start(kind, packages, hooks, locked)
     if #usable == 0 then return end
 
     running = true
+    for _, p in ipairs(usable) do p.state, p.message = "waiting", nil end
     local co = coroutine.create(operate)
     local subscription
     subscription = ttymap.api.frame.on_tick(function()
@@ -220,7 +241,12 @@ function M.start(kind, packages, hooks, locked)
         if not ok then
             ttymap.log:error("pack: " .. tostring(err))
             hooks.notify("pack: internal error", "error")
-            for _, p in ipairs(usable) do hooks.failed(p) end
+            for _, p in ipairs(usable) do
+                if p.state == "waiting" or p.state == "working" then
+                    set_failed(p, "internal error")
+                end
+                hooks.failed(p)
+            end
         end
         if coroutine.status(co) == "dead" then
             running = false

@@ -640,7 +640,7 @@ exists.
 
 | Module | Job |
 |---|---|
-| `ttymap.pack` | `setup(list)`, `add_defaults()`, loading, the two palette commands |
+| `ttymap.pack` | `setup(list)`, `add_defaults()`, loading, the two palette commands, `list()`, `run(kind)` |
 | `ttymap.pack.defaults` | ttymap's own repository and the plugins it offers |
 | `ttymap.pack.spec` | one declaration → a normalized package (pure) |
 | `ttymap.pack.lock` | reads and writes `pack-lock.json` and `following.json` |
@@ -660,6 +660,13 @@ exists.
   the lockfile or the declaration loads as it is, with a notification.
 - Files a user edited in a checkout are never overwritten; the operation
   fails for that package instead.
+- `list()` tells what is installed: `{ packages, problems }`, a fresh copy
+  each call. A package has `source` (without credentials), `version`,
+  `commit`, `checkout`, `plugins` (`name` and `state`: `loaded`, `failed`
+  or `waiting`), and a `state`: `waiting`, `working`, `differs` (from the
+  lockfile), `ok`, or `failed` with a `message`. `problems` are the `setup`
+  entries that could not be read. `run("update")` and `run("restore")` do
+  what the palette commands do.
 - Notifications are one line each. git's own message goes to the log
   (`ttymap --log`).
 

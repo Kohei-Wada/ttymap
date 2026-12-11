@@ -29,8 +29,11 @@ local M = {}
 
 local started = false
 
--- What the palette commands act on, and the ids declared so far.
+-- What the palette commands act on, all packages in load order, the
+-- entries that could not be read, and the ids declared so far.
 local packages = {}
+local listed = {}
+local problems = {}
 local declared = {}
 
 -- Content of the lockfiles by `lock.name`, false for an unreadable one.
@@ -68,6 +71,10 @@ end
 local function warn(msg, detail)
     ttymap.log:warn("pack: " .. msg .. (detail and (": " .. detail) or ""))
     notify(msg, "warn")
+end
+
+local function problem(text)
+    problems[#problems + 1] = runner.clean(text)
 end
 
 local function patterns(lua)
@@ -128,11 +135,14 @@ local function load_package(p)
         local ok, err = pcall(p.config)
         if not ok then
             warn(p.name .. ": config failed", tostring(err))
+            p.load_error = runner.clean("config failed: " .. tostring(err))
+            for _, name in ipairs(p.plugins) do p.plugin_states[name] = "failed" end
             return
         end
     end
     for _, name in ipairs(p.plugins) do
         local module = "plugin." .. name
+        p.plugin_states[name] = "loaded"
         if package.loaded[module] == nil then
             local file = package.searchpath(module, package.path)
             if file and unexpected(p, file) then
@@ -140,6 +150,7 @@ local function load_package(p)
             end
             local ok, err = pcall(require, module)
             if not ok then
+                p.plugin_states[name] = "failed"
                 warn(p.name .. ": plugin " .. name .. " failed", tostring(err))
             end
         elseif not p.bundled then
@@ -173,7 +184,7 @@ end
 local function add_command(label, kind)
     ttymap.register_palette_command({
         label = label,
-        invoke = function() runner.start(kind, packages, hooks) end,
+        invoke = function() M.run(kind) end,
     })
 end
 
@@ -189,7 +200,10 @@ end
 
 -- Load package `p` from its checkout in the data directory, or queue it.
 local function manage(p)
-    if not ttymap.data_dir then return end
+    if not ttymap.data_dir then
+        p.state, p.message = "failed", "no data directory"
+        return
+    end
     p.dir = ttymap.data_dir .. "/pack/" .. p.id
     p.lua = p.dir .. (p.root and ("/" .. p.root) or "") .. "/lua/"
 
@@ -200,13 +214,19 @@ local function manage(p)
     packages[#packages + 1] = p
 
     local head = runner.head(p.dir)
+    p.commit = head
     local lockfile = read_lockfile(p)
     local at_lock = head and lockfile and lock.matches(lockfile[p.id], p, head)
+    if not lockfile then
+        p.state, p.message = "failed", "cannot read " .. lock.name(p)
+    end
     if lockfile and (not head or (p.follows and not at_lock)) then
+        p.state = "waiting"
         missing[#missing + 1] = p
         wait_for_first_tick()
     elseif head then
         if lockfile and not at_lock then
+            p.state = "differs"
             warn(p.name .. ": differs from the lockfile, run Restore plugins")
         end
         load_package(p)
@@ -217,6 +237,8 @@ local function add(p)
     declared[p.id] = true
     p.loaded = false
     if p.bundled and #p.plugins == 0 then return end
+    p.state, p.plugin_states = "ok", {}
+    listed[#listed + 1] = p
     if p.follows then p.layer, p.lua = find_checkout(p) end
     if p.layer then load_package(p) else manage(p) end
 end
@@ -225,14 +247,17 @@ local function setup(list)
     local positions = entries_of(list)
     if not positions then
         warn("pack: setup expects a list of plugins")
+        problem("setup expects a list of plugins")
         return
     end
     for _, i in ipairs(positions) do
         local p, err = spec.parse(list[i])
         if not p then
             warn("pack: entry " .. i .. ": " .. err)
+            problem("entry " .. i .. ": " .. err)
         elseif declared[p.id] then
             warn(p.name .. ": declared twice, using the first")
+            problem(("entry %d: %s: declared twice, using the first"):format(i, p.name))
         else
             add(p)
         end
@@ -245,11 +270,15 @@ function M.setup(list)
     if not ttymap.register_palette_command then return end
     if started then
         warn("pack: setup called twice, ignoring the second call")
+        problem("setup called twice, ignoring the second call")
         return
     end
     started = true
     local ok, err = pcall(setup, list)
-    if not ok then warn("pack: setup failed", tostring(err)) end
+    if not ok then
+        warn("pack: setup failed", tostring(err))
+        problem("setup failed: " .. tostring(err))
+    end
 end
 
 -- Declare ttymap's own plugins, unless the user already did. The bundled
@@ -258,6 +287,50 @@ function M.add_defaults()
     if not ttymap.register_palette_command or declared[defaults.id] then return end
     local ok, err = pcall(function() add(assert(spec.parse(defaults.source))) end)
     if not ok then warn("pack: loading ttymap's plugins failed", tostring(err)) end
+end
+
+-- run("update" | "restore") — what the palette commands do.
+function M.run(kind)
+    if #packages > 0 then runner.start(kind, packages, hooks) end
+end
+
+local function describe(p)
+    local plugins = {}
+    for i, name in ipairs(p.plugins) do
+        plugins[i] = { name = name, state = p.plugin_states[name] or "waiting" }
+    end
+    local state, message = p.state, p.message
+    if p.load_error and state ~= "failed" then
+        state, message = "failed", p.load_error
+    end
+    local source = p.source
+    local github = source:match("^https://github%.com/(.*)$")
+    return {
+        source = github and github:gsub("%.git$", "") or source,
+        version = p.version,
+        commit = p.commit,
+        checkout = p.layer ~= nil,
+        state = state,
+        message = message,
+        plugins = plugins,
+    }
+end
+
+-- list() -> { packages, problems } as they are now, for display. The
+-- packages are in load order with ttymap's own last:
+--
+--   { source, version?, commit?, checkout, state, message?,
+--     plugins = { { name, state }, ... } }
+--
+-- A package's state is "waiting", "working", "failed", "differs" (from
+-- the lockfile) or "ok"; a plugin's "loaded", "failed" or "waiting".
+function M.list()
+    local out, own = {}, nil
+    for _, p in ipairs(listed) do
+        if p.bundled then own = p else out[#out + 1] = describe(p) end
+    end
+    if own then out[#out + 1] = describe(own) end
+    return { packages = out, problems = table.move(problems, 1, #problems, 1, {}) }
 end
 
 return M
