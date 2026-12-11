@@ -1146,3 +1146,42 @@ fn internal_error_ends_the_operation() {
     vm.command("Restore plugins");
     assert!(!vm.notes().contains("in progress"), "{}", vm.notes());
 }
+
+#[test]
+fn hand_made_directory_is_not_overwritten() {
+    let vm = PackVm::new("i-byhand");
+    let up = Upstream::new(&vm);
+    up.commit_demo("one");
+    vm.lua.globals().set("url", up.url()).unwrap();
+    let id: String = vm.eval(r#"return require("ttymap.pack.spec").parse(url).id"#);
+    let file = vm.checkout_dir(&id).join("lua/plugin/demo.lua");
+    write_file(&file, "-- mine");
+    for start in 1..=2 {
+        vm.clear();
+        vm.exec(r#"package.loaded["ttymap.pack"] = nil"#);
+        vm.declare(&up, DEMO);
+        vm.run_to_end();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text, "-- mine", "start {start}");
+        assert_eq!(vm.notes(), "up: init failed", "start {start}");
+    }
+}
+
+#[test]
+fn plugin_replaced_by_an_earlier_file_warns() {
+    let vm = PackVm::new("setup-earlier");
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &recorder("package"))]);
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    let user = vm.root.join("config/lua");
+    write_file(&user.join("plugin/demo.lua"), &recorder("user"));
+    vm.lua.globals().set("user", path_str(&user)).unwrap();
+    vm.exec(
+        r#"
+        package.path = user .. "/?.lua;" .. package.path
+        require("ttymap.pack").setup({ { "o/r", plugins = { "demo" } } })
+        "#,
+    );
+    assert_eq!(vm.record(), "user");
+    vm.tick();
+    assert_eq!(vm.notes(), "r: plugin demo is replaced by another file");
+}

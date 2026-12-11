@@ -9,6 +9,7 @@ local lock = require "ttymap.pack.lock"
 local M = {}
 
 local TIME_LIMIT_S = 120
+local ENOENT = 2
 
 local running = false
 
@@ -21,6 +22,13 @@ function M.head(dir)
     f:close()
     local commit = text and text:match("^%s*(.-)%s*$")
     return lock.is_commit(commit) and commit or nil
+end
+
+-- Opening a directory fails on Windows, but not with ENOENT.
+local function exists(path)
+    local f, _, errno = io.open(path, "rb")
+    if f then f:close() end
+    return f ~= nil or errno ~= ENOENT
 end
 
 -- git must fail rather than prompt on the raw-mode screen, and must not
@@ -59,6 +67,11 @@ end
 -- Put `target` of package `p` in its checkout.
 -- fetch(p, target) -> commit | nil, failed_step, detail, no_git
 local function fetch(p, target)
+    -- Once initialized it would look like an interrupted install, whose
+    -- files get overwritten.
+    if exists(p.dir) and not exists(p.dir .. "/.git") then
+        return nil, "init", p.dir .. " exists but is not a git checkout"
+    end
     local installed = M.head(p.dir) ~= nil
     local out, detail, no_git = git({ "init", "-q", p.dir })
     if not out then return nil, "init", detail, no_git end

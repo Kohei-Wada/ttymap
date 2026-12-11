@@ -79,6 +79,10 @@ local function load_package(p)
         if package.loaded[module] ~= nil then
             warn(p.name .. ": plugin " .. name .. " is already loaded")
         else
+            local file = package.searchpath(module, package.path)
+            if file and file:sub(1, #lua) ~= lua then
+                warn(p.name .. ": plugin " .. name .. " is replaced by another file", file)
+            end
             local ok, err = pcall(require, module)
             if not ok then
                 warn(p.name .. ": plugin " .. name .. " failed", tostring(err))
