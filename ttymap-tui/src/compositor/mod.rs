@@ -27,6 +27,8 @@
 pub mod activation;
 pub mod base;
 pub mod component;
+#[allow(dead_code)]
+mod layout;
 pub mod op;
 pub mod render;
 mod sidebar;
