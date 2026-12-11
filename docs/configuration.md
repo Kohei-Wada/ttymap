@@ -39,6 +39,22 @@ defaults). Errors in `init.lua` (syntax, type mismatch, runtime
 exception) are logged and recovered — the app keeps booting with
 defaults.
 
+## Lua from the command line
+
+```bash
+ttymap -c 'require("plugin.bookmark").open("home")'
+ttymap -c 'ttymap.opt.render.language = "ja"'
+```
+
+`-c` takes one piece of Lua and runs it after `init.lua` and every
+installed plugin, so it can do what `init.lua` can. `--lat`, `--style` and
+the other flags still win over a `ttymap.opt` it sets, but a place it moves
+the map to wins over `--lat`, `--lon` and `--zoom`. If the Lua fails, ttymap
+prints why and exits with status 1.
+
+The map is not there yet when it runs: `ttymap.map:center()` and `:zoom()`
+do not say where the map will start.
+
 ## Options reference
 
 The complete option tree lives in `runtime/init.lua` —

@@ -133,6 +133,7 @@ fn degraded_subsystem(
 ///    "plugin.<name>"` calls fire here; each `register_*` call
 ///    inside a plugin chunk pushes directly into the live registry
 ///    / bus.
+///    Then the `startup` chunk, if any.
 /// 6. `read_back` parses `ttymap.opt.*` into `Config`; clone
 ///    `KeybindingOverrides` from the keymap-state cell.
 /// 7. Build the live `KeyMap` from overrides, fold its rows into
@@ -141,10 +142,16 @@ fn degraded_subsystem(
 ///    invisible — help.lua queries lazily.
 /// 8. Harvest footer hints, assemble [`LuaHandle`].
 ///
+/// Fails only when a `startup` chunk could not run; without one, a
+/// broken Lua leaves a ttymap without plugins.
+///
 /// **Does not install the palette** — that step runs from the
 /// composition root after this returns, draining `palette_entries`
 /// into a default `:`-palette provider.
-pub fn build_subsystem(defaults: Config) -> (LuaSubsystem, Config, KeybindingOverrides, KeyMap) {
+pub fn build_subsystem(
+    defaults: Config,
+    startup: Option<&str>,
+) -> mlua::Result<(LuaSubsystem, Config, KeybindingOverrides, KeyMap)> {
     let registry = new_lua_registry();
     let shared = Arc::new(LuaHostShared::new());
     let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
@@ -159,8 +166,13 @@ pub fn build_subsystem(defaults: Config) -> (LuaSubsystem, Config, KeybindingOve
     let keymap_state = match init_lua::install_ttymap_global(&lua, &defaults) {
         Ok(state) => state,
         Err(e) => {
+            if startup.is_some() {
+                return Err(e);
+            }
             log::warn!("lua: install_ttymap_global failed: {} — using defaults", e);
-            return degraded_subsystem(ticks, ops, shared, bus, registry, defaults);
+            return Ok(degraded_subsystem(
+                ticks, ops, shared, bus, registry, defaults,
+            ));
         }
     };
 
@@ -178,8 +190,13 @@ pub fn build_subsystem(defaults: Config) -> (LuaSubsystem, Config, KeybindingOve
     ) {
         Ok(h) => h,
         Err(e) => {
+            if startup.is_some() {
+                return Err(e);
+            }
             log::warn!("lua: api::install failed: {} — plugins disabled", e);
-            return degraded_subsystem(ticks, ops, shared, bus, registry, defaults);
+            return Ok(degraded_subsystem(
+                ticks, ops, shared, bus, registry, defaults,
+            ));
         }
     };
 
@@ -191,6 +208,10 @@ pub fn build_subsystem(defaults: Config) -> (LuaSubsystem, Config, KeybindingOve
     // Errors are logged + recovered. `defaults.dirs.config` is
     // skipped when walking the runtime path (#362).
     init_lua::run_system_init_lua(&lua, defaults.dirs.as_ref());
+
+    if let Some(chunk) = startup {
+        lua.load(chunk).set_name("=-c").exec()?;
+    }
 
     // Read `ttymap.opt.*` mutations back into `Config`. Type errors
     // silently fall back to the seeded value — a typo doesn't crash
@@ -224,7 +245,7 @@ pub fn build_subsystem(defaults: Config) -> (LuaSubsystem, Config, KeybindingOve
 
     let handle = LuaHandle::new(ticks.clone(), vec![host_handles], ops, shared);
 
-    (
+    Ok((
         LuaSubsystem {
             handle,
             bus,
@@ -235,7 +256,7 @@ pub fn build_subsystem(defaults: Config) -> (LuaSubsystem, Config, KeybindingOve
         config,
         keymap_overrides,
         keymap,
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -264,7 +285,7 @@ mod tests {
         use ttymap_engine::map::MapAction;
         use ttymap_shared::UserCommand;
         runtimepath::ensure_runtime_path_for_tests();
-        let (_sub, _cfg, _ov, keymap) = build_subsystem(ttymap_config::Config::default());
+        let (_sub, _cfg, _ov, keymap) = build_subsystem(Config::default(), None).expect("build");
         assert!(
             keymap
                 .keys_for(&UserCommand::Map(MapAction::PanLeft))
@@ -277,6 +298,54 @@ mod tests {
                 .contains(&"q".to_string()),
             "bundled init.lua should bind q → quit"
         );
+    }
+
+    fn build_with(chunk: &str) -> Result<(LuaSubsystem, Config, KeyMap)> {
+        runtimepath::ensure_runtime_path_for_tests();
+        build_subsystem(Config::default(), Some(chunk)).map(|(sub, cfg, _, km)| (sub, cfg, km))
+    }
+
+    #[test]
+    fn startup_chunk_runs_after_the_plugins_and_before_options_are_read() {
+        use ttymap_shared::UserCommand;
+        let (_, config, keymap) = build_with(
+            r#"
+            assert(package.loaded["plugin.bookmark"], "shipped plugins come first")
+            assert(package.loaded["plugin.wiki"], "packages come first")
+            ttymap.opt.map.zoom = 7
+            ttymap.keymap.set("quit", { "Q" })
+            "#,
+        )
+        .expect("build");
+        assert_eq!(config.engine.map.zoom, Some(7.0));
+        assert_eq!(keymap.keys_for(&UserCommand::Quit), ["Q"]);
+    }
+
+    #[test]
+    fn startup_chunk_moves_are_queued() {
+        use ttymap_engine::map::MapAction;
+        use ttymap_shared::UserCommand;
+        use ttymap_tui::compositor::op::Op;
+        let (subsystem, ..) = build_with("ttymap.map:jump(134.5, 34.75)").expect("build");
+        let ops = subsystem.handle.drain_ops();
+        assert!(
+            matches!(
+                ops[..],
+                [Op::Command(UserCommand::Map(MapAction::Jump(to)))]
+                    if to.lon == 134.5 && to.lat == 34.75
+            ),
+            "{ops:?}"
+        );
+    }
+
+    #[test]
+    fn startup_chunk_errors_are_returned() {
+        for (chunk, message) in [("x =", "-c:1: "), ("\nerror('no')", "-c:2: no")] {
+            let Err(e) = build_with(chunk) else {
+                panic!("{chunk:?} did not fail");
+            };
+            assert!(e.to_string().contains(message), "{e}");
+        }
     }
 
     #[test]
@@ -982,7 +1051,8 @@ mod tests {
     #[test]
     fn every_bundled_script_registers_via_init_lua_chain() {
         runtimepath::ensure_runtime_path_for_tests();
-        let (subsystem, _config, _km, _keymap) = build_subsystem(Config::default());
+        let (subsystem, _config, _km, _keymap) =
+            build_subsystem(Config::default(), None).expect("build");
 
         let palette: std::collections::HashSet<String> = subsystem
             .registry
