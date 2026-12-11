@@ -68,7 +68,15 @@ impl PackVm {
         for dir in ["config", "data"] {
             std::fs::create_dir_all(root.join(dir)).expect("temp root");
         }
+        Self::open(root)
+    }
 
+    /// A VM on the same directories: the next start of ttymap.
+    fn restart(&self) -> Self {
+        Self::open(self.root.clone())
+    }
+
+    fn open(root: PathBuf) -> Self {
         crate::runtimepath::ensure_runtime_path_for_tests();
         let lua = crate::new_lua();
         let dirs = AppDirs {
@@ -235,7 +243,11 @@ struct Upstream {
 
 impl Upstream {
     fn new(vm: &PackVm) -> Self {
-        let dir = vm.root.join("up");
+        Self::named(vm, "up")
+    }
+
+    fn named(vm: &PackVm, name: &str) -> Self {
+        let dir = vm.root.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);
         Self { dir }
@@ -669,7 +681,9 @@ fn package_with_root_loads_from_it() {
 #[test]
 fn setup_registers_the_two_commands() {
     let vm = PackVm::new("setup-commands");
-    vm.exec(r#"require("ttymap.pack").setup({})"#);
+    vm.fake_checkout(ID, &[]);
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
     assert_eq!(vm.commands(), "Restore plugins,Update plugins");
     vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
     assert_eq!(vm.commands(), "Restore plugins,Update plugins");
@@ -1305,4 +1319,497 @@ fn plugin_replaced_by_an_earlier_file_warns() {
     assert_eq!(vm.record(), "user");
     vm.tick();
     assert_eq!(vm.notes(), "r: plugin demo is replaced by another file");
+}
+
+#[test]
+fn setup_of_nothing_registers_no_commands() {
+    let vm = PackVm::new("setup-nothing");
+    vm.exec(r#"require("ttymap.pack").setup({})"#);
+    assert_eq!(vm.commands(), "");
+}
+
+// ── ttymap's own plugins ────────────────────────────────────────────
+
+const ADD_DEFAULTS: &str = r#"require("ttymap.pack").add_defaults()"#;
+const BUNDLED_DEMO: &str = "plugins/lua/plugin/demo.lua";
+
+/// A stand-in for ttymap's own repository, with tags v1.0.0 and v2.0.0
+/// whose plugins leave `<name>1` and `<name>2` in `record`.
+fn bundled_upstream(vm: &PackVm) -> Upstream {
+    let up = Upstream::named(vm, "tt");
+    for n in ["1", "2"] {
+        up.commit(&[
+            (BUNDLED_DEMO, &recorder(&format!("demo{n}"))),
+            (
+                "plugins/lua/plugin/other/init.lua",
+                &recorder(&format!("other{n}")),
+            ),
+        ]);
+        up.tag(&format!("v{n}.0.0"));
+    }
+    up
+}
+
+impl PackVm {
+    /// Run as ttymap `version`, with `up` as ttymap's own repository.
+    fn pose_as(&self, up: &Upstream, version: &str) -> String {
+        self.lua.globals().set("own_url", up.url()).unwrap();
+        self.exec(&format!(
+            r#"
+            ttymap.version = {version:?}
+            ttymap.runtime_path = {{}}
+            local defaults = require("ttymap.pack.defaults")
+            defaults.id = require("ttymap.pack.spec").parse(own_url).id
+            defaults.source = own_url
+            defaults.plugins = {{ "demo", "other" }}
+            "#
+        ));
+        self.eval(r#"return require("ttymap.pack.defaults").id"#)
+    }
+
+    /// The same directories, started as ttymap `version`.
+    fn restart_as(&self, up: &Upstream, version: &str) -> PackVm {
+        let vm = self.restart();
+        vm.pose_as(up, version);
+        vm
+    }
+
+    fn following_path(&self) -> PathBuf {
+        self.root.join("data/pack/following.json")
+    }
+
+    /// The record of following package `id`: version and commit.
+    fn followed(&self, id: &str) -> (Option<String>, String) {
+        self.eval(&format!(
+            r#"local path = ttymap.data_dir .. "/pack/following.json"
+            local e = assert(require("ttymap.pack.lock").read(path))[{id:?}]
+            return e.version, e.commit"#
+        ))
+    }
+
+    fn spawn_count(&self) -> usize {
+        self.eval("return #spawns")
+    }
+
+    /// A ttymap checkout whose plugins leave `<name>-checkout` in `record`,
+    /// as the highest-priority runtime layer.
+    fn in_checkout(&self) {
+        let runtime = self.root.join("co").join("runtime");
+        std::fs::create_dir_all(runtime.join("lua")).unwrap();
+        for name in ["demo", "other"] {
+            write_file(
+                &self.root.join(format!("co/plugins/lua/plugin/{name}.lua")),
+                &recorder(&format!("{name}-checkout")),
+            );
+        }
+        self.lua
+            .globals()
+            .set("layer", runtime.to_str().unwrap())
+            .unwrap();
+        crate::vm::prepend_package_path(&self.lua, &runtime.join("lua"));
+        self.exec("ttymap.runtime_path = { layer }");
+    }
+}
+
+/// ttymap 1.0.0 with its plugins installed, and the upstream's id.
+fn with_defaults(test_name: &str) -> (PackVm, Upstream, String) {
+    let vm = PackVm::new(test_name);
+    let up = bundled_upstream(&vm);
+    let id = vm.pose_as(&up, "1.0.0");
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1", "{}", vm.notes());
+    (vm, up, id)
+}
+
+#[test]
+fn defaults_install_on_first_start() {
+    let (vm, up, id) = with_defaults("d-first");
+    let tagged = git(&up.dir, &["rev-parse", "v1.0.0^{commit}"]);
+    assert_eq!(vm.followed(&id), (Some("v1.0.0".into()), tagged));
+    assert_eq!(vm.notes(), "ttymap plugins: installed");
+    assert!(!vm.lock_path().exists());
+}
+
+#[test]
+fn defaults_second_start_is_silent() {
+    let (vm, up, _) = with_defaults("d-second");
+    let vm = vm.restart_as(&up, "1.0.0");
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "demo1 other1");
+    assert_eq!((vm.callback_count(), vm.spawn_count()), (0, 0));
+    assert_eq!(vm.notes(), "");
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "demo1 other1");
+}
+
+#[test]
+fn defaults_follow_the_running_version() {
+    let (vm, up, id) = with_defaults("d-follow");
+    for (version, record) in [("2.0.0", "demo2 other2"), ("1.0.0", "demo1 other1")] {
+        let vm = vm.restart_as(&up, version);
+        vm.exec(ADD_DEFAULTS);
+        assert_eq!(vm.record(), "", "before the fetch");
+        vm.run_to_end();
+        assert_eq!(vm.record(), record);
+        assert_eq!(vm.notes(), "ttymap plugins: installed");
+        let tag = format!("v{version}");
+        let commit = git(&up.dir, &["rev-parse", &format!("{tag}^{{commit}}")]);
+        assert_eq!(vm.followed(&id), (Some(tag), commit));
+        assert!(!vm.lock_path().exists());
+    }
+}
+
+#[test]
+fn defaults_fall_back_to_old_code() {
+    let (vm, up, id) = with_defaults("d-fallback");
+    let record = vm.followed(&id);
+    let vm = vm.restart_as(&up, "3.0.0");
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1");
+    assert_eq!(vm.notes(), "ttymap plugins: fetch failed");
+    assert_eq!(vm.followed(&id), record);
+}
+
+#[test]
+fn defaults_keep_local_edits() {
+    let (vm, up, id) = with_defaults("d-edited");
+    let file = vm.checkout_dir(&id).join(BUNDLED_DEMO);
+    write_file(&file, &recorder("mine"));
+    let vm = vm.restart_as(&up, "2.0.0");
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), recorder("mine"));
+    assert_eq!(vm.notes(), "ttymap plugins: checkout failed");
+    assert_eq!(vm.record(), "mine other1");
+}
+
+#[test]
+fn missing_git_still_loads_old_code() {
+    let (vm, up, _) = with_defaults("d-no-git");
+    let vm = vm.restart_as(&up, "2.0.0");
+    vm.exec(
+        r#"
+        ttymap.process = { spawn = function()
+            return { try_take = function() return nil, "git: not found" end }
+        end }
+        require("ttymap.pack").setup({ "o/r" })
+        "#,
+    );
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1");
+    assert_eq!(vm.notes(), "r: cannot run git");
+}
+
+#[test]
+fn internal_error_still_loads_old_code() {
+    let (vm, up, _) = with_defaults("d-error");
+    let vm = vm.restart_as(&up, "2.0.0");
+    vm.exec(r#"ttymap.process = { spawn = function() error("boom") end }"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1");
+    assert_eq!(vm.notes(), "pack: internal error");
+}
+
+#[test]
+fn update_retries_a_failed_install_and_loads_it() {
+    let vm = PackVm::new("d-retry");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "3.0.0");
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.notes(), "ttymap plugins: fetch failed");
+    assert_eq!(vm.record(), "");
+    up.tag("v3.0.0");
+    vm.clear();
+    vm.command("Update plugins");
+    assert_eq!(vm.record(), "demo2 other2");
+    assert_eq!(vm.notes(), "1 changed, 0 failed");
+    assert!(!vm.lock_path().exists());
+}
+
+#[test]
+fn user_declaration_replaces_the_default() {
+    let (vm, up, _) = with_defaults("d-user");
+    let vm = vm.restart_as(&up, "1.0.0");
+    vm.declare(&up, r#"{ { url, plugins = { "other" } } }"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "other1");
+    assert_eq!(vm.notes(), "");
+}
+
+#[test]
+fn user_declaration_without_plugins_loads_all() {
+    let (vm, up, _) = with_defaults("d-user-all");
+    let vm = vm.restart_as(&up, "1.0.0");
+    vm.declare(&up, "{ url }");
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "demo1 other1");
+}
+
+#[test]
+fn empty_plugins_fetches_nothing() {
+    let vm = PackVm::new("d-empty");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "1.0.0");
+    vm.declare(&up, "{ { url, plugins = {} } }");
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.spawn_count(), 0);
+    assert_eq!(vm.commands(), "");
+    assert_eq!(vm.notes(), "");
+    assert!(!vm.root.join("data/pack").exists());
+}
+
+#[test]
+fn empty_plugins_of_another_repository_fetches() {
+    let vm = PackVm::new("d-empty-other");
+    let up = Upstream::new(&vm);
+    let commit = up.commit_demo("one");
+    let id = vm.declare(&up, "{ { url, plugins = {} } }");
+    vm.run_to_end();
+    assert_eq!(vm.head(&id), commit);
+}
+
+#[test]
+fn explicit_version_uses_the_user_lockfile() {
+    let vm = PackVm::new("d-pinned");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "2.0.0");
+    let id = vm.declare(&up, r#"{ { url, version = "v1.0.0" } }"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1");
+    assert_eq!(vm.locked(&id).1.as_deref(), Some("v1.0.0"));
+    assert!(!vm.following_path().exists());
+}
+
+#[test]
+fn defaults_survive_a_broken_user_config() {
+    let vm = PackVm::new("d-broken");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "1.0.0");
+    write_file(&vm.root.join("config/init.lua"), r#"error("boom")"#);
+    vm.exec(r#"require("ttymap.user_config").load()"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1");
+}
+
+#[test]
+fn defaults_work_next_to_setup() {
+    let vm = PackVm::new("d-next-to");
+    let own = bundled_upstream(&vm);
+    vm.pose_as(&own, "1.0.0");
+    let up = Upstream::new(&vm);
+    up.commit(&[("lua/plugin/mine.lua", &recorder("mine"))]);
+    vm.declare(&up, r#"{ { url, plugins = { "mine" } } }"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "mine demo1 other1");
+    assert_eq!(vm.commands(), "Restore plugins,Update plugins");
+    vm.spy_on_runner();
+    vm.exec(r#"commands["Restore plugins"]() commands["Update plugins"]()"#);
+    assert_eq!(
+        vm.record(),
+        "mine demo1 other1 restore:up,ttymap plugins update:up,ttymap plugins"
+    );
+}
+
+#[test]
+fn corrupt_user_lockfile_leaves_the_defaults_alone() {
+    let (vm, up, _) = with_defaults("d-corrupt-user");
+    let vm = vm.restart_as(&up, "2.0.0");
+    std::fs::write(vm.lock_path(), "{").unwrap();
+    vm.exec(r#"require("ttymap.pack").setup({ "o/missing" })"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo2 other2");
+    assert_eq!(
+        vm.notes(),
+        "pack: cannot read pack-lock.json\nttymap plugins: installed"
+    );
+}
+
+#[test]
+fn corrupt_record_leaves_other_packages_alone() {
+    let (vm, own, _) = with_defaults("d-corrupt-own");
+    let vm = vm.restart_as(&own, "2.0.0");
+    std::fs::write(vm.following_path(), "{").unwrap();
+    let up = Upstream::new(&vm);
+    up.commit(&[("lua/plugin/mine.lua", &recorder("mine"))]);
+    let id = vm.declare(
+        &up,
+        r#"{ { url, version = "main", plugins = { "mine" } } }"#,
+    );
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1 mine");
+    assert_eq!(
+        vm.notes(),
+        "pack: cannot read following.json\nup: installed"
+    );
+
+    let moved = up.commit(&[("lua/plugin/mine.lua", &recorder("moved"))]);
+    vm.clear();
+    vm.command("Update plugins");
+    assert_eq!(vm.head(&id), moved);
+    assert!(vm.notes().contains("following.json"), "{}", vm.notes());
+    let text = std::fs::read_to_string(vm.following_path()).unwrap();
+    assert_eq!(text, "{");
+}
+
+#[test]
+fn checkout_loads_in_place() {
+    for data_dir in ["ttymap.data_dir", "nil"] {
+        let vm = PackVm::new("d-checkout");
+        let up = bundled_upstream(&vm);
+        vm.pose_as(&up, "1.0.0");
+        vm.in_checkout();
+        vm.exec(&format!("ttymap.data_dir = {data_dir}"));
+        vm.exec(ADD_DEFAULTS);
+        assert_eq!(vm.record(), "demo-checkout other-checkout");
+        assert_eq!((vm.callback_count(), vm.spawn_count()), (0, 0));
+        assert_eq!((vm.notes(), vm.commands()), ("".into(), "".into()));
+        assert!(!vm.root.join("data/pack").exists());
+    }
+}
+
+#[test]
+fn checkout_serves_a_user_declaration_without_a_data_dir() {
+    let vm = PackVm::new("d-checkout-user");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "1.0.0");
+    vm.in_checkout();
+    vm.exec("ttymap.data_dir = nil");
+    vm.declare(&up, r#"{ "o/r", { url, plugins = { "other" } } }"#);
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "other-checkout");
+    assert_eq!((vm.notes(), vm.commands()), ("".into(), "".into()));
+}
+
+#[test]
+fn checkout_outranks_a_stale_install() {
+    let vm = PackVm::new("d-checkout-stale");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "1.0.0");
+    vm.in_checkout();
+    write_file(
+        &vm.root.join("data/lua/plugin/demo.lua"),
+        &recorder("stale"),
+    );
+    vm.exec(
+        r#"
+        local checkout, rest = package.path:match("^([^;]*;[^;]*);(.*)$")
+        package.path = checkout .. ";" .. ttymap.data_dir .. "/lua/?.lua;" .. rest
+        "#,
+    );
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "demo-checkout other-checkout");
+    assert_eq!((vm.notes(), vm.callback_count()), ("".into(), 0));
+}
+
+#[test]
+fn checkout_ignored_with_explicit_version() {
+    let vm = PackVm::new("d-checkout-pinned");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "1.0.0");
+    vm.in_checkout();
+    vm.declare(&up, r#"{ { url, version = "v2.0.0" } }"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo2 other2");
+}
+
+#[test]
+fn other_directories_are_not_checkouts() {
+    for (i, broken) in ["renamed", "no plugins"].iter().enumerate() {
+        let vm = PackVm::new(&format!("d-not-checkout-{i}"));
+        let up = bundled_upstream(&vm);
+        vm.pose_as(&up, "1.0.0");
+        vm.in_checkout();
+        if i == 0 {
+            vm.exec(r#"ttymap.runtime_path = { (layer:gsub("runtime$", "run")) }"#);
+        } else {
+            std::fs::remove_file(vm.root.join("co").join(BUNDLED_DEMO)).unwrap();
+        }
+        vm.exec(ADD_DEFAULTS);
+        assert_eq!(vm.record(), "", "{broken}");
+        vm.run_to_end();
+        assert_eq!(vm.record(), "demo1 other1", "{broken}");
+    }
+}
+
+#[test]
+fn config_runs_first_in_a_checkout() {
+    let vm = PackVm::new("d-checkout-config");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "1.0.0");
+    vm.in_checkout();
+    vm.declare(
+        &up,
+        r#"{ { url, plugins = { "demo" }, config = function()
+            record[#record + 1] = "config"
+        end } }"#,
+    );
+    assert_eq!(vm.record(), "config demo-checkout");
+}
+
+#[test]
+fn user_replacement_is_silent() {
+    let (vm, up, _) = with_defaults("d-replaced");
+    let vm = vm.restart_as(&up, "1.0.0");
+    let user = vm.root.join("config/lua");
+    write_file(&user.join("plugin/demo.lua"), &recorder("user"));
+    vm.lua.globals().set("user", path_str(&user)).unwrap();
+    vm.exec(
+        r#"
+        package.path = user .. "/?.lua;" .. package.path
+        package.loaded["plugin.other"] = true
+        "#,
+    );
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "user");
+    assert_eq!((vm.notes(), vm.callback_count()), ("".into(), 0));
+}
+
+#[test]
+fn stale_copy_in_data_dir_warns() {
+    let (vm, up, _) = with_defaults("d-stale");
+    let vm = vm.restart_as(&up, "1.0.0");
+    write_file(
+        &vm.root.join("data/lua/plugin/demo.lua"),
+        &recorder("stale"),
+    );
+    vm.exec(r#"package.path = ttymap.data_dir .. "/lua/?.lua;" .. package.path"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.tick();
+    assert_eq!(
+        vm.notes(),
+        "ttymap plugins: plugin demo is replaced by another file"
+    );
+}
+
+#[test]
+fn a_fork_does_not_replace_the_defaults() {
+    let (vm, own, _) = with_defaults("d-fork");
+    let vm = vm.restart_as(&own, "1.0.0");
+    vm.fake_checkout(ID, &[]);
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "demo1 other1");
+    assert_eq!(vm.notes(), "");
+}
+
+#[test]
+fn defaults_do_nothing_without_the_plugin_api() {
+    let vm = PackVm::new("d-snap");
+    vm.exec("ttymap.register_palette_command = nil");
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!((vm.notes(), vm.callback_count()), ("".into(), 0));
 }
