@@ -200,10 +200,13 @@ impl App {
         event_rx: &std::sync::mpsc::Receiver<AppEvent>,
         event_tx: &std::sync::mpsc::Sender<AppEvent>,
     ) -> io::Result<()> {
+        // Map moves queued while Lua started come first, so the initial
+        // view is never fetched in vain.
         // Kick off the very first render task so the terminal isn't
         // blank waiting for input. Goes direct to the render path
         // rather than through `dispatch` — the engine has no state
         // change to apply, just needs a frame.
+        self.apply_lua_ops();
         self.request_map_redraw();
         self.publish_pending();
 
@@ -398,6 +401,7 @@ impl App {
                     self.compositor.push_with_id(id, component);
                 }
                 Op::Close(id) => self.compositor.close_by_id(id),
+                Op::Show(id) => self.compositor.show(id),
                 Op::Command(cmd) => self.dispatch(cmd),
                 Op::Publish(event) => self.pending_events.push(event),
             }

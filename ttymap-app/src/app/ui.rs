@@ -169,7 +169,8 @@ mod tests {
     fn screen_with(compositor: &Compositor, show_ui: bool) -> Vec<String> {
         use_test_runtime();
         let (w, h) = (80, 24);
-        let (lua, ..) = ttymap_lua::build_subsystem(ttymap_config::Config::default());
+        let (lua, ..) =
+            ttymap_lua::build_subsystem(ttymap_config::Config::default(), None).expect("build");
         let frame = MapFrame {
             cells: vec![
                 MapCell {

@@ -352,6 +352,7 @@ local function open_panel()
 end
 
 local function toggle()
+    if state.w and state.w:show() then return end
     -- Re-pressing the palette command always exits completely:
     -- cancel any tour, drop detail, close panel. One keypress to
     -- dismiss everything regardless of which sub-state we're in.

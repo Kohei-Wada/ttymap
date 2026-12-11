@@ -73,7 +73,10 @@ local function stop()
 end
 
 local function open_card()
-    if card then return end
+    if card then
+        card:show()
+        return
+    end
     card = ttymap.api.card.open({
         name = "geohash",
         footer_hints = {

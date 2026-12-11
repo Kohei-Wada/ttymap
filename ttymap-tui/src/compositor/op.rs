@@ -45,6 +45,9 @@ pub enum Op {
     /// no-op when `id` is not on the stack (handle closed twice, or
     /// the component already self-closed via `win.close()`).
     Close(CardId),
+    /// Show the hidden windows and focus the one matching `id`.
+    /// Emitted by `OpsCloseHandle::show`.
+    Show(CardId),
     /// Dispatch a [`UserCommand`] through `App::dispatch`.
     /// Emitted by Lua-facing host methods (`ttymap.map:jump` /
     /// `:zoom` / `:fly_to`, `ttymap.api.frame.export`, …) — the
@@ -67,6 +70,7 @@ impl std::fmt::Debug for Op {
         match self {
             Self::Push { id, .. } => f.debug_struct("Push").field("id", id).finish(),
             Self::Close(id) => f.debug_tuple("Close").field(id).finish(),
+            Self::Show(id) => f.debug_tuple("Show").field(id).finish(),
             Self::Command(c) => f.debug_tuple("Command").field(c).finish(),
             Self::Publish(e) => f.debug_tuple("Publish").field(&e.name()).finish(),
         }

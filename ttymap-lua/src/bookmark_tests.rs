@@ -40,7 +40,9 @@ ttymap.http = { fetch = function(_, u)
     end }
 end }
 
-flown = nil
+flown, moved, kept = nil, nil, nil
+ttymap.map.fly_to = function(_, lon, lat, z) moved = { lon, lat, z } end
+ttymap.map.jump = function(_, lon, lat) kept = { lon, lat } end
 package.loaded["ttymap.animation"] = {
     fly_to = function(lon, lat, z) flown = { lon, lat, z } end,
 }
@@ -53,14 +55,14 @@ ttymap.api.frame.on_tick = function(fn)
 end
 ttymap.api.card.open = function(spec)
     card = spec
-    return { close = function() card = nil end }
+    return { close = function() card = nil end, show = function() return false end }
 end
 ttymap.register_keybind = function(key, fn) assert(key == "m"); toggle = fn end
 
 notices = {}
 ttymap.notify = function(msg) notices[#notices + 1] = msg end
 
-require "plugin.bookmark"
+bookmark = require "plugin.bookmark"
 
 function tick() if on_tick then on_tick() end end
 
@@ -503,5 +505,39 @@ fn failed_save_says_so() {
         assert(notices[1]:find("disk full", 1, true))
         shows("Akashi")
         assert(not shown():find("x  ", 1, true), shown())
+        "#);
+}
+
+#[test]
+fn open_moves_straight_to_a_bookmark() {
+    run(r#"
+        old_data()
+        bookmark.open("Akashi")
+        eq(table.concat(moved, " "), "135.0 34.65 11.5")
+        eq(flown, nil)
+        eq(card, nil)
+        eq(#notices, 0)
+        "#);
+}
+
+#[test]
+fn open_without_a_saved_zoom_keeps_the_maps() {
+    run(r#"
+        saved = { Kobe = { lon = 135.19, lat = 34.69 } }
+        bookmark.open("Kobe")
+        eq(table.concat(kept, " "), "135.19 34.69")
+        eq(moved, nil)
+        eq(flown, nil)
+        "#);
+}
+
+#[test]
+fn open_of_an_unknown_name_says_so() {
+    run(r#"
+        old_data()
+        bookmark.open("Osaka")
+        eq(table.concat(notices, "|"), 'No bookmark named "Osaka"')
+        eq(moved, nil)
+        eq(kept, nil)
         "#);
 }

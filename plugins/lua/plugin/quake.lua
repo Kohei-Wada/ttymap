@@ -243,7 +243,11 @@ local function toggle_feed()
 end
 
 local function toggle_panel()
-    if w then close_panel() else open_panel() end
+    if not w then
+        open_panel()
+    elseif not w:show() then
+        close_panel()
+    end
 end
 
 ttymap.register_palette_command({

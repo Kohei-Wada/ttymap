@@ -349,7 +349,11 @@ local function open()
 end
 
 local function toggle()
-    if w then close() else open() end
+    if not w then
+        open()
+    elseif not w:show() then
+        close()
+    end
 end
 
 ttymap.register_palette_command({ label = "Toggle wiki", hint = "i", invoke = toggle })
