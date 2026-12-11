@@ -1,0 +1,105 @@
+-- ttymap.pack.spec — turns one declaration from `ttymap.pack.setup`
+-- into a normalized package. Pure: no disk, no network.
+
+local M = {}
+
+-- What the source is called on disk and in the lockfile: no scheme,
+-- credentials or `.git`, so every spelling of a repository agrees.
+local function id_of(url)
+    local rest = url:gsub("^%a[%w+.-]*://", "")
+    local authority, path = rest:match("^([^/]*)(.*)$")
+    rest = authority:gsub("^.*@", "") .. path
+    rest = rest:gsub("^/+", ""):gsub("/$", ""):gsub("%.git$", "")
+    return (rest:gsub("[^%w._/-]", "_"))
+end
+
+-- The lockfile gets committed, so no password or token may reach it.
+-- Over HTTP the user name alone can be a token.
+local function without_secrets(url)
+    local scheme, authority, path = url:match("^(%a[%w+.-]*://)([^/]*)(.*)$")
+    if not scheme then return url end
+    local user, host = authority:match("^(.*)@(.-)$")
+    if not user then return url end
+    if scheme:lower():match("^https?://$") then
+        return scheme .. host .. path
+    end
+    return scheme .. user:gsub(":.*$", "") .. "@" .. host .. path
+end
+
+local function url_of(source)
+    if source:find("://", 1, true) or source:find("^git@") then
+        return source
+    end
+    local owner, repo = source:match("^([%w._-]+)/([%w._-]+)$")
+    if not owner then return nil end
+    return "https://github.com/" .. owner .. "/" .. repo:gsub("%.git$", "") .. ".git"
+end
+
+local function valid_id(id)
+    for segment in (id .. "/"):gmatch("([^/]*)/") do
+        if segment == "" or segment == "." or segment == ".." then
+            return false
+        end
+    end
+    return true
+end
+
+local function copy_plugins(plugins)
+    if plugins == nil then return {} end
+    if type(plugins) ~= "table" then return nil end
+    local out = {}
+    for _ in pairs(plugins) do
+        local name = plugins[#out + 1]
+        if type(name) ~= "string" then return nil end
+        out[#out + 1] = name
+    end
+    return out
+end
+
+-- parse(entry) -> package | nil, err
+--
+-- package = { id, name, url, source, version?, plugins, config? }.
+-- `url` is what git gets; `source` is `url` without secrets.
+function M.parse(entry)
+    if type(entry) == "string" then entry = { entry } end
+    if type(entry) ~= "table" then
+        return nil, "expected a source string or a table"
+    end
+    local source = entry[1]
+    if type(source) ~= "string" or source == "" then
+        return nil, "no source"
+    end
+    -- git would read a leading dash as an option.
+    if source:find("^-") then return nil, "a source cannot start with '-'" end
+    local url = url_of(source)
+    if not url then
+        return nil, "the source must be owner/repo or a URL"
+    end
+    local id = id_of(url)
+    if not valid_id(id) then return nil, "bad path in the source" end
+
+    local version = entry.version
+    if version ~= nil and (type(version) ~= "string" or version == "") then
+        return nil, "version must be a string"
+    end
+    if version and version:find("^-") then
+        return nil, "a version cannot start with '-'"
+    end
+    local plugins = copy_plugins(entry.plugins)
+    if not plugins then return nil, "plugins must be a list of names" end
+    if entry.config ~= nil and type(entry.config) ~= "function" then
+        return nil, "config must be a function"
+    end
+
+    return {
+        id = id,
+        name = id:match("[^/]+$"),
+        url = url,
+        source = without_secrets(url),
+        version = version,
+        plugins = plugins,
+        config = entry.config,
+    }
+end
+
+return M

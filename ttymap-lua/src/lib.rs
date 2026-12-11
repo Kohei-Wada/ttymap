@@ -25,6 +25,9 @@ pub mod runtimepath;
 pub mod tick;
 pub mod vm;
 
+#[cfg(test)]
+mod pack_tests;
+
 pub use bridge::palette_provider::LuaPaletteProvider;
 pub use handle::LuaHandle;
 pub use host::LuaHostShared;
