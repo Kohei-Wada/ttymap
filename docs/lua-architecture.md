@@ -505,16 +505,16 @@ Errors at any layer are logged + recovered; the host keeps booting.
 always-on chrome (`attribution`, `scalebar`, `help`), toggleable
 overlay (`center`, `here`, `ping_simulation`, `terminator`,
 `autospin`), toggleable window (`info`, `aircraft`, `satellite`,
-`wiki`, `travel`), palette one-shot (`export`, `quake`, `antipode`),
+`wiki`, `travel`, `bookmark`, `plugins`), palette one-shot (`export`, `quake`, `antipode`),
 palette provider (`search`), or quick game (`geo_quiz`).
 
-`runtime/lua/plugin/` holds the nine needed offline or on every start,
+`runtime/lua/plugin/` holds the ten needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
 
 ```
 attribution.lua  bookmark.lua     center.lua         export.lua
-help.lua         here.lua         info.lua           scalebar.lua
-search/
+help.lua         here.lua         info.lua           plugins.lua
+scalebar.lua     search/
 ```
 
 `plugins/lua/plugin/` holds the 12 that `ttymap.pack` fetches. They stay
@@ -640,7 +640,7 @@ exists.
 
 | Module | Job |
 |---|---|
-| `ttymap.pack` | `setup(list)`, `add_defaults()`, loading, the two palette commands |
+| `ttymap.pack` | `setup(list)`, `add_defaults()`, loading, the two palette commands, `list()`, `run(kind)` |
 | `ttymap.pack.defaults` | ttymap's own repository and the plugins it offers |
 | `ttymap.pack.spec` | one declaration → a normalized package (pure) |
 | `ttymap.pack.lock` | reads and writes `pack-lock.json` and `following.json` |
@@ -660,6 +660,13 @@ exists.
   the lockfile or the declaration loads as it is, with a notification.
 - Files a user edited in a checkout are never overwritten; the operation
   fails for that package instead.
+- `list()` tells what is installed: `{ packages, problems }`, a fresh copy
+  each call. A package has `source` (without credentials), `version`,
+  `commit`, `checkout`, `plugins` (`name` and `state`: `loaded`, `failed`
+  or `waiting`), and a `state`: `waiting`, `working`, `differs` (from the
+  lockfile), `ok`, or `failed` with a `message`. `problems` are the `setup`
+  entries that could not be read. `run("update")` and `run("restore")` do
+  what the palette commands do.
 - Notifications are one line each. git's own message goes to the log
   (`ttymap --log`).
 

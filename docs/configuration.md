@@ -29,7 +29,7 @@ local heavy = os.getenv("TTYMAP_HEAVY") ~= nil
 ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 ```
 
-Your `init.lua` runs after the nine plugins shipped with ttymap
+Your `init.lua` runs after the ten plugins shipped with ttymap
 (`runtime/init.lua` lists them) and before the 12 that ttymap fetches.
 See [Choosing plugins](#choosing-plugins) for leaving some of the 12 out.
 
@@ -158,6 +158,9 @@ nothing else is fetched or changed without one of these palette (`:`) commands:
 | **Update plugins** | look every `version` up again and rewrite the lockfile. A tag normally stays put; a branch moves |
 
 Code that is already loaded keeps running until you restart ttymap.
+
+**Plugins** opens a window with everything that is loaded, the installed
+commits, and what failed; `u` and `R` in it do the same as the two commands.
 
 The exact commits are recorded in `pack-lock.json` next to your
 `init.lua`. Keep both in your dotfiles and another machine installs the

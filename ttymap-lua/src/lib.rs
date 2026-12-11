@@ -1087,6 +1087,7 @@ mod tests {
                 "Geohash in map-center graticule (date)|",
                 "Geohash today (your graticule)|",
                 "Jump to here (current location)|",
+                "Plugins|",
                 "Search location|/",
                 "Show quake panel|",
                 "Toggle aircraft|",

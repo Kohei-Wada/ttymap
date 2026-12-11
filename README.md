@@ -40,7 +40,7 @@ Tokyo zoomed in with the wiki panel open:
 
 ## Bundled plugins
 
-21 plugins. Nine ship with the runtime; the 12 marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](#requirements)). Choose among those in [`init.lua`](docs/configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, window, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus one bundled lib (`ttymap.notify`) that renders `ttymap.notify(...)` toasts bottom-right for every plugin.
+22 plugins. Ten ship with the runtime; the 12 marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](#requirements)). Choose among those in [`init.lua`](docs/configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, window, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus one bundled lib (`ttymap.notify`) that renders `ttymap.notify(...)` toasts bottom-right for every plugin.
 
 | Plugin | What it does |
 | --- | --- |
@@ -57,6 +57,7 @@ Tokyo zoomed in with the wiki panel open:
 | `here` | `:` palette → IP-geolocate then animate the camera home. |
 | `info` | Top-right readouts: center / cursor / zoom / pan speed + bearing / solar time / distance from your geoip home / reverse-geocoded place name. |
 | `ping_simulation` ⬇ | "Cyber-attack visualisation"-style growing lines pinging between cities — reference for animated polyline overlays. |
+| `plugins` | `:` palette → a window with every loaded plugin, its version and commit, and what failed to install; `u` updates, `R` restores. |
 | `quake` ⬇ | USGS magnitude-2.5+ earthquakes from the past 24 hours; colored markers + a list window, auto-jumps to the highest-magnitude event. |
 | `satellite` ⬇ | Multi-sat tracker (ISS, Hubble, …) with TLE fetch from CelesTrak and SGP4 propagation in Lua. |
 | `scalebar` | Bottom-right scale ruler that adapts to current zoom. |
