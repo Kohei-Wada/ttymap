@@ -229,6 +229,20 @@ impl Compositor {
         }
     }
 
+    pub fn windows_hidden(&self) -> bool {
+        self.windows_hidden
+    }
+
+    /// Show the windows and focus the one matching `id`. No-op when it
+    /// is not on the stack.
+    pub fn show(&mut self, id: CardId) {
+        if let Some(idx) = self.index_of(Some(id)) {
+            self.windows_hidden = false;
+            self.focused_idx = idx;
+            self.remember_focus();
+        }
+    }
+
     /// Deliver a key event to the focused component first; if the
     /// component called only `win.ignore()` and focus isn't already
     /// on the [`BaseLayer`], re-deliver to the base layer. This
@@ -472,6 +486,7 @@ mod tests {
             match op {
                 Op::Push { id, component } => c.push_with_id(id, component),
                 Op::Close(id) => c.close_by_id(id),
+                Op::Show(id) => c.show(id),
                 Op::Command(intent) => intents.push(intent),
                 Op::Publish(_) => {}
             }

@@ -95,7 +95,8 @@ ttymap-lua/src/
     palette_provider.rs LuaPaletteProvider: PaletteProvider for a spec
     card_parse.rs       Lua-table → CardSpec parsing helpers
     ops_close_handle.rs OpsCloseHandle returned by card.open /
-                        palette.open — :close() enqueues Op::Close
+                        palette.open — :close() enqueues Op::Close,
+                        :show() Op::Show
     event_handle.rs     EventHandle returned by on_event / on_tick
     registrar_handle.rs RegistryRemoveHandle returned by
                         register_palette_command / register_keybind —
@@ -119,7 +120,8 @@ frame; `EventBus::publish(Event::*)` drives every other event.
 - **`OpsCloseHandle`** (`bridge/ops_close_handle.rs`) — userdata
   returned to Lua by `api.card.open` / `api.palette.open`. `:close()`
   enqueues `Op::Close(id)` on the shared `OpsBuffer`; the App pops
-  the matching component on its next drain (idempotent).
+  the matching component on its next drain (idempotent). `:show()`
+  enqueues `Op::Show(id)`, only while the windows are hidden.
 - **`RegistryRemoveHandle`** (`bridge/registrar_handle.rs`) — userdata
   returned to Lua by `register_palette_command` / `register_keybind`.
   `:remove()` drops the entry from the live registry by ID.
@@ -303,15 +305,19 @@ exactly because the closures share the same module-level locals:
 ```lua
 local w = nil
 ttymap.register_keybind("i", function()
-  if w then w:close(); w = nil
-  else w = ttymap.api.card.open(spec)
+  if not w then w = ttymap.api.card.open(spec)
+  elseif not w:show() then w:close(); w = nil
   end
 end)
 ```
 
+`\` hides all windows, and then the user cannot see what a toggle closes.
+`w:show()` brings the windows back with that one focused and returns true,
+or returns false when they were not hidden.
+
 Component visibility / multi-instance / one-shot self-closing are all
 **plugin-side policy decisions**. Rust just gives you `open` (returns
-a handle) and `:close()` (idempotent flip).
+a handle), `:show()` and `:close()` (idempotent flip).
 
 ### Per-plugin config from `init.lua`
 

@@ -477,7 +477,7 @@ end
 -- keeps running regardless.
 local function update_display()
     if session and session.visible then
-        if not card_handle then open_card() end
+        if card_handle then card_handle:show() else open_card() end
     else
         close_card()
     end
@@ -489,6 +489,7 @@ local function toggle_display()
                       { level = "warn" })
         return
     end
+    if card_handle and card_handle:show() then return end
     session.visible = not session.visible
     update_display()
 end

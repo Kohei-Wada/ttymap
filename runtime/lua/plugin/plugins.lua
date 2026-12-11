@@ -130,7 +130,10 @@ local function handle_key(key)
 end
 
 local function toggle()
-    if w then return close() end
+    if w then
+        if not w:show() then close() end
+        return
+    end
     w = ttymap.api.card.open({
         name = "plugins",
         footer_hints = {

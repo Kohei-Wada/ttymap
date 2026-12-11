@@ -83,7 +83,7 @@ A window is as tall as its content, up to 60% of its column. When a column
 does not fit, the window focused last stays open and the others shrink to
 their title; `Tab` goes through them. On a terminal too narrow for both
 columns only the side window focused last is drawn. `\` hides and shows all
-windows.
+windows. The key of a window that is open but hidden shows them too.
 
 ## Choosing plugins
 

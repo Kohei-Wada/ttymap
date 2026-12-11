@@ -12,6 +12,7 @@
 //!   [`crate::api::install`]; the host refreshes `center` /
 //!   `zoom` from any dispatch path that carries a `Window`.
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use ttymap_engine::geo::LonLat;
@@ -62,6 +63,8 @@ pub struct LuaHostShared {
     pub current_frame: Mutex<Option<MapFrame>>,
     /// Name and keys of the focused window, for `ttymap.help:focused()`.
     pub focused_window: Mutex<FocusedWindow>,
+    /// Whether the open windows are hidden, for a card's `handle:show()`.
+    pub windows_hidden: AtomicBool,
 }
 
 pub type FocusedWindow = (&'static str, Vec<(&'static str, &'static str)>);
@@ -91,6 +94,7 @@ impl LuaHostShared {
             help_entries: Mutex::new(Vec::new()),
             current_frame: Mutex::new(None),
             focused_window: Mutex::default(),
+            windows_hidden: AtomicBool::default(),
         }
     }
 
