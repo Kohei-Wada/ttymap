@@ -359,7 +359,7 @@ implementation).
 Lua side is fire-and-forget; App drains per tick. Plugin-emitted
 intent flows through a single typed buffer — the `OpsBuffer` shared
 with each api/ namespace — carrying `Op::Push`, `Op::Close`,
-`Op::Command(UserCommand)`, and `Op::Publish(Event)` variants
+`Op::Show`, `Op::Command(UserCommand)`, and `Op::Publish(Event)` variants
 (`compositor/op.rs`). Examples:
 
 - `ttymap.map:jump(lon, lat)` → `Op::Command(UserCommand::Map(MapAction::Jump))`
