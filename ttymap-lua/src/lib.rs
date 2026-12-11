@@ -109,7 +109,7 @@ fn degraded_subsystem(
 }
 
 /// Build the Lua plugin subsystem: create the shared VM, install
-/// the API surface, run the init.lua chain (which `require`s every
+/// the API surface, run the init.lua chain (which loads every
 /// bundled plugin as `plugin.<name>` via standard `package.path`,
 /// and lets the user's `~/.config/ttymap/init.lua` add or override),
 /// then return the populated subsystem alongside the parsed
@@ -682,6 +682,7 @@ mod tests {
         runtimepath::ensure_runtime_path_for_tests();
         let lua = Lua::new();
         install_builtin_searcher(&lua).expect("install searcher");
+        prepend_package_path(&lua, &fetched_plugins());
         let out: String = lua
             .load(
                 r#"
@@ -716,6 +717,7 @@ mod tests {
         runtimepath::ensure_runtime_path_for_tests();
         let lua = Lua::new();
         install_builtin_searcher(&lua).expect("install searcher");
+        prepend_package_path(&lua, &fetched_plugins());
         let out: String = lua
             .load(
                 r#"
@@ -865,9 +867,130 @@ mod tests {
         }
     }
 
+    /// Moving a plugin out of `runtime/` must not change what a checkout
+    /// registers, and loading it must fetch nothing.
+    #[test]
+    fn checkout_registers_the_same_surface() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        runtimepath::ensure_runtime_path_for_tests();
+        let lua = new_lua();
+        let defaults = Config::default();
+        init_lua::install_ttymap_global(&lua, &defaults).expect("install opt + keymap");
+        let registry = new_lua_registry();
+        let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
+        let root = temp_layer("same-surface");
+        let dirs = ttymap_config::AppDirs {
+            config: root.join("config"),
+            data: root.join("data"),
+            cache: root.join("cache"),
+            state: root.join("state"),
+        };
+        api::install(
+            &lua,
+            host::LuaHostShared::empty(),
+            op::new_ops_buffer(),
+            std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
+            ticks.clone(),
+            registry.clone(),
+            Some(&dirs),
+        )
+        .expect("install ttymap");
+        // The developer's own init.lua must not count.
+        lua.load(
+            r#"
+            package.preload["ttymap.user_config"] = function()
+                return { load = function() end }
+            end
+            spawned = 0
+            ttymap.process = { spawn = function() spawned = spawned + 1 end }
+            "#,
+        )
+        .exec()
+        .expect("stubs");
+        let init = runtime_path()[0].join("init.lua");
+        lua.load(std::fs::read_to_string(init).expect("init.lua"))
+            .exec()
+            .expect("run init.lua");
+
+        let spawned: usize = lua.globals().get("spawned").unwrap();
+        assert_eq!(spawned, 0);
+        // Only the plugins' own subscriptions: nothing waits for a tick to install.
+        assert_eq!(ticks.len(), 7);
+
+        let mut palette: Vec<String> = registry
+            .borrow()
+            .palette_entries()
+            .iter()
+            .map(|(_, e)| format!("{}|{}", e.label, e.hint))
+            .collect();
+        palette.sort();
+        assert_eq!(
+            palette,
+            [
+                "Delete bookmark|",
+                "Export frame as ANSI|",
+                "Fly to antipode|",
+                "Geo quiz · easy|",
+                "Geo quiz · hard|",
+                "Geohash in map-center graticule (date)|",
+                "Geohash today (your graticule)|",
+                "Go to bookmark|",
+                "Jump to here (current location)|",
+                "Save bookmark|m",
+                "Search location|/",
+                "Show quake panel|",
+                "Toggle aircraft|",
+                "Toggle autospin|",
+                "Toggle center marker|c",
+                "Toggle help|?",
+                "Toggle ping simulation|",
+                "Toggle quakes|",
+                "Toggle satellite|",
+                "Toggle terminator|",
+                "Toggle traceroute display|",
+                "Toggle wiki|i",
+                "Traceroute to host|r",
+                "Travel|",
+            ]
+        );
+        let registry = registry.borrow();
+        assert_eq!(registry.activation_count(), 6);
+        for key in "/?cimr".chars() {
+            assert!(
+                registry
+                    .find_activation(KeyCode::Char(key), KeyModifiers::NONE)
+                    .is_some(),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_list_matches_the_plugins_directory() {
+        runtimepath::ensure_runtime_path_for_tests();
+        let listed: Vec<String> = new_lua()
+            .load(r#"return require("ttymap.pack.defaults").plugins"#)
+            .eval()
+            .expect("defaults");
+        let mut present: Vec<String> = std::fs::read_dir(fetched_plugins().join("plugin"))
+            .expect("plugins directory")
+            .map(|e| e.unwrap().path())
+            .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+            .collect();
+        present.sort();
+        assert_eq!(listed, present);
+    }
+
+    /// The `lua/` of the plugins that are fetched rather than shipped.
+    fn fetched_plugins() -> PathBuf {
+        let runtime = &runtime_path()[0];
+        runtime.parent().unwrap().join("plugins").join("lua")
+    }
+
     /// Driver test for the Lua-driven user-config flow: bundled
-    /// `runtime/init.lua` runs the bundled plugin set FIRST, then
-    /// pulls in user config LAST via
+    /// `runtime/init.lua` runs the plugins it ships FIRST, then
+    /// pulls in user config via
     /// `require("ttymap.user_config").load()`. User init.lua
     /// activates user plugins via `require "plugin.<name>"` (same
     /// path as bundled — both go through `package.path`).

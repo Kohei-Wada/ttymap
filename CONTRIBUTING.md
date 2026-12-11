@@ -26,8 +26,8 @@ the roadmap — even if you don't plan to implement it yourself.
   without rebuilding. See
   [docs/lua-architecture.md](docs/lua-architecture.md). Reference
   plugins:
-  - Simplest fetch+render: `runtime/lua/plugin/quake.lua`
-  - Full panel + selection + modal: `runtime/lua/plugin/wiki/`
+  - Simplest fetch+render: `plugins/lua/plugin/quake.lua`
+  - Full panel + selection + modal: `plugins/lua/plugin/wiki/`
   - Debounced palette picker: `runtime/lua/plugin/search/`
 - **Add a feature to core** — open an issue first to sanity-check it
   isn't plugin material. Core stays lean (see the Roadmap section

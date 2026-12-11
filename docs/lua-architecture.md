@@ -1,7 +1,8 @@
 # Lua subsystem
 
-ttymap's plugin system is Lua-only. All in-tree plugins live in
-`runtime/lua/plugin/`; the Rust side is the binding layer. `mlua` with
+ttymap's plugin system is Lua-only. The in-tree plugins live in
+`runtime/lua/plugin/` (shipped) and `plugins/lua/plugin/` (fetched by
+`ttymap.pack`); the Rust side is the binding layer. `mlua` with
 Lua 5.4 vendored.
 
 ## Plugin model
@@ -9,8 +10,8 @@ Lua 5.4 vendored.
 nvim-style. **A `.lua` file (or `<name>/init.lua` directory) under a
 `<runtime>/lua/plugin/` layer is a require-able plugin module** — there
 is no `register_plugin` ceremony. Activation is explicit: every plugin
-is `require`-d from an `init.lua` file. The bundled `runtime/init.lua`
-requires the default set; the user's `~/.config/ttymap/init.lua` may
+is `require`-d from an `init.lua` file or loaded by `ttymap.pack`. The
+bundled `runtime/init.lua` requires the shipped set; the user's `~/.config/ttymap/init.lua` may
 add or override. Identity = the require name (also used for log tags
 and `ttymap.help:palette_entries()`).
 
@@ -399,7 +400,7 @@ Plugins resolve as **plain Lua modules** under
 `<layer>/lua/plugin/<name>.lua` (or
 `<layer>/lua/plugin/<name>/init.lua`). They share the same
 `package.path` mechanism as any other lib — bundled `runtime/init.lua`
-activates each by name with `require "plugin.<name>"`. There is no
+activates the shipped ones by name with `require "plugin.<name>"`. There is no
 custom searcher, no host-side plugin attribution: the chunk runs
 once, `register_*` calls inside push directly into the live
 registry, and Lua's `package.loaded` cache makes a duplicate
@@ -453,11 +454,13 @@ layered order (system → bundled → user):
 
 1. Seed `ttymap.opt.*` with bundled defaults (mostly redundant with
    Rust seeds; serves as the documented schema).
-2. `require` the bundled plugin set — they register before user
+2. `require` the shipped plugins — they register before user
    config sees the registry.
 3. `require("ttymap.user_config").load()` — resolves the user
    init.lua path (`$XDG_CONFIG_HOME/ttymap/init.lua` or
    `$HOME/.config/ttymap/init.lua`) and `dofile`s it.
+4. `require("ttymap.pack").add_defaults()` — loads the fetched plugins,
+   unless the user declared them.
 
 User init.lua can then:
 
@@ -469,10 +472,11 @@ User init.lua can then:
   `register_palette_command` / `register_keybind` / `on_event` to
   drop registrations later
 
-Disabling a bundled plugin from user init.lua is intentionally
-not part of this flow (bundled has already registered by the time
-user runs). To opt out of the bundled set wholesale, point
-`$TTYMAP_RUNTIME` at a custom runtime layer with your own
+The user chooses among the fetched plugins by declaring ttymap's
+repository (see [configuration.md](configuration.md#choosing-plugins)).
+Disabling a shipped one is intentionally not part of this flow (it has
+already registered by the time user runs). To opt out of the bundled set
+wholesale, point `$TTYMAP_RUNTIME` at a custom runtime layer with your own
 `init.lua`.
 
 `ttymap.opt.*` exposes:
@@ -488,22 +492,33 @@ set `$TTYMAP_RUNTIME` to your own runtime layer with its own
 
 Errors at any layer are logged + recovered; the host keeps booting.
 
-## Bundled plugins (`runtime/lua/plugin/`)
+## Bundled plugins
 
-18 total, all `require`-d from `runtime/init.lua`. Each plugin is a
-reference implementation of one shape —
+21 total. Each plugin is a reference implementation of one shape —
 always-on chrome (`attribution`, `scalebar`, `help`), toggleable
 overlay (`center`, `here`, `ping_simulation`, `terminator`,
 `autospin`), toggleable side panel (`info`, `aircraft`, `satellite`,
 `wiki`, `travel`), palette one-shot (`export`, `quake`, `antipode`),
-palette provider (`search`), or quick game (`geo_quiz`):
+palette provider (`search`), or quick game (`geo_quiz`).
+
+`runtime/lua/plugin/` holds the nine needed offline or on every start,
+all `require`-d from `runtime/init.lua`:
 
 ```
-aircraft/        antipode.lua     attribution.lua    autospin.lua
-center.lua       export.lua       geo_quiz.lua       geohash/
-help.lua         here.lua         info.lua           ping_simulation.lua
-quake.lua        satellite/       scalebar.lua       search/
-terminator.lua   travel/          wiki/
+attribution.lua  bookmark.lua     center.lua         export.lua
+help.lua         here.lua         info.lua           scalebar.lua
+search/
+```
+
+`plugins/lua/plugin/` holds the 12 that `ttymap.pack` fetches. They stay
+in this repository so that one change can cover the Lua API and the
+plugins using it; `runtime/lua/ttymap/pack/defaults.lua` lists them:
+
+```
+aircraft/        antipode.lua     autospin.lua       geo_quiz.lua
+geohash/         ping_simulation.lua                 quake.lua
+satellite/       terminator.lua   traceroute.lua     travel/
+wiki/
 ```
 
 The toast renderer for `ttymap.notify(...)` lives as a lib at
@@ -618,9 +633,10 @@ exists.
 
 | Module | Job |
 |---|---|
-| `ttymap.pack` | `setup(list)`, loading, the two palette commands |
+| `ttymap.pack` | `setup(list)`, `add_defaults()`, loading, the two palette commands |
+| `ttymap.pack.defaults` | ttymap's own repository and the plugins it offers |
 | `ttymap.pack.spec` | one declaration → a normalized package (pure) |
-| `ttymap.pack.lock` | reads and writes `pack-lock.json` |
+| `ttymap.pack.lock` | reads and writes `pack-lock.json` and `following.json` |
 | `ttymap.pack.runner` | the git steps: a coroutine polled from `on_tick` |
 
 - A checkout lives at `<ttymap.data_dir>/pack/<id>`, with `id` the source
@@ -631,12 +647,32 @@ exists.
 - A package's `lua/` is **appended** to `package.path`, so it can never
   replace a bundled or user file. A plugin name that is already loaded is
   reported and skipped.
-- Nothing is updated behind the user's back: a checkout that differs from
+- `root` names the directory inside the repository that holds `lua/`.
+- Nothing is updated behind the user's back, except ttymap's own plugins
+  (below): a checkout that differs from
   the lockfile or the declaration loads as it is, with a notification.
 - Files a user edited in a checkout are never overwritten; the operation
   fails for that package instead.
 - Notifications are one line each. git's own message goes to the log
   (`ttymap --log`).
+
+### ttymap's own plugins
+
+`add_defaults()`, which the bundled `init.lua` calls last, declares
+`Kohei-Wada/ttymap` unless the user did. For that repository `spec` fills in
+`root = "plugins"`, the names in `ttymap.pack.defaults`, and, when no
+`version` is given, the tag of the running ttymap. Without a `version` the
+package **follows** ttymap:
+
+- Its commit is recorded in `<ttymap.data_dir>/pack/following.json`, never
+  in the user's `pack-lock.json`.
+- When the record does not match the running version, the new code is
+  fetched *before* anything loads: old plugins against a new API are worse
+  than plugins that appear a second late. If that fails, the old code loads.
+- In a checkout of ttymap (a runtime layer named `runtime` with the plugins
+  in a sibling `plugins/lua/plugin/`) it loads from there: no fetch, no
+  record, not touched by the palette commands. The sibling ranks right
+  after that layer's `lua/` in `package.path`, above any installed copy.
 
 ### Laying out a plugin repository
 

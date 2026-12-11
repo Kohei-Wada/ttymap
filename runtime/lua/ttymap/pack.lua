@@ -15,8 +15,12 @@
 -- The palette gets `Restore plugins` (match the lockfile) and
 -- `Update plugins` (resolve every version again).
 --
+-- ttymap's own plugins come this way too: `add_defaults` declares
+-- ttymap's repository at the running version, unless init.lua does.
+--
 -- There is no sandbox: a plugin runs with the user's permissions.
 
+local defaults = require "ttymap.pack.defaults"
 local spec = require "ttymap.pack.spec"
 local lock = require "ttymap.pack.lock"
 local runner = require "ttymap.pack.runner"
@@ -25,12 +29,18 @@ local M = {}
 
 local started = false
 
+-- What the palette commands act on, and the ids declared so far.
+local packages = {}
+local declared = {}
+
+-- Content of the lockfiles by `lock.name`, false for an unreadable one.
+local locked = {}
+
 -- Messages and installs wait for the first tick: a notification posted
 -- before the first map frame expires unseen (#457).
 local ticked = false
 local queued = {}
 local missing = {}
-local locked = nil
 local subscription = nil
 local hooks
 
@@ -60,12 +70,59 @@ local function warn(msg, detail)
     notify(msg, "warn")
 end
 
+local function patterns(lua)
+    return lua .. "?.lua;" .. lua .. "?/init.lua"
+end
+
+-- Put `extra` in package.path right after runtime layer `layer`.
+local function insert_after_layer(layer, extra)
+    local path = ";" .. package.path .. ";"
+    for _, sep in ipairs({ "/", "\\" }) do
+        local entry = ";" .. layer .. sep .. "lua/?/init.lua;"
+        local _, last = path:find(entry, 1, true)
+        if last then
+            package.path = path:sub(2, last) .. extra .. path:sub(last, -2)
+            return
+        end
+    end
+    package.path = extra .. ";" .. package.path
+end
+
+-- A ttymap checkout that holds the plugins of following package `p`:
+-- its runtime layer and the plugins' lua directory, or nil.
+local function find_checkout(p)
+    for _, dir in ipairs(ttymap.runtime_path or {}) do
+        local layer = dir:gsub("[/\\]+$", "")
+        local parent = layer == "runtime" and "." or layer:match("^(.*)[/\\]runtime$")
+        local lua = parent and (parent .. "/" .. p.root .. "/lua/")
+        local complete = lua ~= nil
+        for _, name in ipairs(complete and p.plugins or {}) do
+            complete = complete and package.searchpath("plugin." .. name, patterns(lua)) ~= nil
+        end
+        if complete then return layer, lua end
+    end
+end
+
+-- Is another `file` in place of package `p`'s plugin worth a warning?
+-- ttymap's own may be replaced, but not by a copy from an older install.
+local function unexpected(p, file)
+    if file:sub(1, #p.lua) == p.lua then return false end
+    if not p.bundled then return true end
+    local data = ttymap.data_dir
+    return data ~= nil
+        and file:sub(1, #data) == data
+        and file:find("^[/\\]", #data + 1) ~= nil
+end
+
 -- Run a package's `config` and plugins. Never throws.
 local function load_package(p)
     p.loaded = true
-    local lua = p.dir .. "/lua/"
-    -- Appended, so a package cannot replace a user or bundled file.
-    package.path = package.path .. ";" .. lua .. "?.lua;" .. lua .. "?/init.lua"
+    if p.layer then
+        insert_after_layer(p.layer, patterns(p.lua))
+    else
+        -- Appended, so a package cannot replace a user or bundled file.
+        package.path = package.path .. ";" .. patterns(p.lua)
+    end
 
     if p.config then
         local ok, err = pcall(p.config)
@@ -76,22 +133,29 @@ local function load_package(p)
     end
     for _, name in ipairs(p.plugins) do
         local module = "plugin." .. name
-        if package.loaded[module] ~= nil then
-            warn(p.name .. ": plugin " .. name .. " is already loaded")
-        else
+        if package.loaded[module] == nil then
             local file = package.searchpath(module, package.path)
-            if file and file:sub(1, #lua) ~= lua then
+            if file and unexpected(p, file) then
                 warn(p.name .. ": plugin " .. name .. " is replaced by another file", file)
             end
             local ok, err = pcall(require, module)
             if not ok then
                 warn(p.name .. ": plugin " .. name .. " failed", tostring(err))
             end
+        elseif not p.bundled then
+            warn(p.name .. ": plugin " .. name .. " is already loaded")
         end
     end
 end
 
-hooks = { load = load_package, notify = notify }
+-- A following package whose update failed runs its old code after all.
+local function load_old_code(p)
+    if p.follows and not p.loaded and runner.head(p.dir) then
+        load_package(p)
+    end
+end
+
+hooks = { load = load_package, failed = load_old_code, notify = notify }
 
 -- The entries of `list` in order, or nil when it is not a list. A
 -- declaration passed on its own would otherwise lose its `version`.
@@ -106,63 +170,79 @@ local function entries_of(list)
     return positions
 end
 
-local function parse_all(list)
-    local positions = entries_of(list)
-    if not positions then
-        warn("pack: setup expects a list of plugins")
-        return {}
-    end
-    local packages, seen = {}, {}
-    for _, i in ipairs(positions) do
-        local p, err = spec.parse(list[i])
-        if not p then
-            warn("pack: entry " .. i .. ": " .. err)
-        elseif seen[p.id] then
-            warn(p.name .. ": declared twice, using the first")
-        else
-            seen[p.id] = true
-            p.dir = ttymap.data_dir .. "/pack/" .. p.id
-            p.loaded = false
-            packages[#packages + 1] = p
-        end
-    end
-    return packages
-end
-
-local function add_command(label, kind, packages)
+local function add_command(label, kind)
     ttymap.register_palette_command({
         label = label,
         invoke = function() runner.start(kind, packages, hooks) end,
     })
 end
 
+local function read_lockfile(p)
+    local name = lock.name(p)
+    if locked[name] == nil then
+        local content, err = lock.read(lock.path(p))
+        if not content then warn("pack: cannot read " .. name, err) end
+        locked[name] = content or false
+    end
+    return locked[name]
+end
+
+-- Load package `p` from its checkout in the data directory, or queue it.
+local function manage(p)
+    if not ttymap.data_dir then return end
+    p.dir = ttymap.data_dir .. "/pack/" .. p.id
+    p.lua = p.dir .. (p.root and ("/" .. p.root) or "") .. "/lua/"
+
+    if #packages == 0 then
+        add_command("Restore plugins", "restore")
+        add_command("Update plugins", "update")
+    end
+    packages[#packages + 1] = p
+
+    local head = runner.head(p.dir)
+    local lockfile = read_lockfile(p)
+    local at_lock = head and lockfile and lock.matches(lockfile[p.id], p, head)
+    if lockfile and (not head or (p.follows and not at_lock)) then
+        missing[#missing + 1] = p
+        wait_for_first_tick()
+    elseif head then
+        if lockfile and not at_lock then
+            warn(p.name .. ": differs from the lockfile, run Restore plugins")
+        end
+        load_package(p)
+    end
+end
+
+local function add(p)
+    declared[p.id] = true
+    p.loaded = false
+    if p.bundled and #p.plugins == 0 then return end
+    if p.follows then p.layer, p.lua = find_checkout(p) end
+    if p.layer then load_package(p) else manage(p) end
+end
+
 local function setup(list)
-    local packages = parse_all(list)
-    add_command("Restore plugins", "restore", packages)
-    add_command("Update plugins", "update", packages)
-
-    local err
-    locked, err = lock.read()
-    if not locked then warn("pack: cannot read pack-lock.json", err) end
-
-    for _, p in ipairs(packages) do
-        local head = runner.head(p.dir)
-        if head then
-            if locked and not lock.matches(locked[p.id], p, head) then
-                warn(p.name .. ": differs from the lockfile, run Restore plugins")
-            end
-            load_package(p)
-        elseif locked then
-            missing[#missing + 1] = p
+    local positions = entries_of(list)
+    if not positions then
+        warn("pack: setup expects a list of plugins")
+        return
+    end
+    for _, i in ipairs(positions) do
+        local p, err = spec.parse(list[i])
+        if not p then
+            warn("pack: entry " .. i .. ": " .. err)
+        elseif declared[p.id] then
+            warn(p.name .. ": declared twice, using the first")
+        else
+            add(p)
         end
     end
-    if #missing > 0 then wait_for_first_tick() end
 end
 
 -- setup(list) — see the top of this file. Never throws; does nothing
 -- where the plugin API is absent (`ttymap snap`).
 function M.setup(list)
-    if not (ttymap.register_palette_command and ttymap.data_dir) then return end
+    if not ttymap.register_palette_command then return end
     if started then
         warn("pack: setup called twice, ignoring the second call")
         return
@@ -170,6 +250,14 @@ function M.setup(list)
     started = true
     local ok, err = pcall(setup, list)
     if not ok then warn("pack: setup failed", tostring(err)) end
+end
+
+-- Declare ttymap's own plugins, unless the user already did. The bundled
+-- init.lua calls this last. Never throws.
+function M.add_defaults()
+    if not ttymap.register_palette_command or declared[defaults.id] then return end
+    local ok, err = pcall(function() add(assert(spec.parse(defaults.source))) end)
+    if not ok then warn("pack: loading ttymap's plugins failed", tostring(err)) end
 end
 
 return M

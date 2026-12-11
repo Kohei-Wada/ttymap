@@ -3,8 +3,8 @@
 -- The bundled `runtime/init.lua` calls `.load()` partway through
 -- so the user's `~/.config/ttymap/init.lua` runs in the shared VM
 -- with full API access (`ttymap.opt`, `ttymap.keymap`, `require` of
--- bundled / user plugins, `package.loaded.X = true` to skip a
--- bundled plugin, etc.).
+-- bundled / user plugins, etc.). Plugins that `ttymap.pack` fetches
+-- load after it.
 --
 -- The host (Rust) does NOT resolve the user config path; this
 -- module owns that responsibility, so the entry-point is
