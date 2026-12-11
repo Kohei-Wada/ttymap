@@ -89,6 +89,12 @@ Your `config` function, or plain lines above `setup`, can set their options
 unless you have your own copy of that file: a
 `~/.config/ttymap/lua/plugin/wiki.lua` replaces the fetched `wiki`.
 
+If `ttymap plugins: checkout failed` comes up on every start, files in the
+fetched copy were edited, or ttymap was stopped in the middle of an update.
+Delete `~/.local/share/ttymap/pack/github.com/Kohei-Wada/ttymap` and it is
+fetched afresh. If `replaced by another file` comes up, an older install
+left its plugins in `~/.local/share/ttymap/lua/plugin/`; delete them.
+
 In a git checkout of ttymap that also holds its `runtime/`, the 12 load
 from the checkout's `plugins/` directory instead, and nothing is fetched.
 

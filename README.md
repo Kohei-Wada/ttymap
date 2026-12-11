@@ -131,6 +131,7 @@ The binary doesn't look for `runtime/` next to itself. Either keep `TTYMAP_RUNTI
 
 ```bash
 mkdir -p ~/.local/share/ttymap                 # macOS: ~/Library/Application Support/ttymap
+rm -rf ~/.local/share/ttymap/lua               # files of an older version would hide newer ones
 cp -r runtime/. ~/.local/share/ttymap/
 install -m755 ttymap ~/.local/bin/ttymap
 ```
