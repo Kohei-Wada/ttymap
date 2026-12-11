@@ -2288,7 +2288,7 @@ fn plugin_window_has_one_row_per_source() {
     assert_eq!(vm.eval::<String>("return card.place"), "center");
     assert_eq!(
         vm.window(),
-        "✗ setup            entry 1: no source\n\
+        "✗ setup  entry 1: no source\n\
          ▸ ttymap built-in  v1.0.0  2 plugins\n\
          ▸ ttymap extras    v1.0.0  2 plugins\n\
          ▸ init.lua                 1 plugin\n\
@@ -2300,7 +2300,7 @@ fn plugin_window_has_one_row_per_source() {
     assert_eq!(
         vm.window_at(200),
         format!(
-            "  ✗ setup            entry 1: no source\n\
+            "  ✗ setup  entry 1: no source\n\
              \x20     entry 1: no source\n\
              \x20 ▾ ttymap built-in  v1.0.0  2 plugins\n\
              \x20     app\n\
@@ -2516,8 +2516,8 @@ fn plugin_window_shows_setup_problems_first() {
     assert_eq!(
         rows(&vm)[..2],
         [
-            "✗ setup            entry 1: a source ca…",
-            "✗ setup            entry 2: no source"
+            "✗ setup  entry 1: a source cannot start…",
+            "✗ setup  entry 2: no source"
         ]
     );
     vm.press_all(&["<Enter>"]);
@@ -2553,6 +2553,28 @@ fn plugin_window_rows_never_wrap() {
     let narrow = vm.window_at(26);
     for row in ["▸ ttymap built-in v1.0.0", "✗ s               fetch f…"] {
         assert!(narrow.contains(row), "{narrow}");
+    }
+}
+
+#[test]
+fn plugin_window_cuts_a_long_name_not_the_other_rows() {
+    let vm = PackVm::new("w-long-name");
+    let list = [
+        package(&format!("h/o/{}", "n".repeat(60)), "version = 'v1.0.0'"),
+        package("h/o/r", "state = 'failed', message = 'fetch failed: x'"),
+    ];
+    vm.fake_list(
+        &format!("{{ {} }}", list.join(", ")),
+        "{ 'entry 1: no source' }",
+    );
+    vm.open_plugin_window();
+    for width in [36, 58] {
+        let window = vm.window_at(width);
+        for text in ["entry 1: no source", "v1.0.0", "0 plugins", "fetch failed"] {
+            assert!(window.contains(text), "{width}: {window}");
+        }
+        let cut = window.lines().filter(|l| l.contains('…')).count();
+        assert_eq!(cut, 1, "only the long name: {window}");
     }
 }
 

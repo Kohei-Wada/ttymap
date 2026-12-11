@@ -171,7 +171,7 @@ local function sources()
     local out = {}
     for i, problem in ipairs(list.problems) do
         out[#out + 1] = {
-            id = "problem " .. i, name = "setup", failed = true,
+            id = "problem " .. i, name = "setup", problem = true, failed = true,
             status = problem, message = problem, plugins = {},
         }
     end
@@ -208,9 +208,10 @@ local function layout(list, width)
             out.digits = math.max(out.digits, #tostring(#source.plugins))
         end
     end
-    local room = width - out.margin - 18
-    out.name = math.min(out.name, math.max(15, room))
-    out.version = math.min(out.version, math.max(8, room + 2 - out.name))
+    local count = out.digits + #" plugins"
+    local room = width - out.margin - #"> " - 2 * #out.gap - count
+    out.name = math.min(out.name, math.max(15, room - math.min(out.version, 8)))
+    out.version = math.min(out.version, math.max(8, room - out.name))
     return out
 end
 
@@ -231,7 +232,7 @@ local function source_row(source, cols)
     local spans = {
         { text = mark, style = "accent" },
         { text = " " },
-        { text = pad(source.name, cols.name), style = "accent" },
+        { text = source.problem and source.name or pad(source.name, cols.name), style = "accent" },
         { text = cols.gap },
     }
     if not source.failed then
