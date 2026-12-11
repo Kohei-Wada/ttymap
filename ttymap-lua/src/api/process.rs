@@ -8,8 +8,8 @@
 //!   - `env` — `{ NAME = "value" }` changes to the inherited
 //!     environment; `false` removes a variable
 //!
-//! stdin is empty and both output streams are captured, so a child
-//! can't disturb the raw-mode terminal through them.
+//! stdin is empty, both output streams are captured and the child has
+//! no terminal, so it can't prompt on or draw over the raw-mode screen.
 //!
 //! Lua-side: `local result, err = job:try_take()` polls — `nil, nil`
 //! while running, then exactly once either `{ code, stdout, stderr }`
@@ -156,6 +156,7 @@ fn run(mut command: Command, cancelled: &AtomicBool) -> Option<Result<Outcome, S
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    detach_from_terminal(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -194,6 +195,26 @@ fn run(mut command: Command, cancelled: &AtomicBool) -> Option<Result<Outcome, S
         }
         thread::sleep(POLL_INTERVAL);
     }
+}
+
+/// Null stdin is not enough: ssh and others open the terminal themselves.
+#[cfg(unix)]
+fn detach_from_terminal(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setsid is async-signal-safe and the closure allocates nothing.
+    unsafe {
+        command.pre_exec(|| match libc::setsid() {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+}
+
+#[cfg(windows)]
+fn detach_from_terminal(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
 }
 
 fn read_in_background<R: Read + Send + 'static>(pipe: Option<R>) -> JoinHandle<Vec<u8>> {
@@ -476,5 +497,30 @@ mod tests {
             before > 0 && size() == before
         });
         assert!(stopped, "the child is still writing");
+    }
+
+    /// A terminal belongs to a session, so a session leader has none to prompt on.
+    #[cfg(unix)]
+    #[test]
+    fn child_is_cut_off_from_the_terminal() {
+        let dir = temp_dir("session");
+        let lua = new_lua();
+        lua.globals().set("dir", dir.to_str().unwrap()).unwrap();
+        lua.load(
+            r#"job = process:spawn({ "sh", "-c",
+                'echo $$ > "$1/tmp"; mv "$1/tmp" "$1/pid"; sleep 5', "sh", dir })"#,
+        )
+        .exec()
+        .unwrap();
+        let file = dir.join("pid");
+        assert!(wait_until(Duration::from_secs(5), || file.exists()));
+        let pid: libc::pid_t = std::fs::read_to_string(file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: getsid only reads.
+        assert_eq!(unsafe { libc::getsid(pid) }, pid);
+        lua.load("job:cancel()").exec().unwrap();
     }
 }
