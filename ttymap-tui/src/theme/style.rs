@@ -31,14 +31,17 @@ impl StyleKind {
     /// active theme.
     pub fn resolve(self, theme: &UiTheme) -> Style {
         let base = Style::default();
+        let quiet = theme.palette.quiet_text;
         match self {
             StyleKind::Body => base.fg(theme.fg).bg(theme.bg),
             StyleKind::Muted => base.fg(theme.muted_color).bg(theme.bg),
+            StyleKind::Accent if quiet => base.fg(theme.fg).add_modifier(Modifier::BOLD),
             StyleKind::Accent => base.fg(theme.accent),
+            StyleKind::Highlight if quiet => base.fg(theme.focus),
             StyleKind::Highlight => base.fg(theme.accent_alt),
-            StyleKind::Selected => base.fg(theme.accent).add_modifier(Modifier::BOLD),
+            StyleKind::Selected => base.fg(theme.focus).add_modifier(Modifier::BOLD),
             StyleKind::Link => base
-                .fg(theme.accent_alt)
+                .fg(if quiet { theme.fg } else { theme.accent_alt })
                 .bg(theme.bg)
                 .add_modifier(Modifier::UNDERLINED),
             StyleKind::MutedFg => base.fg(theme.muted_color),
@@ -61,18 +64,45 @@ mod tests {
     }
 
     #[test]
-    fn selected_is_accent_bold() {
+    fn dark_text_is_white_and_only_what_is_selected_is_blue() {
         let theme = UiTheme::from_palette(&crate::theme::DARK);
-        let s = StyleKind::Selected.resolve(&theme);
-        assert_eq!(s.fg, Some(Color::Indexed(crate::theme::DARK.accent)));
-        assert!(s.add_modifier.contains(Modifier::BOLD));
+        let white = Style::default().fg(Color::Indexed(231));
+        let blue = Style::default().fg(Color::Indexed(81));
+        assert_eq!(
+            StyleKind::Accent.resolve(&theme),
+            white.add_modifier(Modifier::BOLD)
+        );
+        assert_eq!(StyleKind::Highlight.resolve(&theme), blue);
+        assert_eq!(
+            StyleKind::Selected.resolve(&theme),
+            blue.add_modifier(Modifier::BOLD)
+        );
+        assert_eq!(
+            StyleKind::Link.resolve(&theme),
+            white
+                .bg(Color::Indexed(16))
+                .add_modifier(Modifier::UNDERLINED)
+        );
     }
 
     #[test]
-    fn link_is_accent_alt_underlined() {
-        let theme = UiTheme::from_palette(&crate::theme::DARK);
-        let s = StyleKind::Link.resolve(&theme);
-        assert_eq!(s.fg, Some(Color::Indexed(crate::theme::DARK.accent_alt)));
-        assert!(s.add_modifier.contains(Modifier::UNDERLINED));
+    fn bright_styles_are_unchanged() {
+        let theme = UiTheme::from_palette(&crate::theme::BRIGHT);
+        let fg = |i| Style::default().fg(Color::Indexed(i));
+        let bg = Color::Indexed(231);
+        for (kind, expected) in [
+            (StyleKind::Body, fg(16).bg(bg)),
+            (StyleKind::Muted, fg(245).bg(bg)),
+            (StyleKind::Accent, fg(25)),
+            (StyleKind::Highlight, fg(160)),
+            (StyleKind::Selected, fg(25).add_modifier(Modifier::BOLD)),
+            (
+                StyleKind::Link,
+                fg(160).bg(bg).add_modifier(Modifier::UNDERLINED),
+            ),
+            (StyleKind::MutedFg, fg(245)),
+        ] {
+            assert_eq!(kind.resolve(&theme), expected, "{kind:?}");
+        }
     }
 }

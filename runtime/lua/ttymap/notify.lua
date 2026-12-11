@@ -130,9 +130,9 @@ function M.setup(opts)
         for i = #entries, 1, -1 do
             local inner = " " .. entries[i].message .. " "
             local border = string.rep("─", (dwidth(inner)))
-            map:text_anchored("bottom-right", row + 2, "╭" .. border .. "╮", "accent", front)
-            map:text_anchored("bottom-right", row + 1, "│" .. inner .. "│",  "accent", front)
-            map:text_anchored("bottom-right", row,     "╰" .. border .. "╯", "accent", front)
+            map:text_anchored("bottom-right", row + 2, "╭" .. border .. "╮", "body", front)
+            map:text_anchored("bottom-right", row + 1, "│" .. inner .. "│",  "body", front)
+            map:text_anchored("bottom-right", row,     "╰" .. border .. "╯", "body", front)
             row = row + 4
         end
     end)

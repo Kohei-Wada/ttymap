@@ -22,8 +22,8 @@
 //!   `MapApi` ref.
 //!
 //! Color args: `point` / `label` / `polyline` / `text_anchored`
-//! accept either a theme-aware keyword (`"accent"` | `"accent_alt"` |
-//! `"muted"` | `"road"`) or a direct xterm-256 integer index
+//! accept either a theme-aware keyword (`"body"` | `"accent"` |
+//! `"accent_alt"` | `"muted"` | `"road"`) or a direct xterm-256 integer index
 //! (0..=255). Palette accessor methods (`accent_color`, `road_color`,
 //! etc.) return xterm indices for round-tripping.
 
@@ -264,8 +264,8 @@ fn anchor_from_str(s: &str) -> Anchor {
 ///
 /// Accepts:
 /// - **`nil`** → default to the theme's accent colour.
-/// - **String keyword** → `"accent"` / `"accent_alt"` / `"muted"` /
-///   `"road"`, resolved through the active palette. Unknown keywords
+/// - **String keyword** → `"body"` / `"accent"` / `"accent_alt"` /
+///   `"muted"` / `"road"`, resolved through the active palette. Unknown keywords
 ///   fall back to accent.
 /// - **Integer** → used as a raw xterm-256 palette index (0..=255).
 ///   Out-of-range values are clamped (negative → 0, >255 → 255).
@@ -282,6 +282,7 @@ fn resolve_color_arg(p: &MapApi<'_>, arg: Option<&mlua::Value>) -> u8 {
 fn resolve_keyword(p: &MapApi<'_>, keyword: &mlua::String) -> u8 {
     match keyword.to_str().as_deref() {
         Ok("road") => p.road_color_xterm(),
+        Ok("body") => p.body_color_xterm(),
         Ok("accent_alt") => p.accent_alt_color_xterm(),
         Ok("muted") => p.muted_color_xterm(),
         _ => p.accent_color_xterm(),
@@ -568,6 +569,25 @@ mod tests {
             .expect("scope");
         assert!(c1.is_some() && r1.is_some(), "centre on-screen");
         assert!(c2.is_none(), "far point off the small canvas");
+    }
+
+    #[test]
+    fn body_is_the_text_color_and_accent_keeps_the_map_yellow() {
+        let (mut buf, area, frame, theme) = fixture(40, 10);
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let lua = Lua::new();
+        let cell = std::cell::RefCell::new(&mut api);
+        lua.scope(|scope| {
+            let map_table = make_map_table(&lua, scope, &cell)?;
+            lua.globals().set("map", map_table)?;
+            lua.load(
+                r#"map:polyline({{0,0},{1,1}}, "body"); map:polyline({{0,0},{1,1}}, "accent")"#,
+            )
+            .exec()
+        })
+        .expect("scope");
+        assert_eq!((sink[0].color, sink[1].color), (231, 226));
     }
 
     /// Only `{ front = true }` holds the text back.

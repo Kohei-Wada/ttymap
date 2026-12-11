@@ -202,7 +202,7 @@ pub struct RenderWindow<'a, 'b> {
     ctx: &'a Context,
     /// Whether the component being rendered into this window is
     /// the focused one. Drives the panel border colour: focused
-    /// ⇒ accent_alt, otherwise accent. Set by the compositor
+    /// ⇒ `focus`, otherwise muted. Set by the compositor
     /// per-component, not by the component itself (a component
     /// doesn't know its focus state).
     focused: bool,

@@ -62,5 +62,5 @@ ttymap.api.frame.on_tick(function(map)
     if cells < 2 then return end
 
     local bar = "├" .. string.rep("─", cells - 2) .. "┤ " .. fmt.distance(distance) .. " "
-    map:text_anchored("bottom-right", 0, bar, "accent")
+    map:text_anchored("bottom-right", 0, bar, "body")
 end)

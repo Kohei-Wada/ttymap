@@ -219,7 +219,7 @@ mod tests {
                 paint(&c, f, f.area(), 0, 40, &theme, &CTX);
             })
             .unwrap();
-        assert_eq!(terminal.backend().buffer()[(2, 1)].symbol(), "┌");
+        assert_eq!(terminal.backend().buffer()[(2, 1)].symbol(), "╭");
     }
 
     #[test]

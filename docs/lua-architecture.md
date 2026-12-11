@@ -276,7 +276,8 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 `zoom`, `area_width`, `cursor`. Each `on_tick`
 callback receives this table. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
-else is under them. **All drawing for non-window plugins
+else is under them. Colors are `"body"`, `"accent"` (the default),
+`"accent_alt"`, `"muted"`, `"road"` or an xterm-256 index. **All drawing for non-window plugins
 happens here.**
 
 ## Single shared Lua state

@@ -61,9 +61,9 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
     let map_inner = if show_ui {
         // World frame highlights when focus is on the map. The
         // colour rule mirrors the per-panel border in
-        // `UiTheme::panel`: focused -> accent, otherwise muted.
+        // `UiTheme::panel`: focused -> focus, otherwise muted.
         let map_border = if compositor.is_base_focused() {
-            theme.accent
+            theme.focus
         } else {
             theme.muted_color
         };
