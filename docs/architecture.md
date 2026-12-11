@@ -44,9 +44,7 @@ App::dispatch(intent)
     UserCommand::CursorMoved(c,r)   → cursor overlay
     UserCommand::CycleFocus(fwd)    → Compositor::cycle
     UserCommand::Resize(cols,rows)  → App::handle_resize
-    UserCommand::ToggleSidebar      → show/hide the sidebar; recomputes
-                                     the map canvas so the render thread
-                                     allocates the right buffer size
+    UserCommand::ToggleSidebar      → Compositor::toggle_windows
 ```
 
 Keyboard and mouse take different paths to `UserCommand` — keys go
@@ -85,11 +83,12 @@ main thread (ratatui draw):
        runs once with a scoped MapApi handle, drawing world-space
        primitives (aircraft / satellite / quake / wiki markers, scale
        bar, attribution, …) and queueing UserPolyline overlays
-    3. compositor renders the focused stack surfaces:
-       - the topmost Floating component (palette is the only one) is
-         drawn over the map area
-       - Sidebar cards share the left rail via equal vertical split
-         (oldest at top, max 3 visible) when the sidebar is open
+    3. compositor draws over the map area:
+       - windows, unless hidden: each is measured, then
+         compositor/layout.rs places them in the left or right column
+         or the center. A column that does not fit folds every window
+         but the one focused last to its title
+       - the topmost Floating component (palette is the only one)
     4. footer hints from the focused component
     5. drained polyline sink → next RenderTask::Draw{viewport, overlays}
 ```
@@ -101,6 +100,12 @@ stack position**. Pushing a modal puts focus on it; `Tab` moves
 focus back to the base layer without popping the modal (the old
 `Focus::Background` behavior). Stack order never changes through
 cycling — only which component receives keys first.
+
+The compositor also remembers the order windows were last focused in,
+which decides what is drawn when there is not room for all of them.
+Focus on the map or the palette does not change that order, so going
+back to the map moves nothing. Hiding the windows (`\`) sends keys to
+the map.
 
 **No framework-side dedup.** nvim-style: pressing an activation key
 twice produces two instances of the plugin on the stack. Plugins

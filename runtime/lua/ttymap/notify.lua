@@ -7,9 +7,9 @@
 -- Producers (Lua `ttymap.notify(msg, opts)` or any Rust caller via
 -- `LuaHandle::notify`) publish `Event::Notify { message, level }`
 -- on the bus. `setup()` subscribes via `ttymap.on_event("notify", ...)`,
--- buffers entries with their post time, and paints top-left as one
+-- buffers entries with their post time, and paints bottom-right as one
 -- bordered popup per message for `ttl_s` after arrival. Newest at
--- the top; a blank row between popups separates them visually.
+-- the bottom; a blank row between popups separates them visually.
 --
 -- All popups render in `accent` regardless of `level` — severity
 -- gets conveyed by the message text (plugin authors free to prefix
@@ -31,13 +31,35 @@ local function now_s()
     return os.time()
 end
 
--- Display-width count. `utf8.len` returns code-point count, which
--- equals display columns for typical ASCII / Latin / box-drawing
--- chars. CJK wide chars (display width 2) would still under-count
--- by 1 cell each — fine for our common case (ASCII path / English
--- messages). Falls back to byte length on malformed UTF-8.
-local function dwidth(s)
-    return utf8.len(s) or #s
+-- Code points two columns wide / of no width, as `{ first, last }`.
+local WIDE = {
+    { 0x1100, 0x115F }, { 0x2E80, 0x303E }, { 0x3041, 0xA4CF },
+    { 0xAC00, 0xD7A3 }, { 0xF900, 0xFAFF }, { 0xFE30, 0xFE6F },
+    { 0xFF00, 0xFF60 }, { 0xFFE0, 0xFFE6 }, { 0x1F300, 0x1FAFF },
+    { 0x20000, 0x3FFFD },
+}
+local ZERO = {
+    { 0x0300, 0x036F }, { 0x200B, 0x200F }, { 0x3099, 0x309A },
+    { 0xFE00, 0xFE0F },
+}
+
+local function within(ranges, c)
+    for _, r in ipairs(ranges) do
+        if c >= r[1] and c <= r[2] then return true end
+    end
+    return false
+end
+
+-- Columns `s` takes, and how many of its bytes fit in `max` columns.
+-- Malformed UTF-8 counts bytes.
+local function dwidth(s, max)
+    if not utf8.len(s) then return #s, math.min(#s, max or #s) end
+    local w, fits = 0, 0
+    for at, c in utf8.codes(s) do
+        w = w + (within(ZERO, c) and 0 or within(WIDE, c) and 2 or 1)
+        if not max or w <= max then fits = at + #utf8.char(c) - 1 end
+    end
+    return w, fits
 end
 
 local started = false
@@ -69,12 +91,12 @@ function M.setup(opts)
     local ring_cap = opts.ring_cap or 32
     local max_text_width = opts.max_text_width or 60
 
-    -- Truncate by display width. ASCII `...` (3 cells) keeps the
-    -- border math honest — using `…` (1 cell, 3 bytes) was the
-    -- source of the misalignment bug since `#str` ≠ display width.
+    -- One line, at most `max_text_width` columns.
     local function clip(s)
+        s = s:gsub("%c", " ")
         if dwidth(s) <= max_text_width then return s end
-        return s:sub(1, max_text_width - 3) .. "..."
+        local _, fits = dwidth(s, max_text_width - 3)
+        return s:sub(1, fits) .. "..."
     end
 
     local entries = {}
@@ -100,19 +122,18 @@ function M.setup(opts)
         end
         if #entries == 0 then return end
 
-        -- One popup per entry, newest at the top. 1-row gap between
-        -- popups so borders don't visually run together.
-        local row = 0
-        local n = #entries
-        for i = n, 1, -1 do
-            local e = entries[i]
-            local inner = " " .. e.message .. " "
-            local border = string.rep("─", dwidth(inner))
-            map:text_anchored("top-left", row,     "╭" .. border .. "╮", "accent")
-            map:text_anchored("top-left", row + 1, "│" .. inner .. "│",  "accent")
-            map:text_anchored("top-left", row + 2, "╰" .. border .. "╯", "accent")
-            row = row + 3
-            if i > 1 then row = row + 1 end
+        -- One popup per entry, newest at the bottom. 1-row gap between
+        -- popups so borders don't visually run together. The bottom
+        -- two rows stay free for the scale bar.
+        local row = 2
+        local front = { front = true }
+        for i = #entries, 1, -1 do
+            local inner = " " .. entries[i].message .. " "
+            local border = string.rep("─", (dwidth(inner)))
+            map:text_anchored("bottom-right", row + 2, "╭" .. border .. "╮", "accent", front)
+            map:text_anchored("bottom-right", row + 1, "│" .. inner .. "│",  "accent", front)
+            map:text_anchored("bottom-right", row,     "╰" .. border .. "╯", "accent", front)
+            row = row + 4
         end
     end)
 

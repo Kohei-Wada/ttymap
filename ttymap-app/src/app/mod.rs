@@ -1,7 +1,7 @@
 //! App — central state hub + loop driver.
 //!
 //! Holds every piece of mutable app-level state (map handle, lua
-//! handle, compositor, theme, sidebar, cursor, overlay, mouse
+//! handle, compositor, theme, cursor, overlay, mouse
 //! adapter, latest map frame) and the four event entry points that
 //! mutate it: [`Self::dispatch`] (`UserCommand`), [`Self::accept_frame`]
 //! (`FrameReady`), [`Self::handle_input`] (raw crossterm), and
@@ -13,7 +13,7 @@
 //!   [`Self::publish_pending`] is the only place `bus.publish` runs —
 //!   the single fan-out point for the program.
 //! - **State stays here.** No sub-struct splits state by aspect; the
-//!   coupling between theme / map / lua / overlay / sidebar makes
+//!   coupling between theme / map / lua / overlay makes
 //!   shared mutable access unavoidable, so we keep one owner and
 //!   discipline mutation through the four entry points.
 //!
@@ -54,7 +54,6 @@ use ttymap_tui::compositor::op::Op;
 use ttymap_tui::compositor::{BaseLayer, Compositor, Context};
 use ttymap_tui::input::{KeyMap, MouseAdapter};
 use ttymap_tui::overlay::OverlayThrottle;
-use ttymap_tui::sidebar::SidebarPolicy;
 use ttymap_tui::theme::{ThemeId, UiTheme};
 
 use crate::engine_handle::EngineHandle;
@@ -76,7 +75,7 @@ pub struct App {
     ui_theme: UiTheme,
     lua: LuaHandle,
     compositor: Compositor,
-    sidebar: SidebarPolicy,
+    window_width: u16,
     cursor: Option<(u16, u16)>,
     overlay: OverlayThrottle,
     mouse: MouseAdapter,
@@ -162,7 +161,7 @@ impl App {
             ui_theme,
             lua,
             compositor,
-            sidebar: SidebarPolicy::new(config.runtime.sidebar_width),
+            window_width: config.runtime.sidebar_width,
             cursor: None,
             overlay: OverlayThrottle::new(Duration::from_millis(config.runtime.overlay_redraw_ms)),
             mouse: MouseAdapter::default(),
@@ -368,18 +367,12 @@ impl App {
         self.apply_ops(ops);
     }
 
-    /// Drive a single `compositor.poll` pass plus the sidebar
-    /// auto-open observation. Called once per loop iteration.
+    /// Drive a single `compositor.poll` pass. Called once per loop
+    /// iteration.
     fn poll_compositor(&mut self) {
         let ctx = self.context();
         let ops = self.compositor.poll(&ctx);
         self.apply_ops(ops);
-
-        let count = self.compositor.sidebar_component_count();
-        if self.sidebar.observe_count(count) {
-            let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-            self.handle_resize(cols, rows);
-        }
     }
 
     /// Drain queued Lua-side ops and apply them. App calls this once
@@ -432,14 +425,7 @@ impl App {
                 self.compositor.cycle(forward);
             }
             UserCommand::Resize(cols, rows) => self.handle_resize(cols, rows),
-            UserCommand::ToggleSidebar => {
-                self.sidebar.toggle();
-                // The visible map area shrinks/expands — re-run the
-                // resize path so the render thread allocates the right
-                // canvas size.
-                let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-                self.handle_resize(cols, rows);
-            }
+            UserCommand::ToggleSidebar => self.compositor.toggle_windows(),
             UserCommand::SetLabelsVisible(visible) => {
                 self.map.set_labels_visible(visible);
                 self.request_map_redraw();
@@ -489,11 +475,10 @@ impl App {
     }
 
     fn current_canvas_size(&self, cols: u16, rows: u16) -> (usize, usize) {
-        let map_cols = self.sidebar.effective_map_cols(cols);
         if self.show_ui {
-            ttymap_engine::map::render::canvas_size(map_cols, rows)
+            ttymap_engine::map::render::canvas_size(cols, rows)
         } else {
-            ttymap_engine::map::render::borderless_canvas_size(map_cols, rows)
+            ttymap_engine::map::render::borderless_canvas_size(cols, rows)
         }
     }
 
@@ -528,8 +513,7 @@ impl App {
             theme: &self.ui_theme,
             ctx: &ctx,
             overlay_sink: self.overlay.sink_mut(),
-            sidebar_open: self.sidebar.open,
-            sidebar_width: self.sidebar.width,
+            window_width: self.window_width,
             show_ui: self.show_ui,
         };
         terminal.draw(|f| ui::draw(f, inputs))?;

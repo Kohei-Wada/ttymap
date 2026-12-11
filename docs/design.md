@@ -62,7 +62,7 @@ Current examples:
 | `SetTheme`                          | palette entry                         | Cross-cutting: UI theme + render styler   |
 | `CursorMoved`                       | mouse router (every event)            | Overlay readout through the same boundary |
 | `CycleFocus`                        | Tab / Shift-Tab                       | UI transition                             |
-| `ToggleSidebar`                     | keymap, palette                       | Cross-cutting: visibility + map canvas    |
+| `ToggleSidebar`                     | keymap, palette                       | Same intent from 2 sources                |
 
 Surface activations (palette open, plugin activate) deliberately do
 *not* go through `UserCommand` — they're expressed as a `Component` push
@@ -160,9 +160,11 @@ into the stack, so `Tab` can move focus to the base layer without
 popping the panel above it.
 
 `Placement` has two variants: `Floating` (palette-only, drawn over
-the map area) and `Sidebar` (left rail, vertical split, up to 3
-visible cards). All Lua plugins land in `Sidebar`; Lua scripts have
-no way to ask for `Floating`.
+everything else) and `Window` (a card floating over the map). All Lua
+plugins land in `Window`, and choose only between the left column, the
+right column and the center; Lua scripts have no way to ask for
+`Floating`. Three places rather than free coordinates or nine anchors,
+because windows at nine anchors cover each other on small terminals.
 
 ### Why a stack instead of `is_visible` / `activate` / `deactivate`
 

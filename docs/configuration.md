@@ -55,12 +55,35 @@ Top-level namespaces:
 | `ttymap.opt.render` | style preset, label language |
 | `ttymap.opt.cache` | LRU size, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default, weekly OSM builds) or `"mapscii"` (`mapscii.me`, old osm2vectortiles data missing 2018+ features) |
-| `ttymap.opt.runtime` | poll/redraw cadence, sidebar width, UI chrome visibility |
+| `ttymap.opt.runtime` | poll/redraw cadence, window width (`sidebar_width`, default 40), UI chrome visibility |
+| `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.<plugin>")` | per-plugin config holder libs (e.g. `ttymap.here.endpoint`) |
 | `ttymap.keymap.set(action, keys)` | rebind a built-in action |
 | `ttymap.keymap.del(action)` | drop a built-in binding |
 | `require "plugin.<name>"` | activate a user plugin |
 | `require("ttymap.pack").setup(list)` | choose ttymap's own plugins; install and load others from git repositories |
+
+## Windows
+
+Plugin windows float over the map, in a column at the left, a column at
+the right, or the center. To choose the place of one, use the name in its
+border:
+
+```lua
+ttymap.opt.windows.wiki = "right"
+
+-- or several at once
+ttymap.opt.windows = { wiki = "right", quake = "left", help = "center" }
+```
+
+A window not listed goes where its plugin asks, or to the left. The
+setting is read when the window opens.
+
+A window is as tall as its content, up to 60% of its column. When a column
+does not fit, the window focused last stays open and the others shrink to
+their title; `Tab` goes through them. On a terminal too narrow for both
+columns only the side window focused last is drawn. `\` hides and shows all
+windows.
 
 ## Choosing plugins
 

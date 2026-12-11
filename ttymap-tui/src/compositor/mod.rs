@@ -27,14 +27,14 @@
 pub mod activation;
 pub mod base;
 pub mod component;
+mod layout;
 pub mod op;
 pub mod render;
-mod sidebar;
 pub mod window;
 
 pub use activation::{Activation, ActivationIndex, PaletteEntry, PaletteIndex, SpawnComponent};
 pub use base::BaseLayer;
-pub use component::{Component, Context, Placement};
+pub use component::{Component, Context, Place, Placement};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -122,6 +122,12 @@ pub struct Compositor {
     /// non-empty. After every push, this becomes the new top; after
     /// a close/pop it is clamped down to the new last index.
     pub(super) focused_idx: usize,
+    /// Open windows in the order they were last focused, latest last.
+    /// Focus on the map or the palette does not change it.
+    pub(super) recent: Vec<CardId>,
+    pub(super) windows_hidden: bool,
+    /// What had focus when the palette opened.
+    before_palette: Option<CardId>,
 }
 
 impl Compositor {
@@ -129,6 +135,9 @@ impl Compositor {
         Self {
             stack: Vec::new(),
             focused_idx: 0,
+            recent: Vec::new(),
+            windows_hidden: false,
+            before_palette: None,
         }
     }
 
@@ -148,8 +157,15 @@ impl Compositor {
     /// the call site so they can return a handle whose close path
     /// targets this specific component.
     pub fn push_with_id(&mut self, id: CardId, c: Box<dyn Component>) {
+        match c.placement() {
+            Placement::Window => self.windows_hidden = false,
+            Placement::Floating => {
+                self.before_palette = self.stack.get(self.focused_idx).map(|(id, _)| *id);
+            }
+        }
         self.stack.push((id, c));
         self.focused_idx = self.stack.len() - 1;
+        self.remember_focus();
     }
 
     /// Pop the component matching `id` off the stack. Silent no-op
@@ -157,8 +173,9 @@ impl Compositor {
     /// already self-closed via `win.close()`).
     pub fn close_by_id(&mut self, id: CardId) {
         if let Some(idx) = self.stack.iter().position(|(i, _)| *i == id) {
-            self.stack.remove(idx);
-            self.clamp_focus_after_shrink();
+            let (_, closed) = self.stack.remove(idx);
+            self.recent.retain(|r| *r != id);
+            self.refocus_after_close(idx, closed.placement());
         }
     }
 
@@ -170,9 +187,45 @@ impl Compositor {
         self.stack.is_empty()
     }
 
-    fn clamp_focus_after_shrink(&mut self) {
-        if !self.stack.is_empty() && self.focused_idx >= self.stack.len() {
-            self.focused_idx = self.stack.len() - 1;
+    fn refocus_after_close(&mut self, closed: usize, placement: Placement) {
+        if closed < self.focused_idx {
+            self.focused_idx -= 1;
+        } else if closed == self.focused_idx
+            && placement == Placement::Floating
+            && let Some(idx) = self.index_of(self.before_palette)
+        {
+            self.focused_idx = idx;
+        }
+        self.focused_idx = self.focused_idx.min(self.stack.len().saturating_sub(1));
+        if self.windows_hidden && self.window_focused() {
+            self.focused_idx = 0;
+        }
+        self.remember_focus();
+    }
+
+    fn index_of(&self, id: Option<CardId>) -> Option<usize> {
+        self.stack.iter().position(|(i, _)| Some(*i) == id)
+    }
+
+    fn window_focused(&self) -> bool {
+        self.stack
+            .get(self.focused_idx)
+            .is_some_and(|(_, c)| c.placement() == Placement::Window)
+    }
+
+    fn remember_focus(&mut self) {
+        if self.window_focused() {
+            let id = self.stack[self.focused_idx].0;
+            self.recent.retain(|r| *r != id);
+            self.recent.push(id);
+        }
+    }
+
+    /// Hide every window, sending keys to the map, or show them again.
+    pub fn toggle_windows(&mut self) {
+        self.windows_hidden = !self.windows_hidden;
+        if self.windows_hidden && self.window_focused() {
+            self.focused_idx = 0;
         }
     }
 
@@ -242,26 +295,10 @@ impl Compositor {
     /// Whether focus is on the map (i.e. the [`BaseLayer`] at
     /// stack index 0). Drives the world frame's border highlight
     /// in the UI: when nothing is pushed, focus stays on base; as
-    /// soon as a modal / sidebar component is pushed, focus moves
+    /// soon as a window or the palette is pushed, focus moves
     /// to it and the world border dims.
     pub fn is_base_focused(&self) -> bool {
         self.focused_idx == 0
-    }
-
-    /// Count of `Placement::Sidebar` components on the stack.
-    ///
-    /// Used by the App's auto-open logic — the sidebar opens
-    /// on a *count increase*, not on the existence of any sidebar
-    /// component, so toggling the sidebar off via `\` doesn't
-    /// fight per-frame auto-open while components stay alive.
-    /// Also used by the UI layer (`> 0`) to decide whether to show
-    /// the "(no sections yet)" placeholder when the sidebar is open
-    /// but empty.
-    pub fn sidebar_component_count(&self) -> usize {
-        self.stack
-            .iter()
-            .filter(|(_, c)| c.placement() == Placement::Sidebar)
-            .count()
     }
 
     /// Footer hints from the currently focused component.
@@ -305,6 +342,10 @@ impl Compositor {
         } else {
             (self.focused_idx + len - 1) % len
         };
+        if self.window_focused() {
+            self.windows_hidden = false;
+        }
+        self.remember_focus();
     }
 }
 

@@ -37,7 +37,7 @@ impl UiTheme {
     /// Build a theme-styled bordered block with `title`. Used by
     /// `RenderWindow::panel` to wrap content in a framed container.
     /// Unfocused panels get a subtle muted border so a stack of
-    /// three sidebar cards doesn't look like a wall of yellow;
+    /// windows doesn't look like a wall of yellow;
     /// focused panels switch to `accent` so the active section
     /// pops out.
     pub fn panel(&self, title: &str, focused: bool) -> Block<'static> {
@@ -51,5 +51,10 @@ impl UiTheme {
             .border_style(Style::default().fg(border).bg(self.bg))
             .title(format!(" {} ", title))
             .style(Style::default().bg(self.bg))
+    }
+
+    /// The one row a folded window shows.
+    pub fn title_row(&self, title: &str) -> Block<'static> {
+        self.panel(title, false).borders(Borders::TOP)
     }
 }

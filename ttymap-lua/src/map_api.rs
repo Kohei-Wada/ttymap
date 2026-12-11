@@ -25,6 +25,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use ttymap_engine::geo::{LonLat, MapProjection};
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::UserPolyline;
+use ttymap_tui::compositor::window::cover;
 use ttymap_tui::theme::UiTheme;
 
 /// Corner-anchor for screen-space primitives like
@@ -36,6 +37,21 @@ pub enum Anchor {
     TopRight,
     BottomLeft,
     BottomRight,
+}
+
+/// Text to draw after the windows.
+pub struct FrontText {
+    anchor: Anchor,
+    rows_in: u16,
+    text: String,
+    fg: Color,
+}
+
+/// Draw what [`MapApi::text_anchored_front`] collected.
+pub fn draw_front(texts: &[FrontText], buf: &mut Buffer, map_area: Rect, theme: &UiTheme) {
+    for t in texts {
+        draw_anchored(buf, map_area, theme, t.anchor, t.rows_in, &t.text, t.fg);
+    }
 }
 
 pub struct MapApi<'a> {
@@ -64,6 +80,8 @@ pub struct MapApi<'a> {
     /// Drained by `App` after `ui::draw` returns and bundled into the
     /// next `RenderTask::Draw`.
     overlay_sink: &'a mut Vec<UserPolyline>,
+    top_right_rows: u16,
+    front: Vec<FrontText>,
 }
 
 impl<'a> MapApi<'a> {
@@ -99,6 +117,8 @@ impl<'a> MapApi<'a> {
             cursor,
             show_ui,
             overlay_sink,
+            top_right_rows: 0,
+            front: Vec::new(),
         }
     }
 
@@ -125,6 +145,12 @@ impl<'a> MapApi<'a> {
     /// chrome that scales with the canvas (e.g. the scale bar).
     pub fn area_width(&self) -> u16 {
         self.map_area.width
+    }
+
+    /// Rows from the top of the map down to the lowest `top-right`
+    /// text drawn so far, so windows can start below it.
+    pub fn top_right_rows(&self) -> u16 {
+        self.top_right_rows
     }
 
     /// Whether bundled always-on UI chrome should paint this frame.
@@ -247,41 +273,38 @@ impl<'a> MapApi<'a> {
     /// don't track world coordinates.
     #[allow(dead_code)] // plugin-author API; in-tree consumers land in later steps
     pub fn text_anchored(&mut self, anchor: Anchor, rows_in: u16, text: &str, fg: Color) {
-        if self.map_area.width == 0 || self.map_area.height == 0 {
-            return;
+        self.note_anchored(anchor, rows_in, text);
+        draw_anchored(
+            self.buf,
+            self.map_area,
+            self.theme,
+            anchor,
+            rows_in,
+            text,
+            fg,
+        );
+    }
+
+    /// Like [`Self::text_anchored`], but drawn after all windows.
+    pub fn text_anchored_front(&mut self, anchor: Anchor, rows_in: u16, text: &str, fg: Color) {
+        self.note_anchored(anchor, rows_in, text);
+        self.front.push(FrontText {
+            anchor,
+            rows_in,
+            text: text.to_string(),
+            fg,
+        });
+    }
+
+    /// The text to draw after all windows.
+    pub fn into_front(self) -> Vec<FrontText> {
+        self.front
+    }
+
+    fn note_anchored(&mut self, anchor: Anchor, rows_in: u16, text: &str) {
+        if anchor == Anchor::TopRight && !text.is_empty() && rows_in < self.map_area.height {
+            self.top_right_rows = self.top_right_rows.max(rows_in + 1);
         }
-        if rows_in >= self.map_area.height {
-            return;
-        }
-
-        let row = match anchor {
-            Anchor::TopLeft | Anchor::TopRight => self.map_area.y + rows_in,
-            Anchor::BottomLeft | Anchor::BottomRight => {
-                self.map_area.y + self.map_area.height - 1 - rows_in
-            }
-        };
-
-        let area_width = self.map_area.width;
-        // `UnicodeWidthStr::width` reports display columns (CJK wide
-        // chars count as 2), unlike `chars().count()` which counts
-        // code points. Right-aligned anchors need the visual width so
-        // a Japanese place name doesn't slide off the right edge.
-        let text_width = (text.width() as u16).min(area_width);
-
-        let start_x = match anchor {
-            Anchor::TopLeft | Anchor::BottomLeft => self.map_area.x,
-            Anchor::TopRight | Anchor::BottomRight => {
-                let right = self.map_area.x + area_width;
-                right.saturating_sub(text_width)
-            }
-        };
-
-        let style = Style::default().fg(fg).bg(self.theme.bg);
-        // Buffer::set_stringn handles wide-char placement correctly:
-        // a CJK char occupies cell N and marks N+1 as continuation;
-        // an English char occupies one cell.
-        self.buf
-            .set_stringn(start_x, row, text, text_width as usize, style);
     }
 
     /// Project an absolute terminal cursor position (as surfaced via
@@ -323,6 +346,36 @@ impl<'a> MapApi<'a> {
         }
         Some((self.map_area.x + col, self.map_area.y + row))
     }
+}
+
+fn draw_anchored(
+    buf: &mut Buffer,
+    map_area: Rect,
+    theme: &UiTheme,
+    anchor: Anchor,
+    rows_in: u16,
+    text: &str,
+    fg: Color,
+) {
+    if map_area.is_empty() || rows_in >= map_area.height {
+        return;
+    }
+    let row = match anchor {
+        Anchor::TopLeft | Anchor::TopRight => map_area.y + rows_in,
+        Anchor::BottomLeft | Anchor::BottomRight => map_area.bottom() - 1 - rows_in,
+    };
+    // Display columns (a CJK character is 2), so that right-aligned
+    // Japanese doesn't slide off the edge.
+    let width = u16::try_from(text.width())
+        .unwrap_or(u16::MAX)
+        .min(map_area.width);
+    let x = match anchor {
+        Anchor::TopLeft | Anchor::BottomLeft => map_area.x,
+        Anchor::TopRight | Anchor::BottomRight => map_area.right() - width,
+    };
+    cover(buf, Rect::new(x, row, width, 1));
+    let style = Style::default().fg(fg).bg(theme.bg);
+    buf.set_stringn(x, row, text, width.into(), style);
 }
 
 /// Unwrap an indexed terminal colour to its xterm-256 byte. The
@@ -473,6 +526,57 @@ mod tests {
                 assert_eq!(buf[(x, y)].symbol(), " ");
             }
         }
+    }
+
+    #[test]
+    fn top_right_rows_counts_drawn_text() {
+        let (mut buf, area, frame, theme) = fixture(20, 15);
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        api.text_anchored(Anchor::TopLeft, 3, "x", Color::Reset);
+        api.text_anchored(Anchor::BottomRight, 3, "x", Color::Reset);
+        api.text_anchored(Anchor::TopRight, 5, "", Color::Reset);
+        api.text_anchored(Anchor::TopRight, 15, "below the map", Color::Reset);
+        assert_eq!(api.top_right_rows(), 0);
+        api.text_anchored(Anchor::TopRight, 11, "x", Color::Reset);
+        api.text_anchored(Anchor::TopRight, 0, "x", Color::Reset);
+        assert_eq!(api.top_right_rows(), 12);
+    }
+
+    #[test]
+    fn front_text_stays_in_the_map() {
+        let (mut buf, _, frame, theme) = fixture(20, 6);
+        let area = Rect::new(2, 1, 10, 3);
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        api.text_anchored_front(Anchor::BottomRight, 0, "wider than the map", Color::Reset);
+        api.text_anchored_front(Anchor::BottomRight, 3, "past the top", Color::Reset);
+        api.text_anchored_front(Anchor::TopRight, 1, "東京東京東京", Color::Reset);
+        let front = api.into_front();
+        assert!(
+            (0..6).all(|y| text_at_row(&buf, buf.area, y).trim().is_empty()),
+            "nothing is drawn yet"
+        );
+        draw_front(&front, &mut buf, area, &theme);
+        assert_eq!(text_at_row(&buf, buf.area, 3).trim_end(), "  wider than");
+        assert_eq!(buf[(12, 3)].symbol(), " ");
+        assert_eq!(text_at_row(&buf, buf.area, 1).trim(), "");
+        assert_eq!(buf[(10, 2)].symbol(), "東");
+        assert_eq!(buf[(12, 2)].symbol(), " ");
+    }
+
+    #[test]
+    fn front_text_replaces_a_wide_character_it_half_covers() {
+        let (mut buf, area, frame, theme) = fixture(10, 1);
+        buf.set_string(0, 0, "あいうえお", Style::default());
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        api.text_anchored_front(Anchor::TopRight, 0, "abc", Color::Reset);
+        let front = api.into_front();
+        draw_front(&front, &mut buf, area, &theme);
+        assert_eq!(buf[(4, 0)].symbol(), "う");
+        assert_eq!(buf[(6, 0)].symbol(), " ", "half of え is gone");
+        assert_eq!(buf[(7, 0)].symbol(), "a");
     }
 
     #[test]

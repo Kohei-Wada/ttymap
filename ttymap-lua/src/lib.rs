@@ -675,6 +675,78 @@ mod tests {
         assert_eq!(out, "1.5km");
     }
 
+    /// The rows a 40x12 map shows after `messages` were notified.
+    fn notified(setup: &'static str, messages: &[&str]) -> Vec<String> {
+        use ratatui::{buffer::Buffer, layout::Rect};
+        use ttymap_engine::geo::LonLat;
+        use ttymap_shared::event::{Event, Level};
+        runtimepath::ensure_runtime_path_for_tests();
+        let (_lua, _registry, bus, ticks) = run_in_fresh_vm(setup);
+        for message in messages {
+            bus.publish(Event::Notify {
+                message: message.to_string(),
+                level: Level::Info,
+            });
+        }
+        let area = Rect::new(0, 0, 40, 12);
+        let mut buf = Buffer::empty(area);
+        let frame = ttymap_engine::map::render::frame::MapFrame {
+            cells: Vec::new(),
+            cols: 40,
+            rows: 12,
+            center: LonLat { lon: 0.0, lat: 0.0 },
+            zoom: 1.0,
+        };
+        let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
+        let mut sink = Vec::new();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        ticks.dispatch(&mut api);
+        let front = api.into_front();
+        map_api::draw_front(&front, &mut buf, area, &theme);
+        let wide = |x: u16, y: u16| {
+            x > 0 && unicode_width::UnicodeWidthStr::width(buf[(x - 1, y)].symbol()) == 2
+        };
+        (0..12)
+            .map(|y| {
+                (0..40)
+                    .filter(|&x| !wide(x, y))
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect()
+            })
+            .collect()
+    }
+
+    const NOTIFY: &str = r#"require("ttymap.notify").setup()"#;
+
+    #[test]
+    fn notification_borders_line_up() {
+        let rows = notified(NOTIFY, &["first", "書写山 ok"]);
+        let popup: Vec<&str> = rows[7..10].iter().map(|r| r.trim()).collect();
+        assert_eq!(popup, ["╭───────────╮", "│ 書写山 ok │", "╰───────────╯"]);
+        for row in &rows[7..10] {
+            assert_eq!(unicode_width::UnicodeWidthStr::width(row.as_str()), 40);
+            assert!(!row.ends_with(' '), "{row:?}");
+        }
+        assert!(rows[4].contains("│ first │"), "older ones are above");
+        assert!(rows[10].trim().is_empty() && rows[11].trim().is_empty());
+    }
+
+    #[test]
+    fn long_notification_is_cut_between_characters() {
+        let rows = notified(
+            r#"require("ttymap.notify").setup({ max_text_width = 10 })"#,
+            &["書写山円教寺"],
+        );
+        assert!(rows[8].contains("│ 書写山... │"), "{:?}", rows[8]);
+    }
+
+    #[test]
+    fn notification_of_several_lines_stays_on_one_row() {
+        let rows = notified(NOTIFY, &["a\nb\tc"]);
+        assert!(rows[8].contains("│ a b c │"), "{:?}", rows[8]);
+        assert!(rows[7].contains(&format!("╭{}╮", "─".repeat(7))));
+    }
+
     #[test]
     fn geohash_algorithm_matches_published_points() {
         // Expected points from xkcd #426, the wiki's 30W compliance table,
