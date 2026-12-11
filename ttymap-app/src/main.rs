@@ -39,7 +39,7 @@ struct Cli {
 
     /// Run Lua after init.lua, for example
     /// 'require("plugin.bookmark").open("home")'
-    #[arg(short = 'c', value_name = "LUA")]
+    #[arg(short = 'c', value_name = "LUA", allow_hyphen_values = true)]
     startup: Option<String>,
 
     /// Style preset (dark, bright)

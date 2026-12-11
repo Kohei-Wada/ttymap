@@ -23,6 +23,11 @@ fn an_error_ends_ttymap_before_it_starts() {
     for (test, chunk, message) in [
         ("syntax", "x =", "ttymap: -c: syntax error: -c:1: "),
         (
+            "comment",
+            "-- a comment\nerror('no')",
+            "ttymap: -c: runtime error: -c:2: no",
+        ),
+        (
             "runtime",
             "error('no')",
             "ttymap: -c: runtime error: -c:1: no",
