@@ -1,6 +1,8 @@
 -- ttymap.pack.spec — turns one declaration from `ttymap.pack.setup`
 -- into a normalized package. Pure: no disk, no network.
 
+local defaults = require "ttymap.pack.defaults"
+
 local M = {}
 
 -- What the source is called on disk and in the lockfile: no scheme,
@@ -35,13 +37,20 @@ local function url_of(source)
     return "https://github.com/" .. owner .. "/" .. repo:gsub("%.git$", "") .. ".git"
 end
 
-local function valid_id(id)
-    for segment in (id .. "/"):gmatch("([^/]*)/") do
+local function valid_path(path)
+    for segment in (path .. "/"):gmatch("([^/]*)/") do
         if segment == "" or segment == "." or segment == ".." then
             return false
         end
     end
     return true
+end
+
+local function valid_root(root)
+    return type(root) == "string"
+        and not root:find("\\", 1, true)
+        and not root:find("^%a:")
+        and valid_path(root)
 end
 
 local function copy_plugins(plugins)
@@ -58,8 +67,10 @@ end
 
 -- parse(entry) -> package | nil, err
 --
--- package = { id, name, url, source, version?, plugins, config? }.
--- `url` is what git gets; `source` is `url` without secrets.
+-- package = { id, name, url, source, version?, root?, plugins, config?,
+-- bundled, follows }. `url` is what git gets; `source` is `url` without
+-- secrets. `bundled` marks ttymap's own repository, and `follows` that its
+-- version is the running ttymap's.
 function M.parse(entry)
     if type(entry) == "string" then entry = { entry } end
     if type(entry) ~= "table" then
@@ -76,7 +87,7 @@ function M.parse(entry)
         return nil, "the source must be owner/repo or a URL"
     end
     local id = id_of(url)
-    if not valid_id(id) then return nil, "bad path in the source" end
+    if not valid_path(id) then return nil, "bad path in the source" end
 
     local version = entry.version
     if version ~= nil and (type(version) ~= "string" or version == "") then
@@ -85,20 +96,35 @@ function M.parse(entry)
     if version and version:find("^-") then
         return nil, "a version cannot start with '-'"
     end
+    local root = entry.root
+    if root ~= nil and not valid_root(root) then
+        return nil, "root must be a relative path inside the repository"
+    end
     local plugins = copy_plugins(entry.plugins)
     if not plugins then return nil, "plugins must be a list of names" end
     if entry.config ~= nil and type(entry.config) ~= "function" then
         return nil, "config must be a function"
     end
 
+    local bundled = id == defaults.id
+    local follows = bundled and version == nil
+    if bundled then
+        root = root or defaults.root
+        version = version or ("v" .. ttymap.version)
+        if entry.plugins == nil then plugins = copy_plugins(defaults.plugins) end
+    end
+
     return {
         id = id,
-        name = id:match("[^/]+$"),
+        name = bundled and defaults.name or id:match("[^/]+$"),
         url = url,
         source = without_secrets(url),
         version = version,
+        root = root,
         plugins = plugins,
         config = entry.config,
+        bundled = bundled,
+        follows = follows,
     }
 end
 

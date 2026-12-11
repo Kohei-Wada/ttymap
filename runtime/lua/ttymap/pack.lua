@@ -63,7 +63,7 @@ end
 -- Run a package's `config` and plugins. Never throws.
 local function load_package(p)
     p.loaded = true
-    local lua = p.dir .. "/lua/"
+    local lua = p.dir .. (p.root and ("/" .. p.root) or "") .. "/lua/"
     -- Appended, so a package cannot replace a user or bundled file.
     package.path = package.path .. ";" .. lua .. "?.lua;" .. lua .. "?/init.lua"
 

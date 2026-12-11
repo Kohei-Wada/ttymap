@@ -373,6 +373,15 @@ fn spec_rejects_bad_declarations() {
         r#"{ "o/r", plugins = "a" }"#,
         r#"{ "o/r", plugins = { 1 } }"#,
         r#"{ "o/r", config = "x" }"#,
+        r#"{ "o/r", root = 1 }"#,
+        r#"{ "o/r", root = "" }"#,
+        r#"{ "o/r", root = "/a" }"#,
+        r#"{ "o/r", root = "a\\b" }"#,
+        r#"{ "o/r", root = "a//b" }"#,
+        r#"{ "o/r", root = "." }"#,
+        r#"{ "o/r", root = "a/../b" }"#,
+        r#"{ "o/r", root = "a/" }"#,
+        r#"{ "o/r", root = "C:/a" }"#,
     ] {
         let (package, err): (mlua::Value, Option<String>) = vm.eval(&format!(
             r#"return require("ttymap.pack.spec").parse({entry})"#
@@ -380,6 +389,100 @@ fn spec_rejects_bad_declarations() {
         assert!(package.is_nil(), "{entry} was accepted");
         assert!(err.is_some_and(|e| !e.is_empty()), "{entry}: no message");
     }
+}
+
+#[test]
+fn spec_reads_the_root() {
+    let vm = PackVm::new("spec-root");
+    let (root, same_id): (String, bool) = parsed(
+        &vm,
+        r#"{ "o/r", root = "a/b" }"#,
+        r#"p.root, p.id == require("ttymap.pack.spec").parse("o/r").id"#,
+    );
+    assert_eq!(root, "a/b");
+    assert!(same_id);
+}
+
+/// `entry` parsed: root, version, follows, bundled, name, number of plugins.
+type Parsed = (
+    Option<String>,
+    Option<String>,
+    Option<bool>,
+    Option<bool>,
+    String,
+    usize,
+);
+
+fn parsed_all(vm: &PackVm, entry: &str) -> Parsed {
+    parsed(
+        vm,
+        entry,
+        "p.root, p.version, p.follows, p.bundled, p.name, #p.plugins",
+    )
+}
+
+#[test]
+fn spec_knows_the_ttymap_repository() {
+    let vm = PackVm::new("spec-ttymap");
+    let following = |root: &str, plugins: usize| -> Parsed {
+        (
+            Some(root.into()),
+            Some(format!("v{}", env!("CARGO_PKG_VERSION"))),
+            Some(true),
+            Some(true),
+            "ttymap plugins".into(),
+            plugins,
+        )
+    };
+    let pinned: Parsed = (
+        Some("plugins".into()),
+        Some("v9".into()),
+        Some(false),
+        Some(true),
+        "ttymap plugins".into(),
+        12,
+    );
+    for (entry, want) in [
+        (r#""Kohei-Wada/ttymap""#, following("plugins", 12)),
+        (
+            r#""https://github.com/Kohei-Wada/ttymap.git""#,
+            following("plugins", 12),
+        ),
+        (r#"{ "Kohei-Wada/ttymap", version = "v9" }"#, pinned),
+        (
+            r#"{ "Kohei-Wada/ttymap", plugins = {} }"#,
+            following("plugins", 0),
+        ),
+        (
+            r#"{ "Kohei-Wada/ttymap", root = "x", plugins = { "wiki" } }"#,
+            following("x", 1),
+        ),
+    ] {
+        assert_eq!(parsed_all(&vm, entry), want, "{entry}");
+    }
+}
+
+#[test]
+fn spec_gives_other_repositories_no_defaults() {
+    let vm = PackVm::new("spec-forks");
+    for entry in [r#""kohei-wada/TTYMAP""#, r#""me/ttymap""#] {
+        let (root, version, follows, bundled, _, plugins) = parsed_all(&vm, entry);
+        assert_eq!((root, version, plugins), (None, None, 0), "{entry}");
+        assert_eq!((follows, bundled), (Some(false), Some(false)), "{entry}");
+    }
+}
+
+#[test]
+fn spec_copies_the_default_plugin_list() {
+    let vm = PackVm::new("spec-copy");
+    let names: usize = vm.eval(
+        r#"
+        local p = assert(require("ttymap.pack.spec").parse("Kohei-Wada/ttymap"))
+        p.plugins[#p.plugins + 1] = "extra"
+        return #require("ttymap.pack.defaults").plugins
+        "#,
+    );
+    assert_eq!(names, 12);
 }
 
 // ── lock ────────────────────────────────────────────────────────────
@@ -546,6 +649,20 @@ fn setup_loads_an_installed_package() {
         )],
     );
     vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "demo" } } })"#);
+    assert!(vm.commands().contains("Demo"), "{}", vm.commands());
+}
+
+#[test]
+fn package_with_root_loads_from_it() {
+    let vm = PackVm::new("setup-root");
+    vm.fake_checkout(
+        ID,
+        &[(
+            "sub/lua/plugin/demo.lua",
+            r#"ttymap.register_palette_command({ label = "Demo", invoke = function() end })"#,
+        )],
+    );
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", root = "sub", plugins = { "demo" } } })"#);
     assert!(vm.commands().contains("Demo"), "{}", vm.commands());
 }
 
