@@ -1,8 +1,16 @@
--- ttymap.pack.runner — runs git for `ttymap.pack`.
+-- ttymap.pack.runner — installs, restores and updates packages with git.
+--
+-- git runs through `ttymap.process`, so the steps are written as a
+-- coroutine that yields while a command is running. A tick callback
+-- that exists only while an operation runs resumes it.
 
 local lock = require "ttymap.pack.lock"
 
 local M = {}
+
+local TIME_LIMIT_S = 120
+
+local running = false
 
 -- head(dir) -> commit | nil. An installed checkout is detached, so its
 -- HEAD file holds the commit itself; before that it holds `ref: ...`.
@@ -15,6 +23,166 @@ function M.head(dir)
     return lock.is_commit(commit) and commit or nil
 end
 
-function M.start() end
+-- git must fail rather than prompt on the raw-mode screen, and must not
+-- follow a repository inherited from, say, a git hook.
+local function git_env()
+    local env = {
+        GIT_TERMINAL_PROMPT = "0",
+        GIT_DIR = false,
+        GIT_WORK_TREE = false,
+        GIT_INDEX_FILE = false,
+    }
+    if not os.getenv("GIT_SSH_COMMAND") then
+        env.GIT_SSH_COMMAND = "ssh -oBatchMode=yes"
+    end
+    return env
+end
+
+-- git(args) -> stdout | nil, detail, no_git. Yields until git is done.
+local function git(args)
+    local argv = table.move(args, 1, #args, 2, { "git" })
+    local job = ttymap.process:spawn(argv, { env = git_env() })
+    local deadline = os.time() + TIME_LIMIT_S
+    while true do
+        local result, err = job:try_take()
+        if err then return nil, err, true end
+        if result and result.code == 0 then return result.stdout end
+        if result then return nil, result.stderr end
+        if os.time() >= deadline then
+            job:cancel()
+            return nil, "timed out"
+        end
+        coroutine.yield()
+    end
+end
+
+-- Put `target` of package `p` in its checkout.
+-- fetch(p, target) -> commit | nil, failed_step, detail, no_git
+local function fetch(p, target)
+    local installed = M.head(p.dir) ~= nil
+    local out, detail, no_git = git({ "init", "-q", p.dir })
+    if not out then return nil, "init", detail, no_git end
+
+    out, detail, no_git = git({
+        "-C", p.dir, "-c", "core.autocrlf=false",
+        "fetch", "-q", "--depth", "1", p.url, target,
+    })
+    if not out then return nil, "fetch", detail, no_git end
+
+    out, detail, no_git = git({ "-C", p.dir, "rev-parse", "FETCH_HEAD^{commit}" })
+    if not out then return nil, "resolve", detail, no_git end
+    local commit = out:match("^%s*(.-)%s*$")
+    if not lock.is_commit(commit) then return nil, "resolve", out end
+
+    local checkout = { "-C", p.dir, "-c", "core.autocrlf=false", "checkout", "-q", "--detach" }
+    -- An interrupted first checkout leaves files a plain one refuses to
+    -- overwrite. Force only if HEAD has no commit at all (a silent
+    -- failure here); one on a branch holds someone's work.
+    if not installed then
+        local head, why = git({ "-C", p.dir, "rev-parse", "-q", "--verify", "HEAD" })
+        if not head and why == "" then checkout[#checkout + 1] = "--force" end
+    end
+    checkout[#checkout + 1] = commit
+    out, detail, no_git = git(checkout)
+    if not out then return nil, "checkout", detail, no_git end
+    return commit
+end
+
+-- Read again for every package: another ttymap may have written since.
+local function write_lock(p, commit)
+    local packages, err = lock.read()
+    if not packages then return nil, err end
+    local entry = packages[p.id]
+    if lock.matches(entry, p, commit) then return true end
+    packages[p.id] = { source = p.source, version = p.version, commit = commit }
+    return lock.write(packages)
+end
+
+local function without_credentials(text)
+    return (text:gsub("://[^/%s]*@", "://"))
+end
+
+-- The whole operation; runs inside the coroutine.
+local function operate(kind, packages, hooks, locked)
+    local changed, failed, restart = 0, 0, false
+
+    local function fail(p, what, detail)
+        failed = failed + 1
+        local msg = p.name .. ": " .. what
+        ttymap.log:warn("pack: " .. msg .. ": " .. without_credentials(detail or ""))
+        hooks.notify(msg, "warn")
+    end
+
+    for _, p in ipairs(packages) do
+        local entry = locked[p.id]
+        local before = M.head(p.dir)
+        local at_lock = before and lock.matches(entry, p, before)
+        if not (kind == "restore" and at_lock) then
+            local target = p.version or "HEAD"
+            if kind ~= "update" and lock.declares(entry, p) then
+                target = entry.commit
+            end
+            local commit, step, detail, no_git = fetch(p, target)
+            if no_git then
+                fail(p, "cannot run git", detail)
+                break
+            elseif not commit then
+                fail(p, step .. " failed", detail)
+            else
+                if commit ~= before then changed = changed + 1 end
+                local ok, err = write_lock(p, commit)
+                if not ok then fail(p, "lock failed", err) end
+                if p.loaded then
+                    restart = restart or commit ~= before
+                else
+                    hooks.load(p)
+                end
+                if kind == "install" then hooks.notify(p.name .. ": installed") end
+            end
+        end
+    end
+
+    if kind ~= "install" then
+        local msg = ("%d changed, %d failed"):format(changed, failed)
+        if restart then msg = msg .. ". Restart ttymap to load changes" end
+        hooks.notify(msg)
+    end
+end
+
+-- start(kind, packages, hooks [, locked]) — begin one operation.
+--
+-- `kind` is "install", "restore" or "update"; `hooks` has
+-- `load(package)` and `notify(msg, level)`. `locked` is the lockfile's
+-- content when the caller has just read it.
+function M.start(kind, packages, hooks, locked)
+    if running then
+        hooks.notify("pack: another operation is in progress", "warn")
+        return
+    end
+    if not locked then
+        local err
+        locked, err = lock.read()
+        if not locked then
+            ttymap.log:warn("pack: cannot read pack-lock.json: " .. tostring(err))
+            hooks.notify("pack: cannot read pack-lock.json", "warn")
+            return
+        end
+    end
+
+    running = true
+    local co = coroutine.create(operate)
+    local subscription
+    subscription = ttymap.api.frame.on_tick(function()
+        local ok, err = coroutine.resume(co, kind, packages, hooks, locked)
+        if not ok then
+            ttymap.log:error("pack: " .. tostring(err))
+            hooks.notify("pack: internal error", "error")
+        end
+        if coroutine.status(co) == "dead" then
+            running = false
+            subscription:remove()
+        end
+    end)
+end
 
 return M

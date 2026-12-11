@@ -30,6 +30,7 @@ local started = false
 local ticked = false
 local queued = {}
 local missing = {}
+local locked = nil
 local subscription = nil
 local hooks
 
@@ -38,7 +39,7 @@ local function on_first_tick()
     ticked = true
     for _, q in ipairs(queued) do ttymap.notify(q.msg, { level = q.level }) end
     queued = {}
-    if #missing > 0 then runner.start("install", missing, hooks) end
+    if #missing > 0 then runner.start("install", missing, hooks, locked) end
 end
 
 local function wait_for_first_tick()
@@ -136,7 +137,8 @@ local function setup(list)
     add_command("Restore plugins", "restore", packages)
     add_command("Update plugins", "update", packages)
 
-    local locked, err = lock.read()
+    local err
+    locked, err = lock.read()
     if not locked then warn("pack: cannot read pack-lock.json", err) end
 
     for _, p in ipairs(packages) do
