@@ -239,6 +239,9 @@ pub fn build_subsystem(defaults: Config) -> (LuaSubsystem, Config, KeybindingOve
 }
 
 #[cfg(test)]
+mod bookmark_tests;
+
+#[cfg(test)]
 mod tests {
     use super::vm::{extend_package_path, install_builtin_searcher, prepend_package_path};
     use super::*;
@@ -1077,20 +1080,18 @@ mod tests {
         assert_eq!(
             palette,
             [
-                "Delete bookmark|",
                 "Export frame as ANSI|",
                 "Fly to antipode|",
                 "Geo quiz · easy|",
                 "Geo quiz · hard|",
                 "Geohash in map-center graticule (date)|",
                 "Geohash today (your graticule)|",
-                "Go to bookmark|",
                 "Jump to here (current location)|",
-                "Save bookmark|m",
                 "Search location|/",
                 "Show quake panel|",
                 "Toggle aircraft|",
                 "Toggle autospin|",
+                "Toggle bookmarks|m",
                 "Toggle center marker|c",
                 "Toggle help|?",
                 "Toggle ping simulation|",
