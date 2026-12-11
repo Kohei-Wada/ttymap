@@ -34,6 +34,13 @@ ttymap.opt.render.style    = "dark"   -- "dark" | "bright"
 ttymap.opt.render.language = "en"     -- MVT label tag suffix, e.g. "en", "ja", "de"
 
 ------------------------------------------------------------
+-- ttymap.opt.colors — colors over those of the style, by name. None
+-- by default; docs/configuration.md lists the names.
+------------------------------------------------------------
+-- ttymap.opt.colors.water         = "#90daee"
+-- ttymap.opt.colors.road_motorway = 67
+
+------------------------------------------------------------
 -- ttymap.opt.cache — tile cache knobs.
 ------------------------------------------------------------
 ttymap.opt.cache.tiles        = true  -- Persist decoded tiles under ~/.cache/ttymap/

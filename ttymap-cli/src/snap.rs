@@ -86,7 +86,10 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
         dirs: dirs.clone(),
         ..Default::default()
     };
-    let mut config = ttymap_lua::read_init_lua_config_only(defaults);
+    let (mut config, problems) = ttymap_lua::read_init_lua_config_only(defaults);
+    for problem in problems {
+        eprintln!("ttymap: {problem}");
+    }
 
     if let Some(lat) = args.lat {
         config.engine.map.lat = Some(lat);
@@ -125,7 +128,11 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     let (tile_cache, _wake_rx) =
         ttymap_engine::map::tile::build(&config.engine, cache_dir.as_deref())?;
     let theme_id = ThemeId::from_name(&config.engine.render.style);
-    let styler = Arc::new(Styler::new(theme_id, config.engine.tile.source.schema()));
+    let styler = Arc::new(Styler::with_colors(
+        theme_id,
+        &config.engine.render.colors,
+        config.engine.tile.source.schema(),
+    ));
     let mut pipeline = RenderPipeline::new(
         tile_cache,
         styler,

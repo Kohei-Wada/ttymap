@@ -174,6 +174,12 @@ ttymap -c 'require("plugin.bookmark").open("home")'   # at the bookmark "home"
 
 `-c` runs Lua once `init.lua` is done. See [docs/configuration.md](docs/configuration.md#lua-from-the-command-line).
 
+To use other [colors](docs/configuration.md#colors), set them in `~/.config/ttymap/init.lua`:
+
+```lua
+ttymap.opt.colors = { water = "#90daee", road_motorway = 67 }
+```
+
 For "jump to my current location" use the bundled `here` plugin from the `:` palette — it does an IP-geolocation lookup on demand and flies the camera over.
 
 **Headless snapshot:**

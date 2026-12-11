@@ -8,15 +8,18 @@
 //! from it.
 //!
 //! Layout:
+//! - [`overrides`] — the user's own colors (`ttymap.opt.colors`).
 //! - [`palette`] — palette data (`ColorPalette` struct, `DARK` /
 //!   `BRIGHT` consts). No ratatui dependency; the styler and the
 //!   map renderer consume it directly.
 
+pub mod overrides;
 pub mod palette;
 
 use serde::{Deserialize, Serialize};
 
-pub use palette::{BRIGHT, ColorPalette, DARK};
+pub use overrides::ColorOverrides;
+pub use palette::{BRIGHT, ColorPalette, DARK, xterm_from_hex};
 
 /// Identifies which theme the app is running with. Derives the concrete
 /// [`ColorPalette`] and, separately, the set of styling rules consumed by

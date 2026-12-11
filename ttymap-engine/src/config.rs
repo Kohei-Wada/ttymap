@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::map::tile::TileSource;
+use crate::theme::ColorOverrides;
 
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
@@ -66,6 +67,8 @@ pub struct RenderConfig {
     /// back to a default at styler-initialisation time.
     pub style: String,
     pub language: String,
+    /// The user's own colors, over those of `style`.
+    pub colors: ColorOverrides,
 }
 
 impl Default for RenderConfig {
@@ -73,6 +76,7 @@ impl Default for RenderConfig {
         Self {
             style: "dark".to_string(),
             language: "en".to_string(),
+            colors: ColorOverrides::default(),
         }
     }
 }

@@ -47,6 +47,7 @@ use ttymap_config::Config;
 pub use ttymap_config::KeybindingOverrides;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::state::MapState;
+use ttymap_engine::theme::ColorOverrides;
 use ttymap_lua::{LuaHandle, LuaSubsystem};
 use ttymap_shared::UserCommand;
 use ttymap_shared::event::{Event, EventBus, Level};
@@ -72,6 +73,8 @@ pub struct App {
     map: EngineHandle,
     running: bool,
     theme_id: ThemeId,
+    /// The user's own colors, kept across theme switches.
+    colors: ColorOverrides,
     ui_theme: UiTheme,
     lua: LuaHandle,
     compositor: Compositor,
@@ -152,12 +155,14 @@ impl App {
             footer_hints,
         )));
 
-        let ui_theme = UiTheme::from_palette(theme_id.palette());
+        let colors = config.engine.render.colors;
+        let ui_theme = UiTheme::from_palette(&colors.palette(theme_id));
         App {
             map_state,
             map,
             running: true,
             theme_id,
+            colors,
             ui_theme,
             lua,
             compositor,
@@ -419,7 +424,7 @@ impl App {
             }
             UserCommand::SetTheme(new_id) => {
                 self.theme_id = new_id;
-                self.ui_theme = UiTheme::from_palette(new_id.palette());
+                self.ui_theme = UiTheme::from_palette(&self.colors.palette(new_id));
                 self.map.set_theme(new_id);
                 self.request_map_redraw();
             }

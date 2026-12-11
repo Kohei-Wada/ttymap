@@ -36,11 +36,12 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use mlua::{Lua, Table};
+use mlua::{Lua, Table, Value};
 
 use ttymap_config::Config;
 use ttymap_config::KeybindingOverrides;
 use ttymap_engine::map::tile::TileSource;
+use ttymap_engine::theme::{ColorOverrides, xterm_from_hex};
 
 /// Snapshot config from the user init.lua only — no system init.lua,
 /// no API surface, no plugin requires. Used by the `snap` subcommand
@@ -50,13 +51,15 @@ use ttymap_engine::map::tile::TileSource;
 ///
 /// On any error (missing lib, IO, Lua syntax), logs a warning and
 /// returns the seeded defaults. The app keeps booting.
-pub fn read_init_lua_config_only(defaults: Config) -> Config {
+///
+/// The second value is what to tell the user, one line each.
+pub fn read_init_lua_config_only(defaults: Config) -> (Config, Vec<String>) {
     let lua = crate::new_lua();
     let _keymap_state = match install_ttymap_global(&lua, &defaults) {
         Ok(s) => s,
         Err(e) => {
             log::warn!("init.lua: install_ttymap_global failed: {}", e);
-            return defaults;
+            return (defaults, Vec::new());
         }
     };
     if let Err(e) = lua
@@ -66,10 +69,13 @@ pub fn read_init_lua_config_only(defaults: Config) -> Config {
     {
         log::warn!("init.lua: ttymap.user_config.load() failed: {}", e);
     }
-    read_back(&lua, &defaults).unwrap_or_else(|e| {
+    let mut config = read_back(&lua, &defaults).unwrap_or_else(|e| {
         log::warn!("init.lua: read_back failed: {}", e);
         defaults
-    })
+    });
+    let (colors, problems) = read_colors(&lua);
+    config.engine.render.colors = colors;
+    (config, problems)
 }
 
 /// Load and execute the bundled `<layer>/init.lua` (system tier) in
@@ -204,6 +210,7 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     opt.set("runtime", runtime)?;
 
     opt.set("windows", lua.create_table()?)?;
+    opt.set("colors", lua.create_table()?)?;
 
     Ok(opt)
 }
@@ -322,6 +329,64 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
     }
 
     Ok(cfg)
+}
+
+/// Read `ttymap.opt.colors`. A bad entry is left out and named in the
+/// second value.
+pub(crate) fn read_colors(lua: &Lua) -> (ColorOverrides, Vec<String>) {
+    let mut colors = ColorOverrides::default();
+    let mut problems = Vec::new();
+    let value = lua
+        .globals()
+        .get::<Table>("ttymap")
+        .and_then(|t| t.get::<Table>("opt"))
+        .and_then(|t| t.get::<Value>("colors"))
+        .unwrap_or(Value::Nil);
+    match value {
+        Value::Nil => {}
+        Value::Table(table) => {
+            for (name, value) in table.pairs::<Value, Value>().flatten() {
+                let name = match &name {
+                    Value::String(s) => s.to_string_lossy(),
+                    other => show(other),
+                };
+                if !ColorOverrides::has(&name) {
+                    problems.push(format!("ttymap.opt.colors: no color {name:?}"));
+                } else if let Some(color) = read_color(&value) {
+                    colors.set(&name, color);
+                } else {
+                    let value = show(&value);
+                    problems.push(format!("ttymap.opt.colors.{name}: bad value {value}"));
+                }
+            }
+        }
+        other => problems.push(format!(
+            "ttymap.opt.colors: expected a table, got {}",
+            other.type_name()
+        )),
+    }
+    problems.sort();
+    (colors, problems)
+}
+
+/// An xterm color index, or `"#rrggbb"` / `"#rgb"`.
+fn read_color(value: &Value) -> Option<u8> {
+    match value {
+        Value::Integer(i) => u8::try_from(*i).ok(),
+        Value::Number(n) => (0..=255).find(|i| f64::from(*i) == *n),
+        Value::String(s) => xterm_from_hex(&s.to_string_lossy()),
+        _ => None,
+    }
+}
+
+fn show(value: &Value) -> String {
+    match value {
+        Value::String(s) => format!("{:?}", s.to_string_lossy()),
+        Value::Integer(i) => i.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Boolean(b) => b.to_string(),
+        other => other.type_name().to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -466,6 +531,88 @@ mod tests {
     fn opt_runtime_show_ui_overrides_default() {
         let (cfg, _) = run(r#"ttymap.opt.runtime.show_ui = false"#);
         assert!(!cfg.runtime.show_ui);
+    }
+
+    fn colors(source: &str) -> (ColorOverrides, Vec<String>) {
+        crate::runtimepath::ensure_runtime_path_for_tests();
+        let lua = crate::new_lua();
+        install_ttymap_global(&lua, &Config::default()).expect("install ttymap");
+        lua.load(source).exec().expect("exec");
+        read_colors(&lua)
+    }
+
+    fn overrides(entries: &[(&str, u8)]) -> ColorOverrides {
+        let mut colors = ColorOverrides::default();
+        for (name, color) in entries {
+            assert!(colors.set(name, *color));
+        }
+        colors
+    }
+
+    #[test]
+    fn opt_colors_takes_indices_and_hex() {
+        let expected = overrides(&[("water", 117), ("road_motorway", 67), ("text", 255)]);
+        for source in [
+            r##"ttymap.opt.colors = { water = "#90daee", road_motorway = 67, text = 255.0 }"##,
+            r##"local c = ttymap.opt.colors; c.water = "#90daee"; c.road_motorway = 67; c.text = 255"##,
+        ] {
+            assert_eq!(colors(source), (expected.clone(), vec![]), "{source}");
+        }
+    }
+
+    #[test]
+    fn opt_colors_unset_is_not_a_problem() {
+        for source in ["", "ttymap.opt.colors = {}", "ttymap.opt.colors = nil"] {
+            assert_eq!(colors(source), Default::default(), "{source}");
+        }
+    }
+
+    #[test]
+    fn opt_colors_bad_entries_are_named_and_the_rest_apply() {
+        for (bad, problem) in [
+            ("watr = 1", "ttymap.opt.colors: no color \"watr\""),
+            ("[1] = 5", "ttymap.opt.colors: no color \"1\""),
+            ("watr = 'x'", "ttymap.opt.colors: no color \"watr\""),
+            ("[{}] = 5", "ttymap.opt.colors: no color \"table\""),
+            ("water = -1", "ttymap.opt.colors.water: bad value -1"),
+            ("water = 256", "ttymap.opt.colors.water: bad value 256"),
+            ("water = 1.5", "ttymap.opt.colors.water: bad value 1.5"),
+            (
+                "water = 'blue'",
+                "ttymap.opt.colors.water: bad value \"blue\"",
+            ),
+            ("water = '69'", "ttymap.opt.colors.water: bad value \"69\""),
+            (
+                "water = '#12'",
+                "ttymap.opt.colors.water: bad value \"#12\"",
+            ),
+            (
+                "water = '\\xff'",
+                "ttymap.opt.colors.water: bad value \"\u{fffd}\"",
+            ),
+            ("water = true", "ttymap.opt.colors.water: bad value true"),
+            ("water = {}", "ttymap.opt.colors.water: bad value table"),
+        ] {
+            assert_eq!(
+                colors(&format!("ttymap.opt.colors = {{ park = 2, {bad} }}")),
+                (overrides(&[("park", 2)]), vec![problem.to_string()]),
+                "{bad}"
+            );
+        }
+        let (_, problems) = colors("ttymap.opt.colors = { b = 1, a = 1, water = 'x' }");
+        assert_eq!(problems.len(), 3);
+        assert!(problems.is_sorted());
+    }
+
+    #[test]
+    fn opt_colors_that_is_no_table_is_a_problem() {
+        assert_eq!(
+            colors("ttymap.opt.colors = 'red'"),
+            (
+                ColorOverrides::default(),
+                vec!["ttymap.opt.colors: expected a table, got string".to_string()]
+            )
+        );
     }
 
     #[test]
