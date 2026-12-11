@@ -53,6 +53,7 @@ Top-level namespaces:
 |---|---|
 | `ttymap.opt.map` | initial lat/lon/zoom + zoom envelope |
 | `ttymap.opt.render` | style preset, label language |
+| `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | LRU size, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default, weekly OSM builds) or `"mapscii"` (`mapscii.me`, old osm2vectortiles data missing 2018+ features) |
 | `ttymap.opt.runtime` | poll/redraw cadence, window width (`sidebar_width`, default 40), UI chrome visibility |
@@ -62,6 +63,52 @@ Top-level namespaces:
 | `ttymap.keymap.del(action)` | drop a built-in binding |
 | `require "plugin.<name>"` | activate a user plugin |
 | `require("ttymap.pack").setup(list)` | choose ttymap's own plugins; install and load others from git repositories |
+
+## Colors
+
+To change some colors of the map and the windows:
+
+```lua
+ttymap.opt.colors = {
+    water         = "#90daee",
+    road_motorway = 67,
+}
+```
+
+A value is a color number from 0 to 255 (xterm-256), or `"#rrggbb"` or
+`"#rgb"`, which becomes the nearest of the colors 16 to 255. 0 is drawn as
+16, plain black.
+
+Your colors apply to both styles, `dark` and `bright`, and to
+`ttymap snap`. A color you do not set stays the one of the style. An
+unknown name or a bad value is left out, and a notification names it.
+
+| Name | What it colors |
+|---|---|
+| `background` | behind the map and in the windows |
+| `text` | text |
+| `muted` | less important text, borders |
+| `focus` | the focused border, the selected row |
+| `accent` | country names, markers; in the bright style also highlights in windows |
+| `accent_alt` | a second color for markers; in the bright style also highlights in windows |
+| `water` | sea and lakes |
+| `river` | rivers, canals |
+| `park` | parks, nature reserves |
+| `wood` | woods |
+| `building` | buildings |
+| `road_motorway` | motorways and their tunnels |
+| `road_main` | trunk and other main roads, their tunnels |
+| `road_street` | streets |
+| `road_path` | paths |
+| `road_rail` | railways |
+| `border` | borders of countries and regions |
+| `label_city` | names of cities |
+| `label_town` | names of towns and villages |
+| `label_place` | names of other places |
+| `label_water` | names of seas and lakes |
+| `label_poi` | names of shops, sights and the like |
+| `label_station` | names of stations |
+| `label_road` | names of roads |
 
 ## Windows
 

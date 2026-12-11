@@ -135,6 +135,60 @@ fn engine_worker_init_ready_shutdown_round_trip() {
     assert!(status.success(), "engine-worker exited with {status:?}");
 }
 
+/// The user's colors reach the map, and outlive a theme switch.
+#[test]
+fn engine_worker_draws_in_the_users_colors() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ttymap"))
+        .arg("engine-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn engine-worker");
+    let mut stdin = child.stdin.take().expect("child stdin");
+    let mut stdout = child.stdout.take().expect("child stdout");
+
+    let mut config = workerless_config();
+    config.render.colors.set("background", 100);
+    let init = EngineCommand::Init {
+        config,
+        cache_dir: None,
+        width: 156,
+        height: 84,
+        theme: ThemeId::Dark,
+    };
+    write_message(&mut stdin, &init).expect("write Init");
+
+    for theme in [ThemeId::Dark, ThemeId::Bright] {
+        if theme != ThemeId::Dark {
+            write_message(&mut stdin, &EngineCommand::SetTheme(theme)).expect("write SetTheme");
+        }
+        let viewport = Viewport {
+            center: LonLat { lon: 0.0, lat: 0.0 },
+            zoom: 4.0,
+            width: 156,
+            height: 84,
+        };
+        let draw = EngineCommand::Draw {
+            viewport,
+            overlays: Vec::new(),
+        };
+        write_message(&mut stdin, &draw).expect("write Draw");
+        let frame = loop {
+            match read_message(&mut stdout).expect("read EngineEvent") {
+                EngineEvent::FrameReady(f) => break f,
+                EngineEvent::Error(e) => panic!("engine reported error: {e}"),
+                EngineEvent::Ready { .. } => {}
+            }
+        };
+        assert!(frame.cells.iter().all(|c| c.bg == 100), "{theme:?}");
+    }
+
+    write_message(&mut stdin, &EngineCommand::Shutdown).expect("write Shutdown");
+    drop(stdin);
+    drop(stdout);
+    let _ = child.wait();
+}
+
 /// EOF on stdin before any command is a clean exit (parent gone /
 /// supervised teardown). The child must not panic or write to stderr.
 #[test]

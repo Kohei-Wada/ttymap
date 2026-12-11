@@ -10,7 +10,7 @@ use filter::Filter;
 
 use crate::map::tile::PropertyValue;
 
-use crate::theme::{ColorPalette, ThemeId};
+use crate::theme::{ColorOverrides, ThemeId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StyleType {
@@ -42,10 +42,15 @@ pub struct Styler {
 
 impl Styler {
     /// Build a styler for the given theme over tiles of `schema`.
-    /// Pair with [`ThemeId::palette`] to feed the same color set into
-    /// the UI layer.
     pub fn new(theme: ThemeId, schema: Schema) -> Self {
-        let p = theme.palette();
+        Self::with_colors(theme, &ColorOverrides::default(), schema)
+    }
+
+    /// [`Self::new`] with the user's colors. Pair with
+    /// [`ColorOverrides::palette`] to feed the same color set into the
+    /// UI layer.
+    pub fn with_colors(theme: ThemeId, colors: &ColorOverrides, schema: Schema) -> Self {
+        let p = &colors.palette(theme);
         let rules = match schema {
             Schema::Mapscii => schema::mapscii::rules(p),
             Schema::OpenMapTiles => schema::openmaptiles::rules(p),
@@ -85,11 +90,6 @@ impl Styler {
 
     pub fn name(&self) -> &'static str {
         self.theme.name()
-    }
-
-    /// Convenience accessor — equivalent to `self.theme().palette()`.
-    pub fn palette(&self) -> &'static ColorPalette {
-        self.theme.palette()
     }
 
     pub fn get_style_for(
@@ -384,6 +384,24 @@ mod tests {
                         "openmaptiles missing rules for layer '{layer}'"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn user_colors_replace_the_themes() {
+        let mut colors = ColorOverrides::default();
+        colors.set("background", 100);
+        colors.set("water", 101);
+        for theme in [ThemeId::Dark, ThemeId::Bright] {
+            for schema in [Schema::Mapscii, Schema::OpenMapTiles] {
+                let styler = Styler::with_colors(theme, &colors, schema);
+                assert_eq!(styler.background_color, Some(100));
+                assert_eq!(styler.rules_by_layer["water"][0].color, 101);
+                assert_eq!(
+                    styler.rules_by_layer["building"][0].color,
+                    theme.palette().building
+                );
             }
         }
     }

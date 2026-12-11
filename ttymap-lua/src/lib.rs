@@ -40,6 +40,7 @@ pub use vm::new_lua;
 use std::sync::Arc;
 
 use ttymap_config::{Config, KeybindingOverrides};
+use ttymap_shared::event::{Event, Level};
 use ttymap_tui::compositor::op;
 use ttymap_tui::input::KeyMap;
 
@@ -195,10 +196,19 @@ pub fn build_subsystem(defaults: Config) -> (LuaSubsystem, Config, KeybindingOve
     // Read `ttymap.opt.*` mutations back into `Config`. Type errors
     // silently fall back to the seeded value — a typo doesn't crash
     // the host.
-    let config = init_lua::read_back(&lua, &defaults).unwrap_or_else(|e| {
+    let mut config = init_lua::read_back(&lua, &defaults).unwrap_or_else(|e| {
         log::warn!("lua: read_back failed: {} — falling back to defaults", e);
         defaults
     });
+    let (colors, problems) = init_lua::read_colors(&lua);
+    config.engine.render.colors = colors;
+    for message in problems {
+        log::warn!("init.lua: {message}");
+        ops.borrow_mut().push(op::Op::Publish(Event::Notify {
+            message,
+            level: Level::Warn,
+        }));
+    }
 
     let keymap_overrides = keymap_state.borrow().clone();
     let keymap = KeyMap::with_overrides(&keymap_overrides);

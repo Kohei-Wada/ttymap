@@ -171,6 +171,12 @@ ttymap --style bright                        # bright theme
 ttymap --no-ui                               # borderless map without always-on UI chrome
 ```
 
+To use other [colors](docs/configuration.md#colors), set them in `~/.config/ttymap/init.lua`:
+
+```lua
+ttymap.opt.colors = { water = "#90daee", road_motorway = 67 }
+```
+
 For "jump to my current location" use the bundled `here` plugin from the `:` palette — it does an IP-geolocation lookup on demand and flies the camera over.
 
 **Headless snapshot:**
