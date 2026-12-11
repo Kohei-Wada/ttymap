@@ -13,35 +13,35 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::widgets::Clear;
 
 use super::window::RenderWindow;
-use super::{Compositor, Context, Placement, sidebar};
+use super::{Compositor, Context, Placement, layout};
 use crate::theme::UiTheme;
 
-/// Render the compositor's stack into the given areas.
+/// Draw the open windows over `map_area`, then the palette.
 ///
-/// Components are routed by their [`Placement`]: `Floating`
-/// (today: only the palette) renders into `map_area`; `Sidebar`
-/// ones share `sidebar_area` via equal vertical split, in stack
-/// order (oldest at top). When `sidebar_area` is `None` (sidebar
-/// hidden), `Sidebar` components are skipped — they stay alive on
-/// the stack but are invisible until the user toggles the sidebar
-/// back on.
+/// `top_right_rows` is how many rows of text the map already shows in
+/// its top right corner; `side_width` the width of the two columns.
 pub fn paint(
     compositor: &Compositor,
     f: &mut Frame,
     map_area: Rect,
-    sidebar_area: Option<Rect>,
+    top_right_rows: u16,
+    side_width: u16,
     theme: &UiTheme,
     ctx: &Context,
 ) {
-    // The palette is the sole `Floating`-placement user; it
-    // appears as a single instance at most (`SwitchProvider`
-    // swaps in place rather than stacking) so the previous
-    // bottom-up + focused-last loop collapses to a single
-    // lookup — find the topmost floating component and paint
-    // it. Always focused when present (the palette consumes
-    // input the moment it opens).
+    if !compositor.windows_hidden {
+        let screen = layout::Screen {
+            map: map_area,
+            top_right_rows,
+            side_width,
+        };
+        paint_windows(compositor, f, &screen, theme, ctx);
+    }
+
+    // At most one palette is open (`SwitchProvider` swaps in place).
     if let Some((idx, (_, c))) = compositor
         .stack
         .iter()
@@ -53,15 +53,275 @@ pub fn paint(
         let mut win = RenderWindow::new(f, map_area, theme, ctx).focused(focused);
         c.render(&mut win);
     }
+}
 
-    if let Some(side_area) = sidebar_area {
-        sidebar::render(
-            f,
-            side_area,
-            theme,
-            ctx,
-            &compositor.stack,
-            compositor.focused_idx,
+fn paint_windows(
+    compositor: &Compositor,
+    f: &mut Frame,
+    screen: &layout::Screen,
+    theme: &UiTheme,
+    ctx: &Context,
+) {
+    let cards: Vec<layout::Card> = compositor
+        .stack
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, c))| c.placement() == Placement::Window)
+        .filter_map(|(idx, (id, c))| {
+            let place = c.place();
+            Some(layout::Card {
+                idx,
+                place,
+                height: c.measure(layout::width(screen, place))?,
+                recency: compositor.recent.iter().position(|r| r == id)?,
+            })
+        })
+        .collect();
+
+    for placed in layout::arrange(screen, &cards, Some(compositor.focused_idx)) {
+        let component = &compositor.stack[placed.idx].1;
+        if placed.folded {
+            f.render_widget(Clear, placed.rect);
+            f.render_widget(theme.title_row(component.name()), placed.rect);
+        } else {
+            let focused = placed.idx == compositor.focused_idx;
+            let mut win = RenderWindow::new(f, placed.rect, theme, ctx).focused(focused);
+            component.render(&mut win);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{CardId, Component, Op, Place};
+    use super::*;
+    use crate::theme::{DARK, ThemeId};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::widgets::Paragraph;
+
+    const CTX: Context = Context {
+        theme_id: ThemeId::Dark,
+        cursor: None,
+    };
+
+    /// A window whose rows all read `name`; `rows: 0` takes no room.
+    struct Card {
+        name: &'static str,
+        place: Place,
+        rows: u16,
+    }
+
+    impl Component for Card {
+        fn measure(&self, _width: u16) -> Option<u16> {
+            (self.rows > 0).then_some(self.rows + 2)
+        }
+        fn render(&self, win: &mut RenderWindow) {
+            let inner = win.panel(win.area(), self.name);
+            let text = vec![ratatui::text::Line::from(self.name); inner.height.into()];
+            win.frame().render_widget(Paragraph::new(text), inner);
+        }
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn placement(&self) -> Placement {
+            Placement::Window
+        }
+        fn place(&self) -> Place {
+            self.place
+        }
+    }
+
+    struct Base;
+    impl Component for Base {
+        fn name(&self) -> &'static str {
+            "map"
+        }
+    }
+
+    struct Palette;
+    impl Component for Palette {
+        fn render(&self, win: &mut RenderWindow) {
+            let area = win.area();
+            win.panel(Rect::new(area.x, area.y, area.width, 6), "palette");
+        }
+        fn name(&self) -> &'static str {
+            "palette"
+        }
+    }
+
+    fn card(name: &'static str, rows: u16) -> Box<Card> {
+        let place = Place::Left;
+        Box::new(Card { name, place, rows })
+    }
+
+    fn with_cards(cards: &[(&'static str, u16)]) -> (Compositor, Vec<CardId>) {
+        let mut c = Compositor::new();
+        c.push(Box::new(Base));
+        let ids = cards
+            .iter()
+            .map(|&(name, rows)| c.push(card(name, rows)))
+            .collect();
+        (c, ids)
+    }
+
+    /// The map area drawn on, as text rows.
+    fn screen(c: &Compositor, w: u16, h: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let theme = UiTheme::from_palette(&DARK);
+        terminal
+            .draw(|f| paint(c, f, f.area(), 0, 40, &theme, &CTX))
+            .unwrap();
+        let buf = terminal.backend().buffer().clone();
+        (0..h)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    /// Names of the windows drawn open (their body rows are visible).
+    fn open_windows(c: &Compositor) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for row in screen(c, 100, 24) {
+            let Some(body) = row.trim().strip_prefix('│') else {
+                continue;
+            };
+            let name = body.trim_end_matches('│').trim().to_string();
+            if !name.is_empty() && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        out
+    }
+
+    fn blank(c: &Compositor) -> bool {
+        screen(c, 100, 24).iter().all(|r| r.trim().is_empty())
+    }
+
+    #[test]
+    fn a_window_is_as_tall_as_it_measures() {
+        let (c, _) = with_cards(&[("alpha", 3)]);
+        let rows = screen(&c, 100, 24);
+        assert_eq!(rows.iter().filter(|r| r.contains("│alpha")).count(), 3);
+        assert!(rows[1].contains(" alpha "));
+        assert!(rows[0].trim().is_empty());
+    }
+
+    #[test]
+    fn a_card_that_measures_nothing_takes_no_room() {
+        let (c, _) = with_cards(&[("ghost", 0), ("alpha", 3)]);
+        let rows = screen(&c, 100, 24);
+        assert!(rows.iter().all(|r| !r.contains("ghost")));
+        assert!(rows[1].contains(" alpha "));
+    }
+
+    #[test]
+    fn focus_memory_survives_the_map() {
+        let (mut c, _) = with_cards(&[("alpha", 50), ("beta", 50)]);
+        c.cycle(false);
+        assert_eq!(c.focused_name(), "alpha");
+        c.cycle(false);
+        assert_eq!(c.focused_name(), "map");
+        assert_eq!(open_windows(&c), vec!["alpha"]);
+        let rows = screen(&c, 100, 24);
+        assert!(
+            rows.iter().any(|r| r.contains(" beta ")),
+            "beta keeps a title"
         );
+    }
+
+    #[test]
+    fn focus_memory_survives_the_palette() {
+        let (mut c, _) = with_cards(&[("alpha", 50), ("beta", 50)]);
+        c.cycle(false);
+        assert_eq!(c.focused_name(), "alpha");
+        c.cycle(false);
+        assert_eq!(c.focused_name(), "map");
+        let palette = c.push(Box::new(Palette));
+        c.close_by_id(palette);
+        assert_eq!(c.focused_name(), "map", "focus returns to the map");
+        assert_eq!(open_windows(&c), vec!["alpha"]);
+    }
+
+    #[test]
+    fn hiding_sends_keys_to_the_map() {
+        let (mut c, _) = with_cards(&[("alpha", 3), ("beta", 3)]);
+        c.toggle_windows();
+        assert!(blank(&c));
+        assert!(c.is_base_focused());
+
+        let palette = c.push(Box::new(Palette));
+        assert!(!blank(&c), "the palette is unaffected");
+        c.close_by_id(palette);
+        assert!(
+            c.is_base_focused(),
+            "closing the palette focuses no hidden window"
+        );
+
+        c.toggle_windows();
+        assert_eq!(open_windows(&c), vec!["alpha", "beta"]);
+        assert!(c.is_base_focused());
+    }
+
+    #[test]
+    fn cycling_or_opening_shows_again() {
+        let (mut c, _) = with_cards(&[("alpha", 3)]);
+        c.toggle_windows();
+        let ops = c.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &CTX);
+        assert!(matches!(ops[..], [Op::Command(_)]));
+        c.cycle(true);
+        assert_eq!(c.focused_name(), "alpha");
+        assert_eq!(open_windows(&c), vec!["alpha"]);
+
+        c.toggle_windows();
+        c.push(card("beta", 3));
+        assert_eq!(open_windows(&c), vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn closing_while_hidden_or_folded() {
+        let (mut c, ids) = with_cards(&[("alpha", 50), ("beta", 50), ("gamma", 50)]);
+        // alpha is folded: closing it leaves the focused window alone.
+        assert_eq!(c.focused_name(), "gamma");
+        c.close_by_id(ids[0]);
+        assert_eq!(c.focused_name(), "gamma");
+        assert!(screen(&c, 100, 24).iter().all(|r| !r.contains("alpha")));
+
+        c.toggle_windows();
+        c.close_by_id(ids[1]);
+        assert!(c.is_base_focused());
+        c.toggle_windows();
+        assert_eq!(open_windows(&c), vec!["gamma"]);
+
+        c.toggle_windows();
+        c.close_by_id(ids[2]);
+        assert!(c.is_base_focused());
+        assert!(blank(&c));
+        c.push(card("delta", 3));
+        assert_eq!(open_windows(&c), vec!["delta"]);
+    }
+
+    #[test]
+    fn palette_covers_windows() {
+        let (mut c, _) = with_cards(&[("alpha", 3)]);
+        c.push(Box::new(Palette));
+        let rows = screen(&c, 100, 24);
+        assert!(rows[0].contains(" palette "));
+        assert!(rows.iter().all(|r| !r.contains("alpha")));
+    }
+
+    #[test]
+    fn resizing_to_a_few_cells_and_back_keeps_the_windows() {
+        let (mut c, _) = with_cards(&[("alpha", 3), ("beta", 50)]);
+        c.push(Box::new(Card {
+            name: "gamma",
+            place: Place::Center,
+            rows: 9,
+        }));
+        let before = screen(&c, 100, 24);
+        for (w, h) in [(1, 1), (3, 2), (20, 6), (2, 40), (130, 1)] {
+            screen(&c, w, h);
+        }
+        assert_eq!(screen(&c, 100, 24), before);
     }
 }

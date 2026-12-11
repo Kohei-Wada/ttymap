@@ -41,8 +41,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use mlua::{Lua, Table};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{List, ListItem, ListState, Paragraph, Wrap};
-use unicode_width::UnicodeWidthStr;
+use ratatui::widgets::{List, ListItem, ListState, Paragraph};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::card_parse::{
     KeyAction, key_code_to_lua, parse_footer_hints, parse_item_value, parse_line_value,
@@ -51,6 +51,15 @@ use super::handle::{CallOutcome, LuaBridgeHandle};
 use ttymap_tui::compositor::window::{RenderWindow, Window};
 use ttymap_tui::compositor::{Component, Place};
 use ttymap_tui::theme::StyleKind;
+
+type Spans = Vec<(String, StyleKind)>;
+
+/// What a card shows, as its Lua callbacks returned it.
+enum Content {
+    /// Each item is one or more lines.
+    List(Vec<Vec<Spans>>),
+    Text(Vec<Spans>),
+}
 
 // ── Component ──────────────────────────────────────────────────────
 
@@ -107,6 +116,9 @@ pub struct LuaCardComponent {
     /// that book-keeping survive. `RefCell` because `render` takes
     /// `&self`.
     list_state: std::cell::RefCell<ListState>,
+    /// Content of the frame being drawn: asked for by `measure`, taken
+    /// by `render`.
+    content: std::cell::RefCell<Option<Content>>,
 }
 
 impl LuaCardComponent {
@@ -154,6 +166,7 @@ impl LuaCardComponent {
             scroll_offset: std::cell::Cell::new(0),
             last_inner_height: std::cell::Cell::new(10),
             list_state: std::cell::RefCell::new(ListState::default()),
+            content: std::cell::RefCell::new(None),
         })
     }
 
@@ -164,7 +177,7 @@ impl LuaCardComponent {
     /// Supported per-line shapes:
     /// - **string** → single Body span: `"hello"`
     /// - **array of `{text, style}` records** — multi-span line.
-    fn render_lines(&self) -> Vec<Vec<(String, StyleKind)>> {
+    fn render_lines(&self) -> Vec<Spans> {
         match self.handle.try_call::<_, Vec<mlua::Value>>("render", ()) {
             CallOutcome::Ok(raw) => raw.into_iter().map(parse_line_value).collect(),
             CallOutcome::Missing | CallOutcome::Errored => Vec::new(),
@@ -176,11 +189,27 @@ impl LuaCardComponent {
     /// item like quake's "M5.7 Tokyo / 2h ago" comes back as a
     /// `Vec<Vec<Span>>` of length 2. Empty list on missing /
     /// errored / non-function spec field.
-    fn render_items(&self) -> Vec<Vec<Vec<(String, StyleKind)>>> {
+    fn render_items(&self) -> Vec<Vec<Spans>> {
         match self.handle.try_call::<_, Vec<mlua::Value>>("items", ()) {
             CallOutcome::Ok(raw) => raw.into_iter().map(parse_item_value).collect(),
             CallOutcome::Missing | CallOutcome::Errored => Vec::new(),
         }
+    }
+
+    /// Ask Lua what to show: `items()`, or `render()` when there are
+    /// no items.
+    fn ask_content(&self) -> Content {
+        if self.has_items {
+            let items = self.render_items();
+            if !items.is_empty() {
+                return Content::List(items);
+            }
+        }
+        Content::Text(if self.has_render {
+            self.render_lines()
+        } else {
+            Vec::new()
+        })
     }
 
     /// Read the current `selected()` index from the spec. Lua side
@@ -242,13 +271,13 @@ impl LuaCardComponent {
         win: &mut RenderWindow,
         outer: ratatui::layout::Rect,
         inner: ratatui::layout::Rect,
+        raw_lines: &[Spans],
     ) {
         let body = win.style(StyleKind::Body);
-        let raw_lines = self.render_lines();
-        let total_lines = raw_lines.len() as u16;
 
         let lines: Vec<Line<'static>> = raw_lines
-            .into_iter()
+            .iter()
+            .flat_map(|spans| wrap_styled_line(spans, inner.width))
             .map(|spans| {
                 let rendered: Vec<Span<'static>> = spans
                     .into_iter()
@@ -257,6 +286,7 @@ impl LuaCardComponent {
                 Line::from(rendered)
             })
             .collect();
+        let total_lines = u16::try_from(lines.len()).unwrap_or(u16::MAX);
 
         let mut offset = self.scroll_offset.get();
         // Clamp against the freshly-rendered line count so PageDown
@@ -268,21 +298,7 @@ impl LuaCardComponent {
         }
         self.scroll_offset.set(offset);
 
-        // Wrap long lines at the inner width instead of truncating —
-        // travel-plugin stop notes, wiki article bodies, etc. routinely
-        // exceed the sidebar's column count. `trim: false` preserves
-        // intentional leading whitespace (e.g. "  ▶ 1. Tokyo" becomes
-        // "  Tokyo — neon nights ..." indentation on overflow rows).
-        // Caveat: with wrap on, the scrollbar's "total" count
-        // undercounts because we feed it input-line count, not the
-        // post-wrap render count. ratatui's Paragraph doesn't expose
-        // the latter; the scrollbar position is still directionally
-        // right (offset increases toward the bottom), just slightly
-        // off in scale. Acceptable for sidebar use.
-        let paragraph = Paragraph::new(lines)
-            .style(body)
-            .scroll((offset, 0))
-            .wrap(Wrap { trim: false });
+        let paragraph = Paragraph::new(lines).style(body).scroll((offset, 0));
         win.frame().render_widget(paragraph, inner);
         win.scrollbar(outer, total_lines, offset, inner.height);
     }
@@ -297,7 +313,7 @@ impl LuaCardComponent {
         win: &mut RenderWindow,
         outer: ratatui::layout::Rect,
         inner: ratatui::layout::Rect,
-        raw_items: Vec<Vec<Vec<(String, StyleKind)>>>,
+        raw_items: &[Vec<Spans>],
     ) {
         let body = win.style(StyleKind::Body);
         let highlight_style = win.style(StyleKind::Highlight);
@@ -428,9 +444,6 @@ impl Component for LuaCardComponent {
             // Paragraph over the map.
             return;
         }
-        // Sidebar sections fill the entire allocated slot — the
-        // sidebar layout already picked the rect, no inner anchor
-        // or width logic needed.
         let area = win.area();
         let inner = win.panel(area, self.display);
         // Snapshot the slot's content height so handle_key can use
@@ -438,24 +451,25 @@ impl Component for LuaCardComponent {
         // without computing layout itself.
         self.last_inner_height.set(inner.height);
 
-        // List path: when `items` is set and returns at least one
-        // entry, render as a ratatui `List`. Otherwise (items is
-        // missing OR returned empty), fall through to the
-        // paragraph path which renders `render()`. This makes
-        // `render` a natural empty-state placeholder for plugins
-        // that drive a list — quake's "feed off" / "loading"
-        // messages, for example.
-        if self.has_items {
-            let raw_items = self.render_items();
-            if !raw_items.is_empty() {
-                self.render_list(win, area, inner, raw_items);
-                return;
-            }
+        let content = self.content.take().unwrap_or_else(|| self.ask_content());
+        match content {
+            Content::List(items) => self.render_list(win, area, inner, &items),
+            Content::Text(lines) => self.render_paragraph(win, area, inner, &lines),
         }
+    }
 
-        if self.has_render {
-            self.render_paragraph(win, area, inner);
+    fn measure(&self, width: u16) -> Option<u16> {
+        if !self.has_render && !self.has_items {
+            return None;
         }
+        let content = self.ask_content();
+        let inner = width.saturating_sub(2);
+        let lines: usize = match &content {
+            Content::List(items) => items.iter().flatten().map(|l| wrapped(l, inner)).sum(),
+            Content::Text(lines) => lines.iter().map(|l| wrapped(l, inner)).sum(),
+        };
+        self.content.replace(Some(content));
+        Some(u16::try_from(lines).unwrap_or(u16::MAX).saturating_add(2))
     }
 
     fn name(&self) -> &'static str {
@@ -526,17 +540,12 @@ fn parse_place(value: &mlua::Value, name: &str) -> Option<Place> {
 ///
 /// Whitespace boundaries drive the break (`split_inclusive` keeps
 /// the trailing space on each word so the right edge doesn't end on
-/// a leftover blank). Words wider than `max_width` themselves stay
-/// intact on a single row — better mid-overflow than mid-word splits
-/// that destroy CJK characters or compound words. ratatui will
-/// truncate the overflow at the cell boundary.
+/// a leftover blank). A word wider than a whole row (a URL, Japanese
+/// text) starts where the line is and breaks between characters.
 ///
 /// Fast path: when the line already fits, returns `[input.to_vec()]`
 /// without copying spans.
-fn wrap_styled_line(
-    spans: &[(String, StyleKind)],
-    max_width: u16,
-) -> Vec<Vec<(String, StyleKind)>> {
+fn wrap_styled_line(spans: &[(String, StyleKind)], max_width: u16) -> Vec<Spans> {
     if max_width == 0 {
         return vec![spans.to_vec()];
     }
@@ -546,37 +555,54 @@ fn wrap_styled_line(
         return vec![spans.to_vec()];
     }
 
-    let mut out: Vec<Vec<(String, StyleKind)>> = vec![Vec::new()];
-    let mut row_width = 0usize;
-
+    let mut out = Rows {
+        rows: vec![Vec::new()],
+        width: 0,
+        max: max_w,
+    };
     for (text, style) in spans {
         for word in text.split_inclusive(char::is_whitespace) {
-            let w = word.width();
-            // If the word doesn't fit on the current row AND the row
-            // already has content, start a new row. Empty rows accept
-            // any word — including ones wider than `max_w` — so we
-            // never loop forever on an oversized token.
-            if row_width + w > max_w && row_width > 0 {
-                out.push(Vec::new());
-                row_width = 0;
+            if word.width() <= max_w {
+                out.push(word, word.width(), *style);
+                continue;
             }
-            let row = out.last_mut().expect("at least one row by construction");
-            // Merge into the last span if same style — keeps the
-            // output as compact as the input intended.
-            if let Some(last) = row.last_mut() {
-                if last.1 == *style {
-                    last.0.push_str(word);
-                } else {
-                    row.push((word.to_string(), *style));
-                }
-            } else {
-                row.push((word.to_string(), *style));
+            let mut utf8 = [0; 4];
+            for ch in word.chars() {
+                out.push(ch.encode_utf8(&mut utf8), ch.width().unwrap_or(0), *style);
             }
-            row_width += w;
         }
     }
+    out.rows
+}
 
-    out
+/// Rows `spans` takes at `max_width`.
+fn wrapped(spans: &[(String, StyleKind)], max_width: u16) -> usize {
+    wrap_styled_line(spans, max_width).len()
+}
+
+/// The rows a line is being wrapped into.
+struct Rows {
+    rows: Vec<Spans>,
+    /// Columns taken in the last row.
+    width: usize,
+    max: usize,
+}
+
+impl Rows {
+    /// Append `text`, `width` columns wide, on a new row if the last
+    /// one has no room. An empty row takes anything.
+    fn push(&mut self, text: &str, width: usize, style: StyleKind) {
+        if self.width + width > self.max && self.width > 0 {
+            self.rows.push(Vec::new());
+            self.width = 0;
+        }
+        let row = self.rows.last_mut().expect("at least one row");
+        match row.last_mut() {
+            Some(last) if last.1 == style => last.0.push_str(text),
+            _ => row.push((text.to_string(), style)),
+        }
+        self.width += width;
+    }
 }
 
 #[cfg(test)]
@@ -791,6 +817,120 @@ mod tests {
     // the close path no longer goes through Component::poll, so the
     // CloseFlag polling tests retire with the flag itself.
 
+    // ── measuring ────────────────────────────────────────────────
+
+    /// Rows of a screen with only `card` open, its window at the left
+    /// or (60 wide) the center of a large map.
+    fn painted(compositor: &ttymap_tui::compositor::Compositor) -> Vec<String> {
+        use ratatui::{Terminal, backend::TestBackend};
+        use ttymap_tui::theme::{DARK, ThemeId, UiTheme};
+        let theme = UiTheme::from_palette(&DARK);
+        let ctx = ttymap_tui::compositor::Context {
+            theme_id: ThemeId::Dark,
+            cursor: None,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(200, 100)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                ttymap_tui::compositor::render::paint(compositor, f, area, 0, 40, &theme, &ctx)
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        (0..100)
+            .map(|y| (0..200).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn measure_matches_what_is_drawn() {
+        let japanese = format!("{}終", "東".repeat(99));
+        let contents = [
+            ("short", r#""one", "two", "終""#.to_string()),
+            (
+                "english",
+                format!(r#""{}終""#, "lorem ipsum dolor ".repeat(12)),
+            ),
+            ("japanese", format!(r#""{japanese}""#)),
+            ("indented", format!(r#""  {japanese}""#)),
+        ];
+        for (place, width) in [("left", 40), ("center", 60)] {
+            for field in ["items", "render"] {
+                for (case, lines) in &contents {
+                    let card = make(
+                        &format!(
+                            r#"local function lines()
+                                 local out = {{}}
+                                 for _, t in ipairs({{ {lines} }}) do
+                                     out[#out + 1] = {{ {{ text = t }} }}
+                                 end
+                                 return out
+                               end
+                               return {{ name = "demo", place = "{place}", {field} = lines }}"#
+                        ),
+                        "demo",
+                    );
+                    let measured = card.measure(width).expect("a window");
+                    let mut compositor = ttymap_tui::compositor::Compositor::new();
+                    compositor.push(Box::new(card));
+                    let rows = painted(&compositor);
+                    let drawn = rows
+                        .iter()
+                        .filter_map(|r| r.split('│').nth(1))
+                        .filter(|r| !r.trim().is_empty())
+                        .count();
+                    let what = format!("{field} {case} at {width}");
+                    assert_eq!(usize::from(measured) - 2, drawn, "{what}");
+                    assert!(rows.iter().any(|r| r.contains('終')), "{what}: cut short");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn measure_of_a_card_without_content_is_none() {
+        let c = make(r#"return { name = "marker" }"#, "marker");
+        assert_eq!(c.measure(40), None);
+    }
+
+    #[test]
+    fn measure_falls_back_to_render_for_an_empty_list() {
+        let c = make(
+            r#"return {
+                items = function() return {} end,
+                render = function() return { "nothing", "yet" } end,
+            }"#,
+            "demo",
+        );
+        assert_eq!(c.measure(40), Some(4));
+    }
+
+    #[test]
+    fn content_is_asked_for_once_per_frame() {
+        for field in ["items", "render"] {
+            let lua = mlua::Lua::new();
+            let spec: Table = lua
+                .load(format!(
+                    r#"calls = 0
+                       return {{ {field} = function()
+                           calls = calls + 1
+                           return {{ {{ {{ text = "call " .. calls }} }} }}
+                       end }}"#
+                ))
+                .eval()
+                .expect("spec");
+            let card = LuaCardComponent::from_spec(lua.clone(), spec, "demo").expect("from_spec");
+            let mut compositor = ttymap_tui::compositor::Compositor::new();
+            compositor.push(Box::new(card));
+            for frame in 1..=2 {
+                let rows = painted(&compositor);
+                assert_eq!(lua.globals().get::<i64>("calls").unwrap(), frame, "{field}");
+                let want = format!("call {frame}");
+                assert!(rows.iter().any(|r| r.contains(&want)), "{field}: {want}");
+            }
+        }
+    }
+
     // ── wrap_styled_line ─────────────────────────────────────────
 
     fn span(text: &str, kind: StyleKind) -> (String, StyleKind) {
@@ -841,15 +981,17 @@ mod tests {
     }
 
     #[test]
-    fn wrap_styled_line_keeps_oversized_word_on_one_row() {
-        // "supercalifragilisticexpialidocious" = 34 cells; max 10
-        // can't break it (no internal spaces) so it stays whole and
-        // overflows. Better than mid-word splitting which would
-        // break CJK / acronyms.
-        let line = vec![span("supercalifragilisticexpialidocious", StyleKind::Body)];
-        let out = wrap_styled_line(&line, 10);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0][0].0, "supercalifragilisticexpialidocious");
+    fn wrap_styled_line_splits_a_word_wider_than_the_row() {
+        let line = vec![
+            span("  ", StyleKind::Body),
+            span("東京都千代田区", StyleKind::Accent),
+        ];
+        let out = wrap_styled_line(&line, 7);
+        let rows: Vec<String> = out
+            .iter()
+            .map(|row| row.iter().map(|(t, _)| t.as_str()).collect())
+            .collect();
+        assert_eq!(rows, vec!["  東京", "都千代", "田区"]);
     }
 
     #[test]

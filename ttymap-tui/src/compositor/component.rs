@@ -99,9 +99,16 @@ pub trait Component {
     /// `win` so theme does not thread through helper signatures.
     ///
     /// Default impl is no-op — for components that exist only to
-    /// hold focus / poll async work, with no sidebar UI of their
-    /// own.
+    /// hold focus / poll async work, with no UI of their own.
     fn render(&self, _win: &mut window::RenderWindow) {}
+
+    /// Outer rows a [`Placement::Window`] component wants when its
+    /// window is `width` columns wide, borders included. `None` takes
+    /// no room and is not drawn. Called before [`Self::render`], once
+    /// per frame.
+    fn measure(&self, _width: u16) -> Option<u16> {
+        None
+    }
 
     /// Where to draw this component. Defaults to
     /// [`Placement::Floating`] (free-floating panel over the

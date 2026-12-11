@@ -224,8 +224,12 @@ dispatch loop continues.
 Called from inside callbacks (palette invoke, keybind, on_tick):
 
 - **`ttymap.api.card.open(spec) -> OpsCloseHandle`** — push a focused
-  side-panel `LuaCardComponent` onto the compositor stack. Spec
-  carries `layout`, `render`, `handle_key`, `footer_hints`, `name`.
+  `LuaCardComponent` onto the compositor stack: a window floating over
+  the map. Spec carries `name`, `place`, `render`, `items`, `selected`,
+  `handle_key`, `footer_hints`. `place` asks for `"left"` (the default),
+  `"right"` or `"center"`; the user's `ttymap.opt.windows[<name>]` wins.
+  The window is as tall as what `items` / `render` return, each called at
+  most once per frame. A spec with neither draws nothing.
 - **`ttymap.api.palette.open(spec) -> OpsCloseHandle`** — push a
   palette-mode component. Spec carries `prompt`, `submit_mode`,
   `filter`, `items`, `execute`, `cancel`, `is_loading`. (No `poll` —
@@ -497,7 +501,7 @@ Errors at any layer are logged + recovered; the host keeps booting.
 21 total. Each plugin is a reference implementation of one shape —
 always-on chrome (`attribution`, `scalebar`, `help`), toggleable
 overlay (`center`, `here`, `ping_simulation`, `terminator`,
-`autospin`), toggleable side panel (`info`, `aircraft`, `satellite`,
+`autospin`), toggleable window (`info`, `aircraft`, `satellite`,
 `wiki`, `travel`), palette one-shot (`export`, `quake`, `antipode`),
 palette provider (`search`), or quick game (`geo_quiz`).
 

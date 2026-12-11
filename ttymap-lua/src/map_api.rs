@@ -64,6 +64,7 @@ pub struct MapApi<'a> {
     /// Drained by `App` after `ui::draw` returns and bundled into the
     /// next `RenderTask::Draw`.
     overlay_sink: &'a mut Vec<UserPolyline>,
+    top_right_rows: u16,
 }
 
 impl<'a> MapApi<'a> {
@@ -99,6 +100,7 @@ impl<'a> MapApi<'a> {
             cursor,
             show_ui,
             overlay_sink,
+            top_right_rows: 0,
         }
     }
 
@@ -125,6 +127,12 @@ impl<'a> MapApi<'a> {
     /// chrome that scales with the canvas (e.g. the scale bar).
     pub fn area_width(&self) -> u16 {
         self.map_area.width
+    }
+
+    /// Rows from the top of the map down to the lowest `top-right`
+    /// text drawn so far, so windows can start below it.
+    pub fn top_right_rows(&self) -> u16 {
+        self.top_right_rows
     }
 
     /// Whether bundled always-on UI chrome should paint this frame.
@@ -252,6 +260,10 @@ impl<'a> MapApi<'a> {
         }
         if rows_in >= self.map_area.height {
             return;
+        }
+
+        if anchor == Anchor::TopRight && !text.is_empty() {
+            self.top_right_rows = self.top_right_rows.max(rows_in + 1);
         }
 
         let row = match anchor {
@@ -473,6 +485,21 @@ mod tests {
                 assert_eq!(buf[(x, y)].symbol(), " ");
             }
         }
+    }
+
+    #[test]
+    fn top_right_rows_counts_drawn_text() {
+        let (mut buf, area, frame, theme) = fixture(20, 15);
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        api.text_anchored(Anchor::TopLeft, 3, "x", Color::Reset);
+        api.text_anchored(Anchor::BottomRight, 3, "x", Color::Reset);
+        api.text_anchored(Anchor::TopRight, 5, "", Color::Reset);
+        api.text_anchored(Anchor::TopRight, 15, "below the map", Color::Reset);
+        assert_eq!(api.top_right_rows(), 0);
+        api.text_anchored(Anchor::TopRight, 11, "x", Color::Reset);
+        api.text_anchored(Anchor::TopRight, 0, "x", Color::Reset);
+        assert_eq!(api.top_right_rows(), 12);
     }
 
     #[test]

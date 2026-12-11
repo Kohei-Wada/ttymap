@@ -34,8 +34,8 @@ pub struct DrawInputs<'a> {
     pub theme: &'a UiTheme,
     pub ctx: &'a Context,
     pub overlay_sink: &'a mut Vec<UserPolyline>,
-    pub sidebar_open: bool,
-    pub sidebar_width: u16,
+    /// Width of the windows at the left and right.
+    pub window_width: u16,
     pub show_ui: bool,
 }
 
@@ -47,8 +47,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         theme,
         ctx,
         overlay_sink,
-        sidebar_open,
-        sidebar_width,
+        window_width,
         show_ui,
     } = inputs;
     let area = f.area();
@@ -59,32 +58,8 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         (area, None)
     };
 
-    // Left sidebar (when toggled on) takes a fixed width; remaining
-    // columns go to the world block. When closed, the world fills
-    // the full width as before. `sidebar_inner` is the inside of the
-    // bordered ` side ` block — handed to `compositor.render` so it
-    // can lay sidebar components out vertically inside it.
-    let (map_area, sidebar_inner) = if sidebar_open && main_area.width > sidebar_width + 4 {
-        let cols = Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(1)])
-            .split(main_area);
-        let side_area = cols[0];
-        let map_area = cols[1];
-
-        let side_block = Block::new()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.muted_color))
-            .title(" side ");
-        let side_inner = side_block.inner(side_area);
-        f.render_widget(side_block, side_area);
-
-        (map_area, Some(side_inner))
-    } else {
-        (main_area, None)
-    };
-
     let map_inner = if show_ui {
-        // World frame highlights when focus is on the map (= no
-        // modal / sidebar component is currently active). The
+        // World frame highlights when focus is on the map. The
         // colour rule mirrors the per-panel border in
         // `UiTheme::panel`: focused -> accent, otherwise muted.
         let map_border = if compositor.is_base_focused() {
@@ -96,13 +71,14 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
             .borders(Borders::ALL)
             .border_style(Style::default().fg(map_border))
             .title(" world ");
-        let inner = map_block.inner(map_area);
-        f.render_widget(map_block, map_area);
+        let inner = map_block.inner(main_area);
+        f.render_widget(map_block, main_area);
         inner
     } else {
-        map_area
+        main_area
     };
 
+    let mut top_right_rows = 0;
     if let Some(map_frame) = map_frame {
         f.render_widget(
             ttymap_tui::frame_widget::MapFrameWidget(map_frame),
@@ -124,24 +100,18 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         // against the live MapApi. This is the only per-frame
         // map-paint hook for plugins.
         lua.tick(&mut api);
+        top_right_rows = api.top_right_rows();
     }
 
-    // Modal panels on top of the map (bottom-up) + sidebar sections
-    // laid out vertically in the side panel when it's open.
-    ttymap_tui::compositor::render::paint(compositor, f, map_inner, sidebar_inner, theme, ctx);
-
-    // Empty-sidebar placeholder so toggling on with no sections shows
-    // SOMETHING — otherwise the user would just see an empty box and
-    // wonder if the toggle did anything.
-    if let Some(side_inner) = sidebar_inner
-        && compositor.sidebar_component_count() == 0
-    {
-        let placeholder = Paragraph::new(Line::from(Span::styled(
-            "(no sections yet)",
-            Style::default().fg(theme.muted_color),
-        )));
-        f.render_widget(placeholder, side_inner);
-    }
+    ttymap_tui::compositor::render::paint(
+        compositor,
+        f,
+        map_inner,
+        top_right_rows,
+        window_width,
+        theme,
+        ctx,
+    );
 
     let Some(footer_area) = footer_area else {
         return;
@@ -194,4 +164,105 @@ fn build_hints(compositor: &Compositor) -> Vec<(&'static str, &'static str)> {
         }
     }
     hints
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ttymap_engine::geo::LonLat;
+    use ttymap_engine::map::render::frame::MapCell;
+    use ttymap_tui::compositor::{Component, Placement, window::RenderWindow};
+    use ttymap_tui::theme::{DARK, ThemeId};
+
+    /// Fills its window with `#`.
+    struct Card;
+
+    impl Component for Card {
+        fn measure(&self, _width: u16) -> Option<u16> {
+            Some(5)
+        }
+        fn render(&self, win: &mut RenderWindow) {
+            let area = win.area();
+            let rows = vec![Line::from("#".repeat(area.width.into())); area.height.into()];
+            win.frame().render_widget(Paragraph::new(rows), area);
+        }
+        fn placement(&self) -> Placement {
+            Placement::Window
+        }
+    }
+
+    struct Base;
+    impl Component for Base {}
+
+    /// The screen over a map of `.` that fills its border.
+    fn screen(compositor: &Compositor) -> Vec<String> {
+        let (w, h) = (80, 24);
+        let (lua, ..) = ttymap_lua::build_subsystem(ttymap_config::Config::default());
+        let frame = MapFrame {
+            cells: vec![
+                MapCell {
+                    ch: '.',
+                    fg: 7,
+                    bg: 0
+                };
+                usize::from(w) * usize::from(h)
+            ],
+            cols: w - 2,
+            rows: h - 2,
+            center: LonLat { lon: 0.0, lat: 0.0 },
+            zoom: 1.0,
+        };
+        let theme = UiTheme::from_palette(&DARK);
+        let ctx = Context {
+            theme_id: ThemeId::Dark,
+            cursor: None,
+        };
+        let mut sink = Vec::new();
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    DrawInputs {
+                        map_frame: Some(&frame),
+                        compositor,
+                        lua: &lua.handle,
+                        theme: &theme,
+                        ctx: &ctx,
+                        overlay_sink: &mut sink,
+                        window_width: 40,
+                        show_ui: true,
+                    },
+                )
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        (0..h)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn opening_a_window_keeps_the_canvas() {
+        let mut compositor = Compositor::new();
+        compositor.push(Box::new(Base));
+        let before = screen(&compositor);
+        compositor.push(Box::new(Card));
+        let after = screen(&compositor);
+        let rows = 1..23;
+        assert_eq!(
+            after[rows.clone()]
+                .iter()
+                .map(|r| r.matches('#').count())
+                .sum::<usize>(),
+            40 * 5
+        );
+        for y in rows {
+            for (b, a) in before[y].chars().zip(after[y].chars()) {
+                assert!(a == b || a == '#', "row {y}: {b:?} became {a:?}");
+            }
+        }
+    }
 }

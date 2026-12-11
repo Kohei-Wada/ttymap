@@ -176,6 +176,7 @@ local function open()
     tick_handle = ttymap.api.frame.on_tick(on_tick)
     w = ttymap.api.card.open({
         name = "aircraft",
+        place = "right",
         footer_hints = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "jump" },

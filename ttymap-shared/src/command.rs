@@ -82,9 +82,7 @@ pub enum UserCommand {
     /// size in cells.
     #[serde(skip)]
     Resize(u16, u16),
-    /// Show / hide the left sidebar. Toggling re-computes the map
-    /// canvas dimensions so the render pipeline allocates the right
-    /// buffer size for the visible map area.
+    /// Show / hide every window.
     ToggleSidebar,
     /// Toggle tile-rendered text labels (place names, road names,
     /// …) on the render thread. Geometry features keep rendering.
@@ -131,7 +129,7 @@ impl UserCommand {
             .map(|a| (UserCommand::Map(a.clone()), a.label()))
             .collect();
         out.push((UserCommand::Quit, "Quit"));
-        out.push((UserCommand::ToggleSidebar, "Toggle sidebar"));
+        out.push((UserCommand::ToggleSidebar, "Toggle windows"));
         out.push((UserCommand::RestartEngine, "Restart engine"));
         out
     }
