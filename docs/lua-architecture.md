@@ -505,16 +505,16 @@ Errors at any layer are logged + recovered; the host keeps booting.
 always-on chrome (`attribution`, `scalebar`, `help`), toggleable
 overlay (`center`, `here`, `ping_simulation`, `terminator`,
 `autospin`), toggleable window (`info`, `aircraft`, `satellite`,
-`wiki`, `travel`), palette one-shot (`export`, `quake`, `antipode`),
+`wiki`, `travel`, `bookmark`, `plugins`), palette one-shot (`export`, `quake`, `antipode`),
 palette provider (`search`), or quick game (`geo_quiz`).
 
-`runtime/lua/plugin/` holds the nine needed offline or on every start,
+`runtime/lua/plugin/` holds the ten needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
 
 ```
 attribution.lua  bookmark.lua     center.lua         export.lua
-help.lua         here.lua         info.lua           scalebar.lua
-search/
+help.lua         here.lua         info.lua           plugins.lua
+scalebar.lua     search/
 ```
 
 `plugins/lua/plugin/` holds the 12 that `ttymap.pack` fetches. They stay

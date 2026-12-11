@@ -103,6 +103,7 @@ require "plugin.bookmark"
 require "plugin.center"
 require "plugin.export"
 require "plugin.here"
+require "plugin.plugins"
 require "plugin.search"
 
 ------------------------------------------------------------

@@ -2144,3 +2144,190 @@ fn run_starts_an_update_or_a_restore() {
     );
     assert_eq!(vm.record(), "update:r restore:r");
 }
+
+// ── the plugin window ───────────────────────────────────────────────
+
+impl PackVm {
+    /// Open the plugin window. Its spec becomes the global `card`.
+    fn open_plugin_window(&self) {
+        self.exec(
+            r#"
+            ttymap.api.card.open = function(spec)
+                card = spec
+                return { close = function() card = nil end }
+            end
+            require "plugin.plugins"
+            commands["Plugins"]()
+            "#,
+        );
+    }
+
+    /// The text of the plugin window.
+    fn window(&self) -> String {
+        self.eval(
+            r#"
+            local out = {}
+            for _, line in ipairs(card.render()) do
+                local text = ""
+                for _, span in ipairs(line) do text = text .. span.text end
+                out[#out + 1] = text
+            end
+            return table.concat(out, "\n")
+            "#,
+        )
+    }
+
+    /// Press `key` in the plugin window; was it left to the map?
+    fn press(&self, key: &str) -> bool {
+        self.eval(&format!(
+            r#"local ret = card.handle_key({key}); return ret ~= nil and ret.ignore == true"#
+        ))
+    }
+
+    /// Load `lua/plugin/<name>.lua` from runtime layer `dir`.
+    fn load_from_layer(&self, dir: &str, name: &str) {
+        let lua = self.root.join(dir).join("lua");
+        write_file(&lua.join(format!("plugin/{name}.lua")), "");
+        crate::vm::prepend_package_path(&self.lua, &lua);
+        self.exec(&format!(r#"require "plugin.{name}""#));
+    }
+}
+
+#[test]
+fn plugin_window_lists_every_source() {
+    let vm = PackVm::new("w-all");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "1.0.0");
+    vm.in_checkout();
+    vm.lua
+        .globals()
+        .set("shipped", path_str(&vm.root.join("shipped")))
+        .unwrap();
+    vm.exec("ttymap.runtime_path[#ttymap.runtime_path + 1] = shipped");
+    vm.load_from_layer("shipped", "zoom");
+    vm.load_from_layer("shipped", "app");
+    vm.load_from_layer("config", "mine");
+    vm.fake_checkout(
+        ID,
+        &[("lua/plugin/a.lua", ""), ("lua/plugin/b.lua", "error('x')")],
+    );
+    vm.write_lock(ID, SOURCE, Some("v2"), HASH_A);
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            {}, { "o/r", version = "v2", plugins = { "a", "b" } },
+        })"#,
+    );
+    vm.exec(ADD_DEFAULTS);
+    vm.open_plugin_window();
+    assert_eq!(
+        vm.window(),
+        format!(
+            "ttymap  v1.0.0\n  app, zoom\n\
+             init.lua\n  mine\n\
+             o/r  v2  aaaaaaa\n  a, b (failed)\n\
+             {}  v1.0.0  checkout\n  demo, other\n\
+             setup\n  entry 1: no source",
+            up.url()
+        )
+    );
+}
+
+#[test]
+fn plugin_window_leaves_out_what_is_not_there() {
+    let vm = PackVm::new("w-none");
+    vm.exec(r#"ttymap.version, ttymap.runtime_path = "1.0.0", {}"#);
+    vm.fake_checkout(ID, &[]);
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
+    vm.open_plugin_window();
+    assert_eq!(vm.window(), "ttymap  v1.0.0\no/r  aaaaaaa");
+}
+
+#[test]
+fn plugin_window_lists_the_users_copy_once() {
+    let vm = PackVm::new("w-copy");
+    vm.exec("ttymap.runtime_path = {}");
+    vm.load_from_layer("config", "wiki");
+    vm.fake_checkout(
+        ID,
+        &[("lua/plugin/wiki.lua", ""), ("lua/plugin/quake.lua", "")],
+    );
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "quake", "wiki" } } })"#);
+    vm.open_plugin_window();
+    let window = vm.window();
+    assert!(
+        window.ends_with("init.lua\n  wiki\no/r  aaaaaaa\n  quake"),
+        "{window}"
+    );
+}
+
+#[test]
+fn plugin_window_says_what_state_a_package_is_in() {
+    let vm = PackVm::new("w-states");
+    vm.exec(
+        r#"
+        ttymap.runtime_path = {}
+        function package_in(state, message)
+            require("ttymap.pack").list = function()
+                return { problems = {}, packages = { {
+                    source = "o/r", checkout = false, state = state, message = message,
+                    plugins = {},
+                } } }
+            end
+        end
+        package_in("ok")
+        "#,
+    );
+    vm.open_plugin_window();
+    for (state, line) in [
+        (r#""waiting""#, "  waiting"),
+        (r#""working""#, "  fetching"),
+        (r#""failed", "fetch failed: no""#, "  fetch failed: no"),
+        (r#""differs""#, "  differs from the lockfile"),
+    ] {
+        vm.exec(&format!("package_in({state})"));
+        let window = vm.window();
+        assert!(window.ends_with(&format!("o/r\n{line}")), "{window}");
+    }
+}
+
+#[test]
+fn plugin_window_follows_an_install() {
+    let vm = PackVm::new("w-live");
+    let up = Upstream::new(&vm);
+    let commit = up.commit_demo("one");
+    vm.declare(&up, DEMO);
+    vm.open_plugin_window();
+    assert!(vm.window().ends_with("\n  waiting\n  demo"));
+    vm.run_to_end();
+    let window = vm.window();
+    assert!(
+        window.ends_with(&format!("  {}\n  demo", &commit[..7])),
+        "{window}"
+    );
+}
+
+#[test]
+fn plugin_window_keys() {
+    let vm = PackVm::new("w-keys");
+    vm.spy_on_runner();
+    vm.fake_checkout(ID, &[]);
+    vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
+    vm.open_plugin_window();
+    let char = |c: &str, ctrl: bool| format!(r#"{{ code = "Char", char = {c:?}, ctrl = {ctrl} }}"#);
+
+    assert!(vm.press(&char("h", false)));
+    assert!(vm.press(&char("u", true)), "C-u pans the map");
+    assert!(vm.press(&char("r", false)));
+    assert_eq!(vm.record(), "");
+    assert!(!vm.press(&char("u", false)));
+    assert!(!vm.press(&char("R", false)));
+    assert_eq!(vm.record(), "update:r restore:r");
+
+    for key in [char("q", false), r#"{ code = "Esc" }"#.to_string()] {
+        assert!(!vm.press(&key));
+        assert!(vm.eval::<bool>("return card == nil"), "{key}");
+        vm.exec(r#"commands["Plugins"]()"#);
+    }
+}
