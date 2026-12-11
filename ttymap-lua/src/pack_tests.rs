@@ -12,6 +12,38 @@ use ttymap_config::AppDirs;
 use ttymap_shared::event::EventBus;
 use ttymap_tui::compositor::op;
 
+/// Records what the library shows and subscribes, and lets a test tick.
+const HARNESS: &str = r#"
+    require("ttymap.user_config").config_dir = function() return test_config_dir end
+
+    notes, commands, callbacks, record = {}, {}, {}, {}
+
+    ttymap.notify = function(msg) notes[#notes + 1] = msg end
+
+    local register = ttymap.register_palette_command
+    ttymap.register_palette_command = function(spec)
+        commands[#commands + 1] = spec.label
+        commands[spec.label] = spec.invoke
+        return register(spec)
+    end
+
+    ttymap.api.frame.on_tick = function(callback)
+        local entry = { run = callback }
+        callbacks[#callbacks + 1] = entry
+        local handle = {}
+        function handle.remove()
+            for i, e in ipairs(callbacks) do
+                if e == entry then table.remove(callbacks, i) return end
+            end
+        end
+        return handle
+    end
+
+    function tick()
+        for _, entry in ipairs({ table.unpack(callbacks) }) do entry.run() end
+    end
+"#;
+
 struct PackVm {
     lua: Lua,
     root: PathBuf,
@@ -47,11 +79,7 @@ impl PackVm {
         lua.globals()
             .set("test_config_dir", path_str(&dirs.config))
             .unwrap();
-        lua.load(
-            r#"require("ttymap.user_config").config_dir = function() return test_config_dir end"#,
-        )
-        .exec()
-        .expect("stub config_dir");
+        lua.load(HARNESS).exec().expect("harness");
         Self { lua, root }
     }
 
@@ -66,9 +94,71 @@ impl PackVm {
         self.eval::<()>(source);
     }
 
+    fn tick(&self) {
+        self.exec("tick()");
+    }
+
+    fn notes(&self) -> String {
+        self.eval(r#"return table.concat(notes, "\n")"#)
+    }
+
+    fn record(&self) -> String {
+        self.eval(r#"return table.concat(record, " ")"#)
+    }
+
+    fn commands(&self) -> String {
+        self.eval(r#"return table.concat(commands, ",")"#)
+    }
+
+    fn callback_count(&self) -> usize {
+        self.eval("return #callbacks")
+    }
+
+    fn checkout_dir(&self, id: &str) -> PathBuf {
+        self.root.join("data").join("pack").join(id)
+    }
+
+    /// An installed package: `files` plus a detached HEAD at `HASH_A`.
+    fn fake_checkout(&self, id: &str, files: &[(&str, &str)]) {
+        let dir = self.checkout_dir(id);
+        for (path, content) in files
+            .iter()
+            .chain(&[(".git/HEAD", &*format!("{HASH_A}\n"))])
+        {
+            write_file(&dir.join(path), content);
+        }
+    }
+
+    fn write_lock(&self, id: &str, source: &str, version: Option<&str>, commit: &str) {
+        let version = version.map_or("nil".to_string(), |v| format!("{v:?}"));
+        self.exec(&format!(
+            r#"assert(require("ttymap.pack.lock").write({{
+                [{id:?}] = {{ source = {source:?}, version = {version}, commit = {commit:?} }},
+            }}))"#
+        ));
+    }
+
+    /// Replace `runner.start` with a spy that writes `kind:name,name` to `record`.
+    fn spy_on_runner(&self) {
+        self.exec(
+            r#"
+            require("ttymap.pack.runner").start = function(kind, packages)
+                local names = {}
+                for i, p in ipairs(packages) do names[i] = p.name end
+                record[#record + 1] = kind .. ":" .. table.concat(names, ",")
+            end
+            "#,
+        );
+    }
+
     fn lock_path(&self) -> PathBuf {
         self.root.join("config").join("pack-lock.json")
     }
+}
+
+fn write_file(path: &Path, content: &str) {
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+    std::fs::write(path, content).expect("write file");
 }
 
 fn path_str(path: &Path) -> String {
@@ -324,4 +414,279 @@ fn config_dir_holds_the_init_lua_that_load_reads() {
         assert(user_config.config_dir() == "/xdg/ttymap")
         "#,
     );
+}
+
+// ── setup ───────────────────────────────────────────────────────────
+
+const ID: &str = "github.com/o/r";
+const SOURCE: &str = "https://github.com/o/r.git";
+
+/// A plugin file that leaves `name` in `record` when it loads.
+fn recorder(name: &str) -> String {
+    format!("record[#record + 1] = {name:?}")
+}
+
+#[test]
+fn setup_loads_an_installed_package() {
+    let vm = PackVm::new("setup-loads");
+    vm.fake_checkout(
+        ID,
+        &[(
+            "lua/plugin/demo.lua",
+            r#"ttymap.register_palette_command({ label = "Demo", invoke = function() end })"#,
+        )],
+    );
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "demo" } } })"#);
+    assert!(vm.commands().contains("Demo"), "{}", vm.commands());
+}
+
+#[test]
+fn setup_registers_the_two_commands() {
+    let vm = PackVm::new("setup-commands");
+    vm.exec(r#"require("ttymap.pack").setup({})"#);
+    assert_eq!(vm.commands(), "Restore plugins,Update plugins");
+    vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
+    assert_eq!(vm.commands(), "Restore plugins,Update plugins");
+    assert_eq!(vm.notes(), "");
+    vm.tick();
+    assert!(vm.notes().contains("twice"), "{}", vm.notes());
+    assert_eq!(vm.callback_count(), 0);
+}
+
+#[test]
+fn commands_run_on_every_declared_package() {
+    let vm = PackVm::new("setup-invoke");
+    vm.spy_on_runner();
+    vm.fake_checkout(ID, &[]);
+    vm.exec(
+        r#"
+        require("ttymap.pack").setup({ "o/r", "o/missing" })
+        commands["Restore plugins"]()
+        commands["Update plugins"]()
+        "#,
+    );
+    assert_eq!(vm.record(), "restore:r,missing update:r,missing");
+}
+
+#[test]
+fn config_runs_before_plugins() {
+    let vm = PackVm::new("setup-order");
+    vm.fake_checkout(
+        ID,
+        &[
+            ("lua/plugin/demo.lua", &recorder("plugin")),
+            ("lua/ttymap/demo_lib.lua", r#"return { word = "lib" }"#),
+        ],
+    );
+    vm.exec(
+        r#"require("ttymap.pack").setup({ {
+            "o/r",
+            plugins = { "demo" },
+            config = function()
+                record[#record + 1] = "config"
+                record[#record + 1] = require("ttymap.demo_lib").word
+            end,
+        } })"#,
+    );
+    assert_eq!(vm.record(), "config lib plugin");
+}
+
+#[test]
+fn config_error_skips_that_package_only() {
+    let vm = PackVm::new("setup-config-error");
+    vm.fake_checkout(ID, &[("lua/plugin/one.lua", &recorder("one"))]);
+    vm.fake_checkout(
+        "github.com/o/other",
+        &[("lua/plugin/two.lua", &recorder("two"))],
+    );
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            { "o/r", plugins = { "one" }, config = function() error("boom") end },
+            { "o/other", plugins = { "two" } },
+        })"#,
+    );
+    assert_eq!(vm.record(), "two");
+    vm.tick();
+    assert!(vm.notes().contains("r: config failed"), "{}", vm.notes());
+}
+
+#[test]
+fn plugin_error_does_not_stop_the_rest() {
+    let vm = PackVm::new("setup-plugin-error");
+    vm.fake_checkout(
+        ID,
+        &[
+            ("lua/plugin/bad.lua", r#"error("boom")"#),
+            ("lua/plugin/good.lua", &recorder("good")),
+        ],
+    );
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "bad", "good" } } })"#);
+    assert_eq!(vm.record(), "good");
+    vm.tick();
+    assert!(vm.notes().contains("bad"), "{}", vm.notes());
+}
+
+#[test]
+fn package_cannot_shadow_a_bundled_lib() {
+    let vm = PackVm::new("setup-shadow");
+    vm.fake_checkout(ID, &[("lua/ttymap/fmt.lua", r#"return "shadowed""#)]);
+    vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
+    let bundled: bool = vm.eval(r#"return require("ttymap.fmt") ~= "shadowed""#);
+    assert!(bundled);
+}
+
+#[test]
+fn plugin_name_already_loaded_warns() {
+    let vm = PackVm::new("setup-already-loaded");
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &recorder("demo"))]);
+    vm.exec(
+        r#"
+        package.loaded["plugin.demo"] = true
+        require("ttymap.pack").setup({ { "o/r", plugins = { "demo" } } })
+        "#,
+    );
+    assert_eq!(vm.record(), "");
+    vm.tick();
+    let notes = vm.notes();
+    assert!(
+        notes.contains("demo") && notes.contains("already loaded"),
+        "{notes}"
+    );
+}
+
+#[test]
+fn duplicate_source_keeps_the_first() {
+    let vm = PackVm::new("setup-duplicate");
+    vm.fake_checkout(
+        ID,
+        &[
+            ("lua/plugin/one.lua", &recorder("one")),
+            ("lua/plugin/two.lua", &recorder("two")),
+        ],
+    );
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            { "o/r", plugins = { "one" } },
+            { "https://github.com/o/r.git", plugins = { "two" } },
+        })"#,
+    );
+    assert_eq!(vm.record(), "one");
+    vm.tick();
+    assert!(vm.notes().contains("r: declared twice"), "{}", vm.notes());
+}
+
+#[test]
+fn invalid_entries_are_reported() {
+    let vm = PackVm::new("setup-invalid");
+    vm.fake_checkout(ID, &[("lua/plugin/one.lua", &recorder("one"))]);
+    vm.fake_checkout(
+        "github.com/o/other",
+        &[("lua/plugin/two.lua", &recorder("two"))],
+    );
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            { "o/r", plugins = { "one" } },
+            { "noslash" },
+            { "o/other", plugins = { "two" } },
+        })"#,
+    );
+    assert_eq!(vm.record(), "one two");
+    vm.tick();
+    assert!(vm.notes().contains("entry 2"), "{}", vm.notes());
+}
+
+#[test]
+fn setup_without_a_list_is_reported() {
+    for (i, list) in [
+        "nil",
+        r#""x""#,
+        r#"{ "o/r", version = "v1" }"#, // one entry where a list belongs: unpinned
+    ]
+    .iter()
+    .enumerate()
+    {
+        let vm = PackVm::new(&format!("setup-no-list-{i}"));
+        vm.spy_on_runner();
+        vm.exec(&format!(r#"require("ttymap.pack").setup({list})"#));
+        vm.tick();
+        assert!(vm.notes().contains("list"), "{list}: {}", vm.notes());
+        assert_eq!(vm.record(), "", "{list}");
+    }
+}
+
+#[test]
+fn missing_package_starts_an_install() {
+    let vm = PackVm::new("setup-missing");
+    vm.spy_on_runner();
+    vm.fake_checkout(ID, &[]);
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    vm.exec(r#"require("ttymap.pack").setup({ "o/r", "o/missing" })"#);
+    assert_eq!(vm.record(), "");
+    vm.tick();
+    assert_eq!(vm.record(), "install:missing");
+    assert_eq!(vm.callback_count(), 0);
+}
+
+#[test]
+fn lock_mismatch_asks_for_restore() {
+    for (i, lock) in [
+        Some((SOURCE, Some("v1"), HASH_B)),
+        Some((SOURCE, Some("v0"), HASH_A)),
+        Some(("https://elsewhere/o/r.git", Some("v1"), HASH_A)),
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let vm = PackVm::new(&format!("setup-mismatch-{i}"));
+        vm.spy_on_runner();
+        vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &recorder("demo"))]);
+        if let Some((source, version, commit)) = lock {
+            vm.write_lock(ID, source, version, commit);
+        }
+        vm.exec(
+            r#"require("ttymap.pack").setup({ { "o/r", version = "v1", plugins = { "demo" } } })"#,
+        );
+        vm.tick();
+        assert_eq!(vm.record(), "demo", "case {i}");
+        assert!(vm.notes().contains("Restore plugins"), "case {i}");
+    }
+}
+
+#[test]
+fn matching_lock_is_silent() {
+    let vm = PackVm::new("setup-match");
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &recorder("demo"))]);
+    vm.write_lock(ID, SOURCE, Some("v1"), HASH_A);
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", version = "v1", plugins = { "demo" } } })"#);
+    assert_eq!(vm.record(), "demo");
+    assert_eq!(vm.notes(), "");
+    assert_eq!(vm.callback_count(), 0);
+}
+
+#[test]
+fn corrupt_lockfile_still_loads() {
+    let vm = PackVm::new("setup-corrupt");
+    vm.spy_on_runner();
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &recorder("demo"))]);
+    std::fs::write(vm.lock_path(), "{").unwrap();
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "demo" } }, "o/missing" })"#);
+    vm.tick();
+    assert_eq!(vm.record(), "demo");
+    assert!(vm.notes().contains("pack-lock.json"), "{}", vm.notes());
+}
+
+#[test]
+fn head_reads_only_a_detached_commit() {
+    let vm = PackVm::new("runner-head");
+    let dir = vm.checkout_dir(ID);
+    vm.lua.globals().set("dir", path_str(&dir)).unwrap();
+    let head = || vm.eval::<Option<String>>(r#"return require("ttymap.pack.runner").head(dir)"#);
+    assert_eq!(head(), None);
+    write_file(&dir.join(".git/HEAD"), "ref: refs/heads/main\n");
+    assert_eq!(head(), None);
+    write_file(&dir.join(".git/HEAD"), &format!("{HASH_B}\n"));
+    assert_eq!(head().as_deref(), Some(HASH_B));
 }

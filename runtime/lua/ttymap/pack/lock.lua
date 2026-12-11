@@ -69,6 +69,16 @@ function M.parse(text)
     return packages
 end
 
+-- Was `entry` locked for what package `p` declares?
+function M.declares(entry, p)
+    return entry ~= nil and entry.source == p.source and entry.version == p.version
+end
+
+-- Is package `p`, checked out at `head`, what `entry` locked?
+function M.matches(entry, p, head)
+    return M.declares(entry, p) and entry.commit == head
+end
+
 -- read() -> packages | nil, err. A missing file is an empty lockfile.
 function M.read()
     local path = M.path()
