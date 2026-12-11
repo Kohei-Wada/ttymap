@@ -465,4 +465,13 @@ mod tests {
         let (cfg, _) = run(r#"ttymap.opt.runtime.show_ui = false"#);
         assert!(!cfg.runtime.show_ui);
     }
+
+    #[test]
+    fn pack_setup_is_harmless_in_config_only_mode() {
+        let (cfg, _) = run(r#"
+            require("ttymap.pack").setup({ "o/r" })
+            ttymap.opt.render.style = "bright"
+            "#);
+        assert_eq!(cfg.engine.render.style, "bright");
+    }
 }

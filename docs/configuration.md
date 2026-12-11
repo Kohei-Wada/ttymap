@@ -23,7 +23,7 @@ ttymap.keymap.set("quit",    { "q", "C-q" })
 
 -- Activate a user plugin (or re-activate a bundled one with custom
 -- config seeded via a ttymap/<name>.lua holder lib).
-require "myplug"
+require "plugin.myplug"
 
 -- Conditional / computed config (the killer feature):
 local heavy = os.getenv("TTYMAP_HEAVY") ~= nil
@@ -63,7 +63,49 @@ Top-level namespaces:
 | `require("ttymap.<plugin>")` | per-plugin config holder libs (e.g. `ttymap.here.endpoint`) |
 | `ttymap.keymap.set(action, keys)` | rebind a built-in action |
 | `ttymap.keymap.del(action)` | drop a built-in binding |
-| `require "<name>"` | activate a bundled or user plugin |
+| `require "plugin.<name>"` | activate a bundled or user plugin |
+| `require("ttymap.pack").setup(list)` | install and load plugins from git repositories |
+
+## Plugins from git repositories
+
+Declare plugins that live outside ttymap in your `init.lua`. This needs
+`git`.
+
+```lua
+require("ttymap.pack").setup({
+    {
+        "Kohei-Wada/ttymap-hello",
+        version = "v1.0.0",      -- tag, branch or full commit; default: remote HEAD
+        plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
+        config  = function()     -- optional; runs before the plugins load
+            require("ttymap.hello").greeting = "hi"
+        end,
+    },
+})
+```
+
+> ⚠️ **There is no sandbox.** Installing a plugin runs its author's code
+> with your permissions: it can read your files and run programs. Install
+> only code you trust, and pin a `version`.
+
+`owner/repo` means GitHub; a full URL or `git@host:path` works too, with
+your usual git credentials. ttymap never prompts for a password.
+
+A plugin that is not installed yet is fetched in the background when
+ttymap starts, and works as soon as it arrives. Nothing else is fetched or
+changed without one of these palette (`:`) commands:
+
+| Command | What it does |
+|---|---|
+| **Restore plugins** | make every declared plugin match the lockfile |
+| **Update plugins** | look every `version` up again and rewrite the lockfile. A tag normally stays put; a branch moves |
+
+Code that is already loaded keeps running until you restart ttymap.
+
+The exact commits are recorded in `pack-lock.json` next to your
+`init.lua`. Keep both in your dotfiles and another machine installs the
+same commits. When something fails, run `ttymap --log` to see what git
+said.
 
 ## Runtime path resolution
 
@@ -79,7 +121,7 @@ runtimepath). Higher layers shadow lower ones — drop a
 A layer counts only when it has a `plugin/` or `lua/` subdirectory.
 The user-tier is empty by default; you opt in by creating
 `~/.config/ttymap/lua/plugin/` (require-able plugin modules — activate
-by adding a `require "<name>"` to your init.lua) or
+by adding a `require "plugin.<name>"` to your init.lua) or
 `~/.config/ttymap/lua/` (`require`'d shared libs).
 
 ## File locations
@@ -87,7 +129,9 @@ by adding a `require "<name>"` to your init.lua) or
 | Path | Content |
 |------|---------|
 | `~/.config/ttymap/init.lua` | Configuration |
-| `~/.config/ttymap/lua/plugin/` | User Lua plugins (`*.lua` or `<name>/init.lua`); activate via `require "<name>"` in init.lua |
+| `~/.config/ttymap/lua/plugin/` | User Lua plugins (`*.lua` or `<name>/init.lua`); activate via `require "plugin.<name>"` in init.lua |
+| `~/.config/ttymap/pack-lock.json` | Commits of the plugins declared with `ttymap.pack` |
+| `~/.local/share/ttymap/pack/` | Checkouts of those plugins |
 | `~/.config/ttymap/lua/` | User shared libs / overrides for bundled `lua/` scripts |
 | `~/.local/share/ttymap/plugin/` | Bundled Lua plugins (placed by `make install`) |
 | `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`fmt`, `sidebar`) |

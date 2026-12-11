@@ -9,7 +9,7 @@
 //! ones.
 //!
 //! Submodules: one per Lua namespace (`ttymap.<X>`).
-//! - [`http`], [`json`], [`sgp4`] — top-level userdata namespaces
+//! - [`http`], [`json`], [`process`], [`sgp4`] — top-level userdata namespaces
 //! - [`map`] — `ttymap.map` userdata (`HostMap`) **and** the per-frame
 //!   `map` table handed to `on_tick` callbacks (`make_map_table`,
 //!   wrapping the host-side [`crate::MapApi`])
@@ -45,6 +45,13 @@
 //!                                            function / userdata → error;
 //!                                            NaN / Infinity → null;
 //!                                            empty `{}` → empty object)
+//! ttymap.process:spawn(argv [, opts]) -> Job  run a program in the
+//!                                            background, no shell. Job:
+//!                                            :try_take() -> result, err polls
+//!                                            (nil, nil while running; result
+//!                                            is { code, stdout, stderr });
+//!                                            :cancel() stops it. opts: `cwd`,
+//!                                            `env` (false removes a variable)
 //! ttymap.sgp4   :parse_tle(text) -> handle  parse a TLE for SGP4 propagation
 //! ttymap.sgp4   :parse_tles(text) -> array  parse a multi-TLE block (groups)
 //! ttymap.sgp4   :propagate(h[, t]) -> table propagate a handle to unix time t
@@ -55,6 +62,8 @@
 //! ttymap.help   :keymap_entries() -> list   built-in keymap rows for help
 //! ttymap.help   :palette_entries() -> list  per-plugin metadata for help
 //! ttymap.version                            workspace version string (e.g. "0.2.0")
+//! ttymap.data_dir                           per-user data directory (string),
+//!                                            nil when none could be resolved
 //! ttymap.log    :info(msg) / :warn(msg) / :error(msg)
 //!                                            forward to host log at
 //!                                            target `lua`
@@ -113,6 +122,7 @@
 pub mod http;
 pub mod json;
 pub mod map;
+pub mod process;
 pub mod sgp4;
 
 mod config;
@@ -201,6 +211,7 @@ pub fn install(
             lua.create_userdata(HostMap::new(ops.clone(), center.clone(), zoom.clone()))?,
         ),
         ("json", lua.create_userdata(json::HostJson)?),
+        ("process", lua.create_userdata(process::HostProcess)?),
         ("sgp4", lua.create_userdata(sgp4::HostSgp4)?),
         ("tile", lua.create_userdata(HostTile::new(shared.clone()))?),
         (
@@ -281,6 +292,8 @@ pub fn install(
     // The workspace version (`version.workspace = true`), so plugins —
     // the bundled help popup today — can show it without a CLI round-trip.
     ttymap.set("version", env!("CARGO_PKG_VERSION"))?;
+
+    ttymap.set("data_dir", dirs.and_then(|d| d.data.to_str()))?;
 
     Ok(LuaHostHandles { center, zoom })
 }

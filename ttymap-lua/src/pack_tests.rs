@@ -1,0 +1,1191 @@
+//! Drives the `ttymap.pack` Lua library through a real VM.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use mlua::{FromLuaMulti, Lua};
+
+use crate::api;
+use crate::host::LuaHostShared;
+use crate::tick::TickRegistry;
+use ttymap_config::AppDirs;
+use ttymap_shared::event::EventBus;
+use ttymap_tui::compositor::op;
+
+/// Records what the library shows and subscribes, and lets a test tick.
+const HARNESS: &str = r#"
+    require("ttymap.user_config").config_dir = function() return test_config_dir end
+
+    notes, commands, callbacks, record = {}, {}, {}, {}
+
+    ttymap.notify = function(msg) notes[#notes + 1] = msg end
+
+    local register = ttymap.register_palette_command
+    ttymap.register_palette_command = function(spec)
+        commands[#commands + 1] = spec.label
+        commands[spec.label] = spec.invoke
+        return register(spec)
+    end
+
+    ttymap.api.frame.on_tick = function(callback)
+        local entry = { run = callback }
+        callbacks[#callbacks + 1] = entry
+        local handle = {}
+        function handle.remove()
+            for i, e in ipairs(callbacks) do
+                if e == entry then table.remove(callbacks, i) return end
+            end
+        end
+        return handle
+    end
+
+    local process = ttymap.process
+    spawns = {}
+    ttymap.process = {
+        spawn = function(_, argv, opts)
+            spawns[#spawns + 1] = { argv = argv, opts = opts, line = table.concat(argv, " ") }
+            return process:spawn(argv, opts)
+        end,
+    }
+
+    function tick()
+        for _, entry in ipairs({ table.unpack(callbacks) }) do entry.run() end
+    end
+"#;
+
+struct PackVm {
+    lua: Lua,
+    root: PathBuf,
+}
+
+impl PackVm {
+    fn new(test_name: &str) -> Self {
+        // Short: a checkout nests this path in itself, and Windows stops at 260.
+        let root = std::env::temp_dir().join(format!("tp-{}-{test_name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["config", "data"] {
+            std::fs::create_dir_all(root.join(dir)).expect("temp root");
+        }
+
+        crate::runtimepath::ensure_runtime_path_for_tests();
+        let lua = crate::new_lua();
+        let dirs = AppDirs {
+            config: root.join("config"),
+            data: root.join("data"),
+            cache: root.join("cache"),
+            state: root.join("state"),
+        };
+        api::install(
+            &lua,
+            LuaHostShared::empty(),
+            op::new_ops_buffer(),
+            Rc::new(EventBus::default()),
+            Rc::new(TickRegistry::default()),
+            crate::new_lua_registry(),
+            Some(&dirs),
+        )
+        .expect("install");
+        lua.globals()
+            .set("test_config_dir", path_str(&dirs.config))
+            .unwrap();
+        lua.load(HARNESS).exec().expect("harness");
+        Self { lua, root }
+    }
+
+    fn eval<R: FromLuaMulti>(&self, source: &str) -> R {
+        self.lua
+            .load(source)
+            .eval()
+            .unwrap_or_else(|e| panic!("{source}: {e}"))
+    }
+
+    fn exec(&self, source: &str) {
+        self.eval::<()>(source);
+    }
+
+    fn tick(&self) {
+        self.exec("tick()");
+    }
+
+    /// Tick until nothing is subscribed any more.
+    fn run_to_end(&self) {
+        let start = Instant::now();
+        while self.callback_count() > 0 {
+            assert!(start.elapsed() < Duration::from_secs(30), "still running");
+            self.tick();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// `setup` with `list`, where `url` is the upstream's; returns its id.
+    fn declare(&self, upstream: &Upstream, list: &str) -> String {
+        self.lua.globals().set("url", upstream.url()).unwrap();
+        self.exec(&format!(r#"require("ttymap.pack").setup({list})"#));
+        self.eval(r#"return require("ttymap.pack.spec").parse(url).id"#)
+    }
+
+    /// Invoke a palette command and run it to the end.
+    fn command(&self, label: &str) {
+        self.exec(&format!("commands[{label:?}]()"));
+        self.run_to_end();
+    }
+
+    fn clear(&self) {
+        self.exec("notes, spawns, record = {}, {}, {}");
+    }
+
+    fn head(&self, id: &str) -> String {
+        let text = std::fs::read_to_string(self.checkout_dir(id).join(".git/HEAD"));
+        text.expect("HEAD").trim().to_string()
+    }
+
+    /// The lock entry of `id`: source, version, commit.
+    fn locked(&self, id: &str) -> (String, Option<String>, String) {
+        self.eval(&format!(
+            r#"local e = assert(require("ttymap.pack.lock").read())[{id:?}]
+            return e.source, e.version, e.commit"#
+        ))
+    }
+
+    fn notes(&self) -> String {
+        self.eval(r#"return table.concat(notes, "\n")"#)
+    }
+
+    fn record(&self) -> String {
+        self.eval(r#"return table.concat(record, " ")"#)
+    }
+
+    fn commands(&self) -> String {
+        self.eval(r#"return table.concat(commands, ",")"#)
+    }
+
+    fn callback_count(&self) -> usize {
+        self.eval("return #callbacks")
+    }
+
+    fn checkout_dir(&self, id: &str) -> PathBuf {
+        self.root.join("data").join("pack").join(id)
+    }
+
+    /// An installed package: `files` plus a detached HEAD at `HASH_A`.
+    fn fake_checkout(&self, id: &str, files: &[(&str, &str)]) {
+        let dir = self.checkout_dir(id);
+        for (path, content) in files
+            .iter()
+            .chain(&[(".git/HEAD", &*format!("{HASH_A}\n"))])
+        {
+            write_file(&dir.join(path), content);
+        }
+    }
+
+    fn write_lock(&self, id: &str, source: &str, version: Option<&str>, commit: &str) {
+        let version = version.map_or("nil".to_string(), |v| format!("{v:?}"));
+        self.exec(&format!(
+            r#"assert(require("ttymap.pack.lock").write({{
+                [{id:?}] = {{ source = {source:?}, version = {version}, commit = {commit:?} }},
+            }}))"#
+        ));
+    }
+
+    /// Replace `runner.start` with a spy that writes `kind:name,name` to `record`.
+    fn spy_on_runner(&self) {
+        self.exec(
+            r#"
+            require("ttymap.pack.runner").start = function(kind, packages)
+                local names = {}
+                for i, p in ipairs(packages) do names[i] = p.name end
+                record[#record + 1] = kind .. ":" .. table.concat(names, ",")
+            end
+            "#,
+        );
+    }
+
+    fn lock_path(&self) -> PathBuf {
+        self.root.join("config").join("pack-lock.json")
+    }
+}
+
+/// Run git in `dir`, away from any repository a git hook points at.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
+        .args(["-c", "core.autocrlf=false"])
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .expect("run git");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A git repository to install from.
+struct Upstream {
+    dir: PathBuf,
+}
+
+impl Upstream {
+    fn new(vm: &PackVm) -> Self {
+        let dir = vm.root.join("up");
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        Self { dir }
+    }
+
+    fn commit(&self, files: &[(&str, &str)]) -> String {
+        for (path, content) in files {
+            write_file(&self.dir.join(path), content);
+        }
+        git(&self.dir, &["add", "-A"]);
+        git(&self.dir, &["commit", "-q", "-m", "c"]);
+        git(&self.dir, &["rev-parse", "HEAD"])
+    }
+
+    /// A commit of the demo plugin, which leaves `word` in `record`.
+    fn commit_demo(&self, word: &str) -> String {
+        self.commit(&[("lua/plugin/demo.lua", &recorder(word))])
+    }
+
+    fn tag(&self, name: &str) {
+        git(&self.dir, &["tag", "-a", name, "-m", name]);
+    }
+
+    fn url(&self) -> String {
+        let path = path_str(&self.dir);
+        format!("file:///{}", path.trim_start_matches('/'))
+    }
+}
+
+fn write_file(path: &Path, content: &str) {
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+    std::fs::write(path, content).expect("write file");
+}
+
+fn path_str(path: &Path) -> String {
+    path.to_str().expect("UTF-8 path").replace('\\', "/")
+}
+
+const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+// ── spec ────────────────────────────────────────────────────────────
+
+/// `spec.parse(entry)`, with `expr` evaluated against the package `p`.
+fn parsed<R: FromLuaMulti>(vm: &PackVm, entry: &str, expr: &str) -> R {
+    vm.eval(&format!(
+        r#"local p = assert(require("ttymap.pack.spec").parse({entry})); return {expr}"#
+    ))
+}
+
+#[test]
+fn spec_expands_the_short_form() {
+    let vm = PackVm::new("spec-short");
+    let (id, name, url, source): (String, String, String, String) =
+        parsed(&vm, r#""o/r""#, "p.id, p.name, p.url, p.source");
+    assert_eq!(id, "github.com/o/r");
+    assert_eq!(name, "r");
+    assert_eq!(url, "https://github.com/o/r.git");
+    assert_eq!(source, url);
+    let (plugins, version): (usize, Option<String>) =
+        parsed(&vm, r#""o/r""#, "#p.plugins, p.version");
+    assert_eq!((plugins, version), (0, None));
+}
+
+#[test]
+fn spec_reads_the_table_form() {
+    let vm = PackVm::new("spec-table");
+    let (version, plugin): (String, String) = parsed(
+        &vm,
+        r#"{ "o/r", version = "v1", plugins = { "a" } }"#,
+        "p.version, p.plugins[1]",
+    );
+    assert_eq!((version.as_str(), plugin.as_str()), ("v1", "a"));
+}
+
+#[test]
+fn spec_derives_the_id_from_the_source() {
+    let vm = PackVm::new("spec-id");
+    for (source, id) in [
+        ("https://github.com/o/r.git", "github.com/o/r"),
+        ("https://github.com/o/r", "github.com/o/r"),
+        ("https://github.com/o/r/", "github.com/o/r"),
+        ("ssh://git@github.com/o/r.git", "github.com/o/r"),
+        ("o/r.git", "github.com/o/r"),
+        ("git@github.com:o/r.git", "github.com_o/r"),
+        ("https://host:8443/o/r", "host_8443/o/r"),
+        ("file:///tmp/x/repo", "tmp/x/repo"),
+        ("file:///tmp/a@b/repo", "tmp/a_b/repo"),
+    ] {
+        let got: String = parsed(&vm, &format!("{source:?}"), "p.id");
+        assert_eq!(got, id, "{source}");
+    }
+    let url: String = parsed(&vm, r#""git@github.com:o/r.git""#, "p.url");
+    assert_eq!(url, "git@github.com:o/r.git");
+}
+
+#[test]
+fn spec_keeps_credentials_out_of_the_lockfile_source() {
+    let vm = PackVm::new("spec-credentials");
+    for (url, source) in [
+        ("https://user:tok@host/x.git", "https://host/x.git"),
+        ("https://tok@host/x.git", "https://host/x.git"),
+        ("https://u:p@ss@host/x.git", "https://host/x.git"),
+        ("ssh://git:pw@host/x.git", "ssh://git@host/x.git"),
+        ("ssh://git@host/x.git", "ssh://git@host/x.git"),
+    ] {
+        let (id, got_url, got_source): (String, String, String) =
+            parsed(&vm, &format!("{url:?}"), "p.id, p.url, p.source");
+        assert_eq!(id, "host/x", "{url}");
+        assert_eq!(got_url, url);
+        assert_eq!(got_source, source, "{url}");
+    }
+}
+
+#[test]
+fn spec_rejects_bad_declarations() {
+    let vm = PackVm::new("spec-bad");
+    for entry in [
+        r#""""#,
+        r#""noslash""#,
+        r#""-o/r""#,
+        r#""--upload-pack=x://h/y""#,
+        r#""https://h/../x""#,
+        r#""https://h/./x""#,
+        r#""https://h//x""#,
+        r#""https://""#,
+        r#""a/b/c""#,
+        r#""../r""#,
+        "42",
+        "nil",
+        "{}",
+        r#"{ "o/r", version = "-x" }"#,
+        r#"{ "o/r", version = "" }"#,
+        r#"{ "o/r", version = 1 }"#,
+        r#"{ "o/r", plugins = "a" }"#,
+        r#"{ "o/r", plugins = { 1 } }"#,
+        r#"{ "o/r", config = "x" }"#,
+    ] {
+        let (package, err): (mlua::Value, Option<String>) = vm.eval(&format!(
+            r#"return require("ttymap.pack.spec").parse({entry})"#
+        ));
+        assert!(package.is_nil(), "{entry} was accepted");
+        assert!(err.is_some_and(|e| !e.is_empty()), "{entry}: no message");
+    }
+}
+
+// ── lock ────────────────────────────────────────────────────────────
+
+#[test]
+fn lock_format_is_one_sorted_line_per_package() {
+    let vm = PackVm::new("lock-format");
+    let text: String = vm.eval(&format!(
+        r#"
+        local packages = {{}}
+        packages["b/y"] = {{ source = "https://b/y.git", version = "v1", commit = "{HASH_B}" }}
+        packages["a/x"] = {{ source = "https://a/x.git", commit = "{HASH_A}" }}
+        return require("ttymap.pack.lock").format(packages)
+        "#
+    ));
+    let want = format!(
+        r#"{{
+  "version": 1,
+  "packages": {{
+    "a/x": {{ "source": "https://a/x.git", "commit": "{HASH_A}" }},
+    "b/y": {{ "source": "https://b/y.git", "version": "v1", "commit": "{HASH_B}" }}
+  }}
+}}
+"#
+    );
+    assert_eq!(text, want);
+}
+
+#[test]
+fn lock_format_of_nothing_parses_back() {
+    let vm = PackVm::new("lock-empty");
+    let empty: bool = vm.eval(
+        r#"
+        local lock = require("ttymap.pack.lock")
+        return next(assert(lock.parse(lock.format({})))) == nil
+        "#,
+    );
+    assert!(empty);
+}
+
+#[test]
+fn lock_round_trips() {
+    let vm = PackVm::new("lock-round-trip");
+    let same: bool = vm.eval(&format!(
+        r#"
+        local lock = require("ttymap.pack.lock")
+        local version = 'v"1\\2'
+        local back = assert(lock.parse(lock.format({{
+            ["a/x"] = {{ source = "s", version = version, commit = "{HASH_A}" }},
+            ["b/y"] = {{ source = "t", commit = "{HASH_B}" }},
+        }})))
+        return back["a/x"].version == version
+            and back["a/x"].source == "s"
+            and back["a/x"].commit == "{HASH_A}"
+            and back["b/y"].source == "t"
+            and back["b/y"].version == nil
+            and back["b/y"].commit == "{HASH_B}"
+        "#
+    ));
+    assert!(same);
+}
+
+#[test]
+fn lock_is_written_and_read_next_to_init_lua() {
+    let vm = PackVm::new("lock-io");
+    let commit: String = vm.eval(&format!(
+        r#"
+        local lock = require("ttymap.pack.lock")
+        assert(lock.write({{ ["a/x"] = {{ source = "s", commit = "{HASH_A}" }} }}))
+        return assert(lock.read())["a/x"].commit
+        "#
+    ));
+    assert_eq!(commit, HASH_A);
+    assert!(vm.lock_path().is_file());
+}
+
+#[test]
+fn lock_missing_file_is_empty() {
+    let vm = PackVm::new("lock-missing");
+    let empty: bool = vm.eval(r#"return next(assert(require("ttymap.pack.lock").read())) == nil"#);
+    assert!(empty);
+}
+
+#[test]
+fn lock_rejects_bad_content() {
+    let vm = PackVm::new("lock-bad");
+    for text in [
+        "",
+        "{",
+        "[]",
+        "1",
+        r#"{"version":2,"packages":{}}"#,
+        r#"{"version":1}"#,
+        r#"{"version":1,"packages":1}"#,
+        r#"{"version":1,"packages":{"a/x":1}}"#,
+        r#"{"version":1,"packages":{"a/x":{"source":"s","commit":"abc"}}}"#,
+        r#"{"version":1,"packages":{"a/x":{"source":"s","commit":"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"}}}"#,
+        r#"{"version":1,"packages":{"a/x":{"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}"#,
+    ] {
+        std::fs::write(vm.lock_path(), text).unwrap();
+        let (packages, err): (mlua::Value, Option<String>) =
+            vm.eval(r#"return require("ttymap.pack.lock").read()"#);
+        assert!(packages.is_nil(), "{text:?} was accepted");
+        assert!(err.is_some(), "{text:?}: no message");
+    }
+}
+
+#[test]
+fn lock_write_failure_is_reported() {
+    let vm = PackVm::new("lock-read-only");
+    std::fs::create_dir(vm.lock_path()).unwrap();
+    let (ok, err): (mlua::Value, Option<String>) =
+        vm.eval(r#"return require("ttymap.pack.lock").write({})"#);
+    assert!(ok.is_nil());
+    assert!(err.is_some());
+}
+
+// ── user_config ─────────────────────────────────────────────────────
+
+#[test]
+fn config_dir_holds_the_init_lua_that_load_reads() {
+    let vm = PackVm::new("config-dir");
+    vm.exec(
+        r#"
+        package.loaded["ttymap.user_config"] = nil
+        local user_config = require("ttymap.user_config")
+        for _, env in ipairs({
+            { XDG_CONFIG_HOME = "/xdg", HOME = "/home/me" },
+            { XDG_CONFIG_HOME = "", HOME = "/home/me" },
+            { HOME = "/home/me" },
+            {},
+        }) do
+            os.getenv = function(name) return env[name] end
+            local opened
+            io.open = function(path) opened = path end
+            user_config.load()
+            local dir = user_config.config_dir()
+            assert(opened == (dir and dir .. "/init.lua"), tostring(opened))
+        end
+        os.getenv = function(name) return name == "XDG_CONFIG_HOME" and "/xdg" or nil end
+        assert(user_config.config_dir() == "/xdg/ttymap")
+        "#,
+    );
+}
+
+// ── setup ───────────────────────────────────────────────────────────
+
+const ID: &str = "github.com/o/r";
+const SOURCE: &str = "https://github.com/o/r.git";
+
+/// A plugin file that leaves `name` in `record` when it loads.
+fn recorder(name: &str) -> String {
+    format!("record[#record + 1] = {name:?}")
+}
+
+#[test]
+fn setup_loads_an_installed_package() {
+    let vm = PackVm::new("setup-loads");
+    vm.fake_checkout(
+        ID,
+        &[(
+            "lua/plugin/demo.lua",
+            r#"ttymap.register_palette_command({ label = "Demo", invoke = function() end })"#,
+        )],
+    );
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "demo" } } })"#);
+    assert!(vm.commands().contains("Demo"), "{}", vm.commands());
+}
+
+#[test]
+fn setup_registers_the_two_commands() {
+    let vm = PackVm::new("setup-commands");
+    vm.exec(r#"require("ttymap.pack").setup({})"#);
+    assert_eq!(vm.commands(), "Restore plugins,Update plugins");
+    vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
+    assert_eq!(vm.commands(), "Restore plugins,Update plugins");
+    assert_eq!(vm.notes(), "");
+    vm.tick();
+    assert!(vm.notes().contains("twice"), "{}", vm.notes());
+    assert_eq!(vm.callback_count(), 0);
+}
+
+#[test]
+fn commands_run_on_every_declared_package() {
+    let vm = PackVm::new("setup-invoke");
+    vm.spy_on_runner();
+    vm.fake_checkout(ID, &[]);
+    vm.exec(
+        r#"
+        require("ttymap.pack").setup({ "o/r", "o/missing" })
+        commands["Restore plugins"]()
+        commands["Update plugins"]()
+        "#,
+    );
+    assert_eq!(vm.record(), "restore:r,missing update:r,missing");
+}
+
+#[test]
+fn config_runs_before_plugins() {
+    let vm = PackVm::new("setup-order");
+    vm.fake_checkout(
+        ID,
+        &[
+            ("lua/plugin/demo.lua", &recorder("plugin")),
+            ("lua/ttymap/demo_lib.lua", r#"return { word = "lib" }"#),
+        ],
+    );
+    vm.exec(
+        r#"require("ttymap.pack").setup({ {
+            "o/r",
+            plugins = { "demo" },
+            config = function()
+                record[#record + 1] = "config"
+                record[#record + 1] = require("ttymap.demo_lib").word
+            end,
+        } })"#,
+    );
+    assert_eq!(vm.record(), "config lib plugin");
+}
+
+#[test]
+fn config_error_skips_that_package_only() {
+    let vm = PackVm::new("setup-config-error");
+    vm.fake_checkout(ID, &[("lua/plugin/one.lua", &recorder("one"))]);
+    vm.fake_checkout(
+        "github.com/o/other",
+        &[("lua/plugin/two.lua", &recorder("two"))],
+    );
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            { "o/r", plugins = { "one" }, config = function() error("boom") end },
+            { "o/other", plugins = { "two" } },
+        })"#,
+    );
+    assert_eq!(vm.record(), "two");
+    vm.tick();
+    assert!(vm.notes().contains("r: config failed"), "{}", vm.notes());
+}
+
+#[test]
+fn plugin_error_does_not_stop_the_rest() {
+    let vm = PackVm::new("setup-plugin-error");
+    vm.fake_checkout(
+        ID,
+        &[
+            ("lua/plugin/bad.lua", r#"error("boom")"#),
+            ("lua/plugin/good.lua", &recorder("good")),
+        ],
+    );
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "bad", "good" } } })"#);
+    assert_eq!(vm.record(), "good");
+    vm.tick();
+    assert!(vm.notes().contains("bad"), "{}", vm.notes());
+}
+
+#[test]
+fn package_cannot_shadow_a_bundled_lib() {
+    let vm = PackVm::new("setup-shadow");
+    vm.fake_checkout(ID, &[("lua/ttymap/fmt.lua", r#"return "shadowed""#)]);
+    vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
+    let bundled: bool = vm.eval(r#"return require("ttymap.fmt") ~= "shadowed""#);
+    assert!(bundled);
+}
+
+#[test]
+fn plugin_name_already_loaded_warns() {
+    let vm = PackVm::new("setup-already-loaded");
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &recorder("demo"))]);
+    vm.exec(
+        r#"
+        package.loaded["plugin.demo"] = true
+        require("ttymap.pack").setup({ { "o/r", plugins = { "demo" } } })
+        "#,
+    );
+    assert_eq!(vm.record(), "");
+    vm.tick();
+    let notes = vm.notes();
+    assert!(
+        notes.contains("demo") && notes.contains("already loaded"),
+        "{notes}"
+    );
+}
+
+#[test]
+fn duplicate_source_keeps_the_first() {
+    let vm = PackVm::new("setup-duplicate");
+    vm.fake_checkout(
+        ID,
+        &[
+            ("lua/plugin/one.lua", &recorder("one")),
+            ("lua/plugin/two.lua", &recorder("two")),
+        ],
+    );
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            { "o/r", plugins = { "one" } },
+            { "https://github.com/o/r.git", plugins = { "two" } },
+        })"#,
+    );
+    assert_eq!(vm.record(), "one");
+    vm.tick();
+    assert!(vm.notes().contains("r: declared twice"), "{}", vm.notes());
+}
+
+#[test]
+fn invalid_entries_are_reported() {
+    let vm = PackVm::new("setup-invalid");
+    vm.fake_checkout(ID, &[("lua/plugin/one.lua", &recorder("one"))]);
+    vm.fake_checkout(
+        "github.com/o/other",
+        &[("lua/plugin/two.lua", &recorder("two"))],
+    );
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            { "o/r", plugins = { "one" } },
+            { "noslash" },
+            { "o/other", plugins = { "two" } },
+        })"#,
+    );
+    assert_eq!(vm.record(), "one two");
+    vm.tick();
+    assert!(vm.notes().contains("entry 2"), "{}", vm.notes());
+}
+
+#[test]
+fn setup_without_a_list_is_reported() {
+    for (i, list) in [
+        "nil",
+        r#""x""#,
+        r#"{ "o/r", version = "v1" }"#, // one entry where a list belongs: unpinned
+    ]
+    .iter()
+    .enumerate()
+    {
+        let vm = PackVm::new(&format!("setup-no-list-{i}"));
+        vm.spy_on_runner();
+        vm.exec(&format!(r#"require("ttymap.pack").setup({list})"#));
+        vm.tick();
+        assert!(vm.notes().contains("list"), "{list}: {}", vm.notes());
+        assert_eq!(vm.record(), "", "{list}");
+    }
+}
+
+#[test]
+fn missing_package_starts_an_install() {
+    let vm = PackVm::new("setup-missing");
+    vm.spy_on_runner();
+    vm.fake_checkout(ID, &[]);
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    vm.exec(r#"require("ttymap.pack").setup({ "o/r", "o/missing" })"#);
+    assert_eq!(vm.record(), "");
+    vm.tick();
+    assert_eq!(vm.record(), "install:missing");
+    assert_eq!(vm.callback_count(), 0);
+}
+
+#[test]
+fn lock_mismatch_asks_for_restore() {
+    for (i, lock) in [
+        Some((SOURCE, Some("v1"), HASH_B)),
+        Some((SOURCE, Some("v0"), HASH_A)),
+        Some(("https://elsewhere/o/r.git", Some("v1"), HASH_A)),
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let vm = PackVm::new(&format!("setup-mismatch-{i}"));
+        vm.spy_on_runner();
+        vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &recorder("demo"))]);
+        if let Some((source, version, commit)) = lock {
+            vm.write_lock(ID, source, version, commit);
+        }
+        vm.exec(
+            r#"require("ttymap.pack").setup({ { "o/r", version = "v1", plugins = { "demo" } } })"#,
+        );
+        vm.tick();
+        assert_eq!(vm.record(), "demo", "case {i}");
+        assert!(vm.notes().contains("Restore plugins"), "case {i}");
+    }
+}
+
+#[test]
+fn matching_lock_is_silent() {
+    let vm = PackVm::new("setup-match");
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &recorder("demo"))]);
+    vm.write_lock(ID, SOURCE, Some("v1"), HASH_A);
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", version = "v1", plugins = { "demo" } } })"#);
+    assert_eq!(vm.record(), "demo");
+    assert_eq!(vm.notes(), "");
+    assert_eq!(vm.callback_count(), 0);
+}
+
+#[test]
+fn corrupt_lockfile_still_loads() {
+    let vm = PackVm::new("setup-corrupt");
+    vm.spy_on_runner();
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &recorder("demo"))]);
+    std::fs::write(vm.lock_path(), "{").unwrap();
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "demo" } }, "o/missing" })"#);
+    vm.tick();
+    assert_eq!(vm.record(), "demo");
+    assert!(vm.notes().contains("pack-lock.json"), "{}", vm.notes());
+}
+
+#[test]
+fn head_reads_only_a_detached_commit() {
+    let vm = PackVm::new("runner-head");
+    let dir = vm.checkout_dir(ID);
+    vm.lua.globals().set("dir", path_str(&dir)).unwrap();
+    let head = || vm.eval::<Option<String>>(r#"return require("ttymap.pack.runner").head(dir)"#);
+    assert_eq!(head(), None);
+    write_file(&dir.join(".git/HEAD"), "ref: refs/heads/main\n");
+    assert_eq!(head(), None);
+    write_file(&dir.join(".git/HEAD"), &format!("{HASH_B}\n"));
+    assert_eq!(head().as_deref(), Some(HASH_B));
+}
+
+// ── install, restore, update ────────────────────────────────────────
+
+const DEMO: &str = r#"{ { url, plugins = { "demo" } } }"#;
+const DEMO_MAIN: &str = r#"{ { url, version = "main", plugins = { "demo" } } }"#;
+const DEMO_V1: &str = r#"{ { url, version = "v1", plugins = { "demo" } } }"#;
+
+/// A VM with the demo plugin installed from `main`, and what that took forgotten.
+fn installed(test_name: &str, list: &str) -> (PackVm, Upstream, String, String) {
+    let vm = PackVm::new(test_name);
+    let up = Upstream::new(&vm);
+    let commit = up.commit_demo("one");
+    up.tag("v1");
+    let id = vm.declare(&up, list);
+    vm.run_to_end();
+    assert_eq!(vm.head(&id), commit, "{}", vm.notes());
+    vm.clear();
+    (vm, up, id, commit)
+}
+
+#[test]
+fn install_fetches_loads_and_locks() {
+    let vm = PackVm::new("i-basic");
+    let up = Upstream::new(&vm);
+    let tagged = up.commit(&[(
+        "lua/plugin/demo.lua",
+        r#"ttymap.register_palette_command({ label = "Demo", invoke = function() end })"#,
+    )]);
+    up.tag("v1");
+    up.commit_demo("later");
+    let id = vm.declare(&up, DEMO_V1);
+    vm.run_to_end();
+    assert!(vm.commands().contains("Demo"), "{}", vm.notes());
+    assert_eq!(vm.head(&id), tagged);
+    assert_eq!(vm.locked(&id), (up.url(), Some("v1".into()), tagged));
+    assert_eq!(vm.notes(), "up: installed");
+}
+
+#[test]
+fn install_without_version_uses_remote_head() {
+    let vm = PackVm::new("i-head");
+    let up = Upstream::new(&vm);
+    up.commit_demo("one");
+    let last = up.commit_demo("two");
+    let id = vm.declare(&up, DEMO);
+    vm.run_to_end();
+    assert_eq!(vm.head(&id), last);
+    assert_eq!(vm.locked(&id), (up.url(), None, last));
+}
+
+#[test]
+fn install_prefers_the_lock() {
+    let vm = PackVm::new("i-lock");
+    let up = Upstream::new(&vm);
+    let older = up.commit_demo("one");
+    up.commit_demo("two");
+    let id: String = vm.eval(&format!(
+        r#"return require("ttymap.pack.spec").parse({:?}).id"#,
+        up.url()
+    ));
+    vm.write_lock(&id, &up.url(), Some("main"), &older);
+    vm.declare(&up, DEMO_MAIN);
+    vm.run_to_end();
+    assert_eq!(vm.head(&id), older, "{}", vm.notes());
+    assert_eq!(vm.record(), "one");
+}
+
+#[test]
+fn lock_for_another_version_is_ignored() {
+    let (vm, up, id, _) = installed("i-version", DEMO_V1);
+    let second = up.commit_demo("two");
+    up.tag("v2");
+    std::fs::remove_dir_all(vm.checkout_dir(&id)).unwrap();
+    vm.exec(r#"package.loaded["ttymap.pack"], package.loaded["plugin.demo"] = nil, nil"#);
+    vm.declare(&up, r#"{ { url, version = "v2", plugins = { "demo" } } }"#);
+    vm.run_to_end();
+    assert_eq!(vm.head(&id), second);
+    assert_eq!(vm.locked(&id), (up.url(), Some("v2".into()), second));
+}
+
+#[test]
+fn restore_returns_to_the_locked_commit() {
+    let (vm, up, id, first) = installed("r-back", DEMO_MAIN);
+    up.commit_demo("two");
+    vm.command("Update plugins");
+    assert_ne!(vm.head(&id), first);
+    vm.write_lock(&id, &up.url(), Some("main"), &first);
+    vm.clear();
+    vm.command("Restore plugins");
+    assert_eq!(vm.head(&id), first);
+    assert_eq!(
+        vm.notes(),
+        "1 changed, 0 failed. Restart ttymap to load changes"
+    );
+}
+
+#[test]
+fn restore_at_the_locked_commit_runs_no_process() {
+    let (vm, _up, _, _) = installed("r-same", DEMO_MAIN);
+    vm.command("Restore plugins");
+    assert_eq!(vm.eval::<usize>("return #spawns"), 0);
+    assert_eq!(vm.notes(), "0 changed, 0 failed");
+}
+
+#[test]
+fn restore_installs_and_loads_a_missing_package() {
+    let vm = PackVm::new("r-missing");
+    let up = Upstream::new(&vm);
+    vm.declare(&up, DEMO); // no commit yet: the install fails
+    vm.run_to_end();
+    assert!(vm.notes().contains("up: fetch failed"), "{}", vm.notes());
+    up.commit_demo("one");
+    vm.clear();
+    vm.command("Restore plugins");
+    assert_eq!(vm.record(), "one");
+    assert_eq!(vm.notes(), "1 changed, 0 failed");
+}
+
+#[test]
+fn update_follows_a_branch() {
+    let (vm, up, id, first) = installed("u-branch", DEMO_MAIN);
+    let second = up.commit_demo("two");
+    vm.command("Update plugins");
+    assert_ne!(first, second);
+    assert_eq!(vm.head(&id), second);
+    assert_eq!(vm.locked(&id).2, second);
+    assert_eq!(
+        vm.notes(),
+        "1 changed, 0 failed. Restart ttymap to load changes"
+    );
+}
+
+#[test]
+fn update_keeps_a_tag() {
+    let (vm, up, id, first) = installed("u-tag", DEMO_V1);
+    up.commit_demo("two");
+    vm.command("Update plugins");
+    assert_eq!(vm.head(&id), first);
+    assert_eq!(vm.notes(), "0 changed, 0 failed");
+}
+
+#[test]
+fn one_failure_does_not_stop_the_rest() {
+    let vm = PackVm::new("i-failure");
+    let up = Upstream::new(&vm);
+    up.commit_demo("one");
+    vm.declare(&up, r#"{ url .. "-gone", { url, plugins = { "demo" } } }"#);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "one");
+    assert_eq!(vm.notes(), "up-gone: fetch failed\nup: installed");
+}
+
+#[test]
+fn edited_checkout_is_not_overwritten() {
+    let (vm, up, id, first) = installed("u-edited", DEMO_MAIN);
+    let file = vm.checkout_dir(&id).join("lua/plugin/demo.lua");
+    write_file(&file, "-- mine");
+    up.commit_demo("two");
+    vm.command("Update plugins");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "-- mine");
+    assert_eq!(vm.notes(), "up: checkout failed\n0 changed, 1 failed");
+    assert_eq!(vm.locked(&id).2, first);
+}
+
+#[test]
+fn interrupted_first_checkout_recovers() {
+    let vm = PackVm::new("i-resume");
+    let up = Upstream::new(&vm);
+    let commit = up.commit_demo("one");
+    vm.lua.globals().set("url", up.url()).unwrap();
+    let id: String = vm.eval(r#"return require("ttymap.pack.spec").parse(url).id"#);
+    let dir = vm.checkout_dir(&id);
+    write_file(&dir.join("lua/plugin/demo.lua"), "half");
+    git(&dir, &["init", "-q"]);
+    vm.declare(&up, DEMO);
+    vm.run_to_end();
+    assert_eq!(vm.head(&id), commit, "{}", vm.notes());
+    assert_eq!(vm.record(), "one");
+}
+
+#[test]
+fn checkout_on_a_branch_keeps_its_edits() {
+    let (vm, up, id, _) = installed("i-branch", DEMO_MAIN);
+    let dir = vm.checkout_dir(&id);
+    git(&dir, &["checkout", "-q", "-b", "mine"]);
+    let file = dir.join("lua/plugin/demo.lua");
+    write_file(&file, "-- mine");
+    let moved = up.commit_demo("two");
+    vm.write_lock(&id, &up.url(), Some("main"), &moved);
+    vm.exec(r#"package.loaded["ttymap.pack"] = nil"#); // the next start
+    vm.declare(&up, DEMO_MAIN);
+    vm.run_to_end();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "-- mine");
+    assert!(vm.notes().contains("up: checkout failed"), "{}", vm.notes());
+}
+
+#[test]
+fn corrupt_lockfile_blocks_operations() {
+    let (vm, _up, _, _) = installed("u-corrupt", DEMO_MAIN);
+    std::fs::write(vm.lock_path(), "{ oops").unwrap();
+    for label in ["Update plugins", "Restore plugins"] {
+        vm.clear();
+        vm.command(label);
+        assert_eq!(vm.eval::<usize>("return #spawns"), 0);
+        assert!(vm.notes().contains("pack-lock.json"), "{}", vm.notes());
+    }
+    let text = std::fs::read_to_string(vm.lock_path()).unwrap();
+    assert_eq!(text, "{ oops");
+}
+
+#[test]
+fn undeclared_lock_entries_survive() {
+    let vm = PackVm::new("i-others");
+    let up = Upstream::new(&vm);
+    up.commit_demo("one");
+    vm.write_lock("elsewhere/x", "https://elsewhere/x.git", None, HASH_B);
+    let id = vm.declare(&up, DEMO);
+    vm.run_to_end();
+    assert_eq!(vm.locked("elsewhere/x").2, HASH_B);
+    assert_eq!(vm.locked(&id).2, vm.head(&id));
+}
+
+#[test]
+fn read_only_lockfile_still_loads() {
+    let vm = PackVm::new("i-readonly");
+    let up = Upstream::new(&vm);
+    up.commit_demo("one");
+    vm.declare(&up, DEMO);
+    std::fs::create_dir(vm.lock_path()).unwrap();
+    vm.run_to_end();
+    assert_eq!(vm.record(), "one");
+    assert!(vm.notes().contains("up: lock failed"), "{}", vm.notes());
+}
+
+#[test]
+fn missing_git_is_reported_once() {
+    let vm = PackVm::new("i-no-git");
+    vm.exec(
+        r#"
+        ttymap.process = { spawn = function()
+            return { try_take = function() return nil, "git: not found" end }
+        end }
+        require("ttymap.pack").setup({ "o/r", "o/other" })
+        "#,
+    );
+    vm.run_to_end();
+    assert_eq!(vm.notes(), "r: cannot run git");
+}
+
+#[test]
+fn second_operation_is_refused() {
+    let (vm, _up, _, _) = installed("u-second", DEMO_MAIN);
+    vm.exec(r#"commands["Update plugins"]()"#);
+    vm.command("Update plugins");
+    assert!(vm.notes().contains("in progress"), "{}", vm.notes());
+    let fetches: usize = vm.eval(
+        r#"
+        local n = 0
+        for _, s in ipairs(spawns) do
+            if s.line:find(" fetch ", 1, true) then n = n + 1 end
+        end
+        return n
+        "#,
+    );
+    assert_eq!(fetches, 1);
+}
+
+#[test]
+fn git_runs_without_prompts_or_inherited_repo() {
+    let (vm, up, _, _) = installed("u-env", DEMO_MAIN);
+    up.commit_demo("two");
+    vm.command("Update plugins");
+    let checked: usize = vm.eval(
+        r#"
+        for _, s in ipairs(spawns) do
+            local env = s.opts.env
+            assert(env.GIT_TERMINAL_PROMPT == "0", s.line)
+            for _, name in ipairs({
+                "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_SHALLOW_FILE", "GIT_NAMESPACE",
+            }) do
+                assert(env[name] == false, name .. ": " .. s.line)
+            end
+            local user = os.getenv("GIT_SSH_COMMAND")
+            assert(env.GIT_SSH_COMMAND == (not user and "ssh -oBatchMode=yes" or nil), s.line)
+        end
+        return #spawns
+        "#,
+    );
+    assert!(checked >= 4, "{checked} commands");
+}
+
+#[test]
+fn slow_command_is_cancelled() {
+    let vm = PackVm::new("i-slow");
+    vm.exec(
+        r#"
+        ttymap.process = { spawn = function()
+            return {
+                try_take = function() end,
+                cancel = function() record[#record + 1] = "cancel" end,
+            }
+        end }
+        require("ttymap.pack").setup({ "o/r" })
+        tick() tick() tick()
+        assert(#record == 0)
+        local now = os.time
+        os.time = function(...) return now(...) + 121 end
+        "#,
+    );
+    vm.run_to_end();
+    assert_eq!(vm.record(), "cancel");
+    assert_eq!(vm.notes(), "r: init failed");
+}
+
+#[test]
+fn token_goes_to_git_but_not_to_the_lockfile() {
+    let vm = PackVm::new("i-token");
+    vm.exec(&format!(
+        r#"
+        ttymap.process = {{ spawn = function(_, argv)
+            record[#record + 1] = table.concat(argv, " ")
+            return {{ try_take = function()
+                return {{ code = 0, stdout = "{HASH_A}\n", stderr = "" }}
+            end }}
+        end }}
+        require("ttymap.pack").setup({{ "https://me:tok@host/r.git" }})
+        "#
+    ));
+    vm.run_to_end();
+    assert!(vm.record().contains("https://me:tok@host/r.git"));
+    let text = std::fs::read_to_string(vm.lock_path()).unwrap();
+    assert!(text.contains(HASH_A) && !text.contains("tok"), "{text}");
+}
+
+#[test]
+fn internal_error_ends_the_operation() {
+    let vm = PackVm::new("i-error");
+    vm.exec(
+        r#"
+        ttymap.process = { spawn = function() error("boom") end }
+        require("ttymap.pack").setup({ "o/r" })
+        "#,
+    );
+    vm.run_to_end();
+    assert!(vm.notes().contains("pack: "), "{}", vm.notes());
+    vm.clear();
+    vm.command("Restore plugins");
+    assert!(!vm.notes().contains("in progress"), "{}", vm.notes());
+}
+
+#[test]
+fn hand_made_directory_is_not_overwritten() {
+    let vm = PackVm::new("i-byhand");
+    let up = Upstream::new(&vm);
+    up.commit_demo("one");
+    vm.lua.globals().set("url", up.url()).unwrap();
+    let id: String = vm.eval(r#"return require("ttymap.pack.spec").parse(url).id"#);
+    let file = vm.checkout_dir(&id).join("lua/plugin/demo.lua");
+    write_file(&file, "-- mine");
+    for start in 1..=2 {
+        vm.clear();
+        vm.exec(r#"package.loaded["ttymap.pack"] = nil"#);
+        vm.declare(&up, DEMO);
+        vm.run_to_end();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text, "-- mine", "start {start}");
+        assert_eq!(vm.notes(), "up: init failed", "start {start}");
+    }
+}
+
+#[test]
+fn plugin_replaced_by_an_earlier_file_warns() {
+    let vm = PackVm::new("setup-earlier");
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &recorder("package"))]);
+    vm.write_lock(ID, SOURCE, None, HASH_A);
+    let user = vm.root.join("config/lua");
+    write_file(&user.join("plugin/demo.lua"), &recorder("user"));
+    vm.lua.globals().set("user", path_str(&user)).unwrap();
+    vm.exec(
+        r#"
+        package.path = user .. "/?.lua;" .. package.path
+        require("ttymap.pack").setup({ { "o/r", plugins = { "demo" } } })
+        "#,
+    );
+    assert_eq!(vm.record(), "user");
+    vm.tick();
+    assert_eq!(vm.notes(), "r: plugin demo is replaced by another file");
+}

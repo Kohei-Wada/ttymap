@@ -12,7 +12,7 @@ use ttymap_shared::UserCommand;
 /// [`ttymap_table_is_installed_with_namespaces`] rather than silently
 /// dropping a namespace from the plugin surface.
 const USERDATA_NAMESPACES: &[&str] = &[
-    "http", "map", "json", "sgp4", "tile", "config", "help", "log", "storage",
+    "http", "map", "json", "sgp4", "tile", "config", "help", "log", "storage", "process",
 ];
 
 /// Helper for tests: install the `ttymap` table into a fresh Lua
@@ -67,6 +67,42 @@ fn ttymap_table_is_installed_with_namespaces() {
     expected.sort();
 
     assert_eq!(installed, expected);
+}
+
+fn install_with_dirs(dirs: Option<&ttymap_config::AppDirs>) -> mlua::Lua {
+    let lua = mlua::Lua::new();
+    install(
+        &lua,
+        LuaHostShared::empty(),
+        ttymap_tui::compositor::op::new_ops_buffer(),
+        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
+        std::rc::Rc::new(crate::tick::TickRegistry::default()),
+        crate::new_lua_registry(),
+        dirs,
+    )
+    .expect("install ttymap table");
+    lua
+}
+
+#[test]
+fn data_dir_is_exposed() {
+    let root = std::env::temp_dir().join("ttymap-data-dir-test");
+    let dirs = ttymap_config::AppDirs {
+        config: root.join("config"),
+        data: root.join("data"),
+        cache: root.join("cache"),
+        state: root.join("state"),
+    };
+    let lua = install_with_dirs(Some(&dirs));
+    let data_dir: String = lua.load("return ttymap.data_dir").eval().expect("eval");
+    assert_eq!(std::path::PathBuf::from(data_dir), dirs.data);
+}
+
+#[test]
+fn data_dir_is_nil_without_dirs() {
+    let lua = install_with_dirs(None);
+    let data_dir: mlua::Value = lua.load("return ttymap.data_dir").eval().expect("eval");
+    assert!(data_dir.is_nil(), "{data_dir:?}");
 }
 
 #[test]

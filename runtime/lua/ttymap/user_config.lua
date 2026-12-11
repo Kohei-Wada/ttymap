@@ -20,21 +20,23 @@
 
 local M = {}
 
-local function user_init_path()
+-- The directory `load()` reads `init.lua` from, or nil.
+function M.config_dir()
     local xdg = os.getenv("XDG_CONFIG_HOME")
     if xdg and xdg ~= "" then
-        return xdg .. "/ttymap/init.lua"
+        return xdg .. "/ttymap"
     end
     local home = os.getenv("HOME")
     if home and home ~= "" then
-        return home .. "/.config/ttymap/init.lua"
+        return home .. "/.config/ttymap"
     end
     return nil
 end
 
 function M.load()
-    local path = user_init_path()
-    if not path then return end
+    local dir = M.config_dir()
+    if not dir then return end
+    local path = dir .. "/init.lua"
     local f = io.open(path, "r")
     if not f then
         return  -- no user config, that's fine

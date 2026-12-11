@@ -70,6 +70,7 @@ ttymap-lua/src/
     http.rs        ttymap.http   :fetch / :fetch_cached / :url_encode
     json.rs        ttymap.json   :parse / :stringify
                                   (lua_to_json shared with storage.rs)
+    process.rs     ttymap.process :spawn (background programs, no shell)
     sgp4.rs        ttymap.sgp4   TLE parse / propagate
     map.rs         ttymap.map    HostMap userdata (jump/zoom/fly_to/center)
                                 + make_map_table (per-frame on_tick `map` arg)
@@ -150,12 +151,17 @@ userdatas:
 | `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
 | `ttymap.map`     | `:jump(lon, lat)`, `:zoom(level)`, `:zoom()` getter, `:fly_to(lon, lat, zoom)`, `:center()`    |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
+| `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
 | `ttymap.tile`    | `:attribution()`                                                                               |
 | `ttymap.config`  | (currently empty userdata)                                                                     |
 | `ttymap.help`    | `:keymap_entries()`, `:palette_entries()`                                                      |
 | `ttymap.log`     | `:info(msg)`, `:warn(msg)`, `:error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `:open(namespace)` → `Store`; `Store:get(key, default)`, `:set(key, v)`, `:delete(key)`        |
+
+Two plain values sit beside them: `ttymap.version` and
+`ttymap.data_dir` (the per-user data directory, `nil` when none could be
+resolved).
 
 ### Activation surfaces
 
@@ -457,7 +463,7 @@ User init.lua can then:
 
 - mutate `ttymap.opt.*` (last-wins on the shared table)
 - call `ttymap.keymap.set/del`
-- `require "<plugin>"` to activate user plugins (their
+- `require "plugin.<name>"` to activate user plugins (their
   registrations stack on top of bundled in the registry)
 - call `:remove()` on handles returned by their own
   `register_palette_command` / `register_keybind` / `on_event` to
@@ -508,7 +514,7 @@ wires it up via `require("ttymap.notify").setup()`.
 
 Directory plugins (`aircraft/`, `geohash/`, `satellite/`, `search/`,
 `travel/`, `wiki/`) use `<plugin>/init.lua` as the entry; sibling files load via
-`require "<plugin>.<name>"`.
+`require "plugin.<plugin>.<name>"`.
 
 `satellite` is a **single multi-sat tracker** — one palette entry,
 one panel showing every configured satellite (ISS + Hubble bundled,
@@ -537,6 +543,7 @@ here.
 | `ttymap.animation`      | `.fly_to(lon, lat, zoom, opts?)` — frame-based pan animation  |
 | `ttymap.director`       | `.run(fn, opts?)` / `.fly` / `.wait` / `.tween` — coroutine-based scheduler |
 | `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
+| `ttymap.pack`           | `.setup(list)` — [plugin manager](#plugin-manager-ttymappack) |
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
 
 `ttymap.animation.fly_to` interpolates `ttymap.map:fly_to` over ~30
@@ -590,7 +597,7 @@ and always re-fetches; `loc.cached()` is a sync read that returns
 ## User plugins
 
 Drop a `*.lua` file (or a `<plugin>/init.lua` directory) into
-`~/.config/ttymap/lua/plugin/`, then add `require "<plugin>"` to
+`~/.config/ttymap/lua/plugin/`, then add `require "plugin.<name>"` to
 `~/.config/ttymap/init.lua` to activate it. Auto-discovery was
 removed — the require makes activation explicit and gives you
 control over load order. `~/.config/ttymap/lua/plugin/` files without
@@ -599,9 +606,67 @@ a one-shot warning to point that out.
 
 The directory layout lets a large plugin spread its source across
 `<plugin>/init.lua` + sibling files (`<plugin>/state.lua`, etc.)
-reachable via `require "<plugin>.state"`. The plugin searcher
-resolves both top-level and dotted names against `<layer>/lua/plugin/`;
-top-level wraps with attribution, dotted is a plain chunk.
+reachable via `require "plugin.<plugin>.state"`.
+
+## Plugin manager (`ttymap.pack`)
+
+Plugins can also live in their own git repositories. The user declares
+them in `init.lua` (see [configuration.md](configuration.md#plugins-from-git-repositories))
+and the manager fetches, pins and loads them. It is Lua only, built on
+`ttymap.process` and `ttymap.data_dir`; the Rust side does not know it
+exists.
+
+| Module | Job |
+|---|---|
+| `ttymap.pack` | `setup(list)`, loading, the two palette commands |
+| `ttymap.pack.spec` | one declaration → a normalized package (pure) |
+| `ttymap.pack.lock` | reads and writes `pack-lock.json` |
+| `ttymap.pack.runner` | the git steps: a coroutine polled from `on_tick` |
+
+- A checkout lives at `<ttymap.data_dir>/pack/<id>`, with `id` the source
+  without scheme, credentials and `.git` (`github.com/owner/repo`). It is
+  shallow and detached.
+- `setup` loads what is installed, without starting a process. Only a
+  package with no checkout is fetched, after the first frame.
+- A package's `lua/` is **appended** to `package.path`, so it can never
+  replace a bundled or user file. A plugin name that is already loaded is
+  reported and skipped.
+- Nothing is updated behind the user's back: a checkout that differs from
+  the lockfile or the declaration loads as it is, with a notification.
+- Files a user edited in a checkout are never overwritten; the operation
+  fails for that package instead.
+- Notifications are one line each. git's own message goes to the log
+  (`ttymap --log`).
+
+### Laying out a plugin repository
+
+A repository mirrors the runtime layout and may hold several plugins:
+
+```
+my-plugins/
+  lua/plugin/hello.lua      loaded as require "plugin.hello"
+  lua/ttymap/hello.lua      optional: config the user can set
+```
+
+`lua/plugin/<name>.lua` is the same file a user plugin would be: its top
+level calls `register_*`. Settings belong in a lib under `lua/ttymap/`,
+which the user's `config` function changes before the plugin loads:
+
+```lua
+-- lua/ttymap/hello.lua
+return { greeting = "hello" }
+
+-- lua/plugin/hello.lua
+local settings = require "ttymap.hello"
+
+ttymap.register_palette_command({
+    label = "Say hello",
+    invoke = function() ttymap.notify(settings.greeting) end,
+})
+```
+
+Plugin and lib names are shared by everything that is loaded, so pick ones
+that are unlikely to collide. Tag releases, so users can pin them.
 
 ## Footer hints
 
