@@ -306,6 +306,8 @@ local function describe(p)
     local source = p.source
     local github = source:match("^https://github%.com/(.*)$")
     return {
+        id = p.id,
+        bundled = p.bundled,
         source = github and github:gsub("%.git$", "") or source,
         version = p.version,
         commit = p.commit,
@@ -319,11 +321,12 @@ end
 -- list() -> { packages, problems } as they are now, for display. The
 -- packages are in load order with ttymap's own last:
 --
---   { source, version?, commit?, checkout, state, message?,
+--   { id, bundled, source, version?, commit?, checkout, state, message?,
 --     plugins = { { name, state }, ... } }
 --
--- A package's state is "waiting", "working", "failed", "differs" (from
--- the lockfile) or "ok"; a plugin's "loaded", "failed" or "waiting".
+-- `bundled` marks ttymap's own. A package's state is "waiting", "working",
+-- "failed", "differs" (from the lockfile) or "ok"; a plugin's "loaded",
+-- "failed" or "waiting".
 function M.list()
     local out, own = {}, nil
     for _, p in ipairs(listed) do

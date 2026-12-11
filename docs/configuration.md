@@ -175,8 +175,10 @@ nothing else is fetched or changed without one of these palette (`:`) commands:
 
 Code that is already loaded keeps running until you restart ttymap.
 
-**Plugins** opens a window with everything that is loaded, the installed
-commits, and what failed; `u` and `R` in it do the same as the two commands.
+**Plugins** opens a window with one row per source: ttymap itself, its
+fetched plugins (`ttymap extras`), your own (`init.lua`), and each package.
+Enter opens a row: its plugins, the installed commit, and the whole message
+when something failed. `u` and `R` do the same as the two commands.
 
 The exact commits are recorded in `pack-lock.json` next to your
 `init.lua`. Keep both in your dotfiles and another machine installs the
