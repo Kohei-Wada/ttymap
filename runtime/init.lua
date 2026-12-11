@@ -3,9 +3,11 @@
 --
 --   1. seed `ttymap.opt.*` defaults (bundled — shipping values)
 --   2. wire bundled libs (`ttymap.notify` etc.) via `setup()`
---   3. activate the bundled plugin set via `require`
---   4. pull in the user's `~/.config/ttymap/init.lua` LAST, so
---      user mutations / handle :remove() / user `require`s win
+--   3. activate the plugins shipped here via `require`
+--   4. pull in the user's `~/.config/ttymap/init.lua`, so user
+--      mutations / handle :remove() / user `require`s win
+--   5. let `ttymap.pack` load the plugins that are not shipped, last,
+--      so the user may have chosen among them
 --
 -- The user-config loader is a Lua lib (`ttymap.user_config`); Rust
 -- never names the user-config path. To replace the bundled set
@@ -84,8 +86,9 @@ ttymap.keymap.set("toggle_sidebar", { "\\" })
 require("ttymap.notify").setup()
 
 ------------------------------------------------------------
--- 4. Bundled plugins — chrome first, then everything else
--- (alphabetical). Adjust per file to taste. Each lives at
+-- 4. Plugins needed offline or on every start — chrome first, then
+-- everything else (alphabetical). The rest come last, through
+-- `ttymap.pack`. Adjust per file to taste. Each lives at
 -- `<layer>/lua/plugin/<name>.lua` (or `<name>/init.lua`) and is
 -- required as a standard Lua module via `package.path` — no
 -- custom searcher, no host-side plugin attribution. "Plugin"
@@ -96,33 +99,22 @@ require "plugin.scalebar"
 require "plugin.attribution"
 require "plugin.help"
 
-require "plugin.aircraft"
-require "plugin.antipode"
-require "plugin.autospin"
 require "plugin.bookmark"
 require "plugin.center"
 require "plugin.export"
-require "plugin.geo_quiz"
-require "plugin.geohash"
 require "plugin.here"
-require "plugin.ping_simulation"
-require "plugin.quake"
-require "plugin.satellite"
 require "plugin.search"
-require "plugin.terminator"
-require "plugin.traceroute"
-require "plugin.travel"
-require "plugin.wiki"
 
 ------------------------------------------------------------
--- 5. User init.lua — runs LAST so the user wins:
+-- 5. User init.lua — runs after the above so the user wins:
 --   * override any `ttymap.opt.*` set above
 --   * `ttymap.keymap.set/del`
 --   * `require` user plugins (their registrations stack on top of
---     bundled; the registry scans in registration order, so for a
+--     the above; the registry scans in registration order, so for a
 --     keybind conflict the user must `:remove()` the bundled handle
 --     first — bundled plugins don't expose their handles by default,
---     so this is mostly a "use a different keybind" situation)
+--     so this is mostly a "use a different keybind" situation. A
+--     plugin loaded in step 6 loses to the user's keybind instead)
 --   * use the handle returned by your own `register_palette_command`
 --     / `register_keybind` / `on_event` and call `:remove()` on it
 --     to drop a registration later
@@ -130,3 +122,9 @@ require "plugin.wiki"
 -- booting.
 ------------------------------------------------------------
 require("ttymap.user_config").load()
+
+------------------------------------------------------------
+-- 6. The plugins in ttymap's repository that are not shipped. Does
+-- nothing if the user's init.lua declared that repository.
+------------------------------------------------------------
+require("ttymap.pack").add_defaults()

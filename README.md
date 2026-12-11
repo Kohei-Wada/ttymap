@@ -31,7 +31,7 @@ Tokyo zoomed in with the wiki panel open:
 - **Map core** — MVT decoding, Mercator projection, Braille rendering at 2×4 sub-pixels per cell, ANSI 256-color, per-feature spatial indexing (R-tree). The original `mapscii`-style terminal viewer is here as one component.
 - **Vim-style navigation** — `hjkl` pan, `b`/`w` fast pan, `C-u`/`C-d` half-screen pan, `a`/`z` zoom, `gg` world view, `0` reset, mouse drag + scroll.
 - **Command palette** — `:` for actions, `/` for Nominatim location search.
-- **Lua plugin runtime** — every in-tree feature is a Lua script under `runtime/lua/plugin/`; user plugins go in `~/.config/ttymap/lua/plugin/` (Neovim-style stem-dedup).
+- **Lua plugin runtime** — every in-tree feature is a Lua script under `runtime/lua/plugin/` or `plugins/lua/plugin/`; user plugins go in `~/.config/ttymap/lua/plugin/` (Neovim-style stem-dedup).
 - **Plugin manager** — declare plugins from git repositories in `init.lua`; they are fetched in the background and pinned by a lockfile. See [docs/configuration.md](docs/configuration.md#plugins-from-git-repositories).
 - **Lua-based config** — `~/.config/ttymap/init.lua`, with conditional / computed values (the killer feature over TOML).
 - **Scriptable scenes** — `ttymap.animation.fly_to` (frame-based pan/zoom) + `ttymap.director` (coroutine scheduler with `fly` / `wait` / `tween` primitives). Plugins can choreograph multi-step camera + overlay sequences as procedural Lua.
@@ -39,33 +39,33 @@ Tokyo zoomed in with the wiki panel open:
 
 ## Bundled plugins
 
-21 plugins ship with the runtime. Each is a reference for one shape — toggleable overlay, palette one-shot, side panel, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus one bundled lib (`ttymap.notify`) that renders `ttymap.notify(...)` toasts top-left for every plugin.
+21 plugins. Nine ship with the runtime; the 12 marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](#requirements)). Choose among those in [`init.lua`](docs/configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, side panel, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus one bundled lib (`ttymap.notify`) that renders `ttymap.notify(...)` toasts top-left for every plugin.
 
 | Plugin | What it does |
 | --- | --- |
-| `aircraft` | Live aircraft markers from the OpenSky ADS-B feed; sidebar list with altitude / speed; Enter centers the map. Anonymous by default; set OpenSky OAuth2 credentials via `require("ttymap.aircraft")` to lift the rate limit. |
-| `antipode` | `:` palette → fly to the diametrically opposite point on the sphere. "What's directly below me through Earth?" |
+| `aircraft` ⬇ | Live aircraft markers from the OpenSky ADS-B feed; sidebar list with altitude / speed; Enter centers the map. Anonymous by default; set OpenSky OAuth2 credentials via `require("ttymap.aircraft")` to lift the rate limit. |
+| `antipode` ⬇ | `:` palette → fly to the diametrically opposite point on the sphere. "What's directly below me through Earth?" |
 | `attribution` | Always-on © OpenStreetMap chrome (legal hygiene for a map renderer). |
-| `autospin` | `:` palette → camera drifts eastward at a constant rate, looping at the antimeridian. The "this is a globe" demo. Manual pan yields the spin. |
+| `autospin` ⬇ | `:` palette → camera drifts eastward at a constant rate, looping at the antimeridian. The "this is a globe" demo. Manual pan yields the spin. |
 | `bookmark` | `m` → save the current view under a name (`name :: description`, description optional); `:` palette → fly to or delete a saved view. Persists across sessions via `ttymap.storage`. Reference for runtime-saved state with zero new Rust. |
 | `center` | Crosshair at the map center — handy when fast-panning. |
 | `export` | `:` palette → dump current frame as ANSI to disk; pipe to `cat` or share as a snapshot. |
-| `geo_quiz` | "Find this city before time runs out" — a target pops up, you have ~30 s to pan / zoom so the map center lands as close as possible. Submit with Enter; the camera flies out to a view that frames both your guess and the real city with ◎ markers + a connecting line. Score is cumulative km error (golf-style, lower is better). Easy mode shows the country, hard mode doesn't. |
-| `geohash` | `:` palette → today's [xkcd #426](https://xkcd.com/426/) geohash in your geoip graticule, or any date in the map-center graticule. MD5 of date + DJIA opening (keyless, from geo.crox.net, cached), 30W rule included; ◎ marker, graticule outline, sidebar card with distance from you. |
+| `geo_quiz` ⬇ | "Find this city before time runs out" — a target pops up, you have ~30 s to pan / zoom so the map center lands as close as possible. Submit with Enter; the camera flies out to a view that frames both your guess and the real city with ◎ markers + a connecting line. Score is cumulative km error (golf-style, lower is better). Easy mode shows the country, hard mode doesn't. |
+| `geohash` ⬇ | `:` palette → today's [xkcd #426](https://xkcd.com/426/) geohash in your geoip graticule, or any date in the map-center graticule. MD5 of date + DJIA opening (keyless, from geo.crox.net, cached), 30W rule included; ◎ marker, graticule outline, sidebar card with distance from you. |
 | `help` | `?` opens a live keymap cheatsheet derived from the active keymap + plugin palette entries. |
 | `here` | `:` palette → IP-geolocate then animate the camera home. |
 | `info` | Top-right readouts: center / cursor / zoom / pan speed + bearing / solar time / distance from your geoip home / reverse-geocoded place name. |
-| `ping_simulation` | "Cyber-attack visualisation"-style growing lines pinging between cities — reference for animated polyline overlays. |
-| `quake` | USGS magnitude-2.5+ earthquakes from the past 24 hours; colored markers + sidebar list, auto-jumps to the highest-magnitude event. |
-| `satellite` | Multi-sat tracker (ISS, Hubble, …) with TLE fetch from CelesTrak and SGP4 propagation in Lua. |
+| `ping_simulation` ⬇ | "Cyber-attack visualisation"-style growing lines pinging between cities — reference for animated polyline overlays. |
+| `quake` ⬇ | USGS magnitude-2.5+ earthquakes from the past 24 hours; colored markers + sidebar list, auto-jumps to the highest-magnitude event. |
+| `satellite` ⬇ | Multi-sat tracker (ISS, Hubble, …) with TLE fetch from CelesTrak and SGP4 propagation in Lua. |
 | `scalebar` | Bottom-right scale ruler that adapts to current zoom. |
 | `search` | Forward geocoding via Nominatim, palette-provider style with debounced input. |
-| `terminator` | Day/night boundary as a polyline; ☀ subsolar / ☾ antisolar markers; updates from the wall clock. |
-| `traceroute` | `r` → host prompt → animated polyline grows hop-by-hop along the route as `traceroute(8)` resolves each next-hop IP via ip-api.com; sidebar lists hops (Enter to fly to a router), per-hop colour gradient, consecutive `*` runs collapsed in the panel. |
-| `travel` | Curated multi-country itineraries (Japan + Italy out of the box) with an animated tour: pre-overview → stop loop → post-overview, driven by `ttymap.director`. |
-| `wiki` | Wikipedia geosearch — markers + side panel of nearby articles; Enter opens an extract paragraph. |
+| `terminator` ⬇ | Day/night boundary as a polyline; ☀ subsolar / ☾ antisolar markers; updates from the wall clock. |
+| `traceroute` ⬇ | `r` → host prompt → animated polyline grows hop-by-hop along the route as `traceroute(8)` resolves each next-hop IP via ip-api.com; sidebar lists hops (Enter to fly to a router), per-hop colour gradient, consecutive `*` runs collapsed in the panel. |
+| `travel` ⬇ | Curated multi-country itineraries (Japan + Italy out of the box) with an animated tour: pre-overview → stop loop → post-overview, driven by `ttymap.director`. |
+| `wiki` ⬇ | Wikipedia geosearch — markers + side panel of nearby articles; Enter opens an extract paragraph. |
 
-Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](runtime/lua/plugin/) — readable as a tutorial for writing your own.
+Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](runtime/lua/plugin/) or [`plugins/lua/plugin/`](plugins/lua/plugin/) — readable as a tutorial for writing your own.
 
 ## Scriptable scenes
 
@@ -100,6 +100,10 @@ https://github.com/user-attachments/assets/eef66370-2981-475c-9678-39ecf7113bc3
 See [`docs/lua-architecture.md`](docs/lua-architecture.md) for the full plugin authoring surface — `ttymap.api.*`, plugin shapes, drain pattern, runtime path resolution, config chain.
 
 ## Install
+
+### Requirements
+
+`git` and network access, once per ttymap version, to fetch the [plugins marked ⬇](#bundled-plugins) (about 9 MB on disk). ttymap starts right away and loads them when they arrive. Without git or the network the map and the nine shipped plugins work, and a notification explains the rest.
 
 ### Arch Linux (AUR)
 

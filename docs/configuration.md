@@ -21,8 +21,7 @@ require("ttymap.here").endpoint = "https://my-geoip.example.com/json"
 ttymap.keymap.set("zoom_in", { "i", "+" })
 ttymap.keymap.set("quit",    { "q", "C-q" })
 
--- Activate a user plugin (or re-activate a bundled one with custom
--- config seeded via a ttymap/<name>.lua holder lib).
+-- Activate a user plugin.
 require "plugin.myplug"
 
 -- Conditional / computed config (the killer feature):
@@ -30,12 +29,9 @@ local heavy = os.getenv("TTYMAP_HEAVY") ~= nil
 ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 ```
 
-Bundled plugins are activated by `runtime/init.lua` (which runs
-*before* your init.lua). To disable a bundled plugin, write your
-own init.lua that lists only the plugins you want — see
-`runtime/init.lua` for the default require list. Lua's
-`package.loaded` cache makes a duplicate `require` from your
-init.lua a no-op (registrations don't double-fire).
+Your `init.lua` runs after the nine plugins shipped with ttymap
+(`runtime/init.lua` lists them) and before the 12 that ttymap fetches.
+See [Choosing plugins](#choosing-plugins) for leaving some of the 12 out.
 
 Every option is optional; omitted values stay at their built-in
 defaults (see `runtime/init.lua` for the full schema with
@@ -47,7 +43,7 @@ defaults.
 
 The complete option tree lives in `runtime/init.lua` —
 that file *is* the bundled defaults, and your
-`~/.config/ttymap/init.lua` runs after it in the same Lua state
+`~/.config/ttymap/init.lua` runs near its end in the same Lua state
 (last-wins on `ttymap.opt.*`). Browse it for the canonical list
 with inline comments.
 
@@ -63,8 +59,38 @@ Top-level namespaces:
 | `require("ttymap.<plugin>")` | per-plugin config holder libs (e.g. `ttymap.here.endpoint`) |
 | `ttymap.keymap.set(action, keys)` | rebind a built-in action |
 | `ttymap.keymap.del(action)` | drop a built-in binding |
-| `require "plugin.<name>"` | activate a bundled or user plugin |
-| `require("ttymap.pack").setup(list)` | install and load plugins from git repositories |
+| `require "plugin.<name>"` | activate a user plugin |
+| `require("ttymap.pack").setup(list)` | choose ttymap's own plugins; install and load others from git repositories |
+
+## Choosing plugins
+
+Twelve of ttymap's plugins are not shipped with it: `aircraft`,
+`antipode`, `autospin`, `geo_quiz`, `geohash`, `ping_simulation`, `quake`,
+`satellite`, `terminator`, `traceroute`, `travel` and `wiki`. ttymap
+fetches them from its own repository, at the tag of the running version,
+on the first start after an install or update. This needs `git` and the
+network.
+
+All 12 load by default. To load only some, declare the repository:
+
+```lua
+require("ttymap.pack").setup({
+    { "Kohei-Wada/ttymap", plugins = { "wiki", "quake" } },
+})
+```
+
+`plugins = {}` loads none of them and fetches nothing. `version` pins
+them to another tag, branch or commit, recorded in `pack-lock.json` like
+[any other plugin](#plugins-from-git-repositories); without it they follow
+ttymap and stay out of that file.
+
+Your `config` function, or plain lines above `setup`, can set their options
+(`require("ttymap.aircraft")`, …). `require "plugin.wiki"` does not work,
+unless you have your own copy of that file: a
+`~/.config/ttymap/lua/plugin/wiki.lua` replaces the fetched `wiki`.
+
+In a git checkout of ttymap that also holds its `runtime/`, the 12 load
+from the checkout's `plugins/` directory instead, and nothing is fetched.
 
 ## Plugins from git repositories
 
@@ -88,12 +114,14 @@ require("ttymap.pack").setup({
 > with your permissions: it can read your files and run programs. Install
 > only code you trust, and pin a `version`.
 
-`owner/repo` means GitHub; a full URL or `git@host:path` works too, with
+`root = "some/dir"` loads the plugins from that directory of the
+repository instead of its top. `owner/repo` means GitHub; a full URL or `git@host:path` works too, with
 your usual git credentials. ttymap never prompts for a password.
 
 A plugin that is not installed yet is fetched in the background when
-ttymap starts, and works as soon as it arrives. Nothing else is fetched or
-changed without one of these palette (`:`) commands:
+ttymap starts, and works as soon as it arrives. Apart from
+[ttymap's own plugins](#choosing-plugins), which follow the running version,
+nothing else is fetched or changed without one of these palette (`:`) commands:
 
 | Command | What it does |
 |---|---|
@@ -111,7 +139,7 @@ said.
 
 The binary builds an ordered list of runtime layers (Neovim-style
 runtimepath). Higher layers shadow lower ones — drop a
-`~/.config/ttymap/lua/plugin/wiki.lua` to replace bundled `wiki`.
+`~/.config/ttymap/lua/plugin/wiki.lua` to replace ttymap's `wiki`.
 
 1. `$TTYMAP_RUNTIME` — env override (escape hatch for hackers / CI / multiple checkouts)
 2. `<workspace-root>/runtime` — `cargo run` from a git checkout (dev wins over stale install)
@@ -131,9 +159,10 @@ by adding a `require "plugin.<name>"` to your init.lua) or
 | `~/.config/ttymap/init.lua` | Configuration |
 | `~/.config/ttymap/lua/plugin/` | User Lua plugins (`*.lua` or `<name>/init.lua`); activate via `require "plugin.<name>"` in init.lua |
 | `~/.config/ttymap/pack-lock.json` | Commits of the plugins declared with `ttymap.pack` |
-| `~/.local/share/ttymap/pack/` | Checkouts of those plugins |
+| `~/.local/share/ttymap/pack/` | Checkouts of those plugins and of ttymap's own |
+| `~/.local/share/ttymap/pack/following.json` | Commit of ttymap's own plugins |
 | `~/.config/ttymap/lua/` | User shared libs / overrides for bundled `lua/` scripts |
-| `~/.local/share/ttymap/plugin/` | Bundled Lua plugins (placed by `make install`) |
+| `~/.local/share/ttymap/lua/plugin/` | Bundled Lua plugins (placed by `make install`) |
 | `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`fmt`, `sidebar`) |
 | `~/.local/share/ttymap/exports/` | Frame exports (palette → "Export current frame") |
 | `~/.cache/ttymap/` | Disk tile cache |

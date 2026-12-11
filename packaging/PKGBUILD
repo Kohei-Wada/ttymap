@@ -13,7 +13,7 @@ pkgdesc='Scriptable globe for the terminal — Mapbox Vector Tiles rendered as U
 arch=('x86_64' 'aarch64')
 url='https://github.com/Kohei-Wada/ttymap'
 license=('MIT' 'Apache-2.0')
-depends=('gcc-libs' 'openssl')
+depends=('gcc-libs' 'git' 'openssl')
 makedepends=('cargo')
 # mlua compiles Lua 5.4 from vendored C sources. Under makepkg's
 # default `lto` option that C code is built with -flto=auto, so the
