@@ -21,8 +21,9 @@ local function slashes(path)
     return (path:gsub("\\", "/"))
 end
 
-local function is_below(file, dir)
-    return file:sub(1, #dir) == dir
+local function in_layer(file, dir)
+    local lua = slashes(dir):gsub("/+$", "") .. "/lua/"
+    return file:sub(1, #lua) == lua
 end
 
 -- Where the loaded plugin `name` lives: "user", "ttymap" or "other".
@@ -31,9 +32,9 @@ local function origin_of(name)
     if not file then return "other" end
     file = slashes(file)
     local config = user_config.config_dir and user_config.config_dir()
-    if config and is_below(file, slashes(config) .. "/lua/") then return "user" end
+    if config and in_layer(file, config) then return "user" end
     for _, dir in ipairs(ttymap.runtime_path or {}) do
-        if is_below(file, slashes(dir) .. "/lua/") then return "ttymap" end
+        if in_layer(file, dir) then return "ttymap" end
     end
     return "other"
 end

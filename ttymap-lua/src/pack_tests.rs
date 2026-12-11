@@ -2233,6 +2233,25 @@ fn plugin_window_lists_every_source() {
 }
 
 #[test]
+fn plugin_window_ignores_a_slash_at_the_end_of_a_directory() {
+    let vm = PackVm::new("w-slash");
+    vm.lua
+        .globals()
+        .set("shipped", path_str(&vm.root.join("shipped")) + "/")
+        .unwrap();
+    vm.exec(
+        r#"
+        ttymap.version, ttymap.runtime_path = "1.0.0", { shipped }
+        test_config_dir = test_config_dir .. "/"
+        "#,
+    );
+    vm.load_from_layer("shipped", "app");
+    vm.load_from_layer("config", "mine");
+    vm.open_plugin_window();
+    assert_eq!(vm.window(), "ttymap  v1.0.0\n  app\ninit.lua\n  mine");
+}
+
+#[test]
 fn plugin_window_leaves_out_what_is_not_there() {
     let vm = PackVm::new("w-none");
     vm.exec(r#"ttymap.version, ttymap.runtime_path = "1.0.0", {}"#);
