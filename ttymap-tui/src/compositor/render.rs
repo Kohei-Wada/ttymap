@@ -13,9 +13,8 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::widgets::Clear;
 
-use super::window::RenderWindow;
+use super::window::{RenderWindow, cover};
 use super::{Compositor, Context, Placement, layout};
 use crate::theme::UiTheme;
 
@@ -81,7 +80,7 @@ fn paint_windows(
     for placed in layout::arrange(screen, &cards, Some(compositor.focused_idx)) {
         let component = &compositor.stack[placed.idx].1;
         if placed.folded {
-            f.render_widget(Clear, placed.rect);
+            cover(f.buffer_mut(), placed.rect);
             f.render_widget(theme.title_row(component.name()), placed.rect);
         } else {
             let focused = placed.idx == compositor.focused_idx;
@@ -205,6 +204,22 @@ mod tests {
         assert_eq!(rows.iter().filter(|r| r.contains("│alpha")).count(), 3);
         assert!(rows[1].contains(" alpha "));
         assert!(rows[0].trim().is_empty());
+    }
+
+    #[test]
+    fn a_window_replaces_a_wide_character_it_half_covers() {
+        let (c, _) = with_cards(&[("alpha", 3)]);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        let theme = UiTheme::from_palette(&DARK);
+        terminal
+            .draw(|f| {
+                // The window starts at column 2, the second half of あ.
+                f.buffer_mut()
+                    .set_string(1, 1, "あい", ratatui::style::Style::default());
+                paint(&c, f, f.area(), 0, 40, &theme, &CTX);
+            })
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(2, 1)].symbol(), "┌");
     }
 
     #[test]

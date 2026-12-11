@@ -262,7 +262,7 @@ event on the host bus. The bundled `ttymap.notify` lib
 (`runtime/lua/ttymap/notify.lua`, wired up by
 `runtime/init.lua`'s `require("ttymap.notify").setup()`) subscribes
 via `ttymap.on_event("notify", ...)` and renders recent entries
-top-left. Pass `setup({ ttl_s = …, ring_cap = …,
+bottom-right, over the windows. Pass `setup({ ttl_s = …, ring_cap = …,
 max_text_width = … })` to override the renderer knobs; skipping
 the call disables the toast renderer entirely (the bus event still
 fires for any other subscriber).
@@ -274,7 +274,9 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
 `polyline`, `arc` (great-circle line between two coords), `center`,
 `zoom`, `area_width`, `cursor`. Each `on_tick`
-callback receives this table. **All drawing for non-window plugins
+callback receives this table. `text_anchored(anchor, rows_in, text,
+color, { front = true })` draws its text after all windows; everything
+else is under them. **All drawing for non-window plugins
 happens here.**
 
 ## Single shared Lua state

@@ -38,9 +38,12 @@
 //! (focus, dedup, clamp) remain framework-enforced.
 
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Rect};
 use ratatui::style::Style;
-use ratatui::widgets::{Clear, Scrollbar, ScrollbarOrientation, ScrollbarState};
+use ratatui::widgets::{Clear, Scrollbar, ScrollbarOrientation, ScrollbarState, Widget};
+
+use unicode_width::UnicodeWidthStr;
 
 use crate::compositor::op::Op;
 use crate::compositor::{CardId, Component, Context};
@@ -248,7 +251,7 @@ impl<'a, 'b> RenderWindow<'a, 'b> {
     /// inside the borders) for further widgets.
     pub fn panel(&mut self, rect: Rect, title: &str) -> Rect {
         let clamped = clamp(rect, self.area);
-        self.frame.render_widget(Clear, clamped);
+        cover(self.frame.buffer_mut(), clamped);
         let block = self.theme.panel(title, self.focused);
         let inner = block.inner(clamped);
         self.frame.render_widget(block, clamped);
@@ -329,6 +332,22 @@ impl<'a, 'b> RenderWindow<'a, 'b> {
     /// under the active theme.
     pub fn style(&self, kind: StyleKind) -> Style {
         kind.resolve(self.theme)
+    }
+}
+
+/// Blank `rect` for something drawn over what is there. A two-column
+/// character sticking into it from the left goes too: a terminal would
+/// draw it over the first column.
+pub fn cover(buf: &mut Buffer, rect: Rect) {
+    let rect = rect.intersection(buf.area);
+    Clear.render(rect, buf);
+    if rect.x > buf.area.x && !rect.is_empty() {
+        for y in rect.top()..rect.bottom() {
+            let left = &mut buf[(rect.x - 1, y)];
+            if left.symbol().width() > 1 {
+                left.set_symbol(" ");
+            }
+        }
     }
 }
 

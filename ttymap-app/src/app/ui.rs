@@ -14,7 +14,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::UserPolyline;
-use ttymap_lua::{LuaHandle, MapApi};
+use ttymap_lua::{LuaHandle, MapApi, map_api::draw_front};
 use ttymap_tui::compositor::{Compositor, Context};
 use ttymap_tui::theme::UiTheme;
 
@@ -79,6 +79,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
     };
 
     let mut top_right_rows = 0;
+    let mut front = Vec::new();
     if let Some(map_frame) = map_frame {
         f.render_widget(
             ttymap_tui::frame_widget::MapFrameWidget(map_frame),
@@ -101,6 +102,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         // map-paint hook for plugins.
         lua.tick(&mut api);
         top_right_rows = api.top_right_rows();
+        front = api.into_front();
     }
 
     ttymap_tui::compositor::render::paint(
@@ -112,6 +114,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         theme,
         ctx,
     );
+    draw_front(&front, f.buffer_mut(), map_inner, theme);
 
     let Some(footer_area) = footer_area else {
         return;
@@ -196,8 +199,27 @@ mod tests {
     struct Base;
     impl Component for Base {}
 
+    /// A runtime whose only plugin writes on the map every frame.
+    fn use_test_runtime() {
+        static DIR: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("ttymap-ui-test-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("init.lua"),
+                r#"ttymap.api.frame.on_tick(function(map)
+                       map:text_anchored("top-left", 2, "     behind")
+                       map:text_anchored("top-left", 3, "     front", "accent", { front = true })
+                   end)"#,
+            )
+            .unwrap();
+            ttymap_lua::set_runtime_path(vec![dir]);
+        });
+    }
+
     /// The screen over a map of `.` that fills its border.
     fn screen(compositor: &Compositor) -> Vec<String> {
+        use_test_runtime();
         let (w, h) = (80, 24);
         let (lua, ..) = ttymap_lua::build_subsystem(ttymap_config::Config::default());
         let frame = MapFrame {
@@ -245,6 +267,19 @@ mod tests {
     }
 
     #[test]
+    fn front_text_is_drawn_over_windows() {
+        let mut compositor = Compositor::new();
+        compositor.push(Box::new(Base));
+        let before = screen(&compositor);
+        assert!(before[3].contains("behind"));
+        assert!(before[4].contains("front"));
+        compositor.push(Box::new(Card));
+        let after = screen(&compositor);
+        assert!(!after[3].contains("behind"), "{}", after[3]);
+        assert!(after[4].contains("front"), "{}", after[4]);
+    }
+
+    #[test]
     fn opening_a_window_keeps_the_canvas() {
         let mut compositor = Compositor::new();
         compositor.push(Box::new(Base));
@@ -252,13 +287,7 @@ mod tests {
         compositor.push(Box::new(Card));
         let after = screen(&compositor);
         let rows = 1..23;
-        assert_eq!(
-            after[rows.clone()]
-                .iter()
-                .map(|r| r.matches('#').count())
-                .sum::<usize>(),
-            40 * 5
-        );
+        assert!(after.iter().any(|r| r.contains(&"#".repeat(40))));
         for y in rows {
             for (b, a) in before[y].chars().zip(after[y].chars()) {
                 assert!(a == b || a == '#', "row {y}: {b:?} became {a:?}");

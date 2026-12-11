@@ -311,18 +311,20 @@ fn point(
     Ok(())
 }
 
-// `map:text_anchored(anchor, rows_in, text, color?)` — paints `text`
+// `map:text_anchored(anchor, rows_in, text, color?, opts?)` — paints `text`
 // at one of the four screen-space corners. Anchor is a hyphenated
 // keyword ("top-left" / "top-right" / "bottom-left" / "bottom-right");
-// `rows_in` offsets toward the interior.
+// `rows_in` offsets toward the interior. `opts.front = true` paints it
+// after all windows.
 fn text_anchored(
     cell: &RefCell<&mut MapApi<'_>>,
-    (_self, anchor, rows_in, text, color_arg): (
+    (_self, anchor, rows_in, text, color_arg, opts): (
         mlua::Table,
         mlua::String,
         u16,
         mlua::String,
         Option<mlua::Value>,
+        Option<mlua::Table>,
     ),
 ) -> mlua::Result<()> {
     let anchor_str = anchor.to_str()?;
@@ -330,7 +332,11 @@ fn text_anchored(
     let text_str = text.to_str()?;
     let mut p = cell.borrow_mut();
     let color = resolve_color_value(&p, color_arg.as_ref());
-    p.text_anchored(anchor, rows_in, &text_str, color);
+    if opts.is_some_and(|o| o.get("front").unwrap_or(false)) {
+        p.text_anchored_front(anchor, rows_in, &text_str, color);
+    } else {
+        p.text_anchored(anchor, rows_in, &text_str, color);
+    }
     Ok(())
 }
 
@@ -562,6 +568,33 @@ mod tests {
             .expect("scope");
         assert!(c1.is_some() && r1.is_some(), "centre on-screen");
         assert!(c2.is_none(), "far point off the small canvas");
+    }
+
+    /// Only `{ front = true }` holds the text back.
+    #[test]
+    fn text_anchored_front_option() {
+        let (mut buf, area, frame, theme) = fixture(40, 10);
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let lua = Lua::new();
+        let cell = std::cell::RefCell::new(&mut api);
+        lua.scope(|scope| {
+            let map_table = make_map_table(&lua, scope, &cell)?;
+            lua.globals().set("map", map_table)?;
+            lua.load(
+                r#"
+                map:text_anchored("top-left", 0, "a")
+                map:text_anchored("top-left", 1, "b", "accent", {})
+                map:text_anchored("top-left", 2, "c", nil, { front = false })
+                map:text_anchored("top-left", 3, "d", nil, { front = true })
+                "#,
+            )
+            .exec()
+        })
+        .expect("scope");
+        assert_eq!(api.into_front().len(), 1);
+        let drawn: Vec<&str> = (0..4).map(|y| buf[(0, y)].symbol()).collect();
+        assert_eq!(drawn, ["a", "b", "c", " "]);
     }
 
     /// `map:show_ui()` reflects the host's active chrome visibility,

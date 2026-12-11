@@ -40,7 +40,7 @@ Tokyo zoomed in with the wiki panel open:
 
 ## Bundled plugins
 
-21 plugins. Nine ship with the runtime; the 12 marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](#requirements)). Choose among those in [`init.lua`](docs/configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, window, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus one bundled lib (`ttymap.notify`) that renders `ttymap.notify(...)` toasts top-left for every plugin.
+21 plugins. Nine ship with the runtime; the 12 marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](#requirements)). Choose among those in [`init.lua`](docs/configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, window, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus one bundled lib (`ttymap.notify`) that renders `ttymap.notify(...)` toasts bottom-right for every plugin.
 
 | Plugin | What it does |
 | --- | --- |
