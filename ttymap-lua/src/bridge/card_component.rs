@@ -6,11 +6,8 @@
 //! - `render = function() return lines end` — panel body
 //! - `handle_key = function(key) return action end` — focused keys
 //! - `footer_hints = { {key, label}, ... }` — focused footer hints
-//!
-//! All `LuaCardComponent`s render in the left sidebar — there's no
-//! free-floating / anchored layout for plugin-defined panels. The
-//! `spec.layout` field is no longer read; existing scripts that set
-//! it just see their setting silently ignored.
+//! - `place = "left" | "right" | "center"` — where the window sits;
+//!   `ttymap.opt.windows[name]` in init.lua overrides it
 //!
 //! **No map-paint or `poll` / `loop` keys** — per-frame work belongs
 //! on a `ttymap.api.frame.on_tick(fn)` (or `ttymap.on_event`)
@@ -51,8 +48,8 @@ use super::card_parse::{
     KeyAction, key_code_to_lua, parse_footer_hints, parse_item_value, parse_line_value,
 };
 use super::handle::{CallOutcome, LuaBridgeHandle};
-use ttymap_tui::compositor::Component;
 use ttymap_tui::compositor::window::{RenderWindow, Window};
+use ttymap_tui::compositor::{Component, Place};
 use ttymap_tui::theme::StyleKind;
 
 // ── Component ──────────────────────────────────────────────────────
@@ -90,6 +87,7 @@ pub struct LuaCardComponent {
     /// `&'static str` without leaking per call. Empty when the spec
     /// omits the field.
     footer_hints: Vec<(&'static str, &'static str)>,
+    place: Place,
     /// First visible line index when the rendered content overflows
     /// the slot. Bridge-managed via the section scroll keys
     /// (PageUp / PageDown / C-n / C-p / Up / Down / Home / End).
@@ -144,6 +142,7 @@ impl LuaCardComponent {
             Ok(mlua::Value::Function(_))
         );
         let footer_hints = parse_footer_hints(&spec);
+        let place = resolve_place(&lua, &spec, display);
         let handle = LuaBridgeHandle::new(lua, spec, log_tag)?;
         Ok(Self {
             handle,
@@ -151,6 +150,7 @@ impl LuaCardComponent {
             has_render,
             has_items,
             footer_hints,
+            place,
             scroll_offset: std::cell::Cell::new(0),
             last_inner_height: std::cell::Cell::new(10),
             list_state: std::cell::RefCell::new(ListState::default()),
@@ -467,11 +467,55 @@ impl Component for LuaCardComponent {
     }
 
     fn placement(&self) -> ttymap_tui::compositor::Placement {
-        ttymap_tui::compositor::Placement::Sidebar
+        ttymap_tui::compositor::Placement::Window
+    }
+
+    fn place(&self) -> Place {
+        self.place
     }
 }
 
 // ── Helpers ────────────────────────────────────────────────────────
+
+/// `ttymap.opt.windows[name]`, else the spec's `place`, else the
+/// default. An unusable value logs a warning and falls through.
+fn resolve_place(lua: &Lua, spec: &Table, name: &str) -> Place {
+    let windows = lua
+        .globals()
+        .get::<Table>("ttymap")
+        .and_then(|t| t.get::<Table>("opt"))
+        .and_then(|t| t.get::<mlua::Value>("windows"))
+        .unwrap_or(mlua::Value::Nil);
+    let configured = match windows {
+        mlua::Value::Table(t) => t.get(name).unwrap_or(mlua::Value::Nil),
+        mlua::Value::Nil => mlua::Value::Nil,
+        other => {
+            log::warn!(
+                "ttymap.opt.windows: expected a table, got {}",
+                other.type_name()
+            );
+            mlua::Value::Nil
+        }
+    };
+    let requested = spec.get("place").unwrap_or(mlua::Value::Nil);
+    [configured, requested]
+        .iter()
+        .find_map(|value| parse_place(value, name))
+        .unwrap_or_default()
+}
+
+fn parse_place(value: &mlua::Value, name: &str) -> Option<Place> {
+    let text = match value {
+        mlua::Value::Nil => return None,
+        mlua::Value::String(s) => s.to_string_lossy(),
+        other => other.type_name().to_string(),
+    };
+    let place = Place::parse(&text);
+    if place.is_none() {
+        log::warn!("window {name}: unknown place {text:?}");
+    }
+    place
+}
 
 /// Word-wrap a single styled line so it fits inside `max_width`
 /// terminal cells, returning one or more output rows. Each row is
@@ -597,6 +641,76 @@ mod tests {
     fn render_lines_recovers_when_field_is_missing() {
         let c = make(r#"return { name = "noop" }"#, "noop");
         assert!(c.render_lines().is_empty());
+    }
+
+    /// The place of a card opened with `spec` while
+    /// `ttymap.opt.windows` is `windows` (both Lua expressions).
+    fn place_of(windows: &str, spec: &str) -> Place {
+        let lua = mlua::Lua::new();
+        lua.load(format!("ttymap = {{ opt = {{ windows = {windows} }} }}"))
+            .exec()
+            .expect("set opt");
+        let spec: Table = lua.load(format!("return {spec}")).eval().expect("spec");
+        LuaCardComponent::from_spec(lua, spec, "tag")
+            .expect("from_spec")
+            .place()
+    }
+
+    #[test]
+    fn place_without_a_request_is_left() {
+        assert_eq!(place_of("{}", r#"{ name = "demo" }"#), Place::Left);
+    }
+
+    #[test]
+    fn place_comes_from_the_spec() {
+        assert_eq!(
+            place_of("{}", r#"{ name = "demo", place = "center" }"#),
+            Place::Center
+        );
+    }
+
+    #[test]
+    fn place_in_init_lua_beats_the_spec() {
+        assert_eq!(
+            place_of(
+                r#"{ demo = "right" }"#,
+                r#"{ name = "demo", place = "center" }"#
+            ),
+            Place::Right
+        );
+    }
+
+    #[test]
+    fn unknown_place_in_init_lua_falls_to_the_spec() {
+        assert_eq!(
+            place_of(
+                r#"{ demo = "top" }"#,
+                r#"{ name = "demo", place = "center" }"#
+            ),
+            Place::Center
+        );
+    }
+
+    #[test]
+    fn unknown_place_in_the_spec_is_left() {
+        for bad in [r#""top""#, "1", "{}", "true"] {
+            let spec = format!(r#"{{ name = "demo", place = {bad} }}"#);
+            assert_eq!(place_of("{}", &spec), Place::Left, "{bad}");
+        }
+    }
+
+    #[test]
+    fn broken_place_settings_fall_to_the_spec() {
+        let spec = r#"{ name = "demo", place = "right" }"#;
+        for windows in ["nil", r#""x""#, "{ demo = 1 }"] {
+            assert_eq!(place_of(windows, spec), Place::Right, "{windows}");
+        }
+    }
+
+    #[test]
+    fn place_needs_no_ttymap_global() {
+        let c = make(r#"return { place = "right" }"#, "demo");
+        assert_eq!(c.place(), Place::Right);
     }
 
     fn key(code: KeyCode) -> KeyEvent {

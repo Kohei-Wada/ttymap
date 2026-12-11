@@ -20,7 +20,7 @@ use crate::theme::UiTheme;
 /// scrollbar lets `Tab` cycle to the rest.
 const MAX_VISIBLE_SIDEBAR_SECTIONS: usize = 3;
 
-/// Render every `Placement::Sidebar` component on the stack into
+/// Render every `Placement::Window` component on the stack into
 /// `side_area`, capped at [`MAX_VISIBLE_SIDEBAR_SECTIONS`] visible
 /// cards. The visible window slides to keep the focused card on
 /// screen; an outer scrollbar surfaces the position.
@@ -38,7 +38,7 @@ pub(super) fn render(
     let mut sidebar_components: Vec<&dyn Component> = Vec::new();
     let mut focused_in_sidebar: Option<usize> = None;
     for (i, (_, c)) in stack.iter().enumerate() {
-        if c.placement() == Placement::Sidebar {
+        if c.placement() == Placement::Window {
             if i == focused_idx {
                 focused_in_sidebar = Some(sidebar_components.len());
             }

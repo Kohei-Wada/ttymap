@@ -203,6 +203,8 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     runtime.set("show_ui", d.runtime.show_ui)?;
     opt.set("runtime", runtime)?;
 
+    opt.set("windows", lua.create_table()?)?;
+
     Ok(opt)
 }
 
@@ -464,6 +466,16 @@ mod tests {
     fn opt_runtime_show_ui_overrides_default() {
         let (cfg, _) = run(r#"ttymap.opt.runtime.show_ui = false"#);
         assert!(!cfg.runtime.show_ui);
+    }
+
+    #[test]
+    fn opt_windows_takes_a_place_without_being_created_first() {
+        crate::runtimepath::ensure_runtime_path_for_tests();
+        let lua = crate::new_lua();
+        install_ttymap_global(&lua, &Config::default()).expect("install ttymap");
+        lua.load(r#"ttymap.opt.windows.wiki = "right""#)
+            .exec()
+            .expect("opt.windows starts as a table");
     }
 
     #[test]

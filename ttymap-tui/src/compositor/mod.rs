@@ -34,7 +34,7 @@ pub mod window;
 
 pub use activation::{Activation, ActivationIndex, PaletteEntry, PaletteIndex, SpawnComponent};
 pub use base::BaseLayer;
-pub use component::{Component, Context, Placement};
+pub use component::{Component, Context, Place, Placement};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -248,7 +248,7 @@ impl Compositor {
         self.focused_idx == 0
     }
 
-    /// Count of `Placement::Sidebar` components on the stack.
+    /// Count of `Placement::Window` components on the stack.
     ///
     /// Used by the App's auto-open logic — the sidebar opens
     /// on a *count increase*, not on the existence of any sidebar
@@ -260,7 +260,7 @@ impl Compositor {
     pub fn sidebar_component_count(&self) -> usize {
         self.stack
             .iter()
-            .filter(|(_, c)| c.placement() == Placement::Sidebar)
+            .filter(|(_, c)| c.placement() == Placement::Window)
             .count()
     }
 

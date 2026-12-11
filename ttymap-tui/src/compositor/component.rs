@@ -30,9 +30,8 @@ pub struct Context {
 /// - `Floating`: drawn over the map area, on top of everything.
 ///   Used for the command palette (the only floating component
 ///   in tree). Lua plugins are *not* allowed to be Floating —
-///   the spec the bridge accepts always lands in `Sidebar`.
-/// - `Sidebar`: shares the left sidebar via equal vertical split
-///   so multiple sections can live there at once.
+///   the spec the bridge accepts always lands in `Window`.
+/// - `Window`: a card, laid out with the other open cards.
 ///
 /// Default is `Floating` because the only Rust-side `Component`
 /// impl that doesn't override is the palette, and palette is the
@@ -40,7 +39,27 @@ pub struct Context {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
     Floating,
-    Sidebar,
+    Window,
+}
+
+/// Where a [`Placement::Window`] card sits over the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Place {
+    #[default]
+    Left,
+    Right,
+    Center,
+}
+
+impl Place {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "center" => Some(Self::Center),
+            _ => None,
+        }
+    }
 }
 
 /// A focus-capable UI entity. Pushed on activation, popped on close.
@@ -86,10 +105,14 @@ pub trait Component {
 
     /// Where to draw this component. Defaults to
     /// [`Placement::Floating`] (free-floating panel over the
-    /// map). Plugins that want to live in the left sidebar
-    /// override to [`Placement::Sidebar`].
+    /// map). Plugin cards override to [`Placement::Window`].
     fn placement(&self) -> Placement {
         Placement::Floating
+    }
+
+    /// Where over the map a [`Placement::Window`] component sits.
+    fn place(&self) -> Place {
+        Place::default()
     }
 
     /// Advance async work and surface new messages. Called every tick
