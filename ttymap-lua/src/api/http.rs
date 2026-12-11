@@ -35,7 +35,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::SystemTime;
 
 use mlua::UserData;
 
@@ -157,52 +156,24 @@ impl LuaJob {
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancelled_for_worker = cancelled.clone();
         let http = http.clone();
-        let path = cache_ttl.and_then(|_| http_cache_path(cache_root.as_deref(), &url));
         thread::spawn(move || {
             let send = |outcome: Result<String, String>| {
                 if !cancelled_for_worker.load(Ordering::Relaxed) {
                     let _ = tx.send(outcome);
                 }
             };
-            // Fresh cache hit → return immediately, skip the network.
-            if let (Some(ttl), Some(p)) = (cache_ttl, path.as_ref())
-                && let Ok(meta) = std::fs::metadata(p)
-                && let Ok(modified) = meta.modified()
-                && let Ok(age) = SystemTime::now().duration_since(modified)
-                && age.as_secs() < ttl
-                && let Ok(body) = std::fs::read_to_string(p)
-            {
-                send(Ok(body));
-                return;
-            }
-
-            // Cache miss / stale → real fetch.
-            match http.request_bytes(&spec.method, &url, &spec.headers, &spec.form) {
-                Ok(bytes) => match String::from_utf8(bytes) {
-                    Ok(body) => {
-                        if let Some(p) = path.as_ref() {
-                            if let Some(parent) = p.parent() {
-                                let _ = std::fs::create_dir_all(parent);
-                            }
-                            let _ = std::fs::write(p, &body);
-                        }
-                        send(Ok(body));
-                    }
-                    Err(e) => {
-                        log::warn!("lua-host: http:fetch {}: not utf-8: {}", url, e);
-                        send(Err(format!("parse: not utf-8: {e}")));
-                    }
-                },
-                Err(e) => {
-                    log::warn!("lua-host: http:fetch {}: {}", url, e);
-                    match path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
-                        Some(body) => {
-                            log::info!("lua-host: http:fetch {}: using stale cache", url);
-                            send(Ok(body));
-                        }
-                        None => send(Err(e.to_string())),
-                    }
-                }
+            // All cache decisions live in the engine's HttpClient; this
+            // thread only owns cancellation + the channel hand-off.
+            match http.get_cached_text(
+                &spec.method,
+                &url,
+                &spec.headers,
+                &spec.form,
+                cache_ttl,
+                cache_root.as_deref(),
+            ) {
+                Ok((body, _)) => send(Ok(body)),
+                Err(e) => send(Err(e.to_string())),
             }
         });
         Self { rx, cancelled }
@@ -232,23 +203,6 @@ impl UserData for LuaJob {
             Ok(())
         });
     }
-}
-
-/// Where we stash an HTTP response for `fetch_cached`. FNV-1a 64-bit
-/// keeps the cache key deterministic across runs (Rust's default
-/// hasher is not), and small enough to fit on every filesystem.
-/// `cache_root` comes from `ttymap-config::AppDirs.cache` (#362);
-/// `None` means the caller couldn't resolve a per-user cache dir
-/// and treats every read as a permanent miss + no write.
-fn http_cache_path(cache_root: Option<&std::path::Path>, url: &str) -> Option<std::path::PathBuf> {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for &b in url.as_bytes() {
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    let key = format!("{:016x}", hash);
-    let dir = cache_root?.join("lua-http");
-    Some(dir.join(format!("{}.txt", key)))
 }
 
 #[cfg(test)]
