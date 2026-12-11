@@ -1076,8 +1076,12 @@ fn git_runs_without_prompts_or_inherited_repo() {
         for _, s in ipairs(spawns) do
             local env = s.opts.env
             assert(env.GIT_TERMINAL_PROMPT == "0", s.line)
-            for _, name in ipairs({ "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE" }) do
-                assert(env[name] == false, s.line)
+            for _, name in ipairs({
+                "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_SHALLOW_FILE", "GIT_NAMESPACE",
+            }) do
+                assert(env[name] == false, name .. ": " .. s.line)
             end
             local user = os.getenv("GIT_SSH_COMMAND")
             assert(env.GIT_SSH_COMMAND == (not user and "ssh -oBatchMode=yes" or nil), s.line)

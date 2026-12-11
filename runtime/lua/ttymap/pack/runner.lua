@@ -11,6 +11,18 @@ local M = {}
 local TIME_LIMIT_S = 120
 local ENOENT = 2
 
+-- The variables that point git at another repository or its objects.
+local REPOSITORY_VARS = {
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_SHALLOW_FILE",
+    "GIT_NAMESPACE",
+}
+
 local running = false
 
 -- head(dir) -> commit | nil. An installed checkout is detached, so its
@@ -34,12 +46,8 @@ end
 -- git must fail rather than prompt on the raw-mode screen, and must not
 -- follow a repository inherited from, say, a git hook.
 local function git_env()
-    local env = {
-        GIT_TERMINAL_PROMPT = "0",
-        GIT_DIR = false,
-        GIT_WORK_TREE = false,
-        GIT_INDEX_FILE = false,
-    }
+    local env = { GIT_TERMINAL_PROMPT = "0" }
+    for _, name in ipairs(REPOSITORY_VARS) do env[name] = false end
     if not os.getenv("GIT_SSH_COMMAND") then
         env.GIT_SSH_COMMAND = "ssh -oBatchMode=yes"
     end
