@@ -65,6 +65,7 @@
 //! ttymap.version                            workspace version string (e.g. "0.2.0")
 //! ttymap.data_dir                           per-user data directory (string),
 //!                                            nil when none could be resolved
+//! ttymap.config_dir                         per-user runtime layer, likewise
 //! ttymap.log    :info(msg) / :warn(msg) / :error(msg)
 //!                                            forward to host log at
 //!                                            target `lua`
@@ -295,6 +296,7 @@ pub fn install(
     ttymap.set("version", env!("CARGO_PKG_VERSION"))?;
 
     ttymap.set("data_dir", dirs.and_then(|d| d.data.to_str()))?;
+    ttymap.set("config_dir", dirs.and_then(|d| d.config.to_str()))?;
 
     Ok(LuaHostHandles { center, zoom })
 }

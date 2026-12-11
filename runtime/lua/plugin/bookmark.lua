@@ -3,6 +3,7 @@
 -- `m` (or palette "Toggle bookmarks") opens the list. In it: Enter
 -- flies there, `a` adds the place the map is showing, `r` renames,
 -- `d` twice deletes. Names are typed in the window itself.
+-- `require("plugin.bookmark").open(name)` goes to a place at once.
 --
 -- On-disk shape: one storage key `"data"` under namespace
 -- `"bookmark"` holding `{ [name] = { lon, lat, zoom, desc } }`. A
@@ -267,3 +268,19 @@ end
 
 ttymap.register_keybind("m", toggle)
 ttymap.register_palette_command({ label = "Toggle bookmarks", hint = "m", invoke = toggle })
+
+local M = {}
+
+-- The zoom is not read from the map: at startup it is not known yet.
+function M.open(name)
+    local b = load()[name]
+    if not b then
+        ttymap.notify(('No bookmark named "%s"'):format(name))
+    elseif b.zoom then
+        ttymap.map:fly_to(b.lon, b.lat, b.zoom)
+    else
+        ttymap.map:jump(b.lon, b.lat)
+    end
+end
+
+return M

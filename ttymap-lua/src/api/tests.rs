@@ -85,7 +85,7 @@ fn install_with_dirs(dirs: Option<&ttymap_config::AppDirs>) -> mlua::Lua {
 }
 
 #[test]
-fn data_dir_is_exposed() {
+fn per_user_directories_are_exposed() {
     let root = std::env::temp_dir().join("ttymap-data-dir-test");
     let dirs = ttymap_config::AppDirs {
         config: root.join("config"),
@@ -96,13 +96,20 @@ fn data_dir_is_exposed() {
     let lua = install_with_dirs(Some(&dirs));
     let data_dir: String = lua.load("return ttymap.data_dir").eval().expect("eval");
     assert_eq!(std::path::PathBuf::from(data_dir), dirs.data);
+    let config_dir: String = lua.load("return ttymap.config_dir").eval().expect("eval");
+    assert_eq!(std::path::PathBuf::from(config_dir), dirs.config);
 }
 
 #[test]
-fn data_dir_is_nil_without_dirs() {
+fn per_user_directories_are_nil_without_dirs() {
     let lua = install_with_dirs(None);
-    let data_dir: mlua::Value = lua.load("return ttymap.data_dir").eval().expect("eval");
-    assert!(data_dir.is_nil(), "{data_dir:?}");
+    for name in ["data_dir", "config_dir"] {
+        let dir: mlua::Value = lua
+            .load(format!("return ttymap.{name}"))
+            .eval()
+            .expect("eval");
+        assert!(dir.is_nil(), "{name}: {dir:?}");
+    }
 }
 
 #[test]

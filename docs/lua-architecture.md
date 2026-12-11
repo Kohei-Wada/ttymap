@@ -162,9 +162,10 @@ userdatas:
 | `ttymap.log`     | `:info(msg)`, `:warn(msg)`, `:error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `:open(namespace)` → `Store`; `Store:get(key, default)`, `:set(key, v)`, `:delete(key)`        |
 
-Two plain values sit beside them: `ttymap.version` and
-`ttymap.data_dir` (the per-user data directory, `nil` when none could be
-resolved).
+Three plain values sit beside them: `ttymap.version`, `ttymap.data_dir`
+(the per-user data directory) and `ttymap.config_dir` (the per-user runtime
+layer). Both directories are `nil` when none could be resolved. On macOS
+`config_dir` is not where `init.lua` is.
 
 ### Activation surfaces
 
@@ -231,7 +232,10 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   `handle_key`, `footer_hints`. `place` asks for `"left"` (the default),
   `"right"` or `"center"`; the user's `ttymap.opt.windows[<name>]` wins.
   The window is as tall as what `items` / `render` return, each called at
-  most once per frame. A spec with neither draws nothing.
+  most once per frame. A spec with neither draws nothing. Both are passed
+  the width inside the window, in columns: longer lines wrap. `selected`
+  returns the index of the selected item, which stays in view, and
+  optionally that of the last item to show along with it.
 - **`ttymap.api.palette.open(spec) -> OpsCloseHandle`** — push a
   palette-mode component. Spec carries `prompt`, `submit_mode`,
   `filter`, `items`, `execute`, `cancel`, `is_loading`. (No `poll` —
@@ -424,6 +428,10 @@ the searcher logic — it only owns the `ttymap.runtime_path`
 primitive (used to extend `package.path` for every layer).
 `package.path` carries `<layer>/lua/` only.
 
+A plugin may also return a table for other Lua to call. `plugin.bookmark`
+returns `open(name)`: it goes to a bookmark at once, at its saved zoom, or
+notifies that there is none with that name.
+
 ### `lua/plugin/` vs `lua/ttymap/`
 
 - `<layer>/lua/plugin/<name>.lua` or
@@ -485,6 +493,11 @@ User init.lua can then:
   `register_palette_command` / `register_keybind` / `on_event` to
   drop registrations later
 
+After that Rust runs the `ttymap -c <LUA>` chunk, if there is one, and only
+then reads `ttymap.opt` back. Unlike the files above, an error in it ends
+ttymap. Map moves and other queued effects of all of them are applied when
+the event loop starts.
+
 The user chooses among the fetched plugins by declaring ttymap's
 repository (see [configuration.md](configuration.md#choosing-plugins)).
 Disabling a shipped one is intentionally not part of this flow (it has
@@ -503,7 +516,7 @@ To replace the bundled defaults wholesale (e.g. fork the plugin set),
 set `$TTYMAP_RUNTIME` to your own runtime layer with its own
 `init.lua`.
 
-Errors at any layer are logged + recovered; the host keeps booting.
+Errors in any `init.lua` are logged + recovered; the host keeps booting.
 
 ## Bundled plugins
 
@@ -667,7 +680,8 @@ exists.
 - Files a user edited in a checkout are never overwritten; the operation
   fails for that package instead.
 - `list()` tells what is installed: `{ packages, problems }`, a fresh copy
-  each call. A package has `source` (without credentials), `version`,
+  each call. A package has `id`, `bundled` (true for ttymap's own),
+  `source` (without credentials), `version`,
   `commit`, `checkout`, `plugins` (`name` and `state`: `loaded`, `failed`
   or `waiting`), and a `state`: `waiting`, `working`, `differs` (from the
   lockfile), `ok`, or `failed` with a `message`. `problems` are the `setup`

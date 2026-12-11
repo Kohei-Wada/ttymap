@@ -2109,6 +2109,26 @@ fn list_is_in_load_order_with_ttymaps_own_last() {
 }
 
 #[test]
+fn list_tells_ttymaps_own_package_from_a_fork() {
+    let vm = PackVm::new("l-own");
+    let up = bundled_upstream(&vm);
+    let own = vm.pose_as(&up, "1.0.0");
+    vm.in_checkout();
+    vm.exec(r#"require("ttymap.pack").setup({ "me/ttymap" })"#);
+    vm.exec(ADD_DEFAULTS);
+    let listed: String = vm.eval(
+        r#"
+        local out = {}
+        for _, p in ipairs(require("ttymap.pack").list().packages) do
+            out[#out + 1] = p.id .. "=" .. tostring(p.bundled)
+        end
+        return table.concat(out, " ")
+        "#,
+    );
+    assert_eq!(listed, format!("github.com/me/ttymap=false {own}=true"));
+}
+
+#[test]
 fn list_is_a_copy() {
     let vm = PackVm::new("l-copy");
     vm.fake_checkout(ID, &[("lua/plugin/demo.lua", "")]);
@@ -2160,28 +2180,69 @@ impl PackVm {
             commands["Plugins"]()
             "#,
         );
+        self.window();
     }
 
-    /// The text of the plugin window.
-    fn window(&self) -> String {
-        self.eval(
+    /// The rows of the plugin window, `width` columns wide inside.
+    fn window_at(&self, width: usize) -> String {
+        self.eval(&format!(
             r#"
-            local out = {}
-            for _, line in ipairs(card.render()) do
+            local out = {{}}
+            for _, row in ipairs(card.items({width})) do
                 local text = ""
-                for _, span in ipairs(line) do text = text .. span.text end
+                for _, span in ipairs(row) do text = text .. span.text end
                 out[#out + 1] = text
             end
             return table.concat(out, "\n")
-            "#,
-        )
+            "#
+        ))
+    }
+
+    fn window(&self) -> String {
+        self.window_at(40)
+    }
+
+    /// The row the selection is on, and the last one to keep in view.
+    fn selection(&self) -> (String, Option<String>) {
+        let window = self.window();
+        let (at, last): (usize, Option<usize>) = self.eval("return card.selected()");
+        let row = |n: usize| window.lines().nth(n - 1).expect("a row").to_string();
+        (row(at), last.map(row))
     }
 
     /// Press `key` in the plugin window; was it left to the map?
     fn press(&self, key: &str) -> bool {
         self.eval(&format!(
-            r#"local ret = card.handle_key({key}); return ret ~= nil and ret.ignore == true"#
+            r#"
+            local name, char = {key:?}
+            name, char = name:match("^<C%-(.)>$"), name
+            local key = {{ code = "Char", char = name or char, ctrl = name ~= nil }}
+            if char:match("^<%a+>$") then key = {{ code = char:sub(2, -2) }} end
+            local ret = card.handle_key(key)
+            return ret ~= nil and ret.ignore == true
+            "#
         ))
+    }
+
+    /// Press `keys` one after the other, drawing in between.
+    fn press_all(&self, keys: &[&str]) {
+        for key in keys {
+            assert!(!self.press(key), "{key} went to the map");
+            self.window();
+        }
+    }
+
+    /// Show `packages` (a Lua list) in the plugin window.
+    fn fake_list(&self, packages: &str, problems: &str) {
+        self.exec(&format!(
+            r#"
+            ttymap.version = "1.0.0"
+            ttymap.runtime_path = {{}}
+            require("ttymap.pack").list = function()
+                return {{ problems = {problems}, packages = {packages} }}
+            end
+            "#
+        ));
     }
 
     /// Load `lua/plugin/<name>.lua` from runtime layer `dir`.
@@ -2193,8 +2254,13 @@ impl PackVm {
     }
 }
 
+/// One package for `fake_list`.
+fn package(id: &str, rest: &str) -> String {
+    format!(r#"{{ id = {id:?}, source = {id:?}, state = "ok", plugins = {{}}, {rest} }}"#)
+}
+
 #[test]
-fn plugin_window_lists_every_source() {
+fn plugin_window_has_one_row_per_source() {
     let vm = PackVm::new("w-all");
     let up = bundled_upstream(&vm);
     vm.pose_as(&up, "1.0.0");
@@ -2219,16 +2285,95 @@ fn plugin_window_lists_every_source() {
     );
     vm.exec(ADD_DEFAULTS);
     vm.open_plugin_window();
+    assert_eq!(vm.eval::<String>("return card.place"), "center");
     assert_eq!(
         vm.window(),
+        "✗ setup  entry 1: no source\n\
+         ▸ ttymap built-in  v1.0.0  2 plugins\n\
+         ▸ ttymap extras    v1.0.0  2 plugins\n\
+         ▸ init.lua                 1 plugin\n\
+         ▸ r                v2      2 plugins"
+    );
+
+    vm.press_all(&["<Enter>", "<C-n>", "<Enter>", "<C-n>", "<Enter>"]);
+    vm.press_all(&["<C-n>", "<Enter>", "<C-n>", "<Enter>"]);
+    assert_eq!(
+        vm.window_at(200),
         format!(
-            "ttymap  v1.0.0\n  app, zoom\n\
-             init.lua\n  mine\n\
-             o/r  v2  aaaaaaa\n  a, b (failed)\n\
-             {}  v1.0.0  checkout\n  demo, other\n\
-             setup\n  entry 1: no source",
+            "  ✗ setup  entry 1: no source\n\
+             \x20     entry 1: no source\n\
+             \x20 ▾ ttymap built-in  v1.0.0  2 plugins\n\
+             \x20     app\n\
+             \x20     zoom\n\
+             \x20 ▾ ttymap extras    v1.0.0  2 plugins\n\
+             \x20     {} checkout\n\
+             \x20     demo\n\
+             \x20     other\n\
+             \x20 ▾ init.lua                 1 plugin\n\
+             \x20     mine\n\
+             \x20 ▾ r                v2      2 plugins\n\
+             \x20     o/r aaaaaaa\n\
+             \x20     a\n\
+             \x20     b  failed",
             up.url()
         )
+    );
+}
+
+#[test]
+fn plugin_window_opens_and_closes_a_source() {
+    let vm = PackVm::new("w-open");
+    vm.fake_list(
+        &format!(
+            "{{ {} }}",
+            package("h/o/r", "plugins = { { name = 'a', state = 'waiting' } }")
+        ),
+        "{}",
+    );
+    vm.open_plugin_window();
+    let closed = vm.window();
+    vm.press_all(&["<C-n>", "<Enter>"]);
+    assert!(
+        vm.window()
+            .ends_with("\n▾ r                        1 plugin\n    h/o/r\n    a  not loaded"),
+        "{}",
+        vm.window()
+    );
+    vm.press_all(&["<Enter>"]);
+    assert_eq!(vm.window(), closed);
+
+    vm.press_all(&["<Enter>"]);
+    vm.press("q");
+    vm.exec(r#"commands["Plugins"]()"#);
+    assert_eq!(vm.window(), closed, "all closed when opened again");
+}
+
+#[test]
+fn plugin_window_tells_packages_of_the_same_name_apart() {
+    let vm = PackVm::new("w-names");
+    let packages = ["h/a/same", "h/b/same", "h/a/one", "i/c/twin", "j/c/twin"];
+    let list: Vec<String> = packages.iter().map(|id| package(id, "")).collect();
+    vm.fake_list(&format!("{{ {} }}", list.join(", ")), "{}");
+    vm.open_plugin_window();
+    let window = vm.window();
+    let names: Vec<&str> = window
+        .lines()
+        .skip(1)
+        .map(|l| l.split_whitespace().nth(1).unwrap())
+        .collect();
+    assert_eq!(names, ["a/same", "b/same", "one", "i/c/twin", "j/c/twin"]);
+}
+
+#[test]
+fn plugin_window_shows_a_package_at_a_git_address() {
+    let vm = PackVm::new("w-git-address");
+    let list = [package("host_me/x.git/r", ""), package("git_host_repo", "")];
+    vm.fake_list(&format!("{{ {} }}", list.join(", ")), "{}");
+    vm.open_plugin_window();
+    assert!(
+        vm.window().contains("\n▸ git_host_repo "),
+        "{}",
+        vm.window()
     );
 }
 
@@ -2248,7 +2393,31 @@ fn plugin_window_ignores_a_slash_at_the_end_of_a_directory() {
     vm.load_from_layer("shipped", "app");
     vm.load_from_layer("config", "mine");
     vm.open_plugin_window();
-    assert_eq!(vm.window(), "ttymap  v1.0.0\n  app\ninit.lua\n  mine");
+    assert_eq!(
+        vm.window(),
+        "▸ ttymap built-in  v1.0.0  1 plugin\n\
+         ▸ init.lua                 1 plugin"
+    );
+}
+
+/// On macOS ttymap's own configuration directory, a runtime layer, is not
+/// the one `init.lua` is in.
+#[test]
+fn plugin_window_knows_the_users_plugins_in_a_second_directory() {
+    let vm = PackVm::new("w-two-dirs");
+    vm.exec(
+        r#"
+        ttymap.version, ttymap.runtime_path = "1.0.0", { ttymap.config_dir }
+        test_config_dir = "/somewhere/else"
+        "#,
+    );
+    vm.load_from_layer("config", "mine");
+    vm.open_plugin_window();
+    assert_eq!(
+        vm.window(),
+        "▸ ttymap built-in  v1.0.0  0 plugins\n\
+         ▸ init.lua                 1 plugin"
+    );
 }
 
 #[test]
@@ -2259,7 +2428,11 @@ fn plugin_window_leaves_out_what_is_not_there() {
     vm.write_lock(ID, SOURCE, None, HASH_A);
     vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
     vm.open_plugin_window();
-    assert_eq!(vm.window(), "ttymap  v1.0.0\no/r  aaaaaaa");
+    assert_eq!(
+        vm.window(),
+        "▸ ttymap built-in  v1.0.0  0 plugins\n\
+         ▸ r                        0 plugins"
+    );
 }
 
 #[test]
@@ -2274,9 +2447,12 @@ fn plugin_window_lists_the_users_copy_once() {
     vm.write_lock(ID, SOURCE, None, HASH_A);
     vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "quake", "wiki" } } })"#);
     vm.open_plugin_window();
+    vm.press_all(&["<C-p>", "<Enter>", "<C-p>", "<Enter>"]);
     let window = vm.window();
     assert!(
-        window.ends_with("init.lua\n  wiki\no/r  aaaaaaa\n  quake"),
+        window.ends_with(
+            "1 plugin\n    wiki\n▾ r                        1 plugin\n    o/r aaaaaaa\n    quake"
+        ),
         "{window}"
     );
 }
@@ -2284,31 +2460,214 @@ fn plugin_window_lists_the_users_copy_once() {
 #[test]
 fn plugin_window_says_what_state_a_package_is_in() {
     let vm = PackVm::new("w-states");
-    vm.exec(
-        r#"
-        ttymap.runtime_path = {}
-        function package_in(state, message)
-            require("ttymap.pack").list = function()
-                return { problems = {}, packages = { {
-                    source = "o/r", checkout = false, state = state, message = message,
-                    plugins = {},
-                } } }
-            end
-        end
-        package_in("ok")
-        "#,
+    vm.fake_list("{}", "{}");
+    vm.open_plugin_window();
+    for (state, row) in [
+        ("state = 'waiting'", "▸ r                v2      waiting"),
+        ("state = 'working'", "▸ r                v2      fetching"),
+        (
+            "state = 'differs'",
+            "▸ r                v2      differs from…",
+        ),
+        (
+            "state = 'failed', message = 'fetch failed: no: x'",
+            "✗ r                fetch failed",
+        ),
+        (
+            "state = 'failed', message = 'cannot run git'",
+            "✗ r                cannot run git",
+        ),
+        ("state = 'failed'", "✗ r                failed"),
+    ] {
+        let package = package("h/o/r", &format!("version = 'v2', {state}"));
+        vm.fake_list(&format!("{{ {package} }}"), "{}");
+        assert_eq!(vm.window().lines().last(), Some(row));
+    }
+}
+
+#[test]
+fn plugin_window_shows_a_whole_message_when_opened() {
+    let vm = PackVm::new("w-message");
+    let message = "fetch failed: remote: Repository not found. fatal: 終";
+    let package = package(
+        "h/o/r",
+        &format!("version = 'v2', state = 'failed', message = {message:?}"),
+    );
+    vm.fake_list(&format!("{{ {package} }}"), "{}");
+    vm.open_plugin_window();
+    vm.press_all(&["<C-n>", "<Enter>"]);
+    assert_eq!(
+        vm.window().lines().skip(2).collect::<Vec<_>>(),
+        [
+            "    h/o/r v2",
+            "    fetch failed: remote: Repository not",
+            "    found. fatal: 終"
+        ]
+    );
+}
+
+#[test]
+fn plugin_window_shows_setup_problems_first() {
+    let vm = PackVm::new("w-problems");
+    let long = "entry 1: a source cannot start with '-'";
+    vm.fake_list("{}", &format!("{{ {long:?}, 'entry 2: no source' }}"));
+    vm.open_plugin_window();
+    let rows = |vm: &PackVm| -> Vec<String> { vm.window().lines().map(String::from).collect() };
+    assert_eq!(
+        rows(&vm)[..2],
+        [
+            "✗ setup  entry 1: a source cannot start…",
+            "✗ setup  entry 2: no source"
+        ]
+    );
+    vm.press_all(&["<Enter>"]);
+    assert_eq!(
+        rows(&vm)[1..3],
+        ["    entry 1: a source cannot start with", "    '-'"]
+    );
+}
+
+#[test]
+fn plugin_window_rows_never_wrap() {
+    use unicode_width::UnicodeWidthStr;
+    let vm = PackVm::new("w-narrow");
+    let packages = [
+        package("h/o/a-very-long-repository-name-indeed", "version = 'v1'"),
+        package("h/o/r", "version = 'feature/東京都千代田区永田町一丁目'"),
+        package("h/o/s", "state = 'failed', message = 'fetch failed: x'"),
+        package("h/o/t", "version = 'v2', state = 'differs'"),
+        package("東京都/大阪府/千代田区永田町千代田区永田町", ""),
+    ];
+    vm.fake_list(
+        &format!("{{ {} }}", packages.join(", ")),
+        "{ 'entry 1: 東京都千代田区永田町一丁目東京都千代田区永田町一丁目' }",
     );
     vm.open_plugin_window();
-    for (state, line) in [
-        (r#""waiting""#, "  waiting"),
-        (r#""working""#, "  fetching"),
-        (r#""failed", "fetch failed: no""#, "  fetch failed: no"),
-        (r#""differs""#, "  differs from the lockfile"),
-    ] {
-        vm.exec(&format!("package_in({state})"));
-        let window = vm.window();
-        assert!(window.ends_with(&format!("o/r\n{line}")), "{window}");
+    for width in 1..=70 {
+        let window = vm.window_at(width);
+        assert_eq!(window.lines().count(), 7, "{width}: {window}");
+        for row in window.lines() {
+            assert!(row.width() <= width, "{width}: {row}");
+        }
     }
+    let narrow = vm.window_at(26);
+    for row in ["▸ ttymap built-in v1.0.0", "✗ s               fetch f…"] {
+        assert!(narrow.contains(row), "{narrow}");
+    }
+}
+
+#[test]
+fn plugin_window_cuts_a_long_name_not_the_other_rows() {
+    let vm = PackVm::new("w-long-name");
+    let list = [
+        package(&format!("h/o/{}", "n".repeat(60)), "version = 'v1.0.0'"),
+        package("h/o/r", "state = 'failed', message = 'fetch failed: x'"),
+    ];
+    vm.fake_list(
+        &format!("{{ {} }}", list.join(", ")),
+        "{ 'entry 1: no source' }",
+    );
+    vm.open_plugin_window();
+    for width in [36, 58] {
+        let window = vm.window_at(width);
+        for text in ["entry 1: no source", "v1.0.0", "0 plugins", "fetch failed"] {
+            assert!(window.contains(text), "{width}: {window}");
+        }
+        let cut = window.lines().filter(|l| l.contains('…')).count();
+        assert_eq!(cut, 1, "only the long name: {window}");
+    }
+}
+
+#[test]
+fn plugin_window_fits_a_forty_column_terminal() {
+    let vm = PackVm::new("w-forty");
+    vm.fake_list("{}", "{}");
+    vm.open_plugin_window();
+    assert_eq!(vm.window_at(36), "▸ ttymap built-in v1.0.0 0 plugins");
+}
+
+#[test]
+fn plugin_window_selects_sources() {
+    let vm = PackVm::new("w-select");
+    let plugins =
+        "plugins = { { name = 'a', state = 'loaded' }, { name = 'b', state = 'loaded' } }";
+    let list = [package("h/o/r", plugins), package("h/o/s", "")];
+    vm.fake_list(&format!("{{ {} }}", list.join(", ")), "{}");
+    vm.open_plugin_window();
+    let on = |text: &str| {
+        let (row, _) = vm.selection();
+        assert!(
+            row.trim_start().starts_with(text),
+            "{row} is selected, not {text}"
+        );
+    };
+    on("▸ ttymap built-in");
+    for (key, row) in [
+        ("<C-n>", "▸ r"),
+        ("<Enter>", "▾ r"),
+        ("<C-n>", "▸ s"),
+        ("<C-n>", "▸ ttymap built-in"),
+        ("<C-p>", "▸ s"),
+        ("<C-p>", "▾ r"),
+        ("<Down>", "h/o/r"),
+        ("<Down>", "a"),
+        ("<C-n>", "▸ s"),
+        ("<Up>", "b"),
+        ("<C-p>", "▾ r"),
+        ("<Down>", "h/o/r"),
+        ("<Enter>", "▸ r"),
+        ("<Up>", "▸ ttymap built-in"),
+        ("<Up>", "▸ s"),
+    ] {
+        vm.press_all(&[key]);
+        on(row);
+    }
+}
+
+#[test]
+fn plugin_window_keeps_an_opened_source_in_view() {
+    let vm = PackVm::new("w-view");
+    let plugins = "plugins = { { name = 'a', state = 'loaded' } }";
+    vm.fake_list(&format!("{{ {} }}", package("h/o/r", plugins)), "{}");
+    vm.open_plugin_window();
+    assert_eq!(vm.selection().1, None);
+    vm.press_all(&["<C-n>", "<Enter>"]);
+    assert_eq!(vm.selection().1.as_deref(), Some("    a"));
+    vm.press_all(&["<Down>"]);
+    assert_eq!(vm.selection().1, None);
+}
+
+#[test]
+fn plugin_window_selection_stays_when_states_change() {
+    let vm = PackVm::new("w-stays");
+    let list = |first: &str, second: &str| {
+        let list = [package("h/o/r", first), package("h/o/s", second)];
+        vm.fake_list(&format!("{{ {} }}", list.join(", ")), "{}");
+    };
+    let plugin = "plugins = { { name = 'a', state = 'loaded' } }";
+    list(
+        &format!("state = 'failed', message = 'x: y', {plugin}"),
+        plugin,
+    );
+    vm.open_plugin_window();
+    vm.press_all(&["<C-n>", "<Enter>", "<C-n>"]);
+    assert!(vm.selection().0.starts_with("▸ s"));
+    list(plugin, "state = 'working'");
+    assert!(vm.selection().0.starts_with("▸ s"), "{:?}", vm.selection());
+
+    list(
+        &format!("state = 'failed', message = 'x: y', {plugin}"),
+        plugin,
+    );
+    vm.window();
+    vm.press_all(&["<Up>"]);
+    assert_eq!(vm.selection().0, "    a");
+    list("", "");
+    assert_eq!(
+        vm.selection().0,
+        "    h/o/r",
+        "the last row left of the source"
+    );
 }
 
 #[test]
@@ -2318,11 +2677,15 @@ fn plugin_window_follows_an_install() {
     let commit = up.commit_demo("one");
     vm.declare(&up, DEMO);
     vm.open_plugin_window();
-    assert!(vm.window().ends_with("\n  waiting\n  demo"));
+    vm.press_all(&["<C-n>", "<Enter>"]);
+    let window = vm.window_at(200);
+    assert!(window.contains("  waiting\n"), "{window}");
+    assert!(window.ends_with("\n      demo  not loaded"), "{window}");
     vm.run_to_end();
-    let window = vm.window();
+    let window = vm.window_at(200);
+    assert!(window.contains("  1 plugin\n"), "{window}");
     assert!(
-        window.ends_with(&format!("  {}\n  demo", &commit[..7])),
+        window.ends_with(&format!(" {}\n      demo", &commit[..7])),
         "{window}"
     );
 }
@@ -2334,18 +2697,16 @@ fn plugin_window_keys() {
     vm.fake_checkout(ID, &[]);
     vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
     vm.open_plugin_window();
-    let char = |c: &str, ctrl: bool| format!(r#"{{ code = "Char", char = {c:?}, ctrl = {ctrl} }}"#);
 
-    assert!(vm.press(&char("h", false)));
-    assert!(vm.press(&char("u", true)), "C-u pans the map");
-    assert!(vm.press(&char("r", false)));
+    for key in ["h", "r", "<C-u>", "<Left>"] {
+        assert!(vm.press(key), "{key} is the map's");
+    }
     assert_eq!(vm.record(), "");
-    assert!(!vm.press(&char("u", false)));
-    assert!(!vm.press(&char("R", false)));
+    vm.press_all(&["u", "R"]);
     assert_eq!(vm.record(), "update:r restore:r");
 
-    for key in [char("q", false), r#"{ code = "Esc" }"#.to_string()] {
-        assert!(!vm.press(&key));
+    for key in ["q", "<Esc>"] {
+        assert!(!vm.press(key));
         assert!(vm.eval::<bool>("return card == nil"), "{key}");
         vm.exec(r#"commands["Plugins"]()"#);
     }
