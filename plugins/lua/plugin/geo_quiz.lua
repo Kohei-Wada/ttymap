@@ -253,6 +253,7 @@ end
 
 local function start_session(difficulty)
     if state.w then
+        if state.w:show() then return end
         close_card()
         state.target = nil
         return

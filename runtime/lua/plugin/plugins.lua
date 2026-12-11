@@ -328,7 +328,10 @@ local function handle_key(key)
 end
 
 local function toggle()
-    if w then return close() end
+    if w then
+        if not w:show() then close() end
+        return
+    end
     opened, cursor, selected = {}, nil, 1
     build_items(0)
     w = ttymap.api.card.open({

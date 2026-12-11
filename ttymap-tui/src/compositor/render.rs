@@ -298,6 +298,23 @@ mod tests {
     }
 
     #[test]
+    fn showing_one_window_shows_all_and_focuses_it() {
+        let (mut c, ids) = with_cards(&[("alpha", 3), ("beta", 3)]);
+        c.toggle_windows();
+        assert!(c.windows_hidden());
+        c.show(ids[0]);
+        assert!(!c.windows_hidden());
+        assert_eq!(focused_name(&c), "alpha");
+        assert_eq!(open_windows(&c), vec!["alpha", "beta"]);
+
+        c.close_by_id(ids[0]);
+        c.toggle_windows();
+        c.show(ids[0]);
+        assert!(blank(&c), "a closed window cannot be shown");
+        assert!(c.is_base_focused());
+    }
+
+    #[test]
     fn closing_while_hidden_or_folded() {
         let (mut c, ids) = with_cards(&[("alpha", 50), ("beta", 50), ("gamma", 50)]);
         // alpha is folded: closing it leaves the focused window alone.

@@ -2174,7 +2174,7 @@ impl PackVm {
             r#"
             ttymap.api.card.open = function(spec)
                 card = spec
-                return { close = function() card = nil end }
+                return { close = function() card = nil end, show = function() return false end }
             end
             require "plugin.plugins"
             commands["Plugins"]()

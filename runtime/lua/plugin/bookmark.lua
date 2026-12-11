@@ -241,7 +241,10 @@ local function handle_key(key)
 end
 
 local function toggle()
-    if w then return close() end
+    if w then
+        if not w:show() then close() end
+        return
+    end
     reload()
     tick = ttymap.api.frame.on_tick(on_tick)
     w = ttymap.api.card.open({

@@ -14,6 +14,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::MapApi;
 use crate::host::{LuaHostHandles, LuaHostShared};
@@ -93,9 +94,12 @@ impl LuaHandle {
         self.shared.set_attribution(attribution);
     }
 
-    /// Mirror the focused window for `ttymap.help:focused()`. The
-    /// palette leaves it as it was.
+    /// Mirror the focused window for `ttymap.help:focused()`, which the
+    /// palette leaves as it was, and whether the windows are hidden.
     pub fn sync_focus(&self, compositor: &Compositor) {
+        self.shared
+            .windows_hidden
+            .store(compositor.windows_hidden(), Ordering::Relaxed);
         if let Some(focused) = compositor.focused_window()
             && let Ok(mut slot) = self.shared.focused_window.lock()
         {

@@ -55,7 +55,7 @@ ttymap.api.frame.on_tick = function(fn)
 end
 ttymap.api.card.open = function(spec)
     card = spec
-    return { close = function() card = nil end }
+    return { close = function() card = nil end, show = function() return false end }
 end
 ttymap.register_keybind = function(key, fn) assert(key == "m"); toggle = fn end
 

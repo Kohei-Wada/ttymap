@@ -396,6 +396,7 @@ impl App {
                     self.compositor.push_with_id(id, component);
                 }
                 Op::Close(id) => self.compositor.close_by_id(id),
+                Op::Show(id) => self.compositor.show(id),
                 Op::Command(cmd) => self.dispatch(cmd),
                 Op::Publish(event) => self.pending_events.push(event),
             }

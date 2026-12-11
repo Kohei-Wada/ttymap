@@ -51,30 +51,37 @@ pub(super) fn install(
 ) -> mlua::Result<()> {
     let api = lua.create_table()?;
 
-    api.set("card", build_card_table(lua, ops.clone())?)?;
-    api.set("palette", build_palette_table(lua, ops.clone())?)?;
+    api.set("card", build_card_table(lua, ops.clone(), shared.clone())?)?;
+    api.set(
+        "palette",
+        build_palette_table(lua, ops.clone(), shared.clone())?,
+    )?;
     api.set("frame", build_frame_table(lua, ops, shared, ticks)?)?;
 
     ttymap.set("api", api)?;
     Ok(())
 }
 
-fn build_card_table(lua: &Lua, ops: OpsBuffer) -> mlua::Result<Table> {
+fn build_card_table(lua: &Lua, ops: OpsBuffer, shared: Arc<LuaHostShared>) -> mlua::Result<Table> {
     let card_api = lua.create_table()?;
     card_api.set(
         "open",
-        install_open_for(lua, ops, |lua, spec| {
+        install_open_for(lua, ops, shared, |lua, spec| {
             LuaCardComponent::from_spec(lua, spec, "lua")
         })?,
     )?;
     Ok(card_api)
 }
 
-fn build_palette_table(lua: &Lua, ops: OpsBuffer) -> mlua::Result<Table> {
+fn build_palette_table(
+    lua: &Lua,
+    ops: OpsBuffer,
+    shared: Arc<LuaHostShared>,
+) -> mlua::Result<Table> {
     let palette_api = lua.create_table()?;
     palette_api.set(
         "open",
-        install_open_for(lua, ops, |lua, spec| {
+        install_open_for(lua, ops, shared, |lua, spec| {
             let provider = LuaPaletteProvider::from_spec(lua, spec, "lua")?;
             Ok(PaletteComponent::with_provider(Box::new(provider)))
         })?,
@@ -92,7 +99,12 @@ fn build_palette_table(lua: &Lua, ops: OpsBuffer) -> mlua::Result<Table> {
 /// of the **same** Lua VM that ran `open` (cheap Arc bump): the
 /// spec's callbacks capture upvalues in this state, so the
 /// component must call back into it.
-fn install_open_for<C, F>(lua: &Lua, ops: OpsBuffer, build: F) -> mlua::Result<Function>
+fn install_open_for<C, F>(
+    lua: &Lua,
+    ops: OpsBuffer,
+    shared: Arc<LuaHostShared>,
+    build: F,
+) -> mlua::Result<Function>
 where
     C: Component + 'static,
     F: Fn(Lua, Table) -> mlua::Result<C> + 'static,
@@ -104,7 +116,7 @@ where
             id,
             component: Box::new(component),
         });
-        Ok(OpsCloseHandle::new(id, ops.clone()))
+        Ok(OpsCloseHandle::new(id, ops.clone(), shared.clone()))
     })
 }
 

@@ -1,6 +1,6 @@
 //! `ttymap.api.card.open(spec)` / `ttymap.api.palette.open(spec)`
 //! -> `OpsCloseHandle` — Lua-facing handle to one compositor stack
-//! entry, whose only method is `close()` (idempotent).
+//! entry: `close()` (idempotent) and `show()`.
 //!
 //! The handle holds a reserved [`CardId`] and a clone of the
 //! Lua subsystem's shared [`OpsBuffer`]. `close()` enqueues an
@@ -8,7 +8,12 @@
 //! iteration and pops the matching component via
 //! [`ttymap_tui::compositor::Compositor::close_by_id`].
 
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
 use mlua::UserData;
+
+use crate::host::LuaHostShared;
 
 use ttymap_tui::compositor::CardId;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
@@ -17,17 +22,18 @@ use ttymap_tui::compositor::op::{Op, OpsBuffer};
 /// `ttymap.api.palette.open(...)`. Idempotent `:close()` — pushing
 /// two `Op::Close(id)` for the same id is harmless (the second
 /// `close_by_id` call is a no-op once the component is already off
-/// the stack).
+/// the stack). `:show()` brings the windows back when they are hidden,
+/// with this one focused, and returns whether they were.
 pub struct OpsCloseHandle {
     id: CardId,
     ops: OpsBuffer,
+    shared: Arc<LuaHostShared>,
 }
 
 impl OpsCloseHandle {
-    /// Build a handle that requests close via [`Op::Close`] keyed by
-    /// the supplied `id`.
-    pub fn new(id: CardId, ops: OpsBuffer) -> Self {
-        Self { id, ops }
+    /// Build a handle to the component with the supplied `id`.
+    pub fn new(id: CardId, ops: OpsBuffer, shared: Arc<LuaHostShared>) -> Self {
+        Self { id, ops, shared }
     }
 }
 
@@ -36,6 +42,13 @@ impl UserData for OpsCloseHandle {
         methods.add_method("close", |_, this, _: ()| {
             this.ops.borrow_mut().push(Op::Close(this.id));
             Ok(())
+        });
+        methods.add_method("show", |_, this, _: ()| {
+            let hidden = this.shared.windows_hidden.load(Ordering::Relaxed);
+            if hidden {
+                this.ops.borrow_mut().push(Op::Show(this.id));
+            }
+            Ok(hidden)
         });
     }
 }
@@ -51,7 +64,7 @@ mod tests {
         let id = CardId::next();
         let lua = mlua::Lua::new();
         let ud = lua
-            .create_userdata(OpsCloseHandle::new(id, ops.clone()))
+            .create_userdata(OpsCloseHandle::new(id, ops.clone(), LuaHostShared::empty()))
             .unwrap();
         lua.load("local h = ...; h:close(); h:close()")
             .call::<()>(ud)
