@@ -47,7 +47,7 @@ pub struct BaseLayer {
     /// [`crate::lua::LuaActivationIndex`]; BaseLayer itself stays
     /// unaware that Lua is involved.
     activations: Rc<dyn ActivationIndex>,
-    /// Lua-supplied footer hints harvested at startup. Static for
+    /// Key and label of the plugins' palette entries, harvested at startup. Static for
     /// the program lifetime — adding / removing entries does not
     /// refresh this list.
     footer_hints: Vec<(&'static str, &'static str)>,
@@ -147,20 +147,7 @@ impl Component for BaseLayer {
     }
 
     fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-        // Core keymap shortcuts that always apply on the map. Plugin-
-        // specific bindings (search / wiki / help / …) are appended
-        // from the live registrar so the footer reflects what's
-        // actually loaded — disabling or rebinding a plugin updates
-        // the footer for free.
-        let mut hints: Vec<(&'static str, &'static str)> =
-            vec![("hjkl", "pan"), ("a/z", "zoom"), (":", "cmd")];
-        hints.extend(self.footer_hints.iter().copied());
-        hints.push(("q", "quit"));
-        hints
-    }
-
-    fn name(&self) -> &'static str {
-        "map"
+        self.footer_hints.clone()
     }
 }
 

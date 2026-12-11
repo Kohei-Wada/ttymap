@@ -7,10 +7,9 @@
 //! module is now a thin layout + draw routine.
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout};
 use ratatui::style::Style;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Borders};
 
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::UserPolyline;
@@ -51,13 +50,6 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         show_ui,
     } = inputs;
     let area = f.area();
-    let (main_area, footer_area) = if show_ui {
-        let chunks = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(area);
-        (chunks[0], Some(chunks[1]))
-    } else {
-        (area, None)
-    };
-
     let map_inner = if show_ui {
         // World frame highlights when focus is on the map. The
         // colour rule mirrors the per-panel border in
@@ -67,15 +59,18 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         } else {
             theme.muted_color
         };
-        let map_block = Block::new()
+        let mut map_block = Block::new()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(map_border))
             .title(" world ");
-        let inner = map_block.inner(main_area);
-        f.render_widget(map_block, main_area);
+        if let Some(label) = compositor.base_hint("?") {
+            map_block = map_block.title_bottom(Line::from(format!(" ? {label} ")).right_aligned());
+        }
+        let inner = map_block.inner(area);
+        f.render_widget(map_block, area);
         inner
     } else {
-        main_area
+        area
     };
 
     let mut top_right_rows = 0;
@@ -115,58 +110,6 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         ctx,
     );
     draw_front(&front, f.buffer_mut(), map_inner, theme);
-
-    let Some(footer_area) = footer_area else {
-        return;
-    };
-
-    let hints = build_hints(compositor);
-    let sep = Span::styled("  ", Style::default().fg(theme.muted_color));
-    let mut spans: Vec<Span> = Vec::new();
-
-    // Lead with the focused component's name (e.g. "[wiki]") so the
-    // user can tell which plugin is consuming keystrokes when modals
-    // stack. Empty for the base layer — no chrome when focus is on
-    // the map itself.
-    let focused = compositor.focused_name();
-    if !focused.is_empty() {
-        spans.push(Span::styled(
-            format!(" {} ", focused),
-            Style::default().fg(theme.bg).bg(theme.accent_alt),
-        ));
-        spans.push(sep.clone());
-    }
-
-    for (i, (key, desc)) in hints.iter().enumerate() {
-        if i > 0 {
-            spans.push(sep.clone());
-        }
-        spans.push(Span::styled(
-            format!(" {} ", key),
-            Style::default().fg(theme.bg).bg(theme.accent),
-        ));
-        spans.push(Span::styled(
-            format!(" {}", desc),
-            Style::default().fg(theme.muted_color),
-        ));
-    }
-    let footer = Paragraph::new(Line::from(spans));
-    f.render_widget(footer, footer_area);
-}
-
-fn build_hints(compositor: &Compositor) -> Vec<(&'static str, &'static str)> {
-    let mut hints = compositor.footer_hints();
-    // Cycle hint: meaningful whenever there's more than just the
-    // base layer on the stack — Tab toggles focus between the base
-    // and any modal(s), including the single-modal case.
-    if compositor.len() > 1 {
-        let cycle_hint = ("Tab/S-Tab", "focus");
-        match hints.iter().position(|(k, _)| *k == "q") {
-            Some(i) => hints.insert(i, cycle_hint),
-            None => hints.push(cycle_hint),
-        }
-    }
-    hints
 }
 
 #[cfg(test)]
@@ -174,6 +117,7 @@ mod tests {
     use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::widgets::Paragraph;
     use ttymap_engine::geo::LonLat;
     use ttymap_engine::map::render::frame::MapCell;
     use ttymap_tui::compositor::{Component, Placement, window::RenderWindow};
@@ -219,6 +163,10 @@ mod tests {
 
     /// The screen over a map of `.` that fills its border.
     fn screen(compositor: &Compositor) -> Vec<String> {
+        screen_with(compositor, true)
+    }
+
+    fn screen_with(compositor: &Compositor, show_ui: bool) -> Vec<String> {
         use_test_runtime();
         let (w, h) = (80, 24);
         let (lua, ..) = ttymap_lua::build_subsystem(ttymap_config::Config::default());
@@ -255,7 +203,7 @@ mod tests {
                         ctx: &ctx,
                         overlay_sink: &mut sink,
                         window_width: 40,
-                        show_ui: true,
+                        show_ui,
                     },
                 )
             })
@@ -264,6 +212,37 @@ mod tests {
         (0..h)
             .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect())
             .collect()
+    }
+
+    struct BaseWithHints(Vec<(&'static str, &'static str)>);
+    impl Component for BaseWithHints {
+        fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn bottom_border_says_how_to_get_help() {
+        let with = |hints| {
+            let mut c = Compositor::new();
+            c.push(Box::new(BaseWithHints(hints)));
+            c.push(Box::new(Card));
+            c
+        };
+        let last = |c: &Compositor| screen(c)[23].clone();
+        let help = with(vec![("i", "Toggle wiki"), ("?", "Toggle help")]);
+        let bottom = last(&help);
+        assert!(bottom.starts_with("└──"), "{bottom}");
+        assert!(bottom.ends_with("── ? Toggle help ┘"), "{bottom}");
+        assert!(!bottom.contains("wiki"), "{bottom}");
+
+        let none = last(&with(vec![("i", "Toggle wiki")]));
+        assert_eq!(none, format!("└{}┘", "─".repeat(78)));
+        assert!(
+            !screen_with(&help, false)
+                .iter()
+                .any(|r| r.contains("Toggle help"))
+        );
     }
 
     #[test]

@@ -197,6 +197,10 @@ mod tests {
         screen(c, 100, 24).iter().all(|r| r.trim().is_empty())
     }
 
+    fn focused_name(c: &Compositor) -> &'static str {
+        c.stack[c.focused_idx].1.name()
+    }
+
     #[test]
     fn a_window_is_as_tall_as_it_measures() {
         let (c, _) = with_cards(&[("alpha", 3)]);
@@ -234,9 +238,9 @@ mod tests {
     fn focus_memory_survives_the_map() {
         let (mut c, _) = with_cards(&[("alpha", 50), ("beta", 50)]);
         c.cycle(false);
-        assert_eq!(c.focused_name(), "alpha");
+        assert_eq!(focused_name(&c), "alpha");
         c.cycle(false);
-        assert_eq!(c.focused_name(), "map");
+        assert_eq!(focused_name(&c), "map");
         assert_eq!(open_windows(&c), vec!["alpha"]);
         let rows = screen(&c, 100, 24);
         assert!(
@@ -249,12 +253,12 @@ mod tests {
     fn focus_memory_survives_the_palette() {
         let (mut c, _) = with_cards(&[("alpha", 50), ("beta", 50)]);
         c.cycle(false);
-        assert_eq!(c.focused_name(), "alpha");
+        assert_eq!(focused_name(&c), "alpha");
         c.cycle(false);
-        assert_eq!(c.focused_name(), "map");
+        assert_eq!(focused_name(&c), "map");
         let palette = c.push(Box::new(Palette));
         c.close_by_id(palette);
-        assert_eq!(c.focused_name(), "map", "focus returns to the map");
+        assert_eq!(focused_name(&c), "map", "focus returns to the map");
         assert_eq!(open_windows(&c), vec!["alpha"]);
     }
 
@@ -285,7 +289,7 @@ mod tests {
         let ops = c.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), &CTX);
         assert!(matches!(ops[..], [Op::Command(_)]));
         c.cycle(true);
-        assert_eq!(c.focused_name(), "alpha");
+        assert_eq!(focused_name(&c), "alpha");
         assert_eq!(open_windows(&c), vec!["alpha"]);
 
         c.toggle_windows();
@@ -297,9 +301,9 @@ mod tests {
     fn closing_while_hidden_or_folded() {
         let (mut c, ids) = with_cards(&[("alpha", 50), ("beta", 50), ("gamma", 50)]);
         // alpha is folded: closing it leaves the focused window alone.
-        assert_eq!(c.focused_name(), "gamma");
+        assert_eq!(focused_name(&c), "gamma");
         c.close_by_id(ids[0]);
-        assert_eq!(c.focused_name(), "gamma");
+        assert_eq!(focused_name(&c), "gamma");
         assert!(screen(&c, 100, 24).iter().all(|r| !r.contains("alpha")));
 
         c.toggle_windows();

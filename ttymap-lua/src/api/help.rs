@@ -38,6 +38,29 @@ impl UserData for HostHelp {
             Ok(table)
         });
 
+        // `ttymap.help:focused() -> { name, keys = {{key, label}, …} }` —
+        // the focused window; empty on the map. While the palette has
+        // focus, what had it before.
+        methods.add_method("focused", |lua, this, _: ()| {
+            let (name, hints) = this
+                .shared
+                .focused_window
+                .lock()
+                .map(|f| f.clone())
+                .unwrap_or_default();
+            let keys = lua.create_table()?;
+            for (key, label) in hints {
+                let row = lua.create_table()?;
+                row.set("key", key)?;
+                row.set("label", label)?;
+                keys.push(row)?;
+            }
+            let table = lua.create_table()?;
+            table.set("name", name)?;
+            table.set("keys", keys)?;
+            Ok(table)
+        });
+
         // `ttymap.help:palette_entries() -> [{key, label}, …]` —
         // help-cheatsheet rows, appended by `register_palette_command`
         // calls that supplied a non-empty `hint`. Read lazily so help

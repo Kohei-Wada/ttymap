@@ -89,7 +89,7 @@ main thread (ratatui draw):
          or the center. A column that does not fit folds every window
          but the one focused last to its title
        - the topmost Floating component (palette is the only one)
-    4. footer hints from the focused component
+    4. text anchored with `front = true`, over the windows
     5. drained polyline sink → next RenderTask::Draw{viewport, overlays}
 ```
 

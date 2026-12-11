@@ -301,23 +301,21 @@ impl Compositor {
         self.focused_idx == 0
     }
 
-    /// Footer hints from the currently focused component.
-    pub fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-        self.stack
-            .get(self.focused_idx)
-            .map(|(_, c)| c.footer_hints())
-            .unwrap_or_default()
+    /// The label the base layer lists for `key`, if any.
+    pub fn base_hint(&self, key: &str) -> Option<&'static str> {
+        let (_, base) = self.stack.first()?;
+        let hints = base.footer_hints();
+        hints.iter().find(|(k, _)| *k == key).map(|(_, l)| *l)
     }
 
-    /// Name of the currently focused component (empty when the focus
-    /// is on the base layer or any component that opted not to label
-    /// itself). Surfaced in the footer so the user can tell which
-    /// plugin is consuming their keystrokes when modals stack.
-    pub fn focused_name(&self) -> &'static str {
-        self.stack
-            .get(self.focused_idx)
-            .map(|(_, c)| c.name())
-            .unwrap_or("")
+    /// Name and keys of the focused window: empty on the map, `None`
+    /// while the palette has focus.
+    pub fn focused_window(&self) -> Option<(&'static str, Vec<(&'static str, &'static str)>)> {
+        if self.is_base_focused() {
+            return Some(("", Vec::new()));
+        }
+        let (_, c) = &self.stack[self.focused_idx];
+        (c.placement() == Placement::Window).then(|| (c.name(), c.footer_hints()))
     }
 
     /// Rotate `focused_idx` through all components (including the
@@ -373,7 +371,9 @@ mod tests {
     }
 
     fn focused_tag(c: &Compositor) -> &'static str {
-        c.footer_hints()
+        c.stack[c.focused_idx]
+            .1
+            .footer_hints()
             .first()
             .map(|(k, _)| *k)
             .unwrap_or("<empty>")

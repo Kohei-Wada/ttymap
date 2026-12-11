@@ -92,7 +92,7 @@ pub struct RuntimeConfig {
     /// Configurable from Lua: `ttymap.opt.runtime.sidebar_width = 60`.
     pub sidebar_width: u16,
     /// Show the always-on interactive chrome: the world border and
-    /// footer. Disable with `--no-ui` or
+    /// its help hint. Disable with `--no-ui` or
     /// `ttymap.opt.runtime.show_ui = false` for a borderless map.
     pub show_ui: bool,
 }

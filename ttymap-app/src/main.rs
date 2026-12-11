@@ -45,7 +45,7 @@ struct Cli {
     #[arg(long)]
     source: Option<String>,
 
-    /// Hide UI chrome: world border, footer, info readouts, scale bar, attribution
+    /// Hide UI chrome: world border, info readouts, scale bar, attribution
     #[arg(long)]
     no_ui: bool,
 

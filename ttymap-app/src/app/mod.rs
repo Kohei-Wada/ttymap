@@ -362,6 +362,7 @@ impl App {
     /// Deliver a key event to the compositor and apply any resulting
     /// ops. Called from [`Self::handle_input`] for non-Ctrl-C keys.
     fn handle_key_event(&mut self, key: KeyEvent) {
+        self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
         let ops = self.compositor.handle_key(key, &ctx);
         self.apply_ops(ops);
@@ -505,6 +506,7 @@ impl App {
     /// Single per-iteration draw. The `tick` bus event fires from
     /// inside `ui::draw` against the live `MapApi` (see `ui::draw`).
     fn render_into(&mut self, terminal: &mut ratatui::DefaultTerminal) -> io::Result<()> {
+        self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
         let inputs = ui::DrawInputs {
             map_frame: self.map_frame.as_ref(),

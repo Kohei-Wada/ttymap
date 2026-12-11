@@ -60,7 +60,11 @@ pub struct LuaHostShared {
     /// uses `Mutex` for shape-uniformity with the other shared
     /// fields and to keep `LuaHostShared` Sync.
     pub current_frame: Mutex<Option<MapFrame>>,
+    /// Name and keys of the focused window, for `ttymap.help:focused()`.
+    pub focused_window: Mutex<FocusedWindow>,
 }
+
+pub type FocusedWindow = (&'static str, Vec<(&'static str, &'static str)>);
 
 /// One help-cheatsheet row. Surfaced to Lua via
 /// `ttymap.help:palette_entries()` so help.lua can render it without
@@ -86,6 +90,7 @@ impl LuaHostShared {
             keymap_entries: Mutex::new(Vec::new()),
             help_entries: Mutex::new(Vec::new()),
             current_frame: Mutex::new(None),
+            focused_window: Mutex::default(),
         }
     }
 

@@ -128,15 +128,13 @@ pub trait Component {
     /// and `win.close()` if the component should self-remove.
     fn poll(&mut self, _win: &mut Window) {}
 
-    /// Footer hints shown while this component is on top.
+    /// Keys of this component and what they do, for the help.
     fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
         Vec::new()
     }
 
-    /// Short user-facing label shown in the footer when this
-    /// component is focused — e.g. `"wiki"`, `"aircraft"`. Defaults
-    /// to empty so the bottom layer (or any unlabelled component)
-    /// renders no chrome. Plugins return a fixed string token.
+    /// Short user-facing label — e.g. `"wiki"`, `"aircraft"`: the
+    /// title of its window and its heading in the help.
     fn name(&self) -> &'static str {
         ""
     }

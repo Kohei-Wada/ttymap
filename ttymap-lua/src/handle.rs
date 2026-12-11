@@ -20,6 +20,7 @@ use crate::host::{LuaHostHandles, LuaHostShared};
 use crate::tick::TickRegistry;
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_tui::compositor::Compositor;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
 
 /// Runtime-held part of the Lua subsystem (built by
@@ -92,6 +93,16 @@ impl LuaHandle {
         self.shared.set_attribution(attribution);
     }
 
+    /// Mirror the focused window for `ttymap.help:focused()`. The
+    /// palette leaves it as it was.
+    pub fn sync_focus(&self, compositor: &Compositor) {
+        if let Some(focused) = compositor.focused_window()
+            && let Ok(mut slot) = self.shared.focused_window.lock()
+        {
+            *slot = focused;
+        }
+    }
+
     /// Refresh the per-plugin `center` / `zoom` mirror cells that
     /// `ttymap.map:center()` / `:zoom()` Lua accessors read from.
     /// Called once per tick from App's housekeeping pass.
@@ -104,5 +115,100 @@ impl LuaHandle {
                 *cell = zoom;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyEvent;
+    use ttymap_tui::compositor::{
+        Component, Placement,
+        window::{RenderWindow, Window},
+    };
+
+    struct Fake(&'static str, Placement);
+
+    impl Component for Fake {
+        fn handle_key(&mut self, _: KeyEvent, _: &mut Window) {}
+        fn render(&self, _: &mut RenderWindow) {}
+        fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
+            vec![("q", "close")]
+        }
+        fn name(&self) -> &'static str {
+            self.0
+        }
+        fn placement(&self) -> Placement {
+            self.1
+        }
+    }
+
+    /// What `ttymap.help:focused()` gives after each step.
+    struct Help(LuaHandle, mlua::Lua);
+
+    impl Help {
+        fn new() -> Self {
+            let shared = LuaHostShared::empty();
+            let ops = ttymap_tui::compositor::op::new_ops_buffer();
+            let ticks = Rc::new(TickRegistry::default());
+            let lua = crate::new_lua();
+            crate::api::install(
+                &lua,
+                shared.clone(),
+                ops.clone(),
+                Rc::new(ttymap_shared::event::EventBus::default()),
+                ticks.clone(),
+                crate::new_lua_registry(),
+                None,
+            )
+            .expect("install ttymap");
+            Self(LuaHandle::new(ticks, Vec::new(), ops, shared), lua)
+        }
+
+        fn focused(&self, compositor: &Compositor) -> String {
+            self.0.sync_focus(compositor);
+            self.1
+                .load(
+                    r#"
+                    local f = ttymap.help:focused()
+                    local out = f.name
+                    for _, k in ipairs(f.keys) do out = out .. "|" .. k.key .. "=" .. k.label end
+                    return out
+                    "#,
+                )
+                .eval()
+                .expect("focused")
+        }
+    }
+
+    fn with_card() -> Compositor {
+        let mut c = Compositor::new();
+        c.push(Box::new(Fake("base", Placement::Floating)));
+        c.push(Box::new(Fake("wiki", Placement::Window)));
+        c
+    }
+
+    #[test]
+    fn focused_reports_the_card() {
+        assert_eq!(Help::new().focused(&with_card()), "wiki|q=close");
+    }
+
+    #[test]
+    fn focused_is_empty_on_the_map() {
+        let help = Help::new();
+        let mut c = with_card();
+        help.focused(&c);
+        c.cycle(true);
+        assert!(c.is_base_focused());
+        assert_eq!(help.focused(&c), "");
+    }
+
+    #[test]
+    fn focused_keeps_its_value_under_the_palette() {
+        let help = Help::new();
+        let mut c = with_card();
+        help.focused(&c);
+        c.push(Box::new(Fake("palette", Placement::Floating)));
+        assert_eq!(help.focused(&c), "wiki|q=close");
     }
 }
