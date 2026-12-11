@@ -12,6 +12,10 @@ pub struct ColorPalette {
     // shared (used by both map renderer and UI chrome)
     pub accent: u8,
     pub accent_alt: u8,
+    /// The focused border and the selected row.
+    pub focus: u8,
+    /// Windows mark text by weight and underline, not by the accents.
+    pub quiet_text: bool,
     pub fg: u8,
     pub muted: u8,
     // natural
@@ -86,9 +90,11 @@ pub(crate) fn hex2rgb(color: &str) -> [u8; 3] {
 }
 
 pub const DARK: ColorPalette = ColorPalette {
-    background: 16,            // #000
-    accent: 226,               // Yellow (#ff0)
-    accent_alt: 14,            // Cyan
+    background: 16, // #000
+    accent: 226,    // Yellow (#ff0)
+    accent_alt: 14, // Cyan
+    focus: 81,      // light blue (#5fd7ff)
+    quiet_text: true,
     fg: 231,                   // White
     muted: 242,                // DarkGray
     water: 69,                 // #5f87ff
@@ -133,9 +139,11 @@ pub const DARK: ColorPalette = ColorPalette {
 
 /// Bright theme — white background, dark foreground colors.
 pub const BRIGHT: ColorPalette = ColorPalette {
-    background: 231,           // white
-    accent: 25,                // dark blue (#005faf)
-    accent_alt: 160,           // dark red (#d70000) — pops against accent blue
+    background: 231, // white
+    accent: 25,      // dark blue (#005faf)
+    accent_alt: 160, // dark red (#d70000) — pops against accent blue
+    focus: 25,       // same as accent
+    quiet_text: false,
     fg: 16,                    // black
     muted: 245,                // mid gray
     water: 69,                 // #5f87ff (same as dark)

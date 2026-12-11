@@ -2,10 +2,10 @@
 //! compositor stack by `ttymap.api.card.open(spec)` (A3).
 //!
 //! Spec table fields (all optional):
-//! - `name = "..."` — display label shown in the focused-footer chip
+//! - `name = "..."` — title of the window, and its heading in the help
 //! - `render = function() return lines end` — panel body
 //! - `handle_key = function(key) return action end` — focused keys
-//! - `footer_hints = { {key, label}, ... }` — focused footer hints
+//! - `footer_hints = { {key, label}, ... }` — its keys, for the help
 //! - `place = "left" | "right" | "center"` — where the window sits;
 //!   `ttymap.opt.windows[name]` in init.lua overrides it
 //!

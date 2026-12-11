@@ -127,7 +127,7 @@ local function tick_cost_line()
     local stats = ttymap.api.frame.tick_stats()
     local total = stats.total.avg_ms
     if total <= stats.budget_ms then
-        return string.format(" lua: %.1f ms ", total), "accent"
+        return string.format(" lua: %.1f ms ", total), "body"
     end
     local worst
     for _, sub in ipairs(stats.subscribers) do
@@ -178,7 +178,7 @@ ttymap.api.frame.on_tick(function(map)
     --   row  9     relation  (distance from user's home)
     --   row  11    cost      (Lua tick time, slowest plugin when over budget)
     map:text_anchored("top-right", 0,
-        string.format(" center: %.3f, %.3f ", lat, lon), "accent")
+        string.format(" center: %.3f, %.3f ", lat, lon), "body")
 
     local clon, clat = map:cursor()
     local cursor_line
@@ -187,10 +187,10 @@ ttymap.api.frame.on_tick(function(map)
     else
         cursor_line = " cursor: unknown "
     end
-    map:text_anchored("top-right", 1, cursor_line, "accent")
+    map:text_anchored("top-right", 1, cursor_line, "body")
 
     map:text_anchored("top-right", 2,
-        string.format(" zoom: %.1f ", zoom), "accent")
+        string.format(" zoom: %.1f ", zoom), "body")
 
     local speed_line
     if state.bearing then
@@ -199,14 +199,14 @@ ttymap.api.frame.on_tick(function(map)
     else
         speed_line = string.format(" speed: %s ", format_speed(state.speed_mps))
     end
-    map:text_anchored("top-right", 4, speed_line, "accent")
+    map:text_anchored("top-right", 4, speed_line, "body")
 
     map:text_anchored("top-right", 6,
-        string.format(" solar: %s ", solar_time(lon)), "accent")
+        string.format(" solar: %s ", solar_time(lon)), "body")
 
     local place = state.place_name or "unknown"
     map:text_anchored("top-right", 7,
-        " place: " .. place .. " ", "accent")
+        " place: " .. place .. " ", "body")
 
     -- "from here" — distance from the user's IP-located home to the
     -- current centre. `loc.cached()` returns nil until the initial
@@ -219,7 +219,7 @@ ttymap.api.frame.on_tick(function(map)
     else
         from_here_line = " from here: unknown "
     end
-    map:text_anchored("top-right", 9, from_here_line, "accent")
+    map:text_anchored("top-right", 9, from_here_line, "body")
 
     map:text_anchored("top-right", 11, tick_cost_line())
 end)

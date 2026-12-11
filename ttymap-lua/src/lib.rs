@@ -72,11 +72,10 @@ pub struct LuaSubsystem {
     /// `CommandSeed` snapshot). Lua-side `RegistryRemoveHandle:remove()`
     /// mutably borrow it to drop entries.
     pub registry: LuaRegistryHandle,
-    /// `[<key> <label>]` footer hints harvested from the registry's
+    /// `(key, label)` hints harvested from the registry's
     /// palette entries at startup. Static for the program lifetime —
     /// adding / removing entries at runtime does not refresh this
-    /// list (footer redraw avoidance trade-off; trivial to revisit
-    /// if dynamic registration becomes a use case).
+    /// list.
     pub footer_hints: Vec<(&'static str, &'static str)>,
 }
 
@@ -208,11 +207,9 @@ pub fn build_subsystem(defaults: Config) -> (LuaSubsystem, Config, KeybindingOve
     // Live data — runtime keymap overrides surface here.
     shared.set_keymap_entries(keymap.help_entries());
 
-    // Harvest BaseLayer's footer hints from the registry's palette
+    // Harvest BaseLayer's hints from the registry's palette
     // entries. Snapshot at startup — we don't refresh on runtime
-    // remove. The footer slot is `[<key> <label>]`, built directly
-    // from each entry's keybinding and label. No keybinding ⇒ no
-    // footer slot.
+    // remove. No keybinding ⇒ no hint.
     let footer_hints: Vec<(&'static str, &'static str)> = registry
         .borrow()
         .palette_entries()
@@ -673,6 +670,86 @@ mod tests {
             .eval()
             .expect("require ttymap.fmt should succeed");
         assert_eq!(out, "1.5km");
+    }
+
+    /// The text help shows, one line per row.
+    fn help_lines(focused: &str) -> Vec<String> {
+        runtimepath::ensure_runtime_path_for_tests();
+        let (lua, ..) = run_in_fresh_vm(
+            r#"
+            ttymap.version = "9.9"
+            local function rows(...)
+                local list = {}
+                for _, r in ipairs({ ... }) do
+                    list[#list + 1] = { key = r[1], label = r[2] }
+                end
+                return list
+            end
+            ttymap.api.card.open = function(spec)
+                spec_render = spec.render
+                return { close = function() end }
+            end
+            ttymap.register_keybind = function(_, fn) toggle = fn end
+            ttymap.help = {
+                focused = function() return focused end,
+                keymap_entries = function() return rows({ "h", "Pan left" }) end,
+                palette_entries = function() return rows({ "i", "Toggle wiki" }) end,
+            }
+            require "plugin.help"
+            "#,
+        );
+        lua.load(format!("focused = {focused}\ntoggle()"))
+            .exec()
+            .expect("open help");
+        // What has focus later does not matter.
+        let lines: Vec<String> = lua
+            .load(
+                r#"
+                focused = { name = "help", keys = { { key = "x", label = "later" } } }
+                local out = {}
+                for _, line in ipairs(spec_render()) do
+                    local text = ""
+                    for _, span in ipairs(line) do text = text .. span.text end
+                    out[#out + 1] = text
+                end
+                return out
+                "#,
+            )
+            .eval()
+            .expect("render help");
+        lines
+            .iter()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+
+    #[test]
+    fn help_starts_with_the_keys_of_the_focused_window() {
+        let lines = help_lines(
+            r#"{ name = "wiki", keys = {
+                { key = "↑↓", label = "select" }, { key = "q", label = "close" } } }"#,
+        );
+        assert_eq!(lines[..5], ["wiki", "↑↓ select", "q close", "", "windows"]);
+    }
+
+    #[test]
+    fn help_on_the_map_starts_with_the_windows() {
+        let lines = help_lines(r#"{ name = "", keys = {} }"#);
+        assert_eq!(
+            lines[..9],
+            [
+                "windows",
+                "Tab/S-Tab Cycle focus",
+                ": Command palette",
+                "i Toggle wiki",
+                "",
+                "map",
+                "h Pan left",
+                "gg Zoom to world",
+                "Drag / Scroll Pan / zoom (mouse)",
+            ]
+        );
+        assert_eq!(lines[10], "ttymap v9.9");
     }
 
     /// The rows a 40x12 map shows after `messages` were notified.

@@ -78,7 +78,7 @@ ttymap-lua/src/
     config.rs      ttymap.config (currently empty userdata; endpoint
                                    config moved to per-plugin Lua libs
                                    at runtime/lua/ttymap/<name>.lua)
-    help.rs        ttymap.help   :keymap_entries / :palette_entries
+    help.rs        ttymap.help   :focused / :keymap_entries / :palette_entries
     log.rs         ttymap.log    :info / :warn / :error
     tile.rs        ttymap.tile   :attribution
     storage.rs     ttymap.storage :open(ns) -> Store userdata
@@ -156,7 +156,7 @@ userdatas:
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
 | `ttymap.tile`    | `:attribution()`                                                                               |
 | `ttymap.config`  | (currently empty userdata)                                                                     |
-| `ttymap.help`    | `:keymap_entries()`, `:palette_entries()`                                                      |
+| `ttymap.help`    | `:focused()`, `:keymap_entries()`, `:palette_entries()`                                        |
 | `ttymap.log`     | `:info(msg)`, `:warn(msg)`, `:error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `:open(namespace)` → `Store`; `Store:get(key, default)`, `:set(key, v)`, `:delete(key)`        |
 
@@ -276,7 +276,8 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 `zoom`, `area_width`, `cursor`. Each `on_tick`
 callback receives this table. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
-else is under them. **All drawing for non-window plugins
+else is under them. Colors are `"body"`, `"accent"` (the default),
+`"accent_alt"`, `"muted"`, `"road"` or an xterm-256 index. **All drawing for non-window plugins
 happens here.**
 
 ## Single shared Lua state
@@ -710,14 +711,12 @@ ttymap.register_palette_command({
 Plugin and lib names are shared by everything that is loaded, so pick ones
 that are unlikely to collide. Tag releases, so users can pin them.
 
-## Footer hints
+## Keys in the help
 
-`BaseLayer::footer_hints` shows core keymap shortcuts (`hjkl/a/z/:/q`)
-plus a dynamically-derived list of plugin keybinds harvested from
-`Registrar.palette_entries` at startup. Disabling or rebinding a
-plugin updates the footer for free. **No plugin name is hardcoded in
-`compositor/base.rs`.**
+The help lists the keys of the window that had focus when it opened, then
+the palette entries that have a `hint`, then the map keys. The bottom border
+of the map shows the entry for `?`. **The core names no plugin.**
 
-Per-window footer hints live inline in the
+A window's keys live inline in the
 `ttymap.api.card.open(spec)` spec via
 `footer_hints = { {key, label}, ... }`.

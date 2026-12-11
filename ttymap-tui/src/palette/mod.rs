@@ -201,14 +201,6 @@ impl Component for PaletteComponent {
         }
         self.provider.poll();
     }
-
-    fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-        vec![("↑↓", "select"), ("Enter", "run"), ("Esc", "cancel")]
-    }
-
-    fn name(&self) -> &'static str {
-        "palette"
-    }
 }
 
 /// Install the palette as a built-in. Unlike a plugin's `register`,

@@ -60,6 +60,7 @@
 //! ttymap.config (currently empty — endpoint config lives in plugin
 //!                Lua libs at runtime/lua/ttymap/<name>.lua, not here)
 //! ttymap.help   :keymap_entries() -> list   built-in keymap rows for help
+//! ttymap.help   :focused() -> table         name and keys of the focused window
 //! ttymap.help   :palette_entries() -> list  per-plugin metadata for help
 //! ttymap.version                            workspace version string (e.g. "0.2.0")
 //! ttymap.data_dir                           per-user data directory (string),

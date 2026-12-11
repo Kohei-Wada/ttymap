@@ -1,9 +1,10 @@
 -- help — keybinding cheatsheet shown as a centred popup.
 --
--- Modal: any key closes it. The cheatsheet is built lazily at
--- render time from `ttymap.help:keymap_entries()` (live keymap
--- actions) and `ttymap.help:palette_entries()` (sibling plugins'
--- palette hints), so registration order doesn't matter.
+-- Starts with the keys of the window that had focus when it opened.
+-- The rest is built lazily at render time from
+-- `ttymap.help:palette_entries()` (sibling plugins' palette hints) and
+-- `ttymap.help:keymap_entries()` (live keymap actions), so
+-- registration order doesn't matter.
 --
 -- Pure-action plugin: no `on_tick` (static cheatsheet, no async
 -- work, no map paint). Just a palette command + keybind that open
@@ -19,8 +20,8 @@ local w = nil  -- popup handle while open; nil while closed
 -- Pad `s` on the right with spaces so column-aligned cheatsheet
 -- rows line up under each other.
 local function lpad_right(s, width)
-    if #s >= width then return s end
-    return s .. string.rep(" ", width - #s)
+    local n = utf8.len(s) or #s
+    return s .. string.rep(" ", width - n)
 end
 
 local function text_line(t)
@@ -46,34 +47,46 @@ local function key_line(key, label)
     }
 end
 
+local function head_line(t)
+    return { { text = " " .. t, style = "accent" } }
+end
+
+-- The window that had focus when help opened.
+local focused = { name = "", keys = {} }
+
 local function build_lines()
-    local lines = {
-        { { text = " ttymap v" .. ttymap.version, style = "accent" } },
-        blank_line(),
-        text_line(" Terminal-native scriptable globe — Mapbox vector"),
-        text_line(" tiles as Unicode Braille, with a Lua plugin"),
-        text_line(" runtime for live data overlays and camera tours."),
-        text_line(" Inspired by and built on ideas from mapscii:"),
-        url_line(URL_MAPSCII),
-        blank_line(),
-    }
+    local lines = {}
+    local function add(line) table.insert(lines, line) end
 
-    for _, entry in ipairs(ttymap.help:keymap_entries()) do
-        table.insert(lines, key_line(entry.key, entry.label))
+    if #focused.keys > 0 then
+        add(head_line(focused.name))
+        for _, entry in ipairs(focused.keys) do
+            add(key_line(entry.key, entry.label))
+        end
+        add(blank_line())
     end
 
-    table.insert(lines, blank_line())
-    table.insert(lines, key_line("gg", "Zoom to world"))
-    table.insert(lines, key_line("Tab/S-Tab", "Cycle focus"))
-    table.insert(lines, key_line(":", "Command palette"))
+    add(head_line("windows"))
+    add(key_line("Tab/S-Tab", "Cycle focus"))
+    add(key_line(":", "Command palette"))
     for _, entry in ipairs(ttymap.help:palette_entries()) do
-        table.insert(lines, key_line(entry.key, entry.label))
+        add(key_line(entry.key, entry.label))
     end
-    table.insert(lines, blank_line())
-    table.insert(lines, key_line("Drag / Scroll", "Pan / zoom (mouse)"))
-    table.insert(lines, blank_line())
-    table.insert(lines, text_line(" Bug reports and pull requests welcome:"))
-    table.insert(lines, url_line(URL_HOME))
+    add(blank_line())
+
+    add(head_line("map"))
+    for _, entry in ipairs(ttymap.help:keymap_entries()) do
+        add(key_line(entry.key, entry.label))
+    end
+    add(key_line("gg", "Zoom to world"))
+    add(key_line("Drag / Scroll", "Pan / zoom (mouse)"))
+    add(blank_line())
+
+    add(head_line("ttymap v" .. ttymap.version))
+    add(text_line(" Inspired by and built on ideas from mapscii:"))
+    add(url_line(URL_MAPSCII))
+    add(text_line(" Bug reports and pull requests welcome:"))
+    add(url_line(URL_HOME))
 
     return lines
 end
@@ -87,6 +100,7 @@ end
 
 local function open()
     if w then return end
+    focused = ttymap.help:focused()
     w = ttymap.api.card.open({
         name = "help",
         place = "center",

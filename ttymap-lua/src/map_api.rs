@@ -191,6 +191,11 @@ impl<'a> MapApi<'a> {
         color_to_xterm(self.theme.muted_color)
     }
 
+    /// The theme's text colour as an xterm-256 index.
+    pub fn body_color_xterm(&self) -> u8 {
+        color_to_xterm(self.theme.fg)
+    }
+
     // ── Drawing primitives ──────────────────────────────────────────
 
     /// Plot a single-cell glyph at the given world coordinate. No-op

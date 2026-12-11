@@ -50,8 +50,7 @@ pub struct Activation {
 ///
 /// `hint` is the keybind string the entry is also bound to (e.g.
 /// `"w"`); empty string when the entry is palette-only. Used by the
-/// help cheatsheet and the footer-hint slot to surface the binding
-/// alongside the label.
+/// help cheatsheet to surface the binding alongside the label.
 ///
 /// `Clone` is a cheap `Rc` bump on `spawn` plus two `String` clones,
 /// taken when a [`PaletteIndex`] hands a snapshot to the palette.
