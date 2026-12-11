@@ -418,6 +418,10 @@ the searcher logic — it only owns the `ttymap.runtime_path`
 primitive (used to extend `package.path` for every layer).
 `package.path` carries `<layer>/lua/` only.
 
+A plugin may also return a table for other Lua to call. `plugin.bookmark`
+returns `open(name)`: it goes to a bookmark at once, at its saved zoom, or
+notifies that there is none with that name.
+
 ### `lua/plugin/` vs `lua/ttymap/`
 
 - `<layer>/lua/plugin/<name>.lua` or
@@ -479,6 +483,11 @@ User init.lua can then:
   `register_palette_command` / `register_keybind` / `on_event` to
   drop registrations later
 
+After that Rust runs the `ttymap -c <LUA>` chunk, if there is one, and only
+then reads `ttymap.opt` back. Unlike the files above, an error in it ends
+ttymap. Map moves and other queued effects of all of them are applied when
+the event loop starts.
+
 The user chooses among the fetched plugins by declaring ttymap's
 repository (see [configuration.md](configuration.md#choosing-plugins)).
 Disabling a shipped one is intentionally not part of this flow (it has
@@ -497,7 +506,7 @@ To replace the bundled defaults wholesale (e.g. fork the plugin set),
 set `$TTYMAP_RUNTIME` to your own runtime layer with its own
 `init.lua`.
 
-Errors at any layer are logged + recovered; the host keeps booting.
+Errors in any `init.lua` are logged + recovered; the host keeps booting.
 
 ## Bundled plugins
 

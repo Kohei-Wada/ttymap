@@ -1,4 +1,4 @@
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use ttymap_app::app::App;
 use ttymap_app::app::frame_timer::FrameTimer;
 use ttymap_cli::Command as Subcommand;
@@ -37,6 +37,11 @@ struct Cli {
     #[arg(long, short)]
     zoom: Option<f64>,
 
+    /// Run Lua after init.lua, for example
+    /// 'require("plugin.bookmark").open("home")'
+    #[arg(short = 'c', value_name = "LUA", allow_hyphen_values = true)]
+    startup: Option<String>,
+
     /// Style preset (dark, bright)
     #[arg(long)]
     style: Option<String>,
@@ -65,6 +70,15 @@ struct Cli {
 
 fn main() {
     let cli = Cli::parse();
+
+    if cli.command.is_some() && cli.startup.is_some() {
+        Cli::command()
+            .error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "-c cannot be used with a subcommand",
+            )
+            .exit();
+    }
 
     // Engine-worker is the headless subprocess role. It owns tile
     // cache + render thread + MapState; it doesn't load Lua and
@@ -148,7 +162,13 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     // via `set_attribution` so `ttymap.tile:attribution()` returns
     // the live value.
     let (lua_subsystem, mut config, _keymap_overrides, keymap) =
-        ttymap_lua::build_subsystem(defaults);
+        match ttymap_lua::build_subsystem(defaults, cli.startup.as_deref()) {
+            Ok(built) => built,
+            Err(e) => {
+                eprintln!("ttymap: -c: {e}");
+                std::process::exit(1);
+            }
+        };
 
     if let Some(v) = cli.lat {
         config.engine.map.lat = Some(v);
