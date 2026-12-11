@@ -3,7 +3,11 @@
 //!
 //! Spec table fields (all optional):
 //! - `name = "..."` — title of the window, and its heading in the help
-//! - `render = function() return lines end` — panel body
+//! - `render = function(width) return lines end` — panel body; `width` is
+//!   the columns a line may take before it wraps
+//! - `items = function(width) return items end` — the body as a list
+//! - `selected = function() return i, last end` — the selected item, and
+//!   optionally the last one to show along with it
 //! - `handle_key = function(key) return action end` — focused keys
 //! - `footer_hints = { {key, label}, ... }` — its keys, for the help
 //! - `place = "left" | "right" | "center"` — where the window sits;
@@ -177,8 +181,8 @@ impl LuaCardComponent {
     /// Supported per-line shapes:
     /// - **string** → single Body span: `"hello"`
     /// - **array of `{text, style}` records** — multi-span line.
-    fn render_lines(&self) -> Vec<Spans> {
-        match self.handle.try_call::<_, Vec<mlua::Value>>("render", ()) {
+    fn render_lines(&self, width: u16) -> Vec<Spans> {
+        match self.handle.try_call::<_, Vec<mlua::Value>>("render", width) {
             CallOutcome::Ok(raw) => raw.into_iter().map(parse_line_value).collect(),
             CallOutcome::Missing | CallOutcome::Errored => Vec::new(),
         }
@@ -189,8 +193,8 @@ impl LuaCardComponent {
     /// item like quake's "M5.7 Tokyo / 2h ago" comes back as a
     /// `Vec<Vec<Span>>` of length 2. Empty list on missing /
     /// errored / non-function spec field.
-    fn render_items(&self) -> Vec<Vec<Spans>> {
-        match self.handle.try_call::<_, Vec<mlua::Value>>("items", ()) {
+    fn render_items(&self, width: u16) -> Vec<Vec<Spans>> {
+        match self.handle.try_call::<_, Vec<mlua::Value>>("items", width) {
             CallOutcome::Ok(raw) => raw.into_iter().map(parse_item_value).collect(),
             CallOutcome::Missing | CallOutcome::Errored => Vec::new(),
         }
@@ -198,33 +202,35 @@ impl LuaCardComponent {
 
     /// Ask Lua what to show: `items()`, or `render()` when there are
     /// no items.
-    fn ask_content(&self) -> Content {
+    fn ask_content(&self, width: u16) -> Content {
         if self.has_items {
-            let items = self.render_items();
+            let items = self.render_items(width);
             if !items.is_empty() {
                 return Content::List(items);
             }
         }
         Content::Text(if self.has_render {
-            self.render_lines()
+            self.render_lines(width)
         } else {
             Vec::new()
         })
     }
 
-    /// Read the current `selected()` index from the spec. Lua side
-    /// is 1-based; we convert to ratatui's 0-based here. Out-of-
-    /// range or non-numeric values become `None` (no selection).
-    fn selected_index(&self, item_count: usize) -> Option<usize> {
-        match self.handle.try_call::<_, mlua::Value>("selected", ()) {
-            CallOutcome::Ok(mlua::Value::Integer(i)) => {
-                if i < 1 {
-                    return None;
-                }
-                let zero = (i - 1) as usize;
-                (zero < item_count).then_some(zero)
-            }
-            _ => None,
+    /// Read `selected()` from the spec: the selected item and the last
+    /// one to show along with it. Lua side is 1-based; we convert to
+    /// ratatui's 0-based here. Out-of-range or non-numeric values
+    /// become `None`.
+    fn selected_index(&self, item_count: usize) -> (Option<usize>, Option<usize>) {
+        let index = |value: mlua::Value| {
+            let zero = usize::try_from(value.as_integer()?.checked_sub(1)?).ok()?;
+            (zero < item_count).then_some(zero)
+        };
+        match self
+            .handle
+            .try_call::<_, (mlua::Value, mlua::Value)>("selected", ())
+        {
+            CallOutcome::Ok((selected, last)) => (index(selected), index(last)),
+            _ => (None, None),
         }
     }
 
@@ -351,13 +357,17 @@ impl LuaCardComponent {
             .collect();
 
         let total = raw_items.len();
-        let selected = self.selected_index(total);
+        let (selected, last) = self.selected_index(total);
 
         // Update the persistent state. ratatui's `render` mutates
         // `state.offset` to keep `state.selected()` in view; we
         // hand it a `&mut` view of the cell-stored state.
         let mut state = self.list_state.borrow_mut();
         state.select(selected);
+        if let Some(last) = last {
+            let heights = list_items[..=last].iter().rev().map(ListItem::height);
+            *state.offset_mut() = state.offset().max(first_shown(heights, inner.height));
+        }
 
         let list = List::new(list_items)
             .style(body)
@@ -451,7 +461,10 @@ impl Component for LuaCardComponent {
         // without computing layout itself.
         self.last_inner_height.set(inner.height);
 
-        let content = self.content.take().unwrap_or_else(|| self.ask_content());
+        let content = self
+            .content
+            .take()
+            .unwrap_or_else(|| self.ask_content(inner.width));
         match content {
             Content::List(items) => self.render_list(win, area, inner, &items),
             Content::Text(lines) => self.render_paragraph(win, area, inner, &lines),
@@ -462,8 +475,8 @@ impl Component for LuaCardComponent {
         if !self.has_render && !self.has_items {
             return None;
         }
-        let content = self.ask_content();
         let inner = width.saturating_sub(2);
+        let content = self.ask_content(inner);
         let lines: usize = match &content {
             Content::List(items) => items.iter().flatten().map(|l| wrapped(l, inner)).sum(),
             Content::Text(lines) => lines.iter().map(|l| wrapped(l, inner)).sum(),
@@ -575,6 +588,21 @@ fn wrap_styled_line(spans: &[(String, StyleKind)], max_width: u16) -> Vec<Spans>
     out.rows
 }
 
+/// Index of the first of the items that fit in `rows`, given the heights
+/// of all of them from the last one up.
+fn first_shown(heights: impl ExactSizeIterator<Item = usize>, rows: u16) -> usize {
+    let mut room = usize::from(rows);
+    let count = heights.len();
+    let fit = heights
+        .take_while(|&h| {
+            let fits = h <= room;
+            room = room.saturating_sub(h);
+            fits
+        })
+        .count();
+    count - fit.max(1)
+}
+
 /// Rows `spans` takes at `max_width`.
 fn wrapped(spans: &[(String, StyleKind)], max_width: u16) -> usize {
     wrap_styled_line(spans, max_width).len()
@@ -644,7 +672,7 @@ mod tests {
             }"#,
             "demo",
         );
-        let lines = c.render_lines();
+        let lines = c.render_lines(80);
         let texts: Vec<&str> = lines.iter().map(|spans| spans[0].0.as_str()).collect();
         assert_eq!(texts, vec!["alpha", "beta", "gamma"]);
         assert!(lines.iter().all(|spans| spans[0].1 == StyleKind::Body));
@@ -660,13 +688,13 @@ mod tests {
             "broken",
         );
         // Should not panic — error is logged, we get an empty result.
-        assert!(c.render_lines().is_empty());
+        assert!(c.render_lines(80).is_empty());
     }
 
     #[test]
     fn render_lines_recovers_when_field_is_missing() {
         let c = make(r#"return { name = "noop" }"#, "noop");
-        assert!(c.render_lines().is_empty());
+        assert!(c.render_lines(80).is_empty());
     }
 
     /// The place of a card opened with `spec` while
@@ -929,6 +957,93 @@ mod tests {
                 assert!(rows.iter().any(|r| r.contains(&want)), "{field}: {want}");
             }
         }
+    }
+
+    #[test]
+    fn content_is_told_how_wide_it_may_be() {
+        for (place, width) in [("left", 38), ("center", 58)] {
+            for field in ["items", "render"] {
+                let card = make(
+                    &format!(
+                        r#"return {{ place = "{place}", {field} = function(width)
+                            return {{ {{ {{ text = "width " .. width }} }} }}
+                        end }}"#
+                    ),
+                    "demo",
+                );
+                let mut compositor = ttymap_tui::compositor::Compositor::new();
+                compositor.push(Box::new(card));
+                let want = format!("width {width}");
+                let rows = painted(&compositor);
+                assert!(rows.iter().any(|r| r.contains(&want)), "{field}: {want}");
+            }
+        }
+    }
+
+    /// Items shown by a list of thirty in a window of nine rows, as the
+    /// selection goes through `selections`: `(selected, last)`.
+    fn visible(selections: &[(usize, usize)]) -> Vec<(usize, usize)> {
+        use ratatui::{Terminal, backend::TestBackend};
+        use ttymap_tui::theme::{DARK, ThemeId, UiTheme};
+        let lua = mlua::Lua::new();
+        let spec: Table = lua
+            .load(
+                r#"return {
+                    place = "center",
+                    items = function()
+                        local out = {}
+                        for i = 1, 30 do out[i] = { { text = "<" .. i .. ">" } } end
+                        return out
+                    end,
+                    selected = function() return selected, last end,
+                }"#,
+            )
+            .eval()
+            .expect("spec");
+        let card = LuaCardComponent::from_spec(lua.clone(), spec, "demo").expect("from_spec");
+        let mut compositor = ttymap_tui::compositor::Compositor::new();
+        compositor.push(Box::new(card));
+        let theme = UiTheme::from_palette(&DARK);
+        let ctx = ttymap_tui::compositor::Context {
+            theme_id: ThemeId::Dark,
+            cursor: None,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        selections
+            .iter()
+            .map(|&(selected, last)| {
+                lua.globals().set("selected", selected).unwrap();
+                lua.globals().set("last", last).unwrap();
+                terminal
+                    .draw(|f| {
+                        let area = f.area();
+                        ttymap_tui::compositor::render::paint(
+                            &compositor,
+                            f,
+                            area,
+                            0,
+                            40,
+                            &theme,
+                            &ctx,
+                        )
+                    })
+                    .unwrap();
+                let buf = terminal.backend().buffer();
+                let text: String = buf.content().iter().map(|c| c.symbol()).collect();
+                let shown: Vec<usize> = (1..=30)
+                    .filter(|i| text.contains(&format!("<{i}>")))
+                    .collect();
+                (shown[0], *shown.last().unwrap())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_list_shows_up_to_the_last_item_asked_for() {
+        assert_eq!(visible(&[(8, 8), (8, 12)]), [(1, 9), (4, 12)]);
+        assert_eq!(visible(&[(8, 30)]), [(8, 16)], "the selected one stays");
+        assert_eq!(visible(&[(20, 20), (14, 16)]), [(12, 20), (12, 20)]);
+        assert_eq!(visible(&[(1, 99)]), [(1, 9)], "there is no such item");
     }
 
     // ── wrap_styled_line ─────────────────────────────────────────

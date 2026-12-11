@@ -160,9 +160,10 @@ userdatas:
 | `ttymap.log`     | `:info(msg)`, `:warn(msg)`, `:error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `:open(namespace)` → `Store`; `Store:get(key, default)`, `:set(key, v)`, `:delete(key)`        |
 
-Two plain values sit beside them: `ttymap.version` and
-`ttymap.data_dir` (the per-user data directory, `nil` when none could be
-resolved).
+Three plain values sit beside them: `ttymap.version`, `ttymap.data_dir`
+(the per-user data directory) and `ttymap.config_dir` (the per-user runtime
+layer). Both directories are `nil` when none could be resolved. On macOS
+`config_dir` is not where `init.lua` is.
 
 ### Activation surfaces
 
@@ -229,7 +230,10 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   `handle_key`, `footer_hints`. `place` asks for `"left"` (the default),
   `"right"` or `"center"`; the user's `ttymap.opt.windows[<name>]` wins.
   The window is as tall as what `items` / `render` return, each called at
-  most once per frame. A spec with neither draws nothing.
+  most once per frame. A spec with neither draws nothing. Both are passed
+  the width inside the window, in columns: longer lines wrap. `selected`
+  returns the index of the selected item, which stays in view, and
+  optionally that of the last item to show along with it.
 - **`ttymap.api.palette.open(spec) -> OpsCloseHandle`** — push a
   palette-mode component. Spec carries `prompt`, `submit_mode`,
   `filter`, `items`, `execute`, `cancel`, `is_loading`. (No `poll` —
@@ -661,7 +665,8 @@ exists.
 - Files a user edited in a checkout are never overwritten; the operation
   fails for that package instead.
 - `list()` tells what is installed: `{ packages, problems }`, a fresh copy
-  each call. A package has `source` (without credentials), `version`,
+  each call. A package has `id`, `bundled` (true for ttymap's own),
+  `source` (without credentials), `version`,
   `commit`, `checkout`, `plugins` (`name` and `state`: `loaded`, `failed`
   or `waiting`), and a `state`: `waiting`, `working`, `differs` (from the
   lockfile), `ok`, or `failed` with a `message`. `problems` are the `setup`
