@@ -47,6 +47,10 @@ pub(super) struct Camera {
     pub(super) cy: f32,
     /// Where the ground ends, in camera distances.
     pub(super) far: f32,
+    /// Lowest and highest terrain in sight, in metres from the pivot
+    /// (0 on flat ground).
+    pub(super) zlo: f32,
+    pub(super) zhi: f32,
 }
 
 impl Camera {
@@ -71,6 +75,8 @@ impl Camera {
             cos_p: pitch.cos() as f32,
             // So that straight down matches the flat map's scale.
             dist: (back * f * tile_m / geo::tile_size_at(vp.zoom, z)) as f32,
+            zlo: 0.0,
+            zhi: 0.0,
         }
     }
 
@@ -104,8 +110,8 @@ impl Camera {
         if x.abs() - r > d * self.w / 2.0 / self.f {
             return false;
         }
-        let low = (y - r) * self.sin_p;
-        let high = (y + r) * self.sin_p + height;
+        let low = (y - r) * self.sin_p + self.zlo;
+        let high = (y + r) * self.sin_p + height + self.zhi;
         high >= -d * (self.h - self.cy) / self.f && low <= d * self.cy / self.f
     }
 }
@@ -141,6 +147,7 @@ pub(super) fn cross_near(a: [f32; 2], b: [f32; 2], da: f32, db: f32, near: f32) 
 /// Clip a ground ring to what lies ahead of the camera.
 pub(super) fn clip_near(
     cam: &Camera,
+    z: f32,
     ring: impl Iterator<Item = [f32; 2]>,
     out: &mut Vec<[f32; 2]>,
 ) {
@@ -148,7 +155,7 @@ pub(super) fn clip_near(
     let mut first: Option<[f32; 2]> = None;
     let mut prev: Option<[f32; 2]> = None;
     let mut step = |a: [f32; 2], b: [f32; 2]| {
-        let (da, db) = (cam.depth(a[1], 0.0), cam.depth(b[1], 0.0));
+        let (da, db) = (cam.depth(a[1], z), cam.depth(b[1], z));
         if (da < near) != (db < near) {
             out.push(cross_near(a, b, da, db, near));
         }
@@ -215,13 +222,15 @@ fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4]) -> bool {
     let d = |c: &[f32; 2]| cam.depth(c[1], 0.0);
     let near = cam.dist * NEAR;
     let far = cam.dist * cam.far;
-    let skyline = SKYLINE_M * (cam.cos_p + cam.sin_p * up);
+    let skyline = (SKYLINE_M + cam.zhi) * (cam.cos_p + cam.sin_p * up);
     let outside = [
         corners.iter().all(|c| d(c) < near),
         corners.iter().all(|c| d(c) > far),
         corners.iter().all(|c| c[0] > d(c) * side),
         corners.iter().all(|c| c[0] < -d(c) * side),
-        corners.iter().all(|c| c[1] * cam.sin_p > d(c) * up),
+        corners
+            .iter()
+            .all(|c| c[1] * cam.sin_p + cam.zlo > d(c) * up),
         corners
             .iter()
             .all(|c| c[1] * cam.sin_p + skyline < -d(c) * down),
@@ -361,7 +370,7 @@ mod tests {
             [-10.0, y_near + 50.0],
         ];
         let mut out = Vec::new();
-        clip_near(&cam, ring.into_iter(), &mut out);
+        clip_near(&cam, 0.0, ring.into_iter(), &mut out);
         assert_eq!(out.len(), 4, "{out:?}");
         for p in &out {
             assert!(cam.depth(p[1], 0.0) >= near - 1e-2, "{p:?}");
@@ -370,7 +379,7 @@ mod tests {
 
         let behind = ring.map(|[x, y]| [x, y - 100.0]);
         let mut out = Vec::new();
-        clip_near(&cam, behind.into_iter(), &mut out);
+        clip_near(&cam, 0.0, behind.into_iter(), &mut out);
         assert!(out.is_empty(), "{out:?}");
     }
 

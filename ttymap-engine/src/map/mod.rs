@@ -16,6 +16,7 @@ pub mod camera;
 pub mod render;
 pub mod state;
 pub mod styler;
+pub mod terrain;
 pub mod tile;
 
 pub use action::{CameraChange, MapAction};

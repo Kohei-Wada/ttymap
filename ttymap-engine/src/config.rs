@@ -69,6 +69,9 @@ pub struct RenderConfig {
     pub language: String,
     /// The user's own colors, over those of `style`.
     pub colors: ColorOverrides,
+    /// Raise the 3D view's ground to real elevation (fetches AWS
+    /// Terrain Tiles). Off draws the 3D view on flat ground.
+    pub terrain: bool,
 }
 
 impl Default for RenderConfig {
@@ -77,6 +80,7 @@ impl Default for RenderConfig {
             style: "dark".to_string(),
             language: "en".to_string(),
             colors: ColorOverrides::default(),
+            terrain: true,
         }
     }
 }

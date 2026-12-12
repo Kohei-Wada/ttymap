@@ -28,10 +28,11 @@ ttymap.opt.map.max_zoom  = 18.0       -- Upper bound on user zoom.
 ttymap.opt.map.zoom_step = 0.2        -- Per-keypress zoom delta (`+` / `-`).
 
 ------------------------------------------------------------
--- ttymap.opt.render — visual theme + label language.
+-- ttymap.opt.render — visual theme, label language, 3D terrain.
 ------------------------------------------------------------
 ttymap.opt.render.style    = "dark"   -- "dark" | "bright"
 ttymap.opt.render.language = "en"     -- MVT label tag suffix, e.g. "en", "ja", "de"
+ttymap.opt.render.terrain  = true     -- Mountains and valleys in the 3D view (AWS Terrain Tiles); false = flat ground
 
 ------------------------------------------------------------
 -- ttymap.opt.colors — colors over those of the style, by name. None

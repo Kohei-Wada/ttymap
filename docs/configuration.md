@@ -69,7 +69,7 @@ Top-level namespaces:
 | Namespace | What it controls |
 |---|---|
 | `ttymap.opt.map` | initial lat/lon/zoom + zoom envelope |
-| `ttymap.opt.render` | style preset, label language |
+| `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain) |
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | LRU size, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
@@ -152,6 +152,12 @@ The 3D view draws no borders, tunnels, or names of shops and roads, so
 | `wood` | woods |
 | `building` | buildings; in the 3D view the tones of low and mid-rise buildings and the edges of all |
 | `building_tall` | tall buildings in the 3D view |
+| `terrain_low` | 3D terrain dots near sea level |
+| `terrain_mid` | 3D terrain dots around 1300 m |
+| `terrain_high` | 3D terrain dots around 2000 m |
+| `terrain_rock` | 3D terrain dots around 3100 m |
+| `terrain_snow` | 3D terrain dots from 3500 m up |
+| `terrain_ridge` | outlines of big ridges in the 3D view |
 | `road_motorway` | motorways and their tunnels |
 | `road_main` | trunk and other main roads, their tunnels |
 | `road_street` | streets |
@@ -165,6 +171,28 @@ The 3D view draws no borders, tunnels, or names of shops and roads, so
 | `label_poi` | names of shops, sights and the like |
 | `label_station` | names of stations |
 | `label_road` | names of roads |
+
+## Terrain
+
+The 3D view raises the ground to its real elevation, so mountains and
+valleys stand up and roads, rivers and buildings follow them. Slopes
+turned away from the light get dots colored by elevation, and big ridges
+get an outline. In flat or gently hilly cities the dots thin out, so a
+city looks much like it does without terrain.
+
+The elevation comes from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/),
+fetched as the 3D view needs them and cached with the map tiles (inside
+`ttymap.opt.cache.disk_mb`). While terrain is drawn, the attribution line
+credits them; the full list of sources is in
+[3d-view.md](3d-view.md#terrain-data-and-attribution).
+
+To draw the 3D view on flat ground and fetch no elevation:
+
+```lua
+ttymap.opt.render.terrain = false
+```
+
+The option is read at startup. The flat map is the same either way.
 
 ## Windows
 
