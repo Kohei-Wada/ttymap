@@ -2,7 +2,7 @@
 //! scene; a frame projects the scenes through a perspective camera.
 
 mod camera;
-pub(crate) use self::camera::tile_zoom;
+pub(crate) use self::camera::{stand_back, tile_zoom};
 #[cfg(test)]
 mod golden_tests;
 mod labels;
@@ -15,9 +15,9 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use self::camera::{Camera, FAR, NEAR, NEAR_BUILDING, Placement, clip_near, tile_meters, visible};
+use self::camera::{Camera, NEAR, NEAR_BUILDING, Placement, clip_near, tile_meters, visible};
 use self::layers::{Edge, Layers, STIPPLE};
-use self::look::{CORNER_GAP, Ink, ink, look, way_color};
+use self::look::{CORNER_GAP, Colors, look};
 use self::scene::{Building, Ground, Scene, WAYS, Way};
 use super::frame::MapFrame;
 use super::renderer::Renderer;
@@ -29,6 +29,9 @@ use crate::map::{View3d, Viewport};
 /// Depths, in camera distances, over which building faces thin out.
 const FADE_FROM: f32 = 1.0;
 const FADE_TO: f32 = 2.6;
+/// Dots across under which a building past `FADE_FROM` that shows no
+/// edge or dither is drawn as a box: it only hides what is behind it.
+const SPECK: f32 = 4.0;
 const KEPT_SCENES: usize = 64;
 
 /// A building corner projected at its top and its base.
@@ -120,23 +123,22 @@ impl View3dRenderer {
             scenes.push((scene, place));
         }
 
-        let theme = renderer.styler().theme();
-        let ink = ink(theme);
+        let colors = Colors::new(renderer.styler().palette());
         self.layers.reset(width, height);
         self.edges.clear();
         self.heights = z == 14;
         self.next_id = 1;
         // The ground ends where the buildings do.
-        let end = cam.h / 2.0 - cam.f * cam.sin_p * (1.0 - 1.0 / FAR) / cam.cos_p.max(1e-4);
+        let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.far) / cam.cos_p.max(1e-4);
         self.layers.sky = (end.max(0.0) as usize).min(height);
 
         self.shores.clear();
         for (scene, place) in &scenes {
-            self.draw_ground(&cam, scene, *place, ink);
+            self.draw_ground(&cam, scene, *place, &colors);
         }
         let mut shores = std::mem::take(&mut self.shores);
         for &(p, q, color) in &shores {
-            self.ground_segment(&cam, p, q, FAR, color);
+            self.ground_segment(&cam, p, q, cam.far, color);
         }
         shores.clear();
         self.shores = shores;
@@ -145,12 +147,12 @@ impl View3dRenderer {
                 continue;
             }
             for (scene, place) in &scenes {
-                self.draw_ways(&cam, scene, *place, way, way_color(way, theme));
+                self.draw_ways(&cam, scene, *place, way, colors.way(way));
             }
         }
         for (scene, place) in &scenes {
             for b in &scene.buildings {
-                self.draw_building(&cam, b, *place, ink);
+                self.draw_building(&cam, b, *place, &colors);
             }
         }
         for e in &self.edges {
@@ -158,10 +160,10 @@ impl View3dRenderer {
         }
 
         let (cols, rows) = (width / 2, height / 4);
-        let mut cells = self.layers.cells();
+        let mut cells = self.layers.cells(colors.bg);
         if renderer.labels_visible() {
             let labels = labels::project(&cam, &scenes, vp.zoom);
-            labels::place(&labels, &mut cells, cols, rows);
+            labels::place(&labels, &mut cells, cols, rows, colors.bg);
         }
         MapFrame {
             cells,
@@ -173,9 +175,9 @@ impl View3dRenderer {
         }
     }
 
-    fn draw_ground(&mut self, cam: &Camera, scene: &Scene, place: Placement, ink: &Ink) {
+    fn draw_ground(&mut self, cam: &Camera, scene: &Scene, place: Placement, colors: &Colors) {
         for g in &scene.ground {
-            if !place.sees(cam, g.bounds, 0.0, FAR) {
+            if !place.sees(cam, g.bounds, 0.0, cam.far) {
                 continue;
             }
             if g.what == Ground::Water {
@@ -189,7 +191,7 @@ impl View3dRenderer {
                             self.shores.push((
                                 place.ground(cam, a),
                                 place.ground(cam, b),
-                                ink.water,
+                                colors.water,
                             ));
                         }
                     }
@@ -218,8 +220,9 @@ impl View3dRenderer {
                 n += 1;
             }
             let (color, dens, id) = match g.what {
-                Ground::Green => (ink.green, 0, STIPPLE),
-                Ground::Water => (ink.water, 1, 0),
+                Ground::Green => (colors.green, 0, STIPPLE),
+                Ground::Wood => (colors.wood, 0, STIPPLE),
+                Ground::Water => (colors.water, 1, 0),
             };
             self.layers.fill(&self.rings[..n], None, color, dens, id);
         }
@@ -230,7 +233,7 @@ impl View3dRenderer {
             Way::Path => 0.9,
             Way::Street => 1.4,
             Way::Tertiary => 1.8,
-            Way::Primary | Way::Rail => 2.3,
+            Way::Primary | Way::Rail | Way::Stream | Way::River => 2.3,
             Way::Motorway => 2.8,
         };
         for w in scene.ways.iter().filter(|w| w.what == way) {
@@ -268,8 +271,8 @@ impl View3dRenderer {
         );
     }
 
-    fn draw_building(&mut self, cam: &Camera, b: &Building, place: Placement, ink: &Ink) {
-        if !place.sees(cam, b.bounds, b.top, FAR) {
+    fn draw_building(&mut self, cam: &Camera, b: &Building, place: Placement, colors: &Colors) {
+        if !place.sees(cam, b.bounds, b.top, cam.far) {
             return;
         }
         // A top this close would project mirrored or blow up.
@@ -315,13 +318,22 @@ impl View3dRenderer {
         let [_, cy] = place.ground(cam, [b.bounds.x, b.bounds.y]);
         let depth = cam.depth(cy, 0.0) / cam.dist;
         let fade = ((depth - FADE_FROM) / (FADE_TO - FADE_FROM)).clamp(0.0, 1.0);
-        let look = look(b, ink, depth, fade, x1 - x0, rise, self.heights);
+        let look = look(b, colors, depth, fade, x1 - x0, rise, self.heights);
         let id = self.next_id;
         self.next_id += 1;
+        if look.blank() && depth >= FADE_FROM && (x1 - x0).max(rise) < SPECK {
+            let near = self.walls[..n]
+                .iter()
+                .flatten()
+                .map(|c| 1.0 / c.top_depth.min(c.base_depth))
+                .fold(0.0, f32::max);
+            self.layers.block((x0, y0), (x1, y1), near, look.roof.0, id);
+            return;
+        }
 
         // Walls, each a vertical plane; only those facing the camera.
         let eye_y = -cam.dist * cam.cos_p;
-        let (mx, my) = (cam.w / 2.0, cam.h / 2.0);
+        let (mx, my) = (cam.w / 2.0, cam.cy);
         for (ring, corners) in b.rings.iter().zip(&self.walls[..n]) {
             let len = corners.len();
             let mut facing_prev = facing(&corners[len - 1], &corners[0], eye_y) < 0.0;
@@ -409,16 +421,15 @@ fn facing(p: &Corner, q: &Corner, eye_y: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::look::DARK_INK;
     use super::scene::{Bounds, Vertex};
     use super::*;
     use crate::geo::LonLat;
 
     const BLANK: char = '\u{2800}';
 
-    /// A 30 m square tower, 243 m tall, centred `north` meters north
-    /// of the map center.
-    fn tower(north: f32) -> Building {
+    /// A 30 m square tower, `top` meters tall, centred `north` meters
+    /// north of the map center.
+    fn tower(north: f32, top: f32) -> Building {
         let half = 15.0;
         let ring = [(-half, -half), (half, -half), (half, half), (-half, half)]
             .map(|(east, n)| Vertex {
@@ -437,7 +448,7 @@ mod tests {
                 r: half * 2.0_f32.sqrt(),
             },
             base: 0.0,
-            top: 243.0,
+            top,
         }
     }
 
@@ -467,15 +478,15 @@ mod tests {
             north: 0.0,
             scale: 1.0,
         };
-        let b = tower(cam.dist * (ahead - cam.cos_p));
+        let b = tower(cam.dist * (ahead - cam.cos_p), cam.dist * 2.5);
         let mut r = View3dRenderer::new();
         r.layers.reset(width, height);
         r.heights = true;
         assert!(
-            place.sees(&cam, b.bounds, b.top, FAR),
+            place.sees(&cam, b.bounds, b.top, cam.far),
             "culled before the guard"
         );
-        r.draw_building(&cam, &b, place, &DARK_INK);
+        r.draw_building(&cam, &b, place, &Colors::new(&crate::theme::DARK));
         for e in &r.edges {
             r.layers.edge(e);
         }
@@ -492,21 +503,21 @@ mod tests {
                 "{width}: the top must reach the near plane"
             );
             assert!(r.edges.is_empty(), "{width}: {} edges", r.edges.len());
-            assert!(r.layers.cells().iter().all(|c| c.ch == BLANK), "{width}");
+            assert!(r.layers.cells(0).iter().all(|c| c.ch == BLANK), "{width}");
         }
     }
 
     #[test]
     fn the_same_tower_farther_ahead_is_drawn() {
         for (width, height) in [(200, 120), (40, 40)] {
-            let (r, _, _) = draw_tower(width, height, 3.0);
+            let (r, _, _) = draw_tower(width, height, 2.0);
             assert!(!r.edges.is_empty(), "{width}");
             for e in &r.edges {
                 for v in [e.a.0, e.a.1, e.a.2, e.b.0, e.b.1, e.b.2] {
                     assert!(v.is_finite(), "{width}: {v}");
                 }
             }
-            assert!(r.layers.cells().iter().any(|c| c.ch != BLANK), "{width}");
+            assert!(r.layers.cells(0).iter().any(|c| c.ch != BLANK), "{width}");
         }
     }
 }

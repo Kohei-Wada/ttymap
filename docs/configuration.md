@@ -116,9 +116,11 @@ A value is a color number from 0 to 255 (xterm-256), or `"#rrggbb"` or
 `"#rgb"`, which becomes the nearest of the colors 16 to 255. 0 is drawn as
 16, plain black.
 
-Your colors apply to both styles, `dark` and `bright`, and to
-`ttymap snap`. A color you do not set stays the one of the style. An
+Your colors apply to both styles, `dark` and `bright`, to the 3D view and
+to `ttymap snap`. A color you do not set stays the one of the style. An
 unknown name or a bad value is left out, and a notification names it.
+The 3D view draws no borders, tunnels, or names of shops and roads, so
+`border`, `label_poi` and `label_road` do not show there.
 
 | Name | What it colors |
 |---|---|
@@ -132,7 +134,8 @@ unknown name or a bad value is left out, and a notification names it.
 | `river` | rivers, canals |
 | `park` | parks, nature reserves |
 | `wood` | woods |
-| `building` | buildings |
+| `building` | buildings; in the 3D view the tones of low and mid-rise buildings and the edges of all |
+| `building_tall` | tall buildings in the 3D view |
 | `road_motorway` | motorways and their tunnels |
 | `road_main` | trunk and other main roads, their tunnels |
 | `road_street` | streets |

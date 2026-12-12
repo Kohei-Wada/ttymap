@@ -8,10 +8,15 @@ const FOV_DEG: f64 = 45.0;
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
 pub(super) const NEAR_BUILDING: f32 = 0.15;
-pub(super) const FAR: f32 = 3.6;
+const FAR: f32 = 3.6;
 /// Taller than anything: how far above the ground to look for roofs.
-const SKYLINE_M: f32 = 300.0;
+const SKYLINE_M: f32 = 650.0;
 const MAX_TILES: usize = 24;
+/// Below this pitch the camera stands back farthest, with the map center
+/// low on screen, so that a tall tower ahead fits.
+const LOW_PITCH: f64 = 35.0;
+const LOW_DIST: f64 = 1.4;
+const LOW_ROW: f64 = 0.75;
 
 /// Only z14 tiles know how tall buildings are, so a small canvas, which
 /// sees less ground, keeps using them below zoom 14.
@@ -22,6 +27,13 @@ pub(crate) fn tile_zoom(zoom: f64, width: usize) -> u32 {
     } else {
         z
     }
+}
+
+/// How many times farther than straight down the camera stands at `pitch`,
+/// so the ground at the center draws this many times smaller.
+pub(crate) fn stand_back(pitch: f64) -> f64 {
+    let t = ((90.0 - pitch) / (90.0 - LOW_PITCH)).clamp(0.0, 1.0);
+    1.0 + (LOW_DIST - 1.0) * t
 }
 
 pub(super) fn tile_meters(vp: &Viewport, z: u32) -> f64 {
@@ -37,6 +49,10 @@ pub(super) struct Camera {
     pub(super) sin_p: f32,
     pub(super) cos_p: f32,
     pub(super) dist: f32,
+    /// Screen row of the map center.
+    pub(super) cy: f32,
+    /// Where the ground ends, in camera distances.
+    pub(super) far: f32,
 }
 
 impl Camera {
@@ -45,7 +61,13 @@ impl Camera {
         let f = width as f64 / 2.0 / (FOV_DEG.to_radians() / 2.0).tan();
         let heading = view.heading.to_radians();
         let pitch = view.pitch.to_radians();
+        let back = stand_back(view.pitch);
+        let t = (back - 1.0) / (LOW_DIST - 1.0);
+        let row = 0.5 + (LOW_ROW - 0.5) * t;
         Camera {
+            cy: (height as f64 * row) as f32,
+            // As far in meters as before the camera stood back: ground costs time.
+            far: (f64::from(FAR) / back) as f32,
             w: width as f32,
             h: height as f32,
             f: f as f32,
@@ -54,7 +76,7 @@ impl Camera {
             sin_p: pitch.sin() as f32,
             cos_p: pitch.cos() as f32,
             // So that straight down matches the flat map's scale.
-            dist: (f * tile_m / (256.0 * (vp.zoom - f64::from(z)).exp2())) as f32,
+            dist: (back * f * tile_m / (256.0 * (vp.zoom - f64::from(z)).exp2())) as f32,
         }
     }
 
@@ -74,7 +96,7 @@ impl Camera {
         let k = self.f / depth;
         (
             self.w / 2.0 + x * k,
-            self.h / 2.0 - (y * self.sin_p + z * self.cos_p) * k,
+            self.cy - (y * self.sin_p + z * self.cos_p) * k,
         )
     }
 
@@ -88,10 +110,9 @@ impl Camera {
         if x.abs() - r > d * self.w / 2.0 / self.f {
             return false;
         }
-        let half = d * self.h / 2.0 / self.f;
         let low = (y - r) * self.sin_p;
         let high = (y + r) * self.sin_p + height;
-        high >= -half && low <= half
+        high >= -d * (self.h - self.cy) / self.f && low <= d * self.cy / self.f
     }
 }
 
@@ -156,7 +177,7 @@ pub(super) fn visible(
     grid: i32,
     tile_m: f64,
 ) -> Vec<(i32, i32, Placement)> {
-    let reach = (f64::from(cam.dist * FAR) / tile_m).ceil().min(7.0) as i32 + 1;
+    let reach = (f64::from(cam.dist * cam.far) / tile_m).ceil().min(7.0) as i32 + 1;
     let span = f64::from(grid) + f64::from(reach);
     if !(cx.is_finite() && cy.is_finite())
         || cx.abs() > span + f64::from(grid)
@@ -189,20 +210,21 @@ pub(super) fn visible(
 /// Whether a ground quad reaches into the view, allowing for a skyline.
 fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4]) -> bool {
     let side = cam.w / 2.0 / cam.f;
-    let half = cam.h / 2.0 / cam.f;
+    let up = cam.cy / cam.f;
+    let down = (cam.h - cam.cy) / cam.f;
     let d = |c: &[f32; 2]| cam.depth(c[1], 0.0);
     let near = cam.dist * NEAR;
-    let far = cam.dist * FAR;
-    let skyline = SKYLINE_M * (cam.cos_p + cam.sin_p * half);
+    let far = cam.dist * cam.far;
+    let skyline = SKYLINE_M * (cam.cos_p + cam.sin_p * up);
     let outside = [
         corners.iter().all(|c| d(c) < near),
         corners.iter().all(|c| d(c) > far),
         corners.iter().all(|c| c[0] > d(c) * side),
         corners.iter().all(|c| c[0] < -d(c) * side),
-        corners.iter().all(|c| c[1] * cam.sin_p > d(c) * half),
+        corners.iter().all(|c| c[1] * cam.sin_p > d(c) * up),
         corners
             .iter()
-            .all(|c| c[1] * cam.sin_p + skyline < -d(c) * half),
+            .all(|c| c[1] * cam.sin_p + skyline < -d(c) * down),
     ];
     !outside.contains(&true)
 }
@@ -237,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn map_center_lands_on_screen_center() {
+    fn map_center_lands_on_the_center_row() {
         for heading in [0.0, 37.0, 90.0, 200.0, 359.0] {
             for pitch in [12.0, 35.0, 60.0, 80.0, 90.0] {
                 let (cam, _) = camera(35.69, 15.3, heading, pitch);
@@ -246,11 +268,61 @@ mod tests {
                     (sx - W as f32 / 2.0).abs() < 1e-3,
                     "{heading} {pitch}: {sx}"
                 );
-                assert!(
-                    (sy - H as f32 / 2.0).abs() < 1e-3,
-                    "{heading} {pitch}: {sy}"
-                );
+                assert!((sy - cam.cy).abs() < 1e-3, "{heading} {pitch}: {sy}");
+                assert!(cam.cy >= H as f32 / 2.0 && cam.cy < H as f32, "{pitch}");
             }
+        }
+    }
+
+    #[test]
+    fn the_center_row_drops_as_the_camera_tilts() {
+        let row = |pitch| camera(35.69, 15.3, 0.0, pitch).0.cy;
+        assert_eq!(row(90.0), H as f32 / 2.0);
+        assert_eq!(row(35.0), H as f32 * 0.75);
+        assert_eq!(row(12.0), H as f32 * 0.75);
+        assert!(row(60.0) > row(90.0) && row(60.0) < row(35.0));
+    }
+
+    #[test]
+    fn leaving_straight_down_does_not_jump() {
+        let a = camera(35.69, 15.3, 30.0, 90.0).0;
+        let b = camera(35.69, 15.3, 30.0, 89.9).0;
+        for (east, north) in [(0.0, 0.0), (300.0, 200.0), (-150.0, -400.0)] {
+            let (ax, ay) = project(&a, east, north);
+            let (bx, by) = project(&b, east, north);
+            assert!(
+                (ax - bx).abs() < 1.0 && (ay - by).abs() < 1.0,
+                "{east} {north}: ({ax}, {ay}) vs ({bx}, {by})"
+            );
+        }
+    }
+
+    #[test]
+    fn a_634_m_tower_1_km_ahead_fits() {
+        let (w, h) = crate::map::render::canvas_size(200, 60);
+        let zoom = 15.0;
+        let vp = Viewport {
+            center: LonLat {
+                lon: 139.8107,
+                lat: 35.70,
+            },
+            zoom,
+            width: w,
+            height: h,
+            view3d: None,
+        };
+        let view = View3d {
+            heading: 0.0,
+            pitch: 35.0,
+        };
+        let cam = Camera::new(&vp, view, w, h, tile_zoom(zoom, w));
+        let [x, y] = cam.turn(0.0, 1000.0);
+        for z in [0.0, 634.0] {
+            let (sx, sy) = cam.screen(x, y, z, cam.depth(y, z));
+            assert!(
+                (0.0..w as f32).contains(&sx) && (0.0..h as f32).contains(&sy),
+                "{z} m: ({sx}, {sy})"
+            );
         }
     }
 
@@ -373,13 +445,13 @@ mod tests {
             y: 0.0,
             r: 0.01,
         };
-        assert!(place.sees(&cam, center, 0.0, FAR));
+        assert!(place.sees(&cam, center, 0.0, cam.far));
         let behind = Bounds {
             x: 0.0,
             y: 50.0,
             r: 0.01,
         };
-        assert!(!place.sees(&cam, behind, SKYLINE_M, FAR));
+        assert!(!place.sees(&cam, behind, SKYLINE_M, cam.far));
     }
 
     #[test]

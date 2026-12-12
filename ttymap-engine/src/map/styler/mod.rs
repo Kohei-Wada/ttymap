@@ -10,7 +10,7 @@ use filter::Filter;
 
 use crate::map::tile::PropertyValue;
 
-use crate::theme::{ColorOverrides, ThemeId};
+use crate::theme::{ColorOverrides, ColorPalette, ThemeId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StyleType {
@@ -38,6 +38,7 @@ pub struct Styler {
     schema: Schema,
     pub(crate) rules_by_layer: HashMap<String, Vec<StyleRule>>,
     pub background_color: Option<u8>,
+    palette: ColorPalette,
 }
 
 impl Styler {
@@ -50,9 +51,9 @@ impl Styler {
     /// [`ColorOverrides::palette`] to feed the same color set into the
     /// UI layer.
     pub fn with_colors(theme: ThemeId, colors: &ColorOverrides, schema: Schema) -> Self {
-        let p = &colors.palette(theme);
+        let palette = colors.palette(theme);
         let rules = match schema {
-            Schema::OpenMapTiles => schema::openmaptiles::rules(p),
+            Schema::OpenMapTiles => schema::openmaptiles::rules(&palette),
         };
 
         let mut rules_by_layer: HashMap<String, Vec<StyleRule>> = HashMap::new();
@@ -67,8 +68,14 @@ impl Styler {
             theme,
             schema,
             rules_by_layer,
-            background_color: Some(p.background),
+            background_color: Some(palette.background),
+            palette,
         }
+    }
+
+    /// The theme's colors with the user's in place.
+    pub fn palette(&self) -> &ColorPalette {
+        &self.palette
     }
 
     pub fn theme(&self) -> ThemeId {
@@ -358,6 +365,7 @@ mod tests {
             let styler = Styler::with_colors(theme, &colors, Schema::OpenMapTiles);
             assert_eq!(styler.background_color, Some(100));
             assert_eq!(styler.rules_by_layer["water"][0].color, 101);
+            assert_eq!(*styler.palette(), colors.palette(theme));
             assert_eq!(
                 styler.rules_by_layer["building"][0].color,
                 theme.palette().building

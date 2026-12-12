@@ -30,6 +30,8 @@ pub struct ColorPalette {
     pub landuse_overlay: u8,
     // structures
     pub building: u8,
+    /// Buildings over 90 m in the 3D view.
+    pub building_tall: u8,
     pub aeroway: u8,
     // roads
     pub road_motorway: u8,
@@ -76,16 +78,50 @@ pub fn xterm_from_hex(color: &str) -> Option<u8> {
         [r1, r2, g1, g2, b1, b2] => [r1 * 16 + r2, g1 * 16 + g2, b1 * 16 + b2],
         _ => return None,
     };
-    (16..=255).min_by_key(|&index| {
-        let near = xterm_rgb(index);
-        (0..3).map(|i| (rgb[i] - near[i]).pow(2)).sum::<i32>()
-    })
+    Some(nearest(rgb))
 }
 
-/// The color of `index` in 16..=255: the 6x6x6 cube, then the grays.
+/// `a` blended `t` of the way toward `b`, as the nearest xterm color.
+pub(crate) fn mix(a: u8, b: u8, t: f32) -> u8 {
+    if t <= 0.0 {
+        return a;
+    }
+    if t >= 1.0 {
+        return b;
+    }
+    let (a, b) = (xterm_rgb(a), xterm_rgb(b));
+    nearest([0, 1, 2].map(|i| a[i] + ((b[i] - a[i]) as f32 * t).round() as i32))
+}
+
+/// How far apart `a` and `b` are in lightness, 0 to 1.
+pub(crate) fn contrast(a: u8, b: u8) -> f32 {
+    let light = |c| xterm_rgb(c).iter().sum::<i32>();
+    (light(a) - light(b)).abs() as f32 / 765.0
+}
+
+/// The nearest of xterm colors 16-255 to `rgb`.
+fn nearest(rgb: [i32; 3]) -> u8 {
+    (16..=255)
+        .min_by_key(|&index| {
+            let near = xterm_rgb(index);
+            (0..3).map(|i| (rgb[i] - near[i]).pow(2)).sum::<i32>()
+        })
+        .expect("nonempty")
+}
+
+/// The color of `index`: xterm's default 16 colors, the 6x6x6 cube,
+/// then the grays.
 fn xterm_rgb(index: u8) -> [i32; 3] {
     const CUBE_LEVELS: [i32; 6] = [0, 95, 135, 175, 215, 255];
+    #[rustfmt::skip]
+    const SYSTEM: [[i32; 3]; 16] = [
+        [0, 0, 0], [205, 0, 0], [0, 205, 0], [205, 205, 0],
+        [0, 0, 238], [205, 0, 205], [0, 205, 205], [229, 229, 229],
+        [127, 127, 127], [255, 0, 0], [0, 255, 0], [255, 255, 0],
+        [92, 92, 255], [255, 0, 255], [0, 255, 255], [255, 255, 255],
+    ];
     match index {
+        ..16 => SYSTEM[usize::from(index)],
         232.. => [8 + 10 * i32::from(index - 232); 3],
         _ => {
             let i = usize::from(index - 16);
@@ -112,6 +148,7 @@ pub const DARK: ColorPalette = ColorPalette {
     landuse_school: 255,       // #f0e8f8
     landuse_overlay: 188,      // #d8e8c8
     building: 103,             // #99b
+    building_tall: 67,         // #5f87af
     aeroway: 255,              // #f0ede9
     road_motorway: 222,        // #fc8
     road_trunk_primary: 229,   // #fea
@@ -161,6 +198,7 @@ pub const BRIGHT: ColorPalette = ColorPalette {
     landuse_school: 183,       // light lavender (#d7afff)
     landuse_overlay: 151,      // sage (#afd7af)
     building: 249,             // light gray (#b2b2b2)
+    building_tall: 25,         // dark blue (#005faf)
     aeroway: 250,              // silver (#bcbcbc)
     road_motorway: 166,        // dark orange (#d75f00)
     road_trunk_primary: 166, // dark orange — matches motorway in bright (was 130 brown, never visible)
@@ -223,6 +261,38 @@ mod tests {
             let found = c(&format!("#{r:02x}{g:02x}{b:02x}"));
             assert_eq!(xterm_rgb(found), [r, g, b], "{index}");
         }
+    }
+
+    #[test]
+    fn mixing_nothing_keeps_the_color() {
+        for index in [0, 9, 16, 67, 103, 196, 231, 232, 244, 255] {
+            assert_eq!(mix(index, 231, 0.0), index, "{index}");
+            assert_eq!(mix(16, index, 1.0), index, "{index}");
+        }
+        for index in [16, 67, 103, 231, 244] {
+            assert_eq!(mix(index, 16, 0.01), index, "{index}");
+        }
+    }
+
+    #[test]
+    fn black_and_white_mix_to_gray() {
+        assert_eq!(mix(16, 231, 0.5), 244);
+        assert_eq!(mix(231, 16, 0.5), 244);
+        assert_eq!(mix(16, 231, 0.25), 238);
+    }
+
+    #[test]
+    fn contrast_runs_from_black_to_white() {
+        assert_eq!(contrast(16, 231), 1.0);
+        assert_eq!(contrast(231, 16), 1.0);
+        assert_eq!(contrast(67, 67), 0.0);
+        assert!((contrast(244, 16) - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn system_colors_mix_too() {
+        assert_eq!(mix(0, 15, 0.5), 244);
+        assert_eq!(mix(9, 16, 0.5), 88);
     }
 
     #[test]

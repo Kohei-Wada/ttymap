@@ -10,7 +10,7 @@ use super::scene::{Label, Scene};
 use crate::map::render::frame::MapCell;
 
 /// Labels farther than this, in camera distances, crowd the horizon.
-const LABEL_FAR: f32 = 2.2;
+const LABEL_FAR: f32 = 1.6;
 
 pub(super) struct Projected<'a> {
     label: &'a Label,
@@ -60,7 +60,7 @@ pub(super) fn project<'a>(
 
 /// Write labels into the cells, skipping any that would overlap an
 /// earlier one, run off the screen or repeat a name already shown.
-pub(super) fn place(labels: &[Projected], cells: &mut [MapCell], cols: usize, rows: usize) {
+pub(super) fn place(labels: &[Projected], cells: &mut [MapCell], cols: usize, rows: usize, bg: u8) {
     let mut seen = HashSet::new();
     let mut taken: Vec<(usize, usize, usize)> = Vec::new();
     for l in labels {
@@ -92,14 +92,10 @@ pub(super) fn place(labels: &[Projected], cells: &mut [MapCell], cols: usize, ro
             cells[i] = MapCell {
                 ch,
                 fg: l.label.color,
-                bg: 0,
+                bg,
             };
             if w == 2 {
-                cells[i + 1] = MapCell {
-                    ch: ' ',
-                    fg: 0,
-                    bg: 0,
-                };
+                cells[i + 1] = MapCell { ch: ' ', fg: 0, bg };
             }
             i += w;
         }
@@ -156,7 +152,7 @@ mod tests {
     fn a_wide_label_at_the_right_edge_is_not_placed() {
         let wide = label("新宿駅");
         let mut cells = blank();
-        place(&[at(&wide, COLS - 2, 5)], &mut cells, COLS, ROWS);
+        place(&[at(&wide, COLS - 2, 5)], &mut cells, COLS, ROWS, 0);
         assert_eq!(text(&cells), "");
     }
 
@@ -164,7 +160,7 @@ mod tests {
     fn a_wide_label_that_fits_takes_two_cells_a_char() {
         let wide = label("新宿駅");
         let mut cells = blank();
-        place(&[at(&wide, COLS - 3, 5)], &mut cells, COLS, ROWS);
+        place(&[at(&wide, COLS - 3, 5)], &mut cells, COLS, ROWS, 0);
         let row = &cells[5 * COLS..6 * COLS];
         assert_eq!(text(row), "新 宿 駅 ");
         assert_eq!(row[COLS - 1].ch, ' ');
@@ -174,7 +170,7 @@ mod tests {
     fn of_two_labels_at_one_spot_only_the_first_is_placed() {
         let (a, b) = (label("Shinjuku"), label("Yoyogi"));
         let mut cells = blank();
-        place(&[at(&a, 20, 5), at(&b, 20, 5)], &mut cells, COLS, ROWS);
+        place(&[at(&a, 20, 5), at(&b, 20, 5)], &mut cells, COLS, ROWS, 0);
         assert_eq!(text(&cells), "Shinjuku");
     }
 
@@ -182,7 +178,7 @@ mod tests {
     fn a_name_is_shown_once() {
         let (a, b) = (label("Shinjuku"), label("Shinjuku"));
         let mut cells = blank();
-        place(&[at(&a, 10, 1), at(&b, 25, 8)], &mut cells, COLS, ROWS);
+        place(&[at(&a, 10, 1), at(&b, 25, 8)], &mut cells, COLS, ROWS, 0);
         assert_eq!(text(&cells), "Shinjuku");
     }
 
@@ -190,7 +186,7 @@ mod tests {
     fn a_label_off_the_left_edge_is_not_placed() {
         let a = label("Shinjuku");
         let mut cells = blank();
-        place(&[at(&a, 1, 5)], &mut cells, COLS, ROWS);
+        place(&[at(&a, 1, 5)], &mut cells, COLS, ROWS, 0);
         assert_eq!(text(&cells), "");
     }
 }

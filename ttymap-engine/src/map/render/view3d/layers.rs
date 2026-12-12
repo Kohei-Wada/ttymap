@@ -57,10 +57,22 @@ impl Layers {
         dens: u8,
         id: u32,
     ) {
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for &(x, y) in rings.iter().flatten() {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        // Most far faces fall between dot centers.
+        if (x0 - 0.5).ceil() >= (x1 - 0.5).ceil() || (y0 - 0.5).ceil() >= (y1 - 0.5).ceil() {
+            return;
+        }
         let (mut top, mut bottom) = (self.h, 0);
         for ring in rings {
-            for (i, &(x0, y0)) in ring.iter().enumerate() {
-                let (x1, y1) = ring[(i + 1) % ring.len()];
+            let Some(&last) = ring.last() else {
+                continue;
+            };
+            let mut prev = last;
+            for &(x1, y1) in ring {
+                let (x0, y0) = std::mem::replace(&mut prev, (x1, y1));
                 let r0 = (y0.min(y1) - 0.5).ceil().max(0.0) as usize;
                 let r1 = ((y0.max(y1) - 0.5).ceil().max(0.0) as usize).min(self.h);
                 if r0 >= r1 {
@@ -114,6 +126,25 @@ impl Layers {
             }
             xs.clear();
             self.rows[r] = xs;
+        }
+    }
+
+    /// Fill the dots inside a screen box at one inverse depth.
+    pub(super) fn block(&mut self, a: (f32, f32), b: (f32, f32), near: f32, color: u8, id: u32) {
+        let x0 = (a.0 - 0.5).ceil().max(0.0) as usize;
+        let x1 = ((b.0 - 0.5).ceil().max(0.0) as usize).min(self.w);
+        let y0 = (a.1 - 0.5).ceil().max(0.0) as usize;
+        let y1 = ((b.1 - 0.5).ceil().max(0.0) as usize).min(self.h);
+        for r in y0..y1 {
+            for i in r * self.w + x0..r * self.w + x1 {
+                if near > self.near[i] {
+                    self.near[i] = near;
+                    self.face[i] = color;
+                    self.line[i] = 0;
+                    self.dens[i] = 0;
+                    self.id[i] = id;
+                }
+            }
         }
     }
 
@@ -177,7 +208,7 @@ impl Layers {
     }
 
     /// Lines, and the faces' dither under them, as braille cells.
-    pub(super) fn cells(&self) -> Vec<MapCell> {
+    pub(super) fn cells(&self, bg: u8) -> Vec<MapCell> {
         const DOT: [[u8; 2]; 4] = [[1, 8], [2, 16], [4, 32], [64, 128]];
         let (cols, rows) = (self.w / 2, self.h / 4);
         let mut out = Vec::with_capacity(cols * rows);
@@ -211,7 +242,7 @@ impl Layers {
                 out.push(MapCell {
                     ch: char::from_u32(0x2800 + (bits | fill) as u32).unwrap_or(' '),
                     fg,
-                    bg: 0,
+                    bg,
                 });
             }
         }
@@ -275,7 +306,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), 61, 0, 1);
         l.edge(&horizontal(9.5, 0.5, 2));
-        let cells = l.cells();
+        let cells = l.cells(0);
         let r = row(&cells, 2);
         assert!(r[4..12].iter().all(|c| c.ch == BLANK), "covered span");
         assert!(r[..4].iter().all(|c| c.ch != BLANK), "left of the face");
@@ -287,7 +318,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), 61, 0, 1);
         l.edge(&horizontal(9.5, 2.0, 2));
-        let cells = l.cells();
+        let cells = l.cells(0);
         assert!(row(&cells, 2).iter().all(|c| c.ch != BLANK && c.fg == 250));
     }
 
@@ -296,7 +327,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), 61, 0, 7);
         l.edge(&horizontal(9.5, 0.5, 7));
-        let cells = l.cells();
+        let cells = l.cells(0);
         assert!(row(&cells, 2)[4..12].iter().all(|c| c.ch != BLANK));
     }
 
@@ -305,7 +336,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(0.0, 0.0, 20.0, 20.0), flat(1.0), 61, 8, 1);
         l.fill(&rect(20.0, 0.0, 40.0, 20.0), flat(1.0), 67, 0, 2);
-        let cells = l.cells();
+        let cells = l.cells(0);
         for r in 0..5 {
             for c in row(&cells, r)[..10].iter() {
                 assert_eq!((c.ch, c.fg, c.bg), ('\u{28ff}', 61, 0));
@@ -316,7 +347,7 @@ mod tests {
 
     #[test]
     fn cells_cover_the_canvas_in_braille() {
-        let cells = layers(40, 20).cells();
+        let cells = layers(40, 20).cells(0);
         assert_eq!(cells.len(), 20 * 5);
         assert!(
             cells
@@ -344,7 +375,7 @@ mod tests {
             id: 3,
         });
         l.ground_line((-10.0, 30.0), (60.0, -4.0), 215);
-        assert_eq!(l.cells().len(), 100);
+        assert_eq!(l.cells(0).len(), 100);
     }
 
     #[test]
@@ -353,6 +384,6 @@ mod tests {
         l.fill(&rect(-1.0, -1.0, 3.0, 3.0), flat(1.0), 61, 4, 1);
         l.edge(&horizontal(1.0, 1.0, 2));
         l.ground_line((0.0, 0.0), (5.0, 5.0), 215);
-        assert!(l.cells().is_empty());
+        assert!(l.cells(0).is_empty());
     }
 }
