@@ -13,6 +13,7 @@
 //! - [`input`] — raw terminal event ingest + translation: keymap
 //!   table, mouse adapter, input thread.
 //! - [`app_event`] — `AppEvent` enum drained by the App main loop.
+//! - [`backend`] — terminal backend that emits only changed SGR colours.
 //!
 //! Depends on `ttymap-engine` (renderer / theme palette / geo types),
 //! `ttymap-shared` (UserCommand vocabulary, EventBus), and
@@ -23,6 +24,7 @@
 //! (`ActivationIndex`, `PaletteIndex`, `Component`, …).
 
 pub mod app_event;
+pub mod backend;
 pub mod compositor;
 pub mod frame_widget;
 pub mod input;
