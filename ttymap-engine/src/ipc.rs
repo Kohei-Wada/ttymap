@@ -489,7 +489,7 @@ mod tests {
             rows: 1,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
-            is_3d: false,
+            view3d: None,
         };
         let mut buf = Vec::new();
         write_message(&mut buf, &EngineEvent::FrameReady(frame)).unwrap();

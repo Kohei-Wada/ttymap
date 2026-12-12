@@ -114,9 +114,9 @@ local function merge_articles(new_articles)
 end
 
 local function start_refresh()
-    local lon, lat = ttymap.map:center()
+    local cam = ttymap.map:camera()
     state.phase = "geosearching"
-    state.job = ttymap.http:fetch(geosearch_url(lat, lon))
+    state.job = ttymap.http:fetch(geosearch_url(cam.lat, cam.lon))
 end
 
 local function step_state_machine()
@@ -191,7 +191,7 @@ local function move_selection(direction)
     if n == 0 then return end
     state.selected = window.cycle(state.selected, n, direction)
     local a = state.articles[state.selected]
-    if a then anim.fly_to(a.lon, a.lat) end
+    if a then anim.fly_to{ lon = a.lon, lat = a.lat } end
 end
 
 -- Detail mode and the empty-state placeholder both render as
@@ -332,7 +332,7 @@ local function open()
                 local a = state.articles[state.selected]
                 if a then
                     state.detail = a
-                    anim.fly_to(a.lon, a.lat)
+                    anim.fly_to{ lon = a.lon, lat = a.lat }
                 end
                 return nil
             end

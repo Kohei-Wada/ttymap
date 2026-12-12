@@ -92,7 +92,7 @@ local function start_round()
     -- Snap to a world view — every round starts from the same
     -- vantage point so the puzzle is about navigation, not where
     -- the camera happened to be.
-    ttymap.map:fly_to(0, 20, 1)
+    ttymap.map:set_camera{ lon = 0, lat = 20, zoom = 1 }
 end
 
 local function close_card()
@@ -113,8 +113,8 @@ end
 local function submit()
     if state.submitted or not state.target then return end
     state.submitted = true
-    local guess_lon, guess_lat = ttymap.map:center()
-    local guess = { lon = guess_lon, lat = guess_lat }
+    local cam = ttymap.map:camera()
+    local guess = { lon = cam.lon, lat = cam.lat }
     local d = distance_km(guess, state.target)
     state.result = {
         distance_km  = d,
@@ -126,7 +126,7 @@ local function submit()
     -- Reveal: fly to a view that frames both the target and the
     -- guess so the error is visible at a glance.
     local mid_lon, mid_lat, zoom = reveal_view(guess, state.target)
-    anim.fly_to(mid_lon, mid_lat, zoom)
+    anim.fly_to{ lon = mid_lon, lat = mid_lat, zoom = zoom }
 end
 
 -- Per-frame work runs only while a session is active (subscribed in

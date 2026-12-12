@@ -31,18 +31,17 @@ pub enum MapAction {
     Toggle3d,
     /// Turn the 3D camera: +1 right, -1 left.
     Rotate(i8),
-    /// Tilt the 3D camera: +1 toward straight down, -1 toward the horizon.
-    Tilt(i8),
-    /// Turn and tilt the 3D camera by degrees — produced by mouse drag.
-    /// `pitch` is clamped like [`Tilt`](Self::Tilt).
-    Turn {
-        heading: f64,
-        pitch: f64,
+    /// Pitch the 3D camera: +1 up, toward the horizon; -1 down, toward
+    /// straight down.
+    Pitch(i8),
+    /// A mouse drag by terminal cells. A plain drag pans; a `secondary`
+    /// one (right button, or Ctrl + left) turns and tilts the 3D camera,
+    /// and pans the flat map. `MapState` decides which.
+    Drag {
+        dx: i16,
+        dy: i16,
+        secondary: bool,
     },
-    /// Continuous pan by terminal-cell deltas — produced by mouse drag.
-    /// `Pan*` above are discrete, keybinding-friendly steps; this is
-    /// the arbitrary-delta version the mouse needs.
-    PanCells(i16, i16),
     /// Zoom toward a screen anchor — produced by mouse scroll wheel.
     /// The anchor is expressed in cells relative to screen center;
     /// `dir` follows the same convention as [`ZoomBy`] (`+1` zooms
@@ -56,23 +55,28 @@ pub enum MapAction {
     /// the here-plugin, and `ttymap.map:jump` from any Lua plugin — anything
     /// that yields a `LonLat` and wants to move the view there.
     Jump(LonLat),
-    /// Set zoom directly (clamped to the map's `[min_zoom, max_zoom]`).
-    /// Produced by `ttymap.map:zoom(level)` from Lua. Programmatic-only
-    /// — not bound by `ttymap.keymap` — so it lives outside `all_listed`.
-    SetZoom(f64),
-    /// Composite recenter + zoom in one dispatch. Produced by
-    /// `ttymap.map:fly_to(lon, lat, zoom)`. Saves a round-trip vs.
-    /// emitting `Jump` and `SetZoom` separately, which would render
-    /// twice (intermediate frame at the new centre but old zoom).
-    FlyTo {
-        center: LonLat,
-        zoom: f64,
-    },
+    /// Set any part of the camera in one dispatch, so no frame shows
+    /// it half-applied. Produced by `ttymap.map:set_camera{}` from Lua.
+    SetCamera(CameraChange),
+}
+
+/// What [`MapAction::SetCamera`] changes; `None` keeps the current value.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CameraChange {
+    pub center: Option<LonLat>,
+    /// Clamped to the map's zoom range.
+    pub zoom: Option<f64>,
+    /// Degrees clockwise from north. 3D only.
+    pub heading: Option<f64>,
+    /// Engine convention, 90 looks straight down. 3D only.
+    pub pitch: Option<f64>,
+    /// `Some(true)` enters 3D, `Some(false)` leaves it; both ease.
+    pub view3d: Option<bool>,
 }
 
 impl MapAction {
     /// Human-readable label used by the command palette and the help
-    /// overlay. Mouse-only variants (`PanCells`, `ZoomAt`) return
+    /// overlay. Mouse-only variants (`Drag`, `ZoomAt`) return
     /// `""` since they are not exposed in UI listings. `label()` is
     /// the single source of truth; keep exhaustive so adding a
     /// variant triggers a compile error here.
@@ -94,15 +98,13 @@ impl MapAction {
             MapAction::Toggle3d => "3D view",
             MapAction::Rotate(-1) => "Rotate left (3D)",
             MapAction::Rotate(1) => "Rotate right (3D)",
-            MapAction::Tilt(-1) => "Tilt toward the horizon (3D)",
-            MapAction::Tilt(1) => "Tilt toward straight down (3D)",
-            MapAction::Rotate(_) | MapAction::Tilt(_) => "",
-            MapAction::Turn { .. }
-            | MapAction::PanCells(..)
+            MapAction::Pitch(1) => "Pitch toward the horizon (3D)",
+            MapAction::Pitch(-1) => "Pitch toward straight down (3D)",
+            MapAction::Rotate(_) | MapAction::Pitch(_) => "",
+            MapAction::Drag { .. }
             | MapAction::ZoomAt { .. }
             | MapAction::Jump(_)
-            | MapAction::SetZoom(_)
-            | MapAction::FlyTo { .. } => "",
+            | MapAction::SetCamera(_) => "",
         }
     }
 
@@ -126,8 +128,8 @@ impl MapAction {
             MapAction::Toggle3d,
             MapAction::Rotate(-1),
             MapAction::Rotate(1),
-            MapAction::Tilt(-1),
-            MapAction::Tilt(1),
+            MapAction::Pitch(1),
+            MapAction::Pitch(-1),
         ]
     }
 
@@ -153,15 +155,13 @@ impl MapAction {
             MapAction::Toggle3d => "toggle_3d",
             MapAction::Rotate(-1) => "rotate_left",
             MapAction::Rotate(1) => "rotate_right",
-            MapAction::Tilt(-1) => "tilt_down",
-            MapAction::Tilt(1) => "tilt_up",
-            MapAction::Rotate(_) | MapAction::Tilt(_) => "",
-            MapAction::Turn { .. }
-            | MapAction::PanCells(..)
+            MapAction::Pitch(1) => "pitch_up",
+            MapAction::Pitch(-1) => "pitch_down",
+            MapAction::Rotate(_) | MapAction::Pitch(_) => "",
+            MapAction::Drag { .. }
             | MapAction::ZoomAt { .. }
             | MapAction::Jump(_)
-            | MapAction::SetZoom(_)
-            | MapAction::FlyTo { .. } => "",
+            | MapAction::SetCamera(_) => "",
         }
     }
 
@@ -187,14 +187,14 @@ mod tests {
             ("rotate_left", MapAction::Rotate(-1), "Rotate left (3D)"),
             ("rotate_right", MapAction::Rotate(1), "Rotate right (3D)"),
             (
-                "tilt_down",
-                MapAction::Tilt(-1),
-                "Tilt toward the horizon (3D)",
+                "pitch_up",
+                MapAction::Pitch(1),
+                "Pitch toward the horizon (3D)",
             ),
             (
-                "tilt_up",
-                MapAction::Tilt(1),
-                "Tilt toward straight down (3D)",
+                "pitch_down",
+                MapAction::Pitch(-1),
+                "Pitch toward straight down (3D)",
             ),
         ] {
             assert_eq!(MapAction::from_config_name(name), Some(action.clone()));

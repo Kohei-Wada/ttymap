@@ -109,7 +109,7 @@ local function open()
 
         execute = function(idx)
             local c = state.candidates[idx]
-            if c then anim.fly_to(c.lon, c.lat) end
+            if c then anim.fly_to{ lon = c.lon, lat = c.lat } end
         end,
 
         is_loading = function() return state.pending end,

@@ -4,9 +4,10 @@
 const PRELUDE: &str = r##"
 center, zoom = { 0, 0 }, 3
 ttymap.map = {
-    center = function() return center[1], center[2] end,
-    zoom = function() return zoom end,
-    fly_to = function(_, lon, lat, z) center, zoom = { lon, lat }, z end,
+    camera = function()
+        return { lon = center[1], lat = center[2], zoom = zoom, heading = 0, pitch = 0, mode = "2d" }
+    end,
+    set_camera = function(_, c) center, zoom = { c.lon, c.lat }, c.zoom end,
 }
 
 clock = 100
@@ -57,7 +58,7 @@ fn a_fly_takes_its_duration_at_any_tick_rate() {
         run(&format!(
             r#"
             local done = false
-            anim.fly_to(10, 20, 5, {{ duration = 1, on_done = function() done = true end }})
+            anim.fly_to({{ lon = 10, lat = 20, zoom = 5 }}, {{ duration = 1, on_done = function() done = true end }})
             run_for(0.9, {n})
             assert(not done, "done before 1 s")
             assert(center[1] > 0 and center[1] < 10, center[1])
@@ -115,7 +116,7 @@ fn a_fly_started_between_ticks_counts_from_its_start() {
         run_for(0.9, 1)
         local done = false
         clock = clock + 0.9
-        anim.fly_to(10, 20, 5, { duration = 1, on_done = function() done = true end })
+        anim.fly_to({ lon = 10, lat = 20, zoom = 5 }, { duration = 1, on_done = function() done = true end })
         run_for(0.95, 1)
         assert(not done, "a 1 s fly ended 0.95 s after it started")
         run_for(0.1, 1)

@@ -13,9 +13,9 @@ local geo  = require "ttymap.geo"
 ttymap.register_palette_command({
     label = "Fly to antipode",
     invoke = function()
-        local lon, lat = ttymap.map:center()
-        local alat, alon = geo.antipode(lat, lon)
-        anim.fly_to(alon, alat)
+        local cam = ttymap.map:camera()
+        local alat, alon = geo.antipode(cam.lat, cam.lon)
+        anim.fly_to{ lon = alon, lat = alat }
         ttymap.notify(string.format(
             "Antipode: %.4f, %.4f", alat, alon
         ))

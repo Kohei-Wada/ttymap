@@ -10,7 +10,8 @@ use super::frame::{MapCell, MapFrame};
 /// [0x04] [0x20]
 /// [0x40] [0x80]
 /// ```
-const BRAILLE_MAP: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+pub(super) const BRAILLE_MAP: [[u8; 2]; 4] =
+    [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
 
 pub struct BrailleBuffer {
     width: usize,
@@ -210,7 +211,7 @@ impl BrailleBuffer {
             rows: rows as u16,
             center: crate::geo::LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
-            is_3d: false,
+            view3d: None,
         }
     }
 }

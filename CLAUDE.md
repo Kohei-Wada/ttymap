@@ -215,7 +215,7 @@ protocol (`ttymap-engine/src/ipc.rs`). The parent owns the only
 and ships the resulting `Viewport` to the engine inside
 `EngineCommand::Draw { viewport, overlays }`. The engine holds no
 camera state — it renders exactly the viewport it is handed. Lua's
-synchronous getters (`ttymap.map:center()`) read the parent's
+synchronous getter (`ttymap.map:camera()`) reads the parent's
 `MapState` directly, never round-tripping IPC. The engine still owns
 the heavy async data state (tile cache + fetch/decode pipeline).
 See #348 for
@@ -240,7 +240,7 @@ Key modules:
 - **`ttymap-engine/src/map/render/renderer.rs`**: Orchestrates tile fetching, spatial queries, and drawing. Determines visible tiles from center/zoom, queries each tile layer's R-tree for on-screen features, draws non-symbol features first then symbols sorted by `sort` key.
 - **`ttymap-engine/src/map/tile/decode/`**: Decodes protobuf MVT tiles into `DecodedTile` with per-layer R-trees (`rstar`) for spatial indexing. `mod.rs` owns the public types and the top-level `decode()` entry; `geometry.rs` is the zigzag + command-stream decoder; `tags.rs` decodes per-feature tag pairs; `decompress.rs` sniffs and unwraps gzip.
 - **`ttymap-engine/src/map/render/canvas.rs` / `braille.rs`**: 2×4 pixel Braille rendering. Each terminal cell maps to 8 sub-pixels. Supports polyline (with line width via Bresenham), polygon fill (via `earcut` triangulation), and text overlay. Colors use the xterm-256 palette.
-- **`ttymap-engine/src/map/render/frame.rs`**: `MapFrame` — the completed grid of `MapCell { ch, fg, bg }` plus the view (center/zoom) it was rendered at, so overlays can project coordinates against the same frame regardless of staleness.
+- **`ttymap-engine/src/map/render/frame.rs`**: `MapFrame` — the completed grid of `MapCell { ch, fg, bg }` plus the view (center, zoom, 3D camera) it was rendered at, so overlays can project coordinates against the same frame regardless of staleness.
 - **`ttymap-engine/src/map/styler/`**: Defines map styles as Rust data structures. One rule table + layer draw order per tile schema (`schema/openmaptiles.rs`: filter expressions, style_type, min/max zoom); themes vary only by `ColorPalette` swap. `Styler::new(theme, schema)` takes the schema from the active `TileSource`, never on its own (#46). Future schemas (Protomaps etc.) land as `schema/<name>.rs` plus a `TileSource` that names them.
 - **`ttymap-engine/src/theme/`**: Engine-side color data — `palette.rs` (`ColorPalette` + `DARK` / `BRIGHT` consts, xterm-256 indices), `overrides.rs` (`ColorOverrides`, the user's `ttymap.opt.colors` laid over either palette) and `mod.rs` (`ThemeId`). No ratatui dependency. The renderer's styler reads `ColorPalette`; the binary's UI adapter consumes the same data through `crate::theme::*` re-exports.
 - **`ttymap-tui/src/theme/`**: TUI-side ratatui adapter — `ui.rs` (`UiTheme`) and `style.rs` (`StyleKind` semantic tags). `mod.rs` re-exports `ColorPalette` / `ThemeId` / `DARK` / `BRIGHT` from `ttymap_engine::theme` so the rest of the TUI keeps using `crate::theme::*` without caring that the data half lives in the engine crate.

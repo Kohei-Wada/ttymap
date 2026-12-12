@@ -2,7 +2,7 @@
 //! namespace wiring, and the op-buffer shape each Lua call lowers to.
 
 use super::*;
-use ttymap_engine::map::MapAction;
+use ttymap_engine::map::{CameraChange, MapAction, View3d};
 use ttymap_shared::UserCommand;
 
 /// Every `ttymap.<name>` userdata namespace [`super::install`] wires up.
@@ -135,72 +135,107 @@ fn host_map_jump_pushes_appmsg_jump() {
     }
 }
 
-#[test]
-fn host_map_zoom_setter_pushes_appmsg_set_zoom() {
-    // `ttymap.map:zoom(level)` is fire-and-forget on the Lua side —
-    // the level lands on the op buffer as
-    // `Op::Command(UserCommand::Map(MapAction::SetZoom(level)))`.
-    let (lua, _handles, ops) = install_for_test();
-    lua.load("ttymap.map:zoom(7.5)").exec().expect("exec");
+fn drain_camera_change(ops: &ttymap_tui::compositor::op::OpsBuffer) -> CameraChange {
     let drained: Vec<ttymap_tui::compositor::op::Op> = std::mem::take(&mut *ops.borrow_mut());
     assert_eq!(drained.len(), 1);
-    match &drained[0] {
-        ttymap_tui::compositor::op::Op::Command(UserCommand::Map(MapAction::SetZoom(z))) => {
-            assert!((z - 7.5).abs() < 1e-9)
-        }
-        other => panic!("expected Op::Command(Map(SetZoom)), got {other:?}"),
+    match drained.into_iter().next() {
+        Some(ttymap_tui::compositor::op::Op::Command(UserCommand::Map(MapAction::SetCamera(
+            change,
+        )))) => change,
+        other => panic!("expected Op::Command(Map(SetCamera)), got {other:?}"),
     }
 }
 
 #[test]
-fn host_map_zoom_getter_reads_shared_cell() {
-    // `ttymap.map:zoom()` (no args) reads the host-mirrored zoom
-    // cell. The host writes via the same Arc the userdata holds,
-    // so simulate a dispatch refresh by writing to `handles.zoom`
-    // directly and assert Lua sees the new value. Symmetric with
-    // the `:center()` pattern. Confirms (a) no-arg call doesn't
-    // accidentally fall through to the setter and (b) the value
-    // round-trips as a Lua number.
+fn host_map_camera_reads_the_mirrored_view() {
     let (lua, handles, ops) = install_for_test();
-    *handles.zoom.lock().unwrap() = 9.25;
-    let z: f64 = lua.load("return ttymap.map:zoom()").eval().expect("eval");
-    assert!((z - 9.25).abs() < 1e-9);
-    // Calling the getter must not enqueue a setter request.
+    let read = || -> (f64, f64, f64, f64, f64, String) {
+        lua.load(
+            "local c = ttymap.map:camera() \
+             return c.lon, c.lat, c.zoom, c.heading, c.pitch, c.mode",
+        )
+        .eval()
+        .expect("eval")
+    };
+    {
+        let mut view = handles.view.lock().unwrap();
+        view.viewport.center = LonLat {
+            lon: 139.7,
+            lat: 35.6,
+        };
+        view.viewport.zoom = 9.25;
+    }
+    assert_eq!(read(), (139.7, 35.6, 9.25, 0.0, 0.0, "2d".into()));
+    handles.view.lock().unwrap().viewport.view3d = Some(View3d {
+        heading: -30.0,
+        pitch: 35.0,
+    });
+    // Easing out of 3D: still drawn tilted, but the mode is already 2d.
+    assert_eq!(read(), (139.7, 35.6, 9.25, 330.0, 55.0, "2d".into()));
+    handles.view.lock().unwrap().mode_3d = true;
+    assert_eq!(read(), (139.7, 35.6, 9.25, 330.0, 55.0, "3d".into()));
     assert!(ops.borrow().is_empty());
 }
 
 #[test]
-fn host_map_is_3d_reads_shared_cell() {
+fn host_map_set_camera_pushes_one_set_camera() {
     let (lua, handles, ops) = install_for_test();
-    let flat: bool = lua.load("return ttymap.map:is_3d()").eval().expect("eval");
-    *handles.is_3d.lock().unwrap() = true;
-    let tilted: bool = lua.load("return ttymap.map:is_3d()").eval().expect("eval");
-    assert!(!flat && tilted);
-    assert!(ops.borrow().is_empty());
-}
-
-#[test]
-fn host_map_fly_to_pushes_appmsg_fly_to() {
-    // `ttymap.map:fly_to(lon, lat, zoom)` packs both into a single
-    // `Op::Command(UserCommand::Map(MapAction::FlyTo))` so the host
-    // emits one dispatch per call (single redraw, no intermediate
-    // frame).
-    let (lua, _handles, ops) = install_for_test();
-    lua.load("ttymap.map:fly_to(139.7595, 35.6828, 12.0)")
+    handles.view.lock().unwrap().viewport.center = LonLat { lon: 1.0, lat: 2.0 };
+    lua.load("ttymap.map:set_camera{ lat = 35.68, zoom = 12, pitch = 0, mode = '3d' }")
         .exec()
         .expect("exec");
-    let drained: Vec<ttymap_tui::compositor::op::Op> = std::mem::take(&mut *ops.borrow_mut());
-    assert_eq!(drained.len(), 1);
-    match &drained[0] {
-        ttymap_tui::compositor::op::Op::Command(UserCommand::Map(MapAction::FlyTo {
-            center,
-            zoom,
-        })) => {
-            assert!((center.lon - 139.7595).abs() < 1e-9);
-            assert!((center.lat - 35.6828).abs() < 1e-9);
-            assert!((zoom - 12.0).abs() < 1e-9);
+    assert_eq!(
+        drain_camera_change(&ops),
+        CameraChange {
+            center: Some(LonLat {
+                lon: 1.0,
+                lat: 35.68
+            }),
+            zoom: Some(12.0),
+            heading: None,
+            pitch: Some(90.0),
+            view3d: Some(true),
         }
-        other => panic!("expected Op::Command(Map(FlyTo)), got {other:?}"),
+    );
+    lua.load("ttymap.map:set_camera{ heading = 90 }")
+        .exec()
+        .expect("exec");
+    assert_eq!(
+        drain_camera_change(&ops),
+        CameraChange {
+            heading: Some(90.0),
+            ..CameraChange::default()
+        }
+    );
+}
+
+#[test]
+fn host_map_set_camera_rejects_typos_and_bad_values() {
+    let (lua, _handles, ops) = install_for_test();
+    for bad in [
+        "{ zom = 3 }",
+        "{ zoom = 'far' }",
+        "{ zoom = 0/0 }",
+        "{ mode = '4d' }",
+    ] {
+        let err = lua
+            .load(format!("ttymap.map:set_camera{bad}"))
+            .exec()
+            .expect_err(bad);
+        assert!(err.to_string().contains("set_camera"), "{bad}: {err}");
+    }
+    assert!(ops.borrow().is_empty());
+}
+
+#[test]
+fn host_map_has_no_positional_camera_methods() {
+    let (lua, _handles, _ops) = install_for_test();
+    for name in ["fly_to", "zoom", "center", "is_3d"] {
+        let err = lua
+            .load(format!("return ttymap.map:{name}()"))
+            .exec()
+            .expect_err(name);
+        assert!(err.to_string().contains(name), "{name}: {err}");
     }
 }
 
@@ -250,7 +285,7 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
             rows: 0,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            is_3d: false,
+            view3d: None,
         });
     }
 

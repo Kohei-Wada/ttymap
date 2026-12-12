@@ -62,11 +62,11 @@ key event
   ↓ Vec<UserCommand>
 
 mouse event
-  ↓ MouseAdapter::translate(event, is_3d) → Vec<UserCommand>:
+  ↓ MouseAdapter::translate(event) → Vec<UserCommand>:
     every event   → UserCommand::CursorMoved(col, row)
-    drag (left)   → UserCommand::Map(MapAction::PanCells(dx, dy))
-    drag (right or Ctrl + left, in 3D)
-                  → UserCommand::Map(MapAction::Turn { heading, pitch })
+    drag          → UserCommand::Map(MapAction::Drag { dx, dy, secondary })
+                    (secondary = right or Ctrl + left; MapState turns
+                    the 3D camera with it, else pans)
     scroll        → UserCommand::Map(MapAction::ZoomAt { anchor_*, zoom_in })
 ```
 
@@ -149,7 +149,7 @@ The parent owns the only `MapState`. On a `MapAction` the parent
 updates it and ships the resulting `Viewport` to the engine inside
 `EngineCommand::Draw { viewport, overlays }`; the engine renders
 exactly that viewport and holds no camera state. Lua's same-tick
-`ttymap.map:center()` getter reads the parent's `MapState` directly,
+`ttymap.map:camera()` getter reads the parent's `MapState` directly,
 never round-tripping IPC. The engine still owns the heavy async data
 state (tile cache + fetch / decode pipeline) — the parent holds the
 camera, the engine holds the tiles.

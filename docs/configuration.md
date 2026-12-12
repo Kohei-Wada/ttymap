@@ -53,8 +53,8 @@ the other flags still win over a `ttymap.opt` it sets, but a place it moves
 the map to wins over `--lat`, `--lon` and `--zoom`. If the Lua fails, ttymap
 prints why and exits with status 1.
 
-The map is not there yet when it runs: `ttymap.map:center()` and `:zoom()`
-do not say where the map will start.
+The map is not there yet when it runs: `ttymap.map:camera()` does not
+say where the map will start.
 
 ## Options reference
 
@@ -97,7 +97,7 @@ default keys:
 | `reset_position` | `0` | Back to the start position |
 | `toggle_3d` | `3` | Enter or leave the 3D view |
 | `rotate_left` / `rotate_right` | `<` / `>` | Turn the 3D camera |
-| `tilt_down` / `tilt_up` | `(` / `)` | Tilt the 3D camera toward the horizon / straight down |
+| `pitch_up` / `pitch_down` | `(` / `)` | Pitch the 3D camera up, toward the horizon / down, toward straight down |
 | `quit` | `q` | Quit |
 | `toggle_windows` | `\` | Hide or show the windows |
 | `restart_engine` | | Restart the map engine |

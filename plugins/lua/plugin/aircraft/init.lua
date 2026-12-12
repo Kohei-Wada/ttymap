@@ -50,7 +50,7 @@ local function fly_to_selected()
     local a = state.aircraft[state.selected]
     if a then
         state.selected_icao = a.icao
-        anim.fly_to(a.lon, a.lat)
+        anim.fly_to{ lon = a.lon, lat = a.lat }
     end
 end
 
@@ -84,9 +84,9 @@ local function on_tick(map)
                 state.job = nil
                 return
             end
-            local clon, clat = map:center()
+            local cam = map:camera()
             state.aircraft = opensky.limit_to_center(
-                opensky.parse(payload), clon, clat
+                opensky.parse(payload), cam.lon, cam.lat
             )
             -- Re-pin the selection to the same physical plane (by
             -- icao) in the refreshed list, so the highlight doesn't
@@ -118,8 +118,8 @@ local function on_tick(map)
     local now = os.time()
     if not state.job and (now - state.last_fetch_sec) >= opensky.interval_sec() then
         state.last_fetch_sec = now
-        local lon, lat = map:center()
-        state.job = opensky.fetch_states(lon, lat)
+        local cam = map:camera()
+        state.job = opensky.fetch_states(cam.lon, cam.lat)
     end
     -- Hover-select: when the mouse moves onto (within ~2 cells of) a
     -- marker, select that aircraft. Gated on cursor *movement* so

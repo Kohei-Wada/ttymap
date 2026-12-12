@@ -3,23 +3,30 @@
 //! Two distinct objects, both surfaced as `map` in Lua:
 //!
 //! - **[`HostMap`]** — persistent userdata installed as `ttymap.map`
-//!   in the global. Mutators (`jump`, `zoom(level)`, `fly_to`) are
+//!   in the global. Mutators (`jump`, `set_camera`) are
 //!   fire-and-forget; each enqueues an
 //!   [`Op::Command(UserCommand::Map(...))`] onto the shared
-//!   [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer). Read methods
-//!   (`center`, no-arg `zoom`, `is_3d`) consult shared `Arc<Mutex<...>>` cells
-//!   the host refreshes through `LuaHandle::sync_view` in
+//!   [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer). `camera()`
+//!   reads the latest view from a shared `Arc<Mutex<ViewMirror>>` the
+//!   host refreshes through `LuaHandle::sync_view` in
 //!   `App::request_map_redraw`.
 //! - **[`make_map_table`]** — per-frame Lua table built inside
 //!   `Lua::scope` and handed to `on_tick` callbacks as the `map`
 //!   parameter. Drawing primitives (`point`, `label`, `text_anchored`,
-//!   `polyline`) plus read-only frame state (`center`, `zoom`,
+//!   `polyline`) plus read-only frame state (`camera`,
 //!   `area_width`, `show_ui`, `cursor`) plus theme accessors.
 //!   `MapApi` carries a
 //!   non-`'static` lifetime so we can't use
 //!   `Scope::create_userdata_ref_mut`; instead the per-frame table
 //!   wraps `scope.create_function` closures over a `RefCell` of the
 //!   `MapApi` ref.
+//!
+//! Both `camera()`s return the same table shape,
+//! `{lon, lat, zoom, heading, pitch, mode}`: `ttymap.map:camera()` is
+//! the latest camera, the per-frame `map:camera()` the one the frame
+//! on screen was drawn from. Pitch counts from straight down (0) toward
+//! the horizon, as web maps do; the engine's own convention is
+//! converted here.
 //!
 //! Color args: `point` / `label` / `polyline` / `text_anchored`
 //! accept either a theme-aware keyword (`"body"` | `"accent"` |
@@ -33,9 +40,11 @@ use std::sync::{Arc, Mutex};
 use mlua::{Lua, Scope, Table, UserData};
 
 use crate::MapApi;
+use crate::host::ViewMirror;
 use crate::map_api::Anchor;
 use ttymap_engine::geo::LonLat;
-use ttymap_engine::map::MapAction;
+use ttymap_engine::map::camera::engine_pitch;
+use ttymap_engine::map::{CameraChange, MapAction, View3d};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
 
@@ -43,29 +52,96 @@ use ttymap_tui::compositor::op::{Op, OpsBuffer};
 
 pub(super) struct HostMap {
     /// Shared op buffer the lua subsystem drains every iteration.
-    /// Fire-and-forget Lua intents (`jump` / `zoom` / `fly_to`)
+    /// Fire-and-forget Lua intents (`jump` / `set_camera`)
     /// enqueue an `Op::Command(UserCommand::Map(...))`; the host treats
     /// them identically to a keymap-driven dispatch.
     ops: OpsBuffer,
-    center: Arc<Mutex<LonLat>>,
-    zoom: Arc<Mutex<f64>>,
-    is_3d: Arc<Mutex<bool>>,
+    view: Arc<Mutex<ViewMirror>>,
 }
 
 impl HostMap {
-    pub(super) fn new(
-        ops: OpsBuffer,
-        center: Arc<Mutex<LonLat>>,
-        zoom: Arc<Mutex<f64>>,
-        is_3d: Arc<Mutex<bool>>,
-    ) -> Self {
-        Self {
-            ops,
-            center,
-            zoom,
-            is_3d,
+    pub(super) fn new(ops: OpsBuffer, view: Arc<Mutex<ViewMirror>>) -> Self {
+        Self { ops, view }
+    }
+}
+
+/// The Lua camera table: `{lon, lat, zoom, heading, pitch, mode}`.
+/// Heading and pitch are those of the 3D view drawn, 0 on the flat map;
+/// `mode_3d` picks `"3d"` over `"2d"`.
+pub(crate) fn camera_table(
+    lua: &Lua,
+    center: LonLat,
+    zoom: f64,
+    view3d: Option<View3d>,
+    mode_3d: bool,
+) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.set("lon", center.lon)?;
+    t.set("lat", center.lat)?;
+    t.set("zoom", zoom)?;
+    t.set("heading", view3d.map_or(0.0, |v| v.compass_heading()))?;
+    t.set("pitch", view3d.map_or(0.0, |v| v.user_pitch()))?;
+    t.set("mode", if mode_3d { "3d" } else { "2d" })?;
+    Ok(t)
+}
+
+/// Read a `set_camera{}` table. Unknown keys and non-finite numbers are
+/// errors, so a typo does not silently keep the old value.
+fn camera_change(t: &Table, current: LonLat) -> mlua::Result<CameraChange> {
+    let mut change = CameraChange::default();
+    let (mut lon, mut lat) = (None, None);
+    for pair in t.pairs::<String, mlua::Value>() {
+        let (key, value) = pair?;
+        let number = || -> mlua::Result<f64> {
+            let n = match &value {
+                mlua::Value::Integer(n) => *n as f64,
+                mlua::Value::Number(n) => *n,
+                other => {
+                    return Err(mlua::Error::runtime(format!(
+                        "set_camera: {key} must be a number, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            if n.is_finite() {
+                Ok(n)
+            } else {
+                Err(mlua::Error::runtime(format!(
+                    "set_camera: {key} must be finite"
+                )))
+            }
+        };
+        match key.as_str() {
+            "lon" => lon = Some(number()?),
+            "lat" => lat = Some(number()?),
+            "zoom" => change.zoom = Some(number()?),
+            "heading" => change.heading = Some(number()?),
+            "pitch" => change.pitch = Some(engine_pitch(number()?)),
+            "mode" => {
+                change.view3d = Some(match &value {
+                    mlua::Value::String(s) if s.as_bytes() == b"3d" => true,
+                    mlua::Value::String(s) if s.as_bytes() == b"2d" => false,
+                    _ => {
+                        return Err(mlua::Error::runtime(
+                            "set_camera: mode must be \"2d\" or \"3d\"",
+                        ));
+                    }
+                })
+            }
+            _ => {
+                return Err(mlua::Error::runtime(format!(
+                    "set_camera: unknown field {key:?} (lon, lat, zoom, heading, pitch, mode)"
+                )));
+            }
         }
     }
+    if lon.is_some() || lat.is_some() {
+        change.center = Some(LonLat {
+            lon: lon.unwrap_or(current.lon),
+            lat: lat.unwrap_or(current.lat),
+        });
+    }
+    Ok(change)
 }
 
 impl UserData for HostMap {
@@ -84,56 +160,33 @@ impl UserData for HostMap {
             Ok(())
         });
 
-        // `ttymap.map:zoom([level])` — overloaded:
-        //   `:zoom(level)` queues a zoom request (clamped host-side
-        //   in `MapState::process_action`). Fire-and-forget.
-        //   `:zoom()` (no arg) returns the current zoom level read
-        //   from the shared `Arc<Mutex<f64>>` the host refreshes on
-        //   the same dispatch paths it refreshes `:center()` on.
-        // mlua dispatches by the supplied argument signature: nil →
-        // `None` (getter), number → `Some(level)` (setter).
-        methods.add_method("zoom", |_, this, level: Option<f64>| match level {
-            Some(z) => {
-                this.ops
-                    .borrow_mut()
-                    .push(Op::Command(UserCommand::Map(MapAction::SetZoom(z))));
-                Ok(mlua::Value::Nil)
-            }
-            None => {
-                let z = *this.zoom.lock().expect("zoom mutex poisoned");
-                Ok(mlua::Value::Number(z))
-            }
+        // `ttymap.map:camera()` -> `{lon, lat, zoom, heading, pitch, mode}`
+        // — the latest camera, refreshed by the host on every redraw
+        // request. `mode` turns "2d" as soon as 3D starts easing out,
+        // while heading and pitch still follow the easing.
+        methods.add_method("camera", |lua, this, _: ()| {
+            let m = *this.view.lock().expect("view mutex poisoned");
+            let vp = m.viewport;
+            camera_table(lua, vp.center, vp.zoom, vp.view3d, m.mode_3d)
         });
 
-        // `ttymap.map:fly_to(lon, lat, zoom)` — composite recenter +
-        // zoom in one dispatch. Emitting `jump` + `zoom` separately
-        // would render two frames; this routes through `MapFlyTo`
-        // so the user sees a single transition.
-        methods.add_method("fly_to", |_, this, (lon, lat, zoom): (f64, f64, f64)| {
+        // `ttymap.map:set_camera{lon=, lat=, zoom=, heading=, pitch=, mode=}`
+        // — change any part of the camera in one dispatch; omitted
+        // fields keep their value. Applied at once, except that a
+        // `mode` change eases in or out of 3D like the 3 key. Heading
+        // and pitch only apply in 3D.
+        methods.add_method("set_camera", |_, this, t: Table| {
+            let center = this
+                .view
+                .lock()
+                .expect("view mutex poisoned")
+                .viewport
+                .center;
+            let change = camera_change(&t, center)?;
             this.ops
                 .borrow_mut()
-                .push(Op::Command(UserCommand::Map(MapAction::FlyTo {
-                    center: LonLat { lon, lat },
-                    zoom,
-                })));
+                .push(Op::Command(UserCommand::Map(MapAction::SetCamera(change))));
             Ok(())
-        });
-
-        // `ttymap.map:center()` -> lon, lat — current map centre, kept
-        // fresh by the host before each dispatch path that carries a
-        // `Window` / `MapApi`. Plugins use this to scope upstream
-        // queries (e.g. an OpenSky bounding box around the user's
-        // view).
-        methods.add_method("center", |_, this, _: ()| {
-            let ll = *this.center.lock().expect("center mutex poisoned");
-            Ok((ll.lon, ll.lat))
-        });
-
-        // `ttymap.map:is_3d()` -> boolean — whether the map is drawn in
-        // 3D (including while easing out of it). Over a 3D frame the
-        // per-frame `map:project` / `map:cursor` return nil.
-        methods.add_method("is_3d", |_, this, _: ()| {
-            Ok(*this.is_3d.lock().expect("is_3d mutex poisoned"))
         });
 
         // `ttymap.map:set_labels_visible(b)` — show / hide every
@@ -199,16 +252,11 @@ where
     )?;
     table.set("arc", scope.create_function(|_, args| arc(cell, args))?)?;
     table.set(
-        "center",
-        scope.create_function(|_, _: mlua::Table| {
+        "camera",
+        scope.create_function(|lua, _: mlua::Table| {
             let p = cell.borrow();
-            let ll = p.center();
-            Ok((ll.lon, ll.lat))
+            camera_table(lua, p.center(), p.zoom(), p.view3d(), p.view3d().is_some())
         })?,
-    )?;
-    table.set(
-        "zoom",
-        scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().zoom()))?,
     )?;
     table.set(
         "area_width",
@@ -460,7 +508,7 @@ mod tests {
             rows: area_h,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            is_3d: false,
+            view3d: None,
         };
         let theme = UiTheme::from_palette(&DARK);
         (buf, area, frame, theme)
@@ -595,7 +643,10 @@ mod tests {
     #[test]
     fn project_is_nil_over_a_3d_frame() {
         let (mut buf, area, mut frame, theme) = fixture(40, 10);
-        frame.is_3d = true;
+        frame.view3d = Some(View3d {
+            heading: 0.0,
+            pitch: 35.0,
+        });
         let mut sink: Vec<UserPolyline> = Vec::new();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((20, 5)), &mut sink);
         let lua = Lua::new();

@@ -38,8 +38,10 @@ impl Info {
             center = { 13.4, 52.5 }
             map = {
                 show_ui = function() return true end,
-                center = function() return center[1], center[2] end,
-                zoom = function() return 10 end,
+                camera = function()
+                    return { lon = center[1], lat = center[2], zoom = 10,
+                             heading = 0, pitch = 0, mode = "2d" }
+                end,
                 cursor = function() end,
                 text_anchored = function() end,
             }

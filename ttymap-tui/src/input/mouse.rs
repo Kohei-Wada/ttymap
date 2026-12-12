@@ -12,7 +12,7 @@
 //! by helix, zellij, bottom, and ratatui's own recommendation.
 //!
 //! Owns cross-event drag state (`drag_from`) because translating a
-//! `Drag` event into `PanCells(dx, dy)` requires knowing the
+//! `Drag` event into `MapAction::Drag { dx, dy, .. }` requires knowing the
 //! previous position. That state is *this adapter's translation
 //! concern* (protocol-level event correlation, same role as
 //! zellij's `mouse_old_event`), not something the broader app cares
@@ -26,19 +26,14 @@
 //! delivery before producing a `UserCommand`, while mouse is a pure
 //! translator with no focus involvement. Both emit the same `UserCommand`
 //! vocabulary on the output side: every event emits a leading
-//! `CursorMoved`; drag additionally emits `Map(PanCells)`, or
-//! `Map(Turn { .. })` for a right or Ctrl + left drag in 3D; scroll
-//! emits `Map(ZoomAt { ... })`.
+//! `CursorMoved`; drag additionally emits `Map(Drag { .. })`, marked
+//! `secondary` for a right or Ctrl + left drag (whether that pans or
+//! turns is `MapState`'s call); scroll emits `Map(ZoomAt { ... })`.
 
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use ttymap_engine::map::MapAction;
 use ttymap_shared::UserCommand;
-
-/// Degrees a drag across the whole screen turns the 3D camera.
-const TURN_PER_WIDTH: f64 = 360.0;
-/// Degrees a drag down the whole screen tilts it.
-const TILT_PER_HEIGHT: f64 = 90.0;
 
 #[derive(Default)]
 pub struct MouseAdapter {
@@ -49,23 +44,17 @@ impl MouseAdapter {
     /// Translate a raw mouse event into zero or more `UserCommand`s.
     /// Every event emits a leading `CursorMoved` for the overlay
     /// readout; the `resolve` stage appends any additional message
-    /// (drag → pan or turn, scroll → zoom). `is_3d` picks what a
-    /// right or Ctrl + left drag does.
-    pub fn translate(&mut self, event: MouseEvent, is_3d: bool) -> Vec<UserCommand> {
+    /// (drag, scroll → zoom).
+    pub fn translate(&mut self, event: MouseEvent) -> Vec<UserCommand> {
         let size = crossterm::terminal::size().unwrap_or((80, 24));
         let mut msgs = vec![UserCommand::CursorMoved(event.column, event.row)];
-        if let Some(msg) = self.resolve(event, size, is_3d) {
+        if let Some(msg) = self.resolve(event, size) {
             msgs.push(msg);
         }
         msgs
     }
 
-    fn resolve(
-        &mut self,
-        event: MouseEvent,
-        (cols, rows): (u16, u16),
-        is_3d: bool,
-    ) -> Option<UserCommand> {
+    fn resolve(&mut self, event: MouseEvent, (cols, rows): (u16, u16)) -> Option<UserCommand> {
         let anchor_dx = event.column as f64 - cols as f64 / 2.0;
         let anchor_dy = event.row as f64 - rows as f64 / 2.0;
         let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
@@ -84,20 +73,10 @@ impl MouseAdapter {
                 if dx == 0 && dy == 0 {
                     return None;
                 }
-                let turns = button == MouseButton::Right || ctrl;
-                if !turns {
-                    return Some(UserCommand::Map(MapAction::PanCells(dx, dy)));
-                }
-                if !is_3d {
-                    // Ctrl + left drag still pans the flat map.
-                    return (button == MouseButton::Left)
-                        .then_some(UserCommand::Map(MapAction::PanCells(dx, dy)));
-                }
-                // The view follows the hand: drag right swings the scene
-                // right, drag up lays it down toward the horizon.
-                Some(UserCommand::Map(MapAction::Turn {
-                    heading: -f64::from(dx) * TURN_PER_WIDTH / f64::from(cols.max(1)),
-                    pitch: f64::from(dy) * TILT_PER_HEIGHT / f64::from(rows.max(1)),
+                Some(UserCommand::Map(MapAction::Drag {
+                    dx,
+                    dy,
+                    secondary: button == MouseButton::Right || ctrl,
                 }))
             }
             MouseEventKind::Up(MouseButton::Left | MouseButton::Right) => {
@@ -135,7 +114,7 @@ mod tests {
     }
 
     /// The map commands a drag from (100, 30) to (120, 24) produces.
-    fn drag(button: MouseButton, modifiers: KeyModifiers, is_3d: bool) -> Vec<MapAction> {
+    fn drag(button: MouseButton, modifiers: KeyModifiers) -> Vec<MapAction> {
         let mut mouse = MouseAdapter::default();
         [
             ev(MouseEventKind::Down(button), 100, 30, modifiers),
@@ -144,7 +123,7 @@ mod tests {
             ev(MouseEventKind::Up(button), 120, 24, modifiers),
         ]
         .into_iter()
-        .filter_map(|e| mouse.resolve(e, SIZE, is_3d))
+        .filter_map(|e| mouse.resolve(e, SIZE))
         .map(|msg| match msg {
             UserCommand::Map(action) => action,
             other => panic!("{other:?}"),
@@ -152,73 +131,35 @@ mod tests {
         .collect()
     }
 
+    fn step(secondary: bool) -> MapAction {
+        MapAction::Drag {
+            dx: 10,
+            dy: -3,
+            secondary,
+        }
+    }
+
     #[test]
-    fn right_drag_turns_and_tilts_in_3d() {
-        let turn = MapAction::Turn {
-            heading: -18.0,
-            pitch: -4.5,
-        };
+    fn left_drag_is_a_plain_drag() {
         assert_eq!(
-            drag(MouseButton::Right, KeyModifiers::NONE, true),
-            [turn.clone(), turn]
+            drag(MouseButton::Left, KeyModifiers::NONE),
+            [step(false), step(false)]
         );
     }
 
     #[test]
-    fn a_drag_across_the_screen_is_a_full_turn() {
-        let mut mouse = MouseAdapter::default();
-        mouse.resolve(
-            ev(
-                MouseEventKind::Down(MouseButton::Right),
-                0,
-                0,
-                KeyModifiers::NONE,
-            ),
-            SIZE,
-            true,
-        );
-        let msg = mouse.resolve(
-            ev(
-                MouseEventKind::Drag(MouseButton::Right),
-                200,
-                60,
-                KeyModifiers::NONE,
-            ),
-            SIZE,
-            true,
-        );
+    fn right_drag_is_a_secondary_drag() {
         assert_eq!(
-            msg,
-            Some(UserCommand::Map(MapAction::Turn {
-                heading: -360.0,
-                pitch: 90.0
-            }))
+            drag(MouseButton::Right, KeyModifiers::NONE),
+            [step(true), step(true)]
         );
     }
 
     #[test]
     fn ctrl_left_drag_equals_right_drag() {
         assert_eq!(
-            drag(MouseButton::Left, KeyModifiers::CONTROL, true),
-            drag(MouseButton::Right, KeyModifiers::NONE, true)
-        );
-    }
-
-    #[test]
-    fn left_drag_still_pans_in_3d() {
-        let pan = MapAction::PanCells(10, -3);
-        assert_eq!(
-            drag(MouseButton::Left, KeyModifiers::NONE, true),
-            [pan.clone(), pan]
-        );
-    }
-
-    #[test]
-    fn on_the_flat_map_nothing_new_happens() {
-        assert_eq!(drag(MouseButton::Right, KeyModifiers::NONE, false), []);
-        assert_eq!(
-            drag(MouseButton::Left, KeyModifiers::CONTROL, false),
-            drag(MouseButton::Left, KeyModifiers::NONE, false)
+            drag(MouseButton::Left, KeyModifiers::CONTROL),
+            drag(MouseButton::Right, KeyModifiers::NONE)
         );
     }
 }
