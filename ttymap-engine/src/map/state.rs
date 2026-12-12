@@ -272,7 +272,14 @@ impl MapState {
     }
 
     fn pan(&mut self, step: f64, dlon: f64, dlat: f64) {
-        let (dlon, dlat) = self.to_world(dlon, dlat);
+        let (dlon, dlat) = if self.camera.on {
+            // Turn on the ground, where a degree of longitude is cos(lat) short.
+            let k = self.center.lat.to_radians().cos();
+            let (east, north) = self.to_world(dlon * k, dlat);
+            (east / k, north)
+        } else {
+            (dlon, dlat)
+        };
         self.center.lon += step * dlon;
         self.center.lat += step * dlat;
         self.center = geo::normalize(self.center);
@@ -608,6 +615,27 @@ mod tests {
         assert!(map.process_action(&MapAction::PanUp));
         assert!(map.center.lon > before.lon);
         assert!((map.center.lat - before.lat).abs() < 1e-9);
+    }
+
+    #[test]
+    fn pan_keeps_its_ground_bearing_and_distance_at_any_heading() {
+        // (bearing in degrees, ground distance) of one PanUp at `turns` x 5°.
+        let pan_up = |turns| {
+            let mut map = default_core();
+            map.process_action(&MapAction::Toggle3d);
+            press(&mut map, MapAction::Rotate(1), turns);
+            map.step(1.0);
+            let before = map.center;
+            map.process_action(&MapAction::PanUp);
+            let k = before.lat.to_radians().cos();
+            let east = (map.center.lon - before.lon) * k;
+            let north = map.center.lat - before.lat;
+            (east.atan2(north).to_degrees(), east.hypot(north))
+        };
+        let (bearing, distance) = pan_up(9);
+        let (_, straight) = pan_up(0);
+        assert!((bearing - 45.0).abs() < 0.5, "bearing {bearing}");
+        assert!((distance / straight - 1.0).abs() < 0.01);
     }
 
     #[test]
