@@ -1,0 +1,162 @@
+//! The bottom-right chrome — `scalebar` and `compass` — drawn over a
+//! real `MapApi`, flat and in 3D, at different map sizes.
+
+use ratatui::{buffer::Buffer, layout::Rect};
+use ttymap_engine::geo::LonLat;
+use ttymap_engine::map::View3d;
+use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_engine::map::render::overlay::Overlays;
+use ttymap_tui::theme::{DARK, UiTheme};
+
+use crate::map_api::MapApi;
+
+struct Shot {
+    rows: Vec<String>,
+    /// The xterm colour of each cell.
+    fg: Vec<Vec<u8>>,
+}
+
+fn draw(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>) -> Shot {
+    crate::runtimepath::ensure_runtime_path_for_tests();
+    let lua = crate::new_lua();
+    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
+    crate::api::install(
+        &lua,
+        crate::host::LuaHostShared::empty(),
+        crate::op::new_ops_buffer(),
+        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
+        ticks.clone(),
+        crate::new_lua_registry(),
+        None,
+    )
+    .expect("install ttymap");
+    lua.load(
+        r#"
+        require "plugin.attribution"
+        require "plugin.scalebar"
+        require "plugin.compass"
+        "#,
+    )
+    .exec()
+    .expect("load chrome");
+
+    let area = Rect::new(0, 0, w, h);
+    let mut buf = Buffer::empty(area);
+    let frame = MapFrame {
+        cells: Vec::new(),
+        cols: w,
+        rows: h,
+        center: LonLat {
+            lon: 13.4,
+            lat: 52.5,
+        },
+        zoom: 14.0,
+        view3d,
+        credits: credits.map(str::to_string),
+    };
+    let theme = UiTheme::from_palette(&DARK);
+    let mut sink = Overlays::default();
+    ticks.dispatch(&mut MapApi::new(
+        &mut buf, area, &frame, &theme, None, &mut sink,
+    ));
+    let color = |x, y| match buf[(x, y)].fg {
+        ratatui::style::Color::Indexed(i) => i,
+        _ => 0,
+    };
+    Shot {
+        rows: (0..h)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect())
+            .collect(),
+        fg: (0..h)
+            .map(|y| (0..w).map(|x| color(x, y)).collect())
+            .collect(),
+    }
+}
+
+fn last(shot: &Shot, rows_up: usize) -> &str {
+    &shot.rows[shot.rows.len() - 1 - rows_up]
+}
+
+fn tilted(heading: f64) -> Option<View3d> {
+    Some(View3d {
+        heading,
+        pitch: 35.0,
+    })
+}
+
+#[test]
+fn the_scale_bar_has_the_last_row_flat_and_in_3d() {
+    let flat = draw(200, 60, None, None);
+    assert!(
+        last(&flat, 0).trim_end().ends_with("┤ 500m"),
+        "{}",
+        last(&flat, 0)
+    );
+    let tilt = draw(200, 60, tilted(0.0), None);
+    let bar = last(&tilt, 0).trim();
+    assert!(bar.starts_with('├'), "{bar}");
+    assert_ne!(bar, last(&flat, 0).trim(), "the pivot is farther away");
+}
+
+#[test]
+fn the_scale_bar_yields_to_the_attribution() {
+    let long = "x".repeat(60);
+    let shot = draw(80, 24, None, Some(&long));
+    assert!(last(&shot, 0).starts_with(&long));
+    assert!(!last(&shot, 0).contains('├'), "{}", last(&shot, 0));
+    let shot = draw(80, 24, None, Some("© OSM"));
+    assert!(last(&shot, 0).contains('├'), "{}", last(&shot, 0));
+}
+
+#[test]
+fn the_compass_sits_above_the_scale_bar() {
+    for view in [None, tilted(0.0)] {
+        let shot = draw(80, 24, view, None);
+        assert_eq!(last(&shot, 1).trim(), "N    0°", "{view:?}");
+        let dial: String = (2..8).map(|r| last(&shot, r)).collect();
+        assert!(dial.contains('N'), "{dial}");
+        assert!(last(&shot, 8).trim().is_empty(), "{}", last(&shot, 8));
+        // The needle and its N are drawn in the north colour, the rest not.
+        let north: usize = (2..8)
+            .map(|r| shot.fg[23 - r].iter().filter(|&&c| c == DARK.north).count())
+            .sum();
+        assert!(north >= 3, "{north}");
+    }
+}
+
+#[test]
+fn the_compass_names_the_heading() {
+    let shot = draw(80, 24, tilted(30.0), None);
+    assert_eq!(last(&shot, 1).trim(), "NE  30°");
+    let shot = draw(80, 24, tilted(-90.0), None);
+    assert_eq!(last(&shot, 1).trim(), "W  270°");
+}
+
+#[test]
+fn the_compass_turns_its_needle() {
+    let rows = |heading| {
+        let shot = draw(80, 24, tilted(heading), None);
+        (2..8)
+            .map(|r| last(&shot, r).to_string())
+            .collect::<Vec<_>>()
+    };
+    let up = rows(0.0);
+    let n_row = |rows: &[String]| rows.iter().position(|r| r.contains('N')).unwrap();
+    assert_eq!(n_row(&up), 5, "N at the top when facing north: {up:#?}");
+    let south = rows(180.0);
+    assert_eq!(
+        n_row(&south),
+        0,
+        "N at the bottom when facing south: {south:#?}"
+    );
+    assert_ne!(rows(10.0), up);
+}
+
+#[test]
+fn the_compass_hides_on_a_short_map() {
+    let shot = draw(80, 19, None, None);
+    assert!(last(&shot, 1).trim().is_empty(), "{}", last(&shot, 1));
+    assert!(last(&shot, 0).contains('├'), "the scale bar stays");
+    let shot = draw(80, 20, None, None);
+    assert!(last(&shot, 1).contains('°'));
+}

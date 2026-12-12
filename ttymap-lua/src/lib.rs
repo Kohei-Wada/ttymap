@@ -277,6 +277,9 @@ mod autospin_tests;
 mod bookmark_tests;
 
 #[cfg(test)]
+mod chrome_tests;
+
+#[cfg(test)]
 mod hidden_window_tests;
 
 #[cfg(test)]
@@ -671,15 +674,16 @@ mod tests {
         );
     }
 
-    /// Run every `on_tick` subscriber once over a blank 40x12 map.
-    fn tick_once(handle: &LuaHandle) {
+    /// Run every `on_tick` subscriber once over a blank 120x80 map and
+    /// return its rows, trimmed.
+    fn tick_once(handle: &LuaHandle) -> Vec<String> {
         use ratatui::{buffer::Buffer, layout::Rect};
-        let area = Rect::new(0, 0, 40, 12);
+        let area = Rect::new(0, 0, 120, 80);
         let mut buf = Buffer::empty(area);
         let frame = ttymap_engine::map::render::frame::MapFrame {
             cells: Vec::new(),
-            cols: 40,
-            rows: 12,
+            cols: area.width,
+            rows: area.height,
             center: ttymap_engine::geo::LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
             view3d: None,
@@ -690,33 +694,40 @@ mod tests {
         handle.tick(&mut MapApi::new(
             &mut buf, area, &frame, &theme, None, &mut sink,
         ));
+        (0..area.height)
+            .map(|y| {
+                let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+                row.trim().to_string()
+            })
+            .collect()
     }
 
     #[test]
     fn keymap_list_reports_builtin_and_plugin_keys() {
         runtimepath::ensure_runtime_path_for_tests();
         // The built-in rows fill in once the live keymap is built, so
-        // read the list from a tick, as help does, and hand it out
-        // through the frame hint.
+        // read the list from a tick and draw it on the map.
         let (sub, ..) = build_subsystem(
             Config::default(),
             Some(
                 r#"
-                ttymap.api.frame.on_tick(function()
-                    local rows = {}
-                    for _, row in ipairs(ttymap.keymap.list()) do
-                        rows[#rows + 1] = row.id .. "=" .. table.concat(row.keys, ",") .. "|"
-                            .. row.label .. (row.builtin and " builtin" or "")
+                ttymap.api.frame.on_tick(function(map)
+                    -- Below the bundled chrome's top-right rows.
+                    for i, row in ipairs(ttymap.keymap.list()) do
+                        map:text_anchored("top-left", 12 + i, row.id .. "=" .. table.concat(row.keys, ",")
+                            .. "|" .. row.label .. (row.builtin and " builtin" or ""))
                     end
-                    ttymap.api.frame.set_hint(table.concat(rows, "\n"))
                 end)
                 "#,
             ),
         )
         .expect("build");
-        tick_once(&sub.handle);
-        let rows = sub.handle.frame_hint().expect("hint");
-        let rows: Vec<&str> = rows.lines().collect();
+        let rows = tick_once(&sub.handle);
+        let rows: Vec<&str> = rows[13..60]
+            .iter()
+            .map(String::as_str)
+            .filter(|r| !r.is_empty())
+            .collect();
         assert!(
             rows.contains(&"pan_left=h,Left|Pan left builtin"),
             "{rows:?}"
@@ -730,23 +741,6 @@ mod tests {
                 .iter()
                 .all(|r| !r.ends_with(" builtin"))
         );
-    }
-
-    #[test]
-    fn help_puts_its_key_on_the_frame() {
-        runtimepath::ensure_runtime_path_for_tests();
-        let hint = |startup| {
-            let (sub, ..) = build_subsystem(Config::default(), startup).expect("build");
-            assert_eq!(sub.handle.frame_hint(), None);
-            tick_once(&sub.handle);
-            sub.handle.frame_hint()
-        };
-        assert_eq!(hint(None).as_deref(), Some("? Toggle help"));
-        assert_eq!(
-            hint(Some(r#"ttymap.keymap.set("help", { "H", "C-h" })"#)).as_deref(),
-            Some("H Toggle help")
-        );
-        assert_eq!(hint(Some(r#"ttymap.keymap.del("help")"#)), None);
     }
 
     #[test]
@@ -1078,12 +1072,13 @@ mod tests {
                 level: Level::Info,
             });
         }
-        let area = Rect::new(0, 0, 40, 12);
+        // Tall enough for the nine rows kept free under the popups.
+        let area = Rect::new(0, 0, 40, 18);
         let mut buf = Buffer::empty(area);
         let frame = ttymap_engine::map::render::frame::MapFrame {
             cells: Vec::new(),
             cols: 40,
-            rows: 12,
+            rows: 18,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
             view3d: None,
@@ -1098,7 +1093,7 @@ mod tests {
         let wide = |x: u16, y: u16| {
             x > 0 && unicode_width::UnicodeWidthStr::width(buf[(x - 1, y)].symbol()) == 2
         };
-        (0..12)
+        (0..18)
             .map(|y| {
                 (0..40)
                     .filter(|&x| !wide(x, y))

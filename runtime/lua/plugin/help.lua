@@ -3,8 +3,6 @@
 -- Starts with the keys of the window that had focus when it opened
 -- (`ttymap.api.window.focused()`). The rest is built at render time from
 -- `ttymap.keymap.list()`, so registration order doesn't matter.
--- Its own key goes on the map's last row once the first frame is drawn,
--- after `init.lua` may have rebound it.
 
 local window = require "ttymap.window"
 
@@ -135,13 +133,3 @@ local function toggle()
 end
 
 ttymap.register_palette_command({ id = "help", label = "Toggle help", key = "?", invoke = toggle })
-
-local hint
-hint = ttymap.api.frame.on_tick(function()
-    hint:remove()
-    for _, row in ipairs(ttymap.keymap.list()) do
-        if row.id == "help" and #row.keys > 0 then
-            ttymap.api.frame.set_hint(row.keys[1] .. " " .. row.label)
-        end
-    end
-end)

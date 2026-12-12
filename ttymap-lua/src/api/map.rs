@@ -263,6 +263,22 @@ where
         scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().area_width()))?,
     )?;
     table.set(
+        "area_height",
+        scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().area_height()))?,
+    )?;
+    // `map:meters_per_cell() -> number` — ground metres one terminal
+    // cell spans across the screen at the frame's center (the 3D pivot).
+    table.set(
+        "meters_per_cell",
+        scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().meters_per_cell()))?,
+    )?;
+    // `map:bottom_left_cols() -> integer` — width of the widest
+    // `bottom-left` text drawn on the last row so far this frame.
+    table.set(
+        "bottom_left_cols",
+        scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().bottom_left_cols()))?,
+    )?;
+    table.set(
         "show_ui",
         scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().show_ui()))?,
     )?;

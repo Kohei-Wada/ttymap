@@ -100,11 +100,6 @@ impl LuaHandle {
         self.shared.set_attribution(attribution);
     }
 
-    /// Text set with `ttymap.api.frame.set_hint`, for the map's last row.
-    pub fn frame_hint(&self) -> Option<String> {
-        self.shared.frame_hint.lock().ok().and_then(|h| h.clone())
-    }
-
     /// Mirror the focused window for `ttymap.api.window.focused()`, which the
     /// palette leaves as it was, and whether the windows are hidden.
     pub fn sync_focus(&self, compositor: &Compositor) {

@@ -1,14 +1,14 @@
--- scalebar (Lua port) — bottom-right always-on chrome showing a
--- distance scale tied to the rendered frame's centre / zoom. It sits
--- one row up, so the help hint keeps the last row.
+-- scalebar — bottom-right always-on chrome showing a distance scale
+-- on the map's last row. In 3D it is the scale of the ground at the
+-- camera's pivot, the screen's center.
 --
 -- Mirrors `geo::scale_bar` from the Rust impl: pick a nice round
--- distance whose pixel-width is closest to ~1/5 of the screen, then
--- render a Unicode bar of that many cells with a metric label.
+-- distance whose width is closest to ~1/5 of the screen, then render
+-- a Unicode bar of that many cells with a metric label. It yields to
+-- the bottom-left attribution when the two would meet.
 
 local fmt = require "ttymap.fmt"
 
-local EARTH_RADIUS_M = 6378137.0  -- WGS-84 equatorial radius
 local NICE_DISTANCES = {
     50, 100, 200, 500,
     1000, 2000, 5000,
@@ -16,16 +16,6 @@ local NICE_DISTANCES = {
     100000, 200000, 500000,
     1000000, 2000000, 5000000,
 }
-
-local function meters_per_cell(lat_deg, zoom)
-    -- 256 px per tile at integer zoom; each terminal cell == 2 px
-    -- horizontally because the Braille canvas packs 2 sub-pixels
-    -- per cell.
-    local lat_rad = lat_deg * math.pi / 180
-    local meters_per_pixel = (EARTH_RADIUS_M * 2 * math.pi * math.cos(lat_rad))
-        / (256 * (2 ^ zoom))
-    return meters_per_pixel * 2
-end
 
 local function pick_distance(target_meters)
     local best = NICE_DISTANCES[1]
@@ -48,14 +38,11 @@ end
 
 ttymap.api.frame.on_tick(function(map)
     if not map:show_ui() then return end
-    local cam = map:camera()
-    -- A tilted map has no single scale.
-    if cam.mode == "3d" then return end
 
     local width = map:area_width()
     if width == 0 then return end
 
-    local mpc = meters_per_cell(cam.lat, cam.zoom)
+    local mpc = map:meters_per_cell()
     local target_cells = math.max(width / 5, 4)
     local target_meters = target_cells * mpc
     local distance = pick_distance(target_meters)
@@ -64,5 +51,7 @@ ttymap.api.frame.on_tick(function(map)
     if cells < 2 then return end
 
     local bar = "├" .. string.rep("─", cells - 2) .. "┤ " .. fmt.distance(distance) .. " "
-    map:text_anchored("bottom-right", 1, bar, "body")
+    local left = map:bottom_left_cols()
+    if left > 0 and left + 1 + utf8.len(bar) > width then return end
+    map:text_anchored("bottom-right", 0, bar, "body")
 end)
