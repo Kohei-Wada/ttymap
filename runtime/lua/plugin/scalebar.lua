@@ -47,6 +47,8 @@ end
 
 ttymap.api.frame.on_tick(function(map)
     if not map:show_ui() then return end
+    -- A tilted map has no single scale.
+    if ttymap.map:is_3d() then return end
 
     local _, lat = map:center()
     local zoom = map:zoom()

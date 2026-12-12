@@ -7,7 +7,7 @@
 //!   fire-and-forget; each enqueues an
 //!   [`Op::Command(UserCommand::Map(...))`] onto the shared
 //!   [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer). Read methods
-//!   (`center`, no-arg `zoom`) consult shared `Arc<Mutex<...>>` cells
+//!   (`center`, no-arg `zoom`, `is_3d`) consult shared `Arc<Mutex<...>>` cells
 //!   the host refreshes on every dispatch path that carries a
 //!   `Window` / `MapApi`.
 //! - **[`make_map_table`]** — per-frame Lua table built inside
@@ -49,11 +49,22 @@ pub(super) struct HostMap {
     ops: OpsBuffer,
     center: Arc<Mutex<LonLat>>,
     zoom: Arc<Mutex<f64>>,
+    is_3d: Arc<Mutex<bool>>,
 }
 
 impl HostMap {
-    pub(super) fn new(ops: OpsBuffer, center: Arc<Mutex<LonLat>>, zoom: Arc<Mutex<f64>>) -> Self {
-        Self { ops, center, zoom }
+    pub(super) fn new(
+        ops: OpsBuffer,
+        center: Arc<Mutex<LonLat>>,
+        zoom: Arc<Mutex<f64>>,
+        is_3d: Arc<Mutex<bool>>,
+    ) -> Self {
+        Self {
+            ops,
+            center,
+            zoom,
+            is_3d,
+        }
     }
 }
 
@@ -116,6 +127,13 @@ impl UserData for HostMap {
         methods.add_method("center", |_, this, _: ()| {
             let ll = *this.center.lock().expect("center mutex poisoned");
             Ok((ll.lon, ll.lat))
+        });
+
+        // `ttymap.map:is_3d()` -> boolean — whether the map is drawn in
+        // 3D (including while easing out of it). Over a 3D frame the
+        // per-frame `map:project` / `map:cursor` return nil.
+        methods.add_method("is_3d", |_, this, _: ()| {
+            Ok(*this.is_3d.lock().expect("is_3d mutex poisoned"))
         });
 
         // `ttymap.map:set_labels_visible(b)` — show / hide every
@@ -570,6 +588,25 @@ mod tests {
             .expect("scope");
         assert!(c1.is_some() && r1.is_some(), "centre on-screen");
         assert!(c2.is_none(), "far point off the small canvas");
+    }
+
+    #[test]
+    fn project_is_nil_over_a_3d_frame() {
+        let (mut buf, area, mut frame, theme) = fixture(40, 10);
+        frame.is_3d = true;
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((20, 5)), &mut sink);
+        let lua = Lua::new();
+        let cell = std::cell::RefCell::new(&mut api);
+        let (col, lon): (Option<u16>, Option<f64>) = lua
+            .scope(|scope| {
+                let map_table = make_map_table(&lua, scope, &cell)?;
+                lua.globals().set("map", map_table)?;
+                lua.load("return (map:project(0, 0)), (map:cursor())")
+                    .eval()
+            })
+            .expect("scope");
+        assert_eq!((col, lon), (None, None));
     }
 
     #[test]

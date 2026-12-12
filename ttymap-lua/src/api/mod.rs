@@ -184,6 +184,7 @@ pub fn install(
     // the user could do, a plugin can also do).
     let center = Arc::new(Mutex::new(LonLat { lon: 0.0, lat: 0.0 }));
     let zoom = Arc::new(Mutex::new(0.0_f64));
+    let is_3d = Arc::new(Mutex::new(false));
 
     let ttymap: Table = match lua.globals().get::<mlua::Value>("ttymap")? {
         mlua::Value::Table(t) => t,
@@ -210,7 +211,12 @@ pub fn install(
         ),
         (
             "map",
-            lua.create_userdata(HostMap::new(ops.clone(), center.clone(), zoom.clone()))?,
+            lua.create_userdata(HostMap::new(
+                ops.clone(),
+                center.clone(),
+                zoom.clone(),
+                is_3d.clone(),
+            ))?,
         ),
         ("json", lua.create_userdata(json::HostJson)?),
         ("process", lua.create_userdata(process::HostProcess)?),
@@ -298,7 +304,11 @@ pub fn install(
     ttymap.set("data_dir", dirs.and_then(|d| d.data.to_str()))?;
     ttymap.set("config_dir", dirs.and_then(|d| d.config.to_str()))?;
 
-    Ok(LuaHostHandles { center, zoom })
+    Ok(LuaHostHandles {
+        center,
+        zoom,
+        is_3d,
+    })
 }
 
 #[cfg(test)]

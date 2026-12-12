@@ -101,12 +101,16 @@ pub struct App {
     /// timer cadences.
     poll_timeout: Duration,
     paint_pacer: PaintPacer,
+    /// When the easing camera last stepped; `None` while it rests.
+    stepped_at: Option<Instant>,
 }
 
 /// Paint at most ~60 Hz, the rate a terminal emulator redraws at.
 const MIN_PAINT_INTERVAL: Duration = Duration::from_micros(16_667);
 /// Longest a paint waits for a requested map frame that never comes.
 const MAX_FRAME_WAIT: Duration = Duration::from_millis(50);
+/// Longest time one camera step covers, so a stall doesn't jump the view.
+const MAX_CAMERA_STEP: Duration = Duration::from_millis(100);
 
 impl App {
     /// Build the App.
@@ -176,6 +180,7 @@ impl App {
             bus,
             poll_timeout: Duration::from_millis(config.runtime.poll_timeout_ms),
             paint_pacer: PaintPacer::new(MIN_PAINT_INTERVAL, MAX_FRAME_WAIT),
+            stepped_at: None,
         }
     }
 
@@ -213,14 +218,18 @@ impl App {
         while self.running {
             // Park on the unified queue until any source produces an
             // event; drain any further buffered events non-blockingly
-            // so a burst doesn't push the paint behind.
-            match event_rx.recv() {
-                Ok(event) => self.handle_event(event, event_tx),
-                Err(_) => break,
+            // so a burst doesn't push the paint behind. An easing
+            // camera needs no event; the pacer sets its pace.
+            if !self.map_state.easing() {
+                match event_rx.recv() {
+                    Ok(event) => self.handle_event(event, event_tx),
+                    Err(_) => break,
+                }
             }
             while let Ok(event) = event_rx.try_recv() {
                 self.handle_event(event, event_tx);
             }
+            self.step_camera();
 
             // Hold the paint until the pacer allows it, still handling
             // events meanwhile so input reaches the engine without
@@ -271,6 +280,23 @@ impl App {
         }
 
         Ok(())
+    }
+
+    /// Ease the 3D camera by the time since its last step and redraw.
+    fn step_camera(&mut self) {
+        if !self.map_state.easing() {
+            self.stepped_at = None;
+            return;
+        }
+        let now = Instant::now();
+        let dt = self
+            .stepped_at
+            .map_or(MIN_PAINT_INTERVAL, |t| now.duration_since(t))
+            .min(MAX_CAMERA_STEP);
+        self.map_state.step(dt.as_secs_f64());
+        // A rest must not count toward the first step of the next ease.
+        self.stepped_at = self.map_state.easing().then_some(now);
+        self.request_map_redraw();
     }
 
     /// Route one [`AppEvent`] into the right entry point. Each arm is
@@ -497,8 +523,11 @@ impl App {
         // queueing the next render task — Lua plugins read
         // `ttymap.map:center()` / `:zoom()` from these mirrors and
         // expect them to reflect the view about to be drawn.
-        self.lua
-            .sync_view(self.map_state.center(), self.map_state.zoom());
+        self.lua.sync_view(
+            self.map_state.center(),
+            self.map_state.zoom(),
+            self.map_state.is_3d(),
+        );
         let overlays = self.overlay.drain();
         self.map.request_redraw(self.map_state.viewport(), overlays);
         self.paint_pacer.frame_requested(Instant::now());

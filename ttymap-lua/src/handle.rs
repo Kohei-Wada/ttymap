@@ -107,16 +107,19 @@ impl LuaHandle {
         }
     }
 
-    /// Refresh the per-plugin `center` / `zoom` mirror cells that
-    /// `ttymap.map:center()` / `:zoom()` Lua accessors read from.
+    /// Refresh the per-plugin `center` / `zoom` / `is_3d` mirror cells
+    /// that `ttymap.map:center()` / `:zoom()` / `:is_3d()` read from.
     /// Called once per tick from App's housekeeping pass.
-    pub fn sync_view(&self, center: LonLat, zoom: f64) {
+    pub fn sync_view(&self, center: LonLat, zoom: f64, is_3d: bool) {
         for handles in &self.host_handles {
             if let Ok(mut cell) = handles.center.lock() {
                 *cell = center;
             }
             if let Ok(mut cell) = handles.zoom.lock() {
                 *cell = zoom;
+            }
+            if let Ok(mut cell) = handles.is_3d.lock() {
+                *cell = is_3d;
             }
         }
     }

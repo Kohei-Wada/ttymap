@@ -170,6 +170,16 @@ fn host_map_zoom_getter_reads_shared_cell() {
 }
 
 #[test]
+fn host_map_is_3d_reads_shared_cell() {
+    let (lua, handles, ops) = install_for_test();
+    let flat: bool = lua.load("return ttymap.map:is_3d()").eval().expect("eval");
+    *handles.is_3d.lock().unwrap() = true;
+    let tilted: bool = lua.load("return ttymap.map:is_3d()").eval().expect("eval");
+    assert!(!flat && tilted);
+    assert!(ops.borrow().is_empty());
+}
+
+#[test]
 fn host_map_fly_to_pushes_appmsg_fly_to() {
     // `ttymap.map:fly_to(lon, lat, zoom)` packs both into a single
     // `Op::Command(UserCommand::Map(MapAction::FlyTo))` so the host
