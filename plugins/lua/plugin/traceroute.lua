@@ -427,7 +427,7 @@ local function open_card()
     if card_handle then return end
     card_handle = ttymap.api.card.open({
         name = "traceroute",
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "fly to" },
             { key = "q / Esc", label = "close" },
@@ -573,11 +573,10 @@ local function open_prompt()
     })
 end
 
-ttymap.register_keybind("r", open_prompt)
-
 ttymap.register_palette_command({
+    id     = "traceroute",
     label  = "Traceroute to host",
-    hint   = "r",
+    key    = "r",
     invoke = open_prompt,
 })
 

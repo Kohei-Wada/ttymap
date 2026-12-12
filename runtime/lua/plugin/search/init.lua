@@ -116,5 +116,4 @@ local function open()
     })
 end
 
-ttymap.register_keybind("/", open)
-ttymap.register_palette_command({ label = "Search location", hint = "/", invoke = open })
+ttymap.register_palette_command({ id = "search", label = "Search location", key = "/", invoke = open })

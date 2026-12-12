@@ -63,8 +63,8 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
             .borders(Borders::ALL)
             .border_style(Style::default().fg(map_border))
             .title(" world ");
-        if let Some(label) = compositor.base_hint("?") {
-            map_block = map_block.title_bottom(Line::from(format!(" ? {label} ")).right_aligned());
+        if let Some(hint) = lua.frame_hint() {
+            map_block = map_block.title_bottom(Line::from(format!(" {hint} ")).right_aligned());
         }
         let inner = map_block.inner(area);
         f.render_widget(map_block, area);
@@ -163,14 +163,15 @@ mod tests {
 
     /// The screen over a map of `.` that fills its border.
     fn screen(compositor: &Compositor) -> Vec<String> {
-        screen_with(compositor, true)
+        screen_with(compositor, true, None)
     }
 
-    fn screen_with(compositor: &Compositor, show_ui: bool) -> Vec<String> {
+    /// `startup` runs as a `-c` chunk after the test init.lua.
+    fn screen_with(compositor: &Compositor, show_ui: bool, startup: Option<&str>) -> Vec<String> {
         use_test_runtime();
         let (w, h) = (80, 24);
         let (lua, ..) =
-            ttymap_lua::build_subsystem(ttymap_config::Config::default(), None).expect("build");
+            ttymap_lua::build_subsystem(ttymap_config::Config::default(), startup).expect("build");
         let frame = MapFrame {
             cells: vec![
                 MapCell {
@@ -216,32 +217,21 @@ mod tests {
             .collect()
     }
 
-    struct BaseWithHints(Vec<(&'static str, &'static str)>);
-    impl Component for BaseWithHints {
-        fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-            self.0.clone()
-        }
-    }
-
     #[test]
-    fn bottom_border_says_how_to_get_help() {
-        let with = |hints| {
-            let mut c = Compositor::new();
-            c.push(Box::new(BaseWithHints(hints)));
-            c.push(Box::new(Card));
-            c
-        };
-        let last = |c: &Compositor| screen(c)[23].clone();
-        let help = with(vec![("i", "Toggle wiki"), ("?", "Toggle help")]);
-        let bottom = last(&help);
+    fn bottom_border_shows_the_frame_hint() {
+        let mut c = Compositor::new();
+        c.push(Box::new(Base));
+        c.push(Box::new(Card));
+        let set = Some(r#"ttymap.api.frame.set_hint("? Toggle help")"#);
+        let bottom = screen_with(&c, true, set)[23].clone();
         assert!(bottom.starts_with("└──"), "{bottom}");
         assert!(bottom.ends_with("── ? Toggle help ┘"), "{bottom}");
-        assert!(!bottom.contains("wiki"), "{bottom}");
 
-        let none = last(&with(vec![("i", "Toggle wiki")]));
+        let cleared = Some(r#"ttymap.api.frame.set_hint("x"); ttymap.api.frame.set_hint(nil)"#);
+        let none = screen_with(&c, true, cleared)[23].clone();
         assert_eq!(none, format!("└{}┘", "─".repeat(78)));
         assert!(
-            !screen_with(&help, false)
+            !screen_with(&c, false, set)
                 .iter()
                 .any(|r| r.contains("Toggle help"))
         );

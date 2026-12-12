@@ -129,7 +129,7 @@ pub trait Component {
     fn poll(&mut self, _win: &mut Window) {}
 
     /// Keys of this component and what they do, for the help.
-    fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
+    fn keys(&self) -> Vec<(String, String)> {
         Vec::new()
     }
 

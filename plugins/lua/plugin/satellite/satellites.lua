@@ -347,7 +347,7 @@ function M.make(specs)
         tick_handle = ttymap.api.frame.on_tick(on_tick)
         w = ttymap.api.card.open({
             name = "satellite",
-            footer_hints = hints,
+            keys = hints,
             items    = build_items,
             selected = selected_index,
             handle_key = function(key)

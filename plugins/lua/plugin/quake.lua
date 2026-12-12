@@ -201,7 +201,7 @@ local function open_panel()
     if w then return end
     w = ttymap.api.card.open({
         name = "quake",
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "jump" },
             { key = "q / Esc", label = "close" },

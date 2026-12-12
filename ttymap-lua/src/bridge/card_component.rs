@@ -9,7 +9,7 @@
 //! - `selected = function() return i, last end` — the selected item, and
 //!   optionally the last one to show along with it
 //! - `handle_key = function(key) return action end` — focused keys
-//! - `footer_hints = { {key, label}, ... }` — its keys, for the help
+//! - `keys = { {key, label}, ... }` — its keys, for the help
 //! - `place = "left" | "right" | "center"` — where the window sits;
 //!   `ttymap.opt.windows[name]` in init.lua overrides it
 //!
@@ -49,7 +49,7 @@ use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::card_parse::{
-    KeyAction, key_code_to_lua, parse_footer_hints, parse_item_value, parse_line_value,
+    KeyAction, key_code_to_lua, parse_item_value, parse_keys, parse_line_value,
 };
 use super::handle::{CallOutcome, LuaBridgeHandle};
 use ttymap_tui::compositor::window::{RenderWindow, Window};
@@ -95,11 +95,8 @@ pub struct LuaCardComponent {
     /// Paragraph path. Empty `items()` falls through to `render`
     /// so plugins can use that for "Loading..." placeholders.
     has_items: bool,
-    /// Static footer hints from `spec.footer_hints`. Read once at
-    /// construction so [`Component::footer_hints`] can hand back
-    /// `&'static str` without leaking per call. Empty when the spec
-    /// omits the field.
-    footer_hints: Vec<(&'static str, &'static str)>,
+    /// `spec.keys`, read once at construction.
+    keys: Vec<(String, String)>,
     place: Place,
     /// First visible line index when the rendered content overflows
     /// the slot. Bridge-managed via the section scroll keys
@@ -157,7 +154,7 @@ impl LuaCardComponent {
             spec.get::<mlua::Value>("items"),
             Ok(mlua::Value::Function(_))
         );
-        let footer_hints = parse_footer_hints(&spec);
+        let keys = parse_keys(&spec);
         let place = resolve_place(&lua, &spec, display);
         let handle = LuaBridgeHandle::new(lua, spec, log_tag)?;
         Ok(Self {
@@ -165,7 +162,7 @@ impl LuaCardComponent {
             display,
             has_render,
             has_items,
-            footer_hints,
+            keys,
             place,
             scroll_offset: std::cell::Cell::new(0),
             last_inner_height: std::cell::Cell::new(10),
@@ -489,8 +486,8 @@ impl Component for LuaCardComponent {
         self.display
     }
 
-    fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-        self.footer_hints.clone()
+    fn keys(&self) -> Vec<(String, String)> {
+        self.keys.clone()
     }
 
     fn placement(&self) -> ttymap_tui::compositor::Placement {

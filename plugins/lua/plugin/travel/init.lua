@@ -289,10 +289,10 @@ local function open_panel()
     tick_handle = ttymap.api.frame.on_tick(on_tick)
     state.w = ttymap.api.card.open({
         name = "travel",
-        -- footer_hints is read once at construction (static table —
+        -- keys is read once at construction (static table —
         -- the bridge expects a sequence, not a function), so list /
         -- detail / tour all share one general hint row.
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "details / play" },
             { key = "q / Esc", label = "back / close" },
