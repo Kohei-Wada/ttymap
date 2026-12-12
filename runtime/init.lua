@@ -51,7 +51,7 @@ ttymap.opt.cache.disk_mb      = 512   -- Size cap of ~/.cache/ttymap/ tiles in M
 ------------------------------------------------------------
 -- ttymap.opt.tile — where map tiles come from.
 ------------------------------------------------------------
-ttymap.opt.tile.source = "openfreemap" -- "openfreemap" (weekly OSM builds) | "mapscii" (mapscii.me, frozen data)
+ttymap.opt.tile.source = "openfreemap" -- OpenFreeMap (weekly OSM builds), the only source
 
 ------------------------------------------------------------
 -- ttymap.opt.runtime — event-loop / overlay redraw rates.

@@ -34,7 +34,7 @@ use std::time::{Duration, SystemTime};
 
 use super::decode::{self, DecodedTile};
 use super::key::TileKey;
-use super::source::TileSource;
+use super::source::{REMOVED, TileSource};
 
 /// The directory the disk cache currently reads and writes. Fixed for
 /// a fixed-template source; for a TileJSON source it names the build
@@ -185,7 +185,8 @@ impl DiskBudget {
         })
     }
 
-    /// Startup pass: drop the pre-#443 layout, then enforce the cap.
+    /// Startup pass: drop the pre-#443 layout and removed sources'
+    /// tiles, then enforce the cap.
     pub fn start(self: &Arc<Self>) {
         self.spawn(true);
     }
@@ -219,16 +220,16 @@ impl DiskBudget {
 }
 
 /// Before #443 tiles lived in `{root}/{z}/` with no source directory.
-/// Those can't be attributed to a source; delete them.
+/// Those can't be attributed to a source; delete them. A removed
+/// source's directory is outside [`evict`]'s budget, so it goes too.
 pub fn remove_legacy_layout(root: &Path) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
-        let legacy = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let legacy = entry.file_name().to_str().is_some_and(|n| {
+            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) || REMOVED.contains(&n)
+        });
         if legacy && entry.file_type().is_ok_and(|t| t.is_dir()) {
             let path = entry.path();
             let (files, bytes) = tree_size(&path);
@@ -442,7 +443,7 @@ mod tests {
             let p = root.0.join("openfreemap/b1/14").join(format!("{i}-0.pbf"));
             plant(&p, 1000, hour * (10 - i));
         }
-        plant(&root.0.join("mapscii/3/0-0.pbf"), 1000, hour * 20);
+        plant(&root.0.join("openfreemap/b0/3/0-0.pbf"), 1000, hour * 20);
         plant(&root.0.join("lua-http/x.pbf"), 50_000, hour * 30);
 
         let (n, freed) = evict(&root.0, 8000);
@@ -450,7 +451,7 @@ mod tests {
         // 11 tiles = 11000 B over an 8000 B cap: delete down to 7200.
         assert_eq!((n, freed), (4, 4000));
         assert!(
-            !root.0.join("mapscii/3/0-0.pbf").exists(),
+            !root.0.join("openfreemap/b0/3/0-0.pbf").exists(),
             "oldest goes first"
         );
         for i in 0..3 {
@@ -485,7 +486,7 @@ mod tests {
         let root = TempDir::new("disk-budget");
         for i in 0..4 {
             plant(
-                &root.0.join(format!("mapscii/3/{i}-0.pbf")),
+                &root.0.join(format!("openfreemap/b1/3/{i}-0.pbf")),
                 1000,
                 Duration::from_secs(i),
             );
@@ -506,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_layout_is_removed_and_sources_are_kept() {
+    fn legacy_layout_and_removed_sources_go_and_sources_are_kept() {
         let root = TempDir::new("disk-legacy");
         plant(&root.0.join("12/1-1.pbf"), 10, Duration::ZERO);
         plant(&root.0.join("3/0-0.pbf"), 10, Duration::ZERO);
@@ -516,13 +517,15 @@ mod tests {
             Duration::ZERO,
         );
         plant(&root.0.join("mapscii/12/1-1.pbf"), 10, Duration::ZERO);
+        plant(&root.0.join("lua-http/x"), 10, Duration::ZERO);
 
         remove_legacy_layout(&root.0);
 
         assert!(!root.0.join("12").exists());
         assert!(!root.0.join("3").exists());
         assert!(root.0.join("openfreemap/b1/12/1-1.pbf").exists());
-        assert!(root.0.join("mapscii/12/1-1.pbf").exists());
+        assert!(!root.0.join("mapscii").exists());
+        assert!(root.0.join("lua-http").exists());
     }
 
     #[test]

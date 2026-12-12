@@ -1,9 +1,8 @@
 //! OpenMapTiles schema rules (OpenFreeMap), theme-agnostic.
 //!
-//! Mirrors the look of [`super::mapscii`] on OpenMapTiles layer and
-//! class names: each rule below reuses the palette slot of the mapscii
-//! rule it replaces, so both sources read the same in either theme.
-//! Layers mapscii never drew (`landcover` grass / farmland,
+//! The look comes from mapscii's original style, which ttymap started
+//! as a port of; the palette slot names still follow its layers.
+//! Layers that style never drew (`landcover` grass / farmland,
 //! `mountain_peak`, …) stay unstyled.
 //!
 //! Within a layer the first matching rule wins, so tunnels come before
@@ -179,7 +178,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             None,
         ),
         // transportation: everything else (bridges share the
-        // at-grade colours, as in the mapscii rules)
+        // at-grade colours)
         rule(
             "transportation",
             Line,
@@ -236,8 +235,8 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
                 Filter::Eq("admin_level".into(), n(4.0)),
                 non_maritime(),
             ]),
-            // OpenMapTiles ships state lines from z2; mapscii's world
-            // view didn't show them.
+            // OpenMapTiles ships state lines from z2; they clutter the
+            // world view.
             Some(4.0),
         ),
         rule(
@@ -318,7 +317,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             Some(11.0),
             AIRPORT,
         ),
-        // poi: stations and their exits (mapscii's rail_station_label),
+        // poi: stations and their exits (`rail_station_label` colour),
         // then the rest gated by in-tile rank (1 = most important in
         // its grid cell)
         label(

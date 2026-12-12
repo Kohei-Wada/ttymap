@@ -73,7 +73,7 @@ pub fn read_init_lua_config_only(defaults: Config) -> (Config, Vec<String>) {
         log::warn!("init.lua: read_back failed: {}", e);
         defaults
     });
-    let (colors, problems) = read_colors(&lua);
+    let (colors, problems) = read_problems(&lua);
     config.engine.render.colors = colors;
     (config, problems)
 }
@@ -331,6 +331,22 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
     Ok(cfg)
 }
 
+/// What to tell the user about `ttymap.opt`, one line each: bad
+/// colors and a removed tile source.
+pub(crate) fn read_problems(lua: &Lua) -> (ColorOverrides, Vec<String>) {
+    let (colors, mut problems) = read_colors(lua);
+    let source = lua
+        .globals()
+        .get::<Table>("ttymap")
+        .and_then(|t| t.get::<Table>("opt"))
+        .and_then(|t| t.get::<Table>("tile"))
+        .and_then(|t| t.get::<String>("source"));
+    if let Some(notice) = source.ok().and_then(|s| TileSource::removed_notice(&s)) {
+        problems.push(format!("ttymap.opt.tile.source: {notice}"));
+    }
+    (colors, problems)
+}
+
 /// Read `ttymap.opt.colors`. A bad entry is left out and named in the
 /// second value.
 pub(crate) fn read_colors(lua: &Lua) -> (ColorOverrides, Vec<String>) {
@@ -426,14 +442,27 @@ mod tests {
 
     #[test]
     fn opt_tile_source_overrides_default() {
-        let (cfg, _) = run(r#"ttymap.opt.tile.source = "mapscii""#);
-        assert_eq!(cfg.engine.tile.source, TileSource::Mapscii);
+        let (cfg, _) = run(r#"ttymap.opt.tile.source = "openfreemap""#);
+        assert_eq!(cfg.engine.tile.source, TileSource::OpenFreeMap);
     }
 
     #[test]
     fn opt_tile_source_unknown_falls_back_to_default() {
         let (cfg, _) = run(r#"ttymap.opt.tile.source = "nope""#);
         assert_eq!(cfg.engine.tile.source, TileSource::DEFAULT);
+    }
+
+    #[test]
+    fn opt_tile_source_removed_falls_back_and_tells_the_user() {
+        let (cfg, _) = run(r#"ttymap.opt.tile.source = "mapscii""#);
+        assert_eq!(cfg.engine.tile.source, TileSource::DEFAULT);
+        let (_, problems) = read_opt_problems(r#"ttymap.opt.tile.source = "mapscii""#);
+        assert_eq!(
+            problems,
+            [r#"ttymap.opt.tile.source: "mapscii" removed; using openfreemap"#]
+        );
+        let (_, problems) = read_opt_problems(r#"ttymap.opt.tile.source = "openfreemap""#);
+        assert!(problems.is_empty());
     }
 
     #[test]
@@ -539,6 +568,14 @@ mod tests {
         install_ttymap_global(&lua, &Config::default()).expect("install ttymap");
         lua.load(source).exec().expect("exec");
         read_colors(&lua)
+    }
+
+    fn read_opt_problems(source: &str) -> (ColorOverrides, Vec<String>) {
+        crate::runtimepath::ensure_runtime_path_for_tests();
+        let lua = crate::new_lua();
+        install_ttymap_global(&lua, &Config::default()).expect("install ttymap");
+        lua.load(source).exec().expect("exec");
+        read_problems(&lua)
     }
 
     fn overrides(entries: &[(&str, u8)]) -> ColorOverrides {

@@ -93,8 +93,8 @@ pub struct CacheConfig {
     /// pan trails.
     pub memory_tiles: usize,
     /// Upper bound on decoded tiles held in memory, in MiB. Decoded
-    /// OpenFreeMap tiles run 3–6 MiB each in dense areas (mapscii's
-    /// ~0.2 MiB), so this usually binds before `memory_tiles`.
+    /// OpenFreeMap tiles run 3–6 MiB each in dense areas, so this
+    /// usually binds before `memory_tiles`.
     pub memory_mb: usize,
     /// Size cap for the on-disk tile cache (all sources), in MiB.
     /// Least-recently-used tiles are deleted in the background.

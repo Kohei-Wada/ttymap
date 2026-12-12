@@ -8,24 +8,15 @@ use crate::map::styler::Schema;
 pub enum TileSource {
     /// OpenFreeMap planet build (OpenMapTiles schema, refreshed weekly).
     OpenFreeMap,
-    /// `mapscii.me` (osm2vectortiles schema; data frozen years ago).
-    Mapscii,
 }
 
-/// Where the fetcher gets its `{z}/{x}/{y}` URL template from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Endpoint {
-    /// Fixed template.
-    Template(&'static str),
-    /// TileJSON document whose `tiles[0]` is the template. OpenFreeMap
-    /// versions its tile URLs per build, so the template must be
-    /// looked up rather than hardcoded.
-    TileJson(&'static str),
-}
+/// Sources ttymap no longer has. A config naming one still starts, on
+/// [`TileSource::DEFAULT`], and tells the user.
+pub(crate) const REMOVED: &[&str] = &["mapscii"];
 
 impl TileSource {
     pub const DEFAULT: Self = Self::OpenFreeMap;
-    pub const ALL: [Self; 2] = [Self::OpenFreeMap, Self::Mapscii];
+    pub const ALL: [Self; 1] = [Self::OpenFreeMap];
 
     /// Resolve a config name. Unknown names fall back to
     /// [`Self::DEFAULT`] with a warning, like unknown style names do.
@@ -43,33 +34,40 @@ impl TileSource {
             })
     }
 
+    /// What to tell the user when `name` is a source that was
+    /// removed, so they learn why the map changed. Short enough that
+    /// the notify toast (60 columns) shows it whole after a
+    /// `ttymap.opt.tile.source: ` prefix.
+    pub fn removed_notice(name: &str) -> Option<String> {
+        REMOVED
+            .contains(&name)
+            .then(|| format!("{name:?} removed; using {}", Self::DEFAULT.name()))
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::OpenFreeMap => "openfreemap",
-            Self::Mapscii => "mapscii",
         }
     }
 
     pub fn schema(self) -> Schema {
         match self {
             Self::OpenFreeMap => Schema::OpenMapTiles,
-            Self::Mapscii => Schema::Mapscii,
         }
     }
 
-    pub fn endpoint(self) -> Endpoint {
+    /// TileJSON document whose `tiles[0]` is the `{z}/{x}/{y}` URL
+    /// template. OpenFreeMap versions its tile URLs per build, so the
+    /// template must be looked up rather than hardcoded.
+    pub fn tilejson_url(self) -> &'static str {
         match self {
-            Self::OpenFreeMap => Endpoint::TileJson("https://tiles.openfreemap.org/planet"),
-            // HTTPS directly: `http://mapscii.me/...` 301-redirects,
-            // costing an extra round-trip per fetch on cold connections.
-            Self::Mapscii => Endpoint::Template("https://mapscii.me/{z}/{x}/{y}.pbf"),
+            Self::OpenFreeMap => "https://tiles.openfreemap.org/planet",
         }
     }
 
     pub fn attribution(self) -> &'static str {
         match self {
             Self::OpenFreeMap => "OpenFreeMap © OpenMapTiles Data from OpenStreetMap",
-            Self::Mapscii => "© OpenStreetMap contributors",
         }
     }
 }
@@ -82,17 +80,25 @@ mod tests {
     fn names_round_trip() {
         for s in TileSource::ALL {
             assert_eq!(TileSource::from_name(s.name()), s);
+            assert_eq!(TileSource::removed_notice(s.name()), None);
         }
     }
 
     #[test]
     fn unknown_name_falls_back_to_default() {
         assert_eq!(TileSource::from_name("nope"), TileSource::DEFAULT);
+        assert_eq!(TileSource::removed_notice("nope"), None);
+    }
+
+    #[test]
+    fn removed_source_falls_back_with_a_notice() {
+        assert_eq!(TileSource::from_name("mapscii"), TileSource::DEFAULT);
+        let notice = TileSource::removed_notice("mapscii").unwrap();
+        assert_eq!(notice, r#""mapscii" removed; using openfreemap"#);
     }
 
     #[test]
     fn each_source_pairs_with_its_schema() {
         assert_eq!(TileSource::OpenFreeMap.schema(), Schema::OpenMapTiles);
-        assert_eq!(TileSource::Mapscii.schema(), Schema::Mapscii);
     }
 }

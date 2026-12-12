@@ -31,8 +31,8 @@ impl PropertyValue {
 
 /// Pick a display label from a feature's properties using the requested
 /// language (falling back to `name_en`, then `name`, then the house
-/// number). Both schemas' key spellings are tried: mapscii uses
-/// `name_ja` / `house_num`, OpenMapTiles `name:ja` / `housenumber`.
+/// number). OpenMapTiles spells most languages `name:ja` but keeps
+/// `name_en` / `name_de` from its older schema, so both are tried.
 pub fn extract_label(props: &HashMap<Arc<str>, PropertyValue>, language: &str) -> Option<String> {
     let lang_key = format!("name_{}", language);
     let lang_key_colon = format!("name:{}", language);
@@ -41,7 +41,6 @@ pub fn extract_label(props: &HashMap<Arc<str>, PropertyValue>, language: &str) -
         lang_key_colon.as_str(),
         "name_en",
         "name",
-        "house_num",
         "housenumber",
     ] {
         if let Some(PropertyValue::String(s)) = props.get(*key)
@@ -56,10 +55,7 @@ pub fn extract_label(props: &HashMap<Arc<str>, PropertyValue>, language: &str) -
 /// Sort key used to order labels (smaller = drawn first, so higher
 /// priority). OpenMapTiles names it `rank`.
 pub fn extract_sort(props: &HashMap<Arc<str>, PropertyValue>) -> i64 {
-    if let Some(v) = props
-        .get("localrank")
-        .or_else(|| props.get("scalerank"))
-        .or_else(|| props.get("rank"))
+    if let Some(v) = props.get("rank")
         && let Some(n) = v.as_f64()
     {
         return n as i64;
@@ -80,12 +76,12 @@ mod tests {
 
     #[test]
     fn label_prefers_requested_language_in_either_spelling() {
-        let mapscii = props(&[
-            ("name", "東京"),
-            ("name_ja", "東京駅"),
+        let underscore = props(&[
+            ("name", "Tokyo"),
+            ("name_de", "Tokio"),
             ("name_en", "Tokyo"),
         ]);
-        assert_eq!(extract_label(&mapscii, "ja").as_deref(), Some("東京駅"));
+        assert_eq!(extract_label(&underscore, "de").as_deref(), Some("Tokio"));
         let omt = props(&[
             ("name", "東京"),
             ("name:ja", "東京駅"),
@@ -100,10 +96,6 @@ mod tests {
         assert_eq!(
             extract_label(&props(&[("housenumber", "12")]), "en").as_deref(),
             Some("12")
-        );
-        assert_eq!(
-            extract_label(&props(&[("house_num", "7")]), "en").as_deref(),
-            Some("7")
         );
     }
 

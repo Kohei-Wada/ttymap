@@ -33,8 +33,8 @@ pub struct TileData {
 
 /// One layer's worth of features plus the MVT `extent` reported by that
 /// layer. Extent is per-layer (not a tile-wide constant) and varies
-/// across tile sources — `mapscii.me` uses 4096 but other OpenMapTiles
-/// deployments use 2048 / 8192. The draw path needs it to compute the
+/// across tile servers — 4096 is common, but 2048 / 8192 are valid
+/// MVT too. The draw path needs it to compute the
 /// tile-coord → screen-pixel scale.
 #[derive(Clone)]
 pub struct LayerData {
@@ -505,7 +505,7 @@ mod tests {
 
         let styler = Arc::new(Styler::new(
             crate::theme::ThemeId::Dark,
-            crate::map::styler::Schema::Mapscii,
+            crate::map::styler::Schema::OpenMapTiles,
         ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
         let frame = renderer
@@ -547,7 +547,7 @@ mod tests {
         // tiles are in flight. Cf. `draw` doc comment.
         let styler = Arc::new(Styler::new(
             crate::theme::ThemeId::Dark,
-            crate::map::styler::Schema::Mapscii,
+            crate::map::styler::Schema::OpenMapTiles,
         ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 80, 40);
         assert!(
@@ -610,7 +610,7 @@ mod tests {
         // so the test geometry lands inside the frame.
         let styler = Arc::new(Styler::new(
             crate::theme::ThemeId::Dark,
-            crate::map::styler::Schema::Mapscii,
+            crate::map::styler::Schema::OpenMapTiles,
         ));
         let cells = |extent: u32| -> Vec<(char, u8, u8)> {
             let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 320, 320);
@@ -656,15 +656,15 @@ mod tests {
         use crate::map::tile::decode::{Feature, TilePoint};
         use crate::map::tile::property::PropertyValue;
 
-        // `place_label` in the mapscii schema renders as a Symbol whose
+        // `place` in the OpenMapTiles schema renders as a Symbol whose
         // text comes from `name`. A single point near tile center.
         fn make(extent: u32) -> TileData {
             let e = extent as i32;
             let mut props: HashMap<Arc<str>, PropertyValue> = HashMap::new();
             props.insert(Arc::from("name"), PropertyValue::String("X".into()));
-            props.insert(Arc::from("type"), PropertyValue::String("city".into()));
+            props.insert(Arc::from("class"), PropertyValue::String("city".into()));
             let feature = Feature {
-                layer_name: Arc::from("place_label"),
+                layer_name: Arc::from("place"),
                 properties: Arc::new(props),
                 points: Arc::new(vec![vec![TilePoint { x: e / 2, y: e / 2 }]]),
                 min_x: 0.0,
@@ -682,7 +682,7 @@ mod tests {
                     size: 256.0,
                 },
                 layers: vec![LayerData {
-                    name: "place_label".to_string(),
+                    name: "place".to_string(),
                     extent,
                     features: vec![feature],
                 }],
@@ -691,7 +691,7 @@ mod tests {
 
         let styler = Arc::new(Styler::new(
             crate::theme::ThemeId::Dark,
-            crate::map::styler::Schema::Mapscii,
+            crate::map::styler::Schema::OpenMapTiles,
         ));
         let cells = |extent: u32| -> Vec<(char, u8, u8)> {
             let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 320, 320);
@@ -840,7 +840,7 @@ mod tests {
 
         let styler = Arc::new(Styler::new(
             crate::theme::ThemeId::Dark,
-            crate::map::styler::Schema::Mapscii,
+            crate::map::styler::Schema::OpenMapTiles,
         ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
 
@@ -887,7 +887,7 @@ mod tests {
     fn hiding_unknown_layer_is_a_silent_no_op() {
         let styler = Arc::new(Styler::new(
             crate::theme::ThemeId::Dark,
-            crate::map::styler::Schema::Mapscii,
+            crate::map::styler::Schema::OpenMapTiles,
         ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 80, 40);
         let center = crate::geo::LonLat { lon: 0.0, lat: 0.0 };
@@ -926,7 +926,7 @@ mod tests {
 
         let styler = Arc::new(Styler::new(
             crate::theme::ThemeId::Dark,
-            crate::map::styler::Schema::Mapscii,
+            crate::map::styler::Schema::OpenMapTiles,
         ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
         let center = LonLat { lon: 0.0, lat: 0.0 };
@@ -1016,7 +1016,7 @@ mod tests {
 
         let styler = Arc::new(Styler::new(
             crate::theme::ThemeId::Dark,
-            crate::map::styler::Schema::Mapscii,
+            crate::map::styler::Schema::OpenMapTiles,
         ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
         let tile_only = renderer
@@ -1060,7 +1060,7 @@ mod tests {
 
         let styler = Arc::new(Styler::new(
             crate::theme::ThemeId::Dark,
-            crate::map::styler::Schema::Mapscii,
+            crate::map::styler::Schema::OpenMapTiles,
         ));
         let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 80, 40);
         let center = LonLat { lon: 0.0, lat: 0.0 };
