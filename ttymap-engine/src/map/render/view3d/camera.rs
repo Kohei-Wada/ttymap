@@ -147,7 +147,8 @@ pub(super) fn clip_near(
     }
 }
 
-/// Tiles on screen, nearest to the map center first.
+/// Tiles on screen, nearest to the map center first. `tx` is not
+/// wrapped: callers take it `rem_euclid(grid)` to name the tile.
 pub(super) fn visible(
     cam: &Camera,
     cx: f64,

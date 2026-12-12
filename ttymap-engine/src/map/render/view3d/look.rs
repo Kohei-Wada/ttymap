@@ -15,6 +15,8 @@ pub(super) struct Ink {
     pub(super) mid: [u8; 3],
     pub(super) tall: [u8; 3],
     pub(super) water: u8,
+    /// Ground dots under parks and woods.
+    pub(super) green: u8,
 }
 
 pub(super) const DARK_INK: Ink = Ink {
@@ -24,6 +26,7 @@ pub(super) const DARK_INK: Ink = Ink {
     mid: [241, 243, 246],
     tall: [61, 67, 110],
     water: 31,
+    green: 65,
 };
 
 pub(super) const BRIGHT_INK: Ink = Ink {
@@ -33,6 +36,7 @@ pub(super) const BRIGHT_INK: Ink = Ink {
     mid: [248, 246, 243],
     tall: [103, 67, 32],
     water: 31,
+    green: 71,
 };
 
 pub(super) fn ink(theme: ThemeId) -> &'static Ink {
@@ -63,6 +67,18 @@ pub(super) fn way_color(way: Way, theme: ThemeId) -> u8 {
         (Way::Tertiary, ThemeId::Bright) => 244,
         (Way::Street, ThemeId::Bright) => 247,
         (Way::Path, ThemeId::Bright) => 250,
+    }
+}
+
+/// Station and place names, which stand out of the dots better than
+/// their flat-map colors.
+pub(super) fn label_color(layer: &str, theme: ThemeId) -> Option<u8> {
+    match (layer, theme) {
+        ("poi", ThemeId::Dark) => Some(231),
+        ("place", ThemeId::Dark) => Some(180),
+        ("poi", ThemeId::Bright) => Some(16),
+        ("place", ThemeId::Bright) => Some(94),
+        _ => None,
     }
 }
 

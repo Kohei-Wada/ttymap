@@ -188,7 +188,6 @@ impl Renderer {
         &self.language
     }
 
-    #[allow(dead_code)] // read by the 3D view's labels
     pub(crate) fn labels_visible(&self) -> bool {
         self.labels_visible
     }

@@ -1,6 +1,7 @@
 //! One tile's geometry, extracted once for the 3D view. Coordinates are in
 //! tile units, 0..1 across the tile, y down.
 
+use super::look::label_color;
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::StyleType;
 use crate::map::tile::PropertyValue;
@@ -220,7 +221,7 @@ impl Scene {
             self.labels.push(Label {
                 text,
                 p: [p.x as f32 * scale, p.y as f32 * scale],
-                color: rule.color,
+                color: label_color(&f.layer_name, renderer.styler().theme()).unwrap_or(rule.color),
                 sort: (rule.label_priority, extract_sort(&f.properties)),
                 min_zoom: rule.min_zoom.unwrap_or(0.0),
             });
