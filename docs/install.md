@@ -14,7 +14,7 @@ Or any other AUR helper / plain `makepkg` against [`aur.archlinux.org/ttymap.git
 
 ## Prebuilt binaries
 
-Each [release](https://github.com/Kohei-Wada/ttymap/releases) ships archives for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (`.tar.gz`) and `x86_64-pc-windows-msvc` (`.zip`), plus a `SHA256SUMS` file. Each archive unpacks to `ttymap-<version>-<target>/` holding the binary and the bundled `runtime/` tree, which the binary needs to start.
+Each [release](https://github.com/Kohei-Wada/ttymap/releases) ships archives for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (`.tar.gz`) and `x86_64-pc-windows-msvc` (`.zip`), plus a `SHA256SUMS` file. Each archive unpacks to `ttymap-<version>-<target>/` holding the binary, the bundled `runtime/` tree (which the binary needs to start) and this page at `docs/install.md`.
 
 ```bash
 version=v0.3.2 target=x86_64-unknown-linux-gnu
