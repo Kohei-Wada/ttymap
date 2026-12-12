@@ -173,6 +173,8 @@ pub struct TickRegistry {
     total: RefCell<TickStat>,
     total_warner: RefCell<BudgetWarner>,
     last_dispatch: Cell<Option<Instant>>,
+    /// Kept apart so the first map frame still gets `dt` 0.
+    last_before_map: Cell<Option<Instant>>,
 }
 
 impl TickRegistry {
@@ -256,7 +258,12 @@ impl TickRegistry {
     }
 
     fn dispatch_at(&self, map: &mut MapApi<'_>, now: Instant, before_map: bool) {
-        let dt = self.last_dispatch.replace(Some(now)).map_or(0.0, |last| {
+        let last = if before_map {
+            &self.last_before_map
+        } else {
+            &self.last_dispatch
+        };
+        let dt = last.replace(Some(now)).map_or(0.0, |last| {
             now.saturating_duration_since(last).as_secs_f64()
         });
         let dispatch_start = Instant::now();
@@ -468,6 +475,29 @@ mod tests {
         let on_map: i64 = lua_map.globals().get("on_map").unwrap();
         let early: i64 = lua_early.globals().get("early").unwrap();
         assert_eq!((on_map, early), (0, 1));
+    }
+
+    #[test]
+    fn the_first_map_frame_gets_dt_zero_after_ticks_before_it() {
+        let lua = mlua::Lua::new();
+        lua.load("dts = {}; function f(_map, dt) dts[#dts + 1] = dt end")
+            .exec()
+            .unwrap();
+        let f: mlua::Function = lua.globals().get("f").unwrap();
+        let ticks = TickRegistry::default();
+        ticks.subscribe(lua.clone(), lua.create_registry_value(f).unwrap());
+
+        let (mut buf, area, frame, theme) = fixture(20, 5);
+        let mut sink = Overlays::default();
+        let t0 = Instant::now();
+        {
+            let mut api = MapApi::without_frame(&mut buf, area, &theme, &mut sink, true);
+            ticks.dispatch_at(&mut api, t0, true);
+        }
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        ticks.dispatch_at(&mut api, t0 + Duration::from_millis(500), false);
+        let dts: Vec<f64> = lua.load("return dts").eval().unwrap();
+        assert_eq!(dts, vec![0.0]);
     }
 
     #[test]
