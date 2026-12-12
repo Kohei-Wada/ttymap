@@ -1,10 +1,7 @@
 //! `DiskCachedFetcher<F>` — a decorator that adds an on-disk
 //! read-through / write-through cache to any `TileFetcher`.
 //!
-//! Today the only inner is `HttpFetcher`, but the decorator pattern
-//! means future backends (e.g. a remote PMTiles fetcher) get disk
-//! cache for free. Backends that *are* themselves on disk (MBTiles)
-//! don't get wrapped.
+//! The inner fetcher is `HttpFetcher`.
 //!
 //! Note: `TileCache` also reads the same on-disk layout as a
 //! synchronous render-thread fast path (see `tile::disk`). The two

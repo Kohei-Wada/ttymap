@@ -99,7 +99,7 @@ Principles:
 - **Plugin-first.** Every built-in is a Lua script — the bridge dogfoods itself.
 - **Boring where it matters.** Stable protocols (MVT, OSM), predictable resource use, one binary plus a runtime directory.
 
-Work and plugin candidates are tracked in [GitHub issues](https://github.com/Kohei-Wada/ttymap/issues). Open: alternate tile backends ([#30](https://github.com/Kohei-Wada/ttymap/issues/30) MBTiles, [#31](https://github.com/Kohei-Wada/ttymap/issues/31) PMTiles).
+Work and plugin candidates are tracked in [GitHub issues](https://github.com/Kohei-Wada/ttymap/issues).
 
 ## Map data
 

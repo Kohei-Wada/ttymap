@@ -89,7 +89,7 @@ fn frame_on(
         view,
         &renderer,
         overlays,
-        |key, f| {
+        |key, _, f| {
             if *key == fixture.key {
                 f(&tile);
             }
@@ -357,7 +357,7 @@ fn small_canvases_draw_without_panicking() {
                         view,
                         &renderer,
                         &Default::default(),
-                        |key, f| {
+                        |key, _, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
                             }
@@ -472,11 +472,20 @@ fn a_flat_city_gets_no_terrain_dots() {
         Some(&hills),
         &Overlays::default(),
     );
-    assert!(
-        count(&city, &ramp) <= count(&off, &ramp),
-        "{}",
-        count(&city, &ramp)
-    );
+    // The horizon, the top of each column, is land colored, not a dot.
+    let below = |f: &MapFrame| {
+        (0..COLS)
+            .map(|x| {
+                let col: Vec<_> = (0..ROWS).map(|r| &f.cells[r * COLS + x]).collect();
+                let top = col.iter().position(|c| c.ch != '\u{2800}').unwrap_or(ROWS);
+                col[(top + 1).min(ROWS)..]
+                    .iter()
+                    .filter(|c| c.ch != ' ' && ramp.contains(&c.fg))
+                    .count()
+            })
+            .sum::<usize>()
+    };
+    assert!(below(&city) <= count(&off, &ramp), "{}", below(&city));
 }
 
 #[test]
@@ -511,7 +520,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                 },
                 &renderer,
                 &Default::default(),
-                |_, _| {},
+                |_, _, _| {},
                 Some(&mut grid),
             );
         }

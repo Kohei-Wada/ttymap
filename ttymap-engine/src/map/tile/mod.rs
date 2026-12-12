@@ -6,7 +6,7 @@
 //!   fetch::FetchLane<F>     decoder      cache::TileCache
 //!   ───────────────────     ───────      ────────────────
 //!   bytes from F (HTTP,     decode()     LRU memory store
-//!   disk, mbtiles, …)
+//!   disk cache)
 //! ```
 //!
 //! Modules:
@@ -17,7 +17,7 @@
 //!   decode/      — pure protobuf → `DecodedTile` (geometry / tags / decompress)
 //!   decoder.rs   — relay thread: bytes → `DecodedTile`, off the render thread
 //!   cache.rs     — memory LRU + view state (orchestrator)
-//!   fetch/       — backends that produce bytes (HTTP today, more later);
+//!   fetch/       — backends that produce bytes (HTTP + disk cache);
 //!                  `TileFetcher` is per-backend, `FetchLane<F>` is generic
 //!                  queue / workers / dedup / priority
 
@@ -56,10 +56,9 @@ use crate::config::Config;
 /// read and decode disk-resident tiles itself, skipping the worker
 /// queue.
 ///
-/// Backend dispatch happens here: a future MBTiles / PMTiles backend
-/// would pick a different `TileFetcher`. `FetchLane` provides queue
-/// / dedup / priority for any of them; `decoder::spawn_decoder` and
-/// the cache are backend-agnostic.
+/// `FetchLane` provides queue / dedup / priority for the chosen
+/// `TileFetcher`; `decoder::spawn_decoder` and the cache are
+/// backend-agnostic.
 pub fn build(
     config: &Config,
     cache_dir: Option<&std::path::Path>,

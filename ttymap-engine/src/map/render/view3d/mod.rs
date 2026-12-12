@@ -20,11 +20,11 @@ use lru::LruCache;
 use self::camera::{
     Camera, NEAR, NEAR_BUILDING, Placement, clip_near, cross_near, far_tiles, tile_meters, visible,
 };
-use self::layers::{Edge, Layers, STIPPLE};
+use self::layers::{Edge, Haze, Layers, STIPPLE};
 use self::look::{CORNER_GAP, Colors, look};
 use self::marks::{Flat, Ground as MarkGround, GroundHeight};
 use self::scene::{Building, Ground, Scene, WAYS, Way};
-use self::terrain::{Cover, Grid};
+use self::terrain::{Cover, Grid, Patch};
 use super::frame::MapFrame;
 use super::overlay::Overlays;
 use super::renderer::Renderer;
@@ -45,6 +45,8 @@ const KEPT_SCENES: usize = 64;
 const RELIEF_REACH: f32 = 4500.0;
 /// How far the far terrain reaches from the camera, in metres.
 const HORIZON_M: f32 = 150_000.0;
+/// Most vector tiles the far ground reads its water from in a frame.
+const FAR_COVERS: usize = 24;
 
 /// A building corner projected at its top and its base.
 struct Corner {
@@ -112,6 +114,8 @@ pub struct View3dRenderer {
     shores: Vec<([f32; 3], [f32; 3], u8)>,
     grids: LruCache<TileKey, Arc<Grid>>,
     covers: LruCache<TileKey, Arc<Cover>>,
+    /// Water of the far ground, by the low-zoom tile it comes from.
+    far_covers: LruCache<TileKey, Arc<Cover>>,
     /// Elevation the camera turns around, kept while the grids near the
     /// center are on their way.
     pivot: f32,
@@ -141,6 +145,7 @@ impl View3dRenderer {
                 NonZeroUsize::new(KEPT_SCENES * 2 + camera::FAR_TILES).expect("nonzero"),
             ),
             covers: LruCache::new(kept),
+            far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             pivot: 0.0,
             pts: Vec::new(),
         }
@@ -151,6 +156,7 @@ impl View3dRenderer {
     pub fn forget(&mut self) {
         self.scenes.clear();
         self.covers.clear();
+        self.far_covers.clear();
     }
 
     #[cfg(test)]
@@ -168,7 +174,9 @@ impl View3dRenderer {
     }
 
     /// `tile` hands the decoded tile for a key to its callback, or
-    /// requests the tile and returns without calling it. With `terrain`,
+    /// requests the tile and returns without calling it; its flag says
+    /// whether the tile is wanted now, else it may come later without
+    /// holding up the frame. With `terrain`,
     /// the ground stands at its elevation; without, it is flat. Plugin
     /// `overlays` are drawn in front of the map.
     pub(crate) fn draw(
@@ -177,7 +185,7 @@ impl View3dRenderer {
         view: View3d,
         renderer: &Renderer,
         overlays: &Overlays,
-        mut tile: impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
+        mut tile: impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
         let (width, height) = (renderer.width(), renderer.height());
@@ -211,9 +219,19 @@ impl View3dRenderer {
                 &held,
                 HORIZON_M,
             );
+            let mut asked = Vec::new();
             for (key, place, _) in &tiles {
                 if let Some(g) = self.grid(key, source) {
-                    far.push((*place, g));
+                    let on = terrain::cover_key(key);
+                    if !asked.contains(&on) && asked.len() < FAR_COVERS {
+                        asked.push(on.clone());
+                    }
+                    let cover = if asked.contains(&on) {
+                        self.far_cover(&on, renderer, &mut tile)
+                    } else {
+                        None
+                    };
+                    far.push((*place, g, cover.map(|c| (c, key.clone(), on))));
                 }
             }
             log::debug!("far terrain: {} tiles, {} drawn", tiles.len(), far.len());
@@ -225,7 +243,7 @@ impl View3dRenderer {
                 Some(s) => Some(s.clone()),
                 None => {
                     let mut built = None;
-                    tile(&key, &mut |t| built = Some(Scene::new(t, renderer)));
+                    tile(&key, true, &mut |t| built = Some(Scene::new(t, renderer)));
                     built.map(|s| {
                         let s = Arc::new(s);
                         self.scenes.put(key.clone(), s.clone());
@@ -257,6 +275,7 @@ impl View3dRenderer {
         self.next_id = 1;
         let on = terrain.is_some();
         let pivot = self.pivot;
+        let mut haze = None;
         let lift = |i: usize| {
             on.then(|| Lift {
                 grid: grids[i].as_deref(),
@@ -277,7 +296,7 @@ impl View3dRenderer {
                     *place,
                     g.as_deref(),
                     pivot,
-                    cover.as_deref(),
+                    cover.as_deref().map(Patch::whole),
                     &mut self.layers,
                     &mut pts,
                     None,
@@ -288,13 +307,13 @@ impl View3dRenderer {
                 back: cam.dist * cam.cos_p,
                 from: seam,
             };
-            for (place, g) in &far {
+            for (place, g, cover) in &far {
                 terrain::mesh(
                     &cam,
                     *place,
                     Some(&**g),
                     pivot,
-                    None,
+                    cover.as_ref().map(|(c, key, on)| Patch::of(c, key, on)),
                     &mut self.layers,
                     &mut pts,
                     Some(bend),
@@ -304,6 +323,19 @@ impl View3dRenderer {
             let far = (!far.is_empty()).then_some(terrain::Far {
                 seam: 1.0 / seam,
                 horizon: 1.0 / HORIZON_M,
+            });
+            // The sea's horizon from the camera's height over it.
+            let eye = pivot.max(0.0) + cam.dist * cam.sin_p;
+            let horizon = terrain::horizon(eye).min(HORIZON_M);
+            haze = far.map(|f| {
+                (
+                    f,
+                    terrain::Fog {
+                        start: seam,
+                        end: horizon,
+                    },
+                    horizon,
+                )
             });
             let tc = terrain::Colors::new(renderer.styler().palette());
             let ways = scenes.iter().map(|(s, _)| s.ways.len()).sum::<usize>() as f32
@@ -341,6 +373,17 @@ impl View3dRenderer {
         }
         shores.clear();
         self.shores = shores;
+        if let Some((far, fog, horizon)) = haze {
+            let p = renderer.styler().palette();
+            let haze = Haze {
+                water: colors.water,
+                land: p.terrain_low,
+                sky: p.sky,
+            };
+            self.layers.far_ground(far, fog, &haze);
+            self.layers
+                .horizon(horizon * terrain::HORIZON_SHARE, fog, &haze);
+        }
         for way in WAYS {
             if vp.zoom < way.min_zoom() {
                 continue;
@@ -399,6 +442,26 @@ impl View3dRenderer {
             view3d: Some(view),
             credits: None,
         }
+    }
+
+    /// The water of the far ground from the low-zoom tile `key`, asked
+    /// for without holding up the frame.
+    fn far_cover(
+        &mut self,
+        key: &TileKey,
+        renderer: &Renderer,
+        tile: &mut impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
+    ) -> Option<Arc<Cover>> {
+        if let Some(c) = self.far_covers.get(key) {
+            return Some(c.clone());
+        }
+        let mut built = None;
+        tile(key, false, &mut |t| {
+            built = Some(Arc::new(Cover::water(t, renderer)))
+        });
+        let c = built?;
+        self.far_covers.put(key.clone(), c.clone());
+        Some(c)
     }
 
     fn draw_ground(

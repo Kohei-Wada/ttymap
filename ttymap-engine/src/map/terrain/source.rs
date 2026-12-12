@@ -159,6 +159,10 @@ impl DemCache {
     pub fn is_idle(&self) -> bool {
         self.lane.is_idle()
     }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.lane.last_error()
+    }
 }
 
 fn relay(
