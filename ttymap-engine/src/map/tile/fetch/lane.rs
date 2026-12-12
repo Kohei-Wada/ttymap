@@ -4,7 +4,7 @@
 //! resulting bytes to the cache through an `mpsc` channel.
 //!
 //! By keeping queue / worker / dedup logic here, every concrete
-//! backend (HTTP, mbtiles, pmtiles, …) only writes its `TileFetcher`
+//! backend (vector-tile HTTP, DEM) only writes its `TileFetcher`
 //! impl and is automatically wired up with priority queueing,
 //! reprioritize-on-view-change, in-flight dedup, overflow drop, and
 //! retry with backoff for failed fetches.
