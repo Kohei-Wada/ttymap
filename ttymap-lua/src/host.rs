@@ -15,7 +15,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use ttymap_engine::geo::LonLat;
+use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::frame::MapFrame;
 
 /// Shared, mostly-immutable runtime data that every Lua plugin can
@@ -114,30 +114,33 @@ impl LuaHostShared {
 /// `zoom` cells.
 ///
 /// - **UserCommand sender** (not part of these handles) — every
-///   fire-and-forget Lua intent (`ttymap.map:jump` / `:zoom(level)` /
-///   `:fly_to` / `ttymap.api.frame.export`) is pre-built into an
+///   fire-and-forget Lua intent (`ttymap.map:jump` / `:set_camera` /
+///   `ttymap.api.frame.export`) is pre-built into an
 ///   [`ttymap_shared::UserCommand`] on the Lua side and pushed through a
 ///   `Sender<UserCommand>` that every plugin clones from the **single**
 ///   App-level channel. The receiver lives directly on `App`; a single
 ///   drain per frame covers every plugin's intents.
-/// - `center` / `zoom` — shared with `ttymap.map`'s userdata so
-///   `ttymap.map:center()` and `:zoom()` return the live values.
-///   Components refresh them on each dispatch path that carries a
-///   `Window`.
+/// - `view` — shared with `ttymap.map`'s userdata so
+///   `ttymap.map:camera()` returns the live camera. The App refreshes
+///   it on every redraw request.
 ///
 /// Component pushes from `ttymap.api.window.open` /
 /// `ttymap.api.palette.open` no longer live here — they ride the
 /// shared [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer) as
 /// [`Op::Push`](ttymap_tui::compositor::op::Op::Push) and the App drains them
 /// alongside [`Op::Close`](ttymap_tui::compositor::op::Op::Close).
+/// What `ttymap.map:camera()` reads.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewMirror {
+    /// Centre, zoom and the 3D view being drawn.
+    pub viewport: Viewport,
+    /// 3D is on and not easing out: mode "3d" for Lua.
+    pub mode_3d: bool,
+}
+
 pub struct LuaHostHandles {
-    pub center: Arc<Mutex<LonLat>>,
-    /// Latest zoom level mirrored from the host so
-    /// `ttymap.map:zoom()` (no-arg getter form) returns the current
-    /// zoom from any callback context. Same Arc held by the
-    /// `ttymap.map` userdata (`HostMap`); refreshed on the dispatch
-    /// paths that also refresh `center`.
-    pub zoom: Arc<Mutex<f64>>,
-    /// Whether the map is in 3D, for `ttymap.map:is_3d()`; refreshed with `center`.
-    pub is_3d: Arc<Mutex<bool>>,
+    /// The latest camera mirrored from the host for
+    /// `ttymap.map:camera()`. Same Arc held by the `ttymap.map`
+    /// userdata (`HostMap`).
+    pub view: Arc<Mutex<ViewMirror>>,
 }

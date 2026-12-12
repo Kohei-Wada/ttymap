@@ -33,14 +33,10 @@
 //!                                            stale on-disk copy if any
 //! ttymap.http   :url_encode(s) -> string    RFC 3986 query encoding
 //! ttymap.map    :jump(lon, lat)             recentre the map (fire-and-forget)
-//! ttymap.map    :zoom(level)                set zoom directly (clamped to map's
-//!                                            allowed range; fire-and-forget)
-//! ttymap.map    :zoom() -> level             current zoom (no-arg getter form),
-//!                                            refreshed per dispatch
-//! ttymap.map    :fly_to(lon, lat, zoom)     composite recenter + zoom in one
-//!                                            dispatch (avoids the intermediate
-//!                                            new-centre / old-zoom frame)
-//! ttymap.map    :center() -> lon, lat       latest centre, refreshed per dispatch
+//! ttymap.map    :camera() -> table          latest {lon, lat, zoom, heading,
+//!                                            pitch, mode}, refreshed per redraw
+//! ttymap.map    :set_camera(table)          change any of those fields in one
+//!                                            dispatch (fire-and-forget)
 //! ttymap.json   :parse(s) -> value|nil      JSON → Lua tables (errors → nil)
 //! ttymap.json   :stringify(value) -> string Lua → JSON (mixed-key tables /
 //!                                            function / userdata → error;
@@ -111,10 +107,9 @@
 //!
 //! `ttymap.map:jump(...)` is fire-and-forget from the Lua side; the
 //! matching `Receiver` on the App drains after each setup-state
-//! callback. `ttymap.map:center()` reads a `Mutex<LonLat>` the
-//! component refreshes at the start of every dispatch path that
-//! carries a `Window` / `MapApi`, so callers see the latest centre
-//! without threading anything through their signatures.
+//! callback. `ttymap.map:camera()` reads a `Mutex<ViewMirror>` the
+//! App refreshes on every redraw request, so callers see the latest
+//! camera without threading anything through their signatures.
 //!
 //! `ttymap` is a Neovim-style **single-VM global**: `init.lua`
 //! installs `ttymap.opt` / `ttymap.keymap` first; this module then
@@ -147,8 +142,9 @@ use std::sync::{Arc, Mutex};
 
 use mlua::{Lua, Table};
 
-use crate::host::{LuaHostHandles, LuaHostShared};
+use crate::host::{LuaHostHandles, LuaHostShared, ViewMirror};
 use ttymap_engine::geo::LonLat;
+use ttymap_engine::map::Viewport;
 use ttymap_engine::shared::http::HttpClient;
 use ttymap_shared::event::{Event, Level};
 use ttymap_tui::compositor::op::Op;
@@ -178,14 +174,21 @@ pub fn install(
     registry: crate::registrar::LuaRegistryHandle,
     dirs: Option<&ttymap_config::AppDirs>,
 ) -> mlua::Result<LuaHostHandles> {
-    // Fire-and-forget Lua intents (`map:jump`, `:zoom`, `:fly_to`,
+    // Fire-and-forget Lua intents (`map:jump`, `:set_camera`,
     // `frame.export`) enqueue `Op::Command(UserCommand::...)` onto
     // `ops`; the App drains and dispatches per iteration alongside
     // every other source. Plugin trust model is nvim-style (anything
     // the user could do, a plugin can also do).
-    let center = Arc::new(Mutex::new(LonLat { lon: 0.0, lat: 0.0 }));
-    let zoom = Arc::new(Mutex::new(0.0_f64));
-    let is_3d = Arc::new(Mutex::new(false));
+    let view = Arc::new(Mutex::new(ViewMirror {
+        viewport: Viewport {
+            center: LonLat { lon: 0.0, lat: 0.0 },
+            zoom: 0.0,
+            width: 0,
+            height: 0,
+            view3d: None,
+        },
+        mode_3d: false,
+    }));
 
     let ttymap: Table = match lua.globals().get::<mlua::Value>("ttymap")? {
         mlua::Value::Table(t) => t,
@@ -212,12 +215,7 @@ pub fn install(
         ),
         (
             "map",
-            lua.create_userdata(HostMap::new(
-                ops.clone(),
-                center.clone(),
-                zoom.clone(),
-                is_3d.clone(),
-            ))?,
+            lua.create_userdata(HostMap::new(ops.clone(), view.clone()))?,
         ),
         ("json", lua.create_userdata(json::HostJson)?),
         ("process", lua.create_userdata(process::HostProcess)?),
@@ -301,11 +299,7 @@ pub fn install(
     ttymap.set("data_dir", dirs.and_then(|d| d.data.to_str()))?;
     ttymap.set("config_dir", dirs.and_then(|d| d.config.to_str()))?;
 
-    Ok(LuaHostHandles {
-        center,
-        zoom,
-        is_3d,
-    })
+    Ok(LuaHostHandles { view })
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ use std::fmt::Write;
 use serde::{Deserialize, Serialize};
 
 use crate::geo::LonLat;
+use crate::map::View3d;
 
 /// A single terminal cell in the rendered map.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -14,10 +15,11 @@ pub struct MapCell {
     pub bg: u8,
 }
 
-/// A complete rendered map frame (row-major grid of cells). `center` and
-/// `zoom` record the view the frame was rendered at so overlays (wiki
-/// markers, etc.) can project points to the same coordinates regardless
-/// of how stale the frame is relative to the current app state.
+/// A complete rendered map frame (row-major grid of cells). `center`,
+/// `zoom` and `view3d` record the view the frame was rendered at so
+/// overlays (wiki markers, etc.) can project points to the same
+/// coordinates regardless of how stale the frame is relative to the
+/// current app state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MapFrame {
     pub cells: Vec<MapCell>,
@@ -25,7 +27,8 @@ pub struct MapFrame {
     pub rows: u16,
     pub center: LonLat,
     pub zoom: f64,
-    pub is_3d: bool,
+    /// The 3D camera the frame was drawn from; `None` for the flat map.
+    pub view3d: Option<View3d>,
 }
 
 impl MapFrame {
@@ -87,7 +90,7 @@ mod tests {
             rows: 2,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
-            is_3d: false,
+            view3d: None,
         }
     }
 
@@ -116,7 +119,7 @@ mod tests {
             rows: 0,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
-            is_3d: false,
+            view3d: None,
         };
         assert_eq!(f.to_ansi(), "");
     }

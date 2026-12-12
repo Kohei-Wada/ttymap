@@ -23,6 +23,7 @@ use ratatui::style::{Color, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use ttymap_engine::geo::{LonLat, MapProjection};
+use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::UserPolyline;
 use ttymap_tui::compositor::window::cover;
@@ -57,9 +58,9 @@ pub fn draw_front(texts: &[FrontText], buf: &mut Buffer, map_area: Rect, theme: 
 pub struct MapApi<'a> {
     buf: &'a mut Buffer,
     map_area: Rect,
-    proj: MapProjection,
-    /// A 3D frame has no flat projection, so world positions map to no cell.
-    is_3d: bool,
+    /// `None` over a 3D frame: it has no flat projection, so world
+    /// positions map to no cell.
+    proj: Option<MapProjection>,
     theme: &'a UiTheme,
     /// Centre of the rendered frame this API draws over. Distinct
     /// from `App`'s current `MapState::center` because the frame is
@@ -70,6 +71,8 @@ pub struct MapApi<'a> {
     /// Zoom level baked into the rendered frame, same caveat as
     /// `frame_center`.
     frame_zoom: f64,
+    /// The 3D camera the frame was drawn from, same caveat.
+    frame_view3d: Option<View3d>,
     /// Latest mouse cursor in absolute terminal cells. Surfaced
     /// here (in addition to `Context.cursor`) so per-frame Lua
     /// `on_tick` callbacks can reach it without the plugin stashing
@@ -108,15 +111,18 @@ impl<'a> MapApi<'a> {
         overlay_sink: &'a mut Vec<UserPolyline>,
         show_ui: bool,
     ) -> Self {
-        let proj = MapProjection::new(frame.center, frame.zoom, frame.cols, frame.rows);
+        let proj = frame
+            .view3d
+            .is_none()
+            .then(|| MapProjection::new(frame.center, frame.zoom, frame.cols, frame.rows));
         Self {
             buf,
             map_area,
             proj,
-            is_3d: frame.is_3d,
             theme,
             frame_center: frame.center,
             frame_zoom: frame.zoom,
+            frame_view3d: frame.view3d,
             cursor,
             show_ui,
             overlay_sink,
@@ -134,6 +140,11 @@ impl<'a> MapApi<'a> {
     /// Zoom level baked into the rendered map snapshot.
     pub fn zoom(&self) -> f64 {
         self.frame_zoom
+    }
+
+    /// The 3D camera of the rendered map snapshot; `None` when flat.
+    pub fn view3d(&self) -> Option<View3d> {
+        self.frame_view3d
     }
 
     /// Mouse cursor projected to world coordinates, or `None` when
@@ -238,7 +249,7 @@ impl<'a> MapApi<'a> {
     /// Off-canvas portions of the projected line are no-ops (Bresenham
     /// + `set_pixel` bounds check). Dropped over a 3D frame.
     pub fn push_polyline_overlay(&mut self, coords: Vec<LonLat>, color: u8) {
-        if self.is_3d {
+        if self.proj.is_none() {
             return;
         }
         self.overlay_sink.push(UserPolyline { coords, color });
@@ -339,9 +350,7 @@ impl<'a> MapApi<'a> {
     /// the visible map area.
     #[allow(dead_code)] // plugin-author API; in-tree consumer (info plugin) lands later
     pub fn cursor_ll(&self, cursor: (u16, u16)) -> Option<LonLat> {
-        if self.is_3d {
-            return None;
-        }
+        let proj = self.proj.as_ref()?;
         let (cx, cy) = cursor;
         if cx < self.map_area.x || cy < self.map_area.y {
             return None;
@@ -351,7 +360,7 @@ impl<'a> MapApi<'a> {
         if local_col >= self.map_area.width || local_row >= self.map_area.height {
             return None;
         }
-        self.proj.cell_to_ll(local_col, local_row)
+        proj.cell_to_ll(local_col, local_row)
     }
 
     /// Project a world coordinate to the absolute terminal cell it
@@ -370,10 +379,7 @@ impl<'a> MapApi<'a> {
     /// falls outside the visible map area; otherwise returns the
     /// absolute (`x`, `y`) cell to write to in the ratatui buffer.
     fn cell_for(&self, ll: LonLat) -> Option<(u16, u16)> {
-        if self.is_3d {
-            return None;
-        }
-        let (col, row) = self.proj.ll_to_cell(ll)?;
+        let (col, row) = self.proj.as_ref()?.ll_to_cell(ll)?;
         if col >= self.map_area.width || row >= self.map_area.height {
             return None;
         }
@@ -425,6 +431,7 @@ fn color_to_xterm(color: Color) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ttymap_engine::map::View3d;
     use ttymap_engine::map::render::frame::MapFrame;
     use ttymap_engine::map::render::overlay::UserPolyline;
     use ttymap_tui::theme::DARK;
@@ -439,7 +446,7 @@ mod tests {
             rows: area_h,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            is_3d: false,
+            view3d: None,
         };
         let theme = UiTheme::from_palette(&DARK);
         (buf, area, frame, theme)
@@ -652,7 +659,10 @@ mod tests {
     #[test]
     fn a_3d_frame_maps_no_world_position() {
         let (mut buf, area, mut frame, theme) = fixture(20, 5);
-        frame.is_3d = true;
+        frame.view3d = Some(View3d {
+            heading: 0.0,
+            pitch: 35.0,
+        });
         let mut sink: Vec<UserPolyline> = Vec::new();
         let center = LonLat { lon: 0.0, lat: 0.0 };
         {

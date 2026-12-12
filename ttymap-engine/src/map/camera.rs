@@ -1,0 +1,232 @@
+//! The 3D camera: where it looks from and how it eases there.
+//!
+//! The engine counts pitch as the camera's elevation above the ground
+//! (90 looks straight down). Outside the engine — Lua, `snap --3d` —
+//! pitch is the tilt away from straight down (0 looks straight down),
+//! as web maps count it; [`View3d::user_pitch`] and
+//! [`engine_pitch`] convert at that boundary.
+
+use serde::{Deserialize, Serialize};
+
+use super::action::CameraChange;
+
+/// Tilted-camera parameters in degrees. `heading` is the compass
+/// direction the camera faces; `pitch` 90 looks straight down.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct View3d {
+    pub heading: f64,
+    pub pitch: f64,
+}
+
+impl View3d {
+    /// The pitch as users count it: 0 looks straight down.
+    pub fn user_pitch(&self) -> f64 {
+        engine_pitch(self.pitch)
+    }
+
+    /// The heading in `0..360`.
+    pub fn compass_heading(&self) -> f64 {
+        self.heading.rem_euclid(360.0)
+    }
+}
+
+/// Convert a pitch between the user's convention (0 = straight down)
+/// and the engine's (90 = straight down). The map is its own inverse.
+pub fn engine_pitch(pitch: f64) -> f64 {
+    90.0 - pitch
+}
+
+/// The range of 3D pitch, in degrees (engine convention).
+pub const MIN_PITCH: f64 = 12.0;
+pub const MAX_PITCH: f64 = 80.0;
+
+const TOP_DOWN: View3d = View3d {
+    heading: 0.0,
+    pitch: 90.0,
+};
+const FIRST_PITCH: f64 = 35.0;
+/// Time constant of the camera easing, in seconds.
+const EASE: f64 = 0.08;
+/// Degrees under which the camera snaps onto its target.
+const SNAP: f64 = 0.1;
+
+/// Below this pitch the camera stands back farthest, with the map center
+/// low on screen, so that a tall tower ahead fits.
+pub(crate) const LOW_PITCH: f64 = 35.0;
+pub(crate) const LOW_DIST: f64 = 1.4;
+
+/// How many times farther than straight down the camera stands at `pitch`,
+/// so the ground at the center draws this many times smaller.
+pub(crate) fn stand_back(pitch: f64) -> f64 {
+    let t = ((90.0 - pitch) / (90.0 - LOW_PITCH)).clamp(0.0, 1.0);
+    1.0 + (LOW_DIST - 1.0) * t
+}
+
+/// The 3D camera circling the map center: on or off, where it is and
+/// where it eases to.
+pub(super) struct Orbit {
+    on: bool,
+    leaving: bool,
+    now: View3d,
+    target: View3d,
+    // The pitch entering 3D eases to: the last one tilted to.
+    kept_pitch: f64,
+}
+
+impl Orbit {
+    pub(super) fn new() -> Self {
+        Orbit {
+            on: false,
+            leaving: false,
+            now: TOP_DOWN,
+            target: TOP_DOWN,
+            kept_pitch: FIRST_PITCH,
+        }
+    }
+
+    /// The view to draw, `None` on the flat map. Still `Some` while
+    /// easing out of 3D.
+    pub(super) fn view(&self) -> Option<View3d> {
+        self.on.then_some(self.now)
+    }
+
+    /// In 3D and not on the way out: turning and tilting apply.
+    pub(super) fn steering(&self) -> bool {
+        self.on && !self.leaving
+    }
+
+    pub(super) fn easing(&self) -> bool {
+        self.on && (self.leaving || self.now != self.target)
+    }
+
+    pub(super) fn toggle(&mut self) -> bool {
+        if self.steering() {
+            self.leave();
+        } else {
+            self.enter(None, None);
+        }
+        true
+    }
+
+    fn enter(&mut self, heading: Option<f64>, pitch: Option<f64>) {
+        self.on = true;
+        self.leaving = false;
+        if let Some(p) = pitch {
+            self.kept_pitch = p.clamp(MIN_PITCH, MAX_PITCH);
+        }
+        self.target = View3d {
+            heading: heading.map_or(self.now.heading, |h| near_heading(self.now.heading, h)),
+            pitch: self.kept_pitch,
+        };
+    }
+
+    fn leave(&mut self) {
+        self.leaving = true;
+        self.target = View3d {
+            heading: (self.now.heading / 360.0).round() * 360.0,
+            pitch: 90.0,
+        };
+    }
+
+    /// Turn the target by degrees; pitch is clamped. Nothing happens
+    /// unless steering. Returns whether the target moved.
+    pub(super) fn turn(&mut self, heading: f64, pitch: f64) -> bool {
+        if !self.steering() {
+            return false;
+        }
+        let before = self.target;
+        self.target.heading += heading;
+        self.target.pitch = (self.target.pitch + pitch).clamp(MIN_PITCH, MAX_PITCH);
+        self.kept_pitch = self.target.pitch;
+        self.target != before
+    }
+
+    /// Apply the 3D part of a [`CameraChange`]: switching 3D on or off
+    /// eases like [`Self::toggle`] toward the given heading and pitch;
+    /// in 3D, heading and pitch alone apply at once. On the flat map
+    /// they are ignored. Returns whether anything changed.
+    pub(super) fn set(&mut self, change: &CameraChange) -> bool {
+        let want = change.view3d.unwrap_or(self.steering());
+        match (self.steering(), want) {
+            (false, true) => {
+                self.enter(change.heading, change.pitch);
+                true
+            }
+            (true, false) => {
+                self.leave();
+                true
+            }
+            (true, true) => {
+                let before = (self.now, self.target);
+                if let Some(h) = change.heading {
+                    self.now.heading = near_heading(self.now.heading, h);
+                    self.target.heading = self.now.heading;
+                }
+                if let Some(p) = change.pitch {
+                    self.now.pitch = p.clamp(MIN_PITCH, MAX_PITCH);
+                    self.target.pitch = self.now.pitch;
+                    self.kept_pitch = self.now.pitch;
+                }
+                (self.now, self.target) != before
+            }
+            (false, false) => false,
+        }
+    }
+
+    /// Ease toward the target by `dt` seconds.
+    pub(super) fn step(&mut self, dt: f64) {
+        if !self.on {
+            return;
+        }
+        let k = 1.0 - (-dt / EASE).exp();
+        self.now.heading += (self.target.heading - self.now.heading) * k;
+        self.now.pitch += (self.target.pitch - self.now.pitch) * k;
+        if (self.target.heading - self.now.heading).abs() < SNAP
+            && (self.target.pitch - self.now.pitch).abs() < SNAP
+        {
+            self.now = self.target;
+            if self.leaving {
+                *self = Orbit {
+                    kept_pitch: self.kept_pitch,
+                    ..Orbit::new()
+                };
+            }
+        }
+    }
+}
+
+/// `heading` moved by whole turns to lie within half a turn of `from`,
+/// so easing there takes the short way round.
+fn near_heading(from: f64, heading: f64) -> f64 {
+    from + (heading - from + 180.0).rem_euclid(360.0) - 180.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_pitch_counts_from_straight_down() {
+        let v = |pitch| View3d {
+            heading: 0.0,
+            pitch,
+        };
+        assert_eq!(v(90.0).user_pitch(), 0.0);
+        assert_eq!(v(MIN_PITCH).user_pitch(), 78.0);
+        assert_eq!(engine_pitch(v(35.0).user_pitch()), 35.0);
+    }
+
+    #[test]
+    fn near_heading_takes_the_short_way() {
+        assert_eq!(near_heading(0.0, 350.0), -10.0);
+        assert_eq!(near_heading(720.0, 10.0), 730.0);
+        assert_eq!(near_heading(-5.0, 90.0), 90.0);
+    }
+
+    #[test]
+    fn stand_back_grows_toward_the_horizon() {
+        assert_eq!(stand_back(90.0), 1.0);
+        assert!((stand_back(LOW_PITCH) - LOW_DIST).abs() < 1e-9);
+        assert!((stand_back(MIN_PITCH) - LOW_DIST).abs() < 1e-9);
+    }
+}

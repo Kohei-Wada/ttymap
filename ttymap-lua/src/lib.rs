@@ -30,7 +30,7 @@ mod pack_tests;
 
 pub use bridge::palette_provider::LuaPaletteProvider;
 pub use handle::LuaHandle;
-pub use host::LuaHostShared;
+pub use host::{LuaHostShared, ViewMirror};
 pub use init_lua::read_init_lua_config_only;
 pub use map_api::MapApi;
 pub use registrar::{LuaActivationIndex, LuaRegistry, LuaRegistryHandle, new_lua_registry};
@@ -266,6 +266,9 @@ pub fn build_subsystem(
         keymap,
     ))
 }
+
+#[cfg(test)]
+mod animation_tests;
 
 #[cfg(test)]
 mod bookmark_tests;
@@ -676,7 +679,7 @@ mod tests {
             rows: 12,
             center: ttymap_engine::geo::LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            is_3d: false,
+            view3d: None,
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
         let mut sink = Vec::new();
@@ -1079,7 +1082,7 @@ mod tests {
             rows: 12,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            is_3d: false,
+            view3d: None,
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
         let mut sink = Vec::new();

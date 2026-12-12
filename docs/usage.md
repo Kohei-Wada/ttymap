@@ -36,7 +36,7 @@ Map keys (rebind them in `init.lua`, see [configuration.md](configuration.md#key
 | `0` | Back to the start position |
 | `3` | Enter or leave the 3D view (buildings at their heights) |
 | `<` / `>` | Turn the 3D camera |
-| `(` / `)` | Tilt the 3D camera toward the horizon / straight down |
+| `(` / `)` | Pitch the 3D camera up, toward the horizon / down, toward straight down |
 | `\` | Hide or show the windows |
 | `q` | Quit |
 | mouse drag / scroll | Pan / zoom |

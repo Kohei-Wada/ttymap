@@ -169,8 +169,9 @@ ttymap.api.frame.on_tick(function(map)
         end
     end
 
-    local lon, lat = map:center()
-    local zoom = map:zoom()
+    local cam = map:camera()
+    local lon, lat = cam.lon, cam.lat
+    local zoom = cam.zoom
 
     -- Kick a new fetch (subject to the per-plugin throttle).
     refresh(lat, lon)

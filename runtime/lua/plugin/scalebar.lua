@@ -47,15 +47,14 @@ end
 
 ttymap.api.frame.on_tick(function(map)
     if not map:show_ui() then return end
+    local cam = map:camera()
     -- A tilted map has no single scale.
-    if ttymap.map:is_3d() then return end
+    if cam.mode == "3d" then return end
 
-    local _, lat = map:center()
-    local zoom = map:zoom()
     local width = map:area_width()
     if width == 0 then return end
 
-    local mpc = meters_per_cell(lat, zoom)
+    local mpc = meters_per_cell(cam.lat, cam.zoom)
     local target_cells = math.max(width / 5, 4)
     local target_meters = target_cells * mpc
     local distance = pick_distance(target_meters)
