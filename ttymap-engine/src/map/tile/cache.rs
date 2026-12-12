@@ -18,7 +18,7 @@
 //! `DiskCachedFetcher`'s write-through). The two readers (decorator
 //! and this fast path) share the layout in `super::disk`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -118,6 +118,9 @@ pub struct TileCache {
     maritime: Option<Maritime>,
     maritime_tiles: maritime::Tiles,
     dem: Option<DemCache>,
+    /// Tiles of another zoom a frame asked for with [`Self::want_tile`]:
+    /// their arrival asks for a redraw.
+    wanted: HashSet<TileKey>,
 }
 
 impl TileCache {
@@ -159,6 +162,7 @@ impl TileCache {
             maritime: None,
             maritime_tiles: maritime::Tiles::new(),
             dem: None,
+            wanted: HashSet::new(),
         }
     }
 
@@ -218,6 +222,10 @@ impl TileCache {
 
     /// Update view state. Reprioritizes any queued fetch entries.
     pub fn set_view(&mut self, center_lon: f64, center_lat: f64, z: u32) {
+        if z != self.current_z {
+            // Wanted for the last zoom's frames, or never delivered.
+            self.wanted.clear();
+        }
         self.current_z = z;
         let center = crate::geo::ll2tile(center_lon, center_lat, z);
         self.center_x = center.x;
@@ -302,7 +310,7 @@ impl TileCache {
             if let Some(u) = &self.undelivered {
                 u.received();
             }
-            let is_current = key.z.abs_diff(self.current_z) <= 1;
+            let is_current = key.z.abs_diff(self.current_z) <= 1 || self.wanted.remove(&key);
             if is_current {
                 trace!("poll_completed: {} ({} layers)", key, decoded.layers.len());
                 any_new = true;
@@ -339,6 +347,9 @@ impl TileCache {
                 wanted
             }
             None => {
+                if wanted {
+                    self.wanted.insert(key.clone());
+                }
                 self.enqueue(key);
                 false
             }
@@ -379,6 +390,21 @@ impl TileCache {
             return;
         }
         self.enqueue(key);
+    }
+
+    /// A tile in memory, or `None` after asking for it like
+    /// [`Self::request_tile`]; unlike there, its arrival asks for a
+    /// redraw.
+    pub fn want_tile(&mut self, key: &TileKey) -> Option<&DecodedTile> {
+        self.follow_build();
+        if self.memory_cache.contains(key) {
+            return self.memory_cache.get(key).map(|(t, _)| t);
+        }
+        if !self.load_in_background(key, true) {
+            self.wanted.insert(key.clone());
+            self.enqueue(key.clone());
+        }
+        None
     }
 
     /// Bring the disk-resident ones of `keys` into memory, reading
@@ -540,6 +566,27 @@ mod tests {
             "recently-accessed tile A must survive when C displaces \
              the LRU entry (B), not the most-recently-touched one"
         );
+    }
+
+    #[test]
+    fn a_wanted_tile_of_another_zoom_asks_for_a_redraw() {
+        let (tx, rx) = mpsc::channel();
+        let mut cache = TileCache::new(Box::new(NoopLane), rx, 8, usize::MAX, None);
+        cache.set_view(139.7, 35.7, 14);
+        let (far, other) = (TileKey::new(9, 454, 201), TileKey::new(9, 455, 201));
+        assert!(cache.want_tile(&far).is_none());
+        cache.request_tile(other.z, other.x, other.y);
+        tx.send((other.clone(), DecodedTile::empty())).unwrap();
+        assert!(
+            !cache.poll_completed(),
+            "a prefetch five zooms off does not"
+        );
+        tx.send((far.clone(), DecodedTile::empty())).unwrap();
+        assert!(cache.poll_completed());
+        assert!(cache.want_tile(&far).is_some());
+        // Once in, it is no longer waited for.
+        tx.send((far.clone(), DecodedTile::empty())).unwrap();
+        assert!(!cache.poll_completed());
     }
 
     fn sample_tile() -> DecodedTile {

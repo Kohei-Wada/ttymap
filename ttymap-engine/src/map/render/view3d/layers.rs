@@ -2,9 +2,10 @@
 //! lines drawn over them, and both turned into braille cells.
 
 use super::look::BAYER;
-use super::terrain::{self, Corner, Cover, Far, Ridges};
+use super::terrain::{self, Corner, Far, Fog, Patch, Ridges};
 use crate::map::render::braille::BRAILLE_MAP;
 use crate::map::render::frame::MapCell;
+use crate::theme::palette::mix;
 
 /// Face id of ground drawn as scattered dots.
 pub(super) const STIPPLE: u32 = u32::MAX;
@@ -39,9 +40,25 @@ pub(super) struct Layers {
     shade: Vec<u8>,
     /// Elevation of the terrain in metres.
     elev: Vec<u16>,
-    /// Land cover under the terrain: 0 none, 1 park, 2 wood.
+    /// Land cover under the terrain (`terrain::PARK` and so on).
     cover: Vec<u8>,
 }
+
+/// Colors of the far ground and the sky, from the palette.
+pub(super) struct Haze {
+    pub(super) water: u8,
+    pub(super) land: u8,
+    pub(super) sky: u8,
+}
+
+/// Fog levels a color is tinted in.
+const TINTS: usize = 8;
+/// Share of the braille cells water keeps its dots in that far land
+/// keeps, so the sea reads stronger than the land.
+const LAND_DOTS: f32 = 0.5;
+/// Dots above the horizon the sky's haze reaches, and the share of
+/// braille cells it shows in.
+const SKY_DOTS: (usize, f32) = (4, 0.5);
 
 /// How far, in inverse depth, terrain may stand in front of what is
 /// drawn on it before it hides it.
@@ -82,7 +99,8 @@ impl Layers {
 
     /// Rasterize a terrain triangle, keeping the nearest terrain at each
     /// dot with its lighting, elevation and land cover.
-    pub(super) fn tri(&mut self, k: [Corner; 3], shade: u8, cover: Option<&Cover>) {
+    /// `cover` says what lies on it; without, `none`.
+    pub(super) fn tri(&mut self, k: [Corner; 3], shade: u8, cover: Option<Patch<'_>>, none: u8) {
         let [a, b, c] = k.map(|k| k.p);
         let x0 = a.0.min(b.0).min(c.0);
         let x1 = a.0.max(b.0).max(c.0);
@@ -123,7 +141,7 @@ impl Layers {
                 self.shade[i] = shade;
                 let metres = wa * k[0].metres + wb * k[1].metres + wc * k[2].metres;
                 self.elev[i] = metres.clamp(0.0, 65535.0) as u16;
-                self.cover[i] = cover.map_or(0, |cover| {
+                self.cover[i] = cover.map_or(none, |cover| {
                     // Perspective-correct: weigh by inverse depth.
                     let (pa, pb, pc) = (wa * a.2 / near, wb * b.2 / near, wc * c.2 / near);
                     cover.at([
@@ -245,6 +263,74 @@ impl Layers {
             if d > 0 {
                 self.face[i] = colors.at(self.elev[i]);
                 self.dens[i] = d;
+            }
+        }
+    }
+
+    /// Fill the flat ground past the seam with sparse dots of land or
+    /// water, and fade everything there toward the sky's color: fewer
+    /// braille cells keep their dots and their colors pale the thicker
+    /// the fog. Slope dots already there keep their density.
+    pub(super) fn far_ground(&mut self, far: Far, fog: Fog, haze: &Haze) {
+        let mut tints = Tints::new(haze.sky);
+        for i in 0..self.ground.len() {
+            let g = self.ground[i];
+            if g == 0.0 || g >= far.seam {
+                continue;
+            }
+            let t = fog.at(1.0 / g);
+            let (row, col) = (i / self.w / 4, i % self.w / 2);
+            let order = f32::from(QUIET[row % 4][col % 4]);
+            if self.dens[i] == 0 {
+                let (color, share) = match self.cover[i] {
+                    terrain::UNKNOWN => continue,
+                    terrain::WATER => (haze.water, 1.0),
+                    _ => (haze.land, LAND_DOTS),
+                };
+                if order < Fog::keep(t) * share * 16.0 {
+                    self.face[i] = tints.at(color, Fog::tint(t));
+                    self.dens[i] = 1;
+                }
+            } else {
+                self.face[i] = tints.at(self.face[i], Fog::tint(t));
+            }
+            if self.line[i] != 0 {
+                self.line[i] = tints.at(self.line[i], Fog::tint(t));
+            }
+        }
+    }
+
+    /// Draw the horizon along the top of the ground where it lies at
+    /// least `from` metres of depth away, colored by the water or land
+    /// there, with a band of the sky's haze above it.
+    pub(super) fn horizon(&mut self, from: f32, fog: Fog, haze: &Haze) {
+        let mut tints = Tints::new(haze.sky);
+        let w = self.w;
+        for x in 0..w {
+            let Some(r) = (0..self.h).find(|&r| self.ground[r * w + x] > 0.0) else {
+                continue;
+            };
+            let i = r * w + x;
+            let depth = 1.0 / self.ground[i];
+            if r == 0 || depth < from {
+                continue;
+            }
+            if self.line[i] == 0 {
+                let color = match self.cover[i] {
+                    terrain::WATER => haze.water,
+                    terrain::UNKNOWN if self.elev[i] == 0 => haze.water,
+                    _ => haze.land,
+                };
+                self.line[i] = tints.at(color, Fog::tint(fog.at(depth)));
+            }
+            for up in 1..=SKY_DOTS.0 {
+                let Some(r) = r.checked_sub(up) else { break };
+                let j = r * w + x;
+                let order = f32::from(QUIET[r / 4 % 4][x / 2 % 4]);
+                if order < SKY_DOTS.1 * 16.0 && self.face[j] == 0 && self.line[j] == 0 {
+                    self.face[j] = haze.sky;
+                    self.dens[j] = 1;
+                }
             }
         }
     }
@@ -545,6 +631,29 @@ impl Layers {
     }
 }
 
+/// Colors tinted toward the sky, worked out once each.
+struct Tints {
+    sky: u8,
+    done: Vec<Option<[u8; TINTS]>>,
+}
+
+impl Tints {
+    fn new(sky: u8) -> Self {
+        Tints {
+            sky,
+            done: vec![None; 256],
+        }
+    }
+
+    fn at(&mut self, color: u8, t: f32) -> u8 {
+        let sky = self.sky;
+        let levels = self.done[usize::from(color)].get_or_insert_with(|| {
+            std::array::from_fn(|k| mix(color, sky, k as f32 / (TINTS - 1) as f32))
+        });
+        levels[((t * (TINTS - 1) as f32).round() as usize).min(TINTS - 1)]
+    }
+}
+
 /// The most common color other than 0.
 fn common(colors: &[u8; 8]) -> Option<u8> {
     let mut best = None;
@@ -731,6 +840,87 @@ mod tests {
         let mut l = far_ground(|r| if r >= 20 { 2e-5 } else { 1e-5 });
         l.silhouettes(9, None, None);
         assert_eq!(outlined(&l), 0);
+    }
+
+    const HAZE: Haze = Haze {
+        water: 69,
+        land: 65,
+        sky: 60,
+    };
+
+    /// Far ground over 40x40 dots from row 8 down, water on the left
+    /// half and land on the right, nearer down the screen.
+    fn far_plain() -> Layers {
+        let mut l = far_ground(|r| if r < 8 { 0.0 } else { 1e-5 * (r - 7) as f32 });
+        for i in 0..l.cover.len() {
+            l.cover[i] = if i % 40 < 20 { terrain::WATER } else { 0 };
+        }
+        l
+    }
+
+    /// Clear at the bottom row (3125 m), thickest at the top (100 km).
+    const FOG: Fog = Fog {
+        start: 4e3,
+        end: 1e5,
+    };
+
+    #[test]
+    fn far_ground_gets_water_and_land_dots_thinning_with_the_fog() {
+        let mut l = far_plain();
+        l.far_ground(FAR, FOG, &HAZE);
+        let dots = |rows: std::ops::Range<usize>, cols: std::ops::Range<usize>| {
+            rows.flat_map(|r| cols.clone().map(move |x| r * 40 + x))
+                .filter(|&i| l.dens[i] > 0)
+                .count()
+        };
+        // Far (top) rows keep fewer dots than near ones, land fewer than water.
+        assert!(dots(8..16, 0..20) < dots(32..40, 0..20));
+        assert!(dots(32..40, 20..40) < dots(32..40, 0..20));
+        assert!(dots(32..40, 20..40) > 0);
+        // Water stays water colored, the farthest tinted toward the sky.
+        let near: Vec<u8> = (0..20)
+            .map(|x| l.face[39 * 40 + x])
+            .filter(|&c| c != 0)
+            .collect();
+        assert!(near.iter().all(|&c| c == HAZE.water), "{near:?}");
+        let far: Vec<u8> = (0..20)
+            .map(|x| l.face[8 * 40 + x])
+            .filter(|&c| c != 0)
+            .collect();
+        assert!(far.iter().all(|&c| c != HAZE.water), "{far:?}");
+        assert!(
+            l.face[..8 * 40].iter().all(|&c| c == 0),
+            "no ground in the sky"
+        );
+    }
+
+    #[test]
+    fn far_ground_without_its_water_yet_stays_blank() {
+        let mut l = far_plain();
+        l.cover.fill(terrain::UNKNOWN);
+        l.far_ground(FAR, FOG, &HAZE);
+        assert!(l.dens.iter().all(|&d| d == 0));
+    }
+
+    #[test]
+    fn the_horizon_is_drawn_with_haze_above_it() {
+        let mut l = far_plain();
+        l.horizon(1.0, FOG, &HAZE);
+        // Row 8 is the top of the ground; water left, land right.
+        for x in 0..40 {
+            assert_ne!(l.line[8 * 40 + x], 0, "{x}");
+        }
+        assert!(l.line[9 * 40..].iter().all(|&c| c == 0), "only the top");
+        let sky = (4..8)
+            .flat_map(|r| (0..40).map(move |x| r * 40 + x))
+            .filter(|&i| l.face[i] == HAZE.sky && l.dens[i] > 0)
+            .count();
+        assert!(sky > 0 && sky < 4 * 40, "{sky}");
+        assert!(l.dens[..4 * 40].iter().all(|&d| d == 0), "haze stays low");
+        // A top nearer than `from` is not the horizon.
+        let mut l = far_plain();
+        l.horizon(1e6, FOG, &HAZE);
+        assert!(l.line.iter().all(|&c| c == 0));
     }
 
     #[test]

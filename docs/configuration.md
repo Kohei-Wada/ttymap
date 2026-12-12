@@ -158,6 +158,7 @@ The 3D view draws no borders, tunnels, or names of shops and roads, so
 | `terrain_rock` | 3D terrain dots around 3100 m |
 | `terrain_snow` | 3D terrain dots from 3500 m up |
 | `terrain_ridge` | outlines of big ridges in the 3D view |
+| `sky` | the haze far ground fades into and the sky just above the horizon in the 3D view |
 | `road_motorway` | motorways and their tunnels |
 | `road_main` | trunk and other main roads, their tunnels |
 | `road_street` | streets |
