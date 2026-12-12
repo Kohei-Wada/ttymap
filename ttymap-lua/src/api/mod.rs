@@ -57,8 +57,6 @@
 //! ttymap.sgp4   :propagate(h[, t]) -> table propagate a handle to unix time t
 //! ttymap.sgp4   :propagate_batch(hs[, t])   batch propagate (Starlink-scale)
 //! ttymap.tile   :attribution() -> string?   active tile provider's attribution
-//! ttymap.config (currently empty — endpoint config lives in plugin
-//!                Lua libs at runtime/lua/ttymap/<name>.lua, not here)
 //! ttymap.help   :keymap_entries() -> list   built-in keymap rows for help
 //! ttymap.help   :focused() -> table         name and keys of the focused window
 //! ttymap.help   :palette_entries() -> list  per-plugin metadata for help
@@ -127,7 +125,6 @@ pub mod map;
 pub mod process;
 pub mod sgp4;
 
-mod config;
 mod help;
 mod imperative;
 mod log;
@@ -135,7 +132,6 @@ mod register;
 mod storage;
 mod tile;
 
-use config::HostConfig;
 use help::HostHelp;
 use log::HostLog;
 use map::HostMap;
@@ -222,10 +218,6 @@ pub fn install(
         ("process", lua.create_userdata(process::HostProcess)?),
         ("sgp4", lua.create_userdata(sgp4::HostSgp4)?),
         ("tile", lua.create_userdata(HostTile::new(shared.clone()))?),
-        (
-            "config",
-            lua.create_userdata(HostConfig::new(shared.clone()))?,
-        ),
         ("help", lua.create_userdata(HostHelp::new(shared.clone()))?),
         ("log", lua.create_userdata(HostLog::new("lua".to_string()))?),
     ];
@@ -249,7 +241,7 @@ pub fn install(
     // into the live `LuaRegistry` (or, for `on_event`, subscribes
     // directly against the bus / tick registry) and returns a
     // Lua-facing handle. No deferred capture, no per-script slot.
-    register::install(lua, &ttymap, bus, ticks.clone(), registry, shared.clone())?;
+    register::install(lua, &ttymap, bus, registry, shared.clone())?;
 
     // Imperative primitives (`ttymap.api.{card,palette,frame}`) —
     // runtime-time `open` / `to_ansi` / `on_tick` calls a plugin

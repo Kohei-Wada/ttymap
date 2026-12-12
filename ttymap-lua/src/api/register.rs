@@ -13,8 +13,6 @@
 //! [`EventBus`](ttymap_shared::event::EventBus) and returns an
 //! [`EventHandle`].
 
-use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -25,7 +23,6 @@ use crate::bridge::event_handle::EventHandle;
 use crate::bridge::registrar_handle::{RegistryRemoveHandle, allocate_handle_id};
 use crate::host::{HelpEntry, LuaHostShared};
 use crate::registrar::LuaRegistryHandle;
-use crate::tick::TickRegistry;
 use ttymap_shared::event::{Event, EventBus, Level};
 use ttymap_tui::compositor::{Activation, PaletteEntry, SpawnComponent};
 
@@ -33,13 +30,12 @@ pub(super) fn install(
     lua: &Lua,
     ttymap: &Table,
     bus: Rc<EventBus>,
-    ticks: Rc<TickRegistry>,
     registry: LuaRegistryHandle,
     shared: Arc<LuaHostShared>,
 ) -> mlua::Result<()> {
     install_register_palette_command(lua, ttymap, registry.clone(), shared)?;
     install_register_keybind(lua, ttymap, registry)?;
-    install_on_event(lua, ttymap, bus, ticks)?;
+    install_on_event(lua, ttymap, bus)?;
     Ok(())
 }
 
@@ -145,74 +141,34 @@ fn install_register_keybind(
     )
 }
 
-/// Intern an event name to a `&'static str`. The bus's bucket key
-/// is `&'static str` (cheap copy + comparison), but Lua hands us a
-/// `String` per call. Naively `Box::leak`ing on every call would
-/// leak unbounded memory if the same name is registered many times
-/// (a plugin churning `on_event(name, fn)` / `:remove()` cycles).
-/// The interner ensures **one leak per distinct name** for the
-/// program lifetime; repeat calls reuse the existing static.
-///
-/// The Lua VM runs only on the main thread, so the interner is
-/// `thread_local` — no lock needed.
-fn intern_event_name(name: &str) -> &'static str {
-    thread_local! {
-        static INTERNED: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
-    }
-    INTERNED.with_borrow_mut(|set| {
-        if let Some(&existing) = set.get(name) {
-            return existing;
-        }
-        let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
-        set.insert(leaked);
-        leaked
-    })
-}
-
 /// `ttymap.on_event(name, fn) -> EventHandle` — generic pub/sub
-/// subscription. Routes by name:
-///
-/// - `"tick"` goes to the [`TickRegistry`] (per-frame callback with
-///   a `map` arg) — same path as `ttymap.api.frame.on_tick(fn)`.
-/// - everything else subscribes against the [`EventBus`], with the
-///   Lua callback wrapped in a Rust closure that captures the
-///   `mlua::Lua` + `RegistryKey` and converts the [`Event`] payload
-///   to the typed Lua arg the plugin expects (today: `notify` →
-///   `{ message, level }`).
+/// subscription against the [`EventBus`]. `name` must be one of
+/// [`Event::NAMES`]; anything else (a typo, or `"tick"`, which is
+/// `ttymap.api.frame.on_tick`) is an error. The Lua callback is
+/// wrapped in a Rust closure that captures the `mlua::Lua` +
+/// `RegistryKey` and converts the [`Event`] payload to the typed Lua
+/// arg the plugin expects (today: `notify` → `{ message, level }`).
 ///
 /// Returns a handle whose `:remove()` drops the exact subscriber
 /// from the registry it landed in.
-fn install_on_event(
-    lua: &Lua,
-    ttymap: &Table,
-    bus: Rc<EventBus>,
-    ticks: Rc<TickRegistry>,
-) -> mlua::Result<()> {
+fn install_on_event(lua: &Lua, ttymap: &Table, bus: Rc<EventBus>) -> mlua::Result<()> {
     ttymap.set(
         "on_event",
         lua.create_function(
             move |lua,
                   (event_name, callback): (String, mlua::Function)|
                   -> mlua::Result<EventHandle> {
-                if event_name.is_empty() {
-                    return Err(mlua::Error::external(
-                        "ttymap.on_event: event name must be a non-empty string",
-                    ));
-                }
-
-                if event_name == "tick" {
-                    // `tick` payload is a per-frame `map` table built
-                    // in `TickRegistry::dispatch` — can't ride the
-                    // typed-Event bus.
-                    let key = lua.create_registry_value(callback)?;
-                    let id = ticks.subscribe(lua.clone(), key);
-                    let ticks_for_remove = Rc::clone(&ticks);
-                    return Ok(EventHandle::new(Rc::new(move || {
-                        ticks_for_remove.remove(id);
-                    })));
-                }
-
-                let interned = intern_event_name(&event_name);
+                let Some(&interned) = Event::NAMES.iter().find(|n| **n == event_name) else {
+                    let hint = if event_name == "tick" {
+                        "; per-frame callbacks use ttymap.api.frame.on_tick"
+                    } else {
+                        ""
+                    };
+                    return Err(mlua::Error::external(format!(
+                        "ttymap.on_event: unknown event {event_name:?} (known: {}){hint}",
+                        Event::NAMES.join(", ")
+                    )));
+                };
                 let key = Rc::new(lua.create_registry_value(callback)?);
                 let lua_for_closure = lua.clone();
                 let key_for_closure = Rc::clone(&key);

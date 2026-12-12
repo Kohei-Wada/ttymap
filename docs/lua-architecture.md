@@ -20,8 +20,7 @@ A script joins host loops by calling some combination of:
 - `ttymap.on_event(name, fn)` — generic pub/sub subscription; the
   callback fires once per host event with event-specific args
   (see [Event bus](#event-bus) below)
-- `ttymap.api.frame.on_tick(fn)` — sugar for
-  `ttymap.on_event("tick", fn)`; per-frame work, multiple calls per
+- `ttymap.api.frame.on_tick(fn)` — per-frame work, multiple calls per
   script stack
 - `register_palette_command({ label, invoke })` — palette row
 - `register_keybind(key, callback)` — top-level keybind
@@ -75,9 +74,6 @@ ttymap-lua/src/
     sgp4.rs        ttymap.sgp4   TLE parse / propagate
     map.rs         ttymap.map    HostMap userdata (jump/zoom/fly_to/center/is_3d)
                                 + make_map_table (per-frame on_tick `map` arg)
-    config.rs      ttymap.config (currently empty userdata; endpoint
-                                   config moved to per-plugin Lua libs
-                                   at runtime/lua/ttymap/<name>.lua)
     help.rs        ttymap.help   :focused / :keymap_entries / :palette_entries
     log.rs         ttymap.log    :info / :warn / :error
     tile.rs        ttymap.tile   :attribution
@@ -157,7 +153,6 @@ userdatas:
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
 | `ttymap.tile`    | `:attribution()`                                                                               |
-| `ttymap.config`  | (currently empty userdata)                                                                     |
 | `ttymap.help`    | `:focused()`, `:keymap_entries()`, `:palette_entries()`                                        |
 | `ttymap.log`     | `:info(msg)`, `:warn(msg)`, `:error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `:open(namespace)` → `Store`; `Store:get(key, default)`, `:set(key, v)`, `:delete(key)`        |
@@ -178,8 +173,8 @@ plugin lifetime uniformly.
 - `ttymap.on_event(name, fn) -> EventHandle` — subscribe to a host
   event by name. See the [Event bus](#event-bus) for the canonical
   event-name set. `:remove()` drops the subscriber from the bus.
-- `ttymap.api.frame.on_tick(fn) -> EventHandle` — sugar for
-  `ttymap.on_event("tick", fn)`. `:remove()` drops the subscriber.
+- `ttymap.api.frame.on_tick(fn) -> EventHandle` — call `fn(map)` once
+  per frame. `:remove()` drops the subscriber.
 - `ttymap.register_palette_command({ label, invoke, hint }) -> RegistryRemoveHandle`
   — adds a palette row whose `invoke` callback runs in the shared
   Lua state when selected. `:remove()` drops the entry from the
@@ -200,23 +195,16 @@ lookup against the registry returns `None`).
 ### Event bus
 
 `ttymap.on_event(name, fn)` registers a callback against the host
-`EventBus` (`crate::event::EventBus` — `ttymap-app/src/event/bus.rs`).
-The per-frame `"tick"` bucket runs through `lua::tick::dispatch_tick`
-(which threads a live `MapApi` through `Lua::scope`); every other
-bucket runs through `EventBus::publish(Event::*)` with a typed
-`Event` payload. The string an emit binds to is `Event::name()`
-(`ttymap-app/src/event/payload.rs`).
+`EventBus` (`ttymap-shared/src/event/`). Every bucket runs through
+`EventBus::publish(Event::*)` with a typed `Event` payload; the name
+an event is published under is `Event::name()`, and `Event::NAMES`
+lists them all. `on_event` with any other name is an error, so a typo
+fails at load instead of never firing. Per-frame work is not an event:
+it subscribes with `ttymap.api.frame.on_tick`.
 
 | Name              | Fired                                                 | Payload              |
 |-------------------|-------------------------------------------------------|----------------------|
-| `tick`            | once per frame inside `ui::draw`                      | `MapApi` table       |
-| `frame_ready`     | render thread produced a fresh `MapFrame`             | none                 |
-| `map_jumped`      | `MapAction::Jump` ran                                 | `(lon, lat)`         |
-| `map_zoom_set`    | `MapAction::SetZoom` ran                              | `zoom: number`       |
-| `map_flew_to`     | `MapAction::FlyTo` ran                                | `(lon, lat, zoom)`   |
-| `theme_changed`   | `UserCommand::SetTheme` ran                            | `theme: string`      |
-| `resized`         | `UserCommand::Resize` ran                              | `(cols, rows)`       |
-| `notify`          | `ttymap.notify(...)` or any host notify call           | `{ msg, level }`     |
+| `notify`          | `ttymap.notify(...)` or any host notify call           | `{ message, level }` |
 
 Subscribers under different names are independent. One broken
 subscriber doesn't stop the others — errors are logged and the
