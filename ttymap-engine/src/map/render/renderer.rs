@@ -469,6 +469,67 @@ mod tests {
     // tests moved with them. The renderer-side tests below cover the
     // integration of those primitives with the actual draw path.
 
+    /// The 3D view's haze color leaves the flat map as it was.
+    #[test]
+    fn the_sky_color_does_not_touch_the_flat_map() {
+        use std::collections::HashMap;
+
+        use crate::map::render::view::VisibleTile;
+        use crate::map::tile::decode::{Feature, TilePoint};
+        use crate::theme::{ColorOverrides, ThemeId};
+
+        let draw = |colors: &ColorOverrides| {
+            let ring = [(100, 100), (3000, 100), (3000, 3000), (100, 3000)]
+                .map(|(x, y)| TilePoint { x, y })
+                .to_vec();
+            let tile = TileData {
+                vis: VisibleTile {
+                    x: 0,
+                    y: 0,
+                    z: 14,
+                    pos_x: 0.0,
+                    pos_y: 0.0,
+                    size: 256.0,
+                },
+                layers: vec![LayerData {
+                    name: "water".to_string(),
+                    extent: 4096,
+                    features: vec![Feature {
+                        layer_name: Arc::from("water"),
+                        properties: Arc::new(HashMap::new()),
+                        points: Arc::new(vec![ring]),
+                        min_x: 0.0,
+                        max_x: 0.0,
+                        min_y: 0.0,
+                        max_y: 0.0,
+                    }],
+                    rules: None,
+                }],
+            };
+            let styler = Arc::new(Styler::with_colors(
+                ThemeId::Dark,
+                colors,
+                crate::map::styler::Schema::OpenMapTiles,
+            ));
+            let mut renderer = Renderer::new(styler, "en".to_string(), 160, 80);
+            let lonlat = crate::geo::LonLat { lon: 0.0, lat: 0.0 };
+            renderer
+                .draw(&[tile], 14.0, lonlat, &[])
+                .expect("frame")
+                .to_ansi()
+        };
+        let mut sky = ColorOverrides::default();
+        assert!(sky.set("sky", 196));
+        let plain = draw(&ColorOverrides::default());
+        assert!(
+            plain
+                .chars()
+                .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)),
+            "the water is drawn"
+        );
+        assert_eq!(draw(&sky), plain);
+    }
+
     /// Regression for issue #101. A POLYGON feature that packs two
     /// disjoint outer rings (multi-polygon, common for "all lakes /
     /// all parks in tile" features) must fill **both** screen
