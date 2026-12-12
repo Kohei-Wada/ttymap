@@ -138,6 +138,40 @@ shipped:
   Tokyo z12 mean 7.3 → 8.5 ms, Zermatt z12 3.5 → 6.7 ms, central Tokyo z16
   4.3 → 8.7 ms (96 far tiles); a still view fetches 5–17 DEM tiles cold
   instead of 2–4, none warm.
+- **Horizon and haze** (#523). Without them a near-horizontal view of the sea
+  or a plain stopped at the near tiles and went blank, so water and flat land
+  could not be told from the sky. Built after how web maps and game engines
+  draw the far view (MapLibre and Mapbox fog, Cesium's fog, Godot's depth
+  fog), cut down to what braille cells can show: which dots are on and one
+  color per cell.
+  - *Far ground*: the flat far terrain gets sparse dots of water (`water`) or
+    land (`terrain_low`), read from vector tiles two zooms coarser than each
+    far terrain tile, at most 24 a frame, asked for without holding up the
+    frame (their arrival redraws). Land keeps half as many braille cells as
+    water, so the sea reads stronger. Slope dots and ridges stay on top and
+    hide what lies behind them. Where a tile's water is not in yet, its
+    ground stays blank.
+  - *Fog*: from where the near tiles end to the horizon, linear in inverse
+    depth (it thickens fast past the seam, as the screen shows depth). Under
+    it the far ground keeps from all its braille cells down to 30%, and
+    every far color is mixed up to 70% toward `sky`. A smoothstep in metres
+    (as in Godot) was tried first and barely showed before the far shore.
+  - *Horizon*: the sea's horizon lies `sqrt(2·R·h)` away, `h` the camera's
+    height over the sea and `R` the earth's radius bent by refraction, as for
+    far terrain (k = 0.13), capped at the far terrain's 150 km; it ends the
+    fog. The top of the ground in each column, where it is past 60% of that
+    distance, gets a line colored by the water or land there, and one sparse
+    row of `sky` dots above it. A two-band sky gradient was tried and read as
+    a second stripe, so it was cut to one.
+  - Distant buildings (Jersey City across the Hudson) are not drawn as
+    impostors: low-zoom tiles carry no building heights, so it would need
+    the z14 tiles across the water, many more requests.
+  - With terrain off none of this is drawn, like far terrain.
+  - Measured on thor (release, 200x60, turning at pitch 78, mean / p95 ms,
+    main → this): New York z15.9 7.6 / 10.6 → 8.3 / 12.5, Kobe z15
+    12.7 / 17.9 → 10.3 / 12.2, Shinjuku z14 26.9 / 32.0 → 27.5 / 35.4,
+    Fuji z13 8.6 / 9.3 → 9.0 / 10.5. A still view fetches 13–17 more vector
+    tiles cold (z8–z12), none warm.
 - The camera turns around the elevation near the center averaged over about a
   tile (Gaussian), so a pan glides over bumps instead of bobbing.
 - Tiles whose elevation is not in yet lie flat at that height until it arrives.
@@ -201,7 +235,8 @@ requires them:
   near. No GPU or general 3D library: the terminal is the output, and the
   spike drew a frame in about 5 ms.
 - 3D requests only the tiles in sight, at most 24 a frame (far terrain asks
-  for DEM tiles only, at most 96 grids), and never prefetches; tiles not loaded yet are missing until they arrive. The flat
+  for DEM tiles, at most 96 grids, and the far ground for at most 24
+  low-zoom vector tiles), and never prefetches; tiles not loaded yet are missing until they arrive. The flat
   map is not slowed down by any of this.
 
 ## Not done
@@ -219,7 +254,9 @@ requires them:
   heading and pitch clamping, the pitch conversion), the easing, scene
   extraction from a fixture tile, the depth test, and the terrain (Terrarium
   decoding, the grid, the pivot, the quiet factor, the colors; far tiles by
-  distance, the horizon, the earth's curve, the fade and the far outline), and plugin
+  distance, the horizon, the earth's curve, the fade and the far outline; the
+  sea's horizon from the camera's height, the fog, the far ground's water
+  read from coarser tiles, its dots and the horizon line), and plugin
   marks (projection, altitude, near-plane and side clipping, standing on
   the terrain).
 - Golden 3D frames (`view3d/golden_tests.rs`) from fixture tiles, with and

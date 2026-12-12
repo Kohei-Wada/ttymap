@@ -112,10 +112,18 @@ impl RenderPipeline {
                 view,
                 &self.renderer,
                 overlays,
-                |key, f| match cache.borrow_mut().get_tile(key.z, key.x, key.y) {
-                    Some(t) => f(t),
-                    None => {
-                        missing.borrow_mut().insert(key.clone());
+                |key, now, f| {
+                    let mut cache = cache.borrow_mut();
+                    let t = if now {
+                        cache.get_tile(key.z, key.x, key.y)
+                    } else {
+                        cache.want_tile(key)
+                    };
+                    match t {
+                        Some(t) => f(t),
+                        None => {
+                            missing.borrow_mut().insert(key.clone());
+                        }
                     }
                 },
                 terrain.then_some(&mut grid as super::view3d::GridSource<'_>),
