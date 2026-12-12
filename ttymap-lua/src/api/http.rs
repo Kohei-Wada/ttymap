@@ -177,7 +177,11 @@ impl LuaJob {
             }
 
             // Cache miss / stale → real fetch.
-            let method = if spec.method.is_empty() { "GET" } else { &spec.method };
+            let method = if spec.method.is_empty() {
+                "GET"
+            } else {
+                &spec.method
+            };
             log::debug!("lua-host: http:fetch {method} {url}");
             match http.request_bytes(&spec.method, &url, &spec.headers, &spec.form) {
                 Ok(bytes) => match String::from_utf8(bytes) {
