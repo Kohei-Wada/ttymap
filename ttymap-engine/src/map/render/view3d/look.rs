@@ -2,85 +2,66 @@
 //! their faces, by height class.
 
 use super::scene::{Building, Way};
-use crate::theme::ThemeId;
+use crate::theme::ColorPalette;
+use crate::theme::palette::mix;
 
-/// Dot colors, on the terminal's own background.
-pub(super) struct Ink {
-    /// Edges of low, mid and tall buildings, near.
-    pub(super) edge: [f32; 3],
-    /// Gray level edges fade toward with distance.
-    pub(super) edge_far: f32,
-    /// Face dots: walls dark and lit, then the roof.
-    pub(super) low: [u8; 3],
-    pub(super) mid: [u8; 3],
-    pub(super) tall: [u8; 3],
+/// Steps an edge takes from its near color to its far one.
+const FADES: usize = 8;
+
+/// The palette's colors as the 3D view draws them.
+pub(super) struct Colors {
+    pub(super) bg: u8,
     pub(super) water: u8,
     /// Ground dots under parks and woods.
     pub(super) green: u8,
+    /// In `Way` order.
+    ways: [u8; 6],
+    /// Edges of low, mid and tall buildings, near to far.
+    edge: [[u8; FADES]; 3],
+    /// Face dots of low, mid and tall buildings: walls dark and lit, then
+    /// the roof.
+    faces: [[u8; 3]; 3],
 }
 
-pub(super) const DARK_INK: Ink = Ink {
-    edge: [244.0, 249.0, 253.0],
-    edge_far: 238.0,
-    low: [240, 241, 242],
-    mid: [241, 243, 246],
-    tall: [61, 67, 110],
-    water: 31,
-    green: 65,
-};
+impl Colors {
+    pub(super) fn new(p: &ColorPalette) -> Self {
+        let (bg, fg) = (p.background, p.fg);
+        // Toward the background is quieter, toward the text louder.
+        let quiet = |c, t| mix(c, bg, t);
+        let loud = |c, t| mix(c, fg, t);
+        let b = p.building;
+        let far = quiet(b, 0.55);
+        let edge = [quiet(b, 0.15), loud(b, 0.45), loud(b, 0.7)]
+            .map(|near| std::array::from_fn(|i| mix(near, far, i as f32 / (FADES - 1) as f32)));
+        let t = p.building_tall;
+        Colors {
+            bg,
+            water: p.water,
+            green: p.landuse_park,
+            ways: [
+                quiet(p.road_path_pedestrian, 0.7),
+                quiet(p.road_street, 0.75),
+                quiet(p.road_street, 0.6),
+                p.road_rail,
+                p.road_trunk_primary,
+                p.road_motorway,
+            ],
+            edge,
+            faces: [
+                [quiet(b, 0.5), quiet(b, 0.45), quiet(b, 0.4)],
+                [quiet(b, 0.4), quiet(b, 0.35), quiet(b, 0.15)],
+                [quiet(t, 0.15), t, loud(t, 0.3)],
+            ],
+        }
+    }
 
-pub(super) const BRIGHT_INK: Ink = Ink {
-    edge: [244.0, 240.0, 236.0],
-    edge_far: 250.0,
-    low: [250, 248, 246],
-    mid: [248, 246, 243],
-    tall: [103, 67, 32],
-    water: 31,
-    green: 71,
-};
-
-pub(super) fn ink(theme: ThemeId) -> &'static Ink {
-    match theme {
-        ThemeId::Dark => &DARK_INK,
-        ThemeId::Bright => &BRIGHT_INK,
+    pub(super) fn way(&self, way: Way) -> u8 {
+        self.ways[way as usize]
     }
 }
 
 /// Ordered-dither rank of each dot in a braille cell, out of 8.
 pub(super) const BAYER: [[u8; 2]; 4] = [[0, 4], [6, 2], [1, 5], [7, 3]];
-
-fn gray(level: f32) -> u8 {
-    level.round().clamp(232.0, 255.0) as u8
-}
-
-pub(super) fn way_color(way: Way, theme: ThemeId) -> u8 {
-    match (way, theme) {
-        (Way::Motorway, ThemeId::Dark) => 215,
-        (Way::Primary, ThemeId::Dark) => 144,
-        (Way::Rail, ThemeId::Dark) => 97,
-        (Way::Tertiary, ThemeId::Dark) => 241,
-        (Way::Street, ThemeId::Dark) => 238,
-        (Way::Path, ThemeId::Dark) => 237,
-        (Way::Motorway, ThemeId::Bright) => 166,
-        (Way::Primary, ThemeId::Bright) => 136,
-        (Way::Rail, ThemeId::Bright) => 97,
-        (Way::Tertiary, ThemeId::Bright) => 244,
-        (Way::Street, ThemeId::Bright) => 247,
-        (Way::Path, ThemeId::Bright) => 250,
-    }
-}
-
-/// Station and place names, which stand out of the dots better than
-/// their flat-map colors.
-pub(super) fn label_color(layer: &str, theme: ThemeId) -> Option<u8> {
-    match (layer, theme) {
-        ("poi", ThemeId::Dark) => Some(231),
-        ("place", ThemeId::Dark) => Some(180),
-        ("poi", ThemeId::Bright) => Some(16),
-        ("place", ThemeId::Bright) => Some(94),
-        _ => None,
-    }
-}
 
 /// Least screen distance between two drawn corners.
 pub(super) const CORNER_GAP: f32 = 6.0;
@@ -114,7 +95,7 @@ impl Look {
 /// stay quiet.
 pub(super) fn look(
     b: &Building,
-    ink: &Ink,
+    colors: &Colors,
     depth: f32,
     fade: f32,
     wide: f32,
@@ -131,16 +112,15 @@ pub(super) fn look(
     // Far low-rise would be a carpet of edges with nothing to read in it.
     let shown = class > 0 || (size >= 6.0 && depth < 1.5);
     let edge = shown.then(|| {
-        let near = ink.edge[class];
         // Low blocks dim sooner, so the tall ones stand out of them.
         let fade = if class == 0 {
             (depth - 0.6).clamp(0.0, 0.9) / 0.9
         } else {
             fade
         };
-        gray(near + (ink.edge_far - near) * fade)
+        colors.edge[class][(fade * (FADES - 1) as f32).round() as usize]
     });
-    let colors = [ink.low, ink.mid, ink.tall][class];
+    let faces = colors.faces[class];
     // Eighths for dark wall, lit wall and roof.
     let mut dens: [u8; 3] = match class {
         2 => [1, 2, 3],
@@ -152,9 +132,9 @@ pub(super) fn look(
         dens = dens.map(|d| d.saturating_sub(1));
     }
     Look {
-        walls: [(colors[0], dens[0]), (colors[1], dens[1])],
+        walls: [(faces[0], dens[0]), (faces[1], dens[1])],
         tall: class == 2,
-        roof: (colors[2], dens[2]),
+        roof: (faces[2], dens[2]),
         edge,
         verticals: rise > 3.0 && (class > 0 || rise > 10.0),
         base: rise > 4.0 && (class > 0 || size > 16.0) && depth < 1.6,
@@ -165,6 +145,7 @@ pub(super) fn look(
 mod tests {
     use super::super::scene::Bounds;
     use super::*;
+    use crate::theme::{BRIGHT, DARK};
 
     fn building(top: f32) -> Building {
         Building {
@@ -180,23 +161,64 @@ mod tests {
     }
 
     #[test]
-    fn height_classes_pick_their_ink() {
-        let tall = look(&building(120.0), &DARK_INK, 1.0, 0.0, 10.0, 10.0, true);
+    fn height_classes_pick_their_colors() {
+        let dark = Colors::new(&DARK);
+        let tall = look(&building(120.0), &dark, 1.0, 0.0, 10.0, 10.0, true);
         assert_eq!(tall.roof, (110, 3));
         assert_eq!(tall.wall(0.9), (67, 2));
         assert_eq!(tall.wall(-0.9), (67, 2));
-        assert_eq!(tall.wall(0.1), (61, 1));
-        let mid = look(&building(60.0), &DARK_INK, 1.0, 0.0, 10.0, 10.0, true);
-        assert_eq!(mid.roof, (246, 2));
-        assert_eq!(mid.wall(-0.9), (241, 1));
-        let low = look(&building(10.0), &DARK_INK, 1.0, 0.0, 10.0, 10.0, true);
-        assert_eq!(low.roof, (242, 0));
+        assert_eq!(tall.wall(0.1), (60, 1));
+        let mid = look(&building(60.0), &dark, 1.0, 0.0, 10.0, 10.0, true);
+        assert_eq!(mid.roof, (244, 2));
+        assert_eq!(mid.wall(-0.9), (240, 1));
+        let low = look(&building(10.0), &dark, 1.0, 0.0, 10.0, 10.0, true);
+        assert_eq!(low.roof, (240, 0));
     }
 
     #[test]
     fn without_heights_every_building_is_low() {
-        let l = look(&building(120.0), &DARK_INK, 2.0, 0.0, 3.0, 3.0, false);
+        let l = look(
+            &building(120.0),
+            &Colors::new(&DARK),
+            2.0,
+            0.0,
+            3.0,
+            3.0,
+            false,
+        );
         assert_eq!(l.edge, None);
-        assert_eq!(l.roof, (242, 0));
+        assert_eq!(l.roof, (240, 0));
+    }
+
+    #[test]
+    fn tall_buildings_take_building_tall() {
+        let p = ColorPalette {
+            building_tall: 9,
+            ..DARK
+        };
+        let tall = look(
+            &building(120.0),
+            &Colors::new(&p),
+            1.0,
+            0.0,
+            10.0,
+            10.0,
+            true,
+        );
+        assert_eq!(tall.wall(0.9).0, 9);
+    }
+
+    #[test]
+    fn edges_fade_toward_the_background_and_stand_out_of_it() {
+        for p in [DARK, BRIGHT] {
+            let c = Colors::new(&p);
+            for class in &c.edge {
+                assert!(class.iter().all(|&e| e != p.background), "{class:?}");
+            }
+            let tall = look(&building(120.0), &c, 1.0, 0.0, 10.0, 10.0, true);
+            let far = look(&building(120.0), &c, 3.0, 1.0, 10.0, 10.0, true);
+            assert_eq!(tall.edge, Some(c.edge[2][0]));
+            assert_eq!(far.edge, Some(c.edge[2][FADES - 1]));
+        }
     }
 }

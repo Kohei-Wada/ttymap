@@ -177,7 +177,7 @@ impl Layers {
     }
 
     /// Lines, and the faces' dither under them, as braille cells.
-    pub(super) fn cells(&self) -> Vec<MapCell> {
+    pub(super) fn cells(&self, bg: u8) -> Vec<MapCell> {
         const DOT: [[u8; 2]; 4] = [[1, 8], [2, 16], [4, 32], [64, 128]];
         let (cols, rows) = (self.w / 2, self.h / 4);
         let mut out = Vec::with_capacity(cols * rows);
@@ -211,7 +211,7 @@ impl Layers {
                 out.push(MapCell {
                     ch: char::from_u32(0x2800 + (bits | fill) as u32).unwrap_or(' '),
                     fg,
-                    bg: 0,
+                    bg,
                 });
             }
         }
@@ -275,7 +275,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), 61, 0, 1);
         l.edge(&horizontal(9.5, 0.5, 2));
-        let cells = l.cells();
+        let cells = l.cells(0);
         let r = row(&cells, 2);
         assert!(r[4..12].iter().all(|c| c.ch == BLANK), "covered span");
         assert!(r[..4].iter().all(|c| c.ch != BLANK), "left of the face");
@@ -287,7 +287,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), 61, 0, 1);
         l.edge(&horizontal(9.5, 2.0, 2));
-        let cells = l.cells();
+        let cells = l.cells(0);
         assert!(row(&cells, 2).iter().all(|c| c.ch != BLANK && c.fg == 250));
     }
 
@@ -296,7 +296,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), 61, 0, 7);
         l.edge(&horizontal(9.5, 0.5, 7));
-        let cells = l.cells();
+        let cells = l.cells(0);
         assert!(row(&cells, 2)[4..12].iter().all(|c| c.ch != BLANK));
     }
 
@@ -305,7 +305,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(0.0, 0.0, 20.0, 20.0), flat(1.0), 61, 8, 1);
         l.fill(&rect(20.0, 0.0, 40.0, 20.0), flat(1.0), 67, 0, 2);
-        let cells = l.cells();
+        let cells = l.cells(0);
         for r in 0..5 {
             for c in row(&cells, r)[..10].iter() {
                 assert_eq!((c.ch, c.fg, c.bg), ('\u{28ff}', 61, 0));
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn cells_cover_the_canvas_in_braille() {
-        let cells = layers(40, 20).cells();
+        let cells = layers(40, 20).cells(0);
         assert_eq!(cells.len(), 20 * 5);
         assert!(
             cells
@@ -344,7 +344,7 @@ mod tests {
             id: 3,
         });
         l.ground_line((-10.0, 30.0), (60.0, -4.0), 215);
-        assert_eq!(l.cells().len(), 100);
+        assert_eq!(l.cells(0).len(), 100);
     }
 
     #[test]
@@ -353,6 +353,6 @@ mod tests {
         l.fill(&rect(-1.0, -1.0, 3.0, 3.0), flat(1.0), 61, 4, 1);
         l.edge(&horizontal(1.0, 1.0, 2));
         l.ground_line((0.0, 0.0), (5.0, 5.0), 215);
-        assert!(l.cells().is_empty());
+        assert!(l.cells(0).is_empty());
     }
 }

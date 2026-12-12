@@ -133,6 +133,7 @@ unknown name or a bad value is left out, and a notification names it.
 | `park` | parks, nature reserves |
 | `wood` | woods |
 | `building` | buildings |
+| `building_tall` | tall buildings in the 3D view |
 | `road_motorway` | motorways and their tunnels |
 | `road_main` | trunk and other main roads, their tunnels |
 | `road_street` | streets |

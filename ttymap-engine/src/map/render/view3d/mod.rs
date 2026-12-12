@@ -17,7 +17,7 @@ use lru::LruCache;
 
 use self::camera::{Camera, FAR, NEAR, NEAR_BUILDING, Placement, clip_near, tile_meters, visible};
 use self::layers::{Edge, Layers, STIPPLE};
-use self::look::{CORNER_GAP, Ink, ink, look, way_color};
+use self::look::{CORNER_GAP, Colors, look};
 use self::scene::{Building, Ground, Scene, WAYS, Way};
 use super::frame::MapFrame;
 use super::renderer::Renderer;
@@ -120,8 +120,7 @@ impl View3dRenderer {
             scenes.push((scene, place));
         }
 
-        let theme = renderer.styler().theme();
-        let ink = ink(theme);
+        let colors = Colors::new(renderer.styler().palette());
         self.layers.reset(width, height);
         self.edges.clear();
         self.heights = z == 14;
@@ -132,7 +131,7 @@ impl View3dRenderer {
 
         self.shores.clear();
         for (scene, place) in &scenes {
-            self.draw_ground(&cam, scene, *place, ink);
+            self.draw_ground(&cam, scene, *place, &colors);
         }
         let mut shores = std::mem::take(&mut self.shores);
         for &(p, q, color) in &shores {
@@ -145,12 +144,12 @@ impl View3dRenderer {
                 continue;
             }
             for (scene, place) in &scenes {
-                self.draw_ways(&cam, scene, *place, way, way_color(way, theme));
+                self.draw_ways(&cam, scene, *place, way, colors.way(way));
             }
         }
         for (scene, place) in &scenes {
             for b in &scene.buildings {
-                self.draw_building(&cam, b, *place, ink);
+                self.draw_building(&cam, b, *place, &colors);
             }
         }
         for e in &self.edges {
@@ -158,10 +157,10 @@ impl View3dRenderer {
         }
 
         let (cols, rows) = (width / 2, height / 4);
-        let mut cells = self.layers.cells();
+        let mut cells = self.layers.cells(colors.bg);
         if renderer.labels_visible() {
             let labels = labels::project(&cam, &scenes, vp.zoom);
-            labels::place(&labels, &mut cells, cols, rows);
+            labels::place(&labels, &mut cells, cols, rows, colors.bg);
         }
         MapFrame {
             cells,
@@ -173,7 +172,7 @@ impl View3dRenderer {
         }
     }
 
-    fn draw_ground(&mut self, cam: &Camera, scene: &Scene, place: Placement, ink: &Ink) {
+    fn draw_ground(&mut self, cam: &Camera, scene: &Scene, place: Placement, colors: &Colors) {
         for g in &scene.ground {
             if !place.sees(cam, g.bounds, 0.0, FAR) {
                 continue;
@@ -189,7 +188,7 @@ impl View3dRenderer {
                             self.shores.push((
                                 place.ground(cam, a),
                                 place.ground(cam, b),
-                                ink.water,
+                                colors.water,
                             ));
                         }
                     }
@@ -218,8 +217,8 @@ impl View3dRenderer {
                 n += 1;
             }
             let (color, dens, id) = match g.what {
-                Ground::Green => (ink.green, 0, STIPPLE),
-                Ground::Water => (ink.water, 1, 0),
+                Ground::Green => (colors.green, 0, STIPPLE),
+                Ground::Water => (colors.water, 1, 0),
             };
             self.layers.fill(&self.rings[..n], None, color, dens, id);
         }
@@ -268,7 +267,7 @@ impl View3dRenderer {
         );
     }
 
-    fn draw_building(&mut self, cam: &Camera, b: &Building, place: Placement, ink: &Ink) {
+    fn draw_building(&mut self, cam: &Camera, b: &Building, place: Placement, colors: &Colors) {
         if !place.sees(cam, b.bounds, b.top, FAR) {
             return;
         }
@@ -315,7 +314,7 @@ impl View3dRenderer {
         let [_, cy] = place.ground(cam, [b.bounds.x, b.bounds.y]);
         let depth = cam.depth(cy, 0.0) / cam.dist;
         let fade = ((depth - FADE_FROM) / (FADE_TO - FADE_FROM)).clamp(0.0, 1.0);
-        let look = look(b, ink, depth, fade, x1 - x0, rise, self.heights);
+        let look = look(b, colors, depth, fade, x1 - x0, rise, self.heights);
         let id = self.next_id;
         self.next_id += 1;
 
@@ -409,7 +408,6 @@ fn facing(p: &Corner, q: &Corner, eye_y: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::look::DARK_INK;
     use super::scene::{Bounds, Vertex};
     use super::*;
     use crate::geo::LonLat;
@@ -475,7 +473,7 @@ mod tests {
             place.sees(&cam, b.bounds, b.top, FAR),
             "culled before the guard"
         );
-        r.draw_building(&cam, &b, place, &DARK_INK);
+        r.draw_building(&cam, &b, place, &Colors::new(&crate::theme::DARK));
         for e in &r.edges {
             r.layers.edge(e);
         }
@@ -492,7 +490,7 @@ mod tests {
                 "{width}: the top must reach the near plane"
             );
             assert!(r.edges.is_empty(), "{width}: {} edges", r.edges.len());
-            assert!(r.layers.cells().iter().all(|c| c.ch == BLANK), "{width}");
+            assert!(r.layers.cells(0).iter().all(|c| c.ch == BLANK), "{width}");
         }
     }
 
@@ -506,7 +504,7 @@ mod tests {
                     assert!(v.is_finite(), "{width}: {v}");
                 }
             }
-            assert!(r.layers.cells().iter().any(|c| c.ch != BLANK), "{width}");
+            assert!(r.layers.cells(0).iter().any(|c| c.ch != BLANK), "{width}");
         }
     }
 }
