@@ -505,7 +505,7 @@ impl App {
     /// default — acceptable for an explicit recovery action.
     fn restart_engine(&mut self) {
         let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-        let (width, height) = self.current_canvas_size(cols, rows);
+        let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
         match self.map.restart(width, height, self.theme_id) {
             Ok(()) => {
                 self.map_state.resize_canvas(width, height);
@@ -526,18 +526,10 @@ impl App {
     }
 
     fn handle_resize(&mut self, cols: u16, rows: u16) {
-        let (width, height) = self.current_canvas_size(cols, rows);
+        let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
         self.map_state.resize_canvas(width, height);
         self.map.send_resize(width, height);
         self.request_map_redraw();
-    }
-
-    fn current_canvas_size(&self, cols: u16, rows: u16) -> (usize, usize) {
-        if self.show_ui {
-            ttymap_engine::map::render::canvas_size(cols, rows)
-        } else {
-            ttymap_engine::map::render::borderless_canvas_size(cols, rows)
-        }
     }
 
     fn request_map_redraw(&mut self) {
@@ -618,8 +610,8 @@ mod tests {
                 zoom_step: 1.0,
                 max_zoom: 18.0,
             },
-            156,
-            84,
+            160,
+            96,
         );
         let mut app = App::new(
             config,
@@ -639,8 +631,8 @@ mod tests {
                 };
                 80 * 24
             ],
-            cols: 78,
-            rows: 22,
+            cols: 80,
+            rows: 24,
             center: app.map_state.center(),
             zoom: 3.0,
             view3d: None,

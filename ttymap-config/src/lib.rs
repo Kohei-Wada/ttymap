@@ -89,9 +89,9 @@ pub struct RuntimeConfig {
     /// Width (terminal cells) of the windows at the left and right.
     /// Configurable from Lua: `ttymap.opt.runtime.window_width = 60`.
     pub window_width: u16,
-    /// Show the always-on interactive chrome: the world border and
-    /// its help hint. Disable with `--no-ui` or
-    /// `ttymap.opt.runtime.show_ui = false` for a borderless map.
+    /// Show the always-on chrome: info readouts, scale bar,
+    /// attribution and the help hint. Disable with `--no-ui` or
+    /// `ttymap.opt.runtime.show_ui = false` for a bare map.
     pub show_ui: bool,
 }
 

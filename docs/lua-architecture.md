@@ -254,9 +254,9 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   `MapFrame` rendered as an ANSI string, or `nil` if no frame has
   arrived yet. Producers (today: bundled `export.lua`) decide where +
   how to persist it.
-- **`ttymap.api.frame.set_hint(text|nil)`** — show `text` at the bottom
-  right of the map's frame (help puts its key there); `nil` or `""`
-  clears it. One hint for everyone: the last call wins.
+- **`ttymap.api.frame.set_hint(text|nil)`** — show `text` at the right
+  of the map's last row (help puts its key there), unless it would run
+  into the attribution; `nil` or `""` clears it. One hint for everyone: the last call wins.
 - **`ttymap.api.frame.on_tick(fn)`** — subscribe a per-frame callback
   receiving a `MapApi` table and `dt`, the seconds since the previous
   frame. Stacks across calls. Frames are paced to at most ~60 Hz

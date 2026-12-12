@@ -124,8 +124,8 @@ function M.setup(opts)
 
         -- One popup per entry, newest at the bottom. 1-row gap between
         -- popups so borders don't visually run together. The bottom
-        -- two rows stay free for the scale bar.
-        local row = 2
+        -- three rows stay free for the hint, scale bar and a gap.
+        local row = 3
         local front = { front = true }
         for i = #entries, 1, -1 do
             local inner = " " .. entries[i].message .. " "

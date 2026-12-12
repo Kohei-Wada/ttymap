@@ -126,9 +126,8 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     let cols = args.cols.unwrap_or(term_cols);
     let rows = args.rows.unwrap_or(term_rows);
 
-    // Snap wants the whole output to be the map — no border
-    // subtracted. 1 cell = 2×4 Braille sub-pixels.
-    let (width, height) = ttymap_engine::map::render::borderless_canvas_size(cols, rows);
+    // 1 cell = 2×4 Braille sub-pixels.
+    let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
 
     // tile::build spawns 6 worker threads fetching tiles in
     // parallel — they run independently of us, so we can drive the

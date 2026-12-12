@@ -11,7 +11,7 @@ ttymap.opt.map.lon            = 139.7595
 ttymap.opt.map.zoom           = 10
 ttymap.opt.render.style       = "bright"   -- "dark" | "bright"
 ttymap.opt.render.language    = "ja"
-ttymap.opt.runtime.show_ui    = false      -- hide border + bundled info/scale/attribution chrome
+ttymap.opt.runtime.show_ui    = false      -- hide bundled info/scale/attribution/hint chrome
 
 -- Per-plugin endpoint overrides live in their own Lua libs, not on
 -- `ttymap.opt.*`. e.g. point the bundled `here` plugin at a private

@@ -89,6 +89,8 @@ pub struct MapApi<'a> {
     /// `RenderTask::Draw`.
     overlay_sink: &'a mut Overlays,
     top_right_rows: u16,
+    /// Columns the widest `bottom-left` text on the last row takes.
+    bottom_left_cols: u16,
     front: Vec<FrontText>,
 }
 
@@ -131,6 +133,7 @@ impl<'a> MapApi<'a> {
             show_ui,
             overlay_sink,
             top_right_rows: 0,
+            bottom_left_cols: 0,
             front: Vec::new(),
         }
     }
@@ -376,9 +379,24 @@ impl<'a> MapApi<'a> {
         self.front
     }
 
+    /// Draw `hint` at the right of the map's last row, unless it
+    /// would run into the `bottom-left` text there.
+    pub fn draw_hint(&mut self, hint: &str) {
+        let used = usize::from(self.bottom_left_cols) + usize::from(self.bottom_left_cols > 0);
+        if used + hint.width() > usize::from(self.map_area.width) {
+            return;
+        }
+        let fg = self.theme.muted_color;
+        self.text_anchored(Anchor::BottomRight, 0, hint, fg);
+    }
+
     fn note_anchored(&mut self, anchor: Anchor, rows_in: u16, text: &str) {
         if anchor == Anchor::TopRight && !text.is_empty() && rows_in < self.map_area.height {
             self.top_right_rows = self.top_right_rows.max(rows_in + 1);
+        }
+        if anchor == Anchor::BottomLeft && rows_in == 0 {
+            let cols = u16::try_from(text.width()).unwrap_or(u16::MAX);
+            self.bottom_left_cols = self.bottom_left_cols.max(cols);
         }
     }
 
@@ -641,6 +659,22 @@ mod tests {
         api.text_anchored(Anchor::TopRight, 11, "x", Color::Reset);
         api.text_anchored(Anchor::TopRight, 0, "x", Color::Reset);
         assert_eq!(api.top_right_rows(), 12);
+    }
+
+    #[test]
+    fn hint_yields_to_bottom_left_text() {
+        let mut sink = Overlays::default();
+        let (mut buf, area, frame, theme) = fixture(20, 5);
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        api.text_anchored(Anchor::BottomLeft, 0, "© OSM", Color::Reset);
+        api.draw_hint("? help");
+        assert!(text_at_row(&buf, area, 4).ends_with("? help"));
+
+        let (mut buf, area, frame, theme) = fixture(20, 5);
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        api.text_anchored(Anchor::BottomLeft, 0, "© OpenStreetMap", Color::Reset);
+        api.draw_hint("? help");
+        assert!(!text_at_row(&buf, area, 4).contains("help"));
     }
 
     #[test]
