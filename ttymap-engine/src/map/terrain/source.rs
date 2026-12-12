@@ -6,8 +6,11 @@
 //! thread's wake channel. Tiles are kept on disk under
 //! `{cache}/terrarium/{z}/{x}-{y}.pbf` (PNG bytes; the shared [`disk`]
 //! helpers name every file `.pbf`), inside the tile disk budget; a 404
-//! is remembered in memory only.
+//! is remembered in memory only. A tile is asked of the lane once until
+//! it arrives: the lane forgets it as it hands the bytes over, before
+//! the relay has decoded them.
 
+use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
@@ -83,6 +86,8 @@ pub struct DemCache {
     undelivered: Undelivered,
     rx: mpsc::Receiver<(TileKey, Option<Arc<DemTile>>)>,
     tiles: LruCache<TileKey, Option<Arc<DemTile>>>,
+    /// Asked of the lane and not arrived yet.
+    asked: HashSet<TileKey>,
 }
 
 impl DemCache {
@@ -94,17 +99,22 @@ impl DemCache {
         wake: cb::Sender<()>,
     ) -> Result<Self, crate::EngineError> {
         let http = HttpClient::with_timeout("dem", Duration::from_secs(10))?;
+        Ok(Self::with_fetcher(DemFetcher { http, dir, budget }, wake))
+    }
+
+    fn with_fetcher(fetcher: impl TileFetcher + 'static, wake: cb::Sender<()>) -> Self {
         let (bytes_tx, bytes_rx) = mpsc::channel::<(TileKey, Vec<u8>)>();
-        let lane = FetchLane::new(DemFetcher { http, dir, budget }, WORKERS, bytes_tx);
+        let lane = FetchLane::new(fetcher, WORKERS, bytes_tx);
         let undelivered = lane.undelivered();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || relay(bytes_rx, tx, wake));
-        Ok(Self {
+        Self {
             lane: Box::new(lane),
             undelivered,
             rx,
             tiles: LruCache::new(NonZeroUsize::new(MEMORY_TILES).expect("nonzero")),
-        })
+            asked: HashSet::new(),
+        }
     }
 
     /// The tile at `key`, requesting it on a miss. `distance_sq` (in
@@ -115,6 +125,9 @@ impl DemCache {
                 Some(Some(t)) => Lookup::Ready(t.clone()),
                 _ => Lookup::Missing,
             };
+        }
+        if !self.asked.insert(key.clone()) {
+            return Lookup::Pending;
         }
         self.lane.enqueue(
             key,
@@ -131,8 +144,14 @@ impl DemCache {
         let mut any = false;
         while let Ok((key, tile)) = self.rx.try_recv() {
             self.undelivered.received();
+            self.asked.remove(&key);
             self.tiles.put(key, tile);
             any = true;
+        }
+        // An idle lane holds nothing more: what is still asked was dropped
+        // from a full queue or given up after retries, so ask again.
+        if self.lane.is_idle() {
+            self.asked.clear();
         }
         any
     }
@@ -167,5 +186,113 @@ fn relay(
             return;
         }
         let _ = wake.try_send(());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Counts fetches; every tile is missing at the source.
+    struct Counting(Arc<AtomicUsize>);
+
+    impl TileFetcher for Counting {
+        fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, FetchError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(FetchError::Missing)
+        }
+
+        fn attribution(&self) -> &str {
+            ""
+        }
+    }
+
+    #[test]
+    fn a_tile_is_fetched_once_while_it_is_on_its_way() {
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let (wake_tx, wake_rx) = cb::bounded(16);
+        let mut dem = DemCache::with_fetcher(Counting(fetches.clone()), wake_tx);
+        let key = TileKey::new(11, 1818, 806);
+        assert!(matches!(dem.lookup(&key, 0.0), Lookup::Pending));
+        // The lane has handed the tile over and forgotten it, but it has
+        // not been polled yet: frames drawn now still look it up.
+        wake_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("relayed");
+        for _ in 0..20 {
+            assert!(matches!(dem.lookup(&key, 0.0), Lookup::Pending));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(dem.poll());
+        assert!(matches!(dem.lookup(&key, 0.0), Lookup::Missing));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(fetches.load(Ordering::SeqCst), 1);
+    }
+
+    /// Waits for the gate on every fetch and counts fetches per tile.
+    struct Gated {
+        gate: Arc<std::sync::Mutex<()>>,
+        seen: Arc<std::sync::Mutex<Vec<TileKey>>>,
+    }
+
+    impl TileFetcher for Gated {
+        fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
+            drop(self.gate.lock().expect("gate"));
+            self.seen.lock().expect("seen").push(key.clone());
+            Err(FetchError::Missing)
+        }
+
+        fn attribution(&self) -> &str {
+            ""
+        }
+    }
+
+    #[test]
+    fn a_tile_dropped_from_a_full_queue_is_asked_again() {
+        let gate = Arc::new(std::sync::Mutex::new(()));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (wake_tx, _wake_rx) = cb::bounded(64);
+        let mut dem = DemCache::with_fetcher(
+            Gated {
+                gate: gate.clone(),
+                seen: seen.clone(),
+            },
+            wake_tx,
+        );
+        let keys: Vec<_> = (0..40).map(|x| TileKey::new(11, x, 806)).collect();
+        let held = gate.lock().expect("gate");
+        for (i, k) in keys.iter().enumerate() {
+            dem.lookup(k, i as f64);
+        }
+        drop(held);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        // Arrivals count as delivered once polled.
+        loop {
+            dem.poll();
+            if dem.is_idle() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "lane never idled");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let count = |k: &TileKey| {
+            seen.lock()
+                .expect("seen")
+                .iter()
+                .filter(|s| *s == k)
+                .count()
+        };
+        let last = keys
+            .iter()
+            .find(|k| count(k) == 0)
+            .expect("a tile fell off the full queue");
+        assert!(matches!(dem.lookup(last, 0.0), Lookup::Pending));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while count(last) == 0 {
+            assert!(std::time::Instant::now() < deadline, "not asked again");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(keys.iter().all(|k| count(k) <= 1), "{:?}", seen.lock());
     }
 }
