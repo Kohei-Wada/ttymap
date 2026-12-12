@@ -58,6 +58,8 @@ pub struct MapApi<'a> {
     buf: &'a mut Buffer,
     map_area: Rect,
     proj: MapProjection,
+    /// A 3D frame has no flat projection, so world positions map to no cell.
+    is_3d: bool,
     theme: &'a UiTheme,
     /// Centre of the rendered frame this API draws over. Distinct
     /// from `App`'s current `MapState::center` because the frame is
@@ -111,6 +113,7 @@ impl<'a> MapApi<'a> {
             buf,
             map_area,
             proj,
+            is_3d: frame.is_3d,
             theme,
             frame_center: frame.center,
             frame_zoom: frame.zoom,
@@ -218,8 +221,11 @@ impl<'a> MapApi<'a> {
     /// Coords with fewer than 2 points are silently dropped — see the
     /// Lua-bridge filter in `src/lua/api/map.rs::polyline`.
     /// Off-canvas portions of the projected line are no-ops (Bresenham
-    /// + `set_pixel` bounds check).
+    /// + `set_pixel` bounds check). Dropped over a 3D frame.
     pub fn push_polyline_overlay(&mut self, coords: Vec<LonLat>, color: u8) {
+        if self.is_3d {
+            return;
+        }
         self.overlay_sink.push(UserPolyline { coords, color });
     }
 
@@ -318,6 +324,9 @@ impl<'a> MapApi<'a> {
     /// the visible map area.
     #[allow(dead_code)] // plugin-author API; in-tree consumer (info plugin) lands later
     pub fn cursor_ll(&self, cursor: (u16, u16)) -> Option<LonLat> {
+        if self.is_3d {
+            return None;
+        }
         let (cx, cy) = cursor;
         if cx < self.map_area.x || cy < self.map_area.y {
             return None;
@@ -331,7 +340,8 @@ impl<'a> MapApi<'a> {
     }
 
     /// Project a world coordinate to the absolute terminal cell it
-    /// draws at, or `None` if it falls outside the visible map area.
+    /// draws at, or `None` if it falls outside the visible map area or
+    /// the frame is 3D.
     /// Plugin-facing: lets a plugin hit-test the mouse cursor against
     /// its own markers in screen space (e.g. hover-to-select).
     pub fn project(&self, ll: LonLat) -> Option<(u16, u16)> {
@@ -345,6 +355,9 @@ impl<'a> MapApi<'a> {
     /// falls outside the visible map area; otherwise returns the
     /// absolute (`x`, `y`) cell to write to in the ratatui buffer.
     fn cell_for(&self, ll: LonLat) -> Option<(u16, u16)> {
+        if self.is_3d {
+            return None;
+        }
         let (col, row) = self.proj.ll_to_cell(ll)?;
         if col >= self.map_area.width || row >= self.map_area.height {
             return None;
@@ -599,5 +612,27 @@ mod tests {
         assert_eq!(sink.len(), 1);
         assert_eq!(sink[0].coords.len(), 2);
         assert_eq!(sink[0].color, 42);
+    }
+
+    #[test]
+    fn a_3d_frame_maps_no_world_position() {
+        let (mut buf, area, mut frame, theme) = fixture(20, 5);
+        frame.is_3d = true;
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let center = LonLat { lon: 0.0, lat: 0.0 };
+        {
+            let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((10, 2)), &mut sink);
+            assert_eq!(api.project(center), None);
+            assert_eq!(api.cursor(), None);
+            api.point(center, 'X', Color::Reset);
+            api.label(center, "AB", Color::Reset);
+            api.push_polyline_overlay(vec![center, LonLat { lon: 1.0, lat: 1.0 }], 42);
+            api.text_anchored(Anchor::TopLeft, 0, "Q", Color::Reset);
+        }
+        assert!(sink.is_empty());
+        let drawn: String = (0..area.height)
+            .map(|y| text_at_row(&buf, area, y))
+            .collect();
+        assert_eq!(drawn.trim(), "Q", "only the screen-anchored text is drawn");
     }
 }

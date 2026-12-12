@@ -73,7 +73,7 @@ ttymap-lua/src/
                                   (lua_to_json shared with storage.rs)
     process.rs     ttymap.process :spawn (background programs, no shell)
     sgp4.rs        ttymap.sgp4   TLE parse / propagate
-    map.rs         ttymap.map    HostMap userdata (jump/zoom/fly_to/center)
+    map.rs         ttymap.map    HostMap userdata (jump/zoom/fly_to/center/is_3d)
                                 + make_map_table (per-frame on_tick `map` arg)
     config.rs      ttymap.config (currently empty userdata; endpoint
                                    config moved to per-plugin Lua libs
@@ -152,7 +152,7 @@ userdatas:
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
 | `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
-| `ttymap.map`     | `:jump(lon, lat)`, `:zoom(level)`, `:zoom()` getter, `:fly_to(lon, lat, zoom)`, `:center()`    |
+| `ttymap.map`     | `:jump(lon, lat)`, `:zoom(level)`, `:zoom()` getter, `:fly_to(lon, lat, zoom)`, `:center()`, `:is_3d()` |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
@@ -279,8 +279,10 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 (`make_map_table` in `ttymap-lua/src/api/map.rs`) over the host-side
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
 `polyline`, `arc` (great-circle line between two coords), `center`,
-`zoom`, `area_width`, `cursor`. Each `on_tick`
-callback receives this table. `text_anchored(anchor, rows_in, text,
+`zoom`, `area_width`, `cursor`, `project`. Each `on_tick`
+callback receives this table. Over a 3D frame (`ttymap.map:is_3d()`)
+`cursor` and `project` return nil and `point`, `label`, `polyline` and
+`arc` draw nothing; `text_anchored` still draws. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
 else is under them. Colors are `"body"`, `"accent"` (the default),
 `"accent_alt"`, `"muted"`, `"road"` or an xterm-256 index. **All drawing for non-window plugins
@@ -387,10 +389,12 @@ via OR-merge into existing braille cells).
 
 ## Live host-state read-back
 
-`ttymap.map:center()` and `ttymap.map:zoom()` (no-arg getter) read
-shared `Arc<Mutex<...>>` cells. The host refreshes them once per
-loop iteration in `App::drain_lua_host_handles`, before draining the
-shared op buffer. That means the values are correct in **every**
+`ttymap.map:center()`, `ttymap.map:zoom()` (no-arg getter) and
+`ttymap.map:is_3d()` read
+shared `Arc<Mutex<...>>` cells. The host refreshes them through
+`LuaHandle::sync_view` in `App::request_map_redraw`, so every view
+change (and every 3D camera step) is mirrored before the frame showing
+it is requested. That means the values are correct in **every**
 callback path — palette `invoke`, `register_keybind` callbacks,
 `on_tick` — not just inside an active window's dispatch. Cells are
 shared with `HostMap` userdata via the same Arc.

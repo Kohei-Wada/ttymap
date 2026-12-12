@@ -18,7 +18,7 @@
 use std::num::NonZeroUsize;
 use std::sync::mpsc;
 
-use log::debug;
+use log::{debug, trace};
 use lru::LruCache;
 
 use super::decode::{DecodedTile, TileLayer};
@@ -168,6 +168,30 @@ impl TileCache {
         (!s.is_empty()).then(|| s.to_string())
     }
 
+    /// The tile build the memory tiles come from. It changes when they
+    /// are dropped for a new build, so anything derived from them can
+    /// be dropped too.
+    pub fn generation(&mut self) -> u64 {
+        self.follow_build();
+        self.disk_generation
+    }
+
+    fn follow_build(&mut self) {
+        if let Some(fast) = &self.disk_fast_path
+            && fast.dir.generation() != self.disk_generation
+        {
+            // The source moved to a new build: drop the old build's
+            // tiles so the two never meet at a tile border.
+            self.disk_generation = fast.dir.generation();
+            debug!(
+                "cache: tile build changed, clearing {} tiles",
+                self.memory_cache.len()
+            );
+            self.memory_cache.clear();
+            self.memory_bytes = 0;
+        }
+    }
+
     /// Drain decoded-tile arrivals into the memory LRU. Returns true
     /// if any current-zoom tile arrived (i.e. the render thread
     /// should redraw).
@@ -183,7 +207,7 @@ impl TileCache {
             }
             let is_current = key.z.abs_diff(self.current_z) <= 1;
             if is_current {
-                debug!("poll_completed: {} ({} layers)", key, decoded.layers.len());
+                trace!("poll_completed: {} ({} layers)", key, decoded.layers.len());
                 any_new = true;
             }
             self.insert(key, decoded);
@@ -232,23 +256,10 @@ impl TileCache {
     ///    render thread on each completion).
     pub fn get_tile(&mut self, z: u32, x: i32, y: i32) -> Option<&DecodedTile> {
         let key = TileKey::new(z, x, y);
-
-        if let Some(fast) = &self.disk_fast_path
-            && fast.dir.generation() != self.disk_generation
-        {
-            // The source moved to a new build: drop the old build's
-            // tiles so the two never meet at a tile border.
-            self.disk_generation = fast.dir.generation();
-            debug!(
-                "cache: tile build changed, clearing {} tiles",
-                self.memory_cache.len()
-            );
-            self.memory_cache.clear();
-            self.memory_bytes = 0;
-        }
+        self.follow_build();
 
         if self.memory_cache.contains(&key) {
-            debug!("cache: memory hit {}", key);
+            trace!("cache: memory hit {}", key);
             return self.memory_cache.get(&key).map(|(t, _)| t);
         }
 
@@ -598,6 +609,33 @@ mod tests {
         assert!(
             cache.get_tile(key.z, key.x, key.y).is_none(),
             "tiles of the previous build must not be served"
+        );
+    }
+
+    #[test]
+    fn generation_follows_the_tile_build() {
+        let (tx, rx) = mpsc::channel();
+        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-c")));
+        let mut cache = TileCache::new(
+            Box::new(NoopLane),
+            rx,
+            8,
+            usize::MAX,
+            Some(DiskFastPath {
+                dir: tile_dir.clone(),
+            }),
+        );
+        let key = TileKey::new(1, 0, 0);
+        tx.send((key.clone(), DecodedTile::empty())).unwrap();
+        cache.poll_completed();
+        let before = cache.generation();
+
+        assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-d")));
+
+        assert_ne!(cache.generation(), before);
+        assert!(
+            cache.peek_tile(&key).is_none(),
+            "asking drops the old tiles"
         );
     }
 

@@ -168,4 +168,6 @@ pub struct LuaHostHandles {
     /// `ttymap.map` userdata (`HostMap`); refreshed on the dispatch
     /// paths that also refresh `center`.
     pub zoom: Arc<Mutex<f64>>,
+    /// Whether the map is in 3D, for `ttymap.map:is_3d()`; refreshed with `center`.
+    pub is_3d: Arc<Mutex<bool>>,
 }

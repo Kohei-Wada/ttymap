@@ -20,6 +20,14 @@
 //! **truncated on startup** (one debug session = one file). No
 //! rotation: the user is consciously enabling logging for a
 //! bounded run, and Ctrl-C + relaunch starts fresh.
+//!
+//! The `engine-worker` subprocess logs to the same file. The app
+//! starts it with its own level (`engine-worker --log LEVEL`, see
+//! [`worker_args`]); the worker appends without truncating
+//! ([`init_worker`]) and tags each line with `worker`, so a 3D frame
+//! time reads `[… DEBUG worker ttymap_engine::…:66] 3d frame: 4ms`.
+//! Both processes append whole lines, so their lines interleave
+//! without tearing. Without `--log` neither process installs a logger.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -32,6 +40,7 @@ use ttymap_config::AppDirs;
 
 struct FileLogger {
     file: Mutex<File>,
+    tag: &'static str,
 }
 
 impl Log for FileLogger {
@@ -41,16 +50,18 @@ impl Log for FileLogger {
 
     fn log(&self, record: &Record) {
         let t = ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S%.3f");
+        let line = format!(
+            "[{} {} {}{}:{}] {}\n",
+            t,
+            record.level(),
+            self.tag,
+            record.target(),
+            record.line().unwrap_or(0),
+            record.args()
+        );
+        // One write per line: the worker appends to the same file.
         if let Ok(mut f) = self.file.lock() {
-            let _ = writeln!(
-                f,
-                "[{} {} {}:{}] {}",
-                t,
-                record.level(),
-                record.target(),
-                record.line().unwrap_or(0),
-                record.args()
-            );
+            let _ = f.write_all(line.as_bytes());
         }
     }
 
@@ -91,6 +102,34 @@ pub fn init(
     level: &str,
     dirs: Option<&AppDirs>,
 ) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
+    install(level, dirs, true, "")
+}
+
+/// Install the engine worker's logger: same file and level as the
+/// app that started it, appended to and tagged `worker`.
+pub fn init_worker(
+    level: &str,
+    dirs: Option<&AppDirs>,
+) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
+    install(level, dirs, false, "worker ")
+}
+
+/// The arguments that start an engine worker logging at the level
+/// the app logs at (`log::max_level()`), or none when it doesn't log.
+pub fn worker_args(level: LevelFilter) -> Vec<String> {
+    let mut args = vec!["engine-worker".to_string()];
+    if level != LevelFilter::Off {
+        args.extend(["--log".to_string(), level.as_str().to_ascii_lowercase()]);
+    }
+    args
+}
+
+fn install(
+    level: &str,
+    dirs: Option<&AppDirs>,
+    truncate: bool,
+    tag: &'static str,
+) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
     let level = parse_level(level);
     if level == LevelFilter::Off {
         return Ok(None);
@@ -106,16 +145,34 @@ pub fn init(
     // Truncate on startup: one --log run = one fresh file. No
     // runtime rotation needed when sessions are bounded by the
     // user's choice to enable logging.
-    let file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&path)?;
+    if truncate {
+        File::create(&path)?;
+    }
+    let file = OpenOptions::new().create(true).append(true).open(&path)?;
 
     let logger = FileLogger {
         file: Mutex::new(file),
+        tag,
     };
     log::set_boxed_logger(Box::new(logger))?;
     log::set_max_level(level);
     Ok(Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_logs_at_the_app_level() {
+        assert_eq!(worker_args(LevelFilter::Off), ["engine-worker"]);
+        assert_eq!(
+            worker_args(LevelFilter::Debug),
+            ["engine-worker", "--log", "debug"]
+        );
+        assert_eq!(
+            parse_level(&worker_args(LevelFilter::Trace)[2]),
+            LevelFilter::Trace
+        );
+    }
 }

@@ -81,6 +81,11 @@ impl View3dRenderer {
         self.scenes.clear();
     }
 
+    #[cfg(test)]
+    pub(crate) fn kept_scenes(&self) -> usize {
+        self.scenes.len()
+    }
+
     /// `tile` hands the decoded tile for a key to its callback, or
     /// requests the tile and returns without calling it.
     pub fn draw(

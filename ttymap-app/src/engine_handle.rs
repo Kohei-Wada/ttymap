@@ -264,7 +264,7 @@ fn connect(
 ) -> Result<Connection, EngineHandleError> {
     let exe = std::env::current_exe().map_err(EngineHandleError::CurrentExe)?;
     let mut child = Command::new(exe)
-        .arg("engine-worker")
+        .args(crate::logging::worker_args(log::max_level()))
         // child stderr → parent stderr so engine-side panics or
         // log messages are visible in the user's terminal session.
         .stderr(Stdio::inherit())

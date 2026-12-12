@@ -19,6 +19,7 @@ use clap::Args;
 use ttymap_config::{self as config, AppDirs};
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::RenderPipeline;
+use ttymap_engine::map::state::{MAX_PITCH, MIN_PITCH};
 use ttymap_engine::map::styler::Styler;
 use ttymap_engine::map::tile::TileSource;
 use ttymap_engine::map::{MapState, MapStateOptions, View3d, Viewport};
@@ -190,7 +191,7 @@ fn parse_view3d(spec: &str) -> Result<View3d, String> {
     Ok(View3d {
         heading: angle(heading)?,
         // The interactive app's tilt range.
-        pitch: angle(pitch)?.clamp(12.0, 80.0),
+        pitch: angle(pitch)?.clamp(MIN_PITCH, MAX_PITCH),
     })
 }
 
@@ -262,8 +263,8 @@ mod tests {
 
     #[test]
     fn view3d_pitch_stays_in_the_app_range() {
-        assert_eq!(parse_view3d("0,90").unwrap().pitch, 80.0);
-        assert_eq!(parse_view3d("0,-30").unwrap().pitch, 12.0);
+        assert_eq!(parse_view3d("0,90").unwrap().pitch, MAX_PITCH);
+        assert_eq!(parse_view3d("0,-30").unwrap().pitch, MIN_PITCH);
     }
 
     #[test]

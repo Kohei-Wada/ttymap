@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use log::debug;
+use log::{debug, trace};
 
 use super::canvas::Canvas;
 use super::frame::MapFrame;
@@ -229,7 +229,7 @@ impl Renderer {
             .flat_map(|t| t.layers.iter())
             .map(|l| l.features.len())
             .sum();
-        debug!("draw: tiles={}, features={}", tiles_found, total_features);
+        trace!("draw: tiles={}, features={}", tiles_found, total_features);
 
         let deadline = Deadline::after(RENDER_BUDGET);
         let symbols = self.draw_features(tile_data, zoom, deadline);
@@ -237,7 +237,7 @@ impl Renderer {
         self.draw_overlays(overlays, center, zoom, deadline);
 
         let frame = self.canvas.to_map_frame();
-        debug!("draw: frame ready ({}x{})", frame.cols, frame.rows);
+        trace!("draw: frame ready ({}x{})", frame.cols, frame.rows);
         Some(frame)
     }
 
