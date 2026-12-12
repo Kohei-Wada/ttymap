@@ -49,7 +49,7 @@ pub(super) fn ink(theme: ThemeId) -> &'static Ink {
 /// Ordered-dither rank of each dot in a braille cell, out of 8.
 pub(super) const BAYER: [[u8; 2]; 4] = [[0, 4], [6, 2], [1, 5], [7, 3]];
 
-pub(super) fn gray(level: f32) -> u8 {
+fn gray(level: f32) -> u8 {
     level.round().clamp(232.0, 255.0) as u8
 }
 
@@ -82,6 +82,9 @@ pub(super) fn label_color(layer: &str, theme: ThemeId) -> Option<u8> {
     }
 }
 
+/// Least screen distance between two drawn corners.
+pub(super) const CORNER_GAP: f32 = 6.0;
+
 /// How one building is drawn.
 pub(super) struct Look {
     /// Color and dither density of the dark and the lit wall.
@@ -91,8 +94,6 @@ pub(super) struct Look {
     pub(super) edge: Option<u8>,
     pub(super) verticals: bool,
     pub(super) base: bool,
-    /// Least screen distance between two drawn corners.
-    pub(super) corner_gap: f32,
 }
 
 impl Look {
@@ -157,7 +158,6 @@ pub(super) fn look(
         edge,
         verticals: rise > 3.0 && (class > 0 || rise > 10.0),
         base: rise > 4.0 && (class > 0 || size > 16.0) && depth < 1.6,
-        corner_gap: 6.0,
     }
 }
 

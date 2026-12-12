@@ -2,6 +2,7 @@
 //! scene; a frame projects the scenes through a perspective camera.
 
 mod camera;
+pub(crate) use self::camera::tile_zoom;
 #[cfg(test)]
 mod golden_tests;
 mod labels;
@@ -14,11 +15,9 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use self::camera::{
-    Camera, FAR, NEAR, NEAR_BUILDING, Placement, clip_near, tile_meters, tile_zoom, visible,
-};
+use self::camera::{Camera, FAR, NEAR, NEAR_BUILDING, Placement, clip_near, tile_meters, visible};
 use self::layers::{Edge, Layers, STIPPLE};
-use self::look::{Ink, ink, look, way_color};
+use self::look::{CORNER_GAP, Ink, ink, look, way_color};
 use self::scene::{Building, Ground, Scene, WAYS, Way};
 use super::frame::MapFrame;
 use super::renderer::Renderer;
@@ -130,9 +129,12 @@ impl View3dRenderer {
         for (scene, place) in &scenes {
             self.draw_ground(&cam, scene, *place, ink);
         }
-        for (p, q, color) in std::mem::take(&mut self.shores) {
+        let mut shores = std::mem::take(&mut self.shores);
+        for &(p, q, color) in &shores {
             self.ground_segment(&cam, p, q, FAR, color);
         }
+        shores.clear();
+        self.shores = shores;
         for way in WAYS {
             if vp.zoom < way.min_zoom() {
                 continue;
@@ -356,7 +358,7 @@ impl View3dRenderer {
                         }
                     }
                     let silhouette = faces != facing_prev;
-                    let apart = (p.top.0 - last_edge).abs() > look.corner_gap;
+                    let apart = (p.top.0 - last_edge).abs() > CORNER_GAP;
                     if (silhouette || (faces && v.corner && apart)) && look.verticals {
                         last_edge = p.top.0;
                         self.edges.push(Edge {

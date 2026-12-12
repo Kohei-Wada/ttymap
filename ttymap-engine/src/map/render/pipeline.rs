@@ -47,9 +47,9 @@ impl RenderPipeline {
         vp: &Viewport,
         overlays: &[crate::map::render::overlay::UserPolyline],
     ) -> Option<MapFrame> {
-        let z = crate::geo::base_zoom(vp.zoom);
-        self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
         if let Some(view) = vp.view3d {
+            let z = super::view3d::tile_zoom(vp.zoom, self.renderer.width());
+            self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
             let started = std::time::Instant::now();
             let cache = &mut self.tile_cache;
             let frame = self.view3d.draw(vp, view, &self.renderer, |key, f| {
@@ -60,6 +60,8 @@ impl RenderPipeline {
             log::debug!("3d frame: {:?}", started.elapsed());
             return Some(frame);
         }
+        let z = crate::geo::base_zoom(vp.zoom);
+        self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
         let visible = self.visible_tiles_for(vp);
         let tile_data = self.collect_tile_data(&visible, vp.zoom);
         self.renderer

@@ -4,18 +4,18 @@ use super::scene::Bounds;
 use crate::geo;
 use crate::map::{View3d, Viewport};
 
-pub(super) const FOV_DEG: f64 = 45.0;
+const FOV_DEG: f64 = 45.0;
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
 pub(super) const NEAR_BUILDING: f32 = 0.15;
 pub(super) const FAR: f32 = 3.6;
 /// Taller than anything: how far above the ground to look for roofs.
-pub(super) const SKYLINE_M: f32 = 300.0;
-pub(super) const MAX_TILES: usize = 24;
+const SKYLINE_M: f32 = 300.0;
+const MAX_TILES: usize = 24;
 
 /// Only z14 tiles know how tall buildings are, so a small canvas, which
 /// sees less ground, keeps using them below zoom 14.
-pub(super) fn tile_zoom(zoom: f64, width: usize) -> u32 {
+pub(crate) fn tile_zoom(zoom: f64, width: usize) -> u32 {
     let z = geo::base_zoom(zoom);
     if z == 13 && zoom + (400.0 / width as f64).log2() >= 14.0 {
         14
@@ -156,11 +156,19 @@ pub(super) fn visible(
     grid: i32,
     tile_m: f64,
 ) -> Vec<(i32, i32, Placement)> {
-    let reach = ((f64::from(cam.dist * FAR) / tile_m).ceil() as i32 + 1).min(8);
+    let reach = (f64::from(cam.dist * FAR) / tile_m).ceil().min(7.0) as i32 + 1;
+    let span = f64::from(grid) + f64::from(reach);
+    if !(cx.is_finite() && cy.is_finite())
+        || cx.abs() > span + f64::from(grid)
+        || !(-f64::from(reach)..=span).contains(&cy)
+    {
+        return Vec::new();
+    }
     let (bx, by) = (cx.floor() as i32, cy.floor() as i32);
     let mut tiles = Vec::new();
-    for ty in (by - reach..=by + reach).filter(|ty| (0..grid).contains(ty)) {
-        for tx in bx - reach..=bx + reach {
+    let rows = by.saturating_sub(reach)..=by.saturating_add(reach);
+    for ty in rows.filter(|ty| (0..grid).contains(ty)) {
+        for tx in bx.saturating_sub(reach)..=bx.saturating_add(reach) {
             let place = Placement {
                 east: ((f64::from(tx) - cx) * tile_m) as f32,
                 north: ((cy - f64::from(ty)) * tile_m) as f32,
@@ -311,6 +319,32 @@ mod tests {
                     assert!(tiles.iter().all(|t| (0..grid).contains(&t.1)), "{at}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn visible_survives_the_pole_and_absurd_zooms() {
+        for (lat, zoom) in [
+            (-90.0, 15.0),
+            (90.0, 15.0),
+            (35.69, -1000.0),
+            (-90.0, -1000.0),
+        ] {
+            let vp = viewport(lat, zoom);
+            let z = tile_zoom(zoom, W);
+            let cam = Camera::new(
+                &vp,
+                View3d {
+                    heading: 0.0,
+                    pitch: 35.0,
+                },
+                W,
+                H,
+                z,
+            );
+            let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+            let tiles = visible(&cam, c.x, c.y, geo::tile_grid_size(z), tile_meters(&vp, z));
+            assert!(tiles.len() <= MAX_TILES, "{lat} {zoom}");
         }
     }
 
