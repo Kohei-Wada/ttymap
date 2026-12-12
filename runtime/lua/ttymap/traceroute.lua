@@ -15,6 +15,9 @@
 -- character whitelist before substitution, so the template stays
 -- shell-safe as long as the host passes validation.
 --
+-- `command` is unstable: it will become an argv list when the plugin
+-- moves off the shell, so expect to rewrite an override after 0.6.
+--
 -- `geoip_url` / `geoip_parse` are paired — swapping one without the
 -- other breaks resolution. Default targets `ip-api.com` (free, no key,
 -- 45 req/min, returns `{status, lat, lon, ...}`).
