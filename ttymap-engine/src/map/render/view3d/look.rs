@@ -91,6 +91,11 @@ impl Look {
         };
         self.walls[usize::from(lit)]
     }
+
+    /// Whether the building draws no line and no dot.
+    pub(super) fn blank(&self) -> bool {
+        self.edge.is_none() && self.roof.1 == 0 && self.walls.iter().all(|w| w.1 == 0)
+    }
 }
 
 /// Edges for every building big enough to show one, and dither on the

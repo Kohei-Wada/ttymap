@@ -8,7 +8,7 @@ const FOV_DEG: f64 = 45.0;
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
 pub(super) const NEAR_BUILDING: f32 = 0.15;
-pub(super) const FAR: f32 = 3.6;
+const FAR: f32 = 3.6;
 /// Taller than anything: how far above the ground to look for roofs.
 const SKYLINE_M: f32 = 650.0;
 const MAX_TILES: usize = 24;
@@ -44,6 +44,8 @@ pub(super) struct Camera {
     pub(super) dist: f32,
     /// Screen row of the map center.
     pub(super) cy: f32,
+    /// Where the ground ends, in camera distances.
+    pub(super) far: f32,
 }
 
 impl Camera {
@@ -57,6 +59,8 @@ impl Camera {
         let row = 0.5 + (LOW_ROW - 0.5) * t;
         Camera {
             cy: (height as f64 * row) as f32,
+            // As far in meters as before the camera stood back: ground costs time.
+            far: (f64::from(FAR) / back) as f32,
             w: width as f32,
             h: height as f32,
             f: f as f32,
@@ -166,7 +170,7 @@ pub(super) fn visible(
     grid: i32,
     tile_m: f64,
 ) -> Vec<(i32, i32, Placement)> {
-    let reach = (f64::from(cam.dist * FAR) / tile_m).ceil().min(7.0) as i32 + 1;
+    let reach = (f64::from(cam.dist * cam.far) / tile_m).ceil().min(7.0) as i32 + 1;
     let span = f64::from(grid) + f64::from(reach);
     if !(cx.is_finite() && cy.is_finite())
         || cx.abs() > span + f64::from(grid)
@@ -203,7 +207,7 @@ fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4]) -> bool {
     let down = (cam.h - cam.cy) / cam.f;
     let d = |c: &[f32; 2]| cam.depth(c[1], 0.0);
     let near = cam.dist * NEAR;
-    let far = cam.dist * FAR;
+    let far = cam.dist * cam.far;
     let skyline = SKYLINE_M * (cam.cos_p + cam.sin_p * up);
     let outside = [
         corners.iter().all(|c| d(c) < near),
@@ -434,13 +438,13 @@ mod tests {
             y: 0.0,
             r: 0.01,
         };
-        assert!(place.sees(&cam, center, 0.0, FAR));
+        assert!(place.sees(&cam, center, 0.0, cam.far));
         let behind = Bounds {
             x: 0.0,
             y: 50.0,
             r: 0.01,
         };
-        assert!(!place.sees(&cam, behind, SKYLINE_M, FAR));
+        assert!(!place.sees(&cam, behind, SKYLINE_M, cam.far));
     }
 
     #[test]

@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use self::camera::{Camera, FAR, NEAR, NEAR_BUILDING, Placement, clip_near, tile_meters, visible};
+use self::camera::{Camera, NEAR, NEAR_BUILDING, Placement, clip_near, tile_meters, visible};
 use self::layers::{Edge, Layers, STIPPLE};
 use self::look::{CORNER_GAP, Colors, look};
 use self::scene::{Building, Ground, Scene, WAYS, Way};
@@ -29,6 +29,9 @@ use crate::map::{View3d, Viewport};
 /// Depths, in camera distances, over which building faces thin out.
 const FADE_FROM: f32 = 1.0;
 const FADE_TO: f32 = 2.6;
+/// Dots across under which a building past `FADE_FROM` that shows no
+/// edge or dither is drawn as a box: it only hides what is behind it.
+const SPECK: f32 = 4.0;
 const KEPT_SCENES: usize = 64;
 
 /// A building corner projected at its top and its base.
@@ -126,7 +129,7 @@ impl View3dRenderer {
         self.heights = z == 14;
         self.next_id = 1;
         // The ground ends where the buildings do.
-        let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / FAR) / cam.cos_p.max(1e-4);
+        let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.far) / cam.cos_p.max(1e-4);
         self.layers.sky = (end.max(0.0) as usize).min(height);
 
         self.shores.clear();
@@ -135,7 +138,7 @@ impl View3dRenderer {
         }
         let mut shores = std::mem::take(&mut self.shores);
         for &(p, q, color) in &shores {
-            self.ground_segment(&cam, p, q, FAR, color);
+            self.ground_segment(&cam, p, q, cam.far, color);
         }
         shores.clear();
         self.shores = shores;
@@ -174,7 +177,7 @@ impl View3dRenderer {
 
     fn draw_ground(&mut self, cam: &Camera, scene: &Scene, place: Placement, colors: &Colors) {
         for g in &scene.ground {
-            if !place.sees(cam, g.bounds, 0.0, FAR) {
+            if !place.sees(cam, g.bounds, 0.0, cam.far) {
                 continue;
             }
             if g.what == Ground::Water {
@@ -268,7 +271,7 @@ impl View3dRenderer {
     }
 
     fn draw_building(&mut self, cam: &Camera, b: &Building, place: Placement, colors: &Colors) {
-        if !place.sees(cam, b.bounds, b.top, FAR) {
+        if !place.sees(cam, b.bounds, b.top, cam.far) {
             return;
         }
         // A top this close would project mirrored or blow up.
@@ -317,6 +320,15 @@ impl View3dRenderer {
         let look = look(b, colors, depth, fade, x1 - x0, rise, self.heights);
         let id = self.next_id;
         self.next_id += 1;
+        if look.blank() && depth >= FADE_FROM && (x1 - x0).max(rise) < SPECK {
+            let near = self.walls[..n]
+                .iter()
+                .flatten()
+                .map(|c| 1.0 / c.top_depth.min(c.base_depth))
+                .fold(0.0, f32::max);
+            self.layers.block((x0, y0), (x1, y1), near, look.roof.0, id);
+            return;
+        }
 
         // Walls, each a vertical plane; only those facing the camera.
         let eye_y = -cam.dist * cam.cos_p;
@@ -470,7 +482,7 @@ mod tests {
         r.layers.reset(width, height);
         r.heights = true;
         assert!(
-            place.sees(&cam, b.bounds, b.top, FAR),
+            place.sees(&cam, b.bounds, b.top, cam.far),
             "culled before the guard"
         );
         r.draw_building(&cam, &b, place, &Colors::new(&crate::theme::DARK));
@@ -497,7 +509,7 @@ mod tests {
     #[test]
     fn the_same_tower_farther_ahead_is_drawn() {
         for (width, height) in [(200, 120), (40, 40)] {
-            let (r, _, _) = draw_tower(width, height, 3.0);
+            let (r, _, _) = draw_tower(width, height, 2.0);
             assert!(!r.edges.is_empty(), "{width}");
             for e in &r.edges {
                 for v in [e.a.0, e.a.1, e.a.2, e.b.0, e.b.1, e.b.2] {
