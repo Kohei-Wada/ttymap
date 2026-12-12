@@ -34,9 +34,8 @@ pub struct KeyBinding {
 }
 
 impl KeyBinding {
-    /// Human-readable form for UI display (help overlay, command
-    /// palette). Matches the input notation accepted by
-    /// [`parse_key_binding`] for plain keys (`"h"`, `"Left"`, `"C-d"`).
+    /// The notation [`parse_key_binding`] reads (`"h"`, `"Left"`,
+    /// `"C-d"`), for the help, the palette and `ttymap.keymap.list()`.
     pub fn display(&self) -> String {
         let key = match self.code {
             KeyCode::Char(c) => c.to_string(),
@@ -47,14 +46,12 @@ impl KeyBinding {
             KeyCode::Enter => "Enter".to_string(),
             KeyCode::Esc => "Esc".to_string(),
             KeyCode::Tab => "Tab".to_string(),
-            KeyCode::Backspace => "BS".to_string(),
+            KeyCode::Backspace => "Backspace".to_string(),
             _ => "?".to_string(),
         };
 
         if self.modifiers.contains(KeyModifiers::CONTROL) {
             format!("C-{}", key)
-        } else if self.modifiers.contains(KeyModifiers::SHIFT) {
-            format!("S-{}", key)
         } else {
             key
         }
@@ -152,19 +149,14 @@ impl Default for KeyMap {
 // ── Key binding parser ────────────────────────────────────────────────────────
 
 /// Parse a key binding string like "h", "Left", "C-d".
-/// Notation: "C-x" for Ctrl+x, "S-x" for Shift+x, "Left"/"Enter"/etc for special keys.
+/// Notation: "C-x" for Ctrl+x, "Left"/"Enter"/etc for special keys. No
+/// "S-x": lookups ignore Shift, so a shifted key is its character ("X", "?").
 pub fn parse_key_binding(s: &str) -> Option<KeyBinding> {
     if let Some(ch) = s.strip_prefix("C-") {
         let code = parse_key_code(ch)?;
         Some(KeyBinding {
             code,
             modifiers: KeyModifiers::CONTROL,
-        })
-    } else if let Some(ch) = s.strip_prefix("S-") {
-        let code = parse_key_code(ch)?;
-        Some(KeyBinding {
-            code,
-            modifiers: KeyModifiers::SHIFT,
         })
     } else {
         let code = parse_key_code(s)?;
@@ -243,6 +235,7 @@ mod tests {
     #[test]
     fn test_parse_invalid() {
         assert!(parse_key_binding("InvalidKey").is_none());
+        assert!(parse_key_binding("S-x").is_none());
         assert!(parse_key_binding("").is_none());
     }
 

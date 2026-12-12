@@ -169,7 +169,12 @@ fn install_register_keybind(
     ttymap.set(
         "register_keybind",
         lua.create_function(
-            move |lua, spec: Table| -> mlua::Result<RegistryRemoveHandle> {
+            move |lua, spec: mlua::Value| -> mlua::Result<RegistryRemoveHandle> {
+                let mlua::Value::Table(spec) = spec else {
+                    return Err(mlua::Error::external(format!(
+                        "{WHAT} takes a spec {{ id, key, invoke }}, not (key, fn)"
+                    )));
+                };
                 let Some(id) = spec_id(&spec, &registry, WHAT)? else {
                     return Err(mlua::Error::external(format!(
                         "{WHAT}: spec.id is required"

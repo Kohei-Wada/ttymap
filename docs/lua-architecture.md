@@ -133,8 +133,8 @@ frame; `EventBus::publish(Event::*)` drives every other event.
   callback are logged + swallowed so a single broken plugin can't
   freeze the host. The bus is shared with non-Lua subscribers.
 - **`LuaHostShared`** (`lua/host.rs`) — runtime-data carrier
-  (attribution, geoip endpoint, keymap entries, help-cheatsheet
-  entries), Arc-cloned into each namespace userdata.
+  (attribution, built-in key rows, focused window, frame hint),
+  Arc-cloned into each namespace userdata.
 - **`PluginRegistry`** (`lua/registrar.rs`) — live `Rc<RefCell<...>>`
   registry of activations + palette entries that `ttymap.register_*`
   push directly into. `BaseLayer` borrows it on each keypress; the

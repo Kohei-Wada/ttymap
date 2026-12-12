@@ -551,6 +551,71 @@ mod tests {
     }
 
     #[test]
+    fn keys_live_and_die_with_their_registration() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let none = KeyModifiers::NONE;
+        let lua = new_lua();
+        let overrides = init_lua::install_ttymap_global(&lua, &Config::default()).expect("opt");
+        let registry = new_lua_registry();
+        registry.borrow_mut().set_overrides(overrides);
+        api::install(
+            &lua,
+            host::LuaHostShared::empty(),
+            op::new_ops_buffer(),
+            std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
+            std::rc::Rc::new(crate::tick::TickRegistry::default()),
+            registry.clone(),
+            None,
+        )
+        .expect("install ttymap");
+        lua.load(
+            r#"
+            local h = ttymap.register_keybind({ id = "k", key = "k", invoke = function() end })
+            h:remove()
+            ttymap.register_keybind({ id = "k", key = "K", invoke = function() end })
+            ttymap.register_palette_command({ id = "unbound", label = "Unbound", invoke = function() end })
+            "#,
+        )
+        .exec()
+        .expect("register");
+        assert!(
+            registry
+                .borrow()
+                .find_key(KeyCode::Char('k'), none)
+                .is_none()
+        );
+        assert!(
+            registry
+                .borrow()
+                .find_key(KeyCode::Char('K'), none)
+                .is_some()
+        );
+        assert_eq!(registry.borrow().palette_entries()[0].1.hint, "");
+
+        // Later, e.g. from a callback: takes effect on the next press.
+        lua.load(r#"ttymap.keymap.set("unbound", "u")"#)
+            .exec()
+            .expect("set");
+        assert!(
+            registry
+                .borrow()
+                .find_key(KeyCode::Char('u'), none)
+                .is_some()
+        );
+        assert_eq!(registry.borrow().palette_entries()[0].1.hint, "u");
+
+        let err = lua
+            .load(r#"ttymap.register_keybind("x", function() end)"#)
+            .exec()
+            .expect_err("old form")
+            .to_string();
+        assert!(
+            err.contains("takes a spec { id, key, invoke }, not (key, fn)"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn keymap_set_and_del_rebind_plugin_keys() {
         use crossterm::event::{KeyCode, KeyModifiers};
         runtimepath::ensure_runtime_path_for_tests();
