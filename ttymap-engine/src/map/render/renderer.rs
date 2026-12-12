@@ -20,7 +20,7 @@ use super::polygon::classify_polygon_groups;
 use super::project::scale_ring_into;
 use super::view::VisibleTile;
 use crate::geo::LonLat;
-use crate::map::styler::{StyleRule, StyleType, Styler};
+use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
 use crate::map::tile::decode::Feature;
 use crate::map::tile::property::{extract_label, extract_sort};
 
@@ -41,6 +41,9 @@ pub struct LayerData {
     pub name: String,
     pub extent: u32,
     pub features: Vec<Feature>,
+    /// Each feature's rule, resolved against the renderer's styler
+    /// ahead of time; `None` resolves them while drawing.
+    pub rules: Option<Vec<Option<RuleId>>>,
 }
 
 /// Scratch buffers reused across `draw_non_symbol` calls within a
@@ -259,15 +262,18 @@ impl Renderer {
                     continue;
                 }
                 let extent = layer.extent as f64;
-                for feature in &layer.features {
+                for (i, feature) in layer.features.iter().enumerate() {
                     if deadline.passed() {
                         debug!("draw: time budget exceeded");
                         return symbols;
                     }
-                    let Some(rule) = self
-                        .styler
-                        .get_style_for(&feature.layer_name, &feature.properties)
-                    else {
+                    let rule = match &layer.rules {
+                        Some(rules) => rules[i].map(|id| self.styler.rule(id)),
+                        None => self
+                            .styler
+                            .get_style_for(&feature.layer_name, &feature.properties),
+                    };
+                    let Some(rule) = rule else {
                         continue;
                     };
                     if let Some(min_zoom) = rule.min_zoom
@@ -516,6 +522,7 @@ mod tests {
                 name: "water".to_string(),
                 extent: 4096,
                 features: vec![feature],
+                rules: None,
             }],
         };
 
@@ -617,6 +624,7 @@ mod tests {
                     name: "water".to_string(),
                     extent,
                     features: vec![feature],
+                    rules: None,
                 }],
             }
         }
@@ -701,6 +709,7 @@ mod tests {
                     name: "place".to_string(),
                     extent,
                     features: vec![feature],
+                    rules: None,
                 }],
             }
         }
@@ -769,6 +778,7 @@ mod tests {
             name: name.to_string(),
             extent: 4096,
             features: vec![f],
+            rules: None,
         };
         let tile = TileData {
             vis: VisibleTile {
@@ -850,6 +860,7 @@ mod tests {
                 name: "water".to_string(),
                 extent: 4096,
                 features: vec![feature],
+                rules: None,
             }],
         };
         let center = LonLat { lon: 0.0, lat: 0.0 };
@@ -1016,6 +1027,7 @@ mod tests {
                 name: "water".to_string(),
                 extent: 4096,
                 features: vec![feature],
+                rules: None,
             }],
         };
 

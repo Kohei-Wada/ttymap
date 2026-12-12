@@ -17,6 +17,7 @@ use prost::Message;
 use rstar::{AABB, RTree, RTreeObject};
 
 use super::property::PropertyValue;
+use crate::map::styler::StyleMemo;
 
 mod decompress;
 mod geometry;
@@ -74,6 +75,8 @@ pub struct TileLayer {
 
 pub struct DecodedTile {
     pub layers: HashMap<String, TileLayer>,
+    /// Filled at render time; lives here so it is dropped with the tile.
+    pub styles: StyleMemo,
 }
 
 impl DecodedTile {
@@ -82,6 +85,7 @@ impl DecodedTile {
     pub fn empty() -> Self {
         Self {
             layers: HashMap::new(),
+            styles: StyleMemo::default(),
         }
     }
 
@@ -204,6 +208,7 @@ pub fn try_decode(buffer: &[u8]) -> Option<DecodedTile> {
 
     Some(DecodedTile {
         layers: decoded_layers,
+        styles: StyleMemo::default(),
     })
 }
 
