@@ -69,6 +69,11 @@ pub trait TileFetchLane: Send + Sync {
     /// cache (see [`Undelivered`]). Used by headless callers
     /// (`ttymap snap`) to decide when a frame is safe to commit.
     fn is_idle(&self) -> bool;
+
+    /// The most recent failed fetch's error, if any fetch has failed.
+    fn last_error(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Errors a `TileFetcher` may report. The lane caches `Missing` as an

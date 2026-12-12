@@ -6,6 +6,15 @@
 //! and `pipeline.poll_tiles` until all visible tiles have arrived (or
 //! the timeout hits), then serialises the final frame through
 //! [`MapFrame::to_ansi`] and writes to stdout or a file.
+//!
+//! Exit status: the frame is always written, but snap fails (exit 1,
+//! the missing tiles and the last fetch error on stderr) when it was
+//! drawn without a map tile it needed, or, in 3D with terrain on,
+//! without an elevation tile. A tile counts as missing when it had not
+//! loaded by the time snap stopped: the fetch gave up after its
+//! retries, or `--timeout-ms` ran out. A tile the source does not have
+//! (HTTP 404) is drawn empty and is not missing. The low-zoom maritime
+//! boundary overlay is not checked.
 
 use std::fs;
 use std::io::{self, Write};
@@ -19,8 +28,9 @@ use clap::Args;
 use ttymap_config::{self as config, AppDirs};
 use ttymap_engine::map::camera::{MAX_PITCH, MIN_PITCH, engine_pitch};
 use ttymap_engine::map::render::frame::MapFrame;
-use ttymap_engine::map::render::pipeline::RenderPipeline;
+use ttymap_engine::map::render::pipeline::{Gaps, RenderPipeline};
 use ttymap_engine::map::styler::Styler;
+use ttymap_engine::map::tile::TileKey;
 use ttymap_engine::map::tile::TileSource;
 use ttymap_engine::map::{MapState, MapStateOptions, View3d, Viewport};
 use ttymap_engine::theme::ThemeId;
@@ -163,18 +173,60 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
 
     let mut viewport = map.viewport();
     viewport.view3d = view3d;
-    let frame = wait_for_stable_frame(
-        &mut pipeline,
-        &viewport,
-        Duration::from_millis(args.timeout_ms),
-    )?;
+    let timeout = Duration::from_millis(args.timeout_ms);
+    let (frame, timed_out) = wait_for_stable_frame(&mut pipeline, &viewport, timeout)?;
     let ansi = frame.to_ansi();
 
     match args.output {
         Some(path) => fs::write(&path, ansi)?,
         None => io::stdout().write_all(ansi.as_bytes())?,
     }
-    Ok(())
+    let gaps = pipeline.gaps();
+    if gaps.is_empty() {
+        return Ok(());
+    }
+    let (tile_error, dem_error) = pipeline.last_fetch_errors();
+    Err(incomplete(gaps, timed_out.then_some(timeout), tile_error, dem_error).into())
+}
+
+/// The error for a frame drawn with `gaps`.
+fn incomplete(
+    gaps: &Gaps,
+    timed_out: Option<Duration>,
+    tile_error: Option<String>,
+    dem_error: Option<String>,
+) -> String {
+    let mut parts = Vec::new();
+    for (keys, what, error) in [
+        (&gaps.tiles, "map", tile_error),
+        (&gaps.terrain, "terrain", dem_error),
+    ] {
+        if keys.is_empty() {
+            continue;
+        }
+        let mut part = format!("{} {what} tiles missing ({})", keys.len(), key_list(keys));
+        if let Some(e) = error {
+            part.push_str(&format!(", last error: {e}"));
+        }
+        parts.push(part);
+    }
+    let mut message = format!("snap: the map is incomplete: {}", parts.join("; "));
+    if let Some(t) = timed_out {
+        message.push_str(&format!(
+            "; gave up after {}ms (--timeout-ms)",
+            t.as_millis()
+        ));
+    }
+    message
+}
+
+fn key_list(keys: &[TileKey]) -> String {
+    const SHOWN: usize = 5;
+    let mut list: Vec<String> = keys.iter().take(SHOWN).map(ToString::to_string).collect();
+    if keys.len() > SHOWN {
+        list.push(format!("and {} more", keys.len() - SHOWN));
+    }
+    list.join(", ")
 }
 
 fn parse_view3d(spec: &str) -> Result<View3d, String> {
@@ -195,7 +247,7 @@ fn parse_view3d(spec: &str) -> Result<View3d, String> {
 }
 
 /// Drive the pipeline until all visible tiles have been fetched and
-/// drawn, or `timeout` elapses.
+/// drawn, or `timeout` elapses. True with the frame if it did.
 ///
 /// The first `pipeline.render` call queues up tile fetches as a side
 /// effect of `tile_cache::set_view`; subsequent iterations poll for
@@ -207,15 +259,17 @@ fn wait_for_stable_frame(
     pipeline: &mut RenderPipeline,
     viewport: &Viewport,
     timeout: Duration,
-) -> io::Result<MapFrame> {
+) -> io::Result<(MapFrame, bool)> {
     let deadline = Instant::now() + timeout;
 
     // First render: probably empty (no tiles yet) but kicks off the
     // tile fetches by calling `tile_cache::set_view` internally.
     let mut last_frame = pipeline.render(viewport, &Default::default());
+    let mut timed_out = false;
 
     loop {
         if Instant::now() >= deadline {
+            timed_out = true;
             break;
         }
 
@@ -227,11 +281,13 @@ fn wait_for_stable_frame(
 
         if pipeline.is_tile_fetch_idle() {
             // Drain any tiles that landed between our last poll_tiles
-            // and the idle check, then finalise.
-            if pipeline.poll_tiles()
-                && let Some(f) = pipeline.render(viewport, &Default::default())
-            {
-                last_frame = Some(f);
+            // and the idle check. A redraw may ask for more tiles, so
+            // only an idle check after a quiet poll finalises.
+            if pipeline.poll_tiles() {
+                if let Some(f) = pipeline.render(viewport, &Default::default()) {
+                    last_frame = Some(f);
+                }
+                continue;
             }
             break;
         }
@@ -239,7 +295,7 @@ fn wait_for_stable_frame(
         thread::sleep(POLL_STEP);
     }
 
-    last_frame.ok_or_else(|| {
+    last_frame.map(|f| (f, timed_out)).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::TimedOut,
             format!(

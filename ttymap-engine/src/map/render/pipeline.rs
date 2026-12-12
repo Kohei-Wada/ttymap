@@ -2,6 +2,7 @@
 //! Encapsulates the full data flow: Viewport → tile fetch → draw → MapFrame.
 //! thread.rs calls pipeline methods without knowing the internals.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use rstar::AABB;
@@ -21,6 +22,38 @@ pub struct RenderPipeline {
     view3d: View3dRenderer,
     /// The tile generation the 3D scenes were built from; `None` while flat.
     scenes_from: Option<u64>,
+    /// What the last frame needed and did not have.
+    gaps: Gaps,
+}
+
+/// The tiles a frame was drawn without because they had not loaded.
+/// A tile the source does not have (HTTP 404) is not a gap: it is drawn
+/// empty.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Gaps {
+    /// Map tiles, sorted.
+    pub tiles: Vec<TileKey>,
+    /// Elevation tiles of the 3D view's terrain, by the map tile they
+    /// raise, sorted.
+    pub terrain: Vec<TileKey>,
+}
+
+impl Gaps {
+    pub fn is_empty(&self) -> bool {
+        self.tiles.is_empty() && self.terrain.is_empty()
+    }
+
+    fn from_sets(tiles: HashSet<TileKey>, terrain: HashSet<TileKey>) -> Self {
+        let sorted = |set: HashSet<TileKey>| {
+            let mut keys: Vec<_> = set.into_iter().collect();
+            keys.sort_by_key(|k| (k.z, k.x, k.y));
+            keys
+        };
+        Self {
+            tiles: sorted(tiles),
+            terrain: sorted(terrain),
+        }
+    }
 }
 
 impl RenderPipeline {
@@ -40,6 +73,7 @@ impl RenderPipeline {
             renderer,
             view3d: View3dRenderer::new(),
             scenes_from: None,
+            gaps: Gaps::default(),
         }
     }
 
@@ -62,9 +96,16 @@ impl RenderPipeline {
             let center = crate::geo::ll2tile(vp.center.lon, vp.center.lat, z);
             let cache = std::cell::RefCell::new(&mut self.tile_cache);
             let terrain = cache.borrow().has_dem();
+            let missing = std::cell::RefCell::new(HashSet::new());
+            let mut flat = HashSet::new();
             let mut grid = |key: &TileKey| {
                 let mut cache = cache.borrow_mut();
-                super::view3d::terrain::grid(key, cache.dem_mut()?, (center.x, center.y), z)
+                let g =
+                    super::view3d::terrain::grid(key, cache.dem_mut()?, (center.x, center.y), z);
+                if g.is_none() {
+                    flat.insert(key.clone());
+                }
+                g
             };
             let mut frame = self.view3d.draw(
                 vp,
@@ -78,12 +119,16 @@ impl RenderPipeline {
                     } else {
                         cache.want_tile(key)
                     };
-                    if let Some(t) = t {
-                        f(t);
+                    match t {
+                        Some(t) => f(t),
+                        None => {
+                            missing.borrow_mut().insert(key.clone());
+                        }
                     }
                 },
                 terrain.then_some(&mut grid as super::view3d::GridSource<'_>),
             );
+            self.gaps = Gaps::from_sets(missing.into_inner(), flat);
             if terrain {
                 frame.credits = Some(crate::map::terrain::source::ATTRIBUTION.to_string());
             }
@@ -97,6 +142,14 @@ impl RenderPipeline {
         self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
         let visible = self.visible_tiles_for(vp);
         let tile_data = self.collect_tile_data(&visible, vp.zoom);
+        self.gaps = Gaps::from_sets(
+            visible
+                .iter()
+                .map(|v| TileKey::new(v.z, v.x, v.y))
+                .filter(|k| self.tile_cache.peek_tile(k).is_none())
+                .collect(),
+            HashSet::new(),
+        );
         self.renderer
             .draw(&tile_data, vp.zoom, vp.center, &overlays.lines)
             .map(|mut f| {
@@ -109,6 +162,19 @@ impl RenderPipeline {
     /// Poll for completed tile fetches. Returns true if new tiles arrived.
     pub fn poll_tiles(&mut self) -> bool {
         self.tile_cache.poll_completed()
+    }
+
+    /// The tiles the last [`Self::render`] drew without.
+    pub fn gaps(&self) -> &Gaps {
+        &self.gaps
+    }
+
+    /// The latest errors of failed fetches: map tiles, then elevation.
+    pub fn last_fetch_errors(&self) -> (Option<String>, Option<String>) {
+        (
+            self.tile_cache.last_fetch_error(),
+            self.tile_cache.last_dem_error(),
+        )
     }
 
     /// Whether the tile backend has finished all outstanding fetches.
@@ -414,6 +480,35 @@ mod tests {
         assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-f")));
         pipeline.render(&tilted, &Default::default());
         assert_eq!(pipeline.view3d.kept_scenes(), 0, "new tile build");
+    }
+
+    #[test]
+    fn gaps_list_the_tiles_a_frame_was_drawn_without() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let key = TileKey::new(14, 14549, 6451);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+        }));
+        for vp in [shinjuku(None), tilted] {
+            let (tx, rx) = mpsc::channel();
+            let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+            let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+            let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+
+            pipeline.render(&vp, &Default::default());
+            assert!(pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
+            assert!(pipeline.gaps().terrain.is_empty());
+
+            tx.send((key.clone(), decode::decode(&bytes))).unwrap();
+            pipeline.poll_tiles();
+            pipeline.render(&vp, &Default::default());
+            assert!(!pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
+        }
     }
 
     /// The flat map draws plugin lines as before: altitudes and marks,

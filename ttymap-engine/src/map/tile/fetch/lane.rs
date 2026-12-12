@@ -96,6 +96,7 @@ struct SharedState {
     condvar: Condvar,
     in_flight: Mutex<HashSet<TileKey>>,
     undelivered: Undelivered,
+    last_error: Mutex<Option<String>>,
     shutdown: AtomicBool,
 }
 
@@ -129,6 +130,7 @@ impl<F: TileFetcher + 'static> FetchLane<F> {
             condvar: Condvar::new(),
             in_flight: Mutex::new(HashSet::new()),
             undelivered: Undelivered::default(),
+            last_error: Mutex::new(None),
             shutdown: AtomicBool::new(false),
         });
         let fetcher = Arc::new(fetcher);
@@ -195,6 +197,14 @@ impl<F: TileFetcher + 'static> TileFetchLane for FetchLane<F> {
             && work.retry.is_empty()
             && in_flight.is_empty()
             && self.shared.undelivered.is_empty()
+    }
+
+    fn last_error(&self) -> Option<String> {
+        self.shared
+            .last_error
+            .lock()
+            .expect("tile worker mutex poisoned")
+            .clone()
     }
 }
 
@@ -276,6 +286,10 @@ fn worker_loop<F: TileFetcher + ?Sized>(
 }
 
 fn schedule_retry(shared: &SharedState, key: TileKey, priority: TilePriority, error: &str) {
+    *shared
+        .last_error
+        .lock()
+        .expect("tile worker mutex poisoned") = Some(format!("{key}: {error}"));
     let mut work = shared.lock_work();
     let failures = {
         let n = work.failures.entry(key.clone()).or_insert(0);
@@ -437,6 +451,10 @@ mod tests {
             "a failed fetch must not reach the cache"
         );
         assert!(!lane.is_idle(), "a pending retry keeps the lane busy");
+        assert_eq!(
+            TileFetchLane::last_error(&lane).as_deref(),
+            Some("2/3/4: transient")
+        );
 
         let (got, bytes) = rx
             .recv_timeout(RETRY_BASE_DELAY * 3)
