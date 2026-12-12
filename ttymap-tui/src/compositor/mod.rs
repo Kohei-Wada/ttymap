@@ -94,7 +94,7 @@ pub struct CardId(u64);
 impl CardId {
     /// Allocate a fresh `CardId`. Single atomic increment; the
     /// counter is process-global so any caller (compositor's own
-    /// `push`, Lua bridge's `api.card.open`) gets a unique id without
+    /// `push`, Lua bridge's `api.window.open`) gets a unique id without
     /// coordination.
     pub fn next() -> Self {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -153,7 +153,7 @@ impl Compositor {
     }
 
     /// Push a component with a caller-supplied id. Used by external
-    /// sources (Lua `api.card.open`) that need to reserve the id at
+    /// sources (Lua `api.window.open`) that need to reserve the id at
     /// the call site so they can return a handle whose close path
     /// targets this specific component.
     pub fn push_with_id(&mut self, id: CardId, c: Box<dyn Component>) {
@@ -537,7 +537,7 @@ mod tests {
         struct SwallowsAll;
         impl Component for SwallowsAll {
             fn handle_key(&mut self, _: KeyEvent, win: &mut Window) {
-                win.emit(UserCommand::ToggleSidebar);
+                win.emit(UserCommand::ToggleWindows);
             }
             fn render(&self, _: &mut window::RenderWindow) {}
         }

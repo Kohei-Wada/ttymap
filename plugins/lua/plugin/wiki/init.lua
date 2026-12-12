@@ -14,7 +14,7 @@
 -- preserving overlap by title; selection clamps if the list shrinks.
 
 local fmt = require "ttymap.fmt"
-local sidebar = require "ttymap.sidebar"
+local window = require "ttymap.window"
 local anim = require "ttymap.animation"
 
 local LANGUAGE = "en"
@@ -30,7 +30,7 @@ local state = {
     pending_pages = nil,    -- titles + coords + dist between geosearch and extracts
     needs_refresh = false,  -- true on (re)open and on 'r'
 }
-local w = nil            -- card handle while open; nil while closed
+local w = nil            -- window handle while open; nil while closed
 local tick_handle = nil  -- on_tick subscription while open
 
 local function geosearch_url(lat, lon)
@@ -189,7 +189,7 @@ end
 local function move_selection(direction)
     local n = #state.articles
     if n == 0 then return end
-    state.selected = sidebar.cycle(state.selected, n, direction)
+    state.selected = window.cycle(state.selected, n, direction)
     local a = state.articles[state.selected]
     if a then anim.fly_to(a.lon, a.lat) end
 end
@@ -271,7 +271,7 @@ local function open()
     -- Trigger a fresh fetch on (re)open.
     state.needs_refresh = true
     tick_handle = ttymap.api.frame.on_tick(on_tick)
-    w = ttymap.api.card.open({
+    w = ttymap.api.window.open({
         name = "wiki",
         keys = {
             { key = "C-n/C-p", label = "select" },
@@ -301,8 +301,8 @@ local function open()
                 return nil
             end
 
-            local up = sidebar.up_pressed(key)
-            local down = sidebar.down_pressed(key)
+            local up = window.up_pressed(key)
+            local down = window.down_pressed(key)
             -- In wiki, Esc means "back to list" when in detail mode,
             -- not "close panel" — so the close path above already
             -- consumed `q`, and Esc here is a navigational key.

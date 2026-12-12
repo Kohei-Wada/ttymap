@@ -59,6 +59,7 @@ ttymap.opt.tile.source = "openfreemap" -- OpenFreeMap (weekly OSM builds), the o
 ttymap.opt.runtime.poll_timeout_ms   = 50   -- Main loop wake interval (20 Hz).
 ttymap.opt.runtime.overlay_redraw_ms = 100  -- Min interval between overlay-driven redraws (10 Hz).
 ttymap.opt.runtime.show_ui           = true -- Show border + bundled info/scale/attribution chrome.
+ttymap.opt.runtime.window_width      = 40   -- Width of a left or right window, in columns.
 
 ------------------------------------------------------------
 -- 2. Default keybindings. nvim-style: the defaults are ordinary
@@ -87,7 +88,7 @@ ttymap.keymap.set("rotate_right", { ">" })
 ttymap.keymap.set("tilt_down", { "(" })
 ttymap.keymap.set("tilt_up", { ")" })
 ttymap.keymap.set("quit", { "q" })
-ttymap.keymap.set("toggle_sidebar", { "\\" })
+ttymap.keymap.set("toggle_windows", { "\\" })
 
 ------------------------------------------------------------
 -- 3. Bundled libs — infrastructure consumed by every plugin's

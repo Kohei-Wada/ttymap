@@ -3,7 +3,7 @@
 //! Subset of the binary's settings that the rendering engine actually
 //! consumes: tile source and cache, initial viewport, render
 //! style/language. The
-//! binary wraps this with its own runtime (poll timeout / sidebar
+//! binary wraps this with its own runtime (poll timeout / window
 //! width / …) and plugin-disable list.
 //!
 //! No I/O lives here — `Default` is the seed; the binary populates

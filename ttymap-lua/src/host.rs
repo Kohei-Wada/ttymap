@@ -49,7 +49,7 @@ pub struct LuaHostShared {
     /// uses `Mutex` for shape-uniformity with the other shared
     /// fields and to keep `LuaHostShared` Sync.
     pub current_frame: Mutex<Option<MapFrame>>,
-    /// Name and keys of the focused window, for `ttymap.api.card.focused()`.
+    /// Name and keys of the focused window, for `ttymap.api.window.focused()`.
     pub focused_window: Mutex<FocusedWindow>,
     /// Text a plugin set with `ttymap.api.frame.set_hint`, drawn on
     /// the map's frame.
@@ -125,7 +125,7 @@ impl LuaHostShared {
 ///   Components refresh them on each dispatch path that carries a
 ///   `Window`.
 ///
-/// Component pushes from `ttymap.api.card.open` /
+/// Component pushes from `ttymap.api.window.open` /
 /// `ttymap.api.palette.open` no longer live here — they ride the
 /// shared [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer) as
 /// [`Op::Push`](ttymap_tui::compositor::op::Op::Push) and the App drains them

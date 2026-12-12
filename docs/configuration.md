@@ -73,7 +73,7 @@ Top-level namespaces:
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | LRU size, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
-| `ttymap.opt.runtime` | poll/redraw cadence, window width (`sidebar_width`, default 40), UI chrome visibility |
+| `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`, default 40), UI chrome visibility |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.<plugin>")` | per-plugin config holder libs (e.g. `ttymap.here.endpoint`) |
 | `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
@@ -99,7 +99,7 @@ default keys:
 | `rotate_left` / `rotate_right` | `<` / `>` | Turn the 3D camera |
 | `tilt_down` / `tilt_up` | `(` / `)` | Tilt the 3D camera toward the horizon / straight down |
 | `quit` | `q` | Quit |
-| `toggle_sidebar` | `\` | Hide or show the windows |
+| `toggle_windows` | `\` | Hide or show the windows |
 | `restart_engine` | | Restart the map engine |
 
 Plugin keys are rebound the same way, by the plugin's key id:
@@ -300,7 +300,7 @@ by adding a `require "plugin.<name>"` to your init.lua) or
 | `~/.local/share/ttymap/pack/following.json` | Commit of ttymap's own plugins |
 | `~/.config/ttymap/lua/` | User shared libs / overrides for bundled `lua/` scripts |
 | `~/.local/share/ttymap/lua/plugin/` | Bundled Lua plugins (placed by `make install`) |
-| `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`fmt`, `sidebar`) |
+| `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`fmt`, `window`) |
 | `~/.local/share/ttymap/exports/` | Frame exports (palette → "Export current frame") |
 | `~/.cache/ttymap/` | Disk tile cache |
 | `~/.local/state/ttymap/ttymap.log` | Log file (only when `--log` is passed; truncated at each start, never rotated; the engine worker appends to it too) |

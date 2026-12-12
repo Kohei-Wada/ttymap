@@ -20,7 +20,7 @@
 --
 -- `max_count` caps how many aircraft are shown — dense airspace can
 -- return hundreds. When set, only the nearest `max_count` to the map
--- centre are kept (markers + sidebar). `nil` = no cap (show all).
+-- centre are kept (markers + window). `nil` = no cap (show all).
 --
 --   require("ttymap.aircraft").max_count = 50
 --

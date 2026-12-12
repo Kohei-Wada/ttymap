@@ -206,7 +206,7 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     let runtime = lua.create_table()?;
     runtime.set("poll_timeout_ms", d.runtime.poll_timeout_ms)?;
     runtime.set("overlay_redraw_ms", d.runtime.overlay_redraw_ms)?;
-    runtime.set("sidebar_width", d.runtime.sidebar_width)?;
+    runtime.set("window_width", d.runtime.window_width)?;
     runtime.set("show_ui", d.runtime.show_ui)?;
     opt.set("runtime", runtime)?;
 
@@ -325,8 +325,8 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
         if let Ok(v) = t.get::<u64>("overlay_redraw_ms") {
             cfg.runtime.overlay_redraw_ms = v;
         }
-        if let Ok(v) = t.get::<u16>("sidebar_width") {
-            cfg.runtime.sidebar_width = v;
+        if let Ok(v) = t.get::<u16>("window_width") {
+            cfg.runtime.window_width = v;
         }
         if let Ok(v) = t.get::<bool>("show_ui") {
             cfg.runtime.show_ui = v;

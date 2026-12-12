@@ -28,7 +28,7 @@ A script joins host loops by calling some combination of:
 
 At least one of those is required at script load. Everything dynamic
 (panels, palettes) is *imperative*, opened from inside callbacks via
-`ttymap.api.card.open` / `ttymap.api.palette.open`.
+`ttymap.api.window.open` / `ttymap.api.palette.open`.
 
 ## Module layout (`ttymap-lua/src/`)
 
@@ -85,13 +85,13 @@ ttymap-lua/src/
     register.rs    `ttymap.register_*` / `on_event` — every call pushes
                    directly into the live PluginRegistry / EventBus and
                    returns a Lua-facing handle (no deferred capture)
-    imperative.rs  `ttymap.api.{card,palette,frame}` runtime cluster
+    imperative.rs  `ttymap.api.{window,palette,frame}` runtime cluster
   bridge/          Lua→Rust trait adapters
     handle.rs           shared dispatch plumbing
     card_component.rs   LuaCardComponent: Component for a Lua spec
     palette_provider.rs LuaPaletteProvider: PaletteProvider for a spec
     card_parse.rs       Lua-table → CardSpec parsing helpers
-    ops_close_handle.rs OpsCloseHandle returned by card.open /
+    ops_close_handle.rs OpsCloseHandle returned by window.open /
                         palette.open — :close() enqueues Op::Close,
                         :show() Op::Show
     event_handle.rs     EventHandle returned by on_event / on_tick
@@ -111,11 +111,11 @@ frame; `EventBus::publish(Event::*)` drives every other event.
 
 - **`LuaCardComponent`** (`bridge/card_component.rs`) — implements
   `Component` by dispatching to a Lua spec table. One per
-  `ttymap.api.card.open(spec)` call.
+  `ttymap.api.window.open(spec)` call.
 - **`LuaPaletteProvider`** (`bridge/palette_provider.rs`) — same idea
   for `PaletteProvider`. Built by `from_spec`.
 - **`OpsCloseHandle`** (`bridge/ops_close_handle.rs`) — userdata
-  returned to Lua by `api.card.open` / `api.palette.open`. `:close()`
+  returned to Lua by `api.window.open` / `api.palette.open`. `:close()`
   enqueues `Op::Close(id)` on the shared `OpsBuffer`; the App pops
   the matching component on its next drain (idempotent). `:show()`
   enqueues `Op::Show(id)`, only while the windows are hidden.
@@ -226,7 +226,7 @@ dispatch loop continues.
 
 Called from inside callbacks (palette invoke, keybind, on_tick):
 
-- **`ttymap.api.card.open(spec) -> OpsCloseHandle`** — push a focused
+- **`ttymap.api.window.open(spec) -> OpsCloseHandle`** — push a focused
   `LuaCardComponent` onto the compositor stack: a window floating over
   the map. Spec carries `name`, `place`, `render`, `items`, `selected`,
   `handle_key`, `keys`. `place` asks for `"left"` (the default),
@@ -236,7 +236,7 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   the width inside the window, in columns: longer lines wrap. `selected`
   returns the index of the selected item, which stays in view, and
   optionally that of the last item to show along with it.
-- **`ttymap.api.card.focused() -> { name, keys }`** — the window that
+- **`ttymap.api.window.focused() -> { name, keys }`** — the window that
   has focus, with its spec's `keys`; `name` is `""` on the map. While
   the palette has focus, the window that had it before.
 - **`ttymap.api.palette.open(spec) -> OpsCloseHandle`** — push a
@@ -322,7 +322,7 @@ exactly because the closures share the same module-level locals:
 ```lua
 local w = nil
 ttymap.register_keybind({ id = "mine", key = "i", invoke = function()
-  if not w then w = ttymap.api.card.open(spec)
+  if not w then w = ttymap.api.window.open(spec)
   elseif not w:show() then w:close(); w = nil
   end
 end })
@@ -382,7 +382,7 @@ with each api/ namespace — carrying `Op::Push`, `Op::Close`,
 - `ttymap.map:jump(lon, lat)` → `Op::Command(UserCommand::Map(MapAction::Jump))`
 - `ttymap.map:zoom(level)` setter → `Op::Command(UserCommand::Map(MapAction::SetZoom))`
 - `ttymap.map:fly_to(...)` → `Op::Command(UserCommand::Map(MapAction::FlyTo))`
-- `ttymap.api.card.open(spec)` / `ttymap.api.palette.open(spec)`
+- `ttymap.api.window.open(spec)` / `ttymap.api.palette.open(spec)`
   → `Op::Push { id, component }`
 - `ttymap.notify(msg, opts)` → `Op::Publish(Event::Notify { ... })`
 
@@ -598,7 +598,7 @@ here.
 | ----------------------- | -------------------------------------------------------------- |
 | `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string    |
 | `ttymap.geo`            | `.haversine_m` / `.bearing_label` / `.antipode` — great-circle math helpers |
-| `ttymap.sidebar`        | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`  |
+| `ttymap.window`         | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`  |
 | `ttymap.animation`      | `.fly_to(lon, lat, zoom, opts?)` — timed pan animation        |
 | `ttymap.director`       | `.run(fn, opts?)` / `.fly` / `.wait` / `.tween` — coroutine-based scheduler |
 | `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
@@ -789,11 +789,11 @@ that are unlikely to collide. Tag releases, so users can pin them.
 ## Keys in the help
 
 The help lists the keys of the window that had focus when it opened
-(`ttymap.api.card.focused()`), then the bound plugin keys, then the map
+(`ttymap.api.window.focused()`), then the bound plugin keys, then the map
 keys (both from `ttymap.keymap.list()`). It puts its own key on the bottom
 border of the map with `ttymap.api.frame.set_hint`. **The core names no
 plugin.**
 
 A window's keys live inline in the
-`ttymap.api.card.open(spec)` spec via
+`ttymap.api.window.open(spec)` spec via
 `keys = { {key, label}, ... }`.

@@ -18,7 +18,7 @@
 -- init.lua.
 
 local config = require("ttymap.traceroute")
-local sidebar = require("ttymap.sidebar")
+local window  = require("ttymap.window")
 local anim = require("ttymap.animation")
 
 ------------------------------------------------------------------
@@ -89,7 +89,7 @@ end
 -- is started (or the VM exits). After cmd_done && all hops settled,
 -- the polyline stays visible and on_tick keeps redrawing it cheaply.
 --
--- `card_handle` (sidebar panel) is intentionally separate from
+-- `card_handle` (window) is intentionally separate from
 -- `session.visible` so hiding the display doesn't stop the bg cmd /
 -- geoip work — the trace keeps progressing in the background and
 -- per-hop notifies still fire even while invisible.
@@ -352,7 +352,7 @@ end
 -- re-asks `items()` / `selected()` each redraw.
 ------------------------------------------------------------------
 
--- Status → sidebar style. Resolved hops carry the accent so the
+-- Status → window style. Resolved hops carry the accent so the
 -- meaningful rows stand out from waiting / failed ones.
 local function status_style(status)
     if status == "resolved" then return "accent" end
@@ -425,7 +425,7 @@ end
 
 local function open_card()
     if card_handle then return end
-    card_handle = ttymap.api.card.open({
+    card_handle = ttymap.api.window.open({
         name = "traceroute",
         keys = {
             { key = "C-n/C-p", label = "select" },
@@ -445,12 +445,12 @@ local function open_card()
         handle_key = function(key)
             local rows = session and session.display_rows or {}
             local n = #rows
-            if sidebar.up_pressed(key) and session then
-                session.selected = sidebar.cycle(session.selected, n, -1)
+            if window.up_pressed(key) and session then
+                session.selected = window.cycle(session.selected, n, -1)
                 return nil
             end
-            if sidebar.down_pressed(key) and session then
-                session.selected = sidebar.cycle(session.selected, n, 1)
+            if window.down_pressed(key) and session then
+                session.selected = window.cycle(session.selected, n, 1)
                 return nil
             end
             if key.code == "Enter" and session then
@@ -461,7 +461,7 @@ local function open_card()
                 end
                 return nil
             end
-            if sidebar.is_close_key(key) then
+            if window.is_close_key(key) then
                 -- Close key on the panel hides the whole display so
                 -- "Toggle traceroute display" is a single coherent
                 -- on/off — overlay + panel are one user-facing

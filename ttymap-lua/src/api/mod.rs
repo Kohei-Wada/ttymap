@@ -15,7 +15,7 @@
 //!   wrapping the host-side [`crate::MapApi`])
 //! - `log`, `tile` — host-state namespaces
 //! - `keymap` — `ttymap.keymap.list()` (`set` / `del` come from `init_lua`)
-//! - `imperative` — `ttymap.api.{card,palette,frame}` cluster
+//! - `imperative` — `ttymap.api.{window,palette,frame}` cluster
 //! - `register` — setup-time `ttymap.register_*` / `on_event` capture
 //!
 //! Surface today:
@@ -77,11 +77,11 @@
 //!                                            corrupt / missing files
 //!                                            return `default`. Namespace
 //!                                            and key match `[A-Za-z0-9_-]+`.
-//! ttymap.api.card.open(spec) -> Handle    push a focused window
+//! ttymap.api.window.open(spec) -> Handle    push a focused window
 //!                                            (LuaCardComponent) onto
 //!                                            the stack; handle:close()
 //!                                            pops it (idempotent)
-//! ttymap.api.card.focused() -> table       name and keys of the focused
+//! ttymap.api.window.focused() -> table       name and keys of the focused
 //!                                            window; empty on the map
 //! ttymap.api.palette.open(spec) -> Handle   push a palette provider
 //!                                            onto the stack; handle:close()
@@ -248,7 +248,7 @@ pub fn install(
     register::install(lua, &ttymap, bus, registry.clone())?;
     keymap::install(lua, &ttymap, registry, shared.clone())?;
 
-    // Imperative primitives (`ttymap.api.{card,palette,frame}`) —
+    // Imperative primitives (`ttymap.api.{window,palette,frame}`) —
     // runtime-time `open` / `to_ansi` / `on_tick` calls a plugin
     // makes from inside its callbacks.
     imperative::install(lua, &ttymap, ops.clone(), shared.clone(), ticks)?;

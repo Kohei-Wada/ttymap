@@ -294,7 +294,7 @@ mod tests {
             &self.items
         }
         fn execute(&mut self, _idx: usize, _ctx: &Context) -> PaletteAction {
-            PaletteAction::Run(vec![UserCommand::ToggleSidebar])
+            PaletteAction::Run(vec![UserCommand::ToggleWindows])
         }
     }
 
@@ -407,7 +407,7 @@ mod tests {
         expect_consumed(dispatch(&mut p, KeyCode::Down, NONE));
         let ops = dispatch(&mut p, KeyCode::Enter, NONE);
         assert!(ops.closed());
-        assert_eq!(ops.intents(), vec![UserCommand::ToggleSidebar]);
+        assert_eq!(ops.intents(), vec![UserCommand::ToggleWindows]);
         assert!(!ops.pushed());
     }
 

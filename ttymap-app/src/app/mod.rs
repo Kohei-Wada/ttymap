@@ -172,7 +172,7 @@ impl App {
             ui_theme,
             lua,
             compositor,
-            window_width: config.runtime.sidebar_width,
+            window_width: config.runtime.window_width,
             cursor: None,
             overlay: OverlayThrottle::new(Duration::from_millis(config.runtime.overlay_redraw_ms)),
             mouse: MouseAdapter::default(),
@@ -472,7 +472,7 @@ impl App {
                 self.compositor.cycle(forward);
             }
             UserCommand::Resize(cols, rows) => self.handle_resize(cols, rows),
-            UserCommand::ToggleSidebar => self.compositor.toggle_windows(),
+            UserCommand::ToggleWindows => self.compositor.toggle_windows(),
             UserCommand::SetLabelsVisible(visible) => {
                 self.map.set_labels_visible(visible);
                 self.request_map_redraw();
