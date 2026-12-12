@@ -33,6 +33,12 @@ pub enum MapAction {
     Rotate(i8),
     /// Tilt the 3D camera: +1 toward straight down, -1 toward the horizon.
     Tilt(i8),
+    /// Turn and tilt the 3D camera by degrees — produced by mouse drag.
+    /// `pitch` is clamped like [`Tilt`](Self::Tilt).
+    Turn {
+        heading: f64,
+        pitch: f64,
+    },
     /// Continuous pan by terminal-cell deltas — produced by mouse drag.
     /// `Pan*` above are discrete, keybinding-friendly steps; this is
     /// the arbitrary-delta version the mouse needs.
@@ -91,7 +97,8 @@ impl MapAction {
             MapAction::Tilt(-1) => "Tilt toward the horizon (3D)",
             MapAction::Tilt(1) => "Tilt toward straight down (3D)",
             MapAction::Rotate(_) | MapAction::Tilt(_) => "",
-            MapAction::PanCells(..)
+            MapAction::Turn { .. }
+            | MapAction::PanCells(..)
             | MapAction::ZoomAt { .. }
             | MapAction::Jump(_)
             | MapAction::SetZoom(_)
@@ -149,7 +156,8 @@ impl MapAction {
             MapAction::Tilt(-1) => "tilt_down",
             MapAction::Tilt(1) => "tilt_up",
             MapAction::Rotate(_) | MapAction::Tilt(_) => "",
-            MapAction::PanCells(..)
+            MapAction::Turn { .. }
+            | MapAction::PanCells(..)
             | MapAction::ZoomAt { .. }
             | MapAction::Jump(_)
             | MapAction::SetZoom(_)

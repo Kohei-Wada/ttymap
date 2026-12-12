@@ -34,7 +34,7 @@ Tokyo zoomed in with the wiki panel open:
 
 - **Map core** — MVT decoding, Mercator projection, Braille rendering at 2×4 sub-pixels per cell, ANSI 256-color, per-feature spatial indexing (R-tree). The original `mapscii`-style terminal viewer is here as one component.
 - **Vim-style navigation** — `hjkl` pan, `b`/`w` fast pan, `C-u`/`C-d` half-screen pan, `a`/`z` zoom, `gg` world view, `0` reset, mouse drag + scroll.
-- **3D view** — `3` tilts the map into a 3D view with buildings at their heights; `<`/`>` turn it, `(`/`)` tilt it.
+- **3D view** — `3` tilts the map into a 3D view with buildings at their heights; `<`/`>` turn it, `(`/`)` tilt it, or drag with the right mouse button (Ctrl + left drag) to do both.
 - **Command palette** — `:` for actions, `/` for Nominatim location search.
 - **Floating windows** — plugin windows sit over the map at the left, right or center, where [`init.lua`](docs/configuration.md#windows) says; `\` hides them.
 - **Lua plugin runtime** — every in-tree feature is a Lua script under `runtime/lua/plugin/` or `plugins/lua/plugin/`; user plugins go in `~/.config/ttymap/lua/plugin/` (Neovim-style stem-dedup).
