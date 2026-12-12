@@ -271,6 +271,9 @@ pub fn build_subsystem(
 mod animation_tests;
 
 #[cfg(test)]
+mod autospin_tests;
+
+#[cfg(test)]
 mod bookmark_tests;
 
 #[cfg(test)]

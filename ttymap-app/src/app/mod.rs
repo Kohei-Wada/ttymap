@@ -250,38 +250,49 @@ impl App {
                 break;
             }
 
-            // Component poll: any handler-returned `Op`s apply through
-            // the accumulator; any `Op::Publish` lands in
-            // `pending_events` and ships out at the next drain.
-            self.poll_compositor();
-
-            // Drain Lua-enqueued ops *before* render so that ops
-            // emitted by handler / palette / keybind callbacks during
-            // event handling apply this frame. on_tick-emitted ops
-            // fire during `render_into` below — those land in the
-            // buffer and drain at the start of the *next* iteration's
-            // `poll_compositor`, with the same one-frame visibility
-            // lag as the prior CloseFlag-via-poll design.
-            self.apply_lua_ops();
-
-            // Single bus-publish site for the entire program. Every
-            // `pending_events` push (dispatch arms, accept_frame,
-            // forward_external_event, Op::Publish in apply_ops) ships
-            // out here.
-            self.publish_pending();
-
-            // Render a frame. Inside `ui::draw`, the per-frame Lua
-            // `tick` event fires against the live MapApi.
-            self.render_into(terminal)?;
-            self.paint_pacer.painted(Instant::now());
-
-            // If plugin `on_tick` callbacks pushed polylines, throttle
-            // the redraw request to the configured interval.
-            if self.overlay.should_redraw() {
-                self.request_map_redraw();
-            }
+            self.paint(terminal)?;
         }
 
+        Ok(())
+    }
+
+    /// Apply what event handling queued, then paint one frame.
+    fn paint<B: ratatui::backend::Backend>(
+        &mut self,
+        terminal: &mut ratatui::Terminal<B>,
+    ) -> Result<(), B::Error> {
+        // Component poll: any handler-returned `Op`s apply through
+        // the accumulator; any `Op::Publish` lands in
+        // `pending_events` and ships out at the next drain.
+        self.poll_compositor();
+
+        // Drain Lua-enqueued ops *before* render so that ops
+        // emitted by handler / palette / keybind callbacks during
+        // event handling apply this frame.
+        self.apply_lua_ops();
+
+        // Single bus-publish site for the entire program. Every
+        // `pending_events` push (dispatch arms, accept_frame,
+        // forward_external_event, Op::Publish in apply_ops) ships
+        // out here.
+        self.publish_pending();
+
+        // Render a frame. Inside `ui::draw`, the per-frame Lua
+        // `tick` event fires against the live MapApi.
+        self.render_into(terminal)?;
+        self.paint_pacer.painted(Instant::now());
+
+        // on_tick-emitted ops fired during the render. Apply them
+        // before the next input is handled: a camera move computed
+        // from the view at the tick would otherwise land after a
+        // keypress and undo it.
+        self.apply_lua_ops();
+
+        // If plugin `on_tick` callbacks pushed polylines, throttle
+        // the redraw request to the configured interval.
+        if self.overlay.should_redraw() {
+            self.request_map_redraw();
+        }
         Ok(())
     }
 
@@ -554,7 +565,10 @@ impl App {
 
     /// Single per-iteration draw. The `tick` bus event fires from
     /// inside `ui::draw` against the live `MapApi` (see `ui::draw`).
-    fn render_into(&mut self, terminal: &mut ratatui::DefaultTerminal) -> io::Result<()> {
+    fn render_into<B: ratatui::backend::Backend>(
+        &mut self,
+        terminal: &mut ratatui::Terminal<B>,
+    ) -> Result<(), B::Error> {
         self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
         let inputs = ui::DrawInputs {
@@ -585,6 +599,67 @@ fn engine_error_notify(msg: String) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_after_a_paint_is_not_undone_by_a_tick_camera_move() {
+        super::ui::tests::use_test_runtime();
+        let drift = r#"ttymap.api.frame.on_tick(function()
+            local cam = ttymap.map:camera()
+            ttymap.map:jump(cam.lon + 1, cam.lat)
+        end)"#;
+        let (lua, config, _, keymap) =
+            ttymap_lua::build_subsystem(Config::default(), Some(drift)).expect("build");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let map_state = MapState::new(
+            ttymap_engine::map::state::MapStateOptions {
+                initial_lon: 0.0,
+                initial_lat: 0.0,
+                initial_zoom: Some(3.0),
+                zoom_step: 1.0,
+                max_zoom: 18.0,
+            },
+            156,
+            84,
+        );
+        let mut app = App::new(
+            config,
+            keymap,
+            ThemeId::Dark,
+            map_state,
+            EngineHandle::detached(tx),
+            Vec::new(),
+            lua,
+        );
+        app.map_frame = Some(MapFrame {
+            cells: vec![
+                ttymap_engine::map::render::frame::MapCell {
+                    ch: '.',
+                    fg: 7,
+                    bg: 0
+                };
+                80 * 24
+            ],
+            cols: 78,
+            rows: 22,
+            center: app.map_state.center(),
+            zoom: 3.0,
+            view3d: None,
+        });
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+
+        app.paint(&mut terminal).unwrap();
+        let painted = app.map_state.center().lon;
+        app.dispatch(UserCommand::Map(ttymap_engine::map::MapAction::PanLeft));
+        let panned = app.map_state.center().lon;
+        assert!(panned < painted);
+        app.paint(&mut terminal).unwrap();
+        assert!(
+            (app.map_state.center().lon - (panned + 1.0)).abs() < 1e-9,
+            "pan from {painted} to {panned} was lost: {}",
+            app.map_state.center().lon
+        );
+    }
 
     #[test]
     fn engine_error_notify_formats_with_error_level() {
