@@ -81,6 +81,7 @@ fn frame_on(
         zoom: 15.5,
         width,
         height,
+        heading: 0.0,
         view3d: None,
     };
     let view = View3d { heading, pitch };
@@ -348,6 +349,7 @@ fn small_canvases_draw_without_panicking() {
                     zoom,
                     width,
                     height,
+                    heading: 0.0,
                     view3d: None,
                 };
                 for (heading, pitch) in [(0.0, 12.0), (137.0, 35.0), (0.0, 80.0), (137.0, 90.0)] {
@@ -500,6 +502,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
         zoom: 15.5,
         width,
         height,
+        heading: 0.0,
         view3d: None,
     };
     let mut flat = |_: &TileKey| Some(Grid::from_fn(|_| 40.0));
@@ -626,6 +629,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
             zoom: 15.5,
             width: cols * 2,
             height: rows * 4,
+            heading: 0.0,
             view3d: None,
         };
         for pitch in [12.0, 50.0, 80.0] {

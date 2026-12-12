@@ -62,8 +62,9 @@ pub(crate) fn stand_back(pitch: f64) -> f64 {
     1.0 + (LOW_DIST - 1.0) * t
 }
 
-/// The 3D camera circling the map center: on or off, where it is and
-/// where it eases to.
+/// The camera circling the map center: its heading, shared by the flat
+/// map and 3D, and whether 3D is on, where it is and where it eases to.
+/// On the flat map the camera looks straight down and only turns.
 pub(super) struct Orbit {
     on: bool,
     leaving: bool,
@@ -90,18 +91,23 @@ impl Orbit {
         self.on.then_some(self.now)
     }
 
-    /// In 3D and not on the way out: turning and tilting apply.
+    /// The heading drawn, on the flat map as in 3D.
+    pub(super) fn heading(&self) -> f64 {
+        self.now.heading
+    }
+
+    /// In 3D and not on the way out: tilting applies.
     pub(super) fn steering(&self) -> bool {
         self.on && !self.leaving
     }
 
     pub(super) fn easing(&self) -> bool {
-        self.on && (self.leaving || self.now != self.target)
+        self.leaving || self.now != self.target
     }
 
     pub(super) fn toggle(&mut self) -> bool {
         if self.steering() {
-            self.leave();
+            self.leave(None);
         } else {
             self.enter(None, None);
         }
@@ -115,36 +121,50 @@ impl Orbit {
             self.kept_pitch = p.clamp(MIN_PITCH, MAX_PITCH);
         }
         self.target = View3d {
-            heading: heading.map_or(self.now.heading, |h| near_heading(self.now.heading, h)),
+            heading: heading.map_or(self.target.heading, |h| near_heading(self.now.heading, h)),
             pitch: self.kept_pitch,
         };
     }
 
-    fn leave(&mut self) {
+    /// Ease down to straight down, keeping the heading (or turning to
+    /// the given one): the flat map turns as well, so there is no need
+    /// to give up the direction the user chose.
+    fn leave(&mut self, heading: Option<f64>) {
         self.leaving = true;
         self.target = View3d {
-            heading: (self.now.heading / 360.0).round() * 360.0,
+            heading: heading.map_or(self.target.heading, |h| near_heading(self.now.heading, h)),
             pitch: 90.0,
         };
     }
 
-    /// Turn the target by degrees; pitch is clamped. Nothing happens
-    /// unless steering. Returns whether the target moved.
+    /// Turn the target by degrees; pitch is clamped and applies only in
+    /// 3D. Nothing happens on the way out of 3D. Returns whether the
+    /// target moved.
     pub(super) fn turn(&mut self, heading: f64, pitch: f64) -> bool {
-        if !self.steering() {
+        if self.leaving {
             return false;
         }
         let before = self.target;
         self.target.heading += heading;
-        self.target.pitch = (self.target.pitch + pitch).clamp(MIN_PITCH, MAX_PITCH);
-        self.kept_pitch = self.target.pitch;
+        if self.on {
+            self.target.pitch = (self.target.pitch + pitch).clamp(MIN_PITCH, MAX_PITCH);
+            self.kept_pitch = self.target.pitch;
+        }
         self.target != before
     }
 
-    /// Apply the 3D part of a [`CameraChange`]: switching 3D on or off
-    /// eases like [`Self::toggle`] toward the given heading and pitch;
-    /// in 3D, heading and pitch alone apply at once. On the flat map
-    /// they are ignored. Returns whether anything changed.
+    /// Ease the heading to the nearest north. Returns whether the
+    /// target moved.
+    pub(super) fn face_north(&mut self) -> bool {
+        let before = self.target.heading;
+        self.target.heading = (before / 360.0).round() * 360.0;
+        self.target.heading != before
+    }
+
+    /// Apply the heading, pitch and 3D part of a [`CameraChange`]:
+    /// switching 3D on or off eases like [`Self::toggle`] toward the
+    /// given heading and pitch; otherwise heading applies at once, and
+    /// pitch too in 3D. Returns whether anything changed.
     pub(super) fn set(&mut self, change: &CameraChange) -> bool {
         let want = change.view3d.unwrap_or(self.steering());
         match (self.steering(), want) {
@@ -153,31 +173,27 @@ impl Orbit {
                 true
             }
             (true, false) => {
-                self.leave();
+                self.leave(change.heading);
                 true
             }
-            (true, true) => {
+            (steering, _) => {
                 let before = (self.now, self.target);
                 if let Some(h) = change.heading {
                     self.now.heading = near_heading(self.now.heading, h);
                     self.target.heading = self.now.heading;
                 }
-                if let Some(p) = change.pitch {
+                if steering && let Some(p) = change.pitch {
                     self.now.pitch = p.clamp(MIN_PITCH, MAX_PITCH);
                     self.target.pitch = self.now.pitch;
                     self.kept_pitch = self.now.pitch;
                 }
                 (self.now, self.target) != before
             }
-            (false, false) => false,
         }
     }
 
     /// Ease toward the target by `dt` seconds.
     pub(super) fn step(&mut self, dt: f64) {
-        if !self.on {
-            return;
-        }
         let k = 1.0 - (-dt / EASE).exp();
         self.now.heading += (self.target.heading - self.now.heading) * k;
         self.now.pitch += (self.target.pitch - self.now.pitch) * k;
@@ -186,10 +202,8 @@ impl Orbit {
         {
             self.now = self.target;
             if self.leaving {
-                *self = Orbit {
-                    kept_pitch: self.kept_pitch,
-                    ..Orbit::new()
-                };
+                self.on = false;
+                self.leaving = false;
             }
         }
     }

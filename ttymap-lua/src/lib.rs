@@ -682,6 +682,7 @@ mod tests {
             rows: 12,
             center: ttymap_engine::geo::LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
+            heading: 0.0,
             view3d: None,
             credits: None,
         };
@@ -1059,7 +1060,7 @@ mod tests {
                 "h, Left Pan left",
                 "gg Zoom to world",
                 "Drag / Scroll Pan / zoom (mouse)",
-                "Right / C-Left drag Turn / tilt (3D, mouse)",
+                "Right / C-Left drag Turn, and tilt in 3D (mouse)",
             ]
         );
         assert_eq!(lines[11], "ttymap v9.9");
@@ -1086,6 +1087,7 @@ mod tests {
             rows: 12,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
+            heading: 0.0,
             view3d: None,
             credits: None,
         };

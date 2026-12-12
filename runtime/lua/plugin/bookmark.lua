@@ -7,8 +7,8 @@
 --
 -- On-disk shape: one storage key `"data"` under namespace
 -- `"bookmark"` holding `{ [name] = { lon, lat, zoom, mode, heading,
--- pitch, desc } }`: the fields of `ttymap.map:camera()` (heading and
--- pitch only in 3D) plus a description. Bookmarks saved by 0.5.0 have
+-- pitch, desc } }`: the fields of `ttymap.map:camera()` (pitch only
+-- in 3D) plus a description. Bookmarks saved by 0.5.0 have
 -- no mode, heading or pitch; flying there keeps the current ones. A
 -- single key (rather than one file per bookmark) sidesteps the lack
 -- of a key-enumeration API on `Store`.
@@ -115,10 +115,10 @@ end
 ------------------------------------------------------------
 local function start_add()
     local cam = ttymap.map:camera()
-    local place = { lon = cam.lon, lat = cam.lat, zoom = cam.zoom, mode = cam.mode }
-    if cam.mode == "3d" then
-        place.heading, place.pitch = cam.heading, cam.pitch
-    end
+    local place = {
+        lon = cam.lon, lat = cam.lat, zoom = cam.zoom, mode = cam.mode, heading = cam.heading,
+    }
+    if cam.mode == "3d" then place.pitch = cam.pitch end
     input = {
         text = string.format("%.3f, %.3f", cam.lat, cam.lon),
         fresh = true,

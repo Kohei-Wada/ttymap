@@ -35,12 +35,13 @@ Map keys (rebind them in `init.lua`, see [configuration.md](configuration.md#key
 | `gg` | Zoom out to the whole world |
 | `0` | Back to the start position |
 | `3` | Enter or leave the 3D view (buildings at their heights) |
-| `<` / `>` | Turn the 3D camera |
+| `<` / `>` | Turn the map, flat or 3D |
+| `n` | Turn back to north up |
 | `(` / `)` | Pitch the 3D camera up, toward the horizon / down, toward straight down |
 | `\` | Hide or show the windows |
 | `q` | Quit |
 | mouse drag / scroll | Pan / zoom |
-| right drag or Ctrl + left drag | Turn / tilt the 3D camera |
+| right drag or Ctrl + left drag | Turn the map; in 3D also tilt it |
 
 Keys from the bundled plugins (see [plugins.md](plugins.md)):
 
@@ -61,7 +62,7 @@ ttymap snap --lat 35.68 --lon 139.76 --zoom 12               # → stdout
 ttymap snap --lat 35.68 --lon 139.76 --zoom 12 -o tokyo.ans  # → file
 ```
 
-`snap` emits raw xterm-256 ANSI; `cat` the file in any compatible terminal or pipe to `less -R`.
+`--heading DEG` turns the flat map to face DEG degrees clockwise from north; `--3d HEADING,PITCH` draws in 3D. `snap` emits raw xterm-256 ANSI; `cat` the file in any compatible terminal or pipe to `less -R`.
 
 `snap` waits until the tiles in view have loaded or `--timeout-ms` (default 10000) runs out. It always writes the frame it drew, but exits 1 when that frame is incomplete: a map tile in view, or with `--3d` and terrain on an elevation tile, had not loaded because its fetch failed after retries or the timeout ran out. stderr then lists the missing tiles and the last fetch error. A tile the source does not have (HTTP 404) is drawn empty and does not count. Tiles in the disk cache need no network, so `snap` of a cached view succeeds offline.
 

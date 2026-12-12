@@ -189,6 +189,7 @@ pub fn install(
             zoom: 0.0,
             width: 0,
             height: 0,
+            heading: 0.0,
             view3d: None,
         },
         mode_3d: false,

@@ -635,6 +635,7 @@ mod tests {
             rows: 24,
             center: app.map_state.center(),
             zoom: 3.0,
+            heading: 0.0,
             view3d: None,
             credits: None,
         });

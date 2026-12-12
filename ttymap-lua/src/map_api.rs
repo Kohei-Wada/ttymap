@@ -71,6 +71,8 @@ pub struct MapApi<'a> {
     /// Zoom level baked into the rendered frame, same caveat as
     /// `frame_center`.
     frame_zoom: f64,
+    /// Heading of the rendered frame, same caveat.
+    frame_heading: f64,
     /// The 3D camera the frame was drawn from, same caveat.
     frame_view3d: Option<View3d>,
     /// Credit for data in the frame besides the map tiles, same caveat.
@@ -116,10 +118,10 @@ impl<'a> MapApi<'a> {
         overlay_sink: &'a mut Overlays,
         show_ui: bool,
     ) -> Self {
-        let proj = frame
-            .view3d
-            .is_none()
-            .then(|| MapProjection::new(frame.center, frame.zoom, frame.cols, frame.rows));
+        let proj = frame.view3d.is_none().then(|| {
+            MapProjection::new(frame.center, frame.zoom, frame.cols, frame.rows)
+                .with_heading(frame.heading)
+        });
         Self {
             buf,
             map_area,
@@ -127,6 +129,7 @@ impl<'a> MapApi<'a> {
             theme,
             frame_center: frame.center,
             frame_zoom: frame.zoom,
+            frame_heading: frame.heading,
             frame_view3d: frame.view3d,
             frame_credits: frame.credits.clone(),
             cursor,
@@ -154,6 +157,7 @@ impl<'a> MapApi<'a> {
             theme,
             frame_center: LonLat { lon: 0.0, lat: 0.0 },
             frame_zoom: 0.0,
+            frame_heading: 0.0,
             frame_view3d: None,
             frame_credits: None,
             cursor: None,
@@ -174,6 +178,11 @@ impl<'a> MapApi<'a> {
     /// Zoom level baked into the rendered map snapshot.
     pub fn zoom(&self) -> f64 {
         self.frame_zoom
+    }
+
+    /// Heading of the rendered map snapshot, flat or 3D.
+    pub fn heading(&self) -> f64 {
+        self.frame_heading
     }
 
     /// The 3D camera of the rendered map snapshot; `None` when flat.
@@ -528,6 +537,7 @@ mod tests {
             rows: area_h,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
+            heading: 0.0,
             view3d: None,
             credits: None,
         };
@@ -772,6 +782,41 @@ mod tests {
             .map(|y| text_at_row(&buf, area, y))
             .collect();
         assert_eq!(drawn.trim(), "XAB");
+    }
+
+    /// On a turned flat map, `project` and `cursor` agree, and a point
+    /// in the direction the map faces draws above the center.
+    #[test]
+    fn project_and_cursor_follow_a_turned_map() {
+        let (_, area, mut frame, theme) = fixture(60, 20);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 25));
+        let area = Rect::new(5, 3, area.width, area.height);
+        frame.center = LonLat {
+            lon: 139.76,
+            lat: 35.68,
+        };
+        frame.zoom = 12.0;
+        for heading in [0.0, 30.0, 90.0, 200.0] {
+            frame.heading = heading;
+            let mut sink = Overlays::default();
+            let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+            for col in area.x..area.right() {
+                for row in area.y..area.bottom() {
+                    let ll = api.cursor_ll((col, row)).expect("on the map");
+                    assert_eq!(api.project(ll), Some((col, row)), "{heading} {col},{row}");
+                }
+            }
+            let (s, c) = heading.to_radians().sin_cos();
+            let ahead = LonLat {
+                lon: frame.center.lon + 0.01 * s / frame.center.lat.to_radians().cos(),
+                lat: frame.center.lat + 0.01 * c,
+            };
+            let (col, row) = api.project(ahead).expect("on screen");
+            assert!(
+                (i32::from(col) - 35).abs() <= 1 && row < 13,
+                "{heading}: {col},{row}"
+            );
+        }
     }
 
     #[test]

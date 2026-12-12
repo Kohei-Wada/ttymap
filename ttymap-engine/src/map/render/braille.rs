@@ -211,6 +211,7 @@ impl BrailleBuffer {
             rows: rows as u16,
             center: crate::geo::LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
+            heading: 0.0,
             view3d: None,
             credits: None,
         }

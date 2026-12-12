@@ -9,8 +9,9 @@ use rstar::AABB;
 
 use super::frame::MapFrame;
 use super::renderer::{LayerData, Renderer, TileData};
-use super::view::{VisibleTile, visible_tiles};
+use super::view::{VisibleTile, misses, visible_tiles};
 use super::view3d::View3dRenderer;
+use crate::geo::ScreenTurn;
 use crate::map::Viewport;
 use crate::map::styler::Styler;
 use crate::map::tile::decode::TileLayer;
@@ -140,8 +141,9 @@ impl RenderPipeline {
         }
         let z = crate::geo::base_zoom(vp.zoom);
         self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
+        let turn = self.turn_for(vp);
         let visible = self.visible_tiles_for(vp);
-        let tile_data = self.collect_tile_data(&visible, vp.zoom);
+        let tile_data = self.collect_tile_data(&visible, vp.zoom, turn.as_ref());
         self.gaps = Gaps::from_sets(
             visible
                 .iter()
@@ -151,10 +153,11 @@ impl RenderPipeline {
             HashSet::new(),
         );
         self.renderer
-            .draw(&tile_data, vp.zoom, vp.center, &overlays.lines)
+            .draw(&tile_data, vp.zoom, vp.center, &overlays.lines, turn)
             .map(|mut f| {
                 f.center = vp.center;
                 f.zoom = vp.zoom;
+                f.heading = vp.heading;
                 f
             })
     }
@@ -195,6 +198,8 @@ impl RenderPipeline {
     ///    looking (not just near the center).
     /// 3. **Every visible tile's parent at z-1** (deduped because
     ///    adjacent tiles share a parent), so zoom-out is also warm.
+    ///
+    /// The visible tiles are those of the turned map, as drawn.
     pub fn prefetch(&mut self, vp: &Viewport) {
         if vp.view3d.is_some() {
             return;
@@ -306,6 +311,17 @@ impl RenderPipeline {
             vp.zoom,
             self.renderer.width(),
             self.renderer.height(),
+            self.turn_for(vp).as_ref(),
+        )
+    }
+
+    /// How the flat map is turned on the renderer's canvas; `None`
+    /// north up.
+    fn turn_for(&self, vp: &Viewport) -> Option<ScreenTurn> {
+        ScreenTurn::new(
+            vp.heading,
+            self.renderer.width() as f64,
+            self.renderer.height() as f64,
         )
     }
 
@@ -314,10 +330,23 @@ impl RenderPipeline {
     ///
     /// At z0–z3 the maritime overlay's `boundary` features join the
     /// tile's own, as a second `boundary` layer right after it.
-    fn collect_tile_data(&mut self, visible: &[VisibleTile], zoom: f64) -> Vec<TileData> {
+    fn collect_tile_data(
+        &mut self,
+        visible: &[VisibleTile],
+        zoom: f64,
+        turn: Option<&ScreenTurn>,
+    ) -> Vec<TileData> {
         let draw_order = self.renderer.draw_order(zoom);
-        let width = self.renderer.width();
-        let height = self.renderer.height();
+        let (width, height) = (self.renderer.width(), self.renderer.height());
+        let (w, h) = (width as f64, height as f64);
+        // The north-up box the canvas covers, turned or not.
+        let (reach_w, reach_h) = turn.map_or((w / 2.0, h / 2.0), |t| t.reach());
+        let bounds = [
+            w / 2.0 - reach_w,
+            h / 2.0 - reach_h,
+            w / 2.0 + reach_w,
+            h / 2.0 + reach_h,
+        ];
         let mut result = Vec::new();
 
         if visible.iter().any(|v| v.z <= maritime::MAX_Z) {
@@ -355,7 +384,17 @@ impl RenderPipeline {
                     .enumerate()
                     .filter_map(|(i, l)| Some((i == 0, l?)))
                 {
-                    let features = query(tile_layer, vis, width, height);
+                    let mut features = query(tile_layer, vis, bounds);
+                    if let Some(turn) = turn {
+                        // The box's corners lie off the turned screen.
+                        let k = vis.size / tile_layer.extent as f64;
+                        features.retain(|f| {
+                            let x = |t: f64| vis.pos_x + t * k;
+                            let y = |t: f64| vis.pos_y + t * k;
+                            let bbox = [x(f.min_x), y(f.min_y), x(f.max_x), y(f.max_y)];
+                            !misses(turn, bbox, width, height)
+                        });
+                    }
                     if !features.is_empty() {
                         // Maritime features belong to another tile than
                         // `decoded`, so its memo can't hold them.
@@ -381,15 +420,13 @@ impl RenderPipeline {
     }
 }
 
-/// Features of `layer` intersecting the canvas.
-fn query(layer: &TileLayer, vis: &VisibleTile, width: usize, height: usize) -> Vec<Feature> {
+/// Features of `layer` intersecting `[x0, y0, x1, y1]` on the north-up
+/// canvas.
+fn query(layer: &TileLayer, vis: &VisibleTile, [x0, y0, x1, y1]: [f64; 4]) -> Vec<Feature> {
     let scale = layer.extent as f64 / vis.size;
     let envelope = AABB::from_corners(
-        [-vis.pos_x * scale, -vis.pos_y * scale],
-        [
-            (width as f64 - vis.pos_x) * scale,
-            (height as f64 - vis.pos_y) * scale,
-        ],
+        [(x0 - vis.pos_x) * scale, (y0 - vis.pos_y) * scale],
+        [(x1 - vis.pos_x) * scale, (y1 - vis.pos_y) * scale],
     );
     layer
         .tree
@@ -434,6 +471,7 @@ mod tests {
             zoom: 15.5,
             width: 200,
             height: 120,
+            heading: 0.0,
             view3d,
         }
     }
@@ -559,6 +597,58 @@ mod tests {
         let b = pipeline.render(&vp, &raised).expect("frame").to_ansi();
         assert!(a.contains("38;5;201m"));
         assert_eq!(a, b);
+    }
+
+    /// Facing north after whole turns draws the golden frame. A half
+    /// turn draws the same ground upside down: about as many dots, in
+    /// other cells.
+    #[test]
+    fn the_flat_map_turns_about_its_center() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let (tx, rx) = mpsc::channel();
+        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+            .unwrap();
+        pipeline.poll_tiles();
+        let at = |pipeline: &mut RenderPipeline, heading: f64| {
+            let vp = Viewport {
+                heading,
+                ..shinjuku(None)
+            };
+            pipeline.render(&vp, &Default::default()).expect("frame")
+        };
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/golden/shinjuku-flat.txt"
+        );
+        let want = std::fs::read_to_string(path).expect("golden");
+        for heading in [360.0, -720.0] {
+            let f = at(&mut pipeline, heading);
+            assert!(f.to_ansi() == want, "{heading}");
+            assert_eq!(f.heading, heading);
+        }
+
+        pipeline.set_labels_visible(false);
+        let dots = |f: &MapFrame| -> u32 {
+            f.cells
+                .iter()
+                .filter(|c| ('\u{2800}'..='\u{28ff}').contains(&c.ch))
+                .map(|c| (c.ch as u32 - 0x2800).count_ones())
+                .sum()
+        };
+        let north = at(&mut pipeline, 0.0);
+        let south = at(&mut pipeline, 180.0);
+        let (n, s) = (dots(&north), dots(&south));
+        assert!(n > 1000, "{n}");
+        assert!((f64::from(s) / f64::from(n) - 1.0).abs() < 0.05, "{n} {s}");
+        assert!(north.to_ansi() != south.to_ansi());
+        assert_eq!(south.heading, 180.0);
     }
 
     /// The flat map is drawn as the golden frame says, also after a 3D

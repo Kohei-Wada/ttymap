@@ -89,6 +89,19 @@ fn in_3d_heading_takes_the_short_way_and_pitch_glides() {
 }
 
 #[test]
+fn on_the_flat_map_heading_glides_and_pitch_stays() {
+    run(r#"
+        cam.heading = 350
+        anim.fly_to({ heading = 10, pitch = 60 }, { duration = 0.2 })
+        ticks(1)
+        near(cam.heading, 0)
+        ticks(1)
+        near(cam.heading, 10)
+        for _, s in ipairs(sent) do assert(s.pitch == nil) end
+        "#);
+}
+
+#[test]
 fn a_mode_switch_is_sent_once_and_eases_on_its_own() {
     run(r#"
         anim.fly_to({ lon = 1, mode = "3d", heading = 90, pitch = 50 }, { duration = 0.2 })

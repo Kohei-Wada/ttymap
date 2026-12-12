@@ -5,8 +5,8 @@ use super::camera::{Orbit, View3d, stand_back};
 use crate::geo::{self, LonLat};
 
 /// Snapshot of the visible map region handed to the render pipeline:
-/// where the camera is pointing (`center`, `zoom`) and the canvas
-/// dimensions that frame it. Produced by [`MapState::viewport`] and
+/// where the camera is pointing (`center`, `zoom`, `heading`) and the
+/// canvas dimensions that frame it. Produced by [`MapState::viewport`] and
 /// wrapped in `RenderTask::Draw` for the render thread to consume.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Viewport {
@@ -14,12 +14,15 @@ pub struct Viewport {
     pub zoom: f64,
     pub width: usize,
     pub height: usize,
+    /// Degrees clockwise from north the top of the flat map faces. In
+    /// 3D the heading of `view3d` is drawn.
+    pub heading: f64,
     pub view3d: Option<View3d>,
 }
 
 const HEADING_STEP: f64 = 5.0;
 const PITCH_STEP: f64 = 3.0;
-/// Degrees a drag across the whole map turns the 3D camera.
+/// Degrees a drag across the whole map turns the camera.
 const TURN_PER_WIDTH: f64 = 360.0;
 /// Degrees a drag down the whole map tilts it.
 const TILT_PER_HEIGHT: f64 = 90.0;
@@ -95,6 +98,7 @@ impl MapState {
         match action {
             MapAction::Toggle3d => self.orbit.toggle(),
             MapAction::Rotate(dir) => self.orbit.turn(f64::from(*dir) * HEADING_STEP, 0.0),
+            MapAction::FaceNorth => self.orbit.face_north(),
             // Up, toward the horizon, lowers the engine's pitch.
             MapAction::Pitch(dir) => self.orbit.turn(0.0, -f64::from(*dir) * PITCH_STEP),
             MapAction::Drag {
@@ -109,6 +113,15 @@ impl MapState {
                     -f64::from(*dx) * TURN_PER_WIDTH / cols,
                     f64::from(*dy) * TILT_PER_HEIGHT / rows,
                 )
+            }
+            MapAction::Drag {
+                dx,
+                secondary: true,
+                ..
+            } if self.orbit.view().is_none() => {
+                let cols = self.width as f64 / 2.0;
+                self.orbit
+                    .turn(-f64::from(*dx) * TURN_PER_WIDTH / cols, 0.0)
             }
             MapAction::SetCamera(change) => {
                 let turned = self.orbit.set(change);
@@ -157,10 +170,9 @@ impl MapState {
 
     /// Turn a (right, up) screen direction into (east, north).
     fn to_world(&self, right: f64, up: f64) -> (f64, f64) {
-        let Some(view) = self.orbit.view() else {
+        let Some((s, c)) = geo::heading_sin_cos(self.orbit.heading()) else {
             return (right, up);
         };
-        let (s, c) = view.heading.to_radians().sin_cos();
         (right * c + up * s, up * c - right * s)
     }
 
@@ -193,6 +205,7 @@ impl MapState {
             MapAction::Jump(loc) => self.jump_to(*loc),
             MapAction::Toggle3d
             | MapAction::Rotate(_)
+            | MapAction::FaceNorth
             | MapAction::Pitch(_)
             | MapAction::SetCamera(_) => {
                 unreachable!("handled by process_action")
@@ -220,12 +233,13 @@ impl MapState {
             zoom: self.zoom,
             width: self.width,
             height: self.height,
+            heading: self.orbit.heading(),
             view3d: self.orbit.view(),
         }
     }
 
     fn pan(&mut self, step: f64, dlon: f64, dlat: f64) {
-        let (dlon, dlat) = if self.orbit.view().is_some() {
+        let (dlon, dlat) = if geo::heading_sin_cos(self.orbit.heading()).is_some() {
             // Turn on the ground, where a degree of longitude is cos(lat) short.
             let k = self.center.lat.to_radians().cos();
             let (east, north) = self.to_world(dlon * k, dlat);
@@ -390,8 +404,6 @@ mod tests {
             pitch: Some(50.0),
             ..CameraChange::default()
         });
-        assert!(!map.process_action(&aim));
-        assert_eq!(map.view3d(), None);
         map.process_action(&MapAction::Toggle3d);
         map.step(1.0);
         assert!(map.process_action(&aim));
@@ -536,13 +548,98 @@ mod tests {
     }
 
     #[test]
-    fn rotate_and_pitch_are_ignored_on_the_flat_map() {
+    fn rotate_turns_the_flat_map_and_pitch_does_nothing() {
         let mut map = default_core();
-        assert!(!map.process_action(&MapAction::Rotate(1)));
         assert!(!map.process_action(&MapAction::Pitch(1)));
-        assert!(map.view3d().is_none());
         assert!(!map.easing());
-        assert_eq!(map.viewport().view3d, None);
+        assert!(map.process_action(&MapAction::Rotate(1)));
+        assert!(map.easing());
+        map.step(0.02);
+        let mid = map.viewport().heading;
+        assert!(mid > 0.0 && mid < 5.0, "{mid}");
+        map.step(1.0);
+        assert!(!map.easing());
+        let vp = map.viewport();
+        assert_eq!((vp.heading, vp.view3d), (5.0, None));
+    }
+
+    #[test]
+    fn set_camera_turns_the_flat_map_at_once() {
+        let mut map = default_core();
+        let aim = MapAction::SetCamera(CameraChange {
+            heading: Some(350.0),
+            pitch: Some(50.0),
+            ..CameraChange::default()
+        });
+        assert!(map.process_action(&aim));
+        assert!(!map.easing());
+        let vp = map.viewport();
+        assert_eq!((vp.heading, vp.view3d), (-10.0, None));
+        assert!(!map.process_action(&aim));
+        // The pitch was not kept for 3D either.
+        map.process_action(&MapAction::Toggle3d);
+        map.step(1.0);
+        assert_eq!(view(&map).pitch, 35.0);
+    }
+
+    #[test]
+    fn north_up_eases_to_the_nearest_north() {
+        let mut map = default_core();
+        assert!(!map.process_action(&MapAction::FaceNorth));
+        press(&mut map, MapAction::Rotate(1), 40);
+        map.step(1.0);
+        assert!(map.process_action(&MapAction::FaceNorth));
+        assert!(map.easing());
+        map.step(1.0);
+        assert_eq!(map.viewport().heading, 360.0);
+        map.process_action(&MapAction::Toggle3d);
+        press(&mut map, MapAction::Rotate(-1), 3);
+        map.step(1.0);
+        assert!(map.process_action(&MapAction::FaceNorth));
+        map.step(1.0);
+        assert_eq!(view(&map).heading, 360.0);
+    }
+
+    #[test]
+    fn the_flat_map_pans_along_its_heading() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Rotate(1));
+        press(&mut map, MapAction::Rotate(1), 17);
+        map.step(1.0);
+        assert_eq!(map.viewport().heading, 90.0);
+        let before = map.center;
+        // East is up: k pans east, dragging the map down pulls it west.
+        assert!(map.process_action(&MapAction::PanUp));
+        assert!(map.center.lon > before.lon);
+        assert!((map.center.lat - before.lat).abs() < 1e-9);
+        let before = map.center;
+        map.process_action(&pan(0, 3));
+        assert!(map.center.lon > before.lon);
+        assert!((map.center.lat - before.lat).abs() < 1e-9);
+    }
+
+    #[test]
+    fn wheel_zooms_toward_the_pointer_on_a_turned_map() {
+        let zoom_at = |heading: f64| {
+            let mut map = default_core();
+            map.process_action(&MapAction::SetCamera(CameraChange {
+                heading: Some(heading),
+                ..CameraChange::default()
+            }));
+            let before = map.center;
+            // The pointer right of the center.
+            map.process_action(&MapAction::ZoomAt {
+                anchor_dx: 30.0,
+                anchor_dy: 0.0,
+                dir: 1,
+            });
+            (map.center.lon - before.lon, map.center.lat - before.lat)
+        };
+        let (east, north) = zoom_at(0.0);
+        assert!(east > 0.0 && north == 0.0);
+        // Facing west, the right of the screen is north.
+        let (east, north) = zoom_at(270.0);
+        assert!(north > 0.0 && east.abs() < 1e-9, "{east} {north}");
     }
 
     #[test]
@@ -587,12 +684,16 @@ mod tests {
     }
 
     #[test]
-    fn secondary_drag_pans_the_flat_map() {
+    fn secondary_drag_turns_the_flat_map() {
         let mut map = default_core();
         let before = map.center;
-        assert!(map.process_action(&turn(-10, 0)));
-        assert!(map.center.lon > before.lon);
-        assert_eq!(map.viewport().view3d, None);
+        assert!(map.process_action(&turn(-2, 5)));
+        map.step(1.0);
+        assert_eq!(map.center, before);
+        let vp = map.viewport();
+        assert!((vp.heading - 9.0).abs() < 1e-9, "{vp:?}");
+        assert_eq!(vp.view3d, None);
+        assert!(!map.process_action(&turn(0, 5)));
     }
 
     #[test]
@@ -612,8 +713,39 @@ mod tests {
         assert_eq!(map.viewport().view3d, None);
     }
 
+    /// One heading for both: entering 3D from a turned flat map keeps
+    /// it, and leaving eases only the pitch back to straight down.
     #[test]
-    fn leaving_turns_to_the_nearest_north() {
+    fn entering_and_leaving_3d_keep_the_heading() {
+        let mut map = default_core();
+        press(&mut map, MapAction::Rotate(1), 8);
+        map.step(1.0);
+        assert_eq!(map.viewport().heading, 40.0);
+        map.process_action(&MapAction::Toggle3d);
+        while map.easing() {
+            assert_eq!(view(&map).heading, 40.0);
+            map.step(0.01);
+        }
+        assert_eq!(
+            view(&map),
+            View3d {
+                heading: 40.0,
+                pitch: 35.0
+            }
+        );
+        map.process_action(&MapAction::Toggle3d);
+        while map.view3d().is_some() {
+            assert_eq!(view(&map).heading, 40.0);
+            map.step(0.01);
+        }
+        assert_eq!(
+            (map.viewport().heading, map.viewport().view3d),
+            (40.0, None)
+        );
+    }
+
+    #[test]
+    fn leaving_keeps_the_heading() {
         let mut map = default_core();
         map.process_action(&MapAction::Toggle3d);
         press(&mut map, MapAction::Rotate(1), 40);
@@ -624,12 +756,13 @@ mod tests {
             v = view(&map);
             map.step(0.01);
         }
-        assert!((v.heading - 360.0).abs() < 0.5, "{v:?}");
+        assert!((v.heading - 200.0).abs() < 0.5, "{v:?}");
         assert!((v.pitch - 90.0).abs() < 0.5, "{v:?}");
+        assert_eq!(map.viewport().heading, 200.0);
     }
 
     #[test]
-    fn reentering_after_leaving_starts_straight_down_facing_north() {
+    fn reentering_after_leaving_starts_straight_down_at_the_heading() {
         let mut map = default_core();
         map.process_action(&MapAction::Toggle3d);
         press(&mut map, MapAction::Rotate(1), 40);
@@ -641,7 +774,7 @@ mod tests {
         assert_eq!(
             view(&map),
             View3d {
-                heading: 0.0,
+                heading: 200.0,
                 pitch: 90.0
             }
         );

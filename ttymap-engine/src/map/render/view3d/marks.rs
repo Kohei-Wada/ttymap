@@ -190,6 +190,7 @@ mod tests {
             zoom: 15.5,
             width: W,
             height: H,
+            heading: 0.0,
             view3d: None,
         };
         let z = tile_zoom(vp.zoom, W);
