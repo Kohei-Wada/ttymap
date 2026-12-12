@@ -25,19 +25,21 @@ pub(super) fn project<'a>(
     cam: &Camera,
     scenes: &'a [(Arc<Scene>, Placement)],
     zoom: f64,
+    lift: &dyn Fn(usize, [f32; 2]) -> f32,
 ) -> Vec<Projected<'a>> {
     let mut out = Vec::new();
-    for (scene, place) in scenes {
+    for (si, (scene, place)) in scenes.iter().enumerate() {
         for label in &scene.labels {
             if zoom < label.min_zoom {
                 continue;
             }
             let [x, y] = place.ground(cam, label.p);
-            let depth = cam.depth(y, 0.0);
+            let z = lift(si, label.p);
+            let depth = cam.depth(y, z);
             if depth < cam.dist * NEAR || depth > cam.dist * LABEL_FAR {
                 continue;
             }
-            let (sx, sy) = cam.screen(x, y, 0.0, depth);
+            let (sx, sy) = cam.screen(x, y, z, depth);
             if sx >= 0.0 && sy >= 0.0 && sx < cam.w && sy < cam.h {
                 out.push(Projected {
                     label,

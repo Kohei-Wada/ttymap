@@ -683,6 +683,7 @@ mod tests {
             center: ttymap_engine::geo::LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
             view3d: None,
+            credits: None,
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
         let mut sink = ttymap_engine::map::render::overlay::Overlays::default();
@@ -1086,6 +1087,7 @@ mod tests {
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
             view3d: None,
+            credits: None,
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
         let mut sink = ttymap_engine::map::render::overlay::Overlays::default();

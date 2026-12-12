@@ -294,7 +294,9 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 (`make_map_table` in `ttymap-lua/src/api/map.rs`) over the host-side
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
 `polyline`, `arc` (great-circle line between two coords), `camera`,
-`area_width`, `cursor`, `project`. Each `on_tick`
+`area_width`, `cursor`, `project`, `credits` (credit for data the frame
+draws besides the map tiles, today the 3D terrain's elevation, or nil;
+the bundled `attribution` plugin appends it). Each `on_tick`
 callback receives this table. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
 else is under them.

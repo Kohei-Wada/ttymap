@@ -59,14 +59,28 @@ impl RenderPipeline {
                 self.scenes_from = Some(generation);
             }
             let started = std::time::Instant::now();
-            let cache = &mut self.tile_cache;
-            let frame = self
-                .view3d
-                .draw(vp, view, &self.renderer, overlays, |key, f| {
-                    if let Some(t) = cache.get_tile(key.z, key.x, key.y) {
+            let center = crate::geo::ll2tile(vp.center.lon, vp.center.lat, z);
+            let cache = std::cell::RefCell::new(&mut self.tile_cache);
+            let terrain = cache.borrow().has_dem();
+            let mut grid = |key: &TileKey| {
+                let mut cache = cache.borrow_mut();
+                super::view3d::terrain::grid(key, cache.dem_mut()?, (center.x, center.y))
+            };
+            let mut frame = self.view3d.draw(
+                vp,
+                view,
+                &self.renderer,
+                overlays,
+                |key, f| {
+                    if let Some(t) = cache.borrow_mut().get_tile(key.z, key.x, key.y) {
                         f(t);
                     }
-                });
+                },
+                terrain.then_some(&mut grid as super::view3d::GridSource<'_>),
+            );
+            if terrain {
+                frame.credits = Some(crate::map::terrain::source::ATTRIBUTION.to_string());
+            }
             log::debug!("3d frame: {:?}", started.elapsed());
             return Some(frame);
         }

@@ -32,6 +32,14 @@ pub struct ColorPalette {
     pub building: u8,
     /// Buildings over 90 m in the 3D view.
     pub building_tall: u8,
+    // 3D terrain: slope dots by elevation, from the sea up to the snow
+    // line at 3500 m, and the outline of big ridges.
+    pub terrain_low: u8,
+    pub terrain_mid: u8,
+    pub terrain_high: u8,
+    pub terrain_rock: u8,
+    pub terrain_snow: u8,
+    pub terrain_ridge: u8,
     pub aeroway: u8,
     // roads
     pub road_motorway: u8,
@@ -149,6 +157,12 @@ pub const DARK: ColorPalette = ColorPalette {
     landuse_overlay: 188,      // #d8e8c8
     building: 103,             // #99b
     building_tall: 67,         // #5f87af
+    terrain_low: 65,           // #5f875f
+    terrain_mid: 137,          // #af875f
+    terrain_high: 95,          // #875f5f
+    terrain_rock: 145,         // #afafaf
+    terrain_snow: 231,         // #fff
+    terrain_ridge: 250,        // #bcbcbc
     aeroway: 255,              // #f0ede9
     road_motorway: 222,        // #fc8
     road_trunk_primary: 229,   // #fea
@@ -199,6 +213,12 @@ pub const BRIGHT: ColorPalette = ColorPalette {
     landuse_overlay: 151,      // sage (#afd7af)
     building: 249,             // light gray (#b2b2b2)
     building_tall: 25,         // dark blue (#005faf)
+    terrain_low: 65,           // #5f875f
+    terrain_mid: 94,           // #875f00
+    terrain_high: 95,          // #875f5f
+    terrain_rock: 102,         // #878787
+    terrain_snow: 67,          // #5f87af
+    terrain_ridge: 250,        // #bcbcbc
     aeroway: 250,              // silver (#bcbcbc)
     road_motorway: 166,        // dark orange (#d75f00)
     road_trunk_primary: 166, // dark orange — matches motorway in bright (was 130 brown, never visible)

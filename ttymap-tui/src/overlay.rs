@@ -133,7 +133,10 @@ mod tests {
         // wasteful idle-redraw loop.
         for _ in 0..2 {
             throttle.frame_sink();
-            assert!(!throttle.should_redraw(), "later empty ticks must not redraw");
+            assert!(
+                !throttle.should_redraw(),
+                "later empty ticks must not redraw"
+            );
         }
     }
 

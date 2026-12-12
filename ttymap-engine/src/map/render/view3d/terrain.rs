@@ -1,0 +1,521 @@
+//! Terrain for the 3D view: each tile's ground is a grid raised to its
+//! real elevation (AWS Terrain Tiles), rasterized into a depth buffer
+//! that hides what lies behind a ridge. Slopes turned away from the
+//! light get dots colored by elevation, and big ridges an outline.
+//! Where the terrain in sight is flat or the camera is close, the dots
+//! thin out so a city reads as it does on flat ground.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::camera::{Camera, NEAR, Placement};
+use super::scene::{Ground, Scene};
+use crate::map::terrain::dem::{DemTile, TILE};
+use crate::map::terrain::source::{DemCache, Lookup};
+use crate::map::tile::TileKey;
+use crate::theme::ColorPalette;
+use crate::theme::palette::mix;
+
+/// Grid cells across a tile. The DEM is read at the tile's zoom − 3, so
+/// one cell is one DEM pixel.
+pub(crate) const N: usize = 32;
+/// Inverse-depth jump a ridge outline needs.
+const RIDGE: f32 = 0.15;
+/// Ridge outlines shorter than this many braille dots are dropped.
+const RIDGE_MIN_LEN: usize = 16;
+/// Metres per ramp color.
+const RAMP_STEP: u16 = 100;
+/// Where the ramp turns to snow; lit ground above it gets sparse dots too.
+const SNOW: u16 = 3500;
+/// Light from the north-west, 45 degrees up, fixed to the world.
+const LIGHT: [f32; 3] = [-0.5, 0.5, std::f32::consts::FRAC_1_SQRT_2];
+/// Lighting of flat ground, 0 dark to 255 lit.
+pub(super) const FLAT: u8 = 180;
+/// Dither density, in eighths, of a slope lit less than each bound.
+const DOTS: [(u8, u8); 3] = [(77, 3), (128, 2), (166, 1)];
+/// Land cover cells across a tile.
+const COVER: usize = 64;
+
+/// Relief in sight, in metres, from which the dots start to show and at
+/// which all of them do, with the camera close (buildings stand) and far.
+const RELIEF_CLOSE: (f32, f32) = (900.0, 1800.0);
+const RELIEF_FAR: (f32, f32) = (250.0, 800.0);
+/// Camera distances, in metres, between close and far.
+const DIST: (f32, f32) = (6000.0, 20000.0);
+
+/// How much of the slope dots and ridge outlines to keep, 0 to 1.
+/// `relief` is the span of elevation in sight and `dist` the camera's
+/// distance from the map center, both in metres. Close up, a city's
+/// hills stay a hint and only mountains keep their dots; from afar,
+/// hills show too.
+pub(super) fn quiet(relief: f32, dist: f32) -> f32 {
+    let t = smooth(dist, DIST);
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    smooth(
+        relief,
+        (
+            lerp(RELIEF_CLOSE.0, RELIEF_FAR.0),
+            lerp(RELIEF_CLOSE.1, RELIEF_FAR.1),
+        ),
+    )
+}
+
+fn smooth(x: f32, (lo, hi): (f32, f32)) -> f32 {
+    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Elevations in metres at the (N+1)² corners of an N×N grid over a tile.
+pub(crate) struct Grid {
+    pub(super) h: Vec<f32>,
+    pub(super) lo: f32,
+    pub(super) hi: f32,
+}
+
+impl Grid {
+    #[cfg(test)]
+    pub(crate) fn from_fn(f: impl Fn([f32; 2]) -> f32) -> Self {
+        let w = N + 1;
+        let h: Vec<f32> = (0..w * w)
+            .map(|k| f([(k % w) as f32 / N as f32, (k / w) as f32 / N as f32]))
+            .collect();
+        let lo = h.iter().copied().fold(f32::MAX, f32::min);
+        let hi = h.iter().copied().fold(f32::MIN, f32::max);
+        Grid { h, lo, hi }
+    }
+
+    /// Bilinear height at a point in tile units.
+    pub(super) fn at(&self, p: [f32; 2]) -> f32 {
+        let n = N as f32;
+        let u = (p[0] * n).clamp(0.0, n);
+        let v = (p[1] * n).clamp(0.0, n);
+        let i = (u as usize).min(N - 1);
+        let j = (v as usize).min(N - 1);
+        let (fu, fv) = (u - i as f32, v - j as f32);
+        let w = N + 1;
+        let h = |i: usize, j: usize| self.h[j * w + i];
+        let top = h(i, j) + (h(i + 1, j) - h(i, j)) * fu;
+        let bot = h(i, j + 1) + (h(i + 1, j + 1) - h(i, j + 1)) * fu;
+        top + (bot - top) * fv
+    }
+}
+
+/// The grid for one tile, or `None` while a DEM tile it needs is on its
+/// way. `center` (tile units at `key.z`) orders the fetches.
+pub(crate) fn grid(key: &TileKey, dem: &mut DemCache, center: (f64, f64)) -> Option<Grid> {
+    let shift = (TILE / N).trailing_zeros();
+    let zd = key.z.saturating_sub(shift).min(15);
+    let s = f64::from(1u32 << (key.z - zd));
+    let px = TILE as f64 / s;
+    let world = (1i64 << zd) * TILE as i64;
+    let mut tiles: HashMap<(i64, i64), Option<Arc<DemTile>>> = HashMap::new();
+    let mut pending = false;
+    let mut pixel = |gx: i64, gy: i64| -> f32 {
+        let gx = gx.rem_euclid(world);
+        let gy = gy.clamp(0, world - 1);
+        let (tx, ty) = (gx / TILE as i64, gy / TILE as i64);
+        let t = tiles.entry((tx, ty)).or_insert_with(|| {
+            let k = TileKey::new(zd, tx as i32, ty as i32);
+            let d = (tx as f64 - center.0 / s).powi(2) + (ty as f64 - center.1 / s).powi(2);
+            match dem.lookup(&k, d) {
+                Lookup::Ready(t) => Some(t),
+                Lookup::Missing => None,
+                Lookup::Pending => {
+                    pending = true;
+                    None
+                }
+            }
+        });
+        // The sea floor is drawn as the sea.
+        t.as_ref().map_or(0.0, |t| {
+            t.heights[(gy % TILE as i64) as usize * TILE + (gx % TILE as i64) as usize].max(0.0)
+        })
+    };
+    let w = N + 1;
+    let mut h = Vec::with_capacity(w * w);
+    for j in 0..w {
+        for i in 0..w {
+            let gx = (f64::from(key.x) + i as f64 / N as f64) * px - 0.5;
+            let gy = (f64::from(key.y) + j as f64 / N as f64) * px - 0.5;
+            let (x0, y0) = (gx.floor(), gy.floor());
+            let (fx, fy) = ((gx - x0) as f32, (gy - y0) as f32);
+            let (x0, y0) = (x0 as i64, y0 as i64);
+            let a = pixel(x0, y0) + (pixel(x0 + 1, y0) - pixel(x0, y0)) * fx;
+            let b = pixel(x0, y0 + 1) + (pixel(x0 + 1, y0 + 1) - pixel(x0, y0 + 1)) * fx;
+            h.push(a + (b - a) * fy);
+        }
+    }
+    if pending {
+        return None;
+    }
+    let lo = h.iter().copied().fold(f32::MAX, f32::min);
+    let hi = h.iter().copied().fold(f32::MIN, f32::max);
+    Some(Grid { h, lo, hi })
+}
+
+/// Height of a point on a tile above the frame's pivot, in metres; 0 on
+/// a tile whose grid has not arrived.
+pub(super) fn lift(g: Option<&Grid>, pivot: f32, p: [f32; 2]) -> f32 {
+    g.map_or(0.0, |g| g.at(p) - pivot)
+}
+
+/// Where the camera turns: the elevation around the map center (tile
+/// units), averaged over about a tile so that a pan does not bob the
+/// view over every bump. `grid` hands out the grid of a tile, if in.
+/// `None` until a grid near the center is in.
+pub(super) fn pivot(
+    center: (f64, f64),
+    mut grid: impl FnMut(i32, i32) -> Option<Arc<Grid>>,
+) -> Option<f32> {
+    const SAMPLES: i32 = 4;
+    const REACH: f64 = 0.75;
+    const SIGMA: f64 = 0.4;
+    let (mut sum, mut weight) = (0.0, 0.0);
+    let mut grids: HashMap<(i32, i32), Option<Arc<Grid>>> = HashMap::new();
+    for j in -SAMPLES..=SAMPLES {
+        for i in -SAMPLES..=SAMPLES {
+            let dx = REACH * f64::from(i) / f64::from(SAMPLES);
+            let dy = REACH * f64::from(j) / f64::from(SAMPLES);
+            let (x, y) = (center.0 + dx, center.1 + dy);
+            let (tx, ty) = (x.floor() as i32, y.floor() as i32);
+            let g = grids.entry((tx, ty)).or_insert_with(|| grid(tx, ty));
+            let Some(g) = g else { continue };
+            let w = (-(dx * dx + dy * dy) / (2.0 * SIGMA * SIGMA)).exp();
+            let p = [(x - f64::from(tx)) as f32, (y - f64::from(ty)) as f32];
+            sum += f64::from(g.at(p)) * w;
+            weight += w;
+        }
+    }
+    (weight > 0.0).then(|| (sum / weight) as f32)
+}
+
+/// Which land cover lies under each of COVER² cells of a tile: 0 none,
+/// 1 park, 2 wood.
+pub(super) struct Cover(Vec<u8>);
+
+impl Cover {
+    pub(super) fn new(scene: &Scene) -> Self {
+        let mut cells = vec![0u8; COVER * COVER];
+        let mut xs = Vec::new();
+        for g in &scene.ground {
+            let class = match g.what {
+                Ground::Green => 1,
+                Ground::Wood => 2,
+                Ground::Water => continue,
+            };
+            for row in 0..COVER {
+                let y = (row as f32 + 0.5) / COVER as f32;
+                xs.clear();
+                for ring in &g.rings {
+                    let Some(&last) = ring.last() else { continue };
+                    let mut prev = last;
+                    for &p in ring {
+                        let q = std::mem::replace(&mut prev, p);
+                        if (q[1] <= y) != (p[1] <= y) {
+                            xs.push(q[0] + (y - q[1]) / (p[1] - q[1]) * (p[0] - q[0]));
+                        }
+                    }
+                }
+                xs.sort_unstable_by(f32::total_cmp);
+                for &[a, b] in xs.as_chunks::<2>().0 {
+                    let c0 = (a * COVER as f32 - 0.5).ceil().max(0.0) as usize;
+                    let c1 = ((b * COVER as f32 - 0.5).ceil().max(0.0) as usize).min(COVER);
+                    for c in c0..c1 {
+                        cells[row * COVER + c] = class;
+                    }
+                }
+            }
+        }
+        Cover(cells)
+    }
+
+    pub(super) fn at(&self, [u, v]: [f32; 2]) -> u8 {
+        let c = ((u * COVER as f32).max(0.0) as usize).min(COVER - 1);
+        let r = ((v * COVER as f32).max(0.0) as usize).min(COVER - 1);
+        self.0[r * COVER + c]
+    }
+}
+
+/// The terrain's colors: one per `RAMP_STEP` metres from the sea up, and
+/// the ridge outline.
+pub(super) struct Colors {
+    ramp: Vec<u8>,
+    pub(super) ridge: u8,
+}
+
+impl Colors {
+    pub(super) fn new(p: &ColorPalette) -> Self {
+        let stops = [
+            (0.0, p.terrain_low),
+            (700.0, mix(p.terrain_low, p.terrain_mid, 0.5)),
+            (1300.0, p.terrain_mid),
+            (2000.0, p.terrain_high),
+            (3100.0, p.terrain_rock),
+            (f32::from(SNOW), p.terrain_snow),
+        ];
+        let ramp = (0..=SNOW / RAMP_STEP)
+            .map(|i| {
+                let m = f32::from(i * RAMP_STEP);
+                let k = stops.iter().rposition(|s| s.0 <= m).unwrap_or(0);
+                match stops.get(k + 1) {
+                    Some(&(m1, c1)) => {
+                        let (m0, c0) = stops[k];
+                        mix(c0, c1, (m - m0) / (m1 - m0))
+                    }
+                    None => stops[k].1,
+                }
+            })
+            .collect();
+        Colors {
+            ramp,
+            ridge: p.terrain_ridge,
+        }
+    }
+
+    pub(super) fn at(&self, metres: u16) -> u8 {
+        self.ramp[usize::from(metres / RAMP_STEP).min(self.ramp.len() - 1)]
+    }
+}
+
+/// Dither density of a dot by its lighting and elevation.
+pub(super) fn dots(shade: u8, metres: u16) -> u8 {
+    match DOTS.iter().find(|&&(below, _)| shade < below) {
+        Some(&(_, d)) => d,
+        None if metres >= SNOW => 1,
+        None => 0,
+    }
+}
+
+/// The ridge outline as `(jump, min_len)` for a quiet factor, or `None`
+/// when only a hint of terrain is left.
+pub(super) fn ridges(quiet: f32) -> Option<(f32, usize)> {
+    (quiet >= 0.5).then(|| (RIDGE, (RIDGE_MIN_LEN as f32 / quiet).round() as usize))
+}
+
+/// A projected point: screen x, y and inverse depth; `None` past the near plane.
+fn project(cam: &Camera, x: f32, y: f32, z: f32) -> Option<(f32, f32, f32)> {
+    let d = cam.depth(y, z);
+    if d < cam.dist * NEAR {
+        return None;
+    }
+    let (sx, sy) = cam.screen(x, y, z, d);
+    Some((sx, sy, 1.0 / d))
+}
+
+/// A corner of a terrain triangle: screen x, y and inverse depth, its
+/// elevation in metres and where it is on its tile.
+#[derive(Clone, Copy)]
+pub(super) struct Corner {
+    pub(super) p: (f32, f32, f32),
+    pub(super) metres: f32,
+    pub(super) uv: [f32; 2],
+}
+
+/// Rasterize one tile's grid into the layers' terrain buffers; a tile
+/// without its grid yet lies flat at the pivot.
+pub(super) fn mesh(
+    cam: &Camera,
+    place: Placement,
+    g: Option<&Grid>,
+    pivot: f32,
+    cover: Option<&Cover>,
+    layers: &mut super::layers::Layers,
+    pts: &mut Vec<Option<(f32, f32, f32)>>,
+) {
+    let w = N + 1;
+    pts.clear();
+    for j in 0..w {
+        for i in 0..w {
+            let p = [i as f32 / N as f32, j as f32 / N as f32];
+            let z = g.map_or(0.0, |g| g.h[j * w + i] - pivot);
+            let [x, y] = place.ground(cam, p);
+            pts.push(project(cam, x, y, z));
+        }
+    }
+    let cell = place.scale / N as f32;
+    let metres = |k: usize| g.map_or(pivot.max(0.0), |g| g.h[k]);
+    for j in 0..N {
+        for i in 0..N {
+            let k = j * w + i;
+            let (Some(a), Some(b), Some(c), Some(d)) =
+                (pts[k], pts[k + 1], pts[k + w], pts[k + w + 1])
+            else {
+                continue;
+            };
+            let shade = match g {
+                Some(g) => {
+                    let h = |k: usize| g.h[k];
+                    // East and south gradients over the cell; north is -y.
+                    let dx = (h(k + 1) + h(k + w + 1) - h(k) - h(k + w)) / (2.0 * cell);
+                    let dy = (h(k + w) + h(k + w + 1) - h(k) - h(k + 1)) / (2.0 * cell);
+                    // Normal of z = f(east, north): (-dz/de, -dz/dn, 1) with dn = -dy.
+                    let len = (dx * dx + dy * dy + 1.0).sqrt();
+                    let l = (-dx * LIGHT[0] + dy * LIGHT[1] + LIGHT[2]) / len;
+                    (l.clamp(0.0, 1.0) * 255.0) as u8
+                }
+                None => FLAT,
+            };
+            let corner = |p, k: usize, i: usize, j: usize| Corner {
+                p,
+                metres: metres(k),
+                uv: [i as f32 / N as f32, j as f32 / N as f32],
+            };
+            let (ca, cb, cc, cd) = (
+                corner(a, k, i, j),
+                corner(b, k + 1, i + 1, j),
+                corner(c, k + w, i, j + 1),
+                corner(d, k + w + 1, i + 1, j + 1),
+            );
+            layers.tri([ca, cb, cc], shade, cover);
+            layers.tri([cb, cd, cc], shade, cover);
+        }
+    }
+}
+
+/// A 3D segment on the turned ground, clipped to the near plane and drawn
+/// where the terrain does not hide it.
+pub(super) fn segment(
+    cam: &Camera,
+    layers: &mut super::layers::Layers,
+    p: [f32; 3],
+    q: [f32; 3],
+    far: f32,
+    color: u8,
+) {
+    let near = cam.dist * NEAR;
+    let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
+    if (dp < near && dq < near) || dp.min(dq) > cam.dist * far {
+        return;
+    }
+    let cut = |a: [f32; 3], b: [f32; 3], da: f32, db: f32| {
+        if da >= near {
+            return (a, da);
+        }
+        let t = (near - da) / (db - da);
+        (
+            [
+                a[0] + (b[0] - a[0]) * t,
+                a[1] + (b[1] - a[1]) * t,
+                a[2] + (b[2] - a[2]) * t,
+            ],
+            near,
+        )
+    };
+    let (a, da) = cut(p, q, dp, dq);
+    let (b, db) = cut(q, p, dq, dp);
+    let (ax, ay) = cam.screen(a[0], a[1], a[2], da);
+    let (bx, by) = cam.screen(b[0], b[1], b[2], db);
+    layers.terrain_line((ax, ay, 1.0 / da), (bx, by, 1.0 / db), color);
+}
+
+/// Pieces a ground segment from `a` to `b` (tile units) is cut into so
+/// that it follows the grid.
+pub(super) fn pieces(a: [f32; 2], b: [f32; 2]) -> usize {
+    ((b[0] - a[0]).hypot(b[1] - a[1]) * N as f32)
+        .ceil()
+        .clamp(1.0, 64.0) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{BRIGHT, DARK};
+
+    #[test]
+    fn grid_is_bilinear_between_its_corners() {
+        let g = Grid::from_fn(|[u, v]| 1000.0 * u + 10.0 * v);
+        assert_eq!(g.at([0.0, 0.0]), 0.0);
+        assert!((g.at([0.5, 0.25]) - 502.5).abs() < 1e-3);
+        assert_eq!((g.lo, g.hi), (0.0, 1010.0));
+    }
+
+    #[test]
+    fn pivot_averages_around_the_center_and_waits_for_grids() {
+        let flat = Arc::new(Grid::from_fn(|_| 500.0));
+        let p = pivot((3.5, 3.5), |_, _| Some(flat.clone())).expect("pivot");
+        assert!((p - 500.0).abs() < 1e-3, "{p}");
+        assert_eq!(pivot((3.5, 3.5), |_, _| None), None);
+        // A spike under the very center barely moves it.
+        let spike = Arc::new(Grid::from_fn(|[u, v]| {
+            if (u - 0.5).abs() < 0.04 && (v - 0.5).abs() < 0.04 {
+                3000.0
+            } else {
+                500.0
+            }
+        }));
+        let p = pivot((3.5, 3.5), |_, _| Some(spike.clone())).expect("pivot");
+        assert!(p < 800.0, "{p}");
+    }
+
+    #[test]
+    fn pivot_moves_smoothly_across_a_slope() {
+        let slope = |x: i32| Arc::new(Grid::from_fn(move |[u, _]| 1000.0 * (x as f32 + u)));
+        let at = |cx: f64| pivot((cx, 0.5), |x, _| Some(slope(x))).expect("pivot");
+        let (a, b) = (at(2.50), at(2.55));
+        assert!((b - a - 50.0).abs() < 5.0, "{a} {b}");
+    }
+
+    #[test]
+    fn quiet_keeps_mountains_and_hushes_flat_or_close_views() {
+        // Measured: Matterhorn from Zermatt z13.5, Kobe z14 and z13, SF z14.
+        assert!(quiet(2778.0, 6345.0) > 0.99);
+        assert!(quiet(1825.0, 7384.0) > 0.99);
+        assert_eq!(quiet(797.0, 5311.0), 0.0);
+        assert!(quiet(897.0, 10623.0) < 0.3);
+        assert_eq!(quiet(271.0, 5106.0), 0.0);
+        // Hills seen from afar.
+        assert!(quiet(700.0, 30000.0) > 0.8);
+        let mut last = 0.0;
+        for relief in (0..3000).step_by(100) {
+            let q = quiet(relief as f32, 8000.0);
+            assert!(q >= last, "{relief}");
+            last = q;
+        }
+        let mut last = 0.0;
+        for dist in (0..30_000).step_by(500) {
+            let q = quiet(1000.0, dist as f32);
+            assert!(q >= last, "{dist}");
+            last = q;
+        }
+    }
+
+    #[test]
+    fn slopes_away_from_the_light_get_more_dots() {
+        assert_eq!(dots(FLAT, 500), 0);
+        assert_eq!(dots(FLAT, 3600), 1, "lit snow still shows");
+        assert!(dots(40, 500) > dots(100, 500));
+        assert!(dots(100, 500) > dots(150, 500));
+    }
+
+    #[test]
+    fn ridges_need_a_loud_terrain_and_get_longer_as_it_quiets() {
+        assert_eq!(ridges(1.0), Some((RIDGE, RIDGE_MIN_LEN)));
+        assert_eq!(ridges(0.3), None);
+        assert!(ridges(0.6).expect("ridges").1 > RIDGE_MIN_LEN);
+    }
+
+    #[test]
+    fn ramp_climbs_from_low_to_snow_in_both_styles() {
+        for p in [DARK, BRIGHT] {
+            let c = Colors::new(&p);
+            assert_eq!(c.at(0), p.terrain_low);
+            assert_eq!(c.at(1300), p.terrain_mid);
+            assert_eq!(c.at(2000), p.terrain_high);
+            assert_eq!(c.at(3100), p.terrain_rock);
+            assert_eq!(c.at(3500), p.terrain_snow);
+            assert_eq!(c.at(8000), p.terrain_snow);
+            assert_eq!(c.ridge, p.terrain_ridge);
+        }
+    }
+
+    #[test]
+    fn the_users_colors_paint_the_terrain() {
+        let p = ColorPalette {
+            terrain_snow: 9,
+            terrain_ridge: 10,
+            ..DARK
+        };
+        let c = Colors::new(&p);
+        assert_eq!((c.at(4000), c.ridge), (9, 10));
+    }
+}

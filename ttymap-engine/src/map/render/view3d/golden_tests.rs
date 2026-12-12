@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::View3dRenderer;
 use super::look::Colors;
 use super::scene::Way;
+use super::terrain::Grid;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
 use crate::map::render::overlay::{Overlays, UserMark, UserPolyline};
@@ -58,14 +59,17 @@ const TOKYO: Fixture = Fixture {
 };
 
 fn frame(fixture: &Fixture, heading: f64, pitch: f64, styler: Styler) -> MapFrame {
-    frame_with(fixture, heading, pitch, styler, &Overlays::default())
+    frame_on(fixture, heading, pitch, styler, None, &Overlays::default())
 }
 
-fn frame_with(
+/// With `ground`, the terrain stands at `ground(x, y)` metres, `x` and `y`
+/// in tiles at the fixture's zoom.
+fn frame_on(
     fixture: &Fixture,
     heading: f64,
     pitch: f64,
     styler: Styler,
+    ground: Option<&dyn Fn(f64, f64) -> f32>,
     overlays: &Overlays,
 ) -> MapFrame {
     let bytes = std::fs::read(fixture.path).expect("fixture");
@@ -80,11 +84,28 @@ fn frame_with(
         view3d: None,
     };
     let view = View3d { heading, pitch };
-    let frame = View3dRenderer::new().draw(&vp, view, &renderer, overlays, |key, f| {
-        if *key == fixture.key {
-            f(&tile);
-        }
-    });
+    let frame = View3dRenderer::new().draw(
+        &vp,
+        view,
+        &renderer,
+        overlays,
+        |key, f| {
+            if *key == fixture.key {
+                f(&tile);
+            }
+        },
+        ground
+            .map(|ground| {
+                Box::new(move |key: &TileKey| {
+                    let (x, y) = (f64::from(key.x), f64::from(key.y));
+                    Some(Grid::from_fn(|[u, v]| {
+                        ground(x + f64::from(u), y + f64::from(v))
+                    }))
+                }) as Box<dyn FnMut(&TileKey) -> Option<Grid>>
+            })
+            .as_mut()
+            .map(|b| b.as_mut() as super::GridSource<'_>),
+    );
     assert_eq!(frame.view3d, Some(view));
     assert_eq!((frame.cols as usize, frame.rows as usize), (COLS, ROWS));
     frame
@@ -102,7 +123,7 @@ fn check(fixture: &Fixture, heading: f64, pitch: f64) {
 
 fn check_with(fixture: &Fixture, heading: f64, pitch: f64, suffix: &str, overlays: &Overlays) {
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-    let got = frame_with(fixture, heading, pitch, styler, overlays).to_ansi();
+    let got = frame_on(fixture, heading, pitch, styler, None, overlays).to_ansi();
 
     let path = format!(
         "{}/tests/golden/{}{suffix}-{heading}-{pitch}.txt",
@@ -324,11 +345,18 @@ fn small_canvases_draw_without_panicking() {
                 };
                 for (heading, pitch) in [(0.0, 12.0), (137.0, 35.0), (0.0, 80.0), (137.0, 90.0)] {
                     let view = View3d { heading, pitch };
-                    let frame = view3d.draw(&vp, view, &renderer, &Default::default(), |key, f| {
-                        if *key == SHINJUKU.key {
-                            f(&tile);
-                        }
-                    });
+                    let frame = view3d.draw(
+                        &vp,
+                        view,
+                        &renderer,
+                        &Default::default(),
+                        |key, f| {
+                            if *key == SHINJUKU.key {
+                                f(&tile);
+                            }
+                        },
+                        None,
+                    );
                     assert_eq!(
                         (frame.cols as usize, frame.rows as usize),
                         (width / 2, height / 4),
@@ -338,4 +366,154 @@ fn small_canvases_draw_without_panicking() {
             }
         }
     }
+}
+
+/// A cone `top` metres high, `radius` tiles wide, `north` tiles north of
+/// the fixture's center.
+fn cone(fixture: &Fixture, top: f32, radius: f64, north: f64) -> impl Fn(f64, f64) -> f32 {
+    let c = crate::geo::ll2tile(fixture.center.lon, fixture.center.lat, fixture.key.z);
+    move |x, y| {
+        let d = (x - c.x).hypot(y - (c.y - north)) / radius;
+        100.0 + top * (1.0 - d).max(0.0) as f32
+    }
+}
+
+fn count(frame: &MapFrame, colors: &[u8]) -> usize {
+    frame
+        .cells
+        .iter()
+        .filter(|c| c.ch != '\u{2800}' && c.ch != ' ' && colors.contains(&c.fg))
+        .count()
+}
+
+#[test]
+fn a_mountain_gets_slope_dots_and_a_ridge() {
+    // Bare ground: no tile is ever handed out.
+    const BARE: Fixture = Fixture {
+        name: "bare",
+        key: TileKey { z: 14, x: 0, y: 0 },
+        ..SHINJUKU
+    };
+    // A ridge color nothing else uses.
+    let dark = || styler(ThemeId::Dark, "terrain_ridge", 9);
+    let p = crate::theme::DARK;
+    let ramp = [
+        p.terrain_low,
+        p.terrain_mid,
+        p.terrain_high,
+        p.terrain_rock,
+        p.terrain_snow,
+    ];
+    let flat = frame_on(
+        &BARE,
+        0.0,
+        20.0,
+        dark(),
+        Some(&|_, _| 40.0),
+        &Overlays::default(),
+    );
+    let peak = cone(&BARE, 2500.0, 0.4, 1.2);
+    let mountain = frame_on(&BARE, 0.0, 20.0, dark(), Some(&peak), &Overlays::default());
+    assert_eq!(count(&flat, &[9]), 0);
+    assert!(count(&mountain, &[9]) > 10, "{}", count(&mountain, &[9]));
+    assert!(count(&mountain, &ramp) > 50, "{}", count(&mountain, &ramp));
+}
+
+#[test]
+fn a_flat_city_gets_no_terrain_dots() {
+    let dark = || Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let p = crate::theme::DARK;
+    let ramp = [
+        p.terrain_low,
+        p.terrain_mid,
+        p.terrain_high,
+        p.terrain_rock,
+        p.terrain_snow,
+    ];
+    let off = frame(&SHINJUKU, 0.0, 35.0, dark());
+    // Hills of 300 m, close up: quiet as flat ground.
+    let hills = cone(&SHINJUKU, 300.0, 1.0, 0.0);
+    let city = frame_on(
+        &SHINJUKU,
+        0.0,
+        35.0,
+        dark(),
+        Some(&hills),
+        &Overlays::default(),
+    );
+    assert!(
+        count(&city, &ramp) <= count(&off, &ramp),
+        "{}",
+        count(&city, &ramp)
+    );
+}
+
+#[test]
+fn small_canvases_draw_on_terrain_without_panicking() {
+    let peak = cone(&SHINJUKU, 3500.0, 0.5, 0.0);
+    for (cols, rows) in [(10, 2), (40, 10), (1, 1)] {
+        let renderer = Renderer::new(
+            Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles)),
+            "en".to_string(),
+            cols * 2,
+            rows * 4,
+        );
+        let vp = Viewport {
+            center: SHINJUKU.center,
+            zoom: 15.5,
+            width: cols * 2,
+            height: rows * 4,
+            view3d: None,
+        };
+        for pitch in [12.0, 50.0, 80.0] {
+            let mut grid = |key: &TileKey| {
+                let (x, y) = (f64::from(key.x), f64::from(key.y));
+                Some(Grid::from_fn(|[u, v]| {
+                    peak(x + f64::from(u), y + f64::from(v))
+                }))
+            };
+            View3dRenderer::new().draw(
+                &vp,
+                View3d {
+                    heading: 30.0,
+                    pitch,
+                },
+                &renderer,
+                &Default::default(),
+                |_, _| {},
+                Some(&mut grid),
+            );
+        }
+    }
+}
+
+#[test]
+fn plugin_marks_stand_on_the_terrain() {
+    let at = LonLat {
+        lon: SHINJUKU.center.lon,
+        lat: SHINJUKU.center.lat + 0.0025,
+    };
+    // A 150 m hill under the mark, a few hundred metres north.
+    let t = crate::geo::ll2tile(at.lon, at.lat, SHINJUKU.key.z);
+    let hill = move |x: f64, y: f64| {
+        100.0 + 150.0 * (1.0 - (x - t.x).hypot(y - t.y) / 0.3).max(0.0) as f32
+    };
+    let overlays = Overlays {
+        lines: Vec::new(),
+        marks: vec![UserMark {
+            at,
+            alt: 0.0,
+            text: "X".to_string(),
+            color: 201,
+            skip: 0,
+        }],
+    };
+    let row = |ground: Option<&dyn Fn(f64, f64) -> f32>| {
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        let f = frame_on(&SHINJUKU, 0.0, 35.0, styler, ground, &overlays);
+        let i = f.cells.iter().position(|c| c.ch == 'X' && c.fg == 201);
+        i.expect("mark on screen") / COLS
+    };
+    let (flat, on_hill) = (row(None), row(Some(&hill)));
+    assert!(on_hill + 2 < flat, "{on_hill} vs {flat}");
 }

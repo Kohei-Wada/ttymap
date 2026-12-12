@@ -73,6 +73,8 @@ pub struct MapApi<'a> {
     frame_zoom: f64,
     /// The 3D camera the frame was drawn from, same caveat.
     frame_view3d: Option<View3d>,
+    /// Credit for data in the frame besides the map tiles, same caveat.
+    frame_credits: Option<String>,
     /// Latest mouse cursor in absolute terminal cells. Surfaced
     /// here (in addition to `Context.cursor`) so per-frame Lua
     /// `on_tick` callbacks can reach it without the plugin stashing
@@ -124,6 +126,7 @@ impl<'a> MapApi<'a> {
             frame_center: frame.center,
             frame_zoom: frame.zoom,
             frame_view3d: frame.view3d,
+            frame_credits: frame.credits.clone(),
             cursor,
             show_ui,
             overlay_sink,
@@ -166,6 +169,12 @@ impl<'a> MapApi<'a> {
     /// text drawn so far, so windows can start below it.
     pub fn top_right_rows(&self) -> u16 {
         self.top_right_rows
+    }
+
+    /// Credit for data drawn in the frame besides the map tiles (the 3D
+    /// terrain's elevation); `None` when there is none.
+    pub fn credits(&self) -> Option<&str> {
+        self.frame_credits.as_deref()
     }
 
     /// Whether bundled always-on UI chrome should paint this frame.
@@ -475,6 +484,7 @@ mod tests {
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
             view3d: None,
+            credits: None,
         };
         let theme = UiTheme::from_palette(&DARK);
         (buf, area, frame, theme)

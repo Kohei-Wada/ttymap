@@ -504,6 +504,7 @@ mod tests {
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
             view3d: None,
+            credits: None,
         };
         let mut buf = Vec::new();
         write_message(&mut buf, &EngineEvent::FrameReady(frame)).unwrap();

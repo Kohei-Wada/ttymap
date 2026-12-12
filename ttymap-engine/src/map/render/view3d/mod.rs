@@ -10,6 +10,7 @@ mod layers;
 mod look;
 mod marks;
 mod scene;
+pub(crate) mod terrain;
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -21,8 +22,9 @@ use self::camera::{
 };
 use self::layers::{Edge, Layers, STIPPLE};
 use self::look::{CORNER_GAP, Colors, look};
-use self::marks::{Flat, Ground as MarkGround};
+use self::marks::{Flat, Ground as MarkGround, GroundHeight};
 use self::scene::{Building, Ground, Scene, WAYS, Way};
+use self::terrain::{Cover, Grid};
 use super::frame::MapFrame;
 use super::overlay::Overlays;
 use super::renderer::Renderer;
@@ -38,6 +40,9 @@ const FADE_TO: f32 = 2.6;
 /// edge or dither is drawn as a box: it only hides what is behind it.
 const SPECK: f32 = 4.0;
 const KEPT_SCENES: usize = 64;
+/// Highest and lowest the terrain may stand from the pivot, in metres,
+/// while choosing the tiles in sight.
+const RELIEF_REACH: f32 = 4500.0;
 
 /// A building corner projected at its top and its base.
 struct Corner {
@@ -47,6 +52,49 @@ struct Corner {
     base: (f32, f32),
     base_depth: f32,
 }
+
+/// The terrain under one tile in one frame.
+#[derive(Clone, Copy)]
+struct Lift<'a> {
+    grid: Option<&'a Grid>,
+    pivot: f32,
+}
+
+impl Lift<'_> {
+    fn z(&self, p: [f32; 2]) -> f32 {
+        terrain::lift(self.grid, self.pivot, p)
+    }
+}
+
+/// The terrain under plugin marks, from the grids of the tiles in sight;
+/// flat where a grid has not arrived, like the ground drawn there.
+struct TerrainHeight<'a> {
+    grids: &'a LruCache<TileKey, Arc<Grid>>,
+    pivot: f32,
+    /// The map center in tile units at zoom `z`.
+    cx: f64,
+    cy: f64,
+    z: u32,
+    tile_m: f64,
+}
+
+impl GroundHeight for TerrainHeight<'_> {
+    fn height(&self, east: f32, north: f32) -> f32 {
+        let x = self.cx + f64::from(east) / self.tile_m;
+        let y = self.cy - f64::from(north) / self.tile_m;
+        let (tx, ty) = (x.floor(), y.floor());
+        let size = geo::tile_grid_size(self.z);
+        if !(tx.is_finite() && (0.0..f64::from(size)).contains(&ty)) {
+            return 0.0;
+        }
+        let key = TileKey::new(self.z, (tx as i32).rem_euclid(size), ty as i32);
+        let p = [(x - tx) as f32, (y - ty) as f32];
+        terrain::lift(self.grids.peek(&key).map(|g| &**g), self.pivot, p)
+    }
+}
+
+/// Hands out the terrain grid of a tile, or `None` while it is on its way.
+pub(crate) type GridSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Grid>;
 
 pub struct View3dRenderer {
     scenes: LruCache<TileKey, Arc<Scene>>,
@@ -59,7 +107,13 @@ pub struct View3dRenderer {
     rings: Vec<Vec<(f32, f32)>>,
     walls: Vec<Vec<Corner>>,
     /// Ground outlines, drawn once every ground face is down.
-    shores: Vec<([f32; 2], [f32; 2], u8)>,
+    shores: Vec<([f32; 3], [f32; 3], u8)>,
+    grids: LruCache<TileKey, Arc<Grid>>,
+    covers: LruCache<TileKey, Arc<Cover>>,
+    /// Elevation the camera turns around, kept while the grids near the
+    /// center are on their way.
+    pivot: f32,
+    pts: Vec<Option<(f32, f32, f32)>>,
 }
 
 impl Default for View3dRenderer {
@@ -70,8 +124,9 @@ impl Default for View3dRenderer {
 
 impl View3dRenderer {
     pub fn new() -> Self {
+        let kept = NonZeroUsize::new(KEPT_SCENES).expect("nonzero");
         View3dRenderer {
-            scenes: LruCache::new(NonZeroUsize::new(KEPT_SCENES).expect("nonzero")),
+            scenes: LruCache::new(kept),
             layers: Layers::default(),
             edges: Vec::new(),
             heights: false,
@@ -80,6 +135,10 @@ impl View3dRenderer {
             rings: Vec::new(),
             walls: Vec::new(),
             shores: Vec::new(),
+            grids: LruCache::new(NonZeroUsize::new(KEPT_SCENES * 2).expect("nonzero")),
+            covers: LruCache::new(kept),
+            pivot: 0.0,
+            pts: Vec::new(),
         }
     }
 
@@ -87,6 +146,7 @@ impl View3dRenderer {
     /// hidden layers.
     pub fn forget(&mut self) {
         self.scenes.clear();
+        self.covers.clear();
     }
 
     #[cfg(test)]
@@ -94,40 +154,76 @@ impl View3dRenderer {
         self.scenes.len()
     }
 
+    fn grid(&mut self, key: &TileKey, source: &mut GridSource<'_>) -> Option<Arc<Grid>> {
+        if let Some(g) = self.grids.get(key) {
+            return Some(g.clone());
+        }
+        let g = Arc::new(source(key)?);
+        self.grids.put(key.clone(), g.clone());
+        Some(g)
+    }
+
     /// `tile` hands the decoded tile for a key to its callback, or
-    /// requests the tile and returns without calling it. Plugin
+    /// requests the tile and returns without calling it. With `terrain`,
+    /// the ground stands at its elevation; without, it is flat. Plugin
     /// `overlays` are drawn in front of the map.
-    pub fn draw(
+    pub(crate) fn draw(
         &mut self,
         vp: &Viewport,
         view: View3d,
         renderer: &Renderer,
         overlays: &Overlays,
         mut tile: impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
+        mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
         let (width, height) = (renderer.width(), renderer.height());
         let z = tile_zoom(vp.zoom, width);
         let grid = geo::tile_grid_size(z);
-        let cam = Camera::new(vp, view, width, height, z);
+        let mut cam = Camera::new(vp, view, width, height, z);
         let center = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+        if let Some(source) = terrain.as_mut() {
+            if let Some(p) = terrain::pivot((center.x, center.y), |tx, ty| {
+                (0..grid).contains(&ty).then_some(())?;
+                self.grid(&TileKey::new(z, tx.rem_euclid(grid), ty), source)
+            }) {
+                self.pivot = p;
+            }
+            (cam.zlo, cam.zhi) = (-RELIEF_REACH, RELIEF_REACH);
+        }
 
         let mut scenes = Vec::new();
+        let mut grids = Vec::new();
+        let mut ground = Vec::new();
         for (tx, ty, place) in visible(&cam, center.x, center.y, grid, tile_meters(vp, z)) {
             let key = TileKey::new(z, tx.rem_euclid(grid), ty);
+            let g = terrain.as_mut().and_then(|source| self.grid(&key, source));
             let scene = match self.scenes.get(&key) {
-                Some(s) => s.clone(),
+                Some(s) => Some(s.clone()),
                 None => {
                     let mut built = None;
                     tile(&key, &mut |t| built = Some(Scene::new(t, renderer)));
-                    let Some(s) = built else {
-                        continue;
-                    };
-                    let s = Arc::new(s);
-                    self.scenes.put(key, s.clone());
-                    s
+                    built.map(|s| {
+                        let s = Arc::new(s);
+                        self.scenes.put(key.clone(), s.clone());
+                        s
+                    })
                 }
             };
-            scenes.push((scene, place));
+            if terrain.is_some() {
+                let cover = scene.as_ref().map(|s| match self.covers.get(&key) {
+                    Some(c) => c.clone(),
+                    None => {
+                        let c = Arc::new(Cover::new(s));
+                        self.covers.put(key.clone(), c.clone());
+                        c
+                    }
+                });
+                ground.push((place, g.clone(), cover));
+            }
+            if let Some(scene) = scene {
+                scenes.push((scene, place));
+                grids.push(g);
+            }
         }
 
         let colors = Colors::new(renderer.styler().palette());
@@ -135,17 +231,63 @@ impl View3dRenderer {
         self.edges.clear();
         self.heights = z == geo::MAX_TILE_ZOOM;
         self.next_id = 1;
-        // The ground ends where the buildings do.
-        let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.far) / cam.cos_p.max(1e-4);
-        self.layers.sky = (end.max(0.0) as usize).min(height);
+        let on = terrain.is_some();
+        let pivot = self.pivot;
+        let lift = |i: usize| {
+            on.then(|| Lift {
+                grid: grids[i].as_deref(),
+                pivot,
+            })
+        };
+        if on {
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for g in ground.iter().filter_map(|(_, g, _)| g.as_ref()) {
+                (lo, hi) = (lo.min(g.lo), hi.max(g.hi));
+            }
+            let (lo, hi) = if lo <= hi { (lo, hi) } else { (pivot, pivot) };
+            (cam.zlo, cam.zhi) = ((lo - pivot).min(0.0), (hi - pivot).max(0.0));
+            let mut pts = std::mem::take(&mut self.pts);
+            for (place, g, cover) in &ground {
+                terrain::mesh(
+                    &cam,
+                    *place,
+                    g.as_deref(),
+                    pivot,
+                    cover.as_deref(),
+                    &mut self.layers,
+                    &mut pts,
+                );
+            }
+            self.pts = pts;
+            let tc = terrain::Colors::new(renderer.styler().palette());
+            let quiet = terrain::quiet(hi - lo, cam.dist);
+            log::debug!(
+                "terrain: relief {:.0} m, camera {:.0} m, quiet {quiet:.2}",
+                hi - lo,
+                cam.dist
+            );
+            self.layers.shade_dots(&tc, quiet);
+            if let Some((jump, min_len)) = terrain::ridges(quiet) {
+                self.layers.silhouettes(tc.ridge, jump, min_len);
+            }
+            self.layers.stipple_cover(colors.green, colors.wood);
+        } else {
+            // The ground ends where the buildings do.
+            let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.far) / cam.cos_p.max(1e-4);
+            self.layers.sky = (end.max(0.0) as usize).min(height);
+        }
 
         self.shores.clear();
-        for (scene, place) in &scenes {
-            self.draw_ground(&cam, scene, *place, &colors);
+        for (i, (scene, place)) in scenes.iter().enumerate() {
+            self.draw_ground(&cam, scene, *place, lift(i), &colors);
         }
         let mut shores = std::mem::take(&mut self.shores);
         for &(p, q, color) in &shores {
-            self.ground_segment(&cam, p, q, cam.far, color);
+            if on {
+                terrain::segment(&cam, &mut self.layers, p, q, cam.far, color);
+            } else {
+                self.ground_segment(&cam, [p[0], p[1]], [q[0], q[1]], cam.far, color);
+            }
         }
         shores.clear();
         self.shores = shores;
@@ -153,26 +295,36 @@ impl View3dRenderer {
             if vp.zoom < way.min_zoom() {
                 continue;
             }
-            for (scene, place) in &scenes {
-                self.draw_ways(&cam, scene, *place, way, colors.way(way));
+            for (i, (scene, place)) in scenes.iter().enumerate() {
+                self.draw_ways(&cam, scene, *place, lift(i), way, colors.way(way));
             }
         }
-        for (scene, place) in &scenes {
+        for (i, (scene, place)) in scenes.iter().enumerate() {
+            let lift = lift(i);
             for b in &scene.buildings {
-                self.draw_building(&cam, b, *place, &colors);
+                let base = lift.map_or(0.0, |l| l.z([b.bounds.x, b.bounds.y]));
+                self.draw_building(&cam, b, *place, &colors, base);
             }
         }
         for e in &self.edges {
             self.layers.edge(e);
         }
-        // Terrain would supply the ground's height here.
-        let ground = MarkGround {
-            cam: &cam,
-            height: &Flat,
+        let tile_m = tile_meters(vp, z);
+        let on_terrain = TerrainHeight {
+            grids: &self.grids,
+            pivot,
             cx: center.x,
             cy: center.y,
             z,
-            tile_m: tile_meters(vp, z),
+            tile_m,
+        };
+        let ground = MarkGround {
+            cam: &cam,
+            height: if on { &on_terrain } else { &Flat },
+            cx: center.x,
+            cy: center.y,
+            z,
+            tile_m,
         };
         for line in &overlays.lines {
             ground.line(line, &mut self.layers);
@@ -181,7 +333,8 @@ impl View3dRenderer {
         let (cols, rows) = (width / 2, height / 4);
         let mut cells = self.layers.cells(colors.bg);
         if renderer.labels_visible() {
-            let labels = labels::project(&cam, &scenes, vp.zoom);
+            let z = |i: usize, p: [f32; 2]| lift(i).map_or(0.0, |l| l.z(p));
+            let labels = labels::project(&cam, &scenes, vp.zoom, &z);
             labels::place(&labels, &mut cells, cols, rows, colors.bg);
         }
         for mark in &overlays.marks {
@@ -194,11 +347,23 @@ impl View3dRenderer {
             center: vp.center,
             zoom: vp.zoom,
             view3d: Some(view),
+            credits: None,
         }
     }
 
-    fn draw_ground(&mut self, cam: &Camera, scene: &Scene, place: Placement, colors: &Colors) {
+    fn draw_ground(
+        &mut self,
+        cam: &Camera,
+        scene: &Scene,
+        place: Placement,
+        lift: Option<Lift<'_>>,
+        colors: &Colors,
+    ) {
         for g in &scene.ground {
+            // On terrain, parks and woods come with the mesh.
+            if lift.is_some() && g.what != Ground::Water {
+                continue;
+            }
             if !place.sees(cam, g.bounds, 0.0, cam.far) {
                 continue;
             }
@@ -209,21 +374,45 @@ impl View3dRenderer {
                         // The tile's cut through a shape its neighbour also has.
                         let out =
                             |k: usize| (a[k] <= 0.0 && b[k] <= 0.0) || (a[k] >= 1.0 && b[k] >= 1.0);
-                        if !out(0) && !out(1) {
-                            self.shores.push((
-                                place.ground(cam, a),
-                                place.ground(cam, b),
-                                colors.water,
-                            ));
+                        if out(0) || out(1) {
+                            continue;
+                        }
+                        let Some(lift) = lift else {
+                            let ([px, py], [qx, qy]) = (place.ground(cam, a), place.ground(cam, b));
+                            self.shores
+                                .push(([px, py, 0.0], [qx, qy, 0.0], colors.water));
+                            continue;
+                        };
+                        let at = |t: f32| {
+                            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                            let [x, y] = place.ground(cam, p);
+                            [x, y, lift.z(p)]
+                        };
+                        let k = terrain::pieces(a, b);
+                        for s in 0..k {
+                            let (t0, t1) = (s as f32 / k as f32, (s + 1) as f32 / k as f32);
+                            self.shores.push((at(t0), at(t1), colors.water));
                         }
                     }
                 }
             }
+            // On terrain, water lies level at its shore's mean height.
+            let z0 = lift.map_or(0.0, |lift| {
+                let ring = &g.rings[0];
+                let step = (ring.len() / 16).max(1);
+                let (mut sum, mut k) = (0.0, 0);
+                for &p in ring.iter().step_by(step) {
+                    sum += lift.z(p);
+                    k += 1;
+                }
+                sum / k.max(1) as f32
+            });
             let mut n = 0;
             for ring in &g.rings {
                 self.clipped.clear();
                 clip_near(
                     cam,
+                    z0,
                     ring.iter().map(|&p| place.ground(cam, p)),
                     &mut self.clipped,
                 );
@@ -237,7 +426,7 @@ impl View3dRenderer {
                 self.rings[n].extend(
                     self.clipped
                         .iter()
-                        .map(|&[x, y]| cam.screen(x, y, 0.0, cam.depth(y, 0.0))),
+                        .map(|&[x, y]| cam.screen(x, y, z0, cam.depth(y, z0))),
                 );
                 n += 1;
             }
@@ -246,11 +435,32 @@ impl View3dRenderer {
                 Ground::Wood => (colors.wood, 0, STIPPLE),
                 Ground::Water => (colors.water, 1, 0),
             };
-            self.layers.fill(&self.rings[..n], None, color, dens, id);
+            if lift.is_none() {
+                self.layers.fill(&self.rings[..n], None, color, dens, id);
+                continue;
+            }
+            let above = cam.dist * cam.sin_p - z0;
+            if above > 0.0 {
+                let plane = [
+                    0.0,
+                    cam.cos_p / (cam.f * above),
+                    (cam.sin_p - cam.cy * cam.cos_p / cam.f) / above,
+                ];
+                self.layers
+                    .fill_on_terrain(&self.rings[..n], plane, color, dens);
+            }
         }
     }
 
-    fn draw_ways(&mut self, cam: &Camera, scene: &Scene, place: Placement, way: Way, color: u8) {
+    fn draw_ways(
+        &mut self,
+        cam: &Camera,
+        scene: &Scene,
+        place: Placement,
+        lift: Option<Lift<'_>>,
+        way: Way,
+        color: u8,
+    ) {
         let far = match way {
             Way::Path => 0.9,
             Way::Street => 1.4,
@@ -264,8 +474,23 @@ impl View3dRenderer {
             }
             for line in &w.rings {
                 for pair in line.windows(2) {
-                    let (p, q) = (place.ground(cam, pair[0]), place.ground(cam, pair[1]));
-                    self.ground_segment(cam, p, q, far, color);
+                    let (a, b) = (pair[0], pair[1]);
+                    let Some(lift) = lift else {
+                        let (p, q) = (place.ground(cam, a), place.ground(cam, b));
+                        self.ground_segment(cam, p, q, far, color);
+                        continue;
+                    };
+                    // Cut to the grid, so the way follows the slope.
+                    let at = |t: f32| {
+                        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                        let [x, y] = place.ground(cam, p);
+                        [x, y, lift.z(p)]
+                    };
+                    let k = terrain::pieces(a, b);
+                    for s in 0..k {
+                        let (p, q) = (at(s as f32 / k as f32), at((s + 1) as f32 / k as f32));
+                        terrain::segment(cam, &mut self.layers, p, q, far, color);
+                    }
                 }
             }
         }
@@ -292,7 +517,15 @@ impl View3dRenderer {
         );
     }
 
-    fn draw_building(&mut self, cam: &Camera, b: &Building, place: Placement, colors: &Colors) {
+    fn draw_building(
+        &mut self,
+        cam: &Camera,
+        b: &Building,
+        place: Placement,
+        colors: &Colors,
+        lz: f32,
+    ) {
+        let (b_top, b_base) = (b.top + lz, b.base + lz);
         if !place.sees(cam, b.bounds, b.top, cam.far) {
             return;
         }
@@ -312,12 +545,12 @@ impl View3dRenderer {
             corners.clear();
             for v in ring {
                 let [x, y] = place.ground(cam, v.p);
-                let (dt, db) = (cam.depth(y, b.top), cam.depth(y, b.base));
+                let (dt, db) = (cam.depth(y, b_top), cam.depth(y, b_base));
                 if dt < near {
                     return;
                 }
-                let top = cam.screen(x, y, b.top, dt);
-                let base = cam.screen(x, y, b.base, db);
+                let top = cam.screen(x, y, b_top, dt);
+                let base = cam.screen(x, y, b_base, db);
                 x0 = x0.min(top.0).min(base.0);
                 x1 = x1.max(top.0).max(base.0);
                 y0 = y0.min(top.1).min(base.1);
@@ -411,7 +644,7 @@ impl View3dRenderer {
             }
         }
 
-        let above = cam.dist * cam.sin_p - b.top;
+        let above = cam.dist * cam.sin_p - b_top;
         if above > 0.0 {
             for (ring, corners) in self.rings.iter_mut().zip(&self.walls[..n]) {
                 ring.clear();
@@ -507,7 +740,7 @@ mod tests {
             place.sees(&cam, b.bounds, b.top, cam.far),
             "culled before the guard"
         );
-        r.draw_building(&cam, &b, place, &Colors::new(&crate::theme::DARK));
+        r.draw_building(&cam, &b, place, &Colors::new(&crate::theme::DARK), 0.0);
         for e in &r.edges {
             r.layers.edge(e);
         }

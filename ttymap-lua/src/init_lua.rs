@@ -190,6 +190,7 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     let render = lua.create_table()?;
     render.set("style", d.engine.render.style.clone())?;
     render.set("language", d.engine.render.language.clone())?;
+    render.set("terrain", d.engine.render.terrain)?;
     opt.set("render", render)?;
 
     let cache = lua.create_table()?;
@@ -297,6 +298,9 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
         }
         if let Ok(v) = t.get::<String>("language") {
             cfg.engine.render.language = v;
+        }
+        if let Ok(v) = t.get::<bool>("terrain") {
+            cfg.engine.render.terrain = v;
         }
     }
     if let Ok(t) = opt.get::<Table>("cache") {
@@ -573,6 +577,14 @@ mod tests {
     fn opt_runtime_overlay_redraw_overrides_default() {
         let (cfg, _) = run(r#"ttymap.opt.runtime.overlay_redraw_ms = 200"#);
         assert_eq!(cfg.runtime.overlay_redraw_ms, 200);
+    }
+
+    #[test]
+    fn opt_render_terrain_defaults_on_and_turns_off() {
+        let (cfg, _) = run("");
+        assert!(cfg.engine.render.terrain);
+        let (cfg, _) = run(r#"ttymap.opt.render.terrain = false"#);
+        assert!(!cfg.engine.render.terrain);
     }
 
     #[test]
