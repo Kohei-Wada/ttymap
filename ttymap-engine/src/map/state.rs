@@ -13,6 +13,15 @@ pub struct Viewport {
     pub zoom: f64,
     pub width: usize,
     pub height: usize,
+    pub view3d: Option<View3d>,
+}
+
+/// Tilted-camera parameters in degrees. `heading` is the compass
+/// direction the camera faces; `pitch` 90 looks straight down.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct View3d {
+    pub heading: f64,
+    pub pitch: f64,
 }
 
 /// Everything `MapState` needs to boot. Built by the app from `Config`, so
@@ -142,6 +151,7 @@ impl MapState {
             zoom: self.zoom,
             width: self.width,
             height: self.height,
+            view3d: None,
         }
     }
 

@@ -314,6 +314,7 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
 mod tests {
     use super::*;
     use crate::geo::LonLat;
+    use crate::map::View3d;
 
     /// Encode `value`, decode it back, hand the decoded value to
     /// `check`. EngineCommand / EngineEvent don't impl PartialEq
@@ -425,11 +426,22 @@ mod tests {
             zoom: 6.5,
             width: 160,
             height: 92,
+            view3d: Some(View3d {
+                heading: 30.0,
+                pitch: 35.0,
+            }),
         };
         roundtrip(&EngineCommand::Draw { viewport, overlays }, |d| match d {
             EngineCommand::Draw { viewport, overlays } => {
                 assert_eq!(viewport.zoom, 6.5);
                 assert_eq!(viewport.center.lon, 13.4);
+                assert_eq!(
+                    viewport.view3d,
+                    Some(View3d {
+                        heading: 30.0,
+                        pitch: 35.0
+                    })
+                );
                 assert_eq!(overlays.len(), 1);
                 assert_eq!(overlays[0].color, 12);
             }
@@ -477,6 +489,7 @@ mod tests {
             rows: 1,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
+            is_3d: false,
         };
         let mut buf = Vec::new();
         write_message(&mut buf, &EngineEvent::FrameReady(frame)).unwrap();

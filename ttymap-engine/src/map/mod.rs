@@ -18,7 +18,7 @@ pub mod styler;
 pub mod tile;
 
 pub use action::MapAction;
-pub use state::{MapState, MapStateOptions, Viewport};
+pub use state::{MapState, MapStateOptions, View3d, Viewport};
 
 use std::sync::Arc;
 

@@ -240,6 +240,7 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
             rows: 0,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
+            is_3d: false,
         });
     }
 

@@ -858,6 +858,7 @@ mod tests {
             rows: 12,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
+            is_3d: false,
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
         let mut sink = Vec::new();
