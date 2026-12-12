@@ -1,6 +1,8 @@
 //! `ttymap snap`'s exit status when map tiles do and don't load.
 //! Every request goes to a closed proxy port, so neither test uses the
-//! network.
+//! network. Unix only: Windows finds the cache from its known-folder
+//! API, which the environment can't point at a test directory.
+#![cfg(unix)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -69,7 +71,12 @@ fn a_tile_that_never_loads_fails_snap() {
 #[test]
 fn a_tile_from_the_disk_cache_passes() {
     let home = home("cached");
-    let source = home.join("CACHE/ttymap/openfreemap");
+    let cache = if cfg!(target_os = "macos") {
+        home.join("Library/Caches/ttymap")
+    } else {
+        home.join("CACHE/ttymap")
+    };
+    let source = cache.join("openfreemap");
     fs::create_dir_all(source.join("b1/14")).unwrap();
     fs::write(
         source.join("tilejson.json"),
