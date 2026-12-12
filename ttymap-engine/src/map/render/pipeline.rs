@@ -19,6 +19,8 @@ pub struct RenderPipeline {
     tile_cache: TileCache,
     renderer: Renderer,
     view3d: View3dRenderer,
+    /// The tile generation the 3D scenes were built from; `None` while flat.
+    scenes_from: Option<u64>,
 }
 
 impl RenderPipeline {
@@ -37,6 +39,7 @@ impl RenderPipeline {
             tile_cache,
             renderer,
             view3d: View3dRenderer::new(),
+            scenes_from: None,
         }
     }
 
@@ -50,6 +53,11 @@ impl RenderPipeline {
         if let Some(view) = vp.view3d {
             let z = super::view3d::tile_zoom(vp.zoom, self.renderer.width());
             self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
+            let generation = self.tile_cache.generation();
+            if self.scenes_from != Some(generation) {
+                self.view3d.forget();
+                self.scenes_from = Some(generation);
+            }
             let started = std::time::Instant::now();
             let cache = &mut self.tile_cache;
             let frame = self.view3d.draw(vp, view, &self.renderer, |key, f| {
@@ -59,6 +67,9 @@ impl RenderPipeline {
             });
             log::debug!("3d frame: {:?}", started.elapsed());
             return Some(frame);
+        }
+        if self.scenes_from.take().is_some() {
+            self.view3d.forget();
         }
         let z = crate::geo::base_zoom(vp.zoom);
         self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
@@ -283,4 +294,89 @@ fn query(layer: &TileLayer, vis: &VisibleTile, width: usize, height: usize) -> V
         .locate_in_envelope_intersecting(envelope)
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+    use crate::geo::LonLat;
+    use crate::map::View3d;
+    use crate::map::styler::Schema;
+    use crate::map::tile::cache::DiskFastPath;
+    use crate::map::tile::decode;
+    use crate::map::tile::disk::TileDir;
+    use crate::map::tile::fetch::queue::PriorityFn;
+    use crate::map::tile::fetch::{TileFetchLane, TilePriority};
+    use crate::theme::ThemeId;
+
+    struct NoopLane;
+    impl TileFetchLane for NoopLane {
+        fn enqueue(&self, _: &TileKey, _: TilePriority) {}
+        fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+        fn attribution(&self) -> &str {
+            "noop"
+        }
+        fn is_idle(&self) -> bool {
+            true
+        }
+    }
+
+    fn shinjuku(view3d: Option<View3d>) -> Viewport {
+        Viewport {
+            center: LonLat {
+                lon: 139.6917,
+                lat: 35.6896,
+            },
+            zoom: 15.5,
+            width: 200,
+            height: 120,
+            view3d,
+        }
+    }
+
+    #[test]
+    fn scenes_are_forgotten_on_leaving_3d_and_on_a_new_tile_build() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let (tx, rx) = mpsc::channel();
+        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-e")));
+        let cache = TileCache::new(
+            Box::new(NoopLane),
+            rx,
+            64,
+            usize::MAX,
+            Some(DiskFastPath {
+                dir: tile_dir.clone(),
+            }),
+        );
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+        }));
+        let feed = |pipeline: &mut RenderPipeline| {
+            tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+                .unwrap();
+            pipeline.poll_tiles();
+        };
+
+        feed(&mut pipeline);
+        pipeline.render(&tilted, &[]);
+        assert!(pipeline.view3d.kept_scenes() > 0);
+
+        pipeline.render(&shinjuku(None), &[]);
+        assert_eq!(pipeline.view3d.kept_scenes(), 0, "left 3D");
+
+        pipeline.render(&tilted, &[]);
+        assert!(pipeline.view3d.kept_scenes() > 0);
+        assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-f")));
+        pipeline.render(&tilted, &[]);
+        assert_eq!(pipeline.view3d.kept_scenes(), 0, "new tile build");
+    }
 }
