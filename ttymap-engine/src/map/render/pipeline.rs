@@ -273,13 +273,22 @@ impl RenderPipeline {
                         .then(|| self.tile_cache.maritime_layer(&key))
                         .flatten(),
                 ];
-                for tile_layer in sources.into_iter().flatten() {
+                for (own, tile_layer) in sources
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, l)| Some((i == 0, l?)))
+                {
                     let features = query(tile_layer, vis, width, height);
                     if !features.is_empty() {
+                        // Maritime features belong to another tile than
+                        // `decoded`, so its memo can't hold them.
+                        let rules =
+                            own.then(|| decoded.styles.resolve(self.renderer.styler(), &features));
                         layers.push(LayerData {
                             name: layer_name.to_string(),
                             extent: tile_layer.extent,
                             features,
+                            rules,
                         });
                     }
                 }

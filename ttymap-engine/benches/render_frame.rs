@@ -1,6 +1,7 @@
 //! Render a single frame from a pre-decoded tile. Covers per-feature
-//! filter eval, scale_ring, polygon clipping, polyline drawing, and
-//! braille buffer updates.
+//! filter eval (`render_frame_unresolved`) or the rules the tile
+//! remembers from earlier frames (`render_frame`), scale_ring, polygon
+//! clipping, polyline drawing, and braille buffer updates.
 
 use std::hint::black_box;
 use std::sync::Arc;
@@ -19,7 +20,10 @@ const SAMPLE: &[u8] = include_bytes!("fixtures/z14.pbf");
 /// Build a single-tile `TileData` matching the sample tile's coordinates,
 /// positioned at the top-left of the canvas. The actual x/y/z values
 /// don't matter for draw timing, only the geometry density does.
-fn build_tile_data(decoded: ttymap_engine::map::tile::decode::DecodedTile) -> Vec<TileData> {
+fn build_tile_data(
+    decoded: &ttymap_engine::map::tile::decode::DecodedTile,
+    styler: Option<&Styler>,
+) -> Vec<TileData> {
     let vis = VisibleTile {
         x: 0,
         y: 0,
@@ -30,12 +34,13 @@ fn build_tile_data(decoded: ttymap_engine::map::tile::decode::DecodedTile) -> Ve
     };
     let layers = decoded
         .layers
-        .into_iter()
+        .iter()
         .map(|(name, tl)| {
             let features = tl.tree.iter().cloned().collect::<Vec<_>>();
             LayerData {
-                name,
+                name: name.clone(),
                 extent: tl.extent,
+                rules: styler.map(|s| decoded.styles.resolve(s, &features)),
                 features,
             }
         })
@@ -45,21 +50,25 @@ fn build_tile_data(decoded: ttymap_engine::map::tile::decode::DecodedTile) -> Ve
 
 fn bench_render_frame(c: &mut Criterion) {
     let decoded = decode::decode(SAMPLE);
-    let tile_data = build_tile_data(decoded);
     let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
     // Typical terminal: 200×80 cells → 400×320 braille pixels.
-    let mut renderer = Renderer::new(styler, "en".to_string(), 400, 320);
+    let mut renderer = Renderer::new(styler.clone(), "en".to_string(), 400, 320);
 
-    c.bench_function("render_frame", |b| {
-        b.iter(|| {
-            let _ = renderer.draw(
-                black_box(&tile_data),
-                black_box(14.0),
-                black_box(LonLat { lon: 0.0, lat: 0.0 }),
-                black_box(&[]),
-            );
-        })
-    });
+    for (name, tile_data) in [
+        ("render_frame", build_tile_data(&decoded, Some(&styler))),
+        ("render_frame_unresolved", build_tile_data(&decoded, None)),
+    ] {
+        c.bench_function(name, |b| {
+            b.iter(|| {
+                let _ = renderer.draw(
+                    black_box(&tile_data),
+                    black_box(14.0),
+                    black_box(LonLat { lon: 0.0, lat: 0.0 }),
+                    black_box(&[]),
+                );
+            })
+        });
+    }
 }
 
 criterion_group!(benches, bench_render_frame);
