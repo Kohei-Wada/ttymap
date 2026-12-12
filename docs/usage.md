@@ -63,6 +63,27 @@ ttymap snap --lat 35.68 --lon 139.76 --zoom 12 -o tokyo.ans  # → file
 
 `snap` emits raw xterm-256 ANSI; `cat` the file in any compatible terminal or pipe to `less -R`.
 
+## Proxy
+
+All of ttymap's HTTP (map tiles, terrain, and plugin requests such as search, Wikipedia and `here`) honors the standard proxy environment variables:
+
+```bash
+ALL_PROXY=socks5h://127.0.0.1:1080 ttymap      # SOCKS5, host names resolved by the proxy
+ALL_PROXY=socks5://127.0.0.1:1080 ttymap       # SOCKS5, host names resolved locally
+HTTPS_PROXY=http://proxy.example:3128 ttymap   # HTTP proxy for https:// URLs
+```
+
+| Variable | Used for |
+| --- | --- |
+| `HTTPS_PROXY` | `https://` URLs (every built-in source) |
+| `HTTP_PROXY` | `http://` URLs |
+| `ALL_PROXY` | both, when the specific one is unset |
+| `NO_PROXY` | comma-separated hosts, domains or IP ranges reached directly |
+
+Lowercase names work too; the uppercase one wins when both are set. Use `socks5h://` so DNS lookups also go through the proxy. If the proxy is down, requests fail; they don't fall back to a direct connection.
+
+[Plugins from git repositories](configuration.md#plugins-from-git-repositories) are fetched by `git`, which has its own proxy settings (`http.proxy` in `git config`).
+
 ## External control (Unix only, opt-in)
 
 ```bash
