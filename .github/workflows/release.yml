@@ -97,7 +97,7 @@ jobs:
         run: cargo build --release --locked --target ${{ matrix.target }}
 
       # The binary has no exe-relative runtime lookup, so the archive
-      # ships `runtime/` next to it and the README tells users to
+      # ships `runtime/` next to it and docs/install.md tells users to
       # point TTYMAP_RUNTIME at it or copy it into the data dir.
       - name: Package
         id: package
