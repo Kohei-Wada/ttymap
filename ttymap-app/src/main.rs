@@ -305,7 +305,7 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         lua,
     );
 
-    let mut terminal = ratatui::init();
+    let mut terminal = ttymap_app::terminal::init()?;
     crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;
     // Push the kitty keyboard protocol's DISAMBIGUATE flag so
     // C-j arrives as `Char('j') + CONTROL` instead of being
