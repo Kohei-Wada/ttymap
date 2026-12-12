@@ -11,7 +11,7 @@
 -- bordered popup per message for `ttl_s` after arrival. Newest at
 -- the bottom; a blank row between popups separates them visually.
 --
--- All popups render in `accent` regardless of `level` — severity
+-- All popups render in `body` regardless of `level` — severity
 -- gets conveyed by the message text (plugin authors free to prefix
 -- "warn:" / "error:" / icons themselves). Theme-coloured severity
 -- mapping was tried and dropped: `accent_alt` is cyan in DARK and

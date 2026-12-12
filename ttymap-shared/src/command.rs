@@ -107,7 +107,7 @@ pub enum UserCommand {
 }
 
 impl UserCommand {
-    /// Resolve a `[keymap]` config name (e.g. `"quit"`, `"pan_up"`)
+    /// Resolve a `ttymap.keymap.set` action name (e.g. `"quit"`, `"pan_up"`)
     /// to the matching command. Top-level commands like [`Self::Quit`]
     /// are matched directly; everything else falls through to
     /// [`MapAction::from_config_name`] wrapped as [`Self::Map`].
