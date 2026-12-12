@@ -6,6 +6,7 @@ use crate::map::styler::StyleType;
 use crate::map::tile::PropertyValue;
 use crate::map::tile::decode::{DecodedTile, Feature, TilePoint};
 use crate::map::tile::property::{extract_label, extract_sort};
+use crate::theme::palette::mix;
 
 /// A circle on the ground, in tile units.
 #[derive(Clone, Copy, Debug)]
@@ -220,7 +221,8 @@ impl Scene {
             self.labels.push(Label {
                 text,
                 p: [p.x as f32 * scale, p.y as f32 * scale],
-                color: rule.color,
+                // Lifted toward the text color to stand out of the dots.
+                color: mix(rule.color, renderer.styler().palette().fg, 0.5),
                 sort: (rule.label_priority, extract_sort(&f.properties)),
                 min_zoom: rule.min_zoom.unwrap_or(0.0),
             });

@@ -3,7 +3,7 @@
 
 use super::scene::{Building, Way};
 use crate::theme::ColorPalette;
-use crate::theme::palette::mix;
+use crate::theme::palette::{contrast, mix};
 
 /// Steps an edge takes from its near color to its far one.
 const FADES: usize = 8;
@@ -33,15 +33,18 @@ impl Colors {
         let far = quiet(b, 0.55);
         let edge = [quiet(b, 0.15), loud(b, 0.45), loud(b, 0.7)]
             .map(|near| std::array::from_fn(|i| mix(near, far, i as f32 / (FADES - 1) as f32)));
+        // Fade a minor road by its contrast, so a road already near the
+        // background keeps enough of it.
+        let minor = |c, t: f32| quiet(c, t * contrast(c, bg));
         let t = p.building_tall;
         Colors {
             bg,
             water: p.water,
             green: p.landuse_park,
             ways: [
-                quiet(p.road_path_pedestrian, 0.7),
-                quiet(p.road_street, 0.75),
-                quiet(p.road_street, 0.6),
+                minor(p.road_path_pedestrian, 0.95),
+                minor(p.road_street, 0.75),
+                minor(p.road_street, 0.6),
                 p.road_rail,
                 p.road_trunk_primary,
                 p.road_motorway,
@@ -206,6 +209,21 @@ mod tests {
             true,
         );
         assert_eq!(tall.wall(0.9).0, 9);
+    }
+
+    #[test]
+    fn minor_roads_stay_visible_and_quieter_than_main_ones() {
+        for p in [DARK, BRIGHT] {
+            let c = Colors::new(&p);
+            let seen = |w| contrast(c.way(w), p.background);
+            let [path, street, tertiary] = [Way::Path, Way::Street, Way::Tertiary].map(seen);
+            assert!(
+                path < street && street < tertiary,
+                "{path} {street} {tertiary}"
+            );
+            assert!(tertiary < seen(Way::Primary).max(seen(Way::Motorway)));
+            assert!(path > 0.2, "{path}");
+        }
     }
 
     #[test]

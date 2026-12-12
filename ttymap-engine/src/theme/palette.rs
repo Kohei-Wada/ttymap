@@ -93,6 +93,12 @@ pub(crate) fn mix(a: u8, b: u8, t: f32) -> u8 {
     nearest([0, 1, 2].map(|i| a[i] + ((b[i] - a[i]) as f32 * t).round() as i32))
 }
 
+/// How far apart `a` and `b` are in lightness, 0 to 1.
+pub(crate) fn contrast(a: u8, b: u8) -> f32 {
+    let light = |c| xterm_rgb(c).iter().sum::<i32>();
+    (light(a) - light(b)).abs() as f32 / 765.0
+}
+
 /// The nearest of xterm colors 16-255 to `rgb`.
 fn nearest(rgb: [i32; 3]) -> u8 {
     (16..=255)
@@ -273,6 +279,14 @@ mod tests {
         assert_eq!(mix(16, 231, 0.5), 244);
         assert_eq!(mix(231, 16, 0.5), 244);
         assert_eq!(mix(16, 231, 0.25), 238);
+    }
+
+    #[test]
+    fn contrast_runs_from_black_to_white() {
+        assert_eq!(contrast(16, 231), 1.0);
+        assert_eq!(contrast(231, 16), 1.0);
+        assert_eq!(contrast(67, 67), 0.0);
+        assert!((contrast(244, 16) - 0.5).abs() < 0.01);
     }
 
     #[test]

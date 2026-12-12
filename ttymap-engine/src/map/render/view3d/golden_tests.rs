@@ -176,3 +176,22 @@ fn every_cell_lies_on_the_palette_background() {
     );
     assert!(f.cells.iter().all(|c| c.bg == 100));
 }
+
+#[test]
+fn the_users_label_color_reaches_the_labels() {
+    let lifted = crate::theme::palette::mix(9, ThemeId::Dark.palette().fg, 0.5);
+    let before = frame(
+        &SHINJUKU,
+        0.0,
+        35.0,
+        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
+    );
+    let after = frame(
+        &SHINJUKU,
+        0.0,
+        35.0,
+        styler(ThemeId::Dark, "label_place", 9),
+    );
+    assert!(colored(&before, lifted).is_empty());
+    assert!(!colored(&after, lifted).is_empty());
+}
