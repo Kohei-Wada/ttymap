@@ -8,7 +8,7 @@ local anim    = require "ttymap.animation"
 local fmt     = require "ttymap.fmt"
 local geo     = require "ttymap.geo"
 local loc     = require "ttymap.location"
-local sidebar = require "ttymap.sidebar"
+local window = require "ttymap.window"
 
 local DJIA_URL = "http://geo.crox.net/djia/%s/%s/%s"
 -- Only successful responses are cached, and a published opening never changes.
@@ -77,7 +77,7 @@ local function open_card()
         card:show()
         return
     end
-    card = ttymap.api.card.open({
+    card = ttymap.api.window.open({
         name = "geohash",
         keys = {
             { key = "Enter",   label = "fly to" },
@@ -89,7 +89,7 @@ local function open_card()
                 anim.fly_to{ lon = current.lon, lat = current.lat, zoom = FLY_ZOOM }
                 return nil
             end
-            if sidebar.is_close_key(key) then
+            if window.is_close_key(key) then
                 stop()
                 return nil
             end

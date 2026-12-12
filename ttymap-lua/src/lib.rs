@@ -989,11 +989,11 @@ mod tests {
         let (lua, ..) = run_in_fresh_vm(
             r#"
             ttymap.version = "9.9"
-            ttymap.api.card.open = function(spec)
+            ttymap.api.window.open = function(spec)
                 spec_render = spec.render
                 return { close = function() end }
             end
-            ttymap.api.card.focused = function() return focused end
+            ttymap.api.window.focused = function() return focused end
             ttymap.register_palette_command = function(spec) toggle = spec.invoke end
             ttymap.keymap.list = function()
                 return {

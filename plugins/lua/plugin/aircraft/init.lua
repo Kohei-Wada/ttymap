@@ -7,7 +7,7 @@
 
 local opensky = require("plugin.aircraft.opensky")
 local display = require("plugin.aircraft.display")
-local sidebar = require("ttymap.sidebar")
+local window  = require("ttymap.window")
 local anim    = require("ttymap.animation")
 
 local state = {
@@ -22,7 +22,7 @@ local state = {
     cur_col        = nil, -- last cursor cell (for hover-select movement gate)
     cur_row        = nil,
 }
-local w = nil       -- card handle while open; nil while closed
+local w = nil       -- window handle while open; nil while closed
 local tick_handle = nil  -- on_tick subscription while open; nil while closed
 
 -- Empty-state placeholder. Used by the bridge when `items()`
@@ -174,7 +174,7 @@ end
 local function open()
     if w then return end
     tick_handle = ttymap.api.frame.on_tick(on_tick)
-    w = ttymap.api.card.open({
+    w = ttymap.api.window.open({
         name = "aircraft",
         place = "right",
         keys = {
@@ -187,13 +187,13 @@ local function open()
         selected = function() return state.selected end,
         handle_key = function(key)
             local n = #state.aircraft
-            if sidebar.up_pressed(key) then
-                state.selected = sidebar.cycle(state.selected, n, -1)
+            if window.up_pressed(key) then
+                state.selected = window.cycle(state.selected, n, -1)
                 fly_to_selected()
                 return nil
             end
-            if sidebar.down_pressed(key) then
-                state.selected = sidebar.cycle(state.selected, n, 1)
+            if window.down_pressed(key) then
+                state.selected = window.cycle(state.selected, n, 1)
                 fly_to_selected()
                 return nil
             end
@@ -201,7 +201,7 @@ local function open()
                 fly_to_selected()
                 return nil
             end
-            if sidebar.is_close_key(key) then
+            if window.is_close_key(key) then
                 close()
                 return nil
             end

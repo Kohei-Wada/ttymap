@@ -1,4 +1,4 @@
-//! `ttymap.api.card.open(spec)` / `ttymap.api.palette.open(spec)`
+//! `ttymap.api.window.open(spec)` / `ttymap.api.palette.open(spec)`
 //! -> `OpsCloseHandle` — Lua-facing handle to one compositor stack
 //! entry: `close()` (idempotent) and `show()`.
 //!
@@ -18,7 +18,7 @@ use crate::host::LuaHostShared;
 use ttymap_tui::compositor::CardId;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
 
-/// Lua-facing handle returned by `ttymap.api.card.open(...)` and
+/// Lua-facing handle returned by `ttymap.api.window.open(...)` and
 /// `ttymap.api.palette.open(...)`. Idempotent `:close()` — pushing
 /// two `Op::Close(id)` for the same id is harmless (the second
 /// `close_by_id` call is a no-op once the component is already off

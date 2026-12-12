@@ -21,7 +21,7 @@
 -- the gameplay verb, and the reveal is a smooth animation rather
 -- than a popup.
 
-local sidebar = require "ttymap.sidebar"
+local window = require "ttymap.window"
 local anim    = require "ttymap.animation"
 local CITIES  = require "ttymap.cities"
 
@@ -218,7 +218,7 @@ end
 local function open_card()
     if state.w then return end
     tick_handle = ttymap.api.frame.on_tick(on_tick)
-    state.w = ttymap.api.card.open({
+    state.w = ttymap.api.window.open({
         name = "geo_quiz",
         keys = {
             { key = "hjkl / arrows / mouse", label = "pan" },
@@ -227,7 +227,7 @@ local function open_card()
         },
         render     = build_lines,
         handle_key = function(key)
-            if sidebar.is_close_key(key) then
+            if window.is_close_key(key) then
                 close_card()
                 state.target = nil
                 return nil

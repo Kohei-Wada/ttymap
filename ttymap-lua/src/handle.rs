@@ -99,7 +99,7 @@ impl LuaHandle {
         self.shared.frame_hint.lock().ok().and_then(|h| h.clone())
     }
 
-    /// Mirror the focused window for `ttymap.api.card.focused()`, which the
+    /// Mirror the focused window for `ttymap.api.window.focused()`, which the
     /// palette leaves as it was, and whether the windows are hidden.
     pub fn sync_focus(&self, compositor: &Compositor) {
         self.shared
@@ -148,7 +148,7 @@ mod tests {
         }
     }
 
-    /// What `ttymap.api.card.focused()` gives after each step.
+    /// What `ttymap.api.window.focused()` gives after each step.
     struct Focus(LuaHandle, mlua::Lua);
 
     impl Focus {
@@ -175,7 +175,7 @@ mod tests {
             self.1
                 .load(
                     r#"
-                    local f = ttymap.api.card.focused()
+                    local f = ttymap.api.window.focused()
                     local out = f.name
                     for _, k in ipairs(f.keys) do out = out .. "|" .. k.key .. "=" .. k.label end
                     return out

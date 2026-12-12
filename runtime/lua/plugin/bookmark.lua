@@ -16,7 +16,7 @@
 local anim = require "ttymap.animation"
 local fmt = require "ttymap.fmt"
 local geo = require "ttymap.geo"
-local sidebar = require "ttymap.sidebar"
+local window = require "ttymap.window"
 
 local STORE_NS = "bookmark"
 local STORE_KEY = "data"
@@ -233,10 +233,10 @@ local function handle_key(key)
             reload()
         end
         confirm = nil
-    elseif sidebar.up_pressed(key) then
-        selected = sidebar.cycle(selected, #names, -1)
-    elseif sidebar.down_pressed(key) then
-        selected = sidebar.cycle(selected, #names, 1)
+    elseif window.up_pressed(key) then
+        selected = window.cycle(selected, #names, -1)
+    elseif window.down_pressed(key) then
+        selected = window.cycle(selected, #names, 1)
     elseif key.code == "Enter" then
         local b = name and all[name]
         if b then anim.fly_to(camera_of(b)) end
@@ -246,7 +246,7 @@ local function handle_key(key)
         if name then input = { text = name, rename = name } end
     elseif char == "d" then
         confirm = name
-    elseif sidebar.is_close_key(key) or char == "m" then
+    elseif window.is_close_key(key) or char == "m" then
         close()
     else
         return { ignore = true }
@@ -261,7 +261,7 @@ local function toggle()
     end
     reload()
     tick = ttymap.api.frame.on_tick(on_tick)
-    w = ttymap.api.card.open({
+    w = ttymap.api.window.open({
         name = "bookmarks",
         keys = {
             { key = "C-n/C-p", label = "select" },

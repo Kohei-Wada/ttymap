@@ -4,10 +4,10 @@
 //!
 //! Sub-tables installed here:
 //!
-//! - `ttymap.api.card.open(spec) -> OpsCloseHandle` — push a focused
+//! - `ttymap.api.window.open(spec) -> OpsCloseHandle` — push a focused
 //!   [`LuaCardComponent`](crate::bridge::card_component::LuaCardComponent)
 //!   onto the compositor stack.
-//! - `ttymap.api.card.focused() -> table` — name and keys of the
+//! - `ttymap.api.window.focused() -> table` — name and keys of the
 //!   focused window.
 //! - `ttymap.api.palette.open(spec) -> OpsCloseHandle` — push a
 //!   palette provider (a `PaletteComponent` wrapping a
@@ -55,7 +55,10 @@ pub(super) fn install(
 ) -> mlua::Result<()> {
     let api = lua.create_table()?;
 
-    api.set("card", build_card_table(lua, ops.clone(), shared.clone())?)?;
+    api.set(
+        "window",
+        build_window_table(lua, ops.clone(), shared.clone())?,
+    )?;
     api.set(
         "palette",
         build_palette_table(lua, ops.clone(), shared.clone())?,
@@ -66,9 +69,13 @@ pub(super) fn install(
     Ok(())
 }
 
-fn build_card_table(lua: &Lua, ops: OpsBuffer, shared: Arc<LuaHostShared>) -> mlua::Result<Table> {
-    let card_api = lua.create_table()?;
-    card_api.set(
+fn build_window_table(
+    lua: &Lua,
+    ops: OpsBuffer,
+    shared: Arc<LuaHostShared>,
+) -> mlua::Result<Table> {
+    let window_api = lua.create_table()?;
+    window_api.set(
         "open",
         install_open_for(lua, ops, shared.clone(), |lua, spec| {
             LuaCardComponent::from_spec(lua, spec, "lua")
@@ -77,7 +84,7 @@ fn build_card_table(lua: &Lua, ops: OpsBuffer, shared: Arc<LuaHostShared>) -> ml
     // `focused() -> { name, keys = {{key, label}, …} }`: the focused
     // window, empty on the map. While the palette has focus, what had
     // it before.
-    card_api.set(
+    window_api.set(
         "focused",
         lua.create_function(move |lua, ()| {
             let (name, keys) = shared
@@ -98,7 +105,7 @@ fn build_card_table(lua: &Lua, ops: OpsBuffer, shared: Arc<LuaHostShared>) -> ml
             Ok(table)
         })?,
     )?;
-    Ok(card_api)
+    Ok(window_api)
 }
 
 fn build_palette_table(

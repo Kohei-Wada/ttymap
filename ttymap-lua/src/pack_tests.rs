@@ -2172,7 +2172,7 @@ impl PackVm {
     fn open_plugin_window(&self) {
         self.exec(
             r#"
-            ttymap.api.card.open = function(spec)
+            ttymap.api.window.open = function(spec)
                 card = spec
                 return { close = function() card = nil end, show = function() return false end }
             end

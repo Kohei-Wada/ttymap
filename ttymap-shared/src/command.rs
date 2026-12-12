@@ -83,7 +83,7 @@ pub enum UserCommand {
     #[serde(skip)]
     Resize(u16, u16),
     /// Show / hide every window.
-    ToggleSidebar,
+    ToggleWindows,
     /// Toggle tile-rendered text labels (place names, road names,
     /// …) on the render thread. Geometry features keep rendering.
     /// Plugin-driven — `ttymap.map:set_labels_visible(b)` is the
@@ -114,7 +114,7 @@ impl UserCommand {
     pub fn from_config_name(name: &str) -> Option<UserCommand> {
         match name {
             "quit" => Some(UserCommand::Quit),
-            "toggle_sidebar" => Some(UserCommand::ToggleSidebar),
+            "toggle_windows" => Some(UserCommand::ToggleWindows),
             "restart_engine" => Some(UserCommand::RestartEngine),
             _ => MapAction::from_config_name(name).map(UserCommand::Map),
         }
@@ -125,7 +125,7 @@ impl UserCommand {
     pub fn config_name(&self) -> Option<&'static str> {
         match self {
             UserCommand::Quit => Some("quit"),
-            UserCommand::ToggleSidebar => Some("toggle_sidebar"),
+            UserCommand::ToggleWindows => Some("toggle_windows"),
             UserCommand::RestartEngine => Some("restart_engine"),
             UserCommand::Map(a) => Some(a.config_name()),
             _ => None,
@@ -141,7 +141,7 @@ impl UserCommand {
             .map(|a| (UserCommand::Map(a.clone()), a.label()))
             .collect();
         out.push((UserCommand::Quit, "Quit"));
-        out.push((UserCommand::ToggleSidebar, "Toggle windows"));
+        out.push((UserCommand::ToggleWindows, "Toggle windows"));
         out.push((UserCommand::RestartEngine, "Restart engine"));
         out
     }

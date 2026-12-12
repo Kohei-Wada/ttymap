@@ -194,7 +194,7 @@ impl LuaPaletteProvider {
     /// `intent_tx`, which the App drains centrally and dispatches.
     /// `Run([UserCommand::*])` therefore has no return-value form — Lua
     /// emits map intents through the host channel, not the action.
-    /// `Push` similarly is reachable today via `ttymap.api.card.open`
+    /// `Push` similarly is reachable today via `ttymap.api.window.open`
     /// inside the callback (1 frame of layout latency vs. an in-band
     /// return).
     fn action_from_lua(&self, value: mlua::Value) -> PaletteAction {

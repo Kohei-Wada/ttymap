@@ -150,8 +150,8 @@ fn a_new_search_shows_its_hidden_window() {
 #[test]
 fn show_tells_whether_the_windows_were_hidden() {
     let mut host = Host::new();
-    host.run(r#"a = ttymap.api.card.open({ name = "a" })"#);
-    host.run(r#"b = ttymap.api.card.open({ name = "b" })"#);
+    host.run(r#"a = ttymap.api.window.open({ name = "a" })"#);
+    host.run(r#"b = ttymap.api.window.open({ name = "b" })"#);
     host.run("assert(a:show() == false)");
     assert_eq!(host.windows(), ("b", 2), "nothing to show");
 
@@ -172,7 +172,7 @@ fn a_hidden_window_can_be_shown_from_the_palette() {
         }
     }
     let mut host = Host::new();
-    host.run(r#"a = ttymap.api.card.open({ name = "a" })"#);
+    host.run(r#"a = ttymap.api.window.open({ name = "a" })"#);
     host.compositor.toggle_windows();
     let palette = host.compositor.push(Box::new(Palette));
     host.handle.sync_focus(&host.compositor);

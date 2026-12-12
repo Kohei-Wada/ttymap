@@ -6,7 +6,7 @@
 -- every package and `R` restores them.
 
 local pack = require "ttymap.pack"
-local sidebar = require "ttymap.sidebar"
+local window = require "ttymap.window"
 local user_config = require "ttymap.user_config"
 
 local STATES = {
@@ -296,7 +296,7 @@ end
 
 local function move(dir, only_sources)
     repeat
-        selected = sidebar.cycle(selected, #rows, dir)
+        selected = window.cycle(selected, #rows, dir)
     until not only_sources or rows[selected].line == 0
     cursor = rows[selected]
 end
@@ -308,14 +308,14 @@ end
 
 local function handle_key(key)
     local char = key.code == "Char" and not key.ctrl and not key.alt and key.char
-    if sidebar.up_pressed(key) then
+    if window.up_pressed(key) then
         move(-1, key.ctrl)
-    elseif sidebar.down_pressed(key) then
+    elseif window.down_pressed(key) then
         move(1, key.ctrl)
     elseif key.code == "Enter" then
         opened[cursor.id] = not opened[cursor.id] or nil
         cursor = { id = cursor.id, line = 0 }
-    elseif sidebar.is_close_key(key) then
+    elseif window.is_close_key(key) then
         close()
     elseif char == "u" then
         pack.run("update")
@@ -334,7 +334,7 @@ local function toggle()
     end
     opened, cursor, selected = {}, nil, 1
     build_items(0)
-    w = ttymap.api.card.open({
+    w = ttymap.api.window.open({
         name = "plugins",
         place = "center",
         keys = {
