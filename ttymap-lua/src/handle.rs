@@ -74,6 +74,12 @@ impl LuaHandle {
         self.ticks.dispatch(map);
     }
 
+    /// Fire the `tick` hook of subscribers that also run before the
+    /// first map frame, against a [`MapApi::without_frame`].
+    pub fn tick_before_map(&self, map: &mut MapApi<'_>) {
+        self.ticks.dispatch_before_map(map);
+    }
+
     /// Mirror the latest [`MapFrame`] into the shared cell that
     /// `ttymap.api.frame.to_ansi()` reads from. App calls this on
     /// every `AppEvent::FrameReady` so Lua callers querying

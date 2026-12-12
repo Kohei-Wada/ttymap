@@ -87,11 +87,15 @@
 //!                                            decides where to persist)
 //! ttymap.api.frame.set_hint(text?)          text at the right of the map's
 //!                                            last row; nil clears it
-//! ttymap.api.frame.on_tick(callback)        register a per-frame callback
+//! ttymap.api.frame.on_tick(callback [, opts]) register a per-frame callback
 //!                                            (called with `MapApi` and `dt`,
 //!                                            the seconds since the previous
 //!                                            frame); multiple calls per
-//!                                            script are stacked
+//!                                            script are stacked.
+//!                                            opts.before_map also fires it
+//!                                            before the first map frame,
+//!                                            where only screen-space text
+//!                                            draws
 //! ttymap.api.frame.now() -> number          monotonic clock in seconds
 //! ttymap.notify(msg [, opts])               post a transient status message;
 //!                                            opts.level is `info` (default) /
