@@ -195,3 +195,41 @@ fn the_users_label_color_reaches_the_labels() {
     assert!(colored(&before, lifted).is_empty());
     assert!(!colored(&after, lifted).is_empty());
 }
+
+#[test]
+fn small_canvases_draw_without_panicking() {
+    let bytes = std::fs::read(SHINJUKU.path).expect("fixture");
+    let tile = decode::decode(&bytes);
+    let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+    let mut view3d = View3dRenderer::new();
+    for cols in 20..=30usize {
+        for rows in 5..=10usize {
+            let (width, height) = (cols * 2, rows * 4);
+            let renderer = Renderer::new(styler.clone(), "en".to_string(), width, height);
+            for zoom in [0.0, 10.0, 14.0, 18.0] {
+                let vp = Viewport {
+                    center: SHINJUKU.center,
+                    zoom,
+                    width,
+                    height,
+                    view3d: None,
+                };
+                for pitch in [12.0, 35.0, 80.0, 90.0] {
+                    for heading in [0.0, 137.0] {
+                        let view = View3d { heading, pitch };
+                        let frame = view3d.draw(&vp, view, &renderer, |key, f| {
+                            if *key == SHINJUKU.key {
+                                f(&tile);
+                            }
+                        });
+                        assert_eq!(
+                            (frame.cols as usize, frame.rows as usize),
+                            (cols, rows),
+                            "{cols}x{rows} zoom {zoom} pitch {pitch} heading {heading}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
