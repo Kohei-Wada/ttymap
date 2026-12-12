@@ -8,6 +8,7 @@ mod golden_tests;
 mod labels;
 mod layers;
 mod look;
+mod marks;
 mod scene;
 pub(crate) mod terrain;
 
@@ -21,9 +22,11 @@ use self::camera::{
 };
 use self::layers::{Edge, Layers, STIPPLE};
 use self::look::{CORNER_GAP, Colors, look};
+use self::marks::{Flat, Ground as MarkGround, GroundHeight};
 use self::scene::{Building, Ground, Scene, WAYS, Way};
 use self::terrain::{Cover, Grid};
 use super::frame::MapFrame;
+use super::overlay::Overlays;
 use super::renderer::Renderer;
 use crate::geo;
 use crate::map::tile::TileKey;
@@ -60,6 +63,33 @@ struct Lift<'a> {
 impl Lift<'_> {
     fn z(&self, p: [f32; 2]) -> f32 {
         terrain::lift(self.grid, self.pivot, p)
+    }
+}
+
+/// The terrain under plugin marks, from the grids of the tiles in sight;
+/// flat where a grid has not arrived, like the ground drawn there.
+struct TerrainHeight<'a> {
+    grids: &'a LruCache<TileKey, Arc<Grid>>,
+    pivot: f32,
+    /// The map center in tile units at zoom `z`.
+    cx: f64,
+    cy: f64,
+    z: u32,
+    tile_m: f64,
+}
+
+impl GroundHeight for TerrainHeight<'_> {
+    fn height(&self, east: f32, north: f32) -> f32 {
+        let x = self.cx + f64::from(east) / self.tile_m;
+        let y = self.cy - f64::from(north) / self.tile_m;
+        let (tx, ty) = (x.floor(), y.floor());
+        let size = geo::tile_grid_size(self.z);
+        if !(tx.is_finite() && (0.0..f64::from(size)).contains(&ty)) {
+            return 0.0;
+        }
+        let key = TileKey::new(self.z, (tx as i32).rem_euclid(size), ty as i32);
+        let p = [(x - tx) as f32, (y - ty) as f32];
+        terrain::lift(self.grids.peek(&key).map(|g| &**g), self.pivot, p)
     }
 }
 
@@ -135,12 +165,14 @@ impl View3dRenderer {
 
     /// `tile` hands the decoded tile for a key to its callback, or
     /// requests the tile and returns without calling it. With `terrain`,
-    /// the ground stands at its elevation; without, it is flat.
+    /// the ground stands at its elevation; without, it is flat. Plugin
+    /// `overlays` are drawn in front of the map.
     pub(crate) fn draw(
         &mut self,
         vp: &Viewport,
         view: View3d,
         renderer: &Renderer,
+        overlays: &Overlays,
         mut tile: impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
@@ -279,6 +311,26 @@ impl View3dRenderer {
         for e in &self.edges {
             self.layers.edge(e);
         }
+        let tile_m = tile_meters(vp, z);
+        let on_terrain = TerrainHeight {
+            grids: &self.grids,
+            pivot,
+            cx: center.x,
+            cy: center.y,
+            z,
+            tile_m,
+        };
+        let ground = MarkGround {
+            cam: &cam,
+            height: if on { &on_terrain } else { &Flat },
+            cx: center.x,
+            cy: center.y,
+            z,
+            tile_m,
+        };
+        for line in &overlays.lines {
+            ground.line(line, &mut self.layers);
+        }
 
         let (cols, rows) = (width / 2, height / 4);
         let mut cells = self.layers.cells(colors.bg);
@@ -286,6 +338,9 @@ impl View3dRenderer {
             let z = |i: usize, p: [f32; 2]| lift(i).map_or(0.0, |l| l.z(p));
             let labels = labels::project(&cam, &scenes, vp.zoom, &z);
             labels::place(&labels, &mut cells, cols, rows, colors.bg);
+        }
+        for mark in &overlays.marks {
+            ground.mark(mark, &mut cells, cols, colors.bg);
         }
         MapFrame {
             cells,

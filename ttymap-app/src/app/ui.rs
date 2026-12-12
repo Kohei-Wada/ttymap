@@ -12,7 +12,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders};
 
 use ttymap_engine::map::render::frame::MapFrame;
-use ttymap_engine::map::render::overlay::UserPolyline;
+use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_lua::{LuaHandle, MapApi, map_api::draw_front};
 use ttymap_tui::compositor::{Compositor, Context};
 use ttymap_tui::theme::UiTheme;
@@ -32,7 +32,7 @@ pub struct DrawInputs<'a> {
     pub lua: &'a LuaHandle,
     pub theme: &'a UiTheme,
     pub ctx: &'a Context,
-    pub overlay_sink: &'a mut Vec<UserPolyline>,
+    pub overlay_sink: &'a mut Overlays,
     /// Width of the windows at the left and right.
     pub window_width: u16,
     pub show_ui: bool,
@@ -203,7 +203,7 @@ pub(crate) mod tests {
             theme_id: ThemeId::Dark,
             cursor: None,
         };
-        let mut sink = Vec::new();
+        let mut sink = Overlays::default();
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal
             .draw(|f| {

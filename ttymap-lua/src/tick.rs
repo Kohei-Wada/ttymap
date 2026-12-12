@@ -328,7 +328,7 @@ mod tests {
     use ratatui::layout::Rect;
     use ttymap_engine::geo::LonLat;
     use ttymap_engine::map::render::frame::MapFrame;
-    use ttymap_engine::map::render::overlay::UserPolyline;
+    use ttymap_engine::map::render::overlay::Overlays;
     use ttymap_tui::theme::DARK;
     use ttymap_tui::theme::UiTheme;
 
@@ -375,7 +375,7 @@ mod tests {
         ticks.subscribe(lua_b.clone(), key_b);
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
 
@@ -396,7 +396,7 @@ mod tests {
         ticks.subscribe(lua.clone(), lua.create_registry_value(f).unwrap());
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let t0 = Instant::now();
         for ms in [0, 50, 75, 1075] {
@@ -423,7 +423,7 @@ mod tests {
         ticks.subscribe(lua_good.clone(), good_key);
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
 
@@ -438,7 +438,7 @@ mod tests {
         let id = ticks.subscribe(lua.clone(), key);
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
 
@@ -476,7 +476,7 @@ mod tests {
         }
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
         ticks.dispatch(&mut api);

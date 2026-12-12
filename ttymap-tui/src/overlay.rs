@@ -1,6 +1,7 @@
 //! Per-frame overlay sink + redraw throttle.
 //!
-//! Lua plugins push polylines into the sink during their `on_tick`
+//! Lua plugins push polylines (and, over a 3D frame, points and
+//! labels) into the sink during their `on_tick`
 //! callbacks; the App drains the sink into the next
 //! `RenderTask::Draw`. A plugin that pushes overlays every tick would
 //! otherwise trigger a full tile re-render at the main loop's ~60Hz
@@ -13,75 +14,69 @@
 //! When a plugin stops pushing overlays (e.g. user toggles
 //! `ping_simulation` off), the sink goes empty but the previously-
 //! rendered MapFrame still has the lines baked in — the render
-//! thread won't repaint until something invalidates the frame. We
-//! catch this with a `had_overlays` flag: on the empty-sink tick
-//! immediately after a non-empty one, we trigger one final
-//! "clearing" redraw (with empty overlays) so the stale ghosts
-//! disappear. Without this, ghosts persist until the next pan /
-//! zoom forces a redraw — the [#259] symptom.
+//! thread won't repaint until something invalidates the frame. The
+//! throttle remembers what it last sent: an empty sink after a
+//! non-empty send triggers one final "clearing" redraw so the stale
+//! ghosts disappear (the [#259] symptom), and a sink equal to what
+//! was sent (a plugin redrawing still markers) triggers nothing.
+//! The sink holds one frame's pushes: [`OverlayThrottle::frame_sink`]
+//! empties it before the plugins draw.
 
 use std::time::{Duration, Instant};
 
-use ttymap_engine::map::render::overlay::UserPolyline;
+use ttymap_engine::map::render::overlay::Overlays;
 
 pub struct OverlayThrottle {
-    sink: Vec<UserPolyline>,
+    sink: Overlays,
+    /// What the last drain sent to the engine.
+    sent: Overlays,
     last_redraw: Instant,
     interval: Duration,
-    /// True when the most recent `should_redraw → true` cycle drained
-    /// non-empty overlays. Cleared by the empty-sink "clearing"
-    /// redraw so the transition only fires once per cycle.
-    had_overlays: bool,
 }
 
 impl OverlayThrottle {
     pub fn new(interval: Duration) -> Self {
         Self {
-            sink: Vec::new(),
+            sink: Overlays::default(),
+            sent: Overlays::default(),
             last_redraw: Instant::now(),
             interval,
-            had_overlays: false,
         }
     }
 
-    /// Mutable handle to the per-frame overlay sink. `ui::draw`
-    /// passes this through to the per-frame `MapApi` so plugin
-    /// `on_tick` callbacks can push.
-    pub fn sink_mut(&mut self) -> &mut Vec<UserPolyline> {
+    /// The per-frame overlay sink, emptied for a new frame. `ui::draw`
+    /// passes it through to the per-frame `MapApi` so plugin `on_tick`
+    /// callbacks can push.
+    pub fn frame_sink(&mut self) -> &mut Overlays {
+        self.sink = Overlays::default();
         &mut self.sink
     }
 
     /// Drain every queued overlay. Resets the buffer so the next
     /// frame starts empty.
-    pub fn drain(&mut self) -> Vec<UserPolyline> {
-        std::mem::take(&mut self.sink)
+    pub fn drain(&mut self) -> Overlays {
+        let overlays = std::mem::take(&mut self.sink);
+        self.sent = overlays.clone();
+        overlays
     }
 
-    /// Returns `true` when:
-    ///   * the sink is non-empty AND the throttle interval has
-    ///     elapsed since the last overlay-driven redraw — the
-    ///     normal animation path; OR
-    ///   * the sink is empty BUT the previous redraw cycle had
-    ///     overlays — the one-shot "clearing" redraw that wipes
+    /// Returns `true` when the sink differs from what was last sent
+    /// and either:
+    ///   * it is non-empty AND the throttle interval has elapsed
+    ///     since the last overlay-driven redraw — the normal
+    ///     animation path; OR
+    ///   * it is empty — the one-shot "clearing" redraw that wipes
     ///     stale ghosts left by a plugin that stopped pushing.
-    ///
-    /// On a `true` return, internal state advances so subsequent
-    /// idle frames return `false` until a new push or transition.
     pub fn should_redraw(&mut self) -> bool {
-        if self.sink.is_empty() {
-            // Just transitioned from "had overlays" to "now empty"
-            // — fire one clearing redraw so the render thread
-            // produces a MapFrame without the stale overlay layer.
-            if self.had_overlays {
-                self.had_overlays = false;
-                return true;
-            }
+        if self.sink == self.sent {
             return false;
+        }
+        if self.sink.is_empty() {
+            return true;
         }
         let now = Instant::now();
         if now.duration_since(self.last_redraw) >= self.interval {
             self.last_redraw = now;
-            self.had_overlays = true;
             return true;
         }
         false
@@ -91,11 +86,17 @@ impl OverlayThrottle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ttymap_engine::map::render::overlay::UserPolyline;
 
     fn poly() -> UserPolyline {
+        poly_colored(0)
+    }
+
+    fn poly_colored(color: u8) -> UserPolyline {
         UserPolyline {
             coords: vec![],
-            color: 0,
+            color,
+            alts: vec![],
         }
     }
 
@@ -108,7 +109,7 @@ mod tests {
     #[test]
     fn non_empty_sink_with_zero_interval_redraws() {
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
-        throttle.sink_mut().push(poly());
+        throttle.frame_sink().lines.push(poly());
         assert!(throttle.should_redraw());
     }
 
@@ -118,24 +119,39 @@ mod tests {
         // The empty tick immediately after must trigger a redraw so
         // the render thread clears the stale overlay layer.
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
-        throttle.sink_mut().push(poly());
+        throttle.frame_sink().lines.push(poly());
         assert!(throttle.should_redraw(), "non-empty + interval elapsed");
         throttle.drain();
 
         // Empty sink (plugin stopped pushing) — still need one
         // redraw to clear what we just sent.
+        throttle.frame_sink();
         assert!(throttle.should_redraw(), "first empty tick after overlays");
+        throttle.drain();
 
         // Subsequent empty ticks must NOT keep firing — that's a
         // wasteful idle-redraw loop.
-        assert!(
-            !throttle.should_redraw(),
-            "second empty tick must not redraw"
-        );
-        assert!(
-            !throttle.should_redraw(),
-            "third empty tick must not redraw"
-        );
+        for _ in 0..2 {
+            throttle.frame_sink();
+            assert!(
+                !throttle.should_redraw(),
+                "later empty ticks must not redraw"
+            );
+        }
+    }
+
+    #[test]
+    fn overlays_already_sent_do_not_redraw() {
+        let mut throttle = OverlayThrottle::new(Duration::ZERO);
+        throttle.frame_sink().lines.push(poly());
+        assert!(throttle.should_redraw());
+        throttle.drain();
+        for _ in 0..3 {
+            throttle.frame_sink().lines.push(poly());
+            assert!(!throttle.should_redraw(), "the frame already shows them");
+        }
+        throttle.frame_sink().lines.push(poly_colored(1));
+        assert!(throttle.should_redraw(), "a change redraws");
     }
 
     #[test]
@@ -144,14 +160,14 @@ mod tests {
         // the throttle so the second push has to wait. Models the
         // steady-state animation case.
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
-        throttle.sink_mut().push(poly());
+        throttle.frame_sink().lines.push(poly());
         assert!(throttle.should_redraw(), "first push always wins");
         throttle.drain();
 
         // Pretend we just installed a long interval.
         throttle.interval = Duration::from_secs(60);
 
-        throttle.sink_mut().push(poly());
+        throttle.frame_sink().lines.push(poly_colored(1));
         assert!(!throttle.should_redraw(), "second push within interval");
     }
 }

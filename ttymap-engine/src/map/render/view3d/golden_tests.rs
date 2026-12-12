@@ -9,6 +9,7 @@ use super::scene::Way;
 use super::terrain::Grid;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
+use crate::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::{Schema, Styler};
 use crate::map::tile::TileKey;
@@ -58,7 +59,7 @@ const TOKYO: Fixture = Fixture {
 };
 
 fn frame(fixture: &Fixture, heading: f64, pitch: f64, styler: Styler) -> MapFrame {
-    frame_on(fixture, heading, pitch, styler, None)
+    frame_on(fixture, heading, pitch, styler, None, &Overlays::default())
 }
 
 /// With `ground`, the terrain stands at `ground(x, y)` metres, `x` and `y`
@@ -69,6 +70,7 @@ fn frame_on(
     pitch: f64,
     styler: Styler,
     ground: Option<&dyn Fn(f64, f64) -> f32>,
+    overlays: &Overlays,
 ) -> MapFrame {
     let bytes = std::fs::read(fixture.path).expect("fixture");
     let tile = decode::decode(&bytes);
@@ -86,6 +88,7 @@ fn frame_on(
         &vp,
         view,
         &renderer,
+        overlays,
         |key, f| {
             if *key == fixture.key {
                 f(&tile);
@@ -115,11 +118,15 @@ fn styler(theme: ThemeId, name: &str, color: u8) -> Styler {
 }
 
 fn check(fixture: &Fixture, heading: f64, pitch: f64) {
+    check_with(fixture, heading, pitch, "", &Overlays::default());
+}
+
+fn check_with(fixture: &Fixture, heading: f64, pitch: f64, suffix: &str, overlays: &Overlays) {
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-    let got = frame(fixture, heading, pitch, styler).to_ansi();
+    let got = frame_on(fixture, heading, pitch, styler, None, overlays).to_ansi();
 
     let path = format!(
-        "{}/tests/golden/{}-{heading}-{pitch}.txt",
+        "{}/tests/golden/{}{suffix}-{heading}-{pitch}.txt",
         env!("CARGO_MANIFEST_DIR"),
         fixture.name
     );
@@ -152,6 +159,61 @@ fn tokyo_station_heading_0_pitch_35() {
 #[test]
 fn tokyo_station_heading_120_pitch_50() {
     check(&TOKYO, 120.0, 50.0);
+}
+
+/// What a plugin draws: points with labels on the ground and in the
+/// air, a ground loop around the station and a line climbing from it.
+fn plugin_marks() -> Overlays {
+    let at = |dlon: f64, dlat: f64| LonLat {
+        lon: SHINJUKU.center.lon + dlon,
+        lat: SHINJUKU.center.lat + dlat,
+    };
+    let mark = |p: LonLat, alt: f32, text: &str, skip: u8| UserMark {
+        at: p,
+        alt,
+        text: text.to_string(),
+        color: 201,
+        skip,
+    };
+    let mut marks = Vec::new();
+    for (p, alt, name) in [
+        (at(0.0, 0.0), 0.0, "Shinjuku"),
+        (at(-0.004, 0.003), 0.0, "都庁"),
+        (at(0.003, 0.002), 150.0, "JA123A 150m"),
+    ] {
+        marks.push(mark(p, alt, "●", 0));
+        marks.push(mark(p, alt, name, 1));
+    }
+    let around = [
+        (-1.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 1.0),
+        (-1.0, 1.0),
+        (-1.0, -1.0),
+    ];
+    let lines = vec![
+        UserPolyline {
+            coords: around.map(|(x, y)| at(x * 0.002, y * 0.002)).to_vec(),
+            color: 51,
+            alts: Vec::new(),
+        },
+        UserPolyline {
+            coords: vec![at(0.0, 0.0), at(0.003, 0.002)],
+            color: 226,
+            alts: vec![0.0, 150.0],
+        },
+    ];
+    Overlays { lines, marks }
+}
+
+#[test]
+fn shinjuku_with_plugin_marks_heading_0_pitch_35() {
+    check_with(&SHINJUKU, 0.0, 35.0, "-marks", &plugin_marks());
+}
+
+#[test]
+fn shinjuku_with_plugin_marks_heading_120_pitch_50() {
+    check_with(&SHINJUKU, 120.0, 50.0, "-marks", &plugin_marks());
 }
 
 /// Cells drawn in `color`, by index.
@@ -287,6 +349,7 @@ fn small_canvases_draw_without_panicking() {
                         &vp,
                         view,
                         &renderer,
+                        &Default::default(),
                         |key, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
@@ -341,9 +404,16 @@ fn a_mountain_gets_slope_dots_and_a_ridge() {
         p.terrain_rock,
         p.terrain_snow,
     ];
-    let flat = frame_on(&BARE, 0.0, 20.0, dark(), Some(&|_, _| 40.0));
+    let flat = frame_on(
+        &BARE,
+        0.0,
+        20.0,
+        dark(),
+        Some(&|_, _| 40.0),
+        &Overlays::default(),
+    );
     let peak = cone(&BARE, 2500.0, 0.4, 1.2);
-    let mountain = frame_on(&BARE, 0.0, 20.0, dark(), Some(&peak));
+    let mountain = frame_on(&BARE, 0.0, 20.0, dark(), Some(&peak), &Overlays::default());
     assert_eq!(count(&flat, &[9]), 0);
     assert!(count(&mountain, &[9]) > 10, "{}", count(&mountain, &[9]));
     assert!(count(&mountain, &ramp) > 50, "{}", count(&mountain, &ramp));
@@ -363,7 +433,14 @@ fn a_flat_city_gets_no_terrain_dots() {
     let off = frame(&SHINJUKU, 0.0, 35.0, dark());
     // Hills of 300 m, close up: quiet as flat ground.
     let hills = cone(&SHINJUKU, 300.0, 1.0, 0.0);
-    let city = frame_on(&SHINJUKU, 0.0, 35.0, dark(), Some(&hills));
+    let city = frame_on(
+        &SHINJUKU,
+        0.0,
+        35.0,
+        dark(),
+        Some(&hills),
+        &Overlays::default(),
+    );
     assert!(
         count(&city, &ramp) <= count(&off, &ramp),
         "{}",
@@ -402,9 +479,41 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                     pitch,
                 },
                 &renderer,
+                &Default::default(),
                 |_, _| {},
                 Some(&mut grid),
             );
         }
     }
+}
+
+#[test]
+fn plugin_marks_stand_on_the_terrain() {
+    let at = LonLat {
+        lon: SHINJUKU.center.lon,
+        lat: SHINJUKU.center.lat + 0.0025,
+    };
+    // A 150 m hill under the mark, a few hundred metres north.
+    let t = crate::geo::ll2tile(at.lon, at.lat, SHINJUKU.key.z);
+    let hill = move |x: f64, y: f64| {
+        100.0 + 150.0 * (1.0 - (x - t.x).hypot(y - t.y) / 0.3).max(0.0) as f32
+    };
+    let overlays = Overlays {
+        lines: Vec::new(),
+        marks: vec![UserMark {
+            at,
+            alt: 0.0,
+            text: "X".to_string(),
+            color: 201,
+            skip: 0,
+        }],
+    };
+    let row = |ground: Option<&dyn Fn(f64, f64) -> f32>| {
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        let f = frame_on(&SHINJUKU, 0.0, 35.0, styler, ground, &overlays);
+        let i = f.cells.iter().position(|c| c.ch == 'X' && c.fg == 201);
+        i.expect("mark on screen") / COLS
+    };
+    let (flat, on_hill) = (row(None), row(Some(&hill)));
+    assert!(on_hill + 2 < flat, "{on_hill} vs {flat}");
 }

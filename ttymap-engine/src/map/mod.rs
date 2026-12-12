@@ -98,7 +98,7 @@ impl MapHandle {
     /// Lua-pushed polylines drained from `overlay_sink`). The
     /// viewport is computed by the App — the engine holds no camera
     /// state of its own.
-    pub fn request_draw(&self, viewport: Viewport, overlays: Vec<render::overlay::UserPolyline>) {
+    pub fn request_draw(&self, viewport: Viewport, overlays: render::overlay::Overlays) {
         self.render_client.request_draw(viewport, overlays);
     }
 }

@@ -87,7 +87,7 @@ fn engine_worker_init_ready_shutdown_round_trip() {
                 height: 84,
                 view3d: None,
             },
-            overlays: Vec::new(),
+            overlays: Default::default(),
         },
     )
     .expect("write Draw");
@@ -172,7 +172,7 @@ fn engine_worker_draws_in_the_users_colors() {
         };
         let draw = EngineCommand::Draw {
             viewport,
-            overlays: Vec::new(),
+            overlays: Default::default(),
         };
         write_message(&mut stdin, &draw).expect("write Draw");
         let frame = loop {

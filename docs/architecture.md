@@ -84,7 +84,8 @@ main thread (ratatui draw):
     2. LuaHandle::tick → TickRegistry::dispatch — every on_tick callback
        runs once with a scoped MapApi handle, drawing world-space
        primitives (aircraft / satellite / quake / wiki markers, scale
-       bar, attribution, …) and queueing UserPolyline overlays
+       bar, attribution, …) and queueing polyline overlays (and,
+       over a 3D frame, points and labels, which the engine projects)
     3. compositor draws over the map area:
        - windows, unless hidden: each is measured, then
          compositor/layout.rs places them in the left or right column
@@ -92,7 +93,7 @@ main thread (ratatui draw):
          but the one focused last to its title
        - the topmost Floating component (palette is the only one)
     4. text anchored with `front = true`, over the windows
-    5. drained polyline sink → next RenderTask::Draw{viewport, overlays}
+    5. drained overlay sink → next RenderTask::Draw{viewport, overlays}
 ```
 
 ## Focus model

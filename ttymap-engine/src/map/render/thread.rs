@@ -23,7 +23,7 @@ use crate::map::styler::Styler;
 pub enum RenderTask {
     Draw {
         viewport: Viewport,
-        overlays: Vec<crate::map::render::overlay::UserPolyline>,
+        overlays: crate::map::render::overlay::Overlays,
     },
     Resize {
         width: usize,
@@ -67,7 +67,7 @@ impl RenderClient {
     pub fn request_draw(
         &self,
         viewport: Viewport,
-        overlays: Vec<crate::map::render::overlay::UserPolyline>,
+        overlays: crate::map::render::overlay::Overlays,
     ) {
         self.send(RenderTask::Draw { viewport, overlays }, "draw");
     }
@@ -205,7 +205,7 @@ enum TaskOutcome {
     Continue,
     Draw {
         viewport: Viewport,
-        overlays: Vec<crate::map::render::overlay::UserPolyline>,
+        overlays: crate::map::render::overlay::Overlays,
     },
     Shutdown,
 }
@@ -240,8 +240,8 @@ fn drain_tasks(
     first: RenderTask,
     task_rx: &cb::Receiver<RenderTask>,
     pipeline: &mut RenderPipeline,
-) -> Result<Option<(Viewport, Vec<crate::map::render::overlay::UserPolyline>)>, ()> {
-    let mut latest_draw: Option<(Viewport, Vec<crate::map::render::overlay::UserPolyline>)> = None;
+) -> Result<Option<(Viewport, crate::map::render::overlay::Overlays)>, ()> {
+    let mut latest_draw: Option<(Viewport, crate::map::render::overlay::Overlays)> = None;
     for task in std::iter::once(first).chain(task_rx.try_iter()) {
         match apply_task(task, pipeline) {
             TaskOutcome::Draw { viewport, overlays } => {
@@ -274,6 +274,9 @@ fn run_loop(
     mut pipeline: RenderPipeline,
 ) {
     let mut last_viewport: Option<Viewport> = None;
+    // Redraws without a new `Draw` (tile arrival, theme change) keep
+    // the plugin overlays, so marks don't blink while tiles stream in.
+    let mut last_overlays = crate::map::render::overlay::Overlays::default();
     info!("render thread started");
 
     loop {
@@ -303,11 +306,12 @@ fn run_loop(
                 };
                 match latest_draw {
                     Some((viewport, overlays)) => {
-                        trace!("render: drawing (zoom={:.1}, overlays={})", viewport.zoom, overlays.len());
+                        trace!("render: drawing (zoom={:.1}, overlays={})", viewport.zoom, overlays.lines.len() + overlays.marks.len());
                         if !send_frame(&mut frame_sink, pipeline.render(&viewport, &overlays)) {
                             return;
                         }
                         last_viewport = Some(viewport);
+                        last_overlays = overlays;
                         // Prefetch on viewport changes only —
                         // anchored to user input, not idle ticks, so
                         // we don't trigger a feedback loop where
@@ -321,7 +325,7 @@ fn run_loop(
                         // (e.g. theme change should refresh the
                         // visible frame).
                         if let Some(ref vp) = last_viewport
-                            && !send_frame(&mut frame_sink, pipeline.render(vp, &[]))
+                            && !send_frame(&mut frame_sink, pipeline.render(vp, &last_overlays))
                         {
                             return;
                         }
@@ -334,7 +338,7 @@ fn run_loop(
                 while wake_rx.try_recv().is_ok() {}
                 if let Some(ref viewport) = last_viewport
                     && pipeline.poll_tiles()
-                    && !send_frame(&mut frame_sink, pipeline.render(viewport, &[]))
+                    && !send_frame(&mut frame_sink, pipeline.render(viewport, &last_overlays))
                 {
                     return;
                 }

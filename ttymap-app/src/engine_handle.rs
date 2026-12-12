@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use ttymap_engine::Config as EngineConfig;
 use ttymap_engine::ipc::{EngineCommand, EngineEvent, read_message, write_message};
 use ttymap_engine::map::Viewport;
-use ttymap_engine::map::render::overlay::UserPolyline;
+use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_engine::theme::ThemeId;
 
 use crate::app::AppEvent;
@@ -243,7 +243,7 @@ impl EngineHandle {
         });
     }
 
-    pub fn request_redraw(&self, viewport: Viewport, overlays: Vec<UserPolyline>) {
+    pub fn request_redraw(&self, viewport: Viewport, overlays: Overlays) {
         self.send(EngineCommand::Draw { viewport, overlays });
     }
 

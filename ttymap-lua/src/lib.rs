@@ -686,7 +686,7 @@ mod tests {
             credits: None,
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
-        let mut sink = Vec::new();
+        let mut sink = ttymap_engine::map::render::overlay::Overlays::default();
         handle.tick(&mut MapApi::new(
             &mut buf, area, &frame, &theme, None, &mut sink,
         ));
@@ -1090,7 +1090,7 @@ mod tests {
             credits: None,
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
-        let mut sink = Vec::new();
+        let mut sink = ttymap_engine::map::render::overlay::Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
         let front = api.into_front();
