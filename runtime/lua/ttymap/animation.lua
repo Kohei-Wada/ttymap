@@ -1,15 +1,15 @@
--- ttymap.animation — frame-based camera animation library.
+-- ttymap.animation — timed camera animation library.
 --
--- Glides the camera to a target over a number of frames by
+-- Glides the camera to a target over a duration in seconds by
 -- dispatching a fresh `ttymap.map:set_camera{}` every frame from
 -- `on_tick`. Each per-tick dispatch is the instant composite, so there
 -- are no intermediate frames at half-applied state.
 --
 -- Usage:
 --   local anim = require "ttymap.animation"
---   anim.fly_to{ lon = lon, lat = lat }                 -- pan only, default frames
+--   anim.fly_to{ lon = lon, lat = lat }                 -- pan only, default duration
 --   anim.fly_to{ lon = lon, lat = lat, zoom = 12 }      -- with zoom change
---   anim.fly_to({ lon = lon, lat = lat }, { frames = 60 })  -- override duration
+--   anim.fly_to({ lon = lon, lat = lat }, { duration = 1 })  -- override duration (seconds)
 --   anim.fly_to(target, {                               -- with completion hooks
 --       on_done   = function() ... end,                 --   fired when animation reaches target
 --       on_cancel = function() ... end,                 --   fired when animation gets pre-empted
@@ -45,12 +45,14 @@ local TOL_DEG  = 0.01
 -- Web Mercator's latitude limit; the host clamps the centre there.
 local MAX_LAT  = 85.0511
 
--- Default ~500ms at 60fps. Frame-count rather than ms because
--- `on_tick` doesn't surface dt; if the loop runs slower the
--- animation just takes longer wall-clock.
-local DEFAULT_FRAMES = 30
+-- Seconds. Progress is read off `ttymap.api.frame.now()`, so the
+-- length depends neither on the frame rate nor on when in a frame
+-- the animation starts.
+local DEFAULT_DURATION = 0.5
 
-local active = nil  -- { from, to, turn, frames, elapsed, expected, ... }
+local now = ttymap.api.frame.now
+
+local active = nil  -- { from, to, turn, duration, start, expected, ... }
 
 local function ease_in_out_cubic(t)
     if t < 0.5 then
@@ -135,8 +137,8 @@ function M.fly_to(target, opts)
         from      = from,
         to        = to,
         turn      = turn,
-        frames    = opts.frames or DEFAULT_FRAMES,
-        elapsed   = 0,
+        duration  = opts.duration or DEFAULT_DURATION,
+        start     = now(),
         expected  = nil,
         on_done   = opts.on_done,
         on_cancel = opts.on_cancel,
@@ -164,8 +166,8 @@ ttymap.api.frame.on_tick(function()
         return
     end
 
-    active.elapsed = active.elapsed + 1
-    local t = math.min(active.elapsed / active.frames, 1)
+    local elapsed = now() - active.start
+    local t = active.duration > 0 and math.min(elapsed / active.duration, 1) or 1
     local et = ease_in_out_cubic(t)
     local from, to = active.from, active.to
     local cam = {

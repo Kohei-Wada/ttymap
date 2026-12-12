@@ -173,8 +173,9 @@ plugin lifetime uniformly.
 - `ttymap.on_event(name, fn) -> EventHandle` — subscribe to a host
   event by name. See the [Event bus](#event-bus) for the canonical
   event-name set. `:remove()` drops the subscriber from the bus.
-- `ttymap.api.frame.on_tick(fn) -> EventHandle` — call `fn(map)` once
-  per frame. `:remove()` drops the subscriber.
+- `ttymap.api.frame.on_tick(fn) -> EventHandle` — call `fn(map, dt)` once
+  per frame, `dt` being the seconds since the previous frame (0 on the
+  first). `:remove()` drops the subscriber.
 - `ttymap.register_palette_command({ label, invoke, hint }) -> RegistryRemoveHandle`
   — adds a palette row whose `invoke` callback runs in the shared
   Lua state when selected. `:remove()` drops the entry from the
@@ -236,10 +237,15 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   arrived yet. Producers (today: bundled `export.lua`) decide where +
   how to persist it.
 - **`ttymap.api.frame.on_tick(fn)`** — subscribe a per-frame callback
-  receiving a `MapApi` table. Stacks across calls. Frames are paced
-  to at most ~60 Hz (20 Hz when idle), so a callback that moves the
-  camera every tick runs at that rate, not at the engine's render
-  rate (#343).
+  receiving a `MapApi` table and `dt`, the seconds since the previous
+  frame. Stacks across calls. Frames are paced to at most ~60 Hz
+  (20 Hz when idle), so a callback that moves the camera every tick
+  runs at that rate, not at the engine's render rate (#343). The rate
+  varies, so anything timed scales by `dt` rather than counting calls.
+- **`ttymap.api.frame.now() -> number`** — a monotonic clock in
+  seconds. Only differences mean anything. Use it for a deadline or
+  for progress measured from a start time, so a timer started between
+  frames still lasts its full length.
 - **`ttymap.api.frame.tick_stats() -> table`** — per-frame Lua cost.
   `{ budget_ms, total = stat, subscribers = { stat + label, ... } }`
   where `stat` is `{ last_ms, avg_ms, max_ms, calls, over_budget }`
@@ -273,7 +279,7 @@ callback receives this table. Over a 3D frame (`map:camera().mode == "3d"`)
 `arc` draw nothing; `text_anchored` still draws. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
 else is under them. Colors are `"body"`, `"accent"` (the default),
-`"accent_alt"`, `"muted"`, `"road"` or an xterm-256 index. **All drawing for non-window plugins
+`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`) or an xterm-256 index; window lines take the same names. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
 happens here.**
 
 ### Camera
@@ -601,37 +607,38 @@ here.
 | `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string    |
 | `ttymap.geo`            | `.haversine_m` / `.bearing_label` / `.antipode` — great-circle math helpers |
 | `ttymap.sidebar`        | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`  |
-| `ttymap.animation`      | `.fly_to(target, opts?)` — frame-based camera animation; `target` is shaped like `ttymap.map:camera()` |
+| `ttymap.animation`      | `.fly_to(target, opts?)` — timed camera animation; `target` is shaped like `ttymap.map:camera()` |
 | `ttymap.director`       | `.run(fn, opts?)` / `.fly` / `.wait` / `.tween` — coroutine-based scheduler |
 | `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
 | `ttymap.pack`           | `.setup(list)` — [plugin manager](#plugin-manager-ttymappack) |
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
 
 `ttymap.animation.fly_to{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
-glides the camera there with `ttymap.map:set_camera` over ~30
-frames (default); omitted fields keep their value. In 3D, heading
-(the short way round) and pitch glide too, when the target gives them; a `mode` other than the
-current one is sent once at the start and eases on its own. Optional
-`on_done` / `on_cancel` callbacks fire on natural completion /
-pre-emption. Cancellation: manual
-user pan / zoom (and turn, when gliding the heading) is detected by comparing the live camera against
+glides the camera there with `ttymap.map:set_camera` over
+`opts.duration` seconds (default 0.5); omitted fields keep their value.
+In 3D, heading (the short way round) and pitch glide too, when the
+target gives them; a `mode` other than the current one is sent once at
+the start and eases on its own. Optional `on_done` / `on_cancel`
+callbacks fire on natural completion / pre-emption. Cancellation:
+manual user pan / zoom (and turn, when gliding the heading) is detected
+by comparing the live camera against
 the value dispatched last frame (Braille cell tolerance). A fresh
 `fly_to` over an in-flight one fires the previous `on_cancel` —
 pre-emption semantics match manual input.
 
 `ttymap.director` builds a procedural-looking async API on top of
-animation + a frame timer:
+animation + a timer (durations in seconds):
 
 ```lua
 local director = require "ttymap.director"
 director.run(function()
     ttymap.notify("Starting tour")
     director.fly{ lon = 139.69, lat = 35.69, zoom = 10 }  -- yields until arrival
-    director.wait(120)                        -- yields 120 frames
+    director.wait(2)                          -- yields 2 seconds
     for _, stop in ipairs(stops) do
         director.fly{ lon = stop.lon, lat = stop.lat, zoom = stop.zoom }
         ttymap.notify(stop.note)
-        director.wait(120)
+        director.wait(2)
     end
 end, { on_cancel = function() ... end })
 ```
@@ -656,11 +663,11 @@ local director = require "ttymap.director"
 director.run(function()
     ttymap.notify("Starting tour")
     director.fly{ lon = 139.69, lat = 35.69, zoom = 10 }  -- yields until the camera arrives in Tokyo
-    director.wait(120)                           -- park there for ~2s at 60fps
+    director.wait(2)                             -- park there for 2 s
     director.fly{ lon = -74.00, lat = 40.71, zoom = 10 }  -- glide to New York
-    director.wait(120)
+    director.wait(2)
     director.fly{ lon = 2.35, lat = 48.86, zoom = 10 }    -- glide to Paris
-    director.wait(120)
+    director.wait(2)
 end, {
     on_cancel = function() ttymap.notify("Tour cancelled") end,
 })

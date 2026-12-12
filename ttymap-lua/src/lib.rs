@@ -279,6 +279,12 @@ mod bookmark_tests;
 mod hidden_window_tests;
 
 #[cfg(test)]
+mod info_tests;
+
+#[cfg(test)]
+mod timing_tests;
+
+#[cfg(test)]
 mod tests {
     use super::vm::{extend_package_path, install_builtin_searcher, prepend_package_path};
     use super::*;

@@ -11,16 +11,12 @@
 -- keystroke. Zoom changes don't affect lon, so `+` / `-` keep
 -- spinning.
 --
--- Speed is wall-clock based, not per tick, so paint pacing doesn't
--- change it. `on_tick` carries no dt and the only wall clock Lua has
--- is `os.time()` (whole seconds; `os.clock` is CPU time), so we count
--- the ticks in each full second and advance SPEED / rate per tick.
--- A gap of more than a second (pause, stall) keeps the last rate and
--- the camera just resumes, so it never jumps to catch up.
+-- Speed is wall-clock based: each tick advances SPEED * dt, so paint
+-- pacing doesn't change it. dt is capped so a stall (suspend, slow
+-- frame) resumes the spin instead of jumping to catch up.
 
 local SPEED_DEG_PER_SEC  = 9
-local ASSUMED_RATE_HZ    = 60    -- paint pacing cap; used until measured
-local MIN_RATE_HZ        = 5     -- caps a step at SPEED / MIN_RATE_HZ
+local MAX_DT             = 0.2   -- seconds; caps one step at SPEED * MAX_DT
 local TOL_LON            = 0.001 -- looser than the tolerance in animation.lua
                                  -- (which guards two-axis float drift); we
                                  -- only watch lon, so we can be strict.
@@ -29,25 +25,7 @@ local state = {
     active       = false,
     tick_handle  = nil,
     expected_lon = nil,   -- last lon we dispatched; manual-pan detector
-    sec          = nil,   -- os.time() second being counted
-    sec_full     = false, -- true once `sec` began at a second boundary
-    ticks        = 0,     -- ticks seen in `sec`
-    rate         = ASSUMED_RATE_HZ,
 }
-
-local function step_deg()
-    local now = os.time()
-    if now ~= state.sec then
-        if state.sec_full and now - state.sec == 1 then
-            state.rate = state.ticks
-        end
-        state.sec_full = state.sec ~= nil
-        state.sec = now
-        state.ticks = 0
-    end
-    state.ticks = state.ticks + 1
-    return SPEED_DEG_PER_SEC / math.max(state.rate, MIN_RATE_HZ)
-end
 
 local function stop(reason)
     state.active = false
@@ -62,10 +40,7 @@ end
 local function start()
     state.active = true
     state.expected_lon = nil
-    state.sec = nil
-    state.sec_full = false
-    state.ticks = 0
-    state.tick_handle = ttymap.api.frame.on_tick(function(_map)
+    state.tick_handle = ttymap.api.frame.on_tick(function(_map, dt)
         if not state.active then return end
         -- IMPORTANT: read via the global `ttymap.map:camera()`, not the
         -- per-frame `map:camera()`. The per-frame value comes from the
@@ -81,7 +56,7 @@ local function start()
             stop("yielded to manual pan")
             return
         end
-        local new_lon = lon + step_deg()
+        local new_lon = lon + SPEED_DEG_PER_SEC * math.min(dt, MAX_DT)
         if new_lon > 180 then new_lon = new_lon - 360 end
         ttymap.map:jump(new_lon, lat)
         state.expected_lon = new_lon

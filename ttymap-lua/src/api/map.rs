@@ -330,9 +330,10 @@ fn anchor_from_str(s: &str) -> Anchor {
 ///
 /// Accepts:
 /// - **`nil`** → default to the theme's accent colour.
-/// - **String keyword** → `"body"` / `"accent"` / `"accent_alt"` /
-///   `"muted"` / `"road"`, resolved through the active palette. Unknown keywords
-///   fall back to accent.
+/// - **String keyword** → any style keyword window lines accept
+///   (`"body"`, `"accent"`, `"accent_alt"`, `"highlight"`, `"link"`, …),
+///   resolved through the active palette. Unknown keywords fall back to
+///   accent and log a warning once.
 /// - **Integer** → used as a raw xterm-256 palette index (0..=255).
 ///   Out-of-range values are clamped (negative → 0, >255 → 255).
 ///
@@ -346,12 +347,13 @@ fn resolve_color_arg(p: &MapApi<'_>, arg: Option<&mlua::Value>) -> u8 {
 }
 
 fn resolve_keyword(p: &MapApi<'_>, keyword: &mlua::String) -> u8 {
-    match keyword.to_str().as_deref() {
-        Ok("road") => p.road_color_xterm(),
-        Ok("body") => p.body_color_xterm(),
-        Ok("accent_alt") => p.accent_alt_color_xterm(),
-        Ok("muted") => p.muted_color_xterm(),
-        _ => p.accent_color_xterm(),
+    let kind = keyword
+        .to_str()
+        .ok()
+        .and_then(|k| crate::bridge::card_parse::style_kind(&k));
+    match kind {
+        Some(kind) => p.style_color_xterm(kind),
+        None => p.accent_color_xterm(),
     }
 }
 

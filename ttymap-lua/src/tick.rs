@@ -33,7 +33,7 @@
 //!
 //! [`EventBus`]: ttymap_shared::event::EventBus
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -170,6 +170,7 @@ pub struct TickRegistry {
     next_id: AtomicU64,
     total: RefCell<TickStat>,
     total_warner: RefCell<BudgetWarner>,
+    last_dispatch: Cell<Option<Instant>>,
 }
 
 impl TickRegistry {
@@ -228,11 +229,21 @@ impl TickRegistry {
         self.subscribers.borrow().is_empty()
     }
 
-    /// Fire every registered callback against a live `MapApi`.
+    /// Fire every registered callback against a live `MapApi`, as
+    /// `fn(map, dt)` where `dt` is the seconds since the previous
+    /// dispatch (0 on the first). The loop runs at 20–60 Hz, so
+    /// anything that moves over time scales by `dt`, not by calls.
     ///
     /// Errors are logged + swallowed per callback so a single broken
     /// plugin can't freeze the loop.
     pub fn dispatch(&self, map: &mut MapApi<'_>) {
+        self.dispatch_at(map, Instant::now());
+    }
+
+    fn dispatch_at(&self, map: &mut MapApi<'_>, now: Instant) {
+        let dt = self.last_dispatch.replace(Some(now)).map_or(0.0, |last| {
+            now.saturating_duration_since(last).as_secs_f64()
+        });
         let dispatch_start = Instant::now();
         let cell = RefCell::new(map);
         let ids: Vec<u64> = self.subscribers.borrow().iter().map(|s| s.id).collect();
@@ -259,7 +270,7 @@ impl TickRegistry {
                 let start = Instant::now();
                 let result: mlua::Result<()> = lua.scope(|scope| {
                     let map_table = map::make_map_table(&lua, scope, &cell)?;
-                    f.call::<()>(map_table)
+                    f.call::<()>((map_table, dt))
                 });
                 let elapsed = start.elapsed();
                 self.record_subscriber(id, elapsed);
@@ -371,6 +382,27 @@ mod tests {
         let b: i64 = lua_b.globals().get("b").expect("read b");
         assert_eq!(a, 1);
         assert_eq!(b, 1);
+    }
+
+    #[test]
+    fn callbacks_get_the_seconds_since_the_previous_dispatch() {
+        let lua = mlua::Lua::new();
+        lua.load("dts = {}; function f(_map, dt) dts[#dts + 1] = dt end")
+            .exec()
+            .unwrap();
+        let f: mlua::Function = lua.globals().get("f").unwrap();
+        let ticks = TickRegistry::default();
+        ticks.subscribe(lua.clone(), lua.create_registry_value(f).unwrap());
+
+        let (mut buf, area, frame, theme) = fixture(20, 5);
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let t0 = Instant::now();
+        for ms in [0, 50, 75, 1075] {
+            ticks.dispatch_at(&mut api, t0 + Duration::from_millis(ms));
+        }
+        let dts: Vec<f64> = lua.load("return dts").eval().unwrap();
+        assert_eq!(dts, vec![0.0, 0.05, 0.025, 1.0]);
     }
 
     #[test]
