@@ -59,7 +59,7 @@ pub struct SnapArgs {
     #[arg(long)]
     pub style: Option<String>,
 
-    /// Tile source (openfreemap, mapscii). Defaults to the config value.
+    /// Tile source (openfreemap). Defaults to the config value.
     #[arg(long)]
     pub source: Option<String>,
 
@@ -104,6 +104,9 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
         config.engine.render.style = s;
     }
     if let Some(src) = args.source {
+        if let Some(notice) = TileSource::removed_notice(&src) {
+            eprintln!("ttymap: --source: {notice}");
+        }
         config.engine.tile.source = TileSource::from_name(&src);
     }
     if let Some(lang) = args.language {

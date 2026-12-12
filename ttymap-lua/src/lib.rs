@@ -221,7 +221,7 @@ pub fn build_subsystem(
         log::warn!("lua: read_back failed: {} — falling back to defaults", e);
         defaults
     });
-    let (colors, problems) = init_lua::read_colors(&lua);
+    let (colors, problems) = init_lua::read_problems(&lua);
     config.engine.render.colors = colors;
     for message in problems {
         log::warn!("init.lua: {message}");

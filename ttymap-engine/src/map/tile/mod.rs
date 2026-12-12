@@ -109,7 +109,7 @@ pub fn build(
     let (bytes_tx, bytes_rx) = std::sync::mpsc::channel();
     let tile_dir = cache_dir
         .as_ref()
-        .map(|root| disk::TileDir::new(fetch::http::initial_tile_dir(source, root)));
+        .map(|root| disk::TileDir::new(fetch::http::initial_tile_dir(root)));
     let http = HttpFetcher::new(source, cache_dir.clone().zip(tile_dir.clone()))?;
     http.resolve_in_background();
 

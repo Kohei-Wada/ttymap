@@ -3,6 +3,9 @@ use ttymap_app::app::App;
 use ttymap_app::app::frame_timer::FrameTimer;
 use ttymap_cli::Command as Subcommand;
 use ttymap_config::{AppDirs, Config};
+use ttymap_engine::map::tile::TileSource;
+use ttymap_shared::event::{Event, Level};
+use ttymap_tui::app_event::AppEvent;
 use ttymap_tui::input::thread::InputHandle;
 
 #[derive(Parser)]
@@ -46,7 +49,7 @@ struct Cli {
     #[arg(long)]
     style: Option<String>,
 
-    /// Tile source (openfreemap, mapscii)
+    /// Tile source (openfreemap)
     #[arg(long)]
     source: Option<String>,
 
@@ -184,8 +187,9 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         // fallback at construction time; just hand the raw string in.
         config.engine.render.style = v;
     }
+    let source_notice = cli.source.as_deref().and_then(TileSource::removed_notice);
     if let Some(v) = cli.source {
-        config.engine.tile.source = ttymap_engine::map::tile::TileSource::from_name(&v);
+        config.engine.tile.source = TileSource::from_name(&v);
     }
     if cli.no_ui {
         config.runtime.show_ui = false;
@@ -198,6 +202,13 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     );
 
     let (event_tx, event_rx) = std::sync::mpsc::channel();
+    if let Some(notice) = source_notice {
+        log::warn!("--source: {notice}");
+        let _ = event_tx.send(AppEvent::Bus(Event::Notify {
+            message: format!("--source: {notice}"),
+            level: Level::Warn,
+        }));
+    }
 
     #[cfg(unix)]
     let _control = match cli.listen {

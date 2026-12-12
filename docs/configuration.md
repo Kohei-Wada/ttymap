@@ -71,7 +71,7 @@ Top-level namespaces:
 | `ttymap.opt.render` | style preset, label language |
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | LRU size, on-disk persist toggle |
-| `ttymap.opt.tile` | tile source: `"openfreemap"` (default, weekly OSM builds) or `"mapscii"` (`mapscii.me`, old osm2vectortiles data missing 2018+ features) |
+| `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
 | `ttymap.opt.runtime` | poll/redraw cadence, window width (`sidebar_width`, default 40), UI chrome visibility |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.<plugin>")` | per-plugin config holder libs (e.g. `ttymap.here.endpoint`) |

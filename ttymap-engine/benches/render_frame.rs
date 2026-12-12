@@ -46,7 +46,7 @@ fn build_tile_data(decoded: ttymap_engine::map::tile::decode::DecodedTile) -> Ve
 fn bench_render_frame(c: &mut Criterion) {
     let decoded = decode::decode(SAMPLE);
     let tile_data = build_tile_data(decoded);
-    let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::Mapscii));
+    let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
     // Typical terminal: 200×80 cells → 400×320 braille pixels.
     let mut renderer = Renderer::new(styler, "en".to_string(), 400, 320);
 

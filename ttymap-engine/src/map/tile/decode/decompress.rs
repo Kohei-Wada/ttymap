@@ -1,5 +1,5 @@
 //! gzip detection + transparent decompression for tile bodies.
-//! Some tile servers (and `mapscii.me` historically) gzip their MVT
+//! Some tile servers gzip their MVT
 //! payloads without setting `Content-Encoding`, so we sniff the magic
 //! bytes ourselves rather than relying on the HTTP layer.
 

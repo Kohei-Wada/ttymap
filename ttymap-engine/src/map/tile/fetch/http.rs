@@ -27,7 +27,7 @@ use serde::Deserialize;
 use super::{FetchError, TileFetcher};
 use crate::map::tile::disk::TileDir;
 use crate::map::tile::key::TileKey;
-use crate::map::tile::source::{Endpoint, TileSource};
+use crate::map::tile::source::TileSource;
 use crate::shared::http::{FetchError as HttpError, HttpClient};
 
 const RESOLVE_RETRY: Duration = Duration::from_secs(30);
@@ -61,33 +61,27 @@ impl HttpFetcher {
         source: TileSource,
         cache: Option<(PathBuf, TileDir)>,
     ) -> Result<Self, crate::EngineError> {
-        let template = match source.endpoint() {
-            Endpoint::Template(t) => Some(t.to_string()),
-            Endpoint::TileJson(_) => None,
-        };
         Ok(Self {
             http: HttpClient::with_timeout("tile", Duration::from_secs(10))?,
             source,
             cache,
             resolved: Arc::new(Mutex::new(Resolved {
-                template,
+                template: None,
                 last_failure: None,
             })),
         })
     }
 
-    /// Resolve a TileJSON endpoint on a background thread now, rather
-    /// than on the first fetch: when every visible tile is on disk no
-    /// fetch happens, and a newer build would never be noticed.
+    /// Resolve the TileJSON on a background thread now, rather than
+    /// on the first fetch: when every visible tile is on disk no fetch
+    /// happens, and a newer build would never be noticed.
     pub fn resolve_in_background(&self) {
-        if let Endpoint::TileJson(_) = self.source.endpoint() {
-            let this = self.clone();
-            std::thread::spawn(move || {
-                if let Err(e) = this.template() {
-                    log::warn!("tile source {}: {e}", this.source.name());
-                }
-            });
-        }
+        let this = self.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = this.template() {
+                log::warn!("tile source {}: {e}", this.source.name());
+            }
+        });
     }
 
     fn template(&self) -> Result<String, FetchError> {
@@ -97,9 +91,7 @@ impl HttpFetcher {
         if let Some(t) = &r.template {
             return Ok(t.clone());
         }
-        let Endpoint::TileJson(url) = self.source.endpoint() else {
-            unreachable!("fixed templates are set at construction")
-        };
+        let url = self.source.tilejson_url();
         if r.last_failure
             .is_some_and(|at| at.elapsed() < RESOLVE_RETRY)
         {
@@ -147,18 +139,14 @@ impl HttpFetcher {
     }
 }
 
-/// The tile directory to start with for `source` under its cache
-/// directory `root`: `root` itself for a fixed template, the cached
-/// TileJSON's build for a TileJSON source (`None` without one, until
-/// the first resolution).
-pub fn initial_tile_dir(source: TileSource, root: &Path) -> Option<PathBuf> {
-    match source.endpoint() {
-        Endpoint::Template(_) => Some(root.to_path_buf()),
-        Endpoint::TileJson(_) => fs::read(root.join(TILEJSON_FILE))
-            .ok()
-            .and_then(|body| parse_template(&body).ok())
-            .map(|t| build_dir(root, &t)),
-    }
+/// The tile directory to start with under the source's cache
+/// directory `root`: the cached TileJSON's build (`None` without one,
+/// until the first resolution).
+pub fn initial_tile_dir(root: &Path) -> Option<PathBuf> {
+    fs::read(root.join(TILEJSON_FILE))
+        .ok()
+        .and_then(|body| parse_template(&body).ok())
+        .map(|t| build_dir(root, &t))
 }
 
 /// `root/{build id}`, the build id being the URL path segment right
@@ -217,7 +205,7 @@ impl TileFetcher for HttpFetcher {
     fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
         let url = fill(&self.template()?, key);
         // The decoder unwraps gzip itself; asking for it roughly halves
-        // OpenFreeMap transfers (mapscii.me sends gzip regardless).
+        // OpenFreeMap transfers.
         let headers = [("Accept-Encoding".to_string(), "gzip".to_string())];
         self.http
             .request_bytes("GET", &url, &headers, &[])
@@ -255,16 +243,6 @@ mod tests {
     fn parse_template_rejects_empty_or_invalid() {
         assert!(parse_template(br#"{"tiles":[]}"#).is_err());
         assert!(parse_template(b"not json").is_err());
-    }
-
-    #[test]
-    fn mapscii_template_is_fixed() {
-        let fetcher = HttpFetcher::new(TileSource::Mapscii, None).unwrap();
-        assert_eq!(
-            fetcher.template().unwrap(),
-            "https://mapscii.me/{z}/{x}/{y}.pbf"
-        );
-        assert_eq!(fetcher.attribution(), "© OpenStreetMap contributors");
     }
 
     #[test]
@@ -316,16 +294,9 @@ mod tests {
     #[test]
     fn initial_tile_dir_follows_cached_tilejson() {
         let root = temp_root("initial-dir");
-        assert_eq!(initial_tile_dir(TileSource::OpenFreeMap, &root), None);
-        assert_eq!(
-            initial_tile_dir(TileSource::Mapscii, &root),
-            Some(root.clone())
-        );
+        assert_eq!(initial_tile_dir(&root), None);
         fs::write(root.join(TILEJSON_FILE), tilejson("b1")).unwrap();
-        assert_eq!(
-            initial_tile_dir(TileSource::OpenFreeMap, &root),
-            Some(root.join("b1"))
-        );
+        assert_eq!(initial_tile_dir(&root), Some(root.join("b1")));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -334,7 +305,7 @@ mod tests {
         let root = temp_root("offline-build");
         fs::write(root.join(TILEJSON_FILE), tilejson("b1")).unwrap();
         fs::create_dir_all(root.join("b1/12")).unwrap();
-        let dir = TileDir::new(initial_tile_dir(TileSource::OpenFreeMap, &root));
+        let dir = TileDir::new(initial_tile_dir(&root));
         let fetcher =
             HttpFetcher::new(TileSource::OpenFreeMap, Some((root.clone(), dir.clone()))).unwrap();
 

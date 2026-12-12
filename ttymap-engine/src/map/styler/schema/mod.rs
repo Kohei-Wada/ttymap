@@ -1,6 +1,6 @@
 //! Per-schema rule tables.
 //!
-//! A schema (`mapscii`, `openmaptiles`, …) defines what
+//! A schema (`openmaptiles`, …) defines what
 //! `source_layer` names and `class` values exist in the tiles a given
 //! tile backend produces. Each schema lives in its own module and
 //! exposes `rules(palette) -> Vec<StyleRule>` plus its layer
@@ -12,14 +12,10 @@
 //! source and schema can't be combined into a pairing that renders
 //! nothing (#46).
 
-pub mod mapscii;
 pub mod openmaptiles;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Schema {
-    /// osm2vectortiles / Mapbox Streets v6 layer names (`road`,
-    /// `admin`, `place_label`, …), served by `mapscii.me`.
-    Mapscii,
     /// OpenMapTiles layer names (`transportation`, `boundary`,
     /// `place`, …), served by OpenFreeMap.
     OpenMapTiles,

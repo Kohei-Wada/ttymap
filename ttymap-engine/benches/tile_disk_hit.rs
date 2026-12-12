@@ -38,8 +38,7 @@ use ttymap_engine::map::tile::fetch::{TileFetchLane, TilePriority};
 use ttymap_engine::map::tile::key::TileKey;
 
 /// Same fixture used by `decode_tile` / `render_frame` benches —
-/// real z14 mapscii.me tile, ~5 KB gzipped, ~11 KB raw, ~1000
-/// features across ~15 layers.
+/// real z14 OpenFreeMap tile, ~420 KB gzipped, ~750 KB raw.
 const SAMPLE: &[u8] = include_bytes!("fixtures/z14.pbf");
 
 struct BenchDir(PathBuf);
