@@ -40,6 +40,7 @@ Map keys (rebind them in `init.lua`, see [configuration.md](configuration.md#key
 | `\` | Hide or show the windows |
 | `q` | Quit |
 | mouse drag / scroll | Pan / zoom |
+| right drag or Ctrl + left drag | Turn / tilt the 3D camera |
 
 Keys from the bundled plugins (see [plugins.md](plugins.md)):
 
