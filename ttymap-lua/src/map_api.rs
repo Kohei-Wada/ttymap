@@ -26,7 +26,7 @@ use ttymap_engine::geo::{LonLat, MapProjection};
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::UserPolyline;
 use ttymap_tui::compositor::window::cover;
-use ttymap_tui::theme::UiTheme;
+use ttymap_tui::theme::{StyleKind, UiTheme};
 
 /// Corner-anchor for screen-space primitives like
 /// [`MapApi::text_anchored`].
@@ -197,6 +197,21 @@ impl<'a> MapApi<'a> {
     /// The theme's text colour as an xterm-256 index.
     pub fn body_color_xterm(&self) -> u8 {
         color_to_xterm(self.theme.fg)
+    }
+
+    /// The foreground of a style keyword as drawn on the map. Accent
+    /// stays the palette accent even in themes whose window text is
+    /// quiet, so markers keep their colour.
+    pub fn style_color_xterm(&self, kind: StyleKind) -> u8 {
+        match kind {
+            StyleKind::Accent => self.accent_color_xterm(),
+            StyleKind::Road => self.road_color_xterm(),
+            StyleKind::Muted | StyleKind::MutedFg => self.muted_color_xterm(),
+            other => other
+                .resolve(self.theme)
+                .fg
+                .map_or_else(|| self.body_color_xterm(), color_to_xterm),
+        }
     }
 
     // ── Drawing primitives ──────────────────────────────────────────
@@ -428,6 +443,26 @@ mod tests {
         };
         let theme = UiTheme::from_palette(&DARK);
         (buf, area, frame, theme)
+    }
+
+    #[test]
+    fn window_style_keywords_color_the_map() {
+        let (mut buf, area, frame, _) = fixture(4, 2);
+        let theme = UiTheme::from_palette(&ttymap_tui::theme::BRIGHT);
+        let mut sink: Vec<UserPolyline> = Vec::new();
+        let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let p = &ttymap_tui::theme::BRIGHT;
+        for (kind, expected) in [
+            (StyleKind::Accent, p.accent),
+            (StyleKind::AccentAlt, p.accent_alt),
+            (StyleKind::Highlight, p.accent_alt),
+            (StyleKind::Link, p.accent_alt),
+            (StyleKind::Selected, p.focus),
+            (StyleKind::Road, p.road_motorway),
+            (StyleKind::Body, p.fg),
+        ] {
+            assert_eq!(api.style_color_xterm(kind), expected, "{kind:?}");
+        }
     }
 
     #[test]
