@@ -113,7 +113,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -144,7 +144,7 @@ mod tests {
     impl Component for Base {}
 
     /// A runtime whose only plugin writes on the map every frame.
-    fn use_test_runtime() {
+    pub(crate) fn use_test_runtime() {
         static DIR: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         DIR.get_or_init(|| {
             let dir = std::env::temp_dir().join(format!("ttymap-ui-test-{}", std::process::id()));

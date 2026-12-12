@@ -142,6 +142,22 @@ impl EngineHandle {
         })
     }
 
+    /// A handle with no child: every command is dropped.
+    #[cfg(test)]
+    pub(crate) fn detached(event_tx: mpsc::Sender<AppEvent>) -> Self {
+        Self {
+            command_tx: None,
+            attribution: None,
+            child: None,
+            writer: None,
+            reader: None,
+            shutting_down: None,
+            config: EngineConfig::default(),
+            cache_dir: None,
+            event_tx,
+        }
+    }
+
     /// Recycle the engine subprocess: tear down the current child and
     /// its IPC threads, then spawn a fresh one at the supplied canvas
     /// size (`width` / `height` are Braille pixels, `theme` the active
