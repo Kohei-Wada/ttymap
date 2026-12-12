@@ -25,7 +25,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use ttymap_engine::geo::{LonLat, MapProjection};
 use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::MapFrame;
-use ttymap_engine::map::render::overlay::UserPolyline;
+use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use ttymap_tui::compositor::window::cover;
 use ttymap_tui::theme::{StyleKind, UiTheme};
 
@@ -81,10 +81,11 @@ pub struct MapApi<'a> {
     /// Whether always-on UI chrome should be painted this frame.
     /// User data overlays remain available when this is false.
     show_ui: bool,
-    /// Polylines pushed by Lua plugins / components this frame.
-    /// Drained by `App` after `ui::draw` returns and bundled into the
-    /// next `RenderTask::Draw`.
-    overlay_sink: &'a mut Vec<UserPolyline>,
+    /// Polylines pushed by Lua plugins / components this frame, and
+    /// over a 3D frame their points and labels too. Drained by `App`
+    /// after `ui::draw` returns and bundled into the next
+    /// `RenderTask::Draw`.
+    overlay_sink: &'a mut Overlays,
     top_right_rows: u16,
     front: Vec<FrontText>,
 }
@@ -96,7 +97,7 @@ impl<'a> MapApi<'a> {
         frame: &MapFrame,
         theme: &'a UiTheme,
         cursor: Option<(u16, u16)>,
-        overlay_sink: &'a mut Vec<UserPolyline>,
+        overlay_sink: &'a mut Overlays,
     ) -> Self {
         Self::new_with_ui(buf, map_area, frame, theme, cursor, overlay_sink, true)
     }
@@ -108,7 +109,7 @@ impl<'a> MapApi<'a> {
         frame: &MapFrame,
         theme: &'a UiTheme,
         cursor: Option<(u16, u16)>,
-        overlay_sink: &'a mut Vec<UserPolyline>,
+        overlay_sink: &'a mut Overlays,
         show_ui: bool,
     ) -> Self {
         let proj = frame
@@ -228,8 +229,13 @@ impl<'a> MapApi<'a> {
     // ── Drawing primitives ──────────────────────────────────────────
 
     /// Plot a single-cell glyph at the given world coordinate. No-op
-    /// when the point projects outside the visible map area.
-    pub fn point(&mut self, ll: LonLat, glyph: char, fg: Color) {
+    /// when the point projects outside the visible map area. Over a 3D
+    /// frame the engine draws it `alt` meters above the ground in the
+    /// next frame.
+    pub fn point(&mut self, ll: LonLat, alt: f32, glyph: char, fg: Color) {
+        if self.mark_3d(ll, alt, glyph.to_string(), fg, 0) {
+            return;
+        }
         let Some((x, y)) = self.cell_for(ll) else {
             return;
         };
@@ -247,12 +253,30 @@ impl<'a> MapApi<'a> {
     /// Coords with fewer than 2 points are silently dropped — see the
     /// Lua-bridge filter in `src/lua/api/map.rs::polyline`.
     /// Off-canvas portions of the projected line are no-ops (Bresenham
-    /// + `set_pixel` bounds check). Dropped over a 3D frame.
-    pub fn push_polyline_overlay(&mut self, coords: Vec<LonLat>, color: u8) {
-        if self.proj.is_none() {
-            return;
+    /// and `set_pixel`'s bounds check). `alts` (meters above the
+    /// ground, one per coordinate, or empty) only matter in 3D.
+    pub fn push_polyline_overlay(&mut self, coords: Vec<LonLat>, alts: Vec<f32>, color: u8) {
+        self.overlay_sink.lines.push(UserPolyline {
+            coords,
+            color,
+            alts,
+        });
+    }
+
+    /// Over a 3D frame, hand a point or label to the engine and return
+    /// true; `skip` is the cells between the point and the text.
+    fn mark_3d(&mut self, at: LonLat, alt: f32, text: String, fg: Color, skip: u8) -> bool {
+        if self.frame_view3d.is_none() {
+            return false;
         }
-        self.overlay_sink.push(UserPolyline { coords, color });
+        self.overlay_sink.marks.push(UserMark {
+            at,
+            alt,
+            text,
+            color: color_to_xterm(fg),
+            skip,
+        });
+        true
     }
 
     /// Write `text` starting in the cell to the right of the
@@ -267,7 +291,12 @@ impl<'a> MapApi<'a> {
     /// CJK wide chars are placed correctly (each occupies two cells)
     /// because the underlying `set_stringn` consults
     /// `UnicodeWidthStr` rather than counting code points.
-    pub fn label(&mut self, ll: LonLat, text: &str, fg: Color) {
+    ///
+    /// Over a 3D frame the engine draws it, like [`Self::point`].
+    pub fn label(&mut self, ll: LonLat, alt: f32, text: &str, fg: Color) {
+        if self.mark_3d(ll, alt, text.to_string(), fg, 1) {
+            return;
+        }
         let Some((x, y)) = self.cell_for(ll) else {
             return;
         };
@@ -433,7 +462,6 @@ mod tests {
     use super::*;
     use ttymap_engine::map::View3d;
     use ttymap_engine::map::render::frame::MapFrame;
-    use ttymap_engine::map::render::overlay::UserPolyline;
     use ttymap_tui::theme::DARK;
     use ttymap_tui::theme::UiTheme;
 
@@ -456,7 +484,7 @@ mod tests {
     fn window_style_keywords_color_the_map() {
         let (mut buf, area, frame, _) = fixture(4, 2);
         let theme = UiTheme::from_palette(&ttymap_tui::theme::BRIGHT);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let p = &ttymap_tui::theme::BRIGHT;
         for (kind, expected) in [
@@ -475,9 +503,9 @@ mod tests {
     #[test]
     fn label_writes_chars_starting_after_marker() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        api.label(LonLat { lon: 0.0, lat: 0.0 }, "AB", Color::Reset);
+        api.label(LonLat { lon: 0.0, lat: 0.0 }, 0.0, "AB", Color::Reset);
         // Marker cell stays untouched; label writes the next two cells.
         // We don't know the exact projected column without re-running
         // the projection, so just confirm SOMETHING was written —
@@ -496,7 +524,7 @@ mod tests {
     #[test]
     fn label_off_map_is_noop() {
         let (mut buf, area, frame, theme) = fixture(10, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         // Far-off coordinate that won't project into the canvas.
         api.label(
@@ -504,6 +532,7 @@ mod tests {
                 lon: 179.0,
                 lat: 89.0,
             },
+            0.0,
             "X",
             Color::Reset,
         );
@@ -523,7 +552,7 @@ mod tests {
     #[test]
     fn text_anchored_top_right_writes_at_right_edge() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::TopRight, 0, "ABC", Color::Reset);
         let line = text_at_row(&buf, area, 0);
@@ -540,7 +569,7 @@ mod tests {
     #[test]
     fn text_anchored_bottom_left_writes_at_left_edge_last_row() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::BottomLeft, 0, "XY", Color::Reset);
         let last_row = text_at_row(&buf, area, area.height - 1);
@@ -553,7 +582,7 @@ mod tests {
     #[test]
     fn text_anchored_rows_in_offsets_from_corner() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         // Row 2 from the top-left corner should be the third row.
         api.text_anchored(Anchor::TopLeft, 2, "Q", Color::Reset);
@@ -567,7 +596,7 @@ mod tests {
         // start at column 14, not column 17 (which is what naive
         // chars().count() arithmetic would produce).
         let (mut buf, area, frame, theme) = fixture(20, 1);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::TopRight, 0, "千代田", Color::Reset);
         assert_eq!(buf[(14, 0)].symbol(), "千");
@@ -578,7 +607,7 @@ mod tests {
     #[test]
     fn text_anchored_too_deep_is_noop() {
         let (mut buf, area, frame, theme) = fixture(20, 3);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         // rows_in == height should be rejected (no row to land on).
         api.text_anchored(Anchor::TopLeft, 3, "Q", Color::Reset);
@@ -592,7 +621,7 @@ mod tests {
     #[test]
     fn top_right_rows_counts_drawn_text() {
         let (mut buf, area, frame, theme) = fixture(20, 15);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::TopLeft, 3, "x", Color::Reset);
         api.text_anchored(Anchor::BottomRight, 3, "x", Color::Reset);
@@ -608,7 +637,7 @@ mod tests {
     fn front_text_stays_in_the_map() {
         let (mut buf, _, frame, theme) = fixture(20, 6);
         let area = Rect::new(2, 1, 10, 3);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored_front(Anchor::BottomRight, 0, "wider than the map", Color::Reset);
         api.text_anchored_front(Anchor::BottomRight, 3, "past the top", Color::Reset);
@@ -630,7 +659,7 @@ mod tests {
     fn front_text_replaces_a_wide_character_it_half_covers() {
         let (mut buf, area, frame, theme) = fixture(10, 1);
         buf.set_string(0, 0, "あいうえお", Style::default());
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored_front(Anchor::TopRight, 0, "abc", Color::Reset);
         let front = api.into_front();
@@ -643,38 +672,63 @@ mod tests {
     #[test]
     fn push_polyline_overlay_appends_to_sink() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         {
             let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
             api.push_polyline_overlay(
                 vec![LonLat { lon: 0.0, lat: 0.0 }, LonLat { lon: 1.0, lat: 1.0 }],
+                Vec::new(),
                 42,
             );
         }
-        assert_eq!(sink.len(), 1);
-        assert_eq!(sink[0].coords.len(), 2);
-        assert_eq!(sink[0].color, 42);
+        assert_eq!(sink.lines.len(), 1);
+        assert_eq!(sink.lines[0].coords.len(), 2);
+        assert_eq!(sink.lines[0].color, 42);
     }
 
     #[test]
-    fn a_3d_frame_maps_no_world_position() {
+    fn flat_points_and_labels_draw_here() {
+        let (mut buf, area, frame, theme) = fixture(20, 5);
+        let mut sink = Overlays::default();
+        {
+            let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+            let center = LonLat { lon: 0.0, lat: 0.0 };
+            api.point(center, 1000.0, 'X', Color::Reset);
+            api.label(center, 1000.0, "AB", Color::Reset);
+        }
+        assert!(sink.marks.is_empty());
+        let drawn: String = (0..area.height)
+            .map(|y| text_at_row(&buf, area, y))
+            .collect();
+        assert_eq!(drawn.trim(), "XAB");
+    }
+
+    #[test]
+    fn a_3d_frame_hands_world_drawing_to_the_engine() {
         let (mut buf, area, mut frame, theme) = fixture(20, 5);
         frame.view3d = Some(View3d {
             heading: 0.0,
             pitch: 35.0,
         });
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let center = LonLat { lon: 0.0, lat: 0.0 };
         {
             let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((10, 2)), &mut sink);
             assert_eq!(api.project(center), None);
             assert_eq!(api.cursor(), None);
-            api.point(center, 'X', Color::Reset);
-            api.label(center, "AB", Color::Reset);
-            api.push_polyline_overlay(vec![center, LonLat { lon: 1.0, lat: 1.0 }], 42);
+            api.point(center, 0.0, 'X', Color::Indexed(9));
+            api.label(center, 250.0, "AB", Color::Indexed(10));
+            let line = vec![center, LonLat { lon: 1.0, lat: 1.0 }];
+            api.push_polyline_overlay(line, vec![0.0, 100.0], 42);
             api.text_anchored(Anchor::TopLeft, 0, "Q", Color::Reset);
         }
-        assert!(sink.is_empty());
+        let marks: Vec<_> = sink
+            .marks
+            .iter()
+            .map(|m| (m.text.as_str(), m.alt, m.color, m.skip))
+            .collect();
+        assert_eq!(marks, [("X", 0.0, 9, 0), ("AB", 250.0, 10, 1)]);
+        assert_eq!(sink.lines[0].alts, [0.0, 100.0]);
         let drawn: String = (0..area.height)
             .map(|y| text_at_row(&buf, area, y))
             .collect();

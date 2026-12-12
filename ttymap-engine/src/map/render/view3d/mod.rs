@@ -8,6 +8,7 @@ mod golden_tests;
 mod labels;
 mod layers;
 mod look;
+mod marks;
 mod scene;
 
 use std::num::NonZeroUsize;
@@ -20,8 +21,10 @@ use self::camera::{
 };
 use self::layers::{Edge, Layers, STIPPLE};
 use self::look::{CORNER_GAP, Colors, look};
+use self::marks::{Flat, Ground as MarkGround};
 use self::scene::{Building, Ground, Scene, WAYS, Way};
 use super::frame::MapFrame;
+use super::overlay::Overlays;
 use super::renderer::Renderer;
 use crate::geo;
 use crate::map::tile::TileKey;
@@ -92,12 +95,14 @@ impl View3dRenderer {
     }
 
     /// `tile` hands the decoded tile for a key to its callback, or
-    /// requests the tile and returns without calling it.
+    /// requests the tile and returns without calling it. Plugin
+    /// `overlays` are drawn in front of the map.
     pub fn draw(
         &mut self,
         vp: &Viewport,
         view: View3d,
         renderer: &Renderer,
+        overlays: &Overlays,
         mut tile: impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
     ) -> MapFrame {
         let (width, height) = (renderer.width(), renderer.height());
@@ -160,12 +165,27 @@ impl View3dRenderer {
         for e in &self.edges {
             self.layers.edge(e);
         }
+        // Terrain would supply the ground's height here.
+        let ground = MarkGround {
+            cam: &cam,
+            height: &Flat,
+            cx: center.x,
+            cy: center.y,
+            z,
+            tile_m: tile_meters(vp, z),
+        };
+        for line in &overlays.lines {
+            ground.line(line, &mut self.layers);
+        }
 
         let (cols, rows) = (width / 2, height / 4);
         let mut cells = self.layers.cells(colors.bg);
         if renderer.labels_visible() {
             let labels = labels::project(&cam, &scenes, vp.zoom);
             labels::place(&labels, &mut cells, cols, rows, colors.bg);
+        }
+        for mark in &overlays.marks {
+            ground.mark(mark, &mut cells, cols, colors.bg);
         }
         MapFrame {
             cells,

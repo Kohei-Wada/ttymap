@@ -370,14 +370,30 @@ fn resolve_color_value(p: &MapApi<'_>, arg: Option<&mlua::Value>) -> ratatui::st
 // We discard it; the actual `MapApi` handle is the captured `cell`.
 fn point(
     cell: &RefCell<&mut MapApi<'_>>,
-    (_self, lon, lat, glyph, color_arg): (mlua::Table, f64, f64, mlua::String, Option<mlua::Value>),
+    (_self, lon, lat, glyph, color_arg, opts): (
+        mlua::Table,
+        f64,
+        f64,
+        mlua::String,
+        Option<mlua::Value>,
+        Option<mlua::Table>,
+    ),
 ) -> mlua::Result<()> {
     let glyph_str = glyph.to_str()?;
     let glyph_char = glyph_str.chars().next().unwrap_or(' ');
+    let alt = opts_alt(opts.as_ref())?.unwrap_or(0.0);
     let mut p = cell.borrow_mut();
     let color = resolve_color_value(&p, color_arg.as_ref());
-    p.point(LonLat { lon, lat }, glyph_char, color);
+    p.point(LonLat { lon, lat }, alt, glyph_char, color);
     Ok(())
+}
+
+/// `opts.alt`: meters above the ground, used by the 3D view.
+fn opts_alt(opts: Option<&mlua::Table>) -> mlua::Result<Option<f32>> {
+    match opts {
+        Some(o) => Ok(o.get::<Option<f64>>("alt")?.map(|a| a as f32)),
+        None => Ok(None),
+    }
 }
 
 // `map:text_anchored(anchor, rows_in, text, color?, opts?)` — paints `text`
@@ -409,44 +425,66 @@ fn text_anchored(
     Ok(())
 }
 
-// `map:label(lon, lat, text, color?)` — paints `text` starting one
+// `map:label(lon, lat, text, color?, opts?)` — paints `text` starting one
 // cell to the right of the projected point. Multi-cell text picks up
-// the same colour fallback as `point`.
+// the same colour fallback as `point`; `opts.alt` as `point`.
 fn label(
     cell: &RefCell<&mut MapApi<'_>>,
-    (_self, lon, lat, text, color_arg): (mlua::Table, f64, f64, mlua::String, Option<mlua::Value>),
+    (_self, lon, lat, text, color_arg, opts): (
+        mlua::Table,
+        f64,
+        f64,
+        mlua::String,
+        Option<mlua::Value>,
+        Option<mlua::Table>,
+    ),
 ) -> mlua::Result<()> {
     let text_str = text.to_str()?;
+    let alt = opts_alt(opts.as_ref())?.unwrap_or(0.0);
     let mut p = cell.borrow_mut();
     let color = resolve_color_value(&p, color_arg.as_ref());
-    p.label(LonLat { lon, lat }, &text_str, color);
+    p.label(LonLat { lon, lat }, alt, &text_str, color);
     Ok(())
 }
 
-// `map:polyline(coords, color?)` — coords is a Lua sequence of
-// `{lon, lat}` pairs; color is either a theme keyword string
-// (`"accent"` / `"accent_alt"` / `"muted"` / `"road"`) or a direct
-// xterm-256 integer index (0..=255). Length-1 coords are silently
+// `map:polyline(coords, color?, opts?)` — coords is a Lua sequence of
+// `{lon, lat}` or `{lon, lat, alt}`; color is either a theme keyword
+// string (`"accent"` / `"accent_alt"` / `"muted"` / `"road"`) or a
+// direct xterm-256 integer index (0..=255). A vertex without its own
+// alt takes `opts.alt`, else the ground. Length-1 coords are silently
 // dropped (matches `point`/`label`'s off-canvas behaviour). The
 // polyline is queued for the next frame's render task — there is a
 // 1-frame latency.
 fn polyline(
     cell: &RefCell<&mut MapApi<'_>>,
-    (_self, coords_table, color_arg): (mlua::Table, mlua::Table, Option<mlua::Value>),
+    (_self, coords_table, color_arg, opts): (
+        mlua::Table,
+        mlua::Table,
+        Option<mlua::Value>,
+        Option<mlua::Table>,
+    ),
 ) -> mlua::Result<()> {
+    let base = opts_alt(opts.as_ref())?;
     let mut coords: Vec<LonLat> = Vec::new();
+    let mut alts: Vec<Option<f32>> = Vec::new();
     for pair_res in coords_table.sequence_values::<mlua::Table>() {
         let pair = pair_res?;
         let lon: f64 = pair.get(1)?;
         let lat: f64 = pair.get(2)?;
         coords.push(LonLat { lon, lat });
+        alts.push(pair.get::<Option<f64>>(3)?.map(|a| a as f32));
     }
     if coords.len() < 2 {
         return Ok(());
     }
+    let alts = if base.is_some() || alts.iter().any(Option::is_some) {
+        alts.iter().map(|a| a.or(base).unwrap_or(0.0)).collect()
+    } else {
+        Vec::new()
+    };
     let mut p = cell.borrow_mut();
     let color = resolve_color_arg(&p, color_arg.as_ref());
-    p.push_polyline_overlay(coords, color);
+    p.push_polyline_overlay(coords, alts, color);
     Ok(())
 }
 
@@ -459,13 +497,17 @@ fn polyline(
 // across the antimeridian per-point, the same way `terminator`'s
 // full-width polyline is drawn, so no caller-side seam split is
 // needed (splitting would break one arc into two on-screen lines).
+//
+// Altitude as `polyline`: `{lon, lat, alt}` ends or `opts.alt`; the
+// arc climbs evenly from one end's altitude to the other's.
 fn arc(
     cell: &RefCell<&mut MapApi<'_>>,
-    (_self, a_table, b_table, color_arg): (
+    (_self, a_table, b_table, color_arg, opts): (
         mlua::Table,
         mlua::Table,
         mlua::Table,
         Option<mlua::Value>,
+        Option<mlua::Table>,
     ),
 ) -> mlua::Result<()> {
     let a = lonlat_from_pair(&a_table)?;
@@ -474,9 +516,21 @@ fn arc(
     if coords.len() < 2 {
         return Ok(());
     }
+    let base = opts_alt(opts.as_ref())?;
+    let alt_a = a_table.get::<Option<f64>>(3)?.map(|a| a as f32);
+    let alt_b = b_table.get::<Option<f64>>(3)?.map(|a| a as f32);
+    let alts = if base.is_some() || alt_a.is_some() || alt_b.is_some() {
+        let (from, to) = (alt_a.or(base).unwrap_or(0.0), alt_b.or(base).unwrap_or(0.0));
+        let last = (coords.len() - 1) as f32;
+        (0..coords.len())
+            .map(|i| from + (to - from) * i as f32 / last)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut p = cell.borrow_mut();
     let color = resolve_color_arg(&p, color_arg.as_ref());
-    p.push_polyline_overlay(coords, color);
+    p.push_polyline_overlay(coords, alts, color);
     Ok(())
 }
 
@@ -495,7 +549,7 @@ mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ttymap_engine::map::render::frame::MapFrame;
-    use ttymap_engine::map::render::overlay::UserPolyline;
+    use ttymap_engine::map::render::overlay::Overlays;
     use ttymap_tui::theme::DARK;
     use ttymap_tui::theme::UiTheme;
 
@@ -519,7 +573,7 @@ mod tests {
     #[test]
     fn polyline_pushes_to_sink() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -529,17 +583,17 @@ mod tests {
             lua.load(r#"map:polyline({{0,0},{1,1}}, "accent")"#).exec()
         })
         .expect("scope");
-        assert_eq!(sink.len(), 1);
-        assert_eq!(sink[0].coords.len(), 2);
-        assert_eq!(sink[0].coords[0], LonLat { lon: 0.0, lat: 0.0 });
-        assert_eq!(sink[0].coords[1], LonLat { lon: 1.0, lat: 1.0 });
+        assert_eq!(sink.lines.len(), 1);
+        assert_eq!(sink.lines[0].coords.len(), 2);
+        assert_eq!(sink.lines[0].coords[0], LonLat { lon: 0.0, lat: 0.0 });
+        assert_eq!(sink.lines[0].coords[1], LonLat { lon: 1.0, lat: 1.0 });
     }
 
     /// Single-point polyline is a silent drop — sink stays empty.
     #[test]
     fn polyline_with_single_point_is_dropped() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -549,7 +603,7 @@ mod tests {
             lua.load(r#"map:polyline({{0,0}})"#).exec()
         })
         .expect("scope");
-        assert!(sink.is_empty());
+        assert!(sink.lines.is_empty());
     }
 
     /// `"road"` keyword resolves to `palette.road_motorway` — the same
@@ -557,7 +611,7 @@ mod tests {
     #[test]
     fn polyline_road_keyword_resolves_to_road_motorway() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let road_idx = DARK.road_motorway;
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
@@ -568,9 +622,9 @@ mod tests {
             lua.load(r#"map:polyline({{0,0},{1,1}}, "road")"#).exec()
         })
         .expect("scope");
-        assert_eq!(sink.len(), 1);
+        assert_eq!(sink.lines.len(), 1);
         assert_eq!(
-            sink[0].color, road_idx,
+            sink.lines[0].color, road_idx,
             "the \"road\" keyword must resolve to palette.road_motorway"
         );
     }
@@ -580,7 +634,7 @@ mod tests {
     #[test]
     fn arc_short_lowers_to_single_polyline() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -590,8 +644,8 @@ mod tests {
             lua.load(r#"map:arc({0, 0}, {10, 5}, "accent")"#).exec()
         })
         .expect("scope");
-        assert_eq!(sink.len(), 1);
-        assert!(sink[0].coords.len() >= 2);
+        assert_eq!(sink.lines.len(), 1);
+        assert!(sink.lines[0].coords.len() >= 2);
     }
 
     /// An arc crossing the antimeridian (Tokyo → Honolulu) still lowers
@@ -600,7 +654,7 @@ mod tests {
     #[test]
     fn arc_across_antimeridian_stays_one_polyline() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -611,8 +665,8 @@ mod tests {
                 .exec()
         })
         .expect("scope");
-        assert_eq!(sink.len(), 1);
-        assert!(sink[0].coords.len() > 2);
+        assert_eq!(sink.lines.len(), 1);
+        assert!(sink.lines[0].coords.len() > 2);
     }
 
     /// `map:project(lon, lat)` returns the on-screen cell for a visible
@@ -620,7 +674,7 @@ mod tests {
     #[test]
     fn project_maps_center_onscreen_and_far_point_off() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -647,7 +701,7 @@ mod tests {
             heading: 0.0,
             pitch: 35.0,
         });
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((20, 5)), &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -662,10 +716,58 @@ mod tests {
         assert_eq!((col, lon), (None, None));
     }
 
+    /// A plugin's ordinary calls over a 3D frame reach the engine, with
+    /// `alt` from opts or from a third element per vertex.
+    #[test]
+    fn drawing_over_a_3d_frame_goes_to_the_engine_with_altitude() {
+        let (mut buf, area, mut frame, theme) = fixture(40, 10);
+        frame.view3d = Some(View3d {
+            heading: 0.0,
+            pitch: 35.0,
+        });
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let lua = Lua::new();
+        let cell = std::cell::RefCell::new(&mut api);
+        lua.scope(|scope| {
+            let map_table = make_map_table(&lua, scope, &cell)?;
+            lua.globals().set("map", map_table)?;
+            lua.load(
+                r#"
+                map:point(1, 2, "●", 196)
+                map:point(1, 2, "✈", 196, { alt = 1000 })
+                map:label(1, 2, "JAL1", "accent", { alt = 1000 })
+                map:polyline({{0,0},{1,1}}, "muted")
+                map:polyline({{0,0,10},{1,1}}, "muted", { alt = 50 })
+                map:arc({0,0}, {10,0,900}, "muted")
+                map:text_anchored("top-left", 0, "hud")
+                "#,
+            )
+            .exec()
+        })
+        .expect("scope");
+        let marks: Vec<_> = sink
+            .marks
+            .iter()
+            .map(|m| (m.text.as_str(), m.alt, m.skip))
+            .collect();
+        assert_eq!(
+            marks,
+            [("●", 0.0, 0), ("✈", 1000.0, 0), ("JAL1", 1000.0, 1)]
+        );
+        assert_eq!(sink.marks[0].at, LonLat { lon: 1.0, lat: 2.0 });
+        assert!(sink.lines[0].alts.is_empty(), "on the ground");
+        assert_eq!(sink.lines[1].alts, [10.0, 50.0]);
+        let arc = &sink.lines[2].alts;
+        assert_eq!((arc[0], *arc.last().unwrap()), (0.0, 900.0));
+        assert!(arc.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(buf[(0, 0)].symbol(), "h", "screen text still draws");
+    }
+
     #[test]
     fn body_is_the_text_color_and_accent_keeps_the_map_yellow() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -678,14 +780,14 @@ mod tests {
             .exec()
         })
         .expect("scope");
-        assert_eq!((sink[0].color, sink[1].color), (231, 226));
+        assert_eq!((sink.lines[0].color, sink.lines[1].color), (231, 226));
     }
 
     /// Only `{ front = true }` holds the text back.
     #[test]
     fn text_anchored_front_option() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -713,7 +815,7 @@ mod tests {
     #[test]
     fn show_ui_accessor_reflects_host_setting() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new_with_ui(&mut buf, area, &frame, &theme, None, &mut sink, false);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -731,7 +833,7 @@ mod tests {
     #[test]
     fn arc_color_resolves_like_polyline() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let road_idx = DARK.road_motorway;
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
@@ -742,8 +844,8 @@ mod tests {
             lua.load(r#"map:arc({0, 0}, {10, 5}, "road")"#).exec()
         })
         .expect("scope");
-        assert_eq!(sink.len(), 1);
-        assert_eq!(sink[0].color, road_idx);
+        assert_eq!(sink.lines.len(), 1);
+        assert_eq!(sink.lines[0].color, road_idx);
     }
 
     /// Unknown colour keyword falls back to "accent" — same behaviour
@@ -751,7 +853,7 @@ mod tests {
     #[test]
     fn polyline_unknown_color_falls_back_to_accent() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let accent_idx = DARK.accent;
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
@@ -762,8 +864,8 @@ mod tests {
             lua.load(r#"map:polyline({{0,0},{1,1}}, "zzzz")"#).exec()
         })
         .expect("scope");
-        assert_eq!(sink.len(), 1);
-        assert_eq!(sink[0].color, accent_idx);
+        assert_eq!(sink.lines.len(), 1);
+        assert_eq!(sink.lines[0].color, accent_idx);
     }
 
     /// `map:polyline({coords}, 222)` accepts an integer as a direct
@@ -771,7 +873,7 @@ mod tests {
     #[test]
     fn polyline_accepts_integer_xterm_index() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -781,9 +883,9 @@ mod tests {
             lua.load(r#"map:polyline({{0,0},{1,1}}, 222)"#).exec()
         })
         .expect("scope");
-        assert_eq!(sink.len(), 1);
+        assert_eq!(sink.lines.len(), 1);
         assert_eq!(
-            sink[0].color, 222,
+            sink.lines[0].color, 222,
             "integer arg used as direct xterm-256 index"
         );
     }
@@ -792,7 +894,7 @@ mod tests {
     #[test]
     fn polyline_clamps_out_of_range_integer_color() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -803,9 +905,9 @@ mod tests {
                 .exec()
         })
         .expect("scope");
-        assert_eq!(sink.len(), 2);
-        assert_eq!(sink[0].color, 0, "negative integer clamps to 0");
-        assert_eq!(sink[1].color, 255, ">255 integer clamps to 255");
+        assert_eq!(sink.lines.len(), 2);
+        assert_eq!(sink.lines[0].color, 0, "negative integer clamps to 0");
+        assert_eq!(sink.lines[1].color, 255, ">255 integer clamps to 255");
     }
 
     /// `map:road_color()` returns the active palette's road_motorway
@@ -813,7 +915,7 @@ mod tests {
     #[test]
     fn road_color_accessor_returns_palette_road_motorway() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -831,7 +933,7 @@ mod tests {
     #[test]
     fn polyline_accepts_road_color_accessor_result() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -842,8 +944,8 @@ mod tests {
                 .exec()
         })
         .expect("scope");
-        assert_eq!(sink.len(), 1);
-        assert_eq!(sink[0].color, DARK.road_motorway);
+        assert_eq!(sink.lines.len(), 1);
+        assert_eq!(sink.lines[0].color, DARK.road_motorway);
     }
 
     /// `map:point(0, 0, "x", 196)` accepts an integer as a direct
@@ -851,7 +953,7 @@ mod tests {
     #[test]
     fn point_accepts_integer_xterm_index() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
@@ -883,7 +985,7 @@ mod tests {
     #[test]
     fn label_accepts_integer_xterm_index() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink: Vec<UserPolyline> = Vec::new();
+        let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);

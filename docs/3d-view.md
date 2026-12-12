@@ -50,11 +50,16 @@ boundary.
   a 200x60 screen.
 - **Labels**: place and station names stand at their projected spot, nearer
   ones first, never overlapping.
-- **Plugins**: per-frame `map:point`, `label`, `polyline`, `arc` draw nothing
-  over a 3D frame, and `cursor` and `project` return nil; `text_anchored`
-  still draws. A plugin can tell from `map:camera().mode == "3d"`. The scale
-  bar hides itself in 3D (the scale changes with depth) and info shows
-  `cursor: unknown`. Windows and notifications are unchanged.
+- **Plugins**: per-frame `map:point`, `label`, `polyline` and `arc` draw
+  through the 3D camera with no change to the plugin: on the ground, or
+  `alt` meters above it when the call passes `{ alt = … }` (see
+  [lua-architecture.md](lua-architecture.md)). They are drawn in front of
+  buildings and labels, and dropped behind the camera, past the far end of
+  the ground or off screen. `cursor` and `project` return nil;
+  `text_anchored` draws as on the flat map. A plugin can tell from
+  `map:camera().mode == "3d"`. The scale bar hides itself in 3D (the scale
+  changes with depth) and info shows `cursor: unknown`. Windows and
+  notifications are unchanged.
 - **Small terminals**: no panic or hang at any size down to 20x5, at any
   zoom, heading or pitch.
 
@@ -89,7 +94,13 @@ roads, rails, water and parks use the names they use on the flat map
 - `Viewport` carries `view3d: Option<View3d>`. The engine stays stateless:
   everything a frame needs is in the viewport, and `MapFrame` carries the
   `View3d` it was drawn with, so the app and Lua know not to project markers
-  onto it.
+  onto it with the flat projection.
+- Plugin marks are projected in the engine (`view3d/marks.rs`), not in the
+  app: over a 3D frame `MapApi` sends points and labels with the polylines
+  in `Overlays`, and the 3D view draws them after everything else. Lines
+  are clipped at the near plane, the far end and the screen sides, then
+  cut into pieces so they can follow the ground. The ground's height comes
+  from one `GroundHeight` trait (`Flat` today), the hook for terrain.
 - The camera's state and easing live in `MapState`
   (`ttymap-engine/src/map/camera.rs`); while it is easing the app loop paints
   at the pacer's rate without waiting for an event.
@@ -108,9 +119,9 @@ roads, rails, water and parks use the names they use on the flat map
 
 ## Not done
 
-- Plugin markers, lines and windows that follow the 3D view (drawing at
-  altitude, `cursor` and `project` in 3D). The camera itself is readable and
-  settable from Lua; drawing in 3D is the next step (#494).
+- `cursor`, mouse clicks and `project` in 3D, and screen↔geo projection for
+  Lua (#494). Plugin drawing follows the 3D view; what a click means on a
+  tilted map does not exist yet.
 - Terrain (hills, mountains): it needs elevation data ttymap does not have.
 
 ## Testing
@@ -118,7 +129,8 @@ roads, rails, water and parks use the names they use on the flat map
 - Unit tests for the camera (projection of known points, near-plane clipping,
   heading and pitch clamping, the pitch conversion), the easing, scene
   extraction from a fixture tile, and the depth test.
-- Golden 3D frames (`view3d/golden_tests.rs`) from fixture tiles, among them
+- Golden 3D frames (`view3d/golden_tests.rs`) from fixture tiles, with and
+  without plugin marks, among them
   an OpenFreeMap z14 tile of Shinjuku (attribution in
   `ttymap-engine/tests/fixtures/`), so a change in the look shows up in
   review. Regenerate with `UPDATE_GOLDEN=1`.

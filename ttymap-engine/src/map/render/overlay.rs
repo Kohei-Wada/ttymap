@@ -22,7 +22,7 @@ use crate::geo::{LonLat, base_zoom, ll2tile, shortest_modular_dx, tile_size_at_z
 /// pass. Re-pushed every frame ("ephemeral re-submit"); the App-side
 /// sink is drained into a `Vec<UserPolyline>` before each
 /// `RenderTask::Draw` send.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserPolyline {
     /// World-space coordinates. Length-1 polylines are silently dropped
     /// at the Lua bridge before reaching this type.
@@ -30,6 +30,36 @@ pub struct UserPolyline {
     /// xterm-256 palette index, the same colour unit `Canvas::polyline`
     /// already consumes.
     pub color: u8,
+    /// Meters above the ground, one per coordinate, or empty for a line
+    /// on the ground. Only the 3D view uses it.
+    pub alts: Vec<f32>,
+}
+
+/// Text pinned to a world point. The 3D view draws it into the frame;
+/// over the flat map the app draws points and labels itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UserMark {
+    pub at: LonLat,
+    /// Meters above the ground.
+    pub alt: f32,
+    pub text: String,
+    pub color: u8,
+    /// Cells right of the point the text starts at: 0 for a point's
+    /// glyph, 1 for a label beside it.
+    pub skip: u8,
+}
+
+/// Everything plugins drew during one frame's `on_tick` pass.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Overlays {
+    pub lines: Vec<UserPolyline>,
+    pub marks: Vec<UserMark>,
+}
+
+impl Overlays {
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty() && self.marks.is_empty()
+    }
 }
 
 /// Project a world coordinate into canvas-subpixel `(x, y)`.

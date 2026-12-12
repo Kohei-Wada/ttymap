@@ -22,6 +22,8 @@ pub(super) struct Layers {
     h: usize,
     face: Vec<u8>,
     line: Vec<u8>,
+    /// Plugin lines, in front of everything.
+    over: Vec<u8>,
     /// Dither density of the face in eighths.
     dens: Vec<u8>,
     /// Inverse depth of the face, 0 for the ground.
@@ -36,7 +38,12 @@ impl Layers {
     pub(super) fn reset(&mut self, w: usize, h: usize) {
         self.w = w;
         self.h = h;
-        for buf in [&mut self.face, &mut self.line, &mut self.dens] {
+        for buf in [
+            &mut self.face,
+            &mut self.line,
+            &mut self.over,
+            &mut self.dens,
+        ] {
             buf.clear();
             buf.resize(w * h, 0);
         }
@@ -208,6 +215,13 @@ impl Layers {
         self.line = line;
     }
 
+    /// A plugin line, in front of everything.
+    pub(super) fn mark_line(&mut self, a: (f32, f32), b: (f32, f32), color: u8) {
+        let mut over = std::mem::take(&mut self.over);
+        self.walk(a, b, |i, _| over[i] = color);
+        self.over = over;
+    }
+
     /// Lines, and the faces' dither under them, as braille cells.
     pub(super) fn cells(&self, bg: u8) -> Vec<MapCell> {
         let (cols, rows) = (self.w / 2, self.h / 4);
@@ -218,10 +232,15 @@ impl Layers {
                 let mut built = 0;
                 let mut lines = [0; 8];
                 let mut faces = [0; 8];
+                let (mut marked, mut marks) = (0u8, [0; 8]);
                 for y in 0..4 {
                     for x in 0..2 {
                         let i = (row * 4 + y) * self.w + col * 2 + x;
                         built += usize::from(self.id[i] != 0);
+                        if self.over[i] != 0 {
+                            marked |= BRAILLE_MAP[y][x];
+                            marks[y * 2 + x] = self.over[i];
+                        }
                         if self.line[i] != 0 {
                             bits |= BRAILLE_MAP[y][x];
                             lines[y * 2 + x] = self.line[i];
@@ -235,12 +254,12 @@ impl Layers {
                 if built >= 4 && bits.count_ones() >= 6 {
                     bits &= 0x47;
                 }
-                let fg = match common(&lines) {
+                let fg = match common(&marks).or_else(|| common(&lines)) {
                     Some(c) => c,
                     None => common(&faces).unwrap_or(0),
                 };
                 out.push(MapCell {
-                    ch: char::from_u32(0x2800 + (bits | fill) as u32).unwrap_or(' '),
+                    ch: char::from_u32(0x2800 + (bits | fill | marked) as u32).unwrap_or(' '),
                     fg,
                     bg,
                 });

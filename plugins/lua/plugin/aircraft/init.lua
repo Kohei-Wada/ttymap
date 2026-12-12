@@ -152,7 +152,8 @@ local function on_tick(map)
     -- Markers.
     for i, a in ipairs(state.aircraft) do
         local color = (i == state.selected) and "accent_alt" or "accent"
-        map:point(a.lon, a.lat, display.marker_for(a), color)
+        local alt = (not a.on_ground and type(a.alt) == "number") and a.alt or 0
+        map:point(a.lon, a.lat, display.marker_for(a), color, { alt = alt })
     end
 end
 

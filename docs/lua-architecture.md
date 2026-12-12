@@ -295,11 +295,28 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
 `polyline`, `arc` (great-circle line between two coords), `camera`,
 `area_width`, `cursor`, `project`. Each `on_tick`
-callback receives this table. Over a 3D frame (`map:camera().mode == "3d"`)
-`cursor` and `project` return nil and `point`, `label`, `polyline` and
-`arc` draw nothing; `text_anchored` still draws. `text_anchored(anchor, rows_in, text,
+callback receives this table. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
-else is under them. Colors are `"body"`, `"accent"` (the default),
+else is under them.
+
+The world-space calls take an optional trailing `opts` table whose
+`alt` is a height in meters above the ground; the flat map ignores it:
+
+```lua
+map:point(lon, lat, glyph, color, { alt = 1000 })
+map:label(lon, lat, text, color, { alt = 1000 })
+map:polyline({ { lon, lat, alt }, { lon, lat } }, color, { alt = 50 })
+map:arc({ lon, lat, alt }, { lon, lat, alt }, color, { alt = 50 })
+```
+
+A polyline vertex or arc end without its own third element takes
+`opts.alt`, else the ground; an arc climbs evenly from one end's height
+to the other's. Over a 3D frame (`map:camera().mode == "3d"`) the same
+calls are drawn through the 3D camera: on the ground or at `alt`, in
+front of buildings, and dropped behind the camera or off screen. The
+engine draws them into the next frame, so points and labels there have
+the one-frame delay polylines always have. `cursor` and `project`
+return nil over a 3D frame; `text_anchored` draws as on the flat map. Colors are `"body"`, `"accent"` (the default),
 `"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`) or an xterm-256 index; window lines take the same names. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
 happens here.**
 
@@ -421,12 +438,15 @@ with each api/ namespace — carrying `Op::Push`, `Op::Close`,
 through the compositor and the dispatch entry point.
 
 `map:polyline` overlays use a separate sink: `App.overlay.sink:
-Vec<UserPolyline>` (`app/overlay.rs`) is borrowed by the per-frame
+Overlays` (`ttymap-tui/src/overlay.rs`) is borrowed by the per-frame
 `MapApi`, plugins push during `on_tick`, App drains the sink
 immediately after `ui::draw` into the next
 `RenderTask::Draw { viewport, overlays }`. Render thread paints
 overlays in a third pass after symbols (subpixel granularity preserved
-via OR-merge into existing braille cells).
+via OR-merge into existing braille cells). Over a 3D frame `point` and
+`label` go into the same sink as marks, and the 3D view draws lines and
+marks last (`view3d/marks.rs`). The render thread keeps the last
+overlays for redraws that bring none (a tile arriving, a theme change).
 
 ## Live host-state read-back
 

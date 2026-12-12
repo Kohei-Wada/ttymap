@@ -958,6 +958,7 @@ mod tests {
                 },
             ],
             color: 7,
+            alts: Vec::new(),
         }];
         let frame = renderer.draw(&[], 6.0, center, &overlays).expect("frame");
 
@@ -1028,6 +1029,7 @@ mod tests {
                 LonLat { lon: 0.5, lat: 0.0 },
             ],
             color: 222,
+            alts: Vec::new(),
         };
 
         let styler = Arc::new(Styler::new(

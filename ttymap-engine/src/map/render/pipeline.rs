@@ -48,7 +48,7 @@ impl RenderPipeline {
     pub fn render(
         &mut self,
         vp: &Viewport,
-        overlays: &[crate::map::render::overlay::UserPolyline],
+        overlays: &crate::map::render::overlay::Overlays,
     ) -> Option<MapFrame> {
         if let Some(view) = vp.view3d {
             let z = super::view3d::tile_zoom(vp.zoom, self.renderer.width());
@@ -60,11 +60,13 @@ impl RenderPipeline {
             }
             let started = std::time::Instant::now();
             let cache = &mut self.tile_cache;
-            let frame = self.view3d.draw(vp, view, &self.renderer, |key, f| {
-                if let Some(t) = cache.get_tile(key.z, key.x, key.y) {
-                    f(t);
-                }
-            });
+            let frame = self
+                .view3d
+                .draw(vp, view, &self.renderer, overlays, |key, f| {
+                    if let Some(t) = cache.get_tile(key.z, key.x, key.y) {
+                        f(t);
+                    }
+                });
             log::debug!("3d frame: {:?}", started.elapsed());
             return Some(frame);
         }
@@ -76,7 +78,7 @@ impl RenderPipeline {
         let visible = self.visible_tiles_for(vp);
         let tile_data = self.collect_tile_data(&visible, vp.zoom);
         self.renderer
-            .draw(&tile_data, vp.zoom, vp.center, overlays)
+            .draw(&tile_data, vp.zoom, vp.center, &overlays.lines)
             .map(|mut f| {
                 f.center = vp.center;
                 f.zoom = vp.zoom;
@@ -367,16 +369,66 @@ mod tests {
         };
 
         feed(&mut pipeline);
-        pipeline.render(&tilted, &[]);
+        pipeline.render(&tilted, &Default::default());
         assert!(pipeline.view3d.kept_scenes() > 0);
 
-        pipeline.render(&shinjuku(None), &[]);
+        pipeline.render(&shinjuku(None), &Default::default());
         assert_eq!(pipeline.view3d.kept_scenes(), 0, "left 3D");
 
-        pipeline.render(&tilted, &[]);
+        pipeline.render(&tilted, &Default::default());
         assert!(pipeline.view3d.kept_scenes() > 0);
         assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-f")));
-        pipeline.render(&tilted, &[]);
+        pipeline.render(&tilted, &Default::default());
         assert_eq!(pipeline.view3d.kept_scenes(), 0, "new tile build");
+    }
+
+    /// The flat map draws plugin lines as before: altitudes and marks,
+    /// which only the 3D view draws, change nothing.
+    #[test]
+    fn the_flat_map_ignores_altitude_and_marks() {
+        use crate::map::render::overlay::{Overlays, UserMark, UserPolyline};
+
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let (tx, rx) = mpsc::channel();
+        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+            .unwrap();
+        pipeline.poll_tiles();
+        let vp = shinjuku(None);
+        let line = |alts: Vec<f32>| UserPolyline {
+            coords: vec![
+                vp.center,
+                LonLat {
+                    lon: vp.center.lon + 0.003,
+                    lat: vp.center.lat + 0.002,
+                },
+            ],
+            color: 201,
+            alts,
+        };
+        let plain = Overlays {
+            lines: vec![line(Vec::new())],
+            marks: Vec::new(),
+        };
+        let raised = Overlays {
+            lines: vec![line(vec![0.0, 3000.0])],
+            marks: vec![UserMark {
+                at: vp.center,
+                alt: 100.0,
+                text: "X".into(),
+                color: 201,
+                skip: 0,
+            }],
+        };
+        let a = pipeline.render(&vp, &plain).expect("frame").to_ansi();
+        let b = pipeline.render(&vp, &raised).expect("frame").to_ansi();
+        assert!(a.contains("38;5;201m"));
+        assert_eq!(a, b);
     }
 }

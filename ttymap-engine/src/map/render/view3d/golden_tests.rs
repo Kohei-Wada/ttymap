@@ -8,6 +8,7 @@ use super::look::Colors;
 use super::scene::Way;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
+use crate::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::{Schema, Styler};
 use crate::map::tile::TileKey;
@@ -57,6 +58,16 @@ const TOKYO: Fixture = Fixture {
 };
 
 fn frame(fixture: &Fixture, heading: f64, pitch: f64, styler: Styler) -> MapFrame {
+    frame_with(fixture, heading, pitch, styler, &Overlays::default())
+}
+
+fn frame_with(
+    fixture: &Fixture,
+    heading: f64,
+    pitch: f64,
+    styler: Styler,
+    overlays: &Overlays,
+) -> MapFrame {
     let bytes = std::fs::read(fixture.path).expect("fixture");
     let tile = decode::decode(&bytes);
     let (width, height) = (COLS * 2, ROWS * 4);
@@ -69,7 +80,7 @@ fn frame(fixture: &Fixture, heading: f64, pitch: f64, styler: Styler) -> MapFram
         view3d: None,
     };
     let view = View3d { heading, pitch };
-    let frame = View3dRenderer::new().draw(&vp, view, &renderer, |key, f| {
+    let frame = View3dRenderer::new().draw(&vp, view, &renderer, overlays, |key, f| {
         if *key == fixture.key {
             f(&tile);
         }
@@ -86,11 +97,15 @@ fn styler(theme: ThemeId, name: &str, color: u8) -> Styler {
 }
 
 fn check(fixture: &Fixture, heading: f64, pitch: f64) {
+    check_with(fixture, heading, pitch, "", &Overlays::default());
+}
+
+fn check_with(fixture: &Fixture, heading: f64, pitch: f64, suffix: &str, overlays: &Overlays) {
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-    let got = frame(fixture, heading, pitch, styler).to_ansi();
+    let got = frame_with(fixture, heading, pitch, styler, overlays).to_ansi();
 
     let path = format!(
-        "{}/tests/golden/{}-{heading}-{pitch}.txt",
+        "{}/tests/golden/{}{suffix}-{heading}-{pitch}.txt",
         env!("CARGO_MANIFEST_DIR"),
         fixture.name
     );
@@ -123,6 +138,61 @@ fn tokyo_station_heading_0_pitch_35() {
 #[test]
 fn tokyo_station_heading_120_pitch_50() {
     check(&TOKYO, 120.0, 50.0);
+}
+
+/// What a plugin draws: points with labels on the ground and in the
+/// air, a ground loop around the station and a line climbing from it.
+fn plugin_marks() -> Overlays {
+    let at = |dlon: f64, dlat: f64| LonLat {
+        lon: SHINJUKU.center.lon + dlon,
+        lat: SHINJUKU.center.lat + dlat,
+    };
+    let mark = |p: LonLat, alt: f32, text: &str, skip: u8| UserMark {
+        at: p,
+        alt,
+        text: text.to_string(),
+        color: 201,
+        skip,
+    };
+    let mut marks = Vec::new();
+    for (p, alt, name) in [
+        (at(0.0, 0.0), 0.0, "Shinjuku"),
+        (at(-0.004, 0.003), 0.0, "都庁"),
+        (at(0.003, 0.002), 150.0, "JA123A 150m"),
+    ] {
+        marks.push(mark(p, alt, "●", 0));
+        marks.push(mark(p, alt, name, 1));
+    }
+    let around = [
+        (-1.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 1.0),
+        (-1.0, 1.0),
+        (-1.0, -1.0),
+    ];
+    let lines = vec![
+        UserPolyline {
+            coords: around.map(|(x, y)| at(x * 0.002, y * 0.002)).to_vec(),
+            color: 51,
+            alts: Vec::new(),
+        },
+        UserPolyline {
+            coords: vec![at(0.0, 0.0), at(0.003, 0.002)],
+            color: 226,
+            alts: vec![0.0, 150.0],
+        },
+    ];
+    Overlays { lines, marks }
+}
+
+#[test]
+fn shinjuku_with_plugin_marks_heading_0_pitch_35() {
+    check_with(&SHINJUKU, 0.0, 35.0, "-marks", &plugin_marks());
+}
+
+#[test]
+fn shinjuku_with_plugin_marks_heading_120_pitch_50() {
+    check_with(&SHINJUKU, 120.0, 50.0, "-marks", &plugin_marks());
 }
 
 /// Cells drawn in `color`, by index.
@@ -254,7 +324,7 @@ fn small_canvases_draw_without_panicking() {
                 };
                 for (heading, pitch) in [(0.0, 12.0), (137.0, 35.0), (0.0, 80.0), (137.0, 90.0)] {
                     let view = View3d { heading, pitch };
-                    let frame = view3d.draw(&vp, view, &renderer, |key, f| {
+                    let frame = view3d.draw(&vp, view, &renderer, &Default::default(), |key, f| {
                         if *key == SHINJUKU.key {
                             f(&tile);
                         }

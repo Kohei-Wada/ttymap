@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::Config;
 use crate::map::Viewport;
 use crate::map::render::frame::MapFrame;
-use crate::map::render::overlay::UserPolyline;
+use crate::map::render::overlay::Overlays;
 use crate::theme::ThemeId;
 
 /// Parent → child commands. The first message after spawn must be
@@ -66,7 +66,7 @@ pub enum EngineCommand {
     /// renders exactly the viewport it is handed.
     Draw {
         viewport: Viewport,
-        overlays: Vec<UserPolyline>,
+        overlays: Overlays,
     },
     /// Cooperative shutdown. The child exits at once, abandoning any
     /// in-flight frame. EOF on stdin is treated the same way.
@@ -315,6 +315,7 @@ mod tests {
     use super::*;
     use crate::geo::LonLat;
     use crate::map::View3d;
+    use crate::map::render::overlay::{UserMark, UserPolyline};
 
     /// Encode `value`, decode it back, hand the decoded value to
     /// `check`. EngineCommand / EngineEvent don't impl PartialEq
@@ -408,16 +409,26 @@ mod tests {
 
     #[test]
     fn command_draw_round_trips() {
-        let overlays = vec![UserPolyline {
-            coords: vec![
-                LonLat { lon: 0.0, lat: 0.0 },
-                LonLat {
-                    lon: 10.0,
-                    lat: 10.0,
-                },
-            ],
-            color: 12,
-        }];
+        let overlays = Overlays {
+            lines: vec![UserPolyline {
+                coords: vec![
+                    LonLat { lon: 0.0, lat: 0.0 },
+                    LonLat {
+                        lon: 10.0,
+                        lat: 10.0,
+                    },
+                ],
+                color: 12,
+                alts: vec![0.0, 500.0],
+            }],
+            marks: vec![UserMark {
+                at: LonLat { lon: 1.0, lat: 2.0 },
+                alt: 1000.0,
+                text: "x".to_string(),
+                color: 3,
+                skip: 0,
+            }],
+        };
         let viewport = Viewport {
             center: LonLat {
                 lon: 13.4,
@@ -442,8 +453,11 @@ mod tests {
                         pitch: 35.0
                     })
                 );
-                assert_eq!(overlays.len(), 1);
-                assert_eq!(overlays[0].color, 12);
+                assert_eq!(overlays.lines.len(), 1);
+                assert_eq!(overlays.lines[0].color, 12);
+                assert_eq!(overlays.lines[0].alts, [0.0, 500.0]);
+                assert_eq!(overlays.marks[0].alt, 1000.0);
+                assert_eq!(overlays.marks[0].text, "x");
             }
             _ => panic!("expected Draw"),
         });
