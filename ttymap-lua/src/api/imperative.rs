@@ -22,6 +22,8 @@
 //! - `ttymap.api.frame.on_tick(fn)` — subscribe a per-frame callback.
 //! - `ttymap.api.frame.tick_stats() -> table` — per-subscriber and
 //!   whole-fan-out tick cost.
+//! - `ttymap.api.frame.now() -> number` — monotonic seconds, for
+//!   timing that must not depend on the tick rate.
 //!
 //! The activation surfaces (`register_palette_command` /
 //! `register_keybind` / `on_event`) live in [`super::register`] —
@@ -201,6 +203,14 @@ fn build_frame_table(
             out.set("subscribers", subs)?;
             Ok(out)
         })?,
+    )?;
+
+    // `now()` reads a monotonic clock in seconds. Its zero is when
+    // the API was installed; only differences mean anything.
+    let epoch = std::time::Instant::now();
+    frame_api.set(
+        "now",
+        lua.create_function(move |_, _: ()| Ok(epoch.elapsed().as_secs_f64()))?,
     )?;
 
     // `on_tick(fn)` is the only per-frame subscription (`on_event`

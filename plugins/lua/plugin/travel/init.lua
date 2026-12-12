@@ -46,11 +46,10 @@ for _, c in ipairs(countries) do
     end
 end
 
--- Phase budgets (60fps assumption — frame counts, not ms, since
--- on_tick doesn't surface dt). Tight 2-second beats keep momentum:
--- long enough to read the notify popup and absorb the view, short
--- enough that a 5-stop tour finishes in ~15s.
-local DWELL_FRAMES = 120
+-- Seconds per dwell. Tight 2-second beats keep momentum: long
+-- enough to read the notify popup and absorb the view, short enough
+-- that a 5-stop tour finishes in ~15s.
+local DWELL_SECONDS = 2
 
 -- Compute a (centre, zoom) that fits all stops with margin. Logarithmic
 -- zoom heuristic: span doubles → zoom drops by 1. Clamped to a sensible
@@ -102,7 +101,7 @@ local function start_tour(route)
         director.fly(lon, lat, z)
 
         state.tour.phase = "pre_dwell"
-        director.wait(DWELL_FRAMES)
+        director.wait(DWELL_SECONDS)
 
         for i, stop in ipairs(route.stops) do
             state.tour.phase = "stop_fly"
@@ -111,7 +110,7 @@ local function start_tour(route)
 
             state.tour.phase = "stop_dwell"
             ttymap.notify(stop.note)
-            director.wait(DWELL_FRAMES)
+            director.wait(DWELL_SECONDS)
         end
 
         state.tour.phase = "post_fly"
@@ -120,7 +119,7 @@ local function start_tour(route)
         director.fly(lon, lat, z)
 
         state.tour.phase = "post_dwell"
-        director.wait(DWELL_FRAMES)
+        director.wait(DWELL_SECONDS)
 
         state.tour   = nil
         state.handle = nil

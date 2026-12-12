@@ -656,3 +656,18 @@ fn api_frame_tick_stats_lists_on_tick_subscribers() {
     assert_eq!(g.get::<i64>("stats_calls").unwrap(), 0);
     assert_eq!(g.get::<i64>("stats_total_calls").unwrap(), 0);
 }
+
+#[test]
+fn api_frame_now_is_a_monotonic_clock_in_seconds() {
+    let (lua, _handles, _ops) = install_for_test();
+    let now = || -> f64 {
+        lua.load("return ttymap.api.frame.now()")
+            .eval()
+            .expect("now")
+    };
+    let a = now();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let b = now();
+    assert!(a >= 0.0);
+    assert!(b - a >= 0.05, "{a} -> {b}");
+}

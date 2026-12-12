@@ -25,10 +25,9 @@ local sidebar = require "ttymap.sidebar"
 local anim    = require "ttymap.animation"
 local CITIES  = require "ttymap.cities"
 
--- 30s per round at 60fps. The timer ticks down once per
--- on_tick — a slower terminal just gets a longer wall-clock
--- round (acceptable, scoring doesn't depend on time anymore).
-local TIME_LIMIT_FRAMES = 1800
+-- Seconds per round, on the monotonic clock.
+local TIME_LIMIT_SECONDS = 30
+local now = ttymap.api.frame.now
 
 -- Haversine — proper great-circle distance.
 local function distance_km(a, b)
@@ -72,9 +71,9 @@ end
 local state = {
     difficulty   = "easy",      -- "easy" | "hard"
     target       = nil,         -- { lon, lat, name, country }
-    timer_frames = 0,
+    deadline     = 0,           -- ttymap.api.frame.now() at which the round ends
     submitted    = false,
-    result       = nil,         -- { distance_km, frames_used, guess }
+    result       = nil,         -- { distance_km, seconds_used, guess }
     total_km     = 0,
     rounds       = 0,
     w            = nil,
@@ -87,7 +86,7 @@ end
 
 local function start_round()
     state.target       = pick_target()
-    state.timer_frames = TIME_LIMIT_FRAMES
+    state.deadline     = now() + TIME_LIMIT_SECONDS
     state.submitted    = false
     state.result       = nil
     -- Snap to a world view — every round starts from the same
@@ -118,9 +117,9 @@ local function submit()
     local guess = { lon = guess_lon, lat = guess_lat }
     local d = distance_km(guess, state.target)
     state.result = {
-        distance_km = d,
-        frames_used = TIME_LIMIT_FRAMES - state.timer_frames,
-        guess       = guess,
+        distance_km  = d,
+        seconds_used = TIME_LIMIT_SECONDS - math.max(state.deadline - now(), 0),
+        guess        = guess,
     }
     state.total_km = state.total_km + d
     state.rounds   = state.rounds + 1
@@ -157,9 +156,7 @@ local function on_tick(map)
     end
 
     -- Live round — tick the timer; auto-submit at zero.
-    state.timer_frames = state.timer_frames - 1
-    if state.timer_frames <= 0 then
-        state.timer_frames = 0
+    if now() >= state.deadline then
         submit()
     end
 end
@@ -181,7 +178,7 @@ local function build_lines()
             { { text = string.format("Distance:  %d km",
                 math.floor(r.distance_km + 0.5)), style = "accent_alt" } },
             { { text = string.format("Time used: %.1f s",
-                r.frames_used / 60), style = "muted" } },
+                r.seconds_used), style = "muted" } },
             { { text = "" } },
             { { text = string.format("Total: %d km / %d round%s",
                 math.floor(state.total_km + 0.5), state.rounds,
@@ -195,7 +192,7 @@ local function build_lines()
     end
 
     -- Live round — header, target, timer, instructions.
-    local seconds = math.ceil(state.timer_frames / 60)
+    local seconds = math.ceil(math.max(state.deadline - now(), 0))
     local timer_style = (seconds <= 5) and "accent" or "body"
     local mode_label = (state.difficulty == "hard") and "HARD" or "easy"
     local lines = {

@@ -1,7 +1,7 @@
 -- ping_simulation.lua — reference plugin demonstrating animated polyline overlay.
 --
 -- Draws several ping lines growing from origin toward destination
--- over ~60 frames each, then pauses ~30 frames and restarts. Each
+-- over 1.5 s each way, then pauses 0.7 s and restarts. Each
 -- ping has an independent phase offset so they don't all flash at
 -- the same time. Pure illustration of "cyber-attack visualisation"
 -- use cases — swap the endpoints / colours / cadence for real data.
@@ -16,24 +16,24 @@
 -- keywords stay theme-aware across DARK / BRIGHT.
 
 local pings = {
-  { src = { 139.76,  35.68 }, dst = { -74.01,  40.71 }, color = 196, offset =  0 }, -- Tokyo  → New York   (red)
-  { src = {  -0.13,  51.51 }, dst = { -46.63, -23.55 }, color = 208, offset = 18 }, -- London → São Paulo  (orange)
-  { src = { 116.40,  39.90 }, dst = { 151.21, -33.87 }, color = 220, offset = 36 }, -- Beijing→ Sydney     (yellow)
-  { src = {  37.62,  55.75 }, dst = {  18.42, -33.92 }, color =  51, offset = 54 }, -- Moscow → Cape Town  (cyan)
-  { src = {  72.88,  19.08 }, dst = {-118.24,  34.05 }, color = 207, offset = 72 }, -- Mumbai → Los Angeles (magenta)
+  { src = { 139.76,  35.68 }, dst = { -74.01,  40.71 }, color = 196, offset = 0.0 }, -- Tokyo  → New York   (red)
+  { src = {  -0.13,  51.51 }, dst = { -46.63, -23.55 }, color = 208, offset = 0.6 }, -- London → São Paulo  (orange)
+  { src = { 116.40,  39.90 }, dst = { 151.21, -33.87 }, color = 220, offset = 1.2 }, -- Beijing→ Sydney     (yellow)
+  { src = {  37.62,  55.75 }, dst = {  18.42, -33.92 }, color =  51, offset = 1.8 }, -- Moscow → Cape Town  (cyan)
+  { src = {  72.88,  19.08 }, dst = {-118.24,  34.05 }, color = 207, offset = 2.4 }, -- Mumbai → Los Angeles (magenta)
 }
 
--- Animation phases per ping cycle:
---   [0           , out_steps        ): outbound — new line grows from src toward dst
---   [out_steps   , out_steps+ret    ): return — separate new line grows from dst toward src
---   [out_steps+ret, cycle           ): pause — nothing drawn
-local out_steps = 45
-local ret_steps = 45
-local pause     = 20
-local cycle     = out_steps + ret_steps + pause
+-- Animation phases per ping cycle, in seconds (offsets too):
+--   [0             , out_secs         ): outbound — new line grows from src toward dst
+--   [out_secs      , out_secs+ret_secs): return — separate new line grows from dst toward src
+--   [out_secs+ret_secs, cycle         ): pause — nothing drawn
+local out_secs = 1.5
+local ret_secs = 1.5
+local pause    = 0.7
+local cycle    = out_secs + ret_secs + pause
 
-local handle = nil
-local frame   = 0
+local handle  = nil
+local elapsed = 0
 
 -- Interpolate lon along the shortest-arc path around the globe so
 -- e.g. Tokyo→NY traces over the Pacific (146°) instead of via
@@ -59,8 +59,8 @@ local function interp_lon(src_lon, dst_lon, t)
   return lon
 end
 
-local function on_tick(map)
-  frame = frame + 1
+local function on_tick(map, dt)
+  elapsed = elapsed + dt
 
   -- Always-on endpoint markers — show where each ping's route starts
   -- and ends, in the same colour as the line, regardless of animation
@@ -71,27 +71,23 @@ local function on_tick(map)
   end
 
   for _, ping in ipairs(pings) do
-    local i = (frame + ping.offset) % cycle
-    if i == 0 then
-      goto continue
-    end
-    if i <= out_steps then
+    local i = (elapsed + ping.offset) % cycle
+    if i < out_secs then
       -- Outbound: a new line grows from src; tip interpolates src → dst.
-      local t   = i / out_steps
+      local t   = i / out_secs
       local lon = interp_lon(ping.src[1], ping.dst[1], t)
       local lat = ping.src[2] + (ping.dst[2] - ping.src[2]) * t
       map:polyline({ ping.src, { lon, lat } }, ping.color)
-    elseif i <= out_steps + ret_steps then
+    elseif i < out_secs + ret_secs then
       -- Return: a new line grows from dst; tip interpolates dst → src.
       -- (The previous outbound line is gone — overlays are ephemeral
       -- per frame, only what we push this frame is drawn.)
-      local t   = (i - out_steps) / ret_steps
+      local t   = (i - out_secs) / ret_secs
       local lon = interp_lon(ping.dst[1], ping.src[1], t)
       local lat = ping.dst[2] + (ping.src[2] - ping.dst[2]) * t
       map:polyline({ ping.dst, { lon, lat } }, ping.color)
     end
     -- else: pause phase, draw nothing.
-    ::continue::
   end
 end
 
@@ -103,7 +99,7 @@ local function toggle()
     -- Reset phase so the next activation starts the animation
     -- cleanly from the beginning rather than wherever the previous
     -- session left off.
-    frame = 0
+    elapsed = 0
     handle = ttymap.api.frame.on_tick(on_tick)
   end
 end

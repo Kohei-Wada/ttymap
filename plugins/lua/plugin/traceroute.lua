@@ -246,10 +246,12 @@ end
 -- chain[i] → interpolating toward chain[i+1] at progress p". We clamp
 -- to (1, 0) on entry — the very first frame draws just the marker
 -- with no segment yet.
-local function advance_tip(s, n_chain)
+local function advance_tip(s, n_chain, dt)
     if n_chain <= 1 then return end
     if s.tip_idx >= n_chain then return end  -- already at last hop
-    s.tip_progress = s.tip_progress + (1.0 / config.seg_frames)
+    s.tip_progress = config.seg_seconds > 0
+        and s.tip_progress + dt / config.seg_seconds
+        or math.huge
     while s.tip_progress >= 1.0 and s.tip_idx < n_chain do
         s.tip_progress = s.tip_progress - 1.0
         s.tip_idx = s.tip_idx + 1
@@ -313,7 +315,7 @@ local function any_pending(s)
     return false
 end
 
-local function on_tick(map)
+local function on_tick(map, dt)
     if not session then return end
 
     if not session.cmd_done then
@@ -325,7 +327,7 @@ local function on_tick(map)
     -- Animation advances regardless of visibility so the line picks up
     -- where it would have been when the user toggles the display back
     -- on (rather than freezing while hidden then jumping forward).
-    advance_tip(session, #chain)
+    advance_tip(session, #chain, dt)
     if session.visible then
         draw(map, session, chain)
     end
