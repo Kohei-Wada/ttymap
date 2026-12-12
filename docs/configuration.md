@@ -177,8 +177,9 @@ The 3D view draws no borders, tunnels, or names of shops and roads, so
 The 3D view raises the ground to its real elevation, so mountains and
 valleys stand up and roads, rivers and buildings follow them. Slopes
 turned away from the light get dots colored by elevation, and big ridges
-get an outline. In flat or gently hilly cities the dots thin out, so a
-city looks much like it does without terrain.
+get an outline. In cities, unless the mountains are big, the dots thin
+out, so a city looks much like it does without terrain; low mountains in
+the countryside keep them.
 
 The elevation comes from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/),
 fetched as the 3D view needs them and cached with the map tiles (inside

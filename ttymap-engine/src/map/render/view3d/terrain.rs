@@ -2,8 +2,8 @@
 //! real elevation (AWS Terrain Tiles), rasterized into a depth buffer
 //! that hides what lies behind a ridge. Slopes turned away from the
 //! light get dots colored by elevation, and big ridges an outline.
-//! Where the terrain in sight is flat or the camera is close, the dots
-//! thin out so a city reads as it does on flat ground.
+//! In a city with the camera close, or wherever the terrain in sight is
+//! flat, the dots thin out so a city reads as it does on flat ground.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,22 +42,31 @@ const RELIEF_CLOSE: (f32, f32) = (900.0, 1800.0);
 const RELIEF_FAR: (f32, f32) = (250.0, 800.0);
 /// Camera distances, in metres, between close and far.
 const DIST: (f32, f32) = (6000.0, 20000.0);
+/// Relief in sight, in metres, over which countryside gets its dots at
+/// any distance.
+const RELIEF_COUNTRY: (f32, f32) = (300.0, 600.0);
+/// Ways per tile in sight over which the view turns from countryside
+/// to city.
+const WAYS_CITY: (f32, f32) = (40.0, 160.0);
 
 /// How much of the slope dots and ridge outlines to keep, 0 to 1.
-/// `relief` is the span of elevation in sight and `dist` the camera's
-/// distance from the map center, both in metres. Close up, a city's
-/// hills stay a hint and only mountains keep their dots; from afar,
-/// hills show too.
-pub(super) fn quiet(relief: f32, dist: f32) -> f32 {
+/// `relief` is the span of elevation in sight, `dist` the camera's
+/// distance from the map center, both in metres, and `ways` the mean
+/// count of ways on a tile in sight. Close up, a city's hills stay a
+/// hint and only mountains keep their dots; from afar, hills show too.
+/// Countryside, with few ways, keeps the dots of low mountains close up.
+pub(super) fn quiet(relief: f32, dist: f32, ways: f32) -> f32 {
     let t = smooth(dist, DIST);
     let lerp = |a: f32, b: f32| a + (b - a) * t;
-    smooth(
+    let city = smooth(
         relief,
         (
             lerp(RELIEF_CLOSE.0, RELIEF_FAR.0),
             lerp(RELIEF_CLOSE.1, RELIEF_FAR.1),
         ),
-    )
+    );
+    let country = smooth(relief, RELIEF_COUNTRY) * (1.0 - smooth(ways, WAYS_CITY));
+    city.max(country)
 }
 
 fn smooth(x: f32, (lo, hi): (f32, f32)) -> f32 {
@@ -457,24 +466,45 @@ mod tests {
 
     #[test]
     fn quiet_keeps_mountains_and_hushes_flat_or_close_views() {
-        // Measured: Matterhorn from Zermatt z13.5, Kobe z14 and z13, SF z14.
-        assert!(quiet(2778.0, 6345.0) > 0.99);
-        assert!(quiet(1825.0, 7384.0) > 0.99);
-        assert_eq!(quiet(797.0, 5311.0), 0.0);
-        assert!(quiet(897.0, 10623.0) < 0.3);
-        assert_eq!(quiet(271.0, 5106.0), 0.0);
-        // Hills seen from afar.
-        assert!(quiet(700.0, 30000.0) > 0.8);
-        let mut last = 0.0;
-        for relief in (0..3000).step_by(100) {
-            let q = quiet(relief as f32, 8000.0);
-            assert!(q >= last, "{relief}");
-            last = q;
+        // Measured (relief, camera distance, ways per tile).
+        // Matterhorn from Zermatt z13.5, Fuji north z13.5, Grand Canyon z12.5.
+        assert!(quiet(2778.0, 6345.0, 36.0) > 0.99);
+        assert!(quiet(3176.0, 7442.0, 25.0) > 0.99);
+        assert!(quiet(2084.0, 14764.0, 11.0) > 0.99);
+        // Kumano z12–z14 and Shingu z14 in Kii, Hakone z13–z14.
+        assert!(quiet(1428.0, 21481.0, 61.0) > 0.99);
+        assert!(quiet(926.0, 10740.0, 38.0) > 0.99);
+        assert!(quiet(909.0, 5370.0, 14.0) > 0.99);
+        assert!(quiet(672.0, 5372.0, 23.0) > 0.99);
+        assert!(quiet(1376.0, 10552.0, 85.0) > 0.8);
+        assert!(quiet(1100.0, 5276.0, 30.0) > 0.99);
+        // SF z14, Shinjuku z14 and z15: quiet. Kobe z14: a hint; z13 as before.
+        assert_eq!(quiet(271.0, 5106.0, 355.0), 0.0);
+        assert_eq!(quiet(69.0, 5246.0, 364.0), 0.0);
+        assert_eq!(quiet(66.0, 2623.0, 388.0), 0.0);
+        let kobe = quiet(797.0, 5311.0, 130.0);
+        assert!(kobe < 0.25, "{kobe}");
+        assert!(quiet(897.0, 10623.0, 199.0) < 0.3);
+        // Hills seen from afar, even in a city.
+        assert!(quiet(700.0, 30000.0, 400.0) > 0.8);
+        for ways in [0.0, 100.0, 400.0] {
+            let mut last = 0.0;
+            for relief in (0..3000).step_by(100) {
+                let q = quiet(relief as f32, 8000.0, ways);
+                assert!(q >= last, "{relief}");
+                last = q;
+            }
+            let mut last = 0.0;
+            for dist in (0..30_000).step_by(500) {
+                let q = quiet(1000.0, dist as f32, ways);
+                assert!(q >= last, "{dist}");
+                last = q;
+            }
         }
-        let mut last = 0.0;
-        for dist in (0..30_000).step_by(500) {
-            let q = quiet(1000.0, dist as f32);
-            assert!(q >= last, "{dist}");
+        let mut last = 1.0;
+        for ways in (0..500).step_by(10) {
+            let q = quiet(800.0, 5000.0, ways as f32);
+            assert!(q <= last, "{ways}");
             last = q;
         }
     }

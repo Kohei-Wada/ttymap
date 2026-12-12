@@ -228,9 +228,11 @@ impl View3dRenderer {
             }
             self.pts = pts;
             let tc = terrain::Colors::new(renderer.styler().palette());
-            let quiet = terrain::quiet(hi - lo, cam.dist);
+            let ways = scenes.iter().map(|(s, _)| s.ways.len()).sum::<usize>() as f32
+                / scenes.len().max(1) as f32;
+            let quiet = terrain::quiet(hi - lo, cam.dist, ways);
             log::debug!(
-                "terrain: relief {:.0} m, camera {:.0} m, quiet {quiet:.2}",
+                "terrain: relief {:.0} m, camera {:.0} m, ways/tile {ways:.0}, quiet {quiet:.2}",
                 hi - lo,
                 cam.dist
             );
