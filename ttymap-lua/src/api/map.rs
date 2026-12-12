@@ -8,8 +8,8 @@
 //!   [`Op::Command(UserCommand::Map(...))`] onto the shared
 //!   [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer). Read methods
 //!   (`center`, no-arg `zoom`, `is_3d`) consult shared `Arc<Mutex<...>>` cells
-//!   the host refreshes on every dispatch path that carries a
-//!   `Window` / `MapApi`.
+//!   the host refreshes through `LuaHandle::sync_view` in
+//!   `App::request_map_redraw`.
 //! - **[`make_map_table`]** — per-frame Lua table built inside
 //!   `Lua::scope` and handed to `on_tick` callbacks as the `map`
 //!   parameter. Drawing primitives (`point`, `label`, `text_anchored`,

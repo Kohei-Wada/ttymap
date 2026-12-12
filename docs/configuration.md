@@ -284,4 +284,4 @@ by adding a `require "plugin.<name>"` to your init.lua) or
 | `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`fmt`, `sidebar`) |
 | `~/.local/share/ttymap/exports/` | Frame exports (palette → "Export current frame") |
 | `~/.cache/ttymap/` | Disk tile cache |
-| `~/.local/state/ttymap/ttymap.log` | Log file (auto-rotated at 1 MB; only when `--log` is passed) |
+| `~/.local/state/ttymap/ttymap.log` | Log file (only when `--log` is passed; truncated at each start, never rotated; the engine worker appends to it too) |
