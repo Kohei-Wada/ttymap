@@ -50,9 +50,13 @@ pub fn init() -> io::Result<AppTerminal> {
         ratatui::restore();
         hook(info);
     }));
-    crossterm::terminal::enable_raw_mode()?;
-    crossterm::execute!(io::stdout(), crossterm::terminal::EnterAlternateScreen)?;
-    Terminal::new(CrosstermBackend::new(FrameWriter::new(io::stdout())))
+    let terminal = crossterm::terminal::enable_raw_mode()
+        .and_then(|()| crossterm::execute!(io::stdout(), crossterm::terminal::EnterAlternateScreen))
+        .and_then(|()| Terminal::new(CrosstermBackend::new(FrameWriter::new(io::stdout()))));
+    if terminal.is_err() {
+        ratatui::restore();
+    }
+    terminal
 }
 
 #[cfg(test)]
