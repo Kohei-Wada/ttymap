@@ -7,9 +7,6 @@
 //! module is now a thin layout + draw routine.
 
 use ratatui::Frame;
-use ratatui::style::Style;
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders};
 
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::Overlays;
@@ -49,43 +46,21 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         window_width,
         show_ui,
     } = inputs;
-    let area = f.area();
-    let map_inner = if show_ui {
-        // World frame highlights when focus is on the map. The
-        // colour rule mirrors the per-panel border in
-        // `UiTheme::panel`: focused -> focus, otherwise muted.
-        let map_border = if compositor.is_base_focused() {
-            theme.focus
-        } else {
-            theme.muted_color
-        };
-        let mut map_block = Block::new()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(map_border))
-            .title(" world ");
-        if let Some(hint) = lua.frame_hint() {
-            map_block = map_block.title_bottom(Line::from(format!(" {hint} ")).right_aligned());
-        }
-        let inner = map_block.inner(area);
-        f.render_widget(map_block, area);
-        inner
-    } else {
-        area
-    };
+    let map_area = f.area();
 
     let mut top_right_rows = 0;
     let mut front = Vec::new();
     if let Some(map_frame) = map_frame {
         f.render_widget(
             ttymap_tui::frame_widget::MapFrameWidget(map_frame),
-            map_inner,
+            map_area,
         );
 
         // Lua per-frame overlays. Bundled chrome reads `show_ui`;
-        // user/plugin map overlays can still paint in borderless mode.
+        // user/plugin map overlays still paint when it is off.
         let mut api = MapApi::new_with_ui(
             f.buffer_mut(),
-            map_inner,
+            map_area,
             map_frame,
             theme,
             ctx.cursor,
@@ -96,6 +71,9 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         // against the live MapApi. This is the only per-frame
         // map-paint hook for plugins.
         lua.tick(&mut api);
+        if show_ui && let Some(hint) = lua.frame_hint() {
+            api.draw_hint(&hint);
+        }
         top_right_rows = api.top_right_rows();
         front = api.into_front();
     }
@@ -103,13 +81,13 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
     ttymap_tui::compositor::render::paint(
         compositor,
         f,
-        map_inner,
+        map_area,
         top_right_rows,
         window_width,
         theme,
         ctx,
     );
-    draw_front(&front, f.buffer_mut(), map_inner, theme);
+    draw_front(&front, f.buffer_mut(), map_area, theme);
 }
 
 #[cfg(test)]
@@ -117,6 +95,7 @@ pub(crate) mod tests {
     use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::text::Line;
     use ratatui::widgets::Paragraph;
     use ttymap_engine::geo::LonLat;
     use ttymap_engine::map::render::frame::MapCell;
@@ -161,7 +140,7 @@ pub(crate) mod tests {
         });
     }
 
-    /// The screen over a map of `.` that fills its border.
+    /// The screen over a map of `.`.
     fn screen(compositor: &Compositor) -> Vec<String> {
         screen_with(compositor, true, None)
     }
@@ -191,8 +170,8 @@ pub(crate) mod tests {
                 };
                 usize::from(w) * usize::from(h)
             ],
-            cols: w - 2,
-            rows: h - 2,
+            cols: w,
+            rows: h,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
             view3d: None,
@@ -229,18 +208,27 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn bottom_border_shows_the_frame_hint() {
+    fn map_fills_the_screen() {
+        let mut c = Compositor::new();
+        c.push(Box::new(Base));
+        let rows = screen(&c);
+        assert_eq!(rows[0], ".".repeat(80));
+        assert_eq!(rows[23], ".".repeat(80));
+    }
+
+    #[test]
+    fn last_row_shows_the_frame_hint() {
         let mut c = Compositor::new();
         c.push(Box::new(Base));
         c.push(Box::new(Card));
         let set = Some(r#"ttymap.api.frame.set_hint("? Toggle help")"#);
         let bottom = screen_with(&c, true, set)[23].clone();
-        assert!(bottom.starts_with("└──"), "{bottom}");
-        assert!(bottom.ends_with("── ? Toggle help ┘"), "{bottom}");
+        assert!(bottom.starts_with("...."), "{bottom}");
+        assert!(bottom.ends_with(".? Toggle help"), "{bottom}");
 
         let cleared = Some(r#"ttymap.api.frame.set_hint("x"); ttymap.api.frame.set_hint(nil)"#);
         let none = screen_with(&c, true, cleared)[23].clone();
-        assert_eq!(none, format!("└{}┘", "─".repeat(78)));
+        assert_eq!(none, ".".repeat(80));
         assert!(
             !screen_with(&c, false, set)
                 .iter()
@@ -257,7 +245,7 @@ pub(crate) mod tests {
             "/../runtime/lua/plugin/attribution.lua"
         );
         let startup = format!("dofile({plugin:?})");
-        let line = |credits| screen_of(&c, true, Some(&startup), credits)[22].clone();
+        let line = |credits| screen_of(&c, true, Some(&startup), credits)[23].clone();
         assert!(line(None).contains("© OSM"), "{}", line(None));
         assert!(!line(None).contains("Terrain"), "{}", line(None));
         let with = line(Some("Terrain © X"));
@@ -269,12 +257,12 @@ pub(crate) mod tests {
         let mut compositor = Compositor::new();
         compositor.push(Box::new(Base));
         let before = screen(&compositor);
-        assert!(before[3].contains("behind"));
-        assert!(before[4].contains("front"));
+        assert!(before[2].contains("behind"));
+        assert!(before[3].contains("front"));
         compositor.push(Box::new(Card));
         let after = screen(&compositor);
-        assert!(!after[3].contains("behind"), "{}", after[3]);
-        assert!(after[4].contains("front"), "{}", after[4]);
+        assert!(!after[2].contains("behind"), "{}", after[2]);
+        assert!(after[3].contains("front"), "{}", after[3]);
     }
 
     #[test]
@@ -284,7 +272,7 @@ pub(crate) mod tests {
         let before = screen(&compositor);
         compositor.push(Box::new(Card));
         let after = screen(&compositor);
-        let rows = 1..23;
+        let rows = 0..24;
         assert!(after.iter().any(|r| r.contains(&"#".repeat(40))));
         for y in rows {
             for (b, a) in before[y].chars().zip(after[y].chars()) {

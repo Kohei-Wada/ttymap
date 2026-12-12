@@ -1113,14 +1113,14 @@ mod tests {
     #[test]
     fn notification_borders_line_up() {
         let rows = notified(NOTIFY, &["first", "書写山 ok"]);
-        let popup: Vec<&str> = rows[7..10].iter().map(|r| r.trim()).collect();
+        let popup: Vec<&str> = rows[6..9].iter().map(|r| r.trim()).collect();
         assert_eq!(popup, ["╭───────────╮", "│ 書写山 ok │", "╰───────────╯"]);
-        for row in &rows[7..10] {
+        for row in &rows[6..9] {
             assert_eq!(unicode_width::UnicodeWidthStr::width(row.as_str()), 40);
             assert!(!row.ends_with(' '), "{row:?}");
         }
-        assert!(rows[4].contains("│ first │"), "older ones are above");
-        assert!(rows[10].trim().is_empty() && rows[11].trim().is_empty());
+        assert!(rows[3].contains("│ first │"), "older ones are above");
+        assert!(rows[9..].iter().all(|r| r.trim().is_empty()));
     }
 
     #[test]
@@ -1129,14 +1129,14 @@ mod tests {
             r#"require("ttymap.notify").setup({ max_text_width = 10 })"#,
             &["書写山円教寺"],
         );
-        assert!(rows[8].contains("│ 書写山... │"), "{:?}", rows[8]);
+        assert!(rows[7].contains("│ 書写山... │"), "{:?}", rows[7]);
     }
 
     #[test]
     fn notification_of_several_lines_stays_on_one_row() {
         let rows = notified(NOTIFY, &["a\nb\tc"]);
-        assert!(rows[8].contains("│ a b c │"), "{:?}", rows[8]);
-        assert!(rows[7].contains(&format!("╭{}╮", "─".repeat(7))));
+        assert!(rows[7].contains("│ a b c │"), "{:?}", rows[7]);
+        assert!(rows[6].contains(&format!("╭{}╮", "─".repeat(7))));
     }
 
     #[test]

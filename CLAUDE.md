@@ -15,7 +15,7 @@ cargo run -- --lat 35.68 --lon 139.76 --zoom 10  # custom location
 cargo run -- --style bright                        # alternate style
 cargo run -- -c 'ttymap.map:set_camera{ mode = "3d" }'  # run Lua after init.lua
 cargo run -- --log                                 # debug log to $XDG_STATE_HOME/ttymap/ttymap.log
-cargo run -- --no-ui                               # map without border, readouts, scale bar
+cargo run -- --no-ui                               # map without readouts, scale bar, attribution, hint
 cargo run -- --listen                              # JSON UserCommands on a Unix socket (control.rs)
 cargo run -- snap --lat 35.68 --lon 139.76 --zoom 15 --3d 0,55  # headless frame to ANSI; --3d HEADING,PITCH
 cargo test               # run all tests

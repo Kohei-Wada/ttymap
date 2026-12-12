@@ -307,10 +307,8 @@ impl Compositor {
     }
 
     /// Whether focus is on the map (i.e. the [`BaseLayer`] at
-    /// stack index 0). Drives the world frame's border highlight
-    /// in the UI: when nothing is pushed, focus stays on base; as
-    /// soon as a window or the palette is pushed, focus moves
-    /// to it and the world border dims.
+    /// stack index 0): when nothing is pushed, focus stays on base;
+    /// as soon as a window or the palette is pushed, focus moves to it.
     pub fn is_base_focused(&self) -> bool {
         self.focused_idx == 0
     }
