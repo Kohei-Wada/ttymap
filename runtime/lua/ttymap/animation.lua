@@ -1,18 +1,18 @@
--- ttymap.animation — frame-based camera animation library.
+-- ttymap.animation — timed camera animation library.
 --
 -- Wraps `ttymap.map:fly_to` into a multi-frame interpolated transition
 -- so plugins that previously called `:jump(lon, lat)` can hand the
 -- view off to an animated pan instead. The visible behaviour is "the
--- map glides toward the target over ~30 frames" — implemented by
+-- map glides toward the target over ~0.5 s" — implemented by
 -- dispatching a fresh `:fly_to(lerp_value)` every frame from
 -- `on_tick`. Each per-tick dispatch is the existing instant composite,
 -- so there are no intermediate frames at half-applied state.
 --
 -- Usage:
 --   local anim = require "ttymap.animation"
---   anim.fly_to(lon, lat)                            -- pan only, default frames
+--   anim.fly_to(lon, lat)                            -- pan only, default duration
 --   anim.fly_to(lon, lat, zoom)                      -- with zoom change
---   anim.fly_to(lon, lat, zoom, { frames = 60 })     -- override duration
+--   anim.fly_to(lon, lat, zoom, { duration = 1 })    -- override duration (seconds)
 --   anim.fly_to(lon, lat, zoom, {                    -- with completion hooks
 --       on_done   = function() ... end,              --   fired when animation reaches target
 --       on_cancel = function() ... end,              --   fired when animation gets pre-empted
@@ -38,12 +38,14 @@ local M = {}
 local TOL_LL   = 0.0005
 local TOL_ZOOM = 0.001
 
--- Default ~500ms at 60fps. Frame-count rather than ms because
--- `on_tick` doesn't surface dt; if the loop runs slower the
--- animation just takes longer wall-clock.
-local DEFAULT_FRAMES = 30
+-- Seconds. Progress is read off `ttymap.api.frame.now()`, so the
+-- length depends neither on the frame rate nor on when in a frame
+-- the animation starts.
+local DEFAULT_DURATION = 0.5
 
-local active = nil  -- { from, to, frames, elapsed, expected }
+local now = ttymap.api.frame.now
+
+local active = nil  -- { from, to, duration, start, expected }
 
 local function ease_in_out_cubic(t)
     if t < 0.5 then
@@ -98,8 +100,8 @@ function M.fly_to(target_lon, target_lat, target_zoom, opts)
     active = {
         from      = { lon, lat, zoom },
         to        = { target_lon, target_lat, target_zoom or zoom },
-        frames    = opts.frames or DEFAULT_FRAMES,
-        elapsed   = 0,
+        duration  = opts.duration or DEFAULT_DURATION,
+        start     = now(),
         expected  = nil,
         on_done   = opts.on_done,
         on_cancel = opts.on_cancel,
@@ -123,8 +125,8 @@ ttymap.api.frame.on_tick(function()
         end
     end
 
-    active.elapsed = active.elapsed + 1
-    local t = math.min(active.elapsed / active.frames, 1)
+    local elapsed = now() - active.start
+    local t = active.duration > 0 and math.min(elapsed / active.duration, 1) or 1
     local et = ease_in_out_cubic(t)
     local lon = lerp_lon(active.from[1], active.to[1], et)
     local lat = lerp(active.from[2], active.to[2], et)

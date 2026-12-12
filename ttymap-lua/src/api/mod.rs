@@ -89,8 +89,11 @@
 //!                                            or nil if no frame yet (caller
 //!                                            decides where to persist)
 //! ttymap.api.frame.on_tick(callback)        register a per-frame callback
-//!                                            (called with `MapApi`); multiple
-//!                                            calls per script are stacked
+//!                                            (called with `MapApi` and `dt`,
+//!                                            the seconds since the previous
+//!                                            frame); multiple calls per
+//!                                            script are stacked
+//! ttymap.api.frame.now() -> number          monotonic clock in seconds
 //! ttymap.notify(msg [, opts])               post a transient status message;
 //!                                            opts.level is `info` (default) /
 //!                                            `warn` / `error`. Lowers to
