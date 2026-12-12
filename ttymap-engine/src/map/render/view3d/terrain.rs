@@ -662,10 +662,25 @@ pub(super) fn segment(
     far: f32,
     color: u8,
 ) {
+    let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
+    if dp.min(dq) > cam.dist * far {
+        return;
+    }
+    if let Some((a, b)) = clip(cam, p, q) {
+        layers.terrain_line(a, b, color);
+    }
+}
+
+/// Screen x, y and inverse depth.
+pub(super) type Dot = (f32, f32, f32);
+
+/// A 3D segment on the turned ground clipped to the near plane, as its
+/// ends on screen; `None` when all of it is behind.
+pub(super) fn clip(cam: &Camera, p: [f32; 3], q: [f32; 3]) -> Option<(Dot, Dot)> {
     let near = cam.dist * NEAR;
     let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
-    if (dp < near && dq < near) || dp.min(dq) > cam.dist * far {
-        return;
+    if dp < near && dq < near {
+        return None;
     }
     let cut = |a: [f32; 3], b: [f32; 3], da: f32, db: f32| {
         if da >= near {
@@ -685,7 +700,30 @@ pub(super) fn segment(
     let (b, db) = cut(q, p, dq, dp);
     let (ax, ay) = cam.screen(a[0], a[1], a[2], da);
     let (bx, by) = cam.screen(b[0], b[1], b[2], db);
-    layers.terrain_line((ax, ay, 1.0 / da), (bx, by, 1.0 / db), color);
+    Some(((ax, ay, 1.0 / da), (bx, by, 1.0 / db)))
+}
+
+/// The part of the segment from `a` to `b` (tile units) that lies on the
+/// tile, or `None`.
+pub(super) fn on_tile(a: [f32; 2], b: [f32; 2]) -> Option<([f32; 2], [f32; 2])> {
+    let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
+    for k in 0..2 {
+        let d = b[k] - a[k];
+        if d == 0.0 {
+            if !(0.0..=1.0).contains(&a[k]) {
+                return None;
+            }
+            continue;
+        }
+        let (u, v) = (-a[k] / d, (1.0 - a[k]) / d);
+        t0 = t0.max(u.min(v));
+        t1 = t1.min(u.max(v));
+    }
+    if t0 >= t1 {
+        return None;
+    }
+    let at = |t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    Some((at(t0), at(t1)))
 }
 
 /// Pieces a ground segment from `a` to `b` (tile units) is cut into so
@@ -700,6 +738,24 @@ pub(super) fn pieces(a: [f32; 2], b: [f32; 2]) -> usize {
 mod tests {
     use super::*;
     use crate::theme::{BRIGHT, DARK};
+
+    #[test]
+    fn on_tile_keeps_the_part_of_a_segment_on_the_tile() {
+        assert_eq!(
+            on_tile([-1.0, 0.5], [2.0, 0.5]),
+            Some(([0.0, 0.5], [1.0, 0.5]))
+        );
+        assert_eq!(
+            on_tile([0.25, 0.25], [0.75, 0.75]),
+            Some(([0.25, 0.25], [0.75, 0.75]))
+        );
+        assert_eq!(on_tile([1.5, 0.0], [1.5, 1.0]), None);
+        assert_eq!(on_tile([-1.0, 2.0], [2.0, 2.5]), None);
+        // Neighbours share the cut, so the halves meet without overlap.
+        let (_, end) = on_tile([0.5, 0.5], [1.5, 0.5]).unwrap();
+        let (start, _) = on_tile([-0.5, 0.5], [0.5, 0.5]).unwrap();
+        assert_eq!((end[0], start[0] + 1.0), (1.0, 1.0));
+    }
 
     #[test]
     fn grid_is_bilinear_between_its_corners() {

@@ -450,6 +450,129 @@ fn a_far_mountain_shows_past_the_near_ground() {
     assert!(top(&far) < top(&flat), "{} vs {}", top(&far), top(&flat));
 }
 
+/// A motorway due north through `BARE`'s center, on every tile it
+/// crosses at any zoom; frames looking north along it, with flat
+/// terrain or none, and with the low-zoom tiles of the far ground or
+/// only the near tiles' zoom.
+fn motorway_north(terrain: bool, far: bool) -> MapFrame {
+    use std::collections::HashMap;
+
+    use crate::map::tile::PropertyValue;
+    use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+
+    let road = |key: &TileKey| {
+        let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, key.z);
+        let u = c.x - f64::from(key.x);
+        let mut tile = decode::DecodedTile::empty();
+        if !(0.0..1.0).contains(&u) || (!far && key.z != 14) {
+            return tile;
+        }
+        let x = (u * 4096.0) as i32;
+        let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+        p.insert(
+            Arc::from("$type"),
+            PropertyValue::String("LineString".into()),
+        );
+        p.insert(Arc::from("class"), PropertyValue::String("motorway".into()));
+        let feature = Feature {
+            layer_name: Arc::from("transportation"),
+            properties: Arc::new(p),
+            points: Arc::new(vec![vec![TilePoint { x, y: 0 }, TilePoint { x, y: 4096 }]]),
+            min_x: f64::from(x),
+            max_x: f64::from(x),
+            min_y: 0.0,
+            max_y: 4096.0,
+        };
+        tile.layers.insert(
+            "transportation".to_string(),
+            TileLayer {
+                extent: 4096,
+                tree: rstar::RTree::bulk_load(vec![feature]),
+            },
+        );
+        tile
+    };
+    let (width, height) = (COLS * 2, ROWS * 4);
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
+    let vp = Viewport {
+        center: BARE.center,
+        zoom: 15.5,
+        width,
+        height,
+        view3d: None,
+    };
+    let mut flat = |_: &TileKey| Some(Grid::from_fn(|_| 40.0));
+    View3dRenderer::new().draw(
+        &vp,
+        View3d {
+            heading: 0.0,
+            pitch: 15.0,
+        },
+        &renderer,
+        &Overlays::default(),
+        |key, _, f| f(&road(key)),
+        terrain.then_some(&mut flat as super::GridSource<'_>),
+    )
+}
+
+/// Per row, the columns showing the motorway in any of its fog tints.
+fn motorway_cells(frame: &MapFrame) -> Vec<Vec<usize>> {
+    let p = crate::theme::DARK;
+    let road = Colors::new(&p).way(Way::Motorway);
+    let tints: Vec<u8> = (0..8)
+        .map(|k| crate::theme::palette::mix(road, p.sky, k as f32 / 7.0))
+        .collect();
+    (0..ROWS)
+        .map(|r| {
+            (0..COLS)
+                .filter(|&c| {
+                    let cell = &frame.cells[r * COLS + c];
+                    cell.ch != '\u{2800}' && tints.contains(&cell.fg)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The topmost row of an unbroken run of motorway from the bottom row.
+fn motorway_reach(rows: &[Vec<usize>]) -> usize {
+    let mut top = ROWS;
+    while top > 0 && !rows[top - 1].is_empty() {
+        top -= 1;
+    }
+    top
+}
+
+#[test]
+fn a_motorway_carries_on_past_the_near_tiles_without_a_break() {
+    let near = motorway_cells(&motorway_north(true, false));
+    let far = motorway_cells(&motorway_north(true, true));
+    let (near_top, far_top) = (motorway_reach(&near), motorway_reach(&far));
+    assert!(near_top < ROWS, "the near tiles draw it");
+    assert!(
+        far_top < near_top,
+        "far roads take over: {far_top} vs {near_top}"
+    );
+    // One line all the way, where the near and the far ones meet too.
+    for (r, cols) in far.iter().enumerate().skip(far_top) {
+        let (lo, hi) = (cols[0], cols[cols.len() - 1]);
+        assert!(hi - lo <= 1, "row {r}: {cols:?}");
+        assert!(lo.abs_diff(COLS / 2) <= 2, "row {r}: {cols:?}");
+    }
+    // Below the seam, it is drawn as before.
+    assert_eq!(near[near_top + 1..], far[near_top + 1..]);
+}
+
+#[test]
+fn without_terrain_the_motorway_stops_with_the_near_tiles() {
+    let off = motorway_north(false, true);
+    assert_eq!(off.to_ansi(), motorway_north(false, false).to_ansi());
+    let top = motorway_reach(&motorway_cells(&off));
+    assert!(top < ROWS);
+    assert!(top > motorway_reach(&motorway_cells(&motorway_north(true, true))));
+}
+
 #[test]
 fn a_flat_city_gets_no_terrain_dots() {
     let dark = || Styler::new(ThemeId::Dark, Schema::OpenMapTiles);

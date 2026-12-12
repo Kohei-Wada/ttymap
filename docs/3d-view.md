@@ -172,6 +172,34 @@ shipped:
     12.7 / 17.9 → 10.3 / 12.2, Shinjuku z14 26.9 / 32.0 → 27.5 / 35.4,
     Fuji z13 8.6 / 9.3 → 9.0 / 10.5. A still view fetches 13–17 more vector
     tiles cold (z8–z12), none warm.
+- **Far roads** (#523). Roads stopped where the buildings do, so a long
+  arterial or an expressway ended in mid-air. Past that, motorways, trunk
+  and primary roads (no ramps, no tunnels) carry on toward the horizon, read
+  from the same low-zoom tiles as the far ground's water, so no tile is
+  fetched for them. Those tiles carry motorway, trunk and primary from z8 and
+  secondary from z9; minor roads, buildings and labels keep their range.
+  - *Hand-off*: near and far tiles split the ground between them, so each
+    road is drawn once. On a near tile the major roads go on to its edge
+    (instead of stopping at their usual depth); on a far tile only the part
+    of each road that lies on it is drawn, lifted by its terrain and
+    dropped with the earth's curve like the ground, so it meets the near
+    road at the tile's edge and hides behind far mountains.
+  - *Fog*: one dot wide, paled toward `sky` like the far ground. Near the
+    horizon the roads crowd into each row and pile up into level stripes,
+    so they stop with the fog: trunk and primary at 0.3 of its thickness,
+    motorways at 0.6, each thinning out over the last 30% of its reach.
+    Ending them all at 0.8 drew a band of stripes along the horizon.
+  - Lines on the terrain test their depth at the center of each dot, where
+    the terrain's is taken. Taken where the line was sampled, a road
+    running up the screen dropped out near the seam, half a row being a
+    step in depth there.
+  - With terrain off none of this is drawn, like the far ground.
+  - Measured on thor (release, 200x60, turning, mean / p95 ms, main → this):
+    Tokyo (Hatagaya) z14.5 24.3 / 30.9 → 25.0 / 33.2, Kanto z12.5
+    7.2 / 8.8 → 8.2 / 9.8, Kobe z14 12.7 / 14.0 → 13.2 / 14.6, New York z15
+    9.0 / 11.2 → 9.2 / 11.4, Fuji z13 8.8 / 9.7 → 9.2 / 10.1. Far tiles
+    whose nearest point is past a road's end skip it. No more vector tiles
+    are fetched, cold or warm.
 - The camera turns around the elevation near the center averaged over about a
   tile (Gaussian), so a pan glides over bumps instead of bobbing.
 - Tiles whose elevation is not in yet lie flat at that height until it arrives.
@@ -256,7 +284,8 @@ requires them:
   decoding, the grid, the pivot, the quiet factor, the colors; far tiles by
   distance, the horizon, the earth's curve, the fade and the far outline; the
   sea's horizon from the camera's height, the fog, the far ground's water
-  read from coarser tiles, its dots and the horizon line), and plugin
+  read from coarser tiles, its dots and the horizon line; the far roads'
+  classes, their cut to each tile, fog and depth test), and plugin
   marks (projection, altitude, near-plane and side clipping, standing on
   the terrain).
 - Golden 3D frames (`view3d/golden_tests.rs`) from fixture tiles, with and

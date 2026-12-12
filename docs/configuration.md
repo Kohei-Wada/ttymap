@@ -182,7 +182,8 @@ get an outline. In cities, unless the mountains are big, the dots thin
 out, so a city looks much like it does without terrain; low mountains in
 the countryside keep them. Past the roads and buildings, coarser terrain
 runs on toward the horizon, so far mountains (Fuji from Tokyo, the Alps
-beyond Zermatt) show as outlines with a few dots.
+beyond Zermatt) show as outlines with a few dots, and motorways, trunk and
+primary roads carry on across it, fading into the haze.
 
 The elevation comes from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/),
 fetched as the 3D view needs them and cached with the map tiles (inside
