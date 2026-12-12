@@ -24,6 +24,29 @@ pub struct View3d {
     pub pitch: f64,
 }
 
+const TOP_DOWN: View3d = View3d {
+    heading: 0.0,
+    pitch: 90.0,
+};
+const HEADING_STEP: f64 = 5.0;
+const PITCH_STEP: f64 = 3.0;
+const MIN_PITCH: f64 = 12.0;
+const MAX_PITCH: f64 = 80.0;
+const FIRST_PITCH: f64 = 35.0;
+/// Time constant of the camera easing, in seconds.
+const EASE: f64 = 0.08;
+/// Degrees under which the camera snaps onto its target.
+const SNAP: f64 = 0.1;
+
+struct Camera {
+    on: bool,
+    leaving: bool,
+    now: View3d,
+    target: View3d,
+    // The pitch entering 3D eases to: the last one tilted to.
+    kept_pitch: f64,
+}
+
 /// Everything `MapState` needs to boot. Built by the app from `Config`, so
 /// `MapState` itself doesn't import `Config` and its tests don't need one.
 pub struct MapStateOptions {
@@ -47,6 +70,7 @@ pub struct MapState {
     // Zoom control bounds.
     zoom_step: f64,
     max_zoom: f64,
+    camera: Camera,
 }
 
 impl MapState {
@@ -69,6 +93,13 @@ impl MapState {
             initial_zoom: opts.initial_zoom,
             zoom_step: opts.zoom_step,
             max_zoom: opts.max_zoom,
+            camera: Camera {
+                on: false,
+                leaving: false,
+                now: TOP_DOWN,
+                target: TOP_DOWN,
+                kept_pitch: FIRST_PITCH,
+            },
         }
     }
 
@@ -90,10 +121,92 @@ impl MapState {
 
     /// Process a map action. Returns true if redraw needed.
     pub fn process_action(&mut self, action: &MapAction) -> bool {
+        if let Some(redraw) = self.apply_camera(action) {
+            return redraw;
+        }
         let before = (self.center, self.zoom);
         self.apply(action);
         // `Jump` always redraws, even onto the current centre.
         matches!(action, MapAction::Jump(_)) || (self.center, self.zoom) != before
+    }
+
+    /// Handles the camera actions; `None` for every other action.
+    fn apply_camera(&mut self, action: &MapAction) -> Option<bool> {
+        let cam = &mut self.camera;
+        let steering = cam.on && !cam.leaving;
+        let before = cam.target;
+        match action {
+            MapAction::Toggle3d if steering => {
+                cam.leaving = true;
+                cam.target = View3d {
+                    heading: (cam.now.heading / 360.0).round() * 360.0,
+                    pitch: 90.0,
+                };
+                Some(true)
+            }
+            MapAction::Toggle3d => {
+                cam.on = true;
+                cam.leaving = false;
+                cam.target = View3d {
+                    heading: cam.now.heading,
+                    pitch: cam.kept_pitch,
+                };
+                Some(true)
+            }
+            MapAction::Rotate(dir) if steering => {
+                cam.target.heading += f64::from(*dir) * HEADING_STEP;
+                Some(cam.target != before)
+            }
+            MapAction::Tilt(dir) if steering => {
+                cam.target.pitch =
+                    (cam.target.pitch + f64::from(*dir) * PITCH_STEP).clamp(MIN_PITCH, MAX_PITCH);
+                cam.kept_pitch = cam.target.pitch;
+                Some(cam.target != before)
+            }
+            MapAction::Rotate(_) | MapAction::Tilt(_) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Whether the map is drawn in 3D, including while easing out of it.
+    pub fn is_3d(&self) -> bool {
+        self.camera.on
+    }
+
+    /// Whether the camera is still moving toward its target.
+    pub fn easing(&self) -> bool {
+        self.camera.on && (self.camera.leaving || self.camera.now != self.camera.target)
+    }
+
+    /// Ease the camera toward its target by `dt` seconds.
+    pub fn step(&mut self, dt: f64) {
+        let cam = &mut self.camera;
+        if !cam.on {
+            return;
+        }
+        let k = 1.0 - (-dt / EASE).exp();
+        cam.now.heading += (cam.target.heading - cam.now.heading) * k;
+        cam.now.pitch += (cam.target.pitch - cam.now.pitch) * k;
+        if (cam.target.heading - cam.now.heading).abs() < SNAP
+            && (cam.target.pitch - cam.now.pitch).abs() < SNAP
+        {
+            cam.now = cam.target;
+            if cam.leaving {
+                cam.on = false;
+                cam.leaving = false;
+                cam.now = TOP_DOWN;
+                cam.target = TOP_DOWN;
+            }
+        }
+    }
+
+    /// Turn a (right, up) screen direction into (east, north).
+    fn to_world(&self, right: f64, up: f64) -> (f64, f64) {
+        if !self.camera.on {
+            return (right, up);
+        }
+        let (s, c) = self.camera.now.heading.to_radians().sin_cos();
+        (right * c + up * s, up * c - right * s)
     }
 
     fn apply(&mut self, action: &MapAction) {
@@ -128,7 +241,9 @@ impl MapState {
                 self.center = *center;
                 self.zoom = zoom.clamp(self.min_zoom, self.max_zoom);
             }
-            MapAction::Toggle3d | MapAction::Rotate(_) | MapAction::Tilt(_) => {}
+            MapAction::Toggle3d | MapAction::Rotate(_) | MapAction::Tilt(_) => {
+                unreachable!("handled by apply_camera")
+            }
         }
     }
 
@@ -152,11 +267,12 @@ impl MapState {
             zoom: self.zoom,
             width: self.width,
             height: self.height,
-            view3d: None,
+            view3d: self.camera.on.then_some(self.camera.now),
         }
     }
 
     fn pan(&mut self, step: f64, dlon: f64, dlat: f64) {
+        let (dlon, dlat) = self.to_world(dlon, dlat);
         self.center.lon += step * dlon;
         self.center.lat += step * dlat;
         self.center = geo::normalize(self.center);
@@ -175,8 +291,9 @@ impl MapState {
         let lon_per_px = 360.0 / (n * tile_size);
         let lat_per_px = 360.0 / (n * tile_size) * self.center.lat.to_radians().cos();
 
-        self.center.lon -= dx as f64 * 2.0 * lon_per_px;
-        self.center.lat += dy as f64 * 4.0 * lat_per_px;
+        let (east, north) = self.to_world(-f64::from(dx) * 2.0, f64::from(dy) * 4.0);
+        self.center.lon += east * lon_per_px;
+        self.center.lat += north * lat_per_px;
         self.center = geo::normalize(self.center);
     }
 
@@ -186,10 +303,14 @@ impl MapState {
     }
 
     /// Zoom towards a screen position (in terminal cells relative to center).
-    /// Keeps the point under the cursor fixed on screen.
+    /// Keeps the point under the cursor fixed on screen; in 3D it zooms at
+    /// the center.
     pub fn zoom_towards(&mut self, dx_cells: f64, dy_cells: f64, delta: f64) {
         let old_zoom = self.zoom;
         self.zoom_by(delta);
+        if self.camera.on {
+            return;
+        }
         let new_zoom = self.zoom;
         if (new_zoom - old_zoom).abs() < 1e-10 {
             return;
@@ -335,5 +456,184 @@ mod tests {
         let mut map = default_core();
         let here = map.center;
         assert!(map.process_action(&MapAction::Jump(here)));
+    }
+
+    fn press(map: &mut MapState, action: MapAction, times: usize) {
+        for _ in 0..times {
+            map.process_action(&action);
+        }
+    }
+
+    fn view(map: &MapState) -> View3d {
+        map.viewport().view3d.expect("3D is on")
+    }
+
+    #[test]
+    fn entering_eases_from_straight_down_to_the_kept_pitch() {
+        let mut map = default_core();
+        assert!(!map.is_3d());
+        assert!(map.process_action(&MapAction::Toggle3d));
+        assert!(map.is_3d());
+        assert_eq!(
+            view(&map),
+            View3d {
+                heading: 0.0,
+                pitch: 90.0
+            }
+        );
+        assert!(map.easing());
+        map.step(0.02);
+        let mid = view(&map).pitch;
+        assert!(mid < 90.0 && mid > 35.0, "{mid}");
+        map.step(1.0);
+        assert_eq!(view(&map).pitch, 35.0);
+        assert!(!map.easing());
+    }
+
+    #[test]
+    fn tilt_clamps_between_12_and_80() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        press(&mut map, MapAction::Tilt(-1), 100);
+        map.step(1.0);
+        assert_eq!(view(&map).pitch, 12.0);
+        assert!(!map.process_action(&MapAction::Tilt(-1)));
+        press(&mut map, MapAction::Tilt(1), 100);
+        map.step(1.0);
+        assert_eq!(view(&map).pitch, 80.0);
+    }
+
+    #[test]
+    fn rotate_and_tilt_are_ignored_on_the_flat_map() {
+        let mut map = default_core();
+        assert!(!map.process_action(&MapAction::Rotate(1)));
+        assert!(!map.process_action(&MapAction::Tilt(-1)));
+        assert!(!map.is_3d());
+        assert!(!map.easing());
+        assert_eq!(map.viewport().view3d, None);
+    }
+
+    #[test]
+    fn rotate_turns_the_heading_by_five_degrees() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        assert!(map.process_action(&MapAction::Rotate(1)));
+        press(&mut map, MapAction::Rotate(1), 2);
+        map.step(1.0);
+        assert_eq!(view(&map).heading, 15.0);
+        press(&mut map, MapAction::Rotate(-1), 4);
+        map.step(1.0);
+        assert_eq!(view(&map).heading, -5.0);
+    }
+
+    #[test]
+    fn leaving_eases_back_to_the_flat_map() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        press(&mut map, MapAction::Rotate(1), 40);
+        map.step(1.0);
+        assert!(map.process_action(&MapAction::Toggle3d));
+        assert!(map.is_3d());
+        assert!(map.easing());
+        map.step(0.02);
+        assert!(map.is_3d());
+        map.step(1.0);
+        assert!(!map.is_3d());
+        assert!(!map.easing());
+        assert_eq!(map.viewport().view3d, None);
+    }
+
+    #[test]
+    fn leaving_turns_to_the_nearest_north() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        press(&mut map, MapAction::Rotate(1), 40);
+        map.step(1.0);
+        map.process_action(&MapAction::Toggle3d);
+        let mut v = view(&map);
+        while map.is_3d() {
+            v = view(&map);
+            map.step(0.01);
+        }
+        assert!((v.heading - 360.0).abs() < 0.5, "{v:?}");
+        assert!((v.pitch - 90.0).abs() < 0.5, "{v:?}");
+    }
+
+    #[test]
+    fn reentering_after_leaving_starts_straight_down_facing_north() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        press(&mut map, MapAction::Rotate(1), 40);
+        press(&mut map, MapAction::Tilt(1), 5);
+        map.step(1.0);
+        map.process_action(&MapAction::Toggle3d);
+        map.step(1.0);
+        map.process_action(&MapAction::Toggle3d);
+        assert_eq!(
+            view(&map),
+            View3d {
+                heading: 0.0,
+                pitch: 90.0
+            }
+        );
+        map.step(1.0);
+        assert_eq!(view(&map).pitch, 50.0);
+    }
+
+    #[test]
+    fn pressing_3_mid_leave_reenters_from_where_the_camera_is() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        press(&mut map, MapAction::Rotate(1), 4);
+        map.step(1.0);
+        map.process_action(&MapAction::Toggle3d);
+        map.step(0.02);
+        let mid = view(&map);
+        assert!(map.process_action(&MapAction::Toggle3d));
+        assert_eq!(view(&map), mid);
+        assert!(map.process_action(&MapAction::Rotate(1)));
+        map.step(1.0);
+        assert!(map.is_3d());
+        assert_eq!(view(&map).pitch, 35.0);
+        assert!((view(&map).heading - (mid.heading + 5.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn pan_up_moves_away_from_the_viewer() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        press(&mut map, MapAction::Rotate(1), 18);
+        map.step(1.0);
+        let before = map.center;
+        assert!(map.process_action(&MapAction::PanUp));
+        assert!(map.center.lon > before.lon);
+        assert!((map.center.lat - before.lat).abs() < 1e-9);
+    }
+
+    #[test]
+    fn drag_pans_along_the_ground_by_the_heading() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        press(&mut map, MapAction::Rotate(1), 18);
+        map.step(1.0);
+        let before = map.center;
+        // Dragging the map down pulls the far side toward the viewer.
+        map.process_action(&MapAction::PanCells(0, 3));
+        assert!(map.center.lon > before.lon);
+        assert!((map.center.lat - before.lat).abs() < 1e-9);
+    }
+
+    #[test]
+    fn wheel_zooms_at_the_center_in_3d() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        let before = (map.center, map.zoom);
+        assert!(map.process_action(&MapAction::ZoomAt {
+            anchor_dx: 20.0,
+            anchor_dy: 8.0,
+            dir: 1,
+        }));
+        assert_eq!(map.center, before.0);
+        assert!(map.zoom > before.1);
     }
 }
