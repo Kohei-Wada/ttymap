@@ -27,6 +27,12 @@ pub enum MapAction {
     ZoomBy(i8),
     ZoomToWorld,
     ResetPosition,
+    /// Enter or leave the 3D view.
+    Toggle3d,
+    /// Turn the 3D camera: +1 right, -1 left.
+    Rotate(i8),
+    /// Tilt the 3D camera: +1 toward straight down, -1 toward the horizon.
+    Tilt(i8),
     /// Continuous pan by terminal-cell deltas — produced by mouse drag.
     /// `Pan*` above are discrete, keybinding-friendly steps; this is
     /// the arbitrary-delta version the mouse needs.
@@ -79,6 +85,12 @@ impl MapAction {
             MapAction::ZoomBy(_) => "",
             MapAction::ZoomToWorld => "Zoom to world",
             MapAction::ResetPosition => "Reset position",
+            MapAction::Toggle3d => "3D view",
+            MapAction::Rotate(-1) => "Rotate left (3D)",
+            MapAction::Rotate(1) => "Rotate right (3D)",
+            MapAction::Tilt(-1) => "Tilt toward the horizon (3D)",
+            MapAction::Tilt(1) => "Tilt toward straight down (3D)",
+            MapAction::Rotate(_) | MapAction::Tilt(_) => "",
             MapAction::PanCells(..)
             | MapAction::ZoomAt { .. }
             | MapAction::Jump(_)
@@ -104,6 +116,11 @@ impl MapAction {
             MapAction::ZoomBy(-1),
             MapAction::ZoomToWorld,
             MapAction::ResetPosition,
+            MapAction::Toggle3d,
+            MapAction::Rotate(-1),
+            MapAction::Rotate(1),
+            MapAction::Tilt(-1),
+            MapAction::Tilt(1),
         ]
     }
 
@@ -126,6 +143,12 @@ impl MapAction {
             MapAction::ZoomBy(_) => "",
             MapAction::ZoomToWorld => "zoom_to_world",
             MapAction::ResetPosition => "reset_position",
+            MapAction::Toggle3d => "toggle_3d",
+            MapAction::Rotate(-1) => "rotate_left",
+            MapAction::Rotate(1) => "rotate_right",
+            MapAction::Tilt(-1) => "tilt_down",
+            MapAction::Tilt(1) => "tilt_up",
+            MapAction::Rotate(_) | MapAction::Tilt(_) => "",
             MapAction::PanCells(..)
             | MapAction::ZoomAt { .. }
             | MapAction::Jump(_)
@@ -142,5 +165,33 @@ impl MapAction {
             .iter()
             .find(|a| a.config_name() == name)
             .cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view3d_config_names_round_trip() {
+        for (name, action, label) in [
+            ("toggle_3d", MapAction::Toggle3d, "3D view"),
+            ("rotate_left", MapAction::Rotate(-1), "Rotate left (3D)"),
+            ("rotate_right", MapAction::Rotate(1), "Rotate right (3D)"),
+            (
+                "tilt_down",
+                MapAction::Tilt(-1),
+                "Tilt toward the horizon (3D)",
+            ),
+            (
+                "tilt_up",
+                MapAction::Tilt(1),
+                "Tilt toward straight down (3D)",
+            ),
+        ] {
+            assert_eq!(MapAction::from_config_name(name), Some(action.clone()));
+            assert_eq!(action.config_name(), name);
+            assert_eq!(action.label(), label);
+        }
     }
 }

@@ -128,6 +128,7 @@ impl MapState {
                 self.center = *center;
                 self.zoom = zoom.clamp(self.min_zoom, self.max_zoom);
             }
+            MapAction::Toggle3d | MapAction::Rotate(_) | MapAction::Tilt(_) => {}
         }
     }
 

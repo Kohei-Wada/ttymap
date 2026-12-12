@@ -80,6 +80,27 @@ Top-level namespaces:
 | `require "plugin.<name>"` | activate a user plugin |
 | `require("ttymap.pack").setup(list)` | choose ttymap's own plugins; install and load others from git repositories |
 
+## Keys
+
+The actions `ttymap.keymap.set` / `ttymap.keymap.del` take, with their
+default keys:
+
+| Action | Default keys | What it does |
+|---|---|---|
+| `pan_left` / `pan_right` | `h` `Left` / `l` `Right` | Pan |
+| `pan_up` / `pan_down` | `k` `Up` / `j` `Down` | Pan |
+| `pan_left_fast` / `pan_right_fast` | `b` / `w` | Pan ten steps |
+| `pan_up_half` / `pan_down_half` | `C-u` / `C-d` | Pan half a screen |
+| `zoom_in` / `zoom_out` | `a` `+` / `z` `-` | Zoom |
+| `zoom_to_world` | | Zoom out to the whole world (`gg` too) |
+| `reset_position` | `0` | Back to the start position |
+| `toggle_3d` | `3` | Enter or leave the 3D view |
+| `rotate_left` / `rotate_right` | `<` / `>` | Turn the 3D camera |
+| `tilt_down` / `tilt_up` | `(` / `)` | Tilt the 3D camera toward the horizon / straight down |
+| `quit` | `q` | Quit |
+| `toggle_sidebar` | `\` | Hide or show the windows |
+| `restart_engine` | | Restart the map engine |
+
 ## Colors
 
 To change some colors of the map and the windows:
