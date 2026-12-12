@@ -163,9 +163,9 @@ shipped:
     distance, gets a line colored by the water or land there, and one sparse
     row of `sky` dots above it. A two-band sky gradient was tried and read as
     a second stripe, so it was cut to one.
-  - Distant buildings (Jersey City across the Hudson) are not drawn as
-    impostors: low-zoom tiles carry no building heights, so it would need
-    the z14 tiles across the water, many more requests.
+  - Distant buildings are not drawn as impostors from low-zoom tiles: those
+    carry no building heights. The mid band draws the tall ones from z14
+    tiles a little past the near ones.
   - With terrain off none of this is drawn, like far terrain.
   - Measured on thor (release, 200x60, turning at pitch 78, mean / p95 ms,
     main → this): New York z15.9 7.6 / 10.6 → 8.3 / 12.5, Kobe z15
@@ -200,6 +200,34 @@ shipped:
     9.0 / 11.2 → 9.2 / 11.4, Fuji z13 8.8 / 9.7 → 9.2 / 10.1. Far tiles
     whose nearest point is past a road's end skip it. No more vector tiles
     are fetched, cold or warm.
+- **Mid band** (#523). Past the near tiles secondary roads and buildings
+  stopped at once. The far tiles that start within 1.6 near ranges of depth
+  and are at most two zooms coarser than the near tiles are mid tiles: at
+  most 24 a frame, nearest first, from the same quadtree walk, so they never
+  overlap the near tiles or each other. The level of detail makes them z,
+  z−1 and z−2 tiles there. Each reads its own
+  vector tile, asked for without holding up the frame, and only when its
+  ground, or a 650 m skyline on it, is in view at the relief its grid has
+  (the walk allows for 4.5 km of relief, which would fetch tiles nothing on
+  them can show).
+  - *Roads*: on terrain, tertiary and secondary roads no longer stop at
+    their depth (1.8 and 2.3 camera distances): from there they thin out
+    and pale toward `sky` in a fog of their own, like the far roads, and
+    stop at 0.3 (tertiary) and 0.45 (secondary) of its thickness. Looking
+    along the ground tertiary roads are gone about where the near range
+    ends (at 0.4 they piled up into stripes past it on the Kanto plain),
+    and secondary ones reach on into the mid band. On a mid tile only the
+    part of each road on it is drawn, as on far tiles; major roads come
+    from the far roads.
+  - *Buildings*: only from z14 mid tiles (coarser ones carry no heights),
+    only those over 35 m (lower ones show no edge past the near range and
+    would only hide the roads behind them), with edges and dither as half
+    faded, paled toward `sky` by the fog, thinned out in a fixed scatter
+    over the last half of their reach and gone at fog 0.4. At most 400 a
+    frame; the measured views draw up to 92 (Shinjuku z15).
+  - Labels stay on the near tiles.
+  - Terrain governs it, like the far band: it lies on far terrain and fades
+    with its fog; without terrain the ground ends where the near tiles do.
 - The camera turns around the elevation near the center averaged over about a
   tile (Gaussian), so a pan glides over bumps instead of bobbing.
 - Tiles whose elevation is not in yet lie flat at that height until it arrives.
@@ -262,9 +290,9 @@ requires them:
   layer, both at braille-dot resolution, ground first, then buildings far to
   near. No GPU or general 3D library: the terminal is the output, and the
   spike drew a frame in about 5 ms.
-- 3D requests only the tiles in sight, at most 24 a frame (far terrain asks
-  for DEM tiles, at most 96 grids, and the far ground for at most 24
-  low-zoom vector tiles), and never prefetches; tiles not loaded yet are missing until they arrive. The flat
+- 3D requests only the tiles in sight, at most 40 near and 24 mid vector
+  tiles a frame (far terrain asks for DEM tiles, at most 96 grids, and the
+  far ground for at most 24 low-zoom vector tiles), and never prefetches; tiles not loaded yet are missing until they arrive. The flat
   map is not slowed down by any of this.
 
 ## Not done
@@ -285,7 +313,8 @@ requires them:
   distance, the horizon, the earth's curve, the fade and the far outline; the
   sea's horizon from the camera's height, the fog, the far ground's water
   read from coarser tiles, its dots and the horizon line; the far roads'
-  classes, their cut to each tile, fog and depth test), and plugin
+  classes, their cut to each tile, fog and depth test; the mid tiles, what
+  a tile shows at its relief, the mid roads' thinning), and plugin
   marks (projection, altitude, near-plane and side clipping, standing on
   the terrain).
 - Golden 3D frames (`view3d/golden_tests.rs`) from fixture tiles, with and

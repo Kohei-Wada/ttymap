@@ -18,12 +18,13 @@ use std::sync::Arc;
 use lru::LruCache;
 
 use self::camera::{
-    Camera, NEAR, NEAR_BUILDING, Placement, clip_near, cross_near, sight, tile_meters,
+    CORNERS, Camera, NEAR, NEAR_BUILDING, Placement, SKYLINE_M, clip_near, cross_near, sight,
+    tile_meters,
 };
 use self::layers::{Edge, Haze, Layers, STIPPLE, Segment};
 use self::look::{CORNER_GAP, Colors, look};
 use self::marks::{Flat, Ground as MarkGround, GroundHeight};
-use self::scene::{Building, Ground, Scene, Shape, WAYS, Way};
+use self::scene::{Bounds, Building, Ground, Scene, Shape, WAYS, Way};
 use self::terrain::{Bend, Cover, Grid, Patch};
 use super::frame::MapFrame;
 use super::overlay::Overlays;
@@ -32,6 +33,7 @@ use crate::geo;
 use crate::map::tile::TileKey;
 use crate::map::tile::decode::DecodedTile;
 use crate::map::{View3d, Viewport};
+use crate::theme::palette::mix;
 
 /// Depths, in camera distances, over which building faces thin out.
 const FADE_FROM: f32 = 1.0;
@@ -51,6 +53,14 @@ const HORIZON_M: f32 = 150_000.0;
 /// Most vector tiles the far ground reads its water and roads from in a
 /// frame.
 const FAR_COVERS: usize = 24;
+/// Buildings of the mid band: only those taller than this, in metres,
+/// the ones that show edges past the near ones; left out from this much
+/// fog on, thinning out over the last `MID_FADE` of it; at most this
+/// many a frame.
+const MID_TOP: f32 = 35.0;
+const MID_BUILDING_FOG: f32 = 0.4;
+const MID_FADE: f32 = 0.5;
+const MID_BUILDINGS: usize = 400;
 
 /// Fog past which a major road is left out: farther on, more and more
 /// roads crowd into each row and pile up into level stripes, so the
@@ -59,6 +69,34 @@ fn road_fog(way: Way) -> f32 {
     match way {
         Way::Motorway => 0.6,
         _ => 0.3,
+    }
+}
+
+/// Camera distances of depth past which a way of the near tiles is left
+/// out, or for the mid band's roads starts to thin out.
+fn way_end(way: Way) -> f32 {
+    match way {
+        Way::Path => 0.9,
+        Way::Street => 1.4,
+        Way::Tertiary => 1.8,
+        Way::Primary | Way::Rail | Way::Stream | Way::River => 2.3,
+        Way::Motorway => 2.8,
+    }
+}
+
+/// The roads the mid band carries on past their end in the near tiles,
+/// in paint order: tertiary ones, then secondary ones (drawn as primary
+/// ones when not major).
+const MID_WAYS: [Way; 2] = [Way::Tertiary, Way::Primary];
+
+/// Fog, thickening from a mid road's own end, past which it is left out;
+/// it thins out all the way there. Looking along the ground, tertiary
+/// roads are gone about where the near range ends, crowding the rows
+/// there otherwise, and secondary ones reach on into the mid band.
+fn mid_fog(way: Way) -> f32 {
+    match way {
+        Way::Tertiary => 0.3,
+        _ => 0.45,
     }
 }
 
@@ -82,9 +120,18 @@ struct Corner {
 struct FarTile<'a> {
     place: Placement,
     grid: &'a Grid,
-    patch: Patch<'a>,
+    /// Where the tile lies on the low-zoom tile, in its units.
+    off: [f32; 2],
+    scale: f32,
     pivot: f32,
     bend: Bend,
+}
+
+/// A mid tile in one frame, with its terrain and its scene.
+struct MidTile {
+    place: Placement,
+    grid: Arc<Grid>,
+    scene: Arc<Scene>,
 }
 
 /// The terrain under one tile in one frame.
@@ -92,6 +139,17 @@ struct FarTile<'a> {
 struct Lift<'a> {
     grid: Option<&'a Grid>,
     pivot: f32,
+}
+
+impl FarTile<'_> {
+    /// Depth where the tile comes nearest, allowing for its highest ground.
+    fn nearest(&self, cam: &Camera) -> f32 {
+        let rise = (self.grid.hi - self.pivot).max(0.0) * cam.sin_p;
+        CORNERS
+            .map(|c| cam.depth(self.place.ground(cam, c)[1], 0.0) - rise)
+            .into_iter()
+            .fold(f32::MAX, f32::min)
+    }
 }
 
 impl Lift<'_> {
@@ -149,6 +207,8 @@ pub struct View3dRenderer {
     far_covers: LruCache<TileKey, Arc<FarCover>>,
     /// Major roads past the near ones, drawn once the near ones are.
     far_roads: Vec<Segment>,
+    /// The mid band's roads by `MID_WAYS`, drawn before the major ones.
+    mid_roads: [Vec<Segment>; 2],
     /// Whether major roads carry on past the near ones this frame.
     carry: bool,
     /// Elevation the camera turns around, kept while the grids near the
@@ -182,6 +242,7 @@ impl View3dRenderer {
             covers: LruCache::new(kept),
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             far_roads: Vec::new(),
+            mid_roads: Default::default(),
             carry: false,
             pivot: 0.0,
             pts: Vec::new(),
@@ -254,7 +315,7 @@ impl View3dRenderer {
         if let Some(seam) = tiles.seam {
             cam.far = cam.far.min((seam / cam.dist).max(MIN_SEAM));
         }
-        let (near, tiles) = (tiles.near, tiles.far);
+        let (near, tiles, mids) = (tiles.near, tiles.far, tiles.mid);
         let mut far = Vec::new();
         if let Some(source) = terrain.as_mut() {
             let mut asked = Vec::new();
@@ -277,18 +338,7 @@ impl View3dRenderer {
         for (tx, ty, place) in near {
             let key = TileKey::new(z, tx.rem_euclid(grid), ty);
             let g = terrain.as_mut().and_then(|source| self.grid(&key, source));
-            let scene = match self.scenes.get(&key) {
-                Some(s) => Some(s.clone()),
-                None => {
-                    let mut built = None;
-                    tile(&key, true, &mut |t| built = Some(Scene::new(t, renderer)));
-                    built.map(|s| {
-                        let s = Arc::new(s);
-                        self.scenes.put(key.clone(), s.clone());
-                        s
-                    })
-                }
-            };
+            let scene = self.scene(&key, true, renderer, &mut tile);
             if terrain.is_some() {
                 let cover = scene.as_ref().map(|s| match self.covers.get(&key) {
                     Some(c) => c.clone(),
@@ -304,6 +354,40 @@ impl View3dRenderer {
                 scenes.push((scene, place));
                 grids.push(g);
             }
+        }
+        // The ground past the near tiles drops with the earth's curve.
+        let curve = Bend {
+            back: cam.dist * cam.cos_p,
+            from: cam.dist * cam.far,
+        };
+        let mut mid = Vec::new();
+        if let Some(source) = terrain.as_mut() {
+            for (key, place) in mids {
+                let Some(g) = self.grid(&key, source) else {
+                    continue;
+                };
+                // Its ground and what stands on it, as the grid has it now,
+                // so tiles only the relief allowed for may be in sight cost nothing.
+                let drop = CORNERS
+                    .map(|c| {
+                        let [x, y] = place.ground(&cam, c);
+                        curve.drop(x, y)
+                    })
+                    .into_iter()
+                    .fold(0.0, f32::max);
+                let lo = g.lo - self.pivot - drop;
+                if !place.shows(&cam, lo, g.hi - self.pivot + SKYLINE_M) {
+                    continue;
+                }
+                if let Some(scene) = self.scene(&key, false, renderer, &mut tile) {
+                    mid.push(MidTile {
+                        place,
+                        grid: g,
+                        scene,
+                    });
+                }
+            }
+            log::debug!("mid band: {} tiles drawn", mid.len());
         }
 
         let colors = Colors::new(renderer.styler().palette());
@@ -342,10 +426,6 @@ impl View3dRenderer {
                 );
             }
             let seam = cam.dist * cam.far;
-            let curve = Bend {
-                back: cam.dist * cam.cos_p,
-                from: seam,
-            };
             bend = Some(curve);
             for (place, g, cover) in &far {
                 terrain::mesh(
@@ -428,6 +508,7 @@ impl View3dRenderer {
                 .horizon(horizon * terrain::HORIZON_SHARE, fog, &haze);
         }
         self.far_roads.clear();
+        self.mid_roads.iter_mut().for_each(Vec::clear);
         self.carry = fog.is_some();
         for way in WAYS {
             if vp.zoom < way.min_zoom() {
@@ -440,27 +521,84 @@ impl View3dRenderer {
         if let (Some(fog), Some(bend)) = (fog, bend) {
             for (place, g, cover) in &far {
                 if let Some((c, key, on)) = cover {
+                    let Patch { off, scale, .. } = Patch::of(&c.water, key, on);
                     let tile = FarTile {
                         place: *place,
                         grid: g,
-                        patch: Patch::of(&c.water, key, on),
+                        off,
+                        scale,
                         pivot,
                         bend,
                     };
                     self.far_ways(&cam, &tile, &c.roads, vp.zoom, &colors, fog);
                 }
             }
+            for m in &mid {
+                let tile = FarTile {
+                    place: m.place,
+                    grid: &m.grid,
+                    off: [0.0, 0.0],
+                    scale: 1.0,
+                    pivot,
+                    bend,
+                };
+                self.mid_ways(&cam, &tile, &m.scene, vp.zoom, &colors, fog);
+            }
+            let sky = renderer.styler().palette().sky;
+            for (way, roads) in MID_WAYS.iter().zip(&self.mid_roads) {
+                let from = terrain::Fog {
+                    start: cam.dist * way_end(*way),
+                    ..fog
+                };
+                self.layers.far_roads(roads, from, sky, 1.0);
+            }
             let roads = std::mem::take(&mut self.far_roads);
-            self.layers
-                .far_roads(&roads, fog, renderer.styler().palette().sky);
+            self.layers.far_roads(&roads, fog, sky, layers::ROAD_FADE);
             self.far_roads = roads;
         }
         for (i, (scene, place)) in scenes.iter().enumerate() {
             let lift = lift(i);
             for b in &scene.buildings {
                 let base = lift.map_or(0.0, |l| l.z([b.bounds.x, b.bounds.y]));
-                self.draw_building(&cam, b, *place, &colors, base);
+                self.draw_building(&cam, b, *place, &colors, base, None);
             }
+        }
+        // Only z14 tiles know how tall buildings are.
+        if let (Some(fog), Some(bend)) = (fog, bend)
+            && self.heights
+        {
+            let sky = renderer.styler().palette().sky;
+            let mut left = MID_BUILDINGS;
+            for m in &mid {
+                for (i, b) in m.scene.buildings.iter().enumerate() {
+                    if b.top <= MID_TOP {
+                        continue;
+                    }
+                    let [x, y] = [b.bounds.x, b.bounds.y];
+                    let [gx, gy] = m.place.ground(&cam, [x, y]);
+                    let t = fog.at(cam.depth(gy, 0.0).max(1.0));
+                    let keep = (MID_BUILDING_FOG - t) / (MID_BUILDING_FOG * MID_FADE);
+                    // Thinned in a fixed scatter, so a building does not flicker.
+                    if (i as f32 * 0.618_034).fract() >= keep {
+                        continue;
+                    }
+                    if left == 0 {
+                        break;
+                    }
+                    left -= 1;
+                    let base = m.grid.at([x, y]) - pivot - bend.drop(gx, gy);
+                    let tint = terrain::Fog::tint(t);
+                    self.draw_building(
+                        &cam,
+                        b,
+                        m.place,
+                        &colors,
+                        base,
+                        Some(&|c| mix(c, sky, tint)),
+                    );
+                }
+            }
+            log::debug!("mid band: {} buildings", MID_BUILDINGS - left);
         }
         for e in &self.edges {
             self.layers.edge(e);
@@ -505,6 +643,25 @@ impl View3dRenderer {
             view3d: Some(view),
             credits: None,
         }
+    }
+
+    /// The scene of tile `key`, built once and kept; `now` as `draw`'s
+    /// `tile` takes it.
+    fn scene(
+        &mut self,
+        key: &TileKey,
+        now: bool,
+        renderer: &Renderer,
+        tile: &mut impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
+    ) -> Option<Arc<Scene>> {
+        if let Some(s) = self.scenes.get(key) {
+            return Some(s.clone());
+        }
+        let mut built = None;
+        tile(key, now, &mut |t| built = Some(Scene::new(t, renderer)));
+        let s = Arc::new(built?);
+        self.scenes.put(key.clone(), s.clone());
+        Some(s)
     }
 
     /// The water and roads of the far ground from the low-zoom tile
@@ -640,16 +797,18 @@ impl View3dRenderer {
         way: Way,
         color: u8,
     ) {
-        let far = match way {
-            Way::Path => 0.9,
-            Way::Street => 1.4,
-            Way::Tertiary => 1.8,
-            Way::Primary | Way::Rail | Way::Stream | Way::River => 2.3,
-            Way::Motorway => 2.8,
-        };
+        let far = way_end(way);
+        let mid = MID_WAYS.iter().position(|&m| m == way);
         for w in scene.ways.iter().filter(|w| w.what.way == way) {
-            // Under the fog, major roads carry on to where the far ones take over.
-            let on = self.carry && w.what.major && lift.is_some();
+            // Under the fog, major roads carry on to where the far ones
+            // take over, and the mid band's ones thin out into it.
+            let cut = if w.what.major {
+                Some((road_fog(way), None))
+            } else {
+                mid.map(|k| (mid_fog(way), Some(k)))
+            };
+            let cut = cut.filter(|_| self.carry && lift.is_some());
+            let on = cut.is_some();
             if !place.sees(cam, w.bounds, 0.0, if on { f32::MAX } else { far }) {
                 continue;
             }
@@ -674,8 +833,10 @@ impl View3dRenderer {
                             cam.depth(p[1], p[2]).min(cam.depth(q[1], q[2])) > cam.dist * far;
                         if !(on && beyond) {
                             terrain::segment(cam, &mut self.layers, p, q, far, color);
-                        } else if let Some((a, b)) = terrain::clip(cam, p, q) {
-                            self.far_roads.push((a, b, color, road_fog(way)));
+                        } else if let (Some((cut, k)), Some((a, b))) =
+                            (cut, terrain::clip(cam, p, q))
+                        {
+                            self.roads(k).push((a, b, color, cut));
                         }
                     }
                 }
@@ -694,47 +855,99 @@ impl View3dRenderer {
         colors: &Colors,
         fog: terrain::Fog,
     ) {
-        // The fog where the tile comes nearest: past a road's end, skip it.
-        let rise = (tile.grid.hi - tile.pivot).max(0.0) * cam.sin_p;
-        let nearest = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]
-            .map(|c| cam.depth(tile.place.ground(cam, c)[1], 0.0) - rise)
-            .into_iter()
-            .fold(f32::MAX, f32::min);
-        let thick = fog.at(nearest.max(1.0));
-        let Patch { off, scale, .. } = tile.patch;
-        let uv = |p: [f32; 2]| [(p[0] - off[0]) / scale, (p[1] - off[1]) / scale];
+        let thick = fog.at(tile.nearest(cam).max(1.0));
         for r in roads
             .iter()
             .filter(|r| zoom >= r.what.min_zoom() && thick < road_fog(r.what))
         {
-            let b = r.bounds;
-            if b.x + b.r < off[0]
-                || b.x - b.r > off[0] + scale
-                || b.y + b.r < off[1]
-                || b.y - b.r > off[1] + scale
-            {
-                continue;
-            }
             let color = colors.way(r.what);
-            for line in &r.rings {
-                for pair in line.windows(2) {
-                    let Some((a, b)) = terrain::on_tile(uv(pair[0]), uv(pair[1])) else {
-                        continue;
-                    };
-                    let at = |t: f32| {
-                        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-                        let [x, y] = tile.place.ground(cam, p);
-                        [x, y, tile.grid.at(p) - tile.pivot - tile.bend.drop(x, y)]
-                    };
-                    let k = terrain::pieces(a, b);
-                    for s in 0..k {
-                        let (p, q) = (at(s as f32 / k as f32), at((s + 1) as f32 / k as f32));
-                        if let Some((p, q)) = terrain::clip(cam, p, q) {
-                            self.far_roads.push((p, q, color, road_fog(r.what)));
-                        }
+            let cut = road_fog(r.what);
+            self.far_line(cam, tile, r.bounds, &r.rings, color, (cut, None));
+        }
+    }
+
+    /// Queue the secondary and tertiary roads of a mid tile's scene that
+    /// lie on it, as `far_ways` does the major ones.
+    fn mid_ways(
+        &mut self,
+        cam: &Camera,
+        tile: &FarTile<'_>,
+        scene: &Scene,
+        zoom: f64,
+        colors: &Colors,
+        fog: terrain::Fog,
+    ) {
+        let nearest = tile.nearest(cam).max(1.0);
+        for w in scene.ways.iter().filter(|w| !w.what.major) {
+            let way = w.what.way;
+            let Some(k) = MID_WAYS.iter().position(|&m| m == way) else {
+                continue;
+            };
+            let from = terrain::Fog {
+                start: cam.dist * way_end(way),
+                ..fog
+            };
+            let cut = mid_fog(way);
+            if zoom >= way.min_zoom() && from.at(nearest) < cut {
+                self.far_line(
+                    cam,
+                    tile,
+                    w.bounds,
+                    &w.rings,
+                    colors.way(way),
+                    (cut, Some(k)),
+                );
+            }
+        }
+    }
+
+    /// Queue the part of a line (in the low-zoom tile's units) that lies
+    /// on the far tile `tile`, on its terrain and the earth's curve.
+    fn far_line(
+        &mut self,
+        cam: &Camera,
+        tile: &FarTile<'_>,
+        b: Bounds,
+        rings: &[Vec<[f32; 2]>],
+        color: u8,
+        (cut, mid): (f32, Option<usize>),
+    ) {
+        let (off, scale) = (tile.off, tile.scale);
+        if b.x + b.r < off[0]
+            || b.x - b.r > off[0] + scale
+            || b.y + b.r < off[1]
+            || b.y - b.r > off[1] + scale
+        {
+            return;
+        }
+        let uv = |p: [f32; 2]| [(p[0] - off[0]) / scale, (p[1] - off[1]) / scale];
+        for line in rings {
+            for pair in line.windows(2) {
+                let Some((a, b)) = terrain::on_tile(uv(pair[0]), uv(pair[1])) else {
+                    continue;
+                };
+                let at = |t: f32| {
+                    let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                    let [x, y] = tile.place.ground(cam, p);
+                    [x, y, tile.grid.at(p) - tile.pivot - tile.bend.drop(x, y)]
+                };
+                let k = terrain::pieces(a, b);
+                for s in 0..k {
+                    let (p, q) = (at(s as f32 / k as f32), at((s + 1) as f32 / k as f32));
+                    if let Some((p, q)) = terrain::clip(cam, p, q) {
+                        self.roads(mid).push((p, q, color, cut));
                     }
                 }
             }
+        }
+    }
+
+    /// Where a road past the near ones goes: the mid band's `k`th, or
+    /// with `None` the major ones.
+    fn roads(&mut self, k: Option<usize>) -> &mut Vec<Segment> {
+        match k {
+            Some(k) => &mut self.mid_roads[k],
+            None => &mut self.far_roads,
         }
     }
 
@@ -766,9 +979,11 @@ impl View3dRenderer {
         place: Placement,
         colors: &Colors,
         lz: f32,
+        haze: Option<&dyn Fn(u8) -> u8>,
     ) {
         let (b_top, b_base) = (b.top + lz, b.base + lz);
-        if !place.sees(cam, b.bounds, b.top, cam.far) {
+        let far = if haze.is_some() { f32::MAX } else { cam.far };
+        if !place.sees(cam, b.bounds, b.top, far) {
             return;
         }
         // A top this close would project mirrored or blow up.
@@ -813,8 +1028,15 @@ impl View3dRenderer {
 
         let [_, cy] = place.ground(cam, [b.bounds.x, b.bounds.y]);
         let depth = cam.depth(cy, 0.0) / cam.dist;
-        let fade = ((depth - FADE_FROM) / (FADE_TO - FADE_FROM)).clamp(0.0, 1.0);
-        let look = look(b, colors, depth, fade, x1 - x0, rise, self.heights);
+        let fade = match haze {
+            // The fog pales them instead.
+            Some(_) => 0.5,
+            None => ((depth - FADE_FROM) / (FADE_TO - FADE_FROM)).clamp(0.0, 1.0),
+        };
+        let mut look = look(b, colors, depth, fade, x1 - x0, rise, self.heights);
+        if let Some(haze) = haze {
+            look = look.tinted(haze);
+        }
         let id = self.next_id;
         self.next_id += 1;
         if look.blank() && depth >= FADE_FROM && (x1 - x0).max(rise) < SPECK {
@@ -917,7 +1139,7 @@ fn facing(p: &Corner, q: &Corner, eye_y: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::scene::{Bounds, Vertex};
+    use super::scene::Vertex;
     use super::*;
     use crate::geo::LonLat;
 
@@ -982,11 +1204,36 @@ mod tests {
             place.sees(&cam, b.bounds, b.top, cam.far),
             "culled before the guard"
         );
-        r.draw_building(&cam, &b, place, &Colors::new(&crate::theme::DARK), 0.0);
+        r.draw_building(
+            &cam,
+            &b,
+            place,
+            &Colors::new(&crate::theme::DARK),
+            0.0,
+            None,
+        );
         for e in &r.edges {
             r.layers.edge(e);
         }
         (r, cam, b)
+    }
+
+    #[test]
+    fn mid_roads_thin_out_from_their_near_end() {
+        // Looking along the ground, the near range ends soonest.
+        let cam = camera(200, 120);
+        let seam = cam.dist * cam.far;
+        let fog = |way| terrain::Fog {
+            start: cam.dist * way_end(way),
+            end: HORIZON_M,
+        };
+        for way in MID_WAYS {
+            assert!(way_end(way) < cam.far, "{way:?}");
+            assert!(fog(way).at(seam) > 0.0, "{way:?}");
+        }
+        assert!(fog(Way::Tertiary).at(seam * 1.05) >= mid_fog(Way::Tertiary));
+        let secondary = fog(Way::Primary);
+        assert!(secondary.at(seam * camera::MID_REACH) < mid_fog(Way::Primary));
     }
 
     #[test]

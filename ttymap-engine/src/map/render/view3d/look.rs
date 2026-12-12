@@ -96,6 +96,16 @@ impl Look {
         self.walls[usize::from(lit)]
     }
 
+    /// The same look with every color passed through `f`.
+    pub(super) fn tinted(self, f: impl Fn(u8) -> u8) -> Self {
+        Look {
+            walls: self.walls.map(|(c, d)| (f(c), d)),
+            roof: (f(self.roof.0), self.roof.1),
+            edge: self.edge.map(&f),
+            ..self
+        }
+    }
+
     /// Whether the building draws no line and no dot.
     pub(super) fn blank(&self) -> bool {
         self.edge.is_none() && self.roof.1 == 0 && self.walls.iter().all(|w| w.1 == 0)
