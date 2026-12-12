@@ -62,9 +62,11 @@ key event
   ↓ Vec<UserCommand>
 
 mouse event
-  ↓ MouseAdapter::translate(event) → Vec<UserCommand>:
+  ↓ MouseAdapter::translate(event, is_3d) → Vec<UserCommand>:
     every event   → UserCommand::CursorMoved(col, row)
     drag (left)   → UserCommand::Map(MapAction::PanCells(dx, dy))
+    drag (right or Ctrl + left, in 3D)
+                  → UserCommand::Map(MapAction::Turn { heading, pitch })
     scroll        → UserCommand::Map(MapAction::ZoomAt { anchor_*, zoom_in })
 ```
 

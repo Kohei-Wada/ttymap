@@ -821,7 +821,7 @@ mod tests {
     fn help_on_the_map_starts_with_the_windows() {
         let lines = help_lines(r#"{ name = "", keys = {} }"#);
         assert_eq!(
-            lines[..9],
+            lines[..10],
             [
                 "windows",
                 "Tab/S-Tab Cycle focus",
@@ -832,9 +832,10 @@ mod tests {
                 "h Pan left",
                 "gg Zoom to world",
                 "Drag / Scroll Pan / zoom (mouse)",
+                "Right / C-Left drag Turn / tilt (3D, mouse)",
             ]
         );
-        assert_eq!(lines[10], "ttymap v9.9");
+        assert_eq!(lines[11], "ttymap v9.9");
     }
 
     /// The rows a 40x12 map shows after `messages` were notified.

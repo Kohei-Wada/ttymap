@@ -164,7 +164,13 @@ impl MapState {
                 cam.kept_pitch = cam.target.pitch;
                 Some(cam.target != before)
             }
-            MapAction::Rotate(_) | MapAction::Tilt(_) => Some(false),
+            MapAction::Turn { heading, pitch } if steering => {
+                cam.target.heading += heading;
+                cam.target.pitch = (cam.target.pitch + pitch).clamp(MIN_PITCH, MAX_PITCH);
+                cam.kept_pitch = cam.target.pitch;
+                Some(cam.target != before)
+            }
+            MapAction::Rotate(_) | MapAction::Tilt(_) | MapAction::Turn { .. } => Some(false),
             _ => None,
         }
     }
@@ -242,7 +248,10 @@ impl MapState {
                 self.center = *center;
                 self.zoom = zoom.clamp(self.min_zoom, self.max_zoom);
             }
-            MapAction::Toggle3d | MapAction::Rotate(_) | MapAction::Tilt(_) => {
+            MapAction::Toggle3d
+            | MapAction::Rotate(_)
+            | MapAction::Tilt(_)
+            | MapAction::Turn { .. } => {
                 unreachable!("handled by apply_camera")
             }
         }
@@ -538,6 +547,42 @@ mod tests {
         press(&mut map, MapAction::Rotate(-1), 4);
         map.step(1.0);
         assert_eq!(view(&map).heading, -5.0);
+    }
+
+    #[test]
+    fn turn_moves_heading_and_pitch_by_any_amount_and_clamps() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        map.step(1.0);
+        let turn = |heading, pitch| MapAction::Turn { heading, pitch };
+        assert!(map.process_action(&turn(-7.2, -4.5)));
+        map.step(1.0);
+        assert_eq!(
+            view(&map),
+            View3d {
+                heading: -7.2,
+                pitch: 30.5
+            }
+        );
+        map.process_action(&turn(0.0, -100.0));
+        map.step(1.0);
+        assert_eq!(view(&map).pitch, 12.0);
+        assert!(!map.process_action(&turn(0.0, -1.0)));
+        map.process_action(&turn(0.0, 100.0));
+        map.step(1.0);
+        assert_eq!(view(&map).pitch, 80.0);
+    }
+
+    #[test]
+    fn turn_is_ignored_on_the_flat_map() {
+        let mut map = default_core();
+        let turn = MapAction::Turn {
+            heading: 30.0,
+            pitch: -10.0,
+        };
+        assert!(!map.process_action(&turn));
+        assert!(!map.is_3d());
+        assert_eq!(map.viewport().view3d, None);
     }
 
     #[test]
