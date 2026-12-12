@@ -1,7 +1,5 @@
 //! A perspective camera circling the map center, and which tiles it sees.
 
-use std::collections::HashSet;
-
 use super::scene::Bounds;
 use crate::geo;
 use crate::map::camera::{LOW_DIST, stand_back};
@@ -15,7 +13,8 @@ pub(super) const NEAR_BUILDING: f32 = 0.15;
 const FAR: f32 = 3.6;
 /// Taller than anything: how far above the ground to look for roofs.
 const SKYLINE_M: f32 = 650.0;
-const MAX_TILES: usize = 24;
+/// Most near tiles a frame: enough for all the near range at 200x60.
+const MAX_TILES: usize = 40;
 /// Far terrain tiles stand at least this many of their own widths from
 /// the camera, so each draws at about the same size on screen.
 const FAR_LOD: f64 = 3.0;
@@ -187,48 +186,6 @@ pub(super) fn clip_near(
     }
 }
 
-/// Tiles on screen, nearest to the map center first. `tx` is not
-/// wrapped: callers take it `rem_euclid(grid)` to name the tile.
-pub(super) fn visible(
-    cam: &Camera,
-    cx: f64,
-    cy: f64,
-    grid: i32,
-    tile_m: f64,
-) -> Vec<(i32, i32, Placement)> {
-    let reach = (f64::from(cam.dist * cam.far) / tile_m).ceil().min(7.0) as i32 + 1;
-    let span = f64::from(grid) + f64::from(reach);
-    if !(cx.is_finite() && cy.is_finite())
-        || cx.abs() > span + f64::from(grid)
-        || !(-f64::from(reach)..=span).contains(&cy)
-    {
-        return Vec::new();
-    }
-    let (bx, by) = (cx.floor() as i32, cy.floor() as i32);
-    let mut tiles = Vec::new();
-    let rows = by.saturating_sub(reach)..=by.saturating_add(reach);
-    for ty in rows.filter(|ty| (0..grid).contains(ty)) {
-        for tx in bx.saturating_sub(reach)..=bx.saturating_add(reach) {
-            let place = Placement {
-                east: ((f64::from(tx) - cx) * tile_m) as f32,
-                north: ((cy - f64::from(ty)) * tile_m) as f32,
-                scale: tile_m as f32,
-            };
-            if corner_test(
-                cam,
-                &CORNERS.map(|c| place.ground(cam, c)),
-                cam.dist * cam.far,
-            ) {
-                let d = (f64::from(tx) + 0.5 - cx).hypot(f64::from(ty) + 0.5 - cy);
-                tiles.push((d, tx, ty, place));
-            }
-        }
-    }
-    tiles.sort_by(|a, b| a.0.total_cmp(&b.0));
-    tiles.truncate(MAX_TILES);
-    tiles.into_iter().map(|(_, x, y, p)| (x, y, p)).collect()
-}
-
 const CORNERS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
 /// Whether a ground quad nearer than `far` metres of depth reaches into
@@ -255,45 +212,66 @@ fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32) -> bool {
     !outside.contains(&true)
 }
 
-/// Terrain tiles past the `near` ones (unwrapped `(tx, ty)` at zoom `z`)
-/// out to `horizon` metres from the camera: a tile is split while it is
-/// nearer than `FAR_LOD` of its widths or holds a near tile, so tiles
-/// get coarser with distance. Nearest first, at most `FAR_TILES`; each
-/// with its distance from the camera in metres.
-pub(super) fn far_tiles(
+/// The tiles the camera sees, from one walk of the tile quadtree.
+pub(super) struct Sight {
+    /// Full-detail tiles at the near zoom, unwrapped `(tx, ty)`: those
+    /// reaching into the near range (`cam.far` camera distances of
+    /// depth), the `MAX_TILES` nearest the camera, nearest first.
+    pub(super) near: Vec<(i32, i32, Placement)>,
+    /// Depth in metres where the near tiles end, when `MAX_TILES` cut
+    /// the near range short: the ground nearer than this is theirs.
+    pub(super) seam: Option<f32>,
+    /// Terrain tiles covering the rest of the ground out to the horizon,
+    /// coarser with distance, nearest first, at most `FAR_TILES`; each
+    /// with its distance from the camera in metres.
+    pub(super) far: Vec<(TileKey, Placement, f32)>,
+}
+
+/// Choose the tiles in sight of `cam` around the map center `(cx, cy)`
+/// in tile units at zoom `z`. A tile is split while it may reach into
+/// the near range or is nearer than `FAR_LOD` of its widths, so tiles
+/// get coarser with distance and the near and far tiles never overlap
+/// or leave a gap. Near tiles go by the depth of their nearest corner.
+/// With no `horizon`, only the near tiles are chosen.
+pub(super) fn sight(
     cam: &Camera,
     cx: f64,
     cy: f64,
     z: u32,
     tile_m: f64,
-    near: &[(i32, i32)],
-    horizon: f32,
-) -> Vec<(TileKey, Placement, f32)> {
-    let zr = z.saturating_sub(FAR_LEVELS).max(FAR_MIN_ZOOM);
-    if zr > z || !(cx.is_finite() && cy.is_finite()) {
-        return Vec::new();
+    horizon: Option<f32>,
+) -> Sight {
+    let mut sight = Sight {
+        near: Vec::new(),
+        seam: None,
+        far: Vec::new(),
+    };
+    if !(cx.is_finite() && cy.is_finite()) {
+        return sight;
     }
-    let mut holds = HashSet::new();
-    for &(x, y) in near {
-        for zt in zr..=z {
-            let s = 1 << (z - zt);
-            holds.insert((zt, x.div_euclid(s), y.div_euclid(s)));
-        }
-    }
+    let near_m = cam.dist * cam.far;
+    let horizon = horizon.filter(|_| z >= FAR_MIN_ZOOM);
+    let zr = match horizon {
+        Some(_) => z.saturating_sub(FAR_LEVELS).max(FAR_MIN_ZOOM),
+        None => z,
+    };
     let back = cam.dist * cam.cos_p;
     let foot = [-back * cam.sin_h, -back * cam.cos_h];
     let up = cam.dist * cam.sin_p;
-    let mut out = Vec::new();
-    let mut stack = Vec::new();
     let s = f64::from(1u32 << (z - zr));
-    let reach = (f64::from(horizon) / (tile_m * s)).ceil().min(64.0) as i32 + 1;
+    let reach_m = horizon.unwrap_or(0.0).max(near_m);
+    let reach = (f64::from(reach_m) / (tile_m * s)).ceil().min(64.0) as i32 + 1;
     let (bx, by) = ((cx / s).floor() as i32, (cy / s).floor() as i32);
     let rows = geo::tile_grid_size(zr);
-    for ty in (by - reach..=by + reach).filter(|ty| (0..rows).contains(ty)) {
-        for tx in bx - reach..=bx + reach {
+    let mut stack = Vec::new();
+    for ty in
+        (by.saturating_sub(reach)..=by.saturating_add(reach)).filter(|ty| (0..rows).contains(ty))
+    {
+        for tx in bx.saturating_sub(reach)..=bx.saturating_add(reach) {
             stack.push((zr, tx, ty));
         }
     }
+    let mut near = Vec::new();
     while let Some((zt, x, y)) = stack.pop() {
         let s = f64::from(1u32 << (z - zt));
         let place = Placement {
@@ -305,22 +283,45 @@ pub(super) fn far_tiles(
         let d = gap(foot[0], place.east, place.east + place.scale)
             .hypot(gap(foot[1], place.north - place.scale, place.north))
             .hypot(up);
-        if d > horizon || !corner_test(cam, &CORNERS.map(|c| place.ground(cam, c)), horizon) {
+        let corners = CORNERS.map(|c| place.ground(cam, c));
+        let in_near = corner_test(cam, &corners, near_m);
+        let in_far = horizon.is_some_and(|h| d <= h && corner_test(cam, &corners, h));
+        if !(in_near || in_far) {
             continue;
         }
-        let holding = holds.contains(&(zt, x, y));
-        if zt < z && (holding || f64::from(d) < FAR_LOD * f64::from(place.scale)) {
+        if zt < z && (in_near || f64::from(d) < FAR_LOD * f64::from(place.scale)) {
             for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                 stack.push((zt + 1, 2 * x + i, 2 * y + j));
             }
-        } else if !holding {
+        } else if in_near {
+            let nearest = corners
+                .iter()
+                .map(|c| cam.depth(c[1], 0.0))
+                .fold(f32::MAX, f32::min);
+            near.push((nearest, d, x, y, place));
+        } else {
             let key = TileKey::new(zt, x.rem_euclid(geo::tile_grid_size(zt)), y);
-            out.push((key, place, d));
+            sight.far.push((key, place, d));
         }
     }
-    out.sort_by(|a, b| a.2.total_cmp(&b.2));
-    out.truncate(FAR_TILES);
-    out
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let grid = geo::tile_grid_size(z);
+    for (i, (nearest, d, x, y, place)) in near.into_iter().enumerate() {
+        if i < MAX_TILES {
+            sight.near.push((x, y, place));
+            continue;
+        }
+        sight.seam.get_or_insert(nearest);
+        if horizon.is_some() {
+            // Past the cap, terrain still covers the ground.
+            sight
+                .far
+                .push((TileKey::new(z, x.rem_euclid(grid), y), place, d));
+        }
+    }
+    sight.far.sort_by(|a, b| a.2.total_cmp(&b.2));
+    sight.far.truncate(FAR_TILES);
+    sight
 }
 
 #[cfg(test)]
@@ -468,8 +469,13 @@ mod tests {
         assert!(out.is_empty(), "{out:?}");
     }
 
+    fn near(cam: &Camera, vp: &Viewport, z: u32) -> Vec<(i32, i32, Placement)> {
+        let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+        sight(cam, c.x, c.y, z, tile_meters(vp, z), None).near
+    }
+
     #[test]
-    fn visible_stays_on_the_grid_and_within_budget() {
+    fn near_tiles_stay_on_the_grid_and_within_budget() {
         for zoom in [0.0, 13.0, 18.0] {
             for lat in [-85.0, 0.0, 35.69, 85.0] {
                 for (heading, pitch) in [(0.0, 12.0), (180.0, 12.0), (45.0, 35.0), (0.0, 90.0)] {
@@ -477,8 +483,7 @@ mod tests {
                     let z = tile_zoom(zoom, W);
                     let cam = Camera::new(&vp, View3d { heading, pitch }, W, H, z);
                     let grid = geo::tile_grid_size(z);
-                    let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-                    let tiles = visible(&cam, c.x, c.y, grid, tile_meters(&vp, z));
+                    let tiles = near(&cam, &vp, z);
                     let at = format!("zoom {zoom} lat {lat} heading {heading} pitch {pitch}");
                     assert!(!tiles.is_empty(), "{at}");
                     assert!(tiles.len() <= MAX_TILES, "{at}: {}", tiles.len());
@@ -489,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn visible_survives_the_pole_and_absurd_zooms() {
+    fn sight_survives_the_pole_and_absurd_zooms() {
         for (lat, zoom) in [
             (-90.0, 15.0),
             (90.0, 15.0),
@@ -498,32 +503,95 @@ mod tests {
         ] {
             let vp = viewport(lat, zoom);
             let z = tile_zoom(zoom, W);
-            let cam = Camera::new(
-                &vp,
-                View3d {
-                    heading: 0.0,
-                    pitch: 35.0,
-                },
-                W,
-                H,
-                z,
-            );
+            let view = View3d {
+                heading: 0.0,
+                pitch: 35.0,
+            };
+            let cam = Camera::new(&vp, view, W, H, z);
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-            let tiles = visible(&cam, c.x, c.y, geo::tile_grid_size(z), tile_meters(&vp, z));
-            assert!(tiles.len() <= MAX_TILES, "{lat} {zoom}");
+            let tiles = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), Some(150_000.0));
+            assert!(tiles.near.len() <= MAX_TILES, "{lat} {zoom}");
+            assert!(tiles.far.len() <= FAR_TILES, "{lat} {zoom}");
         }
     }
 
+    /// Distance from the camera to the middle of a near tile, in tiles.
+    fn from_camera(cam: &Camera, vp: &Viewport, z: u32, t: &(i32, i32, Placement)) -> f64 {
+        let back = cam.dist * cam.cos_p;
+        let foot = [-back * cam.sin_h, -back * cam.cos_h];
+        let mid = [t.2.east + t.2.scale / 2.0, t.2.north - t.2.scale / 2.0];
+        f64::from((mid[0] - foot[0]).hypot(mid[1] - foot[1])) / tile_meters(vp, z)
+    }
+
     #[test]
-    fn visible_lists_the_center_tile_first() {
+    fn straight_down_lists_the_center_tile_first() {
         let vp = viewport(35.69, 15.0);
-        let (cam, z) = camera(35.69, 15.0, 30.0, 35.0);
+        let (cam, z) = camera(35.69, 15.0, 30.0, 90.0);
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-        let tiles = visible(&cam, c.x, c.y, geo::tile_grid_size(z), tile_meters(&vp, z));
+        let tiles = near(&cam, &vp, z);
         assert_eq!(
             (tiles[0].0, tiles[0].1),
             (c.x.floor() as i32, c.y.floor() as i32)
         );
+    }
+
+    #[test]
+    fn near_tiles_are_chosen_from_the_camera() {
+        for heading in [0.0, 90.0, 200.0] {
+            let vp = viewport(35.69, 15.5);
+            let (cam, z) = camera(35.69, 15.5, heading, 12.0);
+            let tiles = near(&cam, &vp, z);
+            let d: Vec<_> = tiles.iter().map(|t| from_camera(&cam, &vp, z, t)).collect();
+            // Nearest the camera first, not the map center.
+            assert!(d[0] < d[d.len() - 1], "{heading}: {d:?}");
+            // On the whole they lie ahead of the camera, whichever way it looks.
+            let ahead = tiles
+                .iter()
+                .map(|t| {
+                    let mid = [t.2.east + t.2.scale / 2.0, t.2.north - t.2.scale / 2.0];
+                    cam.turn(mid[0], mid[1])[1] + cam.dist * cam.cos_p
+                })
+                .sum::<f32>();
+            assert!(ahead > 0.0, "{heading}: {ahead}");
+        }
+    }
+
+    #[test]
+    fn past_the_cap_the_near_tiles_end_at_a_seam() {
+        // A wide canvas sees more near ground than `MAX_TILES` tiles.
+        let (w, h) = (2400, 800);
+        let vp = Viewport {
+            width: w,
+            height: h,
+            ..viewport(35.69, 15.5)
+        };
+        let z = tile_zoom(vp.zoom, w);
+        let view = View3d {
+            heading: 20.0,
+            pitch: 12.0,
+        };
+        let cam = Camera::new(&vp, view, w, h, z);
+        let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+        let tm = tile_meters(&vp, z);
+        let tiles = sight(&cam, c.x, c.y, z, tm, Some(150_000.0));
+        assert_eq!(tiles.near.len(), MAX_TILES);
+        let seam = tiles.seam.expect("cut short");
+        assert!(seam < cam.dist * cam.far, "{seam}");
+        let nearest = |p: &Placement| {
+            CORNERS
+                .map(|k| cam.depth(p.ground(&cam, k)[1], 0.0))
+                .into_iter()
+                .fold(f32::MAX, f32::min)
+        };
+        for (_, _, p) in &tiles.near {
+            assert!(nearest(p) <= seam, "{} > {seam}", nearest(p));
+        }
+        // The rest of the near range is terrain, no nearer than the seam.
+        let cut: Vec<_> = tiles.far.iter().filter(|t| t.0.z == z).collect();
+        assert!(!cut.is_empty());
+        for (k, p, _) in &tiles.far {
+            assert!(nearest(p) >= seam, "{k}: {} < {seam}", nearest(p));
+        }
     }
 
     #[test]
@@ -550,20 +618,19 @@ mod tests {
 
     /// The near tiles' zoom, the near tiles, and the far ones with their
     /// distances.
-    type Sight = (u32, Vec<(i32, i32)>, Vec<(TileKey, f32)>);
+    type Sight3 = (u32, Vec<(i32, i32)>, Vec<(TileKey, f32)>);
 
     /// Far tiles for a camera near the horizon, with the near tiles.
-    fn far(zoom: f64, heading: f64, horizon: f32) -> Sight {
+    fn far(zoom: f64, heading: f64, horizon: f32) -> Sight3 {
         let vp = viewport(35.69, zoom);
         let (cam, z) = camera(35.69, zoom, heading, 14.0);
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-        let tm = tile_meters(&vp, z);
-        let near: Vec<_> = visible(&cam, c.x, c.y, geo::tile_grid_size(z), tm)
-            .into_iter()
-            .map(|(x, y, _)| (x, y))
-            .collect();
-        let tiles = far_tiles(&cam, c.x, c.y, z, tm, &near, horizon);
-        (z, near, tiles.into_iter().map(|(k, _, d)| (k, d)).collect())
+        let tiles = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), Some(horizon));
+        (
+            z,
+            tiles.near.into_iter().map(|(x, y, _)| (x, y)).collect(),
+            tiles.far.into_iter().map(|(k, _, d)| (k, d)).collect(),
+        )
     }
 
     /// Whether tile `a` lies inside tile `b` or is it.
@@ -633,12 +700,60 @@ mod tests {
     }
 
     #[test]
+    fn the_near_range_is_covered_once() {
+        for (w, h) in [(W, H), (1200, 400)] {
+            for (heading, pitch) in [(0.0, 12.0), (140.0, 30.0), (300.0, 60.0), (10.0, 90.0)] {
+                let vp = Viewport {
+                    width: w,
+                    height: h,
+                    ..viewport(35.69, 14.6)
+                };
+                let z = tile_zoom(vp.zoom, w);
+                let cam = Camera::new(&vp, View3d { heading, pitch }, w, h, z);
+                let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+                let tm = tile_meters(&vp, z);
+                let tiles = sight(&cam, c.x, c.y, z, tm, Some(150_000.0));
+                let grid = geo::tile_grid_size(z);
+                let leaves: Vec<TileKey> = tiles
+                    .near
+                    .iter()
+                    .map(|&(x, y, _)| TileKey::new(z, x.rem_euclid(grid), y))
+                    .chain(tiles.far.iter().map(|t| t.0.clone()))
+                    .collect();
+                let (bx, by) = (c.x.floor() as i32, c.y.floor() as i32);
+                let mut seen = 0;
+                for ty in by - 12..=by + 12 {
+                    for tx in bx - 12..=bx + 12 {
+                        let place = Placement {
+                            east: ((f64::from(tx) - c.x) * tm) as f32,
+                            north: ((c.y - f64::from(ty)) * tm) as f32,
+                            scale: tm as f32,
+                        };
+                        let corners = CORNERS.map(|k| place.ground(&cam, k));
+                        if !corner_test(&cam, &corners, cam.dist * cam.far) {
+                            continue;
+                        }
+                        seen += 1;
+                        let k = TileKey::new(z, tx.rem_euclid(grid), ty);
+                        let n = leaves
+                            .iter()
+                            .filter(|l| within(&k, l) || within(l, &k))
+                            .count();
+                        assert_eq!(n, 1, "{w} {heading} {pitch}: {k} covered {n} times");
+                    }
+                }
+                assert!(seen > 0);
+            }
+        }
+    }
+
+    #[test]
     fn far_tiles_survive_the_pole_and_low_zooms() {
         for (lat, zoom) in [(85.0, 12.0), (-85.0, 3.0), (0.0, 1.0)] {
             let vp = viewport(lat, zoom);
             let (cam, z) = camera(lat, zoom, 0.0, 14.0);
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-            let tiles = far_tiles(&cam, c.x, c.y, z, tile_meters(&vp, z), &[], 150_000.0);
+            let tiles = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), Some(150_000.0)).far;
             assert!(tiles.len() <= FAR_TILES, "{lat} {zoom}");
             for (k, _, _) in &tiles {
                 assert!((0..geo::tile_grid_size(k.z)).contains(&k.y), "{k}");
