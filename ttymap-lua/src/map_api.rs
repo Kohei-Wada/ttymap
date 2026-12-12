@@ -138,6 +138,33 @@ impl<'a> MapApi<'a> {
         }
     }
 
+    /// An API over a screen with no map frame yet. World positions map
+    /// to no cell; screen-space text still draws.
+    pub fn without_frame(
+        buf: &'a mut Buffer,
+        map_area: Rect,
+        theme: &'a UiTheme,
+        overlay_sink: &'a mut Overlays,
+        show_ui: bool,
+    ) -> Self {
+        Self {
+            buf,
+            map_area,
+            proj: None,
+            theme,
+            frame_center: LonLat { lon: 0.0, lat: 0.0 },
+            frame_zoom: 0.0,
+            frame_view3d: None,
+            frame_credits: None,
+            cursor: None,
+            show_ui,
+            overlay_sink,
+            top_right_rows: 0,
+            bottom_left_cols: 0,
+            front: Vec::new(),
+        }
+    }
+
     /// Centre coordinate of the rendered map snapshot — what the
     /// user is actually looking at this frame.
     pub fn center(&self) -> LonLat {

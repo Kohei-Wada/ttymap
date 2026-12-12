@@ -180,9 +180,12 @@ shape, so a plugin can keep its handles and drop them all the same way.
 - `ttymap.on_event(name, fn) -> EventHandle` — subscribe to a host
   event by name. See the [Event bus](#event-bus) for the canonical
   event-name set. `:remove()` drops the subscriber from the bus.
-- `ttymap.api.frame.on_tick(fn) -> EventHandle` — call `fn(map, dt)` once
+- `ttymap.api.frame.on_tick(fn [, opts]) -> EventHandle` — call `fn(map, dt)` once
   per frame, `dt` being the seconds since the previous frame (0 on the
-  first). `:remove()` drops the subscriber.
+  first). `:remove()` drops the subscriber. With `opts.before_map` it
+  also runs before the first map frame arrives, over a `map` with no
+  frame: screen-space text draws, points and labels draw nothing (notify
+  uses this so popups show while the map loads).
 - `ttymap.register_palette_command({ label, invoke [, id, key] }) -> RegistryRemoveHandle`
   — adds a palette row whose `invoke` callback runs in the shared
   Lua state when selected. With `key` (a key string or a list of them)
@@ -257,7 +260,7 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
 - **`ttymap.api.frame.set_hint(text|nil)`** — show `text` at the right
   of the map's last row (help puts its key there), unless it would run
   into the attribution; `nil` or `""` clears it. One hint for everyone: the last call wins.
-- **`ttymap.api.frame.on_tick(fn)`** — subscribe a per-frame callback
+- **`ttymap.api.frame.on_tick(fn [, opts])`** — subscribe a per-frame callback
   receiving a `MapApi` table and `dt`, the seconds since the previous
   frame. Stacks across calls. Frames are paced to at most ~60 Hz
   (20 Hz when idle), so a callback that moves the camera every tick

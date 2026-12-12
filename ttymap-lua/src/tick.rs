@@ -134,6 +134,8 @@ struct TickSubscriber {
     lua: Lua,
     callback: RegistryKey,
     label: String,
+    /// Also fires before the first map frame.
+    before_map: bool,
     stat: TickStat,
     warner: BudgetWarner,
 }
@@ -177,6 +179,12 @@ impl TickRegistry {
     /// Register a Lua callback. Returns a monotonic ID
     /// that can be passed to [`Self::remove`].
     pub fn subscribe(&self, lua: Lua, callback: RegistryKey) -> u64 {
+        self.subscribe_with(lua, callback, false)
+    }
+
+    /// [`Self::subscribe`], also firing from [`Self::dispatch_before_map`]
+    /// when `before_map` is set.
+    pub fn subscribe_with(&self, lua: Lua, callback: RegistryKey, before_map: bool) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let label = lua
             .registry_value::<mlua::Function>(&callback)
@@ -187,6 +195,7 @@ impl TickRegistry {
             lua,
             callback,
             label,
+            before_map,
             stat: TickStat::default(),
             warner: BudgetWarner::default(),
         });
@@ -237,16 +246,28 @@ impl TickRegistry {
     /// Errors are logged + swallowed per callback so a single broken
     /// plugin can't freeze the loop.
     pub fn dispatch(&self, map: &mut MapApi<'_>) {
-        self.dispatch_at(map, Instant::now());
+        self.dispatch_at(map, Instant::now(), false);
     }
 
-    fn dispatch_at(&self, map: &mut MapApi<'_>, now: Instant) {
+    /// [`Self::dispatch`] to only the subscribers that asked to fire
+    /// before the first map frame, over a `map` with no frame.
+    pub fn dispatch_before_map(&self, map: &mut MapApi<'_>) {
+        self.dispatch_at(map, Instant::now(), true);
+    }
+
+    fn dispatch_at(&self, map: &mut MapApi<'_>, now: Instant, before_map: bool) {
         let dt = self.last_dispatch.replace(Some(now)).map_or(0.0, |last| {
             now.saturating_duration_since(last).as_secs_f64()
         });
         let dispatch_start = Instant::now();
         let cell = RefCell::new(map);
-        let ids: Vec<u64> = self.subscribers.borrow().iter().map(|s| s.id).collect();
+        let ids: Vec<u64> = self
+            .subscribers
+            .borrow()
+            .iter()
+            .filter(|s| s.before_map || !before_map)
+            .map(|s| s.id)
+            .collect();
 
         for id in ids {
             // Resolve under a short borrow that drops before the Lua
@@ -400,7 +421,7 @@ mod tests {
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let t0 = Instant::now();
         for ms in [0, 50, 75, 1075] {
-            ticks.dispatch_at(&mut api, t0 + Duration::from_millis(ms));
+            ticks.dispatch_at(&mut api, t0 + Duration::from_millis(ms), false);
         }
         let dts: Vec<f64> = lua.load("return dts").eval().unwrap();
         assert_eq!(dts, vec![0.0, 0.05, 0.025, 1.0]);
@@ -429,6 +450,24 @@ mod tests {
 
         let good: i64 = lua_good.globals().get("good").unwrap();
         assert_eq!(good, 1);
+    }
+
+    #[test]
+    fn only_before_map_subscribers_fire_before_the_first_frame() {
+        let (lua_map, key_map) = lua_with_counter("on_map");
+        let (lua_early, key_early) = lua_with_counter("early");
+        let ticks = TickRegistry::default();
+        ticks.subscribe(lua_map.clone(), key_map);
+        ticks.subscribe_with(lua_early.clone(), key_early, true);
+
+        let (mut buf, area, _, theme) = fixture(20, 5);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::without_frame(&mut buf, area, &theme, &mut sink, true);
+        ticks.dispatch_before_map(&mut api);
+
+        let on_map: i64 = lua_map.globals().get("on_map").unwrap();
+        let early: i64 = lua_early.globals().get("early").unwrap();
+        assert_eq!((on_map, early), (0, 1));
     }
 
     #[test]

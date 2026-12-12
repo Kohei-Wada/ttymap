@@ -8,8 +8,9 @@
 -- `LuaHandle::notify`) publish `Event::Notify { message, level }`
 -- on the bus. `setup()` subscribes via `ttymap.on_event("notify", ...)`,
 -- buffers entries with their post time, and paints bottom-right as one
--- bordered popup per message for `ttl_s` after arrival. Newest at
--- the bottom; a blank row between popups separates them visually.
+-- bordered popup per message for `ttl_s` after arrival, also before the
+-- first map frame. Newest at the bottom; a blank row between popups
+-- separates them visually.
 --
 -- All popups render in `body` regardless of `level` — severity
 -- gets conveyed by the message text (plugin authors free to prefix
@@ -135,7 +136,7 @@ function M.setup(opts)
             map:text_anchored("bottom-right", row,     "╰" .. border .. "╯", "body", front)
             row = row + 4
         end
-    end)
+    end, { before_map = true })
 
     return M
 end

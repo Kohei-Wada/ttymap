@@ -19,7 +19,9 @@
 //!   `MapFrame` rendered as an ANSI string. Producers (today
 //!   `export.lua`) decide where / how to persist it.
 //! - `ttymap.api.frame.set_hint(text?)` — text at the right of the map's last row.
-//! - `ttymap.api.frame.on_tick(fn)` — subscribe a per-frame callback.
+//! - `ttymap.api.frame.on_tick(fn [, opts])` — subscribe a per-frame
+//!   callback; `opts.before_map` also fires it before the first map
+//!   frame, over a `map` with no frame (screen-space text only).
 //! - `ttymap.api.frame.tick_stats() -> table` — per-subscriber and
 //!   whole-fan-out tick cost.
 //! - `ttymap.api.frame.now() -> number` — monotonic seconds, for
@@ -228,11 +230,15 @@ fn build_frame_table(
         "on_tick",
         lua.create_function(
             move |lua,
-                  callback: mlua::Function|
+                  (callback, opts): (mlua::Function, Option<Table>)|
                   -> mlua::Result<crate::bridge::event_handle::EventHandle> {
                 use crate::bridge::event_handle::EventHandle;
+                let before_map = match opts {
+                    Some(t) => t.get::<Option<bool>>("before_map")?.unwrap_or(false),
+                    None => false,
+                };
                 let key = lua.create_registry_value(callback)?;
-                let id = ticks_for_on_tick.subscribe(lua.clone(), key);
+                let id = ticks_for_on_tick.subscribe_with(lua.clone(), key, before_map);
                 let ticks_for_remove = Rc::clone(&ticks_for_on_tick);
                 Ok(EventHandle::new(Rc::new(move || {
                     ticks_for_remove.remove(id);

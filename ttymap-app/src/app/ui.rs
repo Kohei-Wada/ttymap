@@ -48,9 +48,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
     } = inputs;
     let map_area = f.area();
 
-    let mut top_right_rows = 0;
-    let mut front = Vec::new();
-    if let Some(map_frame) = map_frame {
+    let api = if let Some(map_frame) = map_frame {
         f.render_widget(
             ttymap_tui::frame_widget::MapFrameWidget(map_frame),
             map_area,
@@ -74,9 +72,15 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         if show_ui && let Some(hint) = lua.frame_hint() {
             api.draw_hint(&hint);
         }
-        top_right_rows = api.top_right_rows();
-        front = api.into_front();
-    }
+        api
+    } else {
+        // Notifications must show while the map is still loading.
+        let mut api = MapApi::without_frame(f.buffer_mut(), map_area, theme, overlay_sink, show_ui);
+        lua.tick_before_map(&mut api);
+        api
+    };
+    let top_right_rows = api.top_right_rows();
+    let front = api.into_front();
 
     ttymap_tui::compositor::render::paint(
         compositor,
@@ -150,6 +154,9 @@ pub(crate) mod tests {
         screen_of(compositor, show_ui, startup, None)
     }
 
+    const W: u16 = 80;
+    const H: u16 = 24;
+
     fn screen_of(
         compositor: &Compositor,
         show_ui: bool,
@@ -157,7 +164,7 @@ pub(crate) mod tests {
         credits: Option<&str>,
     ) -> Vec<String> {
         use_test_runtime();
-        let (w, h) = (80, 24);
+        let (w, h) = (W, H);
         let (lua, ..) =
             ttymap_lua::build_subsystem(ttymap_config::Config::default(), startup).expect("build");
         lua.handle.set_attribution(Some("© OSM".to_string()));
@@ -177,6 +184,16 @@ pub(crate) mod tests {
             view3d: None,
             credits: credits.map(str::to_string),
         };
+        render(&lua.handle, compositor, show_ui, Some(&frame))
+    }
+
+    fn render(
+        lua: &LuaHandle,
+        compositor: &Compositor,
+        show_ui: bool,
+        map_frame: Option<&MapFrame>,
+    ) -> Vec<String> {
+        let (w, h) = (W, H);
         let theme = UiTheme::from_palette(&DARK);
         let ctx = Context {
             theme_id: ThemeId::Dark,
@@ -189,9 +206,9 @@ pub(crate) mod tests {
                 draw(
                     f,
                     DrawInputs {
-                        map_frame: Some(&frame),
+                        map_frame,
                         compositor,
-                        lua: &lua.handle,
+                        lua,
                         theme: &theme,
                         ctx: &ctx,
                         overlay_sink: &mut sink,
@@ -250,6 +267,36 @@ pub(crate) mod tests {
         assert!(!line(None).contains("Terrain"), "{}", line(None));
         let with = line(Some("Terrain © X"));
         assert!(with.contains("© OSM · Terrain © X"), "{with}");
+    }
+
+    #[test]
+    fn a_notify_shows_before_the_first_map_frame() {
+        use_test_runtime();
+        let notify = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../runtime/lua/ttymap/notify.lua"
+        );
+        let startup = format!("dofile({notify:?}).setup()");
+        let (lua, ..) =
+            ttymap_lua::build_subsystem(ttymap_config::Config::default(), Some(&startup))
+                .expect("build");
+        lua.bus.publish(ttymap_shared::event::Event::Notify {
+            message: "Engine died".to_string(),
+            level: ttymap_shared::event::Level::Error,
+        });
+        let mut c = Compositor::new();
+        c.push(Box::new(Base));
+        let rows = render(&lua.handle, &c, true, None);
+        assert!(
+            rows[H as usize - 5].ends_with("│ Engine died │"),
+            "{rows:#?}"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.contains("behind") || r.contains("front")),
+            "map-only ticks must wait for a frame: {rows:#?}"
+        );
     }
 
     #[test]
