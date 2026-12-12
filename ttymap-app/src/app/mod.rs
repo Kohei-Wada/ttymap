@@ -577,7 +577,7 @@ impl App {
             lua: &self.lua,
             theme: &self.ui_theme,
             ctx: &ctx,
-            overlay_sink: self.overlay.sink_mut(),
+            overlay_sink: self.overlay.frame_sink(),
             window_width: self.window_width,
             show_ui: self.show_ui,
         };
