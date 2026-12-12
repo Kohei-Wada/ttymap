@@ -180,9 +180,17 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
 fn parse_view3d(spec: &str) -> Result<View3d, String> {
     let wants = || "--3d wants HEADING,PITCH".to_string();
     let (heading, pitch) = spec.split_once(',').ok_or_else(wants)?;
+    let angle = |s: &str| {
+        s.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|a| a.is_finite())
+            .ok_or_else(wants)
+    };
     Ok(View3d {
-        heading: heading.trim().parse().map_err(|_| wants())?,
-        pitch: pitch.trim().parse().map_err(|_| wants())?,
+        heading: angle(heading)?,
+        // The interactive app's tilt range.
+        pitch: angle(pitch)?.clamp(12.0, 80.0),
     })
 }
 
@@ -253,8 +261,14 @@ mod tests {
     }
 
     #[test]
+    fn view3d_pitch_stays_in_the_app_range() {
+        assert_eq!(parse_view3d("0,90").unwrap().pitch, 80.0);
+        assert_eq!(parse_view3d("0,-30").unwrap().pitch, 12.0);
+    }
+
+    #[test]
     fn view3d_rejects_anything_else() {
-        for bad in ["", "30", "30,", "30,35,b", "a,35"] {
+        for bad in ["", "30", "30,", "30,35,b", "a,35", "nan,35", "0,inf"] {
             assert_eq!(
                 parse_view3d(bad).unwrap_err(),
                 "--3d wants HEADING,PITCH",
