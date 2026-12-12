@@ -3,7 +3,7 @@
 -- Starts with the keys of the window that had focus when it opened
 -- (`ttymap.api.window.focused()`). The rest is built at render time from
 -- `ttymap.keymap.list()`, so registration order doesn't matter.
--- Its own key goes on the map's frame once the first frame is drawn,
+-- Its own key goes on the map's last row once the first frame is drawn,
 -- after `init.lua` may have rebound it.
 
 local window = require "ttymap.window"

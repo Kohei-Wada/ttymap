@@ -18,7 +18,7 @@
 //! - `ttymap.api.frame.to_ansi() -> string|nil` — return the latest
 //!   `MapFrame` rendered as an ANSI string. Producers (today
 //!   `export.lua`) decide where / how to persist it.
-//! - `ttymap.api.frame.set_hint(text?)` — text on the map's frame.
+//! - `ttymap.api.frame.set_hint(text?)` — text at the right of the map's last row.
 //! - `ttymap.api.frame.on_tick(fn)` — subscribe a per-frame callback.
 //! - `ttymap.api.frame.tick_stats() -> table` — per-subscriber and
 //!   whole-fan-out tick cost.
@@ -178,8 +178,8 @@ fn build_frame_table(
         })?,
     )?;
 
-    // `set_hint(text?)` puts `text` at the bottom right of the map's
-    // frame (help shows its key there); nil or "" clears it.
+    // `set_hint(text?)` puts `text` at the right of the map's last row
+    // (help shows its key there); nil or "" clears it.
     frame_api.set(
         "set_hint",
         lua.create_function(move |_, text: Option<String>| {

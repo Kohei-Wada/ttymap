@@ -6,7 +6,7 @@
 ttymap                                       # default position
 ttymap --lat 35.68 --lon 139.76 --zoom 10    # Tokyo
 ttymap --style bright                        # bright theme
-ttymap --no-ui                               # borderless map without always-on UI chrome
+ttymap --no-ui                               # map without always-on UI chrome
 ttymap -c 'require("plugin.bookmark").open("home")'   # at the bookmark "home"
 ```
 
