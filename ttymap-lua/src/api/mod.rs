@@ -85,8 +85,8 @@
 //! ttymap.api.frame.to_ansi() -> string?    latest frame as ANSI bytes,
 //!                                            or nil if no frame yet (caller
 //!                                            decides where to persist)
-//! ttymap.api.frame.set_hint(text?)          text at the bottom right of the
-//!                                            map's frame; nil clears it
+//! ttymap.api.frame.set_hint(text?)          text at the right of the map's
+//!                                            last row; nil clears it
 //! ttymap.api.frame.on_tick(callback)        register a per-frame callback
 //!                                            (called with `MapApi` and `dt`,
 //!                                            the seconds since the previous

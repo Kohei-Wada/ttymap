@@ -53,7 +53,7 @@ struct Cli {
     #[arg(long)]
     source: Option<String>,
 
-    /// Hide UI chrome: world border, info readouts, scale bar, attribution
+    /// Hide UI chrome: info readouts, scale bar, attribution, help hint
     #[arg(long)]
     no_ui: bool,
 
@@ -252,7 +252,7 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         .as_ref()
         .filter(|_| config.engine.cache.tiles)
         .map(|d| d.cache.clone());
-    let (width, height) = initial_canvas_size(cols, rows, config.runtime.show_ui);
+    let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
     let map = ttymap_app::engine_handle::EngineHandle::spawn(
         &config.engine,
         cache_dir,
@@ -344,12 +344,4 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     ratatui::restore();
     log::info!("terminal restored, exiting");
     run_result.map_err(Into::into)
-}
-
-fn initial_canvas_size(cols: u16, rows: u16, show_ui: bool) -> (usize, usize) {
-    if show_ui {
-        ttymap_engine::map::render::canvas_size(cols, rows)
-    } else {
-        ttymap_engine::map::render::borderless_canvas_size(cols, rows)
-    }
 }
