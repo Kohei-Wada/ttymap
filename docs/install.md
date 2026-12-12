@@ -1,0 +1,69 @@
+# Install
+
+## Requirements
+
+`git` and network access, once per ttymap version, to fetch the [plugins marked ⬇](plugins.md) (about 9 MB on disk). ttymap starts right away and loads them when they arrive. Without git or the network the map and the ten shipped plugins work, and a notification explains the rest.
+
+## Arch Linux (AUR)
+
+```bash
+yay -S ttymap
+```
+
+Or any other AUR helper / plain `makepkg` against [`aur.archlinux.org/ttymap.git`](https://aur.archlinux.org/packages/ttymap). Installs `/usr/bin/ttymap` + `/usr/share/ttymap/` (bundled runtime).
+
+## Prebuilt binaries
+
+Each [release](https://github.com/Kohei-Wada/ttymap/releases) ships archives for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (`.tar.gz`) and `x86_64-pc-windows-msvc` (`.zip`), plus a `SHA256SUMS` file. Each archive unpacks to `ttymap-<version>-<target>/` holding the binary, the bundled `runtime/` tree (which the binary needs to start) and this page at `docs/install.md`.
+
+```bash
+version=v0.3.2 target=x86_64-unknown-linux-gnu
+base=https://github.com/Kohei-Wada/ttymap/releases/download/$version
+curl -LO "$base/ttymap-$version-$target.tar.gz" -LO "$base/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+tar -xzf "ttymap-$version-$target.tar.gz"
+cd "ttymap-$version-$target"
+TTYMAP_RUNTIME="$PWD/runtime" ./ttymap
+```
+
+The binary doesn't look for `runtime/` next to itself. Either keep `TTYMAP_RUNTIME` pointing at the unpacked `runtime/`, or copy its contents into the data dir it searches by default and put the binary on your `PATH`:
+
+```bash
+mkdir -p ~/.local/share/ttymap                 # macOS: ~/Library/Application Support/ttymap
+rm -rf ~/.local/share/ttymap/lua               # files of an older version would hide newer ones
+cp -r runtime/. ~/.local/share/ttymap/
+install -m755 ttymap ~/.local/bin/ttymap
+```
+
+On Windows, unpack the `.zip` and set `TTYMAP_RUNTIME` to the unpacked `runtime` folder.
+
+## From source
+
+```bash
+git clone https://github.com/Kohei-Wada/ttymap
+cd ttymap
+make install
+```
+
+Installs `~/.cargo/bin/ttymap` + `~/.local/share/ttymap/` (bundled runtime). Single-user, no root. `cargo install` alone fails fast with a "did you `make install`?" message because the runtime needs to be placed.
+
+## Packaging
+
+Distro packagers stage a system layout without root:
+
+```bash
+make install-system DESTDIR="$pkgdir" PREFIX=/usr
+```
+
+That writes `$DESTDIR$PREFIX/bin/ttymap` and `$DESTDIR$PREFIX/share/ttymap/`; the package manager does the privileged part. `/usr/local/share/ttymap` and `/usr/share/ttymap` are the binary's lowest-priority runtime tiers, so a per-user `make install` always shadows a packaged copy. A reference `PKGBUILD` lives in [`packaging/`](../packaging/).
+
+## Platform support
+
+CI runs on Linux, macOS, and Windows for every push (see [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)). Linux is the primary daily-driver target; macOS and Windows are smoke-tested but get less interactive testing.
+
+## Troubleshooting
+
+- **Windows: install via `cargo` directly** — `make install` assumes a POSIX shell. Until the Makefile grows a Windows path, build with `cargo build --release` and copy `target/release/ttymap.exe` plus the `runtime/` directory to wherever you want them. Set `TTYMAP_RUNTIME=path\to\runtime` if you don't place it under the platform-default data dir (`%APPDATA%\ttymap\runtime`).
+- **Windows: use Windows Terminal, not legacy ConHost** — Braille glyphs and xterm-256 colors need a font with full Braille coverage (Cascadia Mono works) and a terminal that respects 256-color ANSI. Legacy ConHost (the default `cmd.exe` window pre-Windows 11) renders Braille as boxes and clamps to 16 colors.
+- **macOS: tile cache & exported frames live under `~/Library/Caches/ttymap` and `~/Library/Application Support/ttymap`** — different from Linux's XDG paths. The `directories` crate handles this transparently; only relevant if you script around the cache.
+- **Mouse drag/scroll on Windows** — works in Windows Terminal; some third-party emulators don't forward mouse events. Toggle off via config if your terminal traps them.
