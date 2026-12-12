@@ -29,6 +29,9 @@ pub struct MapFrame {
     pub zoom: f64,
     /// The 3D camera the frame was drawn from; `None` for the flat map.
     pub view3d: Option<View3d>,
+    /// Credit for data drawn in this frame besides the map tiles (the
+    /// terrain's elevation), for the attribution line.
+    pub credits: Option<String>,
 }
 
 impl MapFrame {
@@ -91,6 +94,7 @@ mod tests {
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
             view3d: None,
+            credits: None,
         }
     }
 
@@ -120,6 +124,7 @@ mod tests {
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
             view3d: None,
+            credits: None,
         };
         assert_eq!(f.to_ansi(), "");
     }

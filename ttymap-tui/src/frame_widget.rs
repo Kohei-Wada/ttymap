@@ -77,6 +77,7 @@ mod tests {
             center: ttymap_engine::geo::LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
             view3d: None,
+            credits: None,
         };
         let area = Rect::new(0, 0, 2, 1);
         let mut buf = Buffer::empty(area);

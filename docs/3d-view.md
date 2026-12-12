@@ -82,6 +82,65 @@ roads, rails, water and parks use the names they use on the flat map
 `building_tall` (see [configuration.md](configuration.md)). Both styles,
 `dark` and `bright`, apply.
 
+## Terrain
+
+The ground stands at its real elevation (on by default; `ttymap.opt.render.terrain
+= false` turns it off, see [configuration.md](configuration.md#terrain)). A spike
+compared contour lines, depth profiles and slope shading live; slope shading
+shipped:
+
+- Each tile's ground is a 32×32 grid raised from AWS Terrain Tiles (Terrarium
+  PNG, read at the tile's zoom − 3, so one cell is one DEM pixel), rasterized at
+  braille-dot resolution into a terrain depth buffer. Buildings, roads, rivers
+  and labels stand on it and hide behind ridges; water lies level at its shore's
+  mean height; parks and woods keep their dots, read from a land-cover mask per
+  tile.
+- Slopes turned away from a north-west light get sparse dots, colored by
+  elevation from `terrain_low` up to `terrain_snow` at 3500 m (lit snow gets dots
+  too). Big ridges, where the depth jumps by 15% over 16 dots or more, get a
+  `terrain_ridge` outline. Colors come from the palette.
+- **Quiet in cities.** The dots and outlines are kept by a factor from the relief
+  in sight (highest minus lowest ground on the visible tiles) and the camera's
+  distance. Close up (camera under 6 km, where buildings stand) the dots start
+  at 900 m of relief and are all there at 1800 m; from 20 km out, at 250 m and
+  800 m. The factor drops whole braille cells in an ordered pattern; under 0.5
+  no ridge is outlined. Measured: Kobe z14 (800 m, 5.3 km) and San Francisco
+  z14 (270 m, 5.1 km) get none, Kobe z13 (900 m, 10.6 km) a tenth, Fuji,
+  the Matterhorn and the Grand Canyon all.
+- The camera turns around the elevation near the center averaged over about a
+  tile (Gaussian), so a pan glides over bumps instead of bobbing.
+- Tiles whose elevation is not in yet lie flat at that height until it arrives.
+  DEM tiles are cached on disk under `terrarium/` inside the tile cache budget.
+
+### Terrain data and attribution
+
+Elevation is [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/),
+made by Mapzen. While terrain is drawn, the attribution line adds
+"Terrain © Mapzen, USGS and others" (the frame's `credits`, appended by the
+`attribution` plugin). The sources it stands for, as
+[tilezen/joerd](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
+requires them:
+
+- Mapzen
+- ArcticDEM terrain data DEM(s) were created from DigitalGlobe, Inc., imagery and
+  funded under National Science Foundation awards 1043681, 1559691, and 1542736;
+- Australia terrain data © Commonwealth of Australia (Geoscience Australia) 2017;
+- Austria terrain data © offene Daten Österreichs – Digitales Geländemodell (DGM)
+  Österreich;
+- Canada terrain data contains information licensed under the Open Government
+  Licence – Canada;
+- Europe terrain data produced using Copernicus data and information funded by the
+  European Union - EU-DEM layers;
+- Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration
+- Mexico terrain data source: INEGI, Continental relief, 2016;
+- New Zealand terrain data Copyright 2011 Crown copyright (c) Land Information New
+  Zealand and the New Zealand Government (All rights reserved);
+- Norway terrain data © Kartverket;
+- United Kingdom terrain data © Environment Agency copyright and/or database right
+  2015. All rights reserved;
+- United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data
+  courtesy of the U.S. Geological Survey.
+
 ## Design
 
 - 3D reads the OpenMapTiles schema only (`building` with `render_height` and
@@ -111,13 +170,15 @@ roads, rails, water and parks use the names they use on the flat map
 - Plugin markers, lines and windows that follow the 3D view (drawing at
   altitude, `cursor` and `project` in 3D). The camera itself is readable and
   settable from Lua; drawing in 3D is the next step (#494).
-- Terrain (hills, mountains): it needs elevation data ttymap does not have.
 
 ## Testing
 
+- With terrain off the 3D view is the same as before terrain: the golden
+  frames are drawn without it and did not change.
 - Unit tests for the camera (projection of known points, near-plane clipping,
   heading and pitch clamping, the pitch conversion), the easing, scene
-  extraction from a fixture tile, and the depth test.
+  extraction from a fixture tile, the depth test, and the terrain (Terrarium
+  decoding, the grid, the pivot, the quiet factor, the colors).
 - Golden 3D frames (`view3d/golden_tests.rs`) from fixture tiles, among them
   an OpenFreeMap z14 tile of Shinjuku (attribution in
   `ttymap-engine/tests/fixtures/`), so a change in the look shows up in

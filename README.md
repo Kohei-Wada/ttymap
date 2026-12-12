@@ -105,6 +105,8 @@ Work and plugin candidates are tracked in [GitHub issues](https://github.com/Koh
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, served by [OpenFreeMap](https://openfreemap.org) (OpenMapTiles schema); the attribution is always shown on the map.
 
+Terrain in the 3D view comes from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen; USGS 3DEP, SRTM and GMTED2010, NOAA ETOPO1, Copernicus EU-DEM, Geoscience Australia, Kartverket and others). The full list of sources is in [docs/3d-view.md](docs/3d-view.md#terrain-data-and-attribution); while terrain is drawn, the attribution line credits it.
+
 OpenFreeMap tiles carry maritime boundaries only from z4. For the world view (z0–z3) ttymap draws a maritime overlay built from those same OSM lines by [`scripts/gen-maritime.py`](scripts/gen-maritime.py). It is not bundled: it is fetched on first use from the [`data-maritime-1`](https://github.com/Kohei-Wada/ttymap/releases/tag/data-maritime-1) release (about 90 KB, SHA-256 pinned) and cached next to the tile cache. Like all OSM data it is licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/); the OpenStreetMap attribution on the map covers its display.
 
 ## License

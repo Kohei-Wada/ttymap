@@ -644,6 +644,7 @@ mod tests {
             center: app.map_state.center(),
             zoom: 3.0,
             view3d: None,
+            credits: None,
         });
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();

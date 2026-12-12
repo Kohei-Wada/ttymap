@@ -274,7 +274,8 @@ fn walk(dir: &Path, out: &mut Vec<(PathBuf, u64, SystemTime)>) {
 }
 
 /// Delete stale temp files, then the least-recently-used tiles until
-/// the `.pbf` files of all sources under the cache `root` total at
+/// the `.pbf` files of all sources and the terrain tiles under the
+/// cache `root` total at
 /// most 90% of `max_bytes` (headroom so the next check isn't due right
 /// away). Other directories under `root` are not touched. Returns the
 /// number of tiles and bytes deleted.
@@ -283,6 +284,7 @@ pub fn evict(root: &Path, max_bytes: u64) -> (usize, u64) {
     for source in TileSource::ALL {
         walk(&root.join(source.name()), &mut files);
     }
+    walk(&root.join(crate::map::terrain::source::DIR), &mut files);
     let now = SystemTime::now();
     let mut tiles = Vec::new();
     for (path, len, mtime) in files {
@@ -462,6 +464,18 @@ mod tests {
             root.0.join("lua-http/x.pbf").exists(),
             "non-tile dirs are left alone"
         );
+    }
+
+    #[test]
+    fn evict_counts_terrain_tiles_toward_the_budget() {
+        let root = TempDir::new("disk-evict-terrain");
+        let hour = Duration::from_secs(3600);
+        plant(&root.0.join("terrarium/10/0-0.pbf"), 1000, hour * 3);
+        plant(&root.0.join("openfreemap/b1/14/0-0.pbf"), 1000, hour);
+
+        assert_eq!(evict(&root.0, 1500), (1, 1000));
+        assert!(!root.0.join("terrarium/10/0-0.pbf").exists());
+        assert!(root.0.join("openfreemap/b1/14/0-0.pbf").exists());
     }
 
     #[test]

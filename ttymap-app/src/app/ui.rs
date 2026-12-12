@@ -168,10 +168,20 @@ pub(crate) mod tests {
 
     /// `startup` runs as a `-c` chunk after the test init.lua.
     fn screen_with(compositor: &Compositor, show_ui: bool, startup: Option<&str>) -> Vec<String> {
+        screen_of(compositor, show_ui, startup, None)
+    }
+
+    fn screen_of(
+        compositor: &Compositor,
+        show_ui: bool,
+        startup: Option<&str>,
+        credits: Option<&str>,
+    ) -> Vec<String> {
         use_test_runtime();
         let (w, h) = (80, 24);
         let (lua, ..) =
             ttymap_lua::build_subsystem(ttymap_config::Config::default(), startup).expect("build");
+        lua.handle.set_attribution(Some("© OSM".to_string()));
         let frame = MapFrame {
             cells: vec![
                 MapCell {
@@ -186,6 +196,7 @@ pub(crate) mod tests {
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
             view3d: None,
+            credits: credits.map(str::to_string),
         };
         let theme = UiTheme::from_palette(&DARK);
         let ctx = Context {
@@ -235,6 +246,22 @@ pub(crate) mod tests {
                 .iter()
                 .any(|r| r.contains("Toggle help"))
         );
+    }
+
+    #[test]
+    fn attribution_adds_the_frames_credits() {
+        let mut c = Compositor::new();
+        c.push(Box::new(Base));
+        let plugin = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../runtime/lua/plugin/attribution.lua"
+        );
+        let startup = format!("dofile({plugin:?})");
+        let line = |credits| screen_of(&c, true, Some(&startup), credits)[22].clone();
+        assert!(line(None).contains("© OSM"), "{}", line(None));
+        assert!(!line(None).contains("Terrain"), "{}", line(None));
+        let with = line(Some("Terrain © X"));
+        assert!(with.contains("© OSM · Terrain © X"), "{with}");
     }
 
     #[test]

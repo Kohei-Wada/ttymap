@@ -83,7 +83,8 @@ pub fn build(
     // Each source gets its own directory so tiles of different
     // schemas never mix.
     let source = config.tile.source;
-    let budget = cache_dir.filter(|_| config.cache.tiles).map(|root| {
+    let cache_root = cache_dir.filter(|_| config.cache.tiles);
+    let budget = cache_root.map(|root| {
         let budget = disk::DiskBudget::new(
             root.to_path_buf(),
             (config.cache.disk_mb as u64).saturating_mul(1 << 20),
@@ -119,7 +120,7 @@ pub fn build(
     let (lane, undelivered): (Box<dyn TileFetchLane>, _) = match tile_dir.clone() {
         Some(dir) => {
             let lane = FetchLane::new(
-                DiskCachedFetcher::new(http, dir, budget),
+                DiskCachedFetcher::new(http, dir, budget.clone()),
                 HTTP_WORKERS,
                 bytes_tx.clone(),
             );
@@ -136,7 +137,7 @@ pub fn build(
     let (wake_tx, wake_rx) = crossbeam_channel::bounded::<()>(1);
     let (decoded_rx, _decoder_handle) = decoder::spawn_decoder_with_wake(bytes_rx, wake_tx.clone());
     let maritime = (source == TileSource::OpenFreeMap)
-        .then(|| maritime::Maritime::new(cache_dir.clone(), wake_tx));
+        .then(|| maritime::Maritime::new(cache_dir.clone(), wake_tx.clone()));
 
     // The render-thread fast path: on a memory miss the cache reads
     // and decodes the file synchronously, putting the tile into the
@@ -144,6 +145,20 @@ pub fn build(
     // hit responsiveness; HTTP fetches still flow through the slow
     // lane below.
     let disk_fast_path = tile_dir.map(|dir| DiskFastPath { dir });
+    // Elevation for the 3D view's terrain; nothing is fetched until a
+    // 3D frame asks for it.
+    let dem = if config.render.terrain {
+        use crate::map::terrain::source::{DIR, DemCache};
+        match DemCache::new(cache_root.map(|root| root.join(DIR)), budget, wake_tx) {
+            Ok(dem) => Some(dem),
+            Err(e) => {
+                log::warn!("terrain: no elevation client: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     Ok((
         TileCache::new(
@@ -154,7 +169,8 @@ pub fn build(
             disk_fast_path,
         )
         .with_undelivered(undelivered)
-        .with_maritime(maritime),
+        .with_maritime(maritime)
+        .with_dem(dem),
         wake_rx,
     ))
 }

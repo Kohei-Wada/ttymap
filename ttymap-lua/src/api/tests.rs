@@ -286,6 +286,7 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
             view3d: None,
+            credits: None,
         });
     }
 

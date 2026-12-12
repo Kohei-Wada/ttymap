@@ -26,6 +26,7 @@ use super::disk::{self, TileDir};
 use super::fetch::{TileFetchLane, TilePriority, Undelivered};
 use super::key::TileKey;
 use super::maritime::{self, Maritime};
+use crate::map::terrain::source::DemCache;
 
 /// The render-thread fast path for disk-resident tiles. On a
 /// memory miss the cache reads + decodes the file synchronously and
@@ -53,6 +54,7 @@ pub struct TileCache {
     disk_generation: u64,
     maritime: Option<Maritime>,
     maritime_tiles: maritime::Tiles,
+    dem: Option<DemCache>,
 }
 
 impl TileCache {
@@ -91,6 +93,7 @@ impl TileCache {
             disk_fast_path,
             maritime: None,
             maritime_tiles: maritime::Tiles::new(),
+            dem: None,
         }
     }
 
@@ -105,6 +108,20 @@ impl TileCache {
     pub fn with_maritime(mut self, maritime: Option<Maritime>) -> Self {
         self.maritime = maritime;
         self
+    }
+
+    pub fn with_dem(mut self, dem: Option<DemCache>) -> Self {
+        self.dem = dem;
+        self
+    }
+
+    pub fn dem_mut(&mut self) -> Option<&mut DemCache> {
+        self.dem.as_mut()
+    }
+
+    /// Whether the 3D view draws terrain.
+    pub fn has_dem(&self) -> bool {
+        self.dem.is_some()
     }
 
     /// Load the maritime overlay if this source has one. Tiles read
@@ -155,7 +172,9 @@ impl TileCache {
     /// fetched tile has been drained by [`Self::poll_completed`] —
     /// there will be no more tile arrivals without a new request.
     pub fn is_fetch_idle(&self) -> bool {
-        self.client.is_idle() && !self.maritime.as_ref().is_some_and(Maritime::is_loading)
+        self.client.is_idle()
+            && !self.maritime.as_ref().is_some_and(Maritime::is_loading)
+            && self.dem.as_ref().is_none_or(DemCache::is_idle)
     }
 
     /// Active tile backend's attribution string (typically
@@ -200,6 +219,9 @@ impl TileCache {
         if let Some(tiles) = self.maritime.as_ref().and_then(Maritime::take) {
             self.maritime_tiles = tiles;
             any_new = true;
+        }
+        if let Some(dem) = &mut self.dem {
+            any_new |= dem.poll();
         }
         while let Ok((key, decoded)) = self.rx.try_recv() {
             if let Some(u) = &self.undelivered {

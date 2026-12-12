@@ -2,6 +2,7 @@
 //! lines drawn over them, and both turned into braille cells.
 
 use super::look::BAYER;
+use super::terrain::{self, Corner, Cover};
 use crate::map::render::braille::BRAILLE_MAP;
 use crate::map::render::frame::MapCell;
 
@@ -30,7 +31,23 @@ pub(super) struct Layers {
     rows: Vec<Vec<f32>>,
     /// Rows above the end of the ground.
     pub(super) sky: usize,
+    /// Inverse depth of the terrain, 0 where there is none.
+    ground: Vec<f32>,
+    /// Lighting of the terrain, 0 dark to 255 lit.
+    shade: Vec<u8>,
+    /// Elevation of the terrain in metres.
+    elev: Vec<u16>,
+    /// Land cover under the terrain: 0 none, 1 park, 2 wood.
+    cover: Vec<u8>,
 }
+
+/// How far, in inverse depth, terrain may stand in front of what is
+/// drawn on it before it hides it.
+const SLACK: f32 = 0.006;
+/// The same for water, which lies level on sloping shores.
+const WATER_SLACK: f32 = 0.01;
+/// Order in which braille cells drop the terrain's dots as it quiets.
+const QUIET: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 impl Layers {
     pub(super) fn reset(&mut self, w: usize, h: usize) {
@@ -46,6 +63,245 @@ impl Layers {
         self.id.resize(w * h, 0);
         self.rows.resize_with(h, Vec::new);
         self.sky = 0;
+        self.ground.clear();
+        self.ground.resize(w * h, 0.0);
+        self.shade.clear();
+        self.shade.resize(w * h, 0);
+        self.elev.clear();
+        self.elev.resize(w * h, 0);
+        self.cover.clear();
+        self.cover.resize(w * h, 0);
+    }
+
+    /// Rasterize a terrain triangle, keeping the nearest terrain at each
+    /// dot with its lighting, elevation and land cover.
+    pub(super) fn tri(&mut self, k: [Corner; 3], shade: u8, cover: Option<&Cover>) {
+        let [a, b, c] = k.map(|k| k.p);
+        let x0 = a.0.min(b.0).min(c.0);
+        let x1 = a.0.max(b.0).max(c.0);
+        let y0 = a.1.min(b.1).min(c.1);
+        let y1 = a.1.max(b.1).max(c.1);
+        if x1 < 0.0 || y1 < 0.0 || x0 >= self.w as f32 || y0 >= self.h as f32 {
+            return;
+        }
+        let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+        if area.abs() < 1e-6 {
+            return;
+        }
+        let inv = 1.0 / area;
+        let c0 = (x0 - 0.5).ceil().max(0.0) as usize;
+        let c1 = ((x1 - 0.5).floor() as isize).min(self.w as isize - 1);
+        let r0 = (y0 - 0.5).ceil().max(0.0) as usize;
+        let r1 = ((y1 - 0.5).floor() as isize).min(self.h as isize - 1);
+        if c1 < c0 as isize || r1 < r0 as isize {
+            return;
+        }
+        for r in r0..=r1 as usize {
+            let py = r as f32 + 0.5;
+            for col in c0..=c1 as usize {
+                let px = col as f32 + 0.5;
+                let wa = ((b.0 - px) * (c.1 - py) - (b.1 - py) * (c.0 - px)) * inv;
+                let wb = ((c.0 - px) * (a.1 - py) - (c.1 - py) * (a.0 - px)) * inv;
+                let wc = 1.0 - wa - wb;
+                if wa < -1e-4 || wb < -1e-4 || wc < -1e-4 {
+                    continue;
+                }
+                let near = wa * a.2 + wb * b.2 + wc * c.2;
+                let i = r * self.w + col;
+                if near <= self.ground[i] {
+                    continue;
+                }
+                self.ground[i] = near;
+                self.near[i] = near;
+                self.shade[i] = shade;
+                let metres = wa * k[0].metres + wb * k[1].metres + wc * k[2].metres;
+                self.elev[i] = metres.clamp(0.0, 65535.0) as u16;
+                self.cover[i] = cover.map_or(0, |cover| {
+                    // Perspective-correct: weigh by inverse depth.
+                    let (pa, pb, pc) = (wa * a.2 / near, wb * b.2 / near, wc * c.2 / near);
+                    cover.at([
+                        pa * k[0].uv[0] + pb * k[1].uv[0] + pc * k[2].uv[0],
+                        pa * k[0].uv[1] + pb * k[1].uv[1] + pc * k[2].uv[1],
+                    ])
+                });
+            }
+        }
+    }
+
+    /// A line on the terrain, hidden where the terrain stands in front.
+    pub(super) fn terrain_line(&mut self, a: (f32, f32, f32), b: (f32, f32, f32), color: u8) {
+        let mut line = std::mem::take(&mut self.line);
+        let ground = &self.ground;
+        self.walk((a.0, a.1), (b.0, b.1), |i, t| {
+            let near = a.2 + (b.2 - a.2) * t;
+            if near >= ground[i] * (1.0 - SLACK) {
+                line[i] = color;
+            }
+        });
+        self.line = line;
+    }
+
+    /// Outline the terrain where it hides farther terrain or the sky,
+    /// keeping only outlines of at least `min_len` connected dots.
+    pub(super) fn silhouettes(&mut self, color: u8, jump: f32, min_len: usize) {
+        let w = self.w;
+        let mut edge = vec![false; w * self.h];
+        for r in 1..self.h {
+            for x in 1..w.saturating_sub(1) {
+                let i = r * w + x;
+                let g = self.ground[i];
+                if g == 0.0 {
+                    continue;
+                }
+                let far = g * (1.0 - jump);
+                if self.ground[i - w] < far || self.ground[i - 1] < far || self.ground[i + 1] < far
+                {
+                    edge[i] = true;
+                }
+            }
+        }
+        if min_len <= 1 {
+            for (i, &e) in edge.iter().enumerate() {
+                if e {
+                    self.line[i] = color;
+                }
+            }
+            return;
+        }
+        let mut seen = vec![false; edge.len()];
+        let (mut part, mut stack) = (Vec::new(), Vec::new());
+        for start in 0..edge.len() {
+            if !edge[start] || seen[start] {
+                continue;
+            }
+            part.clear();
+            seen[start] = true;
+            stack.push(start);
+            while let Some(i) = stack.pop() {
+                part.push(i);
+                let (r, x) = ((i / w) as isize, (i % w) as isize);
+                for dr in -1..=1 {
+                    for dx in -1..=1 {
+                        let (rr, xx) = (r + dr, x + dx);
+                        if rr < 0 || xx < 0 || rr >= self.h as isize || xx >= w as isize {
+                            continue;
+                        }
+                        let j = rr as usize * w + xx as usize;
+                        if edge[j] && !seen[j] {
+                            seen[j] = true;
+                            stack.push(j);
+                        }
+                    }
+                }
+            }
+            if part.len() >= min_len {
+                for &i in &part {
+                    self.line[i] = color;
+                }
+            }
+        }
+    }
+
+    /// Dither the terrain by its lighting: slopes turned away from the
+    /// light get dots colored by elevation. `quiet` (0 to 1) is the share
+    /// of braille cells that keep their dots.
+    pub(super) fn shade_dots(&mut self, colors: &terrain::Colors, quiet: f32) {
+        for i in 0..self.ground.len() {
+            if self.ground[i] == 0.0 {
+                continue;
+            }
+            let (row, col) = (i / self.w / 4, i % self.w / 2);
+            if f32::from(QUIET[row % 4][col % 4]) >= quiet * 16.0 {
+                continue;
+            }
+            let d = terrain::dots(self.shade[i], self.elev[i]);
+            if d > 0 {
+                self.face[i] = colors.at(self.elev[i]);
+                self.dens[i] = d;
+            }
+        }
+    }
+
+    /// Scatter dots over parks and woods on the terrain, as the flat
+    /// ground does.
+    pub(super) fn stipple_cover(&mut self, green: u8, wood: u8) {
+        for r in 0..self.h {
+            let step = [2, 0, 4, 0][r % 4];
+            if step == 0 {
+                continue;
+            }
+            for x in (0..self.w).filter(|x| (x + step / 2) % 4 == 0) {
+                let i = r * self.w + x;
+                match self.cover[i] {
+                    1 => self.line[i] = green,
+                    2 => self.line[i] = wood,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Fill rings lying on a horizontal plane (inverse depth `plane`)
+    /// where the terrain does not hide them.
+    pub(super) fn fill_on_terrain(
+        &mut self,
+        rings: &[Vec<(f32, f32)>],
+        plane: [f32; 3],
+        color: u8,
+        dens: u8,
+    ) {
+        let [a, b, c] = plane;
+        let mut spans = Vec::new();
+        self.spans(rings, &mut spans);
+        for (r, x0, x1) in spans {
+            let mut near = a * (x0 as f32 + 0.5) + b * (r as f32 + 0.5) + c;
+            for i in r * self.w + x0..r * self.w + x1 {
+                let g = self.ground[i];
+                if g > 0.0 && near >= g * (1.0 - WATER_SLACK) {
+                    self.face[i] = color;
+                    self.line[i] = 0;
+                    self.dens[i] = dens;
+                }
+                near += a;
+            }
+        }
+    }
+
+    fn spans(&mut self, rings: &[Vec<(f32, f32)>], out: &mut Vec<(usize, usize, usize)>) {
+        let (mut top, mut bottom) = (self.h, 0);
+        for ring in rings {
+            let Some(&last) = ring.last() else {
+                continue;
+            };
+            let mut prev = last;
+            for &(x1, y1) in ring {
+                let (x0, y0) = std::mem::replace(&mut prev, (x1, y1));
+                let r0 = (y0.min(y1) - 0.5).ceil().max(0.0) as usize;
+                let r1 = ((y0.max(y1) - 0.5).ceil().max(0.0) as usize).min(self.h);
+                if r0 >= r1 {
+                    continue;
+                }
+                let slope = (x1 - x0) / (y1 - y0);
+                for (r, xs) in self.rows[r0..r1].iter_mut().enumerate() {
+                    xs.push(x0 + ((r0 + r) as f32 + 0.5 - y0) * slope);
+                }
+                top = top.min(r0);
+                bottom = bottom.max(r1);
+            }
+        }
+        for r in top..bottom {
+            let mut xs = std::mem::take(&mut self.rows[r]);
+            xs.sort_unstable_by(f32::total_cmp);
+            for &[left, right] in xs.as_chunks::<2>().0 {
+                let x0 = (left - 0.5).ceil().max(0.0) as usize;
+                let x1 = ((right - 0.5).ceil().max(0.0) as usize).min(self.w);
+                if x0 < x1 {
+                    out.push((r, x0, x1));
+                }
+            }
+            xs.clear();
+            self.rows[r] = xs;
+        }
     }
 
     /// Fill rings by the even-odd rule. `plane` gives the inverse depth

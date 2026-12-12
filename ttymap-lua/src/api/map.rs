@@ -266,6 +266,13 @@ where
         "show_ui",
         scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().show_ui()))?,
     )?;
+    // `map:credits() -> string | nil` — credit for data in this frame
+    // besides the map tiles (the 3D terrain), for the attribution line.
+    table.set(
+        "credits",
+        scope
+            .create_function(|_, _: mlua::Table| Ok(cell.borrow().credits().map(str::to_string)))?,
+    )?;
     // `map:cursor() -> lon, lat | nil, nil` — returns two values so
     // a plugin can `local lon, lat = map:cursor() if lon then ... end`
     // without unwrapping a tuple. `Option<(f64,f64)>` doesn't satisfy
@@ -509,6 +516,7 @@ mod tests {
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
             view3d: None,
+            credits: None,
         };
         let theme = UiTheme::from_palette(&DARK);
         (buf, area, frame, theme)
