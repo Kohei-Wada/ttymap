@@ -204,6 +204,27 @@ impl<'a> MapApi<'a> {
         self.map_area.width
     }
 
+    /// Height of the visible map area in terminal cells.
+    pub fn area_height(&self) -> u16 {
+        self.map_area.height
+    }
+
+    /// Metres of ground one terminal cell spans across the screen at
+    /// the map center of the rendered snapshot, flat or 3D.
+    pub fn meters_per_cell(&self) -> f64 {
+        ttymap_engine::map::camera::meters_per_cell(
+            self.frame_center.lat,
+            self.frame_zoom,
+            self.frame_view3d,
+        )
+    }
+
+    /// Columns the widest `bottom-left` text on the last row takes so
+    /// far this frame, so right-side text there can yield to it.
+    pub fn bottom_left_cols(&self) -> u16 {
+        self.bottom_left_cols
+    }
+
     /// Rows from the top of the map down to the lowest `top-right`
     /// text drawn so far, so windows can start below it.
     pub fn top_right_rows(&self) -> u16 {
@@ -415,17 +436,6 @@ impl<'a> MapApi<'a> {
         self.front
     }
 
-    /// Draw `hint` at the right of the map's last row, unless it
-    /// would run into the `bottom-left` text there.
-    pub fn draw_hint(&mut self, hint: &str) {
-        let used = usize::from(self.bottom_left_cols) + usize::from(self.bottom_left_cols > 0);
-        if used + hint.width() > usize::from(self.map_area.width) {
-            return;
-        }
-        let fg = self.theme.muted_color;
-        self.text_anchored(Anchor::BottomRight, 0, hint, fg);
-    }
-
     fn note_anchored(&mut self, anchor: Anchor, rows_in: u16, text: &str) {
         if anchor == Anchor::TopRight && !text.is_empty() && rows_in < self.map_area.height {
             self.top_right_rows = self.top_right_rows.max(rows_in + 1);
@@ -559,6 +569,7 @@ mod tests {
             (StyleKind::Link, p.accent_alt),
             (StyleKind::Selected, p.focus),
             (StyleKind::Road, p.road_motorway),
+            (StyleKind::North, p.north),
             (StyleKind::Body, p.fg),
         ] {
             assert_eq!(api.style_color_xterm(kind), expected, "{kind:?}");
@@ -699,19 +710,39 @@ mod tests {
     }
 
     #[test]
-    fn hint_yields_to_bottom_left_text() {
+    fn bottom_left_cols_counts_the_last_row() {
+        let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        api.text_anchored(Anchor::BottomLeft, 1, "above the last row", Color::Reset);
+        api.text_anchored(Anchor::BottomRight, 0, "right", Color::Reset);
+        assert_eq!(api.bottom_left_cols(), 0);
         api.text_anchored(Anchor::BottomLeft, 0, "© OSM", Color::Reset);
-        api.draw_hint("? help");
-        assert!(text_at_row(&buf, area, 4).ends_with("? help"));
+        api.text_anchored(Anchor::BottomLeft, 0, "東京", Color::Reset);
+        assert_eq!(api.bottom_left_cols(), 5);
+    }
 
-        let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        api.text_anchored(Anchor::BottomLeft, 0, "© OpenStreetMap", Color::Reset);
-        api.draw_hint("? help");
-        assert!(!text_at_row(&buf, area, 4).contains("help"));
+    #[test]
+    fn meters_per_cell_follows_the_frames_camera() {
+        let (mut buf, area, mut frame, theme) = fixture(20, 5);
+        frame.center = LonLat {
+            lon: 13.4,
+            lat: 52.5,
+        };
+        frame.zoom = 12.5;
+        let flat = ttymap_engine::map::camera::meters_per_cell(52.5, 12.5, None);
+        let mut sink = Overlays::default();
+        let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        assert_eq!(api.meters_per_cell(), flat);
+        let view = View3d {
+            heading: 40.0,
+            pitch: 20.0,
+        };
+        frame.view3d = Some(view);
+        let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let tilted = ttymap_engine::map::camera::meters_per_cell(52.5, 12.5, Some(view));
+        assert_eq!(api.meters_per_cell(), tilted);
+        assert!(tilted > flat);
     }
 
     #[test]

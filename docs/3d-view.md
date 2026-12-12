@@ -61,8 +61,9 @@ boundary.
   buildings and labels, and dropped behind the camera, past the far end of
   the ground or off screen. `cursor` and `project` return nil;
   `text_anchored` draws as on the flat map. A plugin can tell from
-  `map:camera().mode == "3d"`. The scale bar hides itself in 3D (the scale
-  changes with depth) and info shows `cursor: unknown`. Windows and
+  `map:camera().mode == "3d"`. The scale bar shows the scale at the
+  pivot, the screen's center (`map:meters_per_cell()`; it changes with
+  depth), and info shows `cursor: unknown`. Windows and
   notifications are unchanged.
 - **Small terminals**: no panic or hang at any size down to 20x5, at any
   zoom, heading or pitch.

@@ -69,9 +69,6 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         // against the live MapApi. This is the only per-frame
         // map-paint hook for plugins.
         lua.tick(&mut api);
-        if show_ui && let Some(hint) = lua.frame_hint() {
-            api.draw_hint(&hint);
-        }
         api
     } else {
         // Notifications must show while the map is still loading.
@@ -235,26 +232,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn last_row_shows_the_frame_hint() {
-        let mut c = Compositor::new();
-        c.push(Box::new(Base));
-        c.push(Box::new(Card));
-        let set = Some(r#"ttymap.api.frame.set_hint("? Toggle help")"#);
-        let bottom = screen_with(&c, true, set)[23].clone();
-        assert!(bottom.starts_with("...."), "{bottom}");
-        assert!(bottom.ends_with(".? Toggle help"), "{bottom}");
-
-        let cleared = Some(r#"ttymap.api.frame.set_hint("x"); ttymap.api.frame.set_hint(nil)"#);
-        let none = screen_with(&c, true, cleared)[23].clone();
-        assert_eq!(none, ".".repeat(80));
-        assert!(
-            !screen_with(&c, false, set)
-                .iter()
-                .any(|r| r.contains("Toggle help"))
-        );
-    }
-
-    #[test]
     fn attribution_adds_the_frames_credits() {
         let mut c = Compositor::new();
         c.push(Box::new(Base));
@@ -289,7 +266,7 @@ pub(crate) mod tests {
         c.push(Box::new(Base));
         let rows = render(&lua.handle, &c, true, None);
         assert!(
-            rows[H as usize - 5].ends_with("│ Engine died │"),
+            rows[H as usize - 11].ends_with("│ Engine died │"),
             "{rows:#?}"
         );
         assert!(

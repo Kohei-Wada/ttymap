@@ -11,7 +11,7 @@ ttymap.opt.map.lon            = 139.7595
 ttymap.opt.map.zoom           = 10
 ttymap.opt.render.style       = "bright"   -- "dark" | "bright"
 ttymap.opt.render.language    = "ja"
-ttymap.opt.runtime.show_ui    = false      -- hide bundled info/scale/attribution/hint chrome
+ttymap.opt.runtime.show_ui    = false      -- hide bundled info/scale/compass/attribution chrome
 
 -- Per-plugin endpoint overrides live in their own Lua libs, not on
 -- `ttymap.opt.*`. e.g. point the bundled `here` plugin at a private
@@ -30,7 +30,7 @@ local heavy = os.getenv("TTYMAP_HEAVY") ~= nil
 ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 ```
 
-Your `init.lua` runs after the ten plugins shipped with ttymap
+Your `init.lua` runs after the eleven plugins shipped with ttymap
 (`runtime/init.lua` lists them) and before the 12 that ttymap fetches.
 See [Choosing plugins](#choosing-plugins) for leaving some of the 12 out.
 
@@ -147,6 +147,7 @@ The 3D view draws no borders, tunnels, or names of shops and roads, so
 | `focus` | the focused border, the selected row |
 | `accent` | country names, markers; in the bright style also highlights in windows |
 | `accent_alt` | a second color for markers; in the bright style also highlights in windows |
+| `north` | the compass needle and its N |
 | `water` | sea and lakes |
 | `river` | rivers, canals |
 | `park` | parks, nature reserves |

@@ -15,7 +15,7 @@ cargo run -- --lat 35.68 --lon 139.76 --zoom 10  # custom location
 cargo run -- --style bright                        # alternate style
 cargo run -- -c 'ttymap.map:set_camera{ mode = "3d" }'  # run Lua after init.lua
 cargo run -- --log                                 # debug log to $XDG_STATE_HOME/ttymap/ttymap.log
-cargo run -- --no-ui                               # map without readouts, scale bar, attribution, hint
+cargo run -- --no-ui                               # map without readouts, scale bar, compass, attribution
 cargo run -- --listen                              # JSON UserCommands on a Unix socket (control.rs)
 cargo run -- snap --lat 35.68 --lon 139.76 --zoom 15 --3d 0,55  # headless frame to ANSI; --3d HEADING,PITCH
 cargo test               # run all tests
@@ -197,7 +197,7 @@ ttymap-app/                   (composition root + binary; ratatui + crossterm sh
                               Init → Ready → Shutdown round-trip
   tests/startup_lua.rs        `-c <LUA>` startup chunk end to end
 
-runtime/                      bundled Lua libs + init.lua + the 10 shipped plugins
+runtime/                      bundled Lua libs + init.lua + the 11 shipped plugins
                               (workspace root, shared by ttymap-lua and
                               ttymap-cli's snap path)
 

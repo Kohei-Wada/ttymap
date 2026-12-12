@@ -59,7 +59,7 @@ ttymap.opt.tile.source = "openfreemap" -- OpenFreeMap (weekly OSM builds), the o
 ------------------------------------------------------------
 ttymap.opt.runtime.poll_timeout_ms   = 50   -- Main loop wake interval (20 Hz).
 ttymap.opt.runtime.overlay_redraw_ms = 100  -- Min interval between overlay-driven redraws (10 Hz).
-ttymap.opt.runtime.show_ui           = true -- Show border + bundled info/scale/attribution chrome.
+ttymap.opt.runtime.show_ui           = true -- Show border + bundled info/scale/compass/attribution chrome.
 ttymap.opt.runtime.window_width      = 40   -- Width of a left or right window, in columns.
 
 ------------------------------------------------------------
@@ -110,8 +110,9 @@ require("ttymap.notify").setup()
 -- is just a `.lua` file's worth of `register_*` calls.
 ------------------------------------------------------------
 require "plugin.info"
+require "plugin.attribution" -- before scalebar, which yields to it
 require "plugin.scalebar"
-require "plugin.attribution"
+require "plugin.compass"
 require "plugin.help"
 
 require "plugin.bookmark"
