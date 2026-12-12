@@ -58,7 +58,7 @@ pub enum MapAction {
     Jump(LonLat),
     /// Set zoom directly (clamped to the map's `[min_zoom, max_zoom]`).
     /// Produced by `ttymap.map:zoom(level)` from Lua. Programmatic-only
-    /// — not bound from `[keymap]` — so it lives outside `all_listed`.
+    /// — not bound by `ttymap.keymap` — so it lives outside `all_listed`.
     SetZoom(f64),
     /// Composite recenter + zoom in one dispatch. Produced by
     /// `ttymap.map:fly_to(lon, lat, zoom)`. Saves a round-trip vs.
@@ -131,9 +131,9 @@ impl MapAction {
         ]
     }
 
-    /// Stable, snake_case name used as the TOML key in `[keymap]`
-    /// (e.g. `pan_left = ["h", "Left"]`). Mouse-only variants and
-    /// `Jump` return `""` since they cannot be rebound from config.
+    /// Stable, snake_case name `ttymap.keymap.set` takes (e.g.
+    /// `ttymap.keymap.set("pan_left", { "h", "Left" })`). Mouse-only
+    /// variants and `Jump` return `""` since they cannot be rebound.
     /// Exhaustive so adding a variant is a compile error.
     pub fn config_name(&self) -> &'static str {
         match self {
@@ -165,7 +165,7 @@ impl MapAction {
         }
     }
 
-    /// Reverse of [`config_name`]: resolve a TOML key back to its
+    /// Reverse of [`config_name`]: resolve a keymap name back to its
     /// `MapAction`. Only listed (rebindable) variants match; unknown
     /// names yield `None`.
     pub fn from_config_name(name: &str) -> Option<MapAction> {

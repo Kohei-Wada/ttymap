@@ -1,4 +1,5 @@
--- ttymap.here — config holder for the bundled `here` plugin.
+-- ttymap.here — config holder for the geoip lookup in `ttymap.location`
+-- (used by the `here` plugin, info and others).
 --
 -- nvim-style Lua-side seam: this module returns one cached table;
 -- the plugin requires the same table on activation, so init.lua

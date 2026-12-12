@@ -20,9 +20,9 @@
 //!    in at compile time and naturally doesn't exist, so it gets
 //!    filtered out and the next layer wins.
 //! 3. `$XDG_CONFIG_HOME/ttymap` (default `~/.config/ttymap`) —
-//!    user-edited overrides. Drop a `lua/wiki.lua` here to shadow
-//!    the bundled `wiki.lua`; this is also where `init.lua` lives
-//!    for app config.
+//!    user-edited overrides. Drop a `lua/plugin/info.lua` here to
+//!    shadow the bundled `info.lua`; this is also where `init.lua`
+//!    lives for app config.
 //! 4. `$XDG_DATA_HOME/ttymap` (default `~/.local/share/ttymap`) —
 //!    bundled scripts placed by `make install`.
 //! 5. `/usr/local/share/ttymap`, then `/usr/share/ttymap` — the
@@ -31,10 +31,8 @@
 //!    packaged copy, and absent on a machine that has never
 //!    installed one.
 //!
-//! The Vec model is the foundation; `register_builtin_plugins` /
-//! `install_builtin_searcher` walk it in order. PR1 wires the search
-//! semantics; PR2 will add stem-dedup so a user-tier `wiki.lua`
-//! registers as the only `wiki`.
+//! `install_builtin_searcher` and the `package.path` entries walk the
+//! list in order, so the first layer that has a module wins.
 //!
 //! `cargo install` is intentionally not supported as a standalone
 //! install path — the binary alone fails fast (with a "did you
@@ -72,7 +70,7 @@ impl std::fmt::Display for RuntimePathError {
 
 /// Walk the layered resolution order and return every layer that
 /// exists and has a `lua/` subdir. Order matches the module top
-/// (env > user > bundled > dev). On full miss, returns the candidate
+/// (env > workspace > config > data > system). On full miss, returns the candidate
 /// list back so the caller can render a "we tried these" failure.
 pub fn resolve_runtime_path(dirs: Option<&AppDirs>) -> Result<Vec<PathBuf>, RuntimePathError> {
     let (found, tried): (Vec<PathBuf>, Vec<PathBuf>) = candidate_layers(dirs)

@@ -47,7 +47,7 @@ pub struct MouseAdapter {
 
 impl MouseAdapter {
     /// Translate a raw mouse event into zero or more `UserCommand`s.
-    /// Every event emits a leading `Ui(CursorMoved)` for the overlay
+    /// Every event emits a leading `CursorMoved` for the overlay
     /// readout; the `resolve` stage appends any additional message
     /// (drag → pan or turn, scroll → zoom). `is_3d` picks what a
     /// right or Ctrl + left drag does.
