@@ -8,13 +8,12 @@
 //! - [`TileFetchLane`] — facade the orchestrator (`TileCache`) sees.
 //!   Exposes `enqueue` / `update_view` / `is_idle` / `attribution`.
 //!   The generic [`lane::FetchLane<F>`] wraps any `TileFetcher` and
-//!   provides this interface for free, so adding a new backend is
-//!   just one [`TileFetcher`] impl.
+//!   provides this interface for free, so a backend is just one
+//!   [`TileFetcher`] impl.
 //!
-//! Today the only backend is [`http::HttpFetcher`] (MVT over HTTP
-//! from a [`crate::map::tile::TileSource`]). When a second backend lands (mbtiles,
-//! pmtiles, local dirs), route selection (from config or from the
-//! file extension of a user-supplied path) lives here.
+//! Vector tiles come from [`http::HttpFetcher`] (MVT over HTTP from a
+//! [`crate::map::tile::TileSource`]); the DEM path in
+//! `crate::map::terrain::source` brings its own [`TileFetcher`].
 
 pub mod disk_cached;
 pub mod http;
@@ -34,12 +33,12 @@ use queue::PriorityFn;
 use crate::map::tile::key::TileKey;
 
 /// Per-backend trait — "given a key, return bytes". Stays minimal so
-/// new backends only deal with their own protocol; the queue,
+/// backends only deal with their own protocol; the queue,
 /// concurrency, dedup, and priority machinery lives in
 /// [`FetchLane`].
 pub trait TileFetcher: Send + Sync {
     /// Fetch the bytes of `key`. Backends are free to do disk-cache
-    /// reads, HTTP, sqlite queries, etc. The returned bytes are
+    /// reads, HTTP, etc. The returned bytes are
     /// forwarded raw to the decoder.
     fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError>;
 
