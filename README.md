@@ -76,7 +76,7 @@ The full key list, CLI flags, headless `ttymap snap` and external control: [docs
 ## Documentation
 
 - **[docs/install.md](docs/install.md)** — install options, packaging, platform support, troubleshooting.
-- **[docs/usage.md](docs/usage.md)** — CLI, keys, headless snapshot, external control socket.
+- **[docs/usage.md](docs/usage.md)** — CLI, keys, headless snapshot, proxy, external control socket.
 - **[docs/plugins.md](docs/plugins.md)** — the 22 bundled plugins.
 - **[docs/configuration.md](docs/configuration.md)** — `init.lua` reference, runtime path resolution, file locations.
 - **[docs/lua-architecture.md](docs/lua-architecture.md)** — plugin authoring guide: `ttymap.api.*` surface, shared libraries (`ttymap.fmt` / `.window` / `.animation` / `.director` / `.location` / `.geo`), [scriptable scenes](docs/lua-architecture.md#scriptable-scenes), plugin shapes, dispatcher semantics.
