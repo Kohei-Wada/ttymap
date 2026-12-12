@@ -290,7 +290,7 @@ callback receives this table. Over a 3D frame (`ttymap.map:is_3d()`)
 `arc` draw nothing; `text_anchored` still draws. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
 else is under them. Colors are `"body"`, `"accent"` (the default),
-`"accent_alt"`, `"muted"`, `"road"` or an xterm-256 index. **All drawing for non-window plugins
+`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`) or an xterm-256 index; window lines take the same names. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
 happens here.**
 
 ## Single shared Lua state
