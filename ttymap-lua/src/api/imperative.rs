@@ -16,8 +16,7 @@
 //! - `ttymap.api.frame.to_ansi() -> string|nil` — return the latest
 //!   `MapFrame` rendered as an ANSI string. Producers (today
 //!   `export.lua`) decide where / how to persist it.
-//! - `ttymap.api.frame.on_tick(fn)` — subscribe a per-frame callback
-//!   (sugar for `ttymap.on_event("tick", fn)`).
+//! - `ttymap.api.frame.on_tick(fn)` — subscribe a per-frame callback.
 //! - `ttymap.api.frame.tick_stats() -> table` — per-subscriber and
 //!   whole-fan-out tick cost.
 //!
@@ -143,14 +142,6 @@ fn build_frame_table(
         })?,
     )?;
 
-    // `on_tick` is a thin sugar for `on_event("tick", fn)` — kept
-    // because the existing plugin set + docs use it everywhere and
-    // it reads more naturally for the per-frame use case. New
-    // event surfaces should use `ttymap.on_event` directly.
-    //
-    // Subscribes against the [`TickRegistry`] (not the typed-event
-    // bus) at call time and returns an [`EventHandle`] whose
-    // `:remove()` drops the subscriber.
     // `tick_stats()` returns the per-frame Lua cost: the whole
     // fan-out plus one entry per `on_tick` subscriber, labelled by
     // where its callback was defined. Durations are milliseconds.
@@ -173,6 +164,9 @@ fn build_frame_table(
         })?,
     )?;
 
+    // `on_tick(fn)` is the only per-frame subscription (`on_event`
+    // carries bus events). It subscribes against the [`TickRegistry`]
+    // and returns an [`EventHandle`] whose `:remove()` drops it.
     let ticks_for_on_tick = ticks;
     frame_api.set(
         "on_tick",

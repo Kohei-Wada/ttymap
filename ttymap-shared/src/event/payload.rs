@@ -50,6 +50,9 @@ pub enum Event {
 }
 
 impl Event {
+    /// Every [`Self::name`], for validating subscriptions.
+    pub const NAMES: &[&str] = &["notify"];
+
     /// Stable Lua-facing name. Same key plugins pass to
     /// `ttymap.on_event(name, fn)`. Bake the spelling here so every
     /// emit site agrees — Lua scripts use bare strings out of
@@ -57,6 +60,23 @@ impl Event {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Notify { .. } => "notify",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_lists_every_variant() {
+        let all = [Event::Notify {
+            message: String::new(),
+            level: Level::Info,
+        }];
+        assert_eq!(all.len(), Event::NAMES.len());
+        for e in all {
+            assert!(Event::NAMES.contains(&e.name()), "{}", e.name());
         }
     }
 }
