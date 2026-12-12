@@ -71,8 +71,14 @@ impl RenderPipeline {
                 view,
                 &self.renderer,
                 overlays,
-                |key, f| {
-                    if let Some(t) = cache.borrow_mut().get_tile(key.z, key.x, key.y) {
+                |key, now, f| {
+                    let mut cache = cache.borrow_mut();
+                    let t = if now {
+                        cache.get_tile(key.z, key.x, key.y)
+                    } else {
+                        cache.want_tile(key)
+                    };
+                    if let Some(t) = t {
                         f(t);
                     }
                 },

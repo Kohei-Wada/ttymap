@@ -10,9 +10,11 @@ use std::sync::Arc;
 
 use super::camera::{Camera, NEAR, Placement};
 use super::scene::{Ground, Scene};
+use crate::map::render::renderer::Renderer;
 use crate::map::terrain::dem::{DemTile, TILE};
 use crate::map::terrain::source::{DemCache, Lookup};
-use crate::map::tile::TileKey;
+use crate::map::tile::decode::DecodedTile;
+use crate::map::tile::{PropertyValue, TileKey};
 use crate::theme::ColorPalette;
 use crate::theme::palette::mix;
 
@@ -42,6 +44,17 @@ const EARTH_R: f32 = 6_371_000.0 / (1.0 - 0.13);
 /// Share of braille cells that keep their dots on far terrain where it
 /// starts and at the horizon.
 const FAR_DOTS: (f32, f32) = (0.8, 0.25);
+/// Zooms between a far terrain tile and the vector tile its water
+/// comes from.
+const FAR_COVER_UP: u32 = 2;
+/// Share of braille cells that keep the far ground's dots where the
+/// fog starts and where it is thickest.
+const FOG_DOTS: (f32, f32) = (1.0, 0.3);
+/// How far toward the sky's color the fog turns what it covers.
+const FOG_TINT: f32 = 0.7;
+/// Share of the way to the horizon from which the top of the ground is
+/// taken for the horizon, not a nearer edge.
+pub(super) const HORIZON_SHARE: f32 = 0.6;
 /// Share of the way to the horizon past which far terrain gets no
 /// outline, so its cut edge does not draw a false skyline.
 const FAR_OUTLINE: f32 = 0.85;
@@ -212,41 +225,55 @@ pub(super) fn pivot(
     (weight > 0.0).then(|| (sum / weight) as f32)
 }
 
-/// Which land cover lies under each of COVER² cells of a tile: 0 none,
-/// 1 park, 2 wood.
+/// Land cover cell: none, park, wood, or water (far ground only).
+pub(super) const PARK: u8 = 1;
+pub(super) const WOOD: u8 = 2;
+pub(super) const WATER: u8 = 3;
+/// What a far tile without its water mask yet lies on.
+pub(super) const UNKNOWN: u8 = u8::MAX;
+
+/// Which land cover lies under each of COVER² cells of a tile.
 pub(super) struct Cover(Vec<u8>);
 
 impl Cover {
+    /// Parks and woods of a near tile.
     pub(super) fn new(scene: &Scene) -> Self {
         let mut cells = vec![0u8; COVER * COVER];
-        let mut xs = Vec::new();
         for g in &scene.ground {
             let class = match g.what {
-                Ground::Green => 1,
-                Ground::Wood => 2,
+                Ground::Green => PARK,
+                Ground::Wood => WOOD,
                 Ground::Water => continue,
             };
-            for row in 0..COVER {
-                let y = (row as f32 + 0.5) / COVER as f32;
-                xs.clear();
-                for ring in &g.rings {
-                    let Some(&last) = ring.last() else { continue };
-                    let mut prev = last;
-                    for &p in ring {
-                        let q = std::mem::replace(&mut prev, p);
-                        if (q[1] <= y) != (p[1] <= y) {
-                            xs.push(q[0] + (y - q[1]) / (p[1] - q[1]) * (p[0] - q[0]));
-                        }
-                    }
+            fill(&mut cells, &g.rings, class);
+        }
+        Cover(cells)
+    }
+
+    /// The sea and lakes of a low-zoom tile, for the far ground.
+    pub(super) fn water(tile: &DecodedTile, renderer: &Renderer) -> Self {
+        let mut cells = vec![0u8; COVER * COVER];
+        if let Some(layer) = tile.layers.get("water")
+            && !renderer.is_layer_hidden("water")
+        {
+            let scale = 1.0 / layer.extent as f32;
+            for f in layer.tree.iter() {
+                if !matches!(
+                    f.properties.get("$type"),
+                    Some(PropertyValue::String(t)) if &**t == "Polygon"
+                ) {
+                    continue;
                 }
-                xs.sort_unstable_by(f32::total_cmp);
-                for &[a, b] in xs.as_chunks::<2>().0 {
-                    let c0 = (a * COVER as f32 - 0.5).ceil().max(0.0) as usize;
-                    let c1 = ((b * COVER as f32 - 0.5).ceil().max(0.0) as usize).min(COVER);
-                    for c in c0..c1 {
-                        cells[row * COVER + c] = class;
-                    }
-                }
+                let rings: Vec<Vec<[f32; 2]>> = f
+                    .points
+                    .iter()
+                    .map(|r| {
+                        r.iter()
+                            .map(|p| [p.x as f32 * scale, p.y as f32 * scale])
+                            .collect()
+                    })
+                    .collect();
+                fill(&mut cells, &rings, WATER);
             }
         }
         Cover(cells)
@@ -257,6 +284,79 @@ impl Cover {
         let r = ((v * COVER as f32).max(0.0) as usize).min(COVER - 1);
         self.0[r * COVER + c]
     }
+}
+
+/// Set the cells inside `rings` (tile units, even-odd) to `class`.
+fn fill(cells: &mut [u8], rings: &[Vec<[f32; 2]>], class: u8) {
+    let mut xs = Vec::new();
+    for row in 0..COVER {
+        let y = (row as f32 + 0.5) / COVER as f32;
+        xs.clear();
+        for ring in rings {
+            let Some(&last) = ring.last() else { continue };
+            let mut prev = last;
+            for &p in ring {
+                let q = std::mem::replace(&mut prev, p);
+                if (q[1] <= y) != (p[1] <= y) {
+                    xs.push(q[0] + (y - q[1]) / (p[1] - q[1]) * (p[0] - q[0]));
+                }
+            }
+        }
+        xs.sort_unstable_by(f32::total_cmp);
+        for &[a, b] in xs.as_chunks::<2>().0 {
+            let c0 = (a * COVER as f32 - 0.5).ceil().max(0.0) as usize;
+            let c1 = ((b * COVER as f32 - 0.5).ceil().max(0.0) as usize).min(COVER);
+            for c in c0..c1 {
+                cells[row * COVER + c] = class;
+            }
+        }
+    }
+}
+
+/// A tile's share of a cover read from a coarser (or the same) tile:
+/// tile units `p` read the cover at `off + p * scale`.
+#[derive(Clone, Copy)]
+pub(super) struct Patch<'a> {
+    pub(super) cover: &'a Cover,
+    pub(super) off: [f32; 2],
+    pub(super) scale: f32,
+}
+
+impl<'a> Patch<'a> {
+    pub(super) fn whole(cover: &'a Cover) -> Self {
+        Patch {
+            cover,
+            off: [0.0, 0.0],
+            scale: 1.0,
+        }
+    }
+
+    /// Where `key` lies on the coarser tile `on`.
+    pub(super) fn of(cover: &'a Cover, key: &TileKey, on: &TileKey) -> Self {
+        let s = 1u32 << key.z.saturating_sub(on.z);
+        let scale = 1.0 / s as f32;
+        Patch {
+            cover,
+            off: [
+                (key.x - on.x * s as i32) as f32 * scale,
+                (key.y - on.y * s as i32) as f32 * scale,
+            ],
+            scale,
+        }
+    }
+
+    pub(super) fn at(&self, [u, v]: [f32; 2]) -> u8 {
+        self.cover
+            .at([self.off[0] + u * self.scale, self.off[1] + v * self.scale])
+    }
+}
+
+/// The vector tile a far terrain tile reads its water from:
+/// `FAR_COVER_UP` zooms coarser, so one serves several far tiles.
+pub(super) fn cover_key(key: &TileKey) -> TileKey {
+    let z = key.z.saturating_sub(FAR_COVER_UP);
+    let s = 1 << (key.z - z);
+    TileKey::new(z, key.x.div_euclid(s), key.y.div_euclid(s))
 }
 
 /// The terrain's colors: one per `RAMP_STEP` metres from the sea up, and
@@ -382,6 +482,39 @@ impl Far {
     }
 }
 
+/// How far the sea's horizon lies from an eye `height` metres above
+/// it, in metres: the earth's curve, bent by refraction.
+pub(super) fn horizon(height: f32) -> f32 {
+    (2.0 * EARTH_R * height.max(0.0)).sqrt()
+}
+
+/// Distance fog: nothing up to `start` metres of depth, thickest at
+/// `end`, the horizon. It thickens with inverse depth, as the screen
+/// shows depth: fast past the start, slowly toward the horizon.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fog {
+    pub(super) start: f32,
+    pub(super) end: f32,
+}
+
+impl Fog {
+    /// How thick the fog is at `depth` metres, 0 to 1.
+    pub(super) fn at(&self, depth: f32) -> f32 {
+        let end = self.end.max(self.start + 1.0);
+        ((1.0 / self.start - 1.0 / depth) / (1.0 / self.start - 1.0 / end)).clamp(0.0, 1.0)
+    }
+
+    /// Share of braille cells that keep their dots under fog `t`.
+    pub(super) fn keep(t: f32) -> f32 {
+        FOG_DOTS.0 + (FOG_DOTS.1 - FOG_DOTS.0) * t
+    }
+
+    /// How far toward the sky's color fog `t` turns a color.
+    pub(super) fn tint(t: f32) -> f32 {
+        t * FOG_TINT
+    }
+}
+
 /// A projected point: screen x, y and inverse depth; `None` past the near plane.
 fn project(cam: &Camera, x: f32, y: f32, z: f32) -> Option<(f32, f32, f32)> {
     let d = cam.depth(y, z);
@@ -411,7 +544,7 @@ pub(super) fn mesh(
     place: Placement,
     g: Option<&Grid>,
     pivot: f32,
-    cover: Option<&Cover>,
+    cover: Option<Patch<'_>>,
     layers: &mut super::layers::Layers,
     pts: &mut Vec<Option<(f32, f32, f32)>>,
     bend: Option<Bend>,
@@ -460,8 +593,9 @@ pub(super) fn mesh(
                 corner(c, k + w, i, j + 1),
                 corner(d, k + w + 1, i + 1, j + 1),
             );
-            layers.tri([ca, cb, cc], shade, cover);
-            layers.tri([cb, cd, cc], shade, cover);
+            let none = if bend.is_some() { UNKNOWN } else { 0 };
+            layers.tri([ca, cb, cc], shade, cover, none);
+            layers.tri([cb, cd, cc], shade, cover, none);
         }
     }
     if let Some(bend) = bend {
@@ -512,8 +646,8 @@ fn skirt(
             else {
                 continue;
             };
-            layers.tri([a, b, c], FLAT, None);
-            layers.tri([b, d, c], FLAT, None);
+            layers.tri([a, b, c], FLAT, None, UNKNOWN);
+            layers.tri([b, d, c], FLAT, None, UNKNOWN);
         }
     }
 }
@@ -674,6 +808,74 @@ mod tests {
         assert!((at(150_000.0) - FAR_DOTS.1).abs() < 1e-3);
         assert!(f.outlined(1.0 / 100_000.0));
         assert!(!f.outlined(1.0 / 140_000.0), "no outline at the cut edge");
+    }
+
+    #[test]
+    fn the_horizon_lies_farther_the_higher_the_eye() {
+        // About 3.57 km times the root of the height in metres, a bit
+        // more with refraction.
+        for (h, km) in [(2.0, 5.4), (100.0, 38.3), (600.0, 93.7), (3776.0, 235.0)] {
+            let d = horizon(h) / 1000.0;
+            assert!((d - km).abs() < km * 0.01, "{h} m: {d} km");
+            assert!(d > 3.57 * h.sqrt() * 1.05, "{h} m: refraction");
+        }
+        assert_eq!(horizon(0.0), 0.0);
+        assert_eq!(horizon(-50.0), 0.0, "under the sea: none");
+    }
+
+    #[test]
+    fn fog_thickens_with_inverse_depth_up_to_the_horizon() {
+        let f = Fog {
+            start: 5_000.0,
+            end: 80_000.0,
+        };
+        assert_eq!(f.at(1_000.0), 0.0);
+        assert_eq!(f.at(5_000.0), 0.0);
+        assert!((f.at(80_000.0) - 1.0).abs() < 1e-6);
+        assert_eq!(f.at(200_000.0), 1.0);
+        // Halfway in inverse depth, near the start in metres.
+        let mid = 2.0 / (1.0 / 5_000.0 + 1.0 / 80_000.0);
+        assert!((f.at(mid) - 0.5).abs() < 1e-3, "{}", f.at(mid));
+        let mut last = 0.0;
+        for d in (5_000..100_000).step_by(1_000) {
+            let t = f.at(d as f32);
+            assert!(t >= last, "{d}");
+            last = t;
+        }
+        assert_eq!(Fog::keep(0.0), FOG_DOTS.0);
+        assert_eq!(Fog::keep(1.0), FOG_DOTS.1);
+        assert!(
+            Fog::tint(1.0) < 1.0,
+            "the far ground keeps a trace of its color"
+        );
+        // A horizon nearer than the start: fog all at once, no NaN.
+        let f = Fog {
+            start: 5_000.0,
+            end: 3_000.0,
+        };
+        assert!(f.at(6_000.0).is_finite());
+    }
+
+    #[test]
+    fn far_tiles_read_water_from_a_coarser_tile() {
+        let key = TileKey::new(11, 1819, 806);
+        let on = cover_key(&key);
+        assert_eq!(on, TileKey::new(9, 454, 201));
+        // Each far tile two zooms finer reads its own quarter.
+        let mut cells = vec![0u8; COVER * COVER];
+        for r in 0..COVER {
+            for c in COVER / 2..COVER {
+                cells[r * COVER + c] = WATER;
+            }
+        }
+        let cover = Cover(cells);
+        let p = Patch::of(&cover, &key, &on);
+        assert_eq!((p.off, p.scale), ([0.75, 0.5], 0.25));
+        assert_eq!(p.at([0.5, 0.5]), WATER);
+        let west = Patch::of(&cover, &TileKey::new(11, 1816, 806), &on);
+        assert_eq!(west.at([0.5, 0.5]), 0);
+        assert_eq!(Patch::whole(&cover).at([0.9, 0.1]), WATER);
+        assert_eq!(cover_key(&TileKey::new(1, 1, 0)), TileKey::new(0, 0, 0));
     }
 
     #[test]

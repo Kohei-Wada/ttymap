@@ -40,6 +40,9 @@ pub struct ColorPalette {
     pub terrain_rock: u8,
     pub terrain_snow: u8,
     pub terrain_ridge: u8,
+    /// The haze the 3D view's far ground fades into, and the sky just
+    /// above its horizon.
+    pub sky: u8,
     pub aeroway: u8,
     // roads
     pub road_motorway: u8,
@@ -163,6 +166,7 @@ pub const DARK: ColorPalette = ColorPalette {
     terrain_rock: 145,         // #afafaf
     terrain_snow: 231,         // #fff
     terrain_ridge: 250,        // #bcbcbc
+    sky: 60,                   // #5f5f87
     aeroway: 255,              // #f0ede9
     road_motorway: 222,        // #fc8
     road_trunk_primary: 229,   // #fea
@@ -219,6 +223,7 @@ pub const BRIGHT: ColorPalette = ColorPalette {
     terrain_rock: 102,         // #878787
     terrain_snow: 67,          // #5f87af
     terrain_ridge: 242,        // #6c6c6c
+    sky: 153,                  // #afd7ff
     aeroway: 250,              // silver (#bcbcbc)
     road_motorway: 166,        // dark orange (#d75f00)
     road_trunk_primary: 166, // dark orange — matches motorway in bright (was 130 brown, never visible)
