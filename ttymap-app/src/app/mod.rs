@@ -610,8 +610,8 @@ mod tests {
                 zoom_step: 1.0,
                 max_zoom: 18.0,
             },
-            156,
-            84,
+            160,
+            96,
         );
         let mut app = App::new(
             config,
@@ -631,8 +631,8 @@ mod tests {
                 };
                 80 * 24
             ],
-            cols: 78,
-            rows: 22,
+            cols: 80,
+            rows: 24,
             center: app.map_state.center(),
             zoom: 3.0,
             view3d: None,
