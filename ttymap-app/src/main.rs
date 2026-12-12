@@ -53,7 +53,7 @@ struct Cli {
     #[arg(long)]
     source: Option<String>,
 
-    /// Hide UI chrome: info readouts, scale bar, attribution, help hint
+    /// Hide UI chrome: info readouts, scale bar, compass, attribution
     #[arg(long)]
     no_ui: bool,
 

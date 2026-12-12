@@ -392,6 +392,28 @@ mod tests {
     }
 
     #[test]
+    fn meters_per_cell_is_the_ground_scale_at_the_pivot() {
+        for heading in [0.0, 37.0, 200.0] {
+            for pitch in [12.0, 35.0, 60.0, 90.0] {
+                for (lat, zoom) in [(35.69, 15.3), (60.0, 9.0), (-33.9, 17.7)] {
+                    let (cam, _) = camera(lat, zoom, heading, pitch);
+                    let view = Some(View3d { heading, pitch });
+                    let expected = crate::map::camera::meters_per_cell(lat, zoom, view);
+                    let d = 10.0;
+                    let (x0, _) = cam.screen(0.0, 0.0, 0.0, cam.depth(0.0, 0.0));
+                    let (x1, _) = cam.screen(d, 0.0, 0.0, cam.depth(0.0, 0.0));
+                    // Two dots to a cell.
+                    let got = f64::from(2.0 * d / (x1 - x0));
+                    assert!(
+                        (got / expected - 1.0).abs() < 1e-4,
+                        "{heading} {pitch} {lat} {zoom}: {got} vs {expected}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn map_center_lands_on_the_center_row() {
         for heading in [0.0, 37.0, 90.0, 200.0, 359.0] {
             for pitch in [12.0, 35.0, 60.0, 80.0, 90.0] {

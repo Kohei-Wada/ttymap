@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::action::CameraChange;
+use crate::geo;
 
 /// Tilted-camera parameters in degrees. `heading` is the compass
 /// direction the camera faces; `pitch` 90 looks straight down.
@@ -60,6 +61,15 @@ pub(crate) const LOW_DIST: f64 = 1.4;
 pub(crate) fn stand_back(pitch: f64) -> f64 {
     let t = ((90.0 - pitch) / (90.0 - LOW_PITCH)).clamp(0.0, 1.0);
     1.0 + (LOW_DIST - 1.0) * t
+}
+
+/// Metres of ground one terminal cell spans across the screen at the
+/// map center of a frame drawn at `lat` and `zoom`, flat or from `view3d`.
+/// A cell is two braille dots wide.
+pub fn meters_per_cell(lat: f64, zoom: f64, view3d: Option<View3d>) -> f64 {
+    let flat =
+        2.0 * geo::EARTH_CIRCUMFERENCE_M * lat.to_radians().cos() / (geo::TILE_SIZE * zoom.exp2());
+    flat * view3d.map_or(1.0, |v| stand_back(v.pitch))
 }
 
 /// The 3D camera circling the map center: on or off, where it is and
@@ -221,6 +231,33 @@ mod tests {
         assert_eq!(near_heading(0.0, 350.0), -10.0);
         assert_eq!(near_heading(720.0, 10.0), 730.0);
         assert_eq!(near_heading(-5.0, 90.0), 90.0);
+    }
+
+    #[test]
+    fn flat_meters_per_cell_is_the_scale_bars() {
+        // The maths the scale bar plugin used before this API.
+        let scalebar = |lat: f64, zoom: f64| {
+            6378137.0 * 2.0 * std::f64::consts::PI * lat.to_radians().cos() / (256.0 * zoom.exp2())
+                * 2.0
+        };
+        for lat in [0.0, 35.68, 52.51, -70.0] {
+            for zoom in [0.0, 3.4, 10.0, 15.25, 18.0] {
+                let got = meters_per_cell(lat, zoom, None);
+                let want = scalebar(lat, zoom);
+                assert!((got / want - 1.0).abs() < 1e-12, "{lat} {zoom}");
+            }
+        }
+        let top_down = Some(TOP_DOWN);
+        assert_eq!(
+            meters_per_cell(10.0, 5.0, top_down),
+            meters_per_cell(10.0, 5.0, None)
+        );
+        let low = Some(View3d {
+            heading: 30.0,
+            pitch: LOW_PITCH,
+        });
+        let ratio = meters_per_cell(10.0, 5.0, low) / meters_per_cell(10.0, 5.0, None);
+        assert!((ratio - LOW_DIST).abs() < 1e-12);
     }
 
     #[test]

@@ -26,6 +26,7 @@ pub enum StyleKind {
     Link,
     MutedFg,
     Road,
+    North,
 }
 
 impl StyleKind {
@@ -42,6 +43,7 @@ impl StyleKind {
             "link" => StyleKind::Link,
             "muted_fg" => StyleKind::MutedFg,
             "road" => StyleKind::Road,
+            "north" => StyleKind::North,
             _ => return None,
         })
     }
@@ -66,6 +68,7 @@ impl StyleKind {
                 .add_modifier(Modifier::UNDERLINED),
             StyleKind::MutedFg => base.fg(theme.muted_color),
             StyleKind::Road => base.fg(Color::Indexed(theme.palette.road_motorway)),
+            StyleKind::North => base.fg(Color::Indexed(theme.palette.north)),
         }
     }
 }
@@ -86,6 +89,7 @@ mod tests {
             "link",
             "muted_fg",
             "road",
+            "north",
         ] {
             assert!(StyleKind::from_name(name).is_some(), "{name}");
         }

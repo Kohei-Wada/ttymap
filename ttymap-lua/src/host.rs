@@ -6,7 +6,7 @@
 //! pure 1:1 with Lua namespaces.
 //!
 //! - [`LuaHostShared`] — read-mostly snapshot (attribution, built-in
-//!   key rows, focused window, frame hint). Built once in [`crate::app::App::new`]
+//!   key rows, focused window). Built once in [`crate::app::App::new`]
 //!   and Arc-cloned into each namespace userdata.
 //! - [`LuaHostHandles`] — per-plugin handle pair returned by
 //!   [`crate::api::install`]; the host refreshes `center` /
@@ -51,9 +51,6 @@ pub struct LuaHostShared {
     pub current_frame: Mutex<Option<MapFrame>>,
     /// Name and keys of the focused window, for `ttymap.api.window.focused()`.
     pub focused_window: Mutex<FocusedWindow>,
-    /// Text a plugin set with `ttymap.api.frame.set_hint`, drawn at
-    /// the right of the map's last row.
-    pub frame_hint: Mutex<Option<String>>,
     /// Whether the open windows are hidden, for a card's `handle:show()`.
     pub windows_hidden: AtomicBool,
 }
@@ -73,7 +70,6 @@ impl LuaHostShared {
             builtin_keys: Mutex::new(Vec::new()),
             current_frame: Mutex::new(None),
             focused_window: Mutex::default(),
-            frame_hint: Mutex::default(),
             windows_hidden: AtomicBool::default(),
         }
     }

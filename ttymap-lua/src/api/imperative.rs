@@ -18,7 +18,6 @@
 //! - `ttymap.api.frame.to_ansi() -> string|nil` — return the latest
 //!   `MapFrame` rendered as an ANSI string. Producers (today
 //!   `export.lua`) decide where / how to persist it.
-//! - `ttymap.api.frame.set_hint(text?)` — text at the right of the map's last row.
 //! - `ttymap.api.frame.on_tick(fn [, opts])` — subscribe a per-frame
 //!   callback; `opts.before_map` also fires it before the first map
 //!   frame, over a `map` with no frame (screen-space text only).
@@ -169,7 +168,7 @@ fn build_frame_table(
     // ANSI string, or `nil` if no frame has arrived yet. Callers
     // (today: bundled `export.lua`) decide where + how to persist
     // it — the host hands over the bytes and gets out of the way.
-    let shared_for_ansi = shared.clone();
+    let shared_for_ansi = shared;
     frame_api.set(
         "to_ansi",
         lua.create_function(move |_, _: ()| -> mlua::Result<Option<String>> {
@@ -177,18 +176,6 @@ fn build_frame_table(
                 return Ok(None);
             };
             Ok(slot.as_ref().map(|f| f.to_ansi()))
-        })?,
-    )?;
-
-    // `set_hint(text?)` puts `text` at the right of the map's last row
-    // (help shows its key there); nil or "" clears it.
-    frame_api.set(
-        "set_hint",
-        lua.create_function(move |_, text: Option<String>| {
-            if let Ok(mut slot) = shared.frame_hint.lock() {
-                *slot = text.filter(|t| !t.is_empty());
-            }
-            Ok(())
         })?,
     )?;
 

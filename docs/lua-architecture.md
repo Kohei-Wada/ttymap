@@ -139,7 +139,7 @@ on the bus: `on_tick` subscribes to `TickRegistry` (`tick.rs`), which
 - **`TickRegistry`** (`tick.rs`) — the `on_tick` subscribers, run once
   per frame with `(map, dt)`; it times each one for `tick_stats()`.
 - **`LuaHostShared`** (`host.rs`) — runtime-data carrier
-  (attribution, built-in key rows, focused window, frame hint),
+  (attribution, built-in key rows, focused window),
   Arc-cloned into each namespace userdata.
 - **`LuaRegistry`** (`registrar.rs`) — live `Rc<RefCell<...>>`
   registry of activations + palette entries that `ttymap.register_*`
@@ -257,9 +257,6 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   `MapFrame` rendered as an ANSI string, or `nil` if no frame has
   arrived yet. Producers (today: bundled `export.lua`) decide where +
   how to persist it.
-- **`ttymap.api.frame.set_hint(text|nil)`** — show `text` at the right
-  of the map's last row (help puts its key there), unless it would run
-  into the attribution; `nil` or `""` clears it. One hint for everyone: the last call wins.
 - **`ttymap.api.frame.on_tick(fn [, opts])`** — subscribe a per-frame callback
   receiving a `MapApi` table and `dt`, the seconds since the previous
   frame. Stacks across calls. Frames are paced to at most ~60 Hz
@@ -297,12 +294,22 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 (`make_map_table` in `ttymap-lua/src/api/map.rs`) over the host-side
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
 `polyline`, `arc` (great-circle line between two coords), `camera`,
-`area_width`, `cursor`, `project`, `credits` (credit for data the frame
+`area_width`, `area_height`, `cursor`, `project`, `credits` (credit for data the frame
 draws besides the map tiles, today the 3D terrain's elevation, or nil;
-the bundled `attribution` plugin appends it). Each `on_tick`
+the bundled `attribution` plugin appends it), `bottom_left_cols` (the
+width of the widest `bottom-left` text drawn on the last row so far this
+frame, so text at the right of that row can yield to it) and
+`meters_per_cell` (below). Each `on_tick`
 callback receives this table. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
 else is under them.
+
+`map:meters_per_cell()` is the metres of ground one terminal cell spans
+across the screen at the frame's center, for this frame: on the flat map
+the scale everywhere at that latitude, in 3D the scale at the camera's
+pivot (the ground farther away is smaller, nearer larger). The bundled
+`scalebar` draws its bar from it in both modes; the policy of what to
+show stays in Lua.
 
 The world-space calls take an optional trailing `opts` table whose
 `alt` is a height in meters above the ground; the flat map ignores it:
@@ -322,7 +329,7 @@ front of buildings, and dropped behind the camera or off screen. The
 engine draws them into the next frame, so points and labels there have
 the one-frame delay polylines always have. `cursor` and `project`
 return nil over a 3D frame; `text_anchored` draws as on the flat map. Colors are `"body"`, `"accent"` (the default),
-`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`) or an xterm-256 index; window lines take the same names. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
+`"accent_alt"`, `"muted"`, `"road"`, `"north"` (the compass needle), any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`) or an xterm-256 index; window lines take the same names. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
 happens here.**
 
 ### Camera
@@ -593,20 +600,20 @@ Errors in any `init.lua` are logged + recovered; the host keeps booting.
 
 What each one does, for users: [plugins.md](plugins.md).
 
-21 total. Each plugin is a reference implementation of one shape —
-always-on chrome (`attribution`, `scalebar`, `help`), toggleable
+22 total. Each plugin is a reference implementation of one shape —
+always-on chrome (`attribution`, `scalebar`, `compass`), toggleable
 overlay (`center`, `here`, `ping_simulation`, `terminator`,
 `autospin`), toggleable window (`info`, `aircraft`, `satellite`,
 `wiki`, `travel`, `bookmark`, `plugins`), palette one-shot (`export`, `quake`, `antipode`),
 palette provider (`search`), or quick game (`geo_quiz`).
 
-`runtime/lua/plugin/` holds the ten needed offline or on every start,
+`runtime/lua/plugin/` holds the eleven needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
 
 ```
-attribution.lua  bookmark.lua     center.lua         export.lua
-help.lua         here.lua         info.lua           plugins.lua
-scalebar.lua     search/
+attribution.lua  bookmark.lua     center.lua         compass.lua
+export.lua       help.lua         here.lua           info.lua
+plugins.lua      scalebar.lua     search/
 ```
 
 `plugins/lua/plugin/` holds the 12 that `ttymap.pack` fetches. They stay
@@ -850,8 +857,7 @@ that are unlikely to collide. Tag releases, so users can pin them.
 
 The help lists the keys of the window that had focus when it opened
 (`ttymap.api.window.focused()`), then the bound plugin keys, then the map
-keys (both from `ttymap.keymap.list()`). It puts its own key on the bottom
-border of the map with `ttymap.api.frame.set_hint`. **The core names no
+keys (both from `ttymap.keymap.list()`). **The core names no
 plugin.**
 
 A window's keys live inline in the
