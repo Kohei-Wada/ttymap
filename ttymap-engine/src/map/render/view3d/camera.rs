@@ -12,7 +12,7 @@ pub(super) const NEAR: f32 = 0.05;
 pub(super) const NEAR_BUILDING: f32 = 0.15;
 const FAR: f32 = 3.6;
 /// Taller than anything: how far above the ground to look for roofs.
-const SKYLINE_M: f32 = 650.0;
+pub(super) const SKYLINE_M: f32 = 650.0;
 /// Most near tiles a frame: enough for all the near range at 200x60.
 const MAX_TILES: usize = 40;
 /// Far terrain tiles stand at least this many of their own widths from
@@ -24,6 +24,12 @@ pub(super) const FAR_TILES: usize = 96;
 const FAR_LEVELS: u32 = 8;
 /// Lowest far terrain zoom; its DEM is read 3 zooms lower.
 const FAR_MIN_ZOOM: u32 = 3;
+/// How far the mid band reaches, in near ranges.
+pub(super) const MID_REACH: f32 = 1.6;
+/// Coarsest mid tile, in zooms below the near tiles.
+const MID_LEVELS: u32 = 2;
+/// Most mid tiles a frame.
+pub(super) const MID_TILES: usize = 24;
 /// Screen row of the map center, as a fraction of the height, when the
 /// camera stands back farthest.
 const LOW_ROW: f64 = 0.75;
@@ -136,6 +142,13 @@ pub(super) struct Placement {
 }
 
 impl Placement {
+    /// Whether anything from `lo` to `hi` metres over the tile may be in
+    /// view.
+    pub(super) fn shows(&self, cam: &Camera, lo: f32, hi: f32) -> bool {
+        let corners = CORNERS.map(|c| self.ground(cam, c));
+        quad_test(cam, &corners, f32::MAX, lo, hi)
+    }
+
     pub(super) fn ground(&self, cam: &Camera, p: [f32; 2]) -> [f32; 2] {
         cam.turn(
             self.east + p[0] * self.scale,
@@ -186,25 +199,29 @@ pub(super) fn clip_near(
     }
 }
 
-const CORNERS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+pub(super) const CORNERS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
 /// Whether a ground quad nearer than `far` metres of depth reaches into
 /// the view, allowing for a skyline.
 fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32) -> bool {
+    quad_test(cam, corners, far, cam.zlo, SKYLINE_M + cam.zhi)
+}
+
+/// Whether anything from `lo` to `hi` metres over a ground quad nearer
+/// than `far` metres of depth may be in view.
+fn quad_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32, lo: f32, hi: f32) -> bool {
     let side = cam.w / 2.0 / cam.f;
     let up = cam.cy / cam.f;
     let down = (cam.h - cam.cy) / cam.f;
     let d = |c: &[f32; 2]| cam.depth(c[1], 0.0);
     let near = cam.dist * NEAR;
-    let skyline = (SKYLINE_M + cam.zhi) * (cam.cos_p + cam.sin_p * up);
+    let skyline = hi * (cam.cos_p + cam.sin_p * up);
     let outside = [
         corners.iter().all(|c| d(c) < near),
         corners.iter().all(|c| d(c) > far),
         corners.iter().all(|c| c[0] > d(c) * side),
         corners.iter().all(|c| c[0] < -d(c) * side),
-        corners
-            .iter()
-            .all(|c| c[1] * cam.sin_p + cam.zlo > d(c) * up),
+        corners.iter().all(|c| c[1] * cam.sin_p + lo > d(c) * up),
         corners
             .iter()
             .all(|c| c[1] * cam.sin_p + skyline < -d(c) * down),
@@ -225,6 +242,10 @@ pub(super) struct Sight {
     /// coarser with distance, nearest first, at most `FAR_TILES`; each
     /// with its distance from the camera in metres.
     pub(super) far: Vec<(TileKey, Placement, f32)>,
+    /// The far tiles in the mid band: those starting within `MID_REACH`
+    /// near ranges, at most `MID_LEVELS` zooms coarser than the near
+    /// tiles; nearest first, at most `MID_TILES`.
+    pub(super) mid: Vec<(TileKey, Placement)>,
 }
 
 /// Choose the tiles in sight of `cam` around the map center `(cx, cy)`
@@ -245,6 +266,7 @@ pub(super) fn sight(
         near: Vec::new(),
         seam: None,
         far: Vec::new(),
+        mid: Vec::new(),
     };
     if !(cx.is_finite() && cy.is_finite()) {
         return sight;
@@ -271,6 +293,8 @@ pub(super) fn sight(
             stack.push((zr, tx, ty));
         }
     }
+    let mid_m = near_m * MID_REACH;
+    let mut mid = Vec::new();
     let mut near = Vec::new();
     while let Some((zt, x, y)) = stack.pop() {
         let s = f64::from(1u32 << (z - zt));
@@ -289,18 +313,23 @@ pub(super) fn sight(
         if !(in_near || in_far) {
             continue;
         }
+        let nearest = || {
+            corners
+                .iter()
+                .map(|c| cam.depth(c[1], 0.0))
+                .fold(f32::MAX, f32::min)
+        };
         if zt < z && (in_near || f64::from(d) < FAR_LOD * f64::from(place.scale)) {
             for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                 stack.push((zt + 1, 2 * x + i, 2 * y + j));
             }
         } else if in_near {
-            let nearest = corners
-                .iter()
-                .map(|c| cam.depth(c[1], 0.0))
-                .fold(f32::MAX, f32::min);
-            near.push((nearest, d, x, y, place));
+            near.push((nearest(), d, x, y, place));
         } else {
             let key = TileKey::new(zt, x.rem_euclid(geo::tile_grid_size(zt)), y);
+            if zt + MID_LEVELS >= z && nearest() < mid_m {
+                mid.push(key.clone());
+            }
             sight.far.push((key, place, d));
         }
     }
@@ -314,13 +343,22 @@ pub(super) fn sight(
         sight.seam.get_or_insert(nearest);
         if horizon.is_some() {
             // Past the cap, terrain still covers the ground.
-            sight
-                .far
-                .push((TileKey::new(z, x.rem_euclid(grid), y), place, d));
+            let key = TileKey::new(z, x.rem_euclid(grid), y);
+            if nearest < mid_m {
+                mid.push(key.clone());
+            }
+            sight.far.push((key, place, d));
         }
     }
     sight.far.sort_by(|a, b| a.2.total_cmp(&b.2));
     sight.far.truncate(FAR_TILES);
+    sight.mid = sight
+        .far
+        .iter()
+        .filter(|t| mid.contains(&t.0))
+        .take(MID_TILES)
+        .map(|t| (t.0.clone(), t.1))
+        .collect();
     sight
 }
 
@@ -745,6 +783,72 @@ mod tests {
                 assert!(seen > 0);
             }
         }
+    }
+
+    #[test]
+    fn mid_tiles_are_the_nearest_far_tiles_past_the_near_range() {
+        for zoom in [12.5, 14.0, 15.3] {
+            for (heading, pitch) in [(0.0, 12.0), (140.0, 30.0), (300.0, 60.0)] {
+                let vp = viewport(35.69, zoom);
+                let (cam, z) = camera(35.69, zoom, heading, pitch);
+                let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+                let tiles = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), Some(150_000.0));
+                let at = format!("zoom {zoom} heading {heading} pitch {pitch}");
+                // Near the horizon there is ground past the near range.
+                assert!(pitch > 12.0 || !tiles.mid.is_empty(), "{at}");
+                assert!(tiles.mid.len() <= MID_TILES, "{at}");
+                // Far tiles, so they leave the near ones and each other alone,
+                // in the far tiles' order: nearest first.
+                let mut far = tiles.far.iter().map(|t| &t.0);
+                for (k, p) in &tiles.mid {
+                    assert!(far.any(|f| f == k), "{at}: {k} not far, or out of order");
+                    assert!(k.z + MID_LEVELS >= z && k.z <= z, "{at}: {k}");
+                    let nearest = CORNERS
+                        .map(|c| cam.depth(p.ground(&cam, c)[1], 0.0))
+                        .into_iter()
+                        .fold(f32::MAX, f32::min);
+                    let reach = cam.dist * cam.far * MID_REACH;
+                    assert!(nearest < reach, "{at}: {k} at {nearest} past {reach}");
+                }
+                let without = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), None);
+                assert!(without.mid.is_empty(), "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tile_shows_what_stands_on_it() {
+        let (cam, _) = camera(35.69, 15.0, 0.0, 12.0);
+        // Far ahead and off to the side: only what is tall enough shows.
+        let ahead = cam.dist * 3.0;
+        let place = Placement {
+            east: 0.0,
+            north: ahead + cam.dist * 2.0,
+            scale: 10.0,
+        };
+        assert!(place.shows(&cam, 0.0, 0.0));
+        let behind = Placement {
+            north: -ahead,
+            ..place
+        };
+        assert!(!behind.shows(&cam, 0.0, SKYLINE_M));
+        // Looking down, ground far ahead is past the top of the view
+        // unless it lies low, and ground under the camera below its bottom
+        // unless something there stands tall.
+        let (down, _) = camera(35.69, 15.0, 0.0, 70.0);
+        let top = Placement {
+            east: 0.0,
+            north: down.dist * 6.0,
+            scale: 10.0,
+        };
+        assert!(!top.shows(&down, 0.0, 0.0));
+        assert!(top.shows(&down, -20_000.0, 0.0));
+        let foot = Placement {
+            north: -down.dist * down.cos_p,
+            ..top
+        };
+        assert!(!foot.shows(&down, 0.0, 0.0));
+        assert!(foot.shows(&down, 0.0, 20_000.0));
     }
 
     #[test]

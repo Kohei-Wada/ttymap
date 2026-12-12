@@ -64,7 +64,7 @@ const LAND_DOTS: f32 = 0.5;
 const SKY_DOTS: (usize, f32) = (4, 0.5);
 
 /// Share of a far road's reach in fog over which it thins out.
-const ROAD_FADE: f32 = 0.3;
+pub(super) const ROAD_FADE: f32 = 0.3;
 
 /// How far, in inverse depth, terrain may stand in front of what is
 /// drawn on it before it hides it.
@@ -307,8 +307,8 @@ impl Layers {
 
     /// Draw the roads past the near ones: on the terrain, hidden where it
     /// stands in front, paled by the fog like the far ground, and thinned
-    /// out as the fog nears each road's own end.
-    pub(super) fn far_roads(&mut self, roads: &[Segment], fog: Fog, sky: u8) {
+    /// out over the last `fade` of the fog up to each road's own end.
+    pub(super) fn far_roads(&mut self, roads: &[Segment], fog: Fog, sky: u8, fade: f32) {
         let mut tints = Tints::new(sky);
         let mut line = std::mem::take(&mut self.line);
         let (ground, w) = (&self.ground, self.w);
@@ -320,7 +320,7 @@ impl Layers {
                 }
                 let t = fog.at(1.0 / near);
                 let order = f32::from(QUIET[i / w / 4 % 4][i % w / 2 % 4]);
-                let keep = ((cut - t) / (cut * ROAD_FADE)).min(1.0);
+                let keep = ((cut - t) / (cut * fade)).min(1.0);
                 if order >= keep * 16.0 {
                     return;
                 }
@@ -972,7 +972,12 @@ mod tests {
     fn far_road(l: &mut Layers, r: usize, cut: f32) {
         let g = l.ground[r * 40];
         let y = r as f32 + 0.5;
-        l.far_roads(&[((0.0, y, g), (40.0, y, g), 214, cut)], FOG, HAZE.sky);
+        l.far_roads(
+            &[((0.0, y, g), (40.0, y, g), 214, cut)],
+            FOG,
+            HAZE.sky,
+            ROAD_FADE,
+        );
     }
 
     fn drawn(l: &Layers, r: usize) -> Vec<u8> {
@@ -1022,9 +1027,15 @@ mod tests {
             &[((0.0, 39.5, g * 0.5), (40.0, 39.5, g * 0.5), 214, 1.0)],
             FOG,
             HAZE.sky,
+            ROAD_FADE,
         );
         assert!(drawn(&l, 39).is_empty());
-        l.far_roads(&[((0.0, 2.5, g), (40.0, 2.5, g), 214, 1.0)], FOG, HAZE.sky);
+        l.far_roads(
+            &[((0.0, 2.5, g), (40.0, 2.5, g), 214, 1.0)],
+            FOG,
+            HAZE.sky,
+            ROAD_FADE,
+        );
         assert!(drawn(&l, 2).is_empty());
     }
 
@@ -1034,7 +1045,12 @@ mod tests {
         l.fill(&rect(-1.0, -1.0, 3.0, 3.0), flat(1.0), 61, 4, 1);
         l.edge(&horizontal(1.0, 1.0, 2));
         l.ground_line((0.0, 0.0), (5.0, 5.0), 215);
-        l.far_roads(&[((0.0, 0.0, 1.0), (5.0, 5.0, 1.0), 214, 1.0)], FOG, 60);
+        l.far_roads(
+            &[((0.0, 0.0, 1.0), (5.0, 5.0, 1.0), 214, 1.0)],
+            FOG,
+            60,
+            ROAD_FADE,
+        );
         assert!(l.cells(0).is_empty());
     }
 }
