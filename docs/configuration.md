@@ -20,6 +20,7 @@ require("ttymap.here").endpoint = "https://my-geoip.example.com/json"
 
 ttymap.keymap.set("zoom_in", { "i", "+" })
 ttymap.keymap.set("quit",    { "q", "C-q" })
+ttymap.keymap.set("help",    "H")   -- a plugin's key, by its id
 
 -- Activate a user plugin.
 require "plugin.myplug"
@@ -75,8 +76,8 @@ Top-level namespaces:
 | `ttymap.opt.runtime` | poll/redraw cadence, window width (`sidebar_width`, default 40), UI chrome visibility |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.<plugin>")` | per-plugin config holder libs (e.g. `ttymap.here.endpoint`) |
-| `ttymap.keymap.set(action, keys)` | rebind a built-in action |
-| `ttymap.keymap.del(action)` | drop a built-in binding |
+| `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
+| `ttymap.keymap.del(name)` | unbind it |
 | `require "plugin.<name>"` | activate a user plugin |
 | `require("ttymap.pack").setup(list)` | choose ttymap's own plugins; install and load others from git repositories |
 
@@ -100,6 +101,21 @@ default keys:
 | `quit` | `q` | Quit |
 | `toggle_sidebar` | `\` | Hide or show the windows |
 | `restart_engine` | | Restart the map engine |
+
+Plugin keys are rebound the same way, by the plugin's key id:
+
+| Plugin key | Default keys | What it does |
+|---|---|---|
+| `help` | `?` | Toggle help |
+| `search` | `/` | Search location |
+| `bookmark` | `m` | Toggle bookmarks |
+| `center` | `c` | Toggle center marker |
+| `wiki` | `i` | Toggle wiki |
+| `traceroute` | `r` | Traceroute to host |
+
+Keys are written as one character (`"x"`, `"?"`), `"C-x"` (Ctrl), `"Left"`, `"Right"`, `"Up"`,
+`"Down"`, `"Enter"`, `"Esc"`, `"Tab"` or `"Backspace"`; anything else is
+an error.
 
 ## Colors
 

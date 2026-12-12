@@ -47,10 +47,6 @@ pub struct BaseLayer {
     /// [`crate::lua::LuaActivationIndex`]; BaseLayer itself stays
     /// unaware that Lua is involved.
     activations: Rc<dyn ActivationIndex>,
-    /// Key and label of the plugins' palette entries, harvested at startup. Static for
-    /// the program lifetime — adding / removing entries does not
-    /// refresh this list.
-    footer_hints: Vec<(&'static str, &'static str)>,
     /// First-`g` flag of the `gg` sequence. Lives here (not in
     /// `KeyMap`) because multi-key sequencing is a base-layer
     /// concern; the keymap itself is a stateless lookup table.
@@ -62,13 +58,11 @@ impl BaseLayer {
         keymap: KeyMap,
         builtin_activations: Vec<Activation>,
         activations: Rc<dyn ActivationIndex>,
-        footer_hints: Vec<(&'static str, &'static str)>,
     ) -> Self {
         Self {
             keymap,
             builtin_activations,
             activations,
-            footer_hints,
             pending_g: false,
         }
     }
@@ -145,10 +139,6 @@ impl Component for BaseLayer {
         // Bottom layer draws nothing — the map is painted by `App`
         // separately from the compositor (see `App::run`).
     }
-
-    fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-        self.footer_hints.clone()
-    }
 }
 
 #[cfg(test)]
@@ -201,12 +191,7 @@ mod tests {
     }
 
     fn bg() -> BaseLayer {
-        BaseLayer::new(
-            KeyMap::default(),
-            Vec::new(),
-            Rc::new(MockIndex::default()),
-            Vec::new(),
-        )
+        BaseLayer::new(KeyMap::default(), Vec::new(), Rc::new(MockIndex::default()))
     }
 
     /// Dispatch a key into `bg`. Intent emissions and stack ops both
@@ -288,7 +273,6 @@ mod tests {
             KeyMap::default(),
             Vec::new(),
             index.clone() as Rc<dyn ActivationIndex>,
-            Vec::new(),
         );
 
         let ops = dispatch(&mut bg, KeyCode::Char('Z'));

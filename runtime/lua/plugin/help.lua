@@ -1,14 +1,10 @@
 -- help — keybinding cheatsheet shown as a centred popup.
 --
--- Starts with the keys of the window that had focus when it opened.
--- The rest is built lazily at render time from
--- `ttymap.help:palette_entries()` (sibling plugins' palette hints) and
--- `ttymap.help:keymap_entries()` (live keymap actions), so
--- registration order doesn't matter.
---
--- Pure-action plugin: no `on_tick` (static cheatsheet, no async
--- work, no map paint). Just a palette command + keybind that open
--- the popup window via `ttymap.api.card.open`.
+-- Starts with the keys of the window that had focus when it opened
+-- (`ttymap.api.card.focused()`). The rest is built at render time from
+-- `ttymap.keymap.list()`, so registration order doesn't matter.
+-- Its own key goes on the map's frame once the first frame is drawn,
+-- after `init.lua` may have rebound it.
 
 local sidebar = require "ttymap.sidebar"
 
@@ -69,15 +65,21 @@ local function build_lines()
     add(head_line("windows"))
     add(key_line("Tab/S-Tab", "Cycle focus"))
     add(key_line(":", "Command palette"))
-    for _, entry in ipairs(ttymap.help:palette_entries()) do
-        add(key_line(entry.key, entry.label))
+    local map_rows = {}
+    for _, row in ipairs(ttymap.keymap.list()) do
+        if #row.keys > 0 and row.label ~= "" then
+            local line = key_line(table.concat(row.keys, ", "), row.label)
+            if row.builtin then
+                map_rows[#map_rows + 1] = line
+            else
+                add(line)
+            end
+        end
     end
     add(blank_line())
 
     add(head_line("map"))
-    for _, entry in ipairs(ttymap.help:keymap_entries()) do
-        add(key_line(entry.key, entry.label))
-    end
+    for _, line in ipairs(map_rows) do add(line) end
     add(key_line("gg", "Zoom to world"))
     add(key_line("Drag / Scroll", "Pan / zoom (mouse)"))
     add(key_line("Right / C-Left drag", "Turn / tilt (3D, mouse)"))
@@ -101,11 +103,11 @@ end
 
 local function open()
     if w then return end
-    focused = ttymap.help:focused()
+    focused = ttymap.api.card.focused()
     w = ttymap.api.card.open({
         name = "help",
         place = "center",
-        footer_hints = {
+        keys = {
             { key = "↑↓ PgUp PgDn", label = "scroll" },
             { key = "q / Esc",      label = "close" },
         },
@@ -132,5 +134,14 @@ local function toggle()
     end
 end
 
-ttymap.register_palette_command({ label = "Toggle help", hint = "?", invoke = toggle })
-ttymap.register_keybind("?", toggle)
+ttymap.register_palette_command({ id = "help", label = "Toggle help", key = "?", invoke = toggle })
+
+local hint
+hint = ttymap.api.frame.on_tick(function()
+    hint:remove()
+    for _, row in ipairs(ttymap.keymap.list()) do
+        if row.id == "help" and #row.keys > 0 then
+            ttymap.api.frame.set_hint(row.keys[1] .. " " .. row.label)
+        end
+    end
+end)

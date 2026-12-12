@@ -12,8 +12,7 @@ nvim-style. **A `.lua` file (or `<name>/init.lua` directory) under a
 is no `register_plugin` ceremony. Activation is explicit: every plugin
 is `require`-d from an `init.lua` file or loaded by `ttymap.pack`. The
 bundled `runtime/init.lua` requires the shipped set; the user's `~/.config/ttymap/init.lua` may
-add or override. Identity = the require name (also used for log tags
-and `ttymap.help:palette_entries()`).
+add or override. Identity = the require name (also used for log tags).
 
 A script joins host loops by calling some combination of:
 
@@ -22,8 +21,10 @@ A script joins host loops by calling some combination of:
   (see [Event bus](#event-bus) below)
 - `ttymap.api.frame.on_tick(fn)` — per-frame work, multiple calls per
   script stack
-- `register_palette_command({ label, invoke })` — palette row
-- `register_keybind(key, callback)` — top-level keybind
+- `register_palette_command({ label, invoke [, id, key] })` — palette row,
+  bound to `key` too when it has one
+- `register_keybind({ id, key, invoke [, label] })` — top-level key with no
+  palette row
 
 At least one of those is required at script load. Everything dynamic
 (panels, palettes) is *imperative*, opened from inside callbacks via
@@ -60,7 +61,7 @@ ttymap-lua/src/
   map_api.rs       host-side MapApi struct (per-frame draw surface,
                    ratatui buffer + projection + theme; no mlua)
   host.rs          host-side Lua-runtime state (LuaHostShared,
-                   LuaHostHandles, NotifyEntry, HelpEntry) — Rust
+                   LuaHostHandles, NotifyEntry) — Rust
                    structs the api/ namespaces read/write
   api/             Rust→Lua API binding (the `ttymap` global).
                    File ↔ Lua-namespace 1:1 (file name = `ttymap.<X>`).
@@ -74,7 +75,7 @@ ttymap-lua/src/
     sgp4.rs        ttymap.sgp4   TLE parse / propagate
     map.rs         ttymap.map    HostMap userdata (jump/zoom/fly_to/center/is_3d)
                                 + make_map_table (per-frame on_tick `map` arg)
-    help.rs        ttymap.help   :focused / :keymap_entries / :palette_entries
+    keymap.rs      ttymap.keymap .list (set / del come from init_lua.rs)
     log.rs         ttymap.log    :info / :warn / :error
     tile.rs        ttymap.tile   :attribution
     storage.rs     ttymap.storage :open(ns) -> Store userdata
@@ -153,7 +154,7 @@ userdatas:
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
 | `ttymap.tile`    | `:attribution()`                                                                               |
-| `ttymap.help`    | `:focused()`, `:keymap_entries()`, `:palette_entries()`                                        |
+| `ttymap.keymap`  | `.set(name, keys)`, `.del(name)`, `.list()` → `{ { id, keys, label, builtin }, … }`: every built-in action, then every plugin key (`keys` empty when unbound) |
 | `ttymap.log`     | `:info(msg)`, `:warn(msg)`, `:error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `:open(namespace)` → `Store`; `Store:get(key, default)`, `:set(key, v)`, `:delete(key)`        |
 
@@ -175,14 +176,24 @@ plugin lifetime uniformly.
   event-name set. `:remove()` drops the subscriber from the bus.
 - `ttymap.api.frame.on_tick(fn) -> EventHandle` — call `fn(map)` once
   per frame. `:remove()` drops the subscriber.
-- `ttymap.register_palette_command({ label, invoke, hint }) -> RegistryRemoveHandle`
+- `ttymap.register_palette_command({ label, invoke [, id, key] }) -> RegistryRemoveHandle`
   — adds a palette row whose `invoke` callback runs in the shared
-  Lua state when selected. `:remove()` drops the entry from the
-  live `PluginRegistry`; the next palette open won't list it.
-- `ttymap.register_keybind(key, callback) -> RegistryRemoveHandle` —
-  single-char top-level keybind. `:remove()` drops the activation
-  from the live `PluginRegistry`; the next keypress for that key
-  falls through to the keymap as if the plugin had never bound it.
+  Lua state when selected. With `key` (a key string or a list of them)
+  the command is bound to those keys on the map too, and the palette and
+  the help show them; `key` needs an `id`. An `id` without a `key` adds an
+  unbound key the user can bind. `:remove()` drops the row and the key;
+  the next palette open won't list it.
+- `ttymap.register_keybind({ id, key, invoke [, label] }) -> RegistryRemoveHandle`
+  — a key on the map with no palette row. `:remove()` drops it; the next
+  press of that key falls through to the keymap as if the plugin had
+  never bound it.
+
+Keys use the notation of `ttymap.keymap.set` (`"x"`, `"C-x"`, `"Left"`,
+`"Enter"`, …); anything else is an error. The `id` is the name the user
+rebinds the key by: `ttymap.keymap.set("help", "H")`, or
+`ttymap.keymap.del("help")` to unbind it. It may not be a built-in action
+or the `id` of another live key. A user's `init.lua` may rebind a plugin
+that registers later.
 
 All four handles share the disposable shape so a single
 `ttymap.plugin` Lua wrapper can manage activate/deactivate
@@ -217,13 +228,16 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
 - **`ttymap.api.card.open(spec) -> OpsCloseHandle`** — push a focused
   `LuaCardComponent` onto the compositor stack: a window floating over
   the map. Spec carries `name`, `place`, `render`, `items`, `selected`,
-  `handle_key`, `footer_hints`. `place` asks for `"left"` (the default),
+  `handle_key`, `keys`. `place` asks for `"left"` (the default),
   `"right"` or `"center"`; the user's `ttymap.opt.windows[<name>]` wins.
   The window is as tall as what `items` / `render` return, each called at
   most once per frame. A spec with neither draws nothing. Both are passed
   the width inside the window, in columns: longer lines wrap. `selected`
   returns the index of the selected item, which stays in view, and
   optionally that of the last item to show along with it.
+- **`ttymap.api.card.focused() -> { name, keys }`** — the window that
+  has focus, with its spec's `keys`; `name` is `""` on the map. While
+  the palette has focus, the window that had it before.
 - **`ttymap.api.palette.open(spec) -> OpsCloseHandle`** — push a
   palette-mode component. Spec carries `prompt`, `submit_mode`,
   `filter`, `items`, `execute`, `cancel`, `is_loading`. (No `poll` —
@@ -235,6 +249,9 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   `MapFrame` rendered as an ANSI string, or `nil` if no frame has
   arrived yet. Producers (today: bundled `export.lua`) decide where +
   how to persist it.
+- **`ttymap.api.frame.set_hint(text|nil)`** — show `text` at the bottom
+  right of the map's frame (help puts its key there); `nil` or `""`
+  clears it. One hint for everyone: the last call wins.
 - **`ttymap.api.frame.on_tick(fn)`** — subscribe a per-frame callback
   receiving a `MapApi` table. Stacks across calls. Frames are paced
   to at most ~60 Hz (20 Hz when idle), so a callback that moves the
@@ -298,11 +315,11 @@ exactly because the closures share the same module-level locals:
 
 ```lua
 local w = nil
-ttymap.register_keybind("i", function()
+ttymap.register_keybind({ id = "mine", key = "i", invoke = function()
   if not w then w = ttymap.api.card.open(spec)
   elseif not w:show() then w:close(); w = nil
   end
-end)
+end })
 ```
 
 `\` hides all windows, and then the user cannot see what a toggle closes.
@@ -502,7 +519,8 @@ wholesale, point `$TTYMAP_RUNTIME` at a custom runtime layer with your own
 - **`opt.*` leaves** — pre-populated table tree seeded from Rust
   defaults. User mutates leaves.
 - **`keymap.set(...)`** / **`keymap.del(...)`** — backed by a shared
-  `KeybindingOverrides` map.
+  `KeybindingOverrides` map. The built-in actions read it once
+  `init.lua` has run; plugin keys read it on every press.
 
 To replace the bundled defaults wholesale (e.g. fork the plugin set),
 set `$TTYMAP_RUNTIME` to your own runtime layer with its own
@@ -764,10 +782,12 @@ that are unlikely to collide. Tag releases, so users can pin them.
 
 ## Keys in the help
 
-The help lists the keys of the window that had focus when it opened, then
-the palette entries that have a `hint`, then the map keys. The bottom border
-of the map shows the entry for `?`. **The core names no plugin.**
+The help lists the keys of the window that had focus when it opened
+(`ttymap.api.card.focused()`), then the bound plugin keys, then the map
+keys (both from `ttymap.keymap.list()`). It puts its own key on the bottom
+border of the map with `ttymap.api.frame.set_hint`. **The core names no
+plugin.**
 
 A window's keys live inline in the
 `ttymap.api.card.open(spec)` spec via
-`footer_hints = { {key, label}, ... }`.
+`keys = { {key, label}, ... }`.

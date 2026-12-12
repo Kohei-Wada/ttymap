@@ -79,7 +79,7 @@ local function open_card()
     end
     card = ttymap.api.card.open({
         name = "geohash",
-        footer_hints = {
+        keys = {
             { key = "Enter",   label = "fly to" },
             { key = "q / Esc", label = "close" },
         },

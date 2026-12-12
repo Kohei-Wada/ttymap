@@ -111,35 +111,27 @@ impl KeyMap {
         }
     }
 
-    /// Default bindings with user `[keymap]` overrides applied on
+    /// Default bindings with `ttymap.keymap` overrides applied on
     /// top. Each entry's key is a [`UserCommand`] config name (e.g.
-    /// `"pan_left"`, `"quit"`); unknown names are logged and skipped
-    /// so a stale config can't crash startup.
+    /// `"pan_left"`, `"quit"`); other names are plugin key ids, which
+    /// the Lua registry resolves, so they are skipped here.
     pub fn with_overrides(overrides: &KeybindingOverrides) -> Self {
         let mut km = Self::default();
         for (name, keys) in overrides {
-            match UserCommand::from_config_name(name) {
-                Some(intent) => km.set_bindings(intent, keys),
-                None => log::warn!("unknown [keymap] entry: {:?}", name),
+            if let Some(intent) = UserCommand::from_config_name(name) {
+                km.set_bindings(intent, keys);
             }
         }
         km
     }
 
-    /// Help-table entries: `(keys, label)` strings for every listed
-    /// command that has at least one key bound. Drives the
-    /// `ttymap.help:keymap_entries()` Lua surface.
-    pub fn help_entries(&self) -> Vec<(String, String)> {
+    /// `(config name, keys, label)` for every listed command, keys in
+    /// display form and empty when unbound. Drives the built-in rows
+    /// of `ttymap.keymap.list()`.
+    pub fn rows(&self) -> Vec<(&'static str, Vec<String>, &'static str)> {
         UserCommand::listed_with_labels()
             .into_iter()
-            .filter_map(|(cmd, label)| {
-                let keys = self.keys_for(&cmd);
-                if keys.is_empty() {
-                    None
-                } else {
-                    Some((keys.join(", "), label.to_string()))
-                }
-            })
+            .filter_map(|(cmd, label)| Some((cmd.config_name()?, self.keys_for(&cmd), label)))
             .collect()
     }
 }
@@ -295,7 +287,7 @@ mod tests {
         let mut overrides = KeybindingOverrides::new();
         overrides.insert("not_an_action".to_string(), vec!["x".to_string()]);
         overrides.insert("pan_left".to_string(), vec!["h".to_string()]);
-        // An unknown name is logged and skipped; it must not poison the
+        // A name that is no command (a plugin key id) is skipped; it must not poison the
         // known entries in the same map.
         let km = KeyMap::with_overrides(&overrides);
         assert_eq!(km.lookup(KeyCode::Char('x'), KeyModifiers::NONE), None);

@@ -337,7 +337,7 @@ local function toggle()
     w = ttymap.api.card.open({
         name = "plugins",
         place = "center",
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "open or close" },
             { key = "↑↓",      label = "line by line" },

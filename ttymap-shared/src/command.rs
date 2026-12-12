@@ -120,7 +120,19 @@ impl UserCommand {
         }
     }
 
-    /// `(config_name, label)` pairs for every command the help plugin
+    /// The `ttymap.keymap` name of a bindable command, the inverse of
+    /// [`Self::from_config_name`].
+    pub fn config_name(&self) -> Option<&'static str> {
+        match self {
+            UserCommand::Quit => Some("quit"),
+            UserCommand::ToggleSidebar => Some("toggle_sidebar"),
+            UserCommand::RestartEngine => Some("restart_engine"),
+            UserCommand::Map(a) => Some(a.config_name()),
+            _ => None,
+        }
+    }
+
+    /// `(command, label)` pairs for every command the help plugin
     /// surfaces. Each entry's `keymap.keys_for(cmd)` is queried
     /// upstream to produce the final help text.
     pub fn listed_with_labels() -> Vec<(UserCommand, &'static str)> {

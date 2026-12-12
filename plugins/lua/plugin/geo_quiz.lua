@@ -223,7 +223,7 @@ local function open_card()
     tick_handle = ttymap.api.frame.on_tick(on_tick)
     state.w = ttymap.api.card.open({
         name = "geo_quiz",
-        footer_hints = {
+        keys = {
             { key = "hjkl / arrows / mouse", label = "pan" },
             { key = "Enter",                 label = "lock / next" },
             { key = "q / Esc",               label = "quit" },
