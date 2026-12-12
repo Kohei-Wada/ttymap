@@ -31,7 +31,7 @@ the roadmap — even if you don't plan to implement it yourself.
   - Debounced palette picker: `runtime/lua/plugin/search/`
 - **Add a feature to core** — open an issue first to sanity-check it
   isn't plugin material. Core stays lean (see the Roadmap section
-  in [README.md](README.md)).
+  in [README.md](README.md#roadmap)).
 - **Fix a bug** — PRs welcome. Small fixes don't need a prior issue.
 
 ## Dev workflow
@@ -42,6 +42,9 @@ cargo test
 cargo clippy
 cargo fmt
 ```
+
+Rust 2024 edition. The build uses `protox` so no system `protoc` is
+needed.
 
 The pre-commit hook runs tests, clippy, and rustfmt. Don't bypass
 it with `--no-verify` — if a hook fails, fix the underlying issue.

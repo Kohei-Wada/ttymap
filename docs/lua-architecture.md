@@ -524,6 +524,8 @@ Errors in any `init.lua` are logged + recovered; the host keeps booting.
 
 ## Bundled plugins
 
+What each one does, for users: [plugins.md](plugins.md).
+
 21 total. Each plugin is a reference implementation of one shape —
 always-on chrome (`attribution`, `scalebar`, `help`), toggleable
 overlay (`center`, `here`, `ping_simulation`, `terminator`,
@@ -571,7 +573,7 @@ visibility. TLE fetch (CelesTrak) and SGP4 propagation
 `travel` packages curated multi-country itineraries (Japan + Italy
 out of the box) and choreographs an animated tour through each
 route's stops via `ttymap.director` — a perfect demonstration of
-the Lua-side scriptable-scenes layer (see below).
+the Lua-side scriptable-scenes layer (see [Scriptable scenes](#scriptable-scenes)).
 
 ## Shared libraries (`runtime/lua/ttymap/`)
 
@@ -625,6 +627,36 @@ explicit `handle:cancel()`. A natural function return ends the
 script without firing `on_cancel`. The travel plugin's pre /
 stop / post tour is one such script — the whole choreography is
 top-to-bottom procedural Lua, no hand-written state machine.
+
+### Scriptable scenes
+
+The animation + director libs are the bit that takes ttymap past "interactive viewer" into "programmable globe". A complete tour script:
+
+```lua
+local director = require "ttymap.director"
+
+director.run(function()
+    ttymap.notify("Starting tour")
+    director.fly(139.69, 35.69, 10)            -- yields until the camera arrives in Tokyo
+    director.wait(120)                           -- park there for ~2s at 60fps
+    director.fly(-74.00, 40.71, 10)            -- glide to New York
+    director.wait(120)
+    director.fly(2.35,   48.86, 10)            -- glide to Paris
+    director.wait(120)
+end, {
+    on_cancel = function() ttymap.notify("Tour cancelled") end,
+})
+```
+
+`director.run` registers a coroutine; `director.fly` / `director.wait` / `director.tween` yield until their condition is met. Multiple `run` calls execute in parallel under one `on_tick` driver. Manual user pan / zoom during a `fly` cancels the script via the animation lib's tolerance check — same hook used to bail a tour cleanly.
+
+The travel plugin's pre / stop-loop / post phases are one such script. ping_simulation's per-ping animations are another:
+
+https://github.com/user-attachments/assets/53790bbf-053c-4515-88b6-405b195b82a3
+
+https://github.com/user-attachments/assets/eef66370-2981-475c-9678-39ecf7113bc3
+
+(Regenerate locally with `vhs vhs/travel.tape` / `vhs vhs/ping_simulation.tape`.)
 
 `ttymap.location` resolves "where is the user, in lon/lat" once
 via IP geoip and serves the answer to every plugin that asks.
