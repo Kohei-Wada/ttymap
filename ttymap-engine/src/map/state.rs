@@ -300,8 +300,14 @@ impl MapState {
         let lat_per_px = 360.0 / (n * tile_size) * self.center.lat.to_radians().cos();
 
         let (east, north) = self.to_world(-f64::from(dx) * 2.0, f64::from(dy) * 4.0);
-        self.center.lon += east * lon_per_px;
-        self.center.lat += north * lat_per_px;
+        // The tilted camera stands back, so the ground draws smaller under the pointer.
+        let k = if self.camera.on {
+            crate::map::render::view3d::stand_back(self.camera.now.pitch)
+        } else {
+            1.0
+        };
+        self.center.lon += east * lon_per_px * k;
+        self.center.lat += north * lat_per_px * k;
         self.center = geo::normalize(self.center);
     }
 
@@ -650,6 +656,27 @@ mod tests {
         map.process_action(&MapAction::PanCells(0, 3));
         assert!(map.center.lon > before.lon);
         assert!((map.center.lat - before.lat).abs() < 1e-9);
+    }
+
+    #[test]
+    fn drag_keeps_pace_with_the_ground_the_camera_stands_back_from() {
+        let drag = |pitch: Option<f64>| {
+            let mut map = default_core();
+            if let Some(pitch) = pitch {
+                map.process_action(&MapAction::Toggle3d);
+                map.step(1.0);
+                assert_eq!(view(&map).pitch, pitch);
+            }
+            let before = map.center.lon;
+            map.process_action(&MapAction::PanCells(-10, 0));
+            map.center.lon - before
+        };
+        let stand_back_at_90 = || crate::map::render::view3d::stand_back(90.0);
+        let flat = drag(None);
+        let low = drag(Some(35.0));
+        let k = crate::map::render::view3d::stand_back(35.0);
+        assert!((k - 1.4).abs() < 1e-9 && stand_back_at_90() == 1.0, "{k}");
+        assert!((low / flat - k).abs() < 1e-9, "{low} {flat}");
     }
 
     #[test]

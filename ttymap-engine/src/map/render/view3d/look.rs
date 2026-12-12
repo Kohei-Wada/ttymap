@@ -12,10 +12,11 @@ const FADES: usize = 8;
 pub(super) struct Colors {
     pub(super) bg: u8,
     pub(super) water: u8,
-    /// Ground dots under parks and woods.
+    /// Ground dots under parks.
     pub(super) green: u8,
+    pub(super) wood: u8,
     /// In `Way` order.
-    ways: [u8; 6],
+    ways: [u8; 8],
     /// Edges of low, mid and tall buildings, near to far.
     edge: [[u8; FADES]; 3],
     /// Face dots of low, mid and tall buildings: walls dark and lit, then
@@ -41,10 +42,13 @@ impl Colors {
             bg,
             water: p.water,
             green: p.landuse_park,
+            wood: p.landuse_wood,
             ways: [
+                p.waterway,
+                p.waterway_deep,
                 minor(p.road_path_pedestrian, 0.95),
                 minor(p.road_street, 0.75),
-                minor(p.road_street, 0.6),
+                minor(p.road_trunk_primary, 0.5),
                 p.road_rail,
                 p.road_trunk_primary,
                 p.road_motorway,

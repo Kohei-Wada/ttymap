@@ -25,12 +25,15 @@ pub(super) struct Shape<T> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Ground {
     Green,
+    Wood,
     Water,
 }
 
 /// In paint order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Way {
+    Stream,
+    River,
     Path,
     Street,
     Tertiary,
@@ -39,7 +42,9 @@ pub(super) enum Way {
     Motorway,
 }
 
-pub(super) const WAYS: [Way; 6] = [
+pub(super) const WAYS: [Way; 8] = [
+    Way::Stream,
+    Way::River,
     Way::Path,
     Way::Street,
     Way::Tertiary,
@@ -51,10 +56,13 @@ pub(super) const WAYS: [Way; 6] = [
 impl Way {
     pub(super) fn min_zoom(self) -> f64 {
         match self {
+            Way::Stream | Way::River => 0.0,
             Way::Motorway => 7.0,
             Way::Primary | Way::Rail => 11.0,
             Way::Tertiary => 12.0,
-            Way::Street | Way::Path => 13.0,
+            Way::Street => 13.0,
+            // As on the flat map: sidewalks bury the street grid any earlier.
+            Way::Path => 16.0,
         }
     }
 }
@@ -157,9 +165,11 @@ impl Scene {
                 let ground = match name.as_str() {
                     "water" if polygon => Some(Ground::Water),
                     "park" if polygon => Some(Ground::Green),
-                    "landcover" if polygon => {
-                        matches!(text(f, "class"), "grass" | "wood").then_some(Ground::Green)
-                    }
+                    "landcover" if polygon => match text(f, "class") {
+                        "grass" => Some(Ground::Green),
+                        "wood" => Some(Ground::Wood),
+                        _ => None,
+                    },
                     _ => None,
                 };
                 if let Some(what) = ground {
@@ -169,15 +179,19 @@ impl Scene {
                         rings: scaled(f, scale),
                     });
                 }
+                // Tunnels run under the ground the 3D view shows.
+                let on_ground = !polygon && text(f, "brunnel") != "tunnel";
                 match name.as_str() {
-                    "transportation" if !polygon && text(f, "brunnel") != "tunnel" => {
-                        let what = match text(f, "class") {
-                            "motorway" | "trunk" => Way::Motorway,
-                            "primary" | "secondary" => Way::Primary,
-                            "tertiary" => Way::Tertiary,
-                            "minor" => Way::Street,
-                            "service" | "track" => Way::Path,
-                            "rail" | "transit" => Way::Rail,
+                    "transportation" | "waterway" if on_ground => {
+                        let what = match (name.as_str(), text(f, "class")) {
+                            ("waterway", "stream" | "canal") => Way::Stream,
+                            ("waterway", _) => Way::River,
+                            (_, "motorway") => Way::Motorway,
+                            (_, "trunk" | "primary" | "secondary") => Way::Primary,
+                            (_, "tertiary") => Way::Tertiary,
+                            (_, "minor" | "service" | "track") => Way::Street,
+                            (_, "path") => Way::Path,
+                            (_, "rail" | "transit") => Way::Rail,
                             _ => continue,
                         };
                         s.ways.push(Shape {
@@ -362,8 +376,9 @@ mod tests {
     }
 
     #[test]
-    fn ways_paint_in_class_order() {
-        assert!(WAYS.windows(2).all(|w| w[0].min_zoom() >= w[1].min_zoom()));
+    fn roads_paint_in_class_order() {
+        let roads = &WAYS[2..];
+        assert!(roads.windows(2).all(|w| w[0].min_zoom() >= w[1].min_zoom()));
     }
 
     #[test]

@@ -29,6 +29,13 @@ pub(crate) fn tile_zoom(zoom: f64, width: usize) -> u32 {
     }
 }
 
+/// How many times farther than straight down the camera stands at `pitch`,
+/// so the ground at the center draws this many times smaller.
+pub(crate) fn stand_back(pitch: f64) -> f64 {
+    let t = ((90.0 - pitch) / (90.0 - LOW_PITCH)).clamp(0.0, 1.0);
+    1.0 + (LOW_DIST - 1.0) * t
+}
+
 pub(super) fn tile_meters(vp: &Viewport, z: u32) -> f64 {
     40_075_016.7 * vp.center.lat.to_radians().cos() / f64::from(geo::tile_grid_size(z))
 }
@@ -54,8 +61,8 @@ impl Camera {
         let f = width as f64 / 2.0 / (FOV_DEG.to_radians() / 2.0).tan();
         let heading = view.heading.to_radians();
         let pitch = view.pitch.to_radians();
-        let t = ((90.0 - view.pitch) / (90.0 - LOW_PITCH)).clamp(0.0, 1.0);
-        let back = 1.0 + (LOW_DIST - 1.0) * t;
+        let back = stand_back(view.pitch);
+        let t = (back - 1.0) / (LOW_DIST - 1.0);
         let row = 0.5 + (LOW_ROW - 0.5) * t;
         Camera {
             cy: (height as f64 * row) as f32,
@@ -292,7 +299,7 @@ mod tests {
 
     #[test]
     fn a_634_m_tower_1_km_ahead_fits() {
-        let (w, h) = (400, 240);
+        let (w, h) = crate::map::render::canvas_size(200, 60);
         let zoom = 15.0;
         let vp = Viewport {
             center: LonLat {

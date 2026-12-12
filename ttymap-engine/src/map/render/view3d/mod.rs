@@ -2,7 +2,7 @@
 //! scene; a frame projects the scenes through a perspective camera.
 
 mod camera;
-pub(crate) use self::camera::tile_zoom;
+pub(crate) use self::camera::{stand_back, tile_zoom};
 #[cfg(test)]
 mod golden_tests;
 mod labels;
@@ -221,6 +221,7 @@ impl View3dRenderer {
             }
             let (color, dens, id) = match g.what {
                 Ground::Green => (colors.green, 0, STIPPLE),
+                Ground::Wood => (colors.wood, 0, STIPPLE),
                 Ground::Water => (colors.water, 1, 0),
             };
             self.layers.fill(&self.rings[..n], None, color, dens, id);
@@ -232,7 +233,7 @@ impl View3dRenderer {
             Way::Path => 0.9,
             Way::Street => 1.4,
             Way::Tertiary => 1.8,
-            Way::Primary | Way::Rail => 2.3,
+            Way::Primary | Way::Rail | Way::Stream | Way::River => 2.3,
             Way::Motorway => 2.8,
         };
         for w in scene.ways.iter().filter(|w| w.what == way) {

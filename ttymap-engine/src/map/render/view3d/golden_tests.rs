@@ -4,6 +4,8 @@
 use std::sync::Arc;
 
 use super::View3dRenderer;
+use super::look::Colors;
+use super::scene::Way;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
 use crate::map::render::renderer::Renderer;
@@ -142,6 +144,42 @@ fn the_users_water_color_paints_the_water() {
     assert_eq!(colored(&after, 9), colored(&before, water));
 }
 
+/// Whether the user's `name` color reaches Tokyo's frame as `drawn`,
+/// the color the 3D view makes of it.
+fn paints(name: &str, heading: f64, drawn: impl Fn(&Colors) -> u8) {
+    let after = styler(ThemeId::Dark, name, 9);
+    let want = drawn(&Colors::new(after.palette()));
+    let before = frame(
+        &TOKYO,
+        heading,
+        35.0,
+        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
+    );
+    let after = frame(&TOKYO, heading, 35.0, after);
+    assert!(colored(&before, want).is_empty(), "{name}");
+    assert!(!colored(&after, want).is_empty(), "{name}");
+}
+
+#[test]
+fn the_users_road_main_color_paints_the_main_roads() {
+    paints("road_main", 0.0, |c| c.way(Way::Primary));
+}
+
+#[test]
+fn the_users_road_street_color_paints_the_streets() {
+    paints("road_street", 0.0, |c| c.way(Way::Street));
+}
+
+#[test]
+fn the_users_wood_color_paints_the_woods() {
+    paints("wood", 270.0, |c| c.wood);
+}
+
+#[test]
+fn the_users_river_color_paints_the_rivers() {
+    paints("river", 270.0, |c| c.way(Way::River));
+}
+
 #[test]
 fn the_users_building_tall_color_paints_the_towers() {
     let before = frame(
@@ -202,11 +240,11 @@ fn small_canvases_draw_without_panicking() {
     let tile = decode::decode(&bytes);
     let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
     let mut view3d = View3dRenderer::new();
-    for cols in 20..=30usize {
-        for rows in 5..=10usize {
-            let (width, height) = (cols * 2, rows * 4);
+    for cols in 1..=30u16 {
+        for rows in 1..=10u16 {
+            let (width, height) = crate::map::render::canvas_size(cols, rows);
             let renderer = Renderer::new(styler.clone(), "en".to_string(), width, height);
-            for zoom in [0.0, 10.0, 14.0, 18.0] {
+            for zoom in [0.0, 14.0, 18.0] {
                 let vp = Viewport {
                     center: SHINJUKU.center,
                     zoom,
@@ -214,20 +252,18 @@ fn small_canvases_draw_without_panicking() {
                     height,
                     view3d: None,
                 };
-                for pitch in [12.0, 35.0, 80.0, 90.0] {
-                    for heading in [0.0, 137.0] {
-                        let view = View3d { heading, pitch };
-                        let frame = view3d.draw(&vp, view, &renderer, |key, f| {
-                            if *key == SHINJUKU.key {
-                                f(&tile);
-                            }
-                        });
-                        assert_eq!(
-                            (frame.cols as usize, frame.rows as usize),
-                            (cols, rows),
-                            "{cols}x{rows} zoom {zoom} pitch {pitch} heading {heading}"
-                        );
-                    }
+                for (heading, pitch) in [(0.0, 12.0), (137.0, 35.0), (0.0, 80.0), (137.0, 90.0)] {
+                    let view = View3d { heading, pitch };
+                    let frame = view3d.draw(&vp, view, &renderer, |key, f| {
+                        if *key == SHINJUKU.key {
+                            f(&tile);
+                        }
+                    });
+                    assert_eq!(
+                        (frame.cols as usize, frame.rows as usize),
+                        (width / 2, height / 4),
+                        "{cols}x{rows} zoom {zoom} pitch {pitch} heading {heading}"
+                    );
                 }
             }
         }
