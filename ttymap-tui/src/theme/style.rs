@@ -8,7 +8,7 @@
 //! [`StyleKind`] in the bridge; the bridge then resolves through the
 //! active [`UiTheme`].
 
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 
 use super::UiTheme;
 
@@ -20,13 +20,32 @@ pub enum StyleKind {
     Body,
     Muted,
     Accent,
+    AccentAlt,
     Highlight,
     Selected,
     Link,
     MutedFg,
+    Road,
 }
 
 impl StyleKind {
+    /// The keyword plugins use for each tag, in both window lines and
+    /// map drawing. `None` for a name that is not a tag.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "body" => StyleKind::Body,
+            "muted" => StyleKind::Muted,
+            "accent" => StyleKind::Accent,
+            "accent_alt" => StyleKind::AccentAlt,
+            "highlight" => StyleKind::Highlight,
+            "selected" => StyleKind::Selected,
+            "link" => StyleKind::Link,
+            "muted_fg" => StyleKind::MutedFg,
+            "road" => StyleKind::Road,
+            _ => return None,
+        })
+    }
+
     /// Map a semantic tag to a concrete `ratatui::Style` under the
     /// active theme.
     pub fn resolve(self, theme: &UiTheme) -> Style {
@@ -37,6 +56,7 @@ impl StyleKind {
             StyleKind::Muted => base.fg(theme.muted_color).bg(theme.bg),
             StyleKind::Accent if quiet => base.fg(theme.fg).add_modifier(Modifier::BOLD),
             StyleKind::Accent => base.fg(theme.accent),
+            StyleKind::AccentAlt => base.fg(theme.accent_alt),
             StyleKind::Highlight if quiet => base.fg(theme.focus),
             StyleKind::Highlight => base.fg(theme.accent_alt),
             StyleKind::Selected => base.fg(theme.focus).add_modifier(Modifier::BOLD),
@@ -45,6 +65,7 @@ impl StyleKind {
                 .bg(theme.bg)
                 .add_modifier(Modifier::UNDERLINED),
             StyleKind::MutedFg => base.fg(theme.muted_color),
+            StyleKind::Road => base.fg(Color::Indexed(theme.palette.road_motorway)),
         }
     }
 }
@@ -52,7 +73,24 @@ impl StyleKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::style::Color;
+
+    #[test]
+    fn every_keyword_names_a_tag() {
+        for name in [
+            "body",
+            "muted",
+            "accent",
+            "accent_alt",
+            "highlight",
+            "selected",
+            "link",
+            "muted_fg",
+            "road",
+        ] {
+            assert!(StyleKind::from_name(name).is_some(), "{name}");
+        }
+        assert_eq!(StyleKind::from_name("accent-alt"), None);
+    }
 
     #[test]
     fn body_uses_theme_fg_bg() {

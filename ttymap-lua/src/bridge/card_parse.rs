@@ -125,17 +125,24 @@ pub(super) fn parse_item_value(value: mlua::Value) -> Vec<Vec<(String, StyleKind
 
 /// Map a Lua-side style keyword to a [`StyleKind`]. Unknown values
 /// fall back to `Body` so a typo paints in the default colour rather
-/// than breaking the plugin.
+/// than breaking the plugin; the first use of each logs a warning.
 pub(super) fn style_from_str(name: Option<&str>) -> StyleKind {
-    match name {
-        Some("muted") => StyleKind::Muted,
-        Some("accent") => StyleKind::Accent,
-        Some("highlight") => StyleKind::Highlight,
-        Some("selected") => StyleKind::Selected,
-        Some("muted_fg") => StyleKind::MutedFg,
-        Some("link") => StyleKind::Link,
-        _ => StyleKind::Body,
+    name.and_then(style_kind).unwrap_or(StyleKind::Body)
+}
+
+/// [`StyleKind::from_name`], warning once per unknown name. Shared by
+/// window lines and map drawing so both accept the same keywords.
+pub(crate) fn style_kind(name: &str) -> Option<StyleKind> {
+    let kind = StyleKind::from_name(name);
+    if kind.is_none() {
+        static WARNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
+        if !warned.iter().any(|w| w == name) {
+            log::warn!("lua: unknown color {name:?}, using the default");
+            warned.push(name.to_string());
+        }
     }
+    kind
 }
 
 /// What the Lua `handle_key` handler asked the host to do.
@@ -190,5 +197,18 @@ pub(super) fn key_code_to_lua(code: KeyCode) -> (&'static str, Option<char>) {
         KeyCode::Delete => ("Delete", None),
         KeyCode::Insert => ("Insert", None),
         _ => ("Other", None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_lines_take_the_map_color_names() {
+        assert_eq!(style_from_str(Some("accent_alt")), StyleKind::AccentAlt);
+        assert_eq!(style_from_str(Some("road")), StyleKind::Road);
+        assert_eq!(style_from_str(Some("no_such_color")), StyleKind::Body);
+        assert_eq!(style_from_str(None), StyleKind::Body);
     }
 }

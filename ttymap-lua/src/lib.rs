@@ -276,6 +276,9 @@ mod bookmark_tests;
 mod hidden_window_tests;
 
 #[cfg(test)]
+mod info_tests;
+
+#[cfg(test)]
 mod timing_tests;
 
 #[cfg(test)]
