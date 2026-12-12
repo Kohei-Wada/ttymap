@@ -46,7 +46,7 @@ impl<W: Write> Backend for SgrDiffBackend<W> {
         let mut modifier = Modifier::empty();
         let mut last_pos: Option<Position> = None;
         for (x, y, cell) in content {
-            if !matches!(last_pos, Some(p) if x == p.x + 1 && y == p.y) {
+            if !matches!(last_pos, Some(p) if p.x.checked_add(1) == Some(x) && y == p.y) {
                 queue!(w, crossterm::cursor::MoveTo(x, y))?;
             }
             last_pos = Some(Position { x, y });
