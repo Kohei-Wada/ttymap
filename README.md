@@ -82,6 +82,7 @@ The full key list, CLI flags, headless `ttymap snap` and external control: [docs
 - **[docs/lua-architecture.md](docs/lua-architecture.md)** — plugin authoring guide: `ttymap.api.*` surface, shared libraries (`ttymap.fmt` / `.window` / `.animation` / `.director` / `.location` / `.geo`), [scriptable scenes](docs/lua-architecture.md#scriptable-scenes), plugin shapes, dispatcher semantics.
 - **[docs/architecture.md](docs/architecture.md)** — system layout, threads, message + render flow, focus model, concurrency.
 - **[docs/design.md](docs/design.md)** — load-bearing design decisions (UserCommand vs direct call, controller split, Drop-based cleanup).
+- **[docs/3d-view.md](docs/3d-view.md)** — how the 3D view works: camera and pitch convention, look, renderer design.
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — build, dev workflow, and a heads-up about breaking changes during this WIP phase. PRs and issues are very welcome.
 
 ## Origin
