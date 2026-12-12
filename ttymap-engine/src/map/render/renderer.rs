@@ -180,6 +180,23 @@ impl Renderer {
         }
     }
 
+    pub(crate) fn styler(&self) -> &Styler {
+        &self.styler
+    }
+
+    pub(crate) fn language(&self) -> &str {
+        &self.language
+    }
+
+    #[allow(dead_code)] // read by the 3D view's labels
+    pub(crate) fn labels_visible(&self) -> bool {
+        self.labels_visible
+    }
+
+    pub(crate) fn is_layer_hidden(&self, layer: &str) -> bool {
+        self.hidden_layers.contains(layer)
+    }
+
     pub fn width(&self) -> usize {
         self.width
     }
