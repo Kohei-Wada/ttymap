@@ -162,11 +162,21 @@ function M.fly(lon, lat, zoom, opts)
     })
 end
 
+-- Checked here, inside the script's coroutine, so a bad argument ends
+-- only that script instead of erroring in the shared driver.
+local function check_seconds(fn, seconds)
+    if type(seconds) ~= "number" then
+        error(fn .. ": seconds must be a number, got " .. type(seconds), 3)
+    end
+end
+
 function M.wait(seconds)
+    check_seconds("director.wait", seconds)
     return coroutine.yield({ kind = "wait", seconds = seconds })
 end
 
 function M.tween(setter, seconds)
+    check_seconds("director.tween", seconds)
     return coroutine.yield({
         kind    = "tween",
         setter  = setter,

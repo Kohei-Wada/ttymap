@@ -251,7 +251,7 @@ local function advance_tip(s, n_chain, dt)
     if s.tip_idx >= n_chain then return end  -- already at last hop
     s.tip_progress = config.seg_seconds > 0
         and s.tip_progress + dt / config.seg_seconds
-        or 1.0
+        or math.huge
     while s.tip_progress >= 1.0 and s.tip_idx < n_chain do
         s.tip_progress = s.tip_progress - 1.0
         s.tip_idx = s.tip_idx + 1

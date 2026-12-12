@@ -122,3 +122,14 @@ fn a_fly_started_between_ticks_counts_from_its_start() {
         assert(done)
         "#);
 }
+
+#[test]
+fn a_bad_wait_ends_only_its_own_script() {
+    run(r#"
+        local other_done = false
+        director.run(function() director.tween(function() end) end)
+        director.run(function() director.wait(0.5); other_done = true end)
+        run_for(1, 10)
+        assert(other_done)
+        "#);
+}
