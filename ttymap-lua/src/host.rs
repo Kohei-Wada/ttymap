@@ -159,9 +159,18 @@ impl LuaHostShared {
 /// shared [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer) as
 /// [`Op::Push`](ttymap_tui::compositor::op::Op::Push) and the App drains them
 /// alongside [`Op::Close`](ttymap_tui::compositor::op::Op::Close).
+/// What `ttymap.map:camera()` reads.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewMirror {
+    /// Centre, zoom and the 3D view being drawn.
+    pub viewport: Viewport,
+    /// 3D is on and not easing out: mode "3d" for Lua.
+    pub mode_3d: bool,
+}
+
 pub struct LuaHostHandles {
-    /// The latest viewport (centre, zoom, 3D camera) mirrored from the
-    /// host for `ttymap.map:camera()`. Same Arc held by the
-    /// `ttymap.map` userdata (`HostMap`).
-    pub view: Arc<Mutex<Viewport>>,
+    /// The latest camera mirrored from the host for
+    /// `ttymap.map:camera()`. Same Arc held by the `ttymap.map`
+    /// userdata (`HostMap`).
+    pub view: Arc<Mutex<ViewMirror>>,
 }

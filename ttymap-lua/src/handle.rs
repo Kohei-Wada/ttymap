@@ -17,9 +17,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::MapApi;
+use crate::host::ViewMirror;
 use crate::host::{LuaHostHandles, LuaHostShared};
 use crate::tick::TickRegistry;
-use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_tui::compositor::Compositor;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
@@ -109,7 +109,7 @@ impl LuaHandle {
 
     /// Refresh the view mirror `ttymap.map:camera()` reads from.
     /// Called by `App::request_map_redraw` on every redraw request.
-    pub fn sync_view(&self, view: Viewport) {
+    pub fn sync_view(&self, view: ViewMirror) {
         for handles in &self.host_handles {
             if let Ok(mut cell) = handles.view.lock() {
                 *cell = view;

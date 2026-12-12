@@ -104,7 +104,7 @@ fn turning_by_hand_in_3d_cancels() {
     run(r#"
         cam.mode = "3d"
         local cancelled = false
-        anim.fly_to({ lon = 10 }, { frames = 10, on_cancel = function() cancelled = true end })
+        anim.fly_to({ lon = 10, heading = 90 }, { frames = 10, on_cancel = function() cancelled = true end })
         ticks(1)
         cam.heading = 45
         ticks(1)
@@ -122,6 +122,47 @@ fn a_pitch_the_host_clamps_does_not_cancel() {
         end
         local cancelled = false
         anim.fly_to({ pitch = 0 }, { frames = 3, on_cancel = function() cancelled = true end })
+        ticks(3)
+        assert(not cancelled)
+        "#);
+}
+
+#[test]
+fn in_3d_a_target_without_heading_or_pitch_leaves_them_alone() {
+    run(r#"
+        cam.mode, cam.heading, cam.pitch = "3d", 30, 40
+        anim.fly_to({ lon = 5 }, { frames = 2 })
+        ticks(2)
+        for _, s in ipairs(sent) do
+            assert(s.heading == nil and s.pitch == nil and s.mode == nil)
+        end
+        near(cam.lon, 5)
+        "#);
+}
+
+#[test]
+fn a_3d_target_while_easing_out_goes_back_into_3d() {
+    run(r#"
+        -- Easing out: mode is already 2d while the view is still tilted.
+        cam.heading, cam.pitch = 120, 30
+        anim.fly_to({ lon = 5, mode = "3d", heading = 200, pitch = 50 }, { frames = 2 })
+        assert(sent[1].mode == "3d" and sent[1].heading == 200 and sent[1].pitch == 50)
+        ticks(2)
+        assert(sent[3].heading == nil)
+        near(cam.lon, 5)
+        "#);
+}
+
+#[test]
+fn targets_past_the_mercator_limit_or_the_antimeridian_do_not_cancel() {
+    run(r#"
+        ttymap.map.set_camera = function(_, change)
+            for k, v in pairs(change) do cam[k] = v end
+            cam.lat = math.max(-85.0511287, math.min(85.0511287, cam.lat))
+            if cam.lon <= -180 then cam.lon = cam.lon + 360 end
+        end
+        local cancelled = false
+        anim.fly_to({ lon = -180, lat = 89 }, { frames = 3, on_cancel = function() cancelled = true end })
         ticks(3)
         assert(not cancelled)
         "#);

@@ -7,7 +7,7 @@
 //!   fire-and-forget; each enqueues an
 //!   [`Op::Command(UserCommand::Map(...))`] onto the shared
 //!   [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer). `camera()`
-//!   reads the latest view from a shared `Arc<Mutex<Viewport>>` the
+//!   reads the latest view from a shared `Arc<Mutex<ViewMirror>>` the
 //!   host refreshes through `LuaHandle::sync_view` in
 //!   `App::request_map_redraw`.
 //! - **[`make_map_table`]** — per-frame Lua table built inside
@@ -40,10 +40,11 @@ use std::sync::{Arc, Mutex};
 use mlua::{Lua, Scope, Table, UserData};
 
 use crate::MapApi;
+use crate::host::ViewMirror;
 use crate::map_api::Anchor;
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::camera::engine_pitch;
-use ttymap_engine::map::{CameraChange, MapAction, View3d, Viewport};
+use ttymap_engine::map::{CameraChange, MapAction, View3d};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
 
@@ -55,22 +56,24 @@ pub(super) struct HostMap {
     /// enqueue an `Op::Command(UserCommand::Map(...))`; the host treats
     /// them identically to a keymap-driven dispatch.
     ops: OpsBuffer,
-    view: Arc<Mutex<Viewport>>,
+    view: Arc<Mutex<ViewMirror>>,
 }
 
 impl HostMap {
-    pub(super) fn new(ops: OpsBuffer, view: Arc<Mutex<Viewport>>) -> Self {
+    pub(super) fn new(ops: OpsBuffer, view: Arc<Mutex<ViewMirror>>) -> Self {
         Self { ops, view }
     }
 }
 
 /// The Lua camera table: `{lon, lat, zoom, heading, pitch, mode}`.
-/// On the flat map heading and pitch are 0 and mode is `"2d"`.
+/// Heading and pitch are those of the 3D view drawn, 0 on the flat map;
+/// `mode_3d` picks `"3d"` over `"2d"`.
 pub(crate) fn camera_table(
     lua: &Lua,
     center: LonLat,
     zoom: f64,
     view3d: Option<View3d>,
+    mode_3d: bool,
 ) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     t.set("lon", center.lon)?;
@@ -78,7 +81,7 @@ pub(crate) fn camera_table(
     t.set("zoom", zoom)?;
     t.set("heading", view3d.map_or(0.0, |v| v.compass_heading()))?;
     t.set("pitch", view3d.map_or(0.0, |v| v.user_pitch()))?;
-    t.set("mode", if view3d.is_some() { "3d" } else { "2d" })?;
+    t.set("mode", if mode_3d { "3d" } else { "2d" })?;
     Ok(t)
 }
 
@@ -159,10 +162,12 @@ impl UserData for HostMap {
 
         // `ttymap.map:camera()` -> `{lon, lat, zoom, heading, pitch, mode}`
         // — the latest camera, refreshed by the host on every redraw
-        // request. `mode` stays "3d" while easing out of 3D.
+        // request. `mode` turns "2d" as soon as 3D starts easing out,
+        // while heading and pitch still follow the easing.
         methods.add_method("camera", |lua, this, _: ()| {
-            let vp = *this.view.lock().expect("view mutex poisoned");
-            camera_table(lua, vp.center, vp.zoom, vp.view3d)
+            let m = *this.view.lock().expect("view mutex poisoned");
+            let vp = m.viewport;
+            camera_table(lua, vp.center, vp.zoom, vp.view3d, m.mode_3d)
         });
 
         // `ttymap.map:set_camera{lon=, lat=, zoom=, heading=, pitch=, mode=}`
@@ -171,7 +176,12 @@ impl UserData for HostMap {
         // `mode` change eases in or out of 3D like the 3 key. Heading
         // and pitch only apply in 3D.
         methods.add_method("set_camera", |_, this, t: Table| {
-            let center = this.view.lock().expect("view mutex poisoned").center;
+            let center = this
+                .view
+                .lock()
+                .expect("view mutex poisoned")
+                .viewport
+                .center;
             let change = camera_change(&t, center)?;
             this.ops
                 .borrow_mut()
@@ -245,7 +255,7 @@ where
         "camera",
         scope.create_function(|lua, _: mlua::Table| {
             let p = cell.borrow();
-            camera_table(lua, p.center(), p.zoom(), p.view3d())
+            camera_table(lua, p.center(), p.zoom(), p.view3d(), p.view3d().is_some())
         })?,
     )?;
     table.set(

@@ -159,17 +159,20 @@ fn host_map_camera_reads_the_mirrored_view() {
     };
     {
         let mut view = handles.view.lock().unwrap();
-        view.center = LonLat {
+        view.viewport.center = LonLat {
             lon: 139.7,
             lat: 35.6,
         };
-        view.zoom = 9.25;
+        view.viewport.zoom = 9.25;
     }
     assert_eq!(read(), (139.7, 35.6, 9.25, 0.0, 0.0, "2d".into()));
-    handles.view.lock().unwrap().view3d = Some(View3d {
+    handles.view.lock().unwrap().viewport.view3d = Some(View3d {
         heading: -30.0,
         pitch: 35.0,
     });
+    // Easing out of 3D: still drawn tilted, but the mode is already 2d.
+    assert_eq!(read(), (139.7, 35.6, 9.25, 330.0, 55.0, "2d".into()));
+    handles.view.lock().unwrap().mode_3d = true;
     assert_eq!(read(), (139.7, 35.6, 9.25, 330.0, 55.0, "3d".into()));
     assert!(ops.borrow().is_empty());
 }
@@ -177,7 +180,7 @@ fn host_map_camera_reads_the_mirrored_view() {
 #[test]
 fn host_map_set_camera_pushes_one_set_camera() {
     let (lua, handles, ops) = install_for_test();
-    handles.view.lock().unwrap().center = LonLat { lon: 1.0, lat: 2.0 };
+    handles.view.lock().unwrap().viewport.center = LonLat { lon: 1.0, lat: 2.0 };
     lua.load("ttymap.map:set_camera{ lat = 35.68, zoom = 12, pitch = 0, mode = '3d' }")
         .exec()
         .expect("exec");

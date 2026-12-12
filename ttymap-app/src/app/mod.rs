@@ -48,7 +48,7 @@ pub use ttymap_config::KeybindingOverrides;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::state::MapState;
 use ttymap_engine::theme::ColorOverrides;
-use ttymap_lua::{LuaHandle, LuaSubsystem};
+use ttymap_lua::{LuaHandle, LuaSubsystem, ViewMirror};
 use ttymap_shared::UserCommand;
 use ttymap_shared::event::{Event, EventBus, Level};
 use ttymap_tui::compositor::op::Op;
@@ -537,7 +537,10 @@ impl App {
         // `ttymap.map:camera()` from this mirror and expect it to
         // reflect the view about to be drawn.
         let viewport = self.map_state.viewport();
-        self.lua.sync_view(viewport);
+        self.lua.sync_view(ViewMirror {
+            viewport,
+            mode_3d: self.map_state.mode_3d(),
+        });
         let overlays = self.overlay.drain();
         self.map.request_redraw(viewport, overlays);
         self.paint_pacer.frame_requested(Instant::now());

@@ -30,7 +30,7 @@ mod pack_tests;
 
 pub use bridge::palette_provider::LuaPaletteProvider;
 pub use handle::LuaHandle;
-pub use host::LuaHostShared;
+pub use host::{LuaHostShared, ViewMirror};
 pub use init_lua::read_init_lua_config_only;
 pub use map_api::MapApi;
 pub use registrar::{LuaActivationIndex, LuaRegistry, LuaRegistryHandle, new_lua_registry};

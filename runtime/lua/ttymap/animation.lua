@@ -24,7 +24,8 @@
 -- Cancellation: a single animation is in flight at a time. A new
 -- `fly_to` call replaces the previous one (smoothly — the new `from`
 -- is whatever camera the map happens to have). Manual user
--- input (h/j/k/l pan, +/- zoom, mouse drag, turning) interrupts the
+-- input (h/j/k/l pan, +/- zoom, mouse drag; turning when the target
+-- has a heading) interrupts the
 -- animation: detected by comparing the live camera against the value
 -- we dispatched last frame. If they diverge beyond tolerance, someone
 -- else moved the map, so we yield. The `on_cancel` callback (if any)
@@ -41,6 +42,8 @@ local M = {}
 local TOL_LL   = 0.0005
 local TOL_ZOOM = 0.001
 local TOL_DEG  = 0.01
+-- Web Mercator's latitude limit; the host clamps the centre there.
+local MAX_LAT  = 85.0511
 
 -- Default ~500ms at 60fps. Frame-count rather than ms because
 -- `on_tick` doesn't surface dt; if the loop runs slower the
@@ -86,7 +89,8 @@ local function lerp_heading(a, b, t)
     return (a + d * t) % 360
 end
 
-local function heading_diff(a, b)
+-- Distance between two angles in degrees, the short way round.
+local function angle_diff(a, b)
     return math.abs((a - b + 180) % 360 - 180)
 end
 
@@ -110,17 +114,19 @@ function M.fly_to(target, opts)
     local from = ttymap.map:camera()
     local to = {
         lon = target.lon or from.lon,
-        lat = target.lat or from.lat,
+        lat = math.max(-MAX_LAT, math.min(MAX_LAT, target.lat or from.lat)),
         zoom = target.zoom or from.zoom,
-        heading = target.heading or from.heading,
-        pitch = target.pitch or from.pitch,
+        heading = target.heading,
+        pitch = target.pitch,
     }
-    -- Heading and pitch glide only while staying in 3D; a mode switch
-    -- eases them itself.
-    local turn = from.mode == "3d" and (target.mode or "3d") == "3d"
-    if target.mode and target.mode ~= from.mode then
+    -- Heading and pitch glide only when asked for and staying in 3D;
+    -- a mode switch eases them itself.
+    local mode = target.mode or from.mode
+    local turn = from.mode == "3d" and mode == "3d"
+        and (target.heading ~= nil or target.pitch ~= nil)
+    if mode ~= from.mode then
         ttymap.map:set_camera{
-            mode = target.mode,
+            mode = mode,
             heading = target.heading,
             pitch = target.pitch,
         }
@@ -140,11 +146,11 @@ end
 -- Whether the live camera moved away from what we dispatched. Pitch is
 -- not compared: the host clamps it, so a target outside its range would
 -- look like a hand on the camera.
-local function diverged(cam, want, turn)
-    return math.abs(cam.lon - want.lon) > TOL_LL
+local function diverged(cam, want)
+    return angle_diff(cam.lon, want.lon) > TOL_LL
         or math.abs(cam.lat - want.lat) > TOL_LL
         or math.abs(cam.zoom - want.zoom) > TOL_ZOOM
-        or (turn and heading_diff(cam.heading, want.heading) > TOL_DEG)
+        or (want.heading and angle_diff(cam.heading, want.heading) > TOL_DEG)
 end
 
 ttymap.api.frame.on_tick(function()
@@ -153,7 +159,7 @@ ttymap.api.frame.on_tick(function()
     -- Cancel if the map state diverged from what we dispatched last
     -- frame. Skipped on the first tick (expected == nil) since we
     -- haven't dispatched anything yet.
-    if active.expected and diverged(ttymap.map:camera(), active.expected, active.turn) then
+    if active.expected and diverged(ttymap.map:camera(), active.expected) then
         cancel_active()
         return
     end
@@ -168,8 +174,8 @@ ttymap.api.frame.on_tick(function()
         zoom = lerp(from.zoom, to.zoom, et),
     }
     if active.turn then
-        cam.heading = lerp_heading(from.heading, to.heading, et)
-        cam.pitch = lerp(from.pitch, to.pitch, et)
+        if to.heading then cam.heading = lerp_heading(from.heading, to.heading, et) end
+        if to.pitch then cam.pitch = lerp(from.pitch, to.pitch, et) end
     end
 
     ttymap.map:set_camera(cam)

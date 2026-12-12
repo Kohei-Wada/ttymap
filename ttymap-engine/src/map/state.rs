@@ -140,6 +140,11 @@ impl MapState {
         self.orbit.view()
     }
 
+    /// Whether 3D is on and not on its way out: what Lua sees as mode "3d".
+    pub fn mode_3d(&self) -> bool {
+        self.orbit.steering()
+    }
+
     /// Whether the camera is still moving toward its target.
     pub fn easing(&self) -> bool {
         self.orbit.easing()

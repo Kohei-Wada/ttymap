@@ -287,7 +287,7 @@ of the same shape:
 | `zoom`    | zoom level |
 | `heading` | degrees clockwise from north the 3D camera faces, `0..360`; `0` on the flat map |
 | `pitch`   | degrees the 3D camera is tilted away from straight down: `0` looks straight down, larger looks toward the horizon (the web-map convention, as in MapLibre). In 3D it stays within `10..78`; `0` on the flat map |
-| `mode`    | `"2d"` or `"3d"` (`"3d"` also while easing out of it) |
+| `mode`    | `"2d"` or `"3d"`. The latest camera turns `"2d"` as soon as 3D starts easing out (heading and pitch follow the easing until it lands); the per-frame one says whether that frame was drawn in 3D |
 
 `ttymap.map:camera()` is the latest camera, mirrored before each redraw
 is requested; the per-frame `map:camera()` is the camera the frame on
@@ -610,11 +610,11 @@ here.
 `ttymap.animation.fly_to{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
 glides the camera there with `ttymap.map:set_camera` over ~30
 frames (default); omitted fields keep their value. In 3D, heading
-(the short way round) and pitch glide too; a `mode` other than the
+(the short way round) and pitch glide too, when the target gives them; a `mode` other than the
 current one is sent once at the start and eases on its own. Optional
 `on_done` / `on_cancel` callbacks fire on natural completion /
 pre-emption. Cancellation: manual
-user pan / zoom / turn is detected by comparing the live camera against
+user pan / zoom (and turn, when gliding the heading) is detected by comparing the live camera against
 the value dispatched last frame (Braille cell tolerance). A fresh
 `fly_to` over an in-flight one fires the previous `on_cancel` —
 pre-emption semantics match manual input.
