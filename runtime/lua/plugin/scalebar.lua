@@ -1,5 +1,6 @@
 -- scalebar (Lua port) — bottom-right always-on chrome showing a
--- distance scale tied to the rendered frame's centre / zoom.
+-- distance scale tied to the rendered frame's centre / zoom. It sits
+-- one row up, so the help hint keeps the last row.
 --
 -- Mirrors `geo::scale_bar` from the Rust impl: pick a nice round
 -- distance whose pixel-width is closest to ~1/5 of the screen, then
@@ -63,5 +64,5 @@ ttymap.api.frame.on_tick(function(map)
     if cells < 2 then return end
 
     local bar = "├" .. string.rep("─", cells - 2) .. "┤ " .. fmt.distance(distance) .. " "
-    map:text_anchored("bottom-right", 0, bar, "body")
+    map:text_anchored("bottom-right", 1, bar, "body")
 end)

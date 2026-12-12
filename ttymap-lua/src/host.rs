@@ -51,8 +51,8 @@ pub struct LuaHostShared {
     pub current_frame: Mutex<Option<MapFrame>>,
     /// Name and keys of the focused window, for `ttymap.api.window.focused()`.
     pub focused_window: Mutex<FocusedWindow>,
-    /// Text a plugin set with `ttymap.api.frame.set_hint`, drawn on
-    /// the map's frame.
+    /// Text a plugin set with `ttymap.api.frame.set_hint`, drawn at
+    /// the right of the map's last row.
     pub frame_hint: Mutex<Option<String>>,
     /// Whether the open windows are hidden, for a card's `handle:show()`.
     pub windows_hidden: AtomicBool,

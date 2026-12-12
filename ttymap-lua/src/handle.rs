@@ -94,7 +94,7 @@ impl LuaHandle {
         self.shared.set_attribution(attribution);
     }
 
-    /// Text set with `ttymap.api.frame.set_hint`, for the map's frame.
+    /// Text set with `ttymap.api.frame.set_hint`, for the map's last row.
     pub fn frame_hint(&self) -> Option<String> {
         self.shared.frame_hint.lock().ok().and_then(|h| h.clone())
     }
