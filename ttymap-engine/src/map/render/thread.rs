@@ -13,7 +13,7 @@ use std::thread;
 
 use crossbeam_channel as cb;
 
-use log::{debug, error, info};
+use log::{error, info, trace};
 
 use super::frame::MapFrame;
 use super::pipeline::RenderPipeline;
@@ -303,7 +303,7 @@ fn run_loop(
                 };
                 match latest_draw {
                     Some((viewport, overlays)) => {
-                        debug!("render: drawing (zoom={:.1}, overlays={})", viewport.zoom, overlays.len());
+                        trace!("render: drawing (zoom={:.1}, overlays={})", viewport.zoom, overlays.len());
                         if !send_frame(&mut frame_sink, pipeline.render(&viewport, &overlays)) {
                             return;
                         }

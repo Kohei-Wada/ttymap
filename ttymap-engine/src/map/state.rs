@@ -30,8 +30,9 @@ const TOP_DOWN: View3d = View3d {
 };
 const HEADING_STEP: f64 = 5.0;
 const PITCH_STEP: f64 = 3.0;
-const MIN_PITCH: f64 = 12.0;
-const MAX_PITCH: f64 = 80.0;
+/// The range of 3D pitch, in degrees.
+pub const MIN_PITCH: f64 = 12.0;
+pub const MAX_PITCH: f64 = 80.0;
 const FIRST_PITCH: f64 = 35.0;
 /// Time constant of the camera easing, in seconds.
 const EASE: f64 = 0.08;

@@ -89,10 +89,9 @@ fn main() {
     // parent's Init message). Dispatch early so a missing / unresolvable runtime
     // never blocks the worker from booting.
     if matches!(cli.command, Some(Subcommand::EngineWorker)) {
-        if let Some(level) = cli.log.as_deref()
-            && let Err(e) = ttymap_app::logging::init_worker(level, AppDirs::resolve().as_ref())
-        {
-            eprintln!("ttymap engine-worker: logging init failed: {e}");
+        // stderr is the TUI's screen, so a failed init just leaves the worker unlogged.
+        if let Some(level) = cli.log.as_deref() {
+            let _ = ttymap_app::logging::init_worker(level, AppDirs::resolve().as_ref());
         }
         ttymap_engine::run_as_subprocess();
     }

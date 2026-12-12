@@ -18,7 +18,7 @@
 use std::num::NonZeroUsize;
 use std::sync::mpsc;
 
-use log::debug;
+use log::{debug, trace};
 use lru::LruCache;
 
 use super::decode::{DecodedTile, TileLayer};
@@ -207,7 +207,7 @@ impl TileCache {
             }
             let is_current = key.z.abs_diff(self.current_z) <= 1;
             if is_current {
-                debug!("poll_completed: {} ({} layers)", key, decoded.layers.len());
+                trace!("poll_completed: {} ({} layers)", key, decoded.layers.len());
                 any_new = true;
             }
             self.insert(key, decoded);
@@ -259,7 +259,7 @@ impl TileCache {
         self.follow_build();
 
         if self.memory_cache.contains(&key) {
-            debug!("cache: memory hit {}", key);
+            trace!("cache: memory hit {}", key);
             return self.memory_cache.get(&key).map(|(t, _)| t);
         }
 
