@@ -94,7 +94,12 @@ impl LuaHandle {
         self.shared.set_attribution(attribution);
     }
 
-    /// Mirror the focused window for `ttymap.help:focused()`, which the
+    /// Text set with `ttymap.api.frame.set_hint`, for the map's frame.
+    pub fn frame_hint(&self) -> Option<String> {
+        self.shared.frame_hint.lock().ok().and_then(|h| h.clone())
+    }
+
+    /// Mirror the focused window for `ttymap.api.card.focused()`, which the
     /// palette leaves as it was, and whether the windows are hidden.
     pub fn sync_focus(&self, compositor: &Compositor) {
         self.shared
@@ -132,8 +137,8 @@ mod tests {
     impl Component for Fake {
         fn handle_key(&mut self, _: KeyEvent, _: &mut Window) {}
         fn render(&self, _: &mut RenderWindow) {}
-        fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-            vec![("q", "close")]
+        fn keys(&self) -> Vec<(String, String)> {
+            vec![("q".into(), "close".into())]
         }
         fn name(&self) -> &'static str {
             self.0
@@ -143,10 +148,10 @@ mod tests {
         }
     }
 
-    /// What `ttymap.help:focused()` gives after each step.
-    struct Help(LuaHandle, mlua::Lua);
+    /// What `ttymap.api.card.focused()` gives after each step.
+    struct Focus(LuaHandle, mlua::Lua);
 
-    impl Help {
+    impl Focus {
         fn new() -> Self {
             let shared = LuaHostShared::empty();
             let ops = ttymap_tui::compositor::op::new_ops_buffer();
@@ -170,7 +175,7 @@ mod tests {
             self.1
                 .load(
                     r#"
-                    local f = ttymap.help:focused()
+                    local f = ttymap.api.card.focused()
                     local out = f.name
                     for _, k in ipairs(f.keys) do out = out .. "|" .. k.key .. "=" .. k.label end
                     return out
@@ -190,25 +195,25 @@ mod tests {
 
     #[test]
     fn focused_reports_the_card() {
-        assert_eq!(Help::new().focused(&with_card()), "wiki|q=close");
+        assert_eq!(Focus::new().focused(&with_card()), "wiki|q=close");
     }
 
     #[test]
     fn focused_is_empty_on_the_map() {
-        let help = Help::new();
+        let focus = Focus::new();
         let mut c = with_card();
-        help.focused(&c);
+        focus.focused(&c);
         c.cycle(true);
         assert!(c.is_base_focused());
-        assert_eq!(help.focused(&c), "");
+        assert_eq!(focus.focused(&c), "");
     }
 
     #[test]
     fn focused_keeps_its_value_under_the_palette() {
-        let help = Help::new();
+        let focus = Focus::new();
         let mut c = with_card();
-        help.focused(&c);
+        focus.focused(&c);
         c.push(Box::new(Fake("palette", Placement::Floating)));
-        assert_eq!(help.focused(&c), "wiki|q=close");
+        assert_eq!(focus.focused(&c), "wiki|q=close");
     }
 }

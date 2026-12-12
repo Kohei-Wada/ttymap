@@ -70,7 +70,7 @@ ttymap.api.card.open = function(spec)
     card = spec
     return { close = function() card = nil end, show = function() return false end }
 end
-ttymap.register_keybind = function(key, fn) assert(key == "m"); toggle = fn end
+ttymap.register_palette_command = function(spec) assert(spec.key == "m"); toggle = spec.invoke end
 
 notices = {}
 ttymap.notify = function(msg) notices[#notices + 1] = msg end

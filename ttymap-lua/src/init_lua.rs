@@ -42,6 +42,7 @@ use ttymap_config::Config;
 use ttymap_config::KeybindingOverrides;
 use ttymap_engine::map::tile::TileSource;
 use ttymap_engine::theme::{ColorOverrides, xterm_from_hex};
+use ttymap_tui::input::keymap::parse_key_binding;
 
 /// Snapshot config from the user init.lua only — no system init.lua,
 /// no API surface, no plugin requires. Used by the `snap` subcommand
@@ -216,15 +217,19 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
 }
 
 /// Build `ttymap.keymap` with `set` and `del` functions backed by
-/// `keymap_state`. The functions accept the same shape as the old
-/// `[keymap]` TOML section: `set("zoom_in", "i")` or
-/// `set("zoom_in", { "i", "+" })`.
+/// `keymap_state`: `set("zoom_in", "i")` or `set("help", { "?", "H" })`
+/// binds a built-in action or a plugin key id; `del(name)` unbinds it.
 fn build_keymap_table(lua: &Lua, state: Rc<RefCell<KeybindingOverrides>>) -> mlua::Result<Table> {
     let keymap = lua.create_table()?;
 
     let store = state.clone();
     let set = lua.create_function(move |_, (action, keys): (String, mlua::Value)| {
         let keys_vec = keys_to_vec(keys)?;
+        if let Some(bad) = keys_vec.iter().find(|k| parse_key_binding(k).is_none()) {
+            return Err(mlua::Error::external(format!(
+                "ttymap.keymap.set: can't parse key {bad:?} (use \"x\", \"C-x\", \"Left\", …)"
+            )));
+        }
         store.borrow_mut().insert(action, keys_vec);
         Ok(())
     })?;
@@ -232,7 +237,7 @@ fn build_keymap_table(lua: &Lua, state: Rc<RefCell<KeybindingOverrides>>) -> mlu
 
     let store = state.clone();
     let del = lua.create_function(move |_, action: String| {
-        store.borrow_mut().remove(&action);
+        store.borrow_mut().insert(action, Vec::new());
         Ok(())
     })?;
     keymap.set("del", del)?;
@@ -512,13 +517,27 @@ mod tests {
     }
 
     #[test]
-    fn keymap_del_removes_a_set() {
+    fn keymap_del_unbinds() {
         let src = r#"
             ttymap.keymap.set("zoom_in", "i")
             ttymap.keymap.del("zoom_in")
+            ttymap.keymap.del("help")
         "#;
         let (_, km) = run(src);
-        assert!(km.is_empty());
+        assert_eq!(km.get("zoom_in"), Some(&Vec::new()));
+        assert_eq!(km.get("help"), Some(&Vec::new()));
+    }
+
+    #[test]
+    fn keymap_set_rejects_what_it_cannot_parse() {
+        let lua = Lua::new();
+        install_ttymap_global(&lua, &Config::default()).expect("install ttymap");
+        let err = lua
+            .load(r#"ttymap.keymap.set("zoom_in", { "i", "Ctrl-i" })"#)
+            .exec()
+            .expect_err("bad key")
+            .to_string();
+        assert!(err.contains(r#"can't parse key "Ctrl-i""#), "{err}");
     }
 
     #[test]

@@ -20,9 +20,8 @@ local function toggle()
 end
 
 ttymap.register_palette_command({
+    id = "center",
     label = "Toggle center marker",
-    hint = "c",
+    key = "c",
     invoke = toggle,
 })
-
-ttymap.register_keybind("c", toggle)

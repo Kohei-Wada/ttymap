@@ -263,7 +263,7 @@ local function toggle()
     tick = ttymap.api.frame.on_tick(on_tick)
     w = ttymap.api.card.open({
         name = "bookmarks",
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "fly there" },
             { key = "a",       label = "add this place" },
@@ -280,8 +280,7 @@ local function toggle()
     })
 end
 
-ttymap.register_keybind("m", toggle)
-ttymap.register_palette_command({ label = "Toggle bookmarks", hint = "m", invoke = toggle })
+ttymap.register_palette_command({ id = "bookmark", label = "Toggle bookmarks", key = "m", invoke = toggle })
 
 local M = {}
 

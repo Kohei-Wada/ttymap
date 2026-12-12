@@ -139,7 +139,6 @@ impl App {
             bus,
             ticks: _,
             registry,
-            footer_hints,
         } = lua;
 
         // Compositor bootstraps with the BaseLayer (keymap +
@@ -160,7 +159,6 @@ impl App {
             keymap,
             builtin_activations,
             activation_index,
-            footer_hints,
         )));
 
         let colors = config.engine.render.colors;

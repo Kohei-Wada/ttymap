@@ -13,7 +13,8 @@
 //! - [`map`] — `ttymap.map` userdata (`HostMap`) **and** the per-frame
 //!   `map` table handed to `on_tick` callbacks (`make_map_table`,
 //!   wrapping the host-side [`crate::MapApi`])
-//! - `config`, `help`, `log`, `tile` — host-state namespaces
+//! - `log`, `tile` — host-state namespaces
+//! - `keymap` — `ttymap.keymap.list()` (`set` / `del` come from `init_lua`)
 //! - `imperative` — `ttymap.api.{card,palette,frame}` cluster
 //! - `register` — setup-time `ttymap.register_*` / `on_event` capture
 //!
@@ -53,9 +54,7 @@
 //! ttymap.sgp4   :propagate(h[, t]) -> table propagate a handle to unix time t
 //! ttymap.sgp4   :propagate_batch(hs[, t])   batch propagate (Starlink-scale)
 //! ttymap.tile   :attribution() -> string?   active tile provider's attribution
-//! ttymap.help   :keymap_entries() -> list   built-in keymap rows for help
-//! ttymap.help   :focused() -> table         name and keys of the focused window
-//! ttymap.help   :palette_entries() -> list  per-plugin metadata for help
+//! ttymap.keymap.list() -> list              every key: {id, keys, label, builtin}
 //! ttymap.version                            workspace version string (e.g. "0.2.0")
 //! ttymap.data_dir                           per-user data directory (string),
 //!                                            nil when none could be resolved
@@ -78,12 +77,16 @@
 //!                                            (LuaCardComponent) onto
 //!                                            the stack; handle:close()
 //!                                            pops it (idempotent)
+//! ttymap.api.card.focused() -> table       name and keys of the focused
+//!                                            window; empty on the map
 //! ttymap.api.palette.open(spec) -> Handle   push a palette provider
 //!                                            onto the stack; handle:close()
 //!                                            pops it (idempotent)
 //! ttymap.api.frame.to_ansi() -> string?    latest frame as ANSI bytes,
 //!                                            or nil if no frame yet (caller
 //!                                            decides where to persist)
+//! ttymap.api.frame.set_hint(text?)          text at the bottom right of the
+//!                                            map's frame; nil clears it
 //! ttymap.api.frame.on_tick(callback)        register a per-frame callback
 //!                                            (called with `MapApi` and `dt`,
 //!                                            the seconds since the previous
@@ -123,14 +126,13 @@ pub mod map;
 pub mod process;
 pub mod sgp4;
 
-mod help;
 mod imperative;
+mod keymap;
 mod log;
 mod register;
 mod storage;
 mod tile;
 
-use help::HostHelp;
 use log::HostLog;
 use map::HostMap;
 use storage::HostStorage;
@@ -219,7 +221,6 @@ pub fn install(
         ("process", lua.create_userdata(process::HostProcess)?),
         ("sgp4", lua.create_userdata(sgp4::HostSgp4)?),
         ("tile", lua.create_userdata(HostTile::new(shared.clone()))?),
-        ("help", lua.create_userdata(HostHelp::new(shared.clone()))?),
         ("log", lua.create_userdata(HostLog::new("lua".to_string()))?),
     ];
     for (name, userdata) in namespaces {
@@ -242,7 +243,8 @@ pub fn install(
     // into the live `LuaRegistry` (or, for `on_event`, subscribes
     // directly against the bus / tick registry) and returns a
     // Lua-facing handle. No deferred capture, no per-script slot.
-    register::install(lua, &ttymap, bus, registry, shared.clone())?;
+    register::install(lua, &ttymap, bus, registry.clone())?;
+    keymap::install(lua, &ttymap, registry, shared.clone())?;
 
     // Imperative primitives (`ttymap.api.{card,palette,frame}`) —
     // runtime-time `open` / `to_ansi` / `on_tick` calls a plugin

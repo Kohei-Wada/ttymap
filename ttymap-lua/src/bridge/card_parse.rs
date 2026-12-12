@@ -10,15 +10,12 @@ use mlua::Table;
 
 use ttymap_tui::theme::StyleKind;
 
-/// Read `spec.footer_hints` as a sequence of `{key, label}` pairs and
-/// leak each pair so [`ttymap_tui::compositor::Component::footer_hints`]
-/// can hand back `&'static str` slices without per-call allocation.
-/// Bounded leak: footer hints are read at panel construction. Two
-/// accepted shapes per pair:
+/// Read `spec.keys` as a sequence of `{key, label}` pairs: the
+/// window's keys, for the help. Two accepted shapes per pair:
 /// - `{ "Enter", "open" }` — positional 1-based array.
 /// - `{ key = "Enter", label = "open" }` — named.
-pub(super) fn parse_footer_hints(spec: &Table) -> Vec<(&'static str, &'static str)> {
-    let Ok(list): mlua::Result<Table> = spec.get("footer_hints") else {
+pub(super) fn parse_keys(spec: &Table) -> Vec<(String, String)> {
+    let Ok(list): mlua::Result<Table> = spec.get("keys") else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -37,8 +34,6 @@ pub(super) fn parse_footer_hints(spec: &Table) -> Vec<(&'static str, &'static st
         if key.is_empty() && label.is_empty() {
             continue;
         }
-        let key: &'static str = Box::leak(key.into_boxed_str());
-        let label: &'static str = Box::leak(label.into_boxed_str());
         out.push((key, label));
     }
     out

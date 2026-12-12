@@ -273,7 +273,7 @@ local function open()
     tick_handle = ttymap.api.frame.on_tick(on_tick)
     w = ttymap.api.card.open({
         name = "wiki",
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "open" },
             { key = "Esc",     label = "back" },
@@ -356,5 +356,4 @@ local function toggle()
     end
 end
 
-ttymap.register_palette_command({ label = "Toggle wiki", hint = "i", invoke = toggle })
-ttymap.register_keybind("i", toggle)
+ttymap.register_palette_command({ id = "wiki", label = "Toggle wiki", key = "i", invoke = toggle })

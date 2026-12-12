@@ -177,7 +177,7 @@ local function open()
     w = ttymap.api.card.open({
         name = "aircraft",
         place = "right",
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "jump" },
             { key = "q / Esc", label = "close" },

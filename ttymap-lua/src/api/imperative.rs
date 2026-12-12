@@ -7,6 +7,8 @@
 //! - `ttymap.api.card.open(spec) -> OpsCloseHandle` — push a focused
 //!   [`LuaCardComponent`](crate::bridge::card_component::LuaCardComponent)
 //!   onto the compositor stack.
+//! - `ttymap.api.card.focused() -> table` — name and keys of the
+//!   focused window.
 //! - `ttymap.api.palette.open(spec) -> OpsCloseHandle` — push a
 //!   palette provider (a `PaletteComponent` wrapping a
 //!   [`LuaPaletteProvider`](crate::bridge::palette_provider::LuaPaletteProvider))
@@ -16,6 +18,7 @@
 //! - `ttymap.api.frame.to_ansi() -> string|nil` — return the latest
 //!   `MapFrame` rendered as an ANSI string. Producers (today
 //!   `export.lua`) decide where / how to persist it.
+//! - `ttymap.api.frame.set_hint(text?)` — text on the map's frame.
 //! - `ttymap.api.frame.on_tick(fn)` — subscribe a per-frame callback.
 //! - `ttymap.api.frame.tick_stats() -> table` — per-subscriber and
 //!   whole-fan-out tick cost.
@@ -67,8 +70,32 @@ fn build_card_table(lua: &Lua, ops: OpsBuffer, shared: Arc<LuaHostShared>) -> ml
     let card_api = lua.create_table()?;
     card_api.set(
         "open",
-        install_open_for(lua, ops, shared, |lua, spec| {
+        install_open_for(lua, ops, shared.clone(), |lua, spec| {
             LuaCardComponent::from_spec(lua, spec, "lua")
+        })?,
+    )?;
+    // `focused() -> { name, keys = {{key, label}, …} }`: the focused
+    // window, empty on the map. While the palette has focus, what had
+    // it before.
+    card_api.set(
+        "focused",
+        lua.create_function(move |lua, ()| {
+            let (name, keys) = shared
+                .focused_window
+                .lock()
+                .map(|f| f.clone())
+                .unwrap_or_default();
+            let rows = lua.create_table()?;
+            for (key, label) in keys {
+                let row = lua.create_table()?;
+                row.set("key", key)?;
+                row.set("label", label)?;
+                rows.push(row)?;
+            }
+            let table = lua.create_table()?;
+            table.set("name", name)?;
+            table.set("keys", rows)?;
+            Ok(table)
         })?,
     )?;
     Ok(card_api)
@@ -133,7 +160,7 @@ fn build_frame_table(
     // ANSI string, or `nil` if no frame has arrived yet. Callers
     // (today: bundled `export.lua`) decide where + how to persist
     // it — the host hands over the bytes and gets out of the way.
-    let shared_for_ansi = shared;
+    let shared_for_ansi = shared.clone();
     frame_api.set(
         "to_ansi",
         lua.create_function(move |_, _: ()| -> mlua::Result<Option<String>> {
@@ -141,6 +168,18 @@ fn build_frame_table(
                 return Ok(None);
             };
             Ok(slot.as_ref().map(|f| f.to_ansi()))
+        })?,
+    )?;
+
+    // `set_hint(text?)` puts `text` at the bottom right of the map's
+    // frame (help shows its key there); nil or "" clears it.
+    frame_api.set(
+        "set_hint",
+        lua.create_function(move |_, text: Option<String>| {
+            if let Ok(mut slot) = shared.frame_hint.lock() {
+                *slot = text.filter(|t| !t.is_empty());
+            }
+            Ok(())
         })?,
     )?;
 

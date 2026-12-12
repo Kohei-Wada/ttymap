@@ -12,7 +12,7 @@ use ttymap_shared::UserCommand;
 /// [`ttymap_table_is_installed_with_namespaces`] rather than silently
 /// dropping a namespace from the plugin surface.
 const USERDATA_NAMESPACES: &[&str] = &[
-    "http", "map", "json", "sgp4", "tile", "help", "log", "storage", "process",
+    "http", "map", "json", "sgp4", "tile", "log", "storage", "process",
 ];
 
 /// Helper for tests: install the `ttymap` table into a fresh Lua

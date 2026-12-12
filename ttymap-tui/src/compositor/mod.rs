@@ -315,21 +315,14 @@ impl Compositor {
         self.focused_idx == 0
     }
 
-    /// The label the base layer lists for `key`, if any.
-    pub fn base_hint(&self, key: &str) -> Option<&'static str> {
-        let (_, base) = self.stack.first()?;
-        let hints = base.footer_hints();
-        hints.iter().find(|(k, _)| *k == key).map(|(_, l)| *l)
-    }
-
     /// Name and keys of the focused window: empty on the map, `None`
     /// while the palette has focus.
-    pub fn focused_window(&self) -> Option<(&'static str, Vec<(&'static str, &'static str)>)> {
+    pub fn focused_window(&self) -> Option<(&'static str, Vec<(String, String)>)> {
         if self.is_base_focused() {
             return Some(("", Vec::new()));
         }
         let (_, c) = &self.stack[self.focused_idx];
-        (c.placement() == Placement::Window).then(|| (c.name(), c.footer_hints()))
+        (c.placement() == Placement::Window).then(|| (c.name(), c.keys()))
     }
 
     /// Rotate `focused_idx` through all components (including the
@@ -373,24 +366,19 @@ mod tests {
     use crate::theme::ThemeId;
 
     /// Minimal test component that identifies itself via
-    /// `footer_hints`. Distinct string parameters are just labels.
+    /// `name`. Distinct string parameters are just labels.
     struct TagComponent(&'static str);
 
     impl Component for TagComponent {
         fn handle_key(&mut self, _: KeyEvent, _: &mut Window) {}
         fn render(&self, _: &mut window::RenderWindow) {}
-        fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-            vec![(self.0, "")]
+        fn name(&self) -> &'static str {
+            self.0
         }
     }
 
     fn focused_tag(c: &Compositor) -> &'static str {
-        c.stack[c.focused_idx]
-            .1
-            .footer_hints()
-            .first()
-            .map(|(k, _)| *k)
-            .unwrap_or("<empty>")
+        c.stack[c.focused_idx].1.name()
     }
 
     fn make_with(tags: &[&'static str]) -> Compositor {
@@ -470,8 +458,8 @@ mod tests {
             }
         }
         fn render(&self, _: &mut window::RenderWindow) {}
-        fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-            vec![(self.label, "")]
+        fn name(&self) -> &'static str {
+            self.label
         }
     }
 
