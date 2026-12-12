@@ -67,6 +67,39 @@ impl Way {
     }
 }
 
+/// A way, and whether it is a major road that the far ground carries on
+/// past the near tiles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Line {
+    pub(super) way: Way,
+    pub(super) major: bool,
+}
+
+/// What a line of the `transportation` or `waterway` layer is drawn as,
+/// or `None` when it is not drawn. Tunnels run under the ground the 3D
+/// view shows.
+pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
+    if text(f, "brunnel") == "tunnel" {
+        return None;
+    }
+    let class = text(f, "class");
+    let way = match (layer, class) {
+        ("waterway", "stream" | "canal") => Way::Stream,
+        ("waterway", _) => Way::River,
+        ("transportation", "motorway") => Way::Motorway,
+        ("transportation", "trunk" | "primary" | "secondary") => Way::Primary,
+        ("transportation", "tertiary") => Way::Tertiary,
+        ("transportation", "minor" | "service" | "track") => Way::Street,
+        ("transportation", "path") => Way::Path,
+        ("transportation", "rail" | "transit") => Way::Rail,
+        _ => return None,
+    };
+    let major = layer == "transportation"
+        && matches!(class, "motorway" | "trunk" | "primary")
+        && number(f, "ramp") != Some(1.0);
+    Some(Line { way, major })
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Vertex {
     pub(super) p: [f32; 2],
@@ -97,7 +130,7 @@ pub(super) struct Label {
 
 pub(super) struct Scene {
     pub(super) ground: Vec<Shape<Ground>>,
-    pub(super) ways: Vec<Shape<Way>>,
+    pub(super) ways: Vec<Shape<Line>>,
     pub(super) buildings: Vec<Building>,
     pub(super) labels: Vec<Label>,
 }
@@ -129,6 +162,31 @@ fn scaled(f: &Feature, scale: f32) -> Vec<Vec<[f32; 2]>> {
             r.iter()
                 .map(|p| [p.x as f32 * scale, p.y as f32 * scale])
                 .collect()
+        })
+        .collect()
+}
+
+/// The major roads of a low-zoom tile, for the far ground.
+pub(super) fn major_roads(tile: &DecodedTile, renderer: &Renderer) -> Vec<Shape<Way>> {
+    let Some(layer) = tile
+        .layers
+        .get("transportation")
+        .filter(|_| !renderer.is_layer_hidden("transportation"))
+    else {
+        return Vec::new();
+    };
+    let scale = 1.0 / layer.extent as f32;
+    layer
+        .tree
+        .iter()
+        .filter(|f| text(f, "$type") != "Polygon")
+        .filter_map(|f| {
+            let what = line("transportation", f).filter(|l| l.major)?.way;
+            Some(Shape {
+                what,
+                bounds: bounds(f, scale),
+                rings: scaled(f, scale),
+            })
         })
         .collect()
 }
@@ -179,21 +237,9 @@ impl Scene {
                         rings: scaled(f, scale),
                     });
                 }
-                // Tunnels run under the ground the 3D view shows.
-                let on_ground = !polygon && text(f, "brunnel") != "tunnel";
                 match name.as_str() {
-                    "transportation" | "waterway" if on_ground => {
-                        let what = match (name.as_str(), text(f, "class")) {
-                            ("waterway", "stream" | "canal") => Way::Stream,
-                            ("waterway", _) => Way::River,
-                            (_, "motorway") => Way::Motorway,
-                            (_, "trunk" | "primary" | "secondary") => Way::Primary,
-                            (_, "tertiary") => Way::Tertiary,
-                            (_, "minor" | "service" | "track") => Way::Street,
-                            (_, "path") => Way::Path,
-                            (_, "rail" | "transit") => Way::Rail,
-                            _ => continue,
-                        };
+                    "transportation" | "waterway" if !polygon => {
+                        let Some(what) = line(name, f) else { continue };
                         s.ways.push(Shape {
                             what,
                             bounds: bounds(f, scale),
@@ -371,7 +417,7 @@ mod tests {
     fn shinjuku_has_main_roads_rails_and_streets() {
         let scene = shinjuku();
         for way in [Way::Primary, Way::Rail, Way::Street] {
-            assert!(scene.ways.iter().any(|w| w.what == way), "{way:?}");
+            assert!(scene.ways.iter().any(|w| w.what.way == way), "{way:?}");
         }
     }
 
@@ -405,6 +451,79 @@ mod tests {
         let scene = Scene::new(&decode::decode(SHINJUKU), &r);
         assert!(scene.buildings.is_empty());
         assert!(!scene.ways.is_empty());
+    }
+
+    /// A tile with one straight line per set of properties in its
+    /// `transportation` layer.
+    fn roads(lines: &[&[(&str, &str)]]) -> DecodedTile {
+        use std::collections::HashMap;
+
+        use crate::map::tile::decode::TileLayer;
+
+        let features = lines
+            .iter()
+            .enumerate()
+            .map(|(i, props)| {
+                let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+                p.insert(
+                    Arc::from("$type"),
+                    PropertyValue::String("LineString".into()),
+                );
+                for &(k, v) in *props {
+                    let v = match v.parse::<f64>() {
+                        Ok(n) => PropertyValue::Number(n),
+                        Err(_) => PropertyValue::String(v.into()),
+                    };
+                    p.insert(Arc::from(k), v);
+                }
+                let y = 100 + 50 * i as i32;
+                Feature {
+                    layer_name: Arc::from("transportation"),
+                    properties: Arc::new(p),
+                    points: Arc::new(vec![vec![TilePoint { x: 0, y }, TilePoint { x: 4096, y }]]),
+                    min_x: 0.0,
+                    max_x: 4096.0,
+                    min_y: f64::from(y),
+                    max_y: f64::from(y),
+                }
+            })
+            .collect();
+        let mut tile = DecodedTile::empty();
+        tile.layers.insert(
+            "transportation".to_string(),
+            TileLayer {
+                extent: 4096,
+                tree: rstar::RTree::bulk_load(features),
+            },
+        );
+        tile
+    }
+
+    #[test]
+    fn the_far_ground_keeps_motorways_trunks_and_primaries() {
+        let tile = roads(&[
+            &[("class", "motorway")],
+            &[("class", "trunk")],
+            &[("class", "primary")],
+            &[("class", "secondary")],
+            &[("class", "tertiary")],
+            &[("class", "rail")],
+            &[("class", "motorway"), ("ramp", "1")],
+            &[("class", "primary"), ("brunnel", "tunnel")],
+        ]);
+        let mut far: Vec<Way> = major_roads(&tile, &renderer())
+            .iter()
+            .map(|r| r.what)
+            .collect();
+        far.sort_by_key(|&w| w as u8);
+        assert_eq!(far, [Way::Primary, Way::Primary, Way::Motorway]);
+        // Near tiles draw them all but the tunnel, and know which go on.
+        let scene = Scene::new(&tile, &renderer());
+        assert_eq!(scene.ways.len(), 7);
+        assert_eq!(scene.ways.iter().filter(|w| w.what.major).count(), 3);
+        let mut hidden = renderer();
+        hidden.set_layer_visible("transportation", false);
+        assert!(major_roads(&tile, &hidden).is_empty());
     }
 
     #[test]

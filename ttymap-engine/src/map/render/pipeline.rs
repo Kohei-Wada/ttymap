@@ -560,4 +560,47 @@ mod tests {
         assert!(a.contains("38;5;201m"));
         assert_eq!(a, b);
     }
+
+    /// The flat map is drawn as the golden frame says, also after a 3D
+    /// frame asked for the low-zoom tiles of its far ground.
+    #[test]
+    fn the_flat_map_stays_as_it_was() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let (tx, rx) = mpsc::channel();
+        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+            .unwrap();
+        pipeline.poll_tiles();
+        let flat = pipeline
+            .render(&shinjuku(None), &Default::default())
+            .expect("frame")
+            .to_ansi();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/golden/shinjuku-flat.txt"
+        );
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            std::fs::write(path, &flat).expect("write golden");
+        }
+        let want = std::fs::read_to_string(path).expect("golden; run with UPDATE_GOLDEN=1");
+        assert!(flat == want, "{path} differs");
+
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 80.0,
+        }));
+        pipeline.render(&tilted, &Default::default());
+        tx.send((TileKey::new(12, 3637, 1612), decode::decode(&bytes)))
+            .unwrap();
+        pipeline.poll_tiles();
+        pipeline.render(&tilted, &Default::default());
+        let again = pipeline.render(&shinjuku(None), &Default::default());
+        assert!(again.expect("frame").to_ansi() == want);
+    }
 }

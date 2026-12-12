@@ -2,7 +2,7 @@
 //! lines drawn over them, and both turned into braille cells.
 
 use super::look::BAYER;
-use super::terrain::{self, Corner, Far, Fog, Patch, Ridges};
+use super::terrain::{self, Corner, Dot, Far, Fog, Patch, Ridges};
 use crate::map::render::braille::BRAILLE_MAP;
 use crate::map::render::frame::MapCell;
 use crate::theme::palette::mix;
@@ -44,6 +44,9 @@ pub(super) struct Layers {
     cover: Vec<u8>,
 }
 
+/// A line on screen, its color, and the fog past which it is left out.
+pub(super) type Segment = (Dot, Dot, u8, f32);
+
 /// Colors of the far ground and the sky, from the palette.
 pub(super) struct Haze {
     pub(super) water: u8,
@@ -59,6 +62,9 @@ const LAND_DOTS: f32 = 0.5;
 /// Dots above the horizon the sky's haze reaches, and the share of
 /// braille cells it shows in.
 const SKY_DOTS: (usize, f32) = (4, 0.5);
+
+/// Share of a far road's reach in fog over which it thins out.
+const ROAD_FADE: f32 = 0.3;
 
 /// How far, in inverse depth, terrain may stand in front of what is
 /// drawn on it before it hides it.
@@ -156,10 +162,9 @@ impl Layers {
     /// A line on the terrain, hidden where the terrain stands in front.
     pub(super) fn terrain_line(&mut self, a: (f32, f32, f32), b: (f32, f32, f32), color: u8) {
         let mut line = std::mem::take(&mut self.line);
-        let ground = &self.ground;
+        let (ground, w) = (&self.ground, self.w);
         self.walk((a.0, a.1), (b.0, b.1), |i, t| {
-            let near = a.2 + (b.2 - a.2) * t;
-            if near >= ground[i] * (1.0 - SLACK) {
+            if dot_depth(w, a, b, i, t) >= ground[i] * (1.0 - SLACK) {
                 line[i] = color;
             }
         });
@@ -298,6 +303,31 @@ impl Layers {
                 self.line[i] = tints.at(self.line[i], Fog::tint(t));
             }
         }
+    }
+
+    /// Draw the roads past the near ones: on the terrain, hidden where it
+    /// stands in front, paled by the fog like the far ground, and thinned
+    /// out as the fog nears each road's own end.
+    pub(super) fn far_roads(&mut self, roads: &[Segment], fog: Fog, sky: u8) {
+        let mut tints = Tints::new(sky);
+        let mut line = std::mem::take(&mut self.line);
+        let (ground, w) = (&self.ground, self.w);
+        for &(a, b, color, cut) in roads {
+            self.walk((a.0, a.1), (b.0, b.1), |i, t| {
+                let near = dot_depth(w, a, b, i, t);
+                if ground[i] == 0.0 || near < ground[i] * (1.0 - SLACK) {
+                    return;
+                }
+                let t = fog.at(1.0 / near);
+                let order = f32::from(QUIET[i / w / 4 % 4][i % w / 2 % 4]);
+                let keep = ((cut - t) / (cut * ROAD_FADE)).min(1.0);
+                if order >= keep * 16.0 {
+                    return;
+                }
+                line[i] = tints.at(color, Fog::tint(t));
+            });
+        }
+        self.line = line;
     }
 
     /// Draw the horizon along the top of the ground where it lies at
@@ -631,6 +661,21 @@ impl Layers {
     }
 }
 
+/// Inverse depth of the line from `a` to `b` at the center of dot `i`
+/// (`w` dots a row), where the terrain's is taken, not where the walk
+/// sampled it at `t`: near the horizon, half a row is a step in depth.
+fn dot_depth(w: usize, a: (f32, f32, f32), b: (f32, f32, f32), i: usize, t: f32) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let t = if dy.abs() >= dx.abs() && dy != 0.0 {
+        ((i / w) as f32 + 0.5 - a.1) / dy
+    } else if dx != 0.0 {
+        ((i % w) as f32 + 0.5 - a.0) / dx
+    } else {
+        t
+    };
+    a.2 + (b.2 - a.2) * t.clamp(0.0, 1.0)
+}
+
 /// Colors tinted toward the sky, worked out once each.
 struct Tints {
     sky: u8,
@@ -923,12 +968,73 @@ mod tests {
         assert!(l.line.iter().all(|&c| c == 0));
     }
 
+    /// A far road across each row of `far_plain`, `cut` its fog limit.
+    fn far_road(l: &mut Layers, r: usize, cut: f32) {
+        let g = l.ground[r * 40];
+        let y = r as f32 + 0.5;
+        l.far_roads(&[((0.0, y, g), (40.0, y, g), 214, cut)], FOG, HAZE.sky);
+    }
+
+    fn drawn(l: &Layers, r: usize) -> Vec<u8> {
+        l.line[r * 40..(r + 1) * 40]
+            .iter()
+            .copied()
+            .filter(|&c| c != 0)
+            .collect()
+    }
+
+    #[test]
+    fn far_roads_pale_with_the_fog_then_thin_out_and_stop() {
+        let mut l = far_plain();
+        for r in 8..40 {
+            far_road(&mut l, r, 0.6);
+        }
+        let fog = |r: usize| FOG.at(1.0 / l.ground[r * 40]);
+        // Clear of the fog at the bottom, in its own color.
+        assert!(fog(39) < 0.01);
+        assert_eq!(drawn(&l, 39), vec![214; 40]);
+        // Paler farther up, whole until the fog nears the road's end.
+        let pale = (8..40).find(|&r| fog(r) < 0.6 * (1.0 - ROAD_FADE)).unwrap();
+        assert_eq!(drawn(&l, pale).len(), 40);
+        assert!(drawn(&l, pale).iter().all(|&c| c != 214));
+        // Thinner past that, none past its end.
+        let thin = (8..40)
+            .filter(|&r| (0.6 * (1.0 - ROAD_FADE)..0.6).contains(&fog(r)))
+            .map(|r| drawn(&l, r).len())
+            .collect::<Vec<_>>();
+        assert!(thin.iter().any(|&n| n > 0 && n < 40), "{thin:?}");
+        for r in (8..40).filter(|&r| fog(r) >= 0.6) {
+            assert!(drawn(&l, r).is_empty(), "row {r}");
+        }
+        // A smaller road stops sooner.
+        let mut l = far_plain();
+        let r = (8..40).find(|&r| (0.31..0.5).contains(&fog(r))).unwrap();
+        far_road(&mut l, r, 0.3);
+        assert!(drawn(&l, r).is_empty());
+    }
+
+    #[test]
+    fn far_roads_hide_behind_nearer_terrain_and_stay_out_of_the_sky() {
+        let mut l = far_plain();
+        let g = l.ground[39 * 40];
+        // Farther than the ground at the bottom row: behind it.
+        l.far_roads(
+            &[((0.0, 39.5, g * 0.5), (40.0, 39.5, g * 0.5), 214, 1.0)],
+            FOG,
+            HAZE.sky,
+        );
+        assert!(drawn(&l, 39).is_empty());
+        l.far_roads(&[((0.0, 2.5, g), (40.0, 2.5, g), 214, 1.0)], FOG, HAZE.sky);
+        assert!(drawn(&l, 2).is_empty());
+    }
+
     #[test]
     fn an_empty_canvas_does_not_panic() {
         let mut l = layers(0, 0);
         l.fill(&rect(-1.0, -1.0, 3.0, 3.0), flat(1.0), 61, 4, 1);
         l.edge(&horizontal(1.0, 1.0, 2));
         l.ground_line((0.0, 0.0), (5.0, 5.0), 215);
+        l.far_roads(&[((0.0, 0.0, 1.0), (5.0, 5.0, 1.0), 214, 1.0)], FOG, 60);
         assert!(l.cells(0).is_empty());
     }
 }
