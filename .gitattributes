@@ -1,0 +1,2 @@
+# Golden 3D frames are compared byte for byte.
+ttymap-engine/tests/golden/*.txt -text
