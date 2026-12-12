@@ -24,10 +24,15 @@ ttymap.storage = { open = function(_, ns)
     }
 end }
 
-center, zoom = { 134.5, 34.75 }, 9
+center, zoom, view3d = { 134.5, 34.75 }, 9, nil
 ttymap.map = {
-    center = function() return center[1], center[2] end,
-    zoom = function() return zoom end,
+    camera = function()
+        return {
+            lon = center[1], lat = center[2], zoom = zoom,
+            heading = view3d and view3d[1] or 0, pitch = view3d and view3d[2] or 0,
+            mode = view3d and "3d" or "2d",
+        }
+    end,
 }
 
 answer, failure, url = nil, nil, nil
@@ -40,12 +45,20 @@ ttymap.http = { fetch = function(_, u)
     end }
 end }
 
-flown, moved, kept = nil, nil, nil
-ttymap.map.fly_to = function(_, lon, lat, z) moved = { lon, lat, z } end
-ttymap.map.jump = function(_, lon, lat) kept = { lon, lat } end
+flown, moved = nil, nil
+ttymap.map.set_camera = function(_, cam) moved = cam end
 package.loaded["ttymap.animation"] = {
-    fly_to = function(lon, lat, z) flown = { lon, lat, z } end,
+    fly_to = function(cam) flown = cam end,
 }
+
+-- A camera table as "lon lat zoom mode heading pitch", nil as "-".
+function cam(c)
+    local out = {}
+    for _, k in ipairs({ "lon", "lat", "zoom", "mode", "heading", "pitch" }) do
+        out[#out + 1] = c[k] == nil and "-" or tostring(c[k])
+    end
+    return table.concat(out, " ")
+end
 
 card, ticks = nil, 0
 local on_tick
@@ -168,8 +181,22 @@ fn add_saves_the_place_where_a_was_pressed() {
         keys("<Enter>")
         eq(names(), "34.750, 134.500")
         at("34.750, 134.500", 134.5, 34.75)
-        eq(saved["34.750, 134.500"].zoom, 9)
+        eq(cam(saved["34.750, 134.500"]), "134.5 34.75 9 2d - -")
         assert(not typing())
+        "#);
+}
+
+#[test]
+fn add_in_3d_keeps_heading_and_pitch_and_flies_back_with_them() {
+    run(r#"
+        view3d = { 30, 45 }
+        toggle()
+        keys("a", "x", "<Enter>")
+        eq(cam(saved.x), "134.5 34.75 9 3d 30 45")
+        keys("<Enter>")
+        eq(cam(flown), "134.5 34.75 9 3d 30 45")
+        bookmark.open("x")
+        eq(cam(moved), "134.5 34.75 9 3d 30 45")
         "#);
 }
 
@@ -459,7 +486,7 @@ fn list_is_sorted_with_distance_and_description() {
         assert(a and h and a < h, shown())
         shows("castle")
         keys("<C-n>", "<Enter>")
-        eq(table.concat(flown, " "), "134.69 34.84 12")
+        eq(cam(flown), "134.69 34.84 12 - - -")
         eq(table.concat({ card.selected() }), "2")
         "#);
 }
@@ -513,7 +540,7 @@ fn open_moves_straight_to_a_bookmark() {
     run(r#"
         old_data()
         bookmark.open("Akashi")
-        eq(table.concat(moved, " "), "135.0 34.65 11.5")
+        eq(cam(moved), "135.0 34.65 11.5 - - -")
         eq(flown, nil)
         eq(card, nil)
         eq(#notices, 0)
@@ -525,8 +552,7 @@ fn open_without_a_saved_zoom_keeps_the_maps() {
     run(r#"
         saved = { Kobe = { lon = 135.19, lat = 34.69 } }
         bookmark.open("Kobe")
-        eq(table.concat(kept, " "), "135.19 34.69")
-        eq(moved, nil)
+        eq(cam(moved), "135.19 34.69 - - - -")
         eq(flown, nil)
         "#);
 }
@@ -538,6 +564,5 @@ fn open_of_an_unknown_name_says_so() {
         bookmark.open("Osaka")
         eq(table.concat(notices, "|"), 'No bookmark named "Osaka"')
         eq(moved, nil)
-        eq(kept, nil)
         "#);
 }

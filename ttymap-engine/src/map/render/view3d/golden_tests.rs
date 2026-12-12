@@ -74,7 +74,7 @@ fn frame(fixture: &Fixture, heading: f64, pitch: f64, styler: Styler) -> MapFram
             f(&tile);
         }
     });
-    assert!(frame.is_3d);
+    assert_eq!(frame.view3d, Some(view));
     assert_eq!((frame.cols as usize, frame.rows as usize), (COLS, ROWS));
     frame
 }

@@ -64,8 +64,8 @@ pub struct App {
     /// The sole camera. `dispatch` mutates it synchronously and
     /// ships the resulting `Viewport` to the engine inside each
     /// `EngineCommand::Draw`; the engine keeps no camera state of its
-    /// own. Lua's same-tick getters (`ttymap.map:center()` etc.) read
-    /// it directly and never block on IPC.
+    /// own. Lua's same-tick getter (`ttymap.map:camera()`) reads
+    /// it directly and never blocks on IPC.
     map_state: MapState,
     /// Pure IPC transport to the `ttymap engine-worker` subprocess.
     /// The App owns its own `MapState`; this handle just sends
@@ -390,7 +390,7 @@ impl App {
                 let _ = event_tx.send(AppEvent::Command(UserCommand::Resize(cols, rows)));
             }
             CrosstermEvent::Mouse(mouse) => {
-                for msg in self.mouse.translate(mouse, self.map_state.is_3d()) {
+                for msg in self.mouse.translate(mouse) {
                     let _ = event_tx.send(AppEvent::Command(msg));
                 }
             }
@@ -445,11 +445,11 @@ impl App {
     fn dispatch(&mut self, msg: UserCommand) {
         match msg {
             UserCommand::Map(action) => {
-                let was_3d = self.map_state.is_3d();
+                let was_3d = self.map_state.view3d().is_some();
                 if self.map_state.process_action(&action) {
                     self.request_map_redraw();
                 }
-                if !was_3d && self.map_state.is_3d() && !self.told_turn {
+                if !was_3d && self.map_state.view3d().is_some() && !self.told_turn {
                     self.told_turn = true;
                     self.pending_events.push(Event::Notify {
                         message: TURN_HINT.into(),
@@ -534,15 +534,12 @@ impl App {
     fn request_map_redraw(&mut self) {
         // Refresh the Lua-side view mirror in the same beat as
         // queueing the next render task — Lua plugins read
-        // `ttymap.map:center()` / `:zoom()` from these mirrors and
-        // expect them to reflect the view about to be drawn.
-        self.lua.sync_view(
-            self.map_state.center(),
-            self.map_state.zoom(),
-            self.map_state.is_3d(),
-        );
+        // `ttymap.map:camera()` from this mirror and expect it to
+        // reflect the view about to be drawn.
+        let viewport = self.map_state.viewport();
+        self.lua.sync_view(viewport);
         let overlays = self.overlay.drain();
-        self.map.request_redraw(self.map_state.viewport(), overlays);
+        self.map.request_redraw(viewport, overlays);
         self.paint_pacer.frame_requested(Instant::now());
     }
 

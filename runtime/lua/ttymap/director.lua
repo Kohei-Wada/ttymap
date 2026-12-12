@@ -6,10 +6,10 @@
 --
 --   director.run(function()
 --       ttymap.notify("Starting tour")
---       director.fly(139.69, 35.69, 10)         -- yields until arrival
+--       director.fly{ lon = 139.69, lat = 35.69, zoom = 10 }  -- yields until arrival
 --       director.wait(120)                        -- yields 120 frames
 --       for _, stop in ipairs(stops) do
---           director.fly(stop.lon, stop.lat, stop.zoom)
+--           director.fly(stop)                    -- a camera-shaped table
 --           ttymap.notify(stop.note)
 --           director.wait(120)
 --       end
@@ -35,7 +35,9 @@
 -- on_cancel — it's reserved for "interrupted before finishing".
 --
 -- Primitives:
---   director.fly(lon, lat, zoom, opts?)   -- yields until arrival
+--   director.fly(target, opts?)            -- yields until arrival; target
+--                                             is shaped like
+--                                             ttymap.map:camera()
 --   director.wait(frames)                  -- yields N frames
 --   director.tween(setter, frames)         -- yields, calls
 --                                             setter(t in [0,1])
@@ -108,7 +110,7 @@ local function step(rec)
     rec.directive = directive
     if directive.kind == "fly" then
         local opts = directive.opts or {}
-        anim.fly_to(directive.lon, directive.lat, directive.zoom, {
+        anim.fly_to(directive.target, {
             frames    = opts.frames,
             on_done   = function()
                 if not rec.dead then
@@ -125,9 +127,9 @@ local function step(rec)
         -- is reachable from inside the *previous* directive's
         -- callback — most importantly anim's `on_done`, which fires
         -- during anim's own on_tick, *before* drain_ops applies the
-        -- final FlyTo to MapState. The director's on_tick runs
+        -- final SetCamera to MapState. The director's on_tick runs
         -- right after anim's (same `lua.tick()` pass) and would
-        -- otherwise capture `:center()` at the pre-fly position —
+        -- otherwise capture `:camera()` at the pre-fly position —
         -- next tick reads post-fly and false-cancels the script
         -- the moment the tour starts. Skipping one full driver tick
         -- lets the App finish its drain_ops between iterations and
@@ -153,12 +155,8 @@ function M.run(fn, opts)
     return rec
 end
 
-function M.fly(lon, lat, zoom, opts)
-    return coroutine.yield({
-        kind = "fly",
-        lon  = lon, lat = lat, zoom = zoom,
-        opts = opts,
-    })
+function M.fly(target, opts)
+    return coroutine.yield({ kind = "fly", target = target, opts = opts })
 end
 
 function M.wait(frames)
@@ -205,24 +203,19 @@ ttymap.api.frame.on_tick(function()
                     --     wait-timer decrement so the App's
                     --     drain_ops can apply the just-finished
                     --     fly's final dispatch.
-                    --   tick 2 — capture: snapshot `:center()` /
-                    --     `:zoom()` as the baseline.
+                    --   tick 2 — capture: snapshot `:camera()` as
+                    --     the baseline.
                     --   tick 3+ — compare vs baseline; cancel on
                     --     divergence.
                     if rec.wait_settle_left and rec.wait_settle_left > 0 then
                         rec.wait_settle_left = rec.wait_settle_left - 1
                     elseif not rec.wait_check then
-                        local lon, lat = ttymap.map:center()
-                        rec.wait_check = {
-                            lon = lon, lat = lat,
-                            zoom = ttymap.map:zoom(),
-                        }
+                        rec.wait_check = ttymap.map:camera()
                     else
-                        local lon, lat = ttymap.map:center()
-                        local zoom = ttymap.map:zoom()
-                        if math.abs(lon - rec.wait_check.lon) > TOL_LL
-                            or math.abs(lat - rec.wait_check.lat) > TOL_LL
-                            or math.abs(zoom - rec.wait_check.zoom) > TOL_ZOOM then
+                        local cam = ttymap.map:camera()
+                        if math.abs(cam.lon - rec.wait_check.lon) > TOL_LL
+                            or math.abs(cam.lat - rec.wait_check.lat) > TOL_LL
+                            or math.abs(cam.zoom - rec.wait_check.zoom) > TOL_ZOOM then
                             cancel_rec(rec)
                             cancelled_in_tick = true
                         end

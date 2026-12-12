@@ -2,7 +2,7 @@
 //! scene; a frame projects the scenes through a perspective camera.
 
 mod camera;
-pub(crate) use self::camera::{stand_back, tile_zoom};
+pub(crate) use self::camera::tile_zoom;
 #[cfg(test)]
 mod golden_tests;
 mod labels;
@@ -15,7 +15,9 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use self::camera::{Camera, NEAR, NEAR_BUILDING, Placement, clip_near, tile_meters, visible};
+use self::camera::{
+    Camera, NEAR, NEAR_BUILDING, Placement, clip_near, cross_near, tile_meters, visible,
+};
 use self::layers::{Edge, Layers, STIPPLE};
 use self::look::{CORNER_GAP, Colors, look};
 use self::scene::{Building, Ground, Scene, WAYS, Way};
@@ -126,7 +128,7 @@ impl View3dRenderer {
         let colors = Colors::new(renderer.styler().palette());
         self.layers.reset(width, height);
         self.edges.clear();
-        self.heights = z == 14;
+        self.heights = z == geo::MAX_TILE_ZOOM;
         self.next_id = 1;
         // The ground ends where the buildings do.
         let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.far) / cam.cos_p.max(1e-4);
@@ -171,7 +173,7 @@ impl View3dRenderer {
             rows: rows as u16,
             center: vp.center,
             zoom: vp.zoom,
-            is_3d: true,
+            view3d: Some(view),
         }
     }
 
@@ -259,8 +261,7 @@ impl View3dRenderer {
             if da >= near {
                 return (a, da);
             }
-            let t = (near - da) / (db - da);
-            ([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], near)
+            (cross_near(a, b, da, db, near), near)
         };
         let (a, da) = cut(p, q, dp, dq);
         let (b, db) = cut(q, p, dq, dp);

@@ -162,7 +162,7 @@ local function on_tick(map)
                 local top = highest_magnitude(state.quakes)
                 if top then
                     state.initial_jump_done = true
-                    anim.fly_to(top.lon, top.lat)
+                    anim.fly_to{ lon = top.lon, lat = top.lat }
                     ttymap.notify(string.format(
                         "quake: %d recent", #state.quakes
                     ))
@@ -221,7 +221,7 @@ local function open_panel()
             end
             if key.code == "Enter" then
                 local q = state.quakes[state.selected]
-                if q then anim.fly_to(q.lon, q.lat) end
+                if q then anim.fly_to{ lon = q.lon, lat = q.lat } end
                 return nil
             end
             if sidebar.is_close_key(key) then

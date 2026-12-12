@@ -2,6 +2,7 @@
 
 use super::scene::Bounds;
 use crate::geo;
+use crate::map::camera::{LOW_DIST, stand_back};
 use crate::map::{View3d, Viewport};
 
 const FOV_DEG: f64 = 45.0;
@@ -12,32 +13,25 @@ const FAR: f32 = 3.6;
 /// Taller than anything: how far above the ground to look for roofs.
 const SKYLINE_M: f32 = 650.0;
 const MAX_TILES: usize = 24;
-/// Below this pitch the camera stands back farthest, with the map center
-/// low on screen, so that a tall tower ahead fits.
-const LOW_PITCH: f64 = 35.0;
-const LOW_DIST: f64 = 1.4;
+/// Screen row of the map center, as a fraction of the height, when the
+/// camera stands back farthest.
 const LOW_ROW: f64 = 0.75;
 
 /// Only z14 tiles know how tall buildings are, so a small canvas, which
 /// sees less ground, keeps using them below zoom 14.
 pub(crate) fn tile_zoom(zoom: f64, width: usize) -> u32 {
     let z = geo::base_zoom(zoom);
-    if z == 13 && zoom + (400.0 / width as f64).log2() >= 14.0 {
-        14
+    let max = geo::MAX_TILE_ZOOM;
+    if z + 1 == max && zoom + (400.0 / width as f64).log2() >= f64::from(max) {
+        max
     } else {
         z
     }
 }
 
-/// How many times farther than straight down the camera stands at `pitch`,
-/// so the ground at the center draws this many times smaller.
-pub(crate) fn stand_back(pitch: f64) -> f64 {
-    let t = ((90.0 - pitch) / (90.0 - LOW_PITCH)).clamp(0.0, 1.0);
-    1.0 + (LOW_DIST - 1.0) * t
-}
-
 pub(super) fn tile_meters(vp: &Viewport, z: u32) -> f64 {
-    40_075_016.7 * vp.center.lat.to_radians().cos() / f64::from(geo::tile_grid_size(z))
+    geo::EARTH_CIRCUMFERENCE_M * vp.center.lat.to_radians().cos()
+        / f64::from(geo::tile_grid_size(z))
 }
 
 pub(super) struct Camera {
@@ -76,7 +70,7 @@ impl Camera {
             sin_p: pitch.sin() as f32,
             cos_p: pitch.cos() as f32,
             // So that straight down matches the flat map's scale.
-            dist: (back * f * tile_m / (256.0 * (vp.zoom - f64::from(z)).exp2())) as f32,
+            dist: (back * f * tile_m / geo::tile_size_at(vp.zoom, z)) as f32,
         }
     }
 
@@ -137,6 +131,13 @@ impl Placement {
     }
 }
 
+/// Where the ground segment from `a` (at depth `da`) to `b` (at `db`)
+/// crosses depth `near`.
+pub(super) fn cross_near(a: [f32; 2], b: [f32; 2], da: f32, db: f32, near: f32) -> [f32; 2] {
+    let t = (near - da) / (db - da);
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
 /// Clip a ground ring to what lies ahead of the camera.
 pub(super) fn clip_near(
     cam: &Camera,
@@ -149,8 +150,7 @@ pub(super) fn clip_near(
     let mut step = |a: [f32; 2], b: [f32; 2]| {
         let (da, db) = (cam.depth(a[1], 0.0), cam.depth(b[1], 0.0));
         if (da < near) != (db < near) {
-            let t = (near - da) / (db - da);
-            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            out.push(cross_near(a, b, da, db, near));
         }
         if db >= near {
             out.push(b);

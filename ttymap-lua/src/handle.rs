@@ -19,7 +19,7 @@ use std::sync::atomic::Ordering;
 use crate::MapApi;
 use crate::host::{LuaHostHandles, LuaHostShared};
 use crate::tick::TickRegistry;
-use ttymap_engine::geo::LonLat;
+use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_tui::compositor::Compositor;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
@@ -107,19 +107,12 @@ impl LuaHandle {
         }
     }
 
-    /// Refresh the per-plugin `center` / `zoom` / `is_3d` mirror cells
-    /// that `ttymap.map:center()` / `:zoom()` / `:is_3d()` read from.
+    /// Refresh the view mirror `ttymap.map:camera()` reads from.
     /// Called by `App::request_map_redraw` on every redraw request.
-    pub fn sync_view(&self, center: LonLat, zoom: f64, is_3d: bool) {
+    pub fn sync_view(&self, view: Viewport) {
         for handles in &self.host_handles {
-            if let Ok(mut cell) = handles.center.lock() {
-                *cell = center;
-            }
-            if let Ok(mut cell) = handles.zoom.lock() {
-                *cell = zoom;
-            }
-            if let Ok(mut cell) = handles.is_3d.lock() {
-                *cell = is_3d;
+            if let Ok(mut cell) = handles.view.lock() {
+                *cell = view;
             }
         }
     }

@@ -99,7 +99,7 @@ local function start_tour(route)
     state.handle = director.run(function()
         ttymap.notify(string.format("Starting: %s · %s",
             route.country, route.name))
-        director.fly(lon, lat, z)
+        director.fly{ lon = lon, lat = lat, zoom = z }
 
         state.tour.phase = "pre_dwell"
         director.wait(DWELL_FRAMES)
@@ -107,7 +107,7 @@ local function start_tour(route)
         for i, stop in ipairs(route.stops) do
             state.tour.phase = "stop_fly"
             state.tour.stop_idx = i
-            director.fly(stop.lon, stop.lat, stop.zoom)
+            director.fly{ lon = stop.lon, lat = stop.lat, zoom = stop.zoom }
 
             state.tour.phase = "stop_dwell"
             ttymap.notify(stop.note)
@@ -117,7 +117,7 @@ local function start_tour(route)
         state.tour.phase = "post_fly"
         ttymap.notify(string.format("Tour complete: %s · %s",
             route.country, route.name))
-        director.fly(lon, lat, z)
+        director.fly{ lon = lon, lat = lat, zoom = z }
 
         state.tour.phase = "post_dwell"
         director.wait(DWELL_FRAMES)

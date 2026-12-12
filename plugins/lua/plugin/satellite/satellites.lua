@@ -158,7 +158,7 @@ function M.make(specs)
             if sats[idx].visible then
                 selected = idx
                 local lon, lat = focus_point(sats[idx])
-                if lon then anim.fly_to(lon, lat) end
+                if lon then anim.fly_to{ lon = lon, lat = lat } end
                 return
             end
         end
@@ -199,8 +199,7 @@ function M.make(specs)
         -- cell renders. 5° at zoom 0 (~world view) → 0.005° at zoom 10.
         -- Same icon (`◉`) as single sats — by the time dedup runs,
         -- count is low enough that a real marker reads fine.
-        local zoom = map:zoom()
-        local cell_deg = 5 / (2 ^ zoom)
+        local cell_deg = 5 / (2 ^ map:camera().zoom)
 
         for i, sat in ipairs(sats) do
             if not sat.visible then goto continue end
@@ -309,7 +308,7 @@ function M.make(specs)
                 local lon, lat = focus_point(sat)
                 if lon then
                     initial_jump_done = true
-                    anim.fly_to(lon, lat)
+                    anim.fly_to{ lon = lon, lat = lat }
                     break
                 end
             end
@@ -383,7 +382,7 @@ function M.make(specs)
                     -- Re-centre on the focused sat — handy after the
                     -- user pans away to look at something else.
                     local lon, lat = focus_point(sats[selected])
-                    if lon then anim.fly_to(lon, lat) end
+                    if lon then anim.fly_to{ lon = lon, lat = lat } end
                     return nil
                 end
 

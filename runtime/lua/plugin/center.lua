@@ -13,8 +13,8 @@ local function toggle()
         handle = nil
     else
         handle = ttymap.api.frame.on_tick(function(map)
-            local lon, lat = map:center()
-            map:point(lon, lat, "+", "accent_alt")
+            local cam = map:camera()
+            map:point(cam.lon, cam.lat, "+", "accent_alt")
         end)
     end
 end

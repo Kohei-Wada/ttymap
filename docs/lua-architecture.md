@@ -72,7 +72,7 @@ ttymap-lua/src/
                                   (lua_to_json shared with storage.rs)
     process.rs     ttymap.process :spawn (background programs, no shell)
     sgp4.rs        ttymap.sgp4   TLE parse / propagate
-    map.rs         ttymap.map    HostMap userdata (jump/zoom/fly_to/center/is_3d)
+    map.rs         ttymap.map    HostMap userdata (jump/camera/set_camera)
                                 + make_map_table (per-frame on_tick `map` arg)
     help.rs        ttymap.help   :focused / :keymap_entries / :palette_entries
     log.rs         ttymap.log    :info / :warn / :error
@@ -148,7 +148,7 @@ userdatas:
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
 | `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
-| `ttymap.map`     | `:jump(lon, lat)`, `:zoom(level)`, `:zoom()` getter, `:fly_to(lon, lat, zoom)`, `:center()`, `:is_3d()` |
+| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)` |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
@@ -266,15 +266,42 @@ fires for any other subscriber).
 Bridged via a per-frame Lua table built inside `Lua::scope`
 (`make_map_table` in `ttymap-lua/src/api/map.rs`) over the host-side
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
-`polyline`, `arc` (great-circle line between two coords), `center`,
-`zoom`, `area_width`, `cursor`, `project`. Each `on_tick`
-callback receives this table. Over a 3D frame (`ttymap.map:is_3d()`)
+`polyline`, `arc` (great-circle line between two coords), `camera`,
+`area_width`, `cursor`, `project`. Each `on_tick`
+callback receives this table. Over a 3D frame (`map:camera().mode == "3d"`)
 `cursor` and `project` return nil and `point`, `label`, `polyline` and
 `arc` draw nothing; `text_anchored` still draws. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
 else is under them. Colors are `"body"`, `"accent"` (the default),
 `"accent_alt"`, `"muted"`, `"road"` or an xterm-256 index. **All drawing for non-window plugins
 happens here.**
+
+### Camera
+
+`ttymap.map:camera()` and the per-frame `map:camera()` return a table
+of the same shape:
+
+| Field     | Meaning |
+|-----------|---------|
+| `lon`, `lat` | map center |
+| `zoom`    | zoom level |
+| `heading` | degrees clockwise from north the 3D camera faces, `0..360`; `0` on the flat map |
+| `pitch`   | degrees the 3D camera is tilted away from straight down: `0` looks straight down, larger looks toward the horizon (the web-map convention, as in MapLibre). In 3D it stays within `10..78`; `0` on the flat map |
+| `mode`    | `"2d"` or `"3d"` (`"3d"` also while easing out of it) |
+
+`ttymap.map:camera()` is the latest camera, mirrored before each redraw
+is requested; the per-frame `map:camera()` is the camera the frame on
+screen was drawn from, which lags while frames are in flight. Compare
+against the first when checking your own changes (as `ttymap.animation`
+does), and draw with the second.
+
+`ttymap.map:set_camera{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
+changes any of these in one dispatch; omitted fields keep their value,
+and an unknown field or a non-number is an error. Center and zoom apply
+at once (zoom is clamped to the map's range). In 3D, heading and pitch
+apply at once too (pitch clamped to `10..78`); on the flat map they are
+ignored. A `mode` change eases in or out of 3D like the `3` key, toward
+the given heading and pitch. To animate, use `ttymap.animation.fly_to`.
 
 ## Single shared Lua state
 
@@ -357,8 +384,7 @@ with each api/ namespace — carrying `Op::Push`, `Op::Close`,
 (`compositor/op.rs`). Examples:
 
 - `ttymap.map:jump(lon, lat)` → `Op::Command(UserCommand::Map(MapAction::Jump))`
-- `ttymap.map:zoom(level)` setter → `Op::Command(UserCommand::Map(MapAction::SetZoom))`
-- `ttymap.map:fly_to(...)` → `Op::Command(UserCommand::Map(MapAction::FlyTo))`
+- `ttymap.map:set_camera{...}` → `Op::Command(UserCommand::Map(MapAction::SetCamera))`
 - `ttymap.api.card.open(spec)` / `ttymap.api.palette.open(spec)`
   → `Op::Push { id, component }`
 - `ttymap.notify(msg, opts)` → `Op::Publish(Event::Notify { ... })`
@@ -377,14 +403,13 @@ via OR-merge into existing braille cells).
 
 ## Live host-state read-back
 
-`ttymap.map:center()`, `ttymap.map:zoom()` (no-arg getter) and
-`ttymap.map:is_3d()` read
-shared `Arc<Mutex<...>>` cells. The host refreshes them through
+`ttymap.map:camera()` reads a
+shared `Arc<Mutex<Viewport>>` cell. The host refreshes it through
 `LuaHandle::sync_view` in `App::request_map_redraw`, so every view
 change (and every 3D camera step) is mirrored before the frame showing
 it is requested. That means the values are correct in **every**
 callback path — palette `invoke`, `register_keybind` callbacks,
-`on_tick` — not just inside an active window's dispatch. Cells are
+`on_tick` — not just inside an active window's dispatch. The cell is
 shared with `HostMap` userdata via the same Arc.
 
 ## Runtime path resolution
@@ -421,8 +446,9 @@ primitive (used to extend `package.path` for every layer).
 `package.path` carries `<layer>/lua/` only.
 
 A plugin may also return a table for other Lua to call. `plugin.bookmark`
-returns `open(name)`: it goes to a bookmark at once, at its saved zoom, or
-notifies that there is none with that name.
+returns `open(name)`: it goes to a bookmark at once, with its saved
+camera (zoom, and in 3D heading and pitch), or notifies that there is
+none with that name.
 
 ### `lua/plugin/` vs `lua/ttymap/`
 
@@ -575,16 +601,20 @@ here.
 | `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string    |
 | `ttymap.geo`            | `.haversine_m` / `.bearing_label` / `.antipode` — great-circle math helpers |
 | `ttymap.sidebar`        | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`  |
-| `ttymap.animation`      | `.fly_to(lon, lat, zoom, opts?)` — frame-based pan animation  |
+| `ttymap.animation`      | `.fly_to(target, opts?)` — frame-based camera animation; `target` is shaped like `ttymap.map:camera()` |
 | `ttymap.director`       | `.run(fn, opts?)` / `.fly` / `.wait` / `.tween` — coroutine-based scheduler |
 | `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
 | `ttymap.pack`           | `.setup(list)` — [plugin manager](#plugin-manager-ttymappack) |
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
 
-`ttymap.animation.fly_to` interpolates `ttymap.map:fly_to` over ~30
-frames (default), with optional `on_done` / `on_cancel` callbacks
-fired on natural completion / pre-emption. Cancellation: manual
-user pan / zoom is detected by comparing live map state against
+`ttymap.animation.fly_to{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
+glides the camera there with `ttymap.map:set_camera` over ~30
+frames (default); omitted fields keep their value. In 3D, heading
+(the short way round) and pitch glide too; a `mode` other than the
+current one is sent once at the start and eases on its own. Optional
+`on_done` / `on_cancel` callbacks fire on natural completion /
+pre-emption. Cancellation: manual
+user pan / zoom / turn is detected by comparing the live camera against
 the value dispatched last frame (Braille cell tolerance). A fresh
 `fly_to` over an in-flight one fires the previous `on_cancel` —
 pre-emption semantics match manual input.
@@ -596,10 +626,10 @@ animation + a frame timer:
 local director = require "ttymap.director"
 director.run(function()
     ttymap.notify("Starting tour")
-    director.fly(139.69, 35.69, 10)         -- yields until arrival
+    director.fly{ lon = 139.69, lat = 35.69, zoom = 10 }  -- yields until arrival
     director.wait(120)                        -- yields 120 frames
     for _, stop in ipairs(stops) do
-        director.fly(stop.lon, stop.lat, stop.zoom)
+        director.fly{ lon = stop.lon, lat = stop.lat, zoom = stop.zoom }
         ttymap.notify(stop.note)
         director.wait(120)
     end
@@ -625,11 +655,11 @@ local director = require "ttymap.director"
 
 director.run(function()
     ttymap.notify("Starting tour")
-    director.fly(139.69, 35.69, 10)            -- yields until the camera arrives in Tokyo
+    director.fly{ lon = 139.69, lat = 35.69, zoom = 10 }  -- yields until the camera arrives in Tokyo
     director.wait(120)                           -- park there for ~2s at 60fps
-    director.fly(-74.00, 40.71, 10)            -- glide to New York
+    director.fly{ lon = -74.00, lat = 40.71, zoom = 10 }  -- glide to New York
     director.wait(120)
-    director.fly(2.35,   48.86, 10)            -- glide to Paris
+    director.fly{ lon = 2.35, lat = 48.86, zoom = 10 }    -- glide to Paris
     director.wait(120)
 end, {
     on_cancel = function() ttymap.notify("Tour cancelled") end,

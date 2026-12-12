@@ -455,7 +455,7 @@ local function open_card()
                 local row = rows[session.selected]
                 if row and row.kind == "hop"
                     and row.hop.status == "resolved" then
-                    anim.fly_to(row.hop.lon, row.hop.lat)
+                    anim.fly_to{ lon = row.hop.lon, lat = row.hop.lat }
                 end
                 return nil
             end
