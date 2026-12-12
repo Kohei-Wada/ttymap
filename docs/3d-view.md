@@ -100,13 +100,18 @@ shipped:
   too). Big ridges, where the depth jumps by 15% over 16 dots or more, get a
   `terrain_ridge` outline. Colors come from the palette.
 - **Quiet in cities.** The dots and outlines are kept by a factor from the relief
-  in sight (highest minus lowest ground on the visible tiles) and the camera's
-  distance. Close up (camera under 6 km, where buildings stand) the dots start
+  in sight (highest minus lowest ground on the visible tiles), the camera's
+  distance and how many ways (roads, rails, rivers) the visible tiles hold on
+  average. Close up (camera under 6 km, where buildings stand) the dots start
   at 900 m of relief and are all there at 1800 m; from 20 km out, at 250 m and
-  800 m. The factor drops whole braille cells in an ordered pattern; under 0.5
-  no ridge is outlined. Measured: Kobe z14 (800 m, 5.3 km) and San Francisco
-  z14 (270 m, 5.1 km) get none, Kobe z13 (900 m, 10.6 km) a tenth, Fuji,
-  the Matterhorn and the Grand Canyon all.
+  800 m. In countryside they start at 300 m and are all there at 600 m at any
+  distance; this share fades out between 40 and 160 ways per tile, so a city
+  keeps only the first rule. The factor drops whole braille cells in an ordered
+  pattern; under 0.5 no ridge is outlined. Measured (relief, camera, ways per
+  tile → factor): Kumano z14 in Kii (910 m, 5.4 km, 14) and Shingu z14 (670 m,
+  5.4 km, 23) → 1, Hakone z14 (1100 m, 5.3 km, 30) → 1, Kobe z14 (800 m,
+  5.3 km, 130) → 0.15, San Francisco z14 (270 m, 5.1 km, 355) and Shinjuku z14
+  (70 m, 5.2 km, 364) → 0; Fuji, the Matterhorn and the Grand Canyon → 1.
 - The camera turns around the elevation near the center averaged over about a
   tile (Gaussian), so a pan glides over bumps instead of bobbing.
 - Tiles whose elevation is not in yet lie flat at that height until it arrives.

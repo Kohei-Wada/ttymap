@@ -218,7 +218,7 @@ pub const BRIGHT: ColorPalette = ColorPalette {
     terrain_high: 95,          // #875f5f
     terrain_rock: 102,         // #878787
     terrain_snow: 67,          // #5f87af
-    terrain_ridge: 250,        // #bcbcbc
+    terrain_ridge: 242,        // #6c6c6c
     aeroway: 250,              // silver (#bcbcbc)
     road_motorway: 166,        // dark orange (#d75f00)
     road_trunk_primary: 166, // dark orange — matches motorway in bright (was 130 brown, never visible)
