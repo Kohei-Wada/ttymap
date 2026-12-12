@@ -85,10 +85,15 @@ fn main() {
 
     // Engine-worker is the headless subprocess role. It owns tile
     // cache + render thread + MapState; it doesn't load Lua and
-    // doesn't need XDG paths (cache_dir comes via the parent's Init
-    // message). Dispatch early so a missing / unresolvable runtime
+    // needs XDG paths only for the log file (cache_dir comes via the
+    // parent's Init message). Dispatch early so a missing / unresolvable runtime
     // never blocks the worker from booting.
     if matches!(cli.command, Some(Subcommand::EngineWorker)) {
+        if let Some(level) = cli.log.as_deref()
+            && let Err(e) = ttymap_app::logging::init_worker(level, AppDirs::resolve().as_ref())
+        {
+            eprintln!("ttymap engine-worker: logging init failed: {e}");
+        }
         ttymap_engine::run_as_subprocess();
     }
 
