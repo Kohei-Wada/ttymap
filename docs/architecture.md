@@ -44,7 +44,7 @@ App::dispatch(intent)
     UserCommand::CursorMoved(c,r)   → cursor overlay
     UserCommand::CycleFocus(fwd)    → Compositor::cycle
     UserCommand::Resize(cols,rows)  → App::handle_resize
-    UserCommand::ToggleSidebar      → Compositor::toggle_windows
+    UserCommand::ToggleWindows      → Compositor::toggle_windows
 ```
 
 Keyboard and mouse take different paths to `UserCommand` — keys go
@@ -113,7 +113,7 @@ the map.
 twice produces two instances of the plugin on the stack. Plugins
 that want toggle behavior close themselves in their own
 `handle_key` (typically: capture the `OpsCloseHandle` returned by
-`api.card.open`, and on the activation key call `:close()` and nil
+`api.window.open`, and on the activation key call `:close()` and nil
 out the handle). This keeps the Rust core ignorant of plugin
 identity — the concrete-type / `dedup_tag` schemes the compositor
 used to enforce all came at the cost of plugins still having to

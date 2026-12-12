@@ -12,7 +12,7 @@
 
 /// Application — central state hub + event loop driver. Holds every
 /// piece of mutable app-level state (map handle, lua handle,
-/// compositor, theme, sidebar, …), drains the unified
+/// compositor, theme, windows, …), drains the unified
 /// [`app::AppEvent`] bus each iteration, and is the only place
 /// `terminal.draw(...)` is called.
 pub mod app;

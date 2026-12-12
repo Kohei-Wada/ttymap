@@ -1,4 +1,4 @@
--- ttymap.sidebar — boilerplate helpers for sidebar plugins.
+-- ttymap.window — boilerplate helpers for plugins with a window.
 --
 -- Bundled plugins (aircraft, quake, wiki, satellite, …) repeat the
 -- same three patterns:
@@ -6,15 +6,15 @@
 -- 1. Cycle a `selected` index through 1..n on Up / Down / C-p / C-n.
 -- 2. Recognise q / Esc as the close key.
 -- 3. Wrap `w:close() + w = nil` in a local `close()` function so
---    the plugin's card-handle ref is reset along with the
+--    the plugin's window-handle ref is reset along with the
 --    compositor stack pop (otherwise re-toggling sees a stale `w`
 --    and tries to close again).
 --
 -- This module collapses the three into helpers:
---   sidebar.up_pressed(key)         -> bool   (C-p OR Up)
---   sidebar.down_pressed(key)       -> bool   (C-n OR Down)
---   sidebar.is_close_key(key)       -> bool   (q OR Esc)
---   sidebar.cycle(idx, n, dir)      -> int    (1..n with wraparound)
+--   window.up_pressed(key)         -> bool   (C-p OR Up)
+--   window.down_pressed(key)       -> bool   (C-n OR Down)
+--   window.is_close_key(key)       -> bool   (q OR Esc)
+--   window.cycle(idx, n, dir)      -> int    (1..n with wraparound)
 --
 -- Plugins still own their own `w` variable and decide what to do on
 -- close (e.g. quake separates feed-enabled from panel-open). The

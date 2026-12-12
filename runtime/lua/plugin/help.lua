@@ -1,12 +1,12 @@
 -- help — keybinding cheatsheet shown as a centred popup.
 --
 -- Starts with the keys of the window that had focus when it opened
--- (`ttymap.api.card.focused()`). The rest is built at render time from
+-- (`ttymap.api.window.focused()`). The rest is built at render time from
 -- `ttymap.keymap.list()`, so registration order doesn't matter.
 -- Its own key goes on the map's frame once the first frame is drawn,
 -- after `init.lua` may have rebound it.
 
-local sidebar = require "ttymap.sidebar"
+local window = require "ttymap.window"
 
 local URL_MAPSCII = "https://github.com/rastapasta/mapscii"
 local URL_HOME = "https://github.com/Kohei-Wada/ttymap"
@@ -103,8 +103,8 @@ end
 
 local function open()
     if w then return end
-    focused = ttymap.api.card.focused()
-    w = ttymap.api.card.open({
+    focused = ttymap.api.window.focused()
+    w = ttymap.api.window.open({
         name = "help",
         place = "center",
         keys = {
@@ -113,7 +113,7 @@ local function open()
         },
         render = build_lines,
         handle_key = function(key)
-            if sidebar.is_close_key(key) then
+            if window.is_close_key(key) then
                 close()
                 return nil
             end

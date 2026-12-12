@@ -53,7 +53,7 @@ ttymap.api.frame.on_tick = function(fn)
     ticks, on_tick = ticks + 1, fn
     return { remove = function() ticks, on_tick = ticks - 1, nil end }
 end
-ttymap.api.card.open = function(spec)
+ttymap.api.window.open = function(spec)
     card = spec
     return { close = function() card = nil end, show = function() return false end }
 end

@@ -27,7 +27,7 @@
 -- re-trigger TLE fetches; the disk-cached `fetch_cached` reuses the
 -- prior body for an hour anyway, so this is a non-issue.
 
-local sidebar = require "ttymap.sidebar"
+local window = require "ttymap.window"
 local anim = require "ttymap.animation"
 
 local M = {}
@@ -188,7 +188,7 @@ function M.make(specs)
         return items
     end
 
-    local w = nil           -- card handle while open; nil while closed
+    local w = nil           -- window handle while open; nil while closed
     local tick_handle = nil -- on_tick subscription while open
 
     local function paint_markers(map)
@@ -345,7 +345,7 @@ function M.make(specs)
         end
 
         tick_handle = ttymap.api.frame.on_tick(on_tick)
-        w = ttymap.api.card.open({
+        w = ttymap.api.window.open({
             name = "satellite",
             keys = hints,
             items    = build_items,
@@ -362,7 +362,7 @@ function M.make(specs)
                 -- `h` for pan-left etc.). Skip when ctrl is held so
                 -- C-n / C-p reach the focus-navigation branch even
                 -- if a sat is bound to `n` or `p`. Runs before
-                -- `sidebar.is_close_key` so a sat bound to `q` still
+                -- `window.is_close_key` so a sat bound to `q` still
                 -- toggles its visibility instead of closing.
                 if code == "Char" and ch and not ctrl and key_to_idx[ch] then
                     local idx = key_to_idx[ch]
@@ -370,11 +370,11 @@ function M.make(specs)
                     return nil
                 end
 
-                if sidebar.up_pressed(key) then
+                if window.up_pressed(key) then
                     move_selection(-1)
                     return nil
                 end
-                if sidebar.down_pressed(key) then
+                if window.down_pressed(key) then
                     move_selection(1)
                     return nil
                 end
@@ -387,7 +387,7 @@ function M.make(specs)
                     return nil
                 end
 
-                if sidebar.is_close_key(key) then
+                if window.is_close_key(key) then
                     close()
                     return nil
                 end

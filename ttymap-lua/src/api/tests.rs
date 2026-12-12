@@ -547,7 +547,7 @@ fn sgp4_namespace_propagates_iss_through_lua() {
 
 #[test]
 fn api_card_open_pushes_component_and_returns_handle() {
-    // `ttymap.api.card.open(spec)` must do two things on the same
+    // `ttymap.api.window.open(spec)` must do two things on the same
     // call: enqueue an `Op::Push` onto the shared `OpsBuffer` so
     // the App can push the component onto the compositor stack,
     // and hand back an `OpsCloseHandle` whose `:close()` enqueues
@@ -557,7 +557,7 @@ fn api_card_open_pushes_component_and_returns_handle() {
     let (lua, _handles, ops) = install_for_test();
     lua.load(
         r#"
-        local h = ttymap.api.card.open({
+        local h = ttymap.api.window.open({
             name = "demo",
             layout = { anchor = "left", width = 30 },
             render = function() return { "hello" } end,
@@ -567,10 +567,10 @@ fn api_card_open_pushes_component_and_returns_handle() {
     )
     .exec()
     .expect("exec");
-    // Exactly one Op::Push must be enqueued — `card.open` pushes
+    // Exactly one Op::Push must be enqueued — `window.open` pushes
     // per call, no implicit dedup.
     let drained: Vec<ttymap_tui::compositor::op::Op> = std::mem::take(&mut *ops.borrow_mut());
-    assert_eq!(drained.len(), 1, "one card.open -> one Op");
+    assert_eq!(drained.len(), 1, "one window.open -> one Op");
     let push_id = match &drained[0] {
         ttymap_tui::compositor::op::Op::Push { id, .. } => *id,
         other => panic!("expected Op::Push, got {:?}", other),
