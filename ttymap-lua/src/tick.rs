@@ -161,9 +161,8 @@ fn callback_label(f: &mlua::Function) -> String {
 /// Lua-only registry of per-frame `tick` callbacks.
 ///
 /// Held by [`crate::LuaHandle`] (which calls [`Self::dispatch`]
-/// once per draw) and by the `ttymap.api.frame.on_tick` /
-/// `ttymap.on_event("tick", …)` install sites (which call
-/// [`Self::subscribe`]). The Lua-facing handle returned to plugins
+/// once per draw) and by the `ttymap.api.frame.on_tick` install
+/// site (which calls [`Self::subscribe`]). The Lua-facing handle returned to plugins
 /// targets [`Self::remove`].
 #[derive(Default)]
 pub struct TickRegistry {

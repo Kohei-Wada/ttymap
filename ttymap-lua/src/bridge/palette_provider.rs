@@ -22,7 +22,7 @@ use ttymap_tui::palette::provider::{PaletteItem, PaletteProvider, SubmitMode};
 pub struct LuaPaletteProvider {
     /// Bridge plumbing shared with `LuaCardComponent`. The registered
     /// table here is the `module.palette` sub-table — every method
-    /// (filter / items / execute / poll / is_loading) reads from
+    /// (filter / items / execute / cancel / is_loading) reads from
     /// it.
     handle: LuaBridgeHandle,
     /// Cached `prompt` string read once at construction so
@@ -31,7 +31,7 @@ pub struct LuaPaletteProvider {
     prompt: String,
     /// Cached submit mode read once at construction.
     submit_mode: SubmitMode,
-    /// Cached items rebuilt by `filter` and `poll`. The trait method
+    /// Cached items rebuilt after `filter` and every frame. The trait method
     /// `items()` returns `&[PaletteItem]` so we keep a local copy
     /// rather than round-tripping into Lua per call.
     items: Vec<PaletteItem>,
@@ -68,7 +68,7 @@ impl LuaPaletteProvider {
     }
 
     /// Re-pull `items()` from Lua and cache them. Called after
-    /// `filter` and `poll` since both can change the result list.
+    /// `filter` and every frame, since both can change the result list.
     fn refresh_items(&mut self) {
         match self.handle.try_call::<_, Vec<Table>>("items", ()) {
             CallOutcome::Ok(raw) => {
@@ -163,8 +163,9 @@ impl PaletteProvider for LuaPaletteProvider {
         self.submit_mode
     }
 
+    // Async results land through the plugin's own `on_tick`; re-read
+    // its items each frame so they show up.
     fn poll(&mut self) {
-        let _ = self.handle.try_call::<_, ()>("poll", ());
         self.refresh_items();
     }
 

@@ -12,7 +12,7 @@ use ttymap_shared::UserCommand;
 /// [`ttymap_table_is_installed_with_namespaces`] rather than silently
 /// dropping a namespace from the plugin surface.
 const USERDATA_NAMESPACES: &[&str] = &[
-    "http", "map", "json", "sgp4", "tile", "config", "help", "log", "storage", "process",
+    "http", "map", "json", "sgp4", "tile", "help", "log", "storage", "process",
 ];
 
 /// Helper for tests: install the `ttymap` table into a fresh Lua
@@ -296,10 +296,9 @@ fn api_frame_on_tick_subscribes_each_callback_against_the_tick_registry() {
 }
 
 #[test]
-fn on_event_subscribes_against_the_named_bucket() {
-    // `ttymap.on_event(name, fn)` — generic surface. Routing:
-    // `"tick"` goes to the per-frame `TickRegistry`, everything
-    // else subscribes against the typed-event bus.
+fn on_event_takes_only_bus_event_names() {
+    // `ttymap.on_event(name, fn)` takes bus event names only; per-frame
+    // work goes through `ttymap.api.frame.on_tick`.
     let lua = mlua::Lua::new();
     let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
     let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
@@ -315,20 +314,24 @@ fn on_event_subscribes_against_the_named_bucket() {
     .expect("install ttymap table");
     lua.load(
         r#"
-        ttymap.on_event("tick", function() end)
         ttymap.on_event("notify", function() end)
         ttymap.on_event("notify", function() end)
+        ttymap.api.frame.on_tick(function() end)
         "#,
     )
     .exec()
     .expect("exec");
-    assert_eq!(ticks.len(), 1, "tick lands in the tick registry");
-    assert_eq!(
-        bus.count("tick"),
-        0,
-        "tick never lands on the typed-event bus",
-    );
     assert_eq!(bus.count("notify"), 2);
+    assert_eq!(ticks.len(), 1);
+    for name in ["tick", "map_jumped", ""] {
+        let err = lua
+            .load(format!("ttymap.on_event({name:?}, function() end)"))
+            .exec()
+            .expect_err(name)
+            .to_string();
+        assert!(err.contains("unknown event"), "{name}: {err}");
+    }
+    assert_eq!(ticks.len(), 1, "on_event(\"tick\") subscribes nothing");
 }
 
 #[test]
@@ -365,28 +368,6 @@ fn on_event_returns_handle_whose_remove_drops_subscriber() {
         0,
         "handle:remove() must drop the subscriber",
     );
-}
-
-#[test]
-fn on_event_rejects_empty_name() {
-    // Empty event names would land in a HashMap bucket that's
-    // unreachable from any sensible dispatch call — surface an
-    // error at register time so the plugin author finds it.
-    let lua = mlua::Lua::new();
-    let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
-    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-    let _handles = install(
-        &lua,
-        LuaHostShared::empty(),
-        ttymap_tui::compositor::op::new_ops_buffer(),
-        bus,
-        ticks,
-        crate::new_lua_registry(),
-        None,
-    )
-    .expect("install ttymap table");
-    let result: mlua::Result<()> = lua.load(r#"ttymap.on_event("", function() end)"#).exec();
-    assert!(result.is_err(), "empty event name should error");
 }
 
 #[test]
