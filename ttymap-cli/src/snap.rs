@@ -81,6 +81,16 @@ pub struct SnapArgs {
     #[arg(long, short)]
     pub output: Option<PathBuf>,
 
+    /// Turn the flat map to face DEG degrees clockwise from north.
+    #[arg(
+        long,
+        value_name = "DEG",
+        allow_hyphen_values = true,
+        value_parser = parse_heading,
+        conflicts_with = "view3d"
+    )]
+    pub heading: Option<f64>,
+
     /// Draw in 3D, facing HEADING degrees from north and tilted PITCH
     /// degrees away from straight down (0 looks straight down).
     #[arg(long = "3d", value_name = "HEADING,PITCH", allow_hyphen_values = true)]
@@ -173,6 +183,7 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
 
     let mut viewport = map.viewport();
     viewport.view3d = view3d;
+    viewport.heading = view3d.map_or(args.heading.unwrap_or(0.0), |v| v.heading);
     let timeout = Duration::from_millis(args.timeout_ms);
     let (frame, timed_out) = wait_for_stable_frame(&mut pipeline, &viewport, timeout)?;
     let ansi = frame.to_ansi();
@@ -227,6 +238,14 @@ fn key_list(keys: &[TileKey]) -> String {
         list.push(format!("and {} more", keys.len() - SHOWN));
     }
     list.join(", ")
+}
+
+fn parse_heading(s: &str) -> Result<f64, String> {
+    s.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|a| a.is_finite())
+        .ok_or_else(|| "--heading wants degrees".to_string())
 }
 
 fn parse_view3d(spec: &str) -> Result<View3d, String> {
@@ -314,6 +333,15 @@ mod tests {
     fn view3d_takes_heading_and_pitch() {
         let v = parse_view3d("-30, 55").unwrap();
         assert_eq!((v.heading, v.user_pitch()), (-30.0, 55.0));
+    }
+
+    #[test]
+    fn heading_takes_finite_degrees() {
+        assert_eq!(parse_heading("-30"), Ok(-30.0));
+        assert_eq!(parse_heading(" 200.5"), Ok(200.5));
+        for bad in ["", "east", "nan", "inf"] {
+            assert!(parse_heading(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

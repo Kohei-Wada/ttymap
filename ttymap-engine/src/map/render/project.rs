@@ -14,10 +14,12 @@
 //! is precomputed so each point is a multiply rather than a divide.
 
 use super::view::VisibleTile;
+use crate::geo::ScreenTurn;
 use crate::map::tile::decode::TilePoint;
 
 /// Project tile-local points into integer screen pixels and append
 /// them to `out`, optionally clipping against the padded viewport.
+/// A `turn` turns them about the canvas center.
 ///
 /// Behaviour notes (regression: issue #103):
 /// - Consecutive duplicate output points are collapsed.
@@ -31,9 +33,9 @@ pub fn scale_ring_into(
     vis: &VisibleTile,
     ring: &[TilePoint],
     scale: f64,
-    width: usize,
-    height: usize,
+    (width, height): (usize, usize),
     clip: bool,
+    turn: Option<&ScreenTurn>,
 ) {
     out.clear();
     let pad = super::VIEWPORT_PADDING;
@@ -42,15 +44,25 @@ pub fn scale_ring_into(
     let max_x = width as i32 + pad;
     let max_y = height as i32 + pad;
     let inv_scale = 1.0 / scale;
+    let affine = turn.map(|t| t.affine(vis.pos_x, vis.pos_y, inv_scale));
 
     let mut last = (i32::MIN, i32::MIN);
     let mut outside = false;
 
     for p in ring {
-        let pt = (
-            (vis.pos_x + p.x as f64 * inv_scale) as i32,
-            (vis.pos_y + p.y as f64 * inv_scale) as i32,
-        );
+        let pt = match affine {
+            None => (
+                (vis.pos_x + p.x as f64 * inv_scale) as i32,
+                (vis.pos_y + p.y as f64 * inv_scale) as i32,
+            ),
+            Some([ax, ay, m00, m01, m10, m11]) => {
+                let (u, v) = (p.x as f64, p.y as f64);
+                (
+                    (ax + u * m00 + v * m01) as i32,
+                    (ay + u * m10 + v * m11) as i32,
+                )
+            }
+        };
         if pt == last {
             continue;
         }
@@ -109,7 +121,7 @@ mod tests {
             TilePoint { x: 50, y: 80 },  // inside (re-entry)
         ];
         let mut out: Vec<(i32, i32)> = Vec::new();
-        scale_ring_into(&mut out, &vis, &ring, 1.0, 100, 100, true);
+        scale_ring_into(&mut out, &vis, &ring, 1.0, (100, 100), true, None);
 
         // Expected: emit first-inside, first-outside (so the in→out
         // segment renders), last-outside (so the out→in segment
@@ -141,7 +153,7 @@ mod tests {
             TilePoint { x: 30, y: 30 },
         ];
         let mut out: Vec<(i32, i32)> = Vec::new();
-        scale_ring_into(&mut out, &vis, &ring, 1.0, 100, 100, true);
+        scale_ring_into(&mut out, &vis, &ring, 1.0, (100, 100), true, None);
         assert_eq!(out, vec![(10, 10), (20, 20), (30, 30)]);
     }
 }

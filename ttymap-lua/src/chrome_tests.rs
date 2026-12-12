@@ -51,6 +51,7 @@ fn draw(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>) -> Shot {
             lat: 52.5,
         },
         zoom: 14.0,
+        heading: view3d.map_or(0.0, |v| v.heading),
         view3d,
         credits: credits.map(str::to_string),
     };

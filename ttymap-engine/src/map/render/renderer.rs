@@ -19,7 +19,7 @@ use super::overlay::{UserPolyline, project_polyline_continuous, split_antimeridi
 use super::polygon::classify_polygon_groups;
 use super::project::scale_ring_into;
 use super::view::VisibleTile;
-use crate::geo::LonLat;
+use crate::geo::{LonLat, ScreenTurn};
 use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
 use crate::map::tile::decode::Feature;
 use crate::map::tile::property::{extract_label, extract_sort};
@@ -81,6 +81,7 @@ struct DrawCtx<'a> {
     scratches: &'a mut Scratches,
     width: usize,
     height: usize,
+    turn: Option<&'a ScreenTurn>,
 }
 
 /// Time budget for one `draw`. Every pass stops early once it has
@@ -213,12 +214,16 @@ impl Renderer {
     /// coords / scale-bar / place overlays keep updating with the new
     /// `center` and `zoom`. Without this, the UI would look frozen while
     /// tiles are in flight.
+    ///
+    /// `turn` turns the map about the canvas center; labels stay
+    /// upright where their anchor turns to.
     pub fn draw(
         &mut self,
         tile_data: &[TileData],
         zoom: f64,
         center: LonLat,
         overlays: &[UserPolyline],
+        turn: Option<ScreenTurn>,
     ) -> Option<MapFrame> {
         // Clear canvas
         self.canvas.clear();
@@ -235,9 +240,9 @@ impl Renderer {
         trace!("draw: tiles={}, features={}", tiles_found, total_features);
 
         let deadline = Deadline::after(RENDER_BUDGET);
-        let symbols = self.draw_features(tile_data, zoom, deadline);
-        self.draw_symbols(symbols, deadline);
-        self.draw_overlays(overlays, center, zoom, deadline);
+        let symbols = self.draw_features(tile_data, zoom, deadline, turn.as_ref());
+        self.draw_symbols(symbols, deadline, turn.as_ref());
+        self.draw_overlays(overlays, center, zoom, deadline, turn.as_ref());
 
         let frame = self.canvas.to_map_frame();
         trace!("draw: frame ready ({}x{})", frame.cols, frame.rows);
@@ -252,6 +257,7 @@ impl Renderer {
         tile_data: &'a [TileData],
         zoom: f64,
         deadline: Deadline,
+        turn: Option<&ScreenTurn>,
     ) -> Vec<ResolvedSymbol<'a>> {
         let mut symbols: Vec<ResolvedSymbol> = Vec::new();
 
@@ -306,6 +312,7 @@ impl Renderer {
                             scratches: &mut self.scratches,
                             width: self.width,
                             height: self.height,
+                            turn,
                         };
                         Self::draw_non_symbol(&mut ctx, &td.vis, feature, rule, tile_size, extent);
                     }
@@ -315,13 +322,18 @@ impl Renderer {
         symbols
     }
 
-    fn draw_symbols(&mut self, mut symbols: Vec<ResolvedSymbol>, deadline: Deadline) {
+    fn draw_symbols(
+        &mut self,
+        mut symbols: Vec<ResolvedSymbol>,
+        deadline: Deadline,
+        turn: Option<&ScreenTurn>,
+    ) {
         symbols.sort_by_key(|s| s.sort);
         for resolved in &symbols {
             if deadline.passed() {
                 break;
             }
-            self.draw_symbol(resolved);
+            self.draw_symbol(resolved, turn);
         }
     }
 
@@ -342,6 +354,7 @@ impl Renderer {
         center: LonLat,
         zoom: f64,
         deadline: Deadline,
+        turn: Option<&ScreenTurn>,
     ) {
         for poly in overlays {
             if deadline.passed() {
@@ -351,7 +364,8 @@ impl Renderer {
                 if deadline.passed() {
                     break;
                 }
-                let buf = project_polyline_continuous(&sub, center, zoom, self.width, self.height);
+                let buf =
+                    project_polyline_continuous(&sub, center, zoom, self.width, self.height, turn);
                 if buf.len() >= 2 {
                     self.canvas.polyline_punching(&buf, poly.color);
                 }
@@ -371,7 +385,7 @@ impl Renderer {
         extent: f64,
     ) {
         let scale = extent / scale_denom;
-        let (width, height) = (ctx.width, ctx.height);
+        let (width, height, turn) = (ctx.width, ctx.height, ctx.turn);
 
         match rule.style_type {
             StyleType::Line => {
@@ -381,9 +395,9 @@ impl Renderer {
                         vis,
                         ring,
                         scale,
-                        width,
-                        height,
+                        (width, height),
                         true,
+                        turn,
                     );
                     if ctx.scratches.line.len() >= 2 {
                         ctx.canvas.polyline(&ctx.scratches.line, rule.color);
@@ -400,7 +414,15 @@ impl Renderer {
                 }
                 let mut kept = 0;
                 for (i, ring) in feature.points.iter().enumerate() {
-                    scale_ring_into(&mut rings[i], vis, ring, scale, width, height, false);
+                    scale_ring_into(
+                        &mut rings[i],
+                        vis,
+                        ring,
+                        scale,
+                        (width, height),
+                        false,
+                        turn,
+                    );
                     if rings[i].len() >= 3 {
                         if kept != i {
                             rings.swap(kept, i);
@@ -433,7 +455,7 @@ impl Renderer {
         }
     }
 
-    fn draw_symbol(&mut self, resolved: &ResolvedSymbol) {
+    fn draw_symbol(&mut self, resolved: &ResolvedSymbol, turn: Option<&ScreenTurn>) {
         let feature = resolved.feature;
         let vis = resolved.vis;
         let scale = resolved.extent / vis.size;
@@ -449,6 +471,17 @@ impl Renderer {
         };
         let sx = vis.pos_x + pt.x as f64 / scale;
         let sy = vis.pos_y + pt.y as f64 / scale;
+        let (sx, sy) = match turn {
+            Some(turn) => {
+                // A turned map also queries the corners off screen.
+                let (x, y) = turn.apply(sx, sy);
+                if x < 0.0 || y < 0.0 || x >= self.width as f64 || y >= self.height as f64 {
+                    return;
+                }
+                (x, y)
+            }
+            None => (sx, sy),
+        };
         if self.canvas.try_place_label(&label, sx, sy) {
             self.canvas
                 .text(&label, sx as usize, sy as usize, resolved.color);
@@ -514,7 +547,7 @@ mod tests {
             let mut renderer = Renderer::new(styler, "en".to_string(), 160, 80);
             let lonlat = crate::geo::LonLat { lon: 0.0, lat: 0.0 };
             renderer
-                .draw(&[tile], 14.0, lonlat, &[])
+                .draw(&[tile], 14.0, lonlat, &[], None)
                 .expect("frame")
                 .to_ansi()
         };
@@ -598,6 +631,7 @@ mod tests {
                 14.0,
                 crate::geo::LonLat { lon: 0.0, lat: 0.0 },
                 &[],
+                None,
             )
             .expect("frame");
 
@@ -636,7 +670,13 @@ mod tests {
         let mut renderer = Renderer::new(styler, "en".to_string(), 80, 40);
         assert!(
             renderer
-                .draw(&[], 1.0, crate::geo::LonLat { lon: 0.0, lat: 0.0 }, &[])
+                .draw(
+                    &[],
+                    1.0,
+                    crate::geo::LonLat { lon: 0.0, lat: 0.0 },
+                    &[],
+                    None
+                )
                 .is_some()
         );
     }
@@ -705,6 +745,7 @@ mod tests {
                     14.0,
                     crate::geo::LonLat { lon: 0.0, lat: 0.0 },
                     &[],
+                    None,
                 )
                 .expect("frame");
             f.cells.iter().map(|c| (c.ch, c.fg, c.bg)).collect()
@@ -787,6 +828,7 @@ mod tests {
                     14.0,
                     crate::geo::LonLat { lon: 0.0, lat: 0.0 },
                     &[],
+                    None,
                 )
                 .expect("frame");
             f.cells.iter().map(|c| (c.ch, c.fg, c.bg)).collect()
@@ -867,6 +909,7 @@ mod tests {
                 14.0,
                 crate::geo::LonLat { lon: 0.0, lat: 0.0 },
                 &[],
+                None,
             )
             .expect("frame");
         let text: String = frame.cells.iter().map(|c| c.ch).collect();
@@ -935,7 +978,7 @@ mod tests {
         const EMPTY: char = '⠀';
         let painted = |r: &mut Renderer| -> usize {
             let frame = r
-                .draw(std::slice::from_ref(&tile), 14.0, center, &[])
+                .draw(std::slice::from_ref(&tile), 14.0, center, &[], None)
                 .expect("frame");
             frame.cells.iter().filter(|c| c.ch != EMPTY).count()
         };
@@ -981,7 +1024,7 @@ mod tests {
         let center = crate::geo::LonLat { lon: 0.0, lat: 0.0 };
 
         let before = renderer
-            .draw(&[], 4.0, center, &[])
+            .draw(&[], 4.0, center, &[], None)
             .expect("frame")
             .cells
             .iter()
@@ -991,7 +1034,7 @@ mod tests {
         renderer.set_layer_visible("totally_made_up_layer", false);
 
         let after = renderer
-            .draw(&[], 4.0, center, &[])
+            .draw(&[], 4.0, center, &[], None)
             .expect("frame")
             .cells
             .iter()
@@ -1032,7 +1075,9 @@ mod tests {
             color: 7,
             alts: Vec::new(),
         }];
-        let frame = renderer.draw(&[], 6.0, center, &overlays).expect("frame");
+        let frame = renderer
+            .draw(&[], 6.0, center, &overlays, None)
+            .expect("frame");
 
         const EMPTY: char = '\u{2800}';
         let drawn = frame.cells.iter().filter(|c| c.ch != EMPTY).count();
@@ -1111,10 +1156,10 @@ mod tests {
         ));
         let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
         let tile_only = renderer
-            .draw(std::slice::from_ref(&tile), 6.0, center, &[])
+            .draw(std::slice::from_ref(&tile), 6.0, center, &[], None)
             .expect("frame");
         let combined = renderer
-            .draw(&[tile], 6.0, center, &[overlay])
+            .draw(&[tile], 6.0, center, &[overlay], None)
             .expect("frame");
 
         let mut found = false;
@@ -1155,8 +1200,8 @@ mod tests {
         ));
         let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 80, 40);
         let center = LonLat { lon: 0.0, lat: 0.0 };
-        let baseline = r.draw(&[], 4.0, center, &[]).expect("frame");
-        let with_empty = r.draw(&[], 4.0, center, &[]).expect("frame");
+        let baseline = r.draw(&[], 4.0, center, &[], None).expect("frame");
+        let with_empty = r.draw(&[], 4.0, center, &[], None).expect("frame");
         assert_eq!(
             baseline.cells.iter().map(|c| c.ch).collect::<Vec<_>>(),
             with_empty.cells.iter().map(|c| c.ch).collect::<Vec<_>>(),

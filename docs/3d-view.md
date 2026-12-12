@@ -32,16 +32,19 @@ boundary.
 
 - **Enter and leave** (`3`, action `toggle_3d`): entering eases the camera
   from straight down to the last pitch used, heading kept. Leaving eases back
-  to straight down and north up, then the flat map takes over.
+  to straight down, heading kept, then the flat map takes over: the flat map
+  turns too, and the two share one heading, so leaving keeps the direction
+  the user chose. `n` (`north_up`) turns either back to north.
 - **Turn** (`<` `>`, `rotate_left` / `rotate_right`): 5 degrees a press.
   **Pitch** (`(` `)`, `pitch_up` toward the horizon / `pitch_down` toward
   straight down): 3 degrees a press. Holding a key keeps the camera moving
-  smoothly; every change eases. These keys do nothing on the flat map.
+  smoothly; every change eases. Turning works on the flat map too; pitch
+  does nothing there.
 - **Mouse**: a left drag pans along the ground relative to the heading. A
   right drag, or Ctrl + left drag for terminals that keep the right button,
   turns (horizontal motion) and pitches (vertical motion): a drag across the
   screen width is a full turn, down the full height is 90 degrees of pitch.
-  On the flat map a right drag pans. Clicking on the map does nothing.
+  On the flat map a right drag turns it. Clicking on the map does nothing.
 - **Zoom** changes the camera's distance. Below z14 tiles carry no building
   heights, so buildings are flat; zoomed out further, 3D shows tilted ground
   only.

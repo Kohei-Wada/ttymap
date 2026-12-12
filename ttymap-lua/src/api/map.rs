@@ -66,12 +66,13 @@ impl HostMap {
 }
 
 /// The Lua camera table: `{lon, lat, zoom, heading, pitch, mode}`.
-/// Heading and pitch are those of the 3D view drawn, 0 on the flat map;
-/// `mode_3d` picks `"3d"` over `"2d"`.
+/// Heading is the one drawn, flat or 3D, in `0..360`; pitch that of the
+/// 3D view drawn, 0 on the flat map; `mode_3d` picks `"3d"` over `"2d"`.
 pub(crate) fn camera_table(
     lua: &Lua,
     center: LonLat,
     zoom: f64,
+    heading: f64,
     view3d: Option<View3d>,
     mode_3d: bool,
 ) -> mlua::Result<Table> {
@@ -79,7 +80,7 @@ pub(crate) fn camera_table(
     t.set("lon", center.lon)?;
     t.set("lat", center.lat)?;
     t.set("zoom", zoom)?;
-    t.set("heading", view3d.map_or(0.0, |v| v.compass_heading()))?;
+    t.set("heading", heading.rem_euclid(360.0))?;
     t.set("pitch", view3d.map_or(0.0, |v| v.user_pitch()))?;
     t.set("mode", if mode_3d { "3d" } else { "2d" })?;
     Ok(t)
@@ -167,14 +168,14 @@ impl UserData for HostMap {
         methods.add_method("camera", |lua, this, _: ()| {
             let m = *this.view.lock().expect("view mutex poisoned");
             let vp = m.viewport;
-            camera_table(lua, vp.center, vp.zoom, vp.view3d, m.mode_3d)
+            camera_table(lua, vp.center, vp.zoom, vp.heading, vp.view3d, m.mode_3d)
         });
 
         // `ttymap.map:set_camera{lon=, lat=, zoom=, heading=, pitch=, mode=}`
         // — change any part of the camera in one dispatch; omitted
         // fields keep their value. Applied at once, except that a
         // `mode` change eases in or out of 3D like the 3 key. Heading
-        // and pitch only apply in 3D.
+        // turns the flat map and 3D alike; pitch only applies in 3D.
         methods.add_method("set_camera", |_, this, t: Table| {
             let center = this
                 .view
@@ -255,7 +256,14 @@ where
         "camera",
         scope.create_function(|lua, _: mlua::Table| {
             let p = cell.borrow();
-            camera_table(lua, p.center(), p.zoom(), p.view3d(), p.view3d().is_some())
+            camera_table(
+                lua,
+                p.center(),
+                p.zoom(),
+                p.heading(),
+                p.view3d(),
+                p.view3d().is_some(),
+            )
         })?,
     )?;
     table.set(
@@ -585,6 +593,7 @@ mod tests {
             rows: area_h,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
+            heading: 0.0,
             view3d: None,
             credits: None,
         };

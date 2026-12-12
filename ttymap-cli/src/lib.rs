@@ -16,7 +16,7 @@ pub mod snap;
 pub enum Command {
     /// Render a single map snapshot as ANSI text (headless).
     #[command(alias = "snapshot")]
-    Snap(snap::SnapArgs),
+    Snap(Box<snap::SnapArgs>),
 
     /// Run as the headless engine subprocess. Spawned by the TUI
     /// parent over a stdin/stdout IPC pipe; rarely useful from a
@@ -28,7 +28,7 @@ pub enum Command {
 impl Command {
     pub fn run(self, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::error::Error>> {
         match self {
-            Self::Snap(args) => snap::run(args, dirs),
+            Self::Snap(args) => snap::run(*args, dirs),
             Self::EngineWorker => ttymap_engine::run_as_subprocess(),
         }
     }

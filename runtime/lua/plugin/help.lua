@@ -80,7 +80,7 @@ local function build_lines()
     for _, line in ipairs(map_rows) do add(line) end
     add(key_line("gg", "Zoom to world"))
     add(key_line("Drag / Scroll", "Pan / zoom (mouse)"))
-    add(key_line("Right / C-Left drag", "Turn / tilt (3D, mouse)"))
+    add(key_line("Right / C-Left drag", "Turn, and tilt in 3D (mouse)"))
     add(blank_line())
 
     add(head_line("ttymap v" .. ttymap.version))

@@ -166,10 +166,16 @@ fn host_map_camera_reads_the_mirrored_view() {
         view.viewport.zoom = 9.25;
     }
     assert_eq!(read(), (139.7, 35.6, 9.25, 0.0, 0.0, "2d".into()));
-    handles.view.lock().unwrap().viewport.view3d = Some(View3d {
-        heading: -30.0,
-        pitch: 35.0,
-    });
+    handles.view.lock().unwrap().viewport.heading = 405.0;
+    assert_eq!(read(), (139.7, 35.6, 9.25, 45.0, 0.0, "2d".into()));
+    {
+        let mut view = handles.view.lock().unwrap();
+        view.viewport.heading = -30.0;
+        view.viewport.view3d = Some(View3d {
+            heading: -30.0,
+            pitch: 35.0,
+        });
+    }
     // Easing out of 3D: still drawn tilted, but the mode is already 2d.
     assert_eq!(read(), (139.7, 35.6, 9.25, 330.0, 55.0, "2d".into()));
     handles.view.lock().unwrap().mode_3d = true;
@@ -285,6 +291,7 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
             rows: 0,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
+            heading: 0.0,
             view3d: None,
             credits: None,
         });

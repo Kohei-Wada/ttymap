@@ -376,6 +376,7 @@ mod tests {
             zoom,
             width: W,
             height: H,
+            heading: 0.0,
             view3d: None,
         }
     }
@@ -464,6 +465,7 @@ mod tests {
             zoom,
             width: w,
             height: h,
+            heading: 0.0,
             view3d: None,
         };
         let view = View3d {

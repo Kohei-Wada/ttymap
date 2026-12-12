@@ -96,7 +96,8 @@ default keys:
 | `zoom_to_world` | | Zoom out to the whole world (`gg` too) |
 | `reset_position` | `0` | Back to the start position |
 | `toggle_3d` | `3` | Enter or leave the 3D view |
-| `rotate_left` / `rotate_right` | `<` / `>` | Turn the 3D camera |
+| `rotate_left` / `rotate_right` | `<` / `>` | Turn the map, flat or 3D |
+| `north_up` | `n` | Turn back to north up |
 | `pitch_up` / `pitch_down` | `(` / `)` | Pitch the 3D camera up, toward the horizon / down, toward straight down |
 | `quit` | `q` | Quit |
 | `toggle_windows` | `\` | Hide or show the windows |

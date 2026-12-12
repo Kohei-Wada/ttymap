@@ -178,6 +178,7 @@ pub(crate) mod tests {
             rows: h,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
+            heading: 0.0,
             view3d: None,
             credits: credits.map(str::to_string),
         };

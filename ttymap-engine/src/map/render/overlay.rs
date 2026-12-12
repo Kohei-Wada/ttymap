@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::geo::{LonLat, base_zoom, ll2tile, shortest_modular_dx, tile_size_at_zoom};
+use crate::geo::{LonLat, ScreenTurn, base_zoom, ll2tile, shortest_modular_dx, tile_size_at_zoom};
 
 /// One polyline submitted by a Lua plugin during a frame's `on_tick`
 /// pass. Re-pushed every frame ("ephemeral re-submit"); the App-side
@@ -161,13 +161,15 @@ pub fn split_antimeridian(coords: &[LonLat]) -> Vec<Vec<LonLat>> {
 /// point as `canvas_h/2 + (pt.y - centre.y) * tile_size`.
 ///
 /// Use after [`split_antimeridian`] so each sub-polyline has well-
-/// behaved `|dlon| ≤ 180` segments going in.
+/// behaved `|dlon| ≤ 180` segments going in. A `turn` turns the points
+/// about the canvas center.
 pub fn project_polyline_continuous(
     coords: &[LonLat],
     center: LonLat,
     zoom: f64,
     canvas_w: usize,
     canvas_h: usize,
+    turn: Option<&ScreenTurn>,
 ) -> Vec<(i32, i32)> {
     if coords.is_empty() {
         return Vec::new();
@@ -181,6 +183,13 @@ pub fn project_polyline_continuous(
     let canvas_h_half = canvas_h as f64 / 2.0;
 
     let mut out = Vec::with_capacity(coords.len());
+    let at = |x: f64, y: f64| {
+        let (x, y) = match turn {
+            Some(turn) => turn.apply(x, y),
+            None => (x, y),
+        };
+        (x as i32, y as i32)
+    };
 
     // First point: classic centre-aware shortest path.
     let first = coords[0];
@@ -188,7 +197,7 @@ pub fn project_polyline_continuous(
     let dx0 = shortest_modular_dx(pt0.x - center_t.x, grid_tiles);
     let mut prev_dx_pixels = dx0 * tile_size;
     let py0 = canvas_h_half + (pt0.y - center_t.y) * tile_size;
-    out.push(((canvas_w_half + prev_dx_pixels) as i32, py0 as i32));
+    out.push(at(canvas_w_half + prev_dx_pixels, py0));
 
     for ll in &coords[1..] {
         let pt = ll2tile(ll.lon, ll.lat, z);
@@ -205,7 +214,7 @@ pub fn project_polyline_continuous(
             }
         }
         let py = canvas_h_half + (pt.y - center_t.y) * tile_size;
-        out.push(((canvas_w_half + adjusted) as i32, py as i32));
+        out.push(at(canvas_w_half + adjusted, py));
         prev_dx_pixels = adjusted;
     }
 
@@ -351,7 +360,7 @@ mod tests {
                 lat: 0.0,
             }, // 20° apart on the shorter arc
         ];
-        let pts = project_polyline_continuous(coords.as_slice(), center, 2.0, 800, 200);
+        let pts = project_polyline_continuous(coords.as_slice(), center, 2.0, 800, 200, None);
         assert_eq!(pts.len(), 2);
         let (x0, _) = pts[0];
         let (x1, _) = pts[1];

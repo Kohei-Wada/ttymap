@@ -17,7 +17,7 @@
 --
 -- The target has the shape of `ttymap.map:camera()`; omitted fields
 -- keep their value, so a camera table read earlier flies back to it.
--- In 3D, `heading` and `pitch` glide too. A `mode` other than the
+-- `heading` glides too, and in 3D `pitch`. A `mode` other than the
 -- current one switches 2D / 3D at the start (that switch eases on its
 -- own, toward the target's heading and pitch).
 --
@@ -121,11 +121,11 @@ function M.fly_to(target, opts)
         heading = target.heading,
         pitch = target.pitch,
     }
-    -- Heading and pitch glide only when asked for and staying in 3D;
-    -- a mode switch eases them itself.
+    -- Heading (and pitch in 3D) glide only when asked for and staying
+    -- in one mode; a mode switch eases them itself.
     local mode = target.mode or from.mode
-    local turn = from.mode == "3d" and mode == "3d"
-        and (target.heading ~= nil or target.pitch ~= nil)
+    local turn = mode == from.mode
+        and (target.heading ~= nil or (mode == "3d" and target.pitch ~= nil))
     if mode ~= from.mode then
         ttymap.map:set_camera{
             mode = mode,
@@ -177,7 +177,7 @@ ttymap.api.frame.on_tick(function()
     }
     if active.turn then
         if to.heading then cam.heading = lerp_heading(from.heading, to.heading, et) end
-        if to.pitch then cam.pitch = lerp(from.pitch, to.pitch, et) end
+        if to.pitch and from.mode == "3d" then cam.pitch = lerp(from.pitch, to.pitch, et) end
     end
 
     ttymap.map:set_camera(cam)

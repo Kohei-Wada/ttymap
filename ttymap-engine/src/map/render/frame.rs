@@ -16,7 +16,7 @@ pub struct MapCell {
 }
 
 /// A complete rendered map frame (row-major grid of cells). `center`,
-/// `zoom` and `view3d` record the view the frame was rendered at so
+/// `zoom`, `heading` and `view3d` record the view the frame was rendered at so
 /// overlays (wiki markers, etc.) can project points to the same
 /// coordinates regardless of how stale the frame is relative to the
 /// current app state.
@@ -27,6 +27,9 @@ pub struct MapFrame {
     pub rows: u16,
     pub center: LonLat,
     pub zoom: f64,
+    /// Degrees clockwise from north the top of the frame faces, flat or
+    /// 3D.
+    pub heading: f64,
     /// The 3D camera the frame was drawn from; `None` for the flat map.
     pub view3d: Option<View3d>,
     /// Credit for data drawn in this frame besides the map tiles (the
@@ -93,6 +96,7 @@ mod tests {
             rows: 2,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
+            heading: 0.0,
             view3d: None,
             credits: None,
         }
@@ -123,6 +127,7 @@ mod tests {
             rows: 0,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
+            heading: 0.0,
             view3d: None,
             credits: None,
         };

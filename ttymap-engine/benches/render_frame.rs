@@ -65,6 +65,7 @@ fn bench_render_frame(c: &mut Criterion) {
                     black_box(14.0),
                     black_box(LonLat { lon: 0.0, lat: 0.0 }),
                     black_box(&[]),
+                    None,
                 );
             })
         });

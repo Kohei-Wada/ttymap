@@ -327,8 +327,11 @@ to the other's. Over a 3D frame (`map:camera().mode == "3d"`) the same
 calls are drawn through the 3D camera: on the ground or at `alt`, in
 front of buildings, and dropped behind the camera or off screen. The
 engine draws them into the next frame, so points and labels there have
-the one-frame delay polylines always have. `cursor` and `project`
-return nil over a 3D frame; `text_anchored` draws as on the flat map. Colors are `"body"`, `"accent"` (the default),
+the one-frame delay polylines always have. On a turned flat map,
+points, labels and lines go where the ground turned to; label text
+stays upright. `cursor` and `project` follow the turn; they return nil
+over a 3D frame. `text_anchored` draws as on the flat map, upright in
+its corner. Colors are `"body"`, `"accent"` (the default),
 `"accent_alt"`, `"muted"`, `"road"`, `"north"` (the compass needle), any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`) or an xterm-256 index; window lines take the same names. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
 happens here.**
 
@@ -341,7 +344,7 @@ of the same shape:
 |-----------|---------|
 | `lon`, `lat` | map center |
 | `zoom`    | zoom level |
-| `heading` | degrees clockwise from north the 3D camera faces, `0..360`; `0` on the flat map |
+| `heading` | degrees clockwise from north the top of the map faces, `0..360`: the flat map turns like the 3D camera, and both share one heading |
 | `pitch`   | degrees the 3D camera is tilted away from straight down: `0` looks straight down, larger looks toward the horizon (the web-map convention, as in MapLibre). In 3D it stays within `10..78`; `0` on the flat map |
 | `mode`    | `"2d"` or `"3d"`. The latest camera turns `"2d"` as soon as 3D starts easing out (heading and pitch follow the easing until it lands); the per-frame one says whether that frame was drawn in 3D |
 
@@ -354,10 +357,10 @@ does), and draw with the second.
 `ttymap.map:set_camera{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
 changes any of these in one dispatch; omitted fields keep their value,
 and an unknown field or a non-number is an error. Center and zoom apply
-at once (zoom is clamped to the map's range). In 3D, heading and pitch
-apply at once too (pitch clamped to `10..78`); on the flat map they are
-ignored. A `mode` change eases in or out of 3D like the `3` key, toward
-the given heading and pitch. To animate, use `ttymap.animation.fly_to`.
+at once (zoom is clamped to the map's range). Heading applies at once
+too, on the flat map as in 3D; pitch only in 3D (clamped to `10..78`),
+and the flat map ignores it. A `mode` change eases in or out of 3D like
+the `3` key, toward the given heading and pitch. To animate, use `ttymap.animation.fly_to`.
 
 ## Single shared Lua state
 
@@ -506,7 +509,7 @@ primitive (used to extend `package.path` for every layer).
 
 A plugin may also return a table for other Lua to call. `plugin.bookmark`
 returns `open(name)`: it goes to a bookmark at once, with its saved
-camera (zoom, and in 3D heading and pitch), or notifies that there is
+camera (zoom and heading, and in 3D pitch), or notifies that there is
 none with that name.
 
 ### `lua/plugin/` vs `lua/ttymap/`
@@ -670,8 +673,8 @@ here.
 `ttymap.animation.fly_to{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
 glides the camera there with `ttymap.map:set_camera` over
 `opts.duration` seconds (default 0.5); omitted fields keep their value.
-In 3D, heading (the short way round) and pitch glide too, when the
-target gives them; a `mode` other than the current one is sent once at
+Heading (the short way round) glides too when the target gives it, and
+in 3D pitch; a `mode` other than the current one is sent once at
 the start and eases on its own. Optional `on_done` / `on_cancel`
 callbacks fire on natural completion / pre-emption. Cancellation:
 manual user pan / zoom (and turn, when gliding the heading) is detected

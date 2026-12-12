@@ -181,7 +181,7 @@ fn add_saves_the_place_where_a_was_pressed() {
         keys("<Enter>")
         eq(names(), "34.750, 134.500")
         at("34.750, 134.500", 134.5, 34.75)
-        eq(cam(saved["34.750, 134.500"]), "134.5 34.75 9 2d - -")
+        eq(cam(saved["34.750, 134.500"]), "134.5 34.75 9 2d 0 -")
         assert(not typing())
         "#);
 }

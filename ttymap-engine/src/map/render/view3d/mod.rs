@@ -640,6 +640,7 @@ impl View3dRenderer {
             rows: rows as u16,
             center: vp.center,
             zoom: vp.zoom,
+            heading: view.heading,
             view3d: Some(view),
             credits: None,
         }
@@ -1179,6 +1180,7 @@ mod tests {
             zoom: 18.0,
             width,
             height,
+            heading: 0.0,
             view3d: None,
         };
         let view = View3d {

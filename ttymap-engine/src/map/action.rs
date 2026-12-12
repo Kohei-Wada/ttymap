@@ -29,14 +29,16 @@ pub enum MapAction {
     ResetPosition,
     /// Enter or leave the 3D view.
     Toggle3d,
-    /// Turn the 3D camera: +1 right, -1 left.
+    /// Turn the map, flat or 3D: +1 right, -1 left.
     Rotate(i8),
+    /// Turn back to north up.
+    FaceNorth,
     /// Pitch the 3D camera: +1 up, toward the horizon; -1 down, toward
     /// straight down.
     Pitch(i8),
     /// A mouse drag by terminal cells. A plain drag pans; a `secondary`
     /// one (right button, or Ctrl + left) turns and tilts the 3D camera,
-    /// and pans the flat map. `MapState` decides which.
+    /// and turns the flat map. `MapState` decides which.
     Drag {
         dx: i16,
         dy: i16,
@@ -66,7 +68,7 @@ pub struct CameraChange {
     pub center: Option<LonLat>,
     /// Clamped to the map's zoom range.
     pub zoom: Option<f64>,
-    /// Degrees clockwise from north. 3D only.
+    /// Degrees clockwise from north, on the flat map as in 3D.
     pub heading: Option<f64>,
     /// Engine convention, 90 looks straight down. 3D only.
     pub pitch: Option<f64>,
@@ -96,8 +98,9 @@ impl MapAction {
             MapAction::ZoomToWorld => "Zoom to world",
             MapAction::ResetPosition => "Reset position",
             MapAction::Toggle3d => "3D view",
-            MapAction::Rotate(-1) => "Rotate left (3D)",
-            MapAction::Rotate(1) => "Rotate right (3D)",
+            MapAction::Rotate(-1) => "Rotate left",
+            MapAction::Rotate(1) => "Rotate right",
+            MapAction::FaceNorth => "North up",
             MapAction::Pitch(1) => "Pitch toward the horizon (3D)",
             MapAction::Pitch(-1) => "Pitch toward straight down (3D)",
             MapAction::Rotate(_) | MapAction::Pitch(_) => "",
@@ -128,6 +131,7 @@ impl MapAction {
             MapAction::Toggle3d,
             MapAction::Rotate(-1),
             MapAction::Rotate(1),
+            MapAction::FaceNorth,
             MapAction::Pitch(1),
             MapAction::Pitch(-1),
         ]
@@ -155,6 +159,7 @@ impl MapAction {
             MapAction::Toggle3d => "toggle_3d",
             MapAction::Rotate(-1) => "rotate_left",
             MapAction::Rotate(1) => "rotate_right",
+            MapAction::FaceNorth => "north_up",
             MapAction::Pitch(1) => "pitch_up",
             MapAction::Pitch(-1) => "pitch_down",
             MapAction::Rotate(_) | MapAction::Pitch(_) => "",
@@ -184,8 +189,9 @@ mod tests {
     fn view3d_config_names_round_trip() {
         for (name, action, label) in [
             ("toggle_3d", MapAction::Toggle3d, "3D view"),
-            ("rotate_left", MapAction::Rotate(-1), "Rotate left (3D)"),
-            ("rotate_right", MapAction::Rotate(1), "Rotate right (3D)"),
+            ("rotate_left", MapAction::Rotate(-1), "Rotate left"),
+            ("rotate_right", MapAction::Rotate(1), "Rotate right"),
+            ("north_up", MapAction::FaceNorth, "North up"),
             (
                 "pitch_up",
                 MapAction::Pitch(1),
