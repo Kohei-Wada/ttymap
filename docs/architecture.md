@@ -81,7 +81,7 @@ center/zoom (`MapFrame` carries the view it was rendered at).
 main thread (ratatui draw):
   ui::draw(f, &compositor, &theme, &ctx):
     1. latest MapFrame is painted into the map area
-    2. lua::tick::dispatch_tick — every Lua plugin's on_tick callback
+    2. LuaHandle::tick → TickRegistry::dispatch — every on_tick callback
        runs once with a scoped MapApi handle, drawing world-space
        primitives (aircraft / satellite / quake / wiki markers, scale
        bar, attribution, …) and queueing UserPolyline overlays

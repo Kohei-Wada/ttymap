@@ -1,8 +1,6 @@
 //! Application configuration — the runtime-shape struct populated
-//! from `~/.config/ttymap/init.lua`. Each sub-struct used to be a
-//! `[section]` in a TOML file; the schema didn't change in shape
-//! when we migrated to Lua, only in the *language* the user writes
-//! their overrides in.
+//! from `~/.config/ttymap/init.lua` (`ttymap.opt.<section>.<field>`
+//! and `ttymap.keymap.set`).
 //!
 //! Split with the engine: [`ttymap_engine::Config`] owns the
 //! map/render/cache subset the rendering engine actually consumes;

@@ -36,16 +36,19 @@ Split by intent, not by domain:
 
 ```
 ttymap-lua/src/
-  mod.rs           LuaSubsystem + merged build_subsystem (creates
-                   the VM, installs API surface, runs the init.lua
-                   chain — single entry point, no separate walker)
+  lib.rs           LuaSubsystem + build_subsystem(defaults, startup)
+                   (creates the VM, installs API surface, runs the
+                   init.lua chain — single entry point, no separate
+                   walker)
   vm.rs            new_lua + install_builtin_searcher (any
                    `<layer>/lua/<dot.path>.lua`, including
                    `plugin.<name>`) — standard `package.path`,
                    no custom plugin searcher
-  tick.rs          dispatch_tick(bus, map) — per-frame fan-out of
-                   the "tick" bucket on the host EventBus
-  runtimepath.rs   runtime path resolution (env / manifest / xdg / system)
+  tick.rs          TickRegistry — the on_tick subscribers, called
+                   once per frame with (map, dt); separate from the
+                   EventBus, which carries no mlua types
+  runtimepath.rs   runtime path resolution (env > workspace runtime/ >
+                   XDG config > XDG data > /usr/local > /usr)
   init_lua.rs      run_init_lua_chain (system → user init.lua in
                    the shared VM); read_init_lua_config_only is
                    the snap-only thin path
@@ -83,7 +86,7 @@ ttymap-lua/src/
                                    JSON-on-disk under XDG data dir; atomic
                                    write; corrupt / missing → default)
     register.rs    `ttymap.register_*` / `on_event` — every call pushes
-                   directly into the live PluginRegistry / EventBus and
+                   directly into the live LuaRegistry / EventBus and
                    returns a Lua-facing handle (no deferred capture)
     imperative.rs  `ttymap.api.{window,palette,frame}` runtime cluster
   bridge/          Lua→Rust trait adapters
@@ -98,14 +101,15 @@ ttymap-lua/src/
     registrar_handle.rs RegistryRemoveHandle returned by
                         register_palette_command / register_keybind —
                         :remove() drops the matching entry from the
-                        live PluginRegistry by ID
+                        live LuaRegistry by ID
 ```
 
-The host-side pub/sub registry that Lua subscribers attach to is
-**`crate::event::EventBus`** (`ttymap-app/src/event/bus.rs`) — it's a
-plain main-thread bus shared with non-Lua subscribers, not a Lua-only
-type. `lua::tick::dispatch_tick` drains the `"tick"` bucket once per
-frame; `EventBus::publish(Event::*)` drives every other event.
+The host-side pub/sub registry that `ttymap.on_event` subscribers
+attach to is **`EventBus`** (`ttymap-shared/src/event/`) — a plain
+main-thread bus shared with non-Lua subscribers, not a Lua-only type;
+`EventBus::publish(Event::*)` drives it. Per-frame callbacks are not
+on the bus: `on_tick` subscribes to `TickRegistry` (`tick.rs`), which
+`LuaHandle` runs once per frame against a live `MapApi`.
 
 ## Key Rust types
 
@@ -122,20 +126,22 @@ frame; `EventBus::publish(Event::*)` drives every other event.
 - **`RegistryRemoveHandle`** (`bridge/registrar_handle.rs`) — userdata
   returned to Lua by `register_palette_command` / `register_keybind`.
   `:remove()` drops the entry from the live registry by ID.
-- **`LuaHandle`** (`bridge/handle.rs`) — shared dispatch plumbing for
-  both window and palette callback paths.
-- **`EventBus`** (`crate::event::EventBus`, `ttymap-app/src/event/bus.rs`)
-  — pub/sub registry keyed by event name. Every
-  `ttymap.on_event(name, fn)` (and its `on_tick` sugar) call lands as
-  a subscriber under that name. `lua::tick::dispatch_tick(bus, map)`
-  runs the `"tick"` bucket against a live `MapApi` once per frame;
-  `EventBus::publish(Event::*)` runs any other bucket. Errors from one
-  callback are logged + swallowed so a single broken plugin can't
-  freeze the host. The bus is shared with non-Lua subscribers.
-- **`LuaHostShared`** (`lua/host.rs`) — runtime-data carrier
+- **`LuaBridgeHandle`** (`bridge/handle.rs`) — shared dispatch plumbing
+  for both window and palette callback paths.
+- **`LuaHandle`** (`handle.rs`) — what the App holds: drains ops, runs
+  the per-frame tick, mirrors the camera into the Lua getters.
+- **`EventBus`** (`ttymap-shared/src/event/`) — pub/sub registry keyed
+  by event name. Every `ttymap.on_event(name, fn)` call lands as a
+  subscriber under that name; `EventBus::publish(Event::*)` runs the
+  bucket. Errors from one callback are logged + swallowed so a single
+  broken plugin can't freeze the host. The bus is shared with non-Lua
+  subscribers.
+- **`TickRegistry`** (`tick.rs`) — the `on_tick` subscribers, run once
+  per frame with `(map, dt)`; it times each one for `tick_stats()`.
+- **`LuaHostShared`** (`host.rs`) — runtime-data carrier
   (attribution, built-in key rows, focused window, frame hint),
   Arc-cloned into each namespace userdata.
-- **`PluginRegistry`** (`lua/registrar.rs`) — live `Rc<RefCell<...>>`
+- **`LuaRegistry`** (`registrar.rs`) — live `Rc<RefCell<...>>`
   registry of activations + palette entries that `ttymap.register_*`
   push directly into. `BaseLayer` borrows it on each keypress; the
   `:` palette-installer borrows it on each open; Lua-side
@@ -149,7 +155,7 @@ userdatas:
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
 | `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
-| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)` |
+| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
@@ -158,18 +164,18 @@ userdatas:
 | `ttymap.log`     | `:info(msg)`, `:warn(msg)`, `:error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `:open(namespace)` → `Store`; `Store:get(key, default)`, `:set(key, v)`, `:delete(key)`        |
 
-Three plain values sit beside them: `ttymap.version`, `ttymap.data_dir`
-(the per-user data directory) and `ttymap.config_dir` (the per-user runtime
-layer). Both directories are `nil` when none could be resolved. On macOS
+Four plain values sit beside them: `ttymap.version`, `ttymap.data_dir`
+(the per-user data directory), `ttymap.config_dir` (the per-user runtime
+layer) and `ttymap.runtime_path` (the resolved runtime layers, highest
+priority first). Both directories are `nil` when none could be resolved. On macOS
 `config_dir` is not where `init.lua` is.
 
 ### Activation surfaces
 
 Top-level functions the script's setup body calls. Each returns a
 disposable handle whose `:remove()` (`:close()` for the
-compositor-stack openers) drops that registration — VS-Code-style
-unified shape so a single `ttymap.plugin` Lua wrapper can manage
-plugin lifetime uniformly.
+compositor-stack openers) drops that registration — one VS-Code-style
+shape, so a plugin can keep its handles and drop them all the same way.
 
 - `ttymap.on_event(name, fn) -> EventHandle` — subscribe to a host
   event by name. See the [Event bus](#event-bus) for the canonical
@@ -196,9 +202,7 @@ rebinds the key by: `ttymap.keymap.set("help", "H")`, or
 or the `id` of another live key. A user's `init.lua` may rebind a plugin
 that registers later.
 
-All four handles share the disposable shape so a single
-`ttymap.plugin` Lua wrapper can manage activate/deactivate
-uniformly. Removal is idempotent — calling `:remove()` on an
+Removal is idempotent — calling `:remove()` on an
 already-dropped handle is a no-op. If the palette is open with an
 entry visible at the moment a plugin removes it, selecting that
 entry afterwards silently no-ops (the `CommandSeed`'s id-based
