@@ -1,14 +1,14 @@
 use std::io::{self, Stdout, Write};
 
 use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
+use ttymap_tui::backend::SgrDiffBackend;
 
 /// Begin / end synchronized update (DEC private mode 2026). Terminals
 /// that don't know the mode ignore it.
 const BEGIN_SYNC: &[u8] = b"\x1b[?2026h";
 const END_SYNC: &[u8] = b"\x1b[?2026l";
 
-pub type AppTerminal = Terminal<CrosstermBackend<FrameWriter<Stdout>>>;
+pub type AppTerminal = Terminal<SgrDiffBackend<FrameWriter<Stdout>>>;
 
 /// Holds everything written until `flush`, then hands it to `inner` as
 /// one `write_all` wrapped in a synchronized update, so a paint reaches
@@ -52,7 +52,7 @@ pub fn init() -> io::Result<AppTerminal> {
     }));
     let terminal = crossterm::terminal::enable_raw_mode()
         .and_then(|()| crossterm::execute!(io::stdout(), crossterm::terminal::EnterAlternateScreen))
-        .and_then(|()| Terminal::new(CrosstermBackend::new(FrameWriter::new(io::stdout()))));
+        .and_then(|()| Terminal::new(SgrDiffBackend::new(FrameWriter::new(io::stdout()))));
     if terminal.is_err() {
         ratatui::restore();
     }
@@ -109,7 +109,7 @@ mod tests {
     fn one_draw_is_one_write() {
         let rec = Recorder::default();
         let mut terminal = Terminal::with_options(
-            CrosstermBackend::new(FrameWriter::new(rec.clone())),
+            SgrDiffBackend::new(FrameWriter::new(rec.clone())),
             ratatui::TerminalOptions {
                 viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 200, 60)),
             },
