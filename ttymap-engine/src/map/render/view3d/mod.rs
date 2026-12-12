@@ -127,7 +127,7 @@ impl View3dRenderer {
         self.heights = z == 14;
         self.next_id = 1;
         // The ground ends where the buildings do.
-        let end = cam.h / 2.0 - cam.f * cam.sin_p * (1.0 - 1.0 / FAR) / cam.cos_p.max(1e-4);
+        let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / FAR) / cam.cos_p.max(1e-4);
         self.layers.sky = (end.max(0.0) as usize).min(height);
 
         self.shores.clear();
@@ -321,7 +321,7 @@ impl View3dRenderer {
 
         // Walls, each a vertical plane; only those facing the camera.
         let eye_y = -cam.dist * cam.cos_p;
-        let (mx, my) = (cam.w / 2.0, cam.h / 2.0);
+        let (mx, my) = (cam.w / 2.0, cam.cy);
         for (ring, corners) in b.rings.iter().zip(&self.walls[..n]) {
             let len = corners.len();
             let mut facing_prev = facing(&corners[len - 1], &corners[0], eye_y) < 0.0;
@@ -416,9 +416,9 @@ mod tests {
 
     const BLANK: char = '\u{2800}';
 
-    /// A 30 m square tower, 243 m tall, centred `north` meters north
-    /// of the map center.
-    fn tower(north: f32) -> Building {
+    /// A 30 m square tower, `top` meters tall, centred `north` meters
+    /// north of the map center.
+    fn tower(north: f32, top: f32) -> Building {
         let half = 15.0;
         let ring = [(-half, -half), (half, -half), (half, half), (-half, half)]
             .map(|(east, n)| Vertex {
@@ -437,7 +437,7 @@ mod tests {
                 r: half * 2.0_f32.sqrt(),
             },
             base: 0.0,
-            top: 243.0,
+            top,
         }
     }
 
@@ -467,7 +467,7 @@ mod tests {
             north: 0.0,
             scale: 1.0,
         };
-        let b = tower(cam.dist * (ahead - cam.cos_p));
+        let b = tower(cam.dist * (ahead - cam.cos_p), cam.dist * 2.5);
         let mut r = View3dRenderer::new();
         r.layers.reset(width, height);
         r.heights = true;

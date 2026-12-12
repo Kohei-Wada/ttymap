@@ -10,7 +10,7 @@ use super::scene::{Label, Scene};
 use crate::map::render::frame::MapCell;
 
 /// Labels farther than this, in camera distances, crowd the horizon.
-const LABEL_FAR: f32 = 2.2;
+const LABEL_FAR: f32 = 1.6;
 
 pub(super) struct Projected<'a> {
     label: &'a Label,
