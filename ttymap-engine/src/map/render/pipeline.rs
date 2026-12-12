@@ -64,7 +64,7 @@ impl RenderPipeline {
             let terrain = cache.borrow().has_dem();
             let mut grid = |key: &TileKey| {
                 let mut cache = cache.borrow_mut();
-                super::view3d::terrain::grid(key, cache.dem_mut()?, (center.x, center.y))
+                super::view3d::terrain::grid(key, cache.dem_mut()?, (center.x, center.y), z)
             };
             let mut frame = self.view3d.draw(
                 vp,

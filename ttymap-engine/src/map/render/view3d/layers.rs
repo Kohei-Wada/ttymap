@@ -2,7 +2,7 @@
 //! lines drawn over them, and both turned into braille cells.
 
 use super::look::BAYER;
-use super::terrain::{self, Corner, Cover};
+use super::terrain::{self, Corner, Cover, Far, Ridges};
 use crate::map::render::braille::BRAILLE_MAP;
 use crate::map::render::frame::MapCell;
 
@@ -148,10 +148,21 @@ impl Layers {
         self.line = line;
     }
 
-    /// Outline the terrain where it hides farther terrain or the sky,
-    /// keeping only outlines of at least `min_len` connected dots.
-    pub(super) fn silhouettes(&mut self, color: u8, jump: f32, min_len: usize) {
+    /// Outline the terrain where it hides farther terrain or the sky.
+    /// `near` says which outlines near ground gets, `None` for none;
+    /// `far` says it past its seam.
+    pub(super) fn silhouettes(
+        &mut self,
+        color: u8,
+        near: Option<Ridges>,
+        far: Option<(Far, Ridges)>,
+    ) {
         let w = self.w;
+        let is_far = |g: f32| far.is_some_and(|(f, _)| g < f.seam);
+        let params = |g: f32| match far {
+            Some((f, p)) if g < f.seam => f.outlined(g).then_some(p),
+            _ => near,
+        };
         let mut edge = vec![false; w * self.h];
         for r in 1..self.h {
             for x in 1..w.saturating_sub(1) {
@@ -160,20 +171,21 @@ impl Layers {
                 if g == 0.0 {
                     continue;
                 }
-                let far = g * (1.0 - jump);
-                if self.ground[i - w] < far || self.ground[i - 1] < far || self.ground[i + 1] < far
-                {
+                let Some(p) = params(g) else { continue };
+                let far = g * (1.0 - p.jump);
+                // Far ground lies near the horizon, where each row up is
+                // much farther even on a plain: measure the jump above
+                // from the slope of the ground below instead.
+                let below = self.ground.get(i + w).copied().unwrap_or(0.0);
+                let up = if is_far(g) && below > g {
+                    (2.0 * g - below) * (1.0 - p.jump)
+                } else {
+                    far
+                };
+                if self.ground[i - w] < up || self.ground[i - 1] < far || self.ground[i + 1] < far {
                     edge[i] = true;
                 }
             }
-        }
-        if min_len <= 1 {
-            for (i, &e) in edge.iter().enumerate() {
-                if e {
-                    self.line[i] = color;
-                }
-            }
-            return;
         }
         let mut seen = vec![false; edge.len()];
         let (mut part, mut stack) = (Vec::new(), Vec::new());
@@ -181,11 +193,16 @@ impl Layers {
             if !edge[start] || seen[start] {
                 continue;
             }
+            let Some(p) = params(self.ground[start]) else {
+                continue;
+            };
             part.clear();
             seen[start] = true;
             stack.push(start);
+            let (mut lo, mut hi) = (u16::MAX, 0);
             while let Some(i) = stack.pop() {
                 part.push(i);
+                (lo, hi) = (lo.min(self.elev[i]), hi.max(self.elev[i]));
                 let (r, x) = ((i / w) as isize, (i % w) as isize);
                 for dr in -1..=1 {
                     for dx in -1..=1 {
@@ -201,7 +218,7 @@ impl Layers {
                     }
                 }
             }
-            if part.len() >= min_len {
+            if part.len() >= p.min_len && f32::from(hi - lo) >= p.relief {
                 for &i in &part {
                     self.line[i] = color;
                 }
@@ -212,13 +229,16 @@ impl Layers {
     /// Dither the terrain by its lighting: slopes turned away from the
     /// light get dots colored by elevation. `quiet` (0 to 1) is the share
     /// of braille cells that keep their dots.
-    pub(super) fn shade_dots(&mut self, colors: &terrain::Colors, quiet: f32) {
+    /// Past `far.seam` the share fades toward the horizon instead.
+    pub(super) fn shade_dots(&mut self, colors: &terrain::Colors, quiet: f32, far: Option<Far>) {
         for i in 0..self.ground.len() {
-            if self.ground[i] == 0.0 {
+            let g = self.ground[i];
+            if g == 0.0 {
                 continue;
             }
+            let keep = far.and_then(|f| f.dots(g)).unwrap_or(quiet);
             let (row, col) = (i / self.w / 4, i % self.w / 2);
-            if f32::from(QUIET[row % 4][col % 4]) >= quiet * 16.0 {
+            if f32::from(QUIET[row % 4][col % 4]) >= keep * 16.0 {
                 continue;
             }
             let d = terrain::dots(self.shade[i], self.elev[i]);
@@ -651,6 +671,66 @@ mod tests {
         });
         l.ground_line((-10.0, 30.0), (60.0, -4.0), 215);
         assert_eq!(l.cells(0).len(), 100);
+    }
+
+    /// Far ground over 40x40 dots: inverse depth by row, 0 for sky.
+    fn far_ground(g: impl Fn(usize) -> f32) -> Layers {
+        let mut l = layers(40, 40);
+        for r in 0..40 {
+            for x in 0..40 {
+                l.ground[r * 40 + x] = g(r);
+            }
+        }
+        l
+    }
+
+    const FAR: Far = Far {
+        seam: 1e-3,
+        horizon: 1e-6,
+    };
+
+    const RIDGE: Ridges = Ridges {
+        jump: 0.06,
+        min_len: 1,
+        relief: 0.0,
+    };
+
+    fn outlined(l: &Layers) -> usize {
+        l.line.iter().filter(|&&c| c != 0).count()
+    }
+
+    #[test]
+    fn a_plain_near_the_horizon_gets_no_outline() {
+        // A plane: inverse depth falls linearly up the screen, fast
+        // against itself near the horizon (row 0).
+        let mut l = far_ground(|r| 2e-6 * (r as f32 + 1.0));
+        l.silhouettes(9, Some(RIDGE), Some((FAR, RIDGE)));
+        assert_eq!(outlined(&l), 0);
+    }
+
+    #[test]
+    fn a_far_ridge_over_farther_ground_is_outlined() {
+        // A ridge at rows 20 and below hides ground twice as far.
+        let mut l = far_ground(|r| if r >= 20 { 2e-5 } else { 1e-5 });
+        l.silhouettes(9, None, Some((FAR, RIDGE)));
+        assert!(outlined(&l) >= 38, "{}", outlined(&l));
+        // Unless the outline spans too little elevation.
+        let mut l = far_ground(|r| if r >= 20 { 2e-5 } else { 1e-5 });
+        let flat = Ridges {
+            relief: 200.0,
+            ..RIDGE
+        };
+        l.silhouettes(9, None, Some((FAR, flat)));
+        assert_eq!(outlined(&l), 0);
+        for (i, e) in l.elev.iter_mut().enumerate() {
+            *e = (i % 40 * 20) as u16;
+        }
+        l.silhouettes(9, None, Some((FAR, flat)));
+        assert!(outlined(&l) >= 38, "a range rising 800 m along it");
+        // Without far terrain, only the near rule counts: none here.
+        let mut l = far_ground(|r| if r >= 20 { 2e-5 } else { 1e-5 });
+        l.silhouettes(9, None, None);
+        assert_eq!(outlined(&l), 0);
     }
 
     #[test]

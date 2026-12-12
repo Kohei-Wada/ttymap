@@ -179,7 +179,9 @@ valleys stand up and roads, rivers and buildings follow them. Slopes
 turned away from the light get dots colored by elevation, and big ridges
 get an outline. In cities, unless the mountains are big, the dots thin
 out, so a city looks much like it does without terrain; low mountains in
-the countryside keep them.
+the countryside keep them. Past the roads and buildings, coarser terrain
+runs on toward the horizon, so far mountains (Fuji from Tokyo, the Alps
+beyond Zermatt) show as outlines with a few dots.
 
 The elevation comes from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/),
 fetched as the 3D view needs them and cached with the map tiles (inside
@@ -187,7 +189,8 @@ fetched as the 3D view needs them and cached with the map tiles (inside
 credits them; the full list of sources is in
 [3d-view.md](3d-view.md#terrain-data-and-attribution).
 
-To draw the 3D view on flat ground and fetch no elevation:
+To draw the 3D view on flat ground, with no far terrain, and fetch no
+elevation:
 
 ```lua
 ttymap.opt.render.terrain = false

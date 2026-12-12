@@ -97,9 +97,11 @@ fn frame_on(
         ground
             .map(|ground| {
                 Box::new(move |key: &TileKey| {
-                    let (x, y) = (f64::from(key.x), f64::from(key.y));
+                    // Far terrain asks for coarser tiles.
+                    let s = (f64::from(fixture.key.z) - f64::from(key.z)).exp2();
+                    let (x, y) = (f64::from(key.x) * s, f64::from(key.y) * s);
                     Some(Grid::from_fn(|[u, v]| {
-                        ground(x + f64::from(u), y + f64::from(v))
+                        ground(x + f64::from(u) * s, y + f64::from(v) * s)
                     }))
                 }) as Box<dyn FnMut(&TileKey) -> Option<Grid>>
             })
@@ -159,6 +161,11 @@ fn tokyo_station_heading_0_pitch_35() {
 #[test]
 fn tokyo_station_heading_120_pitch_50() {
     check(&TOKYO, 120.0, 50.0);
+}
+
+#[test]
+fn tokyo_station_toward_the_horizon() {
+    check(&TOKYO, 250.0, 12.0);
 }
 
 /// What a plugin draws: points with labels on the ground and in the
@@ -386,14 +393,15 @@ fn count(frame: &MapFrame, colors: &[u8]) -> usize {
         .count()
 }
 
+/// Bare ground: no tile is ever handed out.
+const BARE: Fixture = Fixture {
+    name: "bare",
+    key: TileKey { z: 14, x: 0, y: 0 },
+    ..SHINJUKU
+};
+
 #[test]
 fn a_mountain_gets_slope_dots_and_a_ridge() {
-    // Bare ground: no tile is ever handed out.
-    const BARE: Fixture = Fixture {
-        name: "bare",
-        key: TileKey { z: 14, x: 0, y: 0 },
-        ..SHINJUKU
-    };
     // A ridge color nothing else uses.
     let dark = || styler(ThemeId::Dark, "terrain_ridge", 9);
     let p = crate::theme::DARK;
@@ -417,6 +425,29 @@ fn a_mountain_gets_slope_dots_and_a_ridge() {
     assert_eq!(count(&flat, &[9]), 0);
     assert!(count(&mountain, &[9]) > 10, "{}", count(&mountain, &[9]));
     assert!(count(&mountain, &ramp) > 50, "{}", count(&mountain, &ramp));
+}
+
+#[test]
+fn a_far_mountain_shows_past_the_near_ground() {
+    let dark = || styler(ThemeId::Dark, "terrain_ridge", 9);
+    let low = |ground: &dyn Fn(f64, f64) -> f32| {
+        frame_on(&BARE, 0.0, 12.0, dark(), Some(ground), &Overlays::default())
+    };
+    // 3000 m, some 80 km north: far past the near tiles.
+    let peak = cone(&BARE, 3000.0, 8.0, 40.0);
+    let far = low(&peak);
+    let flat = low(&|_, _| 40.0);
+    assert_eq!(count(&flat, &[9]), 0, "a plain gets no outline");
+    assert!(count(&far, &[9]) > 10, "{}", count(&far, &[9]));
+    // Above the farthest flat ground: the mountain stands out of the sky.
+    let top = |f: &MapFrame| {
+        f.cells
+            .iter()
+            .position(|c| c.ch != '\u{2800}')
+            .unwrap_or(f.cells.len())
+            / COLS
+    };
+    assert!(top(&far) < top(&flat), "{} vs {}", top(&far), top(&flat));
 }
 
 #[test]
