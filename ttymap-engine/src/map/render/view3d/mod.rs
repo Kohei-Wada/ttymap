@@ -18,7 +18,7 @@ use std::sync::Arc;
 use lru::LruCache;
 
 use self::camera::{
-    Camera, NEAR, NEAR_BUILDING, Placement, clip_near, cross_near, far_tiles, tile_meters, visible,
+    Camera, NEAR, NEAR_BUILDING, Placement, clip_near, cross_near, sight, tile_meters,
 };
 use self::layers::{Edge, Haze, Layers, STIPPLE, Segment};
 use self::look::{CORNER_GAP, Colors, look};
@@ -43,6 +43,9 @@ const KEPT_SCENES: usize = 64;
 /// Highest and lowest the terrain may stand from the pivot, in metres,
 /// while choosing the tiles in sight.
 const RELIEF_REACH: f32 = 4500.0;
+/// Nearest the near tiles may end when too many are in sight, in camera
+/// distances: looking straight down, all the ground is at one depth.
+const MIN_SEAM: f32 = 1.5;
 /// How far the far terrain reaches from the camera, in metres.
 const HORIZON_M: f32 = 150_000.0;
 /// Most vector tiles the far ground reads its water and roads from in a
@@ -240,19 +243,20 @@ impl View3dRenderer {
         let mut scenes = Vec::new();
         let mut grids = Vec::new();
         let mut ground = Vec::new();
-        let near = visible(&cam, center.x, center.y, grid, tile_meters(vp, z));
+        let tiles = sight(
+            &cam,
+            center.x,
+            center.y,
+            z,
+            tile_meters(vp, z),
+            terrain.is_some().then_some(HORIZON_M),
+        );
+        if let Some(seam) = tiles.seam {
+            cam.far = cam.far.min((seam / cam.dist).max(MIN_SEAM));
+        }
+        let (near, tiles) = (tiles.near, tiles.far);
         let mut far = Vec::new();
         if let Some(source) = terrain.as_mut() {
-            let held: Vec<_> = near.iter().map(|&(x, y, _)| (x, y)).collect();
-            let tiles = far_tiles(
-                &cam,
-                center.x,
-                center.y,
-                z,
-                tile_meters(vp, z),
-                &held,
-                HORIZON_M,
-            );
             let mut asked = Vec::new();
             for (key, place, _) in &tiles {
                 if let Some(g) = self.grid(key, source) {
