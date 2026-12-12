@@ -391,9 +391,10 @@ via OR-merge into existing braille cells).
 
 `ttymap.map:center()`, `ttymap.map:zoom()` (no-arg getter) and
 `ttymap.map:is_3d()` read
-shared `Arc<Mutex<...>>` cells. The host refreshes them once per
-loop iteration in `App::drain_lua_host_handles`, before draining the
-shared op buffer. That means the values are correct in **every**
+shared `Arc<Mutex<...>>` cells. The host refreshes them through
+`LuaHandle::sync_view` in `App::request_map_redraw`, so every view
+change (and every 3D camera step) is mirrored before the frame showing
+it is requested. That means the values are correct in **every**
 callback path — palette `invoke`, `register_keybind` callbacks,
 `on_tick` — not just inside an active window's dispatch. Cells are
 shared with `HostMap` userdata via the same Arc.
