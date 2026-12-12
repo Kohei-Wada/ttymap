@@ -252,6 +252,16 @@ impl TileCache {
             && self.dem.as_ref().is_none_or(DemCache::is_idle)
     }
 
+    /// The latest error of a failed tile fetch.
+    pub fn last_fetch_error(&self) -> Option<String> {
+        self.client.last_error()
+    }
+
+    /// The latest error of a failed elevation fetch.
+    pub fn last_dem_error(&self) -> Option<String> {
+        self.dem.as_ref().and_then(DemCache::last_error)
+    }
+
     /// Active tile backend's attribution string (typically
     /// "© OpenStreetMap …"). `None` when the backend has nothing to
     /// display. Single source of truth so `App` and the Lua bridge
