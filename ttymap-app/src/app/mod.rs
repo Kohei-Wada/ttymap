@@ -204,7 +204,7 @@ impl App {
     /// borrows.
     pub fn run(
         &mut self,
-        terminal: &mut ratatui::DefaultTerminal,
+        terminal: &mut ratatui::Terminal<ttymap_tui::backend::SgrDiffBackend<io::Stdout>>,
         event_rx: &std::sync::mpsc::Receiver<AppEvent>,
         event_tx: &std::sync::mpsc::Sender<AppEvent>,
     ) -> io::Result<()> {
