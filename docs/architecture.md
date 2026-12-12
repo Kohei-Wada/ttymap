@@ -44,7 +44,7 @@ App::dispatch(intent)
     UserCommand::CursorMoved(c,r)   → cursor overlay
     UserCommand::CycleFocus(fwd)    → Compositor::cycle
     UserCommand::Resize(cols,rows)  → App::handle_resize
-    UserCommand::ToggleSidebar      → Compositor::toggle_windows
+    UserCommand::ToggleWindows      → Compositor::toggle_windows
 ```
 
 Keyboard and mouse take different paths to `UserCommand` — keys go
@@ -62,11 +62,11 @@ key event
   ↓ Vec<UserCommand>
 
 mouse event
-  ↓ MouseAdapter::translate(event, is_3d) → Vec<UserCommand>:
+  ↓ MouseAdapter::translate(event) → Vec<UserCommand>:
     every event   → UserCommand::CursorMoved(col, row)
-    drag (left)   → UserCommand::Map(MapAction::PanCells(dx, dy))
-    drag (right or Ctrl + left, in 3D)
-                  → UserCommand::Map(MapAction::Turn { heading, pitch })
+    drag          → UserCommand::Map(MapAction::Drag { dx, dy, secondary })
+                    (secondary = right or Ctrl + left; MapState turns
+                    the 3D camera with it, else pans)
     scroll        → UserCommand::Map(MapAction::ZoomAt { anchor_*, zoom_in })
 ```
 
@@ -81,7 +81,7 @@ center/zoom (`MapFrame` carries the view it was rendered at).
 main thread (ratatui draw):
   ui::draw(f, &compositor, &theme, &ctx):
     1. latest MapFrame is painted into the map area
-    2. lua::tick::dispatch_tick — every Lua plugin's on_tick callback
+    2. LuaHandle::tick → TickRegistry::dispatch — every on_tick callback
        runs once with a scoped MapApi handle, drawing world-space
        primitives (aircraft / satellite / quake / wiki markers, scale
        bar, attribution, …) and queueing UserPolyline overlays
@@ -113,7 +113,7 @@ the map.
 twice produces two instances of the plugin on the stack. Plugins
 that want toggle behavior close themselves in their own
 `handle_key` (typically: capture the `OpsCloseHandle` returned by
-`api.card.open`, and on the activation key call `:close()` and nil
+`api.window.open`, and on the activation key call `:close()` and nil
 out the handle). This keeps the Rust core ignorant of plugin
 identity — the concrete-type / `dedup_tag` schemes the compositor
 used to enforce all came at the cost of plugins still having to
@@ -149,7 +149,7 @@ The parent owns the only `MapState`. On a `MapAction` the parent
 updates it and ships the resulting `Viewport` to the engine inside
 `EngineCommand::Draw { viewport, overlays }`; the engine renders
 exactly that viewport and holds no camera state. Lua's same-tick
-`ttymap.map:center()` getter reads the parent's `MapState` directly,
+`ttymap.map:camera()` getter reads the parent's `MapState` directly,
 never round-tripping IPC. The engine still owns the heavy async data
 state (tile cache + fetch / decode pipeline) — the parent holds the
 camera, the engine holds the tiles.

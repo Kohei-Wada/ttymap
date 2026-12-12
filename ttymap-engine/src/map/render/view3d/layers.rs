@@ -2,6 +2,7 @@
 //! lines drawn over them, and both turned into braille cells.
 
 use super::look::BAYER;
+use crate::map::render::braille::BRAILLE_MAP;
 use crate::map::render::frame::MapCell;
 
 /// Face id of ground drawn as scattered dots.
@@ -209,7 +210,6 @@ impl Layers {
 
     /// Lines, and the faces' dither under them, as braille cells.
     pub(super) fn cells(&self, bg: u8) -> Vec<MapCell> {
-        const DOT: [[u8; 2]; 4] = [[1, 8], [2, 16], [4, 32], [64, 128]];
         let (cols, rows) = (self.w / 2, self.h / 4);
         let mut out = Vec::with_capacity(cols * rows);
         for row in 0..rows {
@@ -223,10 +223,10 @@ impl Layers {
                         let i = (row * 4 + y) * self.w + col * 2 + x;
                         built += usize::from(self.id[i] != 0);
                         if self.line[i] != 0 {
-                            bits |= DOT[y][x];
+                            bits |= BRAILLE_MAP[y][x];
                             lines[y * 2 + x] = self.line[i];
                         } else if self.dens[i] > BAYER[y][x] {
-                            fill |= DOT[y][x];
+                            fill |= BRAILLE_MAP[y][x];
                             faces[y * 2 + x] = self.face[i];
                         }
                     }

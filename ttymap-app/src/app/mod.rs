@@ -48,7 +48,7 @@ pub use ttymap_config::KeybindingOverrides;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::state::MapState;
 use ttymap_engine::theme::ColorOverrides;
-use ttymap_lua::{LuaHandle, LuaSubsystem};
+use ttymap_lua::{LuaHandle, LuaSubsystem, ViewMirror};
 use ttymap_shared::UserCommand;
 use ttymap_shared::event::{Event, EventBus, Level};
 use ttymap_tui::compositor::op::Op;
@@ -64,8 +64,8 @@ pub struct App {
     /// The sole camera. `dispatch` mutates it synchronously and
     /// ships the resulting `Viewport` to the engine inside each
     /// `EngineCommand::Draw`; the engine keeps no camera state of its
-    /// own. Lua's same-tick getters (`ttymap.map:center()` etc.) read
-    /// it directly and never block on IPC.
+    /// own. Lua's same-tick getter (`ttymap.map:camera()`) reads
+    /// it directly and never blocks on IPC.
     map_state: MapState,
     /// Pure IPC transport to the `ttymap engine-worker` subprocess.
     /// The App owns its own `MapState`; this handle just sends
@@ -139,7 +139,6 @@ impl App {
             bus,
             ticks: _,
             registry,
-            footer_hints,
         } = lua;
 
         // Compositor bootstraps with the BaseLayer (keymap +
@@ -160,7 +159,6 @@ impl App {
             keymap,
             builtin_activations,
             activation_index,
-            footer_hints,
         )));
 
         let colors = config.engine.render.colors;
@@ -174,7 +172,7 @@ impl App {
             ui_theme,
             lua,
             compositor,
-            window_width: config.runtime.sidebar_width,
+            window_width: config.runtime.window_width,
             cursor: None,
             overlay: OverlayThrottle::new(Duration::from_millis(config.runtime.overlay_redraw_ms)),
             mouse: MouseAdapter::default(),
@@ -252,38 +250,49 @@ impl App {
                 break;
             }
 
-            // Component poll: any handler-returned `Op`s apply through
-            // the accumulator; any `Op::Publish` lands in
-            // `pending_events` and ships out at the next drain.
-            self.poll_compositor();
-
-            // Drain Lua-enqueued ops *before* render so that ops
-            // emitted by handler / palette / keybind callbacks during
-            // event handling apply this frame. on_tick-emitted ops
-            // fire during `render_into` below — those land in the
-            // buffer and drain at the start of the *next* iteration's
-            // `poll_compositor`, with the same one-frame visibility
-            // lag as the prior CloseFlag-via-poll design.
-            self.apply_lua_ops();
-
-            // Single bus-publish site for the entire program. Every
-            // `pending_events` push (dispatch arms, accept_frame,
-            // forward_external_event, Op::Publish in apply_ops) ships
-            // out here.
-            self.publish_pending();
-
-            // Render a frame. Inside `ui::draw`, the per-frame Lua
-            // `tick` event fires against the live MapApi.
-            self.render_into(terminal)?;
-            self.paint_pacer.painted(Instant::now());
-
-            // If plugin `on_tick` callbacks pushed polylines, throttle
-            // the redraw request to the configured interval.
-            if self.overlay.should_redraw() {
-                self.request_map_redraw();
-            }
+            self.paint(terminal)?;
         }
 
+        Ok(())
+    }
+
+    /// Apply what event handling queued, then paint one frame.
+    fn paint<B: ratatui::backend::Backend>(
+        &mut self,
+        terminal: &mut ratatui::Terminal<B>,
+    ) -> Result<(), B::Error> {
+        // Component poll: any handler-returned `Op`s apply through
+        // the accumulator; any `Op::Publish` lands in
+        // `pending_events` and ships out at the next drain.
+        self.poll_compositor();
+
+        // Drain Lua-enqueued ops *before* render so that ops
+        // emitted by handler / palette / keybind callbacks during
+        // event handling apply this frame.
+        self.apply_lua_ops();
+
+        // Single bus-publish site for the entire program. Every
+        // `pending_events` push (dispatch arms, accept_frame,
+        // forward_external_event, Op::Publish in apply_ops) ships
+        // out here.
+        self.publish_pending();
+
+        // Render a frame. Inside `ui::draw`, the per-frame Lua
+        // `tick` event fires against the live MapApi.
+        self.render_into(terminal)?;
+        self.paint_pacer.painted(Instant::now());
+
+        // on_tick-emitted ops fired during the render. Apply them
+        // before the next input is handled: a camera move computed
+        // from the view at the tick would otherwise land after a
+        // keypress and undo it.
+        self.apply_lua_ops();
+
+        // If plugin `on_tick` callbacks pushed polylines, throttle
+        // the redraw request to the configured interval.
+        if self.overlay.should_redraw() {
+            self.request_map_redraw();
+        }
         Ok(())
     }
 
@@ -390,7 +399,7 @@ impl App {
                 let _ = event_tx.send(AppEvent::Command(UserCommand::Resize(cols, rows)));
             }
             CrosstermEvent::Mouse(mouse) => {
-                for msg in self.mouse.translate(mouse, self.map_state.is_3d()) {
+                for msg in self.mouse.translate(mouse) {
                     let _ = event_tx.send(AppEvent::Command(msg));
                 }
             }
@@ -445,11 +454,11 @@ impl App {
     fn dispatch(&mut self, msg: UserCommand) {
         match msg {
             UserCommand::Map(action) => {
-                let was_3d = self.map_state.is_3d();
+                let was_3d = self.map_state.view3d().is_some();
                 if self.map_state.process_action(&action) {
                     self.request_map_redraw();
                 }
-                if !was_3d && self.map_state.is_3d() && !self.told_turn {
+                if !was_3d && self.map_state.view3d().is_some() && !self.told_turn {
                     self.told_turn = true;
                     self.pending_events.push(Event::Notify {
                         message: TURN_HINT.into(),
@@ -474,7 +483,7 @@ impl App {
                 self.compositor.cycle(forward);
             }
             UserCommand::Resize(cols, rows) => self.handle_resize(cols, rows),
-            UserCommand::ToggleSidebar => self.compositor.toggle_windows(),
+            UserCommand::ToggleWindows => self.compositor.toggle_windows(),
             UserCommand::SetLabelsVisible(visible) => {
                 self.map.set_labels_visible(visible);
                 self.request_map_redraw();
@@ -534,15 +543,15 @@ impl App {
     fn request_map_redraw(&mut self) {
         // Refresh the Lua-side view mirror in the same beat as
         // queueing the next render task — Lua plugins read
-        // `ttymap.map:center()` / `:zoom()` from these mirrors and
-        // expect them to reflect the view about to be drawn.
-        self.lua.sync_view(
-            self.map_state.center(),
-            self.map_state.zoom(),
-            self.map_state.is_3d(),
-        );
+        // `ttymap.map:camera()` from this mirror and expect it to
+        // reflect the view about to be drawn.
+        let viewport = self.map_state.viewport();
+        self.lua.sync_view(ViewMirror {
+            viewport,
+            mode_3d: self.map_state.mode_3d(),
+        });
         let overlays = self.overlay.drain();
-        self.map.request_redraw(self.map_state.viewport(), overlays);
+        self.map.request_redraw(viewport, overlays);
         self.paint_pacer.frame_requested(Instant::now());
     }
 
@@ -556,7 +565,10 @@ impl App {
 
     /// Single per-iteration draw. The `tick` bus event fires from
     /// inside `ui::draw` against the live `MapApi` (see `ui::draw`).
-    fn render_into(&mut self, terminal: &mut ratatui::DefaultTerminal) -> io::Result<()> {
+    fn render_into<B: ratatui::backend::Backend>(
+        &mut self,
+        terminal: &mut ratatui::Terminal<B>,
+    ) -> Result<(), B::Error> {
         self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
         let inputs = ui::DrawInputs {
@@ -587,6 +599,67 @@ fn engine_error_notify(msg: String) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_after_a_paint_is_not_undone_by_a_tick_camera_move() {
+        super::ui::tests::use_test_runtime();
+        let drift = r#"ttymap.api.frame.on_tick(function()
+            local cam = ttymap.map:camera()
+            ttymap.map:jump(cam.lon + 1, cam.lat)
+        end)"#;
+        let (lua, config, _, keymap) =
+            ttymap_lua::build_subsystem(Config::default(), Some(drift)).expect("build");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let map_state = MapState::new(
+            ttymap_engine::map::state::MapStateOptions {
+                initial_lon: 0.0,
+                initial_lat: 0.0,
+                initial_zoom: Some(3.0),
+                zoom_step: 1.0,
+                max_zoom: 18.0,
+            },
+            156,
+            84,
+        );
+        let mut app = App::new(
+            config,
+            keymap,
+            ThemeId::Dark,
+            map_state,
+            EngineHandle::detached(tx),
+            Vec::new(),
+            lua,
+        );
+        app.map_frame = Some(MapFrame {
+            cells: vec![
+                ttymap_engine::map::render::frame::MapCell {
+                    ch: '.',
+                    fg: 7,
+                    bg: 0
+                };
+                80 * 24
+            ],
+            cols: 78,
+            rows: 22,
+            center: app.map_state.center(),
+            zoom: 3.0,
+            view3d: None,
+        });
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+
+        app.paint(&mut terminal).unwrap();
+        let painted = app.map_state.center().lon;
+        app.dispatch(UserCommand::Map(ttymap_engine::map::MapAction::PanLeft));
+        let panned = app.map_state.center().lon;
+        assert!(panned < painted);
+        app.paint(&mut terminal).unwrap();
+        assert!(
+            (app.map_state.center().lon - (panned + 1.0)).abs() < 1e-9,
+            "pan from {painted} to {panned} was lost: {}",
+            app.map_state.center().lon
+        );
+    }
 
     #[test]
     fn engine_error_notify_formats_with_error_level() {

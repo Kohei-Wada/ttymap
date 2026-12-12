@@ -27,7 +27,7 @@
 -- re-trigger TLE fetches; the disk-cached `fetch_cached` reuses the
 -- prior body for an hour anyway, so this is a non-issue.
 
-local sidebar = require "ttymap.sidebar"
+local window = require "ttymap.window"
 local anim = require "ttymap.animation"
 
 local M = {}
@@ -158,7 +158,7 @@ function M.make(specs)
             if sats[idx].visible then
                 selected = idx
                 local lon, lat = focus_point(sats[idx])
-                if lon then anim.fly_to(lon, lat) end
+                if lon then anim.fly_to{ lon = lon, lat = lat } end
                 return
             end
         end
@@ -188,7 +188,7 @@ function M.make(specs)
         return items
     end
 
-    local w = nil           -- card handle while open; nil while closed
+    local w = nil           -- window handle while open; nil while closed
     local tick_handle = nil -- on_tick subscription while open
 
     local function paint_markers(map)
@@ -199,8 +199,7 @@ function M.make(specs)
         -- cell renders. 5° at zoom 0 (~world view) → 0.005° at zoom 10.
         -- Same icon (`◉`) as single sats — by the time dedup runs,
         -- count is low enough that a real marker reads fine.
-        local zoom = map:zoom()
-        local cell_deg = 5 / (2 ^ zoom)
+        local cell_deg = 5 / (2 ^ map:camera().zoom)
 
         for i, sat in ipairs(sats) do
             if not sat.visible then goto continue end
@@ -309,7 +308,7 @@ function M.make(specs)
                 local lon, lat = focus_point(sat)
                 if lon then
                     initial_jump_done = true
-                    anim.fly_to(lon, lat)
+                    anim.fly_to{ lon = lon, lat = lat }
                     break
                 end
             end
@@ -345,9 +344,9 @@ function M.make(specs)
         end
 
         tick_handle = ttymap.api.frame.on_tick(on_tick)
-        w = ttymap.api.card.open({
+        w = ttymap.api.window.open({
             name = "satellite",
-            footer_hints = hints,
+            keys = hints,
             items    = build_items,
             selected = selected_index,
             handle_key = function(key)
@@ -362,7 +361,7 @@ function M.make(specs)
                 -- `h` for pan-left etc.). Skip when ctrl is held so
                 -- C-n / C-p reach the focus-navigation branch even
                 -- if a sat is bound to `n` or `p`. Runs before
-                -- `sidebar.is_close_key` so a sat bound to `q` still
+                -- `window.is_close_key` so a sat bound to `q` still
                 -- toggles its visibility instead of closing.
                 if code == "Char" and ch and not ctrl and key_to_idx[ch] then
                     local idx = key_to_idx[ch]
@@ -370,11 +369,11 @@ function M.make(specs)
                     return nil
                 end
 
-                if sidebar.up_pressed(key) then
+                if window.up_pressed(key) then
                     move_selection(-1)
                     return nil
                 end
-                if sidebar.down_pressed(key) then
+                if window.down_pressed(key) then
                     move_selection(1)
                     return nil
                 end
@@ -383,11 +382,11 @@ function M.make(specs)
                     -- Re-centre on the focused sat — handy after the
                     -- user pans away to look at something else.
                     local lon, lat = focus_point(sats[selected])
-                    if lon then anim.fly_to(lon, lat) end
+                    if lon then anim.fly_to{ lon = lon, lat = lat } end
                     return nil
                 end
 
-                if sidebar.is_close_key(key) then
+                if window.is_close_key(key) then
                     close()
                     return nil
                 end

@@ -12,23 +12,23 @@ nvim-style. **A `.lua` file (or `<name>/init.lua` directory) under a
 is no `register_plugin` ceremony. Activation is explicit: every plugin
 is `require`-d from an `init.lua` file or loaded by `ttymap.pack`. The
 bundled `runtime/init.lua` requires the shipped set; the user's `~/.config/ttymap/init.lua` may
-add or override. Identity = the require name (also used for log tags
-and `ttymap.help:palette_entries()`).
+add or override. Identity = the require name (also used for log tags).
 
 A script joins host loops by calling some combination of:
 
 - `ttymap.on_event(name, fn)` — generic pub/sub subscription; the
   callback fires once per host event with event-specific args
   (see [Event bus](#event-bus) below)
-- `ttymap.api.frame.on_tick(fn)` — sugar for
-  `ttymap.on_event("tick", fn)`; per-frame work, multiple calls per
+- `ttymap.api.frame.on_tick(fn)` — per-frame work, multiple calls per
   script stack
-- `register_palette_command({ label, invoke })` — palette row
-- `register_keybind(key, callback)` — top-level keybind
+- `register_palette_command({ label, invoke [, id, key] })` — palette row,
+  bound to `key` too when it has one
+- `register_keybind({ id, key, invoke [, label] })` — top-level key with no
+  palette row
 
 At least one of those is required at script load. Everything dynamic
 (panels, palettes) is *imperative*, opened from inside callbacks via
-`ttymap.api.card.open` / `ttymap.api.palette.open`.
+`ttymap.api.window.open` / `ttymap.api.palette.open`.
 
 ## Module layout (`ttymap-lua/src/`)
 
@@ -36,16 +36,19 @@ Split by intent, not by domain:
 
 ```
 ttymap-lua/src/
-  mod.rs           LuaSubsystem + merged build_subsystem (creates
-                   the VM, installs API surface, runs the init.lua
-                   chain — single entry point, no separate walker)
+  lib.rs           LuaSubsystem + build_subsystem(defaults, startup)
+                   (creates the VM, installs API surface, runs the
+                   init.lua chain — single entry point, no separate
+                   walker)
   vm.rs            new_lua + install_builtin_searcher (any
                    `<layer>/lua/<dot.path>.lua`, including
                    `plugin.<name>`) — standard `package.path`,
                    no custom plugin searcher
-  tick.rs          dispatch_tick(bus, map) — per-frame fan-out of
-                   the "tick" bucket on the host EventBus
-  runtimepath.rs   runtime path resolution (env / manifest / xdg / system)
+  tick.rs          TickRegistry — the on_tick subscribers, called
+                   once per frame with (map, dt); separate from the
+                   EventBus, which carries no mlua types
+  runtimepath.rs   runtime path resolution (env > workspace runtime/ >
+                   XDG config > XDG data > /usr/local > /usr)
   init_lua.rs      run_init_lua_chain (system → user init.lua in
                    the shared VM); read_init_lua_config_only is
                    the snap-only thin path
@@ -61,7 +64,7 @@ ttymap-lua/src/
   map_api.rs       host-side MapApi struct (per-frame draw surface,
                    ratatui buffer + projection + theme; no mlua)
   host.rs          host-side Lua-runtime state (LuaHostShared,
-                   LuaHostHandles, NotifyEntry, HelpEntry) — Rust
+                   LuaHostHandles, NotifyEntry) — Rust
                    structs the api/ namespaces read/write
   api/             Rust→Lua API binding (the `ttymap` global).
                    File ↔ Lua-namespace 1:1 (file name = `ttymap.<X>`).
@@ -73,12 +76,9 @@ ttymap-lua/src/
                                   (lua_to_json shared with storage.rs)
     process.rs     ttymap.process :spawn (background programs, no shell)
     sgp4.rs        ttymap.sgp4   TLE parse / propagate
-    map.rs         ttymap.map    HostMap userdata (jump/zoom/fly_to/center/is_3d)
+    map.rs         ttymap.map    HostMap userdata (jump/camera/set_camera)
                                 + make_map_table (per-frame on_tick `map` arg)
-    config.rs      ttymap.config (currently empty userdata; endpoint
-                                   config moved to per-plugin Lua libs
-                                   at runtime/lua/ttymap/<name>.lua)
-    help.rs        ttymap.help   :focused / :keymap_entries / :palette_entries
+    keymap.rs      ttymap.keymap .list (set / del come from init_lua.rs)
     log.rs         ttymap.log    :info / :warn / :error
     tile.rs        ttymap.tile   :attribution
     storage.rs     ttymap.storage :open(ns) -> Store userdata
@@ -86,59 +86,62 @@ ttymap-lua/src/
                                    JSON-on-disk under XDG data dir; atomic
                                    write; corrupt / missing → default)
     register.rs    `ttymap.register_*` / `on_event` — every call pushes
-                   directly into the live PluginRegistry / EventBus and
+                   directly into the live LuaRegistry / EventBus and
                    returns a Lua-facing handle (no deferred capture)
-    imperative.rs  `ttymap.api.{card,palette,frame}` runtime cluster
+    imperative.rs  `ttymap.api.{window,palette,frame}` runtime cluster
   bridge/          Lua→Rust trait adapters
     handle.rs           shared dispatch plumbing
     card_component.rs   LuaCardComponent: Component for a Lua spec
     palette_provider.rs LuaPaletteProvider: PaletteProvider for a spec
     card_parse.rs       Lua-table → CardSpec parsing helpers
-    ops_close_handle.rs OpsCloseHandle returned by card.open /
+    ops_close_handle.rs OpsCloseHandle returned by window.open /
                         palette.open — :close() enqueues Op::Close,
                         :show() Op::Show
     event_handle.rs     EventHandle returned by on_event / on_tick
     registrar_handle.rs RegistryRemoveHandle returned by
                         register_palette_command / register_keybind —
                         :remove() drops the matching entry from the
-                        live PluginRegistry by ID
+                        live LuaRegistry by ID
 ```
 
-The host-side pub/sub registry that Lua subscribers attach to is
-**`crate::event::EventBus`** (`ttymap-app/src/event/bus.rs`) — it's a
-plain main-thread bus shared with non-Lua subscribers, not a Lua-only
-type. `lua::tick::dispatch_tick` drains the `"tick"` bucket once per
-frame; `EventBus::publish(Event::*)` drives every other event.
+The host-side pub/sub registry that `ttymap.on_event` subscribers
+attach to is **`EventBus`** (`ttymap-shared/src/event/`) — a plain
+main-thread bus shared with non-Lua subscribers, not a Lua-only type;
+`EventBus::publish(Event::*)` drives it. Per-frame callbacks are not
+on the bus: `on_tick` subscribes to `TickRegistry` (`tick.rs`), which
+`LuaHandle` runs once per frame against a live `MapApi`.
 
 ## Key Rust types
 
 - **`LuaCardComponent`** (`bridge/card_component.rs`) — implements
   `Component` by dispatching to a Lua spec table. One per
-  `ttymap.api.card.open(spec)` call.
+  `ttymap.api.window.open(spec)` call.
 - **`LuaPaletteProvider`** (`bridge/palette_provider.rs`) — same idea
   for `PaletteProvider`. Built by `from_spec`.
 - **`OpsCloseHandle`** (`bridge/ops_close_handle.rs`) — userdata
-  returned to Lua by `api.card.open` / `api.palette.open`. `:close()`
+  returned to Lua by `api.window.open` / `api.palette.open`. `:close()`
   enqueues `Op::Close(id)` on the shared `OpsBuffer`; the App pops
   the matching component on its next drain (idempotent). `:show()`
   enqueues `Op::Show(id)`, only while the windows are hidden.
 - **`RegistryRemoveHandle`** (`bridge/registrar_handle.rs`) — userdata
   returned to Lua by `register_palette_command` / `register_keybind`.
   `:remove()` drops the entry from the live registry by ID.
-- **`LuaHandle`** (`bridge/handle.rs`) — shared dispatch plumbing for
-  both window and palette callback paths.
-- **`EventBus`** (`crate::event::EventBus`, `ttymap-app/src/event/bus.rs`)
-  — pub/sub registry keyed by event name. Every
-  `ttymap.on_event(name, fn)` (and its `on_tick` sugar) call lands as
-  a subscriber under that name. `lua::tick::dispatch_tick(bus, map)`
-  runs the `"tick"` bucket against a live `MapApi` once per frame;
-  `EventBus::publish(Event::*)` runs any other bucket. Errors from one
-  callback are logged + swallowed so a single broken plugin can't
-  freeze the host. The bus is shared with non-Lua subscribers.
-- **`LuaHostShared`** (`lua/host.rs`) — runtime-data carrier
-  (attribution, geoip endpoint, keymap entries, help-cheatsheet
-  entries), Arc-cloned into each namespace userdata.
-- **`PluginRegistry`** (`lua/registrar.rs`) — live `Rc<RefCell<...>>`
+- **`LuaBridgeHandle`** (`bridge/handle.rs`) — shared dispatch plumbing
+  for both window and palette callback paths.
+- **`LuaHandle`** (`handle.rs`) — what the App holds: drains ops, runs
+  the per-frame tick, mirrors the camera into the Lua getters.
+- **`EventBus`** (`ttymap-shared/src/event/`) — pub/sub registry keyed
+  by event name. Every `ttymap.on_event(name, fn)` call lands as a
+  subscriber under that name; `EventBus::publish(Event::*)` runs the
+  bucket. Errors from one callback are logged + swallowed so a single
+  broken plugin can't freeze the host. The bus is shared with non-Lua
+  subscribers.
+- **`TickRegistry`** (`tick.rs`) — the `on_tick` subscribers, run once
+  per frame with `(map, dt)`; it times each one for `tick_stats()`.
+- **`LuaHostShared`** (`host.rs`) — runtime-data carrier
+  (attribution, built-in key rows, focused window, frame hint),
+  Arc-cloned into each namespace userdata.
+- **`LuaRegistry`** (`registrar.rs`) — live `Rc<RefCell<...>>`
   registry of activations + palette entries that `ttymap.register_*`
   push directly into. `BaseLayer` borrows it on each keypress; the
   `:` palette-installer borrows it on each open; Lua-side
@@ -152,46 +155,54 @@ userdatas:
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
 | `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
-| `ttymap.map`     | `:jump(lon, lat)`, `:zoom(level)`, `:zoom()` getter, `:fly_to(lon, lat, zoom)`, `:center()`, `:is_3d()` |
+| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
 | `ttymap.tile`    | `:attribution()`                                                                               |
-| `ttymap.config`  | (currently empty userdata)                                                                     |
-| `ttymap.help`    | `:focused()`, `:keymap_entries()`, `:palette_entries()`                                        |
+| `ttymap.keymap`  | `.set(name, keys)`, `.del(name)`, `.list()` → `{ { id, keys, label, builtin }, … }`: every built-in action, then every plugin key (`keys` empty when unbound) |
 | `ttymap.log`     | `:info(msg)`, `:warn(msg)`, `:error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `:open(namespace)` → `Store`; `Store:get(key, default)`, `:set(key, v)`, `:delete(key)`        |
 
-Three plain values sit beside them: `ttymap.version`, `ttymap.data_dir`
-(the per-user data directory) and `ttymap.config_dir` (the per-user runtime
-layer). Both directories are `nil` when none could be resolved. On macOS
+Four plain values sit beside them: `ttymap.version`, `ttymap.data_dir`
+(the per-user data directory), `ttymap.config_dir` (the per-user runtime
+layer) and `ttymap.runtime_path` (the resolved runtime layers, highest
+priority first). Both directories are `nil` when none could be resolved. On macOS
 `config_dir` is not where `init.lua` is.
 
 ### Activation surfaces
 
 Top-level functions the script's setup body calls. Each returns a
 disposable handle whose `:remove()` (`:close()` for the
-compositor-stack openers) drops that registration — VS-Code-style
-unified shape so a single `ttymap.plugin` Lua wrapper can manage
-plugin lifetime uniformly.
+compositor-stack openers) drops that registration — one VS-Code-style
+shape, so a plugin can keep its handles and drop them all the same way.
 
 - `ttymap.on_event(name, fn) -> EventHandle` — subscribe to a host
   event by name. See the [Event bus](#event-bus) for the canonical
   event-name set. `:remove()` drops the subscriber from the bus.
-- `ttymap.api.frame.on_tick(fn) -> EventHandle` — sugar for
-  `ttymap.on_event("tick", fn)`. `:remove()` drops the subscriber.
-- `ttymap.register_palette_command({ label, invoke, hint }) -> RegistryRemoveHandle`
+- `ttymap.api.frame.on_tick(fn) -> EventHandle` — call `fn(map, dt)` once
+  per frame, `dt` being the seconds since the previous frame (0 on the
+  first). `:remove()` drops the subscriber.
+- `ttymap.register_palette_command({ label, invoke [, id, key] }) -> RegistryRemoveHandle`
   — adds a palette row whose `invoke` callback runs in the shared
-  Lua state when selected. `:remove()` drops the entry from the
-  live `PluginRegistry`; the next palette open won't list it.
-- `ttymap.register_keybind(key, callback) -> RegistryRemoveHandle` —
-  single-char top-level keybind. `:remove()` drops the activation
-  from the live `PluginRegistry`; the next keypress for that key
-  falls through to the keymap as if the plugin had never bound it.
+  Lua state when selected. With `key` (a key string or a list of them)
+  the command is bound to those keys on the map too, and the palette and
+  the help show them; `key` needs an `id`. An `id` without a `key` adds an
+  unbound key the user can bind. `:remove()` drops the row and the key;
+  the next palette open won't list it.
+- `ttymap.register_keybind({ id, key, invoke [, label] }) -> RegistryRemoveHandle`
+  — a key on the map with no palette row. `:remove()` drops it; the next
+  press of that key falls through to the keymap as if the plugin had
+  never bound it.
 
-All four handles share the disposable shape so a single
-`ttymap.plugin` Lua wrapper can manage activate/deactivate
-uniformly. Removal is idempotent — calling `:remove()` on an
+Keys use the notation of `ttymap.keymap.set` (`"x"`, `"C-x"`, `"Left"`,
+`"Enter"`, …); anything else is an error. The `id` is the name the user
+rebinds the key by: `ttymap.keymap.set("help", "H")`, or
+`ttymap.keymap.del("help")` to unbind it. It may not be a built-in action
+or the `id` of another live key. A user's `init.lua` may rebind a plugin
+that registers later.
+
+Removal is idempotent — calling `:remove()` on an
 already-dropped handle is a no-op. If the palette is open with an
 entry visible at the moment a plugin removes it, selecting that
 entry afterwards silently no-ops (the `CommandSeed`'s id-based
@@ -200,23 +211,16 @@ lookup against the registry returns `None`).
 ### Event bus
 
 `ttymap.on_event(name, fn)` registers a callback against the host
-`EventBus` (`crate::event::EventBus` — `ttymap-app/src/event/bus.rs`).
-The per-frame `"tick"` bucket runs through `lua::tick::dispatch_tick`
-(which threads a live `MapApi` through `Lua::scope`); every other
-bucket runs through `EventBus::publish(Event::*)` with a typed
-`Event` payload. The string an emit binds to is `Event::name()`
-(`ttymap-app/src/event/payload.rs`).
+`EventBus` (`ttymap-shared/src/event/`). Every bucket runs through
+`EventBus::publish(Event::*)` with a typed `Event` payload; the name
+an event is published under is `Event::name()`, and `Event::NAMES`
+lists them all. `on_event` with any other name is an error, so a typo
+fails at load instead of never firing. Per-frame work is not an event:
+it subscribes with `ttymap.api.frame.on_tick`.
 
 | Name              | Fired                                                 | Payload              |
 |-------------------|-------------------------------------------------------|----------------------|
-| `tick`            | once per frame inside `ui::draw`                      | `MapApi` table       |
-| `frame_ready`     | render thread produced a fresh `MapFrame`             | none                 |
-| `map_jumped`      | `MapAction::Jump` ran                                 | `(lon, lat)`         |
-| `map_zoom_set`    | `MapAction::SetZoom` ran                              | `zoom: number`       |
-| `map_flew_to`     | `MapAction::FlyTo` ran                                | `(lon, lat, zoom)`   |
-| `theme_changed`   | `UserCommand::SetTheme` ran                            | `theme: string`      |
-| `resized`         | `UserCommand::Resize` ran                              | `(cols, rows)`       |
-| `notify`          | `ttymap.notify(...)` or any host notify call           | `{ msg, level }`     |
+| `notify`          | `ttymap.notify(...)` or any host notify call           | `{ message, level }` |
 
 Subscribers under different names are independent. One broken
 subscriber doesn't stop the others — errors are logged and the
@@ -226,16 +230,19 @@ dispatch loop continues.
 
 Called from inside callbacks (palette invoke, keybind, on_tick):
 
-- **`ttymap.api.card.open(spec) -> OpsCloseHandle`** — push a focused
+- **`ttymap.api.window.open(spec) -> OpsCloseHandle`** — push a focused
   `LuaCardComponent` onto the compositor stack: a window floating over
   the map. Spec carries `name`, `place`, `render`, `items`, `selected`,
-  `handle_key`, `footer_hints`. `place` asks for `"left"` (the default),
+  `handle_key`, `keys`. `place` asks for `"left"` (the default),
   `"right"` or `"center"`; the user's `ttymap.opt.windows[<name>]` wins.
   The window is as tall as what `items` / `render` return, each called at
   most once per frame. A spec with neither draws nothing. Both are passed
   the width inside the window, in columns: longer lines wrap. `selected`
   returns the index of the selected item, which stays in view, and
   optionally that of the last item to show along with it.
+- **`ttymap.api.window.focused() -> { name, keys }`** — the window that
+  has focus, with its spec's `keys`; `name` is `""` on the map. While
+  the palette has focus, the window that had it before.
 - **`ttymap.api.palette.open(spec) -> OpsCloseHandle`** — push a
   palette-mode component. Spec carries `prompt`, `submit_mode`,
   `filter`, `items`, `execute`, `cancel`, `is_loading`. (No `poll` —
@@ -247,11 +254,19 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   `MapFrame` rendered as an ANSI string, or `nil` if no frame has
   arrived yet. Producers (today: bundled `export.lua`) decide where +
   how to persist it.
+- **`ttymap.api.frame.set_hint(text|nil)`** — show `text` at the bottom
+  right of the map's frame (help puts its key there); `nil` or `""`
+  clears it. One hint for everyone: the last call wins.
 - **`ttymap.api.frame.on_tick(fn)`** — subscribe a per-frame callback
-  receiving a `MapApi` table. Stacks across calls. Frames are paced
-  to at most ~60 Hz (20 Hz when idle), so a callback that moves the
-  camera every tick runs at that rate, not at the engine's render
-  rate (#343).
+  receiving a `MapApi` table and `dt`, the seconds since the previous
+  frame. Stacks across calls. Frames are paced to at most ~60 Hz
+  (20 Hz when idle), so a callback that moves the camera every tick
+  runs at that rate, not at the engine's render rate (#343). The rate
+  varies, so anything timed scales by `dt` rather than counting calls.
+- **`ttymap.api.frame.now() -> number`** — a monotonic clock in
+  seconds. Only differences mean anything. Use it for a deadline or
+  for progress measured from a start time, so a timer started between
+  frames still lasts its full length.
 - **`ttymap.api.frame.tick_stats() -> table`** — per-frame Lua cost.
   `{ budget_ms, total = stat, subscribers = { stat + label, ... } }`
   where `stat` is `{ last_ms, avg_ms, max_ms, calls, over_budget }`
@@ -278,15 +293,42 @@ fires for any other subscriber).
 Bridged via a per-frame Lua table built inside `Lua::scope`
 (`make_map_table` in `ttymap-lua/src/api/map.rs`) over the host-side
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
-`polyline`, `arc` (great-circle line between two coords), `center`,
-`zoom`, `area_width`, `cursor`, `project`. Each `on_tick`
-callback receives this table. Over a 3D frame (`ttymap.map:is_3d()`)
+`polyline`, `arc` (great-circle line between two coords), `camera`,
+`area_width`, `cursor`, `project`. Each `on_tick`
+callback receives this table. Over a 3D frame (`map:camera().mode == "3d"`)
 `cursor` and `project` return nil and `point`, `label`, `polyline` and
 `arc` draw nothing; `text_anchored` still draws. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
 else is under them. Colors are `"body"`, `"accent"` (the default),
-`"accent_alt"`, `"muted"`, `"road"` or an xterm-256 index. **All drawing for non-window plugins
+`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`) or an xterm-256 index; window lines take the same names. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
 happens here.**
+
+### Camera
+
+`ttymap.map:camera()` and the per-frame `map:camera()` return a table
+of the same shape:
+
+| Field     | Meaning |
+|-----------|---------|
+| `lon`, `lat` | map center |
+| `zoom`    | zoom level |
+| `heading` | degrees clockwise from north the 3D camera faces, `0..360`; `0` on the flat map |
+| `pitch`   | degrees the 3D camera is tilted away from straight down: `0` looks straight down, larger looks toward the horizon (the web-map convention, as in MapLibre). In 3D it stays within `10..78`; `0` on the flat map |
+| `mode`    | `"2d"` or `"3d"`. The latest camera turns `"2d"` as soon as 3D starts easing out (heading and pitch follow the easing until it lands); the per-frame one says whether that frame was drawn in 3D |
+
+`ttymap.map:camera()` is the latest camera, mirrored before each redraw
+is requested; the per-frame `map:camera()` is the camera the frame on
+screen was drawn from, which lags while frames are in flight. Compare
+against the first when checking your own changes (as `ttymap.animation`
+does), and draw with the second.
+
+`ttymap.map:set_camera{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
+changes any of these in one dispatch; omitted fields keep their value,
+and an unknown field or a non-number is an error. Center and zoom apply
+at once (zoom is clamped to the map's range). In 3D, heading and pitch
+apply at once too (pitch clamped to `10..78`); on the flat map they are
+ignored. A `mode` change eases in or out of 3D like the `3` key, toward
+the given heading and pitch. To animate, use `ttymap.animation.fly_to`.
 
 ## Single shared Lua state
 
@@ -310,11 +352,11 @@ exactly because the closures share the same module-level locals:
 
 ```lua
 local w = nil
-ttymap.register_keybind("i", function()
-  if not w then w = ttymap.api.card.open(spec)
+ttymap.register_keybind({ id = "mine", key = "i", invoke = function()
+  if not w then w = ttymap.api.window.open(spec)
   elseif not w:show() then w:close(); w = nil
   end
-end)
+end })
 ```
 
 `\` hides all windows, and then the user cannot see what a toggle closes.
@@ -369,9 +411,8 @@ with each api/ namespace — carrying `Op::Push`, `Op::Close`,
 (`compositor/op.rs`). Examples:
 
 - `ttymap.map:jump(lon, lat)` → `Op::Command(UserCommand::Map(MapAction::Jump))`
-- `ttymap.map:zoom(level)` setter → `Op::Command(UserCommand::Map(MapAction::SetZoom))`
-- `ttymap.map:fly_to(...)` → `Op::Command(UserCommand::Map(MapAction::FlyTo))`
-- `ttymap.api.card.open(spec)` / `ttymap.api.palette.open(spec)`
+- `ttymap.map:set_camera{...}` → `Op::Command(UserCommand::Map(MapAction::SetCamera))`
+- `ttymap.api.window.open(spec)` / `ttymap.api.palette.open(spec)`
   → `Op::Push { id, component }`
 - `ttymap.notify(msg, opts)` → `Op::Publish(Event::Notify { ... })`
 
@@ -389,14 +430,13 @@ via OR-merge into existing braille cells).
 
 ## Live host-state read-back
 
-`ttymap.map:center()`, `ttymap.map:zoom()` (no-arg getter) and
-`ttymap.map:is_3d()` read
-shared `Arc<Mutex<...>>` cells. The host refreshes them through
+`ttymap.map:camera()` reads a
+shared `Arc<Mutex<Viewport>>` cell. The host refreshes it through
 `LuaHandle::sync_view` in `App::request_map_redraw`, so every view
 change (and every 3D camera step) is mirrored before the frame showing
 it is requested. That means the values are correct in **every**
 callback path — palette `invoke`, `register_keybind` callbacks,
-`on_tick` — not just inside an active window's dispatch. Cells are
+`on_tick` — not just inside an active window's dispatch. The cell is
 shared with `HostMap` userdata via the same Arc.
 
 ## Runtime path resolution
@@ -433,8 +473,9 @@ primitive (used to extend `package.path` for every layer).
 `package.path` carries `<layer>/lua/` only.
 
 A plugin may also return a table for other Lua to call. `plugin.bookmark`
-returns `open(name)`: it goes to a bookmark at once, at its saved zoom, or
-notifies that there is none with that name.
+returns `open(name)`: it goes to a bookmark at once, with its saved
+camera (zoom, and in 3D heading and pitch), or notifies that there is
+none with that name.
 
 ### `lua/plugin/` vs `lua/ttymap/`
 
@@ -514,7 +555,8 @@ wholesale, point `$TTYMAP_RUNTIME` at a custom runtime layer with your own
 - **`opt.*` leaves** — pre-populated table tree seeded from Rust
   defaults. User mutates leaves.
 - **`keymap.set(...)`** / **`keymap.del(...)`** — backed by a shared
-  `KeybindingOverrides` map.
+  `KeybindingOverrides` map. The built-in actions read it once
+  `init.lua` has run; plugin keys read it on every press.
 
 To replace the bundled defaults wholesale (e.g. fork the plugin set),
 set `$TTYMAP_RUNTIME` to your own runtime layer with its own
@@ -586,34 +628,39 @@ here.
 | ----------------------- | -------------------------------------------------------------- |
 | `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string    |
 | `ttymap.geo`            | `.haversine_m` / `.bearing_label` / `.antipode` — great-circle math helpers |
-| `ttymap.sidebar`        | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`  |
-| `ttymap.animation`      | `.fly_to(lon, lat, zoom, opts?)` — frame-based pan animation  |
+| `ttymap.window`         | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`  |
+| `ttymap.animation`      | `.fly_to(target, opts?)` — timed camera animation; `target` is shaped like `ttymap.map:camera()` |
 | `ttymap.director`       | `.run(fn, opts?)` / `.fly` / `.wait` / `.tween` — coroutine-based scheduler |
 | `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
 | `ttymap.pack`           | `.setup(list)` — [plugin manager](#plugin-manager-ttymappack) |
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
 
-`ttymap.animation.fly_to` interpolates `ttymap.map:fly_to` over ~30
-frames (default), with optional `on_done` / `on_cancel` callbacks
-fired on natural completion / pre-emption. Cancellation: manual
-user pan / zoom is detected by comparing live map state against
+`ttymap.animation.fly_to{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
+glides the camera there with `ttymap.map:set_camera` over
+`opts.duration` seconds (default 0.5); omitted fields keep their value.
+In 3D, heading (the short way round) and pitch glide too, when the
+target gives them; a `mode` other than the current one is sent once at
+the start and eases on its own. Optional `on_done` / `on_cancel`
+callbacks fire on natural completion / pre-emption. Cancellation:
+manual user pan / zoom (and turn, when gliding the heading) is detected
+by comparing the live camera against
 the value dispatched last frame (Braille cell tolerance). A fresh
 `fly_to` over an in-flight one fires the previous `on_cancel` —
 pre-emption semantics match manual input.
 
 `ttymap.director` builds a procedural-looking async API on top of
-animation + a frame timer:
+animation + a timer (durations in seconds):
 
 ```lua
 local director = require "ttymap.director"
 director.run(function()
     ttymap.notify("Starting tour")
-    director.fly(139.69, 35.69, 10)         -- yields until arrival
-    director.wait(120)                        -- yields 120 frames
+    director.fly{ lon = 139.69, lat = 35.69, zoom = 10 }  -- yields until arrival
+    director.wait(2)                          -- yields 2 seconds
     for _, stop in ipairs(stops) do
-        director.fly(stop.lon, stop.lat, stop.zoom)
+        director.fly{ lon = stop.lon, lat = stop.lat, zoom = stop.zoom }
         ttymap.notify(stop.note)
-        director.wait(120)
+        director.wait(2)
     end
 end, { on_cancel = function() ... end })
 ```
@@ -637,12 +684,12 @@ local director = require "ttymap.director"
 
 director.run(function()
     ttymap.notify("Starting tour")
-    director.fly(139.69, 35.69, 10)            -- yields until the camera arrives in Tokyo
-    director.wait(120)                           -- park there for ~2s at 60fps
-    director.fly(-74.00, 40.71, 10)            -- glide to New York
-    director.wait(120)
-    director.fly(2.35,   48.86, 10)            -- glide to Paris
-    director.wait(120)
+    director.fly{ lon = 139.69, lat = 35.69, zoom = 10 }  -- yields until the camera arrives in Tokyo
+    director.wait(2)                             -- park there for 2 s
+    director.fly{ lon = -74.00, lat = 40.71, zoom = 10 }  -- glide to New York
+    director.wait(2)
+    director.fly{ lon = 2.35, lat = 48.86, zoom = 10 }    -- glide to Paris
+    director.wait(2)
 end, {
     on_cancel = function() ttymap.notify("Tour cancelled") end,
 })
@@ -776,10 +823,12 @@ that are unlikely to collide. Tag releases, so users can pin them.
 
 ## Keys in the help
 
-The help lists the keys of the window that had focus when it opened, then
-the palette entries that have a `hint`, then the map keys. The bottom border
-of the map shows the entry for `?`. **The core names no plugin.**
+The help lists the keys of the window that had focus when it opened
+(`ttymap.api.window.focused()`), then the bound plugin keys, then the map
+keys (both from `ttymap.keymap.list()`). It puts its own key on the bottom
+border of the map with `ttymap.api.frame.set_hint`. **The core names no
+plugin.**
 
 A window's keys live inline in the
-`ttymap.api.card.open(spec)` spec via
-`footer_hints = { {key, label}, ... }`.
+`ttymap.api.window.open(spec)` spec via
+`keys = { {key, label}, ... }`.

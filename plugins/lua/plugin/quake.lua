@@ -7,9 +7,9 @@
 -- Cadence: USGS itself updates ≈1/min; 5 min keeps load polite
 -- while picking up new events promptly.
 --
--- Panel: sidebar list of quakes sorted by magnitude (highest first),
+-- Panel: window listing quakes sorted by magnitude (highest first),
 -- highlighted row jumps to that quake on Enter. Markers + map paint
--- continue while the sidebar is closed (toggling the panel only
+-- continue while the window is closed (toggling the panel only
 -- hides the panel; pause-when-hidden lives behind the palette
 -- "Toggle quakes" command instead).
 --
@@ -18,7 +18,7 @@
 -- the highest-magnitude quake so the user always lands somewhere
 -- meaningful.
 
-local sidebar = require("ttymap.sidebar")
+local window  = require("ttymap.window")
 local anim = require("ttymap.animation")
 
 local URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson"
@@ -26,7 +26,7 @@ local INTERVAL_SEC = 300
 local NOTABLE_MAGNITUDE = 5.0
 
 local tick_handle = nil  -- on_tick subscription while feed is running
-local w = nil            -- sidebar handle while open
+local w = nil            -- window handle while open
 
 local state = {
     quakes = {},   -- list of { lon, lat, mag, place, time_ms }
@@ -129,7 +129,7 @@ end
 
 -- Per-frame work: drains the in-flight fetch, schedules the next
 -- one, and paints markers. Subscribed only while the feed is on
--- (palette toggle below holds the handle). The sidebar visibility
+-- (palette toggle below holds the handle). The window visibility
 -- is independent — closing the panel doesn't pause the feed.
 local function on_tick(map)
     if state.job then
@@ -162,7 +162,7 @@ local function on_tick(map)
                 local top = highest_magnitude(state.quakes)
                 if top then
                     state.initial_jump_done = true
-                    anim.fly_to(top.lon, top.lat)
+                    anim.fly_to{ lon = top.lon, lat = top.lat }
                     ttymap.notify(string.format(
                         "quake: %d recent", #state.quakes
                     ))
@@ -199,9 +199,9 @@ end
 
 local function open_panel()
     if w then return end
-    w = ttymap.api.card.open({
+    w = ttymap.api.window.open({
         name = "quake",
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "jump" },
             { key = "q / Esc", label = "close" },
@@ -211,20 +211,20 @@ local function open_panel()
         selected = function() return state.selected end,
         handle_key = function(key)
             local n = #state.quakes
-            if sidebar.up_pressed(key) then
-                state.selected = sidebar.cycle(state.selected, n, -1)
+            if window.up_pressed(key) then
+                state.selected = window.cycle(state.selected, n, -1)
                 return nil
             end
-            if sidebar.down_pressed(key) then
-                state.selected = sidebar.cycle(state.selected, n, 1)
+            if window.down_pressed(key) then
+                state.selected = window.cycle(state.selected, n, 1)
                 return nil
             end
             if key.code == "Enter" then
                 local q = state.quakes[state.selected]
-                if q then anim.fly_to(q.lon, q.lat) end
+                if q then anim.fly_to{ lon = q.lon, lat = q.lat } end
                 return nil
             end
-            if sidebar.is_close_key(key) then
+            if window.is_close_key(key) then
                 close_panel()
                 return nil
             end

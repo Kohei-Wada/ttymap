@@ -1,5 +1,5 @@
 //! [`LuaCardComponent`] — a focused [`Component`] pushed onto the
-//! compositor stack by `ttymap.api.card.open(spec)` (A3).
+//! compositor stack by `ttymap.api.window.open(spec)` (A3).
 //!
 //! Spec table fields (all optional):
 //! - `name = "..."` — title of the window, and its heading in the help
@@ -9,18 +9,18 @@
 //! - `selected = function() return i, last end` — the selected item, and
 //!   optionally the last one to show along with it
 //! - `handle_key = function(key) return action end` — focused keys
-//! - `footer_hints = { {key, label}, ... }` — its keys, for the help
+//! - `keys = { {key, label}, ... }` — its keys, for the help
 //! - `place = "left" | "right" | "center"` — where the window sits;
 //!   `ttymap.opt.windows[name]` in init.lua overrides it
 //!
 //! **No map-paint or `poll` / `loop` keys** — per-frame work belongs
 //! on a `ttymap.api.frame.on_tick(fn)` (or `ttymap.on_event`)
-//! subscription. A card opened via `card.open` does focused-UI work
+//! subscription. A card opened via `window.open` does focused-UI work
 //! only; map paint and async drain run in the per-frame tick on the
 //! main thread.
 //!
 //! Lifetime: the matching [`OpsCloseHandle`](super::ops_close_handle::OpsCloseHandle)
-//! (returned to Lua by `card.open`) holds the same
+//! (returned to Lua by `window.open`) holds the same
 //! [`CardId`](ttymap_tui::compositor::CardId) reserved at the
 //! call site. Lua-side `handle:close()` enqueues an
 //! [`Op::Close`](ttymap_tui::compositor::op::Op::Close) onto the shared
@@ -35,7 +35,7 @@
 //! component. The shared cells are returned by
 //! [`crate::api::install`] inside [`LuaHostHandles`] (one set
 //! for the whole subsystem) and drained centrally by `App` per
-//! frame. `card.open` runs in the shared Lua VM, so its callbacks'
+//! frame. `window.open` runs in the shared Lua VM, so its callbacks'
 //! `ttymap.map:jump(...)` calls hit the same shared senders every
 //! other plugin uses.
 //!
@@ -49,7 +49,7 @@ use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::card_parse::{
-    KeyAction, key_code_to_lua, parse_footer_hints, parse_item_value, parse_line_value,
+    KeyAction, key_code_to_lua, parse_item_value, parse_keys, parse_line_value,
 };
 use super::handle::{CallOutcome, LuaBridgeHandle};
 use ttymap_tui::compositor::window::{RenderWindow, Window};
@@ -68,7 +68,7 @@ enum Content {
 // ── Component ──────────────────────────────────────────────────────
 
 /// A [`Component`] backed by a Lua spec table. Pushed onto the
-/// compositor stack by `ttymap.api.card.open(spec)`; popped when
+/// compositor stack by `ttymap.api.window.open(spec)`; popped when
 /// the matching [`OpsCloseHandle`](super::ops_close_handle::OpsCloseHandle)
 /// enqueues an [`Op::Close`](ttymap_tui::compositor::op::Op::Close) keyed by the
 /// reserved [`CardId`](ttymap_tui::compositor::CardId), or when
@@ -79,7 +79,7 @@ pub struct LuaCardComponent {
     handle: LuaBridgeHandle,
     /// User-facing display label, read from `spec.name` if present
     /// at construction. Falls back to the handle's log tag (the
-    /// `chunk_name` passed in by `card.open`). Leaked once so
+    /// `chunk_name` passed in by `window.open`). Leaked once so
     /// [`Component::name`] can satisfy the `&'static str` signature;
     /// bounded cost since `LuaCardComponent` is rebuilt at most a
     /// few times per program lifetime.
@@ -95,11 +95,8 @@ pub struct LuaCardComponent {
     /// Paragraph path. Empty `items()` falls through to `render`
     /// so plugins can use that for "Loading..." placeholders.
     has_items: bool,
-    /// Static footer hints from `spec.footer_hints`. Read once at
-    /// construction so [`Component::footer_hints`] can hand back
-    /// `&'static str` without leaking per call. Empty when the spec
-    /// omits the field.
-    footer_hints: Vec<(&'static str, &'static str)>,
+    /// `spec.keys`, read once at construction.
+    keys: Vec<(String, String)>,
     place: Place,
     /// First visible line index when the rendered content overflows
     /// the slot. Bridge-managed via the section scroll keys
@@ -127,7 +124,7 @@ pub struct LuaCardComponent {
 
 impl LuaCardComponent {
     /// Build a `LuaCardComponent` from a spec table evaluated in
-    /// `lua`. The spec is everything `card.open` was passed; the
+    /// `lua`. The spec is everything `window.open` was passed; the
     /// caller has already extracted the close flag and the lua state
     /// it lives in.
     ///
@@ -157,7 +154,7 @@ impl LuaCardComponent {
             spec.get::<mlua::Value>("items"),
             Ok(mlua::Value::Function(_))
         );
-        let footer_hints = parse_footer_hints(&spec);
+        let keys = parse_keys(&spec);
         let place = resolve_place(&lua, &spec, display);
         let handle = LuaBridgeHandle::new(lua, spec, log_tag)?;
         Ok(Self {
@@ -165,7 +162,7 @@ impl LuaCardComponent {
             display,
             has_render,
             has_items,
-            footer_hints,
+            keys,
             place,
             scroll_offset: std::cell::Cell::new(0),
             last_inner_height: std::cell::Cell::new(10),
@@ -489,8 +486,8 @@ impl Component for LuaCardComponent {
         self.display
     }
 
-    fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-        self.footer_hints.clone()
+    fn keys(&self) -> Vec<(String, String)> {
+        self.keys.clone()
     }
 
     fn placement(&self) -> ttymap_tui::compositor::Placement {
@@ -638,7 +635,7 @@ mod tests {
     use super::*;
 
     /// Minimal helper: build a `LuaCardComponent` from a Lua source
-    /// snippet that returns the spec table directly. `card.open`
+    /// snippet that returns the spec table directly. `window.open`
     /// gets its spec the same way — caller-side `eval`, resulting
     /// Table handed in. Bypasses the whole `register_*` dance because
     /// these tests exercise component behaviour, not registration.

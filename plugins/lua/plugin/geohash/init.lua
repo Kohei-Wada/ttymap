@@ -8,7 +8,7 @@ local anim    = require "ttymap.animation"
 local fmt     = require "ttymap.fmt"
 local geo     = require "ttymap.geo"
 local loc     = require "ttymap.location"
-local sidebar = require "ttymap.sidebar"
+local window = require "ttymap.window"
 
 local DJIA_URL = "http://geo.crox.net/djia/%s/%s/%s"
 -- Only successful responses are cached, and a published opening never changes.
@@ -77,19 +77,19 @@ local function open_card()
         card:show()
         return
     end
-    card = ttymap.api.card.open({
+    card = ttymap.api.window.open({
         name = "geohash",
-        footer_hints = {
+        keys = {
             { key = "Enter",   label = "fly to" },
             { key = "q / Esc", label = "close" },
         },
         render = card_lines,
         handle_key = function(key)
             if key.code == "Enter" and current then
-                anim.fly_to(current.lon, current.lat, FLY_ZOOM)
+                anim.fly_to{ lon = current.lon, lat = current.lat, zoom = FLY_ZOOM }
                 return nil
             end
-            if sidebar.is_close_key(key) then
+            if window.is_close_key(key) then
                 stop()
                 return nil
             end
@@ -107,7 +107,7 @@ local function finish(djia)
         g_lat = p.g_lat, g_lon = p.g_lon, lat = lat, lon = lon,
         box = graticule_box(p.g_lat, p.g_lon),
     }
-    anim.fly_to(lon, lat, FLY_ZOOM)
+    anim.fly_to{ lon = lon, lat = lat, zoom = FLY_ZOOM }
     ttymap.notify(string.format("geohash %s: %.6f, %.6f", p.date, lat, lon))
 end
 
@@ -188,10 +188,10 @@ ttymap.register_palette_command({
             end,
             items = function()
                 local date = prompt.query == "" and today() or prompt.query
-                local lon, lat = ttymap.map:center()
+                local cam = ttymap.map:camera()
                 local label = string.format("Geohash %s in %s, %s", date,
-                    algo.graticule_label(algo.graticule_of(lat)),
-                    algo.graticule_label(algo.graticule_of(lon)))
+                    algo.graticule_label(algo.graticule_of(cam.lat)),
+                    algo.graticule_label(algo.graticule_of(cam.lon)))
                 if not algo.valid_date(date) then
                     return { { label = label, hint = "invalid date" } }
                 end
@@ -203,8 +203,8 @@ ttymap.register_palette_command({
                     ttymap.notify("geohash: invalid date \"" .. date .. "\"", { level = "warn" })
                     return
                 end
-                local lon, lat = ttymap.map:center()
-                start(date, lat, lon)
+                local cam = ttymap.map:camera()
+                start(date, cam.lat, cam.lon)
             end,
             is_loading = function() return false end,
         })

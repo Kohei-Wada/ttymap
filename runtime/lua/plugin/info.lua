@@ -4,8 +4,9 @@
 --
 -- The reverse-geocode lookup hits Nominatim's free `/reverse`
 -- endpoint with a 5 s throttle (the upstream asks callers to stay
--- under 1 req/s; 5 s is comfortably under). Throttle is plugin-side
--- because the rest of the painted readout updates every frame.
+-- under 1 req/s; 5 s is comfortably under), and only when the centre
+-- has moved since the last answer. Throttle is plugin-side because
+-- the rest of the painted readout updates every frame.
 --
 -- Pan speed and bearing are derived from the haversine distance and
 -- initial bearing between the centre at the start of the current
@@ -27,7 +28,7 @@ local INTERVAL_SEC = 5
 local state = {
     place_name = nil,
     job = nil,
-    last_query = nil,        -- "lat,lon" string for the in-flight or last fetch
+    last_query = nil,        -- "lat,lon" of the in-flight or last answered fetch
     last_fetch_sec = 0,
     -- Pan-speed / bearing bookkeeping. We anchor at one position per
     -- integer second; when the second rolls over, we recompute both
@@ -138,13 +139,16 @@ local function tick_cost_line()
 end
 
 local function refresh(lat, lon)
-    -- Always-running plugin; only kick a new fetch when the throttle
-    -- window has elapsed and no other request is in flight.
+    -- Always-running plugin; only kick a new fetch when the centre
+    -- moved, the throttle window has elapsed and no other request is
+    -- in flight.
     if state.job then return end
+    local query = string.format("%.4f,%.4f", lat, lon)
+    if query == state.last_query then return end
     local now = os.time()
     if (now - state.last_fetch_sec) < INTERVAL_SEC then return end
     state.last_fetch_sec = now
-    state.last_query = string.format("%.4f,%.4f", lat, lon)
+    state.last_query = query
     state.job = ttymap.http:fetch(reverse_url(lat, lon))
 end
 
@@ -157,6 +161,7 @@ ttymap.api.frame.on_tick(function(map)
         if err then
             ttymap.log:warn("info: reverse geocode failed: " .. err)
             state.job = nil
+            state.last_query = nil
         elseif body then
             local payload = ttymap.json:parse(body)
             state.place_name = format_place(payload)
@@ -164,8 +169,9 @@ ttymap.api.frame.on_tick(function(map)
         end
     end
 
-    local lon, lat = map:center()
-    local zoom = map:zoom()
+    local cam = map:camera()
+    local lon, lat = cam.lon, cam.lat
+    local zoom = cam.zoom
 
     -- Kick a new fetch (subject to the per-plugin throttle).
     refresh(lat, lon)

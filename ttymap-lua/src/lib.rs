@@ -30,7 +30,7 @@ mod pack_tests;
 
 pub use bridge::palette_provider::LuaPaletteProvider;
 pub use handle::LuaHandle;
-pub use host::LuaHostShared;
+pub use host::{LuaHostShared, ViewMirror};
 pub use init_lua::read_init_lua_config_only;
 pub use map_api::MapApi;
 pub use registrar::{LuaActivationIndex, LuaRegistry, LuaRegistryHandle, new_lua_registry};
@@ -40,6 +40,7 @@ pub use vm::new_lua;
 use std::sync::Arc;
 
 use ttymap_config::{Config, KeybindingOverrides};
+use ttymap_shared::UserCommand;
 use ttymap_shared::event::{Event, Level};
 use ttymap_tui::compositor::op;
 use ttymap_tui::input::KeyMap;
@@ -73,11 +74,6 @@ pub struct LuaSubsystem {
     /// `CommandSeed` snapshot). Lua-side `RegistryRemoveHandle:remove()`
     /// mutably borrow it to drop entries.
     pub registry: LuaRegistryHandle,
-    /// `(key, label)` hints harvested from the registry's
-    /// palette entries at startup. Static for the program lifetime —
-    /// adding / removing entries at runtime does not refresh this
-    /// list.
-    pub footer_hints: Vec<(&'static str, &'static str)>,
 }
 
 /// Degraded-mode result for the two early returns in
@@ -100,7 +96,6 @@ fn degraded_subsystem(
             bus,
             ticks,
             registry,
-            footer_hints: Vec::new(),
         },
         defaults,
         KeybindingOverrides::new(),
@@ -138,10 +133,10 @@ fn degraded_subsystem(
 /// 6. `read_back` parses `ttymap.opt.*` into `Config`; clone
 ///    `KeybindingOverrides` from the keymap-state cell.
 /// 7. Build the live `KeyMap` from overrides, fold its rows into
-///    `shared.keymap_entries` so `ttymap.help:keymap_entries()` sees
-///    them at render time. The brief register-time emptiness is
-///    invisible — help.lua queries lazily.
-/// 8. Harvest footer hints, assemble [`LuaHandle`].
+///    `shared.builtin_keys` so `ttymap.keymap.list()` sees them.
+///    The brief register-time emptiness is invisible — help.lua
+///    queries lazily. Warn about `keymap.set` names that bind nothing.
+/// 8. Assemble [`LuaHandle`].
 ///
 /// Fails only when a `startup` chunk could not run; without one, a
 /// broken Lua leaves a ttymap without plugins.
@@ -165,7 +160,10 @@ pub fn build_subsystem(
     // before `api::install` so `api::install` extends the existing
     // table rather than clobbering it.
     let keymap_state = match init_lua::install_ttymap_global(&lua, &defaults) {
-        Ok(state) => state,
+        Ok(state) => {
+            registry.borrow_mut().set_overrides(state.clone());
+            state
+        }
         Err(e) => {
             if startup.is_some() {
                 return Err(e);
@@ -234,24 +232,25 @@ pub fn build_subsystem(
     let keymap_overrides = keymap_state.borrow().clone();
     let keymap = KeyMap::with_overrides(&keymap_overrides);
 
-    // Populate the keymap-entries snapshot help reads at render time.
-    // Live data — runtime keymap overrides surface here.
-    shared.set_keymap_entries(keymap.help_entries());
-
-    // Harvest BaseLayer's hints from the registry's palette
-    // entries. Snapshot at startup — we don't refresh on runtime
-    // remove. No keybinding ⇒ no hint.
-    let footer_hints: Vec<(&'static str, &'static str)> = registry
-        .borrow()
-        .palette_entries()
-        .iter()
-        .filter(|(_, e)| !e.hint.is_empty())
-        .map(|(_, e)| {
-            let key: &'static str = Box::leak(e.hint.clone().into_boxed_str());
-            let label: &'static str = Box::leak(e.label.clone().into_boxed_str());
-            (key, label)
+    shared.set_builtin_keys(
+        keymap
+            .rows()
+            .into_iter()
+            .map(|(id, keys, label)| (id.to_string(), keys, label.to_string()))
+            .collect(),
+    );
+    let mut unknown: Vec<&String> = keymap_overrides
+        .keys()
+        .filter(|name| {
+            UserCommand::from_config_name(name).is_none() && !registry.borrow().has_key_id(name)
         })
         .collect();
+    unknown.sort();
+    // Log only: a pack plugin installed on first run registers its
+    // keys after this point.
+    for name in unknown {
+        log::warn!("ttymap.keymap.set: no action or plugin key is named {name:?} yet");
+    }
 
     let handle = LuaHandle::new(ticks.clone(), vec![host_handles], ops, shared);
 
@@ -261,7 +260,6 @@ pub fn build_subsystem(
             bus,
             ticks,
             registry,
-            footer_hints,
         },
         config,
         keymap_overrides,
@@ -270,10 +268,22 @@ pub fn build_subsystem(
 }
 
 #[cfg(test)]
+mod animation_tests;
+
+#[cfg(test)]
+mod autospin_tests;
+
+#[cfg(test)]
 mod bookmark_tests;
 
 #[cfg(test)]
 mod hidden_window_tests;
+
+#[cfg(test)]
+mod info_tests;
+
+#[cfg(test)]
+mod timing_tests;
 
 #[cfg(test)]
 mod tests {
@@ -488,32 +498,254 @@ mod tests {
 
     #[test]
     fn register_palette_command_and_keybind_land_in_registry() {
-        // `ttymap.register_palette_command(spec)` + `ttymap.register_keybind(key, fn)`
-        // push directly into the live `LuaRegistry`. No deferred
-        // capture — the entries are visible the moment the chunk
+        use crossterm::event::{KeyCode, KeyModifiers};
+        // `register_palette_command` / `register_keybind` push directly
+        // into the live `LuaRegistry`: visible the moment the chunk
         // returns.
         let (_lua, registry, _bus, _ticks) = run_in_fresh_vm(
             r#"
-            ttymap.register_palette_command({ label = "Toggle x", invoke = function() return true end })
-            ttymap.register_keybind("i", function() return true end)
+            ttymap.register_palette_command({ label = "Toggle x", invoke = function() end })
+            ttymap.register_palette_command({ id = "y", label = "Toggle y", key = "y", invoke = function() end })
+            ttymap.register_keybind({ id = "x", key = { "C-x", "Left" }, invoke = function() end })
             "#,
         );
         let r = registry.borrow();
-        assert_eq!(r.palette_entry_count(), 1);
-        let labels: Vec<String> = r
+        let palette: Vec<String> = r
             .palette_entries()
-            .iter()
-            .map(|(_, e)| e.label.clone())
+            .into_iter()
+            .map(|(_, e)| format!("{}|{}", e.label, e.hint))
             .collect();
-        assert_eq!(labels, vec!["Toggle x"]);
-        assert_eq!(r.activation_count(), 1);
+        assert_eq!(palette, ["Toggle x|", "Toggle y|y"]);
+        assert_eq!(r.key_count(), 2);
         assert!(
-            r.find_activation(
-                crossterm::event::KeyCode::Char('i'),
-                crossterm::event::KeyModifiers::NONE
-            )
-            .is_some()
+            r.find_key(KeyCode::Char('x'), KeyModifiers::CONTROL)
+                .is_some()
         );
+        assert!(r.find_key(KeyCode::Left, KeyModifiers::NONE).is_some());
+        assert!(r.find_key(KeyCode::Char('C'), KeyModifiers::NONE).is_none());
+        assert!(r.find_key(KeyCode::Char('y'), KeyModifiers::NONE).is_some());
+    }
+
+    #[test]
+    fn bad_key_registrations_are_errors() {
+        let (lua, registry, _bus, _ticks) = run_in_fresh_vm(
+            r#"ttymap.register_keybind({ id = "taken", key = "t", invoke = function() end })"#,
+        );
+        let cases = [
+            (
+                r#"{ id = "a", key = "Ctrl-x" }"#,
+                "can't parse key \"Ctrl-x\"",
+            ),
+            (r#"{ id = "a", key = "xy" }"#, "can't parse key \"xy\""),
+            (r#"{ id = "a", key = {} }"#, "spec.key is empty"),
+            (r#"{ id = "a" }"#, "spec.key is required"),
+            (r#"{ key = "a" }"#, "spec.id is required"),
+            (r#"{ id = "zoom_in", key = "a" }"#, "is a built-in action"),
+            (r#"{ id = "taken", key = "a" }"#, "is already registered"),
+        ];
+        for (spec, want) in cases {
+            let err = lua
+                .load(format!(
+                    "local s = {spec}; s.invoke = function() end; ttymap.register_keybind(s)"
+                ))
+                .exec()
+                .expect_err(spec)
+                .to_string();
+            assert!(err.contains(want), "{spec}: {err}");
+        }
+        let err = lua
+            .load(r#"ttymap.register_palette_command({ label = "p", key = "p", invoke = function() end })"#)
+            .exec()
+            .expect_err("key without id")
+            .to_string();
+        assert!(err.contains("spec.key needs spec.id"), "{err}");
+        assert_eq!(registry.borrow().key_count(), 1);
+    }
+
+    #[test]
+    fn keys_live_and_die_with_their_registration() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let none = KeyModifiers::NONE;
+        let lua = new_lua();
+        let overrides = init_lua::install_ttymap_global(&lua, &Config::default()).expect("opt");
+        let registry = new_lua_registry();
+        registry.borrow_mut().set_overrides(overrides);
+        api::install(
+            &lua,
+            host::LuaHostShared::empty(),
+            op::new_ops_buffer(),
+            std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
+            std::rc::Rc::new(crate::tick::TickRegistry::default()),
+            registry.clone(),
+            None,
+        )
+        .expect("install ttymap");
+        lua.load(
+            r#"
+            local h = ttymap.register_keybind({ id = "k", key = "k", invoke = function() end })
+            h:remove()
+            ttymap.register_keybind({ id = "k", key = "K", invoke = function() end })
+            ttymap.register_palette_command({ id = "unbound", label = "Unbound", invoke = function() end })
+            "#,
+        )
+        .exec()
+        .expect("register");
+        assert!(
+            registry
+                .borrow()
+                .find_key(KeyCode::Char('k'), none)
+                .is_none()
+        );
+        assert!(
+            registry
+                .borrow()
+                .find_key(KeyCode::Char('K'), none)
+                .is_some()
+        );
+        assert_eq!(registry.borrow().palette_entries()[0].1.hint, "");
+
+        // Later, e.g. from a callback: takes effect on the next press.
+        lua.load(r#"ttymap.keymap.set("unbound", "u")"#)
+            .exec()
+            .expect("set");
+        assert!(
+            registry
+                .borrow()
+                .find_key(KeyCode::Char('u'), none)
+                .is_some()
+        );
+        assert_eq!(registry.borrow().palette_entries()[0].1.hint, "u");
+
+        let err = lua
+            .load(r#"ttymap.register_keybind("x", function() end)"#)
+            .exec()
+            .expect_err("old form")
+            .to_string();
+        assert!(
+            err.contains("takes a spec { id, key, invoke }, not (key, fn)"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn keymap_set_and_del_rebind_plugin_keys() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        runtimepath::ensure_runtime_path_for_tests();
+        // `-c` runs after the bundled init.lua and its plugins, like a
+        // user's init.lua before pack plugins register.
+        let (sub, ..) = build_subsystem(
+            Config::default(),
+            Some(
+                r#"
+                ttymap.keymap.set("help", { "H", "C-h" })
+                ttymap.keymap.del("search")
+                ttymap.keymap.set("later", "L")
+                ttymap.register_keybind({ id = "later", key = "l", label = "Later", invoke = function() end })
+                "#,
+            ),
+        )
+        .expect("build");
+        let r = sub.registry.borrow();
+        let none = KeyModifiers::NONE;
+        assert!(r.find_key(KeyCode::Char('?'), none).is_none());
+        assert!(r.find_key(KeyCode::Char('H'), none).is_some());
+        assert!(
+            r.find_key(KeyCode::Char('h'), KeyModifiers::CONTROL)
+                .is_some()
+        );
+        assert!(r.find_key(KeyCode::Char('/'), none).is_none());
+        assert!(r.find_key(KeyCode::Char('L'), none).is_some());
+        assert!(r.find_key(KeyCode::Char('l'), none).is_none());
+        let palette: Vec<String> = r
+            .palette_entries()
+            .into_iter()
+            .map(|(_, e)| format!("{}|{}", e.label, e.hint))
+            .collect();
+        assert!(
+            palette.contains(&"Toggle help|H, C-h".to_string()),
+            "{palette:?}"
+        );
+        assert!(
+            palette.contains(&"Search location|".to_string()),
+            "{palette:?}"
+        );
+    }
+
+    /// Run every `on_tick` subscriber once over a blank 40x12 map.
+    fn tick_once(handle: &LuaHandle) {
+        use ratatui::{buffer::Buffer, layout::Rect};
+        let area = Rect::new(0, 0, 40, 12);
+        let mut buf = Buffer::empty(area);
+        let frame = ttymap_engine::map::render::frame::MapFrame {
+            cells: Vec::new(),
+            cols: 40,
+            rows: 12,
+            center: ttymap_engine::geo::LonLat { lon: 0.0, lat: 0.0 },
+            zoom: 1.0,
+            view3d: None,
+        };
+        let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
+        let mut sink = Vec::new();
+        handle.tick(&mut MapApi::new(
+            &mut buf, area, &frame, &theme, None, &mut sink,
+        ));
+    }
+
+    #[test]
+    fn keymap_list_reports_builtin_and_plugin_keys() {
+        runtimepath::ensure_runtime_path_for_tests();
+        // The built-in rows fill in once the live keymap is built, so
+        // read the list from a tick, as help does, and hand it out
+        // through the frame hint.
+        let (sub, ..) = build_subsystem(
+            Config::default(),
+            Some(
+                r#"
+                ttymap.api.frame.on_tick(function()
+                    local rows = {}
+                    for _, row in ipairs(ttymap.keymap.list()) do
+                        rows[#rows + 1] = row.id .. "=" .. table.concat(row.keys, ",") .. "|"
+                            .. row.label .. (row.builtin and " builtin" or "")
+                    end
+                    ttymap.api.frame.set_hint(table.concat(rows, "\n"))
+                end)
+                "#,
+            ),
+        )
+        .expect("build");
+        tick_once(&sub.handle);
+        let rows = sub.handle.frame_hint().expect("hint");
+        let rows: Vec<&str> = rows.lines().collect();
+        assert!(
+            rows.contains(&"pan_left=h,Left|Pan left builtin"),
+            "{rows:?}"
+        );
+        assert!(rows.contains(&"quit=q|Quit builtin"), "{rows:?}");
+        assert!(rows.contains(&"help=?|Toggle help"), "{rows:?}");
+        let first_plugin = rows.iter().position(|r| !r.ends_with(" builtin")).unwrap();
+        assert!(first_plugin > 0);
+        assert!(
+            rows[first_plugin..]
+                .iter()
+                .all(|r| !r.ends_with(" builtin"))
+        );
+    }
+
+    #[test]
+    fn help_puts_its_key_on_the_frame() {
+        runtimepath::ensure_runtime_path_for_tests();
+        let hint = |startup| {
+            let (sub, ..) = build_subsystem(Config::default(), startup).expect("build");
+            assert_eq!(sub.handle.frame_hint(), None);
+            tick_once(&sub.handle);
+            sub.handle.frame_hint()
+        };
+        assert_eq!(hint(None).as_deref(), Some("? Toggle help"));
+        assert_eq!(
+            hint(Some(r#"ttymap.keymap.set("help", { "H", "C-h" })"#)).as_deref(),
+            Some("H Toggle help")
+        );
+        assert_eq!(hint(Some(r#"ttymap.keymap.del("help")"#)), None);
     }
 
     #[test]
@@ -543,12 +775,11 @@ mod tests {
             "demo.lua",
             r#"
             ttymap.api.frame.on_tick(function(_map) end)
-            ttymap.register_palette_command({ label = "Toggle demo", hint = "d", invoke = function() return true end })
-            ttymap.register_keybind("d", function() return true end)
+            ttymap.register_palette_command({ id = "demo", label = "Toggle demo", key = "d", invoke = function() return true end })
             "#,
         );
 
-        let (lua, registry, shared, _bus, _ticks) = fresh_lua_layer_state(&layer);
+        let (lua, registry, _shared, _bus, _ticks) = fresh_lua_layer_state(&layer);
         lua.load(r#"require "plugin.demo""#)
             .exec()
             .expect("require plugin.demo");
@@ -565,13 +796,11 @@ mod tests {
             labels
         );
 
-        // Help snapshot: the palette-command's `hint` populates a help row.
-        let entries = shared.help_entries.lock().expect("lock help_entries");
-        let demo = entries
-            .iter()
-            .find(|e| e.label == "Toggle demo")
-            .expect("help row should exist for `Toggle demo`");
-        assert_eq!(demo.key, "d");
+        let rows = registry.borrow().key_rows();
+        assert_eq!(
+            rows,
+            [("demo".into(), vec!["d".into()], "Toggle demo".into())]
+        );
     }
 
     #[test]
@@ -763,23 +992,20 @@ mod tests {
         let (lua, ..) = run_in_fresh_vm(
             r#"
             ttymap.version = "9.9"
-            local function rows(...)
-                local list = {}
-                for _, r in ipairs({ ... }) do
-                    list[#list + 1] = { key = r[1], label = r[2] }
-                end
-                return list
-            end
-            ttymap.api.card.open = function(spec)
+            ttymap.api.window.open = function(spec)
                 spec_render = spec.render
                 return { close = function() end }
             end
-            ttymap.register_keybind = function(_, fn) toggle = fn end
-            ttymap.help = {
-                focused = function() return focused end,
-                keymap_entries = function() return rows({ "h", "Pan left" }) end,
-                palette_entries = function() return rows({ "i", "Toggle wiki" }) end,
-            }
+            ttymap.api.window.focused = function() return focused end
+            ttymap.register_palette_command = function(spec) toggle = spec.invoke end
+            ttymap.keymap.list = function()
+                return {
+                    { id = "pan_left", keys = { "h", "Left" }, label = "Pan left", builtin = true },
+                    { id = "pan_up", keys = {}, label = "Pan up", builtin = true },
+                    { id = "wiki", keys = { "i" }, label = "Toggle wiki", builtin = false },
+                    { id = "quiet", keys = { "z" }, label = "", builtin = false },
+                }
+            end
             require "plugin.help"
             "#,
         );
@@ -829,7 +1055,7 @@ mod tests {
                 "i Toggle wiki",
                 "",
                 "map",
-                "h Pan left",
+                "h, Left Pan left",
                 "gg Zoom to world",
                 "Drag / Scroll Pan / zoom (mouse)",
                 "Right / C-Left drag Turn / tilt (3D, mouse)",
@@ -859,7 +1085,7 @@ mod tests {
             rows: 12,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            is_3d: false,
+            view3d: None,
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
         let mut sink = Vec::new();
@@ -1153,7 +1379,7 @@ mod tests {
         let spawned: usize = lua.globals().get("spawned").unwrap();
         assert_eq!(spawned, 0);
         // Only the plugins' own subscriptions: nothing waits for a tick to install.
-        assert_eq!(ticks.len(), 7);
+        assert_eq!(ticks.len(), 8);
 
         let mut palette: Vec<String> = registry
             .borrow()
@@ -1191,11 +1417,11 @@ mod tests {
             ]
         );
         let registry = registry.borrow();
-        assert_eq!(registry.activation_count(), 6);
+        assert_eq!(registry.key_count(), 6);
         for key in "/?cimr".chars() {
             assert!(
                 registry
-                    .find_activation(KeyCode::Char(key), KeyModifiers::NONE)
+                    .find_key(KeyCode::Char(key), KeyModifiers::NONE)
                     .is_some(),
                 "{key}"
             );

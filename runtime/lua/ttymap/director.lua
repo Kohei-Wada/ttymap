@@ -1,17 +1,17 @@
 -- ttymap.director — coroutine-based scheduler for choreographing
 -- async actions over time. Wraps `ttymap.animation.fly_to` and a
--- frame-based wait timer behind a procedural API:
+-- wait timer behind a procedural API. Durations are in seconds:
 --
 --   local director = require "ttymap.director"
 --
 --   director.run(function()
 --       ttymap.notify("Starting tour")
---       director.fly(139.69, 35.69, 10)         -- yields until arrival
---       director.wait(120)                        -- yields 120 frames
+--       director.fly{ lon = 139.69, lat = 35.69, zoom = 10 }  -- yields until arrival
+--       director.wait(2)                          -- yields 2 seconds
 --       for _, stop in ipairs(stops) do
---           director.fly(stop.lon, stop.lat, stop.zoom)
+--           director.fly(stop)                    -- a camera-shaped table
 --           ttymap.notify(stop.note)
---           director.wait(120)
+--           director.wait(2)
 --       end
 --   end, {
 --       on_cancel = function() ttymap.notify("Cancelled") end,
@@ -35,12 +35,14 @@
 -- on_cancel — it's reserved for "interrupted before finishing".
 --
 -- Primitives:
---   director.fly(lon, lat, zoom, opts?)   -- yields until arrival
---   director.wait(frames)                  -- yields N frames
---   director.tween(setter, frames)         -- yields, calls
+--   director.fly(target, opts?)            -- yields until arrival; target
+--                                             is shaped like
+--                                             ttymap.map:camera()
+--   director.wait(seconds)                 -- yields `seconds`
+--   director.tween(setter, seconds)        -- yields, calls
 --                                             setter(t in [0,1])
 --                                             every frame for
---                                             `frames` frames
+--                                             `seconds`
 --   ttymap.notify(...)                     -- not a director
 --                                             primitive — synchronous,
 --                                             call directly
@@ -54,6 +56,7 @@ local anim = require "ttymap.animation"
 
 local M = {}
 local actives = {}
+local now = ttymap.api.frame.now
 
 -- Tolerances for "did the user touch the map during a wait"
 -- detection. Same values the animation lib uses for its own
@@ -108,8 +111,8 @@ local function step(rec)
     rec.directive = directive
     if directive.kind == "fly" then
         local opts = directive.opts or {}
-        anim.fly_to(directive.lon, directive.lat, directive.zoom, {
-            frames    = opts.frames,
+        anim.fly_to(directive.target, {
+            duration  = opts.duration,
             on_done   = function()
                 if not rec.dead then
                     rec.directive = nil
@@ -119,22 +122,22 @@ local function step(rec)
             on_cancel = function() cancel_rec(rec) end,
         })
     elseif directive.kind == "wait" then
-        rec.wait_left = directive.frames
+        rec.wait_until = now() + directive.seconds
         rec.wait_check = nil
         -- Skip one driver tick before capturing the baseline. step()
         -- is reachable from inside the *previous* directive's
         -- callback — most importantly anim's `on_done`, which fires
         -- during anim's own on_tick, *before* drain_ops applies the
-        -- final FlyTo to MapState. The director's on_tick runs
+        -- final SetCamera to MapState. The director's on_tick runs
         -- right after anim's (same `lua.tick()` pass) and would
-        -- otherwise capture `:center()` at the pre-fly position —
+        -- otherwise capture `:camera()` at the pre-fly position —
         -- next tick reads post-fly and false-cancels the script
         -- the moment the tour starts. Skipping one full driver tick
         -- lets the App finish its drain_ops between iterations and
         -- the second wait tick gets a clean post-settle baseline.
         rec.wait_settle_left = 1
     elseif directive.kind == "tween" then
-        rec.tween_elapsed = 0
+        rec.tween_start = now()
     end
 end
 
@@ -153,33 +156,34 @@ function M.run(fn, opts)
     return rec
 end
 
-function M.fly(lon, lat, zoom, opts)
-    return coroutine.yield({
-        kind = "fly",
-        lon  = lon, lat = lat, zoom = zoom,
-        opts = opts,
-    })
+function M.fly(target, opts)
+    return coroutine.yield({ kind = "fly", target = target, opts = opts })
 end
 
-function M.wait(frames)
-    return coroutine.yield({ kind = "wait", frames = frames })
+-- Checked here, inside the script's coroutine, so a bad argument ends
+-- only that script instead of erroring in the shared driver.
+local function check_seconds(fn, seconds)
+    if type(seconds) ~= "number" then
+        error(fn .. ": seconds must be a number, got " .. type(seconds), 3)
+    end
 end
 
-function M.tween(setter, frames)
-    -- Guard frames=0 (would divide-by-zero in the per-tick driver
-    -- at `tween_elapsed / d.frames`) and negatives. Clamp to 1 so
-    -- the setter still fires with a final value rather than
-    -- silently dropping the call.
-    if frames < 1 then frames = 1 end
+function M.wait(seconds)
+    check_seconds("director.wait", seconds)
+    return coroutine.yield({ kind = "wait", seconds = seconds })
+end
+
+function M.tween(setter, seconds)
+    check_seconds("director.tween", seconds)
     return coroutine.yield({
-        kind   = "tween",
-        setter = setter,
-        frames = frames,
+        kind    = "tween",
+        setter  = setter,
+        seconds = seconds,
     })
 end
 
 -- ── Driver ──────────────────────────────────────────────────────
--- Per-tick: prune dead records, decrement wait timers, advance
+-- Per-tick: prune dead records, end waits whose time is up, advance
 -- tween setters. "fly" directives don't need per-tick attention —
 -- they advance via the animation lib's on_done callback wired up
 -- in step().
@@ -202,38 +206,33 @@ ttymap.api.frame.on_tick(function()
                     --
                     -- Sequence per wait:
                     --   tick 1 — settle: skip everything except the
-                    --     wait-timer decrement so the App's
+                    --     wait-timer check so the App's
                     --     drain_ops can apply the just-finished
                     --     fly's final dispatch.
-                    --   tick 2 — capture: snapshot `:center()` /
-                    --     `:zoom()` as the baseline.
+                    --   tick 2 — capture: snapshot `:camera()` as
+                    --     the baseline.
                     --   tick 3+ — compare vs baseline; cancel on
                     --     divergence.
                     if rec.wait_settle_left and rec.wait_settle_left > 0 then
                         rec.wait_settle_left = rec.wait_settle_left - 1
                     elseif not rec.wait_check then
-                        local lon, lat = ttymap.map:center()
-                        rec.wait_check = {
-                            lon = lon, lat = lat,
-                            zoom = ttymap.map:zoom(),
-                        }
+                        rec.wait_check = ttymap.map:camera()
                     else
-                        local lon, lat = ttymap.map:center()
-                        local zoom = ttymap.map:zoom()
-                        if math.abs(lon - rec.wait_check.lon) > TOL_LL
-                            or math.abs(lat - rec.wait_check.lat) > TOL_LL
-                            or math.abs(zoom - rec.wait_check.zoom) > TOL_ZOOM then
+                        local cam = ttymap.map:camera()
+                        if math.abs(cam.lon - rec.wait_check.lon) > TOL_LL
+                            or math.abs(cam.lat - rec.wait_check.lat) > TOL_LL
+                            or math.abs(cam.zoom - rec.wait_check.zoom) > TOL_ZOOM then
                             cancel_rec(rec)
                             cancelled_in_tick = true
                         end
                     end
                     if not cancelled_in_tick then
-                        rec.wait_left = rec.wait_left - 1
-                        if rec.wait_left <= 0 then advance = true end
+                        if now() >= rec.wait_until then advance = true end
                     end
                 elseif d.kind == "tween" then
-                    rec.tween_elapsed = rec.tween_elapsed + 1
-                    local t = math.min(rec.tween_elapsed / d.frames, 1)
+                    local elapsed = now() - rec.tween_start
+                    -- A zero or negative length still calls the setter once, with 1.
+                    local t = d.seconds > 0 and math.min(elapsed / d.seconds, 1) or 1
                     local ok, err = pcall(d.setter, t)
                     if not ok then
                         ttymap.log:warn("director: tween setter error: " .. tostring(err))

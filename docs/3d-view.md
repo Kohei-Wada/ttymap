@@ -1,0 +1,126 @@
+# 3D view
+
+How the 3D view works and why it is built this way. Shipped in #495 (renderer
+and `snap --3d`), #496 (interaction), #497 (colors, tall towers, small
+terminals) and #501 (mouse turn and tilt). The Lua camera API that reads and
+sets it came in #506. Follow-up plugin work is tracked in #494.
+
+## Intent
+
+A bird's-eye 3D view of the map: the camera tilts, turns around the map
+center, and buildings stand up at their real heights. It is the base for later
+plugin work (aircraft at their altitude, quake depths, building shadows from
+the sun, camera tours), so the view came first and plugin drawing in 3D later.
+
+It must look like ttymap: braille dots only, like the flat map, never blocks
+of background color.
+
+## Camera
+
+`View3d { heading, pitch }` in degrees. Heading is clockwise from north.
+Pitch is how far the camera is tilted from straight down: `0` looks straight
+down, larger looks toward the horizon. This is the web-map convention
+(MapLibre), and it is what Lua (`ttymap.map:camera()`), the keys and
+`ttymap snap --3d HEADING,PITCH` use. In 3D, pitch stays within `10..78`, and
+the first time the view enters 3D it eases to pitch `55`.
+
+The engine keeps its own convention inside (`ttymap-engine/src/map/camera.rs`:
+`90` looks straight down, kept within `12..80`) and converts at the Lua and CLI
+boundary.
+
+## Behavior
+
+- **Enter and leave** (`3`, action `toggle_3d`): entering eases the camera
+  from straight down to the last pitch used, heading kept. Leaving eases back
+  to straight down and north up, then the flat map takes over.
+- **Turn** (`<` `>`, `rotate_left` / `rotate_right`): 5 degrees a press.
+  **Pitch** (`(` `)`, `pitch_up` toward the horizon / `pitch_down` toward
+  straight down): 3 degrees a press. Holding a key keeps the camera moving
+  smoothly; every change eases. These keys do nothing on the flat map.
+- **Mouse**: a left drag pans along the ground relative to the heading. A
+  right drag, or Ctrl + left drag for terminals that keep the right button,
+  turns (horizontal motion) and pitches (vertical motion): a drag across the
+  screen width is a full turn, down the full height is 90 degrees of pitch.
+  On the flat map a right drag pans. Clicking on the map does nothing.
+- **Zoom** changes the camera's distance. Below z14 tiles carry no building
+  heights, so buildings are flat; zoomed out further, 3D shows tilted ground
+  only.
+- **Tall towers**: at the default pitch and zoom 15, with the center 1 km
+  south of the Tokyo Skytree (634 m) and heading north, the whole tower fits on
+  a 200x60 screen.
+- **Labels**: place and station names stand at their projected spot, nearer
+  ones first, never overlapping.
+- **Plugins**: per-frame `map:point`, `label`, `polyline`, `arc` draw nothing
+  over a 3D frame, and `cursor` and `project` return nil; `text_anchored`
+  still draws. A plugin can tell from `map:camera().mode == "3d"`. The scale
+  bar hides itself in 3D (the scale changes with depth) and info shows
+  `cursor: unknown`. Windows and notifications are unchanged.
+- **Small terminals**: no panic or hang at any size down to 20x5, at any
+  zoom, heading or pitch.
+
+All key names are ordinary actions bound in `runtime/init.lua`, so users
+rebind them with `ttymap.keymap.set`; they appear in help and the command
+palette like other map actions.
+
+## Look
+
+Three ways to draw faces were built in a spike and compared live:
+
+- **A, outline**: building edges only; faces only hide what is behind them.
+  Clean, but tall buildings don't stand out from low ones.
+- **B, outline + dots** (shipped): A plus a sparse ordered-dither dot pattern
+  on faces, by height class. Tall buildings (over 90 m) get walls and roofs in
+  `building_tall`, mid-rise ones in grays derived from `building`, low-rise
+  ones only the roofs of near, large buildings. Low-rise areas stay quiet and
+  tall buildings stand out.
+- **C, colored faces** (background colors): rejected; the look of ttymap is
+  braille.
+
+Colors come from the active palette, including the user's `ttymap.opt.colors`:
+roads, rails, water and parks use the names they use on the flat map
+(`road_*`, `water`, `river`, `park`, `wood`); buildings use `building` and
+`building_tall` (see [configuration.md](configuration.md)). Both styles,
+`dark` and `bright`, apply.
+
+## Design
+
+- 3D reads the OpenMapTiles schema only (`building` with `render_height` and
+  `render_min_height`); the mapscii source was dropped first (#493).
+- `Viewport` carries `view3d: Option<View3d>`. The engine stays stateless:
+  everything a frame needs is in the viewport, and `MapFrame` carries the
+  `View3d` it was drawn with, so the app and Lua know not to project markers
+  onto it.
+- The camera's state and easing live in `MapState`
+  (`ttymap-engine/src/map/camera.rs`); while it is easing the app loop paints
+  at the pacer's rate without waiting for an event.
+- The renderer is `ttymap-engine/src/map/render/view3d/`, split by
+  responsibility: scene extraction per tile (`scene.rs`), camera and
+  projection (`camera.rs`), the dot layers and depth test (`layers.rs`),
+  faces, dither and colors (`look.rs`), labels (`labels.rs`). Each tile's
+  geometry is extracted once into a scene; a frame projects the scenes
+  through a perspective camera into a depth-tested face layer and a line
+  layer, both at braille-dot resolution, ground first, then buildings far to
+  near. No GPU or general 3D library: the terminal is the output, and the
+  spike drew a frame in about 5 ms.
+- 3D requests only the tiles in sight, at most 24 a frame, and never
+  prefetches; tiles not loaded yet are missing until they arrive. The flat
+  map is not slowed down by any of this.
+
+## Not done
+
+- Plugin markers, lines and windows that follow the 3D view (drawing at
+  altitude, `cursor` and `project` in 3D). The camera itself is readable and
+  settable from Lua; drawing in 3D is the next step (#494).
+- Terrain (hills, mountains): it needs elevation data ttymap does not have.
+
+## Testing
+
+- Unit tests for the camera (projection of known points, near-plane clipping,
+  heading and pitch clamping, the pitch conversion), the easing, scene
+  extraction from a fixture tile, and the depth test.
+- Golden 3D frames (`view3d/golden_tests.rs`) from fixture tiles, among them
+  an OpenFreeMap z14 tile of Shinjuku (attribution in
+  `ttymap-engine/tests/fixtures/`), so a change in the look shows up in
+  review. Regenerate with `UPDATE_GOLDEN=1`.
+- `ttymap snap --3d HEADING,PITCH` draws a 3D still for checks by hand and
+  for docs.

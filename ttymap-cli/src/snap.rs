@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 use clap::Args;
 
 use ttymap_config::{self as config, AppDirs};
+use ttymap_engine::map::camera::{MAX_PITCH, MIN_PITCH, engine_pitch};
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::RenderPipeline;
-use ttymap_engine::map::state::{MAX_PITCH, MIN_PITCH};
 use ttymap_engine::map::styler::Styler;
 use ttymap_engine::map::tile::TileSource;
 use ttymap_engine::map::{MapState, MapStateOptions, View3d, Viewport};
@@ -71,8 +71,8 @@ pub struct SnapArgs {
     #[arg(long, short)]
     pub output: Option<PathBuf>,
 
-    /// Draw in 3D, facing HEADING degrees from north and looking down
-    /// PITCH degrees from the horizon.
+    /// Draw in 3D, facing HEADING degrees from north and tilted PITCH
+    /// degrees away from straight down (0 looks straight down).
     #[arg(long = "3d", value_name = "HEADING,PITCH", allow_hyphen_values = true)]
     pub view3d: Option<String>,
 
@@ -191,7 +191,7 @@ fn parse_view3d(spec: &str) -> Result<View3d, String> {
     Ok(View3d {
         heading: angle(heading)?,
         // The interactive app's tilt range.
-        pitch: angle(pitch)?.clamp(MIN_PITCH, MAX_PITCH),
+        pitch: engine_pitch(angle(pitch)?).clamp(MIN_PITCH, MAX_PITCH),
     })
 }
 
@@ -257,14 +257,14 @@ mod tests {
 
     #[test]
     fn view3d_takes_heading_and_pitch() {
-        let v = parse_view3d("-30, 35").unwrap();
-        assert_eq!((v.heading, v.pitch), (-30.0, 35.0));
+        let v = parse_view3d("-30, 55").unwrap();
+        assert_eq!((v.heading, v.user_pitch()), (-30.0, 55.0));
     }
 
     #[test]
     fn view3d_pitch_stays_in_the_app_range() {
-        assert_eq!(parse_view3d("0,90").unwrap().pitch, MAX_PITCH);
-        assert_eq!(parse_view3d("0,-30").unwrap().pitch, MIN_PITCH);
+        assert_eq!(parse_view3d("0,-30").unwrap().pitch, MAX_PITCH);
+        assert_eq!(parse_view3d("0,90").unwrap().pitch, MIN_PITCH);
     }
 
     #[test]

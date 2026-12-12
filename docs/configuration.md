@@ -20,6 +20,7 @@ require("ttymap.here").endpoint = "https://my-geoip.example.com/json"
 
 ttymap.keymap.set("zoom_in", { "i", "+" })
 ttymap.keymap.set("quit",    { "q", "C-q" })
+ttymap.keymap.set("help",    "H")   -- a plugin's key, by its id
 
 -- Activate a user plugin.
 require "plugin.myplug"
@@ -52,8 +53,8 @@ the other flags still win over a `ttymap.opt` it sets, but a place it moves
 the map to wins over `--lat`, `--lon` and `--zoom`. If the Lua fails, ttymap
 prints why and exits with status 1.
 
-The map is not there yet when it runs: `ttymap.map:center()` and `:zoom()`
-do not say where the map will start.
+The map is not there yet when it runs: `ttymap.map:camera()` does not
+say where the map will start.
 
 ## Options reference
 
@@ -72,11 +73,11 @@ Top-level namespaces:
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | LRU size, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
-| `ttymap.opt.runtime` | poll/redraw cadence, window width (`sidebar_width`, default 40), UI chrome visibility |
+| `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`, default 40), UI chrome visibility |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.<plugin>")` | per-plugin config holder libs (e.g. `ttymap.here.endpoint`) |
-| `ttymap.keymap.set(action, keys)` | rebind a built-in action |
-| `ttymap.keymap.del(action)` | drop a built-in binding |
+| `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
+| `ttymap.keymap.del(name)` | unbind it |
 | `require "plugin.<name>"` | activate a user plugin |
 | `require("ttymap.pack").setup(list)` | choose ttymap's own plugins; install and load others from git repositories |
 
@@ -96,10 +97,25 @@ default keys:
 | `reset_position` | `0` | Back to the start position |
 | `toggle_3d` | `3` | Enter or leave the 3D view |
 | `rotate_left` / `rotate_right` | `<` / `>` | Turn the 3D camera |
-| `tilt_down` / `tilt_up` | `(` / `)` | Tilt the 3D camera toward the horizon / straight down |
+| `pitch_up` / `pitch_down` | `(` / `)` | Pitch the 3D camera up, toward the horizon / down, toward straight down |
 | `quit` | `q` | Quit |
-| `toggle_sidebar` | `\` | Hide or show the windows |
+| `toggle_windows` | `\` | Hide or show the windows |
 | `restart_engine` | | Restart the map engine |
+
+Plugin keys are rebound the same way, by the plugin's key id:
+
+| Plugin key | Default keys | What it does |
+|---|---|---|
+| `help` | `?` | Toggle help |
+| `search` | `/` | Search location |
+| `bookmark` | `m` | Toggle bookmarks |
+| `center` | `c` | Toggle center marker |
+| `wiki` | `i` | Toggle wiki |
+| `traceroute` | `r` | Traceroute to host |
+
+Keys are written as one character (`"x"`, `"?"`), `"C-x"` (Ctrl), `"Left"`, `"Right"`, `"Up"`,
+`"Down"`, `"Enter"`, `"Esc"`, `"Tab"` or `"Backspace"`; anything else is
+an error.
 
 ## Colors
 
@@ -284,7 +300,7 @@ by adding a `require "plugin.<name>"` to your init.lua) or
 | `~/.local/share/ttymap/pack/following.json` | Commit of ttymap's own plugins |
 | `~/.config/ttymap/lua/` | User shared libs / overrides for bundled `lua/` scripts |
 | `~/.local/share/ttymap/lua/plugin/` | Bundled Lua plugins (placed by `make install`) |
-| `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`fmt`, `sidebar`) |
+| `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`fmt`, `window`) |
 | `~/.local/share/ttymap/exports/` | Frame exports (palette → "Export current frame") |
 | `~/.cache/ttymap/` | Disk tile cache |
 | `~/.local/state/ttymap/ttymap.log` | Log file (only when `--log` is passed; truncated at each start, never rotated; the engine worker appends to it too) |

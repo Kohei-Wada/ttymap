@@ -1,8 +1,6 @@
 //! Application configuration — the runtime-shape struct populated
-//! from `~/.config/ttymap/init.lua`. Each sub-struct used to be a
-//! `[section]` in a TOML file; the schema didn't change in shape
-//! when we migrated to Lua, only in the *language* the user writes
-//! their overrides in.
+//! from `~/.config/ttymap/init.lua` (`ttymap.opt.<section>.<field>`
+//! and `ttymap.keymap.set`).
 //!
 //! Split with the engine: [`ttymap_engine::Config`] owns the
 //! map/render/cache subset the rendering engine actually consumes;
@@ -89,8 +87,8 @@ pub struct RuntimeConfig {
     /// growing-line animations.
     pub overlay_redraw_ms: u64,
     /// Width (terminal cells) of the windows at the left and right.
-    /// Configurable from Lua: `ttymap.opt.runtime.sidebar_width = 60`.
-    pub sidebar_width: u16,
+    /// Configurable from Lua: `ttymap.opt.runtime.window_width = 60`.
+    pub window_width: u16,
     /// Show the always-on interactive chrome: the world border and
     /// its help hint. Disable with `--no-ui` or
     /// `ttymap.opt.runtime.show_ui = false` for a borderless map.
@@ -102,7 +100,7 @@ impl Default for RuntimeConfig {
         Self {
             poll_timeout_ms: 50,
             overlay_redraw_ms: 100,
-            sidebar_width: 40,
+            window_width: 40,
             show_ui: true,
         }
     }
@@ -120,7 +118,7 @@ mod tests {
         assert_eq!(cfg.engine.cache.memory_tiles, 512);
         assert_eq!(cfg.runtime.poll_timeout_ms, 50);
         assert_eq!(cfg.runtime.overlay_redraw_ms, 100);
-        assert_eq!(cfg.runtime.sidebar_width, 40);
+        assert_eq!(cfg.runtime.window_width, 40);
         assert!(cfg.runtime.show_ui);
     }
 

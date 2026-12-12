@@ -13,16 +13,15 @@ local function toggle()
         handle = nil
     else
         handle = ttymap.api.frame.on_tick(function(map)
-            local lon, lat = map:center()
-            map:point(lon, lat, "+", "accent_alt")
+            local cam = map:camera()
+            map:point(cam.lon, cam.lat, "+", "accent_alt")
         end)
     end
 end
 
 ttymap.register_palette_command({
+    id = "center",
     label = "Toggle center marker",
-    hint = "c",
+    key = "c",
     invoke = toggle,
 })
-
-ttymap.register_keybind("c", toggle)

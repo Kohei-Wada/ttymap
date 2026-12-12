@@ -20,7 +20,7 @@ use ttymap_tui::theme::UiTheme;
 /// Draw the full screen. Caller passes the latest map snapshot
 /// (or `None` if the render thread hasn't produced one yet) plus
 /// the compositor; world-space overlays (wiki markers etc., painted
-/// by Lua plugins through `lua::tick::dispatch_tick`) and on-top
+/// by Lua plugins through `LuaHandle::tick`) and on-top
 /// panels (via `Component::render`) go through the same draw pass
 /// as the map.
 /// Per-frame inputs collected by [`App::render_into`]. Bundled
@@ -63,8 +63,8 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
             .borders(Borders::ALL)
             .border_style(Style::default().fg(map_border))
             .title(" world ");
-        if let Some(label) = compositor.base_hint("?") {
-            map_block = map_block.title_bottom(Line::from(format!(" ? {label} ")).right_aligned());
+        if let Some(hint) = lua.frame_hint() {
+            map_block = map_block.title_bottom(Line::from(format!(" {hint} ")).right_aligned());
         }
         let inner = map_block.inner(area);
         f.render_widget(map_block, area);
@@ -113,7 +113,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -144,7 +144,7 @@ mod tests {
     impl Component for Base {}
 
     /// A runtime whose only plugin writes on the map every frame.
-    fn use_test_runtime() {
+    pub(crate) fn use_test_runtime() {
         static DIR: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         DIR.get_or_init(|| {
             let dir = std::env::temp_dir().join(format!("ttymap-ui-test-{}", std::process::id()));
@@ -163,14 +163,15 @@ mod tests {
 
     /// The screen over a map of `.` that fills its border.
     fn screen(compositor: &Compositor) -> Vec<String> {
-        screen_with(compositor, true)
+        screen_with(compositor, true, None)
     }
 
-    fn screen_with(compositor: &Compositor, show_ui: bool) -> Vec<String> {
+    /// `startup` runs as a `-c` chunk after the test init.lua.
+    fn screen_with(compositor: &Compositor, show_ui: bool, startup: Option<&str>) -> Vec<String> {
         use_test_runtime();
         let (w, h) = (80, 24);
         let (lua, ..) =
-            ttymap_lua::build_subsystem(ttymap_config::Config::default(), None).expect("build");
+            ttymap_lua::build_subsystem(ttymap_config::Config::default(), startup).expect("build");
         let frame = MapFrame {
             cells: vec![
                 MapCell {
@@ -184,7 +185,7 @@ mod tests {
             rows: h - 2,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            is_3d: false,
+            view3d: None,
         };
         let theme = UiTheme::from_palette(&DARK);
         let ctx = Context {
@@ -216,32 +217,21 @@ mod tests {
             .collect()
     }
 
-    struct BaseWithHints(Vec<(&'static str, &'static str)>);
-    impl Component for BaseWithHints {
-        fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-            self.0.clone()
-        }
-    }
-
     #[test]
-    fn bottom_border_says_how_to_get_help() {
-        let with = |hints| {
-            let mut c = Compositor::new();
-            c.push(Box::new(BaseWithHints(hints)));
-            c.push(Box::new(Card));
-            c
-        };
-        let last = |c: &Compositor| screen(c)[23].clone();
-        let help = with(vec![("i", "Toggle wiki"), ("?", "Toggle help")]);
-        let bottom = last(&help);
+    fn bottom_border_shows_the_frame_hint() {
+        let mut c = Compositor::new();
+        c.push(Box::new(Base));
+        c.push(Box::new(Card));
+        let set = Some(r#"ttymap.api.frame.set_hint("? Toggle help")"#);
+        let bottom = screen_with(&c, true, set)[23].clone();
         assert!(bottom.starts_with("└──"), "{bottom}");
         assert!(bottom.ends_with("── ? Toggle help ┘"), "{bottom}");
-        assert!(!bottom.contains("wiki"), "{bottom}");
 
-        let none = last(&with(vec![("i", "Toggle wiki")]));
+        let cleared = Some(r#"ttymap.api.frame.set_hint("x"); ttymap.api.frame.set_hint(nil)"#);
+        let none = screen_with(&c, true, cleared)[23].clone();
         assert_eq!(none, format!("└{}┘", "─".repeat(78)));
         assert!(
-            !screen_with(&help, false)
+            !screen_with(&c, false, set)
                 .iter()
                 .any(|r| r.contains("Toggle help"))
         );

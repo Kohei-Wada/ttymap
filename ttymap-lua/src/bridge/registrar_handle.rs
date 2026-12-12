@@ -1,5 +1,5 @@
 //! `ttymap.register_palette_command(spec)` /
-//! `ttymap.register_keybind(key, fn)` -> `RegistryRemoveHandle` —
+//! `ttymap.register_keybind(spec)` -> `RegistryRemoveHandle` —
 //! the Lua-facing handle for the two registrar-backed registration
 //! surfaces.
 //!
@@ -66,9 +66,9 @@ impl UserData for RegistryRemoveHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::registrar::KeyEntry;
     use crate::registrar::new_lua_registry;
-    use crossterm::event::{KeyCode, KeyModifiers};
-    use ttymap_tui::compositor::{Activation, Component, PaletteEntry};
+    use ttymap_tui::compositor::{Component, PaletteEntry};
 
     fn fake_palette_entry() -> PaletteEntry {
         PaletteEntry {
@@ -78,10 +78,11 @@ mod tests {
         }
     }
 
-    fn fake_activation() -> Activation {
-        Activation {
-            code: KeyCode::Char('z'),
-            modifiers: KeyModifiers::NONE,
+    fn fake_key() -> KeyEntry {
+        KeyEntry {
+            id: "z".to_string(),
+            label: String::new(),
+            keys: vec!["z".to_string()],
             spawn: std::rc::Rc::new(|_| -> Option<Box<dyn Component>> { None }),
         }
     }
@@ -111,11 +112,11 @@ mod tests {
     }
 
     #[test]
-    fn keybind_handle_remove_drops_activation_from_registry() {
+    fn keybind_handle_remove_drops_key_from_registry() {
         let registry = new_lua_registry();
         let id = 7;
-        registry.borrow_mut().add_activation(id, fake_activation());
-        assert_eq!(registry.borrow().activation_count(), 1);
+        registry.borrow_mut().add_key(id, fake_key());
+        assert_eq!(registry.borrow().key_count(), 1);
 
         let lua = mlua::Lua::new();
         let ud = lua
@@ -124,6 +125,6 @@ mod tests {
         lua.load("local h = ...; h:remove(); h:remove()")
             .call::<()>(ud)
             .expect("remove");
-        assert_eq!(registry.borrow().activation_count(), 0);
+        assert_eq!(registry.borrow().key_count(), 0);
     }
 }

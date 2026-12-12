@@ -5,8 +5,8 @@
 //! Lives at `lua/` (not `lua/api/`) so the `api/` directory stays
 //! pure 1:1 with Lua namespaces.
 //!
-//! - [`LuaHostShared`] — read-mostly snapshot (attribution, keymap
-//!   rows, palette entries). Built once in [`crate::app::App::new`]
+//! - [`LuaHostShared`] — read-mostly snapshot (attribution, built-in
+//!   key rows, focused window, frame hint). Built once in [`crate::app::App::new`]
 //!   and Arc-cloned into each namespace userdata.
 //! - [`LuaHostHandles`] — per-plugin handle pair returned by
 //!   [`crate::api::install`]; the host refreshes `center` /
@@ -15,7 +15,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use ttymap_engine::geo::LonLat;
+use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::frame::MapFrame;
 
 /// Shared, mostly-immutable runtime data that every Lua plugin can
@@ -36,23 +36,11 @@ pub struct LuaHostShared {
     /// produces); the binary calls [`Self::set_attribution`] once
     /// the cache is up.
     pub attribution: Mutex<Option<String>>,
-    /// `(key-binding, action-label)` pairs for built-in map actions.
-    /// Help renders this as the keymap section of its cheatsheet.
-    /// Held behind a `Mutex` because plugins may load (via the init.lua
-    /// `require` chain) before the host has parsed the user's
-    /// `ttymap.keymap.set/del` mutations and built the live `KeyMap` —
-    /// the entries are populated post-init.lua via [`Self::set_keymap_entries`].
-    /// Help reads lazily at render time, so the brief register-time
-    /// emptiness is invisible.
-    pub keymap_entries: Mutex<Vec<(String, String)>>,
-    /// Help-cheatsheet rows, appended during plugin registration
-    /// (one per `register_palette_command` call that supplied a
-    /// non-empty `hint`). Held behind a `Mutex` so `LuaHostShared`
-    /// can be Arc'd into each plugin's host namespaces at register
-    /// time and populated later. Help reads this lazily (at render
-    /// time, not register time) so it sees every entry regardless of
-    /// load order.
-    pub help_entries: Mutex<Vec<HelpEntry>>,
+    /// `(name, keys, label)` of the built-in actions, for
+    /// `ttymap.keymap.list()`. Filled once the live `KeyMap` is built,
+    /// after `init.lua`; plugins read it lazily, so the brief empty
+    /// stretch during registration is invisible.
+    pub builtin_keys: Mutex<Vec<(String, Vec<String>, String)>>,
     /// Latest [`MapFrame`] drained from the render thread, mirrored
     /// here for Lua's read side (`ttymap.api.frame.to_ansi()`).
     /// `None` until the first frame arrives. App refreshes this on
@@ -61,24 +49,16 @@ pub struct LuaHostShared {
     /// uses `Mutex` for shape-uniformity with the other shared
     /// fields and to keep `LuaHostShared` Sync.
     pub current_frame: Mutex<Option<MapFrame>>,
-    /// Name and keys of the focused window, for `ttymap.help:focused()`.
+    /// Name and keys of the focused window, for `ttymap.api.window.focused()`.
     pub focused_window: Mutex<FocusedWindow>,
+    /// Text a plugin set with `ttymap.api.frame.set_hint`, drawn on
+    /// the map's frame.
+    pub frame_hint: Mutex<Option<String>>,
     /// Whether the open windows are hidden, for a card's `handle:show()`.
     pub windows_hidden: AtomicBool,
 }
 
-pub type FocusedWindow = (&'static str, Vec<(&'static str, &'static str)>);
-
-/// One help-cheatsheet row. Surfaced to Lua via
-/// `ttymap.help:palette_entries()` so help.lua can render it without
-/// caring about how the data was harvested. Only `register_palette_command`
-/// calls with a non-empty `hint` (the keybind char) land here; keyless
-/// palette-only entries are filtered at push time.
-#[derive(Clone)]
-pub struct HelpEntry {
-    pub key: String,
-    pub label: String,
-}
+pub type FocusedWindow = (&'static str, Vec<(String, String)>);
 
 impl Default for LuaHostShared {
     fn default() -> Self {
@@ -90,10 +70,10 @@ impl LuaHostShared {
     pub fn new() -> Self {
         Self {
             attribution: Mutex::new(None),
-            keymap_entries: Mutex::new(Vec::new()),
-            help_entries: Mutex::new(Vec::new()),
+            builtin_keys: Mutex::new(Vec::new()),
             current_frame: Mutex::new(None),
             focused_window: Mutex::default(),
+            frame_hint: Mutex::default(),
             windows_hidden: AtomicBool::default(),
         }
     }
@@ -107,23 +87,13 @@ impl LuaHostShared {
         }
     }
 
-    /// Append one help-cheatsheet row. Called from
-    /// `register_palette_command` when the spec has a non-empty
-    /// `hint`. A poisoned mutex is silently skipped — losing a help
-    /// row is preferable to crashing the host.
-    pub fn push_help_entry(&self, entry: HelpEntry) {
-        if let Ok(mut slot) = self.help_entries.lock() {
-            slot.push(entry);
-        }
-    }
-
-    /// Replace the keymap-entries snapshot. Called once during
-    /// bootstrap, after init.lua has run (its `ttymap.keymap.set/del`
-    /// mutations land in `KeybindingOverrides`, which the binary
-    /// folds into a live `KeyMap` and serialises to entries here).
-    pub fn set_keymap_entries(&self, entries: Vec<(String, String)>) {
-        if let Ok(mut slot) = self.keymap_entries.lock() {
-            *slot = entries;
+    /// Replace the built-in key rows. Called once during bootstrap,
+    /// after init.lua has run (its `ttymap.keymap.set/del` mutations
+    /// land in `KeybindingOverrides`, which the binary folds into the
+    /// live `KeyMap` these rows come from).
+    pub fn set_builtin_keys(&self, rows: Vec<(String, Vec<String>, String)>) {
+        if let Ok(mut slot) = self.builtin_keys.lock() {
+            *slot = rows;
         }
     }
 
@@ -144,30 +114,33 @@ impl LuaHostShared {
 /// `zoom` cells.
 ///
 /// - **UserCommand sender** (not part of these handles) — every
-///   fire-and-forget Lua intent (`ttymap.map:jump` / `:zoom(level)` /
-///   `:fly_to` / `ttymap.api.frame.export`) is pre-built into an
+///   fire-and-forget Lua intent (`ttymap.map:jump` / `:set_camera` /
+///   `ttymap.api.frame.export`) is pre-built into an
 ///   [`ttymap_shared::UserCommand`] on the Lua side and pushed through a
 ///   `Sender<UserCommand>` that every plugin clones from the **single**
 ///   App-level channel. The receiver lives directly on `App`; a single
 ///   drain per frame covers every plugin's intents.
-/// - `center` / `zoom` — shared with `ttymap.map`'s userdata so
-///   `ttymap.map:center()` and `:zoom()` return the live values.
-///   Components refresh them on each dispatch path that carries a
-///   `Window`.
+/// - `view` — shared with `ttymap.map`'s userdata so
+///   `ttymap.map:camera()` returns the live camera. The App refreshes
+///   it on every redraw request.
 ///
-/// Component pushes from `ttymap.api.card.open` /
+/// Component pushes from `ttymap.api.window.open` /
 /// `ttymap.api.palette.open` no longer live here — they ride the
 /// shared [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer) as
 /// [`Op::Push`](ttymap_tui::compositor::op::Op::Push) and the App drains them
 /// alongside [`Op::Close`](ttymap_tui::compositor::op::Op::Close).
+/// What `ttymap.map:camera()` reads.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewMirror {
+    /// Centre, zoom and the 3D view being drawn.
+    pub viewport: Viewport,
+    /// 3D is on and not easing out: mode "3d" for Lua.
+    pub mode_3d: bool,
+}
+
 pub struct LuaHostHandles {
-    pub center: Arc<Mutex<LonLat>>,
-    /// Latest zoom level mirrored from the host so
-    /// `ttymap.map:zoom()` (no-arg getter form) returns the current
-    /// zoom from any callback context. Same Arc held by the
-    /// `ttymap.map` userdata (`HostMap`); refreshed on the dispatch
-    /// paths that also refresh `center`.
-    pub zoom: Arc<Mutex<f64>>,
-    /// Whether the map is in 3D, for `ttymap.map:is_3d()`; refreshed with `center`.
-    pub is_3d: Arc<Mutex<bool>>,
+    /// The latest camera mirrored from the host for
+    /// `ttymap.map:camera()`. Same Arc held by the `ttymap.map`
+    /// userdata (`HostMap`).
+    pub view: Arc<Mutex<ViewMirror>>,
 }

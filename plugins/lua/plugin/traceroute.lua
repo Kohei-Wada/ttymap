@@ -18,7 +18,7 @@
 -- init.lua.
 
 local config = require("ttymap.traceroute")
-local sidebar = require("ttymap.sidebar")
+local window  = require("ttymap.window")
 local anim = require("ttymap.animation")
 
 ------------------------------------------------------------------
@@ -89,7 +89,7 @@ end
 -- is started (or the VM exits). After cmd_done && all hops settled,
 -- the polyline stays visible and on_tick keeps redrawing it cheaply.
 --
--- `card_handle` (sidebar panel) is intentionally separate from
+-- `card_handle` (window) is intentionally separate from
 -- `session.visible` so hiding the display doesn't stop the bg cmd /
 -- geoip work — the trace keeps progressing in the background and
 -- per-hop notifies still fire even while invisible.
@@ -246,10 +246,12 @@ end
 -- chain[i] → interpolating toward chain[i+1] at progress p". We clamp
 -- to (1, 0) on entry — the very first frame draws just the marker
 -- with no segment yet.
-local function advance_tip(s, n_chain)
+local function advance_tip(s, n_chain, dt)
     if n_chain <= 1 then return end
     if s.tip_idx >= n_chain then return end  -- already at last hop
-    s.tip_progress = s.tip_progress + (1.0 / config.seg_frames)
+    s.tip_progress = config.seg_seconds > 0
+        and s.tip_progress + dt / config.seg_seconds
+        or math.huge
     while s.tip_progress >= 1.0 and s.tip_idx < n_chain do
         s.tip_progress = s.tip_progress - 1.0
         s.tip_idx = s.tip_idx + 1
@@ -313,7 +315,7 @@ local function any_pending(s)
     return false
 end
 
-local function on_tick(map)
+local function on_tick(map, dt)
     if not session then return end
 
     if not session.cmd_done then
@@ -325,7 +327,7 @@ local function on_tick(map)
     -- Animation advances regardless of visibility so the line picks up
     -- where it would have been when the user toggles the display back
     -- on (rather than freezing while hidden then jumping forward).
-    advance_tip(session, #chain)
+    advance_tip(session, #chain, dt)
     if session.visible then
         draw(map, session, chain)
     end
@@ -350,7 +352,7 @@ end
 -- re-asks `items()` / `selected()` each redraw.
 ------------------------------------------------------------------
 
--- Status → sidebar style. Resolved hops carry the accent so the
+-- Status → window style. Resolved hops carry the accent so the
 -- meaningful rows stand out from waiting / failed ones.
 local function status_style(status)
     if status == "resolved" then return "accent" end
@@ -423,9 +425,9 @@ end
 
 local function open_card()
     if card_handle then return end
-    card_handle = ttymap.api.card.open({
+    card_handle = ttymap.api.window.open({
         name = "traceroute",
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "fly to" },
             { key = "q / Esc", label = "close" },
@@ -443,23 +445,23 @@ local function open_card()
         handle_key = function(key)
             local rows = session and session.display_rows or {}
             local n = #rows
-            if sidebar.up_pressed(key) and session then
-                session.selected = sidebar.cycle(session.selected, n, -1)
+            if window.up_pressed(key) and session then
+                session.selected = window.cycle(session.selected, n, -1)
                 return nil
             end
-            if sidebar.down_pressed(key) and session then
-                session.selected = sidebar.cycle(session.selected, n, 1)
+            if window.down_pressed(key) and session then
+                session.selected = window.cycle(session.selected, n, 1)
                 return nil
             end
             if key.code == "Enter" and session then
                 local row = rows[session.selected]
                 if row and row.kind == "hop"
                     and row.hop.status == "resolved" then
-                    anim.fly_to(row.hop.lon, row.hop.lat)
+                    anim.fly_to{ lon = row.hop.lon, lat = row.hop.lat }
                 end
                 return nil
             end
-            if sidebar.is_close_key(key) then
+            if window.is_close_key(key) then
                 -- Close key on the panel hides the whole display so
                 -- "Toggle traceroute display" is a single coherent
                 -- on/off — overlay + panel are one user-facing
@@ -571,11 +573,10 @@ local function open_prompt()
     })
 end
 
-ttymap.register_keybind("r", open_prompt)
-
 ttymap.register_palette_command({
+    id     = "traceroute",
     label  = "Traceroute to host",
-    hint   = "r",
+    key    = "r",
     invoke = open_prompt,
 })
 

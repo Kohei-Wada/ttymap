@@ -7,7 +7,7 @@
 
 local opensky = require("plugin.aircraft.opensky")
 local display = require("plugin.aircraft.display")
-local sidebar = require("ttymap.sidebar")
+local window  = require("ttymap.window")
 local anim    = require("ttymap.animation")
 
 local state = {
@@ -22,7 +22,7 @@ local state = {
     cur_col        = nil, -- last cursor cell (for hover-select movement gate)
     cur_row        = nil,
 }
-local w = nil       -- card handle while open; nil while closed
+local w = nil       -- window handle while open; nil while closed
 local tick_handle = nil  -- on_tick subscription while open; nil while closed
 
 -- Empty-state placeholder. Used by the bridge when `items()`
@@ -50,7 +50,7 @@ local function fly_to_selected()
     local a = state.aircraft[state.selected]
     if a then
         state.selected_icao = a.icao
-        anim.fly_to(a.lon, a.lat)
+        anim.fly_to{ lon = a.lon, lat = a.lat }
     end
 end
 
@@ -84,9 +84,9 @@ local function on_tick(map)
                 state.job = nil
                 return
             end
-            local clon, clat = map:center()
+            local cam = map:camera()
             state.aircraft = opensky.limit_to_center(
-                opensky.parse(payload), clon, clat
+                opensky.parse(payload), cam.lon, cam.lat
             )
             -- Re-pin the selection to the same physical plane (by
             -- icao) in the refreshed list, so the highlight doesn't
@@ -118,8 +118,8 @@ local function on_tick(map)
     local now = os.time()
     if not state.job and (now - state.last_fetch_sec) >= opensky.interval_sec() then
         state.last_fetch_sec = now
-        local lon, lat = map:center()
-        state.job = opensky.fetch_states(lon, lat)
+        local cam = map:camera()
+        state.job = opensky.fetch_states(cam.lon, cam.lat)
     end
     -- Hover-select: when the mouse moves onto (within ~2 cells of) a
     -- marker, select that aircraft. Gated on cursor *movement* so
@@ -174,10 +174,10 @@ end
 local function open()
     if w then return end
     tick_handle = ttymap.api.frame.on_tick(on_tick)
-    w = ttymap.api.card.open({
+    w = ttymap.api.window.open({
         name = "aircraft",
         place = "right",
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "jump" },
             { key = "q / Esc", label = "close" },
@@ -187,13 +187,13 @@ local function open()
         selected = function() return state.selected end,
         handle_key = function(key)
             local n = #state.aircraft
-            if sidebar.up_pressed(key) then
-                state.selected = sidebar.cycle(state.selected, n, -1)
+            if window.up_pressed(key) then
+                state.selected = window.cycle(state.selected, n, -1)
                 fly_to_selected()
                 return nil
             end
-            if sidebar.down_pressed(key) then
-                state.selected = sidebar.cycle(state.selected, n, 1)
+            if window.down_pressed(key) then
+                state.selected = window.cycle(state.selected, n, 1)
                 fly_to_selected()
                 return nil
             end
@@ -201,7 +201,7 @@ local function open()
                 fly_to_selected()
                 return nil
             end
-            if sidebar.is_close_key(key) then
+            if window.is_close_key(key) then
                 close()
                 return nil
             end

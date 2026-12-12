@@ -62,13 +62,13 @@ Current examples:
 | `SetTheme`                          | palette entry                         | Cross-cutting: UI theme + render styler   |
 | `CursorMoved`                       | mouse router (every event)            | Overlay readout through the same boundary |
 | `CycleFocus`                        | Tab / Shift-Tab                       | UI transition                             |
-| `ToggleSidebar`                     | keymap, palette                       | Same intent from 2 sources                |
+| `ToggleWindows`                     | keymap, palette                       | Same intent from 2 sources                |
 
 Surface activations (palette open, plugin activate) deliberately do
 *not* go through `UserCommand` — they're expressed as a `Component` push
 onto the compositor stack, queued through `Window::open` from inside
 a `Component`'s `handle_key` (or directly from
-`api.card.open` / `api.palette.open` on the Lua side) and applied
+`api.window.open` / `api.palette.open` on the Lua side) and applied
 atomically after the hook returns. Routing focus through `UserCommand`
 would force the dispatch table to know which surfaces exist; keeping
 it on the compositor side means new plugins add zero `UserCommand`
@@ -245,7 +245,7 @@ stay CPU-heavy without blocking input, and lets the main thread drop
 older frames when multiple are queued (latest wins).
 
 The one legitimate exception is **per-frame Lua plugin work**:
-`ui::draw` runs `lua::tick::dispatch_tick` so every plugin's
+`ui::draw` runs `LuaHandle::tick` (`TickRegistry::dispatch`) so every plugin's
 `on_tick` callback gets one frame to paint world-space primitives
 via `MapApi`, and to push polylines into the overlay sink (drained
 into the next `RenderTask::Draw`'s `overlays` field). This is

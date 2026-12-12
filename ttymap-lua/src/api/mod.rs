@@ -13,8 +13,9 @@
 //! - [`map`] — `ttymap.map` userdata (`HostMap`) **and** the per-frame
 //!   `map` table handed to `on_tick` callbacks (`make_map_table`,
 //!   wrapping the host-side [`crate::MapApi`])
-//! - `config`, `help`, `log`, `tile` — host-state namespaces
-//! - `imperative` — `ttymap.api.{card,palette,frame}` cluster
+//! - `log`, `tile` — host-state namespaces
+//! - `keymap` — `ttymap.keymap.list()` (`set` / `del` come from `init_lua`)
+//! - `imperative` — `ttymap.api.{window,palette,frame}` cluster
 //! - `register` — setup-time `ttymap.register_*` / `on_event` capture
 //!
 //! Surface today:
@@ -32,14 +33,10 @@
 //!                                            stale on-disk copy if any
 //! ttymap.http   :url_encode(s) -> string    RFC 3986 query encoding
 //! ttymap.map    :jump(lon, lat)             recentre the map (fire-and-forget)
-//! ttymap.map    :zoom(level)                set zoom directly (clamped to map's
-//!                                            allowed range; fire-and-forget)
-//! ttymap.map    :zoom() -> level             current zoom (no-arg getter form),
-//!                                            refreshed per dispatch
-//! ttymap.map    :fly_to(lon, lat, zoom)     composite recenter + zoom in one
-//!                                            dispatch (avoids the intermediate
-//!                                            new-centre / old-zoom frame)
-//! ttymap.map    :center() -> lon, lat       latest centre, refreshed per dispatch
+//! ttymap.map    :camera() -> table          latest {lon, lat, zoom, heading,
+//!                                            pitch, mode}, refreshed per redraw
+//! ttymap.map    :set_camera(table)          change any of those fields in one
+//!                                            dispatch (fire-and-forget)
 //! ttymap.json   :parse(s) -> value|nil      JSON → Lua tables (errors → nil)
 //! ttymap.json   :stringify(value) -> string Lua → JSON (mixed-key tables /
 //!                                            function / userdata → error;
@@ -57,11 +54,7 @@
 //! ttymap.sgp4   :propagate(h[, t]) -> table propagate a handle to unix time t
 //! ttymap.sgp4   :propagate_batch(hs[, t])   batch propagate (Starlink-scale)
 //! ttymap.tile   :attribution() -> string?   active tile provider's attribution
-//! ttymap.config (currently empty — endpoint config lives in plugin
-//!                Lua libs at runtime/lua/ttymap/<name>.lua, not here)
-//! ttymap.help   :keymap_entries() -> list   built-in keymap rows for help
-//! ttymap.help   :focused() -> table         name and keys of the focused window
-//! ttymap.help   :palette_entries() -> list  per-plugin metadata for help
+//! ttymap.keymap.list() -> list              every key: {id, keys, label, builtin}
 //! ttymap.version                            workspace version string (e.g. "0.2.0")
 //! ttymap.data_dir                           per-user data directory (string),
 //!                                            nil when none could be resolved
@@ -80,19 +73,26 @@
 //!                                            corrupt / missing files
 //!                                            return `default`. Namespace
 //!                                            and key match `[A-Za-z0-9_-]+`.
-//! ttymap.api.card.open(spec) -> Handle    push a focused window
+//! ttymap.api.window.open(spec) -> Handle    push a focused window
 //!                                            (LuaCardComponent) onto
 //!                                            the stack; handle:close()
 //!                                            pops it (idempotent)
+//! ttymap.api.window.focused() -> table       name and keys of the focused
+//!                                            window; empty on the map
 //! ttymap.api.palette.open(spec) -> Handle   push a palette provider
 //!                                            onto the stack; handle:close()
 //!                                            pops it (idempotent)
 //! ttymap.api.frame.to_ansi() -> string?    latest frame as ANSI bytes,
 //!                                            or nil if no frame yet (caller
 //!                                            decides where to persist)
+//! ttymap.api.frame.set_hint(text?)          text at the bottom right of the
+//!                                            map's frame; nil clears it
 //! ttymap.api.frame.on_tick(callback)        register a per-frame callback
-//!                                            (called with `MapApi`); multiple
-//!                                            calls per script are stacked
+//!                                            (called with `MapApi` and `dt`,
+//!                                            the seconds since the previous
+//!                                            frame); multiple calls per
+//!                                            script are stacked
+//! ttymap.api.frame.now() -> number          monotonic clock in seconds
 //! ttymap.notify(msg [, opts])               post a transient status message;
 //!                                            opts.level is `info` (default) /
 //!                                            `warn` / `error`. Lowers to
@@ -107,10 +107,9 @@
 //!
 //! `ttymap.map:jump(...)` is fire-and-forget from the Lua side; the
 //! matching `Receiver` on the App drains after each setup-state
-//! callback. `ttymap.map:center()` reads a `Mutex<LonLat>` the
-//! component refreshes at the start of every dispatch path that
-//! carries a `Window` / `MapApi`, so callers see the latest centre
-//! without threading anything through their signatures.
+//! callback. `ttymap.map:camera()` reads a `Mutex<ViewMirror>` the
+//! App refreshes on every redraw request, so callers see the latest
+//! camera without threading anything through their signatures.
 //!
 //! `ttymap` is a Neovim-style **single-VM global**: `init.lua`
 //! installs `ttymap.opt` / `ttymap.keymap` first; this module then
@@ -127,16 +126,13 @@ pub mod map;
 pub mod process;
 pub mod sgp4;
 
-mod config;
-mod help;
 mod imperative;
+mod keymap;
 mod log;
 mod register;
 mod storage;
 mod tile;
 
-use config::HostConfig;
-use help::HostHelp;
 use log::HostLog;
 use map::HostMap;
 use storage::HostStorage;
@@ -146,8 +142,9 @@ use std::sync::{Arc, Mutex};
 
 use mlua::{Lua, Table};
 
-use crate::host::{LuaHostHandles, LuaHostShared};
+use crate::host::{LuaHostHandles, LuaHostShared, ViewMirror};
 use ttymap_engine::geo::LonLat;
+use ttymap_engine::map::Viewport;
 use ttymap_engine::shared::http::HttpClient;
 use ttymap_shared::event::{Event, Level};
 use ttymap_tui::compositor::op::Op;
@@ -177,14 +174,21 @@ pub fn install(
     registry: crate::registrar::LuaRegistryHandle,
     dirs: Option<&ttymap_config::AppDirs>,
 ) -> mlua::Result<LuaHostHandles> {
-    // Fire-and-forget Lua intents (`map:jump`, `:zoom`, `:fly_to`,
+    // Fire-and-forget Lua intents (`map:jump`, `:set_camera`,
     // `frame.export`) enqueue `Op::Command(UserCommand::...)` onto
     // `ops`; the App drains and dispatches per iteration alongside
     // every other source. Plugin trust model is nvim-style (anything
     // the user could do, a plugin can also do).
-    let center = Arc::new(Mutex::new(LonLat { lon: 0.0, lat: 0.0 }));
-    let zoom = Arc::new(Mutex::new(0.0_f64));
-    let is_3d = Arc::new(Mutex::new(false));
+    let view = Arc::new(Mutex::new(ViewMirror {
+        viewport: Viewport {
+            center: LonLat { lon: 0.0, lat: 0.0 },
+            zoom: 0.0,
+            width: 0,
+            height: 0,
+            view3d: None,
+        },
+        mode_3d: false,
+    }));
 
     let ttymap: Table = match lua.globals().get::<mlua::Value>("ttymap")? {
         mlua::Value::Table(t) => t,
@@ -211,22 +215,12 @@ pub fn install(
         ),
         (
             "map",
-            lua.create_userdata(HostMap::new(
-                ops.clone(),
-                center.clone(),
-                zoom.clone(),
-                is_3d.clone(),
-            ))?,
+            lua.create_userdata(HostMap::new(ops.clone(), view.clone()))?,
         ),
         ("json", lua.create_userdata(json::HostJson)?),
         ("process", lua.create_userdata(process::HostProcess)?),
         ("sgp4", lua.create_userdata(sgp4::HostSgp4)?),
         ("tile", lua.create_userdata(HostTile::new(shared.clone()))?),
-        (
-            "config",
-            lua.create_userdata(HostConfig::new(shared.clone()))?,
-        ),
-        ("help", lua.create_userdata(HostHelp::new(shared.clone()))?),
         ("log", lua.create_userdata(HostLog::new("lua".to_string()))?),
     ];
     for (name, userdata) in namespaces {
@@ -249,9 +243,10 @@ pub fn install(
     // into the live `LuaRegistry` (or, for `on_event`, subscribes
     // directly against the bus / tick registry) and returns a
     // Lua-facing handle. No deferred capture, no per-script slot.
-    register::install(lua, &ttymap, bus, ticks.clone(), registry, shared.clone())?;
+    register::install(lua, &ttymap, bus, registry.clone())?;
+    keymap::install(lua, &ttymap, registry, shared.clone())?;
 
-    // Imperative primitives (`ttymap.api.{card,palette,frame}`) —
+    // Imperative primitives (`ttymap.api.{window,palette,frame}`) —
     // runtime-time `open` / `to_ansi` / `on_tick` calls a plugin
     // makes from inside its callbacks.
     imperative::install(lua, &ttymap, ops.clone(), shared.clone(), ticks)?;
@@ -304,11 +299,7 @@ pub fn install(
     ttymap.set("data_dir", dirs.and_then(|d| d.data.to_str()))?;
     ttymap.set("config_dir", dirs.and_then(|d| d.config.to_str()))?;
 
-    Ok(LuaHostHandles {
-        center,
-        zoom,
-        is_3d,
-    })
+    Ok(LuaHostHandles { view })
 }
 
 #[cfg(test)]

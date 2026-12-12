@@ -1,7 +1,7 @@
-//! `LuaRegistry` — live home for Lua-registered activations and
+//! `LuaRegistry` — live home for Lua-registered keys and
 //! palette entries.
 //!
-//! Lua scripts call `ttymap.register_keybind(key, fn)` /
+//! Lua scripts call `ttymap.register_keybind(spec)` /
 //! `ttymap.register_palette_command(spec)` and each call pushes
 //! directly into [`LuaRegistry`] paired with a monotonic handle
 //! ID. The Lua-facing handle (`RegistryRemoveHandle`)
@@ -29,13 +29,25 @@ use std::rc::Rc;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
-use ttymap_tui::compositor::{
-    Activation, ActivationIndex, PaletteEntry, PaletteIndex, SpawnComponent,
-};
+use ttymap_config::KeybindingOverrides;
+use ttymap_tui::compositor::{ActivationIndex, PaletteEntry, PaletteIndex, SpawnComponent};
+use ttymap_tui::input::keymap::{KeyBinding, parse_key_binding};
 
-/// Live registry of Lua-registered activations + palette entries.
+/// A plugin key: `register_keybind`, or `register_palette_command`
+/// with an `id`. `keys` are the plugin's defaults; a
+/// `ttymap.keymap.set(id, …)` / `del(id)` replaces them.
+#[derive(Clone)]
+pub struct KeyEntry {
+    pub id: String,
+    pub label: String,
+    pub keys: Vec<String>,
+    pub spawn: SpawnComponent,
+}
+
+/// Live registry of Lua-registered keys + palette entries.
 /// Each entry is paired with the handle ID Lua holds, so a
-/// `:remove()` from Lua can find and drop the exact entry.
+/// `:remove()` from Lua can find and drop the exact entry. A palette
+/// command with an `id` adds one of each under the same handle ID.
 ///
 /// Order is registration order (a `Vec<(id, T)>`). Removal is
 /// `retain` — `O(n)` linear, but the entry counts stay small in
@@ -43,8 +55,11 @@ use ttymap_tui::compositor::{
 /// whole program lifetime).
 #[derive(Default)]
 pub struct LuaRegistry {
-    activations: Vec<(u64, Activation)>,
+    keys: Vec<(u64, KeyEntry)>,
     palette_entries: Vec<(u64, PaletteEntry)>,
+    /// The `ttymap.keymap.set/del` table, read on every lookup so a
+    /// user's `init.lua` can rebind a plugin that registers later.
+    overrides: Rc<RefCell<KeybindingOverrides>>,
 }
 
 /// Cheap-clone shared owner of a [`LuaRegistry`]. Cloned into
@@ -56,43 +71,86 @@ pub fn new_lua_registry() -> LuaRegistryHandle {
 }
 
 impl LuaRegistry {
-    pub fn add_activation(&mut self, id: u64, a: Activation) {
-        self.activations.push((id, a));
+    /// Resolve plugin keys against `overrides` from now on.
+    pub fn set_overrides(&mut self, overrides: Rc<RefCell<KeybindingOverrides>>) {
+        self.overrides = overrides;
+    }
+
+    pub fn add_key(&mut self, handle: u64, entry: KeyEntry) {
+        self.keys.push((handle, entry));
     }
 
     pub fn add_palette_entry(&mut self, id: u64, e: PaletteEntry) {
         self.palette_entries.push((id, e));
     }
 
-    /// Drop the activation or palette entry registered with `id`.
+    /// Drop the key and palette entry registered with `id`.
     /// Returns true if a matching entry was found. Handle IDs come
-    /// from one process-global counter, so an id names at most one
-    /// entry across both lists.
+    /// from one process-global counter, so an id names one
+    /// registration across both lists.
     pub fn remove(&mut self, id: u64) -> bool {
-        let before = self.activations.len() + self.palette_entries.len();
-        self.activations.retain(|(i, _)| *i != id);
+        let before = self.keys.len() + self.palette_entries.len();
+        self.keys.retain(|(i, _)| *i != id);
         self.palette_entries.retain(|(i, _)| *i != id);
-        before != self.activations.len() + self.palette_entries.len()
+        before != self.keys.len() + self.palette_entries.len()
     }
 
-    /// Find the first activation matching `(code, modifiers)`.
-    /// Returns the [`Activation`] reference for the caller to invoke
-    /// `.spawn` on directly while the borrow is still alive.
-    pub fn find_activation(&self, code: KeyCode, modifiers: KeyModifiers) -> Option<&Activation> {
-        self.activations.iter().find_map(|(_, a)| {
-            if a.code == code && a.modifiers == modifiers {
-                Some(a)
-            } else {
-                None
-            }
+    pub fn has_key_id(&self, id: &str) -> bool {
+        self.keys.iter().any(|(_, k)| k.id == id)
+    }
+
+    /// The keys `entry` answers to: the override for its id, or its
+    /// defaults.
+    fn bindings(&self, entry: &KeyEntry) -> Vec<KeyBinding> {
+        let overrides = self.overrides.borrow();
+        overrides
+            .get(&entry.id)
+            .unwrap_or(&entry.keys)
+            .iter()
+            .filter_map(|k| parse_key_binding(k))
+            .collect()
+    }
+
+    fn key_display(&self, entry: &KeyEntry) -> Vec<String> {
+        self.bindings(entry)
+            .iter()
+            .map(KeyBinding::display)
+            .collect()
+    }
+
+    /// The spawn factory of the first plugin key bound to
+    /// `(code, modifiers)`.
+    pub fn find_key(&self, code: KeyCode, modifiers: KeyModifiers) -> Option<SpawnComponent> {
+        self.keys.iter().find_map(|(_, k)| {
+            self.bindings(k)
+                .iter()
+                .any(|b| b.code == code && b.modifiers == modifiers)
+                .then(|| Rc::clone(&k.spawn))
         })
     }
 
-    /// Iterate `(id, entry)` pairs in registration order. Used by
-    /// the `:` palette installer when building a fresh `CommandSeed`
-    /// snapshot per open.
-    pub fn palette_entries(&self) -> &[(u64, PaletteEntry)] {
-        &self.palette_entries
+    /// `(id, keys, label)` of every plugin key, keys in display form,
+    /// for `ttymap.keymap.list()`.
+    pub fn key_rows(&self) -> Vec<(String, Vec<String>, String)> {
+        self.keys
+            .iter()
+            .map(|(_, k)| (k.id.clone(), self.key_display(k), k.label.clone()))
+            .collect()
+    }
+
+    /// Palette entries in registration order, each `hint` set to the
+    /// keys its command is bound to now.
+    pub fn palette_entries(&self) -> Vec<(u64, PaletteEntry)> {
+        self.palette_entries
+            .iter()
+            .map(|(id, e)| {
+                let mut e = e.clone();
+                if let Some((_, k)) = self.keys.iter().find(|(i, _)| i == id) {
+                    e.hint = self.key_display(k).join(", ");
+                }
+                (*id, e)
+            })
+            .collect()
     }
 
     /// Look up a palette entry by its handle ID. Used by
@@ -109,8 +167,8 @@ impl LuaRegistry {
         self.palette_entries.len()
     }
 
-    pub fn activation_count(&self) -> usize {
-        self.activations.len()
+    pub fn key_count(&self) -> usize {
+        self.keys.len()
     }
 }
 
@@ -137,16 +195,13 @@ impl LuaActivationIndex {
 
 impl ActivationIndex for LuaActivationIndex {
     fn find_spawn(&self, code: KeyCode, modifiers: KeyModifiers) -> Option<SpawnComponent> {
-        self.inner
-            .borrow()
-            .find_activation(code, modifiers)
-            .map(|a| Rc::clone(&a.spawn))
+        self.inner.borrow().find_key(code, modifiers)
     }
 }
 
 impl PaletteIndex for LuaActivationIndex {
     fn entries(&self) -> Vec<(u64, PaletteEntry)> {
-        self.inner.borrow().palette_entries().to_vec()
+        self.inner.borrow().palette_entries()
     }
 
     fn entry_spawn(&self, id: u64) -> Option<SpawnComponent> {
@@ -162,11 +217,16 @@ mod tests {
     use super::*;
     use ttymap_tui::compositor::Component;
 
-    fn fake_activation(c: char) -> Activation {
-        Activation {
-            code: KeyCode::Char(c),
-            modifiers: KeyModifiers::NONE,
-            spawn: std::rc::Rc::new(|_| -> Option<Box<dyn Component>> { None }),
+    fn spawn() -> SpawnComponent {
+        Rc::new(|_| -> Option<Box<dyn Component>> { None })
+    }
+
+    fn fake_key(id: &str, keys: &[&str]) -> KeyEntry {
+        KeyEntry {
+            id: id.to_string(),
+            label: String::new(),
+            keys: keys.iter().map(|k| k.to_string()).collect(),
+            spawn: spawn(),
         }
     }
 
@@ -174,30 +234,90 @@ mod tests {
         PaletteEntry {
             label: label.to_string(),
             hint: String::new(),
-            spawn: std::rc::Rc::new(|_| -> Option<Box<dyn Component>> { None }),
+            spawn: spawn(),
         }
     }
 
+    const NONE: KeyModifiers = KeyModifiers::NONE;
+
     #[test]
-    fn add_then_remove_activation_round_trip() {
+    fn add_then_remove_key_round_trip() {
         let mut r = LuaRegistry::default();
-        r.add_activation(7, fake_activation('a'));
-        r.add_activation(8, fake_activation('b'));
-        assert_eq!(r.activation_count(), 2);
+        r.add_key(7, fake_key("a", &["a"]));
+        r.add_key(8, fake_key("b", &["b"]));
+        assert_eq!(r.key_count(), 2);
 
         assert!(r.remove(7));
-        assert_eq!(r.activation_count(), 1);
-        assert!(
-            r.find_activation(KeyCode::Char('a'), KeyModifiers::NONE)
-                .is_none()
-        );
-        assert!(
-            r.find_activation(KeyCode::Char('b'), KeyModifiers::NONE)
-                .is_some()
-        );
+        assert_eq!(r.key_count(), 1);
+        assert!(r.find_key(KeyCode::Char('a'), NONE).is_none());
+        assert!(r.find_key(KeyCode::Char('b'), NONE).is_some());
 
         assert!(!r.remove(7), "second remove returns false");
         assert!(!r.remove(999), "missing id returns false");
+    }
+
+    #[test]
+    fn keys_with_modifiers_match() {
+        let mut r = LuaRegistry::default();
+        r.add_key(1, fake_key("x", &["C-x", "Left"]));
+        assert!(
+            r.find_key(KeyCode::Char('x'), KeyModifiers::CONTROL)
+                .is_some()
+        );
+        assert!(r.find_key(KeyCode::Left, NONE).is_some());
+        assert!(r.find_key(KeyCode::Char('x'), NONE).is_none());
+        assert!(r.find_key(KeyCode::Char('C'), NONE).is_none());
+    }
+
+    #[test]
+    fn overrides_rebind_and_delete_plugin_keys() {
+        let overrides = Rc::new(RefCell::new(KeybindingOverrides::new()));
+        let mut r = LuaRegistry::default();
+        r.set_overrides(overrides.clone());
+        r.add_key(1, fake_key("help", &["?"]));
+        r.add_key(2, fake_key("wiki", &["i"]));
+
+        overrides
+            .borrow_mut()
+            .insert("help".into(), vec!["H".into()]);
+        overrides.borrow_mut().insert("wiki".into(), vec![]);
+
+        assert!(r.find_key(KeyCode::Char('?'), NONE).is_none());
+        assert!(r.find_key(KeyCode::Char('H'), NONE).is_some());
+        assert!(r.find_key(KeyCode::Char('i'), NONE).is_none());
+        assert_eq!(
+            r.key_rows(),
+            vec![
+                ("help".into(), vec!["H".into()], String::new()),
+                ("wiki".into(), vec![], String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn palette_hint_follows_the_bound_keys() {
+        let overrides = Rc::new(RefCell::new(KeybindingOverrides::new()));
+        let mut r = LuaRegistry::default();
+        r.set_overrides(overrides.clone());
+        r.add_key(3, fake_key("bookmark", &["m"]));
+        r.add_palette_entry(3, fake_palette_entry("Toggle bookmarks"));
+        r.add_palette_entry(4, fake_palette_entry("Keyless"));
+        let hints = |r: &LuaRegistry| -> Vec<String> {
+            r.palette_entries()
+                .into_iter()
+                .map(|(_, e)| e.hint)
+                .collect()
+        };
+        assert_eq!(hints(&r), vec!["m".to_string(), String::new()]);
+
+        overrides
+            .borrow_mut()
+            .insert("bookmark".into(), vec!["M".into(), "C-b".into()]);
+        assert_eq!(hints(&r), vec!["M, C-b".to_string(), String::new()]);
+
+        assert!(r.remove(3));
+        assert_eq!(r.key_count(), 0, "one remove drops key and palette row");
+        assert_eq!(r.palette_entry_count(), 1);
     }
 
     #[test]
@@ -218,10 +338,10 @@ mod tests {
         r.add_palette_entry(1, fake_palette_entry("first"));
         r.add_palette_entry(2, fake_palette_entry("second"));
         r.add_palette_entry(3, fake_palette_entry("third"));
-        let labels: Vec<&str> = r
+        let labels: Vec<String> = r
             .palette_entries()
-            .iter()
-            .map(|(_, e)| e.label.as_str())
+            .into_iter()
+            .map(|(_, e)| e.label)
             .collect();
         assert_eq!(labels, vec!["first", "second", "third"]);
     }

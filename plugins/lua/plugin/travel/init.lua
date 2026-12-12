@@ -1,7 +1,7 @@
 -- travel — curated multi-country travel itineraries with an animated
 -- tour mode that flies the camera through each stop.
 --
--- Three sidebar states (transitions on Enter / Esc):
+-- Three window states (transitions on Enter / Esc):
 --
 --   1. **list**: every bundled route across all countries. C-n / C-p
 --      navigates, Enter opens detail.
@@ -14,7 +14,7 @@
 --      → stop loop → post overview) driven by `ttymap.director` —
 --      the whole choreography is a single procedural Lua script.
 --      `state.tour.phase` is set inline as the script runs so the
---      sidebar / on_tick paint can tell where we are. Manual pan /
+--      window / on_tick paint can tell where we are. Manual pan /
 --      zoom (or palette re-toggle) cancels at any point via the
 --      animation lib's tolerance check → director.on_cancel.
 --      No polyline during fly motion (Braille pixel-snapping
@@ -27,12 +27,12 @@
 --
 -- Adding a country: see `travel/routes/init.lua`.
 
-local sidebar   = require("ttymap.sidebar")
+local window    = require("ttymap.window")
 local director  = require("ttymap.director")
 local countries = require("plugin.travel.routes")
 
 -- Flatten the per-country tables into a single list of routes,
--- annotating each with the country name so the sidebar can show
+-- annotating each with the country name so the window can show
 -- "Japan · Golden Route" without needing to maintain a parallel
 -- index. Shallow-copy each route so we don't mutate the requires
 -- cache (Lua caches requires; mutating would compound on reload).
@@ -46,11 +46,10 @@ for _, c in ipairs(countries) do
     end
 end
 
--- Phase budgets (60fps assumption — frame counts, not ms, since
--- on_tick doesn't surface dt). Tight 2-second beats keep momentum:
--- long enough to read the notify popup and absorb the view, short
--- enough that a 5-stop tour finishes in ~15s.
-local DWELL_FRAMES = 120
+-- Seconds per dwell. Tight 2-second beats keep momentum: long
+-- enough to read the notify popup and absorb the view, short enough
+-- that a 5-stop tour finishes in ~15s.
+local DWELL_SECONDS = 2
 
 -- Compute a (centre, zoom) that fits all stops with margin. Logarithmic
 -- zoom heuristic: span doubles → zoom drops by 1. Clamped to a sensible
@@ -75,7 +74,7 @@ end
 
 local state = {
     selected = 1,    -- 1-based index into routes (list mode)
-    w        = nil,  -- sidebar card handle while open
+    w        = nil,  -- window handle while open
     detail   = nil,  -- nil = list mode; a route table = detail mode
     tour     = nil,  -- nil when not playing; else { route, phase, stop_idx }
     handle   = nil,  -- director handle for the active tour
@@ -99,28 +98,28 @@ local function start_tour(route)
     state.handle = director.run(function()
         ttymap.notify(string.format("Starting: %s · %s",
             route.country, route.name))
-        director.fly(lon, lat, z)
+        director.fly{ lon = lon, lat = lat, zoom = z }
 
         state.tour.phase = "pre_dwell"
-        director.wait(DWELL_FRAMES)
+        director.wait(DWELL_SECONDS)
 
         for i, stop in ipairs(route.stops) do
             state.tour.phase = "stop_fly"
             state.tour.stop_idx = i
-            director.fly(stop.lon, stop.lat, stop.zoom)
+            director.fly{ lon = stop.lon, lat = stop.lat, zoom = stop.zoom }
 
             state.tour.phase = "stop_dwell"
             ttymap.notify(stop.note)
-            director.wait(DWELL_FRAMES)
+            director.wait(DWELL_SECONDS)
         end
 
         state.tour.phase = "post_fly"
         ttymap.notify(string.format("Tour complete: %s · %s",
             route.country, route.name))
-        director.fly(lon, lat, z)
+        director.fly{ lon = lon, lat = lat, zoom = z }
 
         state.tour.phase = "post_dwell"
-        director.wait(DWELL_FRAMES)
+        director.wait(DWELL_SECONDS)
 
         state.tour   = nil
         state.handle = nil
@@ -288,12 +287,12 @@ local function open_panel()
     if state.w then return end
     local n = #routes
     tick_handle = ttymap.api.frame.on_tick(on_tick)
-    state.w = ttymap.api.card.open({
+    state.w = ttymap.api.window.open({
         name = "travel",
-        -- footer_hints is read once at construction (static table —
+        -- keys is read once at construction (static table —
         -- the bridge expects a sequence, not a function), so list /
         -- detail / tour all share one general hint row.
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "details / play" },
             { key = "q / Esc", label = "back / close" },
@@ -308,7 +307,7 @@ local function open_panel()
             -- which clears state.tour); we only catch keys that
             -- don't reach the map (Esc, etc.).
             if state.tour then
-                if sidebar.is_close_key(key) or key.code == "Backspace" then
+                if window.is_close_key(key) or key.code == "Backspace" then
                     cancel_tour_silent()
                     ttymap.notify("Tour cancelled")
                     return nil
@@ -322,7 +321,7 @@ local function open_panel()
                     start_tour(state.detail)
                     return nil
                 end
-                if sidebar.is_close_key(key) or key.code == "Backspace" then
+                if window.is_close_key(key) or key.code == "Backspace" then
                     state.detail = nil
                     return nil
                 end
@@ -330,19 +329,19 @@ local function open_panel()
             end
 
             -- List mode: navigate + open detail.
-            if sidebar.up_pressed(key) then
-                state.selected = sidebar.cycle(state.selected, n, -1)
+            if window.up_pressed(key) then
+                state.selected = window.cycle(state.selected, n, -1)
                 return nil
             end
-            if sidebar.down_pressed(key) then
-                state.selected = sidebar.cycle(state.selected, n, 1)
+            if window.down_pressed(key) then
+                state.selected = window.cycle(state.selected, n, 1)
                 return nil
             end
             if key.code == "Enter" then
                 state.detail = routes[state.selected]
                 return nil
             end
-            if sidebar.is_close_key(key) then
+            if window.is_close_key(key) then
                 close_panel()
                 return nil
             end

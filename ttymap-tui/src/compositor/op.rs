@@ -10,7 +10,7 @@
 //! - **Component hooks** (`handle_key` / `poll`) enqueue via the
 //!   [`Window`](super::window::Window) handle into a stack-local
 //!   `WindowOps`; the compositor drains it the moment the hook returns.
-//! - **Lua callbacks** (handle `:close()`, `api.card.open`,
+//! - **Lua callbacks** (handle `:close()`, `api.window.open`,
 //!   `ttymap.map:jump`, …) enqueue into the shared [`OpsBuffer`];
 //!   `App::apply_lua_ops` drains it once per loop iteration.
 //!
@@ -34,7 +34,7 @@ use ttymap_shared::event::Event;
 pub enum Op {
     /// Push a component onto the compositor stack with a
     /// caller-supplied [`CardId`]. The id is reserved at the
-    /// `api.card.open` / `api.palette.open` call site so the
+    /// `api.window.open` / `api.palette.open` call site so the
     /// returned handle can target this exact component for close.
     Push {
         id: CardId,

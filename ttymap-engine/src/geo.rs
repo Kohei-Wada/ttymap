@@ -4,8 +4,16 @@ use serde::{Deserialize, Serialize};
 
 /// Maximum latitude for Web Mercator projection.
 pub const MAX_LAT: f64 = 85.051_129_0;
-/// Earth radius in metres (WGS84 mean).
+/// Earth radius in metres (WGS84 mean), for great-circle distances.
 pub const EARTH_RADIUS_M: f64 = 6_371_000.0;
+/// Equator length in metres of the Web Mercator sphere (WGS84
+/// equatorial radius 6378137 m): the ground one zoom-0 tile spans.
+pub const EARTH_CIRCUMFERENCE_M: f64 = 40_075_016.685_578_5;
+/// The highest zoom the tiles exist at; deeper zooms scale z14 up.
+/// Only z14 tiles carry building heights.
+pub const MAX_TILE_ZOOM: u32 = 14;
+/// Units across one tile at its own zoom.
+pub const TILE_SIZE: f64 = 256.0;
 
 /// A geographic coordinate in WGS84.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -173,9 +181,9 @@ impl MapProjection {
     }
 }
 
-/// Floor a zoom level and clamp to 0..=14.
+/// Floor a zoom level and clamp to `0..=MAX_TILE_ZOOM`.
 pub fn base_zoom(zoom: f64) -> u32 {
-    zoom.floor().clamp(0.0, 14.0) as u32
+    zoom.floor().clamp(0.0, f64::from(MAX_TILE_ZOOM)) as u32
 }
 
 /// Tile-grid size at zoom `z`: the number of tiles along one axis
@@ -223,8 +231,12 @@ pub fn tile_distance_sq(
 /// zoom level.  A tile is 256 units at every integer zoom; sub-tile zooming
 /// scales it up.
 pub fn tile_size_at_zoom(zoom: f64) -> f64 {
-    let bz = base_zoom(zoom) as f64;
-    256.0 * (zoom - bz).exp2()
+    tile_size_at(zoom, base_zoom(zoom))
+}
+
+/// Size of a zoom-`z` tile drawn at fractional `zoom`.
+pub fn tile_size_at(zoom: f64, z: u32) -> f64 {
+    TILE_SIZE * (zoom - f64::from(z)).exp2()
 }
 
 /// Format a distance in metres as a human-readable string.
@@ -247,7 +259,7 @@ pub fn scale_bar(lat: f64, zoom: f64, screen_width: u16) -> (String, u16) {
     // At zoom 0, one tile (256px) covers the full equator circumference.
     // At higher zooms, each tile covers 1/2^z of that.
     let meters_per_pixel =
-        (EARTH_RADIUS_M * 2.0 * PI * lat.to_radians().cos()) / (256.0 * 2.0_f64.powf(zoom));
+        EARTH_CIRCUMFERENCE_M * lat.to_radians().cos() / (TILE_SIZE * zoom.exp2());
     // Each terminal cell = 2 braille pixels wide
     let meters_per_cell = meters_per_pixel * 2.0;
 

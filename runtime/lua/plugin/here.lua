@@ -18,7 +18,7 @@ ttymap.register_palette_command({
             -- nil on error — location lib already surfaced the warn
             -- via ttymap.notify, so we just drop it here.
             if not lat then return end
-            anim.fly_to(lon, lat)
+            anim.fly_to{ lon = lon, lat = lat }
             ttymap.notify(string.format(
                 "Flew to %.4f, %.4f", lat, lon
             ))

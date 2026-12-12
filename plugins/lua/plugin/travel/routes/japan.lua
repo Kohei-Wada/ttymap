@@ -1,7 +1,7 @@
 -- travel.routes.japan — curated Japan itineraries for foreign visitors.
 --
 -- Each route lists 5-6 stops. The `note` field is used twice:
---   1. As the secondary line in the sidebar list view (one-liner about
+--   1. As the secondary line in the window list view (one-liner about
 --      the city or its attraction).
 --   2. As the per-stop notify popup during the animated tour.
 --

@@ -4,9 +4,11 @@
 //!
 //! Sub-tables installed here:
 //!
-//! - `ttymap.api.card.open(spec) -> OpsCloseHandle` — push a focused
+//! - `ttymap.api.window.open(spec) -> OpsCloseHandle` — push a focused
 //!   [`LuaCardComponent`](crate::bridge::card_component::LuaCardComponent)
 //!   onto the compositor stack.
+//! - `ttymap.api.window.focused() -> table` — name and keys of the
+//!   focused window.
 //! - `ttymap.api.palette.open(spec) -> OpsCloseHandle` — push a
 //!   palette provider (a `PaletteComponent` wrapping a
 //!   [`LuaPaletteProvider`](crate::bridge::palette_provider::LuaPaletteProvider))
@@ -16,10 +18,12 @@
 //! - `ttymap.api.frame.to_ansi() -> string|nil` — return the latest
 //!   `MapFrame` rendered as an ANSI string. Producers (today
 //!   `export.lua`) decide where / how to persist it.
-//! - `ttymap.api.frame.on_tick(fn)` — subscribe a per-frame callback
-//!   (sugar for `ttymap.on_event("tick", fn)`).
+//! - `ttymap.api.frame.set_hint(text?)` — text on the map's frame.
+//! - `ttymap.api.frame.on_tick(fn)` — subscribe a per-frame callback.
 //! - `ttymap.api.frame.tick_stats() -> table` — per-subscriber and
 //!   whole-fan-out tick cost.
+//! - `ttymap.api.frame.now() -> number` — monotonic seconds, for
+//!   timing that must not depend on the tick rate.
 //!
 //! The activation surfaces (`register_palette_command` /
 //! `register_keybind` / `on_event`) live in [`super::register`] —
@@ -51,7 +55,10 @@ pub(super) fn install(
 ) -> mlua::Result<()> {
     let api = lua.create_table()?;
 
-    api.set("card", build_card_table(lua, ops.clone(), shared.clone())?)?;
+    api.set(
+        "window",
+        build_window_table(lua, ops.clone(), shared.clone())?,
+    )?;
     api.set(
         "palette",
         build_palette_table(lua, ops.clone(), shared.clone())?,
@@ -62,15 +69,43 @@ pub(super) fn install(
     Ok(())
 }
 
-fn build_card_table(lua: &Lua, ops: OpsBuffer, shared: Arc<LuaHostShared>) -> mlua::Result<Table> {
-    let card_api = lua.create_table()?;
-    card_api.set(
+fn build_window_table(
+    lua: &Lua,
+    ops: OpsBuffer,
+    shared: Arc<LuaHostShared>,
+) -> mlua::Result<Table> {
+    let window_api = lua.create_table()?;
+    window_api.set(
         "open",
-        install_open_for(lua, ops, shared, |lua, spec| {
+        install_open_for(lua, ops, shared.clone(), |lua, spec| {
             LuaCardComponent::from_spec(lua, spec, "lua")
         })?,
     )?;
-    Ok(card_api)
+    // `focused() -> { name, keys = {{key, label}, …} }`: the focused
+    // window, empty on the map. While the palette has focus, what had
+    // it before.
+    window_api.set(
+        "focused",
+        lua.create_function(move |lua, ()| {
+            let (name, keys) = shared
+                .focused_window
+                .lock()
+                .map(|f| f.clone())
+                .unwrap_or_default();
+            let rows = lua.create_table()?;
+            for (key, label) in keys {
+                let row = lua.create_table()?;
+                row.set("key", key)?;
+                row.set("label", label)?;
+                rows.push(row)?;
+            }
+            let table = lua.create_table()?;
+            table.set("name", name)?;
+            table.set("keys", rows)?;
+            Ok(table)
+        })?,
+    )?;
+    Ok(window_api)
 }
 
 fn build_palette_table(
@@ -132,7 +167,7 @@ fn build_frame_table(
     // ANSI string, or `nil` if no frame has arrived yet. Callers
     // (today: bundled `export.lua`) decide where + how to persist
     // it — the host hands over the bytes and gets out of the way.
-    let shared_for_ansi = shared;
+    let shared_for_ansi = shared.clone();
     frame_api.set(
         "to_ansi",
         lua.create_function(move |_, _: ()| -> mlua::Result<Option<String>> {
@@ -143,14 +178,18 @@ fn build_frame_table(
         })?,
     )?;
 
-    // `on_tick` is a thin sugar for `on_event("tick", fn)` — kept
-    // because the existing plugin set + docs use it everywhere and
-    // it reads more naturally for the per-frame use case. New
-    // event surfaces should use `ttymap.on_event` directly.
-    //
-    // Subscribes against the [`TickRegistry`] (not the typed-event
-    // bus) at call time and returns an [`EventHandle`] whose
-    // `:remove()` drops the subscriber.
+    // `set_hint(text?)` puts `text` at the bottom right of the map's
+    // frame (help shows its key there); nil or "" clears it.
+    frame_api.set(
+        "set_hint",
+        lua.create_function(move |_, text: Option<String>| {
+            if let Ok(mut slot) = shared.frame_hint.lock() {
+                *slot = text.filter(|t| !t.is_empty());
+            }
+            Ok(())
+        })?,
+    )?;
+
     // `tick_stats()` returns the per-frame Lua cost: the whole
     // fan-out plus one entry per `on_tick` subscriber, labelled by
     // where its callback was defined. Durations are milliseconds.
@@ -173,6 +212,17 @@ fn build_frame_table(
         })?,
     )?;
 
+    // `now()` reads a monotonic clock in seconds. Its zero is when
+    // the API was installed; only differences mean anything.
+    let epoch = std::time::Instant::now();
+    frame_api.set(
+        "now",
+        lua.create_function(move |_, _: ()| Ok(epoch.elapsed().as_secs_f64()))?,
+    )?;
+
+    // `on_tick(fn)` is the only per-frame subscription (`on_event`
+    // carries bus events). It subscribes against the [`TickRegistry`]
+    // and returns an [`EventHandle`] whose `:remove()` drops it.
     let ticks_for_on_tick = ticks;
     frame_api.set(
         "on_tick",

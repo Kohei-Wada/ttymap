@@ -14,7 +14,7 @@
 -- preserving overlap by title; selection clamps if the list shrinks.
 
 local fmt = require "ttymap.fmt"
-local sidebar = require "ttymap.sidebar"
+local window = require "ttymap.window"
 local anim = require "ttymap.animation"
 
 local LANGUAGE = "en"
@@ -30,7 +30,7 @@ local state = {
     pending_pages = nil,    -- titles + coords + dist between geosearch and extracts
     needs_refresh = false,  -- true on (re)open and on 'r'
 }
-local w = nil            -- card handle while open; nil while closed
+local w = nil            -- window handle while open; nil while closed
 local tick_handle = nil  -- on_tick subscription while open
 
 local function geosearch_url(lat, lon)
@@ -114,9 +114,9 @@ local function merge_articles(new_articles)
 end
 
 local function start_refresh()
-    local lon, lat = ttymap.map:center()
+    local cam = ttymap.map:camera()
     state.phase = "geosearching"
-    state.job = ttymap.http:fetch(geosearch_url(lat, lon))
+    state.job = ttymap.http:fetch(geosearch_url(cam.lat, cam.lon))
 end
 
 local function step_state_machine()
@@ -189,9 +189,9 @@ end
 local function move_selection(direction)
     local n = #state.articles
     if n == 0 then return end
-    state.selected = sidebar.cycle(state.selected, n, direction)
+    state.selected = window.cycle(state.selected, n, direction)
     local a = state.articles[state.selected]
-    if a then anim.fly_to(a.lon, a.lat) end
+    if a then anim.fly_to{ lon = a.lon, lat = a.lat } end
 end
 
 -- Detail mode and the empty-state placeholder both render as
@@ -271,9 +271,9 @@ local function open()
     -- Trigger a fresh fetch on (re)open.
     state.needs_refresh = true
     tick_handle = ttymap.api.frame.on_tick(on_tick)
-    w = ttymap.api.card.open({
+    w = ttymap.api.window.open({
         name = "wiki",
-        footer_hints = {
+        keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter",   label = "open" },
             { key = "Esc",     label = "back" },
@@ -301,8 +301,8 @@ local function open()
                 return nil
             end
 
-            local up = sidebar.up_pressed(key)
-            local down = sidebar.down_pressed(key)
+            local up = window.up_pressed(key)
+            local down = window.down_pressed(key)
             -- In wiki, Esc means "back to list" when in detail mode,
             -- not "close panel" — so the close path above already
             -- consumed `q`, and Esc here is a navigational key.
@@ -332,7 +332,7 @@ local function open()
                 local a = state.articles[state.selected]
                 if a then
                     state.detail = a
-                    anim.fly_to(a.lon, a.lat)
+                    anim.fly_to{ lon = a.lon, lat = a.lat }
                 end
                 return nil
             end
@@ -356,5 +356,4 @@ local function toggle()
     end
 end
 
-ttymap.register_palette_command({ label = "Toggle wiki", hint = "i", invoke = toggle })
-ttymap.register_keybind("i", toggle)
+ttymap.register_palette_command({ id = "wiki", label = "Toggle wiki", key = "i", invoke = toggle })

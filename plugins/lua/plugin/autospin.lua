@@ -4,54 +4,30 @@
 -- it.
 --
 -- Detection of manual input mirrors `ttymap.animation`'s approach:
--- after each jump we remember the lon we dispatched and compare it
--- against the live centre next tick. If they diverge beyond a small
--- tolerance, the user moved the map and we yield — pressing `h` /
--- `j` / `k` / `l` / mouse-drag stops the spin without an extra
--- keystroke. Zoom changes don't affect lon, so `+` / `-` keep
--- spinning.
+-- after each jump we remember the centre we dispatched and compare it
+-- against the live centre next tick. If they diverge, the user moved
+-- the map and we yield — pressing `h` / `j` / `k` / `l` / mouse-drag
+-- stops the spin without an extra keystroke. Zoom, turn and tilt
+-- don't move the centre, so they keep spinning.
 --
--- Speed is wall-clock based, not per tick, so paint pacing doesn't
--- change it. `on_tick` carries no dt and the only wall clock Lua has
--- is `os.time()` (whole seconds; `os.clock` is CPU time), so we count
--- the ticks in each full second and advance SPEED / rate per tick.
--- A gap of more than a second (pause, stall) keeps the last rate and
--- the camera just resumes, so it never jumps to catch up.
+-- Speed is wall-clock based: each tick advances SPEED * dt, so paint
+-- pacing doesn't change it. dt is capped so a stall (suspend, slow
+-- frame) resumes the spin instead of jumping to catch up.
 
 local SPEED_DEG_PER_SEC  = 9
-local ASSUMED_RATE_HZ    = 60    -- paint pacing cap; used until measured
-local MIN_RATE_HZ        = 5     -- caps a step at SPEED / MIN_RATE_HZ
-local TOL_LON            = 0.001 -- looser than the tolerance in animation.lua
-                                 -- (which guards two-axis float drift); we
-                                 -- only watch lon, so we can be strict.
+local MAX_DT             = 0.2   -- seconds; caps one step at SPEED * MAX_DT
+local TOL                = 1e-9  -- the host keeps a jumped-to centre exactly;
+                                 -- a pan at street zoom moves it ~1e-4.
 
 local state = {
     active       = false,
     tick_handle  = nil,
-    expected_lon = nil,   -- last lon we dispatched; manual-pan detector
-    sec          = nil,   -- os.time() second being counted
-    sec_full     = false, -- true once `sec` began at a second boundary
-    ticks        = 0,     -- ticks seen in `sec`
-    rate         = ASSUMED_RATE_HZ,
+    expected     = nil,   -- last centre we dispatched; manual-pan detector
 }
-
-local function step_deg()
-    local now = os.time()
-    if now ~= state.sec then
-        if state.sec_full and now - state.sec == 1 then
-            state.rate = state.ticks
-        end
-        state.sec_full = state.sec ~= nil
-        state.sec = now
-        state.ticks = 0
-    end
-    state.ticks = state.ticks + 1
-    return SPEED_DEG_PER_SEC / math.max(state.rate, MIN_RATE_HZ)
-end
 
 local function stop(reason)
     state.active = false
-    state.expected_lon = nil
+    state.expected = nil
     if state.tick_handle then
         state.tick_handle:remove()
         state.tick_handle = nil
@@ -61,29 +37,27 @@ end
 
 local function start()
     state.active = true
-    state.expected_lon = nil
-    state.sec = nil
-    state.sec_full = false
-    state.ticks = 0
-    state.tick_handle = ttymap.api.frame.on_tick(function(_map)
+    state.expected = nil
+    state.tick_handle = ttymap.api.frame.on_tick(function(_map, dt)
         if not state.active then return end
-        -- IMPORTANT: read via the global `ttymap.map:center()`, not the
-        -- per-frame `map:center()`. The per-frame value comes from the
+        -- IMPORTANT: read via the global `ttymap.map:camera()`, not the
+        -- per-frame `map:camera()`. The per-frame value comes from the
         -- MapFrame currently being painted, which lags behind the most
         -- recent `:jump` by however long the render queue is — so our
         -- own jumps would trip the detector on the next tick. The
         -- global cell is updated synchronously on dispatch, matching
         -- the pattern in `ttymap.animation`.
-        local lon, lat = ttymap.map:center()
-        if state.expected_lon
-            and math.abs(lon - state.expected_lon) > TOL_LON then
+        local cam = ttymap.map:camera()
+        local lon, lat = cam.lon, cam.lat
+        local want = state.expected
+        if want and (math.abs(lon - want.lon) > TOL or math.abs(lat - want.lat) > TOL) then
             stop("yielded to manual pan")
             return
         end
-        local new_lon = lon + step_deg()
+        local new_lon = lon + SPEED_DEG_PER_SEC * math.min(dt, MAX_DT)
         if new_lon > 180 then new_lon = new_lon - 360 end
         ttymap.map:jump(new_lon, lat)
-        state.expected_lon = new_lon
+        state.expected = { lon = new_lon, lat = lat }
     end)
     ttymap.notify("Autospin: on")
 end

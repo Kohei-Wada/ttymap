@@ -1,10 +1,8 @@
 -- ttymap.fmt — formatting helpers shared across bundled plugins.
 --
--- Loaded via the `package.searchers` entry registered in
--- `src/lua/mod.rs::install_builtin_searcher`. Bundled plugins do
--- `local fmt = require "ttymap.fmt"`; user plugins can do the same
--- because the searcher consults the binary's BUILTIN_LIB_SCRIPTS map
--- before falling through to filesystem `package.path`.
+-- Resolved from the runtime path like every `ttymap.<name>` lib
+-- (`install_builtin_searcher` in ttymap-lua/src/vm.rs). Bundled and
+-- user plugins alike do `local fmt = require "ttymap.fmt"`.
 
 local M = {}
 

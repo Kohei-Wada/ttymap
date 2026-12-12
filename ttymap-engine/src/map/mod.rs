@@ -12,13 +12,15 @@
 //! `MapFrame` (from `render`) without knowing how it was produced.
 
 pub mod action;
+pub mod camera;
 pub mod render;
 pub mod state;
 pub mod styler;
 pub mod tile;
 
-pub use action::MapAction;
-pub use state::{MapState, MapStateOptions, View3d, Viewport};
+pub use action::{CameraChange, MapAction};
+pub use camera::View3d;
+pub use state::{MapState, MapStateOptions, Viewport};
 
 use std::sync::Arc;
 

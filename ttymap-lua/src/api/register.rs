@@ -13,33 +13,27 @@
 //! [`EventBus`](ttymap_shared::event::EventBus) and returns an
 //! [`EventHandle`].
 
-use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::Arc;
 
-use crossterm::event::{KeyCode, KeyModifiers};
 use mlua::{Lua, Table};
 
 use crate::bridge::event_handle::EventHandle;
 use crate::bridge::registrar_handle::{RegistryRemoveHandle, allocate_handle_id};
-use crate::host::{HelpEntry, LuaHostShared};
-use crate::registrar::LuaRegistryHandle;
-use crate::tick::TickRegistry;
+use crate::registrar::{KeyEntry, LuaRegistryHandle};
+use ttymap_shared::UserCommand;
 use ttymap_shared::event::{Event, EventBus, Level};
-use ttymap_tui::compositor::{Activation, PaletteEntry, SpawnComponent};
+use ttymap_tui::compositor::{PaletteEntry, SpawnComponent};
+use ttymap_tui::input::keymap::parse_key_binding;
 
 pub(super) fn install(
     lua: &Lua,
     ttymap: &Table,
     bus: Rc<EventBus>,
-    ticks: Rc<TickRegistry>,
     registry: LuaRegistryHandle,
-    shared: Arc<LuaHostShared>,
 ) -> mlua::Result<()> {
-    install_register_palette_command(lua, ttymap, registry.clone(), shared)?;
+    install_register_palette_command(lua, ttymap, registry.clone())?;
     install_register_keybind(lua, ttymap, registry)?;
-    install_on_event(lua, ttymap, bus, ticks)?;
+    install_on_event(lua, ttymap, bus)?;
     Ok(())
 }
 
@@ -64,48 +58,103 @@ fn lua_callback_factory(lua: &Lua, key: mlua::RegistryKey, tag: &'static str) ->
     })
 }
 
+/// Read `spec.key` (a key string or a list of them) and check each
+/// with the `ttymap.keymap` parser. `None` when the spec has no key.
+fn spec_keys(spec: &Table, what: &str) -> mlua::Result<Option<Vec<String>>> {
+    let keys: Vec<String> = match spec.get::<mlua::Value>("key")? {
+        mlua::Value::Nil => return Ok(None),
+        mlua::Value::String(s) => vec![s.to_str()?.to_string()],
+        mlua::Value::Table(t) => t.sequence_values::<String>().collect::<mlua::Result<_>>()?,
+        other => {
+            return Err(mlua::Error::external(format!(
+                "{what}: spec.key must be a key string or a list of them, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    if keys.is_empty() {
+        return Err(mlua::Error::external(format!("{what}: spec.key is empty")));
+    }
+    for key in &keys {
+        if parse_key_binding(key).is_none() {
+            return Err(mlua::Error::external(format!(
+                "{what}: can't parse key {key:?} (use \"x\", \"C-x\", \"Left\", …)"
+            )));
+        }
+    }
+    Ok(Some(keys))
+}
+
+/// Read `spec.id`, the name `ttymap.keymap.set` / `del` rebinds the
+/// key by. It may not shadow a built-in action or another live key.
+fn spec_id(spec: &Table, registry: &LuaRegistryHandle, what: &str) -> mlua::Result<Option<String>> {
+    let Some(id) = spec.get::<Option<String>>("id")? else {
+        return Ok(None);
+    };
+    if id.is_empty() {
+        return Err(mlua::Error::external(format!("{what}: spec.id is empty")));
+    }
+    if UserCommand::from_config_name(&id).is_some() {
+        return Err(mlua::Error::external(format!(
+            "{what}: id {id:?} is a built-in action"
+        )));
+    }
+    if registry.borrow().has_key_id(&id) {
+        return Err(mlua::Error::external(format!(
+            "{what}: id {id:?} is already registered"
+        )));
+    }
+    Ok(Some(id))
+}
+
 fn install_register_palette_command(
     lua: &Lua,
     ttymap: &Table,
     registry: LuaRegistryHandle,
-    shared: Arc<LuaHostShared>,
 ) -> mlua::Result<()> {
+    const WHAT: &str = "ttymap.register_palette_command";
     ttymap.set(
         "register_palette_command",
         lua.create_function(
             move |lua, spec: Table| -> mlua::Result<RegistryRemoveHandle> {
                 let label: String = spec.get("label").map_err(|_| {
-                    mlua::Error::external("ttymap.register_palette_command: spec.label is required")
+                    mlua::Error::external(format!("{WHAT}: spec.label is required"))
                 })?;
-                let hint: String = spec.get("hint").unwrap_or_default();
                 let invoke: mlua::Function = spec.get("invoke").map_err(|_| {
-                    mlua::Error::external(
-                        "ttymap.register_palette_command: spec.invoke (a function) is required",
-                    )
+                    mlua::Error::external(format!("{WHAT}: spec.invoke (a function) is required"))
                 })?;
+                let keys = spec_keys(&spec, WHAT)?;
+                let id = spec_id(&spec, &registry, WHAT)?;
+                if keys.is_some() && id.is_none() {
+                    return Err(mlua::Error::external(format!(
+                        "{WHAT}: spec.key needs spec.id, the name ttymap.keymap.set rebinds it by"
+                    )));
+                }
                 let invoke_key = lua.create_registry_value(invoke)?;
-                let id = allocate_handle_id();
+                let handle = allocate_handle_id();
                 let factory = lua_callback_factory(lua, invoke_key, "palette");
 
-                // Surface to help cheatsheet IFF the entry has a
-                // hint (the keybind string). Palette-only entries
-                // don't go on the cheatsheet.
-                if !hint.is_empty() {
-                    shared.push_help_entry(HelpEntry {
-                        key: hint.clone(),
-                        label: label.clone(),
-                    });
+                let mut reg = registry.borrow_mut();
+                if let Some(id) = id {
+                    reg.add_key(
+                        handle,
+                        KeyEntry {
+                            id,
+                            label: label.clone(),
+                            keys: keys.unwrap_or_default(),
+                            spawn: factory.clone(),
+                        },
+                    );
                 }
-
-                registry.borrow_mut().add_palette_entry(
-                    id,
+                reg.add_palette_entry(
+                    handle,
                     PaletteEntry {
                         label,
-                        hint,
+                        hint: String::new(),
                         spawn: factory,
                     },
                 );
-                Ok(RegistryRemoveHandle::new(id, registry.clone()))
+                Ok(RegistryRemoveHandle::new(handle, registry.clone()))
             },
         )?,
     )
@@ -116,103 +165,77 @@ fn install_register_keybind(
     ttymap: &Table,
     registry: LuaRegistryHandle,
 ) -> mlua::Result<()> {
+    const WHAT: &str = "ttymap.register_keybind";
     ttymap.set(
         "register_keybind",
         lua.create_function(
-            move |lua,
-                  (key, callback): (String, mlua::Function)|
-                  -> mlua::Result<RegistryRemoveHandle> {
-                let Some(c) = key.chars().next() else {
-                    return Err(mlua::Error::external(
-                        "ttymap.register_keybind: key must be a non-empty string",
-                    ));
+            move |lua, spec: mlua::Value| -> mlua::Result<RegistryRemoveHandle> {
+                let mlua::Value::Table(spec) = spec else {
+                    return Err(mlua::Error::external(format!(
+                        "{WHAT} takes a spec {{ id, key, invoke }}, not (key, fn)"
+                    )));
                 };
-                let callback_key = lua.create_registry_value(callback)?;
-                let id = allocate_handle_id();
-                let factory = lua_callback_factory(lua, callback_key, "keybind");
+                let Some(id) = spec_id(&spec, &registry, WHAT)? else {
+                    return Err(mlua::Error::external(format!(
+                        "{WHAT}: spec.id is required"
+                    )));
+                };
+                let Some(keys) = spec_keys(&spec, WHAT)? else {
+                    return Err(mlua::Error::external(format!(
+                        "{WHAT}: spec.key is required"
+                    )));
+                };
+                let invoke: mlua::Function = spec.get("invoke").map_err(|_| {
+                    mlua::Error::external(format!("{WHAT}: spec.invoke (a function) is required"))
+                })?;
+                let label: String = spec.get::<Option<String>>("label")?.unwrap_or_default();
+                let invoke_key = lua.create_registry_value(invoke)?;
+                let handle = allocate_handle_id();
+                let factory = lua_callback_factory(lua, invoke_key, "keybind");
 
-                registry.borrow_mut().add_activation(
-                    id,
-                    Activation {
-                        code: KeyCode::Char(c),
-                        modifiers: KeyModifiers::NONE,
+                registry.borrow_mut().add_key(
+                    handle,
+                    KeyEntry {
+                        id,
+                        label,
+                        keys,
                         spawn: factory,
                     },
                 );
-                Ok(RegistryRemoveHandle::new(id, registry.clone()))
+                Ok(RegistryRemoveHandle::new(handle, registry.clone()))
             },
         )?,
     )
 }
 
-/// Intern an event name to a `&'static str`. The bus's bucket key
-/// is `&'static str` (cheap copy + comparison), but Lua hands us a
-/// `String` per call. Naively `Box::leak`ing on every call would
-/// leak unbounded memory if the same name is registered many times
-/// (a plugin churning `on_event(name, fn)` / `:remove()` cycles).
-/// The interner ensures **one leak per distinct name** for the
-/// program lifetime; repeat calls reuse the existing static.
-///
-/// The Lua VM runs only on the main thread, so the interner is
-/// `thread_local` — no lock needed.
-fn intern_event_name(name: &str) -> &'static str {
-    thread_local! {
-        static INTERNED: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
-    }
-    INTERNED.with_borrow_mut(|set| {
-        if let Some(&existing) = set.get(name) {
-            return existing;
-        }
-        let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
-        set.insert(leaked);
-        leaked
-    })
-}
-
 /// `ttymap.on_event(name, fn) -> EventHandle` — generic pub/sub
-/// subscription. Routes by name:
-///
-/// - `"tick"` goes to the [`TickRegistry`] (per-frame callback with
-///   a `map` arg) — same path as `ttymap.api.frame.on_tick(fn)`.
-/// - everything else subscribes against the [`EventBus`], with the
-///   Lua callback wrapped in a Rust closure that captures the
-///   `mlua::Lua` + `RegistryKey` and converts the [`Event`] payload
-///   to the typed Lua arg the plugin expects (today: `notify` →
-///   `{ message, level }`).
+/// subscription against the [`EventBus`]. `name` must be one of
+/// [`Event::NAMES`]; anything else (a typo, or `"tick"`, which is
+/// `ttymap.api.frame.on_tick`) is an error. The Lua callback is
+/// wrapped in a Rust closure that captures the `mlua::Lua` +
+/// `RegistryKey` and converts the [`Event`] payload to the typed Lua
+/// arg the plugin expects (today: `notify` → `{ message, level }`).
 ///
 /// Returns a handle whose `:remove()` drops the exact subscriber
 /// from the registry it landed in.
-fn install_on_event(
-    lua: &Lua,
-    ttymap: &Table,
-    bus: Rc<EventBus>,
-    ticks: Rc<TickRegistry>,
-) -> mlua::Result<()> {
+fn install_on_event(lua: &Lua, ttymap: &Table, bus: Rc<EventBus>) -> mlua::Result<()> {
     ttymap.set(
         "on_event",
         lua.create_function(
             move |lua,
                   (event_name, callback): (String, mlua::Function)|
                   -> mlua::Result<EventHandle> {
-                if event_name.is_empty() {
-                    return Err(mlua::Error::external(
-                        "ttymap.on_event: event name must be a non-empty string",
-                    ));
-                }
-
-                if event_name == "tick" {
-                    // `tick` payload is a per-frame `map` table built
-                    // in `TickRegistry::dispatch` — can't ride the
-                    // typed-Event bus.
-                    let key = lua.create_registry_value(callback)?;
-                    let id = ticks.subscribe(lua.clone(), key);
-                    let ticks_for_remove = Rc::clone(&ticks);
-                    return Ok(EventHandle::new(Rc::new(move || {
-                        ticks_for_remove.remove(id);
-                    })));
-                }
-
-                let interned = intern_event_name(&event_name);
+                let Some(&interned) = Event::NAMES.iter().find(|n| **n == event_name) else {
+                    let hint = if event_name == "tick" {
+                        "; per-frame callbacks use ttymap.api.frame.on_tick"
+                    } else {
+                        ""
+                    };
+                    return Err(mlua::Error::external(format!(
+                        "ttymap.on_event: unknown event {event_name:?} (known: {}){hint}",
+                        Event::NAMES.join(", ")
+                    )));
+                };
                 let key = Rc::new(lua.create_registry_value(callback)?);
                 let lua_for_closure = lua.clone();
                 let key_for_closure = Rc::clone(&key);

@@ -83,7 +83,7 @@ pub enum UserCommand {
     #[serde(skip)]
     Resize(u16, u16),
     /// Show / hide every window.
-    ToggleSidebar,
+    ToggleWindows,
     /// Toggle tile-rendered text labels (place names, road names,
     /// …) on the render thread. Geometry features keep rendering.
     /// Plugin-driven — `ttymap.map:set_labels_visible(b)` is the
@@ -107,20 +107,32 @@ pub enum UserCommand {
 }
 
 impl UserCommand {
-    /// Resolve a `[keymap]` config name (e.g. `"quit"`, `"pan_up"`)
+    /// Resolve a `ttymap.keymap.set` action name (e.g. `"quit"`, `"pan_up"`)
     /// to the matching command. Top-level commands like [`Self::Quit`]
     /// are matched directly; everything else falls through to
     /// [`MapAction::from_config_name`] wrapped as [`Self::Map`].
     pub fn from_config_name(name: &str) -> Option<UserCommand> {
         match name {
             "quit" => Some(UserCommand::Quit),
-            "toggle_sidebar" => Some(UserCommand::ToggleSidebar),
+            "toggle_windows" => Some(UserCommand::ToggleWindows),
             "restart_engine" => Some(UserCommand::RestartEngine),
             _ => MapAction::from_config_name(name).map(UserCommand::Map),
         }
     }
 
-    /// `(config_name, label)` pairs for every command the help plugin
+    /// The `ttymap.keymap` name of a bindable command, the inverse of
+    /// [`Self::from_config_name`].
+    pub fn config_name(&self) -> Option<&'static str> {
+        match self {
+            UserCommand::Quit => Some("quit"),
+            UserCommand::ToggleWindows => Some("toggle_windows"),
+            UserCommand::RestartEngine => Some("restart_engine"),
+            UserCommand::Map(a) => Some(a.config_name()),
+            _ => None,
+        }
+    }
+
+    /// `(command, label)` pairs for every command the help plugin
     /// surfaces. Each entry's `keymap.keys_for(cmd)` is queried
     /// upstream to produce the final help text.
     pub fn listed_with_labels() -> Vec<(UserCommand, &'static str)> {
@@ -129,7 +141,7 @@ impl UserCommand {
             .map(|a| (UserCommand::Map(a.clone()), a.label()))
             .collect();
         out.push((UserCommand::Quit, "Quit"));
-        out.push((UserCommand::ToggleSidebar, "Toggle windows"));
+        out.push((UserCommand::ToggleWindows, "Toggle windows"));
         out.push((UserCommand::RestartEngine, "Restart engine"));
         out
     }

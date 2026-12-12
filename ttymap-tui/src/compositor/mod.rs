@@ -10,8 +10,8 @@
 //!
 //! World-space map overlays (wiki markers etc.) are *not* a
 //! `Component` concern. Every Lua plugin's per-frame map paint runs
-//! through [`crate::lua::tick::dispatch_tick`] (called from
-//! [`crate::app::ui::draw`]) which hands the plugin a [`MapApi`] it
+//! through `ttymap_lua::LuaHandle::tick` (called from
+//! `ttymap_app::app::ui::draw`) which hands the plugin a `MapApi` it
 //! draws into directly — tying map-side rendering to plugin
 //! lifetime is plugin-side policy (a captured `OpsCloseHandle` that's
 //! nil while closed), not a framework hook.
@@ -94,7 +94,7 @@ pub struct CardId(u64);
 impl CardId {
     /// Allocate a fresh `CardId`. Single atomic increment; the
     /// counter is process-global so any caller (compositor's own
-    /// `push`, Lua bridge's `api.card.open`) gets a unique id without
+    /// `push`, Lua bridge's `api.window.open`) gets a unique id without
     /// coordination.
     pub fn next() -> Self {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -153,7 +153,7 @@ impl Compositor {
     }
 
     /// Push a component with a caller-supplied id. Used by external
-    /// sources (Lua `api.card.open`) that need to reserve the id at
+    /// sources (Lua `api.window.open`) that need to reserve the id at
     /// the call site so they can return a handle whose close path
     /// targets this specific component.
     pub fn push_with_id(&mut self, id: CardId, c: Box<dyn Component>) {
@@ -315,21 +315,14 @@ impl Compositor {
         self.focused_idx == 0
     }
 
-    /// The label the base layer lists for `key`, if any.
-    pub fn base_hint(&self, key: &str) -> Option<&'static str> {
-        let (_, base) = self.stack.first()?;
-        let hints = base.footer_hints();
-        hints.iter().find(|(k, _)| *k == key).map(|(_, l)| *l)
-    }
-
     /// Name and keys of the focused window: empty on the map, `None`
     /// while the palette has focus.
-    pub fn focused_window(&self) -> Option<(&'static str, Vec<(&'static str, &'static str)>)> {
+    pub fn focused_window(&self) -> Option<(&'static str, Vec<(String, String)>)> {
         if self.is_base_focused() {
             return Some(("", Vec::new()));
         }
         let (_, c) = &self.stack[self.focused_idx];
-        (c.placement() == Placement::Window).then(|| (c.name(), c.footer_hints()))
+        (c.placement() == Placement::Window).then(|| (c.name(), c.keys()))
     }
 
     /// Rotate `focused_idx` through all components (including the
@@ -373,24 +366,19 @@ mod tests {
     use crate::theme::ThemeId;
 
     /// Minimal test component that identifies itself via
-    /// `footer_hints`. Distinct string parameters are just labels.
+    /// `name`. Distinct string parameters are just labels.
     struct TagComponent(&'static str);
 
     impl Component for TagComponent {
         fn handle_key(&mut self, _: KeyEvent, _: &mut Window) {}
         fn render(&self, _: &mut window::RenderWindow) {}
-        fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-            vec![(self.0, "")]
+        fn name(&self) -> &'static str {
+            self.0
         }
     }
 
     fn focused_tag(c: &Compositor) -> &'static str {
-        c.stack[c.focused_idx]
-            .1
-            .footer_hints()
-            .first()
-            .map(|(k, _)| *k)
-            .unwrap_or("<empty>")
+        c.stack[c.focused_idx].1.name()
     }
 
     fn make_with(tags: &[&'static str]) -> Compositor {
@@ -470,8 +458,8 @@ mod tests {
             }
         }
         fn render(&self, _: &mut window::RenderWindow) {}
-        fn footer_hints(&self) -> Vec<(&'static str, &'static str)> {
-            vec![(self.label, "")]
+        fn name(&self) -> &'static str {
+            self.label
         }
     }
 
@@ -549,7 +537,7 @@ mod tests {
         struct SwallowsAll;
         impl Component for SwallowsAll {
             fn handle_key(&mut self, _: KeyEvent, win: &mut Window) {
-                win.emit(UserCommand::ToggleSidebar);
+                win.emit(UserCommand::ToggleWindows);
             }
             fn render(&self, _: &mut window::RenderWindow) {}
         }
