@@ -147,7 +147,7 @@ impl RenderPipeline {
                     continue;
                 }
                 let tx = (cx + dx).rem_euclid(grid);
-                self.tile_cache.get_tile(z, tx, ty);
+                self.tile_cache.request_tile(z, tx, ty);
             }
         }
 
@@ -167,7 +167,7 @@ impl RenderPipeline {
                             continue;
                         }
                         let tx = (bx + dx).rem_euclid(child_grid);
-                        self.tile_cache.get_tile(child_z, tx, ty);
+                        self.tile_cache.request_tile(child_z, tx, ty);
                     }
                 }
             }
@@ -186,7 +186,7 @@ impl RenderPipeline {
                     continue;
                 }
                 if seen.insert((px, py)) {
-                    self.tile_cache.get_tile(parent_z, px, py);
+                    self.tile_cache.request_tile(parent_z, px, py);
                 }
             }
         }
@@ -251,6 +251,11 @@ impl RenderPipeline {
         if visible.iter().any(|v| v.z <= maritime::MAX_Z) {
             self.tile_cache.request_maritime();
         }
+        let keys: Vec<TileKey> = visible
+            .iter()
+            .map(|v| TileKey::new(v.z, v.x, v.y))
+            .collect();
+        self.tile_cache.load_tiles(&keys);
 
         for vis in visible {
             let key = TileKey::new(vis.z, vis.x, vis.y);
