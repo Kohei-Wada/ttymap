@@ -4,11 +4,13 @@ mod schema;
 pub use schema::Schema;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use filter::Filter;
 
-use crate::map::tile::PropertyValue;
+use crate::map::tile::{Feature, PropertyValue};
 
 use crate::theme::{ColorOverrides, ColorPalette, ThemeId};
 
@@ -33,10 +35,19 @@ pub struct StyleRule {
     pub label_priority: u8,
 }
 
+/// Index of a rule in the [`Styler`] that resolved it; meaningless for
+/// any other styler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuleId(u16);
+
 pub struct Styler {
+    /// Unique per instance, so a [`StyleMemo`] can tell when the rules
+    /// it remembers came from another styler.
+    id: u64,
     theme: ThemeId,
     schema: Schema,
-    pub(crate) rules_by_layer: HashMap<String, Vec<StyleRule>>,
+    rules: Vec<StyleRule>,
+    pub(crate) rules_by_layer: HashMap<String, Vec<RuleId>>,
     pub background_color: Option<u8>,
     palette: ColorPalette,
 }
@@ -56,17 +67,21 @@ impl Styler {
             Schema::OpenMapTiles => schema::openmaptiles::rules(&palette),
         };
 
-        let mut rules_by_layer: HashMap<String, Vec<StyleRule>> = HashMap::new();
-        for rule in rules {
+        let mut rules_by_layer: HashMap<String, Vec<RuleId>> = HashMap::new();
+        for (i, rule) in rules.iter().enumerate() {
+            let id = RuleId(u16::try_from(i).expect("fewer than 65536 style rules"));
             rules_by_layer
                 .entry(rule.source_layer.clone())
                 .or_default()
-                .push(rule);
+                .push(id);
         }
 
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Styler {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             theme,
             schema,
+            rules,
             rules_by_layer,
             background_color: Some(palette.background),
             palette,
@@ -102,10 +117,80 @@ impl Styler {
         layer: &str,
         properties: &HashMap<Arc<str>, PropertyValue>,
     ) -> Option<&StyleRule> {
+        self.resolve(layer, properties).map(|id| self.rule(id))
+    }
+
+    /// The first rule of `layer` whose filter matches `properties`.
+    pub fn resolve(
+        &self,
+        layer: &str,
+        properties: &HashMap<Arc<str>, PropertyValue>,
+    ) -> Option<RuleId> {
         self.rules_by_layer
             .get(layer)?
             .iter()
-            .find(|rule| rule.filter.eval(properties))
+            .copied()
+            .find(|id| self.rule(*id).filter.eval(properties))
+    }
+
+    /// The rule behind an id this styler resolved.
+    pub fn rule(&self, id: RuleId) -> &StyleRule {
+        &self.rules[usize::from(id.0)]
+    }
+}
+
+/// Rules resolved for one tile's features, so a feature is matched
+/// against the styler once rather than on every frame. Keyed by the
+/// feature's property map, which the tile owns and keeps at a fixed
+/// address for as long as the memo lives beside it. Cleared when asked
+/// for another styler's rules.
+#[derive(Default)]
+pub struct StyleMemo(Mutex<MemoState>);
+
+#[derive(Default)]
+struct MemoState {
+    styler: Option<u64>,
+    rules: HashMap<usize, Option<RuleId>, BuildHasherDefault<AddrHasher>>,
+}
+
+impl StyleMemo {
+    /// Resolve each of `features` against `styler`. The features must
+    /// belong to the tile this memo sits in.
+    pub fn resolve(&self, styler: &Styler, features: &[Feature]) -> Vec<Option<RuleId>> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state.styler != Some(styler.id) {
+            state.rules.clear();
+            state.styler = Some(styler.id);
+        }
+        features
+            .iter()
+            .map(|f| {
+                *state
+                    .rules
+                    .entry(Arc::as_ptr(&f.properties) as usize)
+                    .or_insert_with(|| styler.resolve(&f.layer_name, &f.properties))
+            })
+            .collect()
+    }
+}
+
+/// Hashes a heap address: one multiply instead of SipHash.
+#[derive(Default)]
+struct AddrHasher(u64);
+
+impl Hasher for AddrHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ u64::from(*b)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.0 = (n as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     }
 }
 
@@ -364,10 +449,10 @@ mod tests {
         for theme in [ThemeId::Dark, ThemeId::Bright] {
             let styler = Styler::with_colors(theme, &colors, Schema::OpenMapTiles);
             assert_eq!(styler.background_color, Some(100));
-            assert_eq!(styler.rules_by_layer["water"][0].color, 101);
+            assert_eq!(styler.rule(styler.rules_by_layer["water"][0]).color, 101);
             assert_eq!(*styler.palette(), colors.palette(theme));
             assert_eq!(
-                styler.rules_by_layer["building"][0].color,
+                styler.rule(styler.rules_by_layer["building"][0]).color,
                 theme.palette().building
             );
         }
@@ -450,5 +535,48 @@ mod tests {
         ]);
         let rule = styler.get_style_for("boundary", &p).unwrap();
         assert_eq!(rule.min_zoom, Some(4.0));
+    }
+
+    fn sample_tile() -> crate::map::tile::decode::DecodedTile {
+        crate::map::tile::decode::decode(include_bytes!("../../../benches/fixtures/z14.pbf"))
+    }
+
+    #[test]
+    fn memo_matches_resolving_each_time() {
+        let tile = sample_tile();
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        for layer in tile.layers.values() {
+            let features: Vec<Feature> = layer.tree.iter().cloned().collect();
+            let want: Vec<_> = features
+                .iter()
+                .map(|f| styler.resolve(&f.layer_name, &f.properties))
+                .collect();
+            assert_eq!(tile.styles.resolve(&styler, &features), want);
+            assert_eq!(
+                tile.styles.resolve(&styler, &features),
+                want,
+                "from the memo"
+            );
+        }
+        let remembered = tile.styles.0.lock().unwrap().rules.len();
+        let total: usize = tile.layers.values().map(|l| l.tree.size()).sum();
+        assert_eq!(remembered, total);
+    }
+
+    #[test]
+    fn memo_forgets_rules_of_a_replaced_styler() {
+        let tile = sample_tile();
+        let features: Vec<Feature> = tile.layers["water"].tree.iter().cloned().collect();
+        let dark = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        tile.styles.resolve(&dark, &features);
+
+        let mut colors = ColorOverrides::default();
+        colors.set("water", 101);
+        let recolored = Styler::with_colors(ThemeId::Dark, &colors, Schema::OpenMapTiles);
+        let rules = tile.styles.resolve(&recolored, &features[..1]);
+        let state = tile.styles.0.lock().unwrap();
+        assert_eq!(state.styler, Some(recolored.id));
+        assert_eq!(state.rules.len(), 1);
+        assert_eq!(recolored.rule(rules[0].unwrap()).color, 101);
     }
 }
