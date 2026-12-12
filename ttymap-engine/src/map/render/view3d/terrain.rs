@@ -36,6 +36,16 @@ const DOTS: [(u8, u8); 3] = [(77, 3), (128, 2), (166, 1)];
 /// Land cover cells across a tile.
 const COVER: usize = 64;
 
+/// Earth's radius in metres, bent by refraction (k = 0.13) as the eye
+/// sees it, for the drop of far terrain below the horizon.
+const EARTH_R: f32 = 6_371_000.0 / (1.0 - 0.13);
+/// Share of braille cells that keep their dots on far terrain where it
+/// starts and at the horizon.
+const FAR_DOTS: (f32, f32) = (0.8, 0.25);
+/// Share of the way to the horizon past which far terrain gets no
+/// outline, so its cut edge does not draw a false skyline.
+const FAR_OUTLINE: f32 = 0.85;
+
 /// Relief in sight, in metres, from which the dots start to show and at
 /// which all of them do, with the camera close (buildings stand) and far.
 const RELIEF_CLOSE: (f32, f32) = (900.0, 1800.0);
@@ -110,11 +120,15 @@ impl Grid {
 }
 
 /// The grid for one tile, or `None` while a DEM tile it needs is on its
-/// way. `center` (tile units at `key.z`) orders the fetches.
-pub(crate) fn grid(key: &TileKey, dem: &mut DemCache, center: (f64, f64)) -> Option<Grid> {
+/// way. `center` (tile units at zoom `cz`) orders the fetches by distance,
+/// so near terrain comes before the coarser far terrain.
+pub(crate) fn grid(key: &TileKey, dem: &mut DemCache, center: (f64, f64), cz: u32) -> Option<Grid> {
     let shift = (TILE / N).trailing_zeros();
     let zd = key.z.saturating_sub(shift).min(15);
     let s = f64::from(1u32 << (key.z - zd));
+    // A DEM tile across, in tiles at `cz`.
+    let unit = (f64::from(cz) - f64::from(zd)).exp2();
+    let center = (center.0 / unit, center.1 / unit);
     let px = TILE as f64 / s;
     let world = (1i64 << zd) * TILE as i64;
     let mut tiles: HashMap<(i64, i64), Option<Arc<DemTile>>> = HashMap::new();
@@ -125,8 +139,8 @@ pub(crate) fn grid(key: &TileKey, dem: &mut DemCache, center: (f64, f64)) -> Opt
         let (tx, ty) = (gx / TILE as i64, gy / TILE as i64);
         let t = tiles.entry((tx, ty)).or_insert_with(|| {
             let k = TileKey::new(zd, tx as i32, ty as i32);
-            let d = (tx as f64 - center.0 / s).powi(2) + (ty as f64 - center.1 / s).powi(2);
-            match dem.lookup(&k, d) {
+            let d = (tx as f64 - center.0).powi(2) + (ty as f64 - center.1).powi(2);
+            match dem.lookup(&k, d * unit * unit) {
                 Lookup::Ready(t) => Some(t),
                 Lookup::Missing => None,
                 Lookup::Pending => {
@@ -295,10 +309,77 @@ pub(super) fn dots(shade: u8, metres: u16) -> u8 {
     }
 }
 
-/// The ridge outline as `(jump, min_len)` for a quiet factor, or `None`
-/// when only a hint of terrain is left.
-pub(super) fn ridges(quiet: f32) -> Option<(f32, usize)> {
-    (quiet >= 0.5).then(|| (RIDGE, (RIDGE_MIN_LEN as f32 / quiet).round() as usize))
+/// Which depth jumps get an outline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Ridges {
+    /// Inverse-depth jump an outline needs.
+    pub(super) jump: f32,
+    /// Outlines of fewer connected dots are dropped.
+    pub(super) min_len: usize,
+    /// So are outlines spanning less elevation, in metres.
+    pub(super) relief: f32,
+}
+
+/// The ridge outline on far terrain: there at any quiet factor, since a
+/// city's quiet holds only for what is close. A plain's or the sea's
+/// horizon spans little elevation and gets none.
+pub(super) const FAR_RIDGES: Ridges = Ridges {
+    jump: 0.06,
+    min_len: RIDGE_MIN_LEN,
+    relief: 200.0,
+};
+
+/// The ridge outline for a quiet factor, or `None` when only a hint of
+/// terrain is left.
+pub(super) fn ridges(quiet: f32) -> Option<Ridges> {
+    (quiet >= 0.5).then(|| Ridges {
+        jump: RIDGE,
+        min_len: (RIDGE_MIN_LEN as f32 / quiet).round() as usize,
+        relief: 0.0,
+    })
+}
+
+/// How the ground past the near tiles drops with the earth's curve:
+/// nothing up to `from` metres from the camera's foot, `back` metres
+/// behind the map center on the turned ground, then more and more.
+#[derive(Clone, Copy)]
+pub(super) struct Bend {
+    pub(super) back: f32,
+    pub(super) from: f32,
+}
+
+impl Bend {
+    /// Metres the ground at a turned point lies below a flat earth.
+    pub(super) fn drop(&self, x: f32, y: f32) -> f32 {
+        let d = x.hypot(y + self.back).max(self.from);
+        (d * d - self.from * self.from) / (2.0 * EARTH_R)
+    }
+}
+
+/// Far terrain on screen: where it starts and the horizon, as inverse
+/// depths.
+#[derive(Clone, Copy)]
+pub(super) struct Far {
+    pub(super) seam: f32,
+    pub(super) horizon: f32,
+}
+
+impl Far {
+    /// Share of braille cells that keep their dots at inverse depth `g`,
+    /// fading toward the horizon; `None` on near ground.
+    pub(super) fn dots(&self, g: f32) -> Option<f32> {
+        if g >= self.seam {
+            return None;
+        }
+        let t =
+            ((1.0 / g - 1.0 / self.seam) / (1.0 / self.horizon - 1.0 / self.seam)).clamp(0.0, 1.0);
+        Some(FAR_DOTS.0 + (FAR_DOTS.1 - FAR_DOTS.0) * t)
+    }
+
+    /// Whether far terrain at inverse depth `g` may get an outline.
+    pub(super) fn outlined(&self, g: f32) -> bool {
+        g * FAR_OUTLINE > self.horizon
+    }
 }
 
 /// A projected point: screen x, y and inverse depth; `None` past the near plane.
@@ -321,7 +402,10 @@ pub(super) struct Corner {
 }
 
 /// Rasterize one tile's grid into the layers' terrain buffers; a tile
-/// without its grid yet lies flat at the pivot.
+/// without its grid yet lies flat at the pivot. Far terrain (`bend`)
+/// drops with the earth's curve and hangs a skirt from its edges, so
+/// the cracks toward coarser or finer neighbours stay shut.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn mesh(
     cam: &Camera,
     place: Placement,
@@ -330,14 +414,15 @@ pub(super) fn mesh(
     cover: Option<&Cover>,
     layers: &mut super::layers::Layers,
     pts: &mut Vec<Option<(f32, f32, f32)>>,
+    bend: Option<Bend>,
 ) {
     let w = N + 1;
     pts.clear();
     for j in 0..w {
         for i in 0..w {
             let p = [i as f32 / N as f32, j as f32 / N as f32];
-            let z = g.map_or(0.0, |g| g.h[j * w + i] - pivot);
             let [x, y] = place.ground(cam, p);
+            let z = g.map_or(0.0, |g| g.h[j * w + i] - pivot) - bend.map_or(0.0, |b| b.drop(x, y));
             pts.push(project(cam, x, y, z));
         }
     }
@@ -377,6 +462,58 @@ pub(super) fn mesh(
             );
             layers.tri([ca, cb, cc], shade, cover);
             layers.tri([cb, cd, cc], shade, cover);
+        }
+    }
+    if let Some(bend) = bend {
+        skirt(cam, place, g, pivot, layers, pts, bend);
+    }
+}
+
+/// Walls hanging one cell deep from the edges of a far tile.
+fn skirt(
+    cam: &Camera,
+    place: Placement,
+    g: Option<&Grid>,
+    pivot: f32,
+    layers: &mut super::layers::Layers,
+    pts: &[Option<(f32, f32, f32)>],
+    bend: Bend,
+) {
+    let w = N + 1;
+    let deep = place.scale / N as f32;
+    let metres = |k: usize| g.map_or(pivot.max(0.0), |g| g.h[k]);
+    let foot = |i: usize, j: usize| {
+        let k = j * w + i;
+        let uv = [i as f32 / N as f32, j as f32 / N as f32];
+        let [x, y] = place.ground(cam, uv);
+        let z = metres(k) - pivot - bend.drop(x, y) - deep;
+        let p = project(cam, x, y, z)?;
+        Some(Corner {
+            p,
+            metres: metres(k),
+            uv,
+        })
+    };
+    let top = |i: usize, j: usize| {
+        let k = j * w + i;
+        pts[k].map(|p| Corner {
+            p,
+            metres: metres(k),
+            uv: [i as f32 / N as f32, j as f32 / N as f32],
+        })
+    };
+    let edges: [&dyn Fn(usize) -> (usize, usize); 4] =
+        [&|s| (s, 0), &|s| (s, N), &|s| (0, s), &|s| (N, s)];
+    for at in edges {
+        for s in 0..N {
+            let ((i0, j0), (i1, j1)) = (at(s), at(s + 1));
+            let (Some(a), Some(b), Some(c), Some(d)) =
+                (top(i0, j0), top(i1, j1), foot(i0, j0), foot(i1, j1))
+            else {
+                continue;
+            };
+            layers.tri([a, b, c], FLAT, None);
+            layers.tri([b, d, c], FLAT, None);
         }
     }
 }
@@ -510,6 +647,36 @@ mod tests {
     }
 
     #[test]
+    fn far_ground_drops_with_the_earths_curve() {
+        let b = Bend {
+            back: 1000.0,
+            from: 20_000.0,
+        };
+        assert_eq!(b.drop(0.0, 10_000.0), 0.0);
+        // 100 km ahead of the foot: about 0.68 km down, less what is
+        // already in from the seam.
+        let d = b.drop(0.0, 99_000.0);
+        let want = (100_000.0_f32.powi(2) - 20_000.0_f32.powi(2)) / (2.0 * EARTH_R);
+        assert!((d - want).abs() < 1.0 && (600.0..700.0).contains(&d), "{d}");
+        assert!(b.drop(30_000.0, 0.0) > 0.0);
+    }
+
+    #[test]
+    fn far_dots_fade_toward_the_horizon() {
+        let f = Far {
+            seam: 1.0 / 10_000.0,
+            horizon: 1.0 / 150_000.0,
+        };
+        assert_eq!(f.dots(1.0 / 5_000.0), None, "near ground keeps its own");
+        let at = |m: f32| f.dots(1.0 / m).expect("far");
+        assert!((at(10_001.0) - FAR_DOTS.0).abs() < 1e-3);
+        assert!(at(50_000.0) > at(100_000.0));
+        assert!((at(150_000.0) - FAR_DOTS.1).abs() < 1e-3);
+        assert!(f.outlined(1.0 / 100_000.0));
+        assert!(!f.outlined(1.0 / 140_000.0), "no outline at the cut edge");
+    }
+
+    #[test]
     fn slopes_away_from_the_light_get_more_dots() {
         assert_eq!(dots(FLAT, 500), 0);
         assert_eq!(dots(FLAT, 3600), 1, "lit snow still shows");
@@ -519,9 +686,13 @@ mod tests {
 
     #[test]
     fn ridges_need_a_loud_terrain_and_get_longer_as_it_quiets() {
-        assert_eq!(ridges(1.0), Some((RIDGE, RIDGE_MIN_LEN)));
+        let full = ridges(1.0).expect("ridges");
+        assert_eq!(
+            (full.jump, full.min_len, full.relief),
+            (RIDGE, RIDGE_MIN_LEN, 0.0)
+        );
         assert_eq!(ridges(0.3), None);
-        assert!(ridges(0.6).expect("ridges").1 > RIDGE_MIN_LEN);
+        assert!(ridges(0.6).expect("ridges").min_len > RIDGE_MIN_LEN);
     }
 
     #[test]

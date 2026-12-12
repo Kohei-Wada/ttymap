@@ -1,8 +1,11 @@
 //! A perspective camera circling the map center, and which tiles it sees.
 
+use std::collections::HashSet;
+
 use super::scene::Bounds;
 use crate::geo;
 use crate::map::camera::{LOW_DIST, stand_back};
+use crate::map::tile::TileKey;
 use crate::map::{View3d, Viewport};
 
 const FOV_DEG: f64 = 45.0;
@@ -13,6 +16,15 @@ const FAR: f32 = 3.6;
 /// Taller than anything: how far above the ground to look for roofs.
 const SKYLINE_M: f32 = 650.0;
 const MAX_TILES: usize = 24;
+/// Far terrain tiles stand at least this many of their own widths from
+/// the camera, so each draws at about the same size on screen.
+const FAR_LOD: f64 = 3.0;
+/// Most far terrain tiles a frame.
+pub(super) const FAR_TILES: usize = 96;
+/// Coarsest far terrain, in zooms below the near tiles.
+const FAR_LEVELS: u32 = 8;
+/// Lowest far terrain zoom; its DEM is read 3 zooms lower.
+const FAR_MIN_ZOOM: u32 = 3;
 /// Screen row of the map center, as a fraction of the height, when the
 /// camera stands back farthest.
 const LOW_ROW: f64 = 0.75;
@@ -202,8 +214,11 @@ pub(super) fn visible(
                 north: ((cy - f64::from(ty)) * tile_m) as f32,
                 scale: tile_m as f32,
             };
-            let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-            if corner_test(cam, &corners.map(|c| place.ground(cam, c))) {
+            if corner_test(
+                cam,
+                &CORNERS.map(|c| place.ground(cam, c)),
+                cam.dist * cam.far,
+            ) {
                 let d = (f64::from(tx) + 0.5 - cx).hypot(f64::from(ty) + 0.5 - cy);
                 tiles.push((d, tx, ty, place));
             }
@@ -214,14 +229,16 @@ pub(super) fn visible(
     tiles.into_iter().map(|(_, x, y, p)| (x, y, p)).collect()
 }
 
-/// Whether a ground quad reaches into the view, allowing for a skyline.
-fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4]) -> bool {
+const CORNERS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+
+/// Whether a ground quad nearer than `far` metres of depth reaches into
+/// the view, allowing for a skyline.
+fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32) -> bool {
     let side = cam.w / 2.0 / cam.f;
     let up = cam.cy / cam.f;
     let down = (cam.h - cam.cy) / cam.f;
     let d = |c: &[f32; 2]| cam.depth(c[1], 0.0);
     let near = cam.dist * NEAR;
-    let far = cam.dist * cam.far;
     let skyline = (SKYLINE_M + cam.zhi) * (cam.cos_p + cam.sin_p * up);
     let outside = [
         corners.iter().all(|c| d(c) < near),
@@ -236,6 +253,74 @@ fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4]) -> bool {
             .all(|c| c[1] * cam.sin_p + skyline < -d(c) * down),
     ];
     !outside.contains(&true)
+}
+
+/// Terrain tiles past the `near` ones (unwrapped `(tx, ty)` at zoom `z`)
+/// out to `horizon` metres from the camera: a tile is split while it is
+/// nearer than `FAR_LOD` of its widths or holds a near tile, so tiles
+/// get coarser with distance. Nearest first, at most `FAR_TILES`; each
+/// with its distance from the camera in metres.
+pub(super) fn far_tiles(
+    cam: &Camera,
+    cx: f64,
+    cy: f64,
+    z: u32,
+    tile_m: f64,
+    near: &[(i32, i32)],
+    horizon: f32,
+) -> Vec<(TileKey, Placement, f32)> {
+    let zr = z.saturating_sub(FAR_LEVELS).max(FAR_MIN_ZOOM);
+    if zr > z || !(cx.is_finite() && cy.is_finite()) {
+        return Vec::new();
+    }
+    let mut holds = HashSet::new();
+    for &(x, y) in near {
+        for zt in zr..=z {
+            let s = 1 << (z - zt);
+            holds.insert((zt, x.div_euclid(s), y.div_euclid(s)));
+        }
+    }
+    let back = cam.dist * cam.cos_p;
+    let foot = [-back * cam.sin_h, -back * cam.cos_h];
+    let up = cam.dist * cam.sin_p;
+    let mut out = Vec::new();
+    let mut stack = Vec::new();
+    let s = f64::from(1u32 << (z - zr));
+    let reach = (f64::from(horizon) / (tile_m * s)).ceil().min(64.0) as i32 + 1;
+    let (bx, by) = ((cx / s).floor() as i32, (cy / s).floor() as i32);
+    let rows = geo::tile_grid_size(zr);
+    for ty in (by - reach..=by + reach).filter(|ty| (0..rows).contains(ty)) {
+        for tx in bx - reach..=bx + reach {
+            stack.push((zr, tx, ty));
+        }
+    }
+    while let Some((zt, x, y)) = stack.pop() {
+        let s = f64::from(1u32 << (z - zt));
+        let place = Placement {
+            east: ((f64::from(x) * s - cx) * tile_m) as f32,
+            north: ((cy - f64::from(y) * s) * tile_m) as f32,
+            scale: (s * tile_m) as f32,
+        };
+        let gap = |p: f32, lo: f32, hi: f32| (lo - p).max(p - hi).max(0.0);
+        let d = gap(foot[0], place.east, place.east + place.scale)
+            .hypot(gap(foot[1], place.north - place.scale, place.north))
+            .hypot(up);
+        if d > horizon || !corner_test(cam, &CORNERS.map(|c| place.ground(cam, c)), horizon) {
+            continue;
+        }
+        let holding = holds.contains(&(zt, x, y));
+        if zt < z && (holding || f64::from(d) < FAR_LOD * f64::from(place.scale)) {
+            for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                stack.push((zt + 1, 2 * x + i, 2 * y + j));
+            }
+        } else if !holding {
+            let key = TileKey::new(zt, x.rem_euclid(geo::tile_grid_size(zt)), y);
+            out.push((key, place, d));
+        }
+    }
+    out.sort_by(|a, b| a.2.total_cmp(&b.2));
+    out.truncate(FAR_TILES);
+    out
 }
 
 #[cfg(test)]
@@ -461,6 +546,104 @@ mod tests {
             r: 0.01,
         };
         assert!(!place.sees(&cam, behind, SKYLINE_M, cam.far));
+    }
+
+    /// The near tiles' zoom, the near tiles, and the far ones with their
+    /// distances.
+    type Sight = (u32, Vec<(i32, i32)>, Vec<(TileKey, f32)>);
+
+    /// Far tiles for a camera near the horizon, with the near tiles.
+    fn far(zoom: f64, heading: f64, horizon: f32) -> Sight {
+        let vp = viewport(35.69, zoom);
+        let (cam, z) = camera(35.69, zoom, heading, 14.0);
+        let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+        let tm = tile_meters(&vp, z);
+        let near: Vec<_> = visible(&cam, c.x, c.y, geo::tile_grid_size(z), tm)
+            .into_iter()
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        let tiles = far_tiles(&cam, c.x, c.y, z, tm, &near, horizon);
+        (z, near, tiles.into_iter().map(|(k, _, d)| (k, d)).collect())
+    }
+
+    /// Whether tile `a` lies inside tile `b` or is it.
+    fn within(a: &TileKey, b: &TileKey) -> bool {
+        a.z >= b.z && (a.x >> (a.z - b.z), a.y >> (a.z - b.z)) == (b.x, b.y)
+    }
+
+    #[test]
+    fn far_tiles_coarsen_with_distance() {
+        for zoom in [11.0, 12.5, 14.0, 16.0] {
+            for heading in [0.0, 100.0, 247.0] {
+                let (z, _, tiles) = far(zoom, heading, 150_000.0);
+                let at = format!("zoom {zoom} heading {heading}");
+                assert!(!tiles.is_empty(), "{at}");
+                assert!(tiles.len() <= FAR_TILES, "{at}: {}", tiles.len());
+                assert!(
+                    tiles.windows(2).all(|w| w[0].1 <= w[1].1),
+                    "{at}: nearest first"
+                );
+                let tm = geo::EARTH_CIRCUMFERENCE_M * 35.69_f64.to_radians().cos();
+                for (k, d) in &tiles {
+                    let size = tm / f64::from(geo::tile_grid_size(k.z));
+                    if k.z < z {
+                        // Split while nearer than FAR_LOD widths.
+                        assert!(f64::from(*d) >= FAR_LOD * size * 0.99, "{at}: {k} at {d}");
+                    }
+                }
+                // The nearest is among the finest, the farthest among the
+                // coarsest, and there is more than one level.
+                let zooms = || tiles.iter().map(|(k, _)| k.z);
+                let (lo, hi) = (zooms().min().unwrap_or(0), zooms().max().unwrap_or(0));
+                assert_eq!(tiles[0].0.z, hi, "{at}");
+                assert_eq!(tiles[tiles.len() - 1].0.z, lo, "{at}");
+                assert!(lo < hi, "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn far_tiles_stop_at_the_horizon() {
+        let (_, _, short) = far(13.0, 30.0, 40_000.0);
+        let (_, _, long) = far(13.0, 30.0, 150_000.0);
+        let reach = |t: &[(TileKey, f32)]| t.iter().map(|t| t.1).fold(0.0, f32::max);
+        assert!(reach(&short) <= 40_000.0, "{}", reach(&short));
+        assert!(reach(&long) <= 150_000.0, "{}", reach(&long));
+        assert!(reach(&long) > 100_000.0, "{}", reach(&long));
+        assert!(short.len() < long.len());
+    }
+
+    #[test]
+    fn far_tiles_leave_the_near_tiles_and_each_other_alone() {
+        for zoom in [12.0, 15.0] {
+            let (z, near, tiles) = far(zoom, 60.0, 150_000.0);
+            let grid = geo::tile_grid_size(z);
+            for (x, y) in near {
+                let n = TileKey::new(z, x.rem_euclid(grid), y);
+                for (k, _) in &tiles {
+                    assert!(!within(&n, k) && !within(k, &n), "{k} overlaps near {n}");
+                }
+            }
+            for (i, (a, _)) in tiles.iter().enumerate() {
+                for (b, _) in &tiles[i + 1..] {
+                    assert!(!within(a, b) && !within(b, a), "{a} overlaps {b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn far_tiles_survive_the_pole_and_low_zooms() {
+        for (lat, zoom) in [(85.0, 12.0), (-85.0, 3.0), (0.0, 1.0)] {
+            let vp = viewport(lat, zoom);
+            let (cam, z) = camera(lat, zoom, 0.0, 14.0);
+            let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+            let tiles = far_tiles(&cam, c.x, c.y, z, tile_meters(&vp, z), &[], 150_000.0);
+            assert!(tiles.len() <= FAR_TILES, "{lat} {zoom}");
+            for (k, _, _) in &tiles {
+                assert!((0..geo::tile_grid_size(k.z)).contains(&k.y), "{k}");
+            }
+        }
     }
 
     #[test]

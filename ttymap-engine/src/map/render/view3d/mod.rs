@@ -18,7 +18,7 @@ use std::sync::Arc;
 use lru::LruCache;
 
 use self::camera::{
-    Camera, NEAR, NEAR_BUILDING, Placement, clip_near, cross_near, tile_meters, visible,
+    Camera, NEAR, NEAR_BUILDING, Placement, clip_near, cross_near, far_tiles, tile_meters, visible,
 };
 use self::layers::{Edge, Layers, STIPPLE};
 use self::look::{CORNER_GAP, Colors, look};
@@ -43,6 +43,8 @@ const KEPT_SCENES: usize = 64;
 /// Highest and lowest the terrain may stand from the pivot, in metres,
 /// while choosing the tiles in sight.
 const RELIEF_REACH: f32 = 4500.0;
+/// How far the far terrain reaches from the camera, in metres.
+const HORIZON_M: f32 = 150_000.0;
 
 /// A building corner projected at its top and its base.
 struct Corner {
@@ -135,7 +137,9 @@ impl View3dRenderer {
             rings: Vec::new(),
             walls: Vec::new(),
             shores: Vec::new(),
-            grids: LruCache::new(NonZeroUsize::new(KEPT_SCENES * 2).expect("nonzero")),
+            grids: LruCache::new(
+                NonZeroUsize::new(KEPT_SCENES * 2 + camera::FAR_TILES).expect("nonzero"),
+            ),
             covers: LruCache::new(kept),
             pivot: 0.0,
             pts: Vec::new(),
@@ -194,7 +198,27 @@ impl View3dRenderer {
         let mut scenes = Vec::new();
         let mut grids = Vec::new();
         let mut ground = Vec::new();
-        for (tx, ty, place) in visible(&cam, center.x, center.y, grid, tile_meters(vp, z)) {
+        let near = visible(&cam, center.x, center.y, grid, tile_meters(vp, z));
+        let mut far = Vec::new();
+        if let Some(source) = terrain.as_mut() {
+            let held: Vec<_> = near.iter().map(|&(x, y, _)| (x, y)).collect();
+            let tiles = far_tiles(
+                &cam,
+                center.x,
+                center.y,
+                z,
+                tile_meters(vp, z),
+                &held,
+                HORIZON_M,
+            );
+            for (key, place, _) in &tiles {
+                if let Some(g) = self.grid(key, source) {
+                    far.push((*place, g));
+                }
+            }
+            log::debug!("far terrain: {} tiles, {} drawn", tiles.len(), far.len());
+        }
+        for (tx, ty, place) in near {
             let key = TileKey::new(z, tx.rem_euclid(grid), ty);
             let g = terrain.as_mut().and_then(|source| self.grid(&key, source));
             let scene = match self.scenes.get(&key) {
@@ -256,9 +280,31 @@ impl View3dRenderer {
                     cover.as_deref(),
                     &mut self.layers,
                     &mut pts,
+                    None,
+                );
+            }
+            let seam = cam.dist * cam.far;
+            let bend = terrain::Bend {
+                back: cam.dist * cam.cos_p,
+                from: seam,
+            };
+            for (place, g) in &far {
+                terrain::mesh(
+                    &cam,
+                    *place,
+                    Some(&**g),
+                    pivot,
+                    None,
+                    &mut self.layers,
+                    &mut pts,
+                    Some(bend),
                 );
             }
             self.pts = pts;
+            let far = (!far.is_empty()).then_some(terrain::Far {
+                seam: 1.0 / seam,
+                horizon: 1.0 / HORIZON_M,
+            });
             let tc = terrain::Colors::new(renderer.styler().palette());
             let ways = scenes.iter().map(|(s, _)| s.ways.len()).sum::<usize>() as f32
                 / scenes.len().max(1) as f32;
@@ -268,9 +314,11 @@ impl View3dRenderer {
                 hi - lo,
                 cam.dist
             );
-            self.layers.shade_dots(&tc, quiet);
-            if let Some((jump, min_len)) = terrain::ridges(quiet) {
-                self.layers.silhouettes(tc.ridge, jump, min_len);
+            self.layers.shade_dots(&tc, quiet, far);
+            let near = terrain::ridges(quiet);
+            if near.is_some() || far.is_some() {
+                let far = far.map(|f| (f, terrain::FAR_RIDGES));
+                self.layers.silhouettes(tc.ridge, near, far);
             }
             self.layers.stipple_cover(colors.green, colors.wood);
         } else {

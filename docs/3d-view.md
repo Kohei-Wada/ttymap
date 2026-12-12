@@ -118,6 +118,26 @@ shipped:
   5.4 km, 23) → 1, Hakone z14 (1100 m, 5.3 km, 30) → 1, Kobe z14 (800 m,
   5.3 km, 130) → 0.15, San Francisco z14 (270 m, 5.1 km, 355) and Shinjuku z14
   (70 m, 5.2 km, 364) → 0; Fuji, the Matterhorn and the Grand Canyon → 1.
+- **Far terrain.** Past the near tiles the ground goes on to a horizon 150 km
+  from the camera, terrain only: roads, buildings and labels keep their range
+  and tile cap. A quadtree splits a tile while it is nearer than three of its
+  widths or holds a near tile, so far tiles get coarser with distance (one
+  zoom less each time the distance doubles, at most 8 below the near tiles,
+  none below z3) and each draws at about the same size; at most 96 a frame,
+  nearest first. Each is the same 32×32 grid read at its own zoom − 3, so a
+  far tile needs few DEM tiles. It drops with the earth's curve (radius with
+  refraction k = 0.13) from where the near ground ends, and hangs a one-cell
+  skirt from its edges so the cracks toward finer or coarser neighbours stay
+  shut. It hides what lies behind it like near terrain. Its dots keep 80% of
+  the braille cells where it starts, fading to 25% at the horizon, whatever
+  the city's quiet factor; its outline needs a 6% depth jump, measured
+  upward against the slope of the ground below (on a plain near the horizon
+  every row up is much farther), and must span 200 m of elevation, so a
+  plain's or the sea's horizon and the cut edge (past 85% of the way) get
+  none. Measured on thor (release, 200x60, turning at pitch 76):
+  Tokyo z12 mean 7.3 → 8.5 ms, Zermatt z12 3.5 → 6.7 ms, central Tokyo z16
+  4.3 → 8.7 ms (96 far tiles); a still view fetches 5–17 DEM tiles cold
+  instead of 2–4, none warm.
 - The camera turns around the elevation near the center averaged over about a
   tile (Gaussian), so a pan glides over bumps instead of bobbing.
 - Tiles whose elevation is not in yet lie flat at that height until it arrives.
@@ -180,8 +200,8 @@ requires them:
   layer, both at braille-dot resolution, ground first, then buildings far to
   near. No GPU or general 3D library: the terminal is the output, and the
   spike drew a frame in about 5 ms.
-- 3D requests only the tiles in sight, at most 24 a frame, and never
-  prefetches; tiles not loaded yet are missing until they arrive. The flat
+- 3D requests only the tiles in sight, at most 24 a frame (far terrain asks
+  for DEM tiles only, at most 96 grids), and never prefetches; tiles not loaded yet are missing until they arrive. The flat
   map is not slowed down by any of this.
 
 ## Not done
@@ -193,11 +213,13 @@ requires them:
 ## Testing
 
 - With terrain off the 3D view is the same as before terrain: the golden
-  frames are drawn without it and did not change.
+  frames are drawn without it and did not change. `tokyo-250-12` (toward the
+  horizon) was drawn before far terrain and still matches.
 - Unit tests for the camera (projection of known points, near-plane clipping,
   heading and pitch clamping, the pitch conversion), the easing, scene
   extraction from a fixture tile, the depth test, and the terrain (Terrarium
-  decoding, the grid, the pivot, the quiet factor, the colors), and plugin
+  decoding, the grid, the pivot, the quiet factor, the colors; far tiles by
+  distance, the horizon, the earth's curve, the fade and the far outline), and plugin
   marks (projection, altitude, near-plane and side clipping, standing on
   the terrain).
 - Golden 3D frames (`view3d/golden_tests.rs`) from fixture tiles, with and
