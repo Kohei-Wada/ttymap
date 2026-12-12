@@ -98,15 +98,17 @@ jobs:
 
       # The binary has no exe-relative runtime lookup, so the archive
       # ships `runtime/` next to it and docs/install.md tells users to
-      # point TTYMAP_RUNTIME at it or copy it into the data dir.
+      # point TTYMAP_RUNTIME at it or copy it into the data dir. That
+      # file ships at docs/install.md so README's relative link resolves.
       - name: Package
         id: package
         shell: bash
         run: |
           version="${TAG:-dev-${GITHUB_SHA::7}}"
           name="ttymap-${version}-${{ matrix.target }}"
-          mkdir -p "dist/${name}"
+          mkdir -p "dist/${name}/docs"
           cp -r runtime README.md LICENSE-MIT LICENSE-APACHE "dist/${name}/"
+          cp docs/install.md "dist/${name}/docs/"
           cd dist
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp "../target/${{ matrix.target }}/release/ttymap.exe" "${name}/"
