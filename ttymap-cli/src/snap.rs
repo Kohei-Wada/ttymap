@@ -17,12 +17,11 @@ use std::time::{Duration, Instant};
 use clap::Args;
 
 use ttymap_config::{self as config, AppDirs};
-use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::RenderPipeline;
 use ttymap_engine::map::styler::Styler;
 use ttymap_engine::map::tile::TileSource;
-use ttymap_engine::map::{MapState, MapStateOptions};
+use ttymap_engine::map::{MapState, MapStateOptions, View3d, Viewport};
 use ttymap_engine::theme::ThemeId;
 
 /// Polling step between tile checks. Short enough to feel responsive,
@@ -71,6 +70,11 @@ pub struct SnapArgs {
     #[arg(long, short)]
     pub output: Option<PathBuf>,
 
+    /// Draw in 3D, facing HEADING degrees from north and looking down
+    /// PITCH degrees from the horizon.
+    #[arg(long = "3d", value_name = "HEADING,PITCH", allow_hyphen_values = true)]
+    pub view3d: Option<String>,
+
     /// Give up after this many milliseconds if tiles never finish
     /// loading.
     #[arg(long, default_value_t = 10_000)]
@@ -82,6 +86,7 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     // config-only init.lua entry (no API install, no plugin requires).
     // `Config` carries every init.lua-tunable knob (cache / render);
     // plugins would just slow snap down.
+    let view3d = args.view3d.as_deref().map(parse_view3d).transpose()?;
     let defaults = config::Config {
         dirs: dirs.clone(),
         ..Default::default()
@@ -156,9 +161,11 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
         height,
     );
 
+    let mut viewport = map.viewport();
+    viewport.view3d = view3d;
     let frame = wait_for_stable_frame(
         &mut pipeline,
-        &map.viewport(),
+        &viewport,
         Duration::from_millis(args.timeout_ms),
     )?;
     let ansi = frame.to_ansi();
@@ -168,6 +175,23 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
         None => io::stdout().write_all(ansi.as_bytes())?,
     }
     Ok(())
+}
+
+fn parse_view3d(spec: &str) -> Result<View3d, String> {
+    let wants = || "--3d wants HEADING,PITCH".to_string();
+    let (heading, pitch) = spec.split_once(',').ok_or_else(wants)?;
+    let angle = |s: &str| {
+        s.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|a| a.is_finite())
+            .ok_or_else(wants)
+    };
+    Ok(View3d {
+        heading: angle(heading)?,
+        // The interactive app's tilt range.
+        pitch: angle(pitch)?.clamp(12.0, 80.0),
+    })
 }
 
 /// Drive the pipeline until all visible tiles have been fetched and
@@ -224,4 +248,32 @@ fn wait_for_stable_frame(
             ),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view3d_takes_heading_and_pitch() {
+        let v = parse_view3d("-30, 35").unwrap();
+        assert_eq!((v.heading, v.pitch), (-30.0, 35.0));
+    }
+
+    #[test]
+    fn view3d_pitch_stays_in_the_app_range() {
+        assert_eq!(parse_view3d("0,90").unwrap().pitch, 80.0);
+        assert_eq!(parse_view3d("0,-30").unwrap().pitch, 12.0);
+    }
+
+    #[test]
+    fn view3d_rejects_anything_else() {
+        for bad in ["", "30", "30,", "30,35,b", "a,35", "nan,35", "0,inf"] {
+            assert_eq!(
+                parse_view3d(bad).unwrap_err(),
+                "--3d wants HEADING,PITCH",
+                "{bad}"
+            );
+        }
+    }
 }

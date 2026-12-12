@@ -85,6 +85,7 @@ fn engine_worker_init_ready_shutdown_round_trip() {
                 zoom: 4.0,
                 width: 156,
                 height: 84,
+                view3d: None,
             },
             overlays: Vec::new(),
         },
@@ -167,6 +168,7 @@ fn engine_worker_draws_in_the_users_colors() {
             zoom: 4.0,
             width: 156,
             height: 84,
+            view3d: None,
         };
         let draw = EngineCommand::Draw {
             viewport,

@@ -25,6 +25,7 @@ pub struct MapFrame {
     pub rows: u16,
     pub center: LonLat,
     pub zoom: f64,
+    pub is_3d: bool,
 }
 
 impl MapFrame {
@@ -86,6 +87,7 @@ mod tests {
             rows: 2,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
+            is_3d: false,
         }
     }
 
@@ -114,6 +116,7 @@ mod tests {
             rows: 0,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
+            is_3d: false,
         };
         assert_eq!(f.to_ansi(), "");
     }

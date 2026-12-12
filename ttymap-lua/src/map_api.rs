@@ -411,6 +411,7 @@ mod tests {
             rows: area_h,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
+            is_3d: false,
         };
         let theme = UiTheme::from_palette(&DARK);
         (buf, area, frame, theme)

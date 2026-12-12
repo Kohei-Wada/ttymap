@@ -9,6 +9,7 @@ use rstar::AABB;
 use super::frame::MapFrame;
 use super::renderer::{LayerData, Renderer, TileData};
 use super::view::{VisibleTile, visible_tiles};
+use super::view3d::View3dRenderer;
 use crate::map::Viewport;
 use crate::map::styler::Styler;
 use crate::map::tile::decode::TileLayer;
@@ -17,6 +18,7 @@ use crate::map::tile::{Feature, TileCache, TileKey, maritime};
 pub struct RenderPipeline {
     tile_cache: TileCache,
     renderer: Renderer,
+    view3d: View3dRenderer,
 }
 
 impl RenderPipeline {
@@ -34,6 +36,7 @@ impl RenderPipeline {
         Self {
             tile_cache,
             renderer,
+            view3d: View3dRenderer::new(),
         }
     }
 
@@ -44,6 +47,19 @@ impl RenderPipeline {
         vp: &Viewport,
         overlays: &[crate::map::render::overlay::UserPolyline],
     ) -> Option<MapFrame> {
+        if let Some(view) = vp.view3d {
+            let z = super::view3d::tile_zoom(vp.zoom, self.renderer.width());
+            self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
+            let started = std::time::Instant::now();
+            let cache = &mut self.tile_cache;
+            let frame = self.view3d.draw(vp, view, &self.renderer, |key, f| {
+                if let Some(t) = cache.get_tile(key.z, key.x, key.y) {
+                    f(t);
+                }
+            });
+            log::debug!("3d frame: {:?}", started.elapsed());
+            return Some(frame);
+        }
         let z = crate::geo::base_zoom(vp.zoom);
         self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
         let visible = self.visible_tiles_for(vp);
@@ -81,6 +97,9 @@ impl RenderPipeline {
     /// 3. **Every visible tile's parent at z-1** (deduped because
     ///    adjacent tiles share a parent), so zoom-out is also warm.
     pub fn prefetch(&mut self, vp: &Viewport) {
+        if vp.view3d.is_some() {
+            return;
+        }
         let z = crate::geo::base_zoom(vp.zoom);
         let grid = crate::geo::tile_grid_size(z);
         let center = crate::geo::ll2tile(vp.center.lon, vp.center.lat, z);
@@ -156,6 +175,7 @@ impl RenderPipeline {
     /// consult a styler), so no cache flush is needed.
     pub fn set_styler(&mut self, styler: Arc<Styler>) {
         self.renderer.set_styler(styler);
+        self.view3d.forget();
     }
 
     /// Show / hide tile text labels. Forwards to the underlying
@@ -170,6 +190,7 @@ impl RenderPipeline {
     /// the per-layer draw branch; decoded features stay in cache.
     pub fn set_layer_visible(&mut self, layer: &str, visible: bool) {
         self.renderer.set_layer_visible(layer, visible);
+        self.view3d.forget();
     }
 
     // ── Private ──────────────────────────────────────────────────────────

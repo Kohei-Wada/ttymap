@@ -14,6 +14,7 @@ mod project;
 pub mod renderer;
 pub mod thread;
 pub mod view;
+pub mod view3d;
 
 /// Padding (in pixels) around the viewport for clipping and point filtering.
 pub const VIEWPORT_PADDING: i32 = 64;

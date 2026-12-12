@@ -1,0 +1,437 @@
+//! One tile's geometry, extracted once for the 3D view. Coordinates are in
+//! tile units, 0..1 across the tile, y down.
+
+use super::look::label_color;
+use crate::map::render::renderer::Renderer;
+use crate::map::styler::StyleType;
+use crate::map::tile::PropertyValue;
+use crate::map::tile::decode::{DecodedTile, Feature, TilePoint};
+use crate::map::tile::property::{extract_label, extract_sort};
+
+/// A circle on the ground, in tile units.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Bounds {
+    pub(super) x: f32,
+    pub(super) y: f32,
+    pub(super) r: f32,
+}
+
+pub(super) struct Shape<T> {
+    pub(super) what: T,
+    pub(super) bounds: Bounds,
+    pub(super) rings: Vec<Vec<[f32; 2]>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Ground {
+    Green,
+    Water,
+}
+
+/// In paint order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Way {
+    Path,
+    Street,
+    Tertiary,
+    Rail,
+    Primary,
+    Motorway,
+}
+
+pub(super) const WAYS: [Way; 6] = [
+    Way::Path,
+    Way::Street,
+    Way::Tertiary,
+    Way::Rail,
+    Way::Primary,
+    Way::Motorway,
+];
+
+impl Way {
+    pub(super) fn min_zoom(self) -> f64 {
+        match self {
+            Way::Motorway => 7.0,
+            Way::Primary | Way::Rail => 11.0,
+            Way::Tertiary => 12.0,
+            Way::Street | Way::Path => 13.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Vertex {
+    pub(super) p: [f32; 2],
+    /// Sunlight on the wall to the next vertex, -1..1.
+    pub(super) light: f32,
+    /// The wall to the next vertex is the tile's cut, not the building's.
+    pub(super) cut: bool,
+    /// Sharp enough to draw the wall's vertical edge.
+    pub(super) corner: bool,
+}
+
+pub(super) struct Building {
+    /// The outer ring first, then its holes.
+    pub(super) rings: Vec<Vec<Vertex>>,
+    pub(super) bounds: Bounds,
+    /// Meters above the ground.
+    pub(super) base: f32,
+    pub(super) top: f32,
+}
+
+pub(super) struct Label {
+    pub(super) text: String,
+    pub(super) p: [f32; 2],
+    pub(super) color: u8,
+    pub(super) sort: (u8, i64),
+    pub(super) min_zoom: f64,
+}
+
+pub(super) struct Scene {
+    pub(super) ground: Vec<Shape<Ground>>,
+    pub(super) ways: Vec<Shape<Way>>,
+    pub(super) buildings: Vec<Building>,
+    pub(super) labels: Vec<Label>,
+}
+
+fn text<'a>(f: &'a Feature, key: &str) -> &'a str {
+    match f.properties.get(key) {
+        Some(PropertyValue::String(s)) => s,
+        _ => "",
+    }
+}
+
+fn number(f: &Feature, key: &str) -> Option<f64> {
+    f.properties.get(key).and_then(PropertyValue::as_f64)
+}
+
+fn bounds(f: &Feature, scale: f32) -> Bounds {
+    let (w, h) = ((f.max_x - f.min_x) as f32, (f.max_y - f.min_y) as f32);
+    Bounds {
+        x: (f.min_x + f.max_x) as f32 / 2.0 * scale,
+        y: (f.min_y + f.max_y) as f32 / 2.0 * scale,
+        r: w.hypot(h) / 2.0 * scale,
+    }
+}
+
+fn scaled(f: &Feature, scale: f32) -> Vec<Vec<[f32; 2]>> {
+    f.points
+        .iter()
+        .map(|r| {
+            r.iter()
+                .map(|p| [p.x as f32 * scale, p.y as f32 * scale])
+                .collect()
+        })
+        .collect()
+}
+
+/// Twice the signed area; positive for an outer ring (clockwise, y down).
+fn area2(ring: &[TilePoint]) -> i64 {
+    let mut a = 0;
+    for (i, p) in ring.iter().enumerate() {
+        let q = &ring[(i + 1) % ring.len()];
+        a += p.x as i64 * q.y as i64 - q.x as i64 * p.y as i64;
+    }
+    a
+}
+
+impl Scene {
+    pub(super) fn new(tile: &DecodedTile, renderer: &Renderer) -> Self {
+        let mut s = Scene {
+            ground: Vec::new(),
+            ways: Vec::new(),
+            buildings: Vec::new(),
+            labels: Vec::new(),
+        };
+        // Sorted, so the same tile always yields the same scene.
+        let mut layers: Vec<_> = tile.layers.iter().collect();
+        layers.sort_by_key(|(name, _)| name.as_str());
+        for (name, layer) in layers {
+            if renderer.is_layer_hidden(name) {
+                continue;
+            }
+            let scale = 1.0 / layer.extent as f32;
+            let extent = layer.extent as i32;
+            for f in layer.tree.iter() {
+                let polygon = text(f, "$type") == "Polygon";
+                let ground = match name.as_str() {
+                    "water" if polygon => Some(Ground::Water),
+                    "park" if polygon => Some(Ground::Green),
+                    "landcover" if polygon => {
+                        matches!(text(f, "class"), "grass" | "wood").then_some(Ground::Green)
+                    }
+                    _ => None,
+                };
+                if let Some(what) = ground {
+                    s.ground.push(Shape {
+                        what,
+                        bounds: bounds(f, scale),
+                        rings: scaled(f, scale),
+                    });
+                }
+                match name.as_str() {
+                    "transportation" if !polygon && text(f, "brunnel") != "tunnel" => {
+                        let what = match text(f, "class") {
+                            "motorway" | "trunk" => Way::Motorway,
+                            "primary" | "secondary" => Way::Primary,
+                            "tertiary" => Way::Tertiary,
+                            "minor" => Way::Street,
+                            "service" | "track" => Way::Path,
+                            "rail" | "transit" => Way::Rail,
+                            _ => continue,
+                        };
+                        s.ways.push(Shape {
+                            what,
+                            bounds: bounds(f, scale),
+                            rings: scaled(f, scale),
+                        });
+                    }
+                    "building" => s.add_building(f, extent),
+                    "place" | "water_name" | "aerodrome_label" | "poi" => {
+                        s.add_label(f, renderer, scale)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        s.ground.sort_by_key(|g| g.what == Ground::Water);
+        s
+    }
+
+    fn add_label(&mut self, f: &Feature, renderer: &Renderer, scale: f32) {
+        if f.layer_name.as_ref() == "poi"
+            && !(text(f, "class") == "railway"
+                && matches!(text(f, "subclass"), "station" | "halt" | "tram_stop"))
+        {
+            return;
+        }
+        let Some(rule) = renderer
+            .styler()
+            .get_style_for(&f.layer_name, &f.properties)
+        else {
+            return;
+        };
+        let Some(p) = f.points.first().and_then(|r| r.first()) else {
+            return;
+        };
+        if rule.style_type != StyleType::Symbol {
+            return;
+        }
+        if let Some(text) = extract_label(&f.properties, renderer.language()) {
+            self.labels.push(Label {
+                text,
+                p: [p.x as f32 * scale, p.y as f32 * scale],
+                color: label_color(&f.layer_name, renderer.styler().theme()).unwrap_or(rule.color),
+                sort: (rule.label_priority, extract_sort(&f.properties)),
+                min_zoom: rule.min_zoom.unwrap_or(0.0),
+            });
+        }
+    }
+
+    fn add_building(&mut self, f: &Feature, extent: i32) {
+        if matches!(f.properties.get("hide_3d"), Some(PropertyValue::Bool(true))) {
+            return;
+        }
+        let top = number(f, "render_height").unwrap_or(5.0) as f32;
+        let base = number(f, "render_min_height").unwrap_or(0.0) as f32;
+        let mut current: Option<Building> = None;
+        for ring in f.points.iter() {
+            let mut ring = ring.as_slice();
+            while let [first, .., last] = ring
+                && (first.x, first.y) == (last.x, last.y)
+            {
+                ring = &ring[..ring.len() - 1];
+            }
+            if ring.len() < 3 {
+                continue;
+            }
+            let outer = area2(ring) > 0;
+            if outer {
+                self.buildings.extend(current.take());
+            } else if current.is_none() {
+                continue;
+            }
+            let verts = vertices(ring, extent);
+            if outer {
+                let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+                for v in &verts {
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(v.p[k]);
+                        hi[k] = hi[k].max(v.p[k]);
+                    }
+                }
+                // Wholly in the tile's margin: the neighbour draws it.
+                if hi[0] < 0.0 || hi[1] < 0.0 || lo[0] > 1.0 || lo[1] > 1.0 {
+                    continue;
+                }
+                current = Some(Building {
+                    rings: Vec::new(),
+                    bounds: Bounds {
+                        x: (lo[0] + hi[0]) / 2.0,
+                        y: (lo[1] + hi[1]) / 2.0,
+                        r: (hi[0] - lo[0]).hypot(hi[1] - lo[1]) / 2.0,
+                    },
+                    base,
+                    top: top.max(base + 1.0),
+                });
+            }
+            if let Some(b) = &mut current {
+                b.rings.push(verts);
+            }
+        }
+        self.buildings.extend(current);
+    }
+}
+
+fn vertices(ring: &[TilePoint], extent: i32) -> Vec<Vertex> {
+    // Off every street grid, so a building's four walls all differ.
+    let sun = (-0.82_f32, 0.57_f32);
+    let n = ring.len();
+    let scale = 1.0 / extent as f32;
+    let outside = |v: i32| v < 0 || v > extent;
+    (0..n)
+        .map(|i| {
+            let (prev, p, next) = (&ring[(i + n - 1) % n], &ring[i], &ring[(i + 1) % n]);
+            let (ex, ey) = ((next.x - p.x) as f32, (next.y - p.y) as f32);
+            let (qx, qy) = ((p.x - prev.x) as f32, (p.y - prev.y) as f32);
+            let (len, qlen) = (ex.hypot(ey).max(1e-6), qx.hypot(qy).max(1e-6));
+            let turn = (ex * qx + ey * qy) / (len * qlen);
+            Vertex {
+                p: [p.x as f32 * scale, p.y as f32 * scale],
+                // The outward normal, y down: (ey, -ex).
+                light: (ey * sun.0 - ex * sun.1) / len,
+                cut: (p.x == next.x && outside(p.x)) || (p.y == next.y && outside(p.y)),
+                corner: turn < 0.87,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::map::styler::{Schema, Styler};
+    use crate::map::tile::decode;
+    use crate::theme::ThemeId;
+
+    const SHINJUKU: &[u8] = include_bytes!("../../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
+
+    fn renderer() -> Renderer {
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        Renderer::new(styler, "en".to_string(), 200, 120)
+    }
+
+    fn shinjuku() -> Scene {
+        Scene::new(&decode::decode(SHINJUKU), &renderer())
+    }
+
+    #[test]
+    fn shinjuku_has_its_towers() {
+        let scene = shinjuku();
+        assert!(scene.buildings.iter().any(|b| b.top > 200.0));
+    }
+
+    #[test]
+    fn every_building_stands() {
+        let scene = shinjuku();
+        assert!(!scene.buildings.is_empty());
+        for b in &scene.buildings {
+            assert!(b.top > b.base, "{} > {}", b.top, b.base);
+            assert!(b.rings[0].len() >= 3);
+            assert!(b.bounds.r > 0.0);
+        }
+    }
+
+    #[test]
+    fn buildings_overlap_the_tile() {
+        for b in &shinjuku().buildings {
+            let Bounds { x, y, r } = b.bounds;
+            assert!(x + r >= 0.0 && y + r >= 0.0 && x - r <= 1.0 && y - r <= 1.0);
+        }
+    }
+
+    #[test]
+    fn shinjuku_has_main_roads_rails_and_streets() {
+        let scene = shinjuku();
+        for way in [Way::Primary, Way::Rail, Way::Street] {
+            assert!(scene.ways.iter().any(|w| w.what == way), "{way:?}");
+        }
+    }
+
+    #[test]
+    fn ways_paint_in_class_order() {
+        assert!(WAYS.windows(2).all(|w| w[0].min_zoom() >= w[1].min_zoom()));
+    }
+
+    #[test]
+    fn shinjuku_has_place_or_station_labels() {
+        let scene = shinjuku();
+        assert!(!scene.labels.is_empty());
+        assert!(scene.labels.iter().all(|l| !l.text.is_empty()));
+        assert!(scene.labels.iter().any(|l| l.text == "Shinjuku"));
+    }
+
+    #[test]
+    fn water_lies_over_green() {
+        let scene = shinjuku();
+        let first_water = scene.ground.iter().position(|g| g.what == Ground::Water);
+        if let Some(i) = first_water {
+            assert!(scene.ground[i..].iter().all(|g| g.what == Ground::Water));
+        }
+    }
+
+    #[test]
+    fn hidden_layers_are_left_out() {
+        let mut r = renderer();
+        r.set_layer_visible("building", false);
+        let scene = Scene::new(&decode::decode(SHINJUKU), &r);
+        assert!(scene.buildings.is_empty());
+        assert!(!scene.ways.is_empty());
+    }
+
+    #[test]
+    fn hide_3d_buildings_are_skipped_and_heights_default() {
+        use std::collections::HashMap;
+
+        use crate::map::tile::decode::TileLayer;
+
+        let square = |hide: bool, height: Option<f64>| {
+            let mut props: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+            props.insert(Arc::from("$type"), PropertyValue::String("Polygon".into()));
+            if hide {
+                props.insert(Arc::from("hide_3d"), PropertyValue::Bool(true));
+            }
+            if let Some(h) = height {
+                props.insert(Arc::from("render_height"), PropertyValue::Number(h));
+            }
+            let ring = [(100, 100), (200, 100), (200, 200), (100, 200)]
+                .map(|(x, y)| TilePoint { x, y })
+                .to_vec();
+            Feature {
+                layer_name: Arc::from("building"),
+                properties: Arc::new(props),
+                points: Arc::new(vec![ring]),
+                min_x: 100.0,
+                max_x: 200.0,
+                min_y: 100.0,
+                max_y: 200.0,
+            }
+        };
+        let mut tile = DecodedTile::empty();
+        tile.layers.insert(
+            "building".to_string(),
+            TileLayer {
+                extent: 4096,
+                tree: rstar::RTree::bulk_load(vec![square(true, Some(40.0)), square(false, None)]),
+            },
+        );
+        let scene = Scene::new(&tile, &renderer());
+        assert_eq!(scene.buildings.len(), 1);
+        assert_eq!(
+            (scene.buildings[0].base, scene.buildings[0].top),
+            (0.0, 5.0)
+        );
+    }
+}
