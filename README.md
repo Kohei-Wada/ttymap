@@ -9,6 +9,10 @@
 
 https://github.com/user-attachments/assets/63c6415f-9d3e-4d0c-957c-92ca5f326e43
 
+3D view: Shinjuku, then Tokyo Skytree (`vhs vhs/3d.tape`):
+
+https://github.com/user-attachments/assets/4846d819-1531-4e62-bfbd-e3d9c6a34fd9
+
 <details>
 <summary>Screenshots</summary>
 

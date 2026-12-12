@@ -1,7 +1,7 @@
 # ttymap 3D demo: Shinjuku, a full turn and a tilt, then Tokyo Skytree.
 # Run from repo root: `vhs vhs/3d.tape` → assets/3d.mp4
-# Re-encode before uploading it for the README:
-#   ffmpeg -i assets/3d.mp4 -c:v libx264 -crf 30 -preset slow -pix_fmt yuv420p -movflags +faststart out.mp4
+# Re-encode to under 10 MB before uploading it for the README:
+#   ffmpeg -i assets/3d.mp4 -c:v libx264 -vf scale=1600:-2 -b:v 2150k -preset slow -pix_fmt yuv420p -movflags +faststart out.mp4
 
 Output assets/3d.mp4
 Set FontSize 16
