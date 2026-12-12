@@ -7,7 +7,7 @@
 --     -- ~/.config/ttymap/init.lua
 --     local tr = require("ttymap.traceroute")
 --     tr.line_color = 51              -- cyan instead of yellow
---     tr.seg_frames = 10              -- faster animation
+--     tr.seg_seconds = 1              -- faster animation
 --     tr.command    = "mtr -r -c 1 %s"  -- swap traceroute → mtr
 --
 -- `command` is a printf-style template; `%s` is replaced with the
@@ -43,10 +43,8 @@ return {
     -- and not hammering the upstream during repeated traces.
     geoip_ttl_s = 86400,
 
-    -- Frames to grow each segment between consecutive resolved hops.
-    -- Effective frame rate is ~10 Hz (overlay_redraw_ms = 100), so
-    -- 20 frames ≈ 2 s per segment.
-    seg_frames = 20,
+    -- Seconds to grow each segment between consecutive resolved hops.
+    seg_seconds = 2,
 
     -- Per-hop color resolver. Either an xterm-256 index (number, for
     -- a single-colour line) or a function `(hop_num) -> index` for a
