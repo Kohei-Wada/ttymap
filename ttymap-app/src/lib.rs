@@ -29,5 +29,9 @@ pub mod engine_handle;
 #[cfg(unix)]
 pub mod control;
 
+/// The ratatui terminal on a stdout writer that sends one write per
+/// paint.
+pub mod terminal;
+
 /// File-based logging to XDG state directory.
 pub mod logging;

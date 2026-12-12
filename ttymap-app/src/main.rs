@@ -305,11 +305,7 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         lua,
     );
 
-    // `ratatui::init` sets raw mode, the alternate screen and the panic
-    // hook; its terminal is swapped for one on the SGR-diffing backend.
-    drop(ratatui::init());
-    let mut terminal =
-        ratatui::Terminal::new(ttymap_tui::backend::SgrDiffBackend::new(std::io::stdout()))?;
+    let mut terminal = ttymap_app::terminal::init()?;
     crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;
     // Push the kitty keyboard protocol's DISAMBIGUATE flag so
     // C-j arrives as `Char('j') + CONTROL` instead of being
