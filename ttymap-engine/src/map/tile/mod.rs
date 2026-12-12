@@ -46,15 +46,15 @@ use crate::config::Config;
 /// Wires the three-layer pipeline plus the optional disk fast path:
 ///
 /// ```text
-///                   ┌── render-thread disk fast path ──────────────────┐
-///                   ▼                                                   │
+///                         ┌── disk loader threads ──DecodedTile──┐
+///                         │                                      ▼
 ///   FetchLane<F>  ──bytes──▶  decoder thread  ──DecodedTile──▶  TileCache
 /// ```
 ///
 /// where `F` is `DiskCachedFetcher<HttpFetcher>` when disk cache is
 /// enabled, else just `HttpFetcher`. The fast path lets `TileCache`
-/// read disk synchronously and push bytes directly to the decoder,
-/// skipping the worker queue.
+/// read and decode disk-resident tiles itself, skipping the worker
+/// queue.
 ///
 /// Backend dispatch happens here: a future MBTiles / PMTiles backend
 /// would pick a different `TileFetcher`. `FetchLane` provides queue
@@ -139,17 +139,20 @@ pub fn build(
     let maritime = (source == TileSource::OpenFreeMap)
         .then(|| maritime::Maritime::new(cache_dir.clone(), wake_tx.clone()));
 
-    // The render-thread fast path: on a memory miss the cache reads
-    // and decodes the file synchronously, putting the tile into the
-    // LRU in the same render frame. This restores pre-refactor disk-
-    // hit responsiveness; HTTP fetches still flow through the slow
+    // The disk fast path: on a memory miss the cache reads and decodes
+    // the file without the fetch lane, putting the tile into the LRU in
+    // the same render frame. HTTP fetches still flow through the slow
     // lane below.
     let disk_fast_path = tile_dir.map(|dir| DiskFastPath { dir });
     // Elevation for the 3D view's terrain; nothing is fetched until a
     // 3D frame asks for it.
     let dem = if config.render.terrain {
         use crate::map::terrain::source::{DIR, DemCache};
-        match DemCache::new(cache_root.map(|root| root.join(DIR)), budget, wake_tx) {
+        match DemCache::new(
+            cache_root.map(|root| root.join(DIR)),
+            budget,
+            wake_tx.clone(),
+        ) {
             Ok(dem) => Some(dem),
             Err(e) => {
                 log::warn!("terrain: no elevation client: {e}");
@@ -168,6 +171,7 @@ pub fn build(
             config.cache.memory_mb.saturating_mul(1 << 20),
             disk_fast_path,
         )
+        .with_wake(wake_tx)
         .with_undelivered(undelivered)
         .with_maritime(maritime)
         .with_dem(dem),
