@@ -81,7 +81,8 @@ pub enum EngineEvent {
     /// doesn't need an extra round-trip to read it (TileCache builds
     /// it during `crate::map::build`, IPC has no reason to lose it).
     Ready { attribution: Option<String> },
-    /// A completed frame. ~115 KB at 240×80 (postcard-encoded).
+    /// A completed frame, postcard-encoded: about 115 KB flat at 240×80;
+    /// a 3D frame also carries its terrain grids, 2.4–4.7× a flat one.
     FrameReady(MapFrame),
     /// Protocol or runtime error from the child. Best-effort; the
     /// child may exit immediately after emitting this.
@@ -93,8 +94,7 @@ pub enum EngineEvent {
 // ---------------------------------------------------------------------------
 
 /// Maximum payload size we accept on the wire. Sized to comfortably
-/// hold a `MapFrame` from a very large terminal (~430 KB at 240×80)
-/// plus headroom; rejecting anything larger guards against a buggy
+/// hold a 3D `MapFrame` from a very large terminal plus headroom; rejecting anything larger guards against a buggy
 /// or hostile peer flooding us with a multi-gigabyte length prefix.
 const MAX_MESSAGE_BYTES: u32 = 16 * 1024 * 1024;
 

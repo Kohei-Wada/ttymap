@@ -1,15 +1,15 @@
 //! Plugin-facing map API — the surface plugins use to interact with
 //! the map during rendering.
 //!
-//! `MapApi` wraps the ratatui buffer, the active `MapProjection`, and
-//! the theme. Two flavours of primitive:
+//! `MapApi` wraps the ratatui buffer, the frame's flat projection or
+//! 3D lens, and the theme. Three kinds of call:
 //!
-//! - **World-space** (`point`, `label`, ...) — input is a `LonLat`;
-//!   projection + clipping handled internally.
-//! - **Screen-space** (`text_anchored`, `cursor_ll`, ...) — input is
-//!   anchored to a corner of the visible map area; useful for chrome
-//!   overlays (info bar, scale, attribution) that don't track world
-//!   coordinates.
+//! - **World-space** (`point`, `label`, `push_polyline_overlay`, ...) —
+//!   input is a `LonLat`; projection + clipping handled internally.
+//! - **Screen-space** (`text_anchored`) — input is anchored to a corner
+//!   of the visible map area; useful for chrome overlays (info bar,
+//!   scale, attribution) that don't track world coordinates. `project`
+//!   and `cursor_ll` map between the two.
 //! - **Chrome visibility** (`show_ui`) — lets bundled UI plugins honor `--no-ui`.
 //!
 //! Internally world primitives route through [`Self::cell_for`]
@@ -342,7 +342,7 @@ impl<'a> MapApi<'a> {
     /// does `pixel_buf |= bit; fg_buf = color`).
     ///
     /// Coords with fewer than 2 points are silently dropped — see the
-    /// Lua-bridge filter in `src/lua/api/map.rs::polyline`.
+    /// Lua-bridge filter in `ttymap-lua/src/api/map.rs::polyline`.
     /// Off-canvas portions of the projected line are no-ops (Bresenham
     /// and `set_pixel`'s bounds check). `alts` (meters above the
     /// ground, one per coordinate, or empty) only matter in 3D.
