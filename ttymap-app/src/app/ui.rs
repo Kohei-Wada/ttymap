@@ -98,7 +98,6 @@ pub(crate) mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::text::Line;
     use ratatui::widgets::Paragraph;
-    use ttymap_engine::geo::LonLat;
     use ttymap_engine::map::render::frame::MapCell;
     use ttymap_tui::compositor::{Component, Placement, window::RenderWindow};
     use ttymap_tui::theme::{DARK, ThemeId};
@@ -165,23 +164,18 @@ pub(crate) mod tests {
         let (lua, ..) =
             ttymap_lua::build_subsystem(ttymap_config::Config::default(), startup).expect("build");
         lua.handle.set_attribution(Some("© OSM".to_string()));
+        let cells = vec![
+            MapCell {
+                ch: '.',
+                fg: 7,
+                bg: 0
+            };
+            usize::from(w) * usize::from(h)
+        ];
         let frame = MapFrame {
-            cells: vec![
-                MapCell {
-                    ch: '.',
-                    fg: 7,
-                    bg: 0
-                };
-                usize::from(w) * usize::from(h)
-            ],
-            cols: w,
-            rows: h,
-            center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
             credits: credits.map(str::to_string),
+            ..MapFrame::new(cells, w, h)
         };
         render(&lua.handle, compositor, show_ui, Some(&frame))
     }

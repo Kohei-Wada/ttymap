@@ -622,23 +622,18 @@ mod tests {
             Vec::new(),
             lua,
         );
+        let cells = vec![
+            ttymap_engine::map::render::frame::MapCell {
+                ch: '.',
+                fg: 7,
+                bg: 0
+            };
+            80 * 24
+        ];
         app.map_frame = Some(MapFrame {
-            cells: vec![
-                ttymap_engine::map::render::frame::MapCell {
-                    ch: '.',
-                    fg: 7,
-                    bg: 0
-                };
-                80 * 24
-            ],
-            cols: 80,
-            rows: 24,
             center: app.map_state.center(),
             zoom: 3.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
+            ..MapFrame::new(cells, 80, 24)
         });
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
