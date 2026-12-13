@@ -76,6 +76,17 @@ const WATER_SLACK: f32 = 0.01;
 /// Order in which braille cells drop the terrain's dots as it quiets.
 const QUIET: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
+/// Where the dot at row `r`, column `x` comes in `QUIET`'s order, 0 to 15.
+fn order(r: usize, x: usize) -> f32 {
+    f32::from(QUIET[r / 4 % 4][x / 2 % 4])
+}
+
+/// Whether the dot at row `r`, column `x` is one of a stipple's.
+fn stippled(r: usize, x: usize) -> bool {
+    let step = [2, 0, 4, 0][r % 4];
+    step > 0 && (x + step / 2).is_multiple_of(4)
+}
+
 impl Layers {
     pub(super) fn reset(&mut self, w: usize, h: usize) {
         self.w = w;
@@ -262,8 +273,7 @@ impl Layers {
                 continue;
             }
             let keep = far.and_then(|f| f.dots(g)).unwrap_or(quiet);
-            let (row, col) = (i / self.w / 4, i % self.w / 2);
-            if f32::from(QUIET[row % 4][col % 4]) >= keep * 16.0 {
+            if order(i / self.w, i % self.w) >= keep * 16.0 {
                 continue;
             }
             let d = terrain::dots(self.shade[i], self.elev[i]);
@@ -286,8 +296,7 @@ impl Layers {
                 continue;
             }
             let t = fog.at(1.0 / g);
-            let (row, col) = (i / self.w / 4, i % self.w / 2);
-            let order = f32::from(QUIET[row % 4][col % 4]);
+            let order = order(i / self.w, i % self.w);
             if self.dens[i] == 0 {
                 let (color, share) = match self.cover[i] {
                     cover::UNKNOWN => continue,
@@ -321,9 +330,8 @@ impl Layers {
                     return;
                 }
                 let t = fog.at(1.0 / near);
-                let order = f32::from(QUIET[i / w / 4 % 4][i % w / 2 % 4]);
                 let keep = ((cut - t) / (cut * fade)).min(1.0);
-                if order >= keep * 16.0 {
+                if order(i / w, i % w) >= keep * 16.0 {
                     return;
                 }
                 line[i] = tints.at(color, Fog::tint(t));
@@ -358,8 +366,7 @@ impl Layers {
             for up in 1..=SKY_DOTS.0 {
                 let Some(r) = r.checked_sub(up) else { break };
                 let j = r * w + x;
-                let order = f32::from(QUIET[r / 4 % 4][x / 2 % 4]);
-                if order < SKY_DOTS.1 * 16.0 && self.face[j] == 0 && self.line[j] == 0 {
+                if order(r, x) < SKY_DOTS.1 * 16.0 && self.face[j] == 0 && self.line[j] == 0 {
                     self.face[j] = haze.sky;
                     self.dens[j] = 1;
                 }
@@ -371,15 +378,11 @@ impl Layers {
     /// ground does.
     pub(super) fn stipple_cover(&mut self, green: u8, wood: u8) {
         for r in 0..self.h {
-            let step = [2, 0, 4, 0][r % 4];
-            if step == 0 {
-                continue;
-            }
-            for x in (0..self.w).filter(|x| (x + step / 2) % 4 == 0) {
+            for x in (0..self.w).filter(|&x| stippled(r, x)) {
                 let i = r * self.w + x;
                 match self.cover[i] {
-                    1 => self.line[i] = green,
-                    2 => self.line[i] = wood,
+                    cover::PARK => self.line[i] = green,
+                    cover::WOOD => self.line[i] = wood,
                     _ => {}
                 }
             }
@@ -396,23 +399,27 @@ impl Layers {
         dens: u8,
     ) {
         let [a, b, c] = plane;
-        let mut spans = Vec::new();
-        self.spans(rings, &mut spans);
-        for (r, x0, x1) in spans {
+        self.scan(rings, |l, r, x0, x1| {
             let mut near = a * (x0 as f32 + 0.5) + b * (r as f32 + 0.5) + c;
-            for i in r * self.w + x0..r * self.w + x1 {
-                let g = self.ground[i];
+            for i in r * l.w + x0..r * l.w + x1 {
+                let g = l.ground[i];
                 if g > 0.0 && near >= g * (1.0 - WATER_SLACK) {
-                    self.face[i] = color;
-                    self.line[i] = 0;
-                    self.dens[i] = dens;
+                    l.face[i] = color;
+                    l.line[i] = 0;
+                    l.dens[i] = dens;
                 }
                 near += a;
             }
-        }
+        });
     }
 
-    fn spans(&mut self, rings: &[Vec<(f32, f32)>], out: &mut Vec<(usize, usize, usize)>) {
+    /// Hand `span` each run of dots `x0..x1` on row `r` whose centers lie
+    /// inside `rings`, by the even-odd rule.
+    fn scan(
+        &mut self,
+        rings: &[Vec<(f32, f32)>],
+        mut span: impl FnMut(&mut Self, usize, usize, usize),
+    ) {
         let (mut top, mut bottom) = (self.h, 0);
         for ring in rings {
             let Some(&last) = ring.last() else {
@@ -441,7 +448,7 @@ impl Layers {
                 let x0 = (left - 0.5).ceil().max(0.0) as usize;
                 let x1 = ((right - 0.5).ceil().max(0.0) as usize).min(self.w);
                 if x0 < x1 {
-                    out.push((r, x0, x1));
+                    span(self, r, x0, x1);
                 }
             }
             xs.clear();
@@ -467,68 +474,35 @@ impl Layers {
         if (x0 - 0.5).ceil() >= (x1 - 0.5).ceil() || (y0 - 0.5).ceil() >= (y1 - 0.5).ceil() {
             return;
         }
-        let (mut top, mut bottom) = (self.h, 0);
-        for ring in rings {
-            let Some(&last) = ring.last() else {
-                continue;
+        self.scan(rings, |l, r, x0, x1| {
+            let (i0, i1) = (r * l.w + x0, r * l.w + x1);
+            let Some([a, b, c]) = plane else {
+                if r < l.sky {
+                    return;
+                }
+                if id == STIPPLE {
+                    for x in (x0..x1).filter(|&x| stippled(r, x)) {
+                        l.line[r * l.w + x] = color;
+                    }
+                    return;
+                }
+                l.face[i0..i1].fill(color);
+                l.line[i0..i1].fill(0);
+                l.dens[i0..i1].fill(dens);
+                return;
             };
-            let mut prev = last;
-            for &(x1, y1) in ring {
-                let (x0, y0) = std::mem::replace(&mut prev, (x1, y1));
-                let r0 = (y0.min(y1) - 0.5).ceil().max(0.0) as usize;
-                let r1 = ((y0.max(y1) - 0.5).ceil().max(0.0) as usize).min(self.h);
-                if r0 >= r1 {
-                    continue;
+            let mut near = a * (x0 as f32 + 0.5) + b * (r as f32 + 0.5) + c;
+            for i in i0..i1 {
+                if near > l.near[i] {
+                    l.near[i] = near;
+                    l.face[i] = color;
+                    l.line[i] = 0;
+                    l.dens[i] = dens;
+                    l.id[i] = id;
                 }
-                let slope = (x1 - x0) / (y1 - y0);
-                for (r, xs) in self.rows[r0..r1].iter_mut().enumerate() {
-                    xs.push(x0 + ((r0 + r) as f32 + 0.5 - y0) * slope);
-                }
-                top = top.min(r0);
-                bottom = bottom.max(r1);
+                near += a;
             }
-        }
-        for r in top..bottom {
-            let mut xs = std::mem::take(&mut self.rows[r]);
-            xs.sort_unstable_by(f32::total_cmp);
-            for &[left, right] in xs.as_chunks::<2>().0 {
-                let x0 = (left - 0.5).ceil().max(0.0) as usize;
-                let x1 = ((right - 0.5).ceil().max(0.0) as usize).min(self.w);
-                if x0 >= x1 {
-                    continue;
-                }
-                let (i0, i1) = (r * self.w + x0, r * self.w + x1);
-                let Some([a, b, c]) = plane else {
-                    if r < self.sky {
-                        continue;
-                    }
-                    if id == STIPPLE {
-                        let step = [2, 0, 4, 0][r % 4];
-                        for x in (x0..x1).filter(|x| step > 0 && (x + step / 2) % 4 == 0) {
-                            self.line[r * self.w + x] = color;
-                        }
-                        continue;
-                    }
-                    self.face[i0..i1].fill(color);
-                    self.line[i0..i1].fill(0);
-                    self.dens[i0..i1].fill(dens);
-                    continue;
-                };
-                let mut near = a * (x0 as f32 + 0.5) + b * (r as f32 + 0.5) + c;
-                for i in i0..i1 {
-                    if near > self.near[i] {
-                        self.near[i] = near;
-                        self.face[i] = color;
-                        self.line[i] = 0;
-                        self.dens[i] = dens;
-                        self.id[i] = id;
-                    }
-                    near += a;
-                }
-            }
-            xs.clear();
-            self.rows[r] = xs;
-        }
+        });
     }
 
     /// Fill the dots inside a screen box at one inverse depth.

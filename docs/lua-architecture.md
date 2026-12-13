@@ -297,9 +297,12 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 `area_width`, `area_height`, `cursor`, `cursor_cell`, `project`,
 `unproject` (below), `credits` (credit for data the frame
 draws besides the map tiles, today the 3D terrain's elevation, or nil;
-the bundled `attribution` plugin appends it), `bottom_left_cols` (the
-width of the widest `bottom-left` text drawn on the last row so far this
-frame, so text at the right of that row can yield to it) and
+the bundled `attribution` plugin appends it), `anchored_width(anchor,
+rows_in)` (the width of the widest text drawn so far this frame on that
+row in from that corner, so other text there can yield to it),
+`anchored_rows(anchor)` (the rows in from that corner down to the
+farthest text there so far; windows on the right start below the
+`top-right` rows) and
 `meters_per_cell` (below). Each `on_tick`
 callback receives this table. `text_anchored(anchor, rows_in, text,
 color, { front = true })` draws its text after all windows; everything
@@ -332,7 +335,7 @@ the one-frame delay polylines always have. On a turned flat map,
 points, labels and lines go where the ground turned to; label text
 stays upright. `text_anchored` draws as on the flat map, upright in
 its corner. Colors are `"body"`, `"accent"` (the default),
-`"accent_alt"`, `"muted"`, `"road"`, `"north"` (the compass needle), any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`) or an xterm-256 index; window lines take the same names. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
+`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`), any [`ttymap.opt.colors`](configuration.md#colors) name (`"water"`, `"label_city"`, …) or an xterm-256 index; window lines take the same names except the `ttymap.opt.colors` ones. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
 happens here.**
 
 Screen positions and the ground, flat or 3D, turned or not; cells are
@@ -637,13 +640,13 @@ overlay (`center`, `here`, `ping_simulation`, `terminator`,
 `wiki`, `travel`, `bookmark`, `plugins`), palette one-shot (`export`, `quake`, `antipode`),
 palette provider (`search`), or quick game (`geo_quiz`).
 
-`runtime/lua/plugin/` holds the eleven needed offline or on every start,
+`runtime/lua/plugin/` holds the twelve needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
 
 ```
 attribution.lua  bookmark.lua     center.lua         compass.lua
 export.lua       help.lua         here.lua           info.lua
-plugins.lua      scalebar.lua     search/
+plugins.lua      scalebar.lua     search/            turn_hint.lua
 ```
 
 `plugins/lua/plugin/` holds the 12 that `ttymap.pack` fetches. They stay

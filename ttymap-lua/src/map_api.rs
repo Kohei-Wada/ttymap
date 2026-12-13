@@ -27,13 +27,13 @@ use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use ttymap_engine::map::render::view3d::Lens;
+use ttymap_engine::theme::ColorOverrides;
 use ttymap_tui::compositor::window::cover;
 use ttymap_tui::theme::{StyleKind, UiTheme};
 
 /// Corner-anchor for screen-space primitives like
 /// [`MapApi::text_anchored`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // plugin-author API; in-tree consumers (info / scalebar / attribution plugins) land later
 pub enum Anchor {
     TopLeft,
     TopRight,
@@ -92,9 +92,9 @@ pub struct MapApi<'a> {
     /// after `ui::draw` returns and bundled into the next
     /// `RenderTask::Draw`.
     overlay_sink: &'a mut Overlays,
-    top_right_rows: u16,
-    /// Columns the widest `bottom-left` text on the last row takes.
-    bottom_left_cols: u16,
+    /// Per [`Anchor`], the width of the widest text drawn on each row
+    /// in from that corner so far this frame.
+    anchored: [Vec<u16>; 4],
     front: Vec<FrontText>,
 }
 
@@ -142,8 +142,7 @@ impl<'a> MapApi<'a> {
             cursor,
             show_ui,
             overlay_sink,
-            top_right_rows: 0,
-            bottom_left_cols: 0,
+            anchored: Default::default(),
             front: Vec::new(),
         }
     }
@@ -171,8 +170,7 @@ impl<'a> MapApi<'a> {
             cursor: None,
             show_ui,
             overlay_sink,
-            top_right_rows: 0,
-            bottom_left_cols: 0,
+            anchored: Default::default(),
             front: Vec::new(),
         }
     }
@@ -235,16 +233,19 @@ impl<'a> MapApi<'a> {
         )
     }
 
-    /// Columns the widest `bottom-left` text on the last row takes so
-    /// far this frame, so right-side text there can yield to it.
-    pub fn bottom_left_cols(&self) -> u16 {
-        self.bottom_left_cols
+    /// Columns the widest text drawn so far this frame `rows_in` rows
+    /// in from `anchor` takes; 0 if none.
+    pub fn anchored_width(&self, anchor: Anchor, rows_in: u16) -> u16 {
+        self.anchored[anchor as usize]
+            .get(usize::from(rows_in))
+            .copied()
+            .unwrap_or(0)
     }
 
-    /// Rows from the top of the map down to the lowest `top-right`
-    /// text drawn so far, so windows can start below it.
-    pub fn top_right_rows(&self) -> u16 {
-        self.top_right_rows
+    /// Rows in from `anchor` down to the farthest text drawn there so
+    /// far this frame; 0 if none.
+    pub fn anchored_rows(&self, anchor: Anchor) -> u16 {
+        u16::try_from(self.anchored[anchor as usize].len()).unwrap_or(u16::MAX)
     }
 
     /// Credit for data drawn in the frame besides the map tiles (the 3D
@@ -309,6 +310,11 @@ impl<'a> MapApi<'a> {
                 .fg
                 .map_or_else(|| self.body_color_xterm(), color_to_xterm),
         }
+    }
+
+    /// The color a `ttymap.opt.colors` name sets in the active palette.
+    pub fn palette_color_xterm(&self, name: &str) -> Option<u8> {
+        ColorOverrides::get(&self.theme.palette, name)
     }
 
     // ── Drawing primitives ──────────────────────────────────────────
@@ -453,13 +459,16 @@ impl<'a> MapApi<'a> {
     }
 
     fn note_anchored(&mut self, anchor: Anchor, rows_in: u16, text: &str) {
-        if anchor == Anchor::TopRight && !text.is_empty() && rows_in < self.map_area.height {
-            self.top_right_rows = self.top_right_rows.max(rows_in + 1);
+        if text.is_empty() || rows_in >= self.map_area.height {
+            return;
         }
-        if anchor == Anchor::BottomLeft && rows_in == 0 {
-            let cols = u16::try_from(text.width()).unwrap_or(u16::MAX);
-            self.bottom_left_cols = self.bottom_left_cols.max(cols);
+        let row = usize::from(rows_in);
+        let widths = &mut self.anchored[anchor as usize];
+        if widths.len() <= row {
+            widths.resize(row + 1, 0);
         }
+        let cols = u16::try_from(text.width()).unwrap_or(u16::MAX);
+        widths[row] = widths[row].max(cols);
     }
 
     /// The ground at the center of an absolute terminal cell (a mouse
@@ -590,7 +599,6 @@ mod tests {
             (StyleKind::Link, p.accent_alt),
             (StyleKind::Selected, p.focus),
             (StyleKind::Road, p.road_motorway),
-            (StyleKind::North, p.north),
             (StyleKind::Body, p.fg),
         ] {
             assert_eq!(api.style_color_xterm(kind), expected, "{kind:?}");
@@ -716,31 +724,35 @@ mod tests {
     }
 
     #[test]
-    fn top_right_rows_counts_drawn_text() {
+    fn anchored_rows_counts_drawn_text() {
         let (mut buf, area, frame, theme) = fixture(20, 15);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::TopLeft, 3, "x", Color::Reset);
-        api.text_anchored(Anchor::BottomRight, 3, "x", Color::Reset);
         api.text_anchored(Anchor::TopRight, 5, "", Color::Reset);
         api.text_anchored(Anchor::TopRight, 15, "below the map", Color::Reset);
-        assert_eq!(api.top_right_rows(), 0);
+        assert_eq!(api.anchored_rows(Anchor::TopRight), 0);
         api.text_anchored(Anchor::TopRight, 11, "x", Color::Reset);
         api.text_anchored(Anchor::TopRight, 0, "x", Color::Reset);
-        assert_eq!(api.top_right_rows(), 12);
+        assert_eq!(api.anchored_rows(Anchor::TopRight), 12);
+        assert_eq!(api.anchored_rows(Anchor::TopLeft), 4);
+        assert_eq!(api.anchored_rows(Anchor::BottomRight), 0);
     }
 
     #[test]
-    fn bottom_left_cols_counts_the_last_row() {
+    fn anchored_width_counts_one_row() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::BottomLeft, 1, "above the last row", Color::Reset);
         api.text_anchored(Anchor::BottomRight, 0, "right", Color::Reset);
-        assert_eq!(api.bottom_left_cols(), 0);
+        assert_eq!(api.anchored_width(Anchor::BottomLeft, 0), 0);
         api.text_anchored(Anchor::BottomLeft, 0, "© OSM", Color::Reset);
         api.text_anchored(Anchor::BottomLeft, 0, "東京", Color::Reset);
-        assert_eq!(api.bottom_left_cols(), 5);
+        assert_eq!(api.anchored_width(Anchor::BottomLeft, 0), 5);
+        assert_eq!(api.anchored_width(Anchor::BottomLeft, 1), 18);
+        assert_eq!(api.anchored_width(Anchor::BottomRight, 0), 5);
+        assert_eq!(api.anchored_width(Anchor::BottomLeft, 9), 0);
     }
 
     #[test]
