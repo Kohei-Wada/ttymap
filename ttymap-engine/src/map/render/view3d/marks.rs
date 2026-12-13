@@ -3,9 +3,10 @@
 
 use unicode_width::UnicodeWidthChar;
 
-use super::camera::{Camera, NEAR};
+use super::camera::{Anchor, Camera, NEAR};
 use super::layers::Layers;
-use crate::geo::{self, LonLat};
+use super::lens::Relief;
+use crate::geo::LonLat;
 use crate::map::render::frame::MapCell;
 use crate::map::render::overlay::{UserMark, UserPolyline};
 
@@ -16,51 +17,25 @@ const MAX_PIECES: usize = 64;
 /// How far past the sides of the screen a line is kept before it is cut.
 const SIDE_SLACK: f32 = 1.05;
 
-/// The height of the ground, in meters above the ground at the map
-/// center. Marks stand this high plus their own altitude.
-pub trait GroundHeight {
-    /// `east` and `north` are meters from the map center, not turned.
-    fn height(&self, east: f32, north: f32) -> f32;
-}
-
 /// Where world coordinates land around the map center.
 pub(super) struct Ground<'a> {
     pub(super) cam: &'a Camera,
-    pub(super) height: &'a dyn GroundHeight,
-    /// The map center in tile units at zoom `z`.
-    pub(super) cx: f64,
-    pub(super) cy: f64,
-    pub(super) z: u32,
-    pub(super) tile_m: f64,
+    /// The terrain marks stand on.
+    pub(super) relief: &'a Relief,
+    pub(super) at: Anchor,
 }
 
 impl Ground<'_> {
-    /// Meters east and north of the center, taking the shorter way
-    /// around the world from `near_east` (meters) when given.
-    pub(super) fn place(&self, ll: LonLat, near_east: Option<f64>) -> Option<[f64; 2]> {
-        let t = geo::ll2tile(ll.lon, ll.lat, self.z);
-        if !(t.x.is_finite() && t.y.is_finite()) {
-            return None;
-        }
-        let grid = f64::from(geo::tile_grid_size(self.z));
-        let mut east = geo::shortest_modular_dx(t.x - self.cx, grid) * self.tile_m;
-        if let Some(prev) = near_east {
-            let round = grid * self.tile_m;
-            east += ((prev - east) / round).round() * round;
-        }
-        Some([east, (self.cy - t.y) * self.tile_m])
+    fn height(&self, east: f32, north: f32) -> f32 {
+        self.relief.height(&self.at, east, north)
     }
 
     /// Screen dots of a point `up` meters above the ground at the center,
     /// or `None` behind the camera or past the far end.
     fn screen(&self, east: f32, north: f32, up: f32) -> Option<(f32, f32)> {
-        let cam = self.cam;
-        let [x, y] = cam.turn(east, north);
-        let depth = cam.depth(y, up);
-        if depth < cam.dist * NEAR || depth > cam.dist * cam.far {
-            return None;
-        }
-        Some(cam.screen(x, y, up, depth))
+        let [x, y] = self.cam.turn(east, north);
+        let (sx, sy, _) = self.cam.project(x, y, up, self.cam.far)?;
+        Some((sx, sy))
     }
 
     pub(super) fn line(&self, line: &UserPolyline, layers: &mut Layers) {
@@ -68,10 +43,10 @@ impl Ground<'_> {
         for (i, pair) in line.coords.windows(2).enumerate() {
             // Each segment from its own nearest copy of the world, so a
             // line around the world passes the center where it should.
-            let Some(a) = self.place(pair[0], None) else {
+            let Some(a) = self.at.place(pair[0], None) else {
                 continue;
             };
-            let Some(b) = self.place(pair[1], Some(a[0])) else {
+            let Some(b) = self.at.place(pair[1], Some(a[0])) else {
                 continue;
             };
             let a = [a[0] as f32, a[1] as f32, alt(i)];
@@ -113,7 +88,7 @@ impl Ground<'_> {
         for s in 0..=pieces {
             let t = t0 + (t1 - t0) * s as f32 / pieces as f32;
             let p = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
-            let up = p[2] + self.height.height(p[0], p[1]);
+            let up = p[2] + self.height(p[0], p[1]);
             let here = self.screen(p[0], p[1], up);
             if let (Some(from), Some(to)) = (last, here) {
                 layers.mark_line(from, to, color);
@@ -125,11 +100,11 @@ impl Ground<'_> {
     /// Screen dots of a point `alt` meters above the ground, or `None`
     /// behind the camera, past the far end or off screen.
     pub(super) fn at(&self, ll: LonLat, alt: f32) -> Option<(f32, f32)> {
-        let [east, north] = self.place(ll, None)?;
+        let [east, north] = self.at.place(ll, None)?;
         let (east, north) = (east as f32, north as f32);
-        let up = alt + self.height.height(east, north);
+        let up = alt + self.height(east, north);
         let (x, y) = self.screen(east, north, up)?;
-        (x >= 0.0 && y >= 0.0 && x < self.cam.w && y < self.cam.h).then_some((x, y))
+        self.cam.on_screen(x, y).then_some((x, y))
     }
 
     /// Write a mark's text at its projected cell, cut at the right edge.
@@ -165,6 +140,7 @@ impl Ground<'_> {
 mod tests {
     use super::super::camera::{tile_meters, tile_zoom};
     use super::*;
+    use crate::geo;
     use crate::map::{View3d, Viewport};
 
     const W: usize = 200;
@@ -176,14 +152,6 @@ mod tests {
     };
     /// Degrees of latitude per meter, near enough.
     const DEG_PER_M: f64 = 1.0 / 111_000.0;
-
-    struct Flat;
-
-    impl GroundHeight for Flat {
-        fn height(&self, _east: f32, _north: f32) -> f32 {
-            0.0
-        }
-    }
 
     fn with_ground<T>(f: impl FnOnce(&Ground) -> T) -> T {
         let vp = Viewport {
@@ -208,11 +176,13 @@ mod tests {
         let c = geo::ll2tile(CENTER.lon, CENTER.lat, z);
         f(&Ground {
             cam: &cam,
-            height: &Flat,
-            cx: c.x,
-            cy: c.y,
-            z,
-            tile_m: tile_meters(&vp, z),
+            relief: &Relief::new(W, H, cam.far, 0.0),
+            at: Anchor {
+                cx: c.x,
+                cy: c.y,
+                z,
+                tile_m: tile_meters(&vp, z),
+            },
         })
     }
 
