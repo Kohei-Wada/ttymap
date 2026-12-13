@@ -603,7 +603,7 @@ Errors in any `init.lua` are logged + recovered; the host keeps booting.
 
 What each one does, for users: [plugins.md](plugins.md).
 
-22 total. Each plugin is a reference implementation of one shape —
+23 total. Each plugin is a reference implementation of one shape —
 always-on chrome (`attribution`, `scalebar`, `compass`), toggleable
 overlay (`center`, `here`, `ping_simulation`, `terminator`,
 `autospin`), toggleable window (`info`, `aircraft`, `satellite`,
