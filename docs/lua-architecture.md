@@ -734,9 +734,9 @@ end, {
 
 The travel plugin's pre / stop-loop / post phases are one such script. ping_simulation's per-ping animations are another:
 
-https://github.com/user-attachments/assets/53790bbf-053c-4515-88b6-405b195b82a3
+https://github.com/user-attachments/assets/6e79d18f-e1e6-4275-a76f-2af6b3a296c1
 
-https://github.com/user-attachments/assets/eef66370-2981-475c-9678-39ecf7113bc3
+https://github.com/user-attachments/assets/279b82ca-c643-4290-97d2-931e20c9ac0f
 
 (Regenerate locally with `vhs vhs/travel.tape` / `vhs vhs/ping_simulation.tape`.)
 
