@@ -1,6 +1,7 @@
 # ttymap nav demo —
-#   help (?) → world → Japan zoom → London search → zoom out → pan back east.
-# Run from repo root: `vhs vhs/nav.tape` → assets/nav.gif + assets/nav.mp4
+#   world → Japan zoom → turn and back to north up → London search
+#   → zoom out → pan back east.
+# Run from repo root: `vhs vhs/nav.tape` → assets/nav.mp4
 
 Output assets/nav.mp4
 
@@ -17,13 +18,14 @@ Type "ttymap --lat 35.68 --lon 139.76 --zoom 2"
 Enter
 Sleep 1500ms
 
-# `?` opens the help cheatsheet — leave it open through the rest of
-# the demo as a viewer-side reference.
-Type "?"
-Sleep 2s
-
 # Zoom in deep with `a` (≈50 presses → zoom ~13).
 Type "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+Sleep 1500ms
+
+# `>` turns the map 5 degrees a press; `n` turns it back to north up.
+Type@80ms ">>>>>>>>>>>>>>>>>>"
+Sleep 1500ms
+Type "n"
 Sleep 1500ms
 
 # `/` opens the palette pre-loaded with the search provider.
