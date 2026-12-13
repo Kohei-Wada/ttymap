@@ -237,19 +237,16 @@ impl Lens {
         None
     }
 
-    fn with_ground<T>(&self, f: impl FnOnce(&Ground<'_>) -> T) -> T {
-        f(&Ground {
-            cam: &self.cam,
-            relief: &self.relief,
-            at: self.at,
-        })
-    }
-
     /// Where a point `alt` metres above the ground lands, in dots, as
     /// a plugin mark there is drawn; `None` behind the camera, past
     /// where the near ground ends or off screen.
     pub fn screen(&self, ll: LonLat, alt: f32) -> Option<(f32, f32)> {
-        self.with_ground(|g| g.at(ll, alt))
+        Ground {
+            cam: &self.cam,
+            relief: &self.relief,
+            at: self.at,
+        }
+        .at(ll, alt)
     }
 
     /// The ground seen at a screen point in dots: where the ray through
@@ -563,7 +560,7 @@ mod tests {
                             close(b, (x, y), 0.05),
                             "{heading} {pitch} {x},{y} → {ll:?} → {b:?}"
                         );
-                        let near = l.with_ground(|g| g.at(ll, 0.0)).is_some();
+                        let near = l.screen(ll, 0.0).is_some();
                         far += usize::from(!near);
                     }
                 }
