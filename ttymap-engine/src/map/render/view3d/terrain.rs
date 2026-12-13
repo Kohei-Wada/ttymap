@@ -8,12 +8,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::camera::{CORNERS, Camera, NEAR, Placement};
-pub(super) use super::camera::{Dot, clip};
-pub(super) use super::cover::{Cover, Patch, UNKNOWN, cover_key};
-pub(super) use super::fog::{Bend, Far, Fog, HORIZON_SHARE, horizon};
-use crate::map::terrain::grid::light;
-pub(crate) use crate::map::terrain::grid::{Grid, N, grid};
+use super::camera::{CORNERS, Camera, Dot, Placement, clip};
+use super::cover::{Patch, UNKNOWN};
+use super::fog::Bend;
+use super::layers::Layers;
+use crate::map::terrain::grid::{Grid, N, light};
 use crate::theme::ColorPalette;
 use crate::theme::palette::mix;
 
@@ -68,10 +67,52 @@ fn smooth(x: f32, (lo, hi): (f32, f32)) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Height of a point on a tile above the frame's pivot, in metres; 0 on
-/// a tile whose grid has not arrived.
-pub(super) fn lift(g: Option<&Grid>, pivot: f32, p: [f32; 2]) -> f32 {
-    g.map_or(0.0, |g| g.at(p) - pivot)
+/// The ground under one tile in one frame: its grid raised from the
+/// pivot, flat at the pivot while the grid is on its way, and past the
+/// near tiles (`bend`) dropped with the earth's curve.
+#[derive(Clone, Copy)]
+pub(super) struct TileGround<'a> {
+    pub(super) grid: Option<&'a Grid>,
+    pub(super) pivot: f32,
+    pub(super) bend: Option<Bend>,
+}
+
+impl TileGround<'_> {
+    /// Height of the grid at `p` (tile units) above the pivot, in
+    /// metres, leaving out the earth's curve.
+    pub(super) fn lift(&self, p: [f32; 2]) -> f32 {
+        self.grid.map_or(0.0, |g| g.at(p) - self.pivot)
+    }
+
+    /// Height above the pivot of the ground at `p`, which lies at
+    /// `turned` on the camera's ground.
+    pub(super) fn z(&self, p: [f32; 2], turned: [f32; 2]) -> f32 {
+        self.curve(self.lift(p), turned)
+    }
+
+    /// Where `p` on a tile placed at `place` lies on the turned ground,
+    /// at its height.
+    pub(super) fn point(&self, cam: &Camera, place: Placement, p: [f32; 2]) -> [f32; 3] {
+        let [x, y] = place.ground(cam, p);
+        [x, y, self.z(p, [x, y])]
+    }
+
+    /// As [`TileGround::z`] at the grid's corner `k`.
+    fn corner(&self, k: usize, turned: [f32; 2]) -> f32 {
+        self.curve(self.grid.map_or(0.0, |g| g.h[k] - self.pivot), turned)
+    }
+
+    /// Elevation in metres at the grid's corner `k`, for its color.
+    fn metres(&self, k: usize) -> f32 {
+        self.grid.map_or(self.pivot.max(0.0), |g| g.h[k])
+    }
+
+    fn curve(&self, z: f32, [x, y]: [f32; 2]) -> f32 {
+        match self.bend {
+            Some(b) => z - b.drop(x, y),
+            None => z,
+        }
+    }
 }
 
 /// Where the camera turns: the elevation around the map center (tile
@@ -184,13 +225,10 @@ pub(super) fn ridges(quiet: f32) -> Option<Ridges> {
     })
 }
 
-/// A projected point: screen x, y and inverse depth; `None` past the near plane.
-fn project(cam: &Camera, x: f32, y: f32, z: f32) -> Option<(f32, f32, f32)> {
-    let d = cam.depth(y, z);
-    if d < cam.dist * NEAR {
-        return None;
-    }
-    let (sx, sy) = cam.screen(x, y, z, d);
+/// A point on the turned ground on screen, or `None` before the near
+/// plane.
+fn project(cam: &Camera, [x, y, z]: [f32; 3]) -> Option<Dot> {
+    let (sx, sy, d) = cam.project(x, y, z, f32::MAX)?;
     Some((sx, sy, 1.0 / d))
 }
 
@@ -203,41 +241,34 @@ pub(super) struct Corner {
     pub(super) uv: [f32; 2],
 }
 
-/// Rasterize one tile's grid into the layers' terrain buffers; a tile
-/// without its grid yet lies flat at the pivot. Far terrain (`bend`)
-/// drops with the earth's curve and hangs a skirt from its edges, so
-/// the cracks toward coarser or finer neighbours stay shut; it is
-/// meshed with fewer cells the smaller it shows.
-#[allow(clippy::too_many_arguments)]
+/// Rasterize one tile's ground into the layers' terrain buffers. Far
+/// terrain (with a `bend`) hangs a skirt from its edges, so the cracks
+/// toward coarser or finer neighbours stay shut; it is meshed with fewer
+/// cells the smaller it shows.
 pub(super) fn mesh(
     cam: &Camera,
     place: Placement,
-    g: Option<&Grid>,
-    pivot: f32,
+    ground: TileGround<'_>,
     cover: Option<Patch<'_>>,
-    layers: &mut super::layers::Layers,
-    pts: &mut Vec<Option<(f32, f32, f32)>>,
-    bend: Option<Bend>,
+    layers: &mut Layers,
+    pts: &mut Vec<Option<Dot>>,
 ) {
-    let cells = match (g, bend) {
-        (Some(g), Some(bend)) => cells(cam, place, g, pivot, bend),
+    let cells = match (ground.grid, ground.bend) {
+        (Some(g), Some(bend)) => cells(cam, place, g, ground.pivot, bend),
         _ => [N, N],
     };
     let mesh = Mesh::new(cells);
     pts.clear();
     for j in 0..=mesh.v {
         for i in 0..=mesh.u {
-            let uv = mesh.uv(i, j);
-            let [x, y] = place.ground(cam, uv);
-            let z =
-                g.map_or(0.0, |g| g.h[mesh.k(i, j)] - pivot) - bend.map_or(0.0, |b| b.drop(x, y));
-            pts.push(project(cam, x, y, z));
+            let [x, y] = place.ground(cam, mesh.uv(i, j));
+            pts.push(project(cam, [x, y, ground.corner(mesh.k(i, j), [x, y])]));
         }
     }
+    let g = ground.grid;
     let cell = [place.scale / mesh.u as f32, place.scale / mesh.v as f32];
     let lit = g.filter(|_| cells == [N, N]).map(|g| g.lit(cell[0]));
-    let metres = |k: usize| g.map_or(pivot.max(0.0), |g| g.h[k]);
-    let none = if bend.is_some() { UNKNOWN } else { 0 };
+    let none = if ground.bend.is_some() { UNKNOWN } else { 0 };
     let row = mesh.u + 1;
     for j in 0..mesh.v {
         for i in 0..mesh.u {
@@ -260,7 +291,7 @@ pub(super) fn mesh(
             };
             let corner = |p, k: usize, i: usize, j: usize| Corner {
                 p,
-                metres: metres(k),
+                metres: ground.metres(k),
                 uv: mesh.uv(i, j),
             };
             let (ca, cb, cc, cd) = (
@@ -273,8 +304,8 @@ pub(super) fn mesh(
             layers.tri([cb, cd, cc], shade, cover, none);
         }
     }
-    if let Some(bend) = bend {
-        skirt(cam, place, g, pivot, layers, pts, bend, mesh);
+    if ground.bend.is_some() {
+        skirt(cam, place, ground, layers, pts, mesh);
     }
 }
 
@@ -317,7 +348,7 @@ fn cells(cam: &Camera, place: Placement, g: &Grid, pivot: f32, bend: Bend) -> [u
         let [x, y] = place.ground(cam, c);
         let drop = bend.drop(x, y);
         for (h, p) in [g.lo, g.hi].into_iter().zip(p) {
-            let Some((sx, sy, _)) = project(cam, x, y, h - pivot - drop) else {
+            let Some((sx, sy, _)) = project(cam, [x, y, h - pivot - drop]) else {
                 return [N, N];
             };
             *p = (sx, sy);
@@ -340,34 +371,30 @@ fn cells(cam: &Camera, place: Placement, g: &Grid, pivot: f32, bend: Bend) -> [u
 }
 
 /// Walls hanging one cell deep from the edges of a far tile.
-#[allow(clippy::too_many_arguments)]
 fn skirt(
     cam: &Camera,
     place: Placement,
-    g: Option<&Grid>,
-    pivot: f32,
-    layers: &mut super::layers::Layers,
-    pts: &[Option<(f32, f32, f32)>],
-    bend: Bend,
+    ground: TileGround<'_>,
+    layers: &mut Layers,
+    pts: &[Option<Dot>],
     mesh: Mesh,
 ) {
     let deep = place.scale / mesh.u.min(mesh.v) as f32;
-    let metres = |k: usize| g.map_or(pivot.max(0.0), |g| g.h[k]);
     let foot = |i: usize, j: usize| {
         let uv = mesh.uv(i, j);
         let [x, y] = place.ground(cam, uv);
-        let z = metres(mesh.k(i, j)) - pivot - bend.drop(x, y) - deep;
-        let p = project(cam, x, y, z)?;
+        let k = mesh.k(i, j);
+        let p = project(cam, [x, y, ground.corner(k, [x, y]) - deep])?;
         Some(Corner {
             p,
-            metres: metres(mesh.k(i, j)),
+            metres: ground.metres(k),
             uv,
         })
     };
     let top = |i: usize, j: usize| {
         pts[j * (mesh.u + 1) + i].map(|p| Corner {
             p,
-            metres: metres(mesh.k(i, j)),
+            metres: ground.metres(mesh.k(i, j)),
             uv: mesh.uv(i, j),
         })
     };
@@ -393,23 +420,15 @@ fn skirt(
     }
 }
 
-/// A 3D segment on the turned ground, clipped to the near plane and drawn
-/// where the terrain does not hide it.
-pub(super) fn segment(
-    cam: &Camera,
-    layers: &mut super::layers::Layers,
-    p: [f32; 3],
-    q: [f32; 3],
-    far: f32,
-    color: u8,
-) {
+/// A segment on the turned ground clipped to the near plane, as its ends
+/// on screen; `None` when all of it lies behind or past `far` camera
+/// distances.
+pub(super) fn reach(cam: &Camera, p: [f32; 3], q: [f32; 3], far: f32) -> Option<(Dot, Dot)> {
     let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
     if dp.min(dq) > cam.dist * far {
-        return;
+        return None;
     }
-    if let Some((a, b)) = clip(cam, p, q) {
-        layers.terrain_line(a, b, color);
-    }
+    clip(cam, p, q)
 }
 
 /// The part of the segment from `a` to `b` (tile units) that lies on the
@@ -435,12 +454,27 @@ pub(super) fn on_tile(a: [f32; 2], b: [f32; 2]) -> Option<([f32; 2], [f32; 2])> 
     Some((at(t0), at(t1)))
 }
 
-/// Pieces a ground segment from `a` to `b` (tile units) is cut into so
-/// that it follows the grid.
-pub(super) fn pieces(a: [f32; 2], b: [f32; 2]) -> usize {
-    ((b[0] - a[0]).hypot(b[1] - a[1]) * N as f32)
+/// The segment from `a` to `b` (tile units) of a tile placed at `place`,
+/// cut into pieces that follow its ground: each piece's ends on the
+/// turned ground.
+pub(super) fn pieces<'a>(
+    cam: &'a Camera,
+    place: Placement,
+    ground: TileGround<'a>,
+    a: [f32; 2],
+    b: [f32; 2],
+) -> impl Iterator<Item = ([f32; 3], [f32; 3])> + 'a {
+    let at = move |t: f32| {
+        ground.point(
+            cam,
+            place,
+            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+        )
+    };
+    let k = ((b[0] - a[0]).hypot(b[1] - a[1]) * N as f32)
         .ceil()
-        .clamp(1.0, 64.0) as usize
+        .clamp(1.0, 64.0) as usize;
+    (0..k).map(move |s| (at(s as f32 / k as f32), at((s + 1) as f32 / k as f32)))
 }
 
 #[cfg(test)]

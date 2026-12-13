@@ -1,10 +1,11 @@
 //! Dot-resolution buffers for the 3D view: faces filled with a depth test,
 //! lines drawn over them, and both turned into braille cells.
 
+use super::camera::Dot;
 use super::cover::{self, Patch};
 use super::fog::{Far, Fog};
 use super::look::BAYER;
-use super::terrain::{self, Corner, Dot, Ridges};
+use super::terrain::{self, Corner, Ridges};
 use crate::map::render::braille::BRAILLE_MAP;
 use crate::map::render::frame::MapCell;
 use crate::theme::palette::mix;

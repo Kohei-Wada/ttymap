@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 use super::HORIZON_M;
 use super::camera::{Anchor, Camera, NEAR, tile_meters, tile_zoom};
 use super::marks::Ground;
-use super::terrain::{self, Grid, N};
+use super::terrain::TileGround;
 use crate::geo::{self, LonLat};
+use crate::map::terrain::grid::{Grid, N};
 use crate::map::tile::TileKey;
 use crate::map::{View3d, Viewport};
 
@@ -144,8 +145,12 @@ impl Relief {
         if !(tx.is_finite() && (0.0..f64::from(size)).contains(&ty)) {
             return 0.0;
         }
-        let grid = self.grid((tx as i32).rem_euclid(size), ty as i32);
-        terrain::lift(grid, self.pivot, [(x - tx) as f32, (y - ty) as f32])
+        let ground = TileGround {
+            grid: self.grid((tx as i32).rem_euclid(size), ty as i32),
+            pivot: self.pivot,
+            bend: None,
+        };
+        ground.lift([(x - tx) as f32, (y - ty) as f32])
     }
 }
 
@@ -218,18 +223,22 @@ impl Lens {
         }
         let (tx, ty) = (x.floor(), y.floor());
         let at = |tx: f64, ty: f64, x: f64, y: f64| [(x - tx) as f32, (y - ty) as f32];
+        let ground = |grid, bend| TileGround {
+            grid: Some(grid),
+            pivot: self.relief.pivot,
+            bend,
+        };
         if let Some(g) = self.relief.grid((tx as i32).rem_euclid(size), ty as i32) {
-            return Some(g.at(at(tx, ty, x, y)) - self.relief.pivot);
+            return Some(ground(g, None).lift(at(tx, ty, x, y)));
         }
-        let bend = self.cam.bend();
+        let bend = Some(self.cam.bend());
         for &zt in &self.far_zooms {
             let s = f64::from(1u32 << (self.at.z - zt));
             let (x, y) = (x / s, y / s);
             let (tx, ty) = (x.floor(), y.floor());
             let wrap = (tx as i32).rem_euclid(geo::tile_grid_size(zt));
             if let Some(g) = self.relief.far_grid(zt, wrap, ty as i32) {
-                let drop = bend.drop(turned[0], turned[1]);
-                return Some(g.at(at(tx, ty, x, y)) - self.relief.pivot - drop);
+                return Some(ground(g, bend).z(at(tx, ty, x, y), turned));
             }
         }
         None

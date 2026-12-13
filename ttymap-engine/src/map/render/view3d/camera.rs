@@ -1,7 +1,7 @@
 //! A perspective camera circling the map center, and which tiles it sees.
 
+use super::fog::Bend;
 use super::scene::Bounds;
-use super::terrain::Bend;
 use crate::geo::{self, LonLat};
 use crate::map::camera::{LOW_DIST, stand_back};
 use crate::map::tile::TileKey;
@@ -120,6 +120,20 @@ impl Camera {
             back: self.dist * self.cos_p,
             from: self.dist * self.far,
         }
+    }
+
+    /// Inverse depth across the screen of level ground `z` metres up, as
+    /// `[a, b, c]` for `a * x + b * y + c`; `None` unless the camera
+    /// stands above it.
+    pub(super) fn level(&self, z: f32) -> Option<[f32; 3]> {
+        let above = self.dist * self.sin_p - z;
+        (above > 0.0).then(|| {
+            [
+                0.0,
+                self.cos_p / (self.f * above),
+                (self.sin_p - self.cy * self.cos_p / self.f) / above,
+            ]
+        })
     }
 
     pub(super) fn depth(&self, y: f32, z: f32) -> f32 {
