@@ -293,6 +293,14 @@ impl View3dRenderer {
             cam.far = cam.far.min((seam / cam.dist).max(MIN_SEAM));
         }
         let (near, tiles, mids) = (tiles.near, tiles.far, tiles.mid);
+        // Ask for the near tiles together, so they load in parallel
+        // while the far ground is built; each is waited for below.
+        for (tx, ty, _) in &near {
+            let key = TileKey::new(z, tx.rem_euclid(grid), *ty);
+            if !self.scenes.contains(&key) {
+                tile(&key, false, &mut |_| {});
+            }
+        }
         let mut relief = Relief::new(width, height, cam.far, self.pivot);
         let mut far = Vec::new();
         if let Some(source) = terrain.as_mut() {
