@@ -1,0 +1,334 @@
+//! Buildings in the 3D view: walls facing the camera, roofs and edges,
+//! thinning out with depth, and past the near tiles the mid band's
+//! tallest, paled by the fog.
+
+use super::camera::{Camera, NEAR_BUILDING, Placement};
+use super::fog::Fog;
+use super::layers::Edge;
+use super::look::{CORNER_GAP, Colors, look};
+use super::scene::Building;
+use super::{Bands, View3dRenderer};
+use crate::theme::palette::mix;
+
+/// Depths, in camera distances, over which building faces thin out.
+const FADE_FROM: f32 = 1.0;
+const FADE_TO: f32 = 2.6;
+/// Dots across under which a building past `FADE_FROM` that shows no
+/// edge or dither is drawn as a box: it only hides what is behind it.
+const SPECK: f32 = 4.0;
+/// Buildings of the mid band: only those taller than this, in metres,
+/// the ones that show edges past the near ones; left out from this much
+/// fog on, thinning out over the last `MID_FADE` of it; at most this
+/// many a frame.
+const MID_TOP: f32 = 35.0;
+const MID_BUILDING_FOG: f32 = 0.4;
+const MID_FADE: f32 = 0.5;
+const MID_BUILDINGS: usize = 400;
+
+/// A building corner projected at its top and its base.
+pub(super) struct Corner {
+    ground: [f32; 2],
+    top: (f32, f32),
+    top_depth: f32,
+    base: (f32, f32),
+    base_depth: f32,
+}
+
+impl View3dRenderer {
+    /// The near tiles' buildings, then under the fog the mid band's
+    /// tallest, paled toward the `sky`.
+    pub(super) fn draw_buildings(
+        &mut self,
+        cam: &Camera,
+        bands: &Bands,
+        colors: &Colors,
+        fog: Option<Fog>,
+        sky: u8,
+    ) {
+        for (i, (scene, place)) in bands.scenes.iter().enumerate() {
+            let lift = bands.lift(i);
+            for b in &scene.buildings {
+                let base = lift.map_or(0.0, |g| g.lift([b.bounds.x, b.bounds.y]));
+                self.draw_building(cam, b, *place, colors, base, None);
+            }
+        }
+        // Only z14 tiles know how tall buildings are.
+        let Some(fog) = fog.filter(|_| self.heights) else {
+            return;
+        };
+        let mut left = MID_BUILDINGS;
+        for m in &bands.mid {
+            for (i, b) in m.scene.buildings.iter().enumerate() {
+                if b.top <= MID_TOP {
+                    continue;
+                }
+                let [x, y] = [b.bounds.x, b.bounds.y];
+                let [gx, gy] = m.place.ground(cam, [x, y]);
+                let t = fog.at(cam.depth(gy, 0.0).max(1.0));
+                let keep = (MID_BUILDING_FOG - t) / (MID_BUILDING_FOG * MID_FADE);
+                // Thinned in a fixed scatter, so a building does not flicker.
+                if (i as f32 * 0.618_034).fract() >= keep {
+                    continue;
+                }
+                if left == 0 {
+                    break;
+                }
+                left -= 1;
+                let base = bands.band(&m.grid).z([x, y], [gx, gy]);
+                let tint = Fog::tint(t);
+                self.draw_building(cam, b, m.place, colors, base, Some(&|c| mix(c, sky, tint)));
+            }
+        }
+        log::debug!("mid band: {} buildings", MID_BUILDINGS - left);
+    }
+
+    fn draw_building(
+        &mut self,
+        cam: &Camera,
+        b: &Building,
+        place: Placement,
+        colors: &Colors,
+        lz: f32,
+        haze: Option<&dyn Fn(u8) -> u8>,
+    ) {
+        let (b_top, b_base) = (b.top + lz, b.base + lz);
+        let far = if haze.is_some() { f32::MAX } else { cam.far };
+        if !place.sees(cam, b.bounds, b.top, far) {
+            return;
+        }
+        // A top this close would project mirrored or blow up.
+        let near = cam.dist * NEAR_BUILDING;
+        let (mut x0, mut x1) = (f32::MAX, f32::MIN);
+        let (mut y0, mut y1) = (f32::MAX, f32::MIN);
+        let mut rise = 0.0_f32;
+        let n = b.rings.len();
+        while self.walls.len() < n {
+            self.walls.push(Vec::new());
+        }
+        while self.rings.len() < n {
+            self.rings.push(Vec::new());
+        }
+        for (ring, corners) in b.rings.iter().zip(&mut self.walls) {
+            corners.clear();
+            for v in ring {
+                let [x, y] = place.ground(cam, v.p);
+                let (dt, db) = (cam.depth(y, b_top), cam.depth(y, b_base));
+                if dt < near {
+                    return;
+                }
+                let top = cam.screen(x, y, b_top, dt);
+                let base = cam.screen(x, y, b_base, db);
+                x0 = x0.min(top.0).min(base.0);
+                x1 = x1.max(top.0).max(base.0);
+                y0 = y0.min(top.1).min(base.1);
+                y1 = y1.max(top.1).max(base.1);
+                rise = rise.max(base.1 - top.1);
+                corners.push(Corner {
+                    ground: [x, y],
+                    top,
+                    top_depth: dt,
+                    base,
+                    base_depth: db,
+                });
+            }
+        }
+        if x1 < 0.0 || y1 < 0.0 || x0 > cam.w || y0 > cam.h {
+            return;
+        }
+
+        let [_, cy] = place.ground(cam, [b.bounds.x, b.bounds.y]);
+        let depth = cam.depth(cy, 0.0) / cam.dist;
+        let fade = match haze {
+            // The fog pales them instead.
+            Some(_) => 0.5,
+            None => ((depth - FADE_FROM) / (FADE_TO - FADE_FROM)).clamp(0.0, 1.0),
+        };
+        let mut look = look(b, colors, depth, fade, x1 - x0, rise, self.heights);
+        if let Some(haze) = haze {
+            look = look.tinted(haze);
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        if look.blank() && depth >= FADE_FROM && (x1 - x0).max(rise) < SPECK {
+            let near = self.walls[..n]
+                .iter()
+                .flatten()
+                .map(|c| 1.0 / c.top_depth.min(c.base_depth))
+                .fold(0.0, f32::max);
+            self.layers.block((x0, y0), (x1, y1), near, look.roof.0, id);
+            return;
+        }
+
+        // Walls, each a vertical plane; only those facing the camera.
+        let eye_y = -cam.dist * cam.cos_p;
+        let (mx, my) = (cam.w / 2.0, cam.cy);
+        for (ring, corners) in b.rings.iter().zip(&self.walls[..n]) {
+            let len = corners.len();
+            let mut facing_prev = facing(&corners[len - 1], &corners[0], eye_y) < 0.0;
+            let mut last_edge = f32::MIN;
+            for (i, v) in ring.iter().enumerate() {
+                let (p, q) = (&corners[i], &corners[(i + 1) % len]);
+                let den = facing(p, q, eye_y);
+                let faces = den < 0.0;
+                if faces {
+                    let (nx, ny) = normal(p, q);
+                    let k = 1.0 / (cam.f * den);
+                    let plane = [
+                        nx * k,
+                        -ny * cam.sin_p * k,
+                        (ny * (my * cam.sin_p + cam.f * cam.cos_p) - nx * mx) * k,
+                    ];
+                    let (color, dens) = look.wall(v.light);
+                    let quad = &mut self.rings[0];
+                    quad.clear();
+                    quad.extend([p.base, q.base, q.top, p.top]);
+                    self.layers
+                        .fill(&self.rings[..1], Some(plane), color, dens, id);
+                }
+                if let Some(color) = look.edge {
+                    if !v.cut {
+                        self.edges.push(Edge {
+                            a: (p.top.0, p.top.1, 1.0 / p.top_depth),
+                            b: (q.top.0, q.top.1, 1.0 / q.top_depth),
+                            color,
+                            id,
+                        });
+                        if faces && look.base {
+                            self.edges.push(Edge {
+                                a: (p.base.0, p.base.1, 1.0 / p.base_depth),
+                                b: (q.base.0, q.base.1, 1.0 / q.base_depth),
+                                color,
+                                id,
+                            });
+                        }
+                    }
+                    let silhouette = faces != facing_prev;
+                    let apart = (p.top.0 - last_edge).abs() > CORNER_GAP;
+                    if (silhouette || (faces && v.corner && apart)) && look.verticals {
+                        last_edge = p.top.0;
+                        self.edges.push(Edge {
+                            a: (p.top.0, p.top.1, 1.0 / p.top_depth),
+                            b: (p.base.0, p.base.1, 1.0 / p.base_depth),
+                            color,
+                            id,
+                        });
+                    }
+                }
+                facing_prev = faces;
+            }
+        }
+
+        if let Some(plane) = cam.level(b_top) {
+            for (ring, corners) in self.rings.iter_mut().zip(&self.walls[..n]) {
+                ring.clear();
+                ring.extend(corners.iter().map(|c| c.top));
+            }
+            let (color, dens) = look.roof;
+            self.layers
+                .fill(&self.rings[..n], Some(plane), color, dens, id);
+        }
+    }
+}
+
+/// Outward normal of the wall from `p` to `q`.
+fn normal(p: &Corner, q: &Corner) -> (f32, f32) {
+    (-(q.ground[1] - p.ground[1]), q.ground[0] - p.ground[0])
+}
+
+/// Negative when the wall faces a camera standing over `(0, eye_y)`.
+fn facing(p: &Corner, q: &Corner, eye_y: f32) -> f32 {
+    let (nx, ny) = normal(p, q);
+    nx * p.ground[0] + ny * (p.ground[1] - eye_y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::scene::{Bounds, Vertex};
+    use super::super::tests::camera;
+    use super::*;
+
+    const BLANK: char = '\u{2800}';
+
+    /// A 30 m square tower, `top` meters tall, centred `north` meters
+    /// north of the map center.
+    fn tower(north: f32, top: f32) -> Building {
+        let half = 15.0;
+        let ring = [(-half, -half), (half, -half), (half, half), (-half, half)]
+            .map(|(east, n)| Vertex {
+                // At scale 1 tile units are meters, y down.
+                p: [east, -(north + n)],
+                light: 0.5,
+                cut: false,
+                corner: true,
+            })
+            .to_vec();
+        Building {
+            rings: vec![ring],
+            bounds: Bounds {
+                x: 0.0,
+                y: -north,
+                r: half * 2.0_f32.sqrt(),
+            },
+            base: 0.0,
+            top,
+        }
+    }
+
+    /// Draw the tower `ahead` camera distances past the camera's feet.
+    fn draw_tower(width: usize, height: usize, ahead: f32) -> (View3dRenderer, Camera, Building) {
+        let cam = camera(width, height);
+        let place = Placement {
+            east: 0.0,
+            north: 0.0,
+            scale: 1.0,
+        };
+        let b = tower(cam.dist * (ahead - cam.cos_p), cam.dist * 2.5);
+        let mut r = View3dRenderer::new();
+        r.layers.reset(width, height);
+        r.heights = true;
+        assert!(
+            place.sees(&cam, b.bounds, b.top, cam.far),
+            "culled before the guard"
+        );
+        r.draw_building(
+            &cam,
+            &b,
+            place,
+            &Colors::new(&crate::theme::DARK),
+            0.0,
+            None,
+        );
+        for e in &r.edges {
+            r.layers.edge(e);
+        }
+        (r, cam, b)
+    }
+
+    #[test]
+    fn a_tower_over_the_camera_is_skipped_not_mirrored() {
+        for (width, height) in [(200, 120), (40, 40)] {
+            let (r, cam, b) = draw_tower(width, height, 0.5);
+            let [_, y] = cam.turn(0.0, -b.bounds.y);
+            assert!(
+                cam.depth(y, b.top) < cam.dist * NEAR_BUILDING,
+                "{width}: the top must reach the near plane"
+            );
+            assert!(r.edges.is_empty(), "{width}: {} edges", r.edges.len());
+            assert!(r.layers.cells(0).iter().all(|c| c.ch == BLANK), "{width}");
+        }
+    }
+
+    #[test]
+    fn the_same_tower_farther_ahead_is_drawn() {
+        for (width, height) in [(200, 120), (40, 40)] {
+            let (r, _, _) = draw_tower(width, height, 2.0);
+            assert!(!r.edges.is_empty(), "{width}");
+            for e in &r.edges {
+                for v in [e.a.0, e.a.1, e.a.2, e.b.0, e.b.1, e.b.2] {
+                    assert!(v.is_finite(), "{width}: {v}");
+                }
+            }
+            assert!(r.layers.cells(0).iter().any(|c| c.ch != BLANK), "{width}");
+        }
+    }
+}
