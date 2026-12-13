@@ -7,6 +7,8 @@ pub(crate) use self::camera::tile_zoom;
 mod golden_tests;
 mod labels;
 mod layers;
+mod lens;
+pub use self::lens::{Lens, Relief};
 mod look;
 mod marks;
 mod scene;
@@ -22,8 +24,9 @@ use self::camera::{
     tile_meters,
 };
 use self::layers::{Edge, Haze, Layers, STIPPLE, Segment};
+use self::lens::ReliefHeight;
 use self::look::{CORNER_GAP, Colors, look};
-use self::marks::{Flat, Ground as MarkGround, GroundHeight};
+use self::marks::Ground as MarkGround;
 use self::scene::{Bounds, Building, Ground, Scene, Shape, WAYS, Way};
 use self::terrain::{Bend, Cover, Grid, Patch};
 use super::frame::MapFrame;
@@ -155,33 +158,6 @@ impl FarTile<'_> {
 impl Lift<'_> {
     fn z(&self, p: [f32; 2]) -> f32 {
         terrain::lift(self.grid, self.pivot, p)
-    }
-}
-
-/// The terrain under plugin marks, from the grids of the tiles in sight;
-/// flat where a grid has not arrived, like the ground drawn there.
-struct TerrainHeight<'a> {
-    grids: &'a LruCache<TileKey, Arc<Grid>>,
-    pivot: f32,
-    /// The map center in tile units at zoom `z`.
-    cx: f64,
-    cy: f64,
-    z: u32,
-    tile_m: f64,
-}
-
-impl GroundHeight for TerrainHeight<'_> {
-    fn height(&self, east: f32, north: f32) -> f32 {
-        let x = self.cx + f64::from(east) / self.tile_m;
-        let y = self.cy - f64::from(north) / self.tile_m;
-        let (tx, ty) = (x.floor(), y.floor());
-        let size = geo::tile_grid_size(self.z);
-        if !(tx.is_finite() && (0.0..f64::from(size)).contains(&ty)) {
-            return 0.0;
-        }
-        let key = TileKey::new(self.z, (tx as i32).rem_euclid(size), ty as i32);
-        let p = [(x - tx) as f32, (y - ty) as f32];
-        terrain::lift(self.grids.peek(&key).map(|g| &**g), self.pivot, p)
     }
 }
 
@@ -335,9 +311,13 @@ impl View3dRenderer {
             }
             log::debug!("far terrain: {} tiles, {} drawn", tiles.len(), far.len());
         }
+        let mut relief = Relief::new(width, height, cam.far, self.pivot);
         for (tx, ty, place) in near {
             let key = TileKey::new(z, tx.rem_euclid(grid), ty);
             let g = terrain.as_mut().and_then(|source| self.grid(&key, source));
+            if let Some(g) = &g {
+                relief.add(&key, g);
+            }
             let scene = self.scene(&key, true, renderer, &mut tile);
             if terrain.is_some() {
                 let cover = scene.as_ref().map(|s| match self.covers.get(&key) {
@@ -604,9 +584,8 @@ impl View3dRenderer {
             self.layers.edge(e);
         }
         let tile_m = tile_meters(vp, z);
-        let on_terrain = TerrainHeight {
-            grids: &self.grids,
-            pivot,
+        let on_ground = ReliefHeight {
+            relief: &relief,
             cx: center.x,
             cy: center.y,
             z,
@@ -614,7 +593,7 @@ impl View3dRenderer {
         };
         let ground = MarkGround {
             cam: &cam,
-            height: if on { &on_terrain } else { &Flat },
+            height: &on_ground,
             cx: center.x,
             cy: center.y,
             z,
@@ -642,6 +621,7 @@ impl View3dRenderer {
             zoom: vp.zoom,
             heading: view.heading,
             view3d: Some(view),
+            relief: Some(Arc::new(relief)),
             credits: None,
         }
     }

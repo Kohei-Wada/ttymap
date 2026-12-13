@@ -180,6 +180,7 @@ pub(crate) mod tests {
             zoom: 1.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: credits.map(str::to_string),
         };
         render(&lua.handle, compositor, show_ui, Some(&frame))

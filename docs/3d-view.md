@@ -3,7 +3,8 @@
 How the 3D view works and why it is built this way. Shipped in #495 (renderer
 and `snap --3d`), #496 (interaction), #497 (colors, tall towers, small
 terminals) and #501 (mouse turn and tilt). The Lua camera API that reads and
-sets it came in #506. Follow-up plugin work is tracked in #494.
+sets it came in #506; plugin drawing in 3D (#514) and screen positions to
+the ground and back (#494) followed.
 
 ## Intent
 
@@ -59,12 +60,16 @@ boundary.
   `{ alt = … }` (see
   [lua-architecture.md](lua-architecture.md)). They are drawn in front of
   buildings and labels, and dropped behind the camera, past the far end of
-  the ground or off screen. `cursor` and `project` return nil;
-  `text_anchored` draws as on the flat map. A plugin can tell from
-  `map:camera().mode == "3d"`. The scale bar shows the scale at the
-  pivot, the screen's center (`map:meters_per_cell()`; it changes with
-  depth), and info shows `cursor: unknown`. Windows and
-  notifications are unchanged.
+  the ground or off screen. `text_anchored` draws as on the flat map. A
+  plugin can tell from `map:camera().mode == "3d"`. The scale bar shows
+  the scale at the pivot, the screen's center (`map:meters_per_cell()`;
+  it changes with depth). Windows and notifications are unchanged.
+- **Screen and ground**: `map:project(lon, lat, { alt = … })` gives the
+  cell a point at `alt` draws at, and `map:cursor()` /
+  `map:unproject(col, row)` the ground under a cell, with the camera and
+  terrain the frame was drawn with (see [Screen and ground](#screen-and-ground)).
+  info shows the ground under the mouse, and the aircraft plugin picks the
+  plane drawn under it, up in the sky too.
 - **Small terminals**: no panic or hang at any size down to 20x5, at any
   zoom, heading or pitch.
 
@@ -279,9 +284,9 @@ requires them:
   in `Overlays`, and the 3D view draws them after everything else. Lines
   are clipped at the near plane, the far end and the screen sides, then
   cut into pieces so they can follow the ground. The ground's height comes
-  from one `GroundHeight` trait: `Flat`, or the terrain's grids of the
-  tiles in sight, relative to the pivot (flat where a grid has not
-  arrived, like the ground drawn there).
+  from the frame's `Relief` (below): the terrain's grids of the near
+  tiles, relative to the pivot, flat where a grid has not arrived (like
+  the ground drawn there) and everywhere with terrain off.
 - The camera's state and easing live in `MapState`
   (`ttymap-engine/src/map/camera.rs`); while it is easing the app loop paints
   at the pacer's rate without waiting for an event.
@@ -299,11 +304,35 @@ requires them:
   far ground for at most 24 low-zoom vector tiles), and never prefetches; tiles not loaded yet are missing until they arrive. The flat
   map is not slowed down by any of this.
 
-## Not done
+## Screen and ground
 
-- `cursor`, mouse clicks and `project` in 3D, and screen↔geo projection for
-  Lua (#494). Plugin drawing follows the 3D view; what a click means on a
-  tilted map does not exist yet.
+Plugins hit-test their marks and read the ground under the mouse in both
+views with one API (#494); the policy (what counts as a hit) stays in Lua.
+
+- **The frame carries what it was drawn on.** Lua runs in the app, the
+  terrain lives in the engine process, and the screen must be read
+  against the frame on it, not the camera in flight. So a 3D `MapFrame`
+  carries a `Relief` (`view3d/lens.rs`): its size in dots, where its near
+  ground ends, the pivot and the terrain grids of its near tiles. The
+  same `Relief` holds up the plugin marks as they are drawn, so a mark is
+  found exactly where it is drawn. A `Lens` built from the frame rebuilds
+  its camera and maps both ways.
+- **Ground to screen** (`project`): a point `alt` metres above the
+  terrain goes where `point` draws it; nil behind the camera, past where
+  the near ground ends (marks are not drawn there either) and off screen.
+- **Screen to ground** (`cursor`, `unproject`): the ray through the
+  cell's center is marched over the near ground in 256 steps of depth,
+  then the first crossing is narrowed down by bisection, so a ridge hides
+  the ground behind it. Buildings are left out: the ground under a roof
+  is where a mark on it stands. nil for the sky and past where the near
+  ground ends, though far terrain is drawn there, so `project` and
+  `unproject` agree everywhere one has an answer. A cell's center maps
+  back into the cell.
+- **Cost**, measured on thor (release, 400x240 dots, terrain grids on every
+  tile in sight): screen to ground 4.4–6.7 µs a call (0.3–0.4 µs on flat
+  ground), ground to screen under 0.1 µs. A 200x60 frame over the engine
+  pipe grows from 72 KB to 247 KB with 40 grids (the most near tiles),
+  encode plus decode 0.12 → 0.16 ms; the app hands it on by reference.
 
 ## Testing
 
@@ -312,7 +341,10 @@ requires them:
   horizon) was drawn before far terrain and still matches.
 - Unit tests for the camera (projection of known points, near-plane clipping,
   heading and pitch clamping, the pitch conversion), the easing, scene
-  extraction from a fixture tile, the depth test, and the terrain (Terrarium
+  extraction from a fixture tile, the depth test, the lens (screen to
+  ground and back at several headings, pitches and zooms, on flat ground
+  and over a ridge; a golden frame's marks found where they are drawn,
+  flat and on terrain), and the terrain (Terrarium
   decoding, the grid, the pivot, the quiet factor, the colors; far tiles by
   distance, the horizon, the earth's curve, the fade and the far outline; the
   sea's horizon from the camera's height, the fog, the far ground's water

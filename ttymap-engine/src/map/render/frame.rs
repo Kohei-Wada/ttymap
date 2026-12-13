@@ -1,11 +1,13 @@
 //! Map frame — structured cell data produced by the render pipeline.
 
 use std::fmt::Write;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::geo::LonLat;
 use crate::map::View3d;
+use crate::map::render::view3d::Relief;
 
 /// A single terminal cell in the rendered map.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -32,6 +34,9 @@ pub struct MapFrame {
     pub heading: f64,
     /// The 3D camera the frame was drawn from; `None` for the flat map.
     pub view3d: Option<View3d>,
+    /// What a 3D frame was drawn on besides its camera, for mapping its
+    /// screen to the ground and back; `None` for the flat map.
+    pub relief: Option<Arc<Relief>>,
     /// Credit for data drawn in this frame besides the map tiles (the
     /// terrain's elevation), for the attribution line.
     pub credits: Option<String>,
@@ -98,6 +103,7 @@ mod tests {
             zoom: 0.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: None,
         }
     }
@@ -129,6 +135,7 @@ mod tests {
             zoom: 0.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: None,
         };
         assert_eq!(f.to_ansi(), "");
