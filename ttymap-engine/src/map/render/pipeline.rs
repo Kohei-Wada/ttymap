@@ -116,6 +116,7 @@ impl RenderPipeline {
                 |key, now, f| {
                     let mut cache = cache.borrow_mut();
                     let t = if now {
+                        cache.load_tiles(std::slice::from_ref(key));
                         cache.get_tile(key.z, key.x, key.y)
                     } else {
                         cache.want_tile(key)
