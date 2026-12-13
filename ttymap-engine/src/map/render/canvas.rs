@@ -5,6 +5,7 @@ use super::earcut_worker::{EarcutWorker, TriangulateError};
 use super::frame::MapFrame;
 use super::geom::{BresenhamIter, clip_line, sutherland_hodgman_into};
 use super::label::LabelBuffer;
+use super::panic_silence::silence_panics;
 
 use super::VIEWPORT_PADDING;
 
@@ -19,6 +20,10 @@ const POLYGON_VERTEX_CAP: usize = 8000;
 /// pathological feature doesn't ruin the frame.
 const POLYGON_TRIANGULATE_TIMEOUT: Duration = Duration::from_millis(200);
 
+/// Polygons of up to this many vertices are triangulated on the calling
+/// thread: the round trip to the worker costs more than earcut on them.
+const INLINE_VERTICES: usize = 64;
+
 pub struct Canvas {
     width: usize,
     height: usize,
@@ -29,6 +34,8 @@ pub struct Canvas {
     scratch_edge_pixels: Vec<(i32, i32)>,
     scratch_vertices: Vec<[f64; 2]>,
     scratch_hole_indices: Vec<usize>,
+    scratch_triangles: Vec<usize>,
+    earcut: earcut::Earcut<f64>,
     earcut_worker: EarcutWorker,
     // Ping-pong buffers used by sutherland_hodgman_into.
     sh_buf_a: Vec<(i32, i32)>,
@@ -45,6 +52,8 @@ impl Canvas {
             scratch_edge_pixels: Vec::new(),
             scratch_vertices: Vec::new(),
             scratch_hole_indices: Vec::new(),
+            scratch_triangles: Vec::new(),
+            earcut: earcut::Earcut::new(),
             earcut_worker: EarcutWorker::new(),
             sh_buf_a: Vec::new(),
             sh_buf_b: Vec::new(),
@@ -142,36 +151,47 @@ impl Canvas {
             }
         }
 
-        // Triangulate on a dedicated worker thread with a hard timeout.
-        // earcut can not only panic on degenerate input (handled inside
-        // the worker via silence_panics) but also hang in an infinite
-        // loop on pathological self-intersections that survive our
-        // Sutherland–Hodgman clip — the timeout is the only protection
-        // against the latter.
-        let indices = match self.earcut_worker.triangulate(
-            self.scratch_vertices.clone(),
-            self.scratch_hole_indices.clone(),
-            POLYGON_TRIANGULATE_TIMEOUT,
-        ) {
-            Ok(v) if !v.is_empty() => v,
-            Ok(_) => return,
-            Err(TriangulateError::TimedOut) => {
-                // Capture polygon shape so a future fixture / regression
-                // test can target the same pathological input.
-                let ring_sizes: Vec<usize> = rings.iter().map(|r| r.len()).collect();
-                log::warn!(
-                    "polygon dropped: earcut timed out after {:?} \
+        // Triangulate larger polygons on a dedicated worker thread with a
+        // hard timeout. earcut can not only panic on degenerate input
+        // (handled inside the worker via silence_panics) but also hang in
+        // an infinite loop on pathological self-intersections that
+        // survive our Sutherland–Hodgman clip — the timeout is the only
+        // protection against the latter.
+        let indices = if total_vertices <= INLINE_VERTICES {
+            let mut out = std::mem::take(&mut self.scratch_triangles);
+            out.clear();
+            let (earcut, verts, holes) = (
+                &mut self.earcut,
+                &self.scratch_vertices,
+                &self.scratch_hole_indices,
+            );
+            let _ = silence_panics(|| earcut.earcut(verts.iter().copied(), holes, &mut out));
+            out
+        } else {
+            match self.earcut_worker.triangulate(
+                self.scratch_vertices.clone(),
+                self.scratch_hole_indices.clone(),
+                POLYGON_TRIANGULATE_TIMEOUT,
+            ) {
+                Ok(v) => v,
+                Err(TriangulateError::TimedOut) => {
+                    // Capture polygon shape so a future fixture / regression
+                    // test can target the same pathological input.
+                    let ring_sizes: Vec<usize> = rings.iter().map(|r| r.len()).collect();
+                    log::warn!(
+                        "polygon dropped: earcut timed out after {:?} \
                      (rings={}, ring_sizes={:?}, total_verts={})",
-                    POLYGON_TRIANGULATE_TIMEOUT,
-                    rings.len(),
-                    ring_sizes,
-                    total_vertices,
-                );
-                return;
-            }
-            Err(TriangulateError::WorkerDied) => {
-                log::warn!("polygon dropped: earcut worker died");
-                return;
+                        POLYGON_TRIANGULATE_TIMEOUT,
+                        rings.len(),
+                        ring_sizes,
+                        total_vertices,
+                    );
+                    return;
+                }
+                Err(TriangulateError::WorkerDied) => {
+                    log::warn!("polygon dropped: earcut worker died");
+                    return;
+                }
             }
         };
 
@@ -195,6 +215,7 @@ impl Canvas {
             self.filled_triangle(a, b, c, color);
             i += 3;
         }
+        self.scratch_triangles = indices;
     }
 
     /// Clip a polygon to the padded viewport using Sutherland-Hodgman. Each
