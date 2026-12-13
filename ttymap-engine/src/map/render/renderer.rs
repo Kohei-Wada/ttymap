@@ -471,17 +471,13 @@ impl Renderer {
         };
         let sx = vis.pos_x + pt.x as f64 / scale;
         let sy = vis.pos_y + pt.y as f64 / scale;
-        let (sx, sy) = match turn {
-            Some(turn) => {
-                // A turned map also queries the corners off screen.
-                let (x, y) = turn.apply(sx, sy);
-                if x < 0.0 || y < 0.0 || x >= self.width as f64 || y >= self.height as f64 {
-                    return;
-                }
-                (x, y)
-            }
-            None => (sx, sy),
-        };
+        let (sx, sy) = ScreenTurn::apply_or_keep(turn, sx, sy);
+        // A turned map also queries the corners off screen.
+        if turn.is_some()
+            && (sx < 0.0 || sy < 0.0 || sx >= self.width as f64 || sy >= self.height as f64)
+        {
+            return;
+        }
         if self.canvas.try_place_label(&label, sx, sy) {
             self.canvas
                 .text(&label, sx as usize, sy as usize, resolved.color);
