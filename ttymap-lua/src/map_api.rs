@@ -465,8 +465,9 @@ impl<'a> MapApi<'a> {
     /// The ground at the center of an absolute terminal cell (a mouse
     /// position, as [`Context::cursor`](ttymap_tui::compositor::Context::cursor)
     /// surfaces it). `None` when the cell is outside the visible map
-    /// area; in 3D also over the sky and past where the near ground
-    /// ends, where plugin marks are not drawn either.
+    /// area; in 3D also over the sky and, with terrain off, past where
+    /// the near ground ends. Over the far terrain it answers though
+    /// [`project`](Self::project) does not.
     pub fn cursor_ll(&self, cell: (u16, u16)) -> Option<LonLat> {
         let (col, row) = self.local(cell)?;
         if let Some(lens) = &self.lens {

@@ -1,13 +1,15 @@
 //! Screen positions of a 3D frame to the ground and back, with the
-//! camera and terrain the frame's plugin marks were drawn with.
+//! camera and terrain the frame's plugin marks were drawn with, and
+//! the far terrain drawn past them.
 
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::HORIZON_M;
 use super::camera::{Camera, NEAR, tile_meters, tile_zoom};
 use super::marks::{Ground, GroundHeight};
-use super::terrain::{self, Grid};
+use super::terrain::{self, Bend, Grid, N};
 use crate::geo::{self, LonLat};
 use crate::map::tile::TileKey;
 use crate::map::{View3d, Viewport};
@@ -16,6 +18,10 @@ use crate::map::{View3d, Viewport};
 /// narrowed down.
 const STEPS: usize = 256;
 const BISECT: usize = 20;
+/// Steps across the far terrain, each this share of its depth: about a
+/// grid cell of the far tiles, which stand at least three of their
+/// widths away.
+const FAR_STEP: f32 = 1.0 / 64.0;
 
 /// What a 3D frame was drawn on besides its view: its size in dots,
 /// where its near ground ends, and the terrain under plugin marks.
@@ -30,6 +36,56 @@ pub struct Relief {
     /// Grids of the near tiles at the frame's tile zoom, by wrapped
     /// `(x, y)`, sorted; empty on flat ground.
     pub(super) grids: Vec<((i32, i32), Arc<Grid>)>,
+    /// Grids of the far terrain drawn past them, coarser with distance,
+    /// by `(z, wrapped x, y)`, sorted.
+    #[serde(default)]
+    pub(super) far_grids: Vec<((u32, i32, i32), Metres)>,
+}
+
+/// A far tile's grid, sent in whole metres, two bytes each: half the
+/// size of the heights it is drawn with.
+#[derive(Clone, Debug)]
+pub(super) struct Metres(Arc<Grid>);
+
+impl Serialize for Metres {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let bytes: Vec<u8> = self
+            .0
+            .h
+            .iter()
+            .flat_map(|&h| (h.round().clamp(0.0, f32::from(u16::MAX)) as u16).to_le_bytes())
+            .collect();
+        s.serialize_bytes(&bytes)
+    }
+}
+
+impl<'de> Deserialize<'de> for Metres {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Bytes;
+        impl serde::de::Visitor<'_> for Bytes {
+            type Value = Metres;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                write!(f, "{} bytes of far terrain", 2 * (N + 1) * (N + 1))
+            }
+
+            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<Metres, E> {
+                if v.len() != 2 * (N + 1) * (N + 1) {
+                    return Err(E::invalid_length(v.len(), &self));
+                }
+                let h: Vec<f32> = v
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&b| f32::from(u16::from_le_bytes(b)))
+                    .collect();
+                let lo = h.iter().copied().fold(f32::MAX, f32::min);
+                let hi = h.iter().copied().fold(f32::MIN, f32::max);
+                Ok(Metres(Arc::new(Grid { h, lo, hi })))
+            }
+        }
+        d.deserialize_bytes(Bytes)
+    }
 }
 
 impl Relief {
@@ -42,6 +98,7 @@ impl Relief {
             far,
             pivot,
             grids: Vec::new(),
+            far_grids: Vec::new(),
         }
     }
 
@@ -52,12 +109,27 @@ impl Relief {
         }
     }
 
+    pub(super) fn add_far(&mut self, key: &TileKey, grid: &Arc<Grid>) {
+        let k = (key.z, key.x, key.y);
+        if let Err(i) = self.far_grids.binary_search_by(|(at, _)| at.cmp(&k)) {
+            self.far_grids.insert(i, (k, Metres(grid.clone())));
+        }
+    }
+
     fn grid(&self, x: i32, y: i32) -> Option<&Grid> {
         let i = self
             .grids
             .binary_search_by(|(at, _)| at.cmp(&(x, y)))
             .ok()?;
         Some(&self.grids[i].1)
+    }
+
+    fn far_grid(&self, z: u32, x: i32, y: i32) -> Option<&Grid> {
+        let i = self
+            .far_grids
+            .binary_search_by(|(at, _)| at.cmp(&(z, x, y)))
+            .ok()?;
+        Some(&self.far_grids[i].1.0)
     }
 }
 
@@ -97,6 +169,11 @@ pub struct Lens {
     z: u32,
     tile_m: f64,
     relief: Arc<Relief>,
+    /// Zooms of the far grids, finest first.
+    far_zooms: Vec<u32>,
+    /// Highest ground in the frame above the pivot, in metres; `None`
+    /// on flat ground.
+    top: Option<f32>,
 }
 
 impl Lens {
@@ -115,6 +192,21 @@ impl Lens {
         let mut cam = Camera::new(&vp, view, width, height, z);
         cam.far = relief.far;
         let c = geo::ll2tile(center.lon, center.lat, z);
+        let mut far_zooms: Vec<u32> = relief
+            .far_grids
+            .iter()
+            .map(|((z, _, _), _)| *z)
+            .filter(|&t| t <= z)
+            .collect();
+        far_zooms.dedup();
+        far_zooms.reverse();
+        let top = relief
+            .grids
+            .iter()
+            .map(|(_, g)| g.hi)
+            .chain(relief.far_grids.iter().map(|(_, g)| g.0.hi))
+            .reduce(f32::max)
+            .map(|hi| hi - relief.pivot);
         Lens {
             cam,
             cx: c.x,
@@ -122,7 +214,42 @@ impl Lens {
             z,
             tile_m: tile_meters(&vp, z),
             relief,
+            far_zooms,
+            top,
         }
+    }
+
+    /// Height above the pivot of the terrain drawn at `east`, `north`
+    /// (metres from the center; `turned` on the camera's ground) past
+    /// where the near ground ends: a near tile's, or a far tile's
+    /// dropped with the earth's curve. `None` where nothing is drawn.
+    fn far_height(&self, east: f32, north: f32, turned: [f32; 2]) -> Option<f32> {
+        let x = self.cx + f64::from(east) / self.tile_m;
+        let y = self.cy - f64::from(north) / self.tile_m;
+        let size = geo::tile_grid_size(self.z);
+        if !(x.is_finite() && (0.0..f64::from(size)).contains(&y)) {
+            return None;
+        }
+        let (tx, ty) = (x.floor(), y.floor());
+        let at = |tx: f64, ty: f64, x: f64, y: f64| [(x - tx) as f32, (y - ty) as f32];
+        if let Some(g) = self.relief.grid((tx as i32).rem_euclid(size), ty as i32) {
+            return Some(g.at(at(tx, ty, x, y)) - self.relief.pivot);
+        }
+        let bend = Bend {
+            back: self.cam.dist * self.cam.cos_p,
+            from: self.cam.dist * self.cam.far,
+        };
+        for &zt in &self.far_zooms {
+            let s = f64::from(1u32 << (self.z - zt));
+            let (x, y) = (x / s, y / s);
+            let (tx, ty) = (x.floor(), y.floor());
+            let wrap = (tx as i32).rem_euclid(geo::tile_grid_size(zt));
+            if let Some(g) = self.relief.far_grid(zt, wrap, ty as i32) {
+                let drop = bend.drop(turned[0], turned[1]);
+                return Some(g.at(at(tx, ty, x, y)) - self.relief.pivot - drop);
+            }
+        }
+        None
     }
 
     fn with_ground<T>(&self, f: impl FnOnce(&Ground<'_>) -> T) -> T {
@@ -152,8 +279,8 @@ impl Lens {
 
     /// The ground seen at a screen point in dots: where the ray through
     /// it first meets the terrain the marks stand on, ignoring
-    /// buildings. `None` for the sky, and past where the near ground
-    /// ends.
+    /// buildings, or past them the far terrain as drawn. `None` for the
+    /// sky; on flat ground, also past where the near ground ends.
     pub fn ground(&self, x: f32, y: f32) -> Option<LonLat> {
         let cam = &self.cam;
         let (kx, ky) = ((x - cam.w / 2.0) / cam.f, (cam.cy - y) / cam.f);
@@ -190,23 +317,32 @@ impl Lens {
             return None;
         }
         let step = (far - near) / STEPS as f32;
-        let mut lo = near;
-        let mut hi = (1..=STEPS).map(|i| near + step * i as f32).find(|&d| {
-            let hit = above(d) <= 0.0;
-            if !hit {
-                lo = d;
-            }
-            hit
-        })?;
-        for _ in 0..BISECT {
-            let mid = (lo + hi) / 2.0;
-            if above(mid) > 0.0 {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        let p = at(hi);
+        let hit =
+            cross(near, (1..=STEPS).map(|i| near + step * i as f32), above).or_else(|| {
+                let past = |d: f32| {
+                    let p = at(d);
+                    let [east, north] = unturn([p[0], p[1]]);
+                    self.far_height(east, north, [p[0], p[1]])
+                        .map_or(f32::INFINITY, |h| p[2] - h)
+                };
+                // The ray's height is `rise * d + (its height at 0)`;
+                // skip to where it comes down to the highest ground.
+                let top = self.top?;
+                let rise = ky * cam.cos_p - cam.sin_p;
+                let base = cam.dist * cam.sin_p;
+                let from = if base + rise * far <= top {
+                    far
+                } else if rise < 0.0 {
+                    (top - base) / rise
+                } else {
+                    return None;
+                };
+                let steps = std::iter::successors(Some(from), |d| Some(d * (1.0 + FAR_STEP)))
+                    .skip(1)
+                    .take_while(|&d| d <= HORIZON_M);
+                cross(from, steps, past)
+            })?;
+        let p = at(hit);
         let [east, north] = unturn([p[0], p[1]]);
         let tx = self.cx + f64::from(east) / self.tile_m;
         let ty = self.cy - f64::from(north) / self.tile_m;
@@ -217,6 +353,30 @@ impl Lens {
         let ll = geo::tile2ll(tx.rem_euclid(grid), ty, self.z);
         Some(ll)
     }
+}
+
+/// The first depth past `from` where `above` turns to 0 or less, found
+/// at the first of `steps` there and narrowed down.
+fn cross(from: f32, steps: impl Iterator<Item = f32>, above: impl Fn(f32) -> f32) -> Option<f32> {
+    let mut lo = from;
+    let mut hi = None;
+    for d in steps {
+        if above(d) <= 0.0 {
+            hi = Some(d);
+            break;
+        }
+        lo = d;
+    }
+    let mut hi = hi?;
+    for _ in 0..BISECT {
+        let mid = (lo + hi) / 2.0;
+        if above(mid) > 0.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some(hi)
 }
 
 #[cfg(test)]
@@ -269,7 +429,7 @@ mod tests {
                 let Some(ll) = lens.ground(x, y) else {
                     continue;
                 };
-                let back = lens.screen(ll, 0.0).expect("seen ground is on screen");
+                let back = back(lens, ll).expect("seen ground is on screen");
                 assert!(close(back, (x, y), 0.05), "{x},{y} → {ll:?} → {back:?}");
                 n += 1;
             }
@@ -339,6 +499,182 @@ mod tests {
             lat: CENTER.lat - 0.2,
         };
         assert_eq!(l.screen(behind, 0.0), None);
+    }
+
+    /// Mountains: a peak 2000 m high about `ahead` metres from the
+    /// center at `bearing` degrees, over ground 100 m high; at `(x, y)`
+    /// in tile units at zoom `z`.
+    fn range(z: u32, bearing: f64, ahead: f64) -> impl Fn(f64, f64) -> f32 {
+        let c = geo::ll2tile(CENTER.lon, CENTER.lat, z);
+        let tile_m = geo::EARTH_CIRCUMFERENCE_M * CENTER.lat.to_radians().cos()
+            / f64::from(geo::tile_grid_size(z));
+        let b = bearing.to_radians();
+        let (px, py) = (
+            c.x + ahead * b.sin() / tile_m,
+            c.y - ahead * b.cos() / tile_m,
+        );
+        move |x, y| {
+            let d = (x - px).hypot(y - py) * tile_m / 6_000.0;
+            100.0 + 1900.0 * (-d * d).exp() as f32
+        }
+    }
+
+    /// A lens on terrain from `height`, with near and far tiles chosen
+    /// as a frame draws them, out to the horizon.
+    fn far_lens(heading: f64, pitch: f64, zoom: f64, height: &dyn Fn(f64, f64) -> f32) -> Lens {
+        let view = View3d { heading, pitch };
+        let probe = lens(heading, pitch, zoom, flat());
+        let mut cam = probe.cam;
+        let (cx, cy, z, tile_m) = (probe.cx, probe.cy, probe.z, probe.tile_m);
+        (cam.zlo, cam.zhi) = (-4500.0, 4500.0);
+        cam.far = Camera::new(
+            &Viewport {
+                center: CENTER,
+                zoom,
+                width: W,
+                height: H,
+                heading,
+                view3d: Some(view),
+            },
+            view,
+            W,
+            H,
+            z,
+        )
+        .far;
+        let tiles = super::super::camera::sight(&cam, cx, cy, z, tile_m, Some(HORIZON_M));
+        if let Some(seam) = tiles.seam {
+            cam.far = cam.far.min((seam / cam.dist).max(1.5));
+        }
+        let mut r = Relief::new(W, H, cam.far, 300.0);
+        let grid = geo::tile_grid_size(z);
+        for (tx, ty, _) in &tiles.near {
+            let g = Grid::from_fn(|[u, v]| {
+                height(f64::from(*tx) + f64::from(u), f64::from(*ty) + f64::from(v))
+            });
+            r.add(&TileKey::new(z, tx.rem_euclid(grid), *ty), &Arc::new(g));
+        }
+        for (key, _, _) in &tiles.far {
+            let s = f64::from(1u32 << (z - key.z));
+            let g = Grid::from_fn(|[u, v]| {
+                height(
+                    (f64::from(key.x) + f64::from(u)) * s,
+                    (f64::from(key.y) + f64::from(v)) * s,
+                )
+            });
+            r.add_far(key, &Arc::new(g));
+        }
+        assert!(!r.far_grids.is_empty());
+        Lens::new(CENTER, zoom, view, Arc::new(r))
+    }
+
+    /// Where a point on the ground found by `ground` shows on screen,
+    /// near or far.
+    fn back(l: &Lens, ll: LonLat) -> Option<(f32, f32)> {
+        let t = geo::ll2tile(ll.lon, ll.lat, l.z);
+        let grid = f64::from(geo::tile_grid_size(l.z));
+        let east = (geo::shortest_modular_dx(t.x - l.cx, grid) * l.tile_m) as f32;
+        let north = ((l.cy - t.y) * l.tile_m) as f32;
+        let [x, y] = l.cam.turn(east, north);
+        let near = l.with_ground(|g| g.height.height(east, north));
+        if l.cam.depth(y, near) <= l.cam.dist * l.cam.far {
+            return l.screen(ll, 0.0);
+        }
+        let z = l.far_height(east, north, [x, y])?;
+        Some(l.cam.screen(x, y, z, l.cam.depth(y, z)))
+    }
+
+    #[test]
+    fn screen_to_far_ground_and_back() {
+        let mut sky = 0;
+        for heading in [0.0, 70.0, 190.0, 300.0] {
+            for pitch in [12.0, 18.0, 25.0] {
+                let zoom = 14.0;
+                let z = tile_zoom(zoom, W);
+                let l = far_lens(heading, pitch, zoom, &range(z, heading + 10.0, 25_000.0));
+                let mut far = 0;
+                for j in 0..24 {
+                    for i in 0..40 {
+                        let (x, y) = (i as f32 * 10.0 + 5.0, j as f32 * 10.0 + 5.0);
+                        let Some(ll) = l.ground(x, y) else {
+                            sky += 1;
+                            continue;
+                        };
+                        let b = back(&l, ll).expect("seen ground is on screen");
+                        assert!(
+                            close(b, (x, y), 0.05),
+                            "{heading} {pitch} {x},{y} → {ll:?} → {b:?}"
+                        );
+                        let near = l.with_ground(|g| g.at(ll, 0.0)).is_some();
+                        far += usize::from(!near);
+                    }
+                }
+                assert!(far > 50, "{heading} {pitch}: far {far}");
+            }
+        }
+        assert!(sky > 0);
+    }
+
+    #[test]
+    fn a_far_peak_stands_in_front_of_the_ground_behind_it() {
+        let zoom = 14.0;
+        let z = tile_zoom(zoom, W);
+        let peak = range(z, 0.0, 25_000.0);
+        let hills = far_lens(0.0, 15.0, zoom, &peak);
+        let plain = far_lens(0.0, 15.0, zoom, &|_, _| 100.0);
+        // Up the middle of the screen, the plain gives way to the peak.
+        let (mut peaks, mut sky) = (0, 0);
+        for j in 0..H / 4 {
+            let y = j as f32 * 4.0 + 2.0;
+            let (a, b) = (
+                hills.ground(W as f32 / 2.0, y),
+                plain.ground(W as f32 / 2.0, y),
+            );
+            match (a, b) {
+                (Some(a), Some(b)) => {
+                    // Nearer than the plain's ground at the same cell.
+                    if (a.lat - b.lat).abs() > 1e-3 {
+                        assert!(a.lat < b.lat, "{y}: {a:?} {b:?}");
+                        peaks += 1;
+                    }
+                }
+                (Some(_), None) => peaks += 1,
+                (None, Some(_)) => panic!("{y}: the peak hides nothing"),
+                (None, None) => sky += 1,
+            }
+        }
+        assert!(peaks > 0 && sky > 0, "peaks {peaks}, sky {sky}");
+    }
+
+    #[test]
+    fn far_ground_survives_the_trip_over_the_pipe() {
+        let zoom = 14.0;
+        let z = tile_zoom(zoom, W);
+        let l = far_lens(30.0, 15.0, zoom, &range(z, 40.0, 30_000.0));
+        let bytes = postcard::to_stdvec(&*l.relief).unwrap();
+        let r: Relief = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(r.far_grids.len(), l.relief.far_grids.len());
+        let piped = Lens::new(
+            CENTER,
+            zoom,
+            View3d {
+                heading: 30.0,
+                pitch: 15.0,
+            },
+            Arc::new(r),
+        );
+        let mut far = 0;
+        for i in 0..40 {
+            let (x, y) = (i as f32 * 10.0 + 5.0, H as f32 * 0.3);
+            let (a, b) = (l.ground(x, y), piped.ground(x, y));
+            assert_eq!(a.is_some(), b.is_some(), "{x},{y}");
+            if let (Some(a), Some(b)) = (a, b) {
+                // Heights sent in whole metres move the ground a little.
+                assert!((a.lat - b.lat).abs() < 2e-3 && (a.lon - b.lon).abs() < 2e-3);
+                far += 1;
+            }
+        }
+        assert!(far > 0);
     }
 
     #[test]

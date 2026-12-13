@@ -326,10 +326,11 @@ views with one API (#494); the policy (what counts as a hit) stays in Lua.
   terrain lives in the engine process, and the screen must be read
   against the frame on it, not the camera in flight. So a 3D `MapFrame`
   carries a `Relief` (`view3d/lens.rs`): its size in dots, where its near
-  ground ends, the pivot and the terrain grids of its near tiles. The
-  same `Relief` holds up the plugin marks as they are drawn, so a mark is
-  found exactly where it is drawn. A `Lens` built from the frame rebuilds
-  its camera and maps both ways.
+  ground ends, the pivot, the terrain grids of its near tiles and those
+  of the far tiles drawn past them. The same `Relief` holds up
+  the plugin marks as they are drawn, so a mark is found exactly where
+  it is drawn. A `Lens` built from the frame rebuilds its camera and
+  maps both ways.
 - **Ground to screen** (`project`): a point `alt` metres above the
   terrain goes where `point` draws it; nil behind the camera, past where
   the near ground ends (marks are not drawn there either) and off screen.
@@ -337,15 +338,32 @@ views with one API (#494); the policy (what counts as a hit) stays in Lua.
   cell's center is marched over the near ground in 256 steps of depth,
   then the first crossing is narrowed down by bisection, so a ridge hides
   the ground behind it. Buildings are left out: the ground under a roof
-  is where a mark on it stands. nil for the sky and past where the near
-  ground ends, though far terrain is drawn there, so `project` and
-  `unproject` agree everywhere one has an answer. A cell's center maps
-  back into the cell.
-- **Cost**, measured on thor (release, 400x240 dots, terrain grids on every
-  tile in sight): screen to ground 4.4–6.7 µs a call (0.3–0.4 µs on flat
-  ground), ground to screen under 0.1 µs. A 200x60 frame over the engine
-  pipe grows from 72 KB to 247 KB with 40 grids (the most near tiles),
-  encode plus decode 0.12 → 0.16 ms; the app hands it on by reference.
+  is where a mark on it stands. Past where the near ground ends the ray
+  goes on over the terrain as drawn there, out to the horizon: the near
+  tiles that reach past it, then the far tiles, each at the zoom it is
+  drawn at and dropped with the earth's curve, so the ground found is
+  the mountain the user sees. Its steps grow with depth (1/64 of it,
+  about a far grid cell), and it starts where the ray comes down to the
+  highest ground in the frame. nil for the sky, where no far tile is
+  drawn yet, and with terrain off past where the near ground ends. A
+  cell's center maps back into the cell.
+- **`project` stays near.** Marks are not drawn past where the near
+  ground ends, so `project` still answers nil there: a cell `unproject`
+  places on the far terrain projects back to nil, which tells a plugin
+  that a mark there would not show.
+- **Far grids go in whole metres**, as two bytes each: half the size of
+  the drawn `f32` heights. Over the pipe the ground found moves under
+  10 m in all but about 1% of cells; where a ray grazes a ridge it may
+  pass it and meet the ground behind (12 of 8382 cells moved over
+  100 m, Tokyo at zoom 17 looking west).
+- **Cost**, measured on thor (release, 200x60, terrain on): screen to
+  ground 2–6 µs a call over the near ground, as before; over the far
+  terrain or the sky low over it up to 19 µs (the ray crosses up to
+  150 km), and 6 µs for sky the ray climbs into. Ground to screen under
+  0.1 µs. The far grids add up to 96 × 2.2 KB to a frame over the
+  engine pipe: from Kawaguchiko toward Fuji (zoom 14) 216 → 369 KB,
+  encode plus decode 0.15 → 0.27–0.30 ms; Tokyo at zoom 17, 85 → 284 KB,
+  0.12 → 0.28–0.30 ms. The app hands the frame on by reference.
 
 ## Testing
 

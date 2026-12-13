@@ -346,15 +346,19 @@ local col, row = map:cursor_cell()                       -- the mouse's cell
 ```
 
 Each returns two nils when it has no answer: off the map area; in 3D
-also behind the camera, for the sky, and past where the near ground ends
-(where marks are not drawn either). `project` takes the same `opts.alt`
-as `point`, ignored on the flat map, and goes where the 3D view draws
-the mark, on the terrain. `unproject` and `cursor` read the ground at
-the cell's center: the first terrain the line of sight meets, buildings
-left out. To hit-test marks against the mouse, compare
-`map:project(...)` with `map:cursor_cell()`, which also works over the
+also behind the camera and for the sky. `project` takes the same
+`opts.alt` as `point`, ignored on the flat map, and goes where the 3D
+view draws the mark, on the terrain; past where the near ground ends it
+returns nils, as marks are not drawn there. `unproject` and `cursor`
+read the ground at the cell's center: the first terrain the line of
+sight meets, buildings left out, out to the far mountains on the
+horizon (with terrain off, only the near ground). So a far cell
+`unproject` answers for projects back to nils. To hit-test marks
+against the mouse, compare `map:project(...)` with `map:cursor_cell()`,
+which also works over the
 sky where a plane at altitude may be drawn. They read the frame on
-screen, and cost a few microseconds a call in 3D (see
+screen, and cost a few microseconds a call in 3D, up to about 20 over
+the far terrain (see
 [3d-view.md](3d-view.md#screen-and-ground)).
 
 ### Camera
