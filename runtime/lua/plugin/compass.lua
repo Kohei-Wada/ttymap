@@ -6,6 +6,12 @@
 --
 -- Hidden on a map area under MIN_ROWS rows, where the dial would run
 -- into the info readouts in the top-right.
+--
+-- The needle and its N take the color `needle`: a color name or an
+-- xterm-256 index, set from init.lua with
+-- `require("plugin.compass").needle = 196`.
+
+local M = { needle = "label_city" }
 
 local W, H = 13, 6 -- the dial in cells, drawn on a W*2 x H*4 dot grid
 local ROW = 1      -- rows up from the bottom: the scale bar has the last row
@@ -31,7 +37,7 @@ local function dot(g, x, y)
 end
 
 -- The dial's rows of characters, and per cell whether it is drawn in
--- the north colour.
+-- the needle's colour.
 local function dial(heading)
     local ring, needle = grid(), grid()
 
@@ -88,7 +94,7 @@ end
 
 -- `text_anchored` draws one colour per call and right-aligns, so a row
 -- is drawn whole, then each north run is redrawn from its start to the
--- row's end in the north colour and what follows it back in the body
+-- row's end in the needle's colour and what follows it back in the body
 -- colour.
 local function draw_row(map, rows_in, cells, north)
     map:text_anchored("bottom-right", rows_in, table.concat(cells), "body")
@@ -97,7 +103,7 @@ local function draw_row(map, rows_in, cells, north)
         if north[c] then
             local e = c
             while e < W and north[e + 1] do e = e + 1 end
-            map:text_anchored("bottom-right", rows_in, table.concat(cells, "", c), "north")
+            map:text_anchored("bottom-right", rows_in, table.concat(cells, "", c), M.needle)
             if e < W then
                 map:text_anchored("bottom-right", rows_in, table.concat(cells, "", e + 1), "body")
             end
@@ -119,3 +125,5 @@ ttymap.api.frame.on_tick(function(map)
         draw_row(map, ROW + H + 1 - r, text[r], north[r])
     end
 end)
+
+return M

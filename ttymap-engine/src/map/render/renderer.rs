@@ -24,11 +24,12 @@ use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
 use crate::map::tile::decode::Feature;
 use crate::map::tile::property::{extract_label, extract_sort};
 
-/// Pre-collected tile data ready for rendering.
+/// Pre-collected tile data ready for rendering, borrowing the features
+/// from the tiles they belong to.
 #[derive(Clone)]
-pub struct TileData {
+pub struct TileData<'a> {
     pub vis: VisibleTile,
-    pub layers: Vec<LayerData>,
+    pub layers: Vec<LayerData<'a>>,
 }
 
 /// One layer's worth of features plus the MVT `extent` reported by that
@@ -37,10 +38,10 @@ pub struct TileData {
 /// MVT too. The draw path needs it to compute the
 /// tile-coord → screen-pixel scale.
 #[derive(Clone)]
-pub struct LayerData {
+pub struct LayerData<'a> {
     pub name: String,
     pub extent: u32,
-    pub features: Vec<Feature>,
+    pub features: Vec<&'a Feature>,
     /// Each feature's rule, resolved against the renderer's styler
     /// ahead of time; `None` resolves them while drawing.
     pub rules: Option<Vec<Option<RuleId>>>,
@@ -87,6 +88,9 @@ struct DrawCtx<'a> {
 /// Time budget for one `draw`. Every pass stops early once it has
 /// passed so a pathological tile or overlay can't starve the next frame.
 const RENDER_BUDGET: Duration = Duration::from_millis(100);
+
+/// Features drawn between two looks at the clock.
+const DEADLINE_STRIDE: usize = 64;
 
 #[derive(Clone, Copy)]
 struct Deadline(Instant);
@@ -254,7 +258,7 @@ impl Renderer {
     /// order.
     fn draw_features<'a>(
         &mut self,
-        tile_data: &'a [TileData],
+        tile_data: &'a [TileData<'_>],
         zoom: f64,
         deadline: Deadline,
         turn: Option<&ScreenTurn>,
@@ -268,8 +272,9 @@ impl Renderer {
                     continue;
                 }
                 let extent = layer.extent as f64;
-                for (i, feature) in layer.features.iter().enumerate() {
-                    if deadline.passed() {
+                for (i, &feature) in layer.features.iter().enumerate() {
+                    // The clock is read once every `DEADLINE_STRIDE` features.
+                    if i % DEADLINE_STRIDE == 0 && deadline.passed() {
                         debug!("draw: time budget exceeded");
                         return symbols;
                     }
@@ -511,6 +516,15 @@ mod tests {
             let ring = [(100, 100), (3000, 100), (3000, 3000), (100, 3000)]
                 .map(|(x, y)| TilePoint { x, y })
                 .to_vec();
+            let water = Feature {
+                layer_name: Arc::from("water"),
+                properties: Arc::new(HashMap::new()),
+                points: Arc::new(vec![ring]),
+                min_x: 0.0,
+                max_x: 0.0,
+                min_y: 0.0,
+                max_y: 0.0,
+            };
             let tile = TileData {
                 vis: VisibleTile {
                     x: 0,
@@ -523,15 +537,7 @@ mod tests {
                 layers: vec![LayerData {
                     name: "water".to_string(),
                     extent: 4096,
-                    features: vec![Feature {
-                        layer_name: Arc::from("water"),
-                        properties: Arc::new(HashMap::new()),
-                        points: Arc::new(vec![ring]),
-                        min_x: 0.0,
-                        max_x: 0.0,
-                        min_y: 0.0,
-                        max_y: 0.0,
-                    }],
+                    features: vec![&water],
                     rules: None,
                 }],
             };
@@ -611,7 +617,7 @@ mod tests {
             layers: vec![LayerData {
                 name: "water".to_string(),
                 extent: 4096,
-                features: vec![feature],
+                features: vec![&feature],
                 rules: None,
             }],
         };
@@ -692,7 +698,7 @@ mod tests {
 
         // A diamond polygon expressed as fractions of `extent`. At any
         // valid extent, the resulting screen-space polygon is identical.
-        fn make(extent: u32) -> TileData {
+        fn make(extent: u32) -> TileData<'static> {
             let e = extent as i32;
             let p = |fx: i32, fy: i32| TilePoint {
                 x: e * fx / 10,
@@ -720,7 +726,7 @@ mod tests {
                 layers: vec![LayerData {
                     name: "water".to_string(),
                     extent,
-                    features: vec![feature],
+                    features: vec![Box::leak(Box::new(feature))],
                     rules: None,
                 }],
             }
@@ -780,7 +786,7 @@ mod tests {
 
         // `place` in the OpenMapTiles schema renders as a Symbol whose
         // text comes from `name`. A single point near tile center.
-        fn make(extent: u32) -> TileData {
+        fn make(extent: u32) -> TileData<'static> {
             let e = extent as i32;
             let mut props: HashMap<Arc<str>, PropertyValue> = HashMap::new();
             props.insert(Arc::from("name"), PropertyValue::String("X".into()));
@@ -806,7 +812,7 @@ mod tests {
                 layers: vec![LayerData {
                     name: "place".to_string(),
                     extent,
-                    features: vec![feature],
+                    features: vec![Box::leak(Box::new(feature))],
                     rules: None,
                 }],
             }
@@ -873,7 +879,11 @@ mod tests {
                 max_y: 0.0,
             }
         };
-        let layer = |name: &str, f: Feature| LayerData {
+        let (bus, ward) = (
+            feature("poi", "bus", 1.0, "BUSSTOP"),
+            feature("place", "city", 12.0, "WARD"),
+        );
+        let layer = |name: &str, f| LayerData {
             name: name.to_string(),
             extent: 4096,
             features: vec![f],
@@ -888,10 +898,7 @@ mod tests {
                 pos_y: 0.0,
                 size: 256.0,
             },
-            layers: vec![
-                layer("poi", feature("poi", "bus", 1.0, "BUSSTOP")),
-                layer("place", feature("place", "city", 12.0, "WARD")),
-            ],
+            layers: vec![layer("poi", &bus), layer("place", &ward)],
         };
 
         let styler = Arc::new(Styler::new(
@@ -959,7 +966,7 @@ mod tests {
             layers: vec![LayerData {
                 name: "water".to_string(),
                 extent: 4096,
-                features: vec![feature],
+                features: vec![&feature],
                 rules: None,
             }],
         };
@@ -1128,7 +1135,7 @@ mod tests {
             layers: vec![LayerData {
                 name: "water".to_string(),
                 extent: 4096,
-                features: vec![feature],
+                features: vec![&feature],
                 rules: None,
             }],
         };

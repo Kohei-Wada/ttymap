@@ -130,14 +130,19 @@ pub(super) fn style_from_str(name: Option<&str>) -> StyleKind {
 pub(crate) fn style_kind(name: &str) -> Option<StyleKind> {
     let kind = StyleKind::from_name(name);
     if kind.is_none() {
-        static WARNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-        let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
-        if !warned.iter().any(|w| w == name) {
-            log::warn!("lua: unknown color {name:?}, using the default");
-            warned.push(name.to_string());
-        }
+        warn_unknown_color(name);
     }
     kind
+}
+
+/// Log once per name that `name` is not a color.
+pub(crate) fn warn_unknown_color(name: &str) {
+    static WARNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
+    if !warned.iter().any(|w| w == name) {
+        log::warn!("lua: unknown color {name:?}, using the default");
+        warned.push(name.to_string());
+    }
 }
 
 /// What the Lua `handle_key` handler asked the host to do.

@@ -1365,7 +1365,7 @@ mod tests {
         let spawned: usize = lua.globals().get("spawned").unwrap();
         assert_eq!(spawned, 0);
         // Only the plugins' own subscriptions: nothing waits for a tick to install.
-        assert_eq!(ticks.len(), 8);
+        assert_eq!(ticks.len(), 9);
 
         let mut palette: Vec<String> = registry
             .borrow()
