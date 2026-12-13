@@ -8,9 +8,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::camera::{Camera, NEAR, Placement};
+use super::camera::{CORNERS, Camera, NEAR, Placement};
 pub(super) use super::cover::{Cover, Patch, UNKNOWN, cover_key};
 pub(super) use super::fog::{Bend, Far, Fog, HORIZON_SHARE, horizon};
+use crate::map::terrain::grid::light;
 pub(crate) use crate::map::terrain::grid::{Grid, N, grid};
 use crate::theme::ColorPalette;
 use crate::theme::palette::mix;
@@ -23,8 +24,6 @@ const RIDGE_MIN_LEN: usize = 16;
 const RAMP_STEP: u16 = 100;
 /// Where the ramp turns to snow; lit ground above it gets sparse dots too.
 const SNOW: u16 = 3500;
-/// Light from the north-west, 45 degrees up, fixed to the world.
-const LIGHT: [f32; 3] = [-0.5, 0.5, std::f32::consts::FRAC_1_SQRT_2];
 /// Lighting of flat ground, 0 dark to 255 lit.
 pub(super) const FLAT: u8 = 180;
 /// Dither density, in eighths, of a slope lit less than each bound.
@@ -206,7 +205,8 @@ pub(super) struct Corner {
 /// Rasterize one tile's grid into the layers' terrain buffers; a tile
 /// without its grid yet lies flat at the pivot. Far terrain (`bend`)
 /// drops with the earth's curve and hangs a skirt from its edges, so
-/// the cracks toward coarser or finer neighbours stay shut.
+/// the cracks toward coarser or finer neighbours stay shut; it is
+/// meshed with fewer cells the smaller it shows.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn mesh(
     cam: &Camera,
@@ -218,61 +218,115 @@ pub(super) fn mesh(
     pts: &mut Vec<Option<(f32, f32, f32)>>,
     bend: Option<Bend>,
 ) {
-    let w = N + 1;
+    let cells = match (g, bend) {
+        (Some(g), Some(bend)) => cells(cam, place, g, pivot, bend),
+        _ => [N, N],
+    };
+    let mesh = Mesh::new(cells);
     pts.clear();
-    for j in 0..w {
-        for i in 0..w {
-            let p = [i as f32 / N as f32, j as f32 / N as f32];
-            let [x, y] = place.ground(cam, p);
-            let z = g.map_or(0.0, |g| g.h[j * w + i] - pivot) - bend.map_or(0.0, |b| b.drop(x, y));
+    for j in 0..=mesh.v {
+        for i in 0..=mesh.u {
+            let uv = mesh.uv(i, j);
+            let [x, y] = place.ground(cam, uv);
+            let z = g.map_or(0.0, |g| g.h[mesh.k(i, j)] - pivot) - bend.map_or(0.0, |b| b.drop(x, y));
             pts.push(project(cam, x, y, z));
         }
     }
-    let cell = place.scale / N as f32;
+    let cell = [place.scale / mesh.u as f32, place.scale / mesh.v as f32];
+    let lit = g.filter(|_| cells == [N, N]).map(|g| g.lit(cell[0]));
     let metres = |k: usize| g.map_or(pivot.max(0.0), |g| g.h[k]);
-    for j in 0..N {
-        for i in 0..N {
-            let k = j * w + i;
+    let none = if bend.is_some() { UNKNOWN } else { 0 };
+    let row = mesh.u + 1;
+    for j in 0..mesh.v {
+        for i in 0..mesh.u {
+            let q = j * row + i;
             let (Some(a), Some(b), Some(c), Some(d)) =
-                (pts[k], pts[k + 1], pts[k + w], pts[k + w + 1])
+                (pts[q], pts[q + 1], pts[q + row], pts[q + row + 1])
             else {
                 continue;
             };
-            let shade = match g {
-                Some(g) => {
-                    let h = |k: usize| g.h[k];
-                    // East and south gradients over the cell; north is -y.
-                    let dx = (h(k + 1) + h(k + w + 1) - h(k) - h(k + w)) / (2.0 * cell);
-                    let dy = (h(k + w) + h(k + w + 1) - h(k) - h(k + 1)) / (2.0 * cell);
-                    // Normal of z = f(east, north): (-dz/de, -dz/dn, 1) with dn = -dy.
-                    let len = (dx * dx + dy * dy + 1.0).sqrt();
-                    let l = (-dx * LIGHT[0] + dy * LIGHT[1] + LIGHT[2]) / len;
-                    (l.clamp(0.0, 1.0) * 255.0) as u8
-                }
-                None => FLAT,
+            let k = [mesh.k(i, j), mesh.k(i + 1, j), mesh.k(i, j + 1), mesh.k(i + 1, j + 1)];
+            let shade = match (g, &lit) {
+                (_, Some(lit)) => lit[j * N + i],
+                (Some(g), None) => light(k.map(|k| g.h[k]), cell),
+                (None, None) => FLAT,
             };
             let corner = |p, k: usize, i: usize, j: usize| Corner {
                 p,
                 metres: metres(k),
-                uv: [i as f32 / N as f32, j as f32 / N as f32],
+                uv: mesh.uv(i, j),
             };
             let (ca, cb, cc, cd) = (
-                corner(a, k, i, j),
-                corner(b, k + 1, i + 1, j),
-                corner(c, k + w, i, j + 1),
-                corner(d, k + w + 1, i + 1, j + 1),
+                corner(a, k[0], i, j),
+                corner(b, k[1], i + 1, j),
+                corner(c, k[2], i, j + 1),
+                corner(d, k[3], i + 1, j + 1),
             );
-            let none = if bend.is_some() { UNKNOWN } else { 0 };
             layers.tri([ca, cb, cc], shade, cover, none);
             layers.tri([cb, cd, cc], shade, cover, none);
         }
     }
     if let Some(bend) = bend {
-        skirt(cam, place, g, pivot, layers, pts, bend);
+        skirt(cam, place, g, pivot, layers, pts, bend, mesh);
     }
 }
 
+/// Which grid corners a tile is meshed with: `u` cells across, `v` down,
+/// each a power of two up to `N`.
+#[derive(Clone, Copy)]
+struct Mesh {
+    u: usize,
+    v: usize,
+}
+
+impl Mesh {
+    fn new([u, v]: [usize; 2]) -> Self {
+        Mesh { u, v }
+    }
+
+    /// Index in the grid of the mesh's corner `i` across, `j` down.
+    fn k(&self, i: usize, j: usize) -> usize {
+        j * (N / self.v) * (N + 1) + i * (N / self.u)
+    }
+
+    /// Where the mesh's corner `i` across, `j` down lies on the tile.
+    fn uv(&self, i: usize, j: usize) -> [f32; 2] {
+        [
+            (i * (N / self.u)) as f32 / N as f32,
+            (j * (N / self.v)) as f32 / N as f32,
+        ]
+    }
+}
+
+/// Least dots across a far tile's cell on screen.
+const CELL_DOTS: f32 = 4.0;
+
+/// Cells across and down that a far tile is meshed with: as few as keep
+/// each cell `CELL_DOTS` long on screen along the tile's edges and up
+/// its relief, a power of two up to `N`.
+fn cells(cam: &Camera, place: Placement, g: &Grid, pivot: f32, bend: Bend) -> [usize; 2] {
+    let mut p = [[(0.0, 0.0); 2]; 4];
+    for (c, p) in CORNERS.into_iter().zip(&mut p) {
+        let [x, y] = place.ground(cam, c);
+        let drop = bend.drop(x, y);
+        for (h, p) in [g.lo, g.hi].into_iter().zip(p) {
+            let Some((sx, sy, _)) = project(cam, x, y, h - pivot - drop) else {
+                return [N, N];
+            };
+            *p = (sx, sy);
+        }
+    }
+    let len = |a: usize, b: usize| {
+        let (pa, pb) = (p[a][0], p[b][0]);
+        (pa.0 - pb.0).hypot(pa.1 - pb.1)
+    };
+    let relief = p.iter().map(|[lo, hi]| (hi.1 - lo.1).abs()).fold(0.0, f32::max);
+    let n = |l: f32| ((l.max(relief) / CELL_DOTS).ceil() as usize).next_power_of_two().min(N);
+    [n(len(0, 1).max(len(3, 2))), n(len(0, 3).max(len(1, 2)))]
+}
+
 /// Walls hanging one cell deep from the edges of a far tile.
+#[allow(clippy::too_many_arguments)]
 fn skirt(
     cam: &Camera,
     place: Placement,
@@ -281,34 +335,37 @@ fn skirt(
     layers: &mut super::layers::Layers,
     pts: &[Option<(f32, f32, f32)>],
     bend: Bend,
+    mesh: Mesh,
 ) {
-    let w = N + 1;
-    let deep = place.scale / N as f32;
+    let deep = place.scale / mesh.u.min(mesh.v) as f32;
     let metres = |k: usize| g.map_or(pivot.max(0.0), |g| g.h[k]);
     let foot = |i: usize, j: usize| {
-        let k = j * w + i;
-        let uv = [i as f32 / N as f32, j as f32 / N as f32];
+        let uv = mesh.uv(i, j);
         let [x, y] = place.ground(cam, uv);
-        let z = metres(k) - pivot - bend.drop(x, y) - deep;
+        let z = metres(mesh.k(i, j)) - pivot - bend.drop(x, y) - deep;
         let p = project(cam, x, y, z)?;
         Some(Corner {
             p,
-            metres: metres(k),
+            metres: metres(mesh.k(i, j)),
             uv,
         })
     };
     let top = |i: usize, j: usize| {
-        let k = j * w + i;
-        pts[k].map(|p| Corner {
+        pts[j * (mesh.u + 1) + i].map(|p| Corner {
             p,
-            metres: metres(k),
-            uv: [i as f32 / N as f32, j as f32 / N as f32],
+            metres: metres(mesh.k(i, j)),
+            uv: mesh.uv(i, j),
         })
     };
-    let edges: [&dyn Fn(usize) -> (usize, usize); 4] =
-        [&|s| (s, 0), &|s| (s, N), &|s| (0, s), &|s| (N, s)];
-    for at in edges {
-        for s in 0..N {
+    let (u, v) = (mesh.u, mesh.v);
+    let edges: [(&dyn Fn(usize) -> (usize, usize), usize); 4] = [
+        (&|s| (s, 0), u),
+        (&|s| (s, v), u),
+        (&|s| (0, s), v),
+        (&|s| (u, s), v),
+    ];
+    for (at, len) in edges {
+        for s in 0..len {
             let ((i0, j0), (i1, j1)) = (at(s), at(s + 1));
             let (Some(a), Some(b), Some(c), Some(d)) =
                 (top(i0, j0), top(i1, j1), foot(i0, j0), foot(i1, j1))
