@@ -79,9 +79,7 @@ impl<'de> Deserialize<'de> for Metres {
                     .iter()
                     .map(|&b| f32::from(u16::from_le_bytes(b)))
                     .collect();
-                let lo = h.iter().copied().fold(f32::MAX, f32::min);
-                let hi = h.iter().copied().fold(f32::MIN, f32::max);
-                Ok(Metres(Arc::new(Grid { h, lo, hi })))
+                Ok(Metres(Arc::new(Grid::new(h))))
             }
         }
         d.deserialize_bytes(Bytes)

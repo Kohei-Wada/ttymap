@@ -1,7 +1,7 @@
 //! A tile's elevation grid, read from the DEM tiles under it.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -20,25 +20,61 @@ pub(crate) const N: usize = 32;
 /// clusters of tall buildings up as hills (the coarser ones blur them).
 /// The ground takes the lower of the two reads.
 const FINER: u32 = 2;
+/// Light from the north-west, 45 degrees up, fixed to the world.
+const LIGHT: [f32; 3] = [-0.5, 0.5, std::f32::consts::FRAC_1_SQRT_2];
 
 /// Elevations in metres at the (N+1)² corners of an N×N grid over a tile.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Grid {
     pub(crate) h: Vec<f32>,
     pub(crate) lo: f32,
     pub(crate) hi: f32,
+    /// The cells' lighting and the cell size it was worked out for.
+    #[serde(skip)]
+    lit: Mutex<Option<(f32, Arc<[u8]>)>>,
 }
 
 impl Grid {
+    pub(crate) fn new(h: Vec<f32>) -> Self {
+        let lo = h.iter().copied().fold(f32::MAX, f32::min);
+        let hi = h.iter().copied().fold(f32::MIN, f32::max);
+        Grid {
+            h,
+            lo,
+            hi,
+            lit: Mutex::default(),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn from_fn(f: impl Fn([f32; 2]) -> f32) -> Self {
         let w = N + 1;
-        let h: Vec<f32> = (0..w * w)
-            .map(|k| f([(k % w) as f32 / N as f32, (k / w) as f32 / N as f32]))
+        Grid::new(
+            (0..w * w)
+                .map(|k| f([(k % w) as f32 / N as f32, (k / w) as f32 / N as f32]))
+                .collect(),
+        )
+    }
+
+    /// Lighting of each of the N² cells, row by row, for cells `cell`
+    /// metres across; kept until asked for another size.
+    pub(crate) fn lit(&self, cell: f32) -> Arc<[u8]> {
+        let mut lit = self.lit.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, l)) = &*lit
+            && *at == cell
+        {
+            return l.clone();
+        }
+        let w = N + 1;
+        let l: Arc<[u8]> = (0..N * N)
+            .map(|c| {
+                let k = c / N * w + c % N;
+                let h = &self.h;
+                light([h[k], h[k + 1], h[k + w], h[k + w + 1]], [cell, cell])
+            })
             .collect();
-        let lo = h.iter().copied().fold(f32::MAX, f32::min);
-        let hi = h.iter().copied().fold(f32::MIN, f32::max);
-        Grid { h, lo, hi }
+        *lit = Some((cell, l.clone()));
+        l
     }
 
     /// Bilinear height at a point in tile units.
@@ -82,10 +118,19 @@ fn grid_from(
             .zip(fine)
             .map(|(h, fine)| h.iter().zip(fine).map(|(&a, b)| a.min(b)).collect());
     }
-    let h = h?;
-    let lo = h.iter().copied().fold(f32::MAX, f32::min);
-    let hi = h.iter().copied().fold(f32::MIN, f32::max);
-    Some(Grid { h, lo, hi })
+    h.map(Grid::new)
+}
+
+/// Lighting, 0 dark to 255 lit, of a cell `[east, south]` metres long
+/// whose corners stand `[nw, ne, sw, se]` metres high.
+pub(crate) fn light([nw, ne, sw, se]: [f32; 4], [east, south]: [f32; 2]) -> u8 {
+    // East and south gradients over the cell; north is -y.
+    let dx = (ne + se - nw - sw) / (2.0 * east);
+    let dy = (sw + se - nw - ne) / (2.0 * south);
+    // Normal of z = f(east, north): (-dz/de, -dz/dn, 1) with dn = -dy.
+    let len = (dx * dx + dy * dy + 1.0).sqrt();
+    let l = (-dx * LIGHT[0] + dy * LIGHT[1] + LIGHT[2]) / len;
+    (l.clamp(0.0, 1.0) * 255.0) as u8
 }
 
 /// Elevations at a tile's grid corners read from the DEM at zoom `zd`:
