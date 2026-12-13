@@ -43,9 +43,6 @@ fn draw(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>) -> Shot {
     let area = Rect::new(0, 0, w, h);
     let mut buf = Buffer::empty(area);
     let frame = MapFrame {
-        cells: Vec::new(),
-        cols: w,
-        rows: h,
         center: LonLat {
             lon: 13.4,
             lat: 52.5,
@@ -53,8 +50,8 @@ fn draw(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>) -> Shot {
         zoom: 14.0,
         heading: view3d.map_or(0.0, |v| v.heading),
         view3d,
-        relief: None,
         credits: credits.map(str::to_string),
+        ..MapFrame::new(Vec::new(), w, h)
     };
     let theme = UiTheme::from_palette(&DARK);
     let mut sink = Overlays::default();

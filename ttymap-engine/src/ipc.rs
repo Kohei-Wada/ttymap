@@ -494,21 +494,15 @@ mod tests {
     #[test]
     fn event_frame_ready_round_trips() {
         use crate::map::render::frame::MapCell;
-        let frame = MapFrame {
-            cells: vec![MapCell {
+        let frame = MapFrame::new(
+            vec![MapCell {
                 ch: 'a',
                 fg: 1,
                 bg: 0,
             }],
-            cols: 1,
-            rows: 1,
-            center: LonLat { lon: 0.0, lat: 0.0 },
-            zoom: 0.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
-        };
+            1,
+            1,
+        );
         let mut buf = Vec::new();
         write_message(&mut buf, &EngineEvent::FrameReady(frame)).unwrap();
         let mut cursor = io::Cursor::new(buf);

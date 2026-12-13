@@ -681,15 +681,8 @@ mod tests {
         let area = Rect::new(0, 0, 120, 80);
         let mut buf = Buffer::empty(area);
         let frame = ttymap_engine::map::render::frame::MapFrame {
-            cells: Vec::new(),
-            cols: area.width,
-            rows: area.height,
-            center: ttymap_engine::geo::LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
+            ..ttymap_engine::map::render::frame::MapFrame::new(Vec::new(), area.width, area.height)
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
         let mut sink = ttymap_engine::map::render::overlay::Overlays::default();
@@ -1064,7 +1057,6 @@ mod tests {
     /// The rows a 40x12 map shows after `messages` were notified.
     fn notified(setup: &'static str, messages: &[&str]) -> Vec<String> {
         use ratatui::{buffer::Buffer, layout::Rect};
-        use ttymap_engine::geo::LonLat;
         use ttymap_shared::event::{Event, Level};
         runtimepath::ensure_runtime_path_for_tests();
         let (_lua, _registry, bus, ticks) = run_in_fresh_vm(setup);
@@ -1078,15 +1070,8 @@ mod tests {
         let area = Rect::new(0, 0, 40, 18);
         let mut buf = Buffer::empty(area);
         let frame = ttymap_engine::map::render::frame::MapFrame {
-            cells: Vec::new(),
-            cols: 40,
-            rows: 18,
-            center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
+            ..ttymap_engine::map::render::frame::MapFrame::new(Vec::new(), 40, 18)
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
         let mut sink = ttymap_engine::map::render::overlay::Overlays::default();
