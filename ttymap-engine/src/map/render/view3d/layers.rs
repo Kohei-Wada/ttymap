@@ -1,8 +1,10 @@
 //! Dot-resolution buffers for the 3D view: faces filled with a depth test,
 //! lines drawn over them, and both turned into braille cells.
 
+use super::cover::{self, Patch};
+use super::fog::{Far, Fog};
 use super::look::BAYER;
-use super::terrain::{self, Corner, Dot, Far, Fog, Patch, Ridges};
+use super::terrain::{self, Corner, Dot, Ridges};
 use crate::map::render::braille::BRAILLE_MAP;
 use crate::map::render::frame::MapCell;
 use crate::theme::palette::mix;
@@ -40,7 +42,7 @@ pub(super) struct Layers {
     shade: Vec<u8>,
     /// Elevation of the terrain in metres.
     elev: Vec<u16>,
-    /// Land cover under the terrain (`terrain::PARK` and so on).
+    /// Land cover under the terrain (`cover::PARK` and so on).
     cover: Vec<u8>,
 }
 
@@ -288,8 +290,8 @@ impl Layers {
             let order = f32::from(QUIET[row % 4][col % 4]);
             if self.dens[i] == 0 {
                 let (color, share) = match self.cover[i] {
-                    terrain::UNKNOWN => continue,
-                    terrain::WATER => (haze.water, 1.0),
+                    cover::UNKNOWN => continue,
+                    cover::WATER => (haze.water, 1.0),
                     _ => (haze.land, LAND_DOTS),
                 };
                 if order < Fog::keep(t) * share * 16.0 {
@@ -347,8 +349,8 @@ impl Layers {
             }
             if self.line[i] == 0 {
                 let color = match self.cover[i] {
-                    terrain::WATER => haze.water,
-                    terrain::UNKNOWN if self.elev[i] == 0 => haze.water,
+                    cover::WATER => haze.water,
+                    cover::UNKNOWN if self.elev[i] == 0 => haze.water,
                     _ => haze.land,
                 };
                 self.line[i] = tints.at(color, Fog::tint(fog.at(depth)));
@@ -898,7 +900,7 @@ mod tests {
     fn far_plain() -> Layers {
         let mut l = far_ground(|r| if r < 8 { 0.0 } else { 1e-5 * (r - 7) as f32 });
         for i in 0..l.cover.len() {
-            l.cover[i] = if i % 40 < 20 { terrain::WATER } else { 0 };
+            l.cover[i] = if i % 40 < 20 { cover::WATER } else { 0 };
         }
         l
     }
@@ -942,7 +944,7 @@ mod tests {
     #[test]
     fn far_ground_without_its_water_yet_stays_blank() {
         let mut l = far_plain();
-        l.cover.fill(terrain::UNKNOWN);
+        l.cover.fill(cover::UNKNOWN);
         l.far_ground(FAR, FOG, &HAZE);
         assert!(l.dens.iter().all(|&d| d == 0));
     }

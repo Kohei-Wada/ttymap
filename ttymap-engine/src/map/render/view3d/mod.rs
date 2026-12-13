@@ -2,6 +2,8 @@
 //! scene; a frame projects the scenes through a perspective camera.
 
 mod camera;
+mod cover;
+mod fog;
 pub(crate) use self::camera::tile_zoom;
 #[cfg(test)]
 mod golden_tests;
