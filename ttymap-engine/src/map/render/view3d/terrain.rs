@@ -8,6 +8,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use super::camera::{Camera, NEAR, Placement};
 use super::scene::{Ground, Scene};
 use crate::map::render::renderer::Renderer;
@@ -98,6 +100,7 @@ fn smooth(x: f32, (lo, hi): (f32, f32)) -> f32 {
 }
 
 /// Elevations in metres at the (N+1)² corners of an N×N grid over a tile.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Grid {
     pub(super) h: Vec<f32>,
     pub(super) lo: f32,

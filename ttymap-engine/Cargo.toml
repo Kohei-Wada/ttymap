@@ -14,7 +14,7 @@ prost = "0.14"
 rstar = "0.14"
 earcut = "0.4"
 png = "0.18"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 
 log = { version = "0.4", features = ["std"] }
 lru = "0.18"

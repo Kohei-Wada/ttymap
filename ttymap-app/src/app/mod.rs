@@ -637,6 +637,7 @@ mod tests {
             zoom: 3.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: None,
         });
         let mut terminal =

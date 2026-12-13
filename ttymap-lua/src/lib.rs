@@ -688,6 +688,7 @@ mod tests {
             zoom: 1.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: None,
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);
@@ -1084,6 +1085,7 @@ mod tests {
             zoom: 1.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: None,
         };
         let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_tui::theme::DARK);

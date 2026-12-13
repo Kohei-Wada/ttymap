@@ -53,6 +53,7 @@ fn draw(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>) -> Shot {
         zoom: 14.0,
         heading: view3d.map_or(0.0, |v| v.heading),
         view3d,
+        relief: None,
         credits: credits.map(str::to_string),
     };
     let theme = UiTheme::from_palette(&DARK);

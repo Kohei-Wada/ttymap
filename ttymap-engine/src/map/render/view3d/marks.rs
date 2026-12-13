@@ -23,15 +23,6 @@ pub trait GroundHeight {
     fn height(&self, east: f32, north: f32) -> f32;
 }
 
-/// The flat ground the 3D view draws today.
-pub struct Flat;
-
-impl GroundHeight for Flat {
-    fn height(&self, _east: f32, _north: f32) -> f32 {
-        0.0
-    }
-}
-
 /// Where world coordinates land around the map center.
 pub(super) struct Ground<'a> {
     pub(super) cam: &'a Camera,
@@ -46,7 +37,7 @@ pub(super) struct Ground<'a> {
 impl Ground<'_> {
     /// Meters east and north of the center, taking the shorter way
     /// around the world from `near_east` (meters) when given.
-    fn place(&self, ll: LonLat, near_east: Option<f64>) -> Option<[f64; 2]> {
+    pub(super) fn place(&self, ll: LonLat, near_east: Option<f64>) -> Option<[f64; 2]> {
         let t = geo::ll2tile(ll.lon, ll.lat, self.z);
         if !(t.x.is_finite() && t.y.is_finite()) {
             return None;
@@ -131,19 +122,21 @@ impl Ground<'_> {
         }
     }
 
+    /// Screen dots of a point `alt` meters above the ground, or `None`
+    /// behind the camera, past the far end or off screen.
+    pub(super) fn at(&self, ll: LonLat, alt: f32) -> Option<(f32, f32)> {
+        let [east, north] = self.place(ll, None)?;
+        let (east, north) = (east as f32, north as f32);
+        let up = alt + self.height.height(east, north);
+        let (x, y) = self.screen(east, north, up)?;
+        (x >= 0.0 && y >= 0.0 && x < self.cam.w && y < self.cam.h).then_some((x, y))
+    }
+
     /// Write a mark's text at its projected cell, cut at the right edge.
     pub(super) fn mark(&self, mark: &UserMark, cells: &mut [MapCell], cols: usize, bg: u8) {
-        let Some([east, north]) = self.place(mark.at, None) else {
+        let Some((x, y)) = self.at(mark.at, mark.alt) else {
             return;
         };
-        let (east, north) = (east as f32, north as f32);
-        let up = mark.alt + self.height.height(east, north);
-        let Some((x, y)) = self.screen(east, north, up) else {
-            return;
-        };
-        if x < 0.0 || y < 0.0 || x >= self.cam.w || y >= self.cam.h {
-            return;
-        }
         let row = (y / 4.0) as usize;
         let mut col = (x / 2.0) as usize + usize::from(mark.skip);
         for ch in mark.text.chars() {
@@ -183,6 +176,14 @@ mod tests {
     };
     /// Degrees of latitude per meter, near enough.
     const DEG_PER_M: f64 = 1.0 / 111_000.0;
+
+    struct Flat;
+
+    impl GroundHeight for Flat {
+        fn height(&self, _east: f32, _north: f32) -> f32 {
+            0.0
+        }
+    }
 
     fn with_ground<T>(f: impl FnOnce(&Ground) -> T) -> T {
         let vp = Viewport {

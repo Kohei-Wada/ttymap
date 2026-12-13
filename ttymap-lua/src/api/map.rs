@@ -308,15 +308,41 @@ where
             None => Ok((None, None)),
         })?,
     )?;
-    // `map:project(lon, lat) -> col, row | nil, nil` — the absolute
-    // terminal cell a world coordinate draws at (nil when off the
-    // visible map area). For screen-space hit-testing, e.g. matching
-    // `map:cursor()` against plugin markers.
+    // `map:cursor_cell() -> col, row | nil, nil` — the absolute terminal
+    // cell of the mouse cursor while it is over the map, also over the
+    // 3D view's sky, where `cursor` has no ground.
+    table.set(
+        "cursor_cell",
+        scope.create_function(|_, _: mlua::Table| match cell.borrow().cursor_cell() {
+            Some((c, r)) => Ok((Some(c), Some(r))),
+            None => Ok((None, None)),
+        })?,
+    )?;
+    // `map:project(lon, lat, opts?) -> col, row | nil, nil` — the
+    // absolute terminal cell a world coordinate draws at, `opts.alt`
+    // metres above the ground as `point` draws it (nil when off the
+    // visible map area, or in 3D behind the camera). For screen-space
+    // hit-testing, e.g. matching `map:cursor_cell()` against plugin
+    // markers.
     table.set(
         "project",
-        scope.create_function(|_, (_self, lon, lat): (mlua::Table, f64, f64)| {
-            match cell.borrow().project(LonLat { lon, lat }) {
-                Some((c, r)) => Ok((Some(c), Some(r))),
+        scope.create_function(
+            |_, (_self, lon, lat, opts): (mlua::Table, f64, f64, Option<mlua::Table>)| {
+                let alt = opts_alt(opts.as_ref())?.unwrap_or(0.0);
+                match cell.borrow().project(LonLat { lon, lat }, alt) {
+                    Some((c, r)) => Ok((Some(c), Some(r))),
+                    None => Ok((None, None)),
+                }
+            },
+        )?,
+    )?;
+    // `map:unproject(col, row) -> lon, lat | nil, nil` — the ground
+    // under an absolute terminal cell, as `cursor` reads it.
+    table.set(
+        "unproject",
+        scope.create_function(|_, (_self, col, row): (mlua::Table, u16, u16)| {
+            match cell.borrow().cursor_ll((col, row)) {
+                Some(ll) => Ok((Some(ll.lon), Some(ll.lat))),
                 None => Ok((None, None)),
             }
         })?,
@@ -595,6 +621,7 @@ mod tests {
             zoom: 1.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: None,
         };
         let theme = UiTheme::from_palette(&DARK);
@@ -727,26 +754,50 @@ mod tests {
         assert!(c2.is_none(), "far point off the small canvas");
     }
 
+    /// Over a 3D frame `cursor`, `unproject` and `project` meet at the
+    /// cursor's cell, and `opts.alt` raises the projected point.
     #[test]
-    fn project_is_nil_over_a_3d_frame() {
+    fn cursor_unproject_and_project_agree_over_a_3d_frame() {
         let (mut buf, area, mut frame, theme) = fixture(40, 10);
+        frame.center = LonLat {
+            lon: 139.76,
+            lat: 35.68,
+        };
+        frame.zoom = 15.0;
         frame.view3d = Some(View3d {
-            heading: 0.0,
-            pitch: 35.0,
+            heading: 40.0,
+            pitch: 16.0,
         });
+        frame.relief = Some(std::sync::Arc::new(
+            ttymap_engine::map::render::view3d::Relief::new(80, 40, 3.0, 0.0),
+        ));
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((20, 5)), &mut sink);
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((22, 6)), &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
-        let (col, lon): (Option<u16>, Option<f64>) = lua
+        let got: Vec<Option<f64>> = lua
             .scope(|scope| {
                 let map_table = make_map_table(&lua, scope, &cell)?;
                 lua.globals().set("map", map_table)?;
-                lua.load("return (map:project(0, 0)), (map:cursor())")
-                    .eval()
+                lua.load(
+                    r#"local lon, lat = map:cursor()
+                       local ulon, ulat = map:unproject(22, 6)
+                       local cc, cr = map:cursor_cell()
+                       local c, r = map:project(lon, lat)
+                       local hc, hr = map:project(lon, lat, { alt = 40 })
+                       local _, sky = map:unproject(20, 0)
+                       return { lon - ulon, lat - ulat, cc, cr, c, r, hc, hr, sky }"#,
+                )
+                .eval::<mlua::Table>()
+                .map(|t| (1..=9).map(|i| t.get(i).ok()).collect())
             })
             .expect("scope");
-        assert_eq!((col, lon), (None, None));
+        let n = |i: usize| got[i].unwrap_or(f64::NAN);
+        assert_eq!((n(0), n(1)), (0.0, 0.0), "cursor is unproject at its cell");
+        assert_eq!((n(2), n(3)), (22.0, 6.0));
+        assert_eq!((n(4), n(5)), (22.0, 6.0), "project finds the cursor's cell");
+        assert!(n(7) < 6.0, "raised: {got:?}");
+        assert_eq!(got[8], None, "no ground in the sky");
     }
 
     /// A plugin's ordinary calls over a 3D frame reach the engine, with
