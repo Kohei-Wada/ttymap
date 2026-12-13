@@ -46,6 +46,11 @@ impl Grid {
         }
     }
 
+    /// Bytes the grid holds once its lighting is worked out.
+    pub(crate) fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.h.len() * std::mem::size_of::<f32>() + N * N
+    }
+
     #[cfg(test)]
     pub(crate) fn from_fn(f: impl Fn([f32; 2]) -> f32) -> Self {
         let w = N + 1;

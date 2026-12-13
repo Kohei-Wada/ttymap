@@ -20,7 +20,7 @@ const MAX_TILES: usize = 40;
 /// the camera, so each draws at about the same size on screen.
 const FAR_LOD: f64 = 3.0;
 /// Most far terrain tiles a frame.
-pub(super) const FAR_TILES: usize = 96;
+const FAR_TILES: usize = 96;
 /// Coarsest far terrain, in zooms below the near tiles.
 const FAR_LEVELS: u32 = 8;
 /// Lowest far terrain zoom; its DEM is read 3 zooms lower.
