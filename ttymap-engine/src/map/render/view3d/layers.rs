@@ -82,6 +82,18 @@ fn order(r: usize, x: usize) -> f32 {
     f32::from(QUIET[r / 4 % 4][x / 2 % 4])
 }
 
+/// `v.ceil() as isize` without a call into libm.
+fn ceil(v: f32) -> isize {
+    let t = v as isize;
+    t.saturating_add(isize::from((t as f32) < v))
+}
+
+/// `v.floor() as isize` without a call into libm.
+fn floor(v: f32) -> isize {
+    let t = v as isize;
+    t.saturating_sub(isize::from((t as f32) > v))
+}
+
 /// Whether the dot at row `r`, column `x` is one of a stipple's.
 fn stippled(r: usize, x: usize) -> bool {
     let step = [2, 0, 4, 0][r % 4];
@@ -134,16 +146,22 @@ impl Layers {
             return;
         }
         let inv = 1.0 / area;
-        let c0 = (x0 - 0.5).ceil().max(0.0) as usize;
-        let c1 = ((x1 - 0.5).floor() as isize).min(self.w as isize - 1);
-        let r0 = (y0 - 0.5).ceil().max(0.0) as usize;
-        let r1 = ((y1 - 0.5).floor() as isize).min(self.h as isize - 1);
+        let c0 = ceil(x0 - 0.5).max(0) as usize;
+        let c1 = floor(x1 - 0.5).min(self.w as isize - 1);
+        let r0 = ceil(y0 - 0.5).max(0) as usize;
+        let r1 = floor(y1 - 0.5).min(self.h as isize - 1);
         if c1 < c0 as isize || r1 < r0 as isize {
             return;
         }
-        for r in r0..=r1 as usize {
+        // No dot of the triangle is nearer than `past`, rounding included.
+        let (zlo, zhi) = (a.2.min(b.2).min(c.2), a.2.max(b.2).max(c.2));
+        let past = zhi * (1.0 + 1e-5) + 3e-4 * (zhi - zlo);
+        for r in r0..r1 as usize + 1 {
             let py = r as f32 + 0.5;
-            for col in c0..=c1 as usize {
+            for col in c0..c1 as usize + 1 {
+                if self.ground[r * self.w + col] >= past {
+                    continue;
+                }
                 let px = col as f32 + 0.5;
                 let wa = ((b.0 - px) * (c.1 - py) - (b.1 - py) * (c.0 - px)) * inv;
                 let wb = ((c.0 - px) * (a.1 - py) - (c.1 - py) * (a.0 - px)) * inv;
@@ -1014,6 +1032,32 @@ mod tests {
             ROAD_FADE,
         );
         assert!(drawn(&l, 2).is_empty());
+    }
+
+    #[test]
+    fn ceil_and_floor_match_the_float_ones() {
+        let edge = [
+            0.0,
+            -0.0,
+            0.5,
+            -0.5,
+            1.0,
+            -1.0,
+            1.5,
+            -1.5,
+            199.5,
+            8_388_607.5,
+            3e9,
+            -3e9,
+            1e30,
+            -1e30,
+        ];
+        let odd = [f32::INFINITY, f32::NEG_INFINITY, f32::NAN];
+        let steps = (-4000..4000).map(|i| i as f32 * 0.1 + 0.05);
+        for v in edge.into_iter().chain(odd).chain(steps) {
+            assert_eq!(ceil(v), v.ceil() as isize, "{v}");
+            assert_eq!(floor(v), v.floor() as isize, "{v}");
+        }
     }
 
     #[test]
