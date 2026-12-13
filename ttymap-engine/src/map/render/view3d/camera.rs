@@ -226,6 +226,7 @@ pub(super) type Dot = (f32, f32, f32);
 
 /// A 3D segment on the turned ground clipped to the near plane, as its
 /// ends on screen; `None` when all of it is behind.
+#[inline]
 pub(super) fn clip(cam: &Camera, p: [f32; 3], q: [f32; 3]) -> Option<(Dot, Dot)> {
     let near = cam.dist * NEAR;
     let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
