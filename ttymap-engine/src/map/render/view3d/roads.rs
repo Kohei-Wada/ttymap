@@ -1,0 +1,304 @@
+//! Roads in the 3D view: the near tiles' ways, and past them the mid
+//! band's and the far ground's, thinning out into the fog.
+
+use super::camera::{CORNERS, Camera, Placement, clip};
+use super::cover::Patch;
+use super::fog::Fog;
+use super::layers::{self, Segment};
+use super::look::Colors;
+use super::scene::{Bounds, Scene, Shape, WAYS, Way};
+use super::terrain::{self, TileGround};
+use super::{Bands, View3dRenderer};
+
+/// Fog past which a major road is left out: farther on, more and more
+/// roads crowd into each row and pile up into level stripes, so the
+/// smaller ones stop sooner.
+fn road_fog(way: Way) -> f32 {
+    match way {
+        Way::Motorway => 0.6,
+        _ => 0.3,
+    }
+}
+
+/// Camera distances of depth past which a way of the near tiles is left
+/// out, or for the mid band's roads starts to thin out.
+fn way_end(way: Way) -> f32 {
+    match way {
+        Way::Path => 0.9,
+        Way::Street => 1.4,
+        Way::Tertiary => 1.8,
+        Way::Primary | Way::Rail | Way::Stream | Way::River => 2.3,
+        Way::Motorway => 2.8,
+    }
+}
+
+/// The roads the mid band carries on past their end in the near tiles,
+/// in paint order: tertiary ones, then secondary ones (drawn as primary
+/// ones when not major).
+pub(super) const MID_WAYS: [Way; 2] = [Way::Tertiary, Way::Primary];
+
+/// Fog, thickening from a mid road's own end, past which it is left out;
+/// it thins out all the way there. Looking along the ground, tertiary
+/// roads are gone about where the near range ends, crowding the rows
+/// there otherwise, and secondary ones reach on into the mid band.
+fn mid_fog(way: Way) -> f32 {
+    match way {
+        Way::Tertiary => 0.3,
+        _ => 0.45,
+    }
+}
+
+/// A mid or far tile in one frame, and where it lies on the tile its
+/// roads come from.
+struct BandTile<'a> {
+    place: Placement,
+    ground: TileGround<'a>,
+    /// Where the tile lies on the roads' tile, in its units.
+    off: [f32; 2],
+    scale: f32,
+}
+
+impl BandTile<'_> {
+    /// Depth where the tile comes nearest, allowing for its highest ground.
+    fn nearest(&self, cam: &Camera) -> f32 {
+        let g = &self.ground;
+        let rise = g.grid.map_or(0.0, |grid| (grid.hi - g.pivot).max(0.0)) * cam.sin_p;
+        CORNERS
+            .map(|c| cam.depth(self.place.ground(cam, c)[1], 0.0) - rise)
+            .into_iter()
+            .fold(f32::MAX, f32::min)
+    }
+}
+
+impl View3dRenderer {
+    /// The near tiles' ways class by class, then past them, under the
+    /// fog, the mid band's roads and the far ground's major ones.
+    pub(super) fn draw_roads(
+        &mut self,
+        cam: &Camera,
+        bands: &Bands,
+        zoom: f64,
+        colors: &Colors,
+        fog: Option<Fog>,
+        sky: u8,
+    ) {
+        self.far_roads.clear();
+        self.mid_roads.iter_mut().for_each(Vec::clear);
+        for way in WAYS {
+            if zoom < way.min_zoom() {
+                continue;
+            }
+            self.draw_ways(cam, bands, way, colors.way(way), fog.is_some());
+        }
+        let Some(fog) = fog else {
+            return;
+        };
+        for t in &bands.far {
+            if let Some((c, key, on)) = &t.cover {
+                let Patch { off, scale, .. } = Patch::of(&c.water, key, on);
+                let tile = BandTile {
+                    place: t.place,
+                    ground: bands.band(&t.grid),
+                    off,
+                    scale,
+                };
+                self.far_ways(cam, &tile, &c.roads, zoom, colors, fog);
+            }
+        }
+        for m in &bands.mid {
+            let tile = BandTile {
+                place: m.place,
+                ground: bands.band(&m.grid),
+                off: [0.0, 0.0],
+                scale: 1.0,
+            };
+            self.mid_ways(cam, &tile, &m.scene, zoom, colors, fog);
+        }
+        for (way, roads) in MID_WAYS.iter().zip(&self.mid_roads) {
+            let from = Fog {
+                start: cam.dist * way_end(*way),
+                ..fog
+            };
+            self.layers.far_roads(roads, from, sky, 1.0);
+        }
+        let roads = std::mem::take(&mut self.far_roads);
+        self.layers.far_roads(&roads, fog, sky, layers::ROAD_FADE);
+        self.far_roads = roads;
+    }
+
+    /// The near tiles' ways of one class; with `carry`, under the fog,
+    /// those that carry on past their end are queued for later.
+    fn draw_ways(&mut self, cam: &Camera, bands: &Bands, way: Way, color: u8, carry: bool) {
+        let far = way_end(way);
+        let mid = MID_WAYS.iter().position(|&m| m == way);
+        for (i, (scene, place)) in bands.scenes.iter().enumerate() {
+            let (place, lift) = (*place, bands.lift(i));
+            for w in scene.ways.iter().filter(|w| w.what.way == way) {
+                // Under the fog, major roads carry on to where the far ones
+                // take over, and the mid band's ones thin out into it.
+                let cut = if w.what.major {
+                    Some((road_fog(way), None))
+                } else {
+                    mid.map(|k| (mid_fog(way), Some(k)))
+                };
+                let cut = cut.filter(|_| carry && lift.is_some());
+                let on = cut.is_some();
+                if !place.sees(cam, w.bounds, 0.0, if on { f32::MAX } else { far }) {
+                    continue;
+                }
+                for line in &w.rings {
+                    for pair in line.windows(2) {
+                        let (a, b) = (pair[0], pair[1]);
+                        let Some(lift) = lift else {
+                            let ([px, py], [qx, qy]) = (place.ground(cam, a), place.ground(cam, b));
+                            if let Some((a, b)) =
+                                terrain::reach(cam, [px, py, 0.0], [qx, qy, 0.0], far)
+                            {
+                                self.layers.ground_line((a.0, a.1), (b.0, b.1), color);
+                            }
+                            continue;
+                        };
+                        // Cut to the grid, so the way follows the slope.
+                        for (p, q) in terrain::pieces(cam, place, lift, a, b) {
+                            let beyond =
+                                cam.depth(p[1], p[2]).min(cam.depth(q[1], q[2])) > cam.dist * far;
+                            if !(on && beyond) {
+                                if let Some((a, b)) = terrain::reach(cam, p, q, far) {
+                                    self.layers.terrain_line(a, b, color);
+                                }
+                            } else if let (Some((cut, k)), Some((a, b))) = (cut, clip(cam, p, q)) {
+                                self.roads(k).push((a, b, color, cut));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Queue the major roads of a low-zoom tile that lie on the far
+    /// terrain tile `tile`, on its terrain and the earth's curve.
+    fn far_ways(
+        &mut self,
+        cam: &Camera,
+        tile: &BandTile<'_>,
+        roads: &[Shape<Way>],
+        zoom: f64,
+        colors: &Colors,
+        fog: Fog,
+    ) {
+        let thick = fog.at(tile.nearest(cam).max(1.0));
+        for r in roads
+            .iter()
+            .filter(|r| zoom >= r.what.min_zoom() && thick < road_fog(r.what))
+        {
+            let color = colors.way(r.what);
+            let cut = road_fog(r.what);
+            self.far_line(cam, tile, r.bounds, &r.rings, color, (cut, None));
+        }
+    }
+
+    /// Queue the secondary and tertiary roads of a mid tile's scene that
+    /// lie on it, as `far_ways` does the major ones.
+    fn mid_ways(
+        &mut self,
+        cam: &Camera,
+        tile: &BandTile<'_>,
+        scene: &Scene,
+        zoom: f64,
+        colors: &Colors,
+        fog: Fog,
+    ) {
+        let nearest = tile.nearest(cam).max(1.0);
+        for w in scene.ways.iter().filter(|w| !w.what.major) {
+            let way = w.what.way;
+            let Some(k) = MID_WAYS.iter().position(|&m| m == way) else {
+                continue;
+            };
+            let from = Fog {
+                start: cam.dist * way_end(way),
+                ..fog
+            };
+            let cut = mid_fog(way);
+            if zoom >= way.min_zoom() && from.at(nearest) < cut {
+                self.far_line(
+                    cam,
+                    tile,
+                    w.bounds,
+                    &w.rings,
+                    colors.way(way),
+                    (cut, Some(k)),
+                );
+            }
+        }
+    }
+
+    /// Queue the part of a line (in the low-zoom tile's units) that lies
+    /// on the far tile `tile`, on its terrain and the earth's curve.
+    fn far_line(
+        &mut self,
+        cam: &Camera,
+        tile: &BandTile<'_>,
+        b: Bounds,
+        rings: &[Vec<[f32; 2]>],
+        color: u8,
+        (cut, mid): (f32, Option<usize>),
+    ) {
+        let (off, scale) = (tile.off, tile.scale);
+        if b.x + b.r < off[0]
+            || b.x - b.r > off[0] + scale
+            || b.y + b.r < off[1]
+            || b.y - b.r > off[1] + scale
+        {
+            return;
+        }
+        let uv = |p: [f32; 2]| [(p[0] - off[0]) / scale, (p[1] - off[1]) / scale];
+        for line in rings {
+            for pair in line.windows(2) {
+                let Some((a, b)) = terrain::on_tile(uv(pair[0]), uv(pair[1])) else {
+                    continue;
+                };
+                for (p, q) in terrain::pieces(cam, tile.place, tile.ground, a, b) {
+                    if let Some((p, q)) = clip(cam, p, q) {
+                        self.roads(mid).push((p, q, color, cut));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where a road past the near ones goes: the mid band's `k`th, or
+    /// with `None` the major ones.
+    fn roads(&mut self, k: Option<usize>) -> &mut Vec<Segment> {
+        match k {
+            Some(k) => &mut self.mid_roads[k],
+            None => &mut self.far_roads,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::HORIZON_M;
+    use super::super::camera::MID_REACH;
+    use super::super::tests::camera;
+    use super::*;
+
+    #[test]
+    fn mid_roads_thin_out_from_their_near_end() {
+        // Looking along the ground, the near range ends soonest.
+        let cam = camera(200, 120);
+        let seam = cam.dist * cam.far;
+        let fog = |way| Fog {
+            start: cam.dist * way_end(way),
+            end: HORIZON_M,
+        };
+        for way in MID_WAYS {
+            assert!(way_end(way) < cam.far, "{way:?}");
+            assert!(fog(way).at(seam) > 0.0, "{way:?}");
+        }
+        assert!(fog(Way::Tertiary).at(seam * 1.05) >= mid_fog(Way::Tertiary));
+        let secondary = fog(Way::Primary);
+        assert!(secondary.at(seam * MID_REACH) < mid_fog(Way::Primary));
+    }
+}
