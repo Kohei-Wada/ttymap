@@ -46,6 +46,9 @@ const FADE_TO: f32 = 2.6;
 /// edge or dither is drawn as a box: it only hides what is behind it.
 const SPECK: f32 = 4.0;
 const KEPT_SCENES: usize = 64;
+/// Most bytes of terrain grids kept, about 1500 grids: a full turn sees
+/// up to about 560 (Kawasaki at zoom 16), which then are each built once.
+const KEPT_GRID_BYTES: usize = 8 << 20;
 /// Highest and lowest the terrain may stand from the pivot, in metres,
 /// while choosing the tiles in sight.
 const RELIEF_REACH: f32 = 4500.0;
@@ -178,6 +181,7 @@ pub struct View3dRenderer {
     /// Ground outlines, drawn once every ground face is down.
     shores: Vec<([f32; 3], [f32; 3], u8)>,
     grids: LruCache<TileKey, Arc<Grid>>,
+    grid_bytes: usize,
     covers: LruCache<TileKey, Arc<Cover>>,
     /// Water and roads of the far ground, by the low-zoom tile they
     /// come from.
@@ -213,9 +217,8 @@ impl View3dRenderer {
             rings: Vec::new(),
             walls: Vec::new(),
             shores: Vec::new(),
-            grids: LruCache::new(
-                NonZeroUsize::new(KEPT_SCENES * 2 + camera::FAR_TILES).expect("nonzero"),
-            ),
+            grids: LruCache::unbounded(),
+            grid_bytes: 0,
             covers: LruCache::new(kept),
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             far_roads: Vec::new(),
@@ -244,7 +247,14 @@ impl View3dRenderer {
             return Some(g.clone());
         }
         let g = Arc::new(source(key)?);
+        self.grid_bytes += g.bytes();
         self.grids.put(key.clone(), g.clone());
+        while self.grid_bytes > KEPT_GRID_BYTES {
+            let Some((_, old)) = self.grids.pop_lru() else {
+                break;
+            };
+            self.grid_bytes -= old.bytes();
+        }
         Some(g)
     }
 
@@ -1202,6 +1212,31 @@ mod tests {
             r.layers.edge(e);
         }
         (r, cam, b)
+    }
+
+    #[test]
+    fn the_grid_cache_holds_a_full_turn_within_its_bytes() {
+        let mut r = View3dRenderer::new();
+        let built = std::cell::Cell::new(0);
+        let ask = |keys: std::ops::Range<i32>, r: &mut View3dRenderer| {
+            let mut source = |_: &TileKey| {
+                built.set(built.get() + 1);
+                Some(Grid::from_fn(|_| 0.0))
+            };
+            let mut source: GridSource<'_> = &mut source;
+            for x in keys {
+                r.grid(&TileKey::new(14, x, 0), &mut source);
+            }
+        };
+        ask(0..600, &mut r);
+        ask(0..600, &mut r);
+        assert_eq!(built.get(), 600);
+        ask(600..3000, &mut r);
+        assert!(r.grid_bytes <= KEPT_GRID_BYTES);
+        assert_eq!(
+            r.grid_bytes,
+            r.grids.iter().map(|(_, g)| g.bytes()).sum::<usize>()
+        );
     }
 
     #[test]
