@@ -37,6 +37,7 @@ pub mod ui;
 
 use std::io;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -86,7 +87,7 @@ pub struct App {
     /// Latest rendered map snapshot drained from the render thread.
     /// `None` until the first frame arrives. Updated by
     /// [`Self::accept_frame`] on every `AppEvent::FrameReady`.
-    map_frame: Option<MapFrame>,
+    map_frame: Option<Arc<MapFrame>>,
     /// Events accumulated since the last drain. Handlers `push` here
     /// rather than calling `bus.publish` directly so all fan-out
     /// happens at one place in [`Self::publish_pending`].
@@ -353,6 +354,7 @@ impl App {
     /// update the App-visible cache used by `render_into`.
     fn accept_frame(&mut self, frame: MapFrame) {
         self.paint_pacer.frame_arrived();
+        let frame = Arc::new(frame);
         self.lua.set_current_frame(frame.clone());
         self.map_frame = Some(frame);
     }
@@ -551,7 +553,7 @@ impl App {
         self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
         let inputs = ui::DrawInputs {
-            map_frame: self.map_frame.as_ref(),
+            map_frame: self.map_frame.as_deref(),
             compositor: &self.compositor,
             lua: &self.lua,
             theme: &self.ui_theme,
@@ -617,11 +619,11 @@ mod tests {
             };
             80 * 24
         ];
-        app.map_frame = Some(MapFrame {
+        app.map_frame = Some(Arc::new(MapFrame {
             center: app.map_state.center(),
             zoom: 3.0,
             ..MapFrame::new(cells, 80, 24)
-        });
+        }));
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
 

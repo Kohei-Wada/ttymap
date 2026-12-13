@@ -284,7 +284,7 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
     // (an empty string per `MapFrame::to_ansi` semantics).
     {
         let mut slot = shared.current_frame.lock().unwrap();
-        *slot = Some(MapFrame::new(Vec::new(), 0, 0));
+        *slot = Some(std::sync::Arc::new(MapFrame::new(Vec::new(), 0, 0)));
     }
 
     let s: String = lua
