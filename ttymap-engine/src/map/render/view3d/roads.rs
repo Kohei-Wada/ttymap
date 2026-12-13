@@ -27,15 +27,15 @@ fn way_end(way: Way) -> f32 {
         Way::Path => 0.9,
         Way::Street => 1.4,
         Way::Tertiary => 1.8,
-        Way::Primary | Way::Rail | Way::Stream | Way::River => 2.3,
+        Way::Main | Way::Rail | Way::Stream | Way::River => 2.3,
         Way::Motorway => 2.8,
     }
 }
 
 /// The roads the mid band carries on past their end in the near tiles,
-/// in paint order: tertiary ones, then secondary ones (drawn as primary
-/// ones when not major).
-pub(super) const MID_WAYS: [Way; 2] = [Way::Tertiary, Way::Primary];
+/// in paint order: tertiary ones, then secondary ones (the main roads
+/// that are not major).
+pub(super) const MID_WAYS: [Way; 2] = [Way::Tertiary, Way::Main];
 
 /// Fog, thickening from a mid road's own end, past which it is left out;
 /// it thins out all the way there. Looking along the ground, tertiary
@@ -129,7 +129,7 @@ impl View3dRenderer {
     /// The near tiles' ways of one class; with `carry`, under the fog,
     /// those that carry on past their end are queued for later.
     fn draw_ways(&mut self, cam: &Camera, bands: &Bands, way: Way, color: u8, carry: bool) {
-        let far = way_end(way);
+        let end = way_end(way);
         let mid = MID_WAYS.iter().position(|&m| m == way);
         for (i, (scene, place)) in bands.scenes.iter().enumerate() {
             let (place, lift) = (*place, bands.lift(i));
@@ -143,7 +143,7 @@ impl View3dRenderer {
                 };
                 let cut = cut.filter(|_| carry && lift.is_some());
                 let on = cut.is_some();
-                if !place.sees(cam, w.bounds, 0.0, if on { f32::MAX } else { far }) {
+                if !place.sees(cam, w.bounds, 0.0, if on { f32::MAX } else { end }) {
                     continue;
                 }
                 for line in &w.rings {
@@ -152,7 +152,7 @@ impl View3dRenderer {
                         let Some(lift) = lift else {
                             let ([px, py], [qx, qy]) = (place.ground(cam, a), place.ground(cam, b));
                             if let Some((a, b)) =
-                                terrain::reach(cam, [px, py, 0.0], [qx, qy, 0.0], far)
+                                terrain::reach(cam, [px, py, 0.0], [qx, qy, 0.0], end)
                             {
                                 self.layers.ground_line((a.0, a.1), (b.0, b.1), color);
                             }
@@ -161,9 +161,9 @@ impl View3dRenderer {
                         // Cut to the grid, so the way follows the slope.
                         for (p, q) in terrain::pieces(cam, place, lift, a, b) {
                             let beyond =
-                                cam.depth(p[1], p[2]).min(cam.depth(q[1], q[2])) > cam.dist * far;
+                                cam.depth(p[1], p[2]).min(cam.depth(q[1], q[2])) > cam.dist * end;
                             if !(on && beyond) {
-                                if let Some((a, b)) = terrain::reach(cam, p, q, far) {
+                                if let Some((a, b)) = terrain::reach(cam, p, q, end) {
                                     self.layers.terrain_line(a, b, color);
                                 }
                             } else if let (Some((cut, k)), Some((a, b))) = (cut, clip(cam, p, q)) {
@@ -194,7 +194,7 @@ impl View3dRenderer {
         {
             let color = colors.way(r.what);
             let cut = road_fog(r.what);
-            self.far_line(cam, tile, r.bounds, &r.rings, color, (cut, None));
+            self.band_line(cam, tile, r.bounds, &r.rings, color, (cut, None));
         }
     }
 
@@ -221,7 +221,7 @@ impl View3dRenderer {
             };
             let cut = mid_fog(way);
             if zoom >= way.min_zoom() && from.at(nearest) < cut {
-                self.far_line(
+                self.band_line(
                     cam,
                     tile,
                     w.bounds,
@@ -235,7 +235,7 @@ impl View3dRenderer {
 
     /// Queue the part of a line (in the low-zoom tile's units) that lies
     /// on the far tile `tile`, on its terrain and the earth's curve.
-    fn far_line(
+    fn band_line(
         &mut self,
         cam: &Camera,
         tile: &BandTile<'_>,
@@ -288,17 +288,17 @@ mod tests {
     fn mid_roads_thin_out_from_their_near_end() {
         // Looking along the ground, the near range ends soonest.
         let cam = camera(200, 120);
-        let seam = cam.dist * cam.far;
+        let seam = cam.dist * cam.near_end;
         let fog = |way| Fog {
             start: cam.dist * way_end(way),
             end: HORIZON_M,
         };
         for way in MID_WAYS {
-            assert!(way_end(way) < cam.far, "{way:?}");
+            assert!(way_end(way) < cam.near_end, "{way:?}");
             assert!(fog(way).at(seam) > 0.0, "{way:?}");
         }
         assert!(fog(Way::Tertiary).at(seam * 1.05) >= mid_fog(Way::Tertiary));
-        let secondary = fog(Way::Primary);
-        assert!(secondary.at(seam * MID_REACH) < mid_fog(Way::Primary));
+        let secondary = fog(Way::Main);
+        assert!(secondary.at(seam * MID_REACH) < mid_fog(Way::Main));
     }
 }

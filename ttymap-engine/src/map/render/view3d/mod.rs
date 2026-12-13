@@ -322,7 +322,7 @@ impl View3dRenderer {
             terrain.is_some().then_some(HORIZON_M),
         );
         if let Some(seam) = tiles.seam {
-            cam.far = cam.far.min((seam / cam.dist).max(MIN_SEAM));
+            cam.near_end = cam.near_end.min((seam / cam.dist).max(MIN_SEAM));
         }
         let (near, tiles, mids) = (tiles.near, tiles.far, tiles.mid);
         // Ask for the near tiles together, so they load in parallel
@@ -333,7 +333,12 @@ impl View3dRenderer {
                 tile(&key, false, &mut |_| {});
             }
         }
-        let mut relief = Relief::new(renderer.width(), renderer.height(), cam.far, self.pivot);
+        let mut relief = Relief::new(
+            renderer.width(),
+            renderer.height(),
+            cam.near_end,
+            self.pivot,
+        );
         let mut far = Vec::new();
         if let Some(source) = terrain.as_mut() {
             let mut asked = Vec::new();
@@ -442,7 +447,7 @@ impl View3dRenderer {
     ) -> Option<(Far, Fog, f32)> {
         if !bands.terrain {
             // The ground ends where the buildings do.
-            let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.far) / cam.cos_p.max(1e-4);
+            let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4);
             self.layers.sky = (end.max(0.0) as usize).min(cam.h as usize);
             return None;
         }
@@ -469,7 +474,7 @@ impl View3dRenderer {
                 &mut pts,
             );
         }
-        let seam = cam.dist * cam.far;
+        let seam = cam.dist * cam.near_end;
         for t in &bands.far {
             terrain::mesh(
                 cam,

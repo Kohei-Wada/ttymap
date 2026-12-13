@@ -254,6 +254,8 @@ shipped:
   tile (Gaussian), so a pan glides over bumps instead of bobbing.
 - Tiles whose elevation is not in yet lie flat at that height until it arrives.
   DEM tiles are cached on disk under `terrarium/` inside the tile cache budget.
+  The grids built from them are kept in memory up to 8 MiB, about 1500
+  tiles, so a full turn builds each one once.
 
 ### Terrain data and attribution
 
@@ -304,9 +306,15 @@ requires them:
   (`ttymap-engine/src/map/camera.rs`); while it is easing the app loop paints
   at the pacer's rate without waiting for an event.
 - The renderer is `ttymap-engine/src/map/render/view3d/`, split by
-  responsibility: scene extraction per tile (`scene.rs`), camera and
-  projection (`camera.rs`), the dot layers and depth test (`layers.rs`),
-  faces, dither and colors (`look.rs`), labels (`labels.rs`). Each tile's
+  responsibility: scene extraction per tile (`scene.rs`), camera,
+  projection and the tiles in sight (`camera.rs`), the dot layers and
+  depth test (`layers.rs`), faces, dither and colors (`look.rs`), the
+  terrain mesh (`terrain.rs`), land cover (`cover.rs`), the earth's curve
+  and fog (`fog.rs`), and a frame's stages: ground (`ground.rs`), roads
+  (`roads.rs`), buildings (`buildings.rs`), labels (`labels.rs`) and
+  plugin marks (`marks.rs`); `mod.rs` gathers the tiles band by band and
+  runs the stages. A tile's elevation grid is read from the DEM in
+  `map/terrain/grid.rs`. Each tile's
   geometry is extracted once into a scene; a frame projects the scenes
   through a perspective camera into a depth-tested face layer and a line
   layer, both at braille-dot resolution, ground first, then buildings far to
@@ -367,9 +375,11 @@ views with one API (#494); the policy (what counts as a hit) stays in Lua.
 
 ## Testing
 
-- With terrain off the 3D view is the same as before terrain: the golden
-  frames are drawn without it and did not change. `tokyo-250-12` (toward the
-  horizon) was drawn before far terrain and still matches.
+- The `shinjuku-*` and `tokyo-*` golden frames are drawn with terrain off,
+  so the 3D view without terrain is held to them; `tokyo-250-12` (toward
+  the horizon) was drawn before far terrain and still matches. The
+  `terrain-*` ones (#547) are drawn on synthetic hills with a far peak and
+  cover the near, mid and far bands, the fog and the ridge outlines.
 - Unit tests for the camera (projection of known points, near-plane clipping,
   heading and pitch clamping, the pitch conversion), the easing, scene
   extraction from a fixture tile, the depth test, the lens (screen to

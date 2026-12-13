@@ -280,7 +280,7 @@ fn paints(name: &str, heading: f64, drawn: impl Fn(&Colors) -> u8) {
 
 #[test]
 fn the_users_road_main_color_paints_the_main_roads() {
-    paints("road_main", 0.0, |c| c.way(Way::Primary));
+    paints("road_main", 0.0, |c| c.way(Way::Main));
 }
 
 #[test]

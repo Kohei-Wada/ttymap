@@ -38,7 +38,8 @@ pub(super) enum Way {
     Street,
     Tertiary,
     Rail,
-    Primary,
+    /// Trunk, primary and secondary roads.
+    Main,
     Motorway,
 }
 
@@ -49,7 +50,7 @@ pub(super) const WAYS: [Way; 8] = [
     Way::Street,
     Way::Tertiary,
     Way::Rail,
-    Way::Primary,
+    Way::Main,
     Way::Motorway,
 ];
 
@@ -58,7 +59,7 @@ impl Way {
         match self {
             Way::Stream | Way::River => 0.0,
             Way::Motorway => 7.0,
-            Way::Primary | Way::Rail => 11.0,
+            Way::Main | Way::Rail => 11.0,
             Way::Tertiary => 12.0,
             Way::Street => 13.0,
             // As on the flat map: sidewalks bury the street grid any earlier.
@@ -87,7 +88,7 @@ pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
         ("waterway", "stream" | "canal") => Way::Stream,
         ("waterway", _) => Way::River,
         ("transportation", "motorway") => Way::Motorway,
-        ("transportation", "trunk" | "primary" | "secondary") => Way::Primary,
+        ("transportation", "trunk" | "primary" | "secondary") => Way::Main,
         ("transportation", "tertiary") => Way::Tertiary,
         ("transportation", "minor" | "service" | "track") => Way::Street,
         ("transportation", "path") => Way::Path,
@@ -416,7 +417,7 @@ mod tests {
     #[test]
     fn shinjuku_has_main_roads_rails_and_streets() {
         let scene = shinjuku();
-        for way in [Way::Primary, Way::Rail, Way::Street] {
+        for way in [Way::Main, Way::Rail, Way::Street] {
             assert!(scene.ways.iter().any(|w| w.what.way == way), "{way:?}");
         }
     }
@@ -516,7 +517,7 @@ mod tests {
             .map(|r| r.what)
             .collect();
         far.sort_by_key(|&w| w as u8);
-        assert_eq!(far, [Way::Primary, Way::Primary, Way::Motorway]);
+        assert_eq!(far, [Way::Main, Way::Main, Way::Motorway]);
         // Near tiles draw them all but the tunnel, and know which go on.
         let scene = Scene::new(&tile, &renderer());
         assert_eq!(scene.ways.len(), 7);

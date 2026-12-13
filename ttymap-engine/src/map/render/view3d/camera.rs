@@ -11,7 +11,7 @@ const FOV_DEG: f64 = 45.0;
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
 pub(super) const NEAR_BUILDING: f32 = 0.15;
-const FAR: f32 = 3.6;
+const NEAR_END: f32 = 3.6;
 /// Taller than anything: how far above the ground to look for roofs.
 pub(super) const SKYLINE_M: f32 = 650.0;
 /// Most near tiles a frame: enough for all the near range at 200x60.
@@ -63,8 +63,9 @@ pub(super) struct Camera {
     pub(super) dist: f32,
     /// Screen row of the map center.
     pub(super) cy: f32,
-    /// Where the ground ends, in camera distances.
-    pub(super) far: f32,
+    /// Where the near tiles' ground ends, in camera distances; the far
+    /// terrain goes on past it.
+    pub(super) near_end: f32,
     /// Lowest and highest terrain in sight, in metres from the pivot
     /// (0 on flat ground).
     pub(super) zlo: f32,
@@ -83,7 +84,7 @@ impl Camera {
         Camera {
             cy: (height as f64 * row) as f32,
             // As far in meters as before the camera stood back: ground costs time.
-            far: (f64::from(FAR) / back) as f32,
+            near_end: (f64::from(NEAR_END) / back) as f32,
             w: width as f32,
             h: height as f32,
             f: f as f32,
@@ -118,7 +119,7 @@ impl Camera {
     pub(super) fn bend(&self) -> Bend {
         Bend {
             back: self.dist * self.cos_p,
-            from: self.dist * self.far,
+            from: self.dist * self.near_end,
         }
     }
 
@@ -345,7 +346,7 @@ fn quad_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32, lo: f32, hi: f32) 
 /// The tiles the camera sees, from one walk of the tile quadtree.
 pub(super) struct Sight {
     /// Full-detail tiles at the near zoom, unwrapped `(tx, ty)`: those
-    /// reaching into the near range (`cam.far` camera distances of
+    /// reaching into the near range (`cam.near_end` camera distances of
     /// depth), the `MAX_TILES` nearest the camera, nearest first.
     pub(super) near: Vec<(i32, i32, Placement)>,
     /// Depth in metres where the near tiles end, when `MAX_TILES` cut
@@ -384,7 +385,7 @@ pub(super) fn sight(
     if !(cx.is_finite() && cy.is_finite()) {
         return sight;
     }
-    let near_m = cam.dist * cam.far;
+    let near_m = cam.dist * cam.near_end;
     let horizon = horizon.filter(|_| z >= FAR_MIN_ZOOM);
     let zr = match horizon {
         Some(_) => z.saturating_sub(FAR_LEVELS).max(FAR_MIN_ZOOM),
@@ -751,7 +752,7 @@ mod tests {
         let tiles = sight(&cam, c.x, c.y, z, tm, Some(150_000.0));
         assert_eq!(tiles.near.len(), MAX_TILES);
         let seam = tiles.seam.expect("cut short");
-        assert!(seam < cam.dist * cam.far, "{seam}");
+        assert!(seam < cam.dist * cam.near_end, "{seam}");
         let nearest = |p: &Placement| {
             CORNERS
                 .map(|k| cam.depth(p.ground(&cam, k)[1], 0.0))
@@ -782,13 +783,13 @@ mod tests {
             y: 0.0,
             r: 0.01,
         };
-        assert!(place.sees(&cam, center, 0.0, cam.far));
+        assert!(place.sees(&cam, center, 0.0, cam.near_end));
         let behind = Bounds {
             x: 0.0,
             y: 50.0,
             r: 0.01,
         };
-        assert!(!place.sees(&cam, behind, SKYLINE_M, cam.far));
+        assert!(!place.sees(&cam, behind, SKYLINE_M, cam.near_end));
     }
 
     /// The near tiles' zoom, the near tiles, and the far ones with their
@@ -905,7 +906,7 @@ mod tests {
                             scale: tm as f32,
                         };
                         let corners = CORNERS.map(|k| place.ground(&cam, k));
-                        if !corner_test(&cam, &corners, cam.dist * cam.far) {
+                        if !corner_test(&cam, &corners, cam.dist * cam.near_end) {
                             continue;
                         }
                         seen += 1;
@@ -944,7 +945,7 @@ mod tests {
                         .map(|c| cam.depth(p.ground(&cam, c)[1], 0.0))
                         .into_iter()
                         .fold(f32::MAX, f32::min);
-                    let reach = cam.dist * cam.far * MID_REACH;
+                    let reach = cam.dist * cam.near_end * MID_REACH;
                     assert!(nearest < reach, "{at}: {k} at {nearest} past {reach}");
                 }
                 let without = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), None);

@@ -421,11 +421,11 @@ fn skirt(
 }
 
 /// A segment on the turned ground clipped to the near plane, as its ends
-/// on screen; `None` when all of it lies behind or past `far` camera
+/// on screen; `None` when all of it lies behind or past `end` camera
 /// distances.
-pub(super) fn reach(cam: &Camera, p: [f32; 3], q: [f32; 3], far: f32) -> Option<(Dot, Dot)> {
+pub(super) fn reach(cam: &Camera, p: [f32; 3], q: [f32; 3], end: f32) -> Option<(Dot, Dot)> {
     let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
-    if dp.min(dq) > cam.dist * far {
+    if dp.min(dq) > cam.dist * end {
         return None;
     }
     clip(cam, p, q)

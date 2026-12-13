@@ -240,7 +240,7 @@ mod tests {
                 path < street && street < tertiary,
                 "{path} {street} {tertiary}"
             );
-            assert!(tertiary < seen(Way::Primary).max(seen(Way::Motorway)));
+            assert!(tertiary < seen(Way::Main).max(seen(Way::Motorway)));
             assert!(path > 0.2, "{path}");
         }
     }
