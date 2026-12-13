@@ -84,7 +84,7 @@ impl LuaHandle {
     /// `ttymap.api.frame.to_ansi()` reads from. App calls this on
     /// every `AppEvent::FrameReady` so Lua callers querying
     /// `to_ansi()` see the fresh frame.
-    pub fn set_current_frame(&self, frame: MapFrame) {
+    pub fn set_current_frame(&self, frame: Arc<MapFrame>) {
         if let Ok(mut slot) = self.shared.current_frame.lock() {
             *slot = Some(frame);
         }
