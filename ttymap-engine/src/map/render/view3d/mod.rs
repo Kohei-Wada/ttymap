@@ -52,7 +52,7 @@ const RELIEF_REACH: f32 = 4500.0;
 /// distances: looking straight down, all the ground is at one depth.
 const MIN_SEAM: f32 = 1.5;
 /// How far the far terrain reaches from the camera, in metres.
-const HORIZON_M: f32 = 150_000.0;
+pub(super) const HORIZON_M: f32 = 150_000.0;
 /// Most vector tiles the far ground reads its water and roads from in a
 /// frame.
 const FAR_COVERS: usize = 24;
@@ -292,11 +292,13 @@ impl View3dRenderer {
             cam.far = cam.far.min((seam / cam.dist).max(MIN_SEAM));
         }
         let (near, tiles, mids) = (tiles.near, tiles.far, tiles.mid);
+        let mut relief = Relief::new(width, height, cam.far, self.pivot);
         let mut far = Vec::new();
         if let Some(source) = terrain.as_mut() {
             let mut asked = Vec::new();
             for (key, place, _) in &tiles {
                 if let Some(g) = self.grid(key, source) {
+                    relief.add_far(key, &g);
                     let on = terrain::cover_key(key);
                     if !asked.contains(&on) && asked.len() < FAR_COVERS {
                         asked.push(on.clone());
@@ -311,7 +313,6 @@ impl View3dRenderer {
             }
             log::debug!("far terrain: {} tiles, {} drawn", tiles.len(), far.len());
         }
-        let mut relief = Relief::new(width, height, cam.far, self.pivot);
         for (tx, ty, place) in near {
             let key = TileKey::new(z, tx.rem_euclid(grid), ty);
             let g = terrain.as_mut().and_then(|source| self.grid(&key, source));
