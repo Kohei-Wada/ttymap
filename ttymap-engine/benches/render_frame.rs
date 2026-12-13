@@ -20,10 +20,10 @@ const SAMPLE: &[u8] = include_bytes!("fixtures/z14.pbf");
 /// Build a single-tile `TileData` matching the sample tile's coordinates,
 /// positioned at the top-left of the canvas. The actual x/y/z values
 /// don't matter for draw timing, only the geometry density does.
-fn build_tile_data(
-    decoded: &ttymap_engine::map::tile::decode::DecodedTile,
+fn build_tile_data<'a>(
+    decoded: &'a ttymap_engine::map::tile::decode::DecodedTile,
     styler: Option<&Styler>,
-) -> Vec<TileData> {
+) -> Vec<TileData<'a>> {
     let vis = VisibleTile {
         x: 0,
         y: 0,
@@ -36,7 +36,7 @@ fn build_tile_data(
         .layers
         .iter()
         .map(|(name, tl)| {
-            let features = tl.tree.iter().cloned().collect::<Vec<_>>();
+            let features = tl.tree.iter().collect::<Vec<_>>();
             LayerData {
                 name: name.clone(),
                 extent: tl.extent,

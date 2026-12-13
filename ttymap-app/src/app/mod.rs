@@ -37,6 +37,7 @@ pub mod ui;
 
 use std::io;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -86,7 +87,7 @@ pub struct App {
     /// Latest rendered map snapshot drained from the render thread.
     /// `None` until the first frame arrives. Updated by
     /// [`Self::accept_frame`] on every `AppEvent::FrameReady`.
-    map_frame: Option<MapFrame>,
+    map_frame: Option<Arc<MapFrame>>,
     /// Events accumulated since the last drain. Handlers `push` here
     /// rather than calling `bus.publish` directly so all fan-out
     /// happens at one place in [`Self::publish_pending`].
@@ -103,8 +104,6 @@ pub struct App {
     paint_pacer: PaintPacer,
     /// When the easing camera last stepped; `None` while it rests.
     stepped_at: Option<Instant>,
-    /// Whether this run has shown [`TURN_HINT`].
-    told_turn: bool,
 }
 
 /// Paint at most ~60 Hz, the rate a terminal emulator redraws at.
@@ -113,8 +112,6 @@ const MIN_PAINT_INTERVAL: Duration = Duration::from_micros(16_667);
 const MAX_FRAME_WAIT: Duration = Duration::from_millis(50);
 /// Longest time one camera step covers, so a stall doesn't jump the view.
 const MAX_CAMERA_STEP: Duration = Duration::from_millis(100);
-/// Shown the first time per run that the map enters 3D.
-const TURN_HINT: &str = "Right-drag to turn the camera";
 
 impl App {
     /// Build the App.
@@ -183,7 +180,6 @@ impl App {
             poll_timeout: Duration::from_millis(config.runtime.poll_timeout_ms),
             paint_pacer: PaintPacer::new(MIN_PAINT_INTERVAL, MAX_FRAME_WAIT),
             stepped_at: None,
-            told_turn: false,
         }
     }
 
@@ -358,6 +354,7 @@ impl App {
     /// update the App-visible cache used by `render_into`.
     fn accept_frame(&mut self, frame: MapFrame) {
         self.paint_pacer.frame_arrived();
+        let frame = Arc::new(frame);
         self.lua.set_current_frame(frame.clone());
         self.map_frame = Some(frame);
     }
@@ -454,16 +451,8 @@ impl App {
     fn dispatch(&mut self, msg: UserCommand) {
         match msg {
             UserCommand::Map(action) => {
-                let was_3d = self.map_state.view3d().is_some();
                 if self.map_state.process_action(&action) {
                     self.request_map_redraw();
-                }
-                if !was_3d && self.map_state.view3d().is_some() && !self.told_turn {
-                    self.told_turn = true;
-                    self.pending_events.push(Event::Notify {
-                        message: TURN_HINT.into(),
-                        level: Level::Info,
-                    });
                 }
             }
             UserCommand::Quit => {
@@ -564,7 +553,7 @@ impl App {
         self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
         let inputs = ui::DrawInputs {
-            map_frame: self.map_frame.as_ref(),
+            map_frame: self.map_frame.as_deref(),
             compositor: &self.compositor,
             lua: &self.lua,
             theme: &self.ui_theme,
@@ -622,24 +611,19 @@ mod tests {
             Vec::new(),
             lua,
         );
-        app.map_frame = Some(MapFrame {
-            cells: vec![
-                ttymap_engine::map::render::frame::MapCell {
-                    ch: '.',
-                    fg: 7,
-                    bg: 0
-                };
-                80 * 24
-            ],
-            cols: 80,
-            rows: 24,
+        let cells = vec![
+            ttymap_engine::map::render::frame::MapCell {
+                ch: '.',
+                fg: 7,
+                bg: 0
+            };
+            80 * 24
+        ];
+        app.map_frame = Some(Arc::new(MapFrame {
             center: app.map_state.center(),
             zoom: 3.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
-        });
+            ..MapFrame::new(cells, 80, 24)
+        }));
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
 

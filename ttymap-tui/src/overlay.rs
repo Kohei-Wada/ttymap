@@ -4,10 +4,11 @@
 //! labels) into the sink during their `on_tick`
 //! callbacks; the App drains the sink into the next
 //! `RenderTask::Draw`. A plugin that pushes overlays every tick would
-//! otherwise trigger a full tile re-render at the main loop's ~60Hz
-//! cadence — wasted work since tile data does not change between
-//! frames. Throttling to ~30Hz halves render-thread CPU while
-//! keeping animation visually smooth. User-event-driven redraws
+//! otherwise trigger a full tile re-render at every paint, up to
+//! ~60 Hz — wasted work since tile data does not change between
+//! frames. Throttling to `ttymap.opt.runtime.overlay_redraw_ms`
+//! (100 ms, 10 Hz, by default) cuts render-thread CPU while keeping
+//! animation smooth enough. User-event-driven redraws
 //! (pan, zoom, resize, theme change) bypass the throttle and fire
 //! immediately through `App::request_map_redraw`.
 //!
@@ -52,8 +53,8 @@ impl OverlayThrottle {
         &mut self.sink
     }
 
-    /// Drain every queued overlay. Resets the buffer so the next
-    /// frame starts empty.
+    /// Take the sink's overlays to send to the engine, and remember
+    /// them as the last sent.
     pub fn drain(&mut self) -> Overlays {
         let overlays = std::mem::take(&mut self.sink);
         self.sent = overlays.clone();

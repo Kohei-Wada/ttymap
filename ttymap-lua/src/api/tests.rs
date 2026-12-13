@@ -263,7 +263,6 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
     // After a [`MapFrame`] is written into the shared cell —
     // which `App::handle_event` does on every `FrameReady` —
     // `to_ansi()` returns the rendered string.
-    use ttymap_engine::geo::LonLat;
     use ttymap_engine::map::render::frame::MapFrame;
 
     let lua = mlua::Lua::new();
@@ -285,17 +284,7 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
     // (an empty string per `MapFrame::to_ansi` semantics).
     {
         let mut slot = shared.current_frame.lock().unwrap();
-        *slot = Some(MapFrame {
-            cells: Vec::new(),
-            cols: 0,
-            rows: 0,
-            center: LonLat { lon: 0.0, lat: 0.0 },
-            zoom: 1.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
-        });
+        *slot = Some(std::sync::Arc::new(MapFrame::new(Vec::new(), 0, 0)));
     }
 
     let s: String = lua

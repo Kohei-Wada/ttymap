@@ -144,7 +144,14 @@ impl RenderPipeline {
         self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
         let turn = self.turn_for(vp);
         let visible = self.visible_tiles_for(vp);
-        let tile_data = self.collect_tile_data(&visible, vp.zoom, turn.as_ref());
+        self.load_visible(&visible);
+        let tile_data = Self::collect_tile_data(
+            &self.tile_cache,
+            &self.renderer,
+            &visible,
+            vp.zoom,
+            turn.as_ref(),
+        );
         self.gaps = Gaps::from_sets(
             visible
                 .iter()
@@ -326,19 +333,35 @@ impl RenderPipeline {
         )
     }
 
+    /// Bring the visible tiles into memory, or ask for them.
+    fn load_visible(&mut self, visible: &[VisibleTile]) {
+        if visible.iter().any(|v| v.z <= maritime::MAX_Z) {
+            self.tile_cache.request_maritime();
+        }
+        let keys: Vec<TileKey> = visible
+            .iter()
+            .map(|v| TileKey::new(v.z, v.x, v.y))
+            .collect();
+        self.tile_cache.load_tiles(&keys);
+        for k in &keys {
+            self.tile_cache.get_tile(k.z, k.x, k.y);
+        }
+    }
+
     /// Collect features from tile cache for visible tiles.
     /// Bridge between tile subsystem and renderer.
     ///
     /// At z0–z3 the maritime overlay's `boundary` features join the
     /// tile's own, as a second `boundary` layer right after it.
-    fn collect_tile_data(
-        &mut self,
+    fn collect_tile_data<'a>(
+        cache: &'a TileCache,
+        renderer: &Renderer,
         visible: &[VisibleTile],
         zoom: f64,
         turn: Option<&ScreenTurn>,
-    ) -> Vec<TileData> {
-        let draw_order = self.renderer.draw_order(zoom);
-        let (width, height) = (self.renderer.width(), self.renderer.height());
+    ) -> Vec<TileData<'a>> {
+        let draw_order = renderer.draw_order(zoom);
+        let (width, height) = (renderer.width(), renderer.height());
         let (w, h) = (width as f64, height as f64);
         // The north-up box the canvas covers, turned or not.
         let (reach_w, reach_h) = turn.map_or((w / 2.0, h / 2.0), |t| t.reach());
@@ -350,25 +373,13 @@ impl RenderPipeline {
         ];
         let mut result = Vec::new();
 
-        if visible.iter().any(|v| v.z <= maritime::MAX_Z) {
-            self.tile_cache.request_maritime();
-        }
-        let keys: Vec<TileKey> = visible
-            .iter()
-            .map(|v| TileKey::new(v.z, v.x, v.y))
-            .collect();
-        self.tile_cache.load_tiles(&keys);
-
         for vis in visible {
             let key = TileKey::new(vis.z, vis.x, vis.y);
-            if self.tile_cache.get_tile(vis.z, vis.x, vis.y).is_none() {
+            let Some(decoded) = cache.peek_tile(&key) else {
                 result.push(TileData {
                     vis: vis.clone(),
                     layers: Vec::new(),
                 });
-                continue;
-            }
-            let Some(decoded) = self.tile_cache.peek_tile(&key) else {
                 continue;
             };
 
@@ -377,7 +388,7 @@ impl RenderPipeline {
                 let sources = [
                     decoded.layers.get(*layer_name),
                     (*layer_name == "boundary")
-                        .then(|| self.tile_cache.maritime_layer(&key))
+                        .then(|| cache.maritime_layer(&key))
                         .flatten(),
                 ];
                 for (own, tile_layer) in sources
@@ -386,7 +397,7 @@ impl RenderPipeline {
                     .filter_map(|(i, l)| Some((i == 0, l?)))
                 {
                     let mut features = query(tile_layer, vis, bounds);
-                    if let Some(turn) = turn {
+                    if turn.is_some() {
                         // The box's corners lie off the turned screen.
                         let k = vis.size / tile_layer.extent as f64;
                         features.retain(|f| {
@@ -400,7 +411,7 @@ impl RenderPipeline {
                         // Maritime features belong to another tile than
                         // `decoded`, so its memo can't hold them.
                         let rules =
-                            own.then(|| decoded.styles.resolve(self.renderer.styler(), &features));
+                            own.then(|| decoded.styles.resolve(renderer.styler(), &features));
                         layers.push(LayerData {
                             name: layer_name.to_string(),
                             extent: tile_layer.extent,
@@ -423,7 +434,11 @@ impl RenderPipeline {
 
 /// Features of `layer` intersecting `[x0, y0, x1, y1]` on the north-up
 /// canvas.
-fn query(layer: &TileLayer, vis: &VisibleTile, [x0, y0, x1, y1]: [f64; 4]) -> Vec<Feature> {
+fn query<'a>(
+    layer: &'a TileLayer,
+    vis: &VisibleTile,
+    [x0, y0, x1, y1]: [f64; 4],
+) -> Vec<&'a Feature> {
     let scale = layer.extent as f64 / vis.size;
     let envelope = AABB::from_corners(
         [(x0 - vis.pos_x) * scale, (y0 - vis.pos_y) * scale],
@@ -432,7 +447,6 @@ fn query(layer: &TileLayer, vis: &VisibleTile, [x0, y0, x1, y1]: [f64; 4]) -> Ve
     layer
         .tree
         .locate_in_envelope_intersecting(envelope)
-        .cloned()
         .collect()
 }
 

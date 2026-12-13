@@ -276,35 +276,30 @@ impl TickRegistry {
             .map(|s| s.id)
             .collect();
 
-        for id in ids {
-            // Resolve under a short borrow that drops before the Lua
-            // callback runs, so the callback can call `:remove()` (or
-            // `:subscribe()` a new entry) on the registry without
-            // panicking on a re-borrow.
-            let extracted = {
-                let subs = self.subscribers.borrow();
-                subs.iter().find(|s| s.id == id).and_then(|s| {
-                    match s.lua.registry_value::<mlua::Function>(&s.callback) {
-                        Ok(f) => Some((s.lua.clone(), f)),
-                        Err(e) => {
-                            log::warn!("lua: tick subscriber registry lookup failed: {}", e);
-                            None
-                        }
-                    }
-                })
+        // One `map` table per run of subscribers on the same VM, not
+        // one per subscriber.
+        let mut rest = ids.as_slice();
+        while let Some(&first) = rest.first() {
+            let Some(lua) = self.lua_of(first) else {
+                rest = &rest[1..];
+                continue;
             };
-
-            if let Some((lua, f)) = extracted {
-                let start = Instant::now();
-                let result: mlua::Result<()> = lua.scope(|scope| {
-                    let map_table = map::make_map_table(&lua, scope, &cell)?;
-                    f.call::<()>((map_table, dt))
-                });
-                let elapsed = start.elapsed();
-                self.record_subscriber(id, elapsed);
-                if let Err(e) = result {
-                    log::warn!("lua: tick subscriber failed: {}", e);
+            let vm = lua.weak();
+            let n = rest
+                .iter()
+                .take_while(|&&id| self.lua_of(id).is_some_and(|l| l.weak() == vm))
+                .count();
+            let (run, tail) = rest.split_at(n);
+            rest = tail;
+            let result: mlua::Result<()> = lua.scope(|scope| {
+                let map_table = map::make_map_table(&lua, scope, &cell)?;
+                for &id in run {
+                    self.call_subscriber(id, &map_table, dt);
                 }
+                Ok(())
+            });
+            if let Err(e) = result {
+                log::warn!("lua: tick map table failed: {}", e);
             }
         }
 
@@ -320,6 +315,37 @@ impl TickRegistry {
                 TICK_BUDGET.as_millis(),
                 n,
             );
+        }
+    }
+
+    fn lua_of(&self, id: u64) -> Option<Lua> {
+        let subs = self.subscribers.borrow();
+        subs.iter().find(|s| s.id == id).map(|s| s.lua.clone())
+    }
+
+    /// Call one subscriber with `map`, timing it. Resolved under a short
+    /// borrow that drops before the Lua callback runs, so the callback
+    /// can call `:remove()` (or `:subscribe()` a new entry) on the
+    /// registry without panicking on a re-borrow.
+    fn call_subscriber(&self, id: u64, map: &mlua::Table, dt: f64) {
+        let callback = {
+            let subs = self.subscribers.borrow();
+            let Some(s) = subs.iter().find(|s| s.id == id) else {
+                return;
+            };
+            match s.lua.registry_value::<mlua::Function>(&s.callback) {
+                Ok(f) => f,
+                Err(e) => {
+                    log::warn!("lua: tick subscriber registry lookup failed: {}", e);
+                    return;
+                }
+            }
+        };
+        let start = Instant::now();
+        let result = callback.call::<()>((map, dt));
+        self.record_subscriber(id, start.elapsed());
+        if let Err(e) = result {
+            log::warn!("lua: tick subscriber failed: {}", e);
         }
     }
 
@@ -354,7 +380,6 @@ mod tests {
     use super::*;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
-    use ttymap_engine::geo::LonLat;
     use ttymap_engine::map::render::frame::MapFrame;
     use ttymap_engine::map::render::overlay::Overlays;
     use ttymap_tui::theme::DARK;
@@ -364,15 +389,8 @@ mod tests {
         let area = Rect::new(0, 0, area_w, area_h);
         let buf = Buffer::empty(area);
         let frame = MapFrame {
-            cells: Vec::new(),
-            cols: area_w,
-            rows: area_h,
-            center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
+            ..MapFrame::new(Vec::new(), area_w, area_h)
         };
         let theme = UiTheme::from_palette(&DARK);
         (buf, area, frame, theme)

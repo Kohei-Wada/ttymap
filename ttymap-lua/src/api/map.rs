@@ -30,8 +30,8 @@
 //!
 //! Color args: `point` / `label` / `polyline` / `text_anchored`
 //! accept either a theme-aware keyword (`"body"` | `"accent"` |
-//! `"accent_alt"` | `"muted"` | `"road"`) or a direct xterm-256 integer index
-//! (0..=255). Palette accessor methods (`accent_color`, `road_color`,
+//! `"accent_alt"` | `"muted"` | `"road"`, or any `ttymap.opt.colors` name)
+//! or a direct xterm-256 integer index (0..=255). Palette accessor methods (`accent_color`, `road_color`,
 //! etc.) return xterm indices for round-tripping.
 
 use std::cell::RefCell;
@@ -47,6 +47,7 @@ use ttymap_engine::map::camera::engine_pitch;
 use ttymap_engine::map::{CameraChange, MapAction, View3d};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
+use ttymap_tui::theme::StyleKind;
 
 // ── ttymap.map (persistent userdata) ────────────────────────────────
 
@@ -280,11 +281,28 @@ where
         "meters_per_cell",
         scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().meters_per_cell()))?,
     )?;
-    // `map:bottom_left_cols() -> integer` — width of the widest
-    // `bottom-left` text drawn on the last row so far this frame.
+    // `map:anchored_width(anchor, rows_in) -> integer` — width of the
+    // widest text drawn so far this frame `rows_in` rows in from the
+    // corner `anchor`.
     table.set(
-        "bottom_left_cols",
-        scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().bottom_left_cols()))?,
+        "anchored_width",
+        scope.create_function(
+            |_, (_, anchor, rows_in): (mlua::Table, mlua::String, u16)| {
+                Ok(cell
+                    .borrow()
+                    .anchored_width(anchor_from_str(&anchor.to_str()?), rows_in))
+            },
+        )?,
+    )?;
+    // `map:anchored_rows(anchor) -> integer` — rows in from the corner
+    // `anchor` down to the farthest text drawn there so far this frame.
+    table.set(
+        "anchored_rows",
+        scope.create_function(|_, (_, anchor): (mlua::Table, mlua::String)| {
+            Ok(cell
+                .borrow()
+                .anchored_rows(anchor_from_str(&anchor.to_str()?)))
+        })?,
     )?;
     table.set(
         "show_ui",
@@ -389,6 +407,7 @@ fn anchor_from_str(s: &str) -> Anchor {
 /// - **`nil`** → default to the theme's accent colour.
 /// - **String keyword** → any style keyword window lines accept
 ///   (`"body"`, `"accent"`, `"accent_alt"`, `"highlight"`, `"link"`, …),
+///   or any `ttymap.opt.colors` name (`"water"`, `"label_city"`, …),
 ///   resolved through the active palette. Unknown keywords fall back to
 ///   accent and log a warning once.
 /// - **Integer** → used as a raw xterm-256 palette index (0..=255).
@@ -403,15 +422,18 @@ fn resolve_color_arg(p: &MapApi<'_>, arg: Option<&mlua::Value>) -> u8 {
     }
 }
 
+/// A style keyword, else a `ttymap.opt.colors` name, else accent.
 fn resolve_keyword(p: &MapApi<'_>, keyword: &mlua::String) -> u8 {
-    let kind = keyword
-        .to_str()
-        .ok()
-        .and_then(|k| crate::bridge::card_parse::style_kind(&k));
-    match kind {
-        Some(kind) => p.style_color_xterm(kind),
-        None => p.accent_color_xterm(),
+    let Ok(name) = keyword.to_str() else {
+        return p.accent_color_xterm();
+    };
+    if let Some(kind) = StyleKind::from_name(&name) {
+        return p.style_color_xterm(kind);
     }
+    p.palette_color_xterm(&name).unwrap_or_else(|| {
+        crate::bridge::card_parse::warn_unknown_color(&name);
+        p.accent_color_xterm()
+    })
 }
 
 /// Thin wrapper around [`resolve_color_arg`] that returns a
@@ -614,15 +636,8 @@ mod tests {
         let area = Rect::new(0, 0, area_w, area_h);
         let buf = Buffer::empty(area);
         let frame = MapFrame {
-            cells: Vec::new(),
-            cols: area_w,
-            rows: area_h,
-            center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
+            ..MapFrame::new(Vec::new(), area_w, area_h)
         };
         let theme = UiTheme::from_palette(&DARK);
         (buf, area, frame, theme)
@@ -950,6 +965,26 @@ mod tests {
         .expect("scope");
         assert_eq!(sink.lines.len(), 1);
         assert_eq!(sink.lines[0].color, accent_idx);
+    }
+
+    #[test]
+    fn polyline_takes_a_color_name_from_the_palette() {
+        let (mut buf, area, frame, theme) = fixture(40, 10);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let lua = Lua::new();
+        let cell = std::cell::RefCell::new(&mut api);
+        lua.scope(|scope| {
+            let map_table = make_map_table(&lua, scope, &cell)?;
+            lua.globals().set("map", map_table)?;
+            lua.load(
+                r#"map:polyline({{0,0},{1,1}}, "water"); map:polyline({{0,0},{1,1}}, "muted")"#,
+            )
+            .exec()
+        })
+        .expect("scope");
+        assert_eq!(sink.lines[0].color, DARK.water);
+        assert_eq!(sink.lines[1].color, DARK.muted);
     }
 
     /// `map:polyline({coords}, 222)` accepts an integer as a direct

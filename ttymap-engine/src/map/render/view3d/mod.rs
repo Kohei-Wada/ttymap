@@ -2,6 +2,8 @@
 //! scene; a frame projects the scenes through a perspective camera.
 
 mod camera;
+mod cover;
+mod fog;
 pub(crate) use self::camera::tile_zoom;
 #[cfg(test)]
 mod golden_tests;
@@ -20,11 +22,10 @@ use std::sync::Arc;
 use lru::LruCache;
 
 use self::camera::{
-    CORNERS, Camera, NEAR, NEAR_BUILDING, Placement, SKYLINE_M, clip_near, cross_near, sight,
-    tile_meters,
+    Anchor, CORNERS, Camera, NEAR, NEAR_BUILDING, Placement, SKYLINE_M, clip_near, cross_near,
+    sight, tile_meters,
 };
 use self::layers::{Edge, Haze, Layers, STIPPLE, Segment};
-use self::lens::ReliefHeight;
 use self::look::{CORNER_GAP, Colors, look};
 use self::marks::Ground as MarkGround;
 use self::scene::{Bounds, Building, Ground, Scene, Shape, WAYS, Way};
@@ -592,21 +593,15 @@ impl View3dRenderer {
         for e in &self.edges {
             self.layers.edge(e);
         }
-        let tile_m = tile_meters(vp, z);
-        let on_ground = ReliefHeight {
-            relief: &relief,
-            cx: center.x,
-            cy: center.y,
-            z,
-            tile_m,
-        };
         let ground = MarkGround {
             cam: &cam,
-            height: &on_ground,
-            cx: center.x,
-            cy: center.y,
-            z,
-            tile_m,
+            relief: &relief,
+            at: Anchor {
+                cx: center.x,
+                cy: center.y,
+                z,
+                tile_m: tile_meters(vp, z),
+            },
         };
         for line in &overlays.lines {
             ground.line(line, &mut self.layers);

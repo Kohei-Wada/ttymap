@@ -2,15 +2,15 @@
 //!
 //! Not a Lua namespace — these are Rust structs that the
 //! [`crate::api`] namespace userdatas read from / write to.
-//! Lives at `lua/` (not `lua/api/`) so the `api/` directory stays
-//! pure 1:1 with Lua namespaces.
+//! Lives outside `api/` so that directory stays pure 1:1 with Lua
+//! namespaces.
 //!
 //! - [`LuaHostShared`] — read-mostly snapshot (attribution, built-in
-//!   key rows, focused window). Built once in [`crate::app::App::new`]
-//!   and Arc-cloned into each namespace userdata.
-//! - [`LuaHostHandles`] — per-plugin handle pair returned by
-//!   [`crate::api::install`]; the host refreshes `center` /
-//!   `zoom` from any dispatch path that carries a `Window`.
+//!   key rows, focused window, latest frame). Built once per Lua
+//!   subsystem and Arc-cloned into each namespace userdata.
+//! - [`LuaHostHandles`] — the camera mirror returned by
+//!   [`crate::api::install`]; the host refreshes it on every redraw
+//!   request.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -19,7 +19,7 @@ use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::frame::MapFrame;
 
 /// Shared, mostly-immutable runtime data that every Lua plugin can
-/// query via the `ttymap` global. Built once in [`crate::app::App::new`]
+/// query via the `ttymap` global. Built once per Lua subsystem
 /// and Arc-cloned into each namespace userdata that reads from it.
 ///
 /// Why not upvalue prepend? With ~10 builtin plugins each needing
@@ -48,7 +48,7 @@ pub struct LuaHostShared {
     /// it never crosses threads (single main-thread accessor) but
     /// uses `Mutex` for shape-uniformity with the other shared
     /// fields and to keep `LuaHostShared` Sync.
-    pub current_frame: Mutex<Option<MapFrame>>,
+    pub current_frame: Mutex<Option<Arc<MapFrame>>>,
     /// Name and keys of the focused window, for `ttymap.api.window.focused()`.
     pub focused_window: Mutex<FocusedWindow>,
     /// Whether the open windows are hidden, for a card's `handle:show()`.
@@ -102,29 +102,6 @@ impl LuaHostShared {
     }
 }
 
-/// Channels + shared state owned by the **shared Lua VM** (the
-/// single Lua state that runs `init.lua`, every plugin's top-level
-/// `register_*` calls, and every plugin callback for the program
-/// lifetime). [`crate::api::install`] returns this **once** for
-/// the whole subsystem; every plugin reads the same `center` /
-/// `zoom` cells.
-///
-/// - **UserCommand sender** (not part of these handles) — every
-///   fire-and-forget Lua intent (`ttymap.map:jump` / `:set_camera` /
-///   `ttymap.api.frame.export`) is pre-built into an
-///   [`ttymap_shared::UserCommand`] on the Lua side and pushed through a
-///   `Sender<UserCommand>` that every plugin clones from the **single**
-///   App-level channel. The receiver lives directly on `App`; a single
-///   drain per frame covers every plugin's intents.
-/// - `view` — shared with `ttymap.map`'s userdata so
-///   `ttymap.map:camera()` returns the live camera. The App refreshes
-///   it on every redraw request.
-///
-/// Component pushes from `ttymap.api.window.open` /
-/// `ttymap.api.palette.open` no longer live here — they ride the
-/// shared [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer) as
-/// [`Op::Push`](ttymap_tui::compositor::op::Op::Push) and the App drains them
-/// alongside [`Op::Close`](ttymap_tui::compositor::op::Op::Close).
 /// What `ttymap.map:camera()` reads.
 #[derive(Debug, Clone, Copy)]
 pub struct ViewMirror {
@@ -134,6 +111,16 @@ pub struct ViewMirror {
     pub mode_3d: bool,
 }
 
+/// Shared state owned by the **shared Lua VM** (the single Lua state
+/// that runs `init.lua`, every plugin's top-level `register_*` calls,
+/// and every plugin callback for the program lifetime).
+/// [`crate::api::install`] returns this **once** for the whole
+/// subsystem.
+///
+/// Lua intents (`ttymap.map:jump` / `:set_camera`, window and palette
+/// pushes, …) are not here: they ride the shared
+/// [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer) as
+/// [`Op`](ttymap_tui::compositor::op::Op)s, and the App drains them.
 pub struct LuaHostHandles {
     /// The latest camera mirrored from the host for
     /// `ttymap.map:camera()`. Same Arc held by the `ttymap.map`
