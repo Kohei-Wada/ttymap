@@ -614,15 +614,8 @@ mod tests {
         let area = Rect::new(0, 0, area_w, area_h);
         let buf = Buffer::empty(area);
         let frame = MapFrame {
-            cells: Vec::new(),
-            cols: area_w,
-            rows: area_h,
-            center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 1.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
+            ..MapFrame::new(Vec::new(), area_w, area_h)
         };
         let theme = UiTheme::from_palette(&DARK);
         (buf, area, frame, theme)

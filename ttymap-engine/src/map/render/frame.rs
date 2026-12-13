@@ -43,6 +43,22 @@ pub struct MapFrame {
 }
 
 impl MapFrame {
+    /// A flat frame of `cells` with no view recorded: centred on 0,0 at
+    /// zoom 0, north up, without 3D or credits.
+    pub fn new(cells: Vec<MapCell>, cols: u16, rows: u16) -> Self {
+        Self {
+            cells,
+            cols,
+            rows,
+            center: LonLat { lon: 0.0, lat: 0.0 },
+            zoom: 0.0,
+            heading: 0.0,
+            view3d: None,
+            relief: None,
+            credits: None,
+        }
+    }
+
     /// Serialize the frame as an xterm-256-color ANSI string.
     ///
     /// Emits `\x1b[38;5;Nm` / `\x1b[48;5;Nm` only when the fg/bg
@@ -90,22 +106,16 @@ mod tests {
         //   row 0: 'a' fg=1 bg=0, 'b' fg=1 bg=0  (same style → fg/bg
         //          written once)
         //   row 1: 'c' fg=2 bg=0, 'd' fg=2 bg=3  (bg changes mid-row)
-        MapFrame {
-            cells: vec![
+        MapFrame::new(
+            vec![
                 cell('a', 1, 0),
                 cell('b', 1, 0),
                 cell('c', 2, 0),
                 cell('d', 2, 3),
             ],
-            cols: 2,
-            rows: 2,
-            center: LonLat { lon: 0.0, lat: 0.0 },
-            zoom: 0.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
-        }
+            2,
+            2,
+        )
     }
 
     #[test]
@@ -127,17 +137,6 @@ mod tests {
 
     #[test]
     fn to_ansi_empty_frame() {
-        let f = MapFrame {
-            cells: vec![],
-            cols: 0,
-            rows: 0,
-            center: LonLat { lon: 0.0, lat: 0.0 },
-            zoom: 0.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
-        };
-        assert_eq!(f.to_ansi(), "");
+        assert_eq!(MapFrame::new(vec![], 0, 0).to_ansi(), "");
     }
 }
