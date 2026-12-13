@@ -30,7 +30,7 @@ local heavy = os.getenv("TTYMAP_HEAVY") ~= nil
 ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 ```
 
-Your `init.lua` runs after the eleven plugins shipped with ttymap
+Your `init.lua` runs after the twelve plugins shipped with ttymap
 (`runtime/init.lua` lists them) and before the 12 that ttymap fetches.
 See [Choosing plugins](#choosing-plugins) for leaving some of the 12 out.
 
@@ -139,6 +139,9 @@ unknown name or a bad value is left out, and a notification names it.
 The 3D view draws no borders, tunnels, or names of shops and roads, so
 `border`, `label_poi` and `label_road` do not show there.
 
+The compass needle takes its own color, `label_city` unless you set
+another name or number: `require("plugin.compass").needle = 196`.
+
 | Name | What it colors |
 |---|---|
 | `background` | behind the map and in the windows |
@@ -147,7 +150,6 @@ The 3D view draws no borders, tunnels, or names of shops and roads, so
 | `focus` | the focused border, the selected row |
 | `accent` | country names, markers; in the bright style also highlights in windows |
 | `accent_alt` | a second color for markers; in the bright style also highlights in windows |
-| `north` | the compass needle and its N |
 | `water` | sea and lakes |
 | `river` | rivers, canals |
 | `park` | parks, nature reserves |

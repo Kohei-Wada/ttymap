@@ -1,4 +1,4 @@
-//! The bottom-right chrome — `scalebar` and `compass` — drawn over a
+//! The chrome — `scalebar`, `compass` and `turn_hint` — drawn over a
 //! real `MapApi`, flat and in 3D, at different map sizes.
 
 use ratatui::{buffer::Buffer, layout::Rect};
@@ -17,6 +17,11 @@ struct Shot {
 }
 
 fn draw(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>) -> Shot {
+    draw_after(w, h, view3d, credits, "")
+}
+
+/// [`draw`], running `init` after the chrome loads.
+fn draw_after(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>, init: &str) -> Shot {
     crate::runtimepath::ensure_runtime_path_for_tests();
     let lua = crate::new_lua();
     let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
@@ -39,6 +44,7 @@ fn draw(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>) -> Shot {
     )
     .exec()
     .expect("load chrome");
+    lua.load(init).exec().expect("init");
 
     let area = Rect::new(0, 0, w, h);
     let mut buf = Buffer::empty(area);
@@ -115,12 +121,35 @@ fn the_compass_sits_above_the_scale_bar() {
         let dial: String = (2..8).map(|r| last(&shot, r)).collect();
         assert!(dial.contains('N'), "{dial}");
         assert!(last(&shot, 8).trim().is_empty(), "{}", last(&shot, 8));
-        // The needle and its N are drawn in the north colour, the rest not.
+        // The needle and its N are drawn in the needle's colour, the rest not.
         let north: usize = (2..8)
-            .map(|r| shot.fg[23 - r].iter().filter(|&&c| c == DARK.north).count())
+            .map(|r| {
+                shot.fg[23 - r]
+                    .iter()
+                    .filter(|&&c| c == DARK.place_city)
+                    .count()
+            })
             .sum();
         assert!(north >= 3, "{north}");
     }
+}
+
+#[test]
+fn the_compass_takes_its_needle_color_from_init() {
+    let count = |shot: &Shot, color: u8| -> usize {
+        (2..8)
+            .map(|r| shot.fg[23 - r].iter().filter(|&&c| c == color).count())
+            .sum()
+    };
+    let shot = draw_after(
+        80,
+        24,
+        None,
+        None,
+        r#"require("plugin.compass").needle = 9"#,
+    );
+    assert!(count(&shot, 9) >= 3);
+    assert_eq!(count(&shot, DARK.place_city), 0);
 }
 
 #[test]
@@ -158,4 +187,44 @@ fn the_compass_hides_on_a_short_map() {
     assert!(last(&shot, 0).contains('├'), "the scale bar stays");
     let shot = draw(80, 20, None, None);
     assert!(last(&shot, 1).contains('°'));
+}
+
+#[test]
+fn the_turn_hint_shows_once_on_the_first_3d_frame() {
+    crate::runtimepath::ensure_runtime_path_for_tests();
+    let lua = crate::new_lua();
+    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
+    let ops = crate::op::new_ops_buffer();
+    crate::api::install(
+        &lua,
+        crate::host::LuaHostShared::empty(),
+        ops.clone(),
+        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
+        ticks.clone(),
+        crate::new_lua_registry(),
+        None,
+    )
+    .expect("install ttymap");
+    lua.load(r#"require "plugin.turn_hint""#)
+        .exec()
+        .expect("load turn_hint");
+
+    let area = Rect::new(0, 0, 80, 24);
+    let theme = UiTheme::from_palette(&DARK);
+    let hints = |view3d: Option<View3d>| {
+        let mut buf = Buffer::empty(area);
+        let frame = MapFrame {
+            view3d,
+            ..MapFrame::new(Vec::new(), 80, 24)
+        };
+        let mut sink = Overlays::default();
+        ticks.dispatch(&mut MapApi::new(
+            &mut buf, area, &frame, &theme, None, &mut sink,
+        ));
+        ops.borrow_mut().drain(..).count()
+    };
+    assert_eq!(hints(None), 0);
+    assert_eq!(hints(tilted(0.0)), 1);
+    assert_eq!(hints(tilted(0.0)), 0);
+    assert_eq!(ticks.len(), 0);
 }

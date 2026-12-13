@@ -104,8 +104,6 @@ pub struct App {
     paint_pacer: PaintPacer,
     /// When the easing camera last stepped; `None` while it rests.
     stepped_at: Option<Instant>,
-    /// Whether this run has shown [`TURN_HINT`].
-    told_turn: bool,
 }
 
 /// Paint at most ~60 Hz, the rate a terminal emulator redraws at.
@@ -114,8 +112,6 @@ const MIN_PAINT_INTERVAL: Duration = Duration::from_micros(16_667);
 const MAX_FRAME_WAIT: Duration = Duration::from_millis(50);
 /// Longest time one camera step covers, so a stall doesn't jump the view.
 const MAX_CAMERA_STEP: Duration = Duration::from_millis(100);
-/// Shown the first time per run that the map enters 3D.
-const TURN_HINT: &str = "Right-drag to turn the camera";
 
 impl App {
     /// Build the App.
@@ -184,7 +180,6 @@ impl App {
             poll_timeout: Duration::from_millis(config.runtime.poll_timeout_ms),
             paint_pacer: PaintPacer::new(MIN_PAINT_INTERVAL, MAX_FRAME_WAIT),
             stepped_at: None,
-            told_turn: false,
         }
     }
 
@@ -456,16 +451,8 @@ impl App {
     fn dispatch(&mut self, msg: UserCommand) {
         match msg {
             UserCommand::Map(action) => {
-                let was_3d = self.map_state.view3d().is_some();
                 if self.map_state.process_action(&action) {
                     self.request_map_redraw();
-                }
-                if !was_3d && self.map_state.view3d().is_some() && !self.told_turn {
-                    self.told_turn = true;
-                    self.pending_events.push(Event::Notify {
-                        message: TURN_HINT.into(),
-                        level: Level::Info,
-                    });
                 }
             }
             UserCommand::Quit => {
