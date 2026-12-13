@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::camera::{CORNERS, Camera, NEAR, Placement};
+pub(super) use super::camera::{Dot, clip};
 pub(super) use super::cover::{Cover, Patch, UNKNOWN, cover_key};
 pub(super) use super::fog::{Bend, Far, Fog, HORIZON_SHARE, horizon};
 use crate::map::terrain::grid::light;
@@ -228,7 +229,8 @@ pub(super) fn mesh(
         for i in 0..=mesh.u {
             let uv = mesh.uv(i, j);
             let [x, y] = place.ground(cam, uv);
-            let z = g.map_or(0.0, |g| g.h[mesh.k(i, j)] - pivot) - bend.map_or(0.0, |b| b.drop(x, y));
+            let z =
+                g.map_or(0.0, |g| g.h[mesh.k(i, j)] - pivot) - bend.map_or(0.0, |b| b.drop(x, y));
             pts.push(project(cam, x, y, z));
         }
     }
@@ -245,7 +247,12 @@ pub(super) fn mesh(
             else {
                 continue;
             };
-            let k = [mesh.k(i, j), mesh.k(i + 1, j), mesh.k(i, j + 1), mesh.k(i + 1, j + 1)];
+            let k = [
+                mesh.k(i, j),
+                mesh.k(i + 1, j),
+                mesh.k(i, j + 1),
+                mesh.k(i + 1, j + 1),
+            ];
             let shade = match (g, &lit) {
                 (_, Some(lit)) => lit[j * N + i],
                 (Some(g), None) => light(k.map(|k| g.h[k]), cell),
@@ -320,8 +327,15 @@ fn cells(cam: &Camera, place: Placement, g: &Grid, pivot: f32, bend: Bend) -> [u
         let (pa, pb) = (p[a][0], p[b][0]);
         (pa.0 - pb.0).hypot(pa.1 - pb.1)
     };
-    let relief = p.iter().map(|[lo, hi]| (hi.1 - lo.1).abs()).fold(0.0, f32::max);
-    let n = |l: f32| ((l.max(relief) / CELL_DOTS).ceil() as usize).next_power_of_two().min(N);
+    let relief = p
+        .iter()
+        .map(|[lo, hi]| (hi.1 - lo.1).abs())
+        .fold(0.0, f32::max);
+    let n = |l: f32| {
+        ((l.max(relief) / CELL_DOTS).ceil() as usize)
+            .next_power_of_two()
+            .min(N)
+    };
     [n(len(0, 1).max(len(3, 2))), n(len(0, 3).max(len(1, 2)))]
 }
 
@@ -358,15 +372,16 @@ fn skirt(
         })
     };
     let (u, v) = (mesh.u, mesh.v);
-    let edges: [(&dyn Fn(usize) -> (usize, usize), usize); 4] = [
-        (&|s| (s, 0), u),
-        (&|s| (s, v), u),
-        (&|s| (0, s), v),
-        (&|s| (u, s), v),
-    ];
-    for (at, len) in edges {
-        for s in 0..len {
-            let ((i0, j0), (i1, j1)) = (at(s), at(s + 1));
+    // North, south, west and east edges: corner `s` along each, and how many cells long.
+    let edge = |e: usize, s: usize| match e {
+        0 => (s, 0),
+        1 => (s, v),
+        2 => (0, s),
+        _ => (u, s),
+    };
+    for e in 0..4 {
+        for s in 0..if e < 2 { u } else { v } {
+            let ((i0, j0), (i1, j1)) = (edge(e, s), edge(e, s + 1));
             let (Some(a), Some(b), Some(c), Some(d)) =
                 (top(i0, j0), top(i1, j1), foot(i0, j0), foot(i1, j1))
             else {
@@ -395,38 +410,6 @@ pub(super) fn segment(
     if let Some((a, b)) = clip(cam, p, q) {
         layers.terrain_line(a, b, color);
     }
-}
-
-/// Screen x, y and inverse depth.
-pub(super) type Dot = (f32, f32, f32);
-
-/// A 3D segment on the turned ground clipped to the near plane, as its
-/// ends on screen; `None` when all of it is behind.
-pub(super) fn clip(cam: &Camera, p: [f32; 3], q: [f32; 3]) -> Option<(Dot, Dot)> {
-    let near = cam.dist * NEAR;
-    let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
-    if dp < near && dq < near {
-        return None;
-    }
-    let cut = |a: [f32; 3], b: [f32; 3], da: f32, db: f32| {
-        if da >= near {
-            return (a, da);
-        }
-        let t = (near - da) / (db - da);
-        (
-            [
-                a[0] + (b[0] - a[0]) * t,
-                a[1] + (b[1] - a[1]) * t,
-                a[2] + (b[2] - a[2]) * t,
-            ],
-            near,
-        )
-    };
-    let (a, da) = cut(p, q, dp, dq);
-    let (b, db) = cut(q, p, dq, dp);
-    let (ax, ay) = cam.screen(a[0], a[1], a[2], da);
-    let (bx, by) = cam.screen(b[0], b[1], b[2], db);
-    Some(((ax, ay, 1.0 / da), (bx, by, 1.0 / db)))
 }
 
 /// The part of the segment from `a` to `b` (tile units) that lies on the
