@@ -105,6 +105,19 @@ shipped:
   and labels stand on it and hide behind ridges; water lies level at its shore's
   mean height; parks and woods keep their dots, read from a land-cover mask per
   tile.
+- **The lower of two reads.** The DEM is a surface model with two kinds of
+  false bumps. Coarse Terrarium tiles ring along shores: at Ukishima in
+  Kawasaki the z11 tile holds 227 m next to −103 m where the ground is about
+  5 m, and a street across it climbed 100 m. Finer tiles ring elsewhere or not
+  at all, but stand clusters of tall buildings up as hills (Odaiba: about 50 m
+  at z11, 85 m at z13). So the near tiles' ground (the tiles at the view's
+  zoom, which carry roads and buildings) is also read two zooms finer, each
+  corner the mean of the 4×4 pixels of its cell (averaged before the sea floor
+  is cut away, so a shore's ringing cancels), and each corner takes the lower
+  of the two. Over eleven views (Ukishima, Haneda, Odaiba, the Shuto
+  Expressway, the Tama, the Aqua-Line, Hakone, Kobe, Shinjuku) the highest
+  ground under a road dropped or stayed within a few metres, and mountains
+  kept their peaks. Far tiles keep the one read.
 - Slopes turned away from a north-west light get sparse dots, colored by
   elevation from `terrain_low` up to `terrain_snow` at 3500 m (lit snow gets dots
   too). Big ridges, where the depth jumps by 15% over 16 dots or more, get a
