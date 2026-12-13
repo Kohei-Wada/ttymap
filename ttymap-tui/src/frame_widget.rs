@@ -78,6 +78,7 @@ mod tests {
             zoom: 0.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: None,
         };
         let area = Rect::new(0, 0, 2, 1);

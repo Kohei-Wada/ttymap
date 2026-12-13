@@ -7,26 +7,26 @@
 
 > ⚠️ **Work in progress.** Stable enough to use daily, but APIs (CLI flags, Lua surface, config schema) may change without notice during the WIP phase.
 
-https://github.com/user-attachments/assets/63c6415f-9d3e-4d0c-957c-92ca5f326e43
+https://github.com/user-attachments/assets/92e9470f-df3a-4659-81f1-310ac50f619b
 
 3D view: Shinjuku, then Tokyo Skytree (`vhs vhs/3d.tape`):
 
-https://github.com/user-attachments/assets/4846d819-1531-4e62-bfbd-e3d9c6a34fd9
+https://github.com/user-attachments/assets/b7155591-7310-4c14-ade1-88263e16f283
 
 <details>
 <summary>Screenshots</summary>
 
-Default view with help panel and satellite tracker:
+Mt. Fuji in the 3D view, from Fujikawaguchiko facing S 200°: terrain out to the horizon, with the compass:
 
-![ttymap default view with help panel and satellite tracker](assets/ttymap-default.png)
+![ttymap 3D view of Mt. Fuji rising above Fujiyoshida and Fujikawaguchiko, the horizon behind it, a compass facing S 200°](assets/ttymap-3d-fuji.png)
 
-Bright theme:
+Haneda Airport in the 3D view, facing north-west, with the aircraft plugin's live markers and window:
 
-![ttymap bright theme](assets/ttymap-bright.png)
+![ttymap 3D view of Haneda Airport and Tokyo Bay facing NW 320°, aircraft markers on the airport and an aircraft window listing callsigns, altitudes and speeds](assets/ttymap-3d-aircraft.png)
 
-Tokyo zoomed in with the wiki panel open:
+The flat map turned to NW 335° with the satellite tracker:
 
-![ttymap zoomed-in Tokyo with wiki panel](assets/ttymap-zoom-wiki.png)
+![ttymap flat map of East Asia turned to face NW 335°, north 25° right of up, the ISS marked over Japan and a satellite window listing positions and altitudes](assets/ttymap-satellite.png)
 
 </details>
 

@@ -506,6 +506,7 @@ mod tests {
             zoom: 0.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: None,
         };
         let mut buf = Vec::new();

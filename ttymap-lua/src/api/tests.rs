@@ -293,6 +293,7 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
             zoom: 1.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: None,
         });
     }
