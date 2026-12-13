@@ -37,7 +37,7 @@ Sleep 250ms
 Down
 Sleep 800ms
 
-# Enter opens detail — sidebar shows itinerary, map paints the whole
+# Enter opens detail — the window shows the itinerary, map paints the whole
 # polyline + all markers as a static pulled-back preview. Linger so
 # the route shape reads.
 Enter
@@ -50,7 +50,7 @@ Sleep 5s
 Enter
 Sleep 38s
 
-# Back out: detail → list → close sidebar → quit ttymap.
+# Back out: detail → list → close the window → quit ttymap.
 Escape
 Sleep 400ms
 Escape
