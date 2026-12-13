@@ -156,7 +156,7 @@ struct MemoState {
 impl StyleMemo {
     /// Resolve each of `features` against `styler`. The features must
     /// belong to the tile this memo sits in.
-    pub fn resolve(&self, styler: &Styler, features: &[Feature]) -> Vec<Option<RuleId>> {
+    pub fn resolve(&self, styler: &Styler, features: &[&Feature]) -> Vec<Option<RuleId>> {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if state.styler != Some(styler.id) {
             state.rules.clear();
@@ -546,7 +546,7 @@ mod tests {
         let tile = sample_tile();
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
         for layer in tile.layers.values() {
-            let features: Vec<Feature> = layer.tree.iter().cloned().collect();
+            let features: Vec<&Feature> = layer.tree.iter().collect();
             let want: Vec<_> = features
                 .iter()
                 .map(|f| styler.resolve(&f.layer_name, &f.properties))
@@ -566,7 +566,7 @@ mod tests {
     #[test]
     fn memo_forgets_rules_of_a_replaced_styler() {
         let tile = sample_tile();
-        let features: Vec<Feature> = tile.layers["water"].tree.iter().cloned().collect();
+        let features: Vec<&Feature> = tile.layers["water"].tree.iter().collect();
         let dark = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
         tile.styles.resolve(&dark, &features);
 
