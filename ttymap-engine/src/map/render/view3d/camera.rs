@@ -1,7 +1,8 @@
 //! A perspective camera circling the map center, and which tiles it sees.
 
 use super::scene::Bounds;
-use crate::geo;
+use super::terrain::Bend;
+use crate::geo::{self, LonLat};
 use crate::map::camera::{LOW_DIST, stand_back};
 use crate::map::tile::TileKey;
 use crate::map::{View3d, Viewport};
@@ -105,6 +106,22 @@ impl Camera {
         ]
     }
 
+    /// The inverse of [`Camera::turn`].
+    pub(super) fn unturn(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        [
+            x * self.cos_h + y * self.sin_h,
+            -x * self.sin_h + y * self.cos_h,
+        ]
+    }
+
+    /// How the earth curves away under the ground past the near range.
+    pub(super) fn bend(&self) -> Bend {
+        Bend {
+            back: self.dist * self.cos_p,
+            from: self.dist * self.far,
+        }
+    }
+
     pub(super) fn depth(&self, y: f32, z: f32) -> f32 {
         y * self.cos_p - z * self.sin_p + self.dist
     }
@@ -115,6 +132,21 @@ impl Camera {
             self.w / 2.0 + x * k,
             self.cy - (y * self.sin_p + z * self.cos_p) * k,
         )
+    }
+
+    /// Screen x, y and depth of a point on the turned ground, or `None`
+    /// before the near plane or past `far` camera distances.
+    pub(super) fn project(&self, x: f32, y: f32, z: f32, far: f32) -> Option<(f32, f32, f32)> {
+        let depth = self.depth(y, z);
+        if depth < self.dist * NEAR || depth > self.dist * far {
+            return None;
+        }
+        let (sx, sy) = self.screen(x, y, z, depth);
+        Some((sx, sy, depth))
+    }
+
+    pub(super) fn on_screen(&self, x: f32, y: f32) -> bool {
+        x >= 0.0 && y >= 0.0 && x < self.w && y < self.h
     }
 
     /// Whether anything standing on a ground circle may be on screen.
@@ -161,11 +193,78 @@ impl Placement {
     }
 }
 
-/// Where the ground segment from `a` (at depth `da`) to `b` (at `db`)
-/// crosses depth `near`.
-pub(super) fn cross_near(a: [f32; 2], b: [f32; 2], da: f32, db: f32, near: f32) -> [f32; 2] {
+/// Where the segment from `a` (at depth `da`) to `b` (at `db`) crosses
+/// depth `near`.
+pub(super) fn cross_near<const K: usize>(
+    a: [f32; K],
+    b: [f32; K],
+    da: f32,
+    db: f32,
+    near: f32,
+) -> [f32; K] {
     let t = (near - da) / (db - da);
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+}
+
+/// Screen x, y and inverse depth.
+pub(super) type Dot = (f32, f32, f32);
+
+/// A 3D segment on the turned ground clipped to the near plane, as its
+/// ends on screen; `None` when all of it is behind.
+pub(super) fn clip(cam: &Camera, p: [f32; 3], q: [f32; 3]) -> Option<(Dot, Dot)> {
+    let near = cam.dist * NEAR;
+    let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
+    if dp < near && dq < near {
+        return None;
+    }
+    let cut = |a: [f32; 3], b: [f32; 3], da: f32, db: f32| {
+        if da >= near {
+            (a, da)
+        } else {
+            (cross_near(a, b, da, db, near), near)
+        }
+    };
+    let (a, da) = cut(p, q, dp, dq);
+    let (b, db) = cut(q, p, dq, dp);
+    let (ax, ay) = cam.screen(a[0], a[1], a[2], da);
+    let (bx, by) = cam.screen(b[0], b[1], b[2], db);
+    Some(((ax, ay, 1.0 / da), (bx, by, 1.0 / db)))
+}
+
+/// The map center in tile units at zoom `z`, where `tile_m` metres
+/// make a tile.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Anchor {
+    pub(super) cx: f64,
+    pub(super) cy: f64,
+    pub(super) z: u32,
+    pub(super) tile_m: f64,
+}
+
+impl Anchor {
+    /// Tile units of a point `east`, `north` metres from the center.
+    pub(super) fn tile(&self, east: f32, north: f32) -> (f64, f64) {
+        (
+            self.cx + f64::from(east) / self.tile_m,
+            self.cy - f64::from(north) / self.tile_m,
+        )
+    }
+
+    /// Meters east and north of the center, taking the shorter way
+    /// around the world from `near_east` (meters) when given.
+    pub(super) fn place(&self, ll: LonLat, near_east: Option<f64>) -> Option<[f64; 2]> {
+        let t = geo::ll2tile(ll.lon, ll.lat, self.z);
+        if !(t.x.is_finite() && t.y.is_finite()) {
+            return None;
+        }
+        let grid = f64::from(geo::tile_grid_size(self.z));
+        let mut east = geo::shortest_modular_dx(t.x - self.cx, grid) * self.tile_m;
+        if let Some(prev) = near_east {
+            let round = grid * self.tile_m;
+            east += ((prev - east) / round).round() * round;
+        }
+        Some([east, (self.cy - t.y) * self.tile_m])
+    }
 }
 
 /// Clip a ground ring to what lies ahead of the camera.

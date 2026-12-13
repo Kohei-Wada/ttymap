@@ -11,6 +11,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::camera::{Camera, NEAR, Placement};
+pub(super) use super::camera::{Dot, clip};
 use super::scene::{Ground, Scene};
 use crate::map::render::renderer::Renderer;
 use crate::map::terrain::dem::{DemTile, TILE};
@@ -730,38 +731,6 @@ pub(super) fn segment(
     if let Some((a, b)) = clip(cam, p, q) {
         layers.terrain_line(a, b, color);
     }
-}
-
-/// Screen x, y and inverse depth.
-pub(super) type Dot = (f32, f32, f32);
-
-/// A 3D segment on the turned ground clipped to the near plane, as its
-/// ends on screen; `None` when all of it is behind.
-pub(super) fn clip(cam: &Camera, p: [f32; 3], q: [f32; 3]) -> Option<(Dot, Dot)> {
-    let near = cam.dist * NEAR;
-    let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
-    if dp < near && dq < near {
-        return None;
-    }
-    let cut = |a: [f32; 3], b: [f32; 3], da: f32, db: f32| {
-        if da >= near {
-            return (a, da);
-        }
-        let t = (near - da) / (db - da);
-        (
-            [
-                a[0] + (b[0] - a[0]) * t,
-                a[1] + (b[1] - a[1]) * t,
-                a[2] + (b[2] - a[2]) * t,
-            ],
-            near,
-        )
-    };
-    let (a, da) = cut(p, q, dp, dq);
-    let (b, db) = cut(q, p, dq, dp);
-    let (ax, ay) = cam.screen(a[0], a[1], a[2], da);
-    let (bx, by) = cam.screen(b[0], b[1], b[2], db);
-    Some(((ax, ay, 1.0 / da), (bx, by, 1.0 / db)))
 }
 
 /// The part of the segment from `a` to `b` (tile units) that lies on the
