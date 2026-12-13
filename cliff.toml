@@ -10,10 +10,10 @@ body = """
 ## Unreleased
 {% endif %}\
 {% for group, commits in commits | group_by(attribute="group") %}
-### {{ group | upper_first }}
+### {{ group | striptags | trim | upper_first }}
 {% for commit in commits %}
 - {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message | upper_first }}\
-{% if commit.remote.pr_number %} (#{{ commit.remote.pr_number }}){% endif %}\
+{% if commit.remote.pr_number and not commit.message is ending_with("(#" ~ commit.remote.pr_number ~ ")") %} (#{{ commit.remote.pr_number }}){% endif %}\
 {% endfor %}
 {% endfor %}\n
 """
@@ -24,14 +24,15 @@ footer = ""
 conventional_commits = true
 filter_unconventional = true
 split_commits = false
-# Map commit `type` → section heading. Order here is the order in the changelog.
+# Map commit `type` → section heading. The `<!-- N -->` prefix sets the section order
+# (groups are sorted by name); the template strips it.
 commit_parsers = [
-    { message = "^feat", group = "Features" },
-    { message = "^fix", group = "Bug Fixes" },
-    { message = "^perf", group = "Performance" },
-    { message = "^refactor", group = "Refactor" },
-    { message = "^docs", group = "Documentation" },
-    { message = "^demo", group = "Demos" },
+    { message = "^feat", group = "<!-- 0 -->Features" },
+    { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
+    { message = "^perf", group = "<!-- 2 -->Performance" },
+    { message = "^refactor", group = "<!-- 3 -->Refactor" },
+    { message = "^docs", group = "<!-- 4 -->Documentation" },
+    { message = "^demo", group = "<!-- 5 -->Demos" },
     # Drop noise — chore / test / ci / build / style don't earn a line in release notes.
     { message = "^chore", skip = true },
     { message = "^test", skip = true },
