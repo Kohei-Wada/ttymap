@@ -10,7 +10,8 @@ use ratatui::Frame;
 
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::Overlays;
-use ttymap_lua::{LuaHandle, MapApi, map_api::draw_front};
+use ttymap_lua::map_api::{Anchor, draw_front};
+use ttymap_lua::{LuaHandle, MapApi};
 use ttymap_tui::compositor::{Compositor, Context};
 use ttymap_tui::theme::UiTheme;
 
@@ -76,7 +77,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         lua.tick_before_map(&mut api);
         api
     };
-    let top_right_rows = api.top_right_rows();
+    let top_right_rows = api.anchored_rows(Anchor::TopRight);
     let front = api.into_front();
 
     ttymap_tui::compositor::render::paint(

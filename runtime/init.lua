@@ -121,6 +121,7 @@ require "plugin.export"
 require "plugin.here"
 require "plugin.plugins"
 require "plugin.search"
+require "plugin.turn_hint"
 
 ------------------------------------------------------------
 -- 5. User init.lua — runs after the above so the user wins:

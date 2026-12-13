@@ -18,8 +18,6 @@ pub struct ColorPalette {
     pub quiet_text: bool,
     pub fg: u8,
     pub muted: u8,
-    /// The compass needle and its N.
-    pub north: u8,
     // natural
     pub water: u8,
     pub waterway: u8,
@@ -150,7 +148,6 @@ pub const DARK: ColorPalette = ColorPalette {
     focus: 81,      // light blue (#5fd7ff)
     quiet_text: true,
     fg: 231,                   // White
-    north: 196,                // red (#f00)
     muted: 242,                // DarkGray
     water: 69,                 // #5f87ff
     waterway: 153,             // #a0c8f0
@@ -208,7 +205,6 @@ pub const BRIGHT: ColorPalette = ColorPalette {
     focus: 25,       // same as accent
     quiet_text: false,
     fg: 16,                    // black
-    north: 160,                // dark red (#d70000)
     muted: 245,                // mid gray
     water: 69,                 // #5f87ff (same as dark)
     waterway: 74,              // steel blue (#5fafd7)

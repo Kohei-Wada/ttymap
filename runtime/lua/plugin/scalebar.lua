@@ -51,7 +51,7 @@ ttymap.api.frame.on_tick(function(map)
     if cells < 2 then return end
 
     local bar = "├" .. string.rep("─", cells - 2) .. "┤ " .. fmt.distance(distance) .. " "
-    local left = map:bottom_left_cols()
+    local left = map:anchored_width("bottom-left", 0)
     if left > 0 and left + 1 + utf8.len(bar) > width then return end
     map:text_anchored("bottom-right", 0, bar, "body")
 end)
