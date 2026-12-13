@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use unicode_width::UnicodeWidthChar;
 
-use super::camera::{Camera, NEAR, Placement};
+use super::camera::{Camera, Placement};
 use super::scene::{Label, Scene};
 use crate::map::render::frame::MapCell;
 
@@ -35,12 +35,10 @@ pub(super) fn project<'a>(
             }
             let [x, y] = place.ground(cam, label.p);
             let z = lift(si, label.p);
-            let depth = cam.depth(y, z);
-            if depth < cam.dist * NEAR || depth > cam.dist * LABEL_FAR {
+            let Some((sx, sy, depth)) = cam.project(x, y, z, LABEL_FAR) else {
                 continue;
-            }
-            let (sx, sy) = cam.screen(x, y, z, depth);
-            if sx >= 0.0 && sy >= 0.0 && sx < cam.w && sy < cam.h {
+            };
+            if cam.on_screen(sx, sy) {
                 out.push(Projected {
                     label,
                     depth,
