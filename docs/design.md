@@ -90,10 +90,10 @@ Current examples:
 
 | Operation                              | Where                                       |
 | -------------------------------------- | ------------------------------------------- |
-| `render_handle.try_recv_frame()` loop  | Every tick, pulls completed MapFrames       |
-| `Component::poll(&mut win)`            | Every tick, every component on the stack    |
-| `Task::poll() -> Vec<UserCommand>`          | Every tick, headless plugins (here, …)      |
-| `render_handle.request_draw(…)`        | Sending to another thread (not app state)   |
+| `App::accept_frame(frame)`             | Each `AppEvent::FrameReady` from the engine |
+| `Component::poll(&mut win)`            | Every paint, every component on the stack   |
+| `LuaHandle::drain_ops()`               | Every paint, ops queued by Lua callbacks    |
+| `EngineHandle::request_redraw(…)`      | Sending to the engine (not app state)       |
 
 ### The infinite-loop trap
 
@@ -111,7 +111,7 @@ frame arrives → UserCommand::FrameArrived
 
 To avoid this you'd have to carve out a special no-redraw arm, which
 defeats the uniformity the pipeline buys you. A direct
-`ui.drain_frames(…)` call sidesteps the loop entirely and is the right
+`App::accept_frame(…)` call sidesteps the loop entirely and is the right
 shape.
 
 ### The decision question
@@ -241,8 +241,10 @@ packing, and color assignment happen on the render thread before a
 
 The main thread's job is to **display** them. It should not peek
 inside `cells` or recompute anything. This lets the render thread
-stay CPU-heavy without blocking input, and lets the main thread drop
-older frames when multiple are queued (latest wins).
+stay CPU-heavy without blocking input. The main thread keeps only the
+latest frame it was handed, in an `Arc` it shares with Lua's
+`ttymap.api.frame.to_ansi()`; each frame replaces the last, and paints
+are paced apart from frame arrivals.
 
 The one legitimate exception is **per-frame Lua plugin work**:
 `ui::draw` runs `LuaHandle::tick` (`TickRegistry::dispatch`) so every plugin's

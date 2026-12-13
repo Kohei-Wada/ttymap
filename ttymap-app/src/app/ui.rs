@@ -15,12 +15,6 @@ use ttymap_lua::{LuaHandle, MapApi};
 use ttymap_tui::compositor::{Compositor, Context};
 use ttymap_tui::theme::UiTheme;
 
-/// Draw the full screen. Caller passes the latest map snapshot
-/// (or `None` if the render thread hasn't produced one yet) plus
-/// the compositor; world-space overlays (wiki markers etc., painted
-/// by Lua plugins through `LuaHandle::tick`) and on-top
-/// panels (via `Component::render`) go through the same draw pass
-/// as the map.
 /// Per-frame inputs collected by [`App::render_into`]. Bundled
 /// to keep [`draw`] under clippy's argument-count threshold and to
 /// give related fields a single place to grow.
@@ -36,6 +30,12 @@ pub struct DrawInputs<'a> {
     pub show_ui: bool,
 }
 
+/// Draw the full screen. Caller passes the latest map snapshot
+/// (or `None` if the render thread hasn't produced one yet) plus
+/// the compositor; world-space overlays (wiki markers etc., painted
+/// by Lua plugins through `LuaHandle::tick`) and on-top
+/// panels (via `Component::render`) go through the same draw pass
+/// as the map.
 pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
     let DrawInputs {
         map_frame,
