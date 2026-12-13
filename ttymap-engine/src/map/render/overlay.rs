@@ -184,10 +184,7 @@ pub fn project_polyline_continuous(
 
     let mut out = Vec::with_capacity(coords.len());
     let at = |x: f64, y: f64| {
-        let (x, y) = match turn {
-            Some(turn) => turn.apply(x, y),
-            None => (x, y),
-        };
+        let (x, y) = ScreenTurn::apply_or_keep(turn, x, y);
         (x as i32, y as i32)
     };
 

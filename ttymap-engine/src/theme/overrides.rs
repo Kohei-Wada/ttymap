@@ -7,50 +7,50 @@ use serde::{Deserialize, Serialize};
 
 use super::{ColorPalette, ThemeId};
 
+type Get = fn(&ColorPalette) -> u8;
 type Apply = fn(&mut ColorPalette, u8);
 
 /// Every public name and what it sets. A name cannot be changed once
 /// released.
 #[rustfmt::skip]
-const NAMES: &[(&str, Apply)] = &[
-    ("background", |p, c| p.background = c),
-    ("text", |p, c| p.fg = c),
-    ("muted", |p, c| p.muted = c),
-    ("focus", |p, c| p.focus = c),
-    ("accent", |p, c| p.accent = c),
-    ("accent_alt", |p, c| p.accent_alt = c),
-    ("north", |p, c| p.north = c),
-    ("water", |p, c| p.water = c),
-    ("river", |p, c| [p.waterway, p.waterway_deep] = [c; 2]),
-    ("park", |p, c| [p.landuse_park, p.landuse_overlay] = [c; 2]),
-    ("wood", |p, c| p.landuse_wood = c),
-    ("building", |p, c| p.building = c),
-    ("building_tall", |p, c| p.building_tall = c),
-    ("terrain_low", |p, c| p.terrain_low = c),
-    ("terrain_mid", |p, c| p.terrain_mid = c),
-    ("terrain_high", |p, c| p.terrain_high = c),
-    ("terrain_rock", |p, c| p.terrain_rock = c),
-    ("terrain_snow", |p, c| p.terrain_snow = c),
-    ("terrain_ridge", |p, c| p.terrain_ridge = c),
-    ("sky", |p, c| p.sky = c),
-    ("road_motorway", |p, c| [p.road_motorway, p.tunnel_motorway] = [c; 2]),
-    ("road_main", |p, c| [p.road_trunk_primary, p.tunnel_link] = [c; 2]),
-    ("road_street", |p, c| p.road_street = c),
-    ("road_path", |p, c| p.road_path_pedestrian = c),
-    ("road_rail", |p, c| p.road_rail = c),
-    ("border", |p, c| {
+const NAMES: &[(&str, Get, Apply)] = &[
+    ("background", |p| p.background, |p, c| p.background = c),
+    ("text", |p| p.fg, |p, c| p.fg = c),
+    ("muted", |p| p.muted, |p, c| p.muted = c),
+    ("focus", |p| p.focus, |p, c| p.focus = c),
+    ("accent", |p| p.accent, |p, c| p.accent = c),
+    ("accent_alt", |p| p.accent_alt, |p, c| p.accent_alt = c),
+    ("water", |p| p.water, |p, c| p.water = c),
+    ("river", |p| p.waterway, |p, c| [p.waterway, p.waterway_deep] = [c; 2]),
+    ("park", |p| p.landuse_park, |p, c| [p.landuse_park, p.landuse_overlay] = [c; 2]),
+    ("wood", |p| p.landuse_wood, |p, c| p.landuse_wood = c),
+    ("building", |p| p.building, |p, c| p.building = c),
+    ("building_tall", |p| p.building_tall, |p, c| p.building_tall = c),
+    ("terrain_low", |p| p.terrain_low, |p, c| p.terrain_low = c),
+    ("terrain_mid", |p| p.terrain_mid, |p, c| p.terrain_mid = c),
+    ("terrain_high", |p| p.terrain_high, |p, c| p.terrain_high = c),
+    ("terrain_rock", |p| p.terrain_rock, |p, c| p.terrain_rock = c),
+    ("terrain_snow", |p| p.terrain_snow, |p, c| p.terrain_snow = c),
+    ("terrain_ridge", |p| p.terrain_ridge, |p, c| p.terrain_ridge = c),
+    ("sky", |p| p.sky, |p, c| p.sky = c),
+    ("road_motorway", |p| p.road_motorway, |p, c| [p.road_motorway, p.tunnel_motorway] = [c; 2]),
+    ("road_main", |p| p.road_trunk_primary, |p, c| [p.road_trunk_primary, p.tunnel_link] = [c; 2]),
+    ("road_street", |p| p.road_street, |p, c| p.road_street = c),
+    ("road_path", |p| p.road_path_pedestrian, |p, c| p.road_path_pedestrian = c),
+    ("road_rail", |p| p.road_rail, |p, c| p.road_rail = c),
+    ("border", |p| p.admin_level_2, |p, c| {
         [p.admin_level_2, p.admin_level_3, p.admin_level_4] = [c; 3];
         [p.admin_disputed, p.admin_maritime_2, p.admin_maritime_3] = [c; 3];
     }),
-    ("label_city", |p, c| p.place_city = c),
-    ("label_town", |p, c| [p.place_town, p.place_village] = [c; 2]),
-    ("label_place", |p, c| p.place_other = c),
-    ("label_water", |p, c| [p.marine_label, p.water_label] = [c; 2]),
-    ("label_poi", |p, c| {
+    ("label_city", |p| p.place_city, |p, c| p.place_city = c),
+    ("label_town", |p| p.place_town, |p, c| [p.place_town, p.place_village] = [c; 2]),
+    ("label_place", |p| p.place_other, |p, c| p.place_other = c),
+    ("label_water", |p| p.marine_label, |p, c| [p.marine_label, p.water_label] = [c; 2]),
+    ("label_poi", |p| p.poi_label_1, |p, c| {
         [p.poi_label_1, p.poi_label_2, p.poi_label_3, p.poi_label_4] = [c; 4];
     }),
-    ("label_station", |p, c| p.rail_station_label = c),
-    ("label_road", |p, c| p.road_label = c),
+    ("label_station", |p| p.rail_station_label, |p, c| p.rail_station_label = c),
+    ("label_road", |p| p.road_label, |p, c| p.road_label = c),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,7 +59,16 @@ pub struct ColorOverrides(BTreeMap<String, u8>);
 impl ColorOverrides {
     /// Whether `name` is one of the public names.
     pub fn has(name: &str) -> bool {
-        NAMES.iter().any(|(n, _)| *n == name)
+        NAMES.iter().any(|(n, ..)| *n == name)
+    }
+
+    /// The color `name` sets in `palette`, or `None` if there is no
+    /// color `name`. A name that sets several colors gives the first.
+    pub fn get(palette: &ColorPalette, name: &str) -> Option<u8> {
+        NAMES
+            .iter()
+            .find(|(n, ..)| *n == name)
+            .map(|(_, get, _)| get(palette))
     }
 
     /// `false` if there is no color `name`.
@@ -76,7 +85,7 @@ impl ColorOverrides {
     /// The colors of `theme`, with these in place of its own.
     pub fn palette(&self, theme: ThemeId) -> ColorPalette {
         let mut palette = *theme.palette();
-        for (name, apply) in NAMES {
+        for (name, _, apply) in NAMES {
             if let Some(color) = self.0.get(*name) {
                 apply(&mut palette, *color);
             }
@@ -108,7 +117,6 @@ mod tests {
             ("focus", ColorPalette { focus: 9, ..d }),
             ("accent", ColorPalette { accent: 9, ..d }),
             ("accent_alt", ColorPalette { accent_alt: 9, ..d }),
-            ("north", ColorPalette { north: 9, ..d }),
             ("water", ColorPalette { water: 9, ..d }),
             ("river", ColorPalette { waterway: 9, waterway_deep: 9, ..d }),
             ("park", ColorPalette { landuse_park: 9, landuse_overlay: 9, ..d }),
@@ -146,6 +154,17 @@ mod tests {
             assert!(colors.set(name, 9), "{name}");
             assert_eq!(colors.palette(ThemeId::Dark), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn get_reads_what_set_writes() {
+        for (name, ..) in NAMES {
+            let mut colors = ColorOverrides::default();
+            colors.set(name, 9);
+            let palette = colors.palette(ThemeId::Bright);
+            assert_eq!(ColorOverrides::get(&palette, name), Some(9), "{name}");
+        }
+        assert_eq!(ColorOverrides::get(&DARK, "north"), None);
     }
 
     #[test]

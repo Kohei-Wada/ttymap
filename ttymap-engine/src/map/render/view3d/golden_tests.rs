@@ -6,12 +6,12 @@ use std::sync::Arc;
 use super::View3dRenderer;
 use super::look::Colors;
 use super::scene::Way;
-use super::terrain::Grid;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
 use crate::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::{Schema, Styler};
+use crate::map::terrain::grid::Grid;
 use crate::map::tile::TileKey;
 use crate::map::tile::decode;
 use crate::map::{View3d, Viewport};
@@ -72,13 +72,31 @@ fn frame_on(
     ground: Option<&dyn Fn(f64, f64) -> f32>,
     overlays: &Overlays,
 ) -> MapFrame {
+    frame_among(
+        fixture, 15.5, heading, pitch, styler, ground, overlays, None,
+    )
+}
+
+/// [`frame_on`] at `zoom`, with `others` handing out every tile but the
+/// fixture's.
+#[allow(clippy::too_many_arguments)]
+fn frame_among(
+    fixture: &Fixture,
+    zoom: f64,
+    heading: f64,
+    pitch: f64,
+    styler: Styler,
+    ground: Option<&dyn Fn(f64, f64) -> f32>,
+    overlays: &Overlays,
+    others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
+) -> MapFrame {
     let bytes = std::fs::read(fixture.path).expect("fixture");
     let tile = decode::decode(&bytes);
     let (width, height) = (COLS * 2, ROWS * 4);
     let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
     let vp = Viewport {
         center: fixture.center,
-        zoom: 15.5,
+        zoom,
         width,
         height,
         heading: 0.0,
@@ -93,6 +111,8 @@ fn frame_on(
         |key, _, f| {
             if *key == fixture.key {
                 f(&tile);
+            } else if let Some(others) = others {
+                f(&others(key));
             }
         },
         ground
@@ -127,14 +147,13 @@ fn check(fixture: &Fixture, heading: f64, pitch: f64) {
 fn check_with(fixture: &Fixture, heading: f64, pitch: f64, suffix: &str, overlays: &Overlays) {
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let got = frame_on(fixture, heading, pitch, styler, None, overlays).to_ansi();
+    compare(&format!("{}{suffix}-{heading}-{pitch}", fixture.name), &got);
+}
 
-    let path = format!(
-        "{}/tests/golden/{}{suffix}-{heading}-{pitch}.txt",
-        env!("CARGO_MANIFEST_DIR"),
-        fixture.name
-    );
+fn compare(name: &str, got: &str) {
+    let path = format!("{}/tests/golden/{name}.txt", env!("CARGO_MANIFEST_DIR"));
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
-        std::fs::write(&path, &got).expect("write golden");
+        std::fs::write(&path, got).expect("write golden");
         return;
     }
     let want = std::fs::read_to_string(&path).expect("golden file; run with UPDATE_GOLDEN=1");
@@ -745,4 +764,127 @@ fn the_lens_finds_marks_where_they_are_drawn() {
         }
     }
     assert!(seen_drawn > 15, "{seen_drawn}");
+}
+
+/// Countryside around `BARE`'s center for any tile: a motorway due
+/// north, a wood east of it and a lake twelve z14 tiles north.
+fn countryside(key: &TileKey) -> decode::DecodedTile {
+    use std::collections::HashMap;
+
+    use crate::map::tile::PropertyValue;
+    use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+
+    const EXTENT: f64 = 4096.0;
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
+    // A point given in z14 tiles from the center, in this tile's units.
+    let s = (f64::from(key.z) - 14.0).exp2();
+    let local = |dx: f64, dy: f64| TilePoint {
+        x: (((c.x + dx) * s - f64::from(key.x)) * EXTENT) as i32,
+        y: (((c.y + dy) * s - f64::from(key.y)) * EXTENT) as i32,
+    };
+    let mut tile = decode::DecodedTile::empty();
+    let mut add = |layer: &str, kind: &str, class: &str, ring: Vec<TilePoint>| {
+        let xs = ring.iter().map(|p| f64::from(p.x));
+        let ys = ring.iter().map(|p| f64::from(p.y));
+        let (min_x, max_x) = (
+            xs.clone().fold(f64::MAX, f64::min),
+            xs.fold(f64::MIN, f64::max),
+        );
+        let (min_y, max_y) = (
+            ys.clone().fold(f64::MAX, f64::min),
+            ys.fold(f64::MIN, f64::max),
+        );
+        if max_x < 0.0 || max_y < 0.0 || min_x > EXTENT || min_y > EXTENT {
+            return;
+        }
+        let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+        p.insert(Arc::from("$type"), PropertyValue::String(kind.into()));
+        p.insert(Arc::from("class"), PropertyValue::String(class.into()));
+        let feature = Feature {
+            layer_name: Arc::from(layer),
+            properties: Arc::new(p),
+            points: Arc::new(vec![ring]),
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        };
+        tile.layers.insert(
+            layer.to_string(),
+            TileLayer {
+                extent: EXTENT as u32,
+                tree: rstar::RTree::bulk_load(vec![feature]),
+            },
+        );
+    };
+    let square = |x: f64, y: f64, r: f64| {
+        [(-r, -r), (r, -r), (r, r), (-r, r), (-r, -r)]
+            .map(|(dx, dy)| local(x + dx, y + dy))
+            .to_vec()
+    };
+    add(
+        "transportation",
+        "LineString",
+        "motorway",
+        vec![local(0.0, 60.0), local(0.0, -60.0)],
+    );
+    add("landcover", "Polygon", "wood", square(1.5, -1.0, 0.8));
+    add("water", "Polygon", "lake", square(0.0, -12.0, 3.0));
+    tile
+}
+
+/// Rolling hills all around, and a high mountain far north; in tiles at
+/// z14. Plain arithmetic, no libm, so every platform draws the same.
+fn highlands(fixture: &Fixture) -> impl Fn(f64, f64) -> f32 {
+    let c = crate::geo::ll2tile(fixture.center.lon, fixture.center.lat, fixture.key.z);
+    let bump = |t: f64| {
+        let f = t - t.floor();
+        4.0 * f * (1.0 - f)
+    };
+    move |x, y| {
+        let hills = 1000.0 * bump(x / 4.8) * bump(y / 7.0);
+        let (dx, dy) = ((x - c.x) / 8.0, (y - c.y + 40.0) / 8.0);
+        let peak = 3000.0 * (1.0 - (dx * dx + dy * dy).sqrt()).max(0.0);
+        (100.0 + hills.max(peak)) as f32
+    }
+}
+
+/// A frame of `fixture` at `zoom` on `highlands` among `countryside`
+/// tiles, compared with `terrain-<name>-<zoom>-<heading>-<pitch>`.
+fn check_terrain(fixture: &Fixture, zoom: f64, heading: f64, pitch: f64) {
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let ground = highlands(fixture);
+    let got = frame_among(
+        fixture,
+        zoom,
+        heading,
+        pitch,
+        styler,
+        Some(&ground),
+        &Overlays::default(),
+        Some(&countryside),
+    )
+    .to_ansi();
+    let name = format!("terrain-{}-{zoom}-{heading}-{pitch}", fixture.name);
+    compare(&name, &got);
+}
+
+#[test]
+fn terrain_toward_a_far_mountain() {
+    check_terrain(&BARE, 13.0, 0.0, 12.0);
+}
+
+#[test]
+fn terrain_over_the_hills_from_above() {
+    check_terrain(&BARE, 12.0, 200.0, 45.0);
+}
+
+#[test]
+fn terrain_across_the_hills() {
+    check_terrain(&BARE, 14.0, 70.0, 20.0);
+}
+
+#[test]
+fn terrain_under_a_city() {
+    check_terrain(&SHINJUKU, 15.5, 0.0, 20.0);
 }
