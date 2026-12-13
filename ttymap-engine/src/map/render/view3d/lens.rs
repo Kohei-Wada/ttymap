@@ -7,9 +7,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::HORIZON_M;
-use super::camera::{Camera, NEAR, tile_meters, tile_zoom};
-use super::marks::{Ground, GroundHeight};
-use super::terrain::{self, Bend, Grid, N};
+use super::camera::{Anchor, Camera, NEAR, tile_meters, tile_zoom};
+use super::marks::Ground;
+use super::terrain::{self, Grid, N};
 use crate::geo::{self, LonLat};
 use crate::map::tile::TileKey;
 use crate::map::{View3d, Viewport};
@@ -131,43 +131,30 @@ impl Relief {
             .ok()?;
         Some(&self.far_grids[i].1.0)
     }
-}
 
-/// The terrain of a [`Relief`] around the map center: flat where a grid
-/// is missing, like the ground drawn there.
-pub(super) struct ReliefHeight<'a> {
-    pub(super) relief: &'a Relief,
-    /// The map center in tile units at zoom `z`.
-    pub(super) cx: f64,
-    pub(super) cy: f64,
-    pub(super) z: u32,
-    pub(super) tile_m: f64,
-}
-
-impl GroundHeight for ReliefHeight<'_> {
-    fn height(&self, east: f32, north: f32) -> f32 {
-        if self.relief.grids.is_empty() {
+    /// Metres above the ground at the map center of the ground `east`
+    /// and `north` metres from it: flat where a grid is missing, like
+    /// the ground drawn there. Marks stand this high plus their own
+    /// altitude.
+    pub(super) fn height(&self, at: &Anchor, east: f32, north: f32) -> f32 {
+        if self.grids.is_empty() {
             return 0.0;
         }
-        let x = self.cx + f64::from(east) / self.tile_m;
-        let y = self.cy - f64::from(north) / self.tile_m;
+        let (x, y) = at.tile(east, north);
         let (tx, ty) = (x.floor(), y.floor());
-        let size = geo::tile_grid_size(self.z);
+        let size = geo::tile_grid_size(at.z);
         if !(tx.is_finite() && (0.0..f64::from(size)).contains(&ty)) {
             return 0.0;
         }
-        let grid = self.relief.grid((tx as i32).rem_euclid(size), ty as i32);
-        terrain::lift(grid, self.relief.pivot, [(x - tx) as f32, (y - ty) as f32])
+        let grid = self.grid((tx as i32).rem_euclid(size), ty as i32);
+        terrain::lift(grid, self.pivot, [(x - tx) as f32, (y - ty) as f32])
     }
 }
 
 /// Maps a 3D frame's screen, in braille dots, to the ground and back.
 pub struct Lens {
     cam: Camera,
-    cx: f64,
-    cy: f64,
-    z: u32,
-    tile_m: f64,
+    at: Anchor,
     relief: Arc<Relief>,
     /// Zooms of the far grids, finest first.
     far_zooms: Vec<u32>,
@@ -209,10 +196,12 @@ impl Lens {
             .map(|hi| hi - relief.pivot);
         Lens {
             cam,
-            cx: c.x,
-            cy: c.y,
-            z,
-            tile_m: tile_meters(&vp, z),
+            at: Anchor {
+                cx: c.x,
+                cy: c.y,
+                z,
+                tile_m: tile_meters(&vp, z),
+            },
             relief,
             far_zooms,
             top,
@@ -224,9 +213,8 @@ impl Lens {
     /// where the near ground ends: a near tile's, or a far tile's
     /// dropped with the earth's curve. `None` where nothing is drawn.
     fn far_height(&self, east: f32, north: f32, turned: [f32; 2]) -> Option<f32> {
-        let x = self.cx + f64::from(east) / self.tile_m;
-        let y = self.cy - f64::from(north) / self.tile_m;
-        let size = geo::tile_grid_size(self.z);
+        let (x, y) = self.at.tile(east, north);
+        let size = geo::tile_grid_size(self.at.z);
         if !(x.is_finite() && (0.0..f64::from(size)).contains(&y)) {
             return None;
         }
@@ -235,12 +223,9 @@ impl Lens {
         if let Some(g) = self.relief.grid((tx as i32).rem_euclid(size), ty as i32) {
             return Some(g.at(at(tx, ty, x, y)) - self.relief.pivot);
         }
-        let bend = Bend {
-            back: self.cam.dist * self.cam.cos_p,
-            from: self.cam.dist * self.cam.far,
-        };
+        let bend = self.cam.bend();
         for &zt in &self.far_zooms {
-            let s = f64::from(1u32 << (self.z - zt));
+            let s = f64::from(1u32 << (self.at.z - zt));
             let (x, y) = (x / s, y / s);
             let (tx, ty) = (x.floor(), y.floor());
             let wrap = (tx as i32).rem_euclid(geo::tile_grid_size(zt));
@@ -253,20 +238,10 @@ impl Lens {
     }
 
     fn with_ground<T>(&self, f: impl FnOnce(&Ground<'_>) -> T) -> T {
-        let height = ReliefHeight {
-            relief: &self.relief,
-            cx: self.cx,
-            cy: self.cy,
-            z: self.z,
-            tile_m: self.tile_m,
-        };
         f(&Ground {
             cam: &self.cam,
-            height: &height,
-            cx: self.cx,
-            cy: self.cy,
-            z: self.z,
-            tile_m: self.tile_m,
+            relief: &self.relief,
+            at: self.at,
         })
     }
 
@@ -294,23 +269,10 @@ impl Lens {
                 a * cam.cos_p - back * cam.sin_p,
             ]
         };
-        let height = ReliefHeight {
-            relief: &self.relief,
-            cx: self.cx,
-            cy: self.cy,
-            z: self.z,
-            tile_m: self.tile_m,
-        };
-        let unturn = |[x, y]: [f32; 2]| {
-            [
-                x * cam.cos_h + y * cam.sin_h,
-                -x * cam.sin_h + y * cam.cos_h,
-            ]
-        };
         let above = |d: f32| {
             let p = at(d);
-            let [east, north] = unturn([p[0], p[1]]);
-            p[2] - height.height(east, north)
+            let [east, north] = cam.unturn([p[0], p[1]]);
+            p[2] - self.relief.height(&self.at, east, north)
         };
         let (near, far) = (cam.dist * NEAR, cam.dist * cam.far);
         if near >= far || above(near) <= 0.0 {
@@ -321,7 +283,7 @@ impl Lens {
             cross(near, (1..=STEPS).map(|i| near + step * i as f32), above).or_else(|| {
                 let past = |d: f32| {
                     let p = at(d);
-                    let [east, north] = unturn([p[0], p[1]]);
+                    let [east, north] = cam.unturn([p[0], p[1]]);
                     self.far_height(east, north, [p[0], p[1]])
                         .map_or(f32::INFINITY, |h| p[2] - h)
                 };
@@ -343,14 +305,13 @@ impl Lens {
                 cross(from, steps, past)
             })?;
         let p = at(hit);
-        let [east, north] = unturn([p[0], p[1]]);
-        let tx = self.cx + f64::from(east) / self.tile_m;
-        let ty = self.cy - f64::from(north) / self.tile_m;
-        let grid = f64::from(geo::tile_grid_size(self.z));
+        let [east, north] = cam.unturn([p[0], p[1]]);
+        let (tx, ty) = self.at.tile(east, north);
+        let grid = f64::from(geo::tile_grid_size(self.at.z));
         if !(0.0..grid).contains(&ty) {
             return None;
         }
-        let ll = geo::tile2ll(tx.rem_euclid(grid), ty, self.z);
+        let ll = geo::tile2ll(tx.rem_euclid(grid), ty, self.at.z);
         Some(ll)
     }
 }
@@ -525,7 +486,7 @@ mod tests {
         let view = View3d { heading, pitch };
         let probe = lens(heading, pitch, zoom, flat());
         let mut cam = probe.cam;
-        let (cx, cy, z, tile_m) = (probe.cx, probe.cy, probe.z, probe.tile_m);
+        let Anchor { cx, cy, z, tile_m } = probe.at;
         (cam.zlo, cam.zhi) = (-4500.0, 4500.0);
         cam.far = Camera::new(
             &Viewport {
@@ -571,12 +532,9 @@ mod tests {
     /// Where a point on the ground found by `ground` shows on screen,
     /// near or far.
     fn back(l: &Lens, ll: LonLat) -> Option<(f32, f32)> {
-        let t = geo::ll2tile(ll.lon, ll.lat, l.z);
-        let grid = f64::from(geo::tile_grid_size(l.z));
-        let east = (geo::shortest_modular_dx(t.x - l.cx, grid) * l.tile_m) as f32;
-        let north = ((l.cy - t.y) * l.tile_m) as f32;
+        let [east, north] = l.at.place(ll, None)?.map(|m| m as f32);
         let [x, y] = l.cam.turn(east, north);
-        let near = l.with_ground(|g| g.height.height(east, north));
+        let near = l.relief.height(&l.at, east, north);
         if l.cam.depth(y, near) <= l.cam.dist * l.cam.far {
             return l.screen(ll, 0.0);
         }
