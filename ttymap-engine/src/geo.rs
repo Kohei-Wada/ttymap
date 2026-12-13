@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 
 /// Maximum latitude for Web Mercator projection.
 pub const MAX_LAT: f64 = 85.051_129_0;
-/// Earth radius in metres (WGS84 mean), for great-circle distances.
-pub const EARTH_RADIUS_M: f64 = 6_371_000.0;
 /// Equator length in metres of the Web Mercator sphere (WGS84
 /// equatorial radius 6378137 m): the ground one zoom-0 tile spans.
 pub const EARTH_CIRCUMFERENCE_M: f64 = 40_075_016.685_578_5;
@@ -324,65 +322,6 @@ pub fn tile_size_at_zoom(zoom: f64) -> f64 {
 /// Size of a zoom-`z` tile drawn at fractional `zoom`.
 pub fn tile_size_at(zoom: f64, z: u32) -> f64 {
     TILE_SIZE * (zoom - f64::from(z)).exp2()
-}
-
-/// Format a distance in metres as a human-readable string.
-/// Values below 1000 m are shown as "Xm"; values >= 1000 m are shown as "X.Xkm".
-pub fn format_distance(meters: f64) -> String {
-    if meters < 1000.0 {
-        format!("{}m", meters.round() as i64)
-    } else {
-        let km = meters / 1000.0;
-        // One decimal place, trim trailing ".0"
-        let s = format!("{:.1}km", km);
-        s
-    }
-}
-
-/// Calculate scale bar info: how many screen chars represent a nice round distance.
-/// Returns (label, char_width).
-pub fn scale_bar(lat: f64, zoom: f64, screen_width: u16) -> (String, u16) {
-    // Metres per pixel at this latitude and zoom.
-    // At zoom 0, one tile (256px) covers the full equator circumference.
-    // At higher zooms, each tile covers 1/2^z of that.
-    let meters_per_pixel =
-        EARTH_CIRCUMFERENCE_M * lat.to_radians().cos() / (TILE_SIZE * zoom.exp2());
-    // Each terminal cell = 2 braille pixels wide
-    let meters_per_cell = meters_per_pixel * 2.0;
-
-    // Pick a nice round distance that fits in ~1/5 of the screen
-    let target_cells = (screen_width as f64 / 5.0).max(4.0);
-    let target_meters = target_cells * meters_per_cell;
-
-    // Round to a nice number
-    let nice_distances = [
-        50.0,
-        100.0,
-        200.0,
-        500.0,
-        1_000.0,
-        2_000.0,
-        5_000.0,
-        10_000.0,
-        20_000.0,
-        50_000.0,
-        100_000.0,
-        200_000.0,
-        500_000.0,
-        1_000_000.0,
-        2_000_000.0,
-        5_000_000.0,
-    ];
-    let distance = nice_distances
-        .iter()
-        .copied()
-        .min_by_key(|d| ((d - target_meters).abs() * 1000.0) as i64)
-        .unwrap_or(1000.0);
-
-    let cells = (distance / meters_per_cell).round() as u16;
-    let cells = cells.clamp(2, screen_width / 3);
-
-    (format_distance(distance), cells)
 }
 
 // ---------------------------------------------------------------------------
@@ -778,69 +717,6 @@ mod tests {
         // zoom = 15 → base_zoom clamps to 14, scale = 2^1 = 2
         let expected = 256.0 * 2f64.powf(1.0);
         assert!((tile_size_at_zoom(15.0) - expected).abs() < EPS);
-    }
-
-    // --- format_distance -----------------------------------------------------
-
-    #[test]
-    fn format_distance_metres() {
-        assert_eq!(format_distance(500.0), "500m");
-        assert_eq!(format_distance(0.0), "0m");
-        assert_eq!(format_distance(999.4), "999m");
-    }
-
-    #[test]
-    fn format_distance_kilometres() {
-        assert_eq!(format_distance(1000.0), "1.0km");
-        assert_eq!(format_distance(1500.0), "1.5km");
-        assert_eq!(format_distance(10_000.0), "10.0km");
-    }
-
-    #[test]
-    fn format_distance_boundary() {
-        // 999.5 rounds to 1000 → still < 1000 check uses the raw value.
-        assert_eq!(format_distance(999.0), "999m");
-        assert_eq!(format_distance(1000.0), "1.0km");
-    }
-
-    // --- scale_bar ------------------------------------------------------------
-
-    #[test]
-    fn scale_bar_returns_nice_distance() {
-        let (label, width) = scale_bar(0.0, 10.0, 80);
-        // Should return a recognizable distance label
-        assert!(
-            label.ends_with('m') || label.ends_with("km"),
-            "label={label}"
-        );
-        assert!(width >= 2, "width={width}");
-    }
-
-    #[test]
-    fn scale_bar_higher_zoom_smaller_distance() {
-        let (_, w_low) = scale_bar(35.0, 5.0, 80);
-        let (_, w_high) = scale_bar(35.0, 12.0, 80);
-        // At higher zoom, the same screen width covers less distance,
-        // so the bar width for a smaller nice distance should still be reasonable
-        assert!(w_low >= 2);
-        assert!(w_high >= 2);
-    }
-
-    #[test]
-    fn scale_bar_width_clamped() {
-        let (_, width) = scale_bar(0.0, 1.0, 30);
-        // Width should not exceed 1/3 of screen
-        assert!(width <= 10, "width={width}");
-    }
-
-    #[test]
-    fn scale_bar_equator_vs_pole() {
-        // At high latitude, metres per pixel is smaller → different scale
-        let (label_eq, _) = scale_bar(0.0, 8.0, 80);
-        let (label_hi, _) = scale_bar(70.0, 8.0, 80);
-        // Both should produce valid labels
-        assert!(label_eq.ends_with('m') || label_eq.ends_with("km"));
-        assert!(label_hi.ends_with('m') || label_hi.ends_with("km"));
     }
 
     // --- tile_distance_sq ----------------------------------------------------
