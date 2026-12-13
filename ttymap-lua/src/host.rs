@@ -48,7 +48,7 @@ pub struct LuaHostShared {
     /// it never crosses threads (single main-thread accessor) but
     /// uses `Mutex` for shape-uniformity with the other shared
     /// fields and to keep `LuaHostShared` Sync.
-    pub current_frame: Mutex<Option<MapFrame>>,
+    pub current_frame: Mutex<Option<Arc<MapFrame>>>,
     /// Name and keys of the focused window, for `ttymap.api.window.focused()`.
     pub focused_window: Mutex<FocusedWindow>,
     /// Whether the open windows are hidden, for a card's `handle:show()`.
