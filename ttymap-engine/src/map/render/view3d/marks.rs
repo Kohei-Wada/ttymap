@@ -34,7 +34,7 @@ impl Ground<'_> {
     /// or `None` behind the camera or past the far end.
     fn screen(&self, east: f32, north: f32, up: f32) -> Option<(f32, f32)> {
         let [x, y] = self.cam.turn(east, north);
-        let (sx, sy, _) = self.cam.project(x, y, up, self.cam.far)?;
+        let (sx, sy, _) = self.cam.project(x, y, up, self.cam.near_end)?;
         Some((sx, sy))
     }
 
@@ -66,7 +66,7 @@ impl Ground<'_> {
         // Each bound keeps where `va + (vb - va) * t >= 0`.
         for (va, vb) in [
             (da - cam.dist * NEAR, db - cam.dist * NEAR),
-            (cam.dist * cam.far - da, cam.dist * cam.far - db),
+            (cam.dist * cam.near_end - da, cam.dist * cam.near_end - db),
             (da * side - ax, db * side - bx),
             (da * side + ax, db * side + bx),
         ] {
@@ -176,7 +176,7 @@ mod tests {
         let c = geo::ll2tile(CENTER.lon, CENTER.lat, z);
         f(&Ground {
             cam: &cam,
-            relief: &Relief::new(W, H, cam.far, 0.0),
+            relief: &Relief::new(W, H, cam.near_end, 0.0),
             at: Anchor {
                 cx: c.x,
                 cy: c.y,

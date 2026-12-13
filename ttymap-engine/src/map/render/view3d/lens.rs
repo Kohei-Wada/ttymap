@@ -31,7 +31,7 @@ pub struct Relief {
     pub(super) width: usize,
     pub(super) height: usize,
     /// Where the near ground ends, in camera distances.
-    pub(super) far: f32,
+    pub(super) near_end: f32,
     /// Elevation the camera turns around.
     pub(super) pivot: f32,
     /// Grids of the near tiles at the frame's tile zoom, by wrapped
@@ -89,12 +89,12 @@ impl<'de> Deserialize<'de> for Metres {
 
 impl Relief {
     /// Flat ground under a frame `width` by `height` dots whose near
-    /// ground ends `far` camera distances away.
-    pub fn new(width: usize, height: usize, far: f32, pivot: f32) -> Self {
+    /// ground ends `near_end` camera distances away.
+    pub fn new(width: usize, height: usize, near_end: f32, pivot: f32) -> Self {
         Relief {
             width,
             height,
-            far,
+            near_end,
             pivot,
             grids: Vec::new(),
             far_grids: Vec::new(),
@@ -180,7 +180,7 @@ impl Lens {
         };
         let z = tile_zoom(zoom, width);
         let mut cam = Camera::new(&vp, view, width, height, z);
-        cam.far = relief.far;
+        cam.near_end = relief.near_end;
         let c = geo::ll2tile(center.lon, center.lat, z);
         let mut far_zooms: Vec<u32> = relief
             .far_grids
@@ -278,7 +278,7 @@ impl Lens {
             let [east, north] = cam.unturn([p[0], p[1]]);
             p[2] - self.relief.height(&self.at, east, north)
         };
-        let (near, far) = (cam.dist * NEAR, cam.dist * cam.far);
+        let (near, far) = (cam.dist * NEAR, cam.dist * cam.near_end);
         if near >= far || above(near) <= 0.0 {
             return None;
         }
@@ -492,7 +492,7 @@ mod tests {
         let mut cam = probe.cam;
         let Anchor { cx, cy, z, tile_m } = probe.at;
         (cam.zlo, cam.zhi) = (-4500.0, 4500.0);
-        cam.far = Camera::new(
+        cam.near_end = Camera::new(
             &Viewport {
                 center: CENTER,
                 zoom,
@@ -506,12 +506,12 @@ mod tests {
             H,
             z,
         )
-        .far;
+        .near_end;
         let tiles = super::super::camera::sight(&cam, cx, cy, z, tile_m, Some(HORIZON_M));
         if let Some(seam) = tiles.seam {
-            cam.far = cam.far.min((seam / cam.dist).max(1.5));
+            cam.near_end = cam.near_end.min((seam / cam.dist).max(1.5));
         }
-        let mut r = Relief::new(W, H, cam.far, 300.0);
+        let mut r = Relief::new(W, H, cam.near_end, 300.0);
         let grid = geo::tile_grid_size(z);
         for (tx, ty, _) in &tiles.near {
             let g = Grid::from_fn(|[u, v]| {
@@ -539,7 +539,7 @@ mod tests {
         let [east, north] = l.at.place(ll, None)?.map(|m| m as f32);
         let [x, y] = l.cam.turn(east, north);
         let near = l.relief.height(&l.at, east, north);
-        if l.cam.depth(y, near) <= l.cam.dist * l.cam.far {
+        if l.cam.depth(y, near) <= l.cam.dist * l.cam.near_end {
             return l.screen(ll, 0.0);
         }
         let z = l.far_height(east, north, [x, y])?;

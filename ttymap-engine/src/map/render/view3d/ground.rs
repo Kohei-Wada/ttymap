@@ -28,7 +28,7 @@ impl View3dRenderer {
         }
         let mut shores = std::mem::take(&mut self.shores);
         for &(p, q, color) in &shores {
-            let Some((a, b)) = terrain::reach(cam, p, q, cam.far) else {
+            let Some((a, b)) = terrain::reach(cam, p, q, cam.near_end) else {
                 continue;
             };
             if bands.terrain {
@@ -64,7 +64,7 @@ impl View3dRenderer {
             if lift.is_some() && g.what != Ground::Water {
                 continue;
             }
-            if !place.sees(cam, g.bounds, 0.0, cam.far) {
+            if !place.sees(cam, g.bounds, 0.0, cam.near_end) {
                 continue;
             }
             if g.what == Ground::Water {

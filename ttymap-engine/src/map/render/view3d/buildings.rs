@@ -76,12 +76,16 @@ impl View3dRenderer {
                 left -= 1;
                 let base = bands.band(&m.grid).z([x, y], [gx, gy]);
                 let tint = Fog::tint(t);
-                self.draw_building(cam, b, m.place, colors, base, Some(&|c| mix(c, sky, tint)));
+                self.draw_building(cam, b, m.place, colors, base, Some((sky, tint)));
             }
         }
         log::debug!("mid band: {} buildings", MID_BUILDINGS - left);
     }
 
+    /// One building standing `lz` metres up. A building of the mid band
+    /// (`mid`: the sky's color and how far the fog turns it toward it)
+    /// stands past the near range and is paled by the fog instead of
+    /// thinned out with depth.
     fn draw_building(
         &mut self,
         cam: &Camera,
@@ -89,11 +93,15 @@ impl View3dRenderer {
         place: Placement,
         colors: &Colors,
         lz: f32,
-        haze: Option<&dyn Fn(u8) -> u8>,
+        mid: Option<(u8, f32)>,
     ) {
         let (b_top, b_base) = (b.top + lz, b.base + lz);
-        let far = if haze.is_some() { f32::MAX } else { cam.far };
-        if !place.sees(cam, b.bounds, b.top, far) {
+        let end = if mid.is_some() {
+            f32::MAX
+        } else {
+            cam.near_end
+        };
+        if !place.sees(cam, b.bounds, b.top, end) {
             return;
         }
         // A top this close would project mirrored or blow up.
@@ -138,14 +146,13 @@ impl View3dRenderer {
 
         let [_, cy] = place.ground(cam, [b.bounds.x, b.bounds.y]);
         let depth = cam.depth(cy, 0.0) / cam.dist;
-        let fade = match haze {
-            // The fog pales them instead.
+        let fade = match mid {
             Some(_) => 0.5,
             None => ((depth - FADE_FROM) / (FADE_TO - FADE_FROM)).clamp(0.0, 1.0),
         };
         let mut look = look(b, colors, depth, fade, x1 - x0, rise, self.heights);
-        if let Some(haze) = haze {
-            look = look.tinted(haze);
+        if let Some((sky, tint)) = mid {
+            look = look.tinted(|c| mix(c, sky, tint));
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -287,7 +294,7 @@ mod tests {
         r.layers.reset(width, height);
         r.heights = true;
         assert!(
-            place.sees(&cam, b.bounds, b.top, cam.far),
+            place.sees(&cam, b.bounds, b.top, cam.near_end),
             "culled before the guard"
         );
         r.draw_building(
