@@ -492,7 +492,8 @@ overlays for redraws that bring none (a tile arriving, a theme change).
 ## Live host-state read-back
 
 `ttymap.map:camera()` reads a
-shared `Arc<Mutex<Viewport>>` cell. The host refreshes it through
+shared `Arc<Mutex<ViewMirror>>` cell (the viewport, and whether 3D is
+on and not easing out). The host refreshes it through
 `LuaHandle::sync_view` in `App::request_map_redraw`, so every view
 change (and every 3D camera step) is mirrored before the frame showing
 it is requested. That means the values are correct in **every**
