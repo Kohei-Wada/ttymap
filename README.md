@@ -34,7 +34,7 @@ Tokyo zoomed in with the wiki panel open:
 
 - **Map core** — MVT decoding, Mercator projection, Braille rendering at 2×4 sub-pixels per cell, ANSI 256-color, per-feature spatial indexing (R-tree). The original `mapscii`-style terminal viewer is here as one component.
 - **Vim-style navigation** — `hjkl` pan, `b`/`w` fast pan, `C-u`/`C-d` half-screen pan, `a`/`z` zoom, `gg` world view, `0` reset, mouse drag + scroll.
-- **3D view** — `3` tilts the map into a 3D view with buildings at their heights; `<`/`>` turn it, `(`/`)` tilt it, or drag with the right mouse button (Ctrl + left drag) to do both.
+- **Turn and tilt** — `<`/`>` turn the map, flat or 3D, and `n` turns it back to north up. `3` tilts it into a 3D view with buildings at their heights and terrain out to the horizon; `(`/`)` tilt it. A right drag (Ctrl + left drag) turns, and in 3D also tilts.
 - **Command palette** — `:` for actions, `/` for Nominatim location search.
 - **Floating windows** — plugin windows sit over the map at the left, right or center, where [`init.lua`](docs/configuration.md#windows) says; `\` hides them.
 - **Lua plugin runtime** — every in-tree feature is a Lua script under `runtime/lua/plugin/` or `plugins/lua/plugin/`; user plugins go in `~/.config/ttymap/lua/plugin/` (Neovim-style stem-dedup).
@@ -66,7 +66,8 @@ Prebuilt binaries, packaging, platform support and troubleshooting: [docs/instal
 | `h` `j` `k` `l` / `b` `w` / `C-u` `C-d` | Pan / fast pan / half-screen pan |
 | `a` / `z` | Zoom in / out |
 | `gg` / `0` | World view / back to the start position |
-| `3` | 3D view; `<` `>` turn, `(` `)` tilt |
+| `<` `>` / `n` | Turn the map / back to north up |
+| `3` | 3D view; `(` `)` tilt |
 | `:` / `/` | Command palette / location search |
 | `?` | Help with every key |
 | `q` | Quit |
@@ -77,7 +78,7 @@ The full key list, CLI flags, headless `ttymap snap` and external control: [docs
 
 - **[docs/install.md](docs/install.md)** — install options, packaging, platform support, troubleshooting.
 - **[docs/usage.md](docs/usage.md)** — CLI, keys, headless snapshot, proxy, external control socket.
-- **[docs/plugins.md](docs/plugins.md)** — the 22 bundled plugins.
+- **[docs/plugins.md](docs/plugins.md)** — the 23 bundled plugins.
 - **[docs/configuration.md](docs/configuration.md)** — `init.lua` reference, runtime path resolution, file locations.
 - **[docs/lua-architecture.md](docs/lua-architecture.md)** — plugin authoring guide: `ttymap.api.*` surface, shared libraries (`ttymap.fmt` / `.window` / `.animation` / `.director` / `.location` / `.geo`), [scriptable scenes](docs/lua-architecture.md#scriptable-scenes), plugin shapes, dispatcher semantics.
 - **[docs/architecture.md](docs/architecture.md)** — system layout, threads, message + render flow, focus model, concurrency.
