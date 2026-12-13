@@ -7,11 +7,11 @@
 
 > ⚠️ **Work in progress.** Stable enough to use daily, but APIs (CLI flags, Lua surface, config schema) may change without notice during the WIP phase.
 
-https://github.com/user-attachments/assets/63c6415f-9d3e-4d0c-957c-92ca5f326e43
+https://github.com/user-attachments/assets/92e9470f-df3a-4659-81f1-310ac50f619b
 
 3D view: Shinjuku, then Tokyo Skytree (`vhs vhs/3d.tape`):
 
-https://github.com/user-attachments/assets/4846d819-1531-4e62-bfbd-e3d9c6a34fd9
+https://github.com/user-attachments/assets/b7155591-7310-4c14-ade1-88263e16f283
 
 <details>
 <summary>Screenshots</summary>
