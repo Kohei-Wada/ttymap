@@ -294,7 +294,8 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 (`make_map_table` in `ttymap-lua/src/api/map.rs`) over the host-side
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
 `polyline`, `arc` (great-circle line between two coords), `camera`,
-`area_width`, `area_height`, `cursor`, `project`, `credits` (credit for data the frame
+`area_width`, `area_height`, `cursor`, `cursor_cell`, `project`,
+`unproject` (below), `credits` (credit for data the frame
 draws besides the map tiles, today the 3D terrain's elevation, or nil;
 the bundled `attribution` plugin appends it), `bottom_left_cols` (the
 width of the widest `bottom-left` text drawn on the last row so far this
@@ -329,11 +330,32 @@ front of buildings, and dropped behind the camera or off screen. The
 engine draws them into the next frame, so points and labels there have
 the one-frame delay polylines always have. On a turned flat map,
 points, labels and lines go where the ground turned to; label text
-stays upright. `cursor` and `project` follow the turn; they return nil
-over a 3D frame. `text_anchored` draws as on the flat map, upright in
+stays upright. `text_anchored` draws as on the flat map, upright in
 its corner. Colors are `"body"`, `"accent"` (the default),
 `"accent_alt"`, `"muted"`, `"road"`, `"north"` (the compass needle), any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`) or an xterm-256 index; window lines take the same names. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
 happens here.**
+
+Screen positions and the ground, flat or 3D, turned or not; cells are
+absolute terminal cells, as the mouse reports them:
+
+```lua
+local col, row = map:project(lon, lat, { alt = 1000 })  -- where `point` draws it
+local lon, lat = map:unproject(col, row)                 -- the ground under a cell
+local lon, lat = map:cursor()                            -- the ground under the mouse
+local col, row = map:cursor_cell()                       -- the mouse's cell
+```
+
+Each returns two nils when it has no answer: off the map area; in 3D
+also behind the camera, for the sky, and past where the near ground ends
+(where marks are not drawn either). `project` takes the same `opts.alt`
+as `point`, ignored on the flat map, and goes where the 3D view draws
+the mark, on the terrain. `unproject` and `cursor` read the ground at
+the cell's center: the first terrain the line of sight meets, buildings
+left out. To hit-test marks against the mouse, compare
+`map:project(...)` with `map:cursor_cell()`, which also works over the
+sky where a plane at altitude may be drawn. They read the frame on
+screen, and cost a few microseconds a call in 3D (see
+[3d-view.md](3d-view.md#screen-and-ground)).
 
 ### Camera
 

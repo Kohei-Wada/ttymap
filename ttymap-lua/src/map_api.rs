@@ -26,6 +26,7 @@ use ttymap_engine::geo::{LonLat, MapProjection};
 use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
+use ttymap_engine::map::render::view3d::Lens;
 use ttymap_tui::compositor::window::cover;
 use ttymap_tui::theme::{StyleKind, UiTheme};
 
@@ -58,9 +59,10 @@ pub fn draw_front(texts: &[FrontText], buf: &mut Buffer, map_area: Rect, theme: 
 pub struct MapApi<'a> {
     buf: &'a mut Buffer,
     map_area: Rect,
-    /// `None` over a 3D frame: it has no flat projection, so world
-    /// positions map to no cell.
+    /// The flat map's projection; `None` over a 3D frame.
     proj: Option<MapProjection>,
+    /// The 3D frame's screen to the ground and back; `None` when flat.
+    lens: Option<Lens>,
     theme: &'a UiTheme,
     /// Centre of the rendered frame this API draws over. Distinct
     /// from `App`'s current `MapState::center` because the frame is
@@ -122,10 +124,15 @@ impl<'a> MapApi<'a> {
             MapProjection::new(frame.center, frame.zoom, frame.cols, frame.rows)
                 .with_heading(frame.heading)
         });
+        let lens = frame
+            .view3d
+            .zip(frame.relief.clone())
+            .map(|(view, relief)| Lens::new(frame.center, frame.zoom, view, relief));
         Self {
             buf,
             map_area,
             proj,
+            lens,
             theme,
             frame_center: frame.center,
             frame_zoom: frame.zoom,
@@ -154,6 +161,7 @@ impl<'a> MapApi<'a> {
             buf,
             map_area,
             proj: None,
+            lens: None,
             theme,
             frame_center: LonLat { lon: 0.0, lat: 0.0 },
             frame_zoom: 0.0,
@@ -191,11 +199,19 @@ impl<'a> MapApi<'a> {
     }
 
     /// Mouse cursor projected to world coordinates, or `None` when
-    /// the cursor is outside the map area or no mouse event has
-    /// arrived yet. Convenience over [`cursor_ll`](Self::cursor_ll)
-    /// — the cursor is already known to the API.
+    /// the cursor is outside the map area, over the 3D view's sky, or
+    /// no mouse event has arrived yet. Convenience over
+    /// [`cursor_ll`](Self::cursor_ll) — the cursor is already known to
+    /// the API.
     pub fn cursor(&self) -> Option<LonLat> {
         self.cursor_ll(self.cursor?)
+    }
+
+    /// The absolute terminal cell of the mouse cursor, or `None` when it
+    /// is outside the map area or no mouse event has arrived yet.
+    pub fn cursor_cell(&self) -> Option<(u16, u16)> {
+        let cursor = self.cursor?;
+        self.local(cursor).map(|_| cursor)
     }
 
     /// Width of the visible map area in terminal cells. Useful for
@@ -446,32 +462,42 @@ impl<'a> MapApi<'a> {
         }
     }
 
-    /// Project an absolute terminal cursor position (as surfaced via
-    /// [`Context::cursor`](ttymap_tui::compositor::Context::cursor)) into
-    /// world coordinates. Returns `None` when the cursor is outside
-    /// the visible map area.
-    #[allow(dead_code)] // plugin-author API; in-tree consumer (info plugin) lands later
-    pub fn cursor_ll(&self, cursor: (u16, u16)) -> Option<LonLat> {
-        let proj = self.proj.as_ref()?;
-        let (cx, cy) = cursor;
-        if cx < self.map_area.x || cy < self.map_area.y {
-            return None;
+    /// The ground at the center of an absolute terminal cell (a mouse
+    /// position, as [`Context::cursor`](ttymap_tui::compositor::Context::cursor)
+    /// surfaces it). `None` when the cell is outside the visible map
+    /// area; in 3D also over the sky and past where the near ground
+    /// ends, where plugin marks are not drawn either.
+    pub fn cursor_ll(&self, cell: (u16, u16)) -> Option<LonLat> {
+        let (col, row) = self.local(cell)?;
+        if let Some(lens) = &self.lens {
+            return lens.ground(f32::from(col) * 2.0 + 1.0, f32::from(row) * 4.0 + 2.0);
         }
-        let local_col = cx - self.map_area.x;
-        let local_row = cy - self.map_area.y;
-        if local_col >= self.map_area.width || local_row >= self.map_area.height {
-            return None;
-        }
-        proj.cell_to_ll(local_col, local_row)
+        self.proj.as_ref()?.cell_to_ll(col, row)
     }
 
-    /// Project a world coordinate to the absolute terminal cell it
-    /// draws at, or `None` if it falls outside the visible map area or
-    /// the frame is 3D.
+    /// The absolute terminal cell a point `alt` metres above the ground
+    /// draws at, as `point` draws it there, or `None` when it falls
+    /// outside the visible map area; in 3D also behind the camera and
+    /// past where the near ground ends. The flat map ignores `alt`.
     /// Plugin-facing: lets a plugin hit-test the mouse cursor against
     /// its own markers in screen space (e.g. hover-to-select).
-    pub fn project(&self, ll: LonLat) -> Option<(u16, u16)> {
-        self.cell_for(ll)
+    pub fn project(&self, ll: LonLat, alt: f32) -> Option<(u16, u16)> {
+        let Some(lens) = &self.lens else {
+            return self.cell_for(ll);
+        };
+        let (x, y) = lens.screen(ll, alt)?;
+        let (col, row) = ((x / 2.0) as u16, (y / 4.0) as u16);
+        if col >= self.map_area.width || row >= self.map_area.height {
+            return None;
+        }
+        Some((self.map_area.x + col, self.map_area.y + row))
+    }
+
+    /// An absolute terminal cell relative to the map area, if inside it.
+    fn local(&self, (x, y): (u16, u16)) -> Option<(u16, u16)> {
+        let col = x.checked_sub(self.map_area.x)?;
+        let row = y.checked_sub(self.map_area.y)?;
+        (col < self.map_area.width && row < self.map_area.height).then_some((col, row))
     }
 
     // ── Internal: project + clip in one place ───────────────────────
@@ -549,6 +575,7 @@ mod tests {
             zoom: 1.0,
             heading: 0.0,
             view3d: None,
+            relief: None,
             credits: None,
         };
         let theme = UiTheme::from_palette(&DARK);
@@ -834,7 +861,11 @@ mod tests {
             for col in area.x..area.right() {
                 for row in area.y..area.bottom() {
                     let ll = api.cursor_ll((col, row)).expect("on the map");
-                    assert_eq!(api.project(ll), Some((col, row)), "{heading} {col},{row}");
+                    assert_eq!(
+                        api.project(ll, 0.0),
+                        Some((col, row)),
+                        "{heading} {col},{row}"
+                    );
                 }
             }
             let (s, c) = heading.to_radians().sin_cos();
@@ -842,11 +873,57 @@ mod tests {
                 lon: frame.center.lon + 0.01 * s / frame.center.lat.to_radians().cos(),
                 lat: frame.center.lat + 0.01 * c,
             };
-            let (col, row) = api.project(ahead).expect("on screen");
+            let (col, row) = api.project(ahead, 500.0).expect("on screen");
             assert!(
                 (i32::from(col) - 35).abs() <= 1 && row < 13,
                 "{heading}: {col},{row}"
             );
+        }
+    }
+
+    /// Over a 3D frame, every cell with ground under it maps back to
+    /// itself, the sky has none, and altitude raises a point.
+    #[test]
+    fn project_and_cursor_follow_the_3d_camera() {
+        let (_, area, mut frame, theme) = fixture(100, 30);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 110, 35));
+        let area = Rect::new(4, 2, area.width, area.height);
+        frame.center = LonLat {
+            lon: 139.76,
+            lat: 35.68,
+        };
+        frame.zoom = 15.0;
+        frame.relief = Some(std::sync::Arc::new(
+            ttymap_engine::map::render::view3d::Relief::new(200, 120, 3.0, 0.0),
+        ));
+        for (heading, pitch) in [(0.0, 35.0), (75.0, 14.0), (210.0, 60.0)] {
+            frame.view3d = Some(View3d { heading, pitch });
+            let mut sink = Overlays::default();
+            let api = MapApi::new(&mut buf, area, &frame, &theme, Some((3, 2)), &mut sink);
+            assert_eq!(api.cursor_cell(), None, "left of the map");
+            let mut ground = 0;
+            for col in area.x..area.right() {
+                for row in area.y..area.bottom() {
+                    let Some(ll) = api.cursor_ll((col, row)) else {
+                        continue;
+                    };
+                    ground += 1;
+                    assert_eq!(
+                        api.project(ll, 0.0),
+                        Some((col, row)),
+                        "{heading} {col},{row}"
+                    );
+                }
+            }
+            assert!(ground > 1000, "{heading}: {ground}");
+            if pitch < 20.0 {
+                assert_eq!(api.cursor_ll((area.x + 50, area.y)), None, "sky");
+            }
+            let (col, row) = api.project(frame.center, 0.0).expect("center");
+            assert_eq!(col, area.x + 50);
+            let (high_col, high_row) = api.project(frame.center, 300.0).expect("raised");
+            assert_eq!(high_col, col);
+            assert!(high_row < row, "{heading}: {high_row} vs {row}");
         }
     }
 
@@ -861,8 +938,9 @@ mod tests {
         let center = LonLat { lon: 0.0, lat: 0.0 };
         {
             let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((10, 2)), &mut sink);
-            assert_eq!(api.project(center), None);
+            assert_eq!(api.project(center, 0.0), None, "no relief, no lens");
             assert_eq!(api.cursor(), None);
+            assert_eq!(api.cursor_cell(), Some((10, 2)));
             api.point(center, 0.0, 'X', Color::Indexed(9));
             api.label(center, 250.0, "AB", Color::Indexed(10));
             let line = vec![center, LonLat { lon: 1.0, lat: 1.0 }];

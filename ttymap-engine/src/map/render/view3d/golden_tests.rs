@@ -684,3 +684,65 @@ fn plugin_marks_stand_on_the_terrain() {
     let (flat, on_hill) = (row(None), row(Some(&hill)));
     assert!(on_hill + 2 < flat, "{on_hill} vs {flat}");
 }
+
+#[test]
+fn the_lens_finds_marks_where_they_are_drawn() {
+    let peak = cone(&SHINJUKU, 900.0, 0.5, 0.6);
+    let spots: Vec<(LonLat, f32)> = (0..6)
+        .flat_map(|i| {
+            let at = LonLat {
+                lon: SHINJUKU.center.lon - 0.004 + 0.0016 * f64::from(i),
+                lat: SHINJUKU.center.lat + 0.001 * f64::from(i),
+            };
+            [(at, 0.0), (at, 400.0)]
+        })
+        .collect();
+    let mut seen_drawn = 0;
+    for (heading, pitch) in [(0.0, 35.0), (120.0, 50.0), (250.0, 70.0)] {
+        for ground in [None, Some(&peak as &dyn Fn(f64, f64) -> f32)] {
+            for (n, &(at, alt)) in spots.iter().enumerate() {
+                let overlays = Overlays {
+                    lines: Vec::new(),
+                    marks: vec![UserMark {
+                        at,
+                        alt,
+                        text: "X".to_string(),
+                        color: 201,
+                        skip: 0,
+                    }],
+                };
+                let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+                let f = frame_on(&SHINJUKU, heading, pitch, styler, ground, &overlays);
+                let drawn = f
+                    .cells
+                    .iter()
+                    .position(|c| c.ch == 'X' && c.fg == 201)
+                    .map(|i| (i % COLS, i / COLS));
+                let lens = super::Lens::new(
+                    f.center,
+                    f.zoom,
+                    f.view3d.expect("3d"),
+                    f.relief.clone().expect("relief"),
+                );
+                let seen = lens
+                    .screen(at, alt)
+                    .map(|(x, y)| ((x / 2.0) as usize, (y / 4.0) as usize));
+                assert_eq!(seen, drawn, "{heading} {pitch} mark {n}");
+                seen_drawn += usize::from(drawn.is_some());
+                if alt == 0.0
+                    && let Some((col, row)) = seen
+                {
+                    let x = col as f32 * 2.0 + 1.0;
+                    let y = row as f32 * 4.0 + 2.0;
+                    let ll = lens.ground(x, y).expect("ground under a mark");
+                    let back = lens.screen(ll, 0.0).expect("on screen");
+                    assert_eq!(
+                        ((back.0 / 2.0) as usize, (back.1 / 4.0) as usize),
+                        (col, row)
+                    );
+                }
+            }
+        }
+    }
+    assert!(seen_drawn > 15, "{seen_drawn}");
+}

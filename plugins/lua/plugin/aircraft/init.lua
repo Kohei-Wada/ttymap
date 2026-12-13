@@ -54,6 +54,13 @@ local function fly_to_selected()
     end
 end
 
+-- Where a plane's marker stands: its altitude above the ground, which
+-- only the 3D view draws.
+local function marker_opts(a)
+    local alt = (not a.on_ground and type(a.alt) == "number") and a.alt or 0
+    return { alt = alt }
+end
+
 -- Per-frame work: drain the in-flight fetch, schedule the next one,
 -- and paint markers. Subscribed only while the panel is open — when
 -- the panel closes the on_tick handle is `:remove()`d so this
@@ -125,35 +132,32 @@ local function on_tick(map)
     -- marker, select that aircraft. Gated on cursor *movement* so
     -- keyboard selection (C-n/C-p) still works while the mouse is
     -- parked; leaves the selection untouched when the cursor is over
-    -- empty space.
-    local clon, clat = map:cursor()
-    if clon then
-        local ccol, crow = map:project(clon, clat)
-        if ccol and (ccol ~= state.cur_col or crow ~= state.cur_row) then
-            state.cur_col, state.cur_row = ccol, crow
-            local best, best_d = nil, 3   -- chebyshev distance < 3 ⇒ within 2 cells
-            for i, a in ipairs(state.aircraft) do
-                local acol, arow = map:project(a.lon, a.lat)
-                if acol then
-                    local d = math.max(math.abs(acol - ccol), math.abs(arow - crow))
-                    if d < best_d then best, best_d = i, d end
-                end
+    -- empty space. Markers are matched where they are drawn, so in 3D
+    -- a plane at altitude is found up in the sky.
+    local ccol, crow = map:cursor_cell()
+    if ccol and (ccol ~= state.cur_col or crow ~= state.cur_row) then
+        state.cur_col, state.cur_row = ccol, crow
+        local best, best_d = nil, 3   -- chebyshev distance < 3 ⇒ within 2 cells
+        for i, a in ipairs(state.aircraft) do
+            local acol, arow = map:project(a.lon, a.lat, marker_opts(a))
+            if acol then
+                local d = math.max(math.abs(acol - ccol), math.abs(arow - crow))
+                if d < best_d then best, best_d = i, d end
             end
-            -- Hover only *highlights* (and pins the selection across
-            -- refreshes); it deliberately does NOT move the map —
-            -- flying on every mouse twitch is disorienting. Keyboard
-            -- nav / Enter still centre the view.
-            if best and best ~= state.selected then
-                state.selected = best
-                state.selected_icao = state.aircraft[best].icao
-            end
+        end
+        -- Hover only *highlights* (and pins the selection across
+        -- refreshes); it deliberately does NOT move the map —
+        -- flying on every mouse twitch is disorienting. Keyboard
+        -- nav / Enter still centre the view.
+        if best and best ~= state.selected then
+            state.selected = best
+            state.selected_icao = state.aircraft[best].icao
         end
     end
     -- Markers.
     for i, a in ipairs(state.aircraft) do
         local color = (i == state.selected) and "accent_alt" or "accent"
-        local alt = (not a.on_ground and type(a.alt) == "number") and a.alt or 0
-        map:point(a.lon, a.lat, display.marker_for(a), color, { alt = alt })
+        map:point(a.lon, a.lat, display.marker_for(a), color, marker_opts(a))
     end
 end
 
