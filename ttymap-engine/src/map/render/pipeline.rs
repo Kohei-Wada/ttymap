@@ -102,7 +102,7 @@ impl RenderPipeline {
             let mut grid = |key: &TileKey| {
                 let mut cache = cache.borrow_mut();
                 let g =
-                    super::view3d::terrain::grid(key, cache.dem_mut()?, (center.x, center.y), z);
+                    crate::map::terrain::grid::grid(key, cache.dem_mut()?, (center.x, center.y), z);
                 if g.is_none() {
                     flat.insert(key.clone());
                 }
