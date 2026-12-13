@@ -168,6 +168,16 @@ impl ScreenTurn {
         )
     }
 
+    /// [`Self::apply`] under `turn`, or `(x, y)` as it is facing north.
+    pub fn apply_or_keep(turn: Option<&Self>, x: f64, y: f64) -> (f64, f64) {
+        turn.map_or((x, y), |t| t.apply(x, y))
+    }
+
+    /// [`Self::undo`] under `turn`, or `(x, y)` as it is facing north.
+    pub fn undo_or_keep(turn: Option<&Self>, x: f64, y: f64) -> (f64, f64) {
+        turn.map_or((x, y), |t| t.undo(x, y))
+    }
+
     /// [`Self::apply`] to `(x + u * k, y + v * k)` as one affine map of
     /// `(u, v)`: `[ax, ay, m00, m01, m10, m11]` for
     /// `(ax + u * m00 + v * m01, ay + u * m10 + v * m11)`.
@@ -235,10 +245,7 @@ impl MapProjection {
         let dx = shortest_modular_dx(pt.x - self.center_tile.x, grid);
         let px = self.canvas_w / 2.0 + dx * self.tile_size;
         let py = self.canvas_h / 2.0 + (pt.y - self.center_tile.y) * self.tile_size;
-        let (px, py) = match self.turn {
-            Some(turn) => turn.apply(px, py),
-            None => (px, py),
-        };
+        let (px, py) = ScreenTurn::apply_or_keep(self.turn.as_ref(), px, py);
         if !px.is_finite() || !py.is_finite() || px < 0.0 || py < 0.0 {
             return None;
         }
@@ -258,10 +265,7 @@ impl MapProjection {
         }
         let px = col as f64 * 2.0 + 1.0;
         let py = row as f64 * 4.0 + 2.0;
-        let (px, py) = match self.turn {
-            Some(turn) => turn.undo(px, py),
-            None => (px, py),
-        };
+        let (px, py) = ScreenTurn::undo_or_keep(self.turn.as_ref(), px, py);
         let tx = self.center_tile.x + (px - self.canvas_w / 2.0) / self.tile_size;
         let ty = self.center_tile.y + (py - self.canvas_h / 2.0) / self.tile_size;
         Some(tile2ll(tx, ty, self.z))

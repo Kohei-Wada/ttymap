@@ -385,7 +385,7 @@ impl RenderPipeline {
                     .filter_map(|(i, l)| Some((i == 0, l?)))
                 {
                     let mut features = query(tile_layer, vis, bounds);
-                    if let Some(turn) = turn {
+                    if turn.is_some() {
                         // The box's corners lie off the turned screen.
                         let k = vis.size / tile_layer.extent as f64;
                         features.retain(|f| {

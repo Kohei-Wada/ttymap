@@ -52,21 +52,8 @@ pub fn visible_tiles(
             let pos_x = width as f64 / 2.0 - (center.x - tile_x as f64) * tile_size;
             let pos_y = height as f64 / 2.0 - (center.y - tile_y as f64) * tile_size;
 
-            let off_screen = match turn {
-                None => {
-                    pos_x >= width as f64
-                        || pos_y >= height as f64
-                        || pos_x + tile_size <= 0.0
-                        || pos_y + tile_size <= 0.0
-                }
-                Some(turn) => misses(
-                    turn,
-                    [pos_x, pos_y, pos_x + tile_size, pos_y + tile_size],
-                    width,
-                    height,
-                ),
-            };
-            if off_screen {
+            let bbox = [pos_x, pos_y, pos_x + tile_size, pos_y + tile_size];
+            if misses(turn, bbox, width, height) {
                 continue;
             }
 
@@ -91,11 +78,14 @@ pub fn visible_tiles(
 /// are apart along an edge of one of them: the screen's edges, after
 /// the turn, then the box's, before it.
 pub(super) fn misses(
-    turn: &ScreenTurn,
+    turn: Option<&ScreenTurn>,
     [x0, y0, x1, y1]: [f64; 4],
     width: usize,
     height: usize,
 ) -> bool {
+    let Some(turn) = turn else {
+        return x0 >= width as f64 || y0 >= height as f64 || x1 <= 0.0 || y1 <= 0.0;
+    };
     let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
     let turned = corners.map(|(cx, cy)| turn.apply(cx, cy));
     if apart(&turned, (0.0, width as f64), (0.0, height as f64)) {
