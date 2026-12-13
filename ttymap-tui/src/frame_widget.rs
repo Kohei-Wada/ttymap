@@ -59,8 +59,8 @@ mod tests {
 
     #[test]
     fn test_map_frame_widget_render() {
-        let frame = MapFrame {
-            cells: vec![
+        let frame = MapFrame::new(
+            vec![
                 MapCell {
                     ch: 'A',
                     fg: 1,
@@ -72,15 +72,9 @@ mod tests {
                     bg: 0,
                 },
             ],
-            cols: 2,
-            rows: 1,
-            center: ttymap_engine::geo::LonLat { lon: 0.0, lat: 0.0 },
-            zoom: 0.0,
-            heading: 0.0,
-            view3d: None,
-            relief: None,
-            credits: None,
-        };
+            2,
+            1,
+        );
         let area = Rect::new(0, 0, 2, 1);
         let mut buf = Buffer::empty(area);
         MapFrameWidget(&frame).render(area, &mut buf);
