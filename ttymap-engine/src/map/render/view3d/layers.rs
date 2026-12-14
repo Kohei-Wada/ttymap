@@ -977,7 +977,8 @@ mod tests {
         assert!((alps.snow_share() - 0.15).abs() < 1e-6);
         assert_eq!(dotted(&alps), 6 * 40, "all its snow");
         assert_eq!(dotted(&lit_ground(40)), 0, "a massif all in snow");
-        assert_eq!(dotted(&lit_ground(34)), 0);
+        assert_eq!(dotted(&lit_ground(35)), 0);
+        assert!(dotted(&lit_ground(28)) > 0, "the Andes keep some");
     }
 
     #[test]

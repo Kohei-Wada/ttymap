@@ -1,17 +1,23 @@
--- search.nominatim — Nominatim forward-geocoding REST client.
+-- ttymap.nominatim — Nominatim geocoding REST client: URL builders and
+-- the forward search's result parser, for `plugin.search`, `ttymap.ctl`
+-- and `plugin.info`.
 --
--- Source: https://nominatim.openstreetmap.org/search
--- Free public endpoint; debounce keeps it from being hammered while
--- the user types.
+-- Source: https://nominatim.openstreetmap.org — a free public endpoint
+-- that asks callers to stay under 1 request a second.
 
 local M = {}
 
-local SEARCH_URL = "https://nominatim.openstreetmap.org/search"
+local BASE_URL = "https://nominatim.openstreetmap.org"
 local LIMIT = 5
 
 function M.url(query)
-    return string.format("%s?q=%s&format=json&limit=%d",
-        SEARCH_URL, ttymap.http:url_encode(query), LIMIT)
+    return string.format("%s/search?q=%s&format=json&limit=%d",
+        BASE_URL, ttymap.http:url_encode(query), LIMIT)
+end
+
+function M.reverse_url(lat, lon)
+    return string.format("%s/reverse?lat=%f&lon=%f&format=json&zoom=10",
+        BASE_URL, lat, lon)
 end
 
 function M.parse(payload)
