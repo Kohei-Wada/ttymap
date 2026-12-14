@@ -1,4 +1,4 @@
-//! The `camera` and `goto` control methods (`plugin.ctl`). `ttymap ctl`
+//! The `camera` and `goto` control methods (`ttymap.ctl`). `ttymap ctl`
 //! (ttymap-cli/src/ctl.rs) calls them by these names with these params
 //! and reads `found` from the reply. As in the host, a `set_camera`
 //! shows in `camera()` only from the next tick on.
@@ -40,7 +40,7 @@ ttymap.http = {
 
 handlers = {}
 ttymap.api.ctl.handle = function(method, fn) handlers[method] = fn end
-require "plugin.ctl"
+require("ttymap.ctl").setup()
 
 function ticks(n)
     for _ = 1, n do

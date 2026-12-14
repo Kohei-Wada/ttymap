@@ -143,7 +143,7 @@ One JSON object per line, both ways. A request has a `method`, optional `params`
 ← {"error":{"message":"unknown method \"nope\""},"id":2}
 ```
 
-Requests on one connection are answered in order. The built-in methods are `state`, `wait` (`quiet_ms`, `timeout_ms`), `screen` (`format`: `"text"` or `"png"`; a PNG comes base64-encoded in `png`, with its `width` and `height`), `command` (a `UserCommand`) and `lua` (`code`). Any other method goes to the Lua handler registered for it with [`ttymap.api.ctl.handle`](lua-architecture.md#imperative-primitives-ttymapapi); the bundled `ctl` plugin adds `camera` (`lon`, `lat`, `zoom`, `heading`, `turn`, `pitch`, `mode`, `duration`), `goto` (the same, or `query`) and `say` (`text`, `seconds`; no or empty `text` clears the caption).
+Requests on one connection are answered in order. The built-in methods are `state`, `wait` (`quiet_ms`, `timeout_ms`), `screen` (`format`: `"text"` or `"png"`; a PNG comes base64-encoded in `png`, with its `width` and `height`), `command` (a `UserCommand`) and `lua` (`code`). Any other method goes to the Lua handler registered for it with [`ttymap.api.ctl.handle`](lua-architecture.md#imperative-primitives-ttymapapi); the bundled `ttymap.ctl` lib adds `camera` (`lon`, `lat`, `zoom`, `heading`, `turn`, `pitch`, `mode`, `duration`), `goto` (the same, or `query`) and `say` (`text`, `seconds`; no or empty `text` clears the caption).
 
 A line without a `method` is a fire-and-forget `UserCommand` and gets no reply:
 
