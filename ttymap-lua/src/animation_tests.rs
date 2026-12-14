@@ -284,3 +284,15 @@ fn zooming_in_by_hand_during_the_climb_cancels() {
         assert(cancelled)
         "#);
 }
+
+#[test]
+fn a_tick_that_throws_ends_the_flight() {
+    run(r#"
+        local cancelled = false
+        anim.fly_to({ heading = "x" }, { duration = 0.3, on_cancel = function() cancelled = true end })
+        assert(not pcall(ticks, 1))
+        assert(cancelled)
+        ticks(3)
+        assert(#sent == 0)
+    "#);
+}

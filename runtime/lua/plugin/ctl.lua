@@ -21,6 +21,20 @@ local nominatim = require("plugin.search.nominatim")
 
 local CAMERA_DURATION = 1.0
 
+local NUMBERS = { "lon", "lat", "zoom", "heading", "turn", "pitch", "duration" }
+
+-- Why `params` can't be flown, or nil.
+local function bad_camera(params)
+    for _, k in ipairs(NUMBERS) do
+        if params[k] ~= nil and type(params[k]) ~= "number" then
+            return k .. " must be a number"
+        end
+    end
+    if params.mode ~= nil and params.mode ~= "2d" and params.mode ~= "3d" then
+        return 'mode must be "2d" or "3d"'
+    end
+end
+
 local function fly(params, duration, reply, found)
     anim.fly_to({
         lon = params.lon,
@@ -32,21 +46,37 @@ local function fly(params, duration, reply, found)
         mode = params.mode,
     }, {
         duration = params.duration or duration,
+        -- The last step shows in `camera()` only from the next tick on.
         on_done = function()
-            local cam = ttymap.map:camera()
-            cam.found = found
-            reply(cam)
+            local after
+            after = ttymap.api.frame.on_tick(function()
+                after:remove()
+                local cam = ttymap.map:camera()
+                cam.found = found
+                reply(cam)
+            end)
         end,
         on_cancel = function() reply(nil, "flight interrupted") end,
     })
 end
 
 ttymap.api.ctl.handle("camera", function(params, reply)
-    fly(params or {}, CAMERA_DURATION, reply)
+    params = params or {}
+    local bad = bad_camera(params)
+    if bad then
+        reply(nil, "camera: " .. bad)
+        return
+    end
+    fly(params, CAMERA_DURATION, reply)
 end)
 
 ttymap.api.ctl.handle("goto", function(params, reply)
     params = params or {}
+    local bad = bad_camera(params)
+    if bad then
+        reply(nil, "goto: " .. bad)
+        return
+    end
     if params.lon and params.lat then
         fly(params, nil, reply)
         return
