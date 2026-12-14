@@ -725,6 +725,10 @@ fn a_user_init_lua_error_notifies_its_file_line_and_message() {
 /// Run `init` as the bundled init.lua with `files` in the config
 /// directory, which shadows the runtime; what it notified.
 fn run_bundled_init(name: &str, init: &str, files: &[(&str, &str)]) -> String {
+    bundled_init_vm(name, init, files).notes()
+}
+
+fn bundled_init_vm(name: &str, init: &str, files: &[(&str, &str)]) -> PackVm {
     let vm = PackVm::new(name);
     for (path, content) in files {
         write_file(&vm.root.join("config").join(path), content);
@@ -733,7 +737,7 @@ fn run_bundled_init(name: &str, init: &str, files: &[(&str, &str)]) -> String {
     write_file(&init_path, init);
     vm.exec(r#"package.path = test_config_dir .. "/lua/?.lua;" .. package.path"#);
     crate::init_lua::run_init_file(&vm.lua, &init_path);
-    vm.notes()
+    vm
 }
 
 #[test]
@@ -764,6 +768,42 @@ fn a_bundled_init_lua_error_notifies_the_shadowing_file() {
             .replace('\\', "/");
         let cut = notes.starts_with("...") && notes.ends_with(note.trim_start_matches("lua/"));
         assert!(notes == note || cut, "{name}: {notes}");
+    }
+}
+
+#[test]
+fn a_failing_bundled_plugin_is_skipped_and_the_rest_still_load() {
+    let init = r#"
+        local try = require("ttymap.user_config").try
+        try("ttymap.notify", function(notify) notify.setup() end)
+        try "plugin.help"
+        try "plugin.after"
+        require("ttymap.user_config").load()
+    "#;
+    for (name, file, content, note) in [
+        (
+            "rt-skip-plugin",
+            "lua/plugin/help.lua",
+            "\nnope()\n",
+            "lua/plugin/help.lua:2: attempt to call a nil value (global 'nope')",
+        ),
+        (
+            "rt-skip-lib",
+            "lua/ttymap/notify.lua",
+            "return {\n",
+            "lua/ttymap/notify.lua:2: unexpected symbol near <eof>",
+        ),
+    ] {
+        let files = [
+            (file, content),
+            ("lua/plugin/after.lua", &recorder("after")),
+            ("init.lua", &recorder("init.lua")),
+        ];
+        let vm = bundled_init_vm(name, init, &files);
+        let notes = vm.notes().replace('\\', "/");
+        let cut = notes.starts_with("...") && notes.ends_with(note.trim_start_matches("lua/"));
+        assert!(notes == note || cut, "{name}: {notes}");
+        assert_eq!(vm.record(), "after init.lua", "{name}");
     }
 }
 
