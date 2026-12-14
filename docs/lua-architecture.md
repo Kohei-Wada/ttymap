@@ -466,7 +466,8 @@ chases or rides something in the air; the flat map ignores them:
 - `alt`: metres above the sea of the point the camera circles, instead
   of the ground at the center; `alt = false` goes back to the ground,
   and leaving 3D does too. It needs terrain on: without it the camera
-  circles the ground.
+  circles the ground. The ground is drawn as far, and in as much detail,
+  as from a camera circling the ground with its eye as high.
 - `distance`: metres from the camera to the point it circles. It sets
   the zoom, up to zoom 22 (about 15 m at 200 columns) even past
   `ttymap.opt.map.max_zoom`; a zoom key then comes back within the
@@ -496,9 +497,9 @@ other move touches an axis it drives, the user's or Lua's:
 | pitch   | when it tilts (`pitch`, in 3D)         | pitch keys, the `3` key, the secondary drag, `set_camera{pitch/mode}` |
 
 A follower drives the axes it has set. Moves on other axes leave it
-alone: turning the map during a flight that only pans turns it, and
-zooming during autospin keeps it spinning. `ttymap ctl state` says who
-drives (`driver`), and `wait` waits while a flight or follower does.
+alone: turning the map during a flight that only pans turns it.
+`ttymap ctl state` says who drives (`driver`), and `wait` waits while a
+flight or follower does.
 
 `ttymap.map:fly(target, opts?)`: see `ttymap.animation.fly_to` below.
 
@@ -509,8 +510,8 @@ heading=, pitch=, mode=, alt=, distance= }` moves the camera at once, as
 `set` does nothing, so a plugin that keeps calling it does not fight the
 user. `follower:stop()` lets go without `on_cancel`; `follower:active()`
 is false after either. Smoothing is the plugin's: it knows how its
-target moves (autospin sets the centre 9° a second further east each
-tick).
+target moves (`tps` swings its heading toward the plane's a little
+each tick).
 
 ### Marks
 
@@ -851,11 +852,11 @@ fetched plugins still load.
 
 What each one does, for users: [plugins.md](plugins.md).
 
-23 total. Each plugin is a reference implementation of one shape —
+20 total. Each plugin is a reference implementation of one shape —
 always-on chrome (`attribution`, `scalebar`, `compass`), toggleable
-overlay (`center`, `here`, `ping_simulation`, `terminator`,
-`autospin`), toggleable window (`info`, `aircraft`, `satellite`,
-`wiki`, `bookmark`, `plugins`), palette one-shot (`export`, `quake`, `antipode`),
+overlay (`center`, `here`, `terminator`), toggleable window (`info`,
+`aircraft`, `satellite`, `wiki`, `bookmark`, `plugins`), palette
+one-shot (`export`, `quake`),
 palette provider (`search`), or quick game (`geo_quiz`).
 
 `runtime/lua/plugin/` holds the twelve needed offline or on every start,
@@ -867,14 +868,13 @@ export.lua       help.lua         here.lua           info.lua
 plugins.lua      scalebar.lua     search.lua         turn_hint.lua
 ```
 
-`plugins/lua/plugin/` holds the 11 that `ttymap.pack` fetches. They stay
+`plugins/lua/plugin/` holds the 8 that `ttymap.pack` fetches. They stay
 in this repository so that one change can cover the Lua API and the
 plugins using it; `runtime/lua/ttymap/pack/defaults.lua` lists them:
 
 ```
-aircraft/        antipode.lua     autospin.lua       geo_quiz.lua
-geohash/         ping_simulation.lua                 quake.lua
-satellite/       terminator.lua   traceroute.lua     wiki/
+aircraft/        geo_quiz.lua     geohash/         quake.lua
+satellite/       terminator.lua   tps/             wiki/
 ```
 
 The toast renderer for `ttymap.notify(...)` lives as a lib at
@@ -883,7 +883,7 @@ infrastructure for every plugin's notify calls, with knobs that
 naturally belong on a `setup({...})` call. `runtime/init.lua`
 wires it up via `require("ttymap.notify").setup()`.
 
-Directory plugins (`aircraft/`, `geohash/`, `satellite/`,
+Directory plugins (`aircraft/`, `geohash/`, `satellite/`, `tps/`,
 `wiki/`) use `<plugin>/init.lua` as the entry; sibling files load via
 `require "plugin.<plugin>.<name>"`.
 
@@ -930,12 +930,6 @@ on its own. Optional `on_done` / `on_cancel`
 callbacks run once it arrives / once it is cancelled (see
 [who drives the camera](#who-drives-the-camera)), after
 `ttymap.map:camera()` shows where it stopped.
-
-ping_simulation's per-ping animations use it:
-
-https://github.com/user-attachments/assets/279b82ca-c643-4290-97d2-931e20c9ac0f
-
-(Regenerate locally with `vhs vhs/ping_simulation.tape`.)
 
 `ttymap.location` resolves "where is the user, in lon/lat" once
 via IP geoip and serves the answer to every plugin that asks.

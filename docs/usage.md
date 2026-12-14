@@ -53,7 +53,6 @@ Keys from the bundled plugins (see [plugins.md](plugins.md)):
 | `m` | Bookmarks |
 | `c` | Crosshair at the map center |
 | `i` | Wikipedia articles nearby (`wiki` ⬇) |
-| `r` | Traceroute to a host (`traceroute` ⬇) |
 | `f` | Fly a plane over the 3D map (`tps` ⬇) with the map keys above: `<` `>` turn, `(` `)` nose up / down, `k` / `j` speed, `a` / `z` camera; see [plugins.md](plugins.md#flight-tps) |
 
 ## Headless snapshot
@@ -106,7 +105,7 @@ ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 
 | Command | What it does |
 | --- | --- |
-| `state` | The camera (`lon`, `lat`, `zoom`, `heading`, `pitch`, `mode`), who drives it (`driver`: `user`, `flight`, or `follow` for a plugin following something, such as autospin), the size in cells, and whether the view is still moving (`easing`: a flight, or heading and pitch easing), drawn from the current camera (`drawn`), and how many tiles its frame is missing (`missing`). |
+| `state` | The camera (`lon`, `lat`, `zoom`, `heading`, `pitch`, `mode`), who drives it (`driver`: `user`, `flight`, or `follow` for a plugin following something, such as the `tps` chase camera), the size in cells, and whether the view is still moving (`easing`: a flight, or heading and pitch easing), drawn from the current camera (`drawn`), and how many tiles its frame is missing (`missing`). |
 | `stats` | Lua time per frame, in ms: `total` and each `on_tick` subscriber as in [`tick_stats()`](lua-architecture.md#imperative-primitives-ttymapapi), and `plugins`, each with its mean, p95 and max over its last 300 frames, the marks, lines and models it drew per frame and their bytes to the renderer, and its time by kind of callback (`parts`). |
 | `goto LON LAT` / `goto NAME...` | Fly there. A name is looked up with Nominatim; `found` in the output says which place it took, so check it. `--zoom`, `--heading`, `--pitch`, `--mode 2d\|3d` set the rest of the camera. |
 | `view 2d\|3d` | Flat map or 3D view. |

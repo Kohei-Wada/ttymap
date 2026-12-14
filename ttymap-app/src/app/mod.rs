@@ -857,21 +857,25 @@ mod tests {
     }
 
     #[test]
-    fn autospin_keeps_spinning_through_a_zoom_and_yields_to_a_pan() {
+    fn a_follower_keeps_the_center_through_a_zoom_and_yields_to_a_pan() {
         use ttymap_engine::map::{Driver, MapAction};
-        let autospin = r#"
-            local register = ttymap.register_palette_command
-            ttymap.register_palette_command = function(spec)
-                if spec.label == "Toggle autospin" then toggle = spec.invoke end
-                return register(spec)
-            end
-            require("plugin.autospin")"#;
+        let follower = r#"
+            function start()
+                local f = ttymap.map:follow({
+                    on_cancel = function() ttymap.notify("yielded") end,
+                })
+                handle = ttymap.api.frame.on_tick(function(_map, dt)
+                    local cam = ttymap.map:camera()
+                    f:set({ lon = cam.lon + 9 * dt, lat = cam.lat })
+                end)
+                ttymap.notify("following")
+            end"#;
         let (tx, _rx) = std::sync::mpsc::channel();
-        let mut app = app_with_libs(autospin, EngineHandle::detached(tx));
+        let mut app = app_with_libs(follower, EngineHandle::detached(tx));
         let mut terminal = terminal();
         // The first tick's dt is 0.
         app.paint(&mut terminal).unwrap();
-        app.lua.ctl_eval("toggle()").unwrap();
+        app.lua.ctl_eval("start()").unwrap();
         let notes = |app: &mut App| -> Vec<String> {
             app.apply_lua_ops();
             std::mem::take(&mut app.pending_events)
@@ -879,7 +883,7 @@ mod tests {
                 .map(|Event::Notify { message, .. }| message)
                 .collect()
         };
-        assert_eq!(notes(&mut app), ["Autospin: on"]);
+        assert_eq!(notes(&mut app), ["following"]);
         let lon = app.map_state.center().lon;
         std::thread::sleep(Duration::from_millis(20));
         app.paint(&mut terminal).unwrap();
@@ -898,7 +902,7 @@ mod tests {
 
         app.dispatch(UserCommand::Map(MapAction::PanUp));
         assert_eq!(app.map_state.driver(), Driver::User);
-        assert_eq!(notes(&mut app), ["Autospin: yielded to manual pan"]);
+        assert_eq!(notes(&mut app), ["yielded"]);
         let here = app.map_state.center();
         std::thread::sleep(Duration::from_millis(20));
         app.paint(&mut terminal).unwrap();

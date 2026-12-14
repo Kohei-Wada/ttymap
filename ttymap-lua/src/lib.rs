@@ -270,8 +270,6 @@ pub fn build_subsystem(
 }
 
 #[cfg(test)]
-mod autospin_tests;
-#[cfg(test)]
 mod tps_tests;
 
 #[cfg(test)]
@@ -1308,8 +1306,6 @@ mod tests {
             "search",
             "terminator",
             "geo quiz",
-            "antipode",
-            "autospin",
             "geohash",
         ] {
             assert!(
@@ -1380,9 +1376,8 @@ mod tests {
         palette
     }
 
-    const SHIPPED_PALETTE: [&str; 24] = [
+    const SHIPPED_PALETTE: [&str; 19] = [
         "Export frame as ANSI|",
-        "Fly to antipode|",
         "Geo quiz · easy|",
         "Geo quiz · hard|",
         "Geohash in map-center graticule (date)|",
@@ -1393,18 +1388,14 @@ mod tests {
         "Search location|/",
         "Show quake panel|",
         "Toggle aircraft|",
-        "Toggle autospin|",
         "Toggle bookmarks|m",
         "Toggle center marker|c",
         "Toggle flight|f",
         "Toggle help|?",
-        "Toggle ping simulation|",
         "Toggle quakes|",
         "Toggle satellite|",
         "Toggle terminator|",
-        "Toggle traceroute display|",
         "Toggle wiki|i",
-        "Traceroute to host|r",
     ];
 
     /// Moving a plugin out of `runtime/` must not change what a checkout
@@ -1421,8 +1412,8 @@ mod tests {
         assert_eq!(ticks.len(), 7);
         assert_eq!(palette_of(&registry), SHIPPED_PALETTE);
         let registry = registry.borrow();
-        assert_eq!(registry.key_count(), 7);
-        for key in "/?cfimr".chars() {
+        assert_eq!(registry.key_count(), 6);
+        for key in "/?cfim".chars() {
             assert!(
                 registry
                     .find_key(KeyCode::Char(key), KeyModifiers::NONE)

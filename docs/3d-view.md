@@ -49,6 +49,17 @@ boundary.
 - **Zoom** changes the camera's distance. Below z14 tiles carry no building
   heights, so buildings are flat; zoomed out further, 3D shows tilted ground
   only.
+- **A raised pivot** (`alt`): how far the ground is drawn, and at which
+  tile zoom, goes by the eye's height over the ground, not by the
+  distance to the point the camera circles. With that point `rise`
+  metres over the ground at the center, the camera draws as a camera at
+  the same pitch circling the ground with its eye as high, standing
+  `distance + rise / sin(pitch)` back: its near range, haze, road ends,
+  label reach, building fade, slope quieting and zoom (tile zoom, road
+  and label classes). Before, a chase camera 120 m behind a plane 2000 m
+  up kept the 2 km near range of a camera 120 m away; the ground in sight
+  starts some 5 km out, so only the far terrain showed. The frame's
+  `Relief` carries the rise, so a `Lens` rebuilds the same camera.
 - **Tall towers**: at the default pitch and zoom 15, with the center 1 km
   south of the Tokyo Skytree (634 m) and heading north, the whole tower fits on
   a 200x60 screen.

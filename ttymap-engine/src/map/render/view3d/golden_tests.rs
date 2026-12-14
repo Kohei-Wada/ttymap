@@ -1035,3 +1035,102 @@ fn the_ground_the_floor_adds_to_the_near_range_is_dotted_as_far_ground() {
     assert_eq!(drawn(haze + 1..ROWS), 0);
     assert!(drawn(end + 1..haze) > COLS, "{}", drawn(end + 1..haze));
 }
+
+/// A frame among `countryside` tiles on flat ground 40 m up, centered on
+/// `center` at `zoom`, from `view`.
+fn countryside_from(center: LonLat, zoom: f64, view: View3d, overlays: &Overlays) -> MapFrame {
+    let (width, height) = (COLS * 2, ROWS * 4);
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
+    let vp = Viewport {
+        center,
+        zoom,
+        width,
+        height,
+        heading: 0.0,
+        view3d: None,
+    };
+    let mut flat = |_: &TileKey| Some(Grid::from_fn(|_| 40.0));
+    View3dRenderer::new().draw(
+        &vp,
+        view,
+        &renderer,
+        overlays,
+        &Default::default(),
+        |key, _, f| f(&countryside(key)),
+        Some(&mut flat as super::GridSource<'_>),
+    )
+}
+
+#[test]
+fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
+    let (width, height) = (COLS * 2, ROWS * 4);
+    let (zoom, pitch) = (13.0, 15.0);
+    let view = View3d {
+        heading: 0.0,
+        pitch,
+        alt: None,
+    };
+    let vp = Viewport {
+        center: BARE.center,
+        zoom,
+        width,
+        height,
+        heading: 0.0,
+        view3d: None,
+    };
+    let near = crate::map::camera::zoom_for_distance(BARE.center.lat, 120.0, width, pitch);
+    let on_ground = Camera::new(&vp, view, width, height, tile_zoom(zoom, width));
+    let up_close = Camera::new(
+        &Viewport { zoom: near, ..vp },
+        view,
+        width,
+        height,
+        tile_zoom(near, width),
+    );
+    // Circle a point 120 m ahead of the same eye, high in the air.
+    let gap = on_ground.dist - up_close.dist;
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
+    let south = f64::from(gap * on_ground.cos_p) / super::camera::tile_meters(&vp, 14);
+    let center = crate::geo::tile2ll(c.x, c.y + south, 14);
+    let raised = View3d {
+        alt: Some(40.0 + f64::from(gap * on_ground.sin_p)),
+        ..view
+    };
+    let overlays = Overlays {
+        lines: Vec::new(),
+        marks: vec![UserMark {
+            at: BARE.center,
+            alt: 0.0,
+            text: "X".to_string(),
+            color: 201,
+            skip: 0,
+        }],
+    };
+    let a = countryside_from(BARE.center, zoom, view, &overlays);
+    let b = countryside_from(center, near, raised, &overlays);
+    let drawn = |f: &MapFrame| {
+        f.cells
+            .iter()
+            .filter(|c| c.ch != '\u{2800}' && c.ch != ' ')
+            .count()
+    };
+    let differ = a
+        .cells
+        .iter()
+        .zip(&b.cells)
+        .filter(|(p, q)| (p.ch, p.fg) != (q.ch, q.fg))
+        .count();
+    assert!(drawn(&a) > 200, "{}", drawn(&a));
+    assert!(differ < drawn(&a) / 20, "{differ} of {} cells", drawn(&a));
+    let mark = |f: &MapFrame| {
+        let i = f.cells.iter().position(|c| c.ch == 'X' && c.fg == 201);
+        i.map(|i| (i % COLS, i / COLS))
+    };
+    assert!(mark(&b).is_some());
+    let lens = super::Lens::new(b.center, b.zoom, raised, b.relief.clone().expect("relief"));
+    let seen = lens
+        .screen(BARE.center, 0.0)
+        .map(|(x, y)| ((x / 2.0) as usize, (y / 4.0) as usize));
+    assert_eq!(seen, mark(&b));
+}
