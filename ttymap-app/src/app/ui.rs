@@ -246,11 +246,12 @@ pub(crate) mod tests {
     #[test]
     fn a_notify_shows_before_the_first_map_frame() {
         use_test_runtime();
-        let notify = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../runtime/lua/ttymap/notify.lua"
+        let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../runtime/lua/ttymap/");
+        let startup = format!(
+            "package.loaded['ttymap.fmt'] = dofile({:?}); dofile({:?}).setup()",
+            format!("{lib}fmt.lua"),
+            format!("{lib}notify.lua"),
         );
-        let startup = format!("dofile({notify:?}).setup()");
         let (lua, ..) =
             ttymap_lua::build_subsystem(ttymap_config::Config::default(), Some(&startup))
                 .expect("build");

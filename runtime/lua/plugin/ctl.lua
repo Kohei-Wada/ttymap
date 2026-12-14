@@ -1,19 +1,39 @@
--- ctl — camera moves for the control socket (`ttymap --listen`,
--- `ttymap ctl ...`). Each handler flies with `ttymap.animation` and
--- replies once the flight ends, with the camera it reached.
+-- ctl — camera moves and captions for the control socket
+-- (`ttymap --listen`, `ttymap ctl ...`). The camera handlers fly with
+-- `ttymap.animation` and reply once the flight ends, with the camera
+-- it reached.
 --
 --   camera { lon, lat, zoom, heading, turn, pitch, mode, duration }
 --       Omitted fields keep their value. `turn` is degrees clockwise
 --       from the current heading, any amount (360 is a full turn).
 --   goto { lon, lat } or { query }, plus any `camera` field
+--       Without `duration` the flight takes longer the farther it goes.
 --       A query is looked up with Nominatim (the search plugin's
 --       client); the reply's `found` says which place it took.
+--   say { text, seconds }
+--       Show `text` as the caption (`ttymap.caption`), replacing the
+--       one before, for `seconds` or until the next; no or empty text
+--       clears it. Replies at once.
 
 local anim = require("ttymap.animation")
+local caption = require("ttymap.caption")
 local nominatim = require("plugin.search.nominatim")
 
 local CAMERA_DURATION = 1.0
-local GOTO_DURATION = 2.0
+
+local NUMBERS = { "lon", "lat", "zoom", "heading", "turn", "pitch", "duration" }
+
+-- Why `params` can't be flown, or nil.
+local function bad_camera(params)
+    for _, k in ipairs(NUMBERS) do
+        if params[k] ~= nil and type(params[k]) ~= "number" then
+            return k .. " must be a number"
+        end
+    end
+    if params.mode ~= nil and params.mode ~= "2d" and params.mode ~= "3d" then
+        return 'mode must be "2d" or "3d"'
+    end
+end
 
 local function fly(params, duration, reply, found)
     anim.fly_to({
@@ -26,23 +46,39 @@ local function fly(params, duration, reply, found)
         mode = params.mode,
     }, {
         duration = params.duration or duration,
+        -- The last step shows in `camera()` only from the next tick on.
         on_done = function()
-            local cam = ttymap.map:camera()
-            cam.found = found
-            reply(cam)
+            local after
+            after = ttymap.api.frame.on_tick(function()
+                after:remove()
+                local cam = ttymap.map:camera()
+                cam.found = found
+                reply(cam)
+            end)
         end,
         on_cancel = function() reply(nil, "flight interrupted") end,
     })
 end
 
 ttymap.api.ctl.handle("camera", function(params, reply)
-    fly(params or {}, CAMERA_DURATION, reply)
+    params = params or {}
+    local bad = bad_camera(params)
+    if bad then
+        reply(nil, "camera: " .. bad)
+        return
+    end
+    fly(params, CAMERA_DURATION, reply)
 end)
 
 ttymap.api.ctl.handle("goto", function(params, reply)
     params = params or {}
+    local bad = bad_camera(params)
+    if bad then
+        reply(nil, "goto: " .. bad)
+        return
+    end
     if params.lon and params.lat then
-        fly(params, GOTO_DURATION, reply)
+        fly(params, nil, reply)
         return
     end
     if type(params.query) ~= "string" or params.query == "" then
@@ -65,6 +101,20 @@ ttymap.api.ctl.handle("goto", function(params, reply)
             return
         end
         params.lon, params.lat = found.lon, found.lat
-        fly(params, GOTO_DURATION, reply, found)
+        fly(params, nil, reply, found)
     end)
+end)
+
+ttymap.api.ctl.handle("say", function(params, reply)
+    params = params or {}
+    if params.text ~= nil and type(params.text) ~= "string" then
+        reply(nil, "say: text must be a string")
+        return
+    end
+    if params.seconds ~= nil and (type(params.seconds) ~= "number" or params.seconds <= 0) then
+        reply(nil, "say: seconds must be a positive number")
+        return
+    end
+    caption.show(params.text, params.seconds)
+    reply({ text = params.text or "", seconds = params.seconds })
 end)
