@@ -656,7 +656,7 @@ mod tests {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
         app_with(
             &format!(
-                r#"package.path = "{root}/runtime/lua/?.lua;{root}/plugins/lua/?.lua;" .. package.path
+                r#"package.path = [==[{root}/runtime/lua/?.lua;{root}/plugins/lua/?.lua;]==] .. package.path
                 {code}"#
             ),
             engine,
