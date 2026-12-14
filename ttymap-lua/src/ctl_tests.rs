@@ -1,6 +1,8 @@
-//! The `camera` and `goto` control methods (`ttymap.ctl`). `ttymap ctl`
-//! (ttymap-cli/src/ctl.rs) calls them by these names with these params
-//! and reads `found` from the reply. As in the host, a `set_camera`
+//! The `camera` and `goto` control methods (`ttymap.ctl`), registered
+//! through the real `ttymap.api.ctl.handle`, which checks their specs;
+//! the host checks params against them before a handler runs.
+//! `ttymap ctl` (ttymap-cli/src/ctl.rs) calls them by these names with
+//! these params and reads `found` from the reply. As in the host, a `set_camera`
 //! shows in `camera()` only from the next tick on.
 
 const PRELUDE: &str = r##"
@@ -39,7 +41,11 @@ ttymap.http = {
 }
 
 handlers = {}
-ttymap.api.ctl.handle = function(method, fn) handlers[method] = fn end
+local handle = ttymap.api.ctl.handle
+ttymap.api.ctl.handle = function(method, spec, fn)
+    handle(method, spec, fn)
+    handlers[method] = fn
+end
 require("ttymap.ctl").setup()
 
 function ticks(n)
@@ -126,24 +132,14 @@ fn goto_a_query_says_what_it_found() {
 }
 
 #[test]
-fn bad_params_reply_with_an_error_and_do_not_move() {
+fn goto_without_a_place_replies_with_an_error_and_does_not_move() {
     run(r#"
-        local bad = {
-            { "camera", { zoom = "x" } },
-            { "camera", { heading = "x" } },
-            { "camera", { turn = true } },
-            { "camera", { mode = "4d" } },
-            { "camera", { duration = "1" } },
-            { "goto", { lon = "x", lat = 1 } },
-            { "goto", { lon = 1, lat = 2, pitch = {} } },
-            { "goto", { query = "Ise", zoom = "x" } },
-        }
-        for _, case in ipairs(bad) do
-            local out = call(case[1], case[2])
-            assert(out.replied and out.err, case[1] .. ": no error reply")
+        for _, params in ipairs({ {}, { lon = 1 }, { query = "" } }) do
+            local out = call("goto", params)
+            assert(out.replied and out.err, "no error reply")
             ticks(2)
         end
         assert(#sent == 0, "the camera moved")
-        assert(fetched == nil, "goto fetched despite bad params")
+        assert(fetched == nil, "goto fetched without a query")
         "#);
 }

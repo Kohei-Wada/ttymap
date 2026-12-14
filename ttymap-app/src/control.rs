@@ -1,22 +1,13 @@
 //! Opt-in external control channel (#201): a Unix domain socket that
-//! accepts one JSON-encoded [`UserCommand`] per line and forwards it
-//! onto the App's event queue as [`AppEvent::Command`] — the same
-//! path keymap and mouse commands take.
-//!
-//! The wire format is `UserCommand`'s serde shape
-//! (`#[serde(tag = "type", content = "args")]`), e.g.
-//! `{"type":"Map","args":"PanLeft"}`, `{"type":"Map","args":{"ZoomBy":1}}`,
-//! `{"type":"SetTheme","args":"Bright"}`, `{"type":"Quit"}`.
-//! Empty lines are ignored; malformed lines are logged and dropped.
-//!
-//! A line with a `method` is a request and gets one reply line:
+//! takes one JSON request per line and gives one reply line for each:
 //! `{"id":1,"method":"state","params":{}}` →
 //! `{"id":1,"result":{...}}` or `{"id":1,"error":{"message":"..."}}`.
 //! The App answers it ([`AppEvent::Control`]); requests on one
-//! connection are answered in order. The `lua` method is refused here
-//! unless the listener was bound with it allowed (`--listen-lua`).
-//! `Resize` / `CursorMoved` are terminal-derived and not accepted.
-//! A line over [`MAX_LINE_BYTES`] closes the connection.
+//! connection are answered in order. A line that is not a request
+//! (bad JSON, no string `method`) gets an error reply. Empty lines are
+//! ignored. The `lua` method is refused here unless the listener was
+//! bound with it allowed (`--listen-lua`). A line over
+//! [`MAX_LINE_BYTES`] closes the connection.
 //!
 //! The socket is created with mode `0600` and removed when the
 //! [`ControlListener`] is dropped, unless another socket has taken its
@@ -34,7 +25,6 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use log::{info, warn};
-use ttymap_shared::UserCommand;
 use ttymap_tui::app_event::{AppEvent, ControlReply, ControlRequest};
 
 const MAX_LINE_BYTES: u64 = 64 * 1024;
@@ -194,12 +184,6 @@ fn read_commands(
         }
         let (id, answer) = match parse_line(&line) {
             None => continue,
-            Some(Line::Command(cmd)) => {
-                if event_tx.send(AppEvent::Command(cmd)).is_err() {
-                    return;
-                }
-                continue;
-            }
             Some(Line::Invalid { id, message }) => (id, Err(message)),
             Some(Line::Request { id, method, params }) => {
                 let answer = if method == "lua" && !lua {
@@ -253,13 +237,12 @@ fn response(id: serde_json::Value, answer: ControlReply) -> serde_json::Value {
 
 #[derive(Debug, PartialEq)]
 enum Line {
-    Command(UserCommand),
     Request {
         id: serde_json::Value,
         method: String,
         params: serde_json::Value,
     },
-    /// A request whose `method` is not a string.
+    /// A line that is not a request.
     Invalid {
         id: serde_json::Value,
         message: String,
@@ -271,35 +254,32 @@ fn parse_line(line: &str) -> Option<Line> {
     if line.is_empty() {
         return None;
     }
-    let parsed = serde_json::from_str::<serde_json::Value>(line).and_then(|mut v| {
-        let Some(method) = v.get("method") else {
-            return serde_json::from_value(v).map(Line::Command);
-        };
-        let method = method.as_str().map(str::to_owned);
-        let mut take = |key| {
-            v.get_mut(key)
-                .map(serde_json::Value::take)
-                .unwrap_or_default()
-        };
-        Ok(match method {
-            Some(method) => Line::Request {
-                id: take("id"),
-                method,
-                params: take("params"),
-            },
-            None => Line::Invalid {
-                id: take("id"),
-                message: "method must be a string".into(),
-            },
-        })
-    });
-    match parsed {
-        Ok(line) => Some(line),
+    let mut v = match serde_json::from_str::<serde_json::Value>(line) {
+        Ok(v) => v,
         Err(e) => {
-            warn!("control: dropping malformed line {line:?}: {e}");
-            None
+            return Some(Line::Invalid {
+                id: serde_json::Value::Null,
+                message: format!("not a JSON request: {e}"),
+            });
         }
-    }
+    };
+    let method = v.get("method").and_then(|m| m.as_str()).map(str::to_owned);
+    let mut take = |key| {
+        v.get_mut(key)
+            .map(serde_json::Value::take)
+            .unwrap_or_default()
+    };
+    Some(match method {
+        Some(method) => Line::Request {
+            id: take("id"),
+            method,
+            params: take("params"),
+        },
+        None => Line::Invalid {
+            id: take("id"),
+            message: "method must be a string".into(),
+        },
+    })
 }
 
 #[cfg(test)]
@@ -308,28 +288,9 @@ mod tests {
     use std::io::Write;
     use std::sync::mpsc;
     use std::time::Duration;
-    use ttymap_engine::map::MapAction;
-    use ttymap_engine::theme::ThemeId;
 
     #[test]
     fn parses_wire_shapes() {
-        let cmd = |s| match parse_line(s) {
-            Some(Line::Command(c)) => Some(c),
-            _ => None,
-        };
-        assert_eq!(
-            cmd(r#"{"type":"Map","args":"PanLeft"}"#),
-            Some(UserCommand::Map(MapAction::PanLeft))
-        );
-        assert_eq!(
-            cmd(r#"{"type":"Map","args":{"ZoomBy":-1}}"#),
-            Some(UserCommand::Map(MapAction::ZoomBy(-1)))
-        );
-        assert_eq!(
-            cmd(r#"{"type":"SetTheme","args":"Bright"}"#),
-            Some(UserCommand::SetTheme(ThemeId::Bright))
-        );
-        assert_eq!(cmd(r#"{"type":"Quit"}"#), Some(UserCommand::Quit));
         assert_eq!(
             parse_line(r#"{"id":7,"method":"state"}"#),
             Some(Line::Request {
@@ -346,10 +307,17 @@ mod tests {
             })
         );
         assert_eq!(parse_line("   "), None);
-        assert_eq!(parse_line("not json"), None);
-        assert_eq!(parse_line(r#"{"type":"Nope"}"#), None);
-        assert_eq!(parse_line(r#"{"type":"Resize","args":[0,0]}"#), None);
-        assert_eq!(parse_line(r#"{"type":"CursorMoved","args":[1,1]}"#), None);
+        assert!(matches!(
+            parse_line("not json"),
+            Some(Line::Invalid { id: serde_json::Value::Null, message }) if message.starts_with("not a JSON request")
+        ));
+        assert_eq!(
+            parse_line(r#"{"type":"Map","args":"PanLeft"}"#),
+            Some(Line::Invalid {
+                id: serde_json::Value::Null,
+                message: "method must be a string".into(),
+            })
+        );
     }
 
     #[test]
@@ -365,11 +333,14 @@ mod tests {
         assert!(ControlListener::bind(path.clone(), mpsc::channel().0, false).is_err());
 
         let mut client = UnixStream::connect(&path).unwrap();
-        writeln!(client, "garbage\n\n{{\"type\":\"Map\",\"args\":\"PanUp\"}}").unwrap();
-        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            AppEvent::Command(cmd) => assert_eq!(cmd, UserCommand::Map(MapAction::PanUp)),
-            other => panic!("unexpected event {other:?}"),
-        }
+        writeln!(client, "\n{{\"type\":\"Map\",\"args\":\"PanUp\"}}").unwrap();
+        let mut answer = String::new();
+        BufReader::new(&client).read_line(&mut answer).unwrap();
+        assert_eq!(
+            answer,
+            "{\"error\":{\"message\":\"method must be a string\"},\"id\":null}\n"
+        );
+        assert!(rx.try_recv().is_err(), "a raw command reached the app");
 
         writeln!(client, r#"{{"id":"a","method":"echo","params":[1]}}"#).unwrap();
         match rx.recv_timeout(Duration::from_secs(5)).unwrap() {

@@ -24,8 +24,8 @@ pub mod app;
 /// split.
 pub mod engine_handle;
 
-/// Opt-in Unix-socket control channel that feeds `UserCommand`s
-/// into the event loop (`--listen`).
+/// Opt-in Unix-socket control channel that feeds JSON requests into
+/// the event loop (`--listen`).
 #[cfg(unix)]
 pub mod control;
 
