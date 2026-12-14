@@ -157,6 +157,14 @@ impl LuaHandle {
             .eval(code)
     }
 
+    /// Run the callbacks of the flights and followers that ended. Call
+    /// it after [`Self::sync_view`], so they see where the camera is.
+    pub fn camera_ended(&self, ended: &[(u64, ttymap_engine::map::Ended)]) {
+        for handles in &self.host_handles {
+            handles.drivers.ended(ended);
+        }
+    }
+
     /// Refresh the view mirror `ttymap.map:camera()` reads from.
     /// Called by `App::request_map_redraw` on every redraw request.
     pub fn sync_view(&self, view: ViewMirror) {

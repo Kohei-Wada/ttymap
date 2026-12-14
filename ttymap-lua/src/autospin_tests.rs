@@ -1,22 +1,36 @@
-//! The `autospin` plugin, driven tick by tick against a stub map that
-//! applies every `jump` before the next input, as the host does.
+//! The `autospin` plugin, driven tick by tick against a stub map whose
+//! follower applies every `set` at once. The host decides when a
+//! follower is cancelled (`MapState`); `cancel()` stands in for it.
 
 const PRELUDE: &str = r##"
 cam = { lon = 0, lat = 0, zoom = 3, heading = 0, pitch = 0, mode = "2d" }
+follower = nil
 ttymap.map = {
     camera = function()
         local c = {}
         for k, v in pairs(cam) do c[k] = v end
         return c
     end,
-    jump = function(_, lon, lat) cam.lon, cam.lat = lon, lat end,
+    follow = function(_, opts)
+        follower = { live = true, on_cancel = opts.on_cancel }
+        function follower:set(t)
+            if not self.live then return end
+            for k, v in pairs(t) do cam[k] = v end
+        end
+        function follower:stop() self.live = false; self.stopped = true end
+        return follower
+    end,
 }
+function cancel()
+    follower.live = false
+    follower.on_cancel()
+end
 local on_tick
 ttymap.api.frame.on_tick = function(fn)
     on_tick = fn
     return { remove = function() on_tick = nil end }
 end
-local toggle
+toggle = nil
 ttymap.register_palette_command = function(spec) toggle = spec.invoke end
 notes = {}
 ttymap.notify = function(msg) notes[#notes + 1] = msg end
@@ -29,6 +43,7 @@ function spinning() return on_tick ~= nil end
 toggle()
 tick(); tick()
 assert(spinning() and cam.lon > 0)
+near = function(a, b) assert(math.abs(a - b) < 1e-9, a .. " ~= " .. b) end
 "##;
 
 fn run(body: &str) {
@@ -55,38 +70,32 @@ fn run(body: &str) {
 }
 
 #[test]
-fn panning_east_or_west_stops_the_spin() {
+fn it_spins_east_at_nine_degrees_a_second() {
     run(r#"
-        cam.lon = cam.lon - 1
+        near(cam.lon, 1.8)
+        cam.lon = 179.5
         tick()
+        near(cam.lon, -179.6)
+        "#);
+}
+
+#[test]
+fn a_cancelled_follower_stops_the_spin() {
+    run(r#"
+        cancel()
         assert(not spinning())
         assert(notes[#notes] == "Autospin: yielded to manual pan", notes[#notes])
         "#);
 }
 
 #[test]
-fn panning_north_or_south_stops_the_spin() {
+fn toggling_off_lets_go_of_the_camera() {
     run(r#"
-        cam.lat = cam.lat + 1
+        toggle()
+        assert(not spinning() and follower.stopped)
+        assert(notes[#notes] == "Autospin: off", notes[#notes])
+        toggle()
         tick()
-        assert(not spinning())
-        "#);
-}
-
-#[test]
-fn a_pan_at_street_zoom_stops_the_spin() {
-    run(r#"
-        cam.lon = cam.lon - 8 / 2 ^ 16
-        tick()
-        assert(not spinning())
-        "#);
-}
-
-#[test]
-fn zooming_keeps_the_spin() {
-    run(r#"
-        cam.zoom = 5
-        tick()
-        assert(spinning())
+        assert(spinning() and follower.live)
         "#);
 }

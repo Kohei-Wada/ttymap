@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::flight::FlyTo;
 use crate::geo::LonLat;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -60,6 +61,22 @@ pub enum MapAction {
     /// Set any part of the camera in one dispatch, so no frame shows
     /// it half-applied. Produced by `ttymap.map:set_camera{}` from Lua.
     SetCamera(CameraChange),
+    /// Fly the camera to a target over time; `id` names the flight in
+    /// what [`super::MapState::take_ended`] reports. Produced by
+    /// `ttymap.map:fly_to`.
+    Fly {
+        id: u64,
+        to: FlyTo,
+    },
+    /// Set the camera at once as follower `id`, which holds the camera
+    /// until something else moves an axis it set. Produced by a
+    /// `ttymap.map:follow()` handle's `set`.
+    Follow {
+        id: u64,
+        change: CameraChange,
+    },
+    /// Follower `id` lets go of the camera.
+    Release(u64),
 }
 
 /// What [`MapAction::SetCamera`] changes; `None` keeps the current value.
@@ -107,7 +124,10 @@ impl MapAction {
             MapAction::Drag { .. }
             | MapAction::ZoomAt { .. }
             | MapAction::Jump(_)
-            | MapAction::SetCamera(_) => "",
+            | MapAction::SetCamera(_)
+            | MapAction::Fly { .. }
+            | MapAction::Follow { .. }
+            | MapAction::Release(_) => "",
         }
     }
 
@@ -166,7 +186,10 @@ impl MapAction {
             MapAction::Drag { .. }
             | MapAction::ZoomAt { .. }
             | MapAction::Jump(_)
-            | MapAction::SetCamera(_) => "",
+            | MapAction::SetCamera(_)
+            | MapAction::Fly { .. }
+            | MapAction::Follow { .. }
+            | MapAction::Release(_) => "",
         }
     }
 

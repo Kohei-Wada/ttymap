@@ -298,7 +298,7 @@ impl App {
         Ok(())
     }
 
-    /// Ease the 3D camera by the time since its last step and redraw.
+    /// Ease or fly the camera by the time since its last step and redraw.
     fn step_camera(&mut self) {
         if !self.map_state.easing() {
             self.stepped_at = None;
@@ -309,10 +309,23 @@ impl App {
             .stepped_at
             .map_or(MIN_PAINT_INTERVAL, |t| now.duration_since(t))
             .min(MAX_CAMERA_STEP);
-        self.map_state.step(dt.as_secs_f64());
+        self.advance_camera(dt.as_secs_f64());
         // A rest must not count toward the first step of the next ease.
         self.stepped_at = self.map_state.easing().then_some(now);
+    }
+
+    fn advance_camera(&mut self, dt: f64) {
+        self.map_state.step(dt);
         self.request_map_redraw();
+        self.report_camera_ends();
+    }
+
+    /// Tell Lua which flights and followers let go of the camera.
+    fn report_camera_ends(&mut self) {
+        let ended = self.map_state.take_ended();
+        if !ended.is_empty() {
+            self.lua.camera_ended(&ended);
+        }
     }
 
     /// Route one [`AppEvent`] into the right entry point. Each arm is
@@ -462,6 +475,7 @@ impl App {
                 if self.map_state.process_action(&action) {
                     self.request_map_redraw();
                 }
+                self.report_camera_ends();
             }
             UserCommand::Quit => {
                 debug!("UserCommand::Quit — stopping event loop");
@@ -632,6 +646,19 @@ mod tests {
         app
     }
 
+    /// An App running `code` that can require the bundled libraries and
+    /// the plugins `ttymap.pack` fetches.
+    pub(super) fn app_with_libs(code: &str, engine: EngineHandle) -> App {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        app_with(
+            &format!(
+                r#"package.path = "{root}/runtime/lua/?.lua;{root}/plugins/lua/?.lua;" .. package.path
+                {code}"#
+            ),
+            engine,
+        )
+    }
+
     pub(super) fn terminal() -> ratatui::Terminal<ratatui::backend::TestBackend> {
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap()
     }
@@ -698,5 +725,83 @@ mod tests {
         let Event::Notify { message, level } = engine_error_notify("tile fetch failed".into());
         assert_eq!(message, "Engine error: tile fetch failed");
         assert_eq!(level, Level::Error);
+    }
+
+    #[test]
+    fn a_key_cancels_a_flight_from_lua() {
+        use ttymap_engine::map::{Driver, MapAction};
+        let fly = r#"
+            log = {}
+            require("ttymap.animation").fly_to({ lon = 50, lat = 10 }, {
+                duration = 1,
+                on_done = function() log[#log + 1] = "done" end,
+                on_cancel = function()
+                    log[#log + 1] = "cancel at " .. math.floor(ttymap.map:camera().lon)
+                end,
+            })"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = app_with_libs(fly, EngineHandle::detached(tx));
+        app.apply_lua_ops();
+        assert_eq!(app.map_state.driver(), Driver::Flight);
+        app.advance_camera(0.5);
+        let lon = app.map_state.center().lon;
+        assert!(lon > 0.0 && lon < 50.0, "{lon}");
+        app.dispatch(UserCommand::Map(MapAction::PanRight));
+        assert_eq!(app.map_state.driver(), Driver::User);
+        assert!(!app.map_state.easing());
+        app.advance_camera(1.0);
+        assert_eq!(
+            app.lua.ctl_eval("return log").unwrap(),
+            serde_json::json!([format!("cancel at {}", app.map_state.center().lon.floor())])
+        );
+    }
+
+    #[test]
+    fn autospin_keeps_spinning_through_a_zoom_and_yields_to_a_pan() {
+        use ttymap_engine::map::{Driver, MapAction};
+        let autospin = r#"
+            local register = ttymap.register_palette_command
+            ttymap.register_palette_command = function(spec)
+                if spec.label == "Toggle autospin" then toggle = spec.invoke end
+                return register(spec)
+            end
+            require("plugin.autospin")"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = app_with_libs(autospin, EngineHandle::detached(tx));
+        let mut terminal = terminal();
+        // The first tick's dt is 0.
+        app.paint(&mut terminal).unwrap();
+        app.lua.ctl_eval("toggle()").unwrap();
+        let notes = |app: &mut App| -> Vec<String> {
+            app.apply_lua_ops();
+            std::mem::take(&mut app.pending_events)
+                .into_iter()
+                .map(|Event::Notify { message, .. }| message)
+                .collect()
+        };
+        assert_eq!(notes(&mut app), ["Autospin: on"]);
+        let lon = app.map_state.center().lon;
+        std::thread::sleep(Duration::from_millis(20));
+        app.paint(&mut terminal).unwrap();
+        assert_eq!(app.map_state.driver(), Driver::Follow);
+        assert!(app.map_state.center().lon > lon);
+
+        app.dispatch(UserCommand::Map(MapAction::ZoomBy(1)));
+        app.dispatch(UserCommand::Map(MapAction::Rotate(1)));
+        let lon = app.map_state.center().lon;
+        std::thread::sleep(Duration::from_millis(20));
+        app.paint(&mut terminal).unwrap();
+        assert!(
+            app.map_state.center().lon > lon,
+            "stopped by a zoom or turn"
+        );
+
+        app.dispatch(UserCommand::Map(MapAction::PanUp));
+        assert_eq!(app.map_state.driver(), Driver::User);
+        assert_eq!(notes(&mut app), ["Autospin: yielded to manual pan"]);
+        let here = app.map_state.center();
+        std::thread::sleep(Duration::from_millis(20));
+        app.paint(&mut terminal).unwrap();
+        assert_eq!(app.map_state.center(), here);
     }
 }

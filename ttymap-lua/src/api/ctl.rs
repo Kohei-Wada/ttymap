@@ -51,12 +51,14 @@ const BUILT_IN: &[Spec] = &[
     ),
     (
         "state",
-        "The camera, the size in cells, and whether the view is still moving or loading.",
+        "The camera, who drives it (user, flight or follow), the size in cells, and whether \
+         the view is still moving or loading.",
         &[],
     ),
     (
         "wait",
-        "Answer once the camera rests and its frame has every tile, or no frame has come for quiet_ms.",
+        "Answer once the camera rests (no flight or follower drives it) and its frame has every \
+         tile, or no frame has come for quiet_ms.",
         &[("quiet_ms", "integer?"), ("timeout_ms", "integer?")],
     ),
 ];

@@ -128,4 +128,6 @@ pub struct LuaHostHandles {
     pub view: Arc<Mutex<ViewMirror>>,
     /// Handlers Lua registered with `ttymap.api.ctl.handle`.
     pub ctl: std::rc::Rc<crate::api::ctl::CtlHandlers>,
+    /// Flights and followers `ttymap.map:fly` / `:follow` started.
+    pub drivers: std::rc::Rc<crate::api::map::Drivers>,
 }

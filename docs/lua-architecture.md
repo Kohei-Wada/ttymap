@@ -398,9 +398,8 @@ of the same shape:
 
 `ttymap.map:camera()` is the latest camera, mirrored before each redraw
 is requested; the per-frame `map:camera()` is the camera the frame on
-screen was drawn from, which lags while frames are in flight. Compare
-against the first when checking your own changes (as `ttymap.animation`
-does), and draw with the second.
+screen was drawn from, which lags while frames are in flight. Read the
+first to base a move on the camera as it is, and draw with the second.
 
 `ttymap.map:set_camera{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
 changes any of these in one dispatch; omitted fields keep their value,
@@ -408,7 +407,41 @@ and an unknown field or a non-number is an error. Center and zoom apply
 at once (zoom is clamped to the map's range). Heading applies at once
 too, on the flat map as in 3D; pitch only in 3D (clamped to `10..78`),
 and the flat map ignores it. A `mode` change eases in or out of 3D like
-the `3` key, toward the given heading and pitch. To animate, use `ttymap.animation.fly_to`.
+the `3` key, toward the given heading and pitch. To animate, use
+`ttymap.map:fly` (or `ttymap.animation.fly_to`, the same thing).
+
+### Who drives the camera
+
+The host keeps one owner of the camera: the user (keys, mouse, and
+one-off moves such as `set_camera` and `jump`), a flight
+(`ttymap.map:fly`), or a follower (`ttymap.map:follow`). One flight or
+follower holds the camera at a time; a new one takes it over and the
+old one is cancelled. A flight or follower is also cancelled when any
+other move touches an axis it drives, the user's or Lua's:
+
+| Axis    | Driven by a flight                     | Touched by                                                       |
+| ------- | -------------------------------------- | ---------------------------------------------------------------- |
+| center  | always                                 | pans (keys, drag), the wheel on the flat map, reset, `jump`, `set_camera{lon/lat}` |
+| zoom    | always                                 | zoom keys, the wheel, zoom to world, reset, `set_camera{zoom}`   |
+| heading | when it turns (`heading` or `turn`)    | rotate keys, north up, the secondary drag, `set_camera{heading}` |
+| pitch   | when it tilts (`pitch`, in 3D)         | pitch keys, the `3` key, the secondary drag, `set_camera{pitch/mode}` |
+
+A follower drives the axes it has set. Moves on other axes leave it
+alone: turning the map during a flight that only pans turns it, and
+zooming during autospin keeps it spinning. `ttymap ctl state` says who
+drives (`driver`), and `wait` waits while a flight or follower does.
+
+`ttymap.map:fly(target, opts?)`: see `ttymap.animation.fly_to` below.
+
+`ttymap.map:follow({ on_cancel = fn }) -> follower` is for a camera that
+follows something, set each tick: `follower:set{ lon=, lat=, zoom=,
+heading=, pitch=, mode= }` moves the camera at once, as `set_camera`
+does, and takes those axes. Once it is cancelled, `on_cancel` runs and
+`set` does nothing, so a plugin that keeps calling it does not fight the
+user. `follower:stop()` lets go without `on_cancel`; `follower:active()`
+is false after either. Smoothing is the plugin's: it knows how its
+target moves (autospin sets the centre 9° a second further east each
+tick).
 
 ## Single shared Lua state
 
@@ -721,8 +754,9 @@ here.
 | `ttymap.ctl`            | `.setup()` — the control socket's `camera`, `goto` and `say` methods; `runtime/init.lua` calls it |
 
 `ttymap.animation.fly_to{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
-glides the camera there with `ttymap.map:set_camera` over
-`opts.duration` seconds; omitted fields keep their value. On the way it
+is `ttymap.map:fly`: the host flies the camera there over
+`opts.duration` seconds; omitted fields keep their value, and an
+unknown field or a non-number is an error. On the way it
 zooms out and back in, the farther the higher (no higher than zoom 2),
 as Mapbox GL's `flyTo` does, so a long flight crosses continents at a
 low zoom while a short hop barely leaves its zoom. Without
@@ -731,14 +765,11 @@ to 6 s.
 Heading (the short way round) glides too when the target gives it, and
 in 3D pitch. `turn=` instead turns by that many degrees clockwise, any
 amount (`turn = 360` is a full turn, `-90` a quarter turn left). A
-`mode` other than the current one is sent once at the start and eases
+`mode` other than the current one switches at the start and eases
 on its own. Optional `on_done` / `on_cancel`
-callbacks fire on natural completion / pre-emption. Cancellation:
-manual user pan / zoom (and turn, when gliding the heading) is detected
-by comparing the live camera against
-the value dispatched last frame (Braille cell tolerance). A fresh
-`fly_to` over an in-flight one fires the previous `on_cancel` —
-pre-emption semantics match manual input.
+callbacks run once it arrives / once it is cancelled (see
+[who drives the camera](#who-drives-the-camera)), after
+`ttymap.map:camera()` shows where it stopped.
 
 ping_simulation's per-ping animations use it:
 
