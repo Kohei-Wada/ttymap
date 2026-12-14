@@ -1,0 +1,124 @@
+name: AUR
+
+# Publishes packaging/PKGBUILD to aur.archlinux.org/ttymap.git for a
+# published release: pkgver from the tag, pkgrel=1, sha256 of the tag
+# tarball; the action regenerates .SRCINFO with makepkg in an Arch
+# container. Then commits the same PKGBUILD to main, so main and the
+# AUR stay equal.
+#
+# Called by release.yml after it creates the release (a release made
+# with GITHUB_TOKEN fires no `release` event). Manual run: set `tag`
+# to an existing release to republish it.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to publish (e.g. v0.8.0)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.pkgbuild.outputs.sha256 }}
+    steps:
+      - name: Check secret
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::error::Repository secret AUR_SSH_PRIVATE_KEY is not set; cannot push to the AUR."
+            exit 1
+          fi
+
+      - name: Check release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' is not vX.Y.Z."
+            exit 1
+          fi
+          state=$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')
+          if [ "$state" != "false false" ]; then
+            echo "::error::Release $TAG is a draft or prerelease (isDraft isPrerelease = $state)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+
+      - name: Update PKGBUILD
+        id: pkgbuild
+        run: |
+          pkgver="${TAG#v}"
+          curl -fsSL -o source.tar.gz "https://github.com/${{ github.repository }}/archive/refs/tags/$TAG.tar.gz"
+          sha256=$(sha256sum source.tar.gz | cut -d' ' -f1)
+          sed -i \
+            -e "s/^pkgver=.*/pkgver=$pkgver/" \
+            -e "s/^pkgrel=.*/pkgrel=1/" \
+            -e "s/^sha256sums=.*/sha256sums=('$sha256')/" \
+            packaging/PKGBUILD
+          git diff
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to AUR
+        uses: KSXGitHub/github-actions-deploy-aur@084b0d9b15415bf9cdb65d44dad1efe37a354050 # v4.2.0
+        with:
+          pkgname: ttymap
+          pkgbuild: packaging/PKGBUILD
+          commit_username: Kohei Wada
+          commit_email: 64008205+Kohei-Wada@users.noreply.github.com
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: Update to ${{ env.TAG }}
+
+  write-back:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+
+      - name: Commit PKGBUILD to main
+        env:
+          SHA256: ${{ needs.publish.outputs.sha256 }}
+        run: |
+          pkgver="${TAG#v}"
+          current=$(sed -n 's/^pkgver=//p' packaging/PKGBUILD)
+          if [ "$(printf '%s\n%s\n' "$current" "$pkgver" | sort -V | tail -n1)" != "$pkgver" ]; then
+            echo "::notice::main is at $current, newer than $pkgver; not writing back."
+            exit 0
+          fi
+          sed -i \
+            -e "s/^pkgver=.*/pkgver=$pkgver/" \
+            -e "s/^pkgrel=.*/pkgrel=1/" \
+            -e "s/^sha256sums=.*/sha256sums=('$SHA256')/" \
+            packaging/PKGBUILD
+          if git diff --quiet; then
+            echo "main already at $TAG."
+            exit 0
+          fi
+          git -c user.name="Kohei Wada" -c user.email=64008205+Kohei-Wada@users.noreply.github.com \
+            commit -am "build(packaging): point PKGBUILD at $TAG"
+          git push origin HEAD:main

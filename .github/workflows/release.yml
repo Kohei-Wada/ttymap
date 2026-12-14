@@ -3,7 +3,7 @@ name: Release
 # Tag-triggered: push `vX.Y.Z` and a GitHub Release is created with
 # git-cliff notes (Conventional Commit subjects between the previous
 # tag and this one, config in cliff.toml) plus prebuilt archives and
-# a SHA256SUMS file.
+# a SHA256SUMS file. Then aur.yml publishes the release to the AUR.
 #
 # Manual run: with `tag` set, re-generates notes and re-uploads the
 # archives for that existing tag. With `tag` empty, only builds the
@@ -57,6 +57,14 @@ jobs:
           tag_name: ${{ env.TAG }}
           name: ${{ env.TAG }}
           body_path: ${{ steps.cliff.outputs.changelog }}
+
+  aur:
+    needs: release
+    uses: ./.github/workflows/aur.yml
+    with:
+      tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
 
   build:
     strategy:
