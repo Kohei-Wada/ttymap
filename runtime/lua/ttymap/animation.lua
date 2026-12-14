@@ -162,9 +162,7 @@ local function diverged(cam, want)
         or (want.heading and angle_diff(cam.heading, want.heading) > TOL_DEG)
 end
 
-ttymap.api.frame.on_tick(function()
-    if not active then return end
-
+local function step()
     -- Cancel if the map state diverged from what we dispatched last
     -- frame. Skipped on the first tick (expected == nil) since we
     -- haven't dispatched anything yet.
@@ -198,6 +196,16 @@ ttymap.api.frame.on_tick(function()
         local cb = active.on_done
         active = nil
         if cb then cb() end
+    end
+end
+
+-- A step that throws ends the flight, so it can't throw every frame.
+ttymap.api.frame.on_tick(function()
+    if not active then return end
+    local ok, err = pcall(step)
+    if not ok then
+        cancel_active()
+        error(err, 0)
     end
 end)
 

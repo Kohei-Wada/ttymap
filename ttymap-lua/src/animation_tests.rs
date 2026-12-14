@@ -203,3 +203,15 @@ fn a_turn_goes_the_way_and_the_amount_asked() {
         near(cam.heading, 100)
     "#);
 }
+
+#[test]
+fn a_tick_that_throws_ends_the_flight() {
+    run(r#"
+        local cancelled = false
+        anim.fly_to({ zoom = "x" }, { duration = 0.3, on_cancel = function() cancelled = true end })
+        assert(not pcall(ticks, 1))
+        assert(cancelled)
+        ticks(3)
+        near(cam.zoom, 5)
+    "#);
+}
