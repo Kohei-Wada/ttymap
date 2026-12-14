@@ -113,6 +113,18 @@ enum CtlCommand {
         #[arg(short, long, value_name = "PATH", requires = "png")]
         output: Option<PathBuf>,
     },
+    /// Show TEXT as a caption near the bottom of the map, in place of the
+    /// one before; long text wraps to two lines.
+    Say {
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        text: Vec<String>,
+        /// Seconds until it goes (default: until the next `say`).
+        #[arg(long = "for", value_name = "SECONDS")]
+        seconds: Option<f64>,
+        /// Take the caption away.
+        #[arg(long)]
+        clear: bool,
+    },
     /// Send a fire-and-forget UserCommand, e.g. '{"type":"Map","args":"PanLeft"}'.
     Send { command: String },
     /// Run Lua in the app and print what it returns (needs `ttymap --listen-lua`).
@@ -271,6 +283,11 @@ pub fn run(args: CtlArgs) -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             result
+        }
+        CtlCommand::Say { text, seconds, .. } => {
+            let mut params = json!({ "text": text.join(" ") });
+            put(&mut params, "seconds", seconds);
+            conn.call("say", params)?
         }
         CtlCommand::Send { command } => conn.call(
             "command",

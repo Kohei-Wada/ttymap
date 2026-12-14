@@ -98,6 +98,7 @@ ttymap ctl goto Tokyo Tower --zoom 15.5 --mode 3d --pitch 60
 ttymap ctl turn 360                 # clockwise; any amount
 ttymap ctl screen --png -o view.png
 ttymap ctl screen --json            # text + place names with cell and lon/lat
+ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 ```
 
 `ttymap ctl` finds the socket the way `--listen` does (`--socket PATH`, then `TTYMAP_LISTEN`, then `$XDG_RUNTIME_DIR/ttymap.sock`). Each command prints one line of JSON on stdout; an error goes to stderr with exit status 1.
@@ -112,6 +113,7 @@ ttymap ctl screen --json            # text + place names with cell and lon/lat
 | `zoom Z` | Zoom to `Z`. |
 | `wait` | Return once the camera rests and its frame has every tile, or no new frame has come for `--quiet-ms` (default 2000; a tile that fails to load never comes). Gives up after `--timeout-ms` (default 30000). |
 | `screen` | The screen as text. `--json` adds `labels`: the place names the map drew that are still on screen, each with `text`, `col`, `row`, `lon`, `lat`. `--png -o PATH` writes a picture of the screen instead (8x16 pixels a cell; `-o -` for stdout) and prints the rest as JSON. |
+| `say TEXT...` | Show `TEXT` as a caption centred near the bottom of the map, flat or 3D, in place of the caption before. Long text wraps to two lines and ends in `...` past that. `--for S` takes it away after `S` seconds; without it, it stays until the next `say`. `say --clear` takes it away now. |
 | `send JSON` | Send a `UserCommand` (see below). |
 | `lua CODE` | Run Lua in the app and print what it returns. Off unless ttymap was started with `--listen-lua`: it runs any code, `ttymap.process` included, for whoever can reach the socket. |
 | `call METHOD [JSON]` | Send any request. |
@@ -129,7 +131,7 @@ One JSON object per line, both ways. A request has a `method`, optional `params`
 ← {"error":{"message":"unknown method \"nope\""},"id":2}
 ```
 
-Requests on one connection are answered in order. The built-in methods are `state`, `wait` (`quiet_ms`, `timeout_ms`), `screen` (`format`: `"text"` or `"png"`; a PNG comes base64-encoded in `png`, with its `width` and `height`), `command` (a `UserCommand`) and `lua` (`code`). Any other method goes to the Lua handler registered for it with [`ttymap.api.ctl.handle`](lua-architecture.md#imperative-primitives-ttymapapi); the bundled `ctl` plugin adds `camera` (`lon`, `lat`, `zoom`, `heading`, `turn`, `pitch`, `mode`, `duration`) and `goto` (the same, or `query`).
+Requests on one connection are answered in order. The built-in methods are `state`, `wait` (`quiet_ms`, `timeout_ms`), `screen` (`format`: `"text"` or `"png"`; a PNG comes base64-encoded in `png`, with its `width` and `height`), `command` (a `UserCommand`) and `lua` (`code`). Any other method goes to the Lua handler registered for it with [`ttymap.api.ctl.handle`](lua-architecture.md#imperative-primitives-ttymapapi); the bundled `ctl` plugin adds `camera` (`lon`, `lat`, `zoom`, `heading`, `turn`, `pitch`, `mode`, `duration`), `goto` (the same, or `query`) and `say` (`text`, `seconds`; no or empty `text` clears the caption).
 
 A line without a `method` is a fire-and-forget `UserCommand` and gets no reply:
 

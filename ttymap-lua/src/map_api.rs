@@ -31,14 +31,15 @@ use ttymap_engine::theme::ColorOverrides;
 use ttymap_tui::compositor::window::cover;
 use ttymap_tui::theme::{StyleKind, UiTheme};
 
-/// Corner-anchor for screen-space primitives like
-/// [`MapApi::text_anchored`].
+/// Where screen-space primitives like [`MapApi::text_anchored`] sit:
+/// a corner, or centred at the bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Anchor {
     TopLeft,
     TopRight,
     BottomLeft,
     BottomRight,
+    Bottom,
 }
 
 /// Text to draw after the windows.
@@ -94,7 +95,7 @@ pub struct MapApi<'a> {
     overlay_sink: &'a mut Overlays,
     /// Per [`Anchor`], the width of the widest text drawn on each row
     /// in from that corner so far this frame.
-    anchored: [Vec<u16>; 4],
+    anchored: [Vec<u16>; 5],
     front: Vec<FrontText>,
 }
 
@@ -539,7 +540,9 @@ fn draw_anchored(
     }
     let row = match anchor {
         Anchor::TopLeft | Anchor::TopRight => map_area.y + rows_in,
-        Anchor::BottomLeft | Anchor::BottomRight => map_area.bottom() - 1 - rows_in,
+        Anchor::BottomLeft | Anchor::BottomRight | Anchor::Bottom => {
+            map_area.bottom() - 1 - rows_in
+        }
     };
     // Display columns (a CJK character is 2), so that right-aligned
     // Japanese doesn't slide off the edge.
@@ -549,6 +552,7 @@ fn draw_anchored(
     let x = match anchor {
         Anchor::TopLeft | Anchor::BottomLeft => map_area.x,
         Anchor::TopRight | Anchor::BottomRight => map_area.right() - width,
+        Anchor::Bottom => map_area.x + (map_area.width - width) / 2,
     };
     cover(buf, Rect::new(x, row, width, 1));
     let style = Style::default().fg(fg).bg(theme.bg);

@@ -314,9 +314,11 @@ row in from that corner, so other text there can yield to it),
 farthest text there so far; windows on the right start below the
 `top-right` rows) and
 `meters_per_cell` (below). Each `on_tick`
-callback receives this table. `text_anchored(anchor, rows_in, text,
-color, { front = true })` draws its text after all windows; everything
-else is under them.
+callback receives this table. `text_anchored`'s anchor is a corner
+(`"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`) or
+`"bottom"`, centred on the bottom row. `text_anchored(anchor, rows_in,
+text, color, { front = true })` draws its text after all windows;
+everything else is under them.
 
 `map:meters_per_cell()` is the metres of ground one terminal cell spans
 across the screen at the frame's center, for this frame: on the flat map
