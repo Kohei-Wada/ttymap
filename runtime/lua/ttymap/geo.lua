@@ -1,6 +1,6 @@
 -- ttymap.geo — geographic / great-circle math helpers shared by
--- plugins that need to reason about distance, bearing, or the
--- antipode of a point on the WGS-84 sphere.
+-- plugins that need to reason about distance or bearing on the
+-- WGS-84 sphere.
 --
 -- All angles are degrees on input and degrees on output; internal
 -- conversion to radians stays inside each function. Longitude is
@@ -49,15 +49,6 @@ function M.bearing_label(lat1, lon1, lat2, lon2)
     local deg = (math.atan(y, x) * 180 / math.pi + 360) % 360
     local idx = math.floor((deg + 22.5) / 45) % 8
     return COMPASS[idx + 1]
-end
-
---- Antipode of (lat, lon) — the diametrically opposite point on the
---- sphere. Returns lon in [-180, 180] regardless of input sign.
-function M.antipode(lat, lon)
-    local alon = lon + 180
-    if alon > 180 then alon = alon - 360
-    elseif alon < -180 then alon = alon + 360 end
-    return -lat, alon
 end
 
 return M
