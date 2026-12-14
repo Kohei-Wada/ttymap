@@ -766,6 +766,24 @@ fn the_lens_finds_marks_where_they_are_drawn() {
     assert!(seen_drawn > 15, "{seen_drawn}");
 }
 
+#[test]
+fn the_camera_climbs_over_a_mountain_behind_the_center() {
+    // 2500 m, a tile south: the camera, looking north, stands in it.
+    let peak = cone(&BARE, 2500.0, 1.5, -1.0);
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let f = frame_on(&BARE, 0.0, 12.0, styler, Some(&peak), &Overlays::default());
+    let relief = f.relief.clone().expect("relief");
+    assert!(relief.lift > 0.0);
+    let lens = super::Lens::new(f.center, f.zoom, f.view3d.expect("3d"), relief);
+    let (x, y) = lens.screen(BARE.center, 0.0).expect("center on screen");
+    assert!((x - COLS as f32).abs() < 0.5, "{x}");
+    let seen = lens.ground(x, y).expect("the ground at the center");
+    assert!(
+        (seen.lon - BARE.center.lon).abs() < 1e-4 && (seen.lat - BARE.center.lat).abs() < 1e-4,
+        "{seen:?}"
+    );
+}
+
 /// Countryside around `BARE`'s center for any tile: a motorway due
 /// north, a wood east of it and a lake twelve z14 tiles north.
 fn countryside(key: &TileKey) -> decode::DecodedTile {

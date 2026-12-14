@@ -34,6 +34,8 @@ pub struct Relief {
     pub(super) near_end: f32,
     /// Elevation the camera turns around.
     pub(super) pivot: f32,
+    /// Metres the camera climbed over the ground around it.
+    pub(super) lift: f32,
     /// Grids of the near tiles at the frame's tile zoom, by wrapped
     /// `(x, y)`, sorted; empty on flat ground.
     pub(super) grids: Vec<((i32, i32), Arc<Grid>)>,
@@ -96,6 +98,7 @@ impl Relief {
             height,
             near_end,
             pivot,
+            lift: 0.0,
             grids: Vec::new(),
             far_grids: Vec::new(),
         }
@@ -164,6 +167,9 @@ pub struct Lens {
     /// Highest ground in the frame above the pivot, in metres; `None`
     /// on flat ground.
     top: Option<f32>,
+    /// How many times farther from the center the camera stands than
+    /// its view alone puts it.
+    farther: f32,
 }
 
 impl Lens {
@@ -180,6 +186,9 @@ impl Lens {
         };
         let z = tile_zoom(zoom, width);
         let mut cam = Camera::new(&vp, view, width, height, z);
+        let stood = cam.dist;
+        cam.raise(relief.lift);
+        let farther = cam.dist / stood;
         cam.near_end = relief.near_end;
         let c = geo::ll2tile(center.lon, center.lat, z);
         let mut far_zooms: Vec<u32> = relief
@@ -208,7 +217,15 @@ impl Lens {
             relief,
             far_zooms,
             top,
+            farther,
         }
+    }
+
+    /// How many times farther from the map center the camera stands
+    /// than its view alone puts it: more than 1 where it climbed over
+    /// the ground, and the ground at the center draws that much smaller.
+    pub fn farther(&self) -> f64 {
+        f64::from(self.farther)
     }
 
     /// Height above the pivot of the terrain drawn at `east`, `north`
@@ -437,6 +454,32 @@ mod tests {
             None,
             "low pitch looks at the sky"
         );
+    }
+
+    #[test]
+    fn a_climbed_camera_draws_the_center_smaller_by_how_much_farther_it_stands() {
+        let view = View3d {
+            heading: 30.0,
+            pitch: 20.0,
+        };
+        let mut relief = flat();
+        relief.lift = 400.0;
+        let l = Lens::new(CENTER, 15.0, view, Arc::new(relief));
+        assert!(l.farther() > 1.0);
+        let (x, y) = l.screen(CENTER, 0.0).expect("center");
+        assert!(close((x, y), (W as f32 / 2.0, l.cam.cy), 0.01));
+        // A cell is two dots; the frame turns 30° from north, so step
+        // along its x axis on the ground.
+        let m = 10.0;
+        let (s, c) = 30f64.to_radians().sin_cos();
+        let east = LonLat {
+            lon: CENTER.lon + m * c / (111_320.0 * CENTER.lat.to_radians().cos()),
+            lat: CENTER.lat - m * s / 111_320.0,
+        };
+        let (ex, _) = l.screen(east, 0.0).expect("on screen");
+        let got = 2.0 * m / f64::from(ex - x);
+        let want = crate::map::camera::meters_per_cell(CENTER.lat, 15.0, Some(view)) * l.farther();
+        assert!((got / want - 1.0).abs() < 1e-2, "{got} vs {want}");
     }
 
     #[test]

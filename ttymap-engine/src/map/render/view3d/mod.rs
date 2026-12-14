@@ -300,6 +300,7 @@ impl View3dRenderer {
     ) -> (Bands, Relief) {
         let z = at.z;
         let grid = geo::tile_grid_size(z);
+        let mut lift = 0.0;
         if let Some(source) = terrain.as_mut() {
             if let Some(p) = terrain::pivot((at.cx, at.cy), |tx, ty| {
                 (0..grid).contains(&ty).then_some(())?;
@@ -308,6 +309,15 @@ impl View3dRenderer {
                 self.pivot = p;
             }
             (cam.zlo, cam.zhi) = (-RELIEF_REACH, RELIEF_REACH);
+            lift = cam.climb(|[east, north]| {
+                let (x, y) = at.tile(east, north);
+                let (tx, ty) = (x.floor(), y.floor());
+                (0.0..f64::from(grid)).contains(&ty).then_some(())?;
+                let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
+                let g = self.grid(&key, source)?;
+                Some(g.at([(x - tx) as f32, (y - ty) as f32]) - self.pivot)
+            });
+            log::debug!("camera climbs {lift:.0} m");
         }
 
         let mut scenes = Vec::new();
@@ -339,6 +349,7 @@ impl View3dRenderer {
             cam.near_end,
             self.pivot,
         );
+        relief.lift = lift;
         let mut far = Vec::new();
         if let Some(source) = terrain.as_mut() {
             let mut asked = Vec::new();
