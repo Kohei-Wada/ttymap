@@ -48,9 +48,9 @@ impl UserData for HostJson {
 /// 1-indexed tables (Lua convention), null to nil, integers to
 /// `Integer` when they fit and `Number` otherwise.
 ///
-/// `pub(super)` so `ttymap.storage` (sibling) can reuse the same
-/// decoder when reading a JSON-on-disk value back into Lua.
-pub(super) fn json_to_lua(lua: &mlua::Lua, value: &serde_json::Value) -> mlua::Result<mlua::Value> {
+/// `pub(crate)` so `ttymap.storage` (reading a JSON-on-disk value back
+/// into Lua) and `ttymap.api.ctl` (a request's params) reuse it.
+pub(crate) fn json_to_lua(lua: &mlua::Lua, value: &serde_json::Value) -> mlua::Result<mlua::Value> {
     match value {
         serde_json::Value::Null => Ok(mlua::Value::Nil),
         serde_json::Value::Bool(b) => Ok(mlua::Value::Boolean(*b)),

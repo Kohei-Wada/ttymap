@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use unicode_width::UnicodeWidthChar;
 
-use super::camera::{Camera, Placement};
+use super::camera::{Anchor, Camera, Placement};
 use super::scene::{Label, Scene};
-use crate::map::render::frame::MapCell;
+use crate::geo;
+use crate::map::render::frame::{FrameLabel, MapCell};
 
 /// Labels farther than this, in camera distances, crowd the horizon.
 const LABEL_FAR: f32 = 1.6;
@@ -15,6 +16,8 @@ const LABEL_FAR: f32 = 1.6;
 pub(super) struct Projected<'a> {
     label: &'a Label,
     depth: f32,
+    /// Meters east and north of the center.
+    ground: [f32; 2],
     /// Screen position in dots.
     x: f32,
     y: f32,
@@ -42,6 +45,10 @@ pub(super) fn project<'a>(
                 out.push(Projected {
                     label,
                     depth,
+                    ground: [
+                        place.east + label.p[0] * place.scale,
+                        place.north - label.p[1] * place.scale,
+                    ],
                     x: sx,
                     y: sy,
                 });
@@ -60,7 +67,16 @@ pub(super) fn project<'a>(
 
 /// Write labels into the cells, skipping any that would overlap an
 /// earlier one, run off the screen or repeat a name already shown.
-pub(super) fn place(labels: &[Projected], cells: &mut [MapCell], cols: usize, rows: usize, bg: u8) {
+/// Returns the ones written.
+pub(super) fn place(
+    labels: &[Projected],
+    at: &Anchor,
+    cells: &mut [MapCell],
+    cols: usize,
+    rows: usize,
+    bg: u8,
+) -> Vec<FrameLabel> {
+    let mut placed = Vec::new();
     let mut seen = HashSet::new();
     let mut taken: Vec<(usize, usize, usize)> = Vec::new();
     for l in labels {
@@ -99,7 +115,16 @@ pub(super) fn place(labels: &[Projected], cells: &mut [MapCell], cols: usize, ro
             }
             i += w;
         }
+        let (x, y) = at.tile(l.ground[0], l.ground[1]);
+        let grid = f64::from(geo::tile_grid_size(at.z));
+        placed.push(FrameLabel {
+            text: text.to_string(),
+            col: col as u16,
+            row: row as u16,
+            ll: geo::normalize(geo::tile2ll(x.rem_euclid(grid), y, at.z)),
+        });
     }
+    placed
 }
 
 #[cfg(test)]
@@ -124,8 +149,20 @@ mod tests {
         Projected {
             label,
             depth: 1.0,
+            ground: [0.0, 0.0],
             x: col as f32 * 2.0 + 1.0,
             y: row as f32 * 4.0 + 2.0,
+        }
+    }
+
+    /// Tokyo Station at z14, a tile 1600 m across.
+    fn tokyo() -> Anchor {
+        let t = geo::ll2tile(139.7671, 35.6812, 14);
+        Anchor {
+            cx: t.x,
+            cy: t.y,
+            z: 14,
+            tile_m: 1600.0,
         }
     }
 
@@ -152,7 +189,14 @@ mod tests {
     fn a_wide_label_at_the_right_edge_is_not_placed() {
         let wide = label("新宿駅");
         let mut cells = blank();
-        place(&[at(&wide, COLS - 2, 5)], &mut cells, COLS, ROWS, 0);
+        place(
+            &[at(&wide, COLS - 2, 5)],
+            &tokyo(),
+            &mut cells,
+            COLS,
+            ROWS,
+            0,
+        );
         assert_eq!(text(&cells), "");
     }
 
@@ -160,7 +204,14 @@ mod tests {
     fn a_wide_label_that_fits_takes_two_cells_a_char() {
         let wide = label("新宿駅");
         let mut cells = blank();
-        place(&[at(&wide, COLS - 3, 5)], &mut cells, COLS, ROWS, 0);
+        place(
+            &[at(&wide, COLS - 3, 5)],
+            &tokyo(),
+            &mut cells,
+            COLS,
+            ROWS,
+            0,
+        );
         let row = &cells[5 * COLS..6 * COLS];
         assert_eq!(text(row), "新 宿 駅 ");
         assert_eq!(row[COLS - 1].ch, ' ');
@@ -170,7 +221,14 @@ mod tests {
     fn of_two_labels_at_one_spot_only_the_first_is_placed() {
         let (a, b) = (label("Shinjuku"), label("Yoyogi"));
         let mut cells = blank();
-        place(&[at(&a, 20, 5), at(&b, 20, 5)], &mut cells, COLS, ROWS, 0);
+        place(
+            &[at(&a, 20, 5), at(&b, 20, 5)],
+            &tokyo(),
+            &mut cells,
+            COLS,
+            ROWS,
+            0,
+        );
         assert_eq!(text(&cells), "Shinjuku");
     }
 
@@ -178,7 +236,14 @@ mod tests {
     fn a_name_is_shown_once() {
         let (a, b) = (label("Shinjuku"), label("Shinjuku"));
         let mut cells = blank();
-        place(&[at(&a, 10, 1), at(&b, 25, 8)], &mut cells, COLS, ROWS, 0);
+        place(
+            &[at(&a, 10, 1), at(&b, 25, 8)],
+            &tokyo(),
+            &mut cells,
+            COLS,
+            ROWS,
+            0,
+        );
         assert_eq!(text(&cells), "Shinjuku");
     }
 
@@ -186,7 +251,26 @@ mod tests {
     fn a_label_off_the_left_edge_is_not_placed() {
         let a = label("Shinjuku");
         let mut cells = blank();
-        place(&[at(&a, 1, 5)], &mut cells, COLS, ROWS, 0);
+        place(&[at(&a, 1, 5)], &tokyo(), &mut cells, COLS, ROWS, 0);
         assert_eq!(text(&cells), "");
+    }
+
+    #[test]
+    fn the_placed_labels_carry_their_cell_and_ground() {
+        let (a, b) = (label("Tokyo"), label("Kanda"));
+        let mut north = at(&b, 20, 2);
+        north.ground = [0.0, 1600.0];
+        let mut cells = blank();
+        let placed = place(&[at(&a, 20, 6), north], &tokyo(), &mut cells, COLS, ROWS, 0);
+        let got: Vec<_> = placed
+            .iter()
+            .map(|l| (l.text.as_str(), l.col, l.row))
+            .collect();
+        assert_eq!(got, [("Tokyo", 18, 6), ("Kanda", 18, 2)]);
+        assert!((placed[0].ll.lon - 139.7671).abs() < 1e-9);
+        assert!((placed[0].ll.lat - 35.6812).abs() < 1e-9);
+        let tile_lat = 360.0 / 2f64.powi(14);
+        assert!(placed[1].ll.lat > 35.6812 && placed[1].ll.lat < 35.6812 + tile_lat);
+        assert!((placed[1].ll.lon - 139.7671).abs() < 1e-9);
     }
 }

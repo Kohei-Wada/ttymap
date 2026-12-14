@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use log::{debug, trace};
 
 use super::canvas::Canvas;
-use super::frame::MapFrame;
+use super::frame::{FrameLabel, MapFrame};
 use super::overlay::{UserPolyline, project_polyline_continuous, split_antimeridian};
 use super::polygon::classify_polygon_groups;
 use super::project::scale_ring_into;
@@ -245,10 +245,11 @@ impl Renderer {
 
         let deadline = Deadline::after(RENDER_BUDGET);
         let symbols = self.draw_features(tile_data, zoom, deadline, turn.as_ref());
-        self.draw_symbols(symbols, deadline, turn.as_ref());
+        let labels = self.draw_symbols(symbols, deadline, turn.as_ref());
         self.draw_overlays(overlays, center, zoom, deadline, turn.as_ref());
 
-        let frame = self.canvas.to_map_frame();
+        let mut frame = self.canvas.to_map_frame();
+        frame.labels = labels;
         trace!("draw: frame ready ({}x{})", frame.cols, frame.rows);
         Some(frame)
     }
@@ -332,14 +333,16 @@ impl Renderer {
         mut symbols: Vec<ResolvedSymbol>,
         deadline: Deadline,
         turn: Option<&ScreenTurn>,
-    ) {
+    ) -> Vec<FrameLabel> {
         symbols.sort_by_key(|s| s.sort);
+        let mut labels = Vec::new();
         for resolved in &symbols {
             if deadline.passed() {
                 break;
             }
-            self.draw_symbol(resolved, turn);
+            labels.extend(self.draw_symbol(resolved, turn));
         }
+        labels
     }
 
     /// Third pass: user overlays from Lua plugins. Drawn on the same
@@ -460,20 +463,17 @@ impl Renderer {
         }
     }
 
-    fn draw_symbol(&mut self, resolved: &ResolvedSymbol, turn: Option<&ScreenTurn>) {
+    fn draw_symbol(
+        &mut self,
+        resolved: &ResolvedSymbol,
+        turn: Option<&ScreenTurn>,
+    ) -> Option<FrameLabel> {
         let feature = resolved.feature;
         let vis = resolved.vis;
         let scale = resolved.extent / vis.size;
 
-        let Some(label) = extract_label(&feature.properties, &self.language) else {
-            return;
-        };
-        let Some(ring) = feature.points.first() else {
-            return;
-        };
-        let Some(pt) = ring.first() else {
-            return;
-        };
+        let label = extract_label(&feature.properties, &self.language)?;
+        let pt = feature.points.first()?.first()?;
         let sx = vis.pos_x + pt.x as f64 / scale;
         let sy = vis.pos_y + pt.y as f64 / scale;
         let (sx, sy) = ScreenTurn::apply_or_keep(turn, sx, sy);
@@ -481,12 +481,29 @@ impl Renderer {
         if turn.is_some()
             && (sx < 0.0 || sy < 0.0 || sx >= self.width as f64 || sy >= self.height as f64)
         {
-            return;
+            return None;
         }
-        if self.canvas.try_place_label(&label, sx, sy) {
-            self.canvas
-                .text(&label, sx as usize, sy as usize, resolved.color);
+        if !self.canvas.try_place_label(&label, sx, sy) {
+            return None;
         }
+        self.canvas
+            .text(&label, sx as usize, sy as usize, resolved.color);
+        // Text anchored off the canvas is dropped, or pinned to its
+        // edge where the next name may cover it.
+        if sx < 0.0 || sy < 0.0 || sx >= self.width as f64 || sy >= self.height as f64 {
+            return None;
+        }
+        let ll = crate::geo::tile2ll(
+            f64::from(vis.x) + f64::from(pt.x) / resolved.extent,
+            f64::from(vis.y) + f64::from(pt.y) / resolved.extent,
+            vis.z,
+        );
+        Some(FrameLabel {
+            text: label,
+            col: (sx / 2.0) as u16,
+            row: (sy / 4.0) as u16,
+            ll: crate::geo::normalize(ll),
+        })
     }
 
     pub(super) fn draw_order(&self, zoom: f64) -> &'static [&'static str] {

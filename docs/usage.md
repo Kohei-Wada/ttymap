@@ -89,11 +89,56 @@ Lowercase names work too; the uppercase one wins when both are set. Use `socks5h
 
 ## External control (Unix only, opt-in)
 
+`ttymap --listen` takes requests on a Unix socket (mode `0600`), and `ttymap ctl` sends them. A script or an AI agent can drive the map this way and read back what is on screen.
+
 ```bash
-ttymap --listen                  # $XDG_RUNTIME_DIR/ttymap.sock (or --listen PATH / TTYMAP_LISTEN=PATH)
+ttymap --listen                     # $XDG_RUNTIME_DIR/ttymap.sock (or --listen PATH / TTYMAP_LISTEN=PATH)
+
+ttymap ctl goto Tokyo Tower --zoom 15.5 --mode 3d --pitch 60
+ttymap ctl turn 360                 # clockwise; any amount
+ttymap ctl screen --png -o view.png
+ttymap ctl screen --json            # text + place names with cell and lon/lat
+ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
+```
+
+`ttymap ctl` finds the socket the way `--listen` does (`--socket PATH`, then `TTYMAP_LISTEN`, then `$XDG_RUNTIME_DIR/ttymap.sock`). Each command prints one line of JSON on stdout; an error goes to stderr with exit status 1.
+
+| Command | What it does |
+| --- | --- |
+| `state` | The camera (`lon`, `lat`, `zoom`, `heading`, `pitch`, `mode`), the size in cells, and whether the view is still moving (`easing`), drawn from the current camera (`drawn`), and how many tiles its frame is missing (`missing`). |
+| `goto LON LAT` / `goto NAME...` | Fly there. A name is looked up with Nominatim; `found` in the output says which place it took, so check it. `--zoom`, `--heading`, `--pitch`, `--mode 2d\|3d` set the rest of the camera. |
+| `view 2d\|3d` | Flat map or 3D view. |
+| `turn DEG` | Turn clockwise by `DEG`, any amount (`turn 360` makes a full turn, `turn -90` a quarter turn left). |
+| `pitch DEG` | Tilt the 3D camera (0 looks straight down). |
+| `zoom Z` | Zoom to `Z`. |
+| `wait` | Return once the camera rests and its frame has every tile, or no new frame has come for `--quiet-ms` (default 2000; a tile that fails to load never comes). Gives up after `--timeout-ms` (default 30000). |
+| `screen` | The screen as text. `--json` adds `labels`: the place names the map drew that are still on screen, each with `text`, `col`, `row`, `lon`, `lat`. `--png -o PATH` writes a picture of the screen instead (8x16 pixels a cell; `-o -` for stdout) and prints the rest as JSON. |
+| `say TEXT...` | Show `TEXT` as a caption centred near the bottom of the map, flat or 3D, in place of the caption before. Long text wraps to two lines and ends in `...` past that. `--for S` takes it away after `S` seconds; without it, it stays until the next `say`. `say --clear` takes it away now. |
+| `send JSON` | Send a `UserCommand` (see below). |
+| `lua CODE` | Run Lua in the app and print what it returns. Off unless ttymap was started with `--listen-lua`: it runs any code, `ttymap.process` included, for whoever can reach the socket. |
+| `call METHOD [JSON]` | Send any request. |
+
+The moves (`goto`, `view`, `turn`, `pitch`, `zoom`) return once the flight ends and the view has settled, and print the camera then; `--no-wait` returns when the flight ends, `--duration S` sets how long it takes. Moving the map by hand during a flight ends it with `flight interrupted`.
+
+### Protocol
+
+One JSON object per line, both ways. A request has a `method`, optional `params`, and an `id` that comes back in its reply:
+
+```
+→ {"id":1,"method":"state","params":{}}
+← {"id":1,"result":{"cols":160,"drawn":true,"easing":false,"heading":0.0,"lat":35.68,"lon":139.76,"missing":0,"mode":"2d","pitch":0.0,"rows":48,"zoom":12.0}}
+→ {"id":2,"method":"nope"}
+← {"error":{"message":"unknown method \"nope\""},"id":2}
+```
+
+Requests on one connection are answered in order. The built-in methods are `state`, `wait` (`quiet_ms`, `timeout_ms`), `screen` (`format`: `"text"` or `"png"`; a PNG comes base64-encoded in `png`, with its `width` and `height`), `command` (a `UserCommand`) and `lua` (`code`). Any other method goes to the Lua handler registered for it with [`ttymap.api.ctl.handle`](lua-architecture.md#imperative-primitives-ttymapapi); the bundled `ctl` plugin adds `camera` (`lon`, `lat`, `zoom`, `heading`, `turn`, `pitch`, `mode`, `duration`), `goto` (the same, or `query`) and `say` (`text`, `seconds`; no or empty `text` clears the caption).
+
+A line without a `method` is a fire-and-forget `UserCommand` and gets no reply:
+
+```bash
 echo '{"type":"Map","args":"PanLeft"}'    | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
 echo '{"type":"Map","args":{"ZoomBy":1}}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
 echo '{"type":"SetTheme","args":"Bright"}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
 ```
 
-The socket (mode `0600`) takes one JSON command per line, shaped like the internal `UserCommand` enum (`ttymap-shared/src/command.rs`); that shape may still change between releases. Malformed lines are logged and dropped.
+Commands are shaped like the internal `UserCommand` enum (`ttymap-shared/src/command.rs`); that shape may still change between releases. Malformed lines are logged and dropped.

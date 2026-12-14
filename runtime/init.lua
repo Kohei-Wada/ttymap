@@ -113,6 +113,7 @@ require "plugin.info"
 require "plugin.attribution" -- before scalebar, which yields to it
 require "plugin.scalebar"
 require "plugin.compass"
+require "plugin.ctl"
 require "plugin.help"
 
 require "plugin.bookmark"
