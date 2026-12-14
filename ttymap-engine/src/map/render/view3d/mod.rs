@@ -336,6 +336,7 @@ impl View3dRenderer {
         );
         if let Some(seam) = tiles.seam {
             cam.near_end = cam.near_end.min((seam / cam.dist).max(MIN_SEAM));
+            cam.haze = cam.haze.min(cam.near_end);
         }
         let (near, tiles, mids) = (tiles.near, tiles.far, tiles.mid);
         // Ask for the near tiles together, so they load in parallel
@@ -488,7 +489,7 @@ impl View3dRenderer {
                 &mut pts,
             );
         }
-        let seam = cam.dist * cam.near_end;
+        let seam = cam.dist * cam.haze;
         for t in &bands.far {
             terrain::mesh(
                 cam,
