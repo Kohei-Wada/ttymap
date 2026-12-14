@@ -39,19 +39,14 @@ local declared = {}
 -- Content of the lockfiles by `lock.name`, false for an unreadable one.
 local locked = {}
 
--- Messages and installs wait for the first tick: a notification posted
--- before the first map frame expires unseen (#457).
-local ticked = false
-local queued = {}
+-- Installs start at the first map frame. Messages show at once: the
+-- notify lib paints before that frame too.
 local missing = {}
 local subscription = nil
 local hooks
 
 local function on_first_tick()
     subscription:remove()
-    ticked = true
-    for _, q in ipairs(queued) do ttymap.notify(q.msg, { level = q.level }) end
-    queued = {}
     if #missing > 0 then runner.start("install", missing, hooks, locked) end
 end
 
@@ -60,12 +55,7 @@ local function wait_for_first_tick()
 end
 
 local function notify(msg, level)
-    if ticked then
-        ttymap.notify(msg, { level = level })
-    else
-        queued[#queued + 1] = { msg = msg, level = level }
-        wait_for_first_tick()
-    end
+    ttymap.notify(msg, { level = level })
 end
 
 local function warn(msg, detail)

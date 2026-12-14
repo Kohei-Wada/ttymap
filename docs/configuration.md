@@ -36,9 +36,10 @@ See [Choosing plugins](#choosing-plugins) for leaving some of the 11 out.
 
 Every option is optional; omitted values stay at their built-in
 defaults (see `runtime/init.lua` for the full schema with
-defaults). Errors in `init.lua` (syntax, type mismatch, runtime
-exception) are logged and recovered — the app keeps booting with
-defaults.
+defaults). An error in `init.lua` (syntax, runtime exception, a
+missing module) stops it there and shows as a notification with the
+file, line and message; it is logged too, and the app keeps booting
+with the defaults for whatever the file had not set yet.
 
 ## Lua from the command line
 
