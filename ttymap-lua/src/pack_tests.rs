@@ -759,7 +759,9 @@ fn a_bundled_init_lua_error_notifies_the_shadowing_file() {
             "lua/plugin/help.lua:2: attempt to call a nil value (global 'nope')",
         ),
     ] {
-        let notes = run_bundled_init(name, "require 'plugin.help'\n", &[(help, content)]);
+        // Windows's require turns "plugin.help" into "plugin\\help".
+        let notes = run_bundled_init(name, "require 'plugin.help'\n", &[(help, content)])
+            .replace('\\', "/");
         let cut = notes.starts_with("...") && notes.ends_with(note.trim_start_matches("lua/"));
         assert!(notes == note || cut, "{name}: {notes}");
     }
