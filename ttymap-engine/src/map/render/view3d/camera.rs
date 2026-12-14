@@ -11,7 +11,7 @@ const FOV_DEG: f64 = 45.0;
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
 pub(super) const NEAR_BUILDING: f32 = 0.15;
-pub(super) const NEAR_END: f32 = 3.6;
+const NEAR_END: f32 = 3.6;
 /// Metres short of which the near range never ends, so zoomed in the
 /// buildings ahead do not pop up close by.
 const NEAR_FLOOR_M: f64 = 2000.0;
@@ -77,6 +77,9 @@ pub(super) struct Camera {
     /// Where the near tiles' ground ends, in camera distances; the far
     /// terrain goes on past it.
     pub(super) near_end: f32,
+    /// Where the ground starts to fade into the far ground's haze, in
+    /// camera distances: where the near range ends short of its floor.
+    pub(super) haze: f32,
     /// Lowest and highest terrain in sight, in metres from the pivot
     /// (0 on flat ground).
     pub(super) zlo: f32,
@@ -94,10 +97,12 @@ impl Camera {
         let row = 0.5 + (LOW_ROW - 0.5) * t;
         // So that straight down matches the flat map's scale.
         let dist = back * f * tile_m / geo::tile_size_at(vp.zoom, z);
+        // As far in meters as before the camera stood back: ground costs time.
+        let haze = f64::from(NEAR_END) / back;
         Camera {
             cy: (height as f64 * row) as f32,
-            // As far in meters as before the camera stood back: ground costs time.
-            near_end: (f64::from(NEAR_END) / back).max(NEAR_FLOOR_M / dist) as f32,
+            near_end: haze.max(NEAR_FLOOR_M / dist) as f32,
+            haze: haze as f32,
             w: width as f32,
             h: height as f32,
             f: f as f32,
@@ -148,7 +153,13 @@ impl Camera {
         let up = self.dist * self.sin_p + dz;
         let dist = back.hypot(up);
         self.near_end *= self.dist / dist;
+        self.haze *= self.dist / dist;
         (self.dist, self.sin_p, self.cos_p) = (dist, up / dist, back / dist);
+    }
+
+    /// How many times farther than its haze the near range reaches.
+    pub(super) fn stretch(&self) -> f32 {
+        self.near_end / self.haze
     }
 
     /// Ground coordinates turned so that +y is ahead.
@@ -662,6 +673,24 @@ mod tests {
             "{sx} vs {dots}"
         );
         assert!((sy - H as f32 / 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn zoomed_in_the_near_range_ends_no_closer_than_its_floor() {
+        for pitch in [12.0, 35.0, 60.0, 90.0] {
+            let (close, _) = camera(35.69, 18.0, 0.0, pitch);
+            let near_m = close.dist * close.near_end;
+            assert!(
+                (near_m / NEAR_FLOOR_M as f32 - 1.0).abs() < 1e-4,
+                "{pitch}: {near_m}"
+            );
+            assert!(close.dist * close.haze < 0.5 * near_m, "{pitch}");
+            assert!(close.stretch() > 2.0, "{pitch}");
+            let (far, _) = camera(35.69, 15.0, 0.0, pitch);
+            assert!(far.dist * far.near_end > NEAR_FLOOR_M as f32, "{pitch}");
+            assert_eq!(far.near_end, far.haze, "{pitch}");
+            assert_eq!(far.haze, close.haze, "{pitch}");
+        }
     }
 
     #[test]

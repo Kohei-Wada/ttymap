@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use super::View3dRenderer;
+use super::camera::{Camera, tile_zoom};
 use super::look::Colors;
 use super::scene::Way;
 use crate::geo::LonLat;
@@ -905,4 +906,52 @@ fn terrain_across_the_hills() {
 #[test]
 fn terrain_under_a_city() {
     check_terrain(&SHINJUKU, 15.5, 0.0, 20.0);
+}
+
+#[test]
+fn the_ground_the_floor_adds_to_the_near_range_is_dotted_as_far_ground() {
+    let (zoom, pitch) = (18.0, 15.0);
+    let ground = |_: f64, _: f64| 40.0;
+    let dark = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let overlays = Overlays::default();
+    let f = frame_among(
+        &BARE,
+        zoom,
+        0.0,
+        pitch,
+        dark,
+        Some(&ground),
+        &overlays,
+        None,
+    );
+    let (width, height) = (COLS * 2, ROWS * 4);
+    let vp = Viewport {
+        center: BARE.center,
+        zoom,
+        width,
+        height,
+        heading: 0.0,
+        view3d: None,
+    };
+    let view = View3d {
+        heading: 0.0,
+        pitch,
+    };
+    let cam = Camera::new(&vp, view, width, height, tile_zoom(zoom, width));
+    assert!(cam.haze < cam.near_end);
+    // The cell row where level ground `ends` camera distances deep lies.
+    let row = |ends: f32| {
+        let d = cam.dist * ends;
+        let y = (d - cam.dist) / cam.cos_p;
+        (cam.screen(0.0, y, 0.0, d).1 / 4.0) as usize
+    };
+    let (haze, end) = (row(cam.haze), row(cam.near_end));
+    assert!(end + 2 < haze, "{end} {haze}");
+    let drawn = |rows: std::ops::Range<usize>| {
+        rows.flat_map(|r| &f.cells[r * COLS..(r + 1) * COLS])
+            .filter(|c| c.ch != '\u{2800}' && c.ch != ' ')
+            .count()
+    };
+    assert_eq!(drawn(haze + 1..ROWS), 0);
+    assert!(drawn(end + 1..haze) > COLS, "{}", drawn(end + 1..haze));
 }

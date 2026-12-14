@@ -21,15 +21,17 @@ fn road_fog(way: Way) -> f32 {
 }
 
 /// Camera distances of depth past which a way of the near tiles is left
-/// out, or for the mid band's roads starts to thin out.
-fn way_end(way: Way) -> f32 {
-    match way {
-        Way::Path => 0.9,
-        Way::Street => 1.4,
-        Way::Tertiary => 1.8,
-        Way::Main | Way::Rail | Way::Stream | Way::River => 2.3,
-        Way::Motorway => 2.8,
-    }
+/// out, or for the mid band's roads starts to thin out; as much farther
+/// as the near range's floor in metres stretches it.
+fn way_end(cam: &Camera, way: Way) -> f32 {
+    cam.stretch()
+        * match way {
+            Way::Path => 0.9,
+            Way::Street => 1.4,
+            Way::Tertiary => 1.8,
+            Way::Main | Way::Rail | Way::Stream | Way::River => 2.3,
+            Way::Motorway => 2.8,
+        }
 }
 
 /// The roads the mid band carries on past their end in the near tiles,
@@ -116,7 +118,7 @@ impl View3dRenderer {
         }
         for (way, roads) in MID_WAYS.iter().zip(&self.mid_roads) {
             let from = Fog {
-                start: cam.dist * way_end(*way),
+                start: cam.dist * way_end(cam, *way),
                 ..fog
             };
             self.layers.far_roads(roads, from, sky, 1.0);
@@ -129,7 +131,7 @@ impl View3dRenderer {
     /// The near tiles' ways of one class; with `carry`, under the fog,
     /// those that carry on past their end are queued for later.
     fn draw_ways(&mut self, cam: &Camera, bands: &Bands, way: Way, color: u8, carry: bool) {
-        let end = way_end(way);
+        let end = way_end(cam, way);
         let mid = MID_WAYS.iter().position(|&m| m == way);
         for (i, (scene, place)) in bands.scenes.iter().enumerate() {
             let (place, lift) = (*place, bands.lift(i));
@@ -216,7 +218,7 @@ impl View3dRenderer {
                 continue;
             };
             let from = Fog {
-                start: cam.dist * way_end(way),
+                start: cam.dist * way_end(cam, way),
                 ..fog
             };
             let cut = mid_fog(way);
@@ -280,29 +282,43 @@ impl View3dRenderer {
 #[cfg(test)]
 mod tests {
     use super::super::HORIZON_M;
-    use super::super::camera::{MID_REACH, NEAR_END};
+    use super::super::camera::MID_REACH;
     use super::super::tests::camera;
     use super::*;
-    use crate::map::camera::stand_back;
 
     #[test]
     fn mid_roads_thin_out_from_their_near_end() {
-        // Looking along the ground, the near range ends soonest; as far
-        // as it reaches without its floor in metres.
+        // Looking along the ground, the near range ends soonest.
         let cam = camera(200, 120);
-        let near_end = NEAR_END / stand_back(12.0) as f32;
-        assert!(near_end < cam.near_end);
-        let seam = cam.dist * near_end;
+        let seam = cam.dist * cam.near_end;
         let fog = |way| Fog {
-            start: cam.dist * way_end(way),
+            start: cam.dist * way_end(&cam, way),
             end: HORIZON_M,
         };
         for way in MID_WAYS {
-            assert!(way_end(way) < near_end, "{way:?}");
+            assert!(way_end(&cam, way) < cam.near_end, "{way:?}");
             assert!(fog(way).at(seam) > 0.0, "{way:?}");
         }
         assert!(fog(Way::Tertiary).at(seam * 1.05) >= mid_fog(Way::Tertiary));
         let secondary = fog(Way::Main);
         assert!(secondary.at(seam * MID_REACH) < mid_fog(Way::Main));
+    }
+
+    #[test]
+    fn ways_reach_as_far_into_the_floor_as_into_the_near_range() {
+        let close = camera(200, 120);
+        let mut far = camera(200, 120);
+        (far.near_end, far.haze) = (close.haze, close.haze);
+        assert!(close.dist * close.haze < 1000.0);
+        for way in WAYS {
+            let (a, b) = (way_end(&close, way), way_end(&far, way));
+            assert!(a > 2.0 * b, "{way:?}");
+            assert!(
+                (a / close.near_end - b / far.near_end).abs() < 1e-6,
+                "{way:?}"
+            );
+        }
+        // Main roads run on to about where the near buildings end.
+        assert!(close.dist * way_end(&close, Way::Main) > 1500.0);
     }
 }
