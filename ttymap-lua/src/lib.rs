@@ -277,6 +277,9 @@ mod autospin_tests;
 mod bookmark_tests;
 
 #[cfg(test)]
+mod caption_tests;
+
+#[cfg(test)]
 mod chrome_tests;
 
 #[cfg(test)]
