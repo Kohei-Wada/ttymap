@@ -1,6 +1,6 @@
 # Bundled plugins
 
-25 plugins. Thirteen ship with the runtime; the 12 marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](install.md#requirements)). Choose among those in [`init.lua`](configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, window, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus one bundled lib (`ttymap.notify`) that renders `ttymap.notify(...)` toasts bottom-right for every plugin.
+24 plugins. Thirteen ship with the runtime; the 11 marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](install.md#requirements)). Choose among those in [`init.lua`](configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, window, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus one bundled lib (`ttymap.notify`) that renders `ttymap.notify(...)` toasts bottom-right for every plugin.
 
 | Plugin | What it does |
 | --- | --- |
@@ -26,7 +26,6 @@
 | `search` | Forward geocoding via Nominatim, palette-provider style with debounced input. |
 | `terminator` ⬇ | Day/night boundary as a polyline; ☀ subsolar / ☾ antisolar markers; updates from the wall clock. |
 | `traceroute` ⬇ | `r` → host prompt → animated polyline grows hop-by-hop along the route as `traceroute(8)` resolves each next-hop IP via ip-api.com; a window lists hops (Enter to fly to a router), per-hop colour gradient, consecutive `*` runs collapsed in the panel. Its `require("ttymap.traceroute").command` override is unstable: its form will change. |
-| `travel` ⬇ | Curated multi-country itineraries (Japan + Italy out of the box) with an animated tour: pre-overview → stop loop → post-overview, driven by `ttymap.director`. |
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
 | `wiki` ⬇ | Wikipedia geosearch — markers + a window of nearby articles; Enter opens an extract paragraph. |
 

@@ -14,7 +14,6 @@
 //! ttymap.keymap.set("zoom_in", { "i", "+" })
 //! ttymap.keymap.del("pan_left")
 //!
-//! require "travel"   -- activate a bundled plugin
 //! require "myplug"   -- a user lib at ~/.config/ttymap/lua/myplug.lua
 //! ```
 //!

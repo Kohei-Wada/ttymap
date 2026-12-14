@@ -17,7 +17,6 @@ return {
         "satellite",
         "terminator",
         "traceroute",
-        "travel",
         "wiki",
     },
 }
