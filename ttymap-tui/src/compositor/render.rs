@@ -71,7 +71,7 @@ fn paint_windows(
             Some(layout::Card {
                 idx,
                 place,
-                height: c.measure(layout::width(screen, place))?,
+                height: c.measure(layout::width(screen, place), layout::height(screen))?,
                 recency: compositor.recent.iter().position(|r| r == id)?,
             })
         })
@@ -113,7 +113,7 @@ mod tests {
     }
 
     impl Component for Card {
-        fn measure(&self, _width: u16) -> Option<u16> {
+        fn measure(&self, _width: u16, _height: u16) -> Option<u16> {
             (self.rows > 0).then_some(self.rows + 2)
         }
         fn render(&self, win: &mut RenderWindow) {
