@@ -28,7 +28,7 @@ the roadmap — even if you don't plan to implement it yourself.
   plugins:
   - Simplest fetch+render: `plugins/lua/plugin/quake.lua`
   - Full panel + selection + modal: `plugins/lua/plugin/wiki/`
-  - Debounced palette picker: `runtime/lua/plugin/search/`
+  - Debounced palette picker: `runtime/lua/plugin/search.lua`
 - **Add a feature to core** — open an issue first to sanity-check it
   isn't plugin material. Core stays lean (see the Roadmap section
   in [README.md](README.md#roadmap)).
@@ -37,7 +37,7 @@ the roadmap — even if you don't plan to implement it yourself.
 ## Dev workflow
 
 ```bash
-cargo build       # build.rs compiles proto/vector_tile.proto via protox
+cargo build       # build.rs compiles ttymap-engine/proto/vector_tile.proto via protox
 cargo test
 cargo clippy
 cargo fmt

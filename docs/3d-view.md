@@ -49,6 +49,16 @@ boundary.
 - **Zoom** changes the camera's distance. Below z14 tiles carry no building
   heights, so buildings are flat; zoomed out further, 3D shows tilted ground
   only.
+- **Near range floor** (#569): zoomed far in, the near range (buildings,
+  ways, near ground) still ends no closer than 2 km. Ground between where
+  it would have ended and 2 km keeps the far ground's dots and fog, and
+  each road class reaches the same share of the near range as without the
+  floor (`Camera::stretch`).
+- **Over terrain**: the camera circles the ground at the center, not a
+  point under a summit (#584); the eye climbs to stay above the ground
+  around it (#565) and until the line to the center clears any ridge
+  (#566), then comes back down. The center then draws smaller, and the
+  scale bar follows; the pitch Lua and `snap` report is the one set.
 - **A raised pivot** (`alt`): how far the ground is drawn, and at which
   tile zoom, goes by the eye's height over the ground, not by the
   distance to the point the camera circles. With that point `rise`
@@ -213,7 +223,7 @@ shipped:
   - Distant buildings are not drawn as impostors from low-zoom tiles: those
     carry no building heights. The mid band draws the tall ones from z14
     tiles a little past the near ones.
-  - *Out to the horizon* (#523). The far terrain stopped at 150 km, short
+  - *Out to the horizon* (#601). The far terrain stopped at 150 km, short
     of the sea's horizon from an eye over about 1.5 km. At pitch 78 and
     zoom 11 the ground's top lay 2–9 dots below the horizon (Kanto, the
     sea off Chiba, the Alps), and at zoom 10 no far terrain was drawn at

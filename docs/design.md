@@ -24,7 +24,7 @@ palette, plugins, mouse) returns `Vec<UserCommand>` and never executes
 anything itself. Each match arm either delegates to a method on the
 domain type that owns the relevant state (`MapState`) or — for
 cross-cutting transitions — to a method on `App` itself
-(`switch_theme`, `handle_resize`). Arms whose effect changed the map
+(`handle_resize`, `restart_engine`). Arms whose effect changed the map
 frame call `self.request_map_redraw()` inline to request a fresh
 frame and notify passive widgets. This gives us:
 
@@ -137,7 +137,7 @@ app/
   mod.rs          # App struct + top-level run/dispatch
   msg.rs          # UserCommand enum definition
   map_msg.rs      # impl App for Map / Jump
-  theme.rs        # impl App for switch_theme
+  theme.rs        # impl App for SetTheme
   resize.rs       # impl App for handle_resize
 ```
 
@@ -191,8 +191,8 @@ Hooks (`handle_key`, `poll`) receive a `&mut Window`. Plugins
 record intent through it — `win.close()`, `win.open(c)`,
 `win.emit(msg)`, `win.ignore()` — and the compositor drains the
 queue after the hook returns, applying ops atomically. The drain
-vocabulary is a single `Op` enum with three variants (`Push`,
-`Close`, `Intent`); ops are applied in arrival order and there is no
+vocabulary is a single `Op` enum (`Push`, `Close`, `Show`,
+`Command`, `Publish`); ops are applied in arrival order and there is no
 framework-side dedup or toggle stage.
 
 A return-value alternative (`EventResult::CloseAndPush(...)`) does
@@ -222,9 +222,9 @@ If a subsystem owns a thread or channel, make its handle implement
 `Drop` and clean up there. Callers should not need to remember a
 `shutdown()` / `close()` call.
 
-Example: `RenderHandle` implements `Drop` which calls `self.shutdown()`.
-`App` holds a `RenderHandle` as a field; when `main()` returns, `App`
-drops, the handle drops, shutdown runs automatically.
+Example: `EngineHandle` implements `Drop`, which tears the engine
+child down. `App` holds an `EngineHandle` as a field; when `main()`
+returns, `App` drops, the handle drops, shutdown runs automatically.
 
 The only reason to call a cleanup method explicitly is if you need it
 to happen **before** the normal drop point (e.g. release a resource
@@ -316,11 +316,11 @@ is none of those.
 
 **Scope**: internal worker mutexes — the tile fetch lane's queue
 / in-flight set (`ttymap-engine/src/map/tile/fetch/lane.rs`, via
-the `lock_queue` / `lock_in_flight` helpers) and the Lua view
+the `lock_work` / `lock_in_flight` helpers) and the Lua view
 mirrors (`ttymap-lua/src/api/map.rs`). The policy does **not**
 apply where losing the protected data is strictly better than
-dying: `ttymap-lua/src/host.rs` skips a poisoned help-entry
-mutex because dropping a cheatsheet line is harmless. When
+dying: `ttymap-lua/src/host.rs` skips poisoned `attribution` /
+`builtin_keys` mutexes because dropping such a line is harmless. When
 adding such an exception, document at the site *why* the data
 is loss-tolerable.
 

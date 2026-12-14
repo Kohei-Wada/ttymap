@@ -3,7 +3,7 @@
 //! on CLI parsing + process-level setup.
 //!
 //! Adding a subcommand:
-//!   1. Create `src/commands/<name>.rs` with `pub fn run(...) -> Result<(), Box<dyn std::error::Error>>`
+//!   1. Create `src/<name>.rs` with `pub fn run(...) -> Result<(), Box<dyn std::error::Error>>`
 //!   2. Add a `pub mod <name>;` line below.
 //!   3. Add the variant to [`Command`] and a match arm in [`Command::run`].
 
@@ -26,7 +26,7 @@ pub enum Command {
     /// `EngineCommand`s on stdin). See #348.
     EngineWorker,
 
-    /// Drive a running `ttymap --listen`: camera moves, state, screen text.
+    /// Drive a running `ttymap --listen`: camera moves, captions, state, stats, screen.
     #[cfg(unix)]
     Ctl(ctl::CtlArgs),
 }
