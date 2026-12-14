@@ -21,7 +21,9 @@
 //! Surface today:
 //!
 //! ```text
-//! ttymap.http   :fetch(url) -> Job          background HTTP GET (UTF-8 body).
+//! ttymap.http   :fetch(url) -> Job          background HTTP GET (UTF-8 body;
+//!                                            opts `json = true` → decoded
+//!                                            table, built across frames).
 //!                                            Job: :try_take() -> body, err
 //!                                            polls (nil, nil in flight;
 //!                                            nil, err on failure); :cancel()

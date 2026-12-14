@@ -13,7 +13,7 @@
 //! immediately through `App::request_map_redraw`.
 //!
 //! When a plugin stops pushing overlays (e.g. user toggles
-//! `ping_simulation` off), the sink goes empty but the previously-
+//! `terminator` off), the sink goes empty but the previously-
 //! rendered MapFrame still has the lines baked in — the render
 //! thread won't repaint until something invalidates the frame. The
 //! throttle remembers what it last sent: an empty sink after a

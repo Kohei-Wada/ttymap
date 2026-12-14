@@ -31,7 +31,7 @@ ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 ```
 
 Your `init.lua` runs after the twelve plugins shipped with ttymap
-(`runtime/init.lua` lists them) and before the 11 that ttymap fetches.
+(`runtime/init.lua` lists them) and before the 8 that ttymap fetches.
 See [Choosing plugins](#choosing-plugins) for leaving some of the 11 out.
 
 Every option is optional; omitted values stay at their built-in
@@ -117,7 +117,6 @@ Plugin keys are rebound the same way, by the plugin's key id:
 | `bookmark` | `m` | Toggle bookmarks |
 | `center` | `c` | Toggle center marker |
 | `wiki` | `i` | Toggle wiki |
-| `traceroute` | `r` | Traceroute to host |
 | `tps` | `f` | Toggle flight (the `tps_*` keys bound while flying are listed in [plugins.md](plugins.md#flight-tps)) |
 
 Keys are written as one character (`"x"`, `"?"`), `"C-x"` (Ctrl), `"Left"`, `"Right"`, `"Up"`,
@@ -249,14 +248,14 @@ windows. The key of a window that is open but hidden shows them too.
 
 ## Choosing plugins
 
-Eleven of ttymap's plugins are not shipped with it: `aircraft`,
-`antipode`, `autospin`, `geo_quiz`, `geohash`, `ping_simulation`, `quake`,
-`satellite`, `terminator`, `traceroute` and `wiki`. ttymap
+Eight of ttymap's plugins are not shipped with it: `aircraft`,
+`geo_quiz`, `geohash`, `quake`, `satellite`, `terminator`, `tps` and
+`wiki`. ttymap
 fetches them from its own repository, at the tag of the running version,
 on the first start after an install or update. This needs `git` and the
 network.
 
-All 11 load by default. To load only some, declare the repository:
+All 8 load by default. To load only some, declare the repository:
 
 ```lua
 require("ttymap.pack").setup({
@@ -280,7 +279,7 @@ Delete `~/.local/share/ttymap/pack/github.com/Kohei-Wada/ttymap` and it is
 fetched afresh. If `replaced by another file` comes up, an older install
 left its plugins in `~/.local/share/ttymap/lua/plugin/`; delete them.
 
-In a git checkout of ttymap that also holds its `runtime/`, the 11 load
+In a git checkout of ttymap that also holds its `runtime/`, the 8 load
 from the checkout's `plugins/` directory instead, and nothing is fetched.
 
 ## Plugins from git repositories

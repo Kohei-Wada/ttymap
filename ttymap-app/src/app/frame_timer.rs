@@ -79,7 +79,7 @@ fn run_loop(event_tx: mpsc::Sender<AppEvent>, interval: Duration, should_quit: A
 ///
 /// Without a cap the loop paints once per event, and every
 /// `FrameReady` is an event: a plugin that moves the camera from
-/// `on_tick` (autospin) closes the loop tick → Draw → FrameReady →
+/// `on_tick` (tps's chase camera) closes the loop tick → Draw → FrameReady →
 /// tick and runs it as fast as the engine renders (#343). So paints
 /// are spaced by `min_interval`, and while a requested map frame is
 /// on its way the paint waits for it (up to `max_frame_wait`) rather
