@@ -16,7 +16,8 @@ cargo run -- --style bright                        # alternate style
 cargo run -- -c 'ttymap.map:set_camera{ mode = "3d" }'  # run Lua after init.lua
 cargo run -- --log                                 # debug log to $XDG_STATE_HOME/ttymap/ttymap.log
 cargo run -- --no-ui                               # map without readouts, scale bar, compass, attribution
-cargo run -- --listen                              # JSON UserCommands on a Unix socket (control.rs)
+cargo run -- --listen                              # control socket: requests + UserCommands (control.rs)
+cargo run -- ctl state                             # drive a --listen ttymap (ttymap-cli/src/ctl.rs)
 cargo run -- snap --lat 35.68 --lon 139.76 --zoom 15 --3d 0,55  # headless frame to ANSI; --3d HEADING,PITCH
 cargo test               # run all tests
 cargo test test_name     # run a single test
@@ -181,8 +182,9 @@ ttymap-lua/                   (Lua plugin runtime; mlua + Lua 5.4 vendored)
 
 ttymap-cli/                   (CLI subcommands; reused by ttymap-app)
   src/
-    lib.rs                    clap entry — Command::{Snap, EngineWorker}
+    lib.rs                    clap entry — Command::{Snap, EngineWorker, Ctl}
     snap.rs                   headless single-frame render to ANSI
+    ctl.rs                    `ttymap ctl`: one request per subcommand to a `--listen` socket
 
 ttymap-app/                   (composition root + binary; ratatui + crossterm shell)
   src/
@@ -190,14 +192,15 @@ ttymap-app/                   (composition root + binary; ratatui + crossterm sh
     lib.rs                    crate root: exposes app / engine_handle / control / logging
     app/                      App state hub + event loop
       mod.rs / frame_timer.rs / ui.rs
+      control.rs / screen.rs  answers to control requests; the screen as text or PNG
     engine_handle.rs          parent end of the IPC pipe (pure transport; App owns the MapState)
     logging.rs                XDG state log (`--log`)
-    control.rs                `--listen` socket: JSON UserCommands (#201)
+    control.rs                `--listen` socket: requests with replies + JSON UserCommands (#201)
   tests/ipc_handshake.rs      spawn `ttymap engine-worker` child + drive
                               Init → Ready → Shutdown round-trip
   tests/startup_lua.rs        `-c <LUA>` startup chunk end to end
 
-runtime/                      bundled Lua libs + init.lua + the 11 shipped plugins
+runtime/                      bundled Lua libs + init.lua + the 13 shipped plugins
                               (workspace root, shared by ttymap-lua and
                               ttymap-cli's snap path)
 
@@ -270,7 +273,7 @@ Key modules:
 - **`ttymap-app/src/app/mod.rs`**: `App` — central state hub + event loop driver. Owns every piece of mutable app-level state (engine handle, lua handle, compositor, theme, cursor, overlay sink, mouse adapter, latest `MapFrame`, `Rc<EventBus>`) and the four entry points that mutate it: `dispatch` (`UserCommand`), `accept_frame` (`FrameReady`), `handle_input` (raw crossterm), `forward_external_event` (cross-thread bus). Handlers never call `bus.publish` themselves — they `push` into `pending_events`, and `App::publish_pending` drains that buffer onto the bus in one place per loop iteration (the single fan-out site for the program). `App::run` is the loop. `ttymap-tui/src/app_event.rs` holds `AppEvent` (`Command` / `FrameReady` / `Input` / `Wake` / `Bus`); `ttymap-app/src/app/ui.rs` is the ratatui draw entry (still in `ttymap-app` because it `use`s `ttymap_lua::{LuaHandle, MapApi}` for the per-frame Lua tick — and tui can't depend on lua); `ttymap-app/src/app/frame_timer.rs` is the per-iteration wake source. The supporting UI primitives — `ttymap-tui/src/frame_widget.rs` (Widget newtype for engine `MapFrame`, orphan-rule wrapper), `ttymap-tui/src/overlay.rs` (overlay sink + redraw throttle) — live in `ttymap-tui` since none of them need anything App-specific; App just owns one instance of each as a field. See [docs/design.md](docs/design.md) for the UserCommand-vs-direct-API judgment rules.
 - **`ttymap-tui/src/compositor/`**: Stack-based focus/modal system (helix-inspired). One primitive: a stack of `Component`s, where the top owns key focus. Components draw their window through `Component::render` and can emit ops via `Window` (`close` / `open` / `emit` / `ignore`); the compositor drains the queue after each hook and applies them via the single `Op` enum (`Push` / `Close` / `Show` / `Command` / `Publish` — see `compositor/op.rs`). World-space overlays (markers etc.) are *not* a Component concern — every Lua plugin's per-frame map paint runs through `LuaHandle::tick` → `TickRegistry::dispatch` (called from `ui::draw`) which hands the plugin a `MapApi` it draws into directly. Render orchestration lives in `compositor/render.rs` (a free function `paint(...)`); the focus stack itself is ratatui-free. `Placement` has two variants: `Floating` (palette-only) and `Window` (a card floating over the map at its `Place`: left, right or center; `compositor/layout.rs` turns the open cards into rectangles). Lua plugins always land in `Window`. **No framework-side dedup**: re-pressing an activation key stacks a fresh instance — toggle behavior is plugin-side policy.
 - **`ttymap-tui/src/palette/`**: `:`-triggered command palette as an ephemeral `Component` (state per-open, discarded on pop). Provider sub-modes (theme picker, forward-geocode search) swap in place via `PaletteAction::SwitchProvider` or are pushed pre-loaded by their key activation. Providers can be sync (`OnEachKey` filter — command, theme) or async (`Debounced` filter, `poll()` to drain results, `is_loading()` for the spinner — search).
-- **`ttymap-cli/src/`**: CLI subcommands (currently `snap`). Each subcommand is one file with a `run()` entry point. Named `cli/` (not `commands/`) so the GoF Command pattern's `Command` role — represented in this codebase by `UserCommand` (top-level `ttymap-shared/src/command.rs`) — doesn't share a name with the CLI subcommand bucket.
+- **`ttymap-cli/src/`**: CLI subcommands (`snap`, `ctl`). Each subcommand is one file with a `run()` entry point. Named `cli/` (not `commands/`) so the GoF Command pattern's `Command` role — represented in this codebase by `UserCommand` (top-level `ttymap-shared/src/command.rs`) — doesn't share a name with the CLI subcommand bucket.
 - **`ttymap-tui/src/input/`**: Input subsystem. `thread.rs` is the producer that blocks on `crossterm::event::read()` and pushes `AppEvent::Input` onto the App bus; `keymap.rs` holds the `KeyMap` table itself, plus `KeyMap::with_overrides` which folds the user-facing `KeybindingOverrides` settings map (defined in `ttymap-config` and populated from Lua `keymap.set/del`) into a live binding table; `mouse.rs` holds the `MouseAdapter` that translates raw mouse events to `UserCommand`. Multi-key sequences are owned by `BaseLayer` (today: `gg` for world view); the keymap itself is stateless. `:` opens the command palette, `/` opens the palette pre-loaded with the search provider. Lives in `ttymap-tui` because crossterm input is a UI-side concern; the engine itself stays IO-free.
 - **`ttymap-engine/src/geo.rs`**: Foundation: Web Mercator projection math — lon/lat ↔ tile coordinates, distance calculations.
 - **`ttymap-engine/src/map/render/label.rs`**: Collision-free label placement buffer.

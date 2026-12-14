@@ -32,7 +32,9 @@
 // this module.
 pub use ttymap_tui::AppEvent;
 
+mod control;
 pub mod frame_timer;
+mod screen;
 pub mod ui;
 
 use std::io;
@@ -104,6 +106,8 @@ pub struct App {
     paint_pacer: PaintPacer,
     /// When the easing camera last stepped; `None` while it rests.
     stepped_at: Option<Instant>,
+    /// Control requests answered later: `wait` and `screen`.
+    control: control::Pending,
 }
 
 /// Paint at most ~60 Hz, the rate a terminal emulator redraws at.
@@ -180,6 +184,7 @@ impl App {
             poll_timeout: Duration::from_millis(config.runtime.poll_timeout_ms),
             paint_pacer: PaintPacer::new(MIN_PAINT_INTERVAL, MAX_FRAME_WAIT),
             stepped_at: None,
+            control: control::Pending::default(),
         }
     }
 
@@ -229,6 +234,7 @@ impl App {
                 self.handle_event(event, event_tx);
             }
             self.step_camera();
+            self.answer_waits();
 
             // Hold the paint until the pacer allows it, still handling
             // events meanwhile so input reaches the engine without
@@ -339,6 +345,7 @@ impl App {
             // Surface it so the user gets feedback instead of a silent
             // log line (#253).
             AppEvent::EngineError(msg) => self.pending_events.push(engine_error_notify(msg)),
+            AppEvent::Control(req) => self.handle_control(req),
         }
     }
 
@@ -354,6 +361,7 @@ impl App {
     /// update the App-visible cache used by `render_into`.
     fn accept_frame(&mut self, frame: MapFrame) {
         self.paint_pacer.frame_arrived();
+        self.control.frame_arrived();
         let frame = Arc::new(frame);
         self.lua.set_current_frame(frame.clone());
         self.map_frame = Some(frame);
@@ -562,7 +570,9 @@ impl App {
             window_width: self.window_width,
             show_ui: self.show_ui,
         };
-        terminal.draw(|f| ui::draw(f, inputs))?;
+        let completed = terminal.draw(|f| ui::draw(f, inputs))?;
+        self.control
+            .answer_screens(completed.buffer, self.map_frame.as_deref());
         Ok(())
     }
 }
@@ -582,7 +592,7 @@ mod tests {
     use super::*;
     use ttymap_engine::ipc::EngineCommand;
 
-    fn app_with(plugin: &str, engine: EngineHandle) -> App {
+    pub(super) fn app_with(plugin: &str, engine: EngineHandle) -> App {
         super::ui::tests::use_test_runtime();
         let (lua, config, _, keymap) =
             ttymap_lua::build_subsystem(Config::default(), Some(plugin)).expect("build");
@@ -622,7 +632,7 @@ mod tests {
         app
     }
 
-    fn terminal() -> ratatui::Terminal<ratatui::backend::TestBackend> {
+    pub(super) fn terminal() -> ratatui::Terminal<ratatui::backend::TestBackend> {
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap()
     }
 

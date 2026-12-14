@@ -69,6 +69,12 @@ struct Cli {
     #[cfg(unix)]
     #[arg(long, value_name = "PATH", env = "TTYMAP_LISTEN", num_args = 0..=1)]
     listen: Option<Option<std::path::PathBuf>>,
+
+    /// Let the socket's `lua` method (`ttymap ctl lua`) run any Lua it
+    /// is sent. Off unless given.
+    #[cfg(unix)]
+    #[arg(long, requires = "listen")]
+    listen_lua: bool,
 }
 
 fn main() {
@@ -94,6 +100,16 @@ fn main() {
             let _ = ttymap_app::logging::init_worker(level, AppDirs::resolve().as_ref());
         }
         ttymap_engine::run_as_subprocess();
+    }
+
+    // The control client needs neither the Lua runtime nor the XDG dirs.
+    #[cfg(unix)]
+    if let Some(Subcommand::Ctl(args)) = cli.command {
+        if let Err(e) = ttymap_cli::ctl::run(args) {
+            eprintln!("ttymap ctl: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
 
     // Resolve XDG dirs once for the program (#362). All subsequent
@@ -221,8 +237,12 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
                 .or_else(ttymap_app::control::default_socket_path)
                 .ok_or("--listen: no PATH given and $XDG_RUNTIME_DIR is unset")?;
             Some(
-                ttymap_app::control::ControlListener::bind(path.clone(), event_tx.clone())
-                    .map_err(|e| format!("--listen {}: {e}", path.display()))?,
+                ttymap_app::control::ControlListener::bind(
+                    path.clone(),
+                    event_tx.clone(),
+                    cli.listen_lua,
+                )
+                .map_err(|e| format!("--listen {}: {e}", path.display()))?,
             )
         }
         None => None,

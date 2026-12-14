@@ -1,0 +1,409 @@
+//! The App's answers to control-socket requests (`--listen`).
+//!
+//! Built in: `state`, `command`, `wait`, `screen`, `lua`. Any other
+//! method goes to the Lua handler registered under its name
+//! (`ttymap.api.ctl.handle`), which is where camera moves live.
+
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use ratatui::buffer::Buffer;
+use serde_json::{Value, json};
+
+use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_shared::UserCommand;
+use ttymap_tui::app_event::{ControlReply, ControlRequest};
+
+use super::{App, screen};
+
+/// How long `wait` lets a view with missing tiles sit without a new
+/// frame before calling it settled anyway (a tile that failed to load
+/// never arrives).
+const QUIET_MS: u64 = 2000;
+const WAIT_TIMEOUT_MS: u64 = 30_000;
+
+struct Wait {
+    quiet: Duration,
+    deadline: Instant,
+    reply: Sender<ControlReply>,
+}
+
+#[derive(Clone, Copy)]
+enum Format {
+    Text,
+    Png,
+}
+
+pub(super) struct Pending {
+    waits: Vec<Wait>,
+    screens: Vec<(Format, Sender<ControlReply>)>,
+    last_frame: Instant,
+}
+
+impl Default for Pending {
+    fn default() -> Self {
+        Self {
+            waits: Vec::new(),
+            screens: Vec::new(),
+            last_frame: Instant::now(),
+        }
+    }
+}
+
+impl Pending {
+    pub(super) fn frame_arrived(&mut self) {
+        self.last_frame = Instant::now();
+    }
+
+    /// Answer the `screen` requests with what was just painted.
+    pub(super) fn answer_screens(&mut self, buffer: &Buffer, frame: Option<&MapFrame>) {
+        for (format, reply) in self.screens.drain(..) {
+            let area = buffer.area;
+            let mut out = json!({
+                "cols": area.width,
+                "rows": area.height,
+                "labels": labels(buffer, frame),
+            });
+            match format {
+                Format::Text => out["text"] = screen::text(buffer).into(),
+                Format::Png => match screen::png(buffer) {
+                    Ok(png) => {
+                        out["width"] = (usize::from(area.width) * screen::CELL_W).into();
+                        out["height"] = (usize::from(area.height) * screen::CELL_H).into();
+                        out["png"] = base64::engine::general_purpose::STANDARD.encode(png).into();
+                    }
+                    Err(e) => {
+                        let _ = reply.send(Err(format!("screen: {e}")));
+                        continue;
+                    }
+                },
+            }
+            let _ = reply.send(Ok(out));
+        }
+    }
+}
+
+/// The names the engine wrote into `frame` that still show on screen
+/// (no window or readout painted over them).
+fn labels(buffer: &Buffer, frame: Option<&MapFrame>) -> Vec<Value> {
+    let Some(frame) = frame else {
+        return Vec::new();
+    };
+    frame
+        .labels
+        .iter()
+        .filter(|l| {
+            let shown = buffer
+                .cell((l.col, l.row))
+                .and_then(|c| c.symbol().chars().next());
+            shown.is_some() && shown == l.text.chars().next()
+        })
+        .map(|l| {
+            json!({
+                "text": l.text,
+                "col": l.col,
+                "row": l.row,
+                "lon": round(l.ll.lon, 6),
+                "lat": round(l.ll.lat, 6),
+            })
+        })
+        .collect()
+}
+
+fn round(x: f64, places: i32) -> f64 {
+    let k = 10f64.powi(places);
+    (x * k).round() / k
+}
+
+impl App {
+    pub(super) fn handle_control(&mut self, req: ControlRequest) {
+        let ControlRequest {
+            method,
+            params,
+            reply,
+        } = req;
+        let answer = match method.as_str() {
+            "state" => Ok(self.control_state()),
+            "command" => serde_json::from_value::<UserCommand>(params)
+                .map(|cmd| {
+                    self.dispatch(cmd);
+                    Value::Bool(true)
+                })
+                .map_err(|e| format!("command: {e}")),
+            "lua" => match params.get("code").and_then(Value::as_str) {
+                Some(code) => self.lua.ctl_eval(code),
+                None => Err("lua: params.code must be a string".into()),
+            },
+            "wait" => {
+                let ms = |key, default| params.get(key).and_then(Value::as_u64).unwrap_or(default);
+                self.control.waits.push(Wait {
+                    quiet: Duration::from_millis(ms("quiet_ms", QUIET_MS)),
+                    deadline: Instant::now()
+                        + Duration::from_millis(ms("timeout_ms", WAIT_TIMEOUT_MS)),
+                    reply,
+                });
+                return;
+            }
+            "screen" => {
+                let format = match params.get("format").and_then(Value::as_str) {
+                    None | Some("text") => Format::Text,
+                    Some("png") => Format::Png,
+                    Some(other) => {
+                        let _ = reply.send(Err(format!(
+                            "screen: format {other:?} is not \"text\" or \"png\""
+                        )));
+                        return;
+                    }
+                };
+                self.control.screens.push((format, reply));
+                return;
+            }
+            _ => match self.lua.ctl_call(&method, &params, reply) {
+                Ok(()) => return,
+                Err(reply) => {
+                    let _ = reply.send(Err(format!("unknown method {method:?}")));
+                    return;
+                }
+            },
+        };
+        let _ = reply.send(answer);
+    }
+
+    /// Answer each `wait` whose view has settled or whose time ran out.
+    ///
+    /// Settled: the camera rests, the latest frame was drawn from it,
+    /// and that frame missed no tiles, or no frame has come for the
+    /// wait's quiet time.
+    pub(super) fn answer_waits(&mut self) {
+        if self.control.waits.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let drawn = self.drawn_current_view();
+        let easing = self.map_state.easing();
+        let missing = self.map_frame.as_ref().map_or(0, |f| f.missing);
+        let quiet_for = now.duration_since(self.control.last_frame);
+        let waits = std::mem::take(&mut self.control.waits);
+        for wait in waits {
+            if drawn && !easing && (missing == 0 || quiet_for >= wait.quiet) {
+                let _ = wait.reply.send(Ok(self.control_state()));
+            } else if now >= wait.deadline {
+                let _ = wait.reply.send(Err(format!(
+                    "wait: not settled in time (easing {easing}, current view drawn {drawn}, \
+                     {missing} tiles missing)"
+                )));
+            } else {
+                self.control.waits.push(wait);
+            }
+        }
+    }
+
+    /// Whether the latest frame was drawn with the camera as it is now.
+    fn drawn_current_view(&self) -> bool {
+        let Some(frame) = &self.map_frame else {
+            return false;
+        };
+        let vp = self.map_state.viewport();
+        frame.center == vp.center
+            && frame.zoom == vp.zoom
+            && frame.view3d == vp.view3d
+            && (vp.view3d.is_some() || frame.heading == vp.heading)
+    }
+
+    fn control_state(&self) -> Value {
+        let vp = self.map_state.viewport();
+        let heading = vp
+            .view3d
+            .map_or(vp.heading, |v| v.heading)
+            .rem_euclid(360.0);
+        json!({
+            "lon": round(vp.center.lon, 6),
+            "lat": round(vp.center.lat, 6),
+            "zoom": round(vp.zoom, 3),
+            "heading": round(heading, 2) % 360.0,
+            "pitch": round(vp.view3d.map_or(0.0, |v| v.user_pitch()), 2),
+            "mode": if self.map_state.mode_3d() { "3d" } else { "2d" },
+            "easing": self.map_state.easing(),
+            "drawn": self.drawn_current_view(),
+            "missing": self.map_frame.as_ref().map_or(0, |f| f.missing),
+            "cols": vp.width / 2,
+            "rows": vp.height / 4,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::mpsc::{self, Receiver};
+
+    use ttymap_engine::geo::LonLat;
+    use ttymap_engine::map::render::frame::{FrameLabel, MapCell};
+
+    use super::super::tests::{app_with, terminal};
+    use super::*;
+    use crate::engine_handle::EngineHandle;
+
+    const HANDLERS: &str = r#"
+        ttymap.api.ctl.handle("echo", function(params, reply) reply({ got = params.x }) end)
+        ttymap.api.ctl.handle("refuse", function(_, reply) reply(nil, "not today") end)
+        ttymap.api.ctl.handle("raise", function() error("boom") end)
+        ttymap.api.ctl.handle("later", function(_, reply) held = reply end)
+        ttymap.api.ctl.handle("drop", function() end)
+    "#;
+
+    fn app() -> App {
+        let (tx, _rx) = mpsc::channel();
+        app_with(HANDLERS, EngineHandle::detached(tx))
+    }
+
+    fn ask(app: &mut App, method: &str, params: Value) -> Receiver<ControlReply> {
+        let (reply, answer) = mpsc::channel();
+        app.handle_control(ControlRequest {
+            method: method.into(),
+            params,
+            reply,
+        });
+        answer
+    }
+
+    #[test]
+    fn methods_go_to_the_built_ins_then_to_the_lua_handlers() {
+        let mut app = app();
+        let state = ask(&mut app, "state", json!({}))
+            .try_recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(state["zoom"], json!(3.0));
+        assert_eq!(state["mode"], json!("2d"));
+        assert_eq!(state["drawn"], json!(true));
+
+        let echo = ask(&mut app, "echo", json!({ "x": 5 })).try_recv().unwrap();
+        assert_eq!(echo, Ok(json!({ "got": 5 })));
+        let refuse = ask(&mut app, "refuse", json!({})).try_recv().unwrap();
+        assert_eq!(refuse, Err("not today".into()));
+        let raise = ask(&mut app, "raise", json!({})).try_recv().unwrap();
+        assert!(raise.unwrap_err().contains("boom"));
+        let nope = ask(&mut app, "nope", json!({})).try_recv().unwrap();
+        assert_eq!(nope, Err("unknown method \"nope\"".into()));
+
+        let later = ask(&mut app, "later", json!({}));
+        assert!(later.try_recv().is_err());
+        app.lua.ctl_eval("held(42)").unwrap();
+        assert_eq!(later.try_recv().unwrap(), Ok(json!(42)));
+
+        let dropped = ask(&mut app, "drop", json!({}));
+        app.lua.ctl_eval("collectgarbage()").unwrap();
+        assert!(
+            dropped.recv().is_err(),
+            "a dropped reply closes the channel"
+        );
+    }
+
+    #[test]
+    fn state_rounds_its_floats() {
+        let mut app = app();
+        app.dispatch(UserCommand::Map(ttymap_engine::map::MapAction::Rotate(1)));
+        let state = ask(&mut app, "state", json!({}))
+            .try_recv()
+            .unwrap()
+            .unwrap();
+        for key in ["lon", "lat", "zoom", "heading", "pitch"] {
+            let x = state[key].as_f64().unwrap();
+            assert_eq!(x, round(x, 6), "{key}: {x}");
+            assert!(x.to_string().len() < 12, "{key}: {x}");
+        }
+    }
+
+    #[test]
+    fn wait_answers_once_the_view_has_every_tile_or_has_been_quiet() {
+        let mut app = app();
+        let settled = ask(&mut app, "wait", json!({}));
+        app.answer_waits();
+        assert_eq!(settled.try_recv().unwrap().unwrap()["missing"], json!(0));
+
+        let frame = MapFrame {
+            missing: 2,
+            ..(**app.map_frame.as_ref().unwrap()).clone()
+        };
+        app.map_frame = Some(Arc::new(frame));
+        app.control.frame_arrived();
+        let loading = ask(&mut app, "wait", json!({}));
+        let quiet = ask(&mut app, "wait", json!({ "quiet_ms": 0 }));
+        let late = ask(&mut app, "wait", json!({ "timeout_ms": 0 }));
+        app.answer_waits();
+        assert!(loading.try_recv().is_err());
+        assert_eq!(quiet.try_recv().unwrap().unwrap()["missing"], json!(2));
+        assert!(
+            late.try_recv()
+                .unwrap()
+                .unwrap_err()
+                .contains("2 tiles missing")
+        );
+    }
+
+    fn labelled_app() -> App {
+        let mut app = app();
+        let mut frame = (**app.map_frame.as_ref().unwrap()).clone();
+        for (i, ch) in "Tokyo".chars().enumerate() {
+            frame.cells[10 * 80 + 30 + i] = MapCell { ch, fg: 15, bg: 0 };
+        }
+        let label = |text: &str, col, row| FrameLabel {
+            text: text.into(),
+            col,
+            row,
+            ll: LonLat {
+                lon: 139.76712345678,
+                lat: 35.68,
+            },
+        };
+        // "Ginza" was painted over: its cells hold the map's dots.
+        frame.labels = vec![label("Tokyo", 30, 10), label("Ginza", 40, 12)];
+        app.map_frame = Some(Arc::new(frame));
+        app
+    }
+
+    #[test]
+    fn screen_lists_the_names_still_on_screen_with_the_text() {
+        let mut app = labelled_app();
+        let answer = ask(&mut app, "screen", json!({}));
+        assert!(answer.try_recv().is_err(), "answered at the next paint");
+        app.paint(&mut terminal()).unwrap();
+        let screen = answer.try_recv().unwrap().unwrap();
+        assert_eq!(
+            (screen["cols"].clone(), screen["rows"].clone()),
+            (json!(80), json!(24))
+        );
+        assert_eq!(
+            screen["labels"],
+            json!([{ "text": "Tokyo", "col": 30, "row": 10, "lon": 139.767123, "lat": 35.68 }])
+        );
+        let text = screen["text"].as_str().unwrap();
+        assert_eq!(text.lines().count(), 24);
+        assert!(text.lines().nth(10).unwrap().contains("Tokyo"));
+    }
+
+    #[test]
+    fn screen_png_is_a_decodable_picture_of_the_whole_screen() {
+        let mut app = labelled_app();
+        let answer = ask(&mut app, "screen", json!({ "format": "png" }));
+        app.paint(&mut terminal()).unwrap();
+        let screen = answer.try_recv().unwrap().unwrap();
+        assert_eq!(
+            (screen["width"].clone(), screen["height"].clone()),
+            (json!(640), json!(384))
+        );
+        assert_eq!(screen["labels"].as_array().unwrap().len(), 1);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(screen["png"].as_str().unwrap())
+            .unwrap();
+        let reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        assert_eq!((reader.info().width, reader.info().height), (640, 384));
+
+        let bad = ask(&mut app, "screen", json!({ "format": "ansi" }));
+        assert!(bad.try_recv().unwrap().unwrap_err().contains("\"ansi\""));
+    }
+}

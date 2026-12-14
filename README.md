@@ -42,6 +42,7 @@ The flat map turned to NW 335° with the satellite tracker:
 - **Lua-based config** — `~/.config/ttymap/init.lua`, with conditional / computed values (the killer feature over TOML).
 - **Scriptable scenes** — `ttymap.animation.fly_to` (frame-based pan/zoom) + `ttymap.director` (coroutine scheduler with `fly` / `wait` / `tween` primitives). Plugins can choreograph multi-step camera + overlay sequences as procedural Lua.
 - **Headless snapshot** — `ttymap snap …` writes the current view as ANSI text for dashboards / cron / pipes.
+- **Remote control** — `ttymap --listen`, then `ttymap ctl goto Tokyo Tower`, `ttymap ctl turn 360`, `ttymap ctl screen --png -o view.png`: drive a running ttymap from a script or an AI agent and read back the camera, the place names on screen, or a picture of it.
 
 ## Install
 
@@ -78,7 +79,7 @@ The full key list, CLI flags, headless `ttymap snap` and external control: [docs
 
 - **[docs/install.md](docs/install.md)** — install options, packaging, platform support, troubleshooting.
 - **[docs/usage.md](docs/usage.md)** — CLI, keys, headless snapshot, proxy, external control socket.
-- **[docs/plugins.md](docs/plugins.md)** — the 23 bundled plugins.
+- **[docs/plugins.md](docs/plugins.md)** — the 25 bundled plugins.
 - **[docs/configuration.md](docs/configuration.md)** — `init.lua` reference, runtime path resolution, file locations.
 - **[docs/lua-architecture.md](docs/lua-architecture.md)** — plugin authoring guide: `ttymap.api.*` surface, shared libraries (`ttymap.fmt` / `.window` / `.animation` / `.director` / `.location` / `.geo`), [scriptable scenes](docs/lua-architecture.md#scriptable-scenes), plugin shapes, dispatcher semantics.
 - **[docs/architecture.md](docs/architecture.md)** — system layout, threads, message + render flow, focus model, concurrency.

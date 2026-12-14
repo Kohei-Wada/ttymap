@@ -3265,12 +3265,14 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 name = "ttymap-app"
 version = "0.7.0"
 dependencies = [
+ "base64 0.22.1",
  "cargo-husky",
  "clap",
  "crossbeam-channel",
  "crossterm",
  "jiff",
  "log",
+ "png",
  "ratatui",
  "serde_json",
  "ttymap-cli",
@@ -3279,14 +3281,18 @@ dependencies = [
  "ttymap-lua",
  "ttymap-shared",
  "ttymap-tui",
+ "unicode-width 0.2.3",
+ "unifont",
 ]
 
 [[package]]
 name = "ttymap-cli"
 version = "0.7.0"
 dependencies = [
+ "base64 0.22.1",
  "clap",
  "crossterm",
+ "serde_json",
  "ttymap-config",
  "ttymap-engine",
  "ttymap-lua",
@@ -3362,6 +3368,7 @@ dependencies = [
  "crossterm",
  "log",
  "ratatui",
+ "serde_json",
  "ttymap-config",
  "ttymap-engine",
  "ttymap-shared",
@@ -3414,6 +3421,12 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unifont"
+version = "1.1.0+data-15.1.05"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eb5abf597aaa6fff19801d6747672f56e618d60002e7191ea92773a5bcae156"
 
 [[package]]
 name = "untrusted"

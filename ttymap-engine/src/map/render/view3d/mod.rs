@@ -265,10 +265,11 @@ impl View3dRenderer {
 
         let (cols, rows) = (width / 2, height / 4);
         let mut cells = self.layers.cells(colors.bg);
+        let mut placed = Vec::new();
         if renderer.labels_visible() {
             let z = |i: usize, p: [f32; 2]| bands.lift(i).map_or(0.0, |g| g.lift(p));
             let labels = labels::project(&cam, &bands.scenes, vp.zoom, &z);
-            labels::place(&labels, &mut cells, cols, rows, colors.bg);
+            placed = labels::place(&labels, &at, &mut cells, cols, rows, colors.bg);
         }
         for mark in &overlays.marks {
             ground.mark(mark, &mut cells, cols, colors.bg);
@@ -283,6 +284,8 @@ impl View3dRenderer {
             view3d: Some(view),
             relief: Some(Arc::new(relief)),
             credits: None,
+            labels: placed,
+            missing: 0,
         }
     }
 

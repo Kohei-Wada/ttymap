@@ -17,9 +17,11 @@
 --
 -- The target has the shape of `ttymap.map:camera()`; omitted fields
 -- keep their value, so a camera table read earlier flies back to it.
--- `heading` glides too, and in 3D `pitch`. A `mode` other than the
--- current one switches 2D / 3D at the start (that switch eases on its
--- own, toward the target's heading and pitch).
+-- `heading` glides too, the short way round, and in 3D `pitch`.
+-- `turn` instead turns by that many degrees clockwise, any amount:
+-- `turn = 360` makes a full turn. A `mode` other than the current one
+-- switches 2D / 3D at the start (that switch eases on its own, toward
+-- the target's heading and pitch).
 --
 -- Cancellation: a single animation is in flight at a time. A new
 -- `fly_to` call replaces the previous one (smoothly — the new `from`
@@ -114,22 +116,27 @@ function M.fly_to(target, opts)
     -- (mirrors manual-input pre-emption semantics).
     cancel_active()
     local from = ttymap.map:camera()
+    local heading = target.heading
+    if target.turn then
+        heading = (from.heading + target.turn) % 360
+    end
     local to = {
         lon = target.lon or from.lon,
         lat = math.max(-MAX_LAT, math.min(MAX_LAT, target.lat or from.lat)),
         zoom = target.zoom or from.zoom,
-        heading = target.heading,
+        heading = heading,
         pitch = target.pitch,
+        turn = target.turn,
     }
     -- Heading (and pitch in 3D) glide only when asked for and staying
     -- in one mode; a mode switch eases them itself.
     local mode = target.mode or from.mode
     local turn = mode == from.mode
-        and (target.heading ~= nil or (mode == "3d" and target.pitch ~= nil))
+        and (heading ~= nil or (mode == "3d" and target.pitch ~= nil))
     if mode ~= from.mode then
         ttymap.map:set_camera{
             mode = mode,
-            heading = target.heading,
+            heading = heading,
             pitch = target.pitch,
         }
     end
@@ -176,7 +183,11 @@ ttymap.api.frame.on_tick(function()
         zoom = lerp(from.zoom, to.zoom, et),
     }
     if active.turn then
-        if to.heading then cam.heading = lerp_heading(from.heading, to.heading, et) end
+        if to.turn then
+            cam.heading = (from.heading + to.turn * et) % 360
+        elseif to.heading then
+            cam.heading = lerp_heading(from.heading, to.heading, et)
+        end
         if to.pitch and from.mode == "3d" then cam.pitch = lerp(from.pitch, to.pitch, et) end
     end
 

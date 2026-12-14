@@ -14,3 +14,5 @@ ttymap-config = { path = "../ttymap-config", version = "0.7.0" }
 ttymap-lua = { path = "../ttymap-lua", version = "0.7.0" }
 clap = { version = "4", features = ["derive"] }
 crossterm = "0.29"
+serde_json = "1"
+base64 = "0.22"
