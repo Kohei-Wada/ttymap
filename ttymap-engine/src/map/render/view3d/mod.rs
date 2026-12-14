@@ -528,14 +528,12 @@ impl View3dRenderer {
             .sum::<usize>() as f32
             / bands.scenes.len().max(1) as f32;
         let quiet = terrain::quiet(hi - lo, cam.dist, ways);
-        let share = self.layers.snow_share();
-        let snow = terrain::lit_snow(share);
         log::debug!(
-            "terrain: relief {:.0} m, camera {:.0} m, ways/tile {ways:.0}, quiet {quiet:.2}, snow {share:.2} -> {snow:.2}",
+            "terrain: relief {:.0} m, camera {:.0} m, ways/tile {ways:.0}, quiet {quiet:.2}",
             hi - lo,
             cam.dist
         );
-        self.layers.shade_dots(&tc, quiet, snow, far);
+        self.layers.shade_dots(&tc, quiet, far);
         let near = terrain::ridges(quiet);
         if near.is_some() || far.is_some() {
             let far = far.map(|f| (f, terrain::FAR_RIDGES));

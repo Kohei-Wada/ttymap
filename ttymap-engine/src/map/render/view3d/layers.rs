@@ -281,30 +281,12 @@ impl Layers {
         }
     }
 
-    /// Share of the terrain in sight above the snow line.
-    pub(super) fn snow_share(&self) -> f32 {
-        let (mut all, mut snow) = (0u32, 0u32);
-        for (&g, &m) in self.ground.iter().zip(&self.elev) {
-            if g != 0.0 {
-                all += 1;
-                snow += u32::from(m >= terrain::SNOW);
-            }
-        }
-        snow as f32 / all.max(1) as f32
-    }
-
     /// Dither the terrain by its lighting: slopes turned away from the
-    /// light get dots colored by elevation. `quiet` (0 to 1) is the share
-    /// of braille cells that keep their dots, and `snow` the share of
-    /// those that keep them on lit snow.
+    /// light get dots colored by elevation, and lit snow fewer the more it
+    /// faces the light. `quiet` (0 to 1) is the share of braille cells
+    /// that keep their dots.
     /// Past `far.seam` the share fades toward the horizon instead.
-    pub(super) fn shade_dots(
-        &mut self,
-        colors: &terrain::Colors,
-        quiet: f32,
-        snow: f32,
-        far: Option<Far>,
-    ) {
+    pub(super) fn shade_dots(&mut self, colors: &terrain::Colors, quiet: f32, far: Option<Far>) {
         for i in 0..self.ground.len() {
             let g = self.ground[i];
             if g == 0.0 {
@@ -315,7 +297,8 @@ impl Layers {
             if order >= keep {
                 continue;
             }
-            let d = terrain::dots(self.shade[i], self.elev[i], order < keep * snow);
+            let shade = self.shade[i];
+            let d = terrain::dots(shade, self.elev[i], order < keep * terrain::lit_snow(shade));
             if d > 0 {
                 self.face[i] = colors.at(self.elev[i]);
                 self.dens[i] = d;
@@ -954,16 +937,12 @@ mod tests {
         );
     }
 
-    /// Near terrain over 40x40 dots, lit and flat, `snow` of its rows at
-    /// 4000 m and the rest at 2000 m, shaded with its own share.
-    fn lit_ground(snow: usize) -> Layers {
+    /// Near terrain over 40x40 dots at `metres`, every dot lit `shade`.
+    fn lit_ground(metres: u16, shade: u8) -> Layers {
         let mut l = far_ground(|_| 1.0);
-        for i in 0..l.elev.len() {
-            l.shade[i] = terrain::FLAT;
-            l.elev[i] = if i / 40 < snow { 4000 } else { 2000 };
-        }
-        let snow = terrain::lit_snow(l.snow_share());
-        l.shade_dots(&terrain::Colors::new(&crate::theme::DARK), 1.0, snow, None);
+        l.elev.fill(metres);
+        l.shade.fill(shade);
+        l.shade_dots(&terrain::Colors::new(&crate::theme::DARK), 1.0, None);
         l
     }
 
@@ -972,13 +951,28 @@ mod tests {
     }
 
     #[test]
-    fn lit_snow_keeps_its_dots_unless_most_of_the_view_is_snow() {
-        let alps = lit_ground(6);
-        assert!((alps.snow_share() - 0.15).abs() < 1e-6);
-        assert_eq!(dotted(&alps), 6 * 40, "all its snow");
-        assert_eq!(dotted(&lit_ground(40)), 0, "a massif all in snow");
-        assert_eq!(dotted(&lit_ground(35)), 0);
-        assert!(dotted(&lit_ground(28)) > 0, "the Andes keep some");
+    fn lit_snow_keeps_fewer_dots_the_more_it_faces_the_light() {
+        let all = lit_ground(4000, 0)
+            .ground
+            .iter()
+            .filter(|&&g| g != 0.0)
+            .count();
+        assert_eq!(
+            dotted(&lit_ground(4000, 166)),
+            all,
+            "as lit as dotted ground"
+        );
+        let flat = dotted(&lit_ground(4000, terrain::FLAT));
+        assert!(
+            (all * 2 / 5..all * 3 / 4).contains(&flat),
+            "{flat} of {all}"
+        );
+        assert!(dotted(&lit_ground(4000, 190)) < flat);
+        assert_eq!(dotted(&lit_ground(4000, 230)), 0, "facing the light");
+        assert_eq!(dotted(&lit_ground(2000, 170)), 0, "bare lit ground");
+        let shaded = lit_ground(4000, 100);
+        assert_eq!(dotted(&shaded), all);
+        assert!(shaded.dens.iter().all(|&d| d == 2), "shaded snow as before");
     }
 
     #[test]
