@@ -1,6 +1,7 @@
 -- plugins — a window that shows which plugins are loaded and where
 -- they came from: ttymap itself, files beside the user's init.lua, and
 -- the packages of `ttymap.pack`. One row per source; Enter opens it.
+-- Each shows the Lua time it takes per frame, once there are frames.
 --
 -- Palette "Plugins" opens and closes the window. In it, `u` updates
 -- every package and `R` restores them.
@@ -165,6 +166,30 @@ local function from_package(p, packages)
     }
 end
 
+local function cost(ms)
+    return ms and ("  %.2f ms"):format(ms) or ""
+end
+
+-- Milliseconds of Lua per frame by plugin name.
+local function costs()
+    local out = {}
+    for _, p in ipairs(ttymap.api.frame.tick_stats({ plugins = true }).plugins) do
+        if p.frames > 0 then out[p.name] = p.mean_ms end
+    end
+    return out
+end
+
+local function add_costs(list)
+    local ms = costs()
+    for _, source in ipairs(list) do
+        for _, plugin in ipairs(source.plugins) do
+            plugin.ms = ms[plugin.name]
+            if plugin.ms then source.ms = (source.ms or 0) + plugin.ms end
+        end
+    end
+    return list
+end
+
 -- The rows of the window. `setup` problems come first, to be seen.
 local function sources()
     local here, list = loaded(), pack.list()
@@ -188,8 +213,9 @@ local function sources()
     for _, p in ipairs(list.packages) do
         if not p.bundled then out[#out + 1] = from_package(p, list.packages) end
     end
-    return out
+    return add_costs(out)
 end
+
 
 ------------------------------------------------------------
 -- Window
@@ -199,7 +225,7 @@ end
 local function layout(list, width)
     local out = {
         width = width, margin = width >= 50 and 2 or 0, gap = width >= 40 and "  " or " ",
-        name = 0, version = 0, digits = 0,
+        name = 0, version = 0, digits = 0, cost = 0,
     }
     for _, source in ipairs(list) do
         out.name = math.max(out.name, columns(source.name))
@@ -207,9 +233,10 @@ local function layout(list, width)
             out.version = math.max(out.version, columns(source.version or ""))
             out.digits = math.max(out.digits, #tostring(#source.plugins))
         end
+        out.cost = math.max(out.cost, #cost(source.ms))
     end
     local count = out.digits + #" plugins"
-    local room = width - out.margin - #"> " - 2 * #out.gap - count
+    local room = width - out.margin - #"> " - 2 * #out.gap - count - out.cost
     out.name = math.min(out.name, math.max(15, room - math.min(out.version, 8)))
     out.version = math.min(out.version, math.max(8, room - out.name))
     return out
@@ -247,6 +274,7 @@ local function source_row(source, cols)
             text = count:format(#source.plugins, #source.plugins == 1 and "" or "s"),
             style = "muted",
         }
+    spans[#spans + 1] = { text = cost(source.ms), style = "muted" }
     return row(cols, spans)
 end
 
@@ -260,6 +288,10 @@ local function details(source, cols)
     end
     if source.about then add(source.about, "muted") end
     if source.message then add(source.message) end
+    local name_width = 0
+    for _, plugin in ipairs(source.plugins) do
+        name_width = math.max(name_width, columns(plugin.name))
+    end
     for _, plugin in ipairs(source.plugins) do
         local line = { { text = indent .. plugin.name } }
         if plugin.state ~= "loaded" then
@@ -267,6 +299,9 @@ local function details(source, cols)
                 text = plugin.state == "failed" and "  failed" or "  not loaded",
                 style = "accent",
             }
+        elseif plugin.ms then
+            line[1].text = indent .. pad(plugin.name, name_width)
+            line[2] = { text = cost(plugin.ms), style = "muted" }
         end
         out[#out + 1] = line
     end

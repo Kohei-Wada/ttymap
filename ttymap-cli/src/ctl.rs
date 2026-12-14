@@ -52,6 +52,9 @@ struct Move {
 enum CtlCommand {
     /// Camera, size, and whether the view is still moving or loading.
     State,
+    /// Lua time per frame: the tick, each on_tick subscriber, and each
+    /// plugin with what it drew.
+    Stats,
     /// Fly to `LON LAT`, or to a place name looked up with Nominatim
     /// (the reply's `found` says which place it took).
     Goto {
@@ -238,6 +241,7 @@ pub fn run(args: CtlArgs) -> Result<(), Box<dyn std::error::Error>> {
     let mut conn = Conn::open(&path, args.timeout)?;
     let result = match args.cmd {
         CtlCommand::State => conn.call("state", json!({}))?,
+        CtlCommand::Stats => conn.call("stats", json!({}))?,
         CtlCommand::Goto {
             place,
             zoom,

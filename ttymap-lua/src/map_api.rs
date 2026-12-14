@@ -23,6 +23,7 @@ use ratatui::style::{Color, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use ttymap_engine::geo::{LonLat, MapProjection};
+use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
@@ -30,6 +31,8 @@ use ttymap_engine::map::render::view3d::{Eye, Lens};
 use ttymap_engine::theme::ColorOverrides;
 use ttymap_tui::compositor::window::cover;
 use ttymap_tui::theme::{StyleKind, UiTheme};
+
+use crate::plugin_stats::Drawn;
 
 /// Where screen-space primitives like [`MapApi::text_anchored`] sit:
 /// a corner, or centred at the bottom.
@@ -55,6 +58,14 @@ pub fn draw_front(texts: &[FrontText], buf: &mut Buffer, map_area: Rect, theme: 
     for t in texts {
         draw_anchored(buf, map_area, theme, t.anchor, t.rows_in, &t.text, t.fg);
     }
+}
+
+/// A point in a frame's drawing; see [`MapApi::drawing`].
+#[derive(Debug, Clone, Copy)]
+pub struct Drawing {
+    marks: u32,
+    sink_lines: usize,
+    sink_marks: usize,
 }
 
 pub struct MapApi<'a> {
@@ -93,6 +104,8 @@ pub struct MapApi<'a> {
     /// after `ui::draw` returns and bundled into the next
     /// `RenderTask::Draw`.
     overlay_sink: &'a mut Overlays,
+    /// Points and labels drawn this frame.
+    marks: u32,
     /// Per [`Anchor`], the width of the widest text drawn on each row
     /// in from that corner so far this frame.
     anchored: [Vec<u16>; 5],
@@ -143,6 +156,7 @@ impl<'a> MapApi<'a> {
             cursor,
             show_ui,
             overlay_sink,
+            marks: 0,
             anchored: Default::default(),
             front: Vec::new(),
         }
@@ -171,6 +185,7 @@ impl<'a> MapApi<'a> {
             cursor: None,
             show_ui,
             overlay_sink,
+            marks: 0,
             anchored: Default::default(),
             front: Vec::new(),
         }
@@ -316,6 +331,7 @@ impl<'a> MapApi<'a> {
     /// frame the engine draws it `alt` meters above the ground in the
     /// next frame.
     pub fn point(&mut self, ll: LonLat, alt: f32, glyph: char, fg: Color) {
+        self.marks += 1;
         if self.mark_3d(ll, alt, glyph.to_string(), fg, 0) {
             return;
         }
@@ -377,6 +393,7 @@ impl<'a> MapApi<'a> {
     ///
     /// Over a 3D frame the engine draws it, like [`Self::point`].
     pub fn label(&mut self, ll: LonLat, alt: f32, text: &str, fg: Color) {
+        self.marks += 1;
         if self.mark_3d(ll, alt, text.to_string(), fg, 1) {
             return;
         }
@@ -406,6 +423,41 @@ impl<'a> MapApi<'a> {
         }
         self.buf
             .set_stringn(label_start, y, &text[..end], max_cells, style);
+    }
+
+    /// Where the drawing stands, for [`Self::drawn_since`].
+    pub fn drawing(&self) -> Drawing {
+        Drawing {
+            marks: self.marks,
+            sink_lines: self.overlay_sink.lines.len(),
+            sink_marks: self.overlay_sink.marks.len(),
+        }
+    }
+
+    /// What was drawn since `at`, with the bytes it adds to the engine's
+    /// next draw.
+    pub fn drawn_since(&self, at: Drawing) -> Drawn {
+        let lines = self
+            .overlay_sink
+            .lines
+            .get(at.sink_lines..)
+            .unwrap_or_default();
+        let marks = self
+            .overlay_sink
+            .marks
+            .get(at.sink_marks..)
+            .unwrap_or_default();
+        let bytes = if lines.is_empty() && marks.is_empty() {
+            0
+        } else {
+            encoded_len(lines) + encoded_len(marks)
+        };
+        Drawn {
+            marks: self.marks - at.marks,
+            lines: u32::try_from(lines.len()).unwrap_or(u32::MAX),
+            models: 0,
+            bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
+        }
     }
 
     // ── Screen-space primitives ─────────────────────────────────────

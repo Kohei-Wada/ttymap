@@ -101,6 +101,11 @@ pub enum EngineEvent {
 /// or hostile peer flooding us with a multi-gigabyte length prefix.
 const MAX_MESSAGE_BYTES: u32 = 16 * 1024 * 1024;
 
+/// Bytes `msg` takes on the wire, without the length prefix.
+pub fn encoded_len<T: Serialize + ?Sized>(msg: &T) -> usize {
+    postcard::serialize_with_flavor(msg, postcard::ser_flavors::Size::default()).unwrap_or(0)
+}
+
 /// Write a length-prefixed postcard message. Caller is responsible for
 /// flushing the writer when latency matters.
 pub fn write_message<W: Write, T: Serialize>(w: &mut W, msg: &T) -> io::Result<()> {

@@ -52,6 +52,7 @@ use super::card_parse::{
     KeyAction, key_code_to_lua, parse_item_value, parse_keys, parse_line_value,
 };
 use super::handle::{CallOutcome, LuaBridgeHandle};
+use crate::plugin_stats::Charge;
 use ttymap_tui::compositor::window::{RenderWindow, Window};
 use ttymap_tui::compositor::{Component, Place};
 use ttymap_tui::theme::StyleKind;
@@ -123,6 +124,12 @@ pub struct LuaCardComponent {
 }
 
 impl LuaCardComponent {
+    /// Charge every call to the spec's functions to a plugin.
+    pub fn charged(mut self, charge: Option<Charge>) -> Self {
+        self.handle.charge_to(charge);
+        self
+    }
+
     /// Build a `LuaCardComponent` from a spec table evaluated in
     /// `lua`. The spec is everything `window.open` was passed; the
     /// caller has already extracted the close flag and the lua state

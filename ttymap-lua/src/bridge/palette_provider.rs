@@ -14,6 +14,7 @@ use std::time::Duration;
 use mlua::{Lua, Table};
 
 use super::handle::{CallOutcome, LuaBridgeHandle};
+use crate::plugin_stats::Charge;
 use ttymap_tui::compositor::Context;
 use ttymap_tui::palette::PaletteAction;
 use ttymap_tui::palette::provider::{PaletteItem, PaletteProvider, SubmitMode};
@@ -65,6 +66,12 @@ impl LuaPaletteProvider {
             submit_mode,
             items: Vec::new(),
         })
+    }
+
+    /// Charge every call to the spec's functions to a plugin.
+    pub fn charged(mut self, charge: Option<Charge>) -> Self {
+        self.handle.charge_to(charge);
+        self
     }
 
     /// Re-pull `items()` from Lua and cache them. Called after
@@ -207,7 +214,9 @@ impl LuaPaletteProvider {
                 spec,
                 self.handle.log_tag(),
             ) {
-                Ok(provider) => PaletteAction::SwitchProvider(Box::new(provider)),
+                Ok(provider) => {
+                    PaletteAction::SwitchProvider(Box::new(provider.charged(self.handle.charge())))
+                }
                 Err(e) => {
                     log::warn!(
                         "lua[{}]: palette execute returned invalid switch spec, closing: {}",

@@ -31,9 +31,13 @@
 //! can't be preempted without cooperative yield points, so this is
 //! observability only.
 //!
+//! It also owns the [`PluginStats`] every callback kind charges, as the
+//! map tick is what closes a plugin's frame.
+//!
 //! [`EventBus`]: ttymap_shared::event::EventBus
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -41,6 +45,7 @@ use mlua::{Lua, RegistryKey};
 
 use crate::MapApi;
 use crate::api::map;
+use crate::plugin_stats::{Part, PluginId, PluginStats};
 
 /// One frame at 60 fps. A single subscriber, or the whole tick
 /// fan-out, taking longer than this drops frames.
@@ -134,6 +139,7 @@ struct TickSubscriber {
     lua: Lua,
     callback: RegistryKey,
     label: String,
+    plugin: PluginId,
     /// Also fires before the first map frame.
     before_map: bool,
     stat: TickStat,
@@ -175,6 +181,7 @@ pub struct TickRegistry {
     last_dispatch: Cell<Option<Instant>>,
     /// Kept apart so the first map frame still gets `dt` 0.
     last_before_map: Cell<Option<Instant>>,
+    plugins: Rc<PluginStats>,
 }
 
 impl TickRegistry {
@@ -188,20 +195,25 @@ impl TickRegistry {
     /// when `before_map` is set.
     pub fn subscribe_with(&self, lua: Lua, callback: RegistryKey, before_map: bool) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let label = lua
-            .registry_value::<mlua::Function>(&callback)
-            .map(|f| callback_label(&f))
-            .unwrap_or_else(|_| "?".to_string());
+        let f = lua.registry_value::<mlua::Function>(&callback).ok();
+        let label = f.as_ref().map_or_else(|| "?".to_string(), callback_label);
+        let plugin = self.plugins.caller(&lua, f.as_ref());
         self.subscribers.borrow_mut().push(TickSubscriber {
             id,
             lua,
             callback,
             label,
+            plugin,
             before_map,
             stat: TickStat::default(),
             warner: BudgetWarner::default(),
         });
         id
+    }
+
+    /// What each plugin cost, charged by every kind of callback.
+    pub fn plugins(&self) -> &Rc<PluginStats> {
+        &self.plugins
     }
 
     /// Snapshot of the per-subscriber and whole-fan-out tick cost.
@@ -218,6 +230,66 @@ impl TickRegistry {
                 })
                 .collect(),
         }
+    }
+
+    /// [`Self::stats`] and each plugin's cost, in milliseconds, as
+    /// the control socket's `stats` gives them.
+    pub fn stats_json(&self) -> serde_json::Value {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let stat = |s: &TickStat| {
+            serde_json::json!({
+                "last_ms": ms(s.last),
+                "avg_ms": ms(s.avg),
+                "max_ms": ms(s.max),
+                "calls": s.calls,
+                "over_budget": s.over_budget,
+            })
+        };
+        let ticks = self.stats();
+        let subscribers: Vec<_> = ticks
+            .subscribers
+            .iter()
+            .map(|s| {
+                let mut t = stat(&s.stat);
+                t["label"] = s.label.clone().into();
+                t
+            })
+            .collect();
+        let plugins: Vec<_> = self
+            .plugins
+            .report()
+            .into_iter()
+            .map(|r| {
+                let parts: serde_json::Map<_, _> = r
+                    .parts
+                    .iter()
+                    .map(|&(part, ms, calls)| {
+                        (
+                            part.name().to_owned(),
+                            serde_json::json!({ "ms": ms, "calls": calls }),
+                        )
+                    })
+                    .collect();
+                serde_json::json!({
+                    "name": r.name,
+                    "frames": r.frames,
+                    "mean_ms": r.mean_ms,
+                    "p95_ms": r.p95_ms,
+                    "max_ms": r.max_ms,
+                    "marks": r.marks,
+                    "lines": r.lines,
+                    "models": r.models,
+                    "bytes": r.bytes,
+                    "parts": parts,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "budget_ms": ms(TICK_BUDGET),
+            "total": stat(&ticks.total),
+            "subscribers": subscribers,
+            "plugins": plugins,
+        })
     }
 
     /// Remove one subscriber by ID. Returns true if a matching entry
@@ -266,6 +338,9 @@ impl TickRegistry {
         let dt = last.replace(Some(now)).map_or(0.0, |last| {
             now.saturating_duration_since(last).as_secs_f64()
         });
+        if !before_map {
+            self.plugins.end_frame();
+        }
         let dispatch_start = Instant::now();
         let cell = RefCell::new(map);
         let ids: Vec<u64> = self
@@ -294,7 +369,7 @@ impl TickRegistry {
             let result: mlua::Result<()> = lua.scope(|scope| {
                 let map_table = map::make_map_table(&lua, scope, &cell)?;
                 for &id in run {
-                    self.call_subscriber(id, &map_table, dt);
+                    self.call_subscriber(id, &map_table, &cell, dt);
                 }
                 Ok(())
             });
@@ -327,23 +402,27 @@ impl TickRegistry {
     /// borrow that drops before the Lua callback runs, so the callback
     /// can call `:remove()` (or `:subscribe()` a new entry) on the
     /// registry without panicking on a re-borrow.
-    fn call_subscriber(&self, id: u64, map: &mlua::Table, dt: f64) {
-        let callback = {
+    fn call_subscriber(&self, id: u64, map: &mlua::Table, api: &RefCell<&mut MapApi<'_>>, dt: f64) {
+        let (callback, plugin) = {
             let subs = self.subscribers.borrow();
             let Some(s) = subs.iter().find(|s| s.id == id) else {
                 return;
             };
             match s.lua.registry_value::<mlua::Function>(&s.callback) {
-                Ok(f) => f,
+                Ok(f) => (f, s.plugin),
                 Err(e) => {
                     log::warn!("lua: tick subscriber registry lookup failed: {}", e);
                     return;
                 }
             }
         };
+        let at = api.borrow().drawing();
         let start = Instant::now();
-        let result = callback.call::<()>((map, dt));
+        let result = self
+            .plugins
+            .time(plugin, Part::Tick, || callback.call::<()>((map, dt)));
         self.record_subscriber(id, start.elapsed());
+        self.plugins.drew(plugin, api.borrow().drawn_since(at));
         if let Err(e) = result {
             log::warn!("lua: tick subscriber failed: {}", e);
         }

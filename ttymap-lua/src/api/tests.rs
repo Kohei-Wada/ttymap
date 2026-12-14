@@ -925,3 +925,195 @@ fn add_model_and_set_reject_bad_fields() {
     let kept = object_ops(&handles).len();
     assert_eq!(kept, 2, "only the two models that were made are kept");
 }
+
+/// Install with the tick registry at hand, to dispatch frames.
+fn install_with_ticks() -> (
+    mlua::Lua,
+    LuaHostHandles,
+    std::rc::Rc<crate::tick::TickRegistry>,
+    std::rc::Rc<ttymap_shared::event::EventBus>,
+    crate::registrar::LuaRegistryHandle,
+    ttymap_tui::compositor::op::OpsBuffer,
+) {
+    let lua = mlua::Lua::new();
+    let ops = ttymap_tui::compositor::op::new_ops_buffer();
+    let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
+    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
+    let registry = crate::new_lua_registry();
+    let handles = install(
+        &lua,
+        LuaHostShared::empty(),
+        ops.clone(),
+        bus.clone(),
+        ticks.clone(),
+        registry.clone(),
+        None,
+    )
+    .expect("install ttymap table");
+    (lua, handles, ticks, bus, registry, ops)
+}
+
+fn dispatch_frames(ticks: &crate::tick::TickRegistry, n: usize) {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ttymap_engine::map::render::frame::MapFrame;
+    use ttymap_engine::map::render::overlay::Overlays;
+    let area = Rect::new(0, 0, 40, 10);
+    let mut buf = Buffer::empty(area);
+    let frame = MapFrame {
+        zoom: 1.0,
+        ..MapFrame::new(Vec::new(), 40, 10)
+    };
+    let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
+    for _ in 0..n {
+        let mut sink = Overlays::default();
+        let mut api = crate::MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        ticks.dispatch(&mut api);
+    }
+}
+
+fn plugin_named<'a>(
+    report: &'a [crate::plugin_stats::PluginReport],
+    name: &str,
+) -> &'a crate::plugin_stats::PluginReport {
+    report
+        .iter()
+        .find(|r| r.name == name)
+        .unwrap_or_else(|| panic!("no plugin {name} in {report:?}"))
+}
+
+#[test]
+fn plugin_stats_charge_a_busy_plugin_and_not_an_idle_one() {
+    use crate::plugin_stats::Part;
+
+    let (lua, _handles, ticks, bus, registry, _ops) = install_with_ticks();
+    lua.load(
+        r#"
+        local now = ttymap.api.frame.now
+        local function spin(s) local t = now() while now() - t < s do end end
+        ttymap.api.frame.on_tick(function(map)
+            spin(0.002)
+            map:polyline({ { 0, 0 }, { 1, 1 } })
+            map:point(0, 0, "x")
+        end)
+        ttymap.on_event("notify", function() spin(0.001) end)
+        ttymap.register_palette_command({ label = "Busy", invoke = function() spin(0.001) end })
+        "#,
+    )
+    .set_name("@/x/plugins/lua/plugin/busy/init.lua")
+    .exec()
+    .expect("busy");
+    lua.load(
+        r#"
+        ttymap.register_palette_command({ label = "Idle", invoke = function() end })
+        ttymap.api.ctl.handle("idle", { doc = "" }, function(_, reply) reply(true) end)
+        "#,
+    )
+    .set_name("@runtime/lua/plugin/idle.lua")
+    .exec()
+    .expect("idle");
+
+    dispatch_frames(&ticks, 4);
+    bus.publish(ttymap_shared::event::Event::Notify {
+        message: "hi".into(),
+        level: ttymap_shared::event::Level::Info,
+    });
+    let entries = registry.borrow().palette_entries();
+    let busy_entry = entries.iter().find(|(_, e)| e.label == "Busy").unwrap();
+    let ctx = ttymap_tui::compositor::Context {
+        theme_id: ttymap_tui::theme::ThemeId::Dark,
+        cursor: None,
+    };
+    (busy_entry.1.spawn)(&ctx);
+    ticks.plugins().end_frame();
+
+    let report = ticks.plugins().report();
+    let busy = plugin_named(&report, "busy");
+    let idle = plugin_named(&report, "idle");
+    assert_eq!(report[0].name, "busy", "the costliest first");
+    assert!(busy.p95_ms >= 2.0, "{busy:?}");
+    assert!(
+        busy.marks > 0.0 && busy.lines > 0.0 && busy.bytes > 0.0,
+        "{busy:?}"
+    );
+    let parts: Vec<(Part, u64)> = busy.parts.iter().map(|&(p, _, n)| (p, n)).collect();
+    assert_eq!(
+        parts,
+        vec![(Part::Tick, 4), (Part::Key, 1), (Part::Event, 1)]
+    );
+    assert_eq!(
+        (idle.mean_ms, idle.max_ms, idle.marks, idle.bytes),
+        (0.0, 0.0, 0.0, 0.0)
+    );
+    assert!(idle.parts.is_empty(), "{idle:?}");
+}
+
+#[test]
+fn plugin_stats_charge_windows_ctl_handlers_and_models_to_their_plugin() {
+    use crate::plugin_stats::Part;
+
+    let (lua, handles, ticks, _bus, _registry, ops) = install_with_ticks();
+    lua.load(
+        r#"
+        ttymap.api.window.open({ name = "w", render = function() return { "row" } end })
+        ttymap.api.ctl.handle("ping", { doc = "" }, function(_, reply)
+            ttymap.map:add_model({ segments = { { 0, 0, 0, 1, 1, 1 } }, lon = 0, lat = 0 })
+            reply(true)
+        end)
+        ttymap.map:fly({ lon = 1 }, { on_done = function() end })
+        "#,
+    )
+    .set_name("@lua/plugin/mine.lua")
+    .exec()
+    .expect("mine");
+    let mut component = None;
+    let mut fly = None;
+    for op in ops.borrow_mut().drain(..) {
+        match op {
+            Op::Push { component: c, .. } => component = Some(c),
+            Op::Command(UserCommand::Map(MapAction::Fly { id, .. })) => fly = Some(id),
+            _ => {}
+        }
+    }
+    component.expect("window pushed").measure(30);
+    let fly = fly.expect("flight");
+    handles
+        .drivers
+        .ended(&[(fly, ttymap_engine::map::Ended::Done)]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert!(handles.ctl.call("ping", &serde_json::json!({}), tx).is_ok());
+    assert_eq!(rx.try_recv().unwrap(), Ok(serde_json::json!(true)));
+    ticks.plugins().end_frame();
+
+    let report = ticks.plugins().report();
+    let mine = plugin_named(&report, "mine");
+    let parts: Vec<(Part, u64)> = mine.parts.iter().map(|&(p, _, n)| (p, n)).collect();
+    assert_eq!(
+        parts,
+        vec![(Part::Window, 1), (Part::Ctl, 1), (Part::Camera, 1)]
+    );
+    assert_eq!(mine.models, 1.0);
+    assert!(mine.bytes > 24.0, "{mine:?}");
+}
+
+#[test]
+fn tick_stats_lists_plugins() {
+    let (lua, _handles, ticks, _bus, _registry, _ops) = install_with_ticks();
+    lua.load("ttymap.api.frame.on_tick(function(map) map:point(0, 0, 'x') end)")
+        .set_name("@lua/plugin/dot.lua")
+        .exec()
+        .expect("dot");
+    dispatch_frames(&ticks, 3);
+    let (name, frames, marks, tick_calls): (String, i64, f64, i64) = lua
+        .load(
+            r#"
+            assert(ttymap.api.frame.tick_stats().plugins == nil)
+            local p = ttymap.api.frame.tick_stats({ plugins = true }).plugins[1]
+            return p.name, p.frames, p.marks, p.parts.tick.calls
+            "#,
+        )
+        .eval()
+        .expect("tick_stats");
+    assert_eq!((name.as_str(), frames, tick_calls), ("dot", 3, 3));
+    assert!((marks - 2.0 / 3.0).abs() < 1e-9, "{marks}");
+}

@@ -46,9 +46,11 @@ use crate::MapApi;
 use crate::host::ViewMirror;
 use crate::map_api::Anchor;
 use crate::objects::{ObjectColor, Objects};
+use crate::plugin_stats::{Charge, Drawn, Part, PluginStats};
 use ttymap_engine::geo::LonLat;
+use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::camera::engine_pitch;
-use ttymap_engine::map::render::objects::Pose;
+use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
 use ttymap_engine::map::{CameraChange, Ended, FlyTo, MapAction, View3d};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
@@ -63,6 +65,7 @@ pub(super) struct HostMap {
     ops: OpsBuffer,
     view: Arc<Mutex<ViewMirror>>,
     objects: Rc<RefCell<Objects>>,
+    plugins: Rc<PluginStats>,
     drivers: Rc<Drivers>,
 }
 
@@ -71,15 +74,33 @@ impl HostMap {
         ops: OpsBuffer,
         view: Arc<Mutex<ViewMirror>>,
         objects: Rc<RefCell<Objects>>,
+        plugins: Rc<PluginStats>,
         drivers: Rc<Drivers>,
     ) -> Self {
         Self {
             ops,
             view,
             objects,
+            plugins,
             drivers,
         }
     }
+}
+
+/// Charge the plugin running now, or else the caller, one model sent
+/// as `op`.
+fn charge_model(plugins: &PluginStats, lua: &Lua, op: &ObjectOp) {
+    let plugin = plugins
+        .current()
+        .unwrap_or_else(|| plugins.caller(lua, None));
+    plugins.drew(
+        plugin,
+        Drawn {
+            models: 1,
+            bytes: u32::try_from(encoded_len(op)).unwrap_or(u32::MAX),
+            ..Drawn::default()
+        },
+    );
 }
 
 /// The Lua camera table: `{lon, lat, zoom, heading, pitch, mode}`.
@@ -180,6 +201,7 @@ struct Entry {
     on_cancel: Option<RegistryKey>,
     /// A follower's: false once it ended.
     live: Option<Rc<Cell<bool>>>,
+    charge: Option<Charge>,
 }
 
 /// The flights and followers Lua started that still hold, or wait for,
@@ -219,10 +241,12 @@ impl Drivers {
                 Ended::Done => entry.on_done,
                 Ended::Cancelled => entry.on_cancel,
             };
+            let call = |f: Function| match &entry.charge {
+                Some(charge) => charge.run(|| f.call::<()>(())),
+                None => f.call::<()>(()),
+            };
             if let Some(key) = callback
-                && let Err(e) = lua
-                    .registry_value::<Function>(&key)
-                    .and_then(|f| f.call::<()>(()))
+                && let Err(e) = lua.registry_value::<Function>(&key).and_then(call)
             {
                 log::warn!("lua: camera callback failed: {e}");
             }
@@ -356,6 +380,7 @@ impl UserData for HostMap {
                     on_done: callback(lua, opts.as_ref(), "on_done")?,
                     on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
                     live: None,
+                    charge: Some(this.plugins.charge(lua, Part::Camera)),
                 };
                 let id = this.drivers.add(lua, entry);
                 this.ops
@@ -382,6 +407,7 @@ impl UserData for HostMap {
             let entry = Entry {
                 on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
                 live: Some(live.clone()),
+                charge: Some(this.plugins.charge(lua, Part::Camera)),
                 ..Entry::default()
             };
             let id = this.drivers.add(lua, entry);
@@ -399,13 +425,29 @@ impl UserData for HostMap {
         // `handle:remove()`; `handle:set{...}` moves it.
         methods.add_method("add_model", |lua, this, t: Table| {
             let model = new_model(&t)?;
-            let id =
-                this.objects
-                    .borrow_mut()
-                    .add(model.pose, model.segments, model.scale, model.color);
+            let id = this.objects.borrow_mut().add(
+                model.pose,
+                model.segments.clone(),
+                model.scale,
+                model.color,
+            );
+            charge_model(
+                &this.plugins,
+                lua,
+                &ObjectOp::Put {
+                    id,
+                    model: Model {
+                        pose: model.pose,
+                        segments: model.segments,
+                        scale: model.scale,
+                        color: 0,
+                    },
+                },
+            );
             lua.create_userdata(ModelHandle {
                 id,
                 objects: this.objects.clone(),
+                plugins: this.plugins.clone(),
             })
         });
 
@@ -602,13 +644,14 @@ fn object_color(value: &mlua::Value) -> mlua::Result<ObjectColor> {
 struct ModelHandle {
     id: u32,
     objects: Rc<RefCell<Objects>>,
+    plugins: Rc<PluginStats>,
 }
 
 impl UserData for ModelHandle {
     fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
         // `handle:set{ lon =, lat =, alt =, sea =, heading =, pitch =, roll = }`
         // — omitted fields keep their value. Nothing once removed.
-        methods.add_method("set", |_, this, t: Table| {
+        methods.add_method("set", |lua, this, t: Table| {
             let Some(mut pose) = this.objects.borrow().pose(this.id) else {
                 return Ok(());
             };
@@ -621,6 +664,7 @@ impl UserData for ModelHandle {
                 }
             }
             this.objects.borrow_mut().set_pose(this.id, pose);
+            charge_model(&this.plugins, lua, &ObjectOp::Pose { id: this.id, pose });
             Ok(())
         });
 
