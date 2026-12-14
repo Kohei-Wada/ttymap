@@ -2,6 +2,7 @@
 //! drawn in front of everything else, and the objects' models, hidden
 //! behind nearer terrain and buildings.
 
+use crate::theme::Color;
 use unicode_width::UnicodeWidthChar;
 
 use super::camera::{Anchor, Camera, NEAR, clip};
@@ -61,7 +62,7 @@ impl Ground<'_> {
 
     /// Cut a segment to the part in front of the camera and on screen,
     /// then draw it in pieces that follow the ground.
-    fn segment(&self, a: [f32; 3], b: [f32; 3], color: u8, layers: &mut Layers) {
+    fn segment(&self, a: [f32; 3], b: [f32; 3], color: Color, layers: &mut Layers) {
         let cam = self.cam;
         let ([ax, ay], [bx, by]) = (cam.turn(a[0], a[1]), cam.turn(b[0], b[1]));
         let (da, db) = (cam.depth(ay, a[2]), cam.depth(by, b[2]));
@@ -167,7 +168,7 @@ impl Ground<'_> {
     }
 
     /// Write a mark's text at its projected cell, cut at the right edge.
-    pub(super) fn mark(&self, mark: &UserMark, cells: &mut [MapCell], cols: usize, bg: u8) {
+    pub(super) fn mark(&self, mark: &UserMark, cells: &mut [MapCell], cols: usize, bg: Color) {
         let Some((x, y)) = self.at(mark.at, mark.alt) else {
             return;
         };
@@ -188,7 +189,11 @@ impl Ground<'_> {
                 bg,
             };
             if w == 2 {
-                cells[i + 1] = MapCell { ch: ' ', fg: 0, bg };
+                cells[i + 1] = MapCell {
+                    ch: ' ',
+                    fg: Color::NONE,
+                    bg,
+                };
             }
             col += w;
         }
@@ -201,6 +206,7 @@ mod tests {
     use super::*;
     use crate::geo;
     use crate::map::{View3d, Viewport};
+    use crate::theme::Indexed;
 
     const W: usize = 200;
     const H: usize = 120;
@@ -257,8 +263,8 @@ mod tests {
         vec![
             MapCell {
                 ch: '\u{2800}',
-                fg: 0,
-                bg: 0,
+                fg: Indexed(0),
+                bg: Indexed(0),
             };
             COLS * (H / 4)
         ]
@@ -269,7 +275,7 @@ mod tests {
             at,
             alt,
             text: text.to_string(),
-            color: 201,
+            color: Indexed(201),
             skip: 0,
         }
     }
@@ -277,7 +283,7 @@ mod tests {
     /// The cell `X` lands on, as (col, row).
     fn spot(at: LonLat, alt: f32) -> Option<(usize, usize)> {
         let mut cells = blank();
-        with_ground(|g| g.mark(&mark(at, alt, "X"), &mut cells, COLS, 0));
+        with_ground(|g| g.mark(&mark(at, alt, "X"), &mut cells, COLS, Indexed(0)));
         let i = cells.iter().position(|c| c.ch == 'X')?;
         Some((i % COLS, i / COLS))
     }
@@ -288,11 +294,15 @@ mod tests {
         layers.reset(W, H);
         let line = UserPolyline {
             coords,
-            color: 201,
+            color: Indexed(201),
             alts,
         };
         with_ground(|g| g.line(&line, &mut layers));
-        layers.cells(0).iter().filter(|c| c.fg == 201).count()
+        layers
+            .cells(Indexed(0))
+            .iter()
+            .filter(|c| c.fg == Indexed(201))
+            .count()
     }
 
     fn model(at: LonLat, alt: f32, heading: f32, scale: f32) -> Model {
@@ -313,7 +323,7 @@ mod tests {
                 [10.0, 10.0, 0.0, 0.0, 20.0, 0.0],
             ]),
             scale,
-            color: 201,
+            color: Indexed(201),
         }
     }
 
@@ -322,11 +332,11 @@ mod tests {
         let mut layers = Layers::default();
         layers.reset(W, H);
         with_ground(|g| g.model(m, &mut layers));
-        let cells = layers.cells(0);
+        let cells = layers.cells(Indexed(0));
         let mut out: Vec<_> = cells
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.fg == 201)
+            .filter(|(_, c)| c.fg == Indexed(201))
             .map(|(i, _)| (i % COLS, i / COLS))
             .collect();
         out.sort();
@@ -398,11 +408,14 @@ mod tests {
             "東京東京東京東京東京東京東京東京東京東京東京東京東京東京",
         );
         m.skip = 1;
-        with_ground(|g| g.mark(&m, &mut cells, COLS, 0));
+        with_ground(|g| g.mark(&m, &mut cells, COLS, Indexed(0)));
         let line = &cells[row * COLS..(row + 1) * COLS];
         assert_eq!(line[col + 1].ch, '東');
         assert_ne!(line[COLS - 1].ch, '東', "half a character off the edge");
-        assert_eq!(line[..=col].iter().filter(|c| c.fg == 201).count(), 0);
+        assert_eq!(
+            line[..=col].iter().filter(|c| c.fg == Indexed(201)).count(),
+            0
+        );
     }
 
     #[test]
@@ -435,12 +448,12 @@ mod tests {
                         lat: CENTER.lat,
                     },
                 ],
-                color: 201,
+                color: Indexed(201),
                 alts,
             };
             with_ground(|g| g.line(&line, &mut layers));
-            let cells = layers.cells(0);
-            cells.iter().position(|c| c.fg == 201).unwrap() / COLS
+            let cells = layers.cells(Indexed(0));
+            cells.iter().position(|c| c.fg == Indexed(201)).unwrap() / COLS
         };
         assert!(row_of(vec![300.0, 300.0]) + 5 < row_of(Vec::new()));
     }

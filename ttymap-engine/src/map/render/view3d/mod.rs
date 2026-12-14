@@ -19,6 +19,7 @@ mod roads;
 mod scene;
 mod terrain;
 
+use crate::theme::Color;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -140,7 +141,7 @@ pub struct View3dRenderer {
     rings: Vec<Vec<(f32, f32)>>,
     walls: Vec<Vec<Corner>>,
     /// Ground outlines, drawn once every ground face is down.
-    shores: Vec<([f32; 3], [f32; 3], u8)>,
+    shores: Vec<([f32; 3], [f32; 3], Color)>,
     grids: LruCache<TileKey, Arc<Grid>>,
     grid_bytes: usize,
     covers: LruCache<TileKey, Arc<Cover>>,

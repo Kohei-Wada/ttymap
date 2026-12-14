@@ -91,6 +91,7 @@ impl OverlayThrottle {
 mod tests {
     use super::*;
     use ttymap_engine::map::render::overlay::UserPolyline;
+    use ttymap_engine::theme::Indexed;
 
     fn poly() -> UserPolyline {
         poly_colored(0)
@@ -99,7 +100,7 @@ mod tests {
     fn poly_colored(color: u8) -> UserPolyline {
         UserPolyline {
             coords: vec![],
-            color,
+            color: Indexed(color),
             alts: vec![],
         }
     }

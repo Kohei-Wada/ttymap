@@ -300,6 +300,7 @@ mod tests {
     use super::super::tests::{app_with, terminal};
     use super::*;
     use crate::engine_handle::EngineHandle;
+    use ttymap_engine::theme::Indexed;
 
     const HANDLERS: &str = r#"
         local ctl = ttymap.api.ctl
@@ -578,7 +579,11 @@ mod tests {
         let mut app = app();
         let mut frame = (**app.map_frame.as_ref().unwrap()).clone();
         for (i, ch) in "Tokyo".chars().enumerate() {
-            frame.cells[10 * 80 + 30 + i] = MapCell { ch, fg: 15, bg: 0 };
+            frame.cells[10 * 80 + 30 + i] = MapCell {
+                ch,
+                fg: Indexed(15),
+                bg: Indexed(0),
+            };
         }
         let label = |text: &str, col, row| FrameLabel {
             text: text.into(),

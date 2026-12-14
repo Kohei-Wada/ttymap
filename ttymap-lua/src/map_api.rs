@@ -28,7 +28,7 @@ use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use ttymap_engine::map::render::view3d::{Eye, Lens};
-use ttymap_engine::theme::ColorOverrides;
+use ttymap_engine::theme::{Color as PaletteColor, ColorOverrides};
 use ttymap_tui::compositor::window::cover;
 use ttymap_tui::theme::{StyleKind, UiTheme};
 
@@ -288,40 +288,40 @@ impl<'a> MapApi<'a> {
     /// polylines that should blend visually with the map's existing
     /// line features.
     pub fn road_color_xterm(&self) -> u8 {
-        self.theme.palette.road_motorway
+        self.theme.palette.road_motorway.indexed()
     }
 
     /// Active palette's `accent` colour as an xterm-256 index. Useful
     /// for plugins that want to feed the same colour into `map:polyline`
     /// or other APIs that take xterm indices.
     pub fn accent_color_xterm(&self) -> u8 {
-        color_to_xterm(self.theme.accent)
+        self.accent_color().indexed()
     }
 
     /// Active palette's `accent_alt` colour as an xterm-256 index.
     pub fn accent_alt_color_xterm(&self) -> u8 {
-        color_to_xterm(self.theme.accent_alt)
+        palette_color(self.theme.accent_alt).indexed()
     }
 
     /// Active palette's `muted` colour as an xterm-256 index.
     pub fn muted_color_xterm(&self) -> u8 {
-        color_to_xterm(self.theme.muted_color)
+        palette_color(self.theme.muted_color).indexed()
     }
 
-    /// The theme's text colour as an xterm-256 index.
-    pub fn body_color_xterm(&self) -> u8 {
-        color_to_xterm(self.theme.fg)
+    /// Active palette's `accent` colour.
+    pub fn accent_color(&self) -> PaletteColor {
+        palette_color(self.theme.accent)
     }
 
     /// The foreground of a style keyword as drawn on the map.
-    pub fn style_color_xterm(&self, kind: StyleKind) -> u8 {
-        style_xterm(self.theme, kind)
+    pub fn style_color(&self, kind: StyleKind) -> PaletteColor {
+        style_color(self.theme, kind)
     }
 
     /// The color a style keyword or `ttymap.opt.colors` name stands for
     /// in the active theme.
-    pub fn named_color_xterm(&self, name: &str) -> Option<u8> {
-        named_xterm(self.theme, name)
+    pub fn named_color(&self, name: &str) -> Option<PaletteColor> {
+        named_color(self.theme, name)
     }
 
     // ── Drawing primitives ──────────────────────────────────────────
@@ -351,7 +351,7 @@ impl<'a> MapApi<'a> {
         let Some((x, y)) = self.cell_for(mark.at) else {
             return;
         };
-        let fg = Color::Indexed(mark.color);
+        let fg = ttymap_tui::theme::ui::color(mark.color);
         match mark.skip {
             0 => self.glyph_at(x, y, mark.text.chars().next().unwrap_or(' '), fg),
             skip => self.text_at(x.saturating_add(skip.into()), y, &mark.text, fg),
@@ -374,7 +374,12 @@ impl<'a> MapApi<'a> {
     /// Off-canvas portions of the projected line are no-ops (Bresenham
     /// and `set_pixel`'s bounds check). `alts` (meters above the
     /// ground, one per coordinate, or empty) only matter in 3D.
-    pub fn push_polyline_overlay(&mut self, coords: Vec<LonLat>, alts: Vec<f32>, color: u8) {
+    pub fn push_polyline_overlay(
+        &mut self,
+        coords: Vec<LonLat>,
+        alts: Vec<f32>,
+        color: PaletteColor,
+    ) {
         self.overlay_sink.lines.push(UserPolyline {
             coords,
             color,
@@ -392,7 +397,7 @@ impl<'a> MapApi<'a> {
             at,
             alt,
             text,
-            color: color_to_xterm(fg),
+            color: palette_color(fg),
             skip,
         });
         true
@@ -640,38 +645,37 @@ fn draw_anchored(
     buf.set_stringn(x, row, text, width.into(), style);
 }
 
-/// Unwrap an indexed terminal colour to its xterm-256 byte. The
-/// theme is authored against an indexed palette, so the non-Indexed
-/// arm is unreachable in practice — `7` (light grey) is the
-/// defensive fallback if a future theme ever surfaces an RGB colour.
 /// The foreground of a style keyword as drawn on the map. Accent
 /// stays the palette accent even in themes whose window text is
 /// quiet, so markers keep their colour.
-fn style_xterm(theme: &UiTheme, kind: StyleKind) -> u8 {
+fn style_color(theme: &UiTheme, kind: StyleKind) -> PaletteColor {
     match kind {
-        StyleKind::Accent => color_to_xterm(theme.accent),
+        StyleKind::Accent => palette_color(theme.accent),
         StyleKind::Road => theme.palette.road_motorway,
-        StyleKind::Muted | StyleKind::MutedFg => color_to_xterm(theme.muted_color),
+        StyleKind::Muted | StyleKind::MutedFg => palette_color(theme.muted_color),
         other => other
             .resolve(theme)
             .fg
-            .map_or_else(|| color_to_xterm(theme.fg), color_to_xterm),
+            .map_or_else(|| palette_color(theme.fg), palette_color),
     }
 }
 
 /// The color a style keyword, else a `ttymap.opt.colors` name, stands
 /// for in `theme`.
-pub(crate) fn named_xterm(theme: &UiTheme, name: &str) -> Option<u8> {
+pub(crate) fn named_color(theme: &UiTheme, name: &str) -> Option<PaletteColor> {
     match StyleKind::from_name(name) {
-        Some(kind) => Some(style_xterm(theme, kind)),
+        Some(kind) => Some(style_color(theme, kind)),
         None => ColorOverrides::get(&theme.palette, name),
     }
 }
 
-fn color_to_xterm(color: Color) -> u8 {
+/// A ratatui color as a palette color; the theme only makes indexed
+/// and 24-bit ones.
+fn palette_color(color: Color) -> PaletteColor {
     match color {
-        Color::Indexed(i) => i,
-        _ => 7,
+        Color::Indexed(index) => PaletteColor::Indexed(index),
+        Color::Rgb(r, g, b) => PaletteColor::Rgb([r, g, b]),
+        _ => PaletteColor::Indexed(7),
     }
 }
 
@@ -680,6 +684,7 @@ mod tests {
     use super::*;
     use ttymap_engine::map::View3d;
     use ttymap_engine::map::render::frame::MapFrame;
+    use ttymap_engine::theme::Indexed;
     use ttymap_tui::theme::DARK;
     use ttymap_tui::theme::UiTheme;
 
@@ -710,7 +715,7 @@ mod tests {
             (StyleKind::Road, p.road_motorway),
             (StyleKind::Body, p.fg),
         ] {
-            assert_eq!(api.style_color_xterm(kind), expected, "{kind:?}");
+            assert_eq!(api.style_color(kind), expected, "{kind:?}");
         }
     }
 
@@ -933,12 +938,12 @@ mod tests {
             api.push_polyline_overlay(
                 vec![LonLat { lon: 0.0, lat: 0.0 }, LonLat { lon: 1.0, lat: 1.0 }],
                 Vec::new(),
-                42,
+                Indexed(42),
             );
         }
         assert_eq!(sink.lines.len(), 1);
         assert_eq!(sink.lines[0].coords.len(), 2);
-        assert_eq!(sink.lines[0].color, 42);
+        assert_eq!(sink.lines[0].color, Indexed(42));
     }
 
     #[test]
@@ -1065,7 +1070,7 @@ mod tests {
             api.point(center, 0.0, 'X', Color::Indexed(9));
             api.label(center, 250.0, "AB", Color::Indexed(10));
             let line = vec![center, LonLat { lon: 1.0, lat: 1.0 }];
-            api.push_polyline_overlay(line, vec![0.0, 100.0], 42);
+            api.push_polyline_overlay(line, vec![0.0, 100.0], Indexed(42));
             api.text_anchored(Anchor::TopLeft, 0, "Q", Color::Reset);
         }
         let marks: Vec<_> = sink
@@ -1073,7 +1078,10 @@ mod tests {
             .iter()
             .map(|m| (m.text.as_str(), m.alt, m.color, m.skip))
             .collect();
-        assert_eq!(marks, [("X", 0.0, 9, 0), ("AB", 250.0, 10, 1)]);
+        assert_eq!(
+            marks,
+            [("X", 0.0, Indexed(9), 0), ("AB", 250.0, Indexed(10), 1)]
+        );
         assert_eq!(sink.lines[0].alts, [0.0, 100.0]);
         let drawn: String = (0..area.height)
             .map(|y| text_at_row(&buf, area, y))

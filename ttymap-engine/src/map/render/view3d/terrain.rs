@@ -5,6 +5,7 @@
 //! In a city with the camera close, or wherever the terrain in sight is
 //! flat, the dots thin out so a city reads as it does on flat ground.
 
+use crate::theme::Color;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -165,8 +166,8 @@ pub(super) fn pivot(
 /// The terrain's colors: one per `RAMP_STEP` metres from the sea up, and
 /// the ridge outline.
 pub(super) struct Colors {
-    ramp: Vec<u8>,
-    pub(super) ridge: u8,
+    ramp: Vec<Color>,
+    pub(super) ridge: Color,
 }
 
 impl Colors {
@@ -198,7 +199,7 @@ impl Colors {
         }
     }
 
-    pub(super) fn at(&self, metres: u16) -> u8 {
+    pub(super) fn at(&self, metres: u16) -> Color {
         self.ramp[usize::from(metres / RAMP_STEP).min(self.ramp.len() - 1)]
     }
 }
@@ -498,6 +499,7 @@ pub(super) fn pieces<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Indexed;
     use crate::theme::{BRIGHT, DARK};
 
     #[test]
@@ -683,11 +685,24 @@ mod tests {
     #[test]
     fn the_users_colors_paint_the_terrain() {
         let p = ColorPalette {
-            terrain_snow: 9,
-            terrain_ridge: 10,
+            terrain_snow: Indexed(9),
+            terrain_ridge: Indexed(10),
             ..DARK
         };
         let c = Colors::new(&p);
-        assert_eq!((c.at(4000), c.ridge), (9, 10));
+        assert_eq!((c.at(4000), c.ridge), (Indexed(9), Indexed(10)));
+    }
+
+    #[test]
+    fn a_24_bit_ramp_shades_in_24_bit() {
+        let p = ColorPalette {
+            terrain_low: Color::Rgb([0, 100, 0]),
+            terrain_mid: Color::Rgb([200, 100, 0]),
+            ..DARK
+        };
+        let c = Colors::new(&p);
+        assert_eq!(c.at(0), Color::Rgb([0, 100, 0]));
+        assert_eq!(c.at(700), Color::Rgb([100, 100, 0]));
+        assert_eq!(c.at(1300), Color::Rgb([200, 100, 0]));
     }
 }

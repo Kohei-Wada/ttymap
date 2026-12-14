@@ -14,6 +14,7 @@
 //! the polyline path needs raw `i32` subpixel coords (Bresenham handles
 //! out-of-canvas writes via `BrailleBuffer::set_pixel`'s bounds check).
 
+use crate::theme::Color;
 use serde::{Deserialize, Serialize};
 
 use crate::geo::{LonLat, ScreenTurn, base_zoom, ll2tile, shortest_modular_dx, tile_size_at_zoom};
@@ -29,7 +30,7 @@ pub struct UserPolyline {
     pub coords: Vec<LonLat>,
     /// xterm-256 palette index, the same colour unit `Canvas::polyline`
     /// already consumes.
-    pub color: u8,
+    pub color: Color,
     /// Meters above the ground, one per coordinate, or empty for a line
     /// on the ground. Only the 3D view uses it.
     pub alts: Vec<f32>,
@@ -43,7 +44,7 @@ pub struct UserMark {
     /// Meters above the ground.
     pub alt: f32,
     pub text: String,
-    pub color: u8,
+    pub color: Color,
     /// Cells right of the point the text starts at: 0 for a point's
     /// glyph, 1 for a label beside it.
     pub skip: u8,

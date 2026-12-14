@@ -11,6 +11,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::widgets::Widget;
 use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_engine::theme::Color as PaletteColor;
 
 pub struct MapFrameWidget<'a>(pub &'a MapFrame);
 
@@ -37,11 +38,11 @@ impl<'a> Widget for MapFrameWidget<'a> {
     }
 }
 
-fn xterm_to_color(idx: u8) -> Color {
-    if idx == 0 {
+fn xterm_to_color(color: PaletteColor) -> Color {
+    if color == PaletteColor::NONE {
         Color::Reset
     } else {
-        Color::Indexed(idx)
+        crate::theme::ui::color(color)
     }
 }
 
@@ -49,12 +50,17 @@ fn xterm_to_color(idx: u8) -> Color {
 mod tests {
     use super::*;
     use ttymap_engine::map::render::frame::MapCell;
+    use ttymap_engine::theme::Indexed;
 
     #[test]
     fn test_xterm_to_color() {
-        assert_eq!(xterm_to_color(0), Color::Reset);
-        assert_eq!(xterm_to_color(1), Color::Indexed(1));
-        assert_eq!(xterm_to_color(255), Color::Indexed(255));
+        assert_eq!(xterm_to_color(Indexed(0)), Color::Reset);
+        assert_eq!(xterm_to_color(Indexed(1)), Color::Indexed(1));
+        assert_eq!(xterm_to_color(Indexed(255)), Color::Indexed(255));
+        assert_eq!(
+            xterm_to_color(PaletteColor::Rgb([1, 2, 3])),
+            Color::Rgb(1, 2, 3)
+        );
     }
 
     #[test]
@@ -63,13 +69,13 @@ mod tests {
             vec![
                 MapCell {
                     ch: 'A',
-                    fg: 1,
-                    bg: 0,
+                    fg: Indexed(1),
+                    bg: Indexed(0),
                 },
                 MapCell {
                     ch: 'B',
-                    fg: 2,
-                    bg: 0,
+                    fg: Indexed(2),
+                    bg: Indexed(0),
                 },
             ],
             2,

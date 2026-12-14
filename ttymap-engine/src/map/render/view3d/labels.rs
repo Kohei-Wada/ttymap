@@ -1,5 +1,6 @@
 //! Place and station names at their projected spot, nearer ones first.
 
+use crate::theme::Color;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -74,7 +75,7 @@ pub(super) fn place(
     cells: &mut [MapCell],
     cols: usize,
     rows: usize,
-    bg: u8,
+    bg: Color,
 ) -> Vec<FrameLabel> {
     let mut placed = Vec::new();
     let mut seen = HashSet::new();
@@ -111,7 +112,11 @@ pub(super) fn place(
                 bg,
             };
             if w == 2 {
-                cells[i + 1] = MapCell { ch: ' ', fg: 0, bg };
+                cells[i + 1] = MapCell {
+                    ch: ' ',
+                    fg: Color::NONE,
+                    bg,
+                };
             }
             i += w;
         }
@@ -130,6 +135,7 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Indexed;
 
     const COLS: usize = 40;
     const ROWS: usize = 10;
@@ -138,7 +144,7 @@ mod tests {
         Label {
             text: text.to_string(),
             p: [0.0, 0.0],
-            color: 180,
+            color: Indexed(180),
             sort: (0, 0),
             min_zoom: 0.0,
         }
@@ -170,8 +176,8 @@ mod tests {
         vec![
             MapCell {
                 ch: '\u{2800}',
-                fg: 0,
-                bg: 0,
+                fg: Indexed(0),
+                bg: Indexed(0),
             };
             COLS * ROWS
         ]
@@ -195,7 +201,7 @@ mod tests {
             &mut cells,
             COLS,
             ROWS,
-            0,
+            Indexed(0),
         );
         assert_eq!(text(&cells), "");
     }
@@ -210,7 +216,7 @@ mod tests {
             &mut cells,
             COLS,
             ROWS,
-            0,
+            Indexed(0),
         );
         let row = &cells[5 * COLS..6 * COLS];
         assert_eq!(text(row), "新 宿 駅 ");
@@ -227,7 +233,7 @@ mod tests {
             &mut cells,
             COLS,
             ROWS,
-            0,
+            Indexed(0),
         );
         assert_eq!(text(&cells), "Shinjuku");
     }
@@ -242,7 +248,7 @@ mod tests {
             &mut cells,
             COLS,
             ROWS,
-            0,
+            Indexed(0),
         );
         assert_eq!(text(&cells), "Shinjuku");
     }
@@ -251,7 +257,14 @@ mod tests {
     fn a_label_off_the_left_edge_is_not_placed() {
         let a = label("Shinjuku");
         let mut cells = blank();
-        place(&[at(&a, 1, 5)], &tokyo(), &mut cells, COLS, ROWS, 0);
+        place(
+            &[at(&a, 1, 5)],
+            &tokyo(),
+            &mut cells,
+            COLS,
+            ROWS,
+            Indexed(0),
+        );
         assert_eq!(text(&cells), "");
     }
 
@@ -261,7 +274,14 @@ mod tests {
         let mut north = at(&b, 20, 2);
         north.ground = [0.0, 1600.0];
         let mut cells = blank();
-        let placed = place(&[at(&a, 20, 6), north], &tokyo(), &mut cells, COLS, ROWS, 0);
+        let placed = place(
+            &[at(&a, 20, 6), north],
+            &tokyo(),
+            &mut cells,
+            COLS,
+            ROWS,
+            Indexed(0),
+        );
         let got: Vec<_> = placed
             .iter()
             .map(|l| (l.text.as_str(), l.col, l.row))

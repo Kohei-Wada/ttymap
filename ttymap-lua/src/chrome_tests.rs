@@ -127,7 +127,7 @@ fn the_compass_sits_above_the_scale_bar() {
             .map(|r| {
                 shot.fg[23 - r]
                     .iter()
-                    .filter(|&&c| c == DARK.place_city)
+                    .filter(|&&c| c == DARK.place_city.indexed())
                     .count()
             })
             .sum();
@@ -150,7 +150,7 @@ fn the_compass_takes_its_needle_color_from_init() {
         r#"require("plugin.compass").needle = 9"#,
     );
     assert!(count(&shot, 9) >= 3);
-    assert_eq!(count(&shot, DARK.place_city), 0);
+    assert_eq!(count(&shot, DARK.place_city.indexed()), 0);
 }
 
 #[test]
