@@ -11,7 +11,11 @@ https://github.com/user-attachments/assets/92e9470f-df3a-4659-81f1-310ac50f619b
 
 3D view: Shinjuku, then Tokyo Skytree (`vhs vhs/3d.tape`):
 
-https://github.com/user-attachments/assets/b7155591-7310-4c14-ade1-88263e16f283
+https://github.com/user-attachments/assets/d2d3e069-982f-42fb-9e12-7dec38f371cb
+
+Flight: take off over Lake Kawaguchi, bank past Mt. Fuji, then into the cockpit (`vhs vhs/flight.tape`):
+
+https://github.com/user-attachments/assets/50ab00f2-7efe-4e6a-9f67-a273d54fc257
 
 <details>
 <summary>Screenshots</summary>
