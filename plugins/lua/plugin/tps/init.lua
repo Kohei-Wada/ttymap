@@ -3,18 +3,17 @@
 --
 -- `f` (or "Toggle flight" in the palette) starts a flight where the map
 -- is centred, 500 m over the ground, in 3D. "Haneda approach demo"
--- replays an approach into Haneda RWY 34L instead. While one runs:
---   Left / Right   bank and turn        Up / Down   climb / descend
---   w / s          throttle             v           chase distance
---   p              chase / cockpit      f           stop
--- Panning, zooming, turning or tilting the map hands the camera back
--- and stops the flight.
+-- replays an approach into Haneda RWY 34L instead. While one runs, the
+-- map's own keys fly the plane (see `controls`) and `f` stops it. Keys
+-- the flight does not take, such as `0`, `n` or `3`, move the map, which
+-- hands the camera back and stops the flight.
 
 local flight = require("plugin.tps.flight")
 local models = require("plugin.tps.models")
 local approach = require("plugin.tps.approach")
 
--- Metres from the camera to the plane, cycled by `v`.
+-- Metres from the camera to the plane, stepped by the zoom keys; zooming
+-- in past the nearest enters the cockpit.
 local CHASE = { 60, 120, 250, 500, 1000 }
 -- Degrees the camera looks down at the plane.
 local LOOK_DOWN = 15
@@ -168,34 +167,54 @@ local function bind(id, key, label, fn)
     keys[#keys + 1] = ttymap.register_keybind({ id = id, key = key, label = label, invoke = fn })
 end
 
+-- The keys of these built-in map actions, by action.
+local function map_keys()
+    local by_id = {}
+    for _, row in ipairs(ttymap.keymap.list()) do
+        if row.builtin then by_id[row.id] = row.keys end
+    end
+    return by_id
+end
+
+-- The camera ladder: 0 is the cockpit, 1.. the chase distances.
+local function step_camera(s, by)
+    local at = math.max(0, math.min(#CHASE, (s.cockpit and 0 or s.chase) + by))
+    if (at == 0) ~= s.cockpit then s.cam_heading = nil end
+    s.cockpit = at == 0
+    if at > 0 then s.chase = at end
+end
+
 local function controls(s)
+    local from_map = map_keys()
+    local function take(id, label, actions, fn)
+        local list = {}
+        for _, action in ipairs(actions) do
+            for _, key in ipairs(from_map[action] or {}) do list[#list + 1] = key end
+        end
+        if #list > 0 then bind(id, list, label, fn) end
+    end
     local function press(what, sign)
         return function()
             if s.plane then flight.press(s.plane, what, sign) end
         end
     end
     if not s.demo then
-        bind("tps_left", "Left", "Flight: bank left", press("turn", -1))
-        bind("tps_right", "Right", "Flight: bank right", press("turn", 1))
-        bind("tps_climb", "Up", "Flight: climb", press("climb", 1))
-        bind("tps_descend", "Down", "Flight: descend", press("climb", -1))
-        bind("tps_faster", "w", "Flight: throttle up", press("throttle", 1))
-        bind("tps_slower", "s", "Flight: throttle down", press("throttle", -1))
+        take("tps_left", "Flight: turn left", { "pan_left", "rotate_left" }, press("turn", -1))
+        take("tps_right", "Flight: turn right", { "pan_right", "rotate_right" }, press("turn", 1))
+        take("tps_climb", "Flight: nose up", { "pitch_up" }, press("climb", 1))
+        take("tps_descend", "Flight: nose down", { "pitch_down" }, press("climb", -1))
+        take("tps_faster", "Flight: speed up", { "pan_up" }, press("throttle", 1))
+        take("tps_slower", "Flight: slow down", { "pan_down" }, press("throttle", -1))
     end
-    bind("tps_chase", "v", "Flight: chase distance", function()
-        s.chase = s.chase % #CHASE + 1
-    end)
-    bind("tps_cockpit", "p", "Flight: chase / cockpit", function()
-        s.cockpit = not s.cockpit
-        s.cam_heading = nil
-    end)
+    take("tps_closer", "Flight: camera closer, then cockpit", { "zoom_in" }, function() step_camera(s, -1) end)
+    take("tps_farther", "Flight: camera farther", { "zoom_out" }, function() step_camera(s, 1) end)
 end
 
 local function start(demo)
     if state then stop() end
     local cam = ttymap.map:camera()
     local s = {
-        demo = demo, t = 0, wait = 0, chase = 2,
+        demo = demo, t = 0, wait = 0, chase = 2, cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
     }
     s.follower = ttymap.map:follow({
@@ -205,9 +224,9 @@ local function start(demo)
     s.tick = ttymap.api.frame.on_tick(tick)
     controls(s)
     if demo then
-        ttymap.notify("Flight: Haneda 34L approach (v chase distance, p cockpit, f stop)")
+        ttymap.notify("Flight: Haneda 34L approach (zoom keys move the camera, f stop)")
     else
-        ttymap.notify("Flight: arrows steer, w/s throttle, v chase distance, p cockpit, f stop")
+        ttymap.notify("Flight: the map's keys fly the plane (? lists them), f stop")
     end
 end
 
