@@ -547,7 +547,8 @@ where
     // `map:project(lon, lat, opts?) -> col, row | nil, nil` — the
     // absolute terminal cell a world coordinate draws at, `opts.alt`
     // metres above the ground as `point` draws it (nil when off the
-    // visible map area, or in 3D behind the camera). For screen-space
+    // visible map area, or in 3D behind the camera; with `opts.occlude`
+    // also where terrain hides it). For screen-space
     // hit-testing, e.g. matching `map:cursor_cell()` against plugin
     // markers.
     table.set(
@@ -555,7 +556,11 @@ where
         scope.create_function(
             |_, (_self, lon, lat, opts): (mlua::Table, f64, f64, Option<mlua::Table>)| {
                 let alt = opts_alt(opts.as_ref())?.unwrap_or(0.0);
-                match cell.borrow().project(LonLat { lon, lat }, alt) {
+                let occlude = match &opts {
+                    Some(o) => o.get::<Option<bool>>("occlude")?.unwrap_or(false),
+                    None => false,
+                };
+                match cell.borrow().project(LonLat { lon, lat }, alt, occlude) {
                     Some((c, r)) => Ok((Some(c), Some(r))),
                     None => Ok((None, None)),
                 }
@@ -571,6 +576,30 @@ where
                 Some(ll) => Ok((Some(ll.lon), Some(ll.lat))),
                 None => Ok((None, None)),
             }
+        })?,
+    )?;
+    // `map:elevation(lon, lat) -> metres | nil` — the terrain the 3D
+    // frame was drawn on; nil on the flat map and where it has none.
+    table.set(
+        "elevation",
+        scope.create_function(|_, (_self, lon, lat): (mlua::Table, f64, f64)| {
+            Ok(cell.borrow().elevation(LonLat { lon, lat }))
+        })?,
+    )?;
+    // `map:eye() -> {lon, lat, alt, fov} | nil` — where the 3D frame's
+    // camera stands and how wide it sees; nil on the flat map.
+    table.set(
+        "eye",
+        scope.create_function(|lua, _: mlua::Table| {
+            let Some(eye) = cell.borrow().eye() else {
+                return Ok(None);
+            };
+            let t = lua.create_table()?;
+            t.set("lon", eye.at.lon)?;
+            t.set("lat", eye.at.lat)?;
+            t.set("alt", eye.alt)?;
+            t.set("fov", eye.fov)?;
+            Ok(Some(t))
         })?,
     )?;
     // Palette colour accessors — return the active theme's colour as an
@@ -1020,6 +1049,61 @@ mod tests {
         assert_eq!((n(4), n(5)), (22.0, 6.0), "project finds the cursor's cell");
         assert!(n(7) < 6.0, "raised: {got:?}");
         assert_eq!(got[8], None, "no ground in the sky");
+    }
+
+    /// `eye` and `elevation` answer only over a 3D frame, `elevation`
+    /// only where its terrain is in; `occlude` changes nothing on open
+    /// ground.
+    #[test]
+    fn eye_elevation_and_occlude_follow_the_frame() {
+        let (mut buf, area, mut frame, theme) = fixture(40, 10);
+        frame.center = LonLat {
+            lon: 138.7274,
+            lat: 35.3606,
+        };
+        frame.zoom = 14.0;
+        let run = |frame: &MapFrame, buf: &mut Buffer| -> Vec<Option<f64>> {
+            let mut sink = Overlays::default();
+            let mut api = MapApi::new(buf, area, frame, &theme, None, &mut sink);
+            let lua = Lua::new();
+            let cell = std::cell::RefCell::new(&mut api);
+            lua.scope(|scope| {
+                let map_table = make_map_table(&lua, scope, &cell)?;
+                lua.globals().set("map", map_table)?;
+                lua.load(
+                    r#"local cam = map:camera()
+                       local eye = map:eye() or {}
+                       local c, r = map:project(cam.lon, cam.lat)
+                       local oc, orow = map:project(cam.lon, cam.lat, { occlude = true })
+                       return { map:elevation(cam.lon, cam.lat), eye.lon, eye.lat,
+                                eye.alt, eye.fov, c, r, oc, orow }"#,
+                )
+                .eval::<mlua::Table>()
+                .map(|t| (1..=9).map(|i| t.get(i).ok().flatten()).collect())
+            })
+            .expect("scope")
+        };
+        let flat = run(&frame, &mut buf);
+        assert_eq!(flat[..5], [None; 5], "2D: {flat:?}");
+        assert!(flat[5].is_some() && flat[5..7] == flat[7..9]);
+
+        frame.view3d = Some(View3d {
+            heading: 0.0,
+            pitch: 40.0,
+        });
+        frame.relief = Some(std::sync::Arc::new(
+            ttymap_engine::map::render::view3d::Relief::new(80, 40, 3.0, 0.0),
+        ));
+        let got = run(&frame, &mut buf);
+        assert_eq!(got[0], None, "no terrain in yet");
+        let (lon, lat, alt, fov) = (got[1].unwrap(), got[2].unwrap(), got[3].unwrap(), got[4]);
+        assert!(
+            (lon - frame.center.lon).abs() < 1e-9 && lat < frame.center.lat,
+            "{got:?}"
+        );
+        assert!(alt > 0.0);
+        assert_eq!(fov.map(f64::round), Some(45.0));
+        assert!(got[5].is_some() && got[5..7] == got[7..9], "{got:?}");
     }
 
     /// A plugin's ordinary calls over a 3D frame reach the engine, with
