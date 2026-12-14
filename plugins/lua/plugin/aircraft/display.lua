@@ -1,6 +1,11 @@
 -- aircraft.display — formatting helpers for the aircraft panel +
 -- markers. Pure functions; no state, no I/O.
 
+local opensky = require("plugin.aircraft.opensky")
+
+local CALLSIGN, ALT, ON_GROUND = opensky.CALLSIGN, opensky.ALT, opensky.ON_GROUND
+local VELOCITY, HEADING, VRATE = opensky.VELOCITY, opensky.HEADING, opensky.VRATE
+
 local M = {}
 
 -- Map a true-track in degrees (0 = north, clockwise) to one of
@@ -23,21 +28,23 @@ end
 -- helper just paints the title in `accent` and leaves selection to
 -- the host. Secondary info (altitude, ground state) renders muted.
 function M.fmt(a)
-    local cs = a.callsign ~= "" and a.callsign or "(no callsign)"
+    local cs = (a[CALLSIGN] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if cs == "" then cs = "(no callsign)" end
+    local alt, velocity, vrate = a[ALT], a[VELOCITY], a[VRATE]
     local secondary
-    if a.on_ground then
+    if a[ON_GROUND] == true then
         secondary = "  (ground)"
     else
         local parts = {}
-        if type(a.alt) == "number" then
-            parts[#parts + 1] = string.format("%dm", math.floor(a.alt))
+        if type(alt) == "number" then
+            parts[#parts + 1] = string.format("%dm", math.floor(alt))
         end
-        if type(a.velocity) == "number" then
+        if type(velocity) == "number" then
             -- m/s → km/h.
-            parts[#parts + 1] = string.format("%dkm/h", math.floor(a.velocity * 3.6 + 0.5))
+            parts[#parts + 1] = string.format("%dkm/h", math.floor(velocity * 3.6 + 0.5))
         end
-        if type(a.vrate) == "number" and math.abs(a.vrate) > 0.5 then
-            parts[#parts + 1] = a.vrate > 0 and "↑" or "↓"
+        if type(vrate) == "number" and math.abs(vrate) > 0.5 then
+            parts[#parts + 1] = vrate > 0 and "↑" or "↓"
         end
         secondary = "  " .. table.concat(parts, " ")
     end
@@ -48,9 +55,18 @@ function M.fmt(a)
 end
 
 function M.marker_for(a)
-    if a.on_ground then return "◇" end
-    if type(a.heading) == "number" then return heading_arrow(a.heading) end
+    if a[ON_GROUND] == true then return "◇" end
+    local heading = a[HEADING]
+    if type(heading) == "number" then return heading_arrow(heading) end
     return "◆"
+end
+
+-- Where a plane's marker stands: its altitude above the ground, which
+-- only the 3D view draws.
+function M.marker_alt(a)
+    local alt = a[ALT]
+    if a[ON_GROUND] ~= true and type(alt) == "number" then return alt end
+    return 0
 end
 
 return M

@@ -6,14 +6,24 @@
 -- 4 without. Refresh cadence (`INTERVAL_SEC`) matches the original
 -- Rust plugin so OpenSky's per-IP daily budget lasts.
 --
--- State-vector indices follow the OpenSky doc:
---   1 = icao24, 2 = callsign, 6 = lon, 7 = lat,
---   8 = baro_altitude, 9 = on_ground, 10 = velocity, 11 = true_track
--- (Lua arrays are 1-indexed; OpenSky's docs are 0-indexed.)
+-- A plane is its state vector as decoded, not copied into a table of
+-- its own: a refresh brings thousands. Index it with the constants
+-- below (Lua arrays are 1-indexed; OpenSky's docs are 0-indexed).
 
 local cfg = require("ttymap.aircraft")
 
-local M = {}
+local M = {
+    ICAO      = 1,   -- icao24 hex id (stable key)
+    CALLSIGN  = 2,   -- space-padded
+    LON       = 6,
+    LAT       = 7,
+    ALT       = 8,   -- baro_altitude (m)
+    ON_GROUND = 9,
+    VELOCITY  = 10,  -- ground speed (m/s)
+    HEADING   = 11,  -- true_track (deg)
+    VRATE     = 12,  -- vertical_rate (m/s, +up)
+}
+local ICAO, LON, LAT = M.ICAO, M.LON, M.LAT
 
 local BASE_URL       = "https://opensky-network.org/api/states/all"
 local TOKEN_URL      =
@@ -39,10 +49,6 @@ function M.interval_sec()
     if cfg.interval_sec then return cfg.interval_sec end
     if auth.token then return 5 end
     return 12
-end
-
-local function trim(s)
-    return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
 end
 
 local function clamp(v, lo, hi)
@@ -139,10 +145,10 @@ function M.limit_to_center(list, lon, lat)
     if max and #list > max then
         local cos_lat = math.cos(math.rad(lat))
         local function d2(a)
-            local dlon = a.lon - lon
+            local dlon = a[LON] - lon
             if dlon > 180 then dlon = dlon - 360 elseif dlon < -180 then dlon = dlon + 360 end
             dlon = dlon * cos_lat
-            local dlat = a.lat - lat
+            local dlat = a[LAT] - lat
             return dlon * dlon + dlat * dlat
         end
         table.sort(list, function(a, b) return d2(a) < d2(b) end)
@@ -150,34 +156,39 @@ function M.limit_to_center(list, lon, lat)
         for i = 1, max do nearest[i] = list[i] end
         list = nearest
     end
-    table.sort(list, function(a, b) return (a.icao or "") < (b.icao or "") end)
+    -- Sorting the ids with the built-in comparison and putting the rows
+    -- back by id is several times faster than a Lua comparator.
+    local ids, by_id = {}, {}
+    for i = 1, #list do
+        local a = list[i]
+        local id = a[ICAO] or ""
+        if by_id[id] then
+            table.sort(list, function(x, y) return (x[ICAO] or "") < (y[ICAO] or "") end)
+            return list
+        end
+        ids[i], by_id[id] = id, a
+    end
+    table.sort(ids)
+    for i = 1, #ids do list[i] = by_id[ids[i]] end
     return list
 end
 
+-- The rows with a position (fresh tracks have none before their first
+-- position lock), compacted in place.
 function M.parse(payload)
-    local out = {}
-    if not payload or not payload.states then return out end
-    for _, s in ipairs(payload.states) do
-        -- Skip rows missing lon/lat (fresh tracks before first
-        -- position lock).
-        local lon, lat = s[6], s[7]
-        if type(lon) == "number" and type(lat) == "number" then
-            table.insert(out, {
-                icao      = s[1],          -- icao24 hex id (stable key)
-                callsign  = trim(s[2]),
-                country   = trim(s[3]),
-                lon       = lon,
-                lat       = lat,
-                on_ground = s[9] == true,
-                alt       = s[8],          -- baro_altitude (m)
-                velocity  = s[10],         -- ground speed (m/s)
-                heading   = s[11],         -- true_track (deg)
-                vrate     = s[12],         -- vertical_rate (m/s, +up)
-                squawk    = s[15],
-            })
+    local states = payload and payload.states
+    if not states then return {} end
+    local n, i = 0, 1
+    while states[i] ~= nil do
+        local s = states[i]
+        if type(s[LON]) == "number" and type(s[LAT]) == "number" then
+            n = n + 1
+            states[n] = s
         end
+        i = i + 1
     end
-    return out
+    for k = n + 1, i - 1 do states[k] = nil end
+    return states
 end
 
 return M

@@ -10,8 +10,10 @@ local display = require("plugin.aircraft.display")
 local window  = require("ttymap.window")
 local anim    = require("ttymap.animation")
 
+local ICAO, LON, LAT = opensky.ICAO, opensky.LON, opensky.LAT
+
 local state = {
-    aircraft       = {},  -- list of { callsign, lon, lat, on_ground, alt, ... }
+    aircraft       = {},  -- OpenSky state vectors (see aircraft.opensky)
     selected       = 1,   -- 1-based index
     job            = nil, -- pending fetch
     last_fetch_sec = 0,   -- wall-clock second of last fetch start
@@ -25,6 +27,8 @@ local state = {
 local w = nil       -- window handle while open; nil while closed
 local tick_handle = nil  -- on_tick subscription while open; nil while closed
 local markers = nil -- kept marker set while open; nil while closed
+local mark_items = {} -- reused by every refresh: thousands of tables
+local alt_opts = { alt = 0 }
 
 -- Empty-state placeholder. Used by the bridge while `count()`
 -- below is 0 (= no fetch result yet).
@@ -50,28 +54,33 @@ end
 local function fly_to_selected()
     local a = state.aircraft[state.selected]
     if a then
-        state.selected_icao = a.icao
-        anim.fly_to{ lon = a.lon, lat = a.lat }
+        state.selected_icao = a[ICAO]
+        anim.fly_to{ lon = a[LON], lat = a[LAT] }
     end
 end
 
--- Where a plane's marker stands: its altitude above the ground, which
--- only the 3D view draws.
 local function marker_opts(a)
-    local alt = (not a.on_ground and type(a.alt) == "number") and a.alt or 0
-    return { alt = alt }
+    alt_opts.alt = display.marker_alt(a)
+    return alt_opts
 end
 
 -- Every plane's marker, kept by the host and drawn in every frame
--- until the next refresh replaces them.
+-- until the next refresh replaces them. `color` is left to its
+-- default (accent) and `alt` unset at 0, so the host reads less.
 local function show_markers()
-    local items = {}
-    for i, a in ipairs(state.aircraft) do
-        items[i] = {
-            lon = a.lon, lat = a.lat, glyph = display.marker_for(a),
-            color = "accent", alt = marker_opts(a).alt,
-        }
+    local items, n = mark_items, #state.aircraft
+    for i = 1, n do
+        local a = state.aircraft[i]
+        local item = items[i]
+        if not item then
+            item = {}
+            items[i] = item
+        end
+        local alt = display.marker_alt(a)
+        item.lon, item.lat, item.glyph = a[LON], a[LAT], display.marker_for(a)
+        item.alt = alt ~= 0 and alt or nil
     end
+    for i = n + 1, #items do items[i] = nil end
     if markers then
         markers:set(items)
     else
@@ -109,7 +118,7 @@ local function on_tick(map)
             -- jump to whatever now sits at the old index.
             if state.selected_icao then
                 for i, a in ipairs(state.aircraft) do
-                    if a.icao == state.selected_icao then
+                    if a[ICAO] == state.selected_icao then
                         state.selected = i
                         break
                     end
@@ -148,7 +157,7 @@ local function on_tick(map)
         state.cur_col, state.cur_row = ccol, crow
         local best, best_d = nil, 3   -- chebyshev distance < 3 ⇒ within 2 cells
         for i, a in ipairs(state.aircraft) do
-            local acol, arow = map:project(a.lon, a.lat, marker_opts(a))
+            local acol, arow = map:project(a[LON], a[LAT], marker_opts(a))
             if acol then
                 local d = math.max(math.abs(acol - ccol), math.abs(arow - crow))
                 if d < best_d then best, best_d = i, d end
@@ -160,12 +169,12 @@ local function on_tick(map)
         -- nav / Enter still centre the view.
         if best and best ~= state.selected then
             state.selected = best
-            state.selected_icao = state.aircraft[best].icao
+            state.selected_icao = state.aircraft[best][ICAO]
         end
     end
     local a = state.aircraft[state.selected]
     if a then
-        map:point(a.lon, a.lat, display.marker_for(a), "accent_alt", marker_opts(a))
+        map:point(a[LON], a[LAT], display.marker_for(a), "accent_alt", marker_opts(a))
     end
 end
 
