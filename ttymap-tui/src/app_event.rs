@@ -85,6 +85,20 @@ pub enum AppEvent {
     /// surfaces it as an error notify so the user gets feedback without
     /// tailing the log. The carried `String` is the engine-side message.
     EngineError(String),
+    /// A request from the control socket that wants an answer. The
+    /// App replies on `reply` once it can, possibly several loop
+    /// iterations later (`wait`, `screen`, a Lua handler that flies).
+    Control(ControlRequest),
+}
+
+/// What a control request is answered with: a JSON result, or an error message.
+pub type ControlReply = Result<serde_json::Value, String>;
+
+#[derive(Debug)]
+pub struct ControlRequest {
+    pub method: String,
+    pub params: serde_json::Value,
+    pub reply: std::sync::mpsc::Sender<ControlReply>,
 }
 
 impl From<UserCommand> for AppEvent {

@@ -10,6 +10,8 @@
 use clap::Subcommand;
 use ttymap_config::AppDirs;
 
+#[cfg(unix)]
+pub mod ctl;
 pub mod snap;
 
 #[derive(Subcommand)]
@@ -23,6 +25,10 @@ pub enum Command {
     /// shell directly (the worker expects postcard-framed
     /// `EngineCommand`s on stdin). See #348.
     EngineWorker,
+
+    /// Drive a running `ttymap --listen`: camera moves, state, screen text.
+    #[cfg(unix)]
+    Ctl(ctl::CtlArgs),
 }
 
 impl Command {
@@ -30,6 +36,8 @@ impl Command {
         match self {
             Self::Snap(args) => snap::run(*args, dirs),
             Self::EngineWorker => ttymap_engine::run_as_subprocess(),
+            #[cfg(unix)]
+            Self::Ctl(args) => ctl::run(args),
         }
     }
 }

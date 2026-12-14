@@ -183,3 +183,23 @@ fn targets_past_the_mercator_limit_or_the_antimeridian_do_not_cancel() {
         assert(not cancelled)
         "#);
 }
+
+#[test]
+fn a_turn_goes_the_way_and_the_amount_asked() {
+    run(r#"
+        cam.mode, cam.heading = "3d", 10
+        local done = false
+        anim.fly_to({ turn = 360 }, { duration = 0.2, on_done = function() done = true end })
+        ticks(1)
+        near(cam.heading, 190)
+        ticks(1)
+        assert(done)
+        near(cam.heading, 10)
+
+        anim.fly_to({ turn = -270 }, { duration = 0.2 })
+        ticks(1)
+        near(cam.heading, 235)
+        ticks(1)
+        near(cam.heading, 100)
+    "#);
+}

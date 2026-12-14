@@ -277,6 +277,16 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   killed or disabled. The bundled `info` plugin shows `total.avg_ms`
   and, over budget, the slowest subscriber.
 
+- **`ttymap.api.ctl.handle(method, fn(params, reply))`** — answer the
+  control socket's requests for `method` ([external
+  control](usage.md#external-control-unix-only-opt-in)); a later call
+  with the same name replaces the handler. `params` is the request's
+  JSON as a Lua table. Call `reply(result)` with a JSON-encodable
+  value, or `reply(nil, message)` for an error, exactly once, now or
+  from a later callback; a handler that raises answers with the error.
+  The built-in methods (`state`, `command`, `wait`, `screen`, `lua`)
+  can't be replaced. The bundled `ctl` plugin adds `camera` and `goto`.
+
 `ttymap.notify(msg [, opts])` is a top-level function on the
 `ttymap` global (not under `ttymap.api`) — it enqueues a `notify`
 event on the host bus. The bundled `ttymap.notify` lib
@@ -704,8 +714,10 @@ here.
 glides the camera there with `ttymap.map:set_camera` over
 `opts.duration` seconds (default 0.5); omitted fields keep their value.
 Heading (the short way round) glides too when the target gives it, and
-in 3D pitch; a `mode` other than the current one is sent once at
-the start and eases on its own. Optional `on_done` / `on_cancel`
+in 3D pitch. `turn=` instead turns by that many degrees clockwise, any
+amount (`turn = 360` is a full turn, `-90` a quarter turn left). A
+`mode` other than the current one is sent once at the start and eases
+on its own. Optional `on_done` / `on_cancel`
 callbacks fire on natural completion / pre-emption. Cancellation:
 manual user pan / zoom (and turn, when gliding the heading) is detected
 by comparing the live camera against

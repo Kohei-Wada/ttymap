@@ -113,6 +113,29 @@ impl LuaHandle {
         }
     }
 
+    /// Hand a control request to the Lua handler named `method`.
+    /// Returns the reply unused when there is none.
+    pub fn ctl_call(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        reply: std::sync::mpsc::Sender<ttymap_tui::app_event::ControlReply>,
+    ) -> Result<(), std::sync::mpsc::Sender<ttymap_tui::app_event::ControlReply>> {
+        match self.host_handles.first() {
+            Some(h) => h.ctl.call(method, params, reply),
+            None => Err(reply),
+        }
+    }
+
+    /// Run a Lua chunk from the control socket.
+    pub fn ctl_eval(&self, code: &str) -> ttymap_tui::app_event::ControlReply {
+        self.host_handles
+            .first()
+            .ok_or("lua: no Lua runtime")?
+            .ctl
+            .eval(code)
+    }
+
     /// Refresh the view mirror `ttymap.map:camera()` reads from.
     /// Called by `App::request_map_redraw` on every redraw request.
     pub fn sync_view(&self, view: ViewMirror) {

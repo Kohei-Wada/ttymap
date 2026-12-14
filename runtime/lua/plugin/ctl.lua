@@ -1,0 +1,70 @@
+-- ctl — camera moves for the control socket (`ttymap --listen`,
+-- `ttymap ctl ...`). Each handler flies with `ttymap.animation` and
+-- replies once the flight ends, with the camera it reached.
+--
+--   camera { lon, lat, zoom, heading, turn, pitch, mode, duration }
+--       Omitted fields keep their value. `turn` is degrees clockwise
+--       from the current heading, any amount (360 is a full turn).
+--   goto { lon, lat } or { query }, plus any `camera` field
+--       A query is looked up with Nominatim (the search plugin's
+--       client); the reply's `found` says which place it took.
+
+local anim = require("ttymap.animation")
+local nominatim = require("plugin.search.nominatim")
+
+local CAMERA_DURATION = 1.0
+local GOTO_DURATION = 2.0
+
+local function fly(params, duration, reply, found)
+    anim.fly_to({
+        lon = params.lon,
+        lat = params.lat,
+        zoom = params.zoom,
+        heading = params.heading,
+        turn = params.turn,
+        pitch = params.pitch,
+        mode = params.mode,
+    }, {
+        duration = params.duration or duration,
+        on_done = function()
+            local cam = ttymap.map:camera()
+            cam.found = found
+            reply(cam)
+        end,
+        on_cancel = function() reply(nil, "flight interrupted") end,
+    })
+end
+
+ttymap.api.ctl.handle("camera", function(params, reply)
+    fly(params or {}, CAMERA_DURATION, reply)
+end)
+
+ttymap.api.ctl.handle("goto", function(params, reply)
+    params = params or {}
+    if params.lon and params.lat then
+        fly(params, GOTO_DURATION, reply)
+        return
+    end
+    if type(params.query) ~= "string" or params.query == "" then
+        reply(nil, "goto: give lon and lat, or a query")
+        return
+    end
+    local job = ttymap.http:fetch(nominatim.url(params.query))
+    local tick
+    tick = ttymap.api.frame.on_tick(function()
+        local body, err = job:try_take()
+        if not body and not err then return end
+        tick:remove()
+        if err then
+            reply(nil, "goto: Nominatim fetch failed (" .. err .. ")")
+            return
+        end
+        local found = nominatim.parse(ttymap.json:parse(body))[1]
+        if not found then
+            reply(nil, "goto: no results for " .. params.query)
+            return
+        end
+        params.lon, params.lat = found.lon, found.lat
+        fly(params, GOTO_DURATION, reply, found)
+    end)
+end)

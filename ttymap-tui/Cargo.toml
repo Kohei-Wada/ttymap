@@ -13,5 +13,6 @@ ttymap-shared = { path = "../ttymap-shared", version = "0.7.0" }
 ttymap-config = { path = "../ttymap-config", version = "0.7.0" }
 crossterm = "0.29"
 ratatui = "0.30"
+serde_json = "1"
 unicode-width = "0.2"
 log = { version = "0.4", features = ["std"] }

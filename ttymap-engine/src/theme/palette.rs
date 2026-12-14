@@ -122,7 +122,7 @@ fn nearest(rgb: [i32; 3]) -> u8 {
 
 /// The color of `index`: xterm's default 16 colors, the 6x6x6 cube,
 /// then the grays.
-fn xterm_rgb(index: u8) -> [i32; 3] {
+pub fn xterm_rgb(index: u8) -> [i32; 3] {
     const CUBE_LEVELS: [i32; 6] = [0, 95, 135, 175, 215, 255];
     #[rustfmt::skip]
     const SYSTEM: [[i32; 3]; 16] = [

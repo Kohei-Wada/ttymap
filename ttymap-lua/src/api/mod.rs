@@ -122,6 +122,7 @@
 //! plugin will read later (Lua's module cache makes the require
 //! return the same table on the plugin side).
 
+pub mod ctl;
 pub mod http;
 pub mod json;
 pub mod map;
@@ -252,7 +253,15 @@ pub fn install(
     // Imperative primitives (`ttymap.api.{window,palette,frame}`) —
     // runtime-time `open` / `to_ansi` / `on_tick` calls a plugin
     // makes from inside its callbacks.
-    imperative::install(lua, &ttymap, ops.clone(), shared.clone(), ticks)?;
+    let ctl = std::rc::Rc::new(ctl::CtlHandlers::default());
+    imperative::install(
+        lua,
+        &ttymap,
+        ops.clone(),
+        shared.clone(),
+        ticks,
+        ctl.clone(),
+    )?;
 
     // ── ttymap.notify ────────────────────────────────────────────────
     //
@@ -302,7 +311,7 @@ pub fn install(
     ttymap.set("data_dir", dirs.and_then(|d| d.data.to_str()))?;
     ttymap.set("config_dir", dirs.and_then(|d| d.config.to_str()))?;
 
-    Ok(LuaHostHandles { view })
+    Ok(LuaHostHandles { view, ctl })
 }
 
 #[cfg(test)]

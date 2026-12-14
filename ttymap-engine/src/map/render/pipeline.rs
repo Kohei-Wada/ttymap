@@ -44,6 +44,10 @@ impl Gaps {
         self.tiles.is_empty() && self.terrain.is_empty()
     }
 
+    pub fn count(&self) -> u32 {
+        (self.tiles.len() + self.terrain.len()) as u32
+    }
+
     fn from_sets(tiles: HashSet<TileKey>, terrain: HashSet<TileKey>) -> Self {
         let sorted = |set: HashSet<TileKey>| {
             let mut keys: Vec<_> = set.into_iter().collect();
@@ -131,6 +135,7 @@ impl RenderPipeline {
                 terrain.then_some(&mut grid as super::view3d::GridSource<'_>),
             );
             self.gaps = Gaps::from_sets(missing.into_inner(), flat);
+            frame.missing = self.gaps.count();
             if terrain {
                 frame.credits = Some(crate::map::terrain::source::ATTRIBUTION.to_string());
             }
@@ -166,6 +171,7 @@ impl RenderPipeline {
                 f.center = vp.center;
                 f.zoom = vp.zoom;
                 f.heading = vp.heading;
+                f.missing = self.gaps.count();
                 f
             })
     }
@@ -553,14 +559,73 @@ mod tests {
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
 
-            pipeline.render(&vp, &Default::default());
+            let frame = pipeline.render(&vp, &Default::default()).unwrap();
             assert!(pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
             assert!(pipeline.gaps().terrain.is_empty());
+            assert_eq!(frame.missing, pipeline.gaps().count());
 
             tx.send((key.clone(), decode::decode(&bytes))).unwrap();
             pipeline.poll_tiles();
-            pipeline.render(&vp, &Default::default());
+            let frame = pipeline.render(&vp, &Default::default()).unwrap();
             assert!(!pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
+            assert_eq!(frame.missing, pipeline.gaps().count());
+        }
+    }
+
+    /// Every name the frame lists is written in its cells where it says
+    /// (cut at the right edge), and lies by the fixture's tile.
+    #[test]
+    fn a_frame_lists_the_names_written_into_it() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let key = TileKey::new(14, 14549, 6451);
+        // The tile and its neighbours, where its buffered edges reach.
+        let tile = |x: f64, y: f64| crate::geo::tile2ll(x, y, 14);
+        let (nw, se) = (tile(14548.0, 6450.0), tile(14551.0, 6453.0));
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+        }));
+        for vp in [shinjuku(None), tilted] {
+            let (tx, rx) = mpsc::channel();
+            let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+            let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+            let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+            pipeline.render(&vp, &Default::default());
+            tx.send((key.clone(), decode::decode(&bytes))).unwrap();
+            pipeline.poll_tiles();
+            let frame = pipeline.render(&vp, &Default::default()).unwrap();
+
+            assert!(
+                frame.labels.len() > 3,
+                "{:?}: {:?}",
+                vp.view3d,
+                frame.labels
+            );
+            for l in &frame.labels {
+                let row = usize::from(l.row) * usize::from(frame.cols);
+                let end = row + usize::from(frame.cols);
+                let mut written = String::new();
+                let mut i = row + usize::from(l.col);
+                for ch in l.text.chars() {
+                    if i >= end {
+                        break;
+                    }
+                    written.push(frame.cells[i].ch);
+                    i += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+                }
+                assert!(
+                    l.text.starts_with(&written),
+                    "{:?}: {l:?} {written:?}",
+                    vp.view3d
+                );
+                assert!(!written.is_empty());
+                assert!((nw.lon..=se.lon).contains(&l.ll.lon), "{l:?}");
+                assert!((se.lat..=nw.lat).contains(&l.ll.lat), "{l:?}");
+            }
         }
     }
 

@@ -17,6 +17,17 @@ pub struct MapCell {
     pub bg: u8,
 }
 
+/// A place or station name the engine wrote into a frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrameLabel {
+    pub text: String,
+    /// The cell its first character is in.
+    pub col: u16,
+    pub row: u16,
+    /// Where on the ground it names.
+    pub ll: LonLat,
+}
+
 /// A complete rendered map frame (row-major grid of cells). `center`,
 /// `zoom`, `heading` and `view3d` record the view the frame was rendered at so
 /// overlays (wiki markers, etc.) can project points to the same
@@ -40,6 +51,11 @@ pub struct MapFrame {
     /// Credit for data drawn in this frame besides the map tiles (the
     /// terrain's elevation), for the attribution line.
     pub credits: Option<String>,
+    /// The names written into `cells`, in the order they were placed.
+    pub labels: Vec<FrameLabel>,
+    /// How many tiles (map and elevation) the frame was drawn without
+    /// because they had not loaded yet.
+    pub missing: u32,
 }
 
 impl MapFrame {
@@ -56,6 +72,8 @@ impl MapFrame {
             view3d: None,
             relief: None,
             credits: None,
+            labels: Vec::new(),
+            missing: 0,
         }
     }
 

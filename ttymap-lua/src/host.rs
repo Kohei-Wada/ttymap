@@ -126,4 +126,6 @@ pub struct LuaHostHandles {
     /// `ttymap.map:camera()`. Same Arc held by the `ttymap.map`
     /// userdata (`HostMap`).
     pub view: Arc<Mutex<ViewMirror>>,
+    /// Handlers Lua registered with `ttymap.api.ctl.handle`.
+    pub ctl: std::rc::Rc<crate::api::ctl::CtlHandlers>,
 }
