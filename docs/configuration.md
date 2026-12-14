@@ -30,9 +30,9 @@ local heavy = os.getenv("TTYMAP_HEAVY") ~= nil
 ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 ```
 
-Your `init.lua` runs after the twelve plugins shipped with ttymap
-(`runtime/init.lua` lists them) and before the 12 that ttymap fetches.
-See [Choosing plugins](#choosing-plugins) for leaving some of the 12 out.
+Your `init.lua` runs after the thirteen plugins shipped with ttymap
+(`runtime/init.lua` lists them) and before the 11 that ttymap fetches.
+See [Choosing plugins](#choosing-plugins) for leaving some of the 11 out.
 
 Every option is optional; omitted values stay at their built-in
 defaults (see `runtime/init.lua` for the full schema with
@@ -228,14 +228,14 @@ windows. The key of a window that is open but hidden shows them too.
 
 ## Choosing plugins
 
-Twelve of ttymap's plugins are not shipped with it: `aircraft`,
+Eleven of ttymap's plugins are not shipped with it: `aircraft`,
 `antipode`, `autospin`, `geo_quiz`, `geohash`, `ping_simulation`, `quake`,
-`satellite`, `terminator`, `traceroute`, `travel` and `wiki`. ttymap
+`satellite`, `terminator`, `traceroute` and `wiki`. ttymap
 fetches them from its own repository, at the tag of the running version,
 on the first start after an install or update. This needs `git` and the
 network.
 
-All 12 load by default. To load only some, declare the repository:
+All 11 load by default. To load only some, declare the repository:
 
 ```lua
 require("ttymap.pack").setup({
@@ -259,7 +259,7 @@ Delete `~/.local/share/ttymap/pack/github.com/Kohei-Wada/ttymap` and it is
 fetched afresh. If `replaced by another file` comes up, an older install
 left its plugins in `~/.local/share/ttymap/lua/plugin/`; delete them.
 
-In a git checkout of ttymap that also holds its `runtime/`, the 12 load
+In a git checkout of ttymap that also holds its `runtime/`, the 11 load
 from the checkout's `plugins/` directory instead, and nothing is fetched.
 
 ## Plugins from git repositories

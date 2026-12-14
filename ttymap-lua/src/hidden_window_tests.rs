@@ -119,7 +119,6 @@ fn a_hidden_window_is_shown_first_and_closed_next() {
         ("wiki", "Toggle wiki", None),
         ("satellite", "Toggle satellite", None),
         ("quake", "Show quake panel", None),
-        ("travel", "Travel", None),
         ("geo_quiz", "Geo quiz · easy", None),
         ("traceroute", "Toggle traceroute display", Some(traceroute)),
     ] {

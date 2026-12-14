@@ -120,6 +120,18 @@ ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 
 The moves (`goto`, `view`, `turn`, `pitch`, `zoom`) return once the flight ends and the view has settled, and print the camera then; `--no-wait` returns when the flight ends, `--duration S` sets how long it takes. Moving the map by hand during a flight ends it with `flight interrupted`.
 
+A tour is a script of moves and captions. `set -e` stops it when you take the map back by hand:
+
+```bash
+#!/bin/sh
+set -e
+for stop in "Tokyo Tower" "Kiyomizu-dera" "Itsukushima Shrine"; do
+    ttymap ctl goto "$stop" --zoom 15 --mode 3d --pitch 60
+    ttymap ctl say "$stop" --for 5
+    sleep 5
+done
+```
+
 ### Protocol
 
 One JSON object per line, both ways. A request has a `method`, optional `params`, and an `id` that comes back in its reply:
