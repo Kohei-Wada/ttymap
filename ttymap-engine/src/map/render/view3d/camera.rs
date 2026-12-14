@@ -11,7 +11,10 @@ const FOV_DEG: f64 = 45.0;
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
 pub(super) const NEAR_BUILDING: f32 = 0.15;
-const NEAR_END: f32 = 3.6;
+pub(super) const NEAR_END: f32 = 3.6;
+/// Metres short of which the near range never ends, so zoomed in the
+/// buildings ahead do not pop up close by.
+const NEAR_FLOOR_M: f64 = 2000.0;
 /// Taller than anything: how far above the ground to look for roofs.
 pub(super) const SKYLINE_M: f32 = 650.0;
 /// Most near tiles a frame: enough for all the near range at 200x60.
@@ -89,10 +92,12 @@ impl Camera {
         let back = stand_back(view.pitch);
         let t = (back - 1.0) / (LOW_DIST - 1.0);
         let row = 0.5 + (LOW_ROW - 0.5) * t;
+        // So that straight down matches the flat map's scale.
+        let dist = back * f * tile_m / geo::tile_size_at(vp.zoom, z);
         Camera {
             cy: (height as f64 * row) as f32,
             // As far in meters as before the camera stood back: ground costs time.
-            near_end: (f64::from(NEAR_END) / back) as f32,
+            near_end: (f64::from(NEAR_END) / back).max(NEAR_FLOOR_M / dist) as f32,
             w: width as f32,
             h: height as f32,
             f: f as f32,
@@ -100,8 +105,7 @@ impl Camera {
             cos_h: heading.cos() as f32,
             sin_p: pitch.sin() as f32,
             cos_p: pitch.cos() as f32,
-            // So that straight down matches the flat map's scale.
-            dist: (back * f * tile_m / geo::tile_size_at(vp.zoom, z)) as f32,
+            dist: dist as f32,
             zlo: 0.0,
             zhi: 0.0,
         }

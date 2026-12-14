@@ -280,21 +280,25 @@ impl View3dRenderer {
 #[cfg(test)]
 mod tests {
     use super::super::HORIZON_M;
-    use super::super::camera::MID_REACH;
+    use super::super::camera::{MID_REACH, NEAR_END};
     use super::super::tests::camera;
     use super::*;
+    use crate::map::camera::stand_back;
 
     #[test]
     fn mid_roads_thin_out_from_their_near_end() {
-        // Looking along the ground, the near range ends soonest.
+        // Looking along the ground, the near range ends soonest; as far
+        // as it reaches without its floor in metres.
         let cam = camera(200, 120);
-        let seam = cam.dist * cam.near_end;
+        let near_end = NEAR_END / stand_back(12.0) as f32;
+        assert!(near_end < cam.near_end);
+        let seam = cam.dist * near_end;
         let fog = |way| Fog {
             start: cam.dist * way_end(way),
             end: HORIZON_M,
         };
         for way in MID_WAYS {
-            assert!(way_end(way) < cam.near_end, "{way:?}");
+            assert!(way_end(way) < near_end, "{way:?}");
             assert!(fog(way).at(seam) > 0.0, "{way:?}");
         }
         assert!(fog(Way::Tertiary).at(seam * 1.05) >= mid_fog(Way::Tertiary));
