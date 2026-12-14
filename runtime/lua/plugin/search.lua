@@ -12,9 +12,9 @@
 --     plugin-side handle bookkeeping needed.
 --
 -- The Nominatim REST client (URL builder + result parser) lives in
--- `search.nominatim`.
+-- `ttymap.nominatim`.
 
-local nominatim = require("plugin.search.nominatim")
+local nominatim = require("ttymap.nominatim")
 local anim = require("ttymap.animation")
 
 local state = {
