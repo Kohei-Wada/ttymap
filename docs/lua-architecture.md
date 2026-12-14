@@ -285,7 +285,7 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   value, or `reply(nil, message)` for an error, exactly once, now or
   from a later callback; a handler that raises answers with the error.
   The built-in methods (`state`, `command`, `wait`, `screen`, `lua`)
-  can't be replaced. The bundled `ctl` plugin adds `camera` and `goto`.
+  can't be replaced. The bundled `ttymap.ctl` lib adds `camera`, `goto` and `say`.
 
 `ttymap.notify(msg [, opts])` is a top-level function on the
 `ttymap` global (not under `ttymap.api`) — it enqueues a `notify`
@@ -648,21 +648,20 @@ notification naming its file and line.
 
 What each one does, for users: [plugins.md](plugins.md).
 
-24 total. Each plugin is a reference implementation of one shape —
+23 total. Each plugin is a reference implementation of one shape —
 always-on chrome (`attribution`, `scalebar`, `compass`), toggleable
 overlay (`center`, `here`, `ping_simulation`, `terminator`,
 `autospin`), toggleable window (`info`, `aircraft`, `satellite`,
 `wiki`, `bookmark`, `plugins`), palette one-shot (`export`, `quake`, `antipode`),
-palette provider (`search`), control-socket handler (`ctl`), or quick game (`geo_quiz`).
+palette provider (`search`), or quick game (`geo_quiz`).
 
-`runtime/lua/plugin/` holds the thirteen needed offline or on every start,
+`runtime/lua/plugin/` holds the twelve needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
 
 ```
 attribution.lua  bookmark.lua     center.lua         compass.lua
-ctl.lua          export.lua       help.lua           here.lua
-info.lua         plugins.lua      scalebar.lua       search/
-turn_hint.lua
+export.lua       help.lua         here.lua           info.lua
+plugins.lua      scalebar.lua     search.lua         turn_hint.lua
 ```
 
 `plugins/lua/plugin/` holds the 11 that `ttymap.pack` fetches. They stay
@@ -681,7 +680,7 @@ infrastructure for every plugin's notify calls, with knobs that
 naturally belong on a `setup({...})` call. `runtime/init.lua`
 wires it up via `require("ttymap.notify").setup()`.
 
-Directory plugins (`aircraft/`, `geohash/`, `satellite/`, `search/`,
+Directory plugins (`aircraft/`, `geohash/`, `satellite/`,
 `wiki/`) use `<plugin>/init.lua` as the entry; sibling files load via
 `require "plugin.<plugin>.<name>"`.
 
@@ -708,6 +707,8 @@ here.
 | `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
 | `ttymap.pack`           | `.setup(list)` — [plugin manager](#plugin-manager-ttymappack) |
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
+| `ttymap.nominatim`      | `.url(query)` / `.reverse_url(lat, lon)` / `.parse(payload)` — Nominatim geocoding client |
+| `ttymap.ctl`            | `.setup()` — the control socket's `camera`, `goto` and `say` methods; `runtime/init.lua` calls it |
 
 `ttymap.animation.fly_to{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
 glides the camera there with `ttymap.map:set_camera` over

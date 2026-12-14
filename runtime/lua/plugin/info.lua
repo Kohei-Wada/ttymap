@@ -21,8 +21,8 @@
 local fmt = require "ttymap.fmt"
 local geo = require "ttymap.geo"
 local loc = require "ttymap.location"
+local nominatim = require "ttymap.nominatim"
 
-local NOMINATIM_URL = "https://nominatim.openstreetmap.org/reverse"
 local INTERVAL_SEC = 5
 
 local state = {
@@ -46,11 +46,6 @@ local state = {
 -- — we don't care about the result here; `loc.cached()` picks it up
 -- on subsequent ticks.
 loc.get(function() end)
-
-local function reverse_url(lat, lon)
-    return string.format("%s?lat=%f&lon=%f&format=json&zoom=10",
-        NOMINATIM_URL, lat, lon)
-end
 
 local function format_place(payload)
     if not payload then return nil end
@@ -149,7 +144,7 @@ local function refresh(lat, lon)
     if (now - state.last_fetch_sec) < INTERVAL_SEC then return end
     state.last_fetch_sec = now
     state.last_query = query
-    state.job = ttymap.http:fetch(reverse_url(lat, lon))
+    state.job = ttymap.http:fetch(nominatim.reverse_url(lat, lon))
 end
 
 ttymap.api.frame.on_tick(function(map)
