@@ -242,7 +242,8 @@ impl View3dRenderer {
             z,
             tile_m: tile_meters(vp, z),
         };
-        let (bands, relief) = self.gather(at, &mut cam, renderer, &mut tile, &mut terrain);
+        let (bands, relief) =
+            self.gather(at, view.alt, &mut cam, renderer, &mut tile, &mut terrain);
 
         let palette = renderer.styler().palette();
         let colors = Colors::new(palette);
@@ -303,6 +304,7 @@ impl View3dRenderer {
     fn gather(
         &mut self,
         at: Anchor,
+        alt: Option<f64>,
         cam: &mut Camera,
         renderer: &Renderer,
         tile: &mut impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
@@ -311,6 +313,7 @@ impl View3dRenderer {
         let z = at.z;
         let grid = geo::tile_grid_size(z);
         let mut lift = 0.0;
+        let mut pivot = self.pivot;
         if let Some(source) = terrain.as_mut() {
             if let Some(p) = terrain::pivot((at.cx, at.cy), |tx, ty| {
                 (0..grid).contains(&ty).then_some(())?;
@@ -318,14 +321,16 @@ impl View3dRenderer {
             }) {
                 self.pivot = p;
             }
-            (cam.zlo, cam.zhi) = (-RELIEF_REACH, RELIEF_REACH);
+            pivot = alt.map_or(self.pivot, |a| a as f32);
+            let ground = self.pivot - pivot;
+            (cam.zlo, cam.zhi) = (ground - RELIEF_REACH, ground + RELIEF_REACH);
             lift = cam.climb(|[east, north]| {
                 let (x, y) = at.tile(east, north);
                 let (tx, ty) = (x.floor(), y.floor());
                 (0.0..f64::from(grid)).contains(&ty).then_some(())?;
                 let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
                 let g = self.grid(&key, source)?;
-                Some(g.at([(x - tx) as f32, (y - ty) as f32]) - self.pivot)
+                Some(g.at([(x - tx) as f32, (y - ty) as f32]) - pivot)
             });
             log::debug!("camera climbs {lift:.0} m");
         }
@@ -354,12 +359,7 @@ impl View3dRenderer {
                 tile(&key, false, &mut |_| {});
             }
         }
-        let mut relief = Relief::new(
-            renderer.width(),
-            renderer.height(),
-            cam.near_end,
-            self.pivot,
-        );
+        let mut relief = Relief::new(renderer.width(), renderer.height(), cam.near_end, pivot);
         relief.lift = lift;
         let mut far = Vec::new();
         if let Some(source) = terrain.as_mut() {
@@ -429,8 +429,8 @@ impl View3dRenderer {
                     })
                     .into_iter()
                     .fold(0.0, f32::max);
-                let lo = g.lo - self.pivot - drop;
-                if !place.shows(cam, lo, g.hi - self.pivot + SKYLINE_M) {
+                let lo = g.lo - pivot - drop;
+                if !place.shows(cam, lo, g.hi - pivot + SKYLINE_M) {
                     continue;
                 }
                 if let Some(scene) = self.scene(&key, false, renderer, tile) {
@@ -450,7 +450,7 @@ impl View3dRenderer {
             far,
             mid,
             terrain: terrain.is_some(),
-            pivot: self.pivot,
+            pivot,
             curve,
         };
         (bands, relief)
@@ -613,6 +613,7 @@ mod tests {
         let view = View3d {
             heading: 0.0,
             pitch: 12.0,
+            alt: None,
         };
         Camera::new(&vp, view, width, height, tile_zoom(vp.zoom, width))
     }

@@ -163,6 +163,21 @@ fn camera_change(
             "heading" => change.heading = Some(number()?),
             "pitch" => change.pitch = Some(engine_pitch(number()?)),
             "turn" if takes_turn => turn = Some(number()?),
+            "alt" if !takes_turn => {
+                change.alt = Some(match &value {
+                    mlua::Value::Boolean(false) => None,
+                    _ => Some(number()?),
+                })
+            }
+            "distance" if !takes_turn => {
+                let m = number()?;
+                if m <= 0.0 {
+                    return Err(mlua::Error::runtime(format!(
+                        "{method}: distance must be positive"
+                    )));
+                }
+                change.distance = Some(m);
+            }
             "mode" => {
                 change.view3d = Some(match &value {
                     mlua::Value::String(s) if s.as_bytes() == b"3d" => true,
@@ -175,9 +190,13 @@ fn camera_change(
                 })
             }
             _ => {
-                let turn = if takes_turn { ", turn" } else { "" };
+                let more = if takes_turn {
+                    ", turn"
+                } else {
+                    ", alt, distance"
+                };
                 return Err(mlua::Error::runtime(format!(
-                    "{method}: unknown field {key:?} (lon, lat, zoom, heading, pitch, mode{turn})"
+                    "{method}: unknown field {key:?} (lon, lat, zoom, heading, pitch, mode{more})"
                 )));
             }
         }
@@ -1258,6 +1277,7 @@ mod tests {
         frame.view3d = Some(View3d {
             heading: 40.0,
             pitch: 16.0,
+            alt: None,
         });
         frame.relief = Some(std::sync::Arc::new(
             ttymap_engine::map::render::view3d::Relief::new(80, 40, 3.0, 0.0),
@@ -1330,6 +1350,7 @@ mod tests {
         frame.view3d = Some(View3d {
             heading: 0.0,
             pitch: 40.0,
+            alt: None,
         });
         frame.relief = Some(std::sync::Arc::new(
             ttymap_engine::map::render::view3d::Relief::new(80, 40, 3.0, 0.0),
@@ -1354,6 +1375,7 @@ mod tests {
         frame.view3d = Some(View3d {
             heading: 0.0,
             pitch: 35.0,
+            alt: None,
         });
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
