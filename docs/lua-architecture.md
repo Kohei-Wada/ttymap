@@ -640,8 +640,9 @@ set `$TTYMAP_RUNTIME` to your own runtime layer with its own
 `init.lua`.
 
 Errors in any `init.lua` are logged + recovered; the host keeps booting.
-An error in the user's `init.lua` also shows as a notification naming
-its file and line.
+An error in the user's `init.lua`, or in a user file that the bundled
+`init.lua` loads in place of a bundled one, also shows as a
+notification naming its file and line.
 
 ## Bundled plugins
 
