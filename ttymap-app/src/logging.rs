@@ -22,7 +22,7 @@
 //! bounded run, and Ctrl-C + relaunch starts fresh.
 //!
 //! The `engine-worker` subprocess logs to the same file. The app
-//! starts it with its own level (`engine-worker --log LEVEL`, see
+//! starts it with its own level (`--log LEVEL engine-worker`, see
 //! [`worker_args`]); the worker appends without truncating
 //! ([`init_worker`]) and tags each line with `worker`, so a 3D frame
 //! time reads `[… DEBUG worker ttymap_engine::…:66] 3d frame: 4ms`.
@@ -117,10 +117,11 @@ pub fn init_worker(
 /// The arguments that start an engine worker logging at the level
 /// the app logs at (`log::max_level()`), or none when it doesn't log.
 pub fn worker_args(level: LevelFilter) -> Vec<String> {
-    let mut args = vec!["engine-worker".to_string()];
+    let mut args = Vec::new();
     if level != LevelFilter::Off {
         args.extend(["--log".to_string(), level.as_str().to_ascii_lowercase()]);
     }
+    args.push("engine-worker".to_string());
     args
 }
 
@@ -168,10 +169,10 @@ mod tests {
         assert_eq!(worker_args(LevelFilter::Off), ["engine-worker"]);
         assert_eq!(
             worker_args(LevelFilter::Debug),
-            ["engine-worker", "--log", "debug"]
+            ["--log", "debug", "engine-worker"]
         );
         assert_eq!(
-            parse_level(&worker_args(LevelFilter::Trace)[2]),
+            parse_level(&worker_args(LevelFilter::Trace)[1]),
             LevelFilter::Trace
         );
     }

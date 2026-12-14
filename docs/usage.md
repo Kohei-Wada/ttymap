@@ -101,7 +101,7 @@ ttymap ctl screen --json            # text + place names with cell and lon/lat
 ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 ```
 
-`ttymap ctl` finds the socket the way `--listen` does (`--socket PATH`, then `TTYMAP_LISTEN`, then `$XDG_RUNTIME_DIR/ttymap.sock`). `TTYMAP_LISTEN` only names the socket: ttymap listens only with `--listen`. Each command prints one line of JSON on stdout; an error goes to stderr with exit status 1. `--timeout SECONDS` (default 120) bounds the wait for each reply. `--log` has no effect on `ctl`.
+`ttymap ctl` finds the socket the way `--listen` does (`--socket PATH`, then `TTYMAP_LISTEN`, then `$XDG_RUNTIME_DIR/ttymap.sock`). `TTYMAP_LISTEN` only names the socket: ttymap listens only with `--listen`. Each command prints one line of JSON on stdout; an error goes to stderr with exit status 1. `--timeout SECONDS` (default 120) bounds the wait for each reply.
 
 | Command | What it does |
 | --- | --- |
