@@ -283,6 +283,9 @@ mod caption_tests;
 mod chrome_tests;
 
 #[cfg(test)]
+mod ctl_tests;
+
+#[cfg(test)]
 mod hidden_window_tests;
 
 #[cfg(test)]
@@ -800,7 +803,7 @@ mod tests {
     fn directory_plugin_is_required_via_init_lua() {
         // `<layer>/lua/plugin/wiki/init.lua` is the plugin entry;
         // user does `require "plugin.wiki"`. Mirrors a directory-
-        // shaped bundled plugin (e.g. travel/, satellite/).
+        // shaped bundled plugin (e.g. satellite/).
         let layer = temp_layer("require-dir-plugin");
         write_plugin_dir(
             &layer,
@@ -872,36 +875,36 @@ mod tests {
 
     #[test]
     fn submodule_require_resolves_as_plain_module() {
-        // `require "plugin.travel.routes.italy"` from inside the
-        // travel plugin's init.lua resolves through package.path
-        // the same way the top-level `require "plugin.travel"`
+        // `require "plugin.tour.routes.italy"` from inside the
+        // tour plugin's init.lua resolves through package.path
+        // the same way the top-level `require "plugin.tour"`
         // does — both are just Lua module requires now. The
         // submodule returns a value used by the parent plugin's
         // `register_palette_command` call.
         let layer = temp_layer("submodule");
-        let travel_dir = layer.join("lua").join("plugin").join("travel");
-        std::fs::create_dir_all(travel_dir.join("routes")).expect("mkdir routes");
+        let tour_dir = layer.join("lua").join("plugin").join("tour");
+        std::fs::create_dir_all(tour_dir.join("routes")).expect("mkdir routes");
         std::fs::write(
-            travel_dir.join("routes").join("italy.lua"),
+            tour_dir.join("routes").join("italy.lua"),
             r#"return { city = "Rome" }"#,
         )
         .expect("write submodule");
         std::fs::write(
-            travel_dir.join("init.lua"),
+            tour_dir.join("init.lua"),
             r#"
-            local italy = require "plugin.travel.routes.italy"
+            local italy = require "plugin.tour.routes.italy"
             ttymap.register_palette_command({
                 label = italy.city,
                 invoke = function() return true end,
             })
             "#,
         )
-        .expect("write travel/init.lua");
+        .expect("write tour/init.lua");
 
         let (lua, registry, _shared, _bus, _ticks) = fresh_lua_layer_state(&layer);
-        lua.load(r#"require "plugin.travel""#)
+        lua.load(r#"require "plugin.tour""#)
             .exec()
-            .expect("require plugin.travel");
+            .expect("require plugin.tour");
         let labels: Vec<String> = registry
             .borrow()
             .palette_entries()
@@ -1305,7 +1308,6 @@ mod tests {
             "export",
             "help",
             "search",
-            "travel",
             "terminator",
             "geo quiz",
             "antipode",
@@ -1368,7 +1370,7 @@ mod tests {
         let spawned: usize = lua.globals().get("spawned").unwrap();
         assert_eq!(spawned, 0);
         // Only the plugins' own subscriptions: nothing waits for a tick to install.
-        assert_eq!(ticks.len(), 9);
+        assert_eq!(ticks.len(), 8);
 
         let mut palette: Vec<String> = registry
             .borrow()
@@ -1402,7 +1404,6 @@ mod tests {
                 "Toggle traceroute display|",
                 "Toggle wiki|i",
                 "Traceroute to host|r",
-                "Travel|",
             ]
         );
         let registry = registry.borrow();

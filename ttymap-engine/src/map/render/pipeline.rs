@@ -126,7 +126,10 @@ impl RenderPipeline {
                         cache.want_tile(key)
                     };
                     match t {
-                        Some(t) => f(t),
+                        Some(t) => {
+                            missing.borrow_mut().remove(key);
+                            f(t)
+                        }
                         None => {
                             missing.borrow_mut().insert(key.clone());
                         }
@@ -570,6 +573,45 @@ mod tests {
             assert!(!pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
             assert_eq!(frame.missing, pipeline.gaps().count());
         }
+    }
+
+    /// A near tile read from disk while the frame is drawn is drawn,
+    /// so it is not a gap, though asking for it ahead found it pending.
+    #[test]
+    fn a_near_tile_read_from_disk_is_not_a_gap() {
+        let dir = std::env::temp_dir().join(format!("ttymap-near-gap-{}", std::process::id()));
+        let key = TileKey::new(14, 14549, 6451);
+        crate::map::tile::disk::write_disk(
+            &dir,
+            &key,
+            include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf"),
+        );
+        let (_tx, rx) = mpsc::channel();
+        let cache = TileCache::new(
+            Box::new(NoopLane),
+            rx,
+            64,
+            usize::MAX,
+            Some(DiskFastPath {
+                dir: TileDir::new(Some(dir.clone())),
+            }),
+        );
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+        }));
+
+        let frame = pipeline.render(&tilted, &Default::default()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(pipeline.view3d.kept_scenes() > 0);
+        assert!(
+            !pipeline.gaps().tiles.contains(&key),
+            "{:?}",
+            pipeline.gaps().tiles
+        );
+        assert_eq!(frame.missing, pipeline.gaps().count());
     }
 
     /// Every name the frame lists is written in its cells where it says
