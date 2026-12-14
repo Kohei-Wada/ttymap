@@ -375,6 +375,7 @@ mod tests {
     fn nested_calls_charge_only_their_own_time() {
         let stats = PluginStats::default();
         let (a, b) = (stats.id("a"), stats.id("b"));
+        let start = Instant::now();
         stats.time(a, Part::Key, || {
             std::thread::sleep(Duration::from_millis(5));
             stats.time(b, Part::Event, || {
@@ -382,12 +383,14 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             });
         });
+        let total_ms = start.elapsed().as_secs_f64() * 1000.0;
         stats.end_frame();
         let report = stats.report();
         let (b_report, a_report) = (&report[0], &report[1]);
         assert_eq!((b_report.name.as_str(), a_report.name.as_str()), ("b", "a"));
         assert!(b_report.mean_ms >= 20.0);
-        assert!(a_report.mean_ms >= 5.0 && a_report.mean_ms < 20.0);
+        assert!(a_report.mean_ms >= 5.0);
+        assert!(a_report.mean_ms + b_report.mean_ms <= total_ms);
         assert_eq!(a_report.parts, vec![(Part::Key, a_report.mean_ms, 1)]);
         assert_eq!(stats.current(), None);
     }
