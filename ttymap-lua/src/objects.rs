@@ -1,11 +1,14 @@
-//! The objects Lua placed with `ttymap.map:add_model`, kept here so the
-//! App sends the engine only what changed since its last draw, and all
-//! of them again when the engine restarts or the theme changes.
+//! The objects Lua placed with `ttymap.map:add_model` and
+//! `ttymap.map:add_marks`, kept here so the App sends the engine only
+//! what changed since its last draw, and all of them again when the
+//! engine restarts or the theme changes. The flat map draws the marks
+//! from here every frame.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
+use ttymap_engine::map::render::overlay::UserMark;
 use ttymap_tui::theme::UiTheme;
 
 /// A color as Lua gave it: an xterm-256 index, or a name resolved
@@ -13,7 +16,7 @@ use ttymap_tui::theme::UiTheme;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ObjectColor {
     Index(u8),
-    Name(String),
+    Name(std::rc::Rc<str>),
 }
 
 #[derive(Debug, Clone)]
@@ -24,11 +27,47 @@ struct Stored {
     color: ObjectColor,
 }
 
+/// A set of marks: each mark's color 0 until resolved in a theme.
+#[derive(Debug)]
+struct MarkSet {
+    marks: Arc<[UserMark]>,
+    colors: Vec<ObjectColor>,
+    /// `marks` with their colors, in the theme first asked for since
+    /// they changed or [`Objects::resend`] (a theme change) dropped it.
+    resolved: Option<Arc<[UserMark]>>,
+}
+
+impl MarkSet {
+    fn resolved(&mut self, theme: &UiTheme) -> Arc<[UserMark]> {
+        self.resolved
+            .get_or_insert_with(|| {
+                self.marks
+                    .iter()
+                    .zip(&self.colors)
+                    .map(|(m, c)| UserMark {
+                        color: xterm(c, theme),
+                        ..m.clone()
+                    })
+                    .collect()
+            })
+            .clone()
+    }
+}
+
+fn xterm(color: &ObjectColor, theme: &UiTheme) -> u8 {
+    match color {
+        ObjectColor::Index(i) => *i,
+        ObjectColor::Name(n) => crate::map_api::named_xterm(theme, n)
+            .unwrap_or_else(|| crate::map_api::named_xterm(theme, "accent").unwrap_or(7)),
+    }
+}
+
 /// What is unsent about an object.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Unsent {
     Put,
     Pose,
+    Marks,
     Remove,
 }
 
@@ -36,6 +75,7 @@ enum Unsent {
 pub struct Objects {
     next_id: u32,
     stored: BTreeMap<u32, Stored>,
+    mark_sets: BTreeMap<u32, MarkSet>,
     unsent: BTreeMap<u32, Unsent>,
     /// Send every object again, after dropping what the engine has.
     resend: bool,
@@ -64,6 +104,61 @@ impl Objects {
         id
     }
 
+    /// Keep `marks`, colored by `colors`, until removed.
+    pub(crate) fn add_marks(&mut self, marks: Arc<[UserMark]>, colors: Vec<ObjectColor>) -> u32 {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.mark_sets.insert(
+            id,
+            MarkSet {
+                marks,
+                colors,
+                resolved: None,
+            },
+        );
+        self.unsent.insert(id, Unsent::Put);
+        id
+    }
+
+    /// Replace a live set's marks; false once it is removed.
+    pub(crate) fn set_marks(
+        &mut self,
+        id: u32,
+        marks: Arc<[UserMark]>,
+        colors: Vec<ObjectColor>,
+    ) -> bool {
+        let Some(set) = self.mark_sets.get_mut(&id) else {
+            return false;
+        };
+        *set = MarkSet {
+            marks,
+            colors,
+            resolved: None,
+        };
+        self.unsent.entry(id).or_insert(Unsent::Marks);
+        true
+    }
+
+    /// Every kept set's marks, colors resolved in `theme`.
+    fn mark_sets(&mut self, theme: &UiTheme) -> Vec<Arc<[UserMark]>> {
+        self.mark_sets
+            .values_mut()
+            .map(|s| s.resolved(theme))
+            .collect()
+    }
+
+    /// Draw the marks over a flat map; the engine draws them in 3D.
+    pub fn draw_flat(&mut self, map: &mut crate::MapApi<'_>) {
+        if map.view3d().is_some() {
+            return;
+        }
+        for set in self.mark_sets(map.theme()) {
+            for mark in set.iter() {
+                map.flat_mark(mark);
+            }
+        }
+    }
+
     pub(crate) fn pose(&self, id: u32) -> Option<Pose> {
         self.stored.get(&id).map(|s| s.pose)
     }
@@ -79,7 +174,7 @@ impl Objects {
     }
 
     pub(crate) fn remove(&mut self, id: u32) {
-        if self.stored.remove(&id).is_none() {
+        if self.stored.remove(&id).is_none() && self.mark_sets.remove(&id).is_none() {
             return;
         }
         if self.unsent.insert(id, Unsent::Remove) == Some(Unsent::Put) {
@@ -87,9 +182,13 @@ impl Objects {
         }
     }
 
-    /// Send every object again with the next draw.
+    /// Send every object again with the next draw, marks resolved in
+    /// the theme then.
     pub fn resend(&mut self) {
         self.resend = true;
+        for set in self.mark_sets.values_mut() {
+            set.resolved = None;
+        }
     }
 
     pub fn has_unsent(&self) -> bool {
@@ -102,32 +201,38 @@ impl Objects {
             pose: s.pose,
             segments: s.segments.clone(),
             scale: s.scale,
-            color: match &s.color {
-                ObjectColor::Index(i) => *i,
-                ObjectColor::Name(n) => crate::map_api::named_xterm(theme, n)
-                    .unwrap_or_else(|| crate::map_api::named_xterm(theme, "accent").unwrap_or(7)),
-            },
+            color: xterm(&s.color, theme),
         };
         let unsent = std::mem::take(&mut self.unsent);
         if std::mem::take(&mut self.resend) {
+            let models = self.stored.iter().map(|(&id, s)| ObjectOp::Put {
+                id,
+                model: model(s),
+            });
+            let marks = self.mark_sets.iter_mut().map(|(&id, s)| ObjectOp::Marks {
+                id,
+                marks: s.resolved(theme),
+            });
             return std::iter::once(ObjectOp::Clear)
-                .chain(self.stored.iter().map(|(&id, s)| ObjectOp::Put {
-                    id,
-                    model: model(s),
-                }))
+                .chain(models)
+                .chain(marks)
                 .collect();
         }
         unsent
             .into_iter()
-            .map(|(id, u)| match u {
-                Unsent::Remove => ObjectOp::Remove { id },
-                Unsent::Put => ObjectOp::Put {
+            .map(|(id, u)| match (u, self.mark_sets.get_mut(&id)) {
+                (Unsent::Remove, _) => ObjectOp::Remove { id },
+                (_, Some(set)) => ObjectOp::Marks {
                     id,
-                    model: model(&self.stored[&id]),
+                    marks: set.resolved(theme),
                 },
-                Unsent::Pose => ObjectOp::Pose {
+                (Unsent::Pose, None) => ObjectOp::Pose {
                     id,
                     pose: self.stored[&id].pose,
+                },
+                (_, None) => ObjectOp::Put {
+                    id,
+                    model: model(&self.stored[&id]),
                 },
             })
             .collect()
@@ -160,9 +265,108 @@ mod tests {
                 ObjectOp::Clear => "clear".to_string(),
                 ObjectOp::Put { id, model } => format!("put {id} {}", model.pose.at.lon),
                 ObjectOp::Pose { id, pose } => format!("pose {id} {}", pose.at.lon),
+                ObjectOp::Marks { id, marks } => format!(
+                    "marks {id} {}",
+                    marks
+                        .iter()
+                        .map(|m| format!("{}:{}", m.text, m.color))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
                 ObjectOp::Remove { id } => format!("remove {id}"),
             })
             .collect()
+    }
+
+    fn marks(texts: &[&str]) -> (Arc<[UserMark]>, Vec<ObjectColor>) {
+        let marks = texts
+            .iter()
+            .map(|t| UserMark {
+                at: LonLat { lon: 0.0, lat: 0.0 },
+                alt: 0.0,
+                text: (*t).to_string(),
+                color: 0,
+                skip: 0,
+            })
+            .collect();
+        (marks, texts.iter().map(|_| ObjectColor::Index(5)).collect())
+    }
+
+    #[test]
+    fn mark_sets_send_when_added_replaced_and_removed() {
+        let theme = UiTheme::from_palette(&ttymap_engine::theme::DARK);
+        let mut objects = Objects::default();
+        let (m, c) = marks(&["a", "b"]);
+        let set = objects.add_marks(m, c);
+        let (m, c) = marks(&["c"]);
+        assert!(objects.set_marks(set, m, c));
+        let model = add(&mut objects, 1.0);
+        assert_eq!(
+            kinds(&objects.take_ops(&theme)),
+            ["marks 1 c:5", "put 2 1"],
+            "a set replaced before the first send sends once"
+        );
+        assert!(!objects.has_unsent());
+
+        let (m, c) = marks(&["d", "e"]);
+        objects.set_marks(set, m, c);
+        objects.set_pose(model, pose(2.0));
+        assert_eq!(
+            kinds(&objects.take_ops(&theme)),
+            ["marks 1 d:5,e:5", "pose 2 2"]
+        );
+
+        objects.remove(set);
+        assert_eq!(kinds(&objects.take_ops(&theme)), ["remove 1"]);
+        let (m, c) = marks(&["f"]);
+        assert!(!objects.set_marks(set, m, c), "a removed set stays removed");
+        assert!(!objects.has_unsent());
+
+        let (m, c) = marks(&["g"]);
+        let gone = objects.add_marks(m, c);
+        objects.remove(gone);
+        assert!(
+            !objects.has_unsent(),
+            "a set removed before it was sent sends nothing"
+        );
+    }
+
+    #[test]
+    fn mark_sets_resolve_names_in_the_theme_and_resend() {
+        let mut objects = Objects::default();
+        let (m, _) = marks(&["a", "b"]);
+        objects.add_marks(
+            m,
+            vec![ObjectColor::Name("water".into()), ObjectColor::Index(3)],
+        );
+        add(&mut objects, 1.0);
+        let dark = UiTheme::from_palette(&ttymap_engine::theme::DARK);
+        let bright = UiTheme::from_palette(&ttymap_engine::theme::BRIGHT);
+        assert_eq!(
+            kinds(&objects.take_ops(&dark)),
+            [
+                format!("marks 1 a:{},b:3", ttymap_engine::theme::DARK.water),
+                "put 2 1".to_string()
+            ]
+        );
+        assert_eq!(
+            objects.mark_sets(&dark)[0][0].color,
+            ttymap_engine::theme::DARK.water
+        );
+        objects.resend();
+        assert_eq!(
+            kinds(&objects.take_ops(&bright)),
+            [
+                "clear".to_string(),
+                "put 2 1".to_string(),
+                format!("marks 1 a:{},b:3", ttymap_engine::theme::BRIGHT.water),
+            ]
+        );
+        assert_eq!(
+            objects.mark_sets(&bright)[0][0].color,
+            ttymap_engine::theme::BRIGHT.water,
+            "the flat map draws them in the new theme too"
+        );
     }
 
     #[test]

@@ -956,6 +956,156 @@ fn add_model_and_set_reject_bad_fields() {
     assert_eq!(kept, 2, "only the two models that were made are kept");
 }
 
+#[test]
+fn add_marks_set_and_remove_reach_the_objects() {
+    use ttymap_engine::map::render::objects::ObjectOp;
+
+    let (lua, handles, _ops) = install_for_test();
+    lua.load(
+        r#"planes = ttymap.map:add_marks{
+            { lon = 8.6, lat = 50.0, glyph = "↗x", color = 9, alt = 3000 },
+            { lon = 9.0, lat = 51.0, label = "LH400", color = "water" },
+            { lon = 10, lat = 52, glyph = "◇", label = "ground" },
+        }"#,
+    )
+    .exec()
+    .expect("add_marks");
+    let ops = object_ops(&handles);
+    let [ObjectOp::Marks { id, marks }] = &ops[..] else {
+        panic!("{ops:?}");
+    };
+    let got: Vec<_> = marks
+        .iter()
+        .map(|m| (m.at.lon, m.alt, m.text.as_str(), m.color, m.skip))
+        .collect();
+    let dark = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
+    let accent = crate::map_api::named_xterm(&dark, "accent").unwrap();
+    assert_eq!(
+        got,
+        [
+            (8.6, 3000.0, "↗", 9, 0),
+            (9.0, 0.0, "LH400", ttymap_engine::theme::DARK.water, 1),
+            (10.0, 0.0, "◇", accent, 0),
+            (10.0, 0.0, "ground", accent, 1),
+        ],
+        "a glyph keeps its first character; a label sits beside its point"
+    );
+    assert!(object_ops(&handles).is_empty(), "nothing changed since");
+
+    lua.load(r#"planes:set{ { lon = 1, lat = 2, glyph = "x" } }"#)
+        .exec()
+        .expect("set");
+    let ops = object_ops(&handles);
+    let [
+        ObjectOp::Marks {
+            id: replaced,
+            marks,
+        },
+    ] = &ops[..]
+    else {
+        panic!("{ops:?}");
+    };
+    assert_eq!(replaced, id);
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].at.lon, 1.0);
+
+    lua.load(r#"planes:remove(); planes:remove(); planes:set{}"#)
+        .exec()
+        .expect("remove twice, then set");
+    assert_eq!(object_ops(&handles), [ObjectOp::Remove { id: *id }]);
+}
+
+#[test]
+fn add_marks_and_set_reject_bad_marks() {
+    let (lua, handles, _ops) = install_for_test();
+    for (code, expected) in [
+        (
+            "ttymap.map:add_marks{ { lat = 0, glyph = 'x' } }",
+            "mark 1 needs lon and lat",
+        ),
+        (
+            "ttymap.map:add_marks{ { lon = 0, lat = 0, glyph = 'x' }, { lon = 0, lat = 0 } }",
+            "mark 2 needs a glyph or a label",
+        ),
+        ("ttymap.map:add_marks{ 3 }", "mark 1 is not a table"),
+        (
+            "ttymap.map:add_marks{ { lon = 0, lat = 0, glyph = 'x', size = 3 } }",
+            "unknown field \"size\" in mark 1",
+        ),
+        (
+            "ttymap.map:add_marks{ { lon = 0, lat = 0/0, glyph = 'x' } }",
+            "mark 1 lat must be finite",
+        ),
+        (
+            "ttymap.map:add_marks{ { lon = 0, lat = 0, glyph = 3 } }",
+            "mark 1 glyph must be a string",
+        ),
+        (
+            "ttymap.map:add_marks{ { lon = 0, lat = 0, glyph = 'x', color = {} } }",
+            "color must be a name or an xterm-256 index",
+        ),
+        (
+            "ttymap.map:add_marks{}:set{ { lon = 0, lat = 0 } }",
+            "set: mark 1 needs a glyph or a label",
+        ),
+    ] {
+        let err = lua.load(code).exec().expect_err(code).to_string();
+        assert!(err.contains(expected), "{code}: {err}");
+    }
+    let kept = object_ops(&handles).len();
+    assert_eq!(kept, 1, "only the empty set that was made is kept");
+}
+
+#[test]
+fn kept_marks_draw_on_the_flat_map_only() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ttymap_engine::geo::LonLat;
+    use ttymap_engine::map::render::frame::MapFrame;
+    use ttymap_engine::map::render::overlay::Overlays;
+
+    let (lua, handles, _ops) = install_for_test();
+    lua.load(
+        r#"ttymap.map:add_marks{
+            { lon = 0, lat = 0, glyph = "A", label = "bc", color = 9 },
+            { lon = 179, lat = 0, glyph = "Z" },
+        }"#,
+    )
+    .exec()
+    .expect("add_marks");
+    let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
+    let area = Rect::new(0, 0, 20, 10);
+    let draw = |view3d: Option<View3d>| {
+        let frame = MapFrame {
+            center: LonLat { lon: 0.0, lat: 0.0 },
+            zoom: 3.0,
+            view3d,
+            ..MapFrame::new(Vec::new(), 20, 10)
+        };
+        let mut buf = Buffer::empty(area);
+        let mut sink = Overlays::default();
+        let mut map = crate::MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        handles.objects.borrow_mut().draw_flat(&mut map);
+        assert!(sink.is_empty(), "kept marks never go in the sink");
+        buf
+    };
+    let buf = draw(None);
+    let row: String = (0..20).map(|x| buf[(x, 5)].symbol()).collect();
+    assert_eq!(row.trim(), "Abc");
+    assert_eq!(buf[(10, 5)].symbol(), "A");
+    assert_eq!(buf[(11, 5)].fg, ratatui::style::Color::Indexed(9));
+
+    let buf = draw(Some(View3d {
+        heading: 0.0,
+        pitch: 40.0,
+        alt: None,
+    }));
+    assert!(
+        (0..20).all(|x| (0..10).all(|y| buf[(x, y)].symbol() == " ")),
+        "over a 3D frame the engine draws them"
+    );
+}
+
 /// Install with the tick registry at hand, to dispatch frames.
 fn install_with_ticks() -> (
     mlua::Lua,
@@ -1105,7 +1255,7 @@ fn plugin_stats_charge_windows_ctl_handlers_and_models_to_their_plugin() {
             _ => {}
         }
     }
-    component.expect("window pushed").measure(30);
+    component.expect("window pushed").measure(30, 20);
     let fly = fly.expect("flight");
     handles
         .drivers

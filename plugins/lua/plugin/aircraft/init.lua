@@ -24,9 +24,10 @@ local state = {
 }
 local w = nil       -- window handle while open; nil while closed
 local tick_handle = nil  -- on_tick subscription while open; nil while closed
+local markers = nil -- kept marker set while open; nil while closed
 
--- Empty-state placeholder. Used by the bridge when `items()`
--- below returns an empty list (= no fetch result yet).
+-- Empty-state placeholder. Used by the bridge while `count()`
+-- below is 0 (= no fetch result yet).
 local function build_lines()
     return {
         { { text = "Loading...",          style = "muted" } },
@@ -34,11 +35,11 @@ local function build_lines()
     }
 end
 
-local function build_items()
+-- Only the rows the window shows: the list can hold thousands.
+local function build_items(_, first, n)
     local items = {}
-    for _, a in ipairs(state.aircraft) do
-        -- Each aircraft is a 1-line item.
-        table.insert(items, { display.fmt(a) })
+    for i = first, first + n - 1 do
+        items[#items + 1] = { display.fmt(state.aircraft[i]) }
     end
     return items
 end
@@ -61,11 +62,28 @@ local function marker_opts(a)
     return { alt = alt }
 end
 
+-- Every plane's marker, kept by the host and drawn in every frame
+-- until the next refresh replaces them.
+local function show_markers()
+    local items = {}
+    for i, a in ipairs(state.aircraft) do
+        items[i] = {
+            lon = a.lon, lat = a.lat, glyph = display.marker_for(a),
+            color = "accent", alt = marker_opts(a).alt,
+        }
+    end
+    if markers then
+        markers:set(items)
+    else
+        markers = ttymap.map:add_marks(items)
+    end
+end
+
 -- Per-frame work: drain the in-flight fetch, schedule the next one,
--- and paint markers. Subscribed only while the panel is open — when
--- the panel closes the on_tick handle is `:remove()`d so this
--- callback is gone from the bus iteration entirely (no per-frame
--- fetch / paint cost when aircraft is hidden).
+-- and paint the selected plane over its kept marker. Subscribed only
+-- while the panel is open — when the panel closes the on_tick handle
+-- is `:remove()`d so this callback is gone from the bus iteration
+-- entirely (no per-frame fetch / paint cost when aircraft is hidden).
 local function on_tick(map)
     -- Advance the OpenSky OAuth token (no-op when unconfigured).
     opensky.poll_auth()
@@ -95,6 +113,7 @@ local function on_tick(map)
             state.aircraft = opensky.limit_to_center(
                 opensky.parse(payload), cam.lon, cam.lat
             )
+            show_markers()
             -- Re-pin the selection to the same physical plane (by
             -- icao) in the refreshed list, so the highlight doesn't
             -- jump to whatever now sits at the old index.
@@ -154,10 +173,9 @@ local function on_tick(map)
             state.selected_icao = state.aircraft[best].icao
         end
     end
-    -- Markers.
-    for i, a in ipairs(state.aircraft) do
-        local color = (i == state.selected) and "accent_alt" or "accent"
-        map:point(a.lon, a.lat, display.marker_for(a), color, marker_opts(a))
+    local a = state.aircraft[state.selected]
+    if a then
+        map:point(a.lon, a.lat, display.marker_for(a), "accent_alt", marker_opts(a))
     end
 end
 
@@ -169,6 +187,10 @@ local function close()
             tick_handle:remove()
             tick_handle = nil
         end
+        if markers then
+            markers:remove()
+            markers = nil
+        end
         -- Reset the first-fetch flag so the next open re-shows the
         -- "N in view" popup. Without this, reopening would silently
         -- reuse stale state.
@@ -179,6 +201,7 @@ end
 local function open()
     if w then return end
     tick_handle = ttymap.api.frame.on_tick(on_tick)
+    show_markers()
     w = ttymap.api.window.open({
         name = "aircraft",
         place = "right",
@@ -188,6 +211,7 @@ local function open()
             { key = "q / Esc", label = "close" },
         },
         render   = build_lines,
+        count    = function() return #state.aircraft end,
         items    = build_items,
         selected = function() return state.selected end,
         handle_key = function(key)

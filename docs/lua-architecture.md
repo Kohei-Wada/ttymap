@@ -157,7 +157,7 @@ userdatas:
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
 | `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
-| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
+| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `:add_marks{...}` keeps points and labels drawn every frame until removed (see [Marks](#marks)), `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
@@ -237,14 +237,20 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
 
 - **`ttymap.api.window.open(spec) -> OpsCloseHandle`** — push a focused
   `LuaCardComponent` onto the compositor stack: a window floating over
-  the map. Spec carries `name`, `place`, `render`, `items`, `selected`,
-  `handle_key`, `keys`. `place` asks for `"left"` (the default),
+  the map. Spec carries `name`, `place`, `render`, `items`, `count`,
+  `selected`, `handle_key`, `keys`. `place` asks for `"left"` (the default),
   `"right"` or `"center"`; the user's `ttymap.opt.windows[<name>]` wins.
   The window is as tall as what `items` / `render` return, each called at
-  most once per frame. A spec with neither draws nothing. Both are passed
-  the width inside the window, in columns: longer lines wrap. `selected`
-  returns the index of the selected item, which stays in view, and
-  optionally that of the last item to show along with it.
+  most once per frame; `render` is shown while the list is empty. A spec
+  with neither draws nothing. Both are passed the width inside the
+  window, in columns: longer lines wrap. `selected` returns the index of
+  the selected item, which stays in view, and optionally that of the
+  last item to show along with it. A long list also gives `count()`, its
+  number of items; `items` is then called as `items(width, first, n)` and
+  returns only items `first` to `first + n - 1`, about as many as the
+  window can show around the selection, so a list of thousands costs a
+  window's worth of rows a frame. Without `count`, `items(width)`
+  returns the whole list.
 - **`ttymap.api.window.focused() -> { name, keys }`** — the window that
   has focus, with its spec's `keys`; `name` is `""` on the map. While
   the palette has focus, the window that had it before.
@@ -507,6 +513,44 @@ is false after either. Smoothing is the plugin's: it knows how its
 target moves (autospin sets the centre 9° a second further east each
 tick).
 
+### Marks
+
+`ttymap.map:add_marks{...}` keeps a set of points and labels that the
+host draws in every frame, flat and 3D, with no Lua work per frame. It
+returns a handle: `handle:set{...}` replaces the whole set,
+`handle:remove()` drops it (idempotent; `set` on a removed handle does
+nothing). A plugin whose data changes now and then (aircraft refreshes
+every few seconds) builds the set when it changes instead of calling
+`map:point` every frame; in 3D the set crosses to the engine only when
+it changes.
+
+```lua
+local planes = ttymap.map:add_marks{
+  { lon = 8.57, lat = 50.03, glyph = "↗", color = "accent", alt = 3000 },
+  { lon = 8.68, lat = 50.11, glyph = "●", label = "Frankfurt" },
+}
+planes:set{ { lon = 8.60, lat = 50.05, glyph = "→" } }
+planes:remove()
+```
+
+| Field | Meaning |
+|-------|---------|
+| `lon`, `lat` | required; where the point stands |
+| `glyph` | drawn as `map:point` draws it: the first character, on the point |
+| `label` | drawn as `map:label` draws it: the cell right of the point onward |
+| `color` | a color as `map:point` takes it, default `"accent"`; names follow the theme |
+| `alt` | metres above the ground, used by the 3D view; default 0 |
+
+Each mark needs a `glyph`, a `label` or both. An unknown field or a
+non-number is an error.
+
+Sets draw under whatever `map:point` and `map:label` draw in that frame,
+and in the order they were added, so a plugin can keep every marker in a
+set and draw a highlighted one on top per frame. One set is one handle
+because the data it suits arrives in batches: 10000 planes cost one
+call and one message per refresh, where a handle per mark would cost
+10000 of each.
+
 ### Models
 
 `ttymap.map:add_model{...}` places a wireframe in the world once; the
@@ -648,11 +692,14 @@ via OR-merge into existing braille cells). Over a 3D frame `point` and
 marks last (`view3d/marks.rs`). The render thread keeps the last
 overlays for redraws that bring none (a tile arriving, a theme change).
 
-Models from `ttymap.map:add_model` are not resent: the Lua host keeps
-them (`ttymap-lua/src/objects.rs`) and every `Draw` carries only what
-changed since the last (`objects`: put, pose, remove). The engine keeps
+Models from `ttymap.map:add_model` and mark sets from
+`ttymap.map:add_marks` are not resent: the Lua host keeps them
+(`ttymap-lua/src/objects.rs`) and every `Draw` carries only what changed
+since the last (`objects`: put, pose, marks, remove). The engine keeps
 them in `RenderPipeline` (`render/objects.rs`) and draws them into each
-3D frame. An engine restart or a theme change sends all of them again.
+3D frame; over the flat map `LuaHandle::tick` draws the kept marks into
+the buffer before the plugins' ticks. An engine restart or a theme
+change sends all of them again.
 
 ## Live host-state read-back
 

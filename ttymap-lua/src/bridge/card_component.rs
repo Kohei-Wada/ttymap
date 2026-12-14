@@ -6,6 +6,8 @@
 //! - `render = function(width) return lines end` — panel body; `width` is
 //!   the columns a line may take before it wraps
 //! - `items = function(width) return items end` — the body as a list
+//! - `count = function() return n end` — the list has `n` items, and
+//!   `items(width, first, n)` returns only items `first .. first + n - 1`
 //! - `selected = function() return i, last end` — the selected item, and
 //!   optionally the last one to show along with it
 //! - `handle_key = function(key) return action end` — focused keys
@@ -61,9 +63,18 @@ type Spans = Vec<(String, StyleKind)>;
 
 /// What a card shows, as its Lua callbacks returned it.
 enum Content {
-    /// Each item is one or more lines.
-    List(Vec<Vec<Spans>>),
+    List(Page),
     Text(Vec<Spans>),
+}
+
+/// Items `first ..` of a list of `count`, each one or more lines, and
+/// the 0-based `selected` item and `last` one to show along with it.
+struct Page {
+    first: usize,
+    count: usize,
+    items: Vec<Vec<Spans>>,
+    selected: Option<usize>,
+    last: Option<usize>,
 }
 
 // ── Component ──────────────────────────────────────────────────────
@@ -96,6 +107,9 @@ pub struct LuaCardComponent {
     /// Paragraph path. Empty `items()` falls through to `render`
     /// so plugins can use that for "Loading..." placeholders.
     has_items: bool,
+    /// Whether the spec exposes `count`: `items` is then asked only for
+    /// the items that can be seen.
+    has_count: bool,
     /// `spec.keys`, read once at construction.
     keys: Vec<(String, String)>,
     place: Place,
@@ -103,7 +117,7 @@ pub struct LuaCardComponent {
     /// the slot. Bridge-managed via the section scroll keys
     /// (PageUp / PageDown / C-n / C-p / Up / Down / Home / End).
     /// `Cell` because `render` takes `&self`. Used by the Paragraph
-    /// path only — list-mode scrolling lives in `list_state.offset`.
+    /// path only — list-mode scrolling lives in `list_offset`.
     scroll_offset: std::cell::Cell<u16>,
     /// Last rendered inner height of this section's panel (i.e.
     /// `area - frame border`). Cached so PageUp / PageDown / C-d /
@@ -112,12 +126,10 @@ pub struct LuaCardComponent {
     /// Defaults to a sane fallback (10) when no frame has rendered
     /// yet.
     last_inner_height: std::cell::Cell<u16>,
-    /// Persistent ratatui `ListState` for the list-mode render
-    /// path. ratatui mutates `state.offset` in `render` to keep
-    /// `selected` in view; persisting the state across frames lets
-    /// that book-keeping survive. `RefCell` because `render` takes
-    /// `&self`.
-    list_state: std::cell::RefCell<ListState>,
+    /// Index of the first item shown, in list mode. ratatui moves it
+    /// in `render` to keep the selection in view; it is kept across
+    /// frames so the list does not jump back.
+    list_offset: std::cell::Cell<usize>,
     /// Content of the frame being drawn: asked for by `measure`, taken
     /// by `render`.
     content: std::cell::RefCell<Option<Content>>,
@@ -161,6 +173,10 @@ impl LuaCardComponent {
             spec.get::<mlua::Value>("items"),
             Ok(mlua::Value::Function(_))
         );
+        let has_count = matches!(
+            spec.get::<mlua::Value>("count"),
+            Ok(mlua::Value::Function(_))
+        );
         let keys = parse_keys(&spec);
         let place = resolve_place(&lua, &spec, display);
         let handle = LuaBridgeHandle::new(lua, spec, log_tag)?;
@@ -169,11 +185,12 @@ impl LuaCardComponent {
             display,
             has_render,
             has_items,
+            has_count,
             keys,
             place,
             scroll_offset: std::cell::Cell::new(0),
             last_inner_height: std::cell::Cell::new(10),
-            list_state: std::cell::RefCell::new(ListState::default()),
+            list_offset: std::cell::Cell::new(0),
             content: std::cell::RefCell::new(None),
         })
     }
@@ -192,26 +209,71 @@ impl LuaCardComponent {
         }
     }
 
-    /// Pull the `items()` list from the Lua spec. Each item is a
+    /// Pull items from the Lua spec's `items(args)`. Each item is a
     /// vec of lines (each line a vec of spans), so a 2-line list
     /// item like quake's "M5.7 Tokyo / 2h ago" comes back as a
     /// `Vec<Vec<Span>>` of length 2. Empty list on missing /
     /// errored / non-function spec field.
-    fn render_items(&self, width: u16) -> Vec<Vec<Spans>> {
-        match self.handle.try_call::<_, Vec<mlua::Value>>("items", width) {
+    fn render_items(&self, args: impl mlua::IntoLuaMulti) -> Vec<Vec<Spans>> {
+        match self.handle.try_call::<_, Vec<mlua::Value>>("items", args) {
             CallOutcome::Ok(raw) => raw.into_iter().map(parse_item_value).collect(),
             CallOutcome::Missing | CallOutcome::Errored => Vec::new(),
         }
     }
 
-    /// Ask Lua what to show: `items()`, or `render()` when there are
-    /// no items.
-    fn ask_content(&self, width: u16) -> Content {
-        if self.has_items {
+    /// The items a window `rows` tall inside can show: all of them, or
+    /// with `count` only those around the selection and the rows shown
+    /// last frame. `None` for an empty list.
+    fn ask_page(&self, width: u16, rows: u16) -> Option<Page> {
+        if !self.has_count {
             let items = self.render_items(width);
-            if !items.is_empty() {
-                return Content::List(items);
-            }
+            let count = items.len();
+            let (selected, last) = self.selected_index(count);
+            return (count > 0).then_some(Page {
+                first: 0,
+                count,
+                items,
+                selected,
+                last,
+            });
+        }
+        let count = match self.handle.try_call::<_, mlua::Value>("count", ()) {
+            CallOutcome::Ok(n) => n.as_integer().and_then(|n| usize::try_from(n).ok()),
+            _ => None,
+        }
+        .filter(|&n| n > 0)?;
+        let (selected, last) = self.selected_index(count);
+        let rows = usize::from(rows).max(1);
+        let mut first = self.list_offset.get().min(count - 1);
+        if let Some(s) = selected {
+            first = first.min(s);
+        }
+        let bottom = match (selected, last) {
+            (Some(s), Some(l)) => Some(l.clamp(s, s + rows - 1)),
+            (s, l) => s.or(l),
+        };
+        if let Some(b) = bottom.filter(|&b| b >= first + rows) {
+            first = b + 1 - rows;
+        }
+        let n = rows.min(count - first);
+        let mut items = self.render_items((width, first + 1, n));
+        items.truncate(n);
+        (!items.is_empty()).then_some(Page {
+            first,
+            count,
+            items,
+            selected,
+            last,
+        })
+    }
+
+    /// Ask Lua what to show in a window `rows` tall inside: `items()`,
+    /// or `render()` when there are no items.
+    fn ask_content(&self, width: u16, rows: u16) -> Content {
+        if self.has_items
+            && let Some(page) = self.ask_page(width, rows)
+        {
+            return Content::List(page);
         }
         Content::Text(if self.has_render {
             self.render_lines(width)
@@ -313,17 +375,17 @@ impl LuaCardComponent {
         win.scrollbar(outer, total_lines, offset, inner.height);
     }
 
-    /// Render the spec's `items()` output as a stateful
+    /// Render a page of the spec's items as a stateful
     /// `ratatui::List`. ratatui handles per-frame
     /// scroll-to-selected via `ListState.offset`; we just feed it
-    /// the current selection (1-based from Lua → 0-based here)
-    /// and persist the state across frames so the offset survives.
+    /// the selection within the page and keep the offset it lands on
+    /// across frames.
     fn render_list(
         &self,
         win: &mut RenderWindow,
         outer: ratatui::layout::Rect,
         inner: ratatui::layout::Rect,
-        raw_items: &[Vec<Spans>],
+        page: &Page,
     ) {
         let body = win.style(StyleKind::Body);
         let highlight_style = win.style(StyleKind::Highlight);
@@ -338,7 +400,8 @@ impl LuaCardComponent {
         // supports multi-line items, so a single Lua-side line that
         // wraps to two display rows just makes the ListItem two
         // rows tall. Selection still picks the whole logical item.
-        let list_items: Vec<ListItem<'static>> = raw_items
+        let list_items: Vec<ListItem<'static>> = page
+            .items
             .iter()
             .map(|item_lines| {
                 let lines: Vec<Line<'static>> = item_lines
@@ -359,15 +422,15 @@ impl LuaCardComponent {
             })
             .collect();
 
-        let total = raw_items.len();
-        let (selected, last) = self.selected_index(total);
-
-        // Update the persistent state. ratatui's `render` mutates
-        // `state.offset` to keep `state.selected()` in view; we
-        // hand it a `&mut` view of the cell-stored state.
-        let mut state = self.list_state.borrow_mut();
-        state.select(selected);
-        if let Some(last) = last {
+        let in_page = |i: Option<usize>| {
+            i.and_then(|i| i.checked_sub(page.first))
+                .filter(|&i| i < list_items.len())
+        };
+        let mut state = ListState::default()
+            .with_offset(self.list_offset.get().saturating_sub(page.first))
+            .with_selected(in_page(page.selected));
+        if let Some(last) = page.last {
+            let last = last.saturating_sub(page.first).min(list_items.len() - 1);
             let heights = list_items[..=last].iter().rev().map(ListItem::height);
             *state.offset_mut() = state.offset().max(first_shown(heights, inner.height));
         }
@@ -376,13 +439,16 @@ impl LuaCardComponent {
             .style(body)
             .highlight_style(highlight_style);
         win.frame().render_stateful_widget(list, inner, &mut state);
+        let offset = page.first + state.offset();
+        self.list_offset.set(offset);
 
-        // Scrollbar driven by ratatui's own scroll bookkeeping.
         // Approximate: rail length = inner.height (one row per
         // item is the simple case; multi-line items shrink the
         // ratio but the indicator still tells the right story).
-        let viewport_items = total.min(inner.height as usize) as u16;
-        win.scrollbar(outer, total as u16, state.offset() as u16, viewport_items);
+        let total = u16::try_from(page.count).unwrap_or(u16::MAX);
+        let viewport_items = total.min(inner.height);
+        let offset = u16::try_from(offset).unwrap_or(u16::MAX);
+        win.scrollbar(outer, total, offset, viewport_items);
     }
 
     fn build_key_table(&self, event: KeyEvent) -> mlua::Result<Table> {
@@ -467,21 +533,22 @@ impl Component for LuaCardComponent {
         let content = self
             .content
             .take()
-            .unwrap_or_else(|| self.ask_content(inner.width));
+            .unwrap_or_else(|| self.ask_content(inner.width, inner.height));
         match content {
-            Content::List(items) => self.render_list(win, area, inner, &items),
+            Content::List(page) => self.render_list(win, area, inner, &page),
             Content::Text(lines) => self.render_paragraph(win, area, inner, &lines),
         }
     }
 
-    fn measure(&self, width: u16) -> Option<u16> {
+    fn measure(&self, width: u16, height: u16) -> Option<u16> {
         if !self.has_render && !self.has_items {
             return None;
         }
         let inner = width.saturating_sub(2);
-        let content = self.ask_content(inner);
+        let content = self.ask_content(inner, height.saturating_sub(2));
         let lines: usize = match &content {
-            Content::List(items) => items.iter().flatten().map(|l| wrapped(l, inner)).sum(),
+            Content::List(page) if page.first > 0 => usize::MAX,
+            Content::List(page) => page.items.iter().flatten().map(|l| wrapped(l, inner)).sum(),
             Content::Text(lines) => lines.iter().map(|l| wrapped(l, inner)).sum(),
         };
         self.content.replace(Some(content));
@@ -886,7 +953,7 @@ mod tests {
             ("indented", format!(r#""  {japanese}""#)),
         ];
         for (place, width) in [("left", 40), ("center", 60)] {
-            for field in ["items", "render"] {
+            for field in ["items", "render", "paged"] {
                 for (case, lines) in &contents {
                     let card = make(
                         &format!(
@@ -897,11 +964,20 @@ mod tests {
                                  end
                                  return out
                                end
-                               return {{ name = "demo", place = "{place}", {field} = lines }}"#
+                               local paged = {{
+                                   count = function() return #lines() end,
+                                   items = function(_, first, n)
+                                       return {{ table.unpack(lines(), first, first + n - 1) }}
+                                   end,
+                               }}
+                               local spec = paged
+                               if "{field}" ~= "paged" then spec = {{ {field} = lines }} end
+                               spec.name, spec.place = "demo", "{place}"
+                               return spec"#
                         ),
                         "demo",
                     );
-                    let measured = card.measure(width).expect("a window");
+                    let measured = card.measure(width, 100).expect("a window");
                     let mut compositor = ttymap_tui::compositor::Compositor::new();
                     compositor.push(Box::new(card));
                     let rows = painted(&compositor);
@@ -921,7 +997,7 @@ mod tests {
     #[test]
     fn measure_of_a_card_without_content_is_none() {
         let c = make(r#"return { name = "marker" }"#, "marker");
-        assert_eq!(c.measure(40), None);
+        assert_eq!(c.measure(40, 100), None);
     }
 
     #[test]
@@ -933,7 +1009,7 @@ mod tests {
             }"#,
             "demo",
         );
-        assert_eq!(c.measure(40), Some(4));
+        assert_eq!(c.measure(40, 100), Some(4));
     }
 
     #[test]
@@ -983,26 +1059,48 @@ mod tests {
         }
     }
 
+    /// A list of `count` items `<1>`, `<2>`, … that tells the host its
+    /// `count` when `paged`, and logs each `items` call in `asked`.
+    fn numbered(count: usize, paged: bool) -> String {
+        format!(
+            r#"asked = {{}}
+               return {{
+                   place = "center",
+                   count = {paged} and function() return {count} end or nil,
+                   items = function(_, first, n)
+                       first, n = first or 1, n or {count}
+                       asked[#asked + 1] = {{ first, n }}
+                       local out = {{}}
+                       for i = first, first + n - 1 do
+                           out[#out + 1] = {{ {{ text = "<" .. i .. ">" }} }}
+                       end
+                       return out
+                   end,
+                   selected = function() return selected, last end,
+               }}"#
+        )
+    }
+
     /// Items shown by a list of thirty in a window of nine rows, as the
     /// selection goes through `selections`: `(selected, last)`.
     fn visible(selections: &[(usize, usize)]) -> Vec<(usize, usize)> {
+        let unpaged = shown(&numbered(30, false), 30, selections).0;
+        let paged = shown(&numbered(30, true), 30, selections).0;
+        assert_eq!(unpaged, paged, "paged");
+        unpaged
+    }
+
+    /// Two item indices: first and last, or first and how many.
+    type Range = (usize, usize);
+
+    /// First and last of the `count` items of `spec` shown in a window
+    /// of nine rows as the selection goes through `selections`, and the
+    /// `(first, n)` of each `items` call.
+    fn shown(spec: &str, count: usize, selections: &[Range]) -> (Vec<Range>, Vec<Range>) {
         use ratatui::{Terminal, backend::TestBackend};
         use ttymap_tui::theme::{DARK, ThemeId, UiTheme};
         let lua = mlua::Lua::new();
-        let spec: Table = lua
-            .load(
-                r#"return {
-                    place = "center",
-                    items = function()
-                        local out = {}
-                        for i = 1, 30 do out[i] = { { text = "<" .. i .. ">" } } end
-                        return out
-                    end,
-                    selected = function() return selected, last end,
-                }"#,
-            )
-            .eval()
-            .expect("spec");
+        let spec: Table = lua.load(spec).eval().expect("spec");
         let card = LuaCardComponent::from_spec(lua.clone(), spec, "demo").expect("from_spec");
         let mut compositor = ttymap_tui::compositor::Compositor::new();
         compositor.push(Box::new(card));
@@ -1012,7 +1110,7 @@ mod tests {
             cursor: None,
         };
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
-        selections
+        let shown = selections
             .iter()
             .map(|&(selected, last)| {
                 lua.globals().set("selected", selected).unwrap();
@@ -1033,12 +1131,15 @@ mod tests {
                     .unwrap();
                 let buf = terminal.backend().buffer();
                 let text: String = buf.content().iter().map(|c| c.symbol()).collect();
-                let shown: Vec<usize> = (1..=30)
+                let shown: Vec<usize> = (1..=count)
                     .filter(|i| text.contains(&format!("<{i}>")))
                     .collect();
                 (shown[0], *shown.last().unwrap())
             })
-            .collect()
+            .collect();
+        let asked = lua.globals().get::<Vec<Vec<usize>>>("asked").unwrap();
+        let asked = asked.iter().map(|call| (call[0], call[1])).collect();
+        (shown, asked)
     }
 
     #[test]
@@ -1047,6 +1148,82 @@ mod tests {
         assert_eq!(visible(&[(8, 30)]), [(8, 16)], "the selected one stays");
         assert_eq!(visible(&[(20, 20), (14, 16)]), [(12, 20), (12, 20)]);
         assert_eq!(visible(&[(1, 99)]), [(1, 9)], "there is no such item");
+    }
+
+    #[test]
+    fn a_paged_list_is_asked_only_for_rows_that_fit() {
+        let (shown, asked) = shown(
+            &numbered(10_000, true),
+            10_000,
+            &[
+                (1, 1),
+                (2, 2),
+                (10_000, 10_000),
+                (5_000, 5_000),
+                (4_990, 4_990),
+            ],
+        );
+        assert_eq!(
+            shown,
+            [
+                (1, 9),
+                (1, 9),
+                (9_992, 10_000),
+                (5_000, 5_008),
+                (4_990, 4_998)
+            ]
+        );
+        let rows = 12 - 2;
+        assert!(asked.iter().all(|&(_, n)| n <= rows), "{asked:?}");
+        assert_eq!(asked[2].0 + asked[2].1 - 1, 10_000, "{asked:?}");
+    }
+
+    #[test]
+    fn a_paged_list_keeps_its_scroll_while_the_selection_is_in_view() {
+        let (shown, _) = shown(
+            &numbered(100, true),
+            100,
+            &[(20, 20), (15, 15), (12, 12), (11, 11), (19, 19), (21, 21)],
+        );
+        assert_eq!(
+            shown,
+            [(12, 20), (12, 20), (12, 20), (11, 19), (11, 19), (13, 21)]
+        );
+    }
+
+    #[test]
+    fn a_paged_list_that_shrinks_under_its_scroll_shows_the_selection() {
+        let spec = numbered(100, true).replace("return 100", "return count");
+        let (shown, asked) = shown(&format!("count = 100 {spec}"), 100, &[(100, 100)]);
+        assert_eq!((shown, asked), (vec![(92, 100)], vec![(92, 9)]));
+        let lua = mlua::Lua::new();
+        let table: Table = lua.load(format!("count = 100 {spec}")).eval().unwrap();
+        let card = LuaCardComponent::from_spec(lua.clone(), table, "demo").unwrap();
+        card.list_offset.set(91);
+        lua.load("count, selected = 5, 5").exec().unwrap();
+        match card.ask_content(38, 9) {
+            Content::List(page) => assert_eq!((page.first, page.items.len()), (4, 1)),
+            Content::Text(_) => panic!("a list"),
+        }
+    }
+
+    #[test]
+    fn an_empty_paged_list_shows_render_and_asks_for_no_items() {
+        let lua = mlua::Lua::new();
+        let spec: Table = lua
+            .load(
+                r#"asked = 0
+                   return {
+                       count = function() return 0 end,
+                       items = function() asked = asked + 1 return {} end,
+                       render = function() return { "Loading..." } end,
+                   }"#,
+            )
+            .eval()
+            .expect("spec");
+        let card = LuaCardComponent::from_spec(lua.clone(), spec, "demo").expect("from_spec");
+        assert_eq!(card.measure(40, 20), Some(3));
+        assert_eq!(lua.globals().get::<i64>("asked").unwrap(), 0);
     }
 
     // ── wrap_styled_line ─────────────────────────────────────────
