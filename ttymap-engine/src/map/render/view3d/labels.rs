@@ -38,7 +38,7 @@ pub(super) fn project<'a>(
             }
             let [x, y] = place.ground(cam, label.p);
             let z = lift(si, label.p);
-            let Some((sx, sy, depth)) = cam.project(x, y, z, LABEL_FAR) else {
+            let Some((sx, sy, depth)) = cam.project(x, y, z, cam.seen(LABEL_FAR)) else {
                 continue;
             };
             if cam.on_screen(sx, sy) {

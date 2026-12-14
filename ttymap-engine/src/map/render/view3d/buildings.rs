@@ -145,7 +145,7 @@ impl View3dRenderer {
         }
 
         let [_, cy] = place.ground(cam, [b.bounds.x, b.bounds.y]);
-        let depth = cam.depth(cy, 0.0) / cam.dist;
+        let depth = cam.depth(cy, 0.0) / cam.ground_dist();
         let fade = match mid {
             Some(_) => 0.5,
             None => ((depth - FADE_FROM) / (FADE_TO - FADE_FROM)).clamp(0.0, 1.0),

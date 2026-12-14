@@ -24,14 +24,16 @@ fn road_fog(way: Way) -> f32 {
 /// out, or for the mid band's roads starts to thin out; as much farther
 /// as the near range's floor in metres stretches it.
 fn way_end(cam: &Camera, way: Way) -> f32 {
-    cam.stretch()
-        * match way {
-            Way::Path => 0.9,
-            Way::Street => 1.4,
-            Way::Tertiary => 1.8,
-            Way::Main | Way::Rail | Way::Stream | Way::River => 2.3,
-            Way::Motorway => 2.8,
-        }
+    cam.seen(
+        cam.stretch()
+            * match way {
+                Way::Path => 0.9,
+                Way::Street => 1.4,
+                Way::Tertiary => 1.8,
+                Way::Main | Way::Rail | Way::Stream | Way::River => 2.3,
+                Way::Motorway => 2.8,
+            },
+    )
 }
 
 /// The roads the mid band carries on past their end in the near tiles,

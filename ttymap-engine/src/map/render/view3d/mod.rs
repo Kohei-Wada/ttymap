@@ -233,8 +233,24 @@ impl View3dRenderer {
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
         let (width, height) = (renderer.width(), renderer.height());
-        let z = tile_zoom(vp.zoom, width);
+        let mut z = tile_zoom(vp.zoom, width);
         let mut cam = Camera::new(vp, view, width, height, z);
+        let mut zoom = vp.zoom;
+        if let Some(source) = terrain.as_mut() {
+            let center = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+            let grid = geo::tile_grid_size(z);
+            if let Some(p) = terrain::pivot((center.x, center.y), |tx, ty| {
+                (0..grid).contains(&ty).then_some(())?;
+                self.grid(&TileKey::new(z, tx.rem_euclid(grid), ty), source)
+            }) {
+                self.pivot = p;
+            }
+            if let Some(alt) = view.alt {
+                cam.stand_over(alt as f32 - self.pivot);
+                zoom = cam.ground_zoom(vp.zoom);
+                z = tile_zoom(zoom, width);
+            }
+        }
         let center = geo::ll2tile(vp.center.lon, vp.center.lat, z);
         let at = Anchor {
             cx: center.x,
@@ -254,7 +270,7 @@ impl View3dRenderer {
         let haze = self.draw_terrain(&mut cam, &bands, &colors, palette);
         self.draw_ground(&cam, &bands, &colors, haze, palette);
         let fog = haze.map(|(_, fog, _)| fog);
-        self.draw_roads(&cam, &bands, vp.zoom, &colors, fog, palette.sky);
+        self.draw_roads(&cam, &bands, zoom, &colors, fog, palette.sky);
         self.draw_buildings(&cam, &bands, &colors, fog, palette.sky);
         for e in &self.edges {
             self.layers.edge(e);
@@ -276,7 +292,7 @@ impl View3dRenderer {
         let mut placed = Vec::new();
         if renderer.labels_visible() {
             let z = |i: usize, p: [f32; 2]| bands.lift(i).map_or(0.0, |g| g.lift(p));
-            let labels = labels::project(&cam, &bands.scenes, vp.zoom, &z);
+            let labels = labels::project(&cam, &bands.scenes, zoom, &z);
             placed = labels::place(&labels, &at, &mut cells, cols, rows, colors.bg);
         }
         for mark in &overlays.marks {
@@ -299,8 +315,8 @@ impl View3dRenderer {
 
     /// The tiles in sight of `cam` around `at`, band by band, with their
     /// scenes, grids and land cover, and the relief under them. With
-    /// `terrain`, sets the pivot and how high the ground may stand; the
-    /// near range ends sooner when too many tiles are in sight.
+    /// `terrain`, sets how high the ground may stand; the near range
+    /// ends sooner when too many tiles are in sight.
     fn gather(
         &mut self,
         at: Anchor,
@@ -315,12 +331,6 @@ impl View3dRenderer {
         let mut lift = 0.0;
         let mut pivot = self.pivot;
         if let Some(source) = terrain.as_mut() {
-            if let Some(p) = terrain::pivot((at.cx, at.cy), |tx, ty| {
-                (0..grid).contains(&ty).then_some(())?;
-                self.grid(&TileKey::new(z, tx.rem_euclid(grid), ty), source)
-            }) {
-                self.pivot = p;
-            }
             pivot = alt.map_or(self.pivot, |a| a as f32);
             let ground = self.pivot - pivot;
             (cam.zlo, cam.zhi) = (ground - RELIEF_REACH, ground + RELIEF_REACH);
@@ -347,7 +357,7 @@ impl View3dRenderer {
             terrain.is_some().then_some(HORIZON_M),
         );
         if let Some(seam) = tiles.seam {
-            cam.near_end = cam.near_end.min((seam / cam.dist).max(MIN_SEAM));
+            cam.near_end = cam.near_end.min((seam / cam.dist).max(cam.seen(MIN_SEAM)));
             cam.haze = cam.haze.min(cam.near_end);
         }
         let (near, tiles, mids) = (tiles.near, tiles.far, tiles.mid);
@@ -361,6 +371,7 @@ impl View3dRenderer {
         }
         let mut relief = Relief::new(renderer.width(), renderer.height(), cam.near_end, pivot);
         relief.lift = lift;
+        relief.rise = cam.rise;
         let mut far = Vec::new();
         if let Some(source) = terrain.as_mut() {
             let mut asked = Vec::new();
@@ -534,7 +545,7 @@ impl View3dRenderer {
             .map(|(s, _)| s.ways.len())
             .sum::<usize>() as f32
             / bands.scenes.len().max(1) as f32;
-        let quiet = terrain::quiet(hi - lo, cam.dist, ways);
+        let quiet = terrain::quiet(hi - lo, cam.ground_dist(), ways);
         log::debug!(
             "terrain: relief {:.0} m, camera {:.0} m, ways/tile {ways:.0}, quiet {quiet:.2}",
             hi - lo,
