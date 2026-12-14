@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::Config;
 use crate::map::Viewport;
 use crate::map::render::frame::MapFrame;
+use crate::map::render::objects::ObjectOp;
 use crate::map::render::overlay::Overlays;
 use crate::theme::ThemeId;
 
@@ -63,10 +64,12 @@ pub enum EngineCommand {
     /// Render a fresh frame at the supplied viewport. `overlays` is
     /// the per-frame batch of Lua-pushed polylines drained by the
     /// App after each `ui::draw`. The App owns the camera; the engine
-    /// renders exactly the viewport it is handed.
+    /// renders exactly the viewport it is handed. `objects` is what
+    /// changed in the objects the engine keeps between draws.
     Draw {
         viewport: Viewport,
         overlays: Overlays,
+        objects: Vec<ObjectOp>,
     },
     /// Cooperative shutdown. The child exits at once, abandoning any
     /// in-flight frame. EOF on stdin is treated the same way.
@@ -298,8 +301,12 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
             EngineCommand::SetLayerVisible { layer, visible } => {
                 map.set_layer_visible(&layer, visible);
             }
-            EngineCommand::Draw { viewport, overlays } => {
-                map.request_draw(viewport, overlays);
+            EngineCommand::Draw {
+                viewport,
+                overlays,
+                objects,
+            } => {
+                map.request_draw(viewport, overlays, objects);
             }
             EngineCommand::Shutdown => break,
         }
@@ -315,6 +322,7 @@ mod tests {
     use super::*;
     use crate::geo::LonLat;
     use crate::map::View3d;
+    use crate::map::render::objects::{Model, Pose};
     use crate::map::render::overlay::{UserMark, UserPolyline};
 
     /// Encode `value`, decode it back, hand the decoded value to
@@ -443,8 +451,43 @@ mod tests {
                 pitch: 35.0,
             }),
         };
-        roundtrip(&EngineCommand::Draw { viewport, overlays }, |d| match d {
-            EngineCommand::Draw { viewport, overlays } => {
+        let pose = Pose {
+            at: LonLat {
+                lon: 138.7,
+                lat: 35.4,
+            },
+            alt: 4000.0,
+            sea: true,
+            heading: 90.0,
+            pitch: 5.0,
+            roll: -20.0,
+        };
+        let objects = vec![
+            ObjectOp::Clear,
+            ObjectOp::Put {
+                id: 7,
+                model: Model {
+                    pose,
+                    segments: std::sync::Arc::from([[0.0, -20.0, 2.0, 0.0, 19.0, 2.0]]),
+                    scale: 2.0,
+                    color: 9,
+                },
+            },
+            ObjectOp::Pose { id: 7, pose },
+            ObjectOp::Remove { id: 7 },
+        ];
+        let cmd = EngineCommand::Draw {
+            viewport,
+            overlays,
+            objects: objects.clone(),
+        };
+        roundtrip(&cmd, |d| match d {
+            EngineCommand::Draw {
+                viewport,
+                overlays,
+                objects: got,
+            } => {
+                assert_eq!(got, objects);
                 assert_eq!(viewport.zoom, 6.5);
                 assert_eq!(viewport.center.lon, 13.4);
                 assert_eq!(

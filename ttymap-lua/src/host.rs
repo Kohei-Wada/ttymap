@@ -128,4 +128,6 @@ pub struct LuaHostHandles {
     pub view: Arc<Mutex<ViewMirror>>,
     /// Handlers Lua registered with `ttymap.api.ctl.handle`.
     pub ctl: std::rc::Rc<crate::api::ctl::CtlHandlers>,
+    /// What `ttymap.map:add_model` placed. Same Rc held by `HostMap`.
+    pub objects: std::rc::Rc<std::cell::RefCell<crate::objects::Objects>>,
 }

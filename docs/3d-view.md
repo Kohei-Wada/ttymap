@@ -64,6 +64,9 @@ boundary.
   plugin can tell from `map:camera().mode == "3d"`. The scale bar shows
   the scale at the pivot, the screen's center (`map:meters_per_cell()`;
   it changes with depth). Windows and notifications are unchanged.
+- **Models**: `ttymap.map:add_model` places a wireframe once, which every
+  3D frame draws until it is removed, hidden behind nearer terrain and
+  buildings ([lua-architecture.md](lua-architecture.md#models)).
 - **Screen and ground**: `map:project(lon, lat, { alt = … })` gives the
   cell a point at `alt` draws at, and `map:cursor()` /
   `map:unproject(col, row)` the ground under a cell, with the camera and

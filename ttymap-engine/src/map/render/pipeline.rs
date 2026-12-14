@@ -8,6 +8,7 @@ use std::sync::Arc;
 use rstar::AABB;
 
 use super::frame::MapFrame;
+use super::objects::{ObjectOp, Objects};
 use super::renderer::{LayerData, Renderer, TileData};
 use super::view::{VisibleTile, misses, visible_tiles};
 use super::view3d::View3dRenderer;
@@ -21,6 +22,8 @@ pub struct RenderPipeline {
     tile_cache: TileCache,
     renderer: Renderer,
     view3d: View3dRenderer,
+    /// Objects drawn in every 3D frame until removed.
+    objects: Objects,
     /// The tile generation the 3D scenes were built from; `None` while flat.
     scenes_from: Option<u64>,
     /// What the last frame needed and did not have.
@@ -77,9 +80,14 @@ impl RenderPipeline {
             tile_cache,
             renderer,
             view3d: View3dRenderer::new(),
+            objects: Objects::default(),
             scenes_from: None,
             gaps: Gaps::default(),
         }
+    }
+
+    pub fn apply_objects(&mut self, ops: Vec<ObjectOp>) {
+        self.objects.apply(ops);
     }
 
     /// Process a `Viewport` into a `MapFrame`.
@@ -117,6 +125,7 @@ impl RenderPipeline {
                 view,
                 &self.renderer,
                 overlays,
+                &self.objects,
                 |key, now, f| {
                     let mut cache = cache.borrow_mut();
                     let t = if now {
@@ -719,6 +728,70 @@ mod tests {
         let b = pipeline.render(&vp, &raised).expect("frame").to_ansi();
         assert!(a.contains("38;5;201m"));
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn kept_objects_draw_in_3d_until_removed_and_not_on_the_flat_map() {
+        use crate::map::render::objects::{Model, ObjectOp, Pose};
+
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let (tx, rx) = mpsc::channel();
+        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+            .unwrap();
+        pipeline.poll_tiles();
+        let tilted = shinjuku(Some(View3d {
+            heading: 0.0,
+            pitch: 40.0,
+        }));
+        let frame = |pipeline: &mut RenderPipeline, vp: &Viewport| {
+            pipeline
+                .render(vp, &Default::default())
+                .expect("frame")
+                .to_ansi()
+        };
+        let none = frame(&mut pipeline, &tilted);
+        let flat = frame(&mut pipeline, &shinjuku(None));
+        let pose = Pose {
+            at: tilted.center,
+            alt: 60.0,
+            sea: false,
+            heading: 30.0,
+            pitch: 0.0,
+            roll: 0.0,
+        };
+        pipeline.apply_objects(vec![ObjectOp::Put {
+            id: 1,
+            model: Model {
+                pose,
+                segments: Arc::from([[-40.0, 0.0, 0.0, 40.0, 0.0, 0.0]]),
+                scale: 1.0,
+                color: 201,
+            },
+        }]);
+        let one = frame(&mut pipeline, &tilted);
+        assert!(one.contains("38;5;201m"));
+        assert_eq!(frame(&mut pipeline, &shinjuku(None)), flat);
+
+        pipeline.apply_objects(vec![ObjectOp::Pose {
+            id: 1,
+            pose: Pose {
+                heading: 120.0,
+                ..pose
+            },
+        }]);
+        let turned = frame(&mut pipeline, &tilted);
+        assert!(turned.contains("38;5;201m"));
+        assert_ne!(turned, one);
+
+        pipeline.apply_objects(vec![ObjectOp::Remove { id: 1 }]);
+        assert_eq!(frame(&mut pipeline, &tilted), none);
     }
 
     /// Facing north after whole turns draws the golden frame. A half

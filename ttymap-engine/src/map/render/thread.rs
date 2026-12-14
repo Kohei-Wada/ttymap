@@ -16,14 +16,17 @@ use crossbeam_channel as cb;
 use log::{error, info, trace};
 
 use super::frame::MapFrame;
+use super::objects::ObjectOp;
 use super::pipeline::RenderPipeline;
 use crate::map::Viewport;
 use crate::map::styler::Styler;
 
 pub enum RenderTask {
+    /// Apply `objects` to the kept objects, then draw `viewport`.
     Draw {
         viewport: Viewport,
         overlays: crate::map::render::overlay::Overlays,
+        objects: Vec<ObjectOp>,
     },
     Resize {
         width: usize,
@@ -68,8 +71,16 @@ impl RenderClient {
         &self,
         viewport: Viewport,
         overlays: crate::map::render::overlay::Overlays,
+        objects: Vec<ObjectOp>,
     ) {
-        self.send(RenderTask::Draw { viewport, overlays }, "draw");
+        self.send(
+            RenderTask::Draw {
+                viewport,
+                overlays,
+                objects,
+            },
+            "draw",
+        );
     }
 
     pub fn request_resize(&self, width: usize, height: usize) {
@@ -212,7 +223,16 @@ enum TaskOutcome {
 
 fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
     match task {
-        RenderTask::Draw { viewport, overlays } => TaskOutcome::Draw { viewport, overlays },
+        // The objects apply now, so a draw dropped for a later one
+        // still leaves its changes.
+        RenderTask::Draw {
+            viewport,
+            overlays,
+            objects,
+        } => {
+            pipeline.apply_objects(objects);
+            TaskOutcome::Draw { viewport, overlays }
+        }
         RenderTask::Resize { width, height } => {
             pipeline.resize(width, height);
             TaskOutcome::Continue

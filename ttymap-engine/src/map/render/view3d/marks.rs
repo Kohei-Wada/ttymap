@@ -1,13 +1,15 @@
 //! Plugin points, labels and lines, projected through the camera and
-//! drawn in front of everything else.
+//! drawn in front of everything else, and the objects' models, hidden
+//! behind nearer terrain and buildings.
 
 use unicode_width::UnicodeWidthChar;
 
-use super::camera::{Anchor, Camera, NEAR};
+use super::camera::{Anchor, Camera, NEAR, clip};
 use super::layers::Layers;
 use super::lens::Relief;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapCell;
+use crate::map::render::objects::Model;
 use crate::map::render::overlay::{UserMark, UserPolyline};
 
 /// Ground length of the pieces a line is cut into, in camera distances,
@@ -16,6 +18,8 @@ const PIECE: f32 = 0.05;
 const MAX_PIECES: usize = 64;
 /// How far past the sides of the screen a line is kept before it is cut.
 const SIDE_SLACK: f32 = 1.05;
+/// Below this size on screen, in dots, a model shows as one dot.
+const MODEL_MIN_DOTS: f32 = 3.0;
 
 /// Where world coordinates land around the map center.
 pub(super) struct Ground<'a> {
@@ -94,6 +98,61 @@ impl Ground<'_> {
                 layers.mark_line(from, to, color);
             }
             last = here;
+        }
+    }
+
+    /// Draw a model's segments, turned and placed. A model too small to
+    /// show its shape draws as one dot where it stands.
+    pub(super) fn model(&self, m: &Model, layers: &mut Layers) {
+        let p = &m.pose;
+        let Some([east, north]) = self.at.place(p.at, None) else {
+            return;
+        };
+        let (east, north) = (east as f32, north as f32);
+        let up = if p.sea {
+            p.alt - self.relief.pivot
+        } else {
+            p.alt + self.height(east, north)
+        };
+        let [h, pt, r] = [p.heading, p.pitch, p.roll].map(f32::to_radians);
+        let (sh, ch, sp, cp, sr, cr) = (h.sin(), h.cos(), pt.sin(), pt.cos(), r.sin(), r.cos());
+        let world = |x: f32, y: f32, z: f32| {
+            let (x, y, z) = (x * m.scale, y * m.scale, z * m.scale);
+            let (x, z) = (x * cr + z * sr, -x * sr + z * cr);
+            let (y, z) = (y * cp - z * sp, y * sp + z * cp);
+            let (e, n) = (x * ch + y * sh, -x * sh + y * ch);
+            let [tx, ty] = self.cam.turn(east + e, north + n);
+            [tx, ty, up + z]
+        };
+        let mut span = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        let mut lines = Vec::with_capacity(m.segments.len());
+        for s in m.segments.iter() {
+            let Some((a, b)) = clip(self.cam, world(s[0], s[1], s[2]), world(s[3], s[4], s[5]))
+            else {
+                continue;
+            };
+            for d in [a, b] {
+                span = (
+                    span.0.min(d.0),
+                    span.1.max(d.0),
+                    span.2.min(d.1),
+                    span.3.max(d.1),
+                );
+            }
+            lines.push((a, b));
+        }
+        if lines.is_empty() {
+            return;
+        }
+        if (span.1 - span.0).max(span.3 - span.2) < MODEL_MIN_DOTS {
+            let o = world(0.0, 0.0, 0.0);
+            if let Some((a, _)) = clip(self.cam, o, o) {
+                layers.model_line(a, a, m.color);
+            }
+            return;
+        }
+        for (a, b) in lines {
+            layers.model_line(a, b, m.color);
         }
     }
 
@@ -233,6 +292,73 @@ mod tests {
         };
         with_ground(|g| g.line(&line, &mut layers));
         layers.cells(0).iter().filter(|c| c.fg == 201).count()
+    }
+
+    fn model(at: LonLat, alt: f32, heading: f32, scale: f32) -> Model {
+        use crate::map::render::objects::Pose;
+        Model {
+            pose: Pose {
+                at,
+                alt,
+                sea: false,
+                heading,
+                pitch: 0.0,
+                roll: 0.0,
+            },
+            // An arrow 40 m long pointing ahead, 20 m across.
+            segments: std::sync::Arc::from([
+                [0.0, -20.0, 0.0, 0.0, 20.0, 0.0],
+                [-10.0, 10.0, 0.0, 0.0, 20.0, 0.0],
+                [10.0, 10.0, 0.0, 0.0, 20.0, 0.0],
+            ]),
+            scale,
+            color: 201,
+        }
+    }
+
+    /// The dots a model colors.
+    fn model_dots(m: &Model) -> Vec<(usize, usize)> {
+        let mut layers = Layers::default();
+        layers.reset(W, H);
+        with_ground(|g| g.model(m, &mut layers));
+        let cells = layers.cells(0);
+        let mut out: Vec<_> = cells
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.fg == 201)
+            .map(|(i, _)| (i % COLS, i / COLS))
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_model_turns_scales_and_shrinks_to_a_dot() {
+        let ahead = model_dots(&model(CENTER, 50.0, 0.0, 1.0));
+        let across = model_dots(&model(CENTER, 50.0, 90.0, 1.0));
+        let cols = |d: &[(usize, usize)]| {
+            d.iter().map(|c| c.0).max().unwrap() - d.iter().map(|c| c.0).min().unwrap()
+        };
+        assert!(!ahead.is_empty());
+        assert!(
+            cols(&across) > cols(&ahead),
+            "turned east it spans more columns: {} vs {}",
+            cols(&across),
+            cols(&ahead)
+        );
+        let big = model_dots(&model(CENTER, 50.0, 90.0, 4.0));
+        assert!(cols(&big) > 2 * cols(&across));
+        assert_eq!(
+            model_dots(&model(CENTER, 50.0, 0.0, 0.01)).len(),
+            1,
+            "a model a few centimetres long is one cell"
+        );
+    }
+
+    #[test]
+    fn a_model_behind_the_camera_draws_nothing() {
+        let behind = with_ground(|g| -2.0 * g.cam.dist / g.cam.cos_p);
+        assert!(model_dots(&model(north(f64::from(behind)), 0.0, 0.0, 1.0)).is_empty());
     }
 
     #[test]

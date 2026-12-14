@@ -612,6 +612,19 @@ impl Layers {
         self.over = over;
     }
 
+    /// A model's line, hidden behind nearer terrain and faces.
+    pub(super) fn model_line(&mut self, a: Dot, b: Dot, color: u8) {
+        let mut over = std::mem::take(&mut self.over);
+        let w = self.w;
+        self.walk((a.0, a.1), (b.0, b.1), |i, t| {
+            let near = dot_depth(w, a, b, i, t);
+            if near >= self.ground[i].max(self.near[i]) * (1.0 - SLACK) {
+                over[i] = color;
+            }
+        });
+        self.over = over;
+    }
+
     /// Lines, and the faces' dither under them, as braille cells.
     pub(super) fn cells(&self, bg: u8) -> Vec<MapCell> {
         let (cols, rows) = (self.w / 2, self.h / 4);

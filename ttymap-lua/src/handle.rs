@@ -21,8 +21,10 @@ use crate::host::ViewMirror;
 use crate::host::{LuaHostHandles, LuaHostShared};
 use crate::tick::TickRegistry;
 use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_engine::map::render::objects::ObjectOp;
 use ttymap_tui::compositor::Compositor;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
+use ttymap_tui::theme::UiTheme;
 
 /// Runtime-held part of the Lua subsystem (built by
 /// [`crate::build_subsystem`]).
@@ -155,6 +157,30 @@ impl LuaHandle {
             .ok_or("lua: no Lua runtime")?
             .ctl
             .eval(code)
+    }
+
+    /// Whether objects changed since the last [`Self::take_object_ops`].
+    pub fn objects_unsent(&self) -> bool {
+        self.host_handles
+            .iter()
+            .any(|h| h.objects.borrow().has_unsent())
+    }
+
+    /// What changed in the objects since the last call, for the next
+    /// draw, colors resolved in `theme`.
+    pub fn take_object_ops(&self, theme: &UiTheme) -> Vec<ObjectOp> {
+        self.host_handles
+            .iter()
+            .flat_map(|h| h.objects.borrow_mut().take_ops(theme))
+            .collect()
+    }
+
+    /// Send every object again with the next draw: the engine restarted
+    /// or the theme changed.
+    pub fn resend_objects(&self) {
+        for h in &self.host_handles {
+            h.objects.borrow_mut().resend();
+        }
     }
 
     /// Refresh the view mirror `ttymap.map:camera()` reads from.

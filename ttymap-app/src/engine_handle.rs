@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 use ttymap_engine::Config as EngineConfig;
 use ttymap_engine::ipc::{EngineCommand, EngineEvent, read_message, write_message};
 use ttymap_engine::map::Viewport;
+use ttymap_engine::map::render::objects::ObjectOp;
 use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_engine::theme::ThemeId;
 
@@ -254,8 +255,12 @@ impl EngineHandle {
         });
     }
 
-    pub fn request_redraw(&self, viewport: Viewport, overlays: Overlays) {
-        self.send(EngineCommand::Draw { viewport, overlays });
+    pub fn request_redraw(&self, viewport: Viewport, overlays: Overlays, objects: Vec<ObjectOp>) {
+        self.send(EngineCommand::Draw {
+            viewport,
+            overlays,
+            objects,
+        });
     }
 
     fn send(&self, cmd: EngineCommand) {

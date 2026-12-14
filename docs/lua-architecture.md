@@ -155,7 +155,7 @@ userdatas:
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
 | `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
-| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
+| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
@@ -435,6 +435,46 @@ too, on the flat map as in 3D; pitch only in 3D (clamped to `10..78`),
 and the flat map ignores it. A `mode` change eases in or out of 3D like
 the `3` key, toward the given heading and pitch. To animate, use `ttymap.animation.fly_to`.
 
+### Models
+
+`ttymap.map:add_model{...}` places a wireframe in the world once; the
+3D view draws it in every frame until it is removed, with nothing sent
+again per frame. It returns a handle: `handle:set{...}` moves it,
+`handle:remove()` drops it (idempotent; `set` on a removed handle does
+nothing).
+
+```lua
+local plane = ttymap.map:add_model{
+  segments = { { 0, -20, 2, 0, 19, 2 }, { -17, -7, 2, 17, -7, 2 } },
+  scale = 1, color = "accent",
+  lon = 138.73, lat = 35.36, alt = 4500, sea = true,
+  heading = 90, pitch = 0, roll = 0,
+}
+plane:set{ lon = 138.74, heading = 95 }
+plane:remove()
+```
+
+| Field | Meaning |
+|-------|---------|
+| `segments` | required; `{ x1, y1, z1, x2, y2, z2 }` lines in the model's own frame: x right, y ahead, z up, origin where it stands |
+| `scale` | metres per model unit, default 1 |
+| `color` | a color as `map:point` takes it, default `"accent"`; names follow the theme |
+| `lon`, `lat` | required on `add_model`; where the origin stands |
+| `alt` | metres above the ground, or above the sea with `sea = true`; default 0 |
+| `heading`, `pitch`, `roll` | degrees: clockwise from north, nose up, right wing down; default 0 |
+
+`set` takes the pose fields (`lon`, `lat`, `alt`, `sea`, `heading`,
+`pitch`, `roll`); omitted ones keep their value. Segments, scale and
+color are fixed: remove the model and add another to change them. An
+unknown field or a non-number is an error.
+
+Models draw only in 3D, hidden behind nearer terrain and buildings and
+under plugin lines and marks. One a few dots across draws as one dot
+where it stands. Changes ride the next redraw, throttled like overlays
+(`ttymap.opt.runtime.overlay_redraw_ms`); a camera move redraws at once
+and carries every change made before it, so a model moved in the same
+tick as the camera shows in the same frame.
+
 ## Single shared Lua state
 
 ttymap runs **one** Lua VM for the whole subsystem (Neovim-style).
@@ -529,12 +569,18 @@ through the compositor and the dispatch entry point.
 Overlays` (`ttymap-tui/src/overlay.rs`) is borrowed by the per-frame
 `MapApi`, plugins push during `on_tick`, App drains the sink
 immediately after `ui::draw` into the next
-`RenderTask::Draw { viewport, overlays }`. Render thread paints
+`RenderTask::Draw { viewport, overlays, objects }`. Render thread paints
 overlays in a third pass after symbols (subpixel granularity preserved
 via OR-merge into existing braille cells). Over a 3D frame `point` and
 `label` go into the same sink as marks, and the 3D view draws lines and
 marks last (`view3d/marks.rs`). The render thread keeps the last
 overlays for redraws that bring none (a tile arriving, a theme change).
+
+Models from `ttymap.map:add_model` are not resent: the Lua host keeps
+them (`ttymap-lua/src/objects.rs`) and every `Draw` carries only what
+changed since the last (`objects`: put, pose, remove). The engine keeps
+them in `RenderPipeline` (`render/objects.rs`) and draws them into each
+3D frame. An engine restart or a theme change sends all of them again.
 
 ## Live host-state read-back
 
