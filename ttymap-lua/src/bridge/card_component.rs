@@ -1090,14 +1090,13 @@ mod tests {
         unpaged
     }
 
+    /// Two item indices: first and last, or first and how many.
+    type Range = (usize, usize);
+
     /// First and last of the `count` items of `spec` shown in a window
     /// of nine rows as the selection goes through `selections`, and the
     /// `(first, n)` of each `items` call.
-    fn shown(
-        spec: &str,
-        count: usize,
-        selections: &[(usize, usize)],
-    ) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+    fn shown(spec: &str, count: usize, selections: &[Range]) -> (Vec<Range>, Vec<Range>) {
         use ratatui::{Terminal, backend::TestBackend};
         use ttymap_tui::theme::{DARK, ThemeId, UiTheme};
         let lua = mlua::Lua::new();
