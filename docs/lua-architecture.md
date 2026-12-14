@@ -904,7 +904,7 @@ here.
 | Module                  | Surface                                                        |
 | ----------------------- | -------------------------------------------------------------- |
 | `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string    |
-| `ttymap.geo`            | `.haversine_m` / `.bearing_label` / `.antipode` — great-circle math helpers |
+| `ttymap.geo`            | `.haversine_m` / `.bearing_label` — great-circle math helpers |
 | `ttymap.window`         | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`  |
 | `ttymap.animation`      | `.fly_to(target, opts?)` — timed camera animation; `target` is shaped like `ttymap.map:camera()` |
 | `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
