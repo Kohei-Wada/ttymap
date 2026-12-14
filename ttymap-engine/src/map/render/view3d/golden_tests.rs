@@ -103,7 +103,11 @@ fn frame_among(
         heading: 0.0,
         view3d: None,
     };
-    let view = View3d { heading, pitch };
+    let view = View3d {
+        heading,
+        pitch,
+        alt: None,
+    };
     let frame = View3dRenderer::new().draw(
         &vp,
         view,
@@ -374,7 +378,11 @@ fn small_canvases_draw_without_panicking() {
                     view3d: None,
                 };
                 for (heading, pitch) in [(0.0, 12.0), (137.0, 35.0), (0.0, 80.0), (137.0, 90.0)] {
-                    let view = View3d { heading, pitch };
+                    let view = View3d {
+                        heading,
+                        pitch,
+                        alt: None,
+                    };
                     let frame = view3d.draw(
                         &vp,
                         view,
@@ -598,6 +606,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
         View3d {
             heading: 0.0,
             pitch: 15.0,
+            alt: None,
         },
         &renderer,
         &Overlays::default(),
@@ -732,6 +741,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                 View3d {
                     heading: 30.0,
                     pitch,
+                    alt: None,
                 },
                 &renderer,
                 &Default::default(),
@@ -1005,6 +1015,7 @@ fn the_ground_the_floor_adds_to_the_near_range_is_dotted_as_far_ground() {
     let view = View3d {
         heading: 0.0,
         pitch,
+        alt: None,
     };
     let cam = Camera::new(&vp, view, width, height, tile_zoom(zoom, width));
     assert!(cam.haze < cam.near_end);

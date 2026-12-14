@@ -879,6 +879,7 @@ mod tests {
         let view = View3d {
             heading: 40.0,
             pitch: 20.0,
+            alt: None,
         };
         frame.view3d = Some(view);
         let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
@@ -1012,7 +1013,11 @@ mod tests {
             ttymap_engine::map::render::view3d::Relief::new(200, 120, 3.0, 0.0),
         ));
         for (heading, pitch) in [(0.0, 35.0), (75.0, 14.0), (210.0, 60.0)] {
-            frame.view3d = Some(View3d { heading, pitch });
+            frame.view3d = Some(View3d {
+                heading,
+                pitch,
+                alt: None,
+            });
             let mut sink = Overlays::default();
             let api = MapApi::new(&mut buf, area, &frame, &theme, Some((3, 2)), &mut sink);
             assert_eq!(api.cursor_cell(), None, "left of the map");
@@ -1048,6 +1053,7 @@ mod tests {
         frame.view3d = Some(View3d {
             heading: 0.0,
             pitch: 35.0,
+            alt: None,
         });
         let mut sink = Overlays::default();
         let center = LonLat { lon: 0.0, lat: 0.0 };

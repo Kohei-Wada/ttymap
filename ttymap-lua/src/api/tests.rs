@@ -174,6 +174,7 @@ fn host_map_camera_reads_the_mirrored_view() {
         view.viewport.view3d = Some(View3d {
             heading: -30.0,
             pitch: 35.0,
+            alt: None,
         });
     }
     // Easing out of 3D: still drawn tilted, but the mode is already 2d.
@@ -201,6 +202,7 @@ fn host_map_set_camera_pushes_one_set_camera() {
             heading: None,
             pitch: Some(90.0),
             view3d: Some(true),
+            ..CameraChange::default()
         }
     );
     lua.load("ttymap.map:set_camera{ heading = 90 }")
@@ -216,6 +218,32 @@ fn host_map_set_camera_pushes_one_set_camera() {
 }
 
 #[test]
+fn host_map_set_camera_takes_the_pivot_height_and_distance() {
+    let (lua, _handles, ops) = install_for_test();
+    lua.load("ttymap.map:set_camera{ alt = 1200, distance = 150 }")
+        .exec()
+        .expect("exec");
+    assert_eq!(
+        drain_camera_change(&ops),
+        CameraChange {
+            alt: Some(Some(1200.0)),
+            distance: Some(150.0),
+            ..CameraChange::default()
+        }
+    );
+    lua.load("ttymap.map:set_camera{ alt = false }")
+        .exec()
+        .expect("exec");
+    assert_eq!(
+        drain_camera_change(&ops),
+        CameraChange {
+            alt: Some(None),
+            ..CameraChange::default()
+        }
+    );
+}
+
+#[test]
 fn host_map_set_camera_rejects_typos_and_bad_values() {
     let (lua, _handles, ops) = install_for_test();
     for bad in [
@@ -223,6 +251,8 @@ fn host_map_set_camera_rejects_typos_and_bad_values() {
         "{ zoom = 'far' }",
         "{ zoom = 0/0 }",
         "{ mode = '4d' }",
+        "{ distance = 0 }",
+        "{ alt = true }",
     ] {
         let err = lua
             .load(format!("ttymap.map:set_camera{bad}"))
@@ -1224,7 +1254,7 @@ fn plugin_stats_charge_windows_ctl_handlers_and_models_to_their_plugin() {
             _ => {}
         }
     }
-    component.expect("window pushed").measure(30);
+    component.expect("window pushed").measure(30, 20);
     let fly = fly.expect("flight");
     handles
         .drivers

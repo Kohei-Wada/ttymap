@@ -16,6 +16,7 @@ return {
         "quake",
         "satellite",
         "terminator",
+        "tps",
         "traceroute",
         "wiki",
     },

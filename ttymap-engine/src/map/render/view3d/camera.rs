@@ -3,11 +3,10 @@
 use super::fog::Bend;
 use super::scene::Bounds;
 use crate::geo::{self, LonLat};
-use crate::map::camera::{LOW_DIST, stand_back};
+use crate::map::camera::{FOV_DEG, LOW_DIST, stand_back};
 use crate::map::tile::TileKey;
 use crate::map::{View3d, Viewport};
 
-const FOV_DEG: f64 = 45.0;
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
 pub(super) const NEAR_BUILDING: f32 = 0.15;
@@ -581,7 +580,20 @@ mod tests {
     fn camera(lat: f64, zoom: f64, heading: f64, pitch: f64) -> (Camera, u32) {
         let vp = viewport(lat, zoom);
         let z = tile_zoom(zoom, W);
-        (Camera::new(&vp, View3d { heading, pitch }, W, H, z), z)
+        (
+            Camera::new(
+                &vp,
+                View3d {
+                    heading,
+                    pitch,
+                    alt: None,
+                },
+                W,
+                H,
+                z,
+            ),
+            z,
+        )
     }
 
     fn project(cam: &Camera, east: f32, north: f32) -> (f32, f32) {
@@ -590,12 +602,30 @@ mod tests {
     }
 
     #[test]
+    fn zoom_for_distance_stands_the_camera_that_far() {
+        for pitch in [12.0, 35.0, 60.0, 90.0] {
+            for (lat, metres) in [(35.69, 120.0), (60.0, 15.0), (-33.9, 4000.0)] {
+                let zoom = crate::map::camera::zoom_for_distance(lat, metres, W, pitch);
+                let (cam, _) = camera(lat, zoom, 0.0, pitch);
+                assert!(
+                    (f64::from(cam.dist) / metres - 1.0).abs() < 1e-4,
+                    "{pitch} {lat}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn meters_per_cell_is_the_ground_scale_at_the_pivot() {
         for heading in [0.0, 37.0, 200.0] {
             for pitch in [12.0, 35.0, 60.0, 90.0] {
                 for (lat, zoom) in [(35.69, 15.3), (60.0, 9.0), (-33.9, 17.7)] {
                     let (cam, _) = camera(lat, zoom, heading, pitch);
-                    let view = Some(View3d { heading, pitch });
+                    let view = Some(View3d {
+                        heading,
+                        pitch,
+                        alt: None,
+                    });
                     let expected = crate::map::camera::meters_per_cell(lat, zoom, view);
                     let d = 10.0;
                     let (x0, _) = cam.screen(0.0, 0.0, 0.0, cam.depth(0.0, 0.0));
@@ -668,6 +698,7 @@ mod tests {
         let view = View3d {
             heading: 0.0,
             pitch: 35.0,
+            alt: None,
         };
         let cam = Camera::new(&vp, view, w, h, tile_zoom(zoom, w));
         let [x, y] = cam.turn(0.0, 1000.0);
@@ -920,7 +951,17 @@ mod tests {
                 for (heading, pitch) in [(0.0, 12.0), (180.0, 12.0), (45.0, 35.0), (0.0, 90.0)] {
                     let vp = viewport(lat, zoom);
                     let z = tile_zoom(zoom, W);
-                    let cam = Camera::new(&vp, View3d { heading, pitch }, W, H, z);
+                    let cam = Camera::new(
+                        &vp,
+                        View3d {
+                            heading,
+                            pitch,
+                            alt: None,
+                        },
+                        W,
+                        H,
+                        z,
+                    );
                     let grid = geo::tile_grid_size(z);
                     let tiles = near(&cam, &vp, z);
                     let at = format!("zoom {zoom} lat {lat} heading {heading} pitch {pitch}");
@@ -945,6 +986,7 @@ mod tests {
             let view = View3d {
                 heading: 0.0,
                 pitch: 35.0,
+                alt: None,
             };
             let cam = Camera::new(&vp, view, W, H, z);
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
@@ -1008,6 +1050,7 @@ mod tests {
         let view = View3d {
             heading: 20.0,
             pitch: 12.0,
+            alt: None,
         };
         let cam = Camera::new(&vp, view, w, h, z);
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
@@ -1148,7 +1191,17 @@ mod tests {
                     ..viewport(35.69, 14.6)
                 };
                 let z = tile_zoom(vp.zoom, w);
-                let cam = Camera::new(&vp, View3d { heading, pitch }, w, h, z);
+                let cam = Camera::new(
+                    &vp,
+                    View3d {
+                        heading,
+                        pitch,
+                        alt: None,
+                    },
+                    w,
+                    h,
+                    z,
+                );
                 let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
                 let tm = tile_meters(&vp, z);
                 let tiles = sight(&cam, c.x, c.y, z, tm, Some(150_000.0));

@@ -26,8 +26,8 @@ local w = nil       -- window handle while open; nil while closed
 local tick_handle = nil  -- on_tick subscription while open; nil while closed
 local markers = nil -- kept marker set while open; nil while closed
 
--- Empty-state placeholder. Used by the bridge when `items()`
--- below returns an empty list (= no fetch result yet).
+-- Empty-state placeholder. Used by the bridge while `count()`
+-- below is 0 (= no fetch result yet).
 local function build_lines()
     return {
         { { text = "Loading...",          style = "muted" } },
@@ -35,11 +35,11 @@ local function build_lines()
     }
 end
 
-local function build_items()
+-- Only the rows the window shows: the list can hold thousands.
+local function build_items(_, first, n)
     local items = {}
-    for _, a in ipairs(state.aircraft) do
-        -- Each aircraft is a 1-line item.
-        table.insert(items, { display.fmt(a) })
+    for i = first, first + n - 1 do
+        items[#items + 1] = { display.fmt(state.aircraft[i]) }
     end
     return items
 end
@@ -211,6 +211,7 @@ local function open()
             { key = "q / Esc", label = "close" },
         },
         render   = build_lines,
+        count    = function() return #state.aircraft end,
         items    = build_items,
         selected = function() return state.selected end,
         handle_key = function(key)

@@ -449,7 +449,16 @@ mod tests {
     };
 
     fn lens(heading: f64, pitch: f64, zoom: f64, relief: Relief) -> Lens {
-        Lens::new(CENTER, zoom, View3d { heading, pitch }, Arc::new(relief))
+        Lens::new(
+            CENTER,
+            zoom,
+            View3d {
+                heading,
+                pitch,
+                alt: None,
+            },
+            Arc::new(relief),
+        )
     }
 
     fn flat() -> Relief {
@@ -537,6 +546,7 @@ mod tests {
         let view = View3d {
             heading: 30.0,
             pitch: 20.0,
+            alt: None,
         };
         let mut relief = flat();
         relief.lift = 400.0;
@@ -686,7 +696,11 @@ mod tests {
     /// A lens on terrain from `height`, with near and far tiles chosen
     /// as a frame draws them, out to the horizon.
     fn far_lens(heading: f64, pitch: f64, zoom: f64, height: &dyn Fn(f64, f64) -> f32) -> Lens {
-        let view = View3d { heading, pitch };
+        let view = View3d {
+            heading,
+            pitch,
+            alt: None,
+        };
         let probe = lens(heading, pitch, zoom, flat());
         let mut cam = probe.cam;
         let Anchor { cx, cy, z, tile_m } = probe.at;
@@ -821,6 +835,7 @@ mod tests {
             View3d {
                 heading: 30.0,
                 pitch: 15.0,
+                alt: None,
             },
             Arc::new(r),
         );
@@ -850,6 +865,7 @@ mod tests {
             View3d {
                 heading: 90.0,
                 pitch: 40.0,
+                alt: None,
             },
             Arc::new(flat()),
         );

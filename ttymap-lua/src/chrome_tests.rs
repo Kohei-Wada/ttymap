@@ -86,6 +86,7 @@ fn tilted(heading: f64) -> Option<View3d> {
     Some(View3d {
         heading,
         pitch: 35.0,
+        alt: None,
     })
 }
 

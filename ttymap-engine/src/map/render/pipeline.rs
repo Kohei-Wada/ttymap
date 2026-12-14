@@ -532,6 +532,7 @@ mod tests {
         let tilted = shinjuku(Some(View3d {
             heading: 30.0,
             pitch: 40.0,
+            alt: None,
         }));
         let feed = |pipeline: &mut RenderPipeline| {
             tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
@@ -564,6 +565,7 @@ mod tests {
         let tilted = shinjuku(Some(View3d {
             heading: 30.0,
             pitch: 40.0,
+            alt: None,
         }));
         for vp in [shinjuku(None), tilted] {
             let (tx, rx) = mpsc::channel();
@@ -610,6 +612,7 @@ mod tests {
         let tilted = shinjuku(Some(View3d {
             heading: 30.0,
             pitch: 40.0,
+            alt: None,
         }));
 
         let frame = pipeline.render(&tilted, &Default::default()).unwrap();
@@ -639,6 +642,7 @@ mod tests {
         let tilted = shinjuku(Some(View3d {
             heading: 30.0,
             pitch: 40.0,
+            alt: None,
         }));
         for vp in [shinjuku(None), tilted] {
             let (tx, rx) = mpsc::channel();
@@ -749,6 +753,7 @@ mod tests {
         let tilted = shinjuku(Some(View3d {
             heading: 0.0,
             pitch: 40.0,
+            alt: None,
         }));
         let frame = |pipeline: &mut RenderPipeline, vp: &Viewport| {
             pipeline
@@ -935,6 +940,7 @@ mod tests {
         let tilted = shinjuku(Some(View3d {
             heading: 30.0,
             pitch: 80.0,
+            alt: None,
         }));
         pipeline.render(&tilted, &Default::default());
         tx.send((TileKey::new(12, 3637, 1612), decode::decode(&bytes)))

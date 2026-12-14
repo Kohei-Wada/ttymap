@@ -62,7 +62,7 @@ impl Axes {
     fn of_change(change: &CameraChange) -> Self {
         Axes {
             center: change.center.is_some(),
-            zoom: change.zoom.is_some(),
+            zoom: change.zoom.is_some() || change.distance.is_some(),
             heading: change.heading.is_some(),
             pitch: change.pitch.is_some() || change.view3d.is_some(),
         }
@@ -389,6 +389,15 @@ impl MapState {
         if let Some(z) = change.zoom {
             self.zoom = z.clamp(self.min_zoom, self.max_zoom);
         }
+        if let (Some(m), Some(view)) = (change.distance, self.orbit.view())
+            && m > 0.0
+        {
+            let z = super::camera::zoom_for_distance(self.center.lat, m, self.width, view.pitch);
+            self.zoom = z.clamp(
+                self.min_zoom,
+                super::camera::MAX_DISTANCE_ZOOM.max(self.max_zoom),
+            );
+        }
         (self.center, self.zoom) != before
     }
 
@@ -421,7 +430,7 @@ impl MapState {
             zoom: Some(at.zoom),
             heading: at.heading,
             pitch: at.pitch,
-            view3d: None,
+            ..CameraChange::default()
         });
         if arrived {
             self.owner = Owner::User;
@@ -661,6 +670,31 @@ mod tests {
     }
 
     #[test]
+    fn a_distance_zooms_past_the_maps_range_and_alt_lasts_until_3d_ends() {
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        map.step(1.0);
+        map.process_action(&MapAction::SetCamera(CameraChange {
+            distance: Some(30.0),
+            alt: Some(Some(1500.0)),
+            ..CameraChange::default()
+        }));
+        assert!(map.zoom > map.max_zoom, "{}", map.zoom);
+        let view = map.view3d().expect("3d");
+        assert_eq!(view.alt, Some(1500.0));
+        let back =
+            super::super::camera::zoom_for_distance(map.center.lat, 30.0, map.width, view.pitch);
+        assert!((map.zoom - back).abs() < 1e-9);
+        map.process_action(&MapAction::SetCamera(CameraChange {
+            distance: Some(1e-6),
+            ..CameraChange::default()
+        }));
+        assert_eq!(map.zoom, super::super::camera::MAX_DISTANCE_ZOOM);
+        map.process_action(&MapAction::Toggle3d);
+        assert_eq!(map.view3d().map(|v| v.alt), Some(None));
+    }
+
+    #[test]
     fn set_camera_heading_and_pitch_apply_at_once_in_3d() {
         let mut map = default_core();
         let aim = MapAction::SetCamera(CameraChange {
@@ -786,7 +820,8 @@ mod tests {
             view(&map),
             View3d {
                 heading: 0.0,
-                pitch: 90.0
+                pitch: 90.0,
+                alt: None
             }
         );
         assert!(map.easing());
@@ -994,7 +1029,8 @@ mod tests {
             view(&map),
             View3d {
                 heading: 40.0,
-                pitch: 35.0
+                pitch: 35.0,
+                alt: None
             }
         );
         map.process_action(&MapAction::Toggle3d);
@@ -1039,7 +1075,8 @@ mod tests {
             view(&map),
             View3d {
                 heading: 200.0,
-                pitch: 90.0
+                pitch: 90.0,
+                alt: None
             }
         );
         map.step(1.0);
@@ -1289,7 +1326,8 @@ mod tests {
             view(&map),
             View3d {
                 heading: 95.0,
-                pitch: 50.0
+                pitch: 50.0,
+                alt: None
             }
         );
     }
