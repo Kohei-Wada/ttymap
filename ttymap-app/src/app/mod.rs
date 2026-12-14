@@ -531,7 +531,7 @@ impl App {
             viewport,
             mode_3d: self.map_state.mode_3d(),
         });
-        let overlays = self.overlay.drain();
+        let overlays = self.overlay.mark_sent();
         self.map.request_redraw(viewport, overlays);
         self.paint_pacer.frame_requested(Instant::now());
     }
@@ -580,17 +580,12 @@ fn engine_error_notify(msg: String) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ttymap_engine::ipc::EngineCommand;
 
-    #[test]
-    fn a_key_after_a_paint_is_not_undone_by_a_tick_camera_move() {
+    fn app_with(plugin: &str, engine: EngineHandle) -> App {
         super::ui::tests::use_test_runtime();
-        let drift = r#"ttymap.api.frame.on_tick(function()
-            local cam = ttymap.map:camera()
-            ttymap.map:jump(cam.lon + 1, cam.lat)
-        end)"#;
         let (lua, config, _, keymap) =
-            ttymap_lua::build_subsystem(Config::default(), Some(drift)).expect("build");
-        let (tx, _rx) = std::sync::mpsc::channel();
+            ttymap_lua::build_subsystem(Config::default(), Some(plugin)).expect("build");
         let map_state = MapState::new(
             ttymap_engine::map::state::MapStateOptions {
                 initial_lon: 0.0,
@@ -607,7 +602,7 @@ mod tests {
             keymap,
             ThemeId::Dark,
             map_state,
-            EngineHandle::detached(tx),
+            engine,
             Vec::new(),
             lua,
         );
@@ -624,8 +619,22 @@ mod tests {
             zoom: 3.0,
             ..MapFrame::new(cells, 80, 24)
         }));
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        app
+    }
+
+    fn terminal() -> ratatui::Terminal<ratatui::backend::TestBackend> {
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap()
+    }
+
+    #[test]
+    fn a_key_after_a_paint_is_not_undone_by_a_tick_camera_move() {
+        let drift = r#"ttymap.api.frame.on_tick(function()
+            local cam = ttymap.map:camera()
+            ttymap.map:jump(cam.lon + 1, cam.lat)
+        end)"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = app_with(drift, EngineHandle::detached(tx));
+        let mut terminal = terminal();
 
         app.paint(&mut terminal).unwrap();
         let painted = app.map_state.center().lon;
@@ -638,6 +647,40 @@ mod tests {
             "pan from {painted} to {panned} was lost: {}",
             app.map_state.center().lon
         );
+    }
+
+    #[test]
+    fn a_tick_camera_move_keeps_the_overlays_drawn_in_that_tick() {
+        let drift = r#"ttymap.api.frame.on_tick(function(map)
+            map:polyline({ { 0, 0 }, { 10, 10 } }, "muted")
+            local cam = ttymap.map:camera()
+            ttymap.map:jump(cam.lon + 1, cam.lat)
+        end)"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with(drift, engine);
+        let mut terminal = terminal();
+
+        for paint in 0..3 {
+            app.paint(&mut terminal).unwrap();
+            let draws: Vec<_> = commands
+                .try_iter()
+                .filter_map(|c| match c {
+                    EngineCommand::Draw { overlays, .. } => Some(overlays.lines.len()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(draws, [1], "paint {paint}: lines in each Draw");
+        }
+        app.dispatch(UserCommand::Map(ttymap_engine::map::MapAction::PanLeft));
+        let draws: Vec<_> = commands
+            .try_iter()
+            .filter_map(|c| match c {
+                EngineCommand::Draw { overlays, .. } => Some(overlays.lines.len()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(draws, [1], "a pan between paints keeps the lines");
     }
 
     #[test]

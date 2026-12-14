@@ -158,6 +158,17 @@ impl EngineHandle {
         }
     }
 
+    /// A handle with no child whose commands land in the returned receiver.
+    #[cfg(test)]
+    pub(crate) fn capturing(
+        event_tx: mpsc::Sender<AppEvent>,
+    ) -> (Self, mpsc::Receiver<EngineCommand>) {
+        let (tx, rx) = mpsc::channel();
+        let mut handle = Self::detached(event_tx);
+        handle.command_tx = Some(tx);
+        (handle, rx)
+    }
+
     /// Recycle the engine subprocess: tear down the current child and
     /// its IPC threads, then spawn a fresh one at the supplied canvas
     /// size (`width` / `height` are Braille pixels, `theme` the active
