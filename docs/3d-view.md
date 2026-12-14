@@ -163,9 +163,11 @@ shipped:
   5.4 km, 23) → 1, Hakone z14 (1100 m, 5.3 km, 30) → 1, Kobe z14 (800 m,
   5.3 km, 130) → 0.15, San Francisco z14 (270 m, 5.1 km, 355) and Shinjuku z14
   (70 m, 5.2 km, 364) → 0; Fuji, the Matterhorn and the Grand Canyon → 1.
-- **Far terrain.** Past the near tiles the ground goes on to a horizon 150 km
-  from the camera, terrain only: roads, buildings and labels keep their range
-  and tile cap. A quadtree splits a tile while it is nearer than three of its
+- **Far terrain.** Past the near tiles the ground goes on to the sea's
+  horizon at the eye's height (below), and at least 150 km from the
+  camera for the mountains beyond it, terrain only: roads, buildings and
+  labels keep their range and tile cap. A quadtree splits a tile while it
+  is nearer than three of its
   widths or holds a near tile, so far tiles get coarser with distance (one
   zoom less each time the distance doubles, at most 8 below the near tiles,
   none below z3) and each draws at about the same size; at most 96 a frame,
@@ -203,14 +205,31 @@ shipped:
     (as in Godot) was tried first and barely showed before the far shore.
   - *Horizon*: the sea's horizon lies `sqrt(2·R·h)` away, `h` the camera's
     height over the sea and `R` the earth's radius bent by refraction, as for
-    far terrain (k = 0.13), capped at the far terrain's 150 km; it ends the
-    fog. The top of the ground in each column, where it is past 60% of that
-    distance, gets a line colored by the water or land there, and one sparse
+    far terrain (k = 0.13); it ends the fog. The top of the ground in each
+    column, where it is past 60% of that distance, gets a line colored by
+    the water or land there, and one sparse
     row of `sky` dots above it. A two-band sky gradient was tried and read as
     a second stripe, so it was cut to one.
   - Distant buildings are not drawn as impostors from low-zoom tiles: those
     carry no building heights. The mid band draws the tall ones from z14
     tiles a little past the near ones.
+  - *Out to the horizon* (#523). The far terrain stopped at 150 km, short
+    of the sea's horizon from an eye over about 1.5 km. At pitch 78 and
+    zoom 11 the ground's top lay 2–9 dots below the horizon (Kanto, the
+    sea off Chiba, the Alps), and at zoom 10 no far terrain was drawn at
+    all. It now reaches the sea's horizon from the eye's height (505 km
+    from 17 km up at zoom 10): in those views and at zoom 12–13 the top
+    of the ground lies within a cell of the horizon in every column.
+    Below about 1.5 km nothing changes. Measured on thor (release,
+    200x60, turning at pitch 78, mean ms, two runs, main → this): Kanto
+    z11 10.4 / 9.5 → 12.1 / 10.6, Alps z11 8.8 / 6.3 → 7.7 / 7.5,
+    Kanto z12.5 9.8 / 7.9 → 8.6 / 8.4, Fuji z13 9.8 / 6.1 → 6.4 / 6.4.
+    A still view fetches up to 6 more DEM tiles and 15 more vector tiles
+    cold (Kanto z10: 28 / 29 → 31 / 44); Kanto z12.5 none, Fuji z13 2
+    DEM tiles.
+  - The rows above the horizon stay empty: that is the sky. In the tps
+    chase view over Shinjuku at 500 m the horizon lies on row 14 of 60,
+    and the ground reaches it.
   - With terrain off none of this is drawn, like far terrain.
   - Measured on thor (release, 200x60, turning at pitch 78, mean / p95 ms,
     main → this): New York z15.9 7.6 / 10.6 → 8.3 / 12.5, Kobe z15
@@ -400,8 +419,9 @@ views with one API (#494); the policy (what counts as a hit) stays in Lua.
 - **Cost**, measured on thor (release, 200x60, terrain on): screen to
   ground 2–6 µs a call over the near ground, as before; over the far
   terrain or the sky low over it up to 19 µs (the ray crosses up to
-  150 km), and 6 µs for sky the ray climbs into. Ground to screen under
-  0.1 µs. The far grids add up to 96 × 2.2 KB to a frame over the
+  150 km in those views), and 6 µs for sky the ray climbs into. Ground
+  to screen under 0.1 µs. The far grids add up to 96 × 2.2 KB to a frame
+  over the
   engine pipe: from Kawaguchiko toward Fuji (zoom 14) 216 → 369 KB,
   encode plus decode 0.15 → 0.27–0.30 ms; Tokyo at zoom 17, 85 → 284 KB,
   0.12 → 0.28–0.30 ms. The app hands the frame on by reference.

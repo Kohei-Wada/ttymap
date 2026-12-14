@@ -1,6 +1,7 @@
 //! A perspective camera circling the map center, and which tiles it sees.
 
-use super::fog::Bend;
+use super::HORIZON_M;
+use super::fog::{self, Bend};
 use super::scene::Bounds;
 use crate::geo::{self, LonLat};
 use crate::map::camera::{FOV_DEG, LOW_DIST, stand_back};
@@ -206,6 +207,13 @@ impl Camera {
         self.near_end *= self.dist / dist;
         self.haze *= self.dist / dist;
         (self.dist, self.sin_p, self.cos_p) = (dist, up / dist, back / dist);
+    }
+
+    /// How far the far terrain reaches, in metres, with the ground
+    /// `pivot` metres over the sea at the map center: to the sea's
+    /// horizon from the eye's height over it.
+    pub(super) fn reach(&self, pivot: f32) -> f32 {
+        fog::horizon(pivot.max(0.0) + self.dist * self.sin_p).max(HORIZON_M)
     }
 
     /// How many times farther than its haze the near range reaches.
@@ -627,6 +635,18 @@ mod tests {
             ),
             z,
         )
+    }
+
+    #[test]
+    fn the_far_terrain_reaches_the_sea_horizon_or_its_floor() {
+        let (low, _) = camera(35.7, 16.0, 0.0, 12.0);
+        assert_eq!(low.reach(0.0), HORIZON_M);
+        let (high, _) = camera(35.7, 10.0, 0.0, 12.0);
+        let sea = fog::horizon(high.dist * high.sin_p);
+        assert!(sea > 2.0 * HORIZON_M, "{sea}");
+        assert_eq!(high.reach(0.0), sea);
+        assert_eq!(high.reach(-50.0), sea, "under the sea: from sea level");
+        assert!(high.reach(2000.0) > sea, "a high pivot sees farther");
     }
 
     fn project(cam: &Camera, east: f32, north: f32) -> (f32, f32) {
