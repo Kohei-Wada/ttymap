@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::HORIZON_M;
 use super::camera::{Anchor, Camera, NEAR, tile_meters, tile_zoom};
 use super::marks::Ground;
 use super::terrain::TileGround;
@@ -376,6 +375,7 @@ impl Lens {
             p[2] - self.relief.height(&self.at, east, north)
         };
         let (near, far) = (cam.dist * NEAR, cam.dist * cam.near_end);
+        let reach = cam.reach(self.relief.pivot);
         if near >= far || above(near) <= 0.0 {
             return None;
         }
@@ -402,7 +402,7 @@ impl Lens {
                 };
                 let steps = std::iter::successors(Some(from), |d| Some(d * (1.0 + FAR_STEP)))
                     .skip(1)
-                    .take_while(|&d| d <= HORIZON_M);
+                    .take_while(|&d| d <= reach);
                 cross(from, steps, past)
             })?;
         let p = at(hit);
@@ -443,6 +443,7 @@ fn cross(from: f32, steps: impl Iterator<Item = f32>, above: impl Fn(f32) -> f32
 
 #[cfg(test)]
 mod tests {
+    use super::super::HORIZON_M;
     use super::*;
 
     const W: usize = 400;
@@ -724,7 +725,7 @@ mod tests {
             z,
         )
         .near_end;
-        let tiles = super::super::camera::sight(&cam, cx, cy, z, tile_m, Some(HORIZON_M));
+        let tiles = super::super::camera::sight(&cam, cx, cy, z, tile_m, Some(cam.reach(300.0)));
         if let Some(seam) = tiles.seam {
             cam.near_end = cam.near_end.min((seam / cam.dist).max(1.5));
         }
@@ -792,6 +793,27 @@ mod tests {
             }
         }
         assert!(sky > 0);
+    }
+
+    #[test]
+    fn a_high_eye_finds_the_ground_out_to_the_sea_horizon() {
+        let l = far_lens(0.0, 12.0, 10.0, &|_, _| 300.0);
+        let eye = 300.0 + l.cam.dist * l.cam.sin_p;
+        let sea = super::super::fog::horizon(eye);
+        assert!(sea > 2.0 * HORIZON_M, "{eye} m: {sea} m");
+        assert_eq!(l.cam.reach(300.0), sea);
+        let x = l.cam.w / 2.0;
+        let top = (0..l.cam.h as usize)
+            .map(|y| y as f32 + 0.5)
+            .find_map(|y| l.ground(x, y))
+            .expect("ground below the horizon");
+        let [east, north] = l.at.place(top, None).expect("placed").map(|m| m as f32);
+        let [_, ahead] = l.cam.turn(east, north);
+        let d = ahead + l.cam.dist * l.cam.cos_p;
+        assert!(
+            d > HORIZON_M && (d - sea).abs() < 0.2 * sea,
+            "{d} m, sea {sea} m"
+        );
     }
 
     #[test]
