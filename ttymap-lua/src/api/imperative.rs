@@ -25,7 +25,7 @@
 //!   whole-fan-out tick cost.
 //! - `ttymap.api.frame.now() -> number` — monotonic seconds, for
 //!   timing that must not depend on the tick rate.
-//! - `ttymap.api.ctl.handle(method, fn(params, reply))` — answer the
+//! - `ttymap.api.ctl.handle(method, spec, fn(params, reply))` — answer the
 //!   control socket's requests for `method` (see [`super::ctl`]).
 //!
 //! The activation surfaces (`register_palette_command` /

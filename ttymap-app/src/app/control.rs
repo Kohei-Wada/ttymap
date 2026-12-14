@@ -1,10 +1,14 @@
 //! The App's answers to control-socket requests (`--listen`).
 //!
-//! Built in: `state`, `command`, `wait`, `screen`, `lua`. Any other
-//! method goes to the Lua handler registered under its name
-//! (`ttymap.api.ctl.handle`), which is where camera moves live.
+//! Every request is first held to its method's params
+//! (`LuaHandle::ctl_check`). Built in: `state`, `command`, `wait`,
+//! `screen`, `lua`, `methods`. Any other method goes to the Lua handler
+//! registered under its name (`ttymap.api.ctl.handle`), which is where
+//! camera moves live. A request with `wait: true` (for a method that
+//! takes it) is answered once its handler has replied and the view has
+//! settled, as `wait` would answer, with the handler's other fields.
 
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -27,6 +31,14 @@ struct Wait {
     quiet: Duration,
     deadline: Instant,
     reply: Sender<ControlReply>,
+    /// The handler's result whose fields the answer adds to the state.
+    result: Value,
+}
+
+/// A `wait: true` request whose handler has not replied yet.
+struct Settle {
+    handler: Receiver<ControlReply>,
+    reply: Sender<ControlReply>,
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +48,7 @@ enum Format {
 }
 
 pub(super) struct Pending {
+    settles: Vec<Settle>,
     waits: Vec<Wait>,
     screens: Vec<(Format, Sender<ControlReply>)>,
     last_frame: Instant,
@@ -44,6 +57,7 @@ pub(super) struct Pending {
 impl Default for Pending {
     fn default() -> Self {
         Self {
+            settles: Vec::new(),
             waits: Vec::new(),
             screens: Vec::new(),
             last_frame: Instant::now(),
@@ -123,18 +137,32 @@ impl App {
             params,
             reply,
         } = req;
+        let params = match self.lua.ctl_check(&method, params) {
+            Ok(params) => params,
+            Err(e) => {
+                let _ = reply.send(Err(e));
+                return;
+            }
+        };
+        let reply = if params.get("wait") == Some(&Value::Bool(true)) {
+            let (tx, handler) = mpsc::channel();
+            self.control.settles.push(Settle { handler, reply });
+            tx
+        } else {
+            reply
+        };
         let answer = match method.as_str() {
+            "methods" => Ok(self.lua.ctl_methods()),
             "state" => Ok(self.control_state()),
             "command" => serde_json::from_value::<UserCommand>(params)
                 .map(|cmd| {
                     self.dispatch(cmd);
                     Value::Bool(true)
                 })
-                .map_err(|e| format!("command: {e}")),
-            "lua" => match params.get("code").and_then(Value::as_str) {
-                Some(code) => self.lua.ctl_eval(code),
-                None => Err("lua: params.code must be a string".into()),
-            },
+                .map_err(|e| e.to_string()),
+            "lua" => self
+                .lua
+                .ctl_eval(params["code"].as_str().unwrap_or_default()),
             "wait" => {
                 let ms = |key, default| params.get(key).and_then(Value::as_u64).unwrap_or(default);
                 self.control.waits.push(Wait {
@@ -142,19 +170,14 @@ impl App {
                     deadline: Instant::now()
                         + Duration::from_millis(ms("timeout_ms", WAIT_TIMEOUT_MS)),
                     reply,
+                    result: Value::Null,
                 });
                 return;
             }
             "screen" => {
                 let format = match params.get("format").and_then(Value::as_str) {
-                    None | Some("text") => Format::Text,
                     Some("png") => Format::Png,
-                    Some(other) => {
-                        let _ = reply.send(Err(format!(
-                            "screen: format {other:?} is not \"text\" or \"png\""
-                        )));
-                        return;
-                    }
+                    _ => Format::Text,
                 };
                 self.control.screens.push((format, reply));
                 return;
@@ -176,10 +199,29 @@ impl App {
     /// and that frame missed no tiles, or no frame has come for the
     /// wait's quiet time.
     pub(super) fn answer_waits(&mut self) {
+        let now = Instant::now();
+        for settle in std::mem::take(&mut self.control.settles) {
+            match settle.handler.try_recv() {
+                Ok(Ok(result)) => self.control.waits.push(Wait {
+                    quiet: Duration::from_millis(QUIET_MS),
+                    deadline: now + Duration::from_millis(WAIT_TIMEOUT_MS),
+                    reply: settle.reply,
+                    result,
+                }),
+                Ok(Err(e)) => {
+                    let _ = settle.reply.send(Err(e));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    let _ = settle.reply.send(Err(
+                        "the handler dropped the request without replying".into(),
+                    ));
+                }
+                Err(TryRecvError::Empty) => self.control.settles.push(settle),
+            }
+        }
         if self.control.waits.is_empty() {
             return;
         }
-        let now = Instant::now();
         let drawn = self.drawn_current_view();
         let easing = self.map_state.easing();
         let missing = self.map_frame.as_ref().map_or(0, |f| f.missing);
@@ -187,7 +229,13 @@ impl App {
         let waits = std::mem::take(&mut self.control.waits);
         for wait in waits {
             if drawn && !easing && (missing == 0 || quiet_for >= wait.quiet) {
-                let _ = wait.reply.send(Ok(self.control_state()));
+                let mut state = self.control_state();
+                if let (Value::Object(state), Value::Object(result)) = (&mut state, wait.result) {
+                    for (k, v) in result {
+                        state.entry(k).or_insert(v);
+                    }
+                }
+                let _ = wait.reply.send(Ok(state));
             } else if now >= wait.deadline {
                 let _ = wait.reply.send(Err(format!(
                     "wait: not settled in time (easing {easing}, current view drawn {drawn}, \
@@ -247,11 +295,14 @@ mod tests {
     use crate::engine_handle::EngineHandle;
 
     const HANDLERS: &str = r#"
-        ttymap.api.ctl.handle("echo", function(params, reply) reply({ got = params.x }) end)
-        ttymap.api.ctl.handle("refuse", function(_, reply) reply(nil, "not today") end)
-        ttymap.api.ctl.handle("raise", function() error("boom") end)
-        ttymap.api.ctl.handle("later", function(_, reply) held = reply end)
-        ttymap.api.ctl.handle("drop", function() end)
+        local ctl = ttymap.api.ctl
+        ctl.handle("echo", { doc = "Echo x.", params = { x = "number?" } },
+            function(params, reply) reply({ got = params.x }) end)
+        ctl.handle("refuse", { doc = "" }, function(_, reply) reply(nil, "not today") end)
+        ctl.handle("raise", { doc = "" }, function() error("boom") end)
+        ctl.handle("later", { doc = "", params = { wait = "boolean?" } },
+            function(_, reply) held = reply end)
+        ctl.handle("drop", { doc = "", params = { wait = "boolean?" } }, function() end)
     "#;
 
     fn app() -> App {
@@ -288,6 +339,36 @@ mod tests {
         assert!(raise.unwrap_err().contains("boom"));
         let nope = ask(&mut app, "nope", json!({})).try_recv().unwrap();
         assert_eq!(nope, Err("unknown method \"nope\"".into()));
+        let bad = ask(&mut app, "echo", json!({ "x": "5" }))
+            .try_recv()
+            .unwrap();
+        assert_eq!(bad, Err("x must be a number".into()));
+        let bad = ask(&mut app, "screen", json!({ "format": 1 }))
+            .try_recv()
+            .unwrap();
+        assert_eq!(bad, Err(r#"format must be "text" or "png""#.into()));
+
+        let methods = ask(&mut app, "methods", Value::Null)
+            .try_recv()
+            .unwrap()
+            .unwrap();
+        let echo = methods
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == "echo")
+            .unwrap();
+        assert_eq!(
+            echo,
+            &json!({ "name": "echo", "doc": "Echo x.", "params": { "x": "number?" } })
+        );
+        assert!(
+            methods
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["name"] == "state")
+        );
 
         let later = ask(&mut app, "later", json!({}));
         assert!(later.try_recv().is_err());
@@ -380,6 +461,52 @@ mod tests {
     }
 
     #[test]
+    fn a_request_with_wait_answers_once_its_handler_replied_and_the_view_settled() {
+        let mut app = app();
+        set_camera(
+            &mut app,
+            CameraChange {
+                view3d: Some(true),
+                ..Default::default()
+            },
+        );
+        let answer = ask(&mut app, "later", json!({ "wait": true }));
+        app.answer_waits();
+        assert!(answer.try_recv().is_err(), "answered before the handler");
+
+        app.lua
+            .ctl_eval(r#"held({ found = "here", mode = "flight" })"#)
+            .unwrap();
+        app.answer_waits();
+        assert!(answer.try_recv().is_err(), "answered while easing");
+
+        app.map_state.step(100.0);
+        draw_current_view(&mut app);
+        app.answer_waits();
+        let state = answer.try_recv().unwrap().unwrap();
+        assert_eq!(
+            (&state["found"], &state["mode"], &state["drawn"]),
+            (&json!("here"), &json!("3d"), &json!(true))
+        );
+
+        let refused = ask(&mut app, "later", json!({ "wait": true }));
+        app.lua.ctl_eval(r#"held(nil, "no")"#).unwrap();
+        app.answer_waits();
+        assert_eq!(refused.try_recv().unwrap(), Err("no".into()));
+
+        let dropped = ask(&mut app, "drop", json!({ "wait": true }));
+        app.lua.ctl_eval("collectgarbage()").unwrap();
+        app.answer_waits();
+        assert!(
+            dropped
+                .try_recv()
+                .unwrap()
+                .unwrap_err()
+                .contains("without replying")
+        );
+    }
+
+    #[test]
     fn wait_answers_once_the_view_has_every_tile_or_has_been_quiet() {
         let mut app = app();
         let settled = ask(&mut app, "wait", json!({}));
@@ -465,8 +592,5 @@ mod tests {
             .read_info()
             .unwrap();
         assert_eq!((reader.info().width, reader.info().height), (640, 384));
-
-        let bad = ask(&mut app, "screen", json!({ "format": "ansi" }));
-        assert!(bad.try_recv().unwrap().unwrap_err().contains("\"ansi\""));
     }
 }
