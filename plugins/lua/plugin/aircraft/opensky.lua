@@ -118,16 +118,15 @@ function M.poll_auth()
     end
 end
 
--- Fetch state vectors around (lon, lat). Adds the Bearer header once a
--- token is in hand; falls back to an anonymous GET while unconfigured
--- or before the first token lands.
+-- Fetch state vectors around (lon, lat), decoded off the frame. Adds
+-- the Bearer header once a token is in hand; falls back to an
+-- anonymous GET while unconfigured or before the first token lands.
 function M.fetch_states(lon, lat)
+    local opts = { json = true }
     if configured() and auth.token then
-        return ttymap.http:fetch(M.url(lon, lat), {
-            headers = { Authorization = "Bearer " .. auth.token },
-        })
+        opts.headers = { Authorization = "Bearer " .. auth.token }
     end
-    return ttymap.http:fetch(M.url(lon, lat))
+    return ttymap.http:fetch(M.url(lon, lat), opts)
 end
 
 -- Build the display list: cap to the nearest `ttymap.aircraft.max_count`

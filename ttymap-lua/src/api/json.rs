@@ -85,6 +85,117 @@ pub(crate) fn json_to_lua(lua: &mlua::Lua, value: &serde_json::Value) -> mlua::R
     }
 }
 
+/// [`json_to_lua`] that can stop and resume, so a large document
+/// already parsed off the frame is turned into Lua tables a slice at a
+/// time instead of in one long frame (`ttymap.http:fetch` with
+/// `json = true`).
+pub(crate) struct LuaDecoder {
+    root: Option<serde_json::Value>,
+    result: Option<mlua::Table>,
+    stack: Vec<Open>,
+}
+
+enum Open {
+    Array {
+        table: mlua::Table,
+        items: std::vec::IntoIter<serde_json::Value>,
+        next: usize,
+    },
+    Object {
+        table: mlua::Table,
+        entries: serde_json::map::IntoIter,
+    },
+}
+
+impl LuaDecoder {
+    pub(crate) fn new(value: serde_json::Value) -> Self {
+        Self {
+            root: Some(value),
+            result: None,
+            stack: Vec::new(),
+        }
+    }
+
+    /// Convert until done or until `deadline` passes. `Some` carries
+    /// the finished value; `None` means call again.
+    pub(crate) fn step(
+        &mut self,
+        lua: &mlua::Lua,
+        deadline: std::time::Instant,
+    ) -> mlua::Result<Option<mlua::Value>> {
+        if let Some(root) = self.root.take() {
+            let (value, frame) = open(lua, root)?;
+            let Some(frame) = frame else {
+                return Ok(Some(value));
+            };
+            let mlua::Value::Table(table) = value else {
+                unreachable!("only a table opens a frame")
+            };
+            self.result = Some(table);
+            self.stack.push(frame);
+        }
+        let mut converted = 0u32;
+        while let Some(top) = self.stack.last_mut() {
+            converted += 1;
+            if converted.is_multiple_of(256) && std::time::Instant::now() >= deadline {
+                return Ok(None);
+            }
+            let child = match top {
+                Open::Array { table, items, next } => match items.next() {
+                    Some(item) => {
+                        *next += 1;
+                        let (value, frame) = open(lua, item)?;
+                        table.raw_set(*next, value)?;
+                        frame
+                    }
+                    None => {
+                        self.stack.pop();
+                        continue;
+                    }
+                },
+                Open::Object { table, entries } => match entries.next() {
+                    Some((key, item)) => {
+                        let (value, frame) = open(lua, item)?;
+                        table.raw_set(key, value)?;
+                        frame
+                    }
+                    None => {
+                        self.stack.pop();
+                        continue;
+                    }
+                },
+            };
+            self.stack.extend(child);
+        }
+        Ok(self.result.take().map(mlua::Value::Table))
+    }
+}
+
+/// A scalar converted whole, or an empty table and the frame that
+/// fills it.
+fn open(lua: &mlua::Lua, value: serde_json::Value) -> mlua::Result<(mlua::Value, Option<Open>)> {
+    Ok(match value {
+        serde_json::Value::Array(items) => {
+            let table = lua.create_table_with_capacity(items.len(), 0)?;
+            let frame = Open::Array {
+                table: table.clone(),
+                items: items.into_iter(),
+                next: 0,
+            };
+            (mlua::Value::Table(table), Some(frame))
+        }
+        serde_json::Value::Object(map) => {
+            let table = lua.create_table_with_capacity(0, map.len())?;
+            let frame = Open::Object {
+                table: table.clone(),
+                entries: map.into_iter(),
+            };
+            (mlua::Value::Table(table), Some(frame))
+        }
+        scalar => (json_to_lua(lua, &scalar)?, None),
+    })
+}
+
 /// Translate a `mlua::Value` into a `serde_json::Value`.
 ///
 /// Type rules (kept tight to avoid silent corruption of persisted

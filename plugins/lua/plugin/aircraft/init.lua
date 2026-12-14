@@ -89,7 +89,7 @@ local function on_tick(map)
     opensky.poll_auth()
     -- Drain any in-flight fetch.
     if state.job then
-        local body, err = state.job:try_take()
+        local payload, err = state.job:try_take()
         if err then
             state.job = nil
             if not state.failing then
@@ -97,18 +97,8 @@ local function on_tick(map)
                 ttymap.notify("aircraft: OpenSky fetch failed (" .. err
                               .. "), retrying", { level = "warn" })
             end
-        elseif body then
+        elseif payload then
             state.failing = false
-            local payload = ttymap.json:parse(body)
-            if not payload then
-                -- Short-circuit so we don't follow up the warn with
-                -- a misleading "0 in view" info popup; the existing
-                -- panel state stays untouched until a healthy fetch.
-                ttymap.notify("aircraft: OpenSky response unparseable",
-                              { level = "warn" })
-                state.job = nil
-                return
-            end
             local cam = map:camera()
             state.aircraft = opensky.limit_to_center(
                 opensky.parse(payload), cam.lon, cam.lat
