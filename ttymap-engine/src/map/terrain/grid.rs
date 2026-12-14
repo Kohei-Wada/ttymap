@@ -150,11 +150,9 @@ fn corners(
 ) -> Option<Vec<f32>> {
     let shift = (TILE / N).trailing_zeros();
     let sub = 1i64 << (zd + shift - key.z.min(zd + shift));
-    let s = f64::from(1u32 << (key.z - zd));
     // A DEM tile across, in tiles at `cz`.
     let unit = (f64::from(cz) - f64::from(zd)).exp2();
     let center = (center.0 / unit, center.1 / unit);
-    let px = TILE as f64 / s;
     let world = (1i64 << zd) * TILE as i64;
     let mut tiles: HashMap<(i64, i64), Option<Arc<DemTile>>> = HashMap::new();
     let mut pending = false;
@@ -183,6 +181,7 @@ fn corners(
     for j in 0..w {
         for i in 0..w {
             let height = if sub == 1 {
+                let px = TILE as f64 / f64::from(1u32 << (key.z - zd));
                 let gx = (f64::from(key.x) + i as f64 / N as f64) * px - 0.5;
                 let gy = (f64::from(key.y) + j as f64 / N as f64) * px - 0.5;
                 let (x0, y0) = (gx.floor(), gy.floor());
@@ -334,6 +333,16 @@ mod tests {
         for k in 0..=32 {
             let p = [k as f32 / 32.0, 0.5];
             assert!((near.at(p) - coarse.at(p)).abs() < 30.0, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn the_world_tiles_are_read_as_near_tiles() {
+        let land = dem_tile(|_, _| 100.0);
+        for z in 0..=2 {
+            let mut dem = |_: &TileKey, _: f64| Lookup::Ready(land.clone());
+            let g = grid_from(&TileKey::new(z, 0, 0), &mut dem, (0.0, 0.0), z).expect("all in");
+            assert_eq!((g.lo, g.hi), (100.0, 100.0), "z{z}");
         }
     }
 }
