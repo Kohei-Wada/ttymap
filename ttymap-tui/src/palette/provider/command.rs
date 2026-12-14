@@ -124,6 +124,8 @@ impl CommandProvider {
             kind: Kind::RestartEngine,
         });
 
+        all.sort_by_cached_key(|e| e.label.to_lowercase());
+
         let mut provider = Self {
             seed,
             all,
@@ -199,5 +201,119 @@ impl PaletteProvider for CommandProvider {
             }
             Kind::RestartEngine => PaletteAction::Run(vec![UserCommand::RestartEngine]),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compositor::PaletteEntry;
+    use std::cell::RefCell;
+
+    const CTX: Context = Context {
+        theme_id: ThemeId::Dark,
+        cursor: None,
+    };
+
+    struct FakeIndex {
+        labels: Vec<(u64, &'static str)>,
+        spawned: Rc<RefCell<Vec<u64>>>,
+    }
+
+    impl FakeIndex {
+        fn spawn_for(&self, id: u64) -> crate::compositor::SpawnComponent {
+            let spawned = self.spawned.clone();
+            Rc::new(move |_ctx: &Context| {
+                spawned.borrow_mut().push(id);
+                None
+            })
+        }
+    }
+
+    impl PaletteIndex for FakeIndex {
+        fn entries(&self) -> Vec<(u64, PaletteEntry)> {
+            self.labels
+                .iter()
+                .map(|&(id, label)| {
+                    (
+                        id,
+                        PaletteEntry {
+                            label: label.to_string(),
+                            hint: String::new(),
+                            spawn: self.spawn_for(id),
+                        },
+                    )
+                })
+                .collect()
+        }
+
+        fn entry_spawn(&self, id: u64) -> Option<crate::compositor::SpawnComponent> {
+            self.labels
+                .iter()
+                .any(|&(i, _)| i == id)
+                .then(|| self.spawn_for(id))
+        }
+    }
+
+    fn provider_with(plugins: &[(u64, &'static str)]) -> (CommandProvider, Rc<RefCell<Vec<u64>>>) {
+        let spawned = Rc::new(RefCell::new(Vec::new()));
+        let index = FakeIndex {
+            labels: plugins.to_vec(),
+            spawned: spawned.clone(),
+        };
+        let seed = Rc::new(CommandSeed::build(&KeyMap::default(), Rc::new(index)));
+        (CommandProvider::build(seed, ThemeId::Dark), spawned)
+    }
+
+    fn labels(p: &CommandProvider) -> Vec<&str> {
+        p.items().iter().map(|i| i.label.as_str()).collect()
+    }
+
+    #[test]
+    fn empty_query_lists_all_entries_alphabetically() {
+        let (p, _) = provider_with(&[(1, "bookmarks"), (2, "Layers")]);
+        let got = labels(&p);
+        let mut expected = got.clone();
+        expected.sort_by_key(|l| l.to_lowercase());
+        assert_eq!(got, expected);
+        assert_eq!(got.len(), MapAction::all_listed().len() + 4);
+        let pos = |l: &str| got.iter().position(|&g| g == l).unwrap();
+        assert!(pos("bookmarks") < pos("Layers"));
+        assert!(pos("Layers") < pos("North up"));
+        assert!(pos("Pan up") < pos("Restart engine"));
+        assert!(pos("Rotate right") < pos("Theme"));
+    }
+
+    #[test]
+    fn query_ties_fall_back_to_alphabetical() {
+        let (mut p, _) = provider_with(&[(1, "Auto zoom"), (2, "Zoom history")]);
+        p.filter("zoom");
+        assert_eq!(
+            labels(&p),
+            vec![
+                "Zoom history",
+                "Zoom in",
+                "Zoom out",
+                "Zoom to world",
+                "Auto zoom"
+            ]
+        );
+    }
+
+    #[test]
+    fn execute_on_filtered_index_runs_the_matching_entry() {
+        let (mut p, spawned) = provider_with(&[(7, "Zoom history"), (8, "Layers")]);
+        p.filter("zoom");
+
+        assert!(matches!(p.execute(0, &CTX), PaletteAction::Close));
+        assert_eq!(*spawned.borrow(), vec![7]);
+
+        match p.execute(1, &CTX) {
+            PaletteAction::Run(cmds) => {
+                assert_eq!(cmds, vec![UserCommand::Map(MapAction::ZoomBy(1))])
+            }
+            _ => panic!("expected Run"),
+        }
+        assert_eq!(*spawned.borrow(), vec![7]);
     }
 }
