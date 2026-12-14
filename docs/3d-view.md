@@ -64,6 +64,9 @@ boundary.
   plugin can tell from `map:camera().mode == "3d"`. The scale bar shows
   the scale at the pivot, the screen's center (`map:meters_per_cell()`;
   it changes with depth). Windows and notifications are unchanged.
+- **Models**: `ttymap.map:add_model` places a wireframe once, which every
+  3D frame draws until it is removed, hidden behind nearer terrain and
+  buildings ([lua-architecture.md](lua-architecture.md#models)).
 - **Screen and ground**: `map:project(lon, lat, { alt = … })` gives the
   cell a point at `alt` draws at, and `map:cursor()` /
   `map:unproject(col, row)` the ground under a cell, with the camera and
@@ -126,11 +129,11 @@ shipped:
   ground under a road dropped or stayed within a few metres, and mountains
   kept their peaks. Far tiles keep the one read.
 - Slopes turned away from a north-west light get sparse dots, colored by
-  elevation from `terrain_low` up to `terrain_snow` at 3500 m (lit snow gets dots
-  too, unless most of the terrain in sight is above 3500 m: from 60% of it to
-  85%, lit snow loses its dots in the same ordered pattern, so the Himalaya's
-  relief is not dotted over evenly, the Andes near Aconcagua keep about half
-  their snow dots and the Alps and Fuji all of them; the share moves little as the camera turns, so nothing flickers).
+  elevation from `terrain_low` up to `terrain_snow` at 3500 m. Lit snow gets dots
+  too, fewer the more it faces the light: all of them where it is lit as little
+  as shaded ground with dots, about half on flat snow, none on slopes facing the
+  light, so a snowy massif such as the Himalaya or the Andes keeps its ridges
+  and valleys.
   Big ridges, where the depth jumps by 15% over 16 dots or more, get a
   `terrain_ridge` outline. Colors come from the palette.
 - **Quiet in cities.** The dots and outlines are kept by a factor from the relief
@@ -366,6 +369,15 @@ views with one API (#494); the policy (what counts as a hit) stays in Lua.
   ground ends, so `project` still answers nil there: a cell `unproject`
   places on the far terrain projects back to nil, which tells a plugin
   that a mark there would not show.
+- **Hidden marks** (`project` with `occlude`): the line from the eye
+  to the point is sampled in 128 steps over the near grids; the point
+  is hidden where the ground stands over 1 m above that line. Far
+  terrain does not hide: a point `project` answers for is in the near
+  range, and so is the line to it.
+- **Elevation and the eye** (`elevation`, `eye`): read from the same
+  `Relief` and rebuilt camera, so `eye().alt` includes the climb over a
+  ridge (`Relief.lift`, #566) and nothing is sent or computed per frame
+  for them.
 - **Far grids go in whole metres**, as two bytes each: half the size of
   the drawn `f32` heights. Over the pipe the ground found moves under
   10 m in all but about 1% of cells; where a ray grazes a ridge it may

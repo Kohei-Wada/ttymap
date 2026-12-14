@@ -148,7 +148,7 @@ entry is `ttymap_engine::run_as_subprocess`.
 
 The parent owns the only `MapState`. On a `MapAction` the parent
 updates it and ships the resulting `Viewport` to the engine inside
-`EngineCommand::Draw { viewport, overlays }`; the engine renders
+`EngineCommand::Draw { viewport, overlays, objects }`; the engine renders
 exactly that viewport and holds no camera state. Lua's same-tick
 `ttymap.map:camera()` getter reads the parent's `MapState` directly,
 never round-tripping IPC. The engine still owns the heavy async data

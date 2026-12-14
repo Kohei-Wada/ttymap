@@ -155,7 +155,7 @@ userdatas:
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
 | `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
-| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
+| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
@@ -312,7 +312,7 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
 `polyline`, `arc` (great-circle line between two coords), `camera`,
 `area_width`, `area_height`, `cursor`, `cursor_cell`, `project`,
-`unproject` (below), `credits` (credit for data the frame
+`unproject`, `elevation`, `eye` (below), `credits` (credit for data the frame
 draws besides the map tiles, today the 3D terrain's elevation, or nil;
 the bundled `attribution` plugin appends it), `anchored_width(anchor,
 rows_in)` (the width of the widest text drawn so far this frame on that
@@ -371,7 +371,10 @@ Each returns two nils when it has no answer: off the map area; in 3D
 also behind the camera and for the sky. `project` takes the same
 `opts.alt` as `point`, ignored on the flat map, and goes where the 3D
 view draws the mark, on the terrain; past where the near ground ends it
-returns nils, as marks are not drawn there. `unproject` and `cursor`
+returns nils, as marks are not drawn there. Marks draw in front of
+everything, so `project` answers for a point a ridge hides too; with
+`{ occlude = true }` it returns nils where the terrain between the
+camera and the point hides it (buildings left out). `unproject` and `cursor`
 read the ground at the cell's center: the first terrain the line of
 sight meets, buildings left out, out to the far mountains on the
 horizon (with terrain off, only the near ground). So a far cell
@@ -382,6 +385,28 @@ sky where a plane at altitude may be drawn. They read the frame on
 screen, and cost a few microseconds a call in 3D, up to about 20 over
 the far terrain (see
 [3d-view.md](3d-view.md#screen-and-ground)).
+
+The ground and the camera of a 3D frame:
+
+```lua
+local m = map:elevation(lon, lat)  -- metres above sea level, or nil
+local eye = map:eye()              -- { lon, lat, alt, fov }, or nil
+```
+
+`elevation` reads the terrain the frame was drawn on: the near tiles'
+DEM, or past them the far terrain's, in whole metres. It returns nil
+on the flat map, with terrain off, before that place's DEM tile has
+loaded, and anywhere the frame has no terrain (far off screen). `eye`
+is where the camera stands: `alt` in metres above sea level, including
+the climb that keeps it over a ridge, so it can stand higher and
+farther than `camera()`'s pitch alone puts it; `fov` is the degrees the
+map area spans across, so something `size` metres wide `d` metres from
+the eye is `size * map:area_width() / (2 * d * math.tan(math.rad(eye.fov / 2)))`
+cells across. Nil on the flat map.
+
+Like the rest of this table they read the frame on screen, synchronously,
+so they lag the latest camera by the frames in flight; they cost
+nothing until called.
 
 ### Camera
 
@@ -442,6 +467,46 @@ user. `follower:stop()` lets go without `on_cancel`; `follower:active()`
 is false after either. Smoothing is the plugin's: it knows how its
 target moves (autospin sets the centre 9° a second further east each
 tick).
+
+### Models
+
+`ttymap.map:add_model{...}` places a wireframe in the world once; the
+3D view draws it in every frame until it is removed, with nothing sent
+again per frame. It returns a handle: `handle:set{...}` moves it,
+`handle:remove()` drops it (idempotent; `set` on a removed handle does
+nothing).
+
+```lua
+local plane = ttymap.map:add_model{
+  segments = { { 0, -20, 2, 0, 19, 2 }, { -17, -7, 2, 17, -7, 2 } },
+  scale = 1, color = "accent",
+  lon = 138.73, lat = 35.36, alt = 4500, sea = true,
+  heading = 90, pitch = 0, roll = 0,
+}
+plane:set{ lon = 138.74, heading = 95 }
+plane:remove()
+```
+
+| Field | Meaning |
+|-------|---------|
+| `segments` | required; `{ x1, y1, z1, x2, y2, z2 }` lines in the model's own frame: x right, y ahead, z up, origin where it stands |
+| `scale` | metres per model unit, default 1 |
+| `color` | a color as `map:point` takes it, default `"accent"`; names follow the theme |
+| `lon`, `lat` | required on `add_model`; where the origin stands |
+| `alt` | metres above the ground, or above the sea with `sea = true`; default 0 |
+| `heading`, `pitch`, `roll` | degrees: clockwise from north, nose up, right wing down; default 0 |
+
+`set` takes the pose fields (`lon`, `lat`, `alt`, `sea`, `heading`,
+`pitch`, `roll`); omitted ones keep their value. Segments, scale and
+color are fixed: remove the model and add another to change them. An
+unknown field or a non-number is an error.
+
+Models draw only in 3D, hidden behind nearer terrain and buildings and
+under plugin lines and marks. One a few dots across draws as one dot
+where it stands. Changes ride the next redraw, throttled like overlays
+(`ttymap.opt.runtime.overlay_redraw_ms`); a camera move redraws at once
+and carries every change made before it, so a model moved in the same
+tick as the camera shows in the same frame.
 
 ## Single shared Lua state
 
@@ -537,12 +602,18 @@ through the compositor and the dispatch entry point.
 Overlays` (`ttymap-tui/src/overlay.rs`) is borrowed by the per-frame
 `MapApi`, plugins push during `on_tick`, App drains the sink
 immediately after `ui::draw` into the next
-`RenderTask::Draw { viewport, overlays }`. Render thread paints
+`RenderTask::Draw { viewport, overlays, objects }`. Render thread paints
 overlays in a third pass after symbols (subpixel granularity preserved
 via OR-merge into existing braille cells). Over a 3D frame `point` and
 `label` go into the same sink as marks, and the 3D view draws lines and
 marks last (`view3d/marks.rs`). The render thread keeps the last
 overlays for redraws that bring none (a tile arriving, a theme change).
+
+Models from `ttymap.map:add_model` are not resent: the Lua host keeps
+them (`ttymap-lua/src/objects.rs`) and every `Draw` carries only what
+changed since the last (`objects`: put, pose, remove). The engine keeps
+them in `RenderPipeline` (`render/objects.rs`) and draws them into each
+3D frame. An engine restart or a theme change sends all of them again.
 
 ## Live host-state read-back
 
@@ -682,7 +753,11 @@ set `$TTYMAP_RUNTIME` to your own runtime layer with its own
 Errors in any `init.lua` are logged + recovered; the host keeps booting.
 An error in the user's `init.lua`, or in a user file that the bundled
 `init.lua` loads in place of a bundled one, also shows as a
-notification naming its file and line. The bundled `init.lua` loads
+notification naming its file and line. Files are named from their
+root, so a long config dir can't push the line out of Lua's 60-byte
+name: `init.lua` and `lua/plugin/help.lua` in the config dir,
+`runtime/init.lua` and `runtime/lua/plugin/help.lua` in another
+runtime layer. The log names the full path. The bundled `init.lua` loads
 each bundled lib and plugin through `ttymap.user_config.try`, so one
 that fails is left out and the rest, the user's `init.lua` and the
 fetched plugins still load.

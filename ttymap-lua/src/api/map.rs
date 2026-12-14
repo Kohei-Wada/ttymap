@@ -45,12 +45,13 @@ use mlua::{Function, Lua, RegistryKey, Scope, Table, UserData};
 use crate::MapApi;
 use crate::host::ViewMirror;
 use crate::map_api::Anchor;
+use crate::objects::{ObjectColor, Objects};
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::camera::engine_pitch;
+use ttymap_engine::map::render::objects::Pose;
 use ttymap_engine::map::{CameraChange, Ended, FlyTo, MapAction, View3d};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
-use ttymap_tui::theme::StyleKind;
 
 // ── ttymap.map (persistent userdata) ────────────────────────────────
 
@@ -61,12 +62,23 @@ pub(super) struct HostMap {
     /// them identically to a keymap-driven dispatch.
     ops: OpsBuffer,
     view: Arc<Mutex<ViewMirror>>,
+    objects: Rc<RefCell<Objects>>,
     drivers: Rc<Drivers>,
 }
 
 impl HostMap {
-    pub(super) fn new(ops: OpsBuffer, view: Arc<Mutex<ViewMirror>>, drivers: Rc<Drivers>) -> Self {
-        Self { ops, view, drivers }
+    pub(super) fn new(
+        ops: OpsBuffer,
+        view: Arc<Mutex<ViewMirror>>,
+        objects: Rc<RefCell<Objects>>,
+        drivers: Rc<Drivers>,
+    ) -> Self {
+        Self {
+            ops,
+            view,
+            objects,
+            drivers,
+        }
     }
 }
 
@@ -382,6 +394,21 @@ impl UserData for HostMap {
             })
         });
 
+        // `ttymap.map:add_model{ segments =, lon =, lat =, ... }` -> handle
+        // — a wireframe the 3D view draws in every frame until
+        // `handle:remove()`; `handle:set{...}` moves it.
+        methods.add_method("add_model", |lua, this, t: Table| {
+            let model = new_model(&t)?;
+            let id =
+                this.objects
+                    .borrow_mut()
+                    .add(model.pose, model.segments, model.scale, model.color);
+            lua.create_userdata(ModelHandle {
+                id,
+                objects: this.objects.clone(),
+            })
+        });
+
         // `ttymap.map:set_labels_visible(b)` — show / hide every
         // tile-rendered text label (place names, road names …).
         // Geometry features (roads, water, fills) keep rendering.
@@ -415,6 +442,192 @@ impl UserData for HostMap {
                 Ok(())
             },
         );
+    }
+}
+
+// ── models (`ttymap.map:add_model`) ──────────────────────────────────
+
+const POSE_FIELDS: &str = "lon, lat, alt, sea, heading, pitch, roll";
+
+struct NewModel {
+    pose: Pose,
+    segments: Arc<[[f32; 6]]>,
+    scale: f32,
+    color: ObjectColor,
+}
+
+fn finite(what: &str, key: &str, value: &mlua::Value) -> mlua::Result<f64> {
+    let n = match value {
+        mlua::Value::Integer(i) => *i as f64,
+        mlua::Value::Number(n) => *n,
+        other => {
+            return Err(mlua::Error::runtime(format!(
+                "{what}: {key} must be a number, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    if n.is_finite() {
+        Ok(n)
+    } else {
+        Err(mlua::Error::runtime(format!(
+            "{what}: {key} must be finite"
+        )))
+    }
+}
+
+/// Set one pose field; false when `key` is not one.
+fn pose_field(pose: &mut Pose, what: &str, key: &str, value: &mlua::Value) -> mlua::Result<bool> {
+    let number = || finite(what, key, value);
+    match key {
+        "lon" => pose.at.lon = number()?,
+        "lat" => pose.at.lat = number()?,
+        "alt" => pose.alt = number()? as f32,
+        "heading" => pose.heading = number()? as f32,
+        "pitch" => pose.pitch = number()? as f32,
+        "roll" => pose.roll = number()? as f32,
+        "sea" => {
+            pose.sea = match value {
+                mlua::Value::Boolean(b) => *b,
+                other => {
+                    return Err(mlua::Error::runtime(format!(
+                        "{what}: sea must be a boolean, got {}",
+                        other.type_name()
+                    )));
+                }
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn new_model(t: &Table) -> mlua::Result<NewModel> {
+    const WHAT: &str = "add_model";
+    let mut pose = Pose {
+        at: LonLat { lon: 0.0, lat: 0.0 },
+        alt: 0.0,
+        sea: false,
+        heading: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+    };
+    let (mut lon, mut lat) = (false, false);
+    let mut segments = None;
+    let mut scale = 1.0;
+    let mut color = ObjectColor::Name("accent".into());
+    for pair in t.pairs::<String, mlua::Value>() {
+        let (key, value) = pair?;
+        lon |= key == "lon";
+        lat |= key == "lat";
+        if pose_field(&mut pose, WHAT, &key, &value)? {
+            continue;
+        }
+        match key.as_str() {
+            "segments" => segments = Some(model_segments(&value)?),
+            "scale" => {
+                scale = finite(WHAT, &key, &value)? as f32;
+                if scale <= 0.0 {
+                    return Err(mlua::Error::runtime("add_model: scale must be positive"));
+                }
+            }
+            "color" => color = object_color(&value)?,
+            _ => {
+                return Err(mlua::Error::runtime(format!(
+                    "add_model: unknown field {key:?} (segments, scale, color, {POSE_FIELDS})"
+                )));
+            }
+        }
+    }
+    if !(lon && lat) {
+        return Err(mlua::Error::runtime("add_model: lon and lat are required"));
+    }
+    let segments =
+        segments.ok_or_else(|| mlua::Error::runtime("add_model: segments are required"))?;
+    Ok(NewModel {
+        pose,
+        segments,
+        scale,
+        color,
+    })
+}
+
+/// `{ {x1, y1, z1, x2, y2, z2}, ... }`.
+fn model_segments(value: &mlua::Value) -> mlua::Result<Arc<[[f32; 6]]>> {
+    let mlua::Value::Table(t) = value else {
+        return Err(mlua::Error::runtime(
+            "add_model: segments must be a list of {x1, y1, z1, x2, y2, z2}",
+        ));
+    };
+    let mut out = Vec::with_capacity(t.raw_len());
+    for (n, s) in t.sequence_values::<mlua::Table>().enumerate() {
+        let s = s.map_err(|_| {
+            mlua::Error::runtime(format!("add_model: segment {} is not a table", n + 1))
+        })?;
+        let mut v = [0.0f32; 6];
+        for (k, slot) in v.iter_mut().enumerate() {
+            *slot = finite(
+                "add_model",
+                &format!("segment {} value {}", n + 1, k + 1),
+                &s.raw_get(k + 1)?,
+            )? as f32;
+        }
+        out.push(v);
+    }
+    Ok(out.into())
+}
+
+/// An xterm-256 index, or a name `point` and `polyline` take.
+fn object_color(value: &mlua::Value) -> mlua::Result<ObjectColor> {
+    match value {
+        mlua::Value::Integer(n) => Ok(ObjectColor::Index((*n).clamp(0, 255) as u8)),
+        mlua::Value::String(s) => {
+            let name = s.to_str()?.to_string();
+            let dark = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
+            if crate::map_api::named_xterm(&dark, &name).is_some() {
+                Ok(ObjectColor::Name(name))
+            } else {
+                crate::bridge::card_parse::warn_unknown_color(&name);
+                Ok(ObjectColor::Name("accent".into()))
+            }
+        }
+        other => Err(mlua::Error::runtime(format!(
+            "add_model: color must be a name or an xterm-256 index, got {}",
+            other.type_name()
+        ))),
+    }
+}
+
+/// What `ttymap.map:add_model` returns.
+struct ModelHandle {
+    id: u32,
+    objects: Rc<RefCell<Objects>>,
+}
+
+impl UserData for ModelHandle {
+    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+        // `handle:set{ lon =, lat =, alt =, sea =, heading =, pitch =, roll = }`
+        // — omitted fields keep their value. Nothing once removed.
+        methods.add_method("set", |_, this, t: Table| {
+            let Some(mut pose) = this.objects.borrow().pose(this.id) else {
+                return Ok(());
+            };
+            for pair in t.pairs::<String, mlua::Value>() {
+                let (key, value) = pair?;
+                if !pose_field(&mut pose, "set", &key, &value)? {
+                    return Err(mlua::Error::runtime(format!(
+                        "set: unknown field {key:?} ({POSE_FIELDS})"
+                    )));
+                }
+            }
+            this.objects.borrow_mut().set_pose(this.id, pose);
+            Ok(())
+        });
+
+        methods.add_method("remove", |_, this, ()| {
+            this.objects.borrow_mut().remove(this.id);
+            Ok(())
+        });
     }
 }
 
@@ -530,7 +743,8 @@ where
     // `map:project(lon, lat, opts?) -> col, row | nil, nil` — the
     // absolute terminal cell a world coordinate draws at, `opts.alt`
     // metres above the ground as `point` draws it (nil when off the
-    // visible map area, or in 3D behind the camera). For screen-space
+    // visible map area, or in 3D behind the camera; with `opts.occlude`
+    // also where terrain hides it). For screen-space
     // hit-testing, e.g. matching `map:cursor_cell()` against plugin
     // markers.
     table.set(
@@ -538,7 +752,11 @@ where
         scope.create_function(
             |_, (_self, lon, lat, opts): (mlua::Table, f64, f64, Option<mlua::Table>)| {
                 let alt = opts_alt(opts.as_ref())?.unwrap_or(0.0);
-                match cell.borrow().project(LonLat { lon, lat }, alt) {
+                let occlude = match &opts {
+                    Some(o) => o.get::<Option<bool>>("occlude")?.unwrap_or(false),
+                    None => false,
+                };
+                match cell.borrow().project(LonLat { lon, lat }, alt, occlude) {
                     Some((c, r)) => Ok((Some(c), Some(r))),
                     None => Ok((None, None)),
                 }
@@ -554,6 +772,30 @@ where
                 Some(ll) => Ok((Some(ll.lon), Some(ll.lat))),
                 None => Ok((None, None)),
             }
+        })?,
+    )?;
+    // `map:elevation(lon, lat) -> metres | nil` — the terrain the 3D
+    // frame was drawn on; nil on the flat map and where it has none.
+    table.set(
+        "elevation",
+        scope.create_function(|_, (_self, lon, lat): (mlua::Table, f64, f64)| {
+            Ok(cell.borrow().elevation(LonLat { lon, lat }))
+        })?,
+    )?;
+    // `map:eye() -> {lon, lat, alt, fov} | nil` — where the 3D frame's
+    // camera stands and how wide it sees; nil on the flat map.
+    table.set(
+        "eye",
+        scope.create_function(|lua, _: mlua::Table| {
+            let Some(eye) = cell.borrow().eye() else {
+                return Ok(None);
+            };
+            let t = lua.create_table()?;
+            t.set("lon", eye.at.lon)?;
+            t.set("lat", eye.at.lat)?;
+            t.set("alt", eye.alt)?;
+            t.set("fov", eye.fov)?;
+            Ok(Some(t))
         })?,
     )?;
     // Palette colour accessors — return the active theme's colour as an
@@ -619,10 +861,7 @@ fn resolve_keyword(p: &MapApi<'_>, keyword: &mlua::String) -> u8 {
     let Ok(name) = keyword.to_str() else {
         return p.accent_color_xterm();
     };
-    if let Some(kind) = StyleKind::from_name(&name) {
-        return p.style_color_xterm(kind);
-    }
-    p.palette_color_xterm(&name).unwrap_or_else(|| {
+    p.named_color_xterm(&name).unwrap_or_else(|| {
         crate::bridge::card_parse::warn_unknown_color(&name);
         p.accent_color_xterm()
     })
@@ -1006,6 +1245,61 @@ mod tests {
         assert_eq!((n(4), n(5)), (22.0, 6.0), "project finds the cursor's cell");
         assert!(n(7) < 6.0, "raised: {got:?}");
         assert_eq!(got[8], None, "no ground in the sky");
+    }
+
+    /// `eye` and `elevation` answer only over a 3D frame, `elevation`
+    /// only where its terrain is in; `occlude` changes nothing on open
+    /// ground.
+    #[test]
+    fn eye_elevation_and_occlude_follow_the_frame() {
+        let (mut buf, area, mut frame, theme) = fixture(40, 10);
+        frame.center = LonLat {
+            lon: 138.7274,
+            lat: 35.3606,
+        };
+        frame.zoom = 14.0;
+        let run = |frame: &MapFrame, buf: &mut Buffer| -> Vec<Option<f64>> {
+            let mut sink = Overlays::default();
+            let mut api = MapApi::new(buf, area, frame, &theme, None, &mut sink);
+            let lua = Lua::new();
+            let cell = std::cell::RefCell::new(&mut api);
+            lua.scope(|scope| {
+                let map_table = make_map_table(&lua, scope, &cell)?;
+                lua.globals().set("map", map_table)?;
+                lua.load(
+                    r#"local cam = map:camera()
+                       local eye = map:eye() or {}
+                       local c, r = map:project(cam.lon, cam.lat)
+                       local oc, orow = map:project(cam.lon, cam.lat, { occlude = true })
+                       return { map:elevation(cam.lon, cam.lat), eye.lon, eye.lat,
+                                eye.alt, eye.fov, c, r, oc, orow }"#,
+                )
+                .eval::<mlua::Table>()
+                .map(|t| (1..=9).map(|i| t.get(i).ok().flatten()).collect())
+            })
+            .expect("scope")
+        };
+        let flat = run(&frame, &mut buf);
+        assert_eq!(flat[..5], [None; 5], "2D: {flat:?}");
+        assert!(flat[5].is_some() && flat[5..7] == flat[7..9]);
+
+        frame.view3d = Some(View3d {
+            heading: 0.0,
+            pitch: 40.0,
+        });
+        frame.relief = Some(std::sync::Arc::new(
+            ttymap_engine::map::render::view3d::Relief::new(80, 40, 3.0, 0.0),
+        ));
+        let got = run(&frame, &mut buf);
+        assert_eq!(got[0], None, "no terrain in yet");
+        let (lon, lat, alt, fov) = (got[1].unwrap(), got[2].unwrap(), got[3].unwrap(), got[4]);
+        assert!(
+            (lon - frame.center.lon).abs() < 1e-9 && lat < frame.center.lat,
+            "{got:?}"
+        );
+        assert!(alt > 0.0);
+        assert_eq!(fov.map(f64::round), Some(45.0));
+        assert!(got[5].is_some() && got[5..7] == got[7..9], "{got:?}");
     }
 
     /// A plugin's ordinary calls over a 3D frame reach the engine, with

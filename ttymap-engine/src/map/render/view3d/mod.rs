@@ -12,7 +12,7 @@ mod ground;
 mod labels;
 mod layers;
 mod lens;
-pub use self::lens::{Lens, Relief};
+pub use self::lens::{Eye, Lens, Relief};
 mod look;
 mod marks;
 mod roads;
@@ -34,6 +34,7 @@ use self::marks::Ground as MarkGround;
 use self::scene::{Scene, Shape, Way};
 use self::terrain::TileGround;
 use super::frame::MapFrame;
+use super::objects::Objects;
 use super::overlay::Overlays;
 use super::renderer::Renderer;
 use crate::geo;
@@ -218,13 +219,16 @@ impl View3dRenderer {
     /// whether the tile is wanted now, else it may come later without
     /// holding up the frame. With `terrain`,
     /// the ground stands at its elevation; without, it is flat. Plugin
-    /// `overlays` are drawn in front of the map.
+    /// `overlays` are drawn in front of the map, the `objects`' models
+    /// behind nearer terrain and buildings.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
         vp: &Viewport,
         view: View3d,
         renderer: &Renderer,
         overlays: &Overlays,
+        objects: &Objects,
         mut tile: impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
@@ -259,6 +263,9 @@ impl View3dRenderer {
             relief: &relief,
             at,
         };
+        for model in objects.models() {
+            ground.model(model, &mut self.layers);
+        }
         for line in &overlays.lines {
             ground.line(line, &mut self.layers);
         }
@@ -528,14 +535,12 @@ impl View3dRenderer {
             .sum::<usize>() as f32
             / bands.scenes.len().max(1) as f32;
         let quiet = terrain::quiet(hi - lo, cam.dist, ways);
-        let share = self.layers.snow_share();
-        let snow = terrain::lit_snow(share);
         log::debug!(
-            "terrain: relief {:.0} m, camera {:.0} m, ways/tile {ways:.0}, quiet {quiet:.2}, snow {share:.2} -> {snow:.2}",
+            "terrain: relief {:.0} m, camera {:.0} m, ways/tile {ways:.0}, quiet {quiet:.2}",
             hi - lo,
             cam.dist
         );
-        self.layers.shade_dots(&tc, quiet, snow, far);
+        self.layers.shade_dots(&tc, quiet, far);
         let near = terrain::ridges(quiet);
         if near.is_some() || far.is_some() {
             let far = far.map(|f| (f, terrain::FAR_RIDGES));

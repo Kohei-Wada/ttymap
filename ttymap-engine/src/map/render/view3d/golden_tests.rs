@@ -109,6 +109,7 @@ fn frame_among(
         view,
         &renderer,
         overlays,
+        &Default::default(),
         |key, _, f| {
             if *key == fixture.key {
                 f(&tile);
@@ -379,6 +380,7 @@ fn small_canvases_draw_without_panicking() {
                         view,
                         &renderer,
                         &Default::default(),
+                        &Default::default(),
                         |key, _, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
@@ -599,6 +601,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
         },
         &renderer,
         &Overlays::default(),
+        &Default::default(),
         |key, _, f| f(&road(key)),
         terrain.then_some(&mut flat as super::GridSource<'_>),
     )
@@ -731,6 +734,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                     pitch,
                 },
                 &renderer,
+                &Default::default(),
                 &Default::default(),
                 |_, _, _| {},
                 Some(&mut grid),

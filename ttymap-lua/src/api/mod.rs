@@ -187,6 +187,7 @@ pub fn install(
     // `ops`; the App drains and dispatches per iteration alongside
     // every other source. Plugin trust model is nvim-style (anything
     // the user could do, a plugin can also do).
+    let objects = std::rc::Rc::new(std::cell::RefCell::new(crate::objects::Objects::default()));
     let view = Arc::new(Mutex::new(ViewMirror {
         viewport: Viewport {
             center: LonLat { lon: 0.0, lat: 0.0 },
@@ -226,7 +227,12 @@ pub fn install(
         ),
         (
             "map",
-            lua.create_userdata(HostMap::new(ops.clone(), view.clone(), drivers.clone()))?,
+            lua.create_userdata(HostMap::new(
+                ops.clone(),
+                view.clone(),
+                objects.clone(),
+                drivers.clone(),
+            ))?,
         ),
         ("json", lua.create_userdata(json::HostJson)?),
         ("process", lua.create_userdata(process::HostProcess)?),
@@ -318,7 +324,12 @@ pub fn install(
     ttymap.set("data_dir", dirs.and_then(|d| d.data.to_str()))?;
     ttymap.set("config_dir", dirs.and_then(|d| d.config.to_str()))?;
 
-    Ok(LuaHostHandles { view, ctl, drivers })
+    Ok(LuaHostHandles {
+        view,
+        ctl,
+        objects,
+        drivers,
+    })
 }
 
 #[cfg(test)]

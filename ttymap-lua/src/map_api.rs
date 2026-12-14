@@ -26,7 +26,7 @@ use ttymap_engine::geo::{LonLat, MapProjection};
 use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
-use ttymap_engine::map::render::view3d::Lens;
+use ttymap_engine::map::render::view3d::{Eye, Lens};
 use ttymap_engine::theme::ColorOverrides;
 use ttymap_tui::compositor::window::cover;
 use ttymap_tui::theme::{StyleKind, UiTheme};
@@ -298,24 +298,15 @@ impl<'a> MapApi<'a> {
         color_to_xterm(self.theme.fg)
     }
 
-    /// The foreground of a style keyword as drawn on the map. Accent
-    /// stays the palette accent even in themes whose window text is
-    /// quiet, so markers keep their colour.
+    /// The foreground of a style keyword as drawn on the map.
     pub fn style_color_xterm(&self, kind: StyleKind) -> u8 {
-        match kind {
-            StyleKind::Accent => self.accent_color_xterm(),
-            StyleKind::Road => self.road_color_xterm(),
-            StyleKind::Muted | StyleKind::MutedFg => self.muted_color_xterm(),
-            other => other
-                .resolve(self.theme)
-                .fg
-                .map_or_else(|| self.body_color_xterm(), color_to_xterm),
-        }
+        style_xterm(self.theme, kind)
     }
 
-    /// The color a `ttymap.opt.colors` name sets in the active palette.
-    pub fn palette_color_xterm(&self, name: &str) -> Option<u8> {
-        ColorOverrides::get(&self.theme.palette, name)
+    /// The color a style keyword or `ttymap.opt.colors` name stands for
+    /// in the active theme.
+    pub fn named_color_xterm(&self, name: &str) -> Option<u8> {
+        named_xterm(self.theme, name)
     }
 
     // ── Drawing primitives ──────────────────────────────────────────
@@ -492,16 +483,31 @@ impl<'a> MapApi<'a> {
     /// past where the near ground ends. The flat map ignores `alt`.
     /// Plugin-facing: lets a plugin hit-test the mouse cursor against
     /// its own markers in screen space (e.g. hover-to-select).
-    pub fn project(&self, ll: LonLat, alt: f32) -> Option<(u16, u16)> {
+    /// With `occlude`, also `None` in 3D where terrain hides the point.
+    pub fn project(&self, ll: LonLat, alt: f32, occlude: bool) -> Option<(u16, u16)> {
         let Some(lens) = &self.lens else {
             return self.cell_for(ll);
         };
+        if occlude && lens.hidden(ll, alt) {
+            return None;
+        }
         let (x, y) = lens.screen(ll, alt)?;
         let (col, row) = ((x / 2.0) as u16, (y / 4.0) as u16);
         if col >= self.map_area.width || row >= self.map_area.height {
             return None;
         }
         Some((self.map_area.x + col, self.map_area.y + row))
+    }
+
+    /// Metres above sea level of the terrain the 3D frame was drawn on
+    /// at `ll`; `None` on the flat map and where the frame has none.
+    pub fn elevation(&self, ll: LonLat) -> Option<f32> {
+        self.lens.as_ref()?.elevation(ll)
+    }
+
+    /// Where the 3D frame's camera stands; `None` on the flat map.
+    pub fn eye(&self) -> Option<Eye> {
+        self.lens.as_ref().map(Lens::eye)
     }
 
     /// An absolute terminal cell relative to the map area, if inside it.
@@ -563,6 +569,30 @@ fn draw_anchored(
 /// theme is authored against an indexed palette, so the non-Indexed
 /// arm is unreachable in practice — `7` (light grey) is the
 /// defensive fallback if a future theme ever surfaces an RGB colour.
+/// The foreground of a style keyword as drawn on the map. Accent
+/// stays the palette accent even in themes whose window text is
+/// quiet, so markers keep their colour.
+fn style_xterm(theme: &UiTheme, kind: StyleKind) -> u8 {
+    match kind {
+        StyleKind::Accent => color_to_xterm(theme.accent),
+        StyleKind::Road => theme.palette.road_motorway,
+        StyleKind::Muted | StyleKind::MutedFg => color_to_xterm(theme.muted_color),
+        other => other
+            .resolve(theme)
+            .fg
+            .map_or_else(|| color_to_xterm(theme.fg), color_to_xterm),
+    }
+}
+
+/// The color a style keyword, else a `ttymap.opt.colors` name, stands
+/// for in `theme`.
+pub(crate) fn named_xterm(theme: &UiTheme, name: &str) -> Option<u8> {
+    match StyleKind::from_name(name) {
+        Some(kind) => Some(style_xterm(theme, kind)),
+        None => ColorOverrides::get(&theme.palette, name),
+    }
+}
+
 fn color_to_xterm(color: Color) -> u8 {
     match color {
         Color::Indexed(i) => i,
@@ -872,7 +902,7 @@ mod tests {
                 for row in area.y..area.bottom() {
                     let ll = api.cursor_ll((col, row)).expect("on the map");
                     assert_eq!(
-                        api.project(ll, 0.0),
+                        api.project(ll, 0.0, false),
                         Some((col, row)),
                         "{heading} {col},{row}"
                     );
@@ -883,7 +913,7 @@ mod tests {
                 lon: frame.center.lon + 0.01 * s / frame.center.lat.to_radians().cos(),
                 lat: frame.center.lat + 0.01 * c,
             };
-            let (col, row) = api.project(ahead, 500.0).expect("on screen");
+            let (col, row) = api.project(ahead, 500.0, false).expect("on screen");
             assert!(
                 (i32::from(col) - 35).abs() <= 1 && row < 13,
                 "{heading}: {col},{row}"
@@ -919,7 +949,7 @@ mod tests {
                     };
                     ground += 1;
                     assert_eq!(
-                        api.project(ll, 0.0),
+                        api.project(ll, 0.0, false),
                         Some((col, row)),
                         "{heading} {col},{row}"
                     );
@@ -929,9 +959,9 @@ mod tests {
             if pitch < 20.0 {
                 assert_eq!(api.cursor_ll((area.x + 50, area.y)), None, "sky");
             }
-            let (col, row) = api.project(frame.center, 0.0).expect("center");
+            let (col, row) = api.project(frame.center, 0.0, false).expect("center");
             assert_eq!(col, area.x + 50);
-            let (high_col, high_row) = api.project(frame.center, 300.0).expect("raised");
+            let (high_col, high_row) = api.project(frame.center, 300.0, false).expect("raised");
             assert_eq!(high_col, col);
             assert!(high_row < row, "{heading}: {high_row} vs {row}");
         }
@@ -948,7 +978,7 @@ mod tests {
         let center = LonLat { lon: 0.0, lat: 0.0 };
         {
             let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((10, 2)), &mut sink);
-            assert_eq!(api.project(center, 0.0), None, "no relief, no lens");
+            assert_eq!(api.project(center, 0.0, false), None, "no relief, no lens");
             assert_eq!(api.cursor(), None);
             assert_eq!(api.cursor_cell(), Some((10, 2)));
             api.point(center, 0.0, 'X', Color::Indexed(9));

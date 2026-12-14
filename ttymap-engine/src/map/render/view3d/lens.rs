@@ -23,6 +23,10 @@ const BISECT: usize = 20;
 /// grid cell of the far tiles, which stand at least three of their
 /// widths away.
 const FAR_STEP: f32 = 1.0 / 64.0;
+/// Samples of the ground on the way from the camera to a point, and how
+/// far above the line between them the ground must stand to hide it.
+const SIGHT_STEPS: usize = 128;
+const SIGHT_SLACK_M: f32 = 1.0;
 
 /// What a 3D frame was drawn on besides its view: its size in dots,
 /// where its near ground ends, and the terrain under plugin marks.
@@ -139,22 +143,37 @@ impl Relief {
     /// the ground drawn there. Marks stand this high plus their own
     /// altitude.
     pub(super) fn height(&self, at: &Anchor, east: f32, north: f32) -> f32 {
+        self.near(at, east, north).unwrap_or(0.0)
+    }
+
+    /// As [`Relief::height`], but `None` where no grid is in.
+    fn near(&self, at: &Anchor, east: f32, north: f32) -> Option<f32> {
         if self.grids.is_empty() {
-            return 0.0;
+            return None;
         }
         let (x, y) = at.tile(east, north);
         let (tx, ty) = (x.floor(), y.floor());
         let size = geo::tile_grid_size(at.z);
         if !(tx.is_finite() && (0.0..f64::from(size)).contains(&ty)) {
-            return 0.0;
+            return None;
         }
         let ground = TileGround {
-            grid: self.grid((tx as i32).rem_euclid(size), ty as i32),
+            grid: Some(self.grid((tx as i32).rem_euclid(size), ty as i32)?),
             pivot: self.pivot,
             bend: None,
         };
-        ground.lift([(x - tx) as f32, (y - ty) as f32])
+        Some(ground.lift([(x - tx) as f32, (y - ty) as f32]))
     }
+}
+
+/// Where a 3D frame's camera stands and how wide it sees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Eye {
+    pub at: LonLat,
+    /// Metres above sea level.
+    pub alt: f64,
+    /// Degrees the frame spans across.
+    pub fov: f64,
 }
 
 /// Maps a 3D frame's screen, in braille dots, to the ground and back.
@@ -226,6 +245,63 @@ impl Lens {
     /// the ground, and the ground at the center draws that much smaller.
     pub fn farther(&self) -> f64 {
         f64::from(self.farther)
+    }
+
+    /// Where the camera stands, after any climb over the ground.
+    pub fn eye(&self) -> Eye {
+        let cam = &self.cam;
+        let [east, north] = cam.unturn([0.0, -cam.dist * cam.cos_p]);
+        let (x, y) = self.at.tile(east, north);
+        let grid = f64::from(geo::tile_grid_size(self.at.z));
+        Eye {
+            at: geo::tile2ll(x.rem_euclid(grid), y, self.at.z),
+            alt: f64::from(self.relief.pivot + cam.dist * cam.sin_p),
+            fov: 2.0 * f64::from(cam.w / 2.0 / cam.f).atan().to_degrees(),
+        }
+    }
+
+    /// Metres above sea level of the terrain the frame was drawn on at
+    /// `ll`: a near tile's, else a far tile's in whole metres. `None`
+    /// where the frame has no terrain.
+    pub fn elevation(&self, ll: LonLat) -> Option<f32> {
+        let z = self.at.z;
+        let t = geo::ll2tile(ll.lon, ll.lat, z);
+        let size = geo::tile_grid_size(z);
+        if !(t.x.is_finite() && (0.0..f64::from(size)).contains(&t.y)) {
+            return None;
+        }
+        let at = |x: f64, y: f64| [(x - x.floor()) as f32, (y - y.floor()) as f32];
+        let near = (t.x.floor() as i32).rem_euclid(size);
+        if let Some(g) = self.relief.grid(near, t.y.floor() as i32) {
+            return Some(g.at(at(t.x, t.y)));
+        }
+        self.far_zooms.iter().find_map(|&zt| {
+            let s = f64::from(1u32 << (z - zt));
+            let (x, y) = (t.x / s, t.y / s);
+            let wrap = (x.floor() as i32).rem_euclid(geo::tile_grid_size(zt));
+            let g = self.relief.far_grid(zt, wrap, y.floor() as i32)?;
+            Some(g.at(at(x, y)))
+        })
+    }
+
+    /// Whether terrain stands between the camera and a point `alt`
+    /// metres above the ground at `ll`, buildings left out.
+    pub fn hidden(&self, ll: LonLat, alt: f32) -> bool {
+        let Some([east, north]) = self.at.place(ll, None) else {
+            return false;
+        };
+        let (east, north) = (east as f32, north as f32);
+        let cam = &self.cam;
+        let up = alt + self.relief.height(&self.at, east, north);
+        let [x, y] = cam.turn(east, north);
+        let (back, eye) = (-cam.dist * cam.cos_p, cam.dist * cam.sin_p);
+        (1..SIGHT_STEPS).any(|i| {
+            let s = i as f32 / SIGHT_STEPS as f32;
+            let [e, n] = cam.unturn([x * s, back + (y - back) * s]);
+            self.relief
+                .near(&self.at, e, n)
+                .is_some_and(|h| h > eye + (up - eye) * s + SIGHT_SLACK_M)
+        })
     }
 
     /// Height above the pivot of the terrain drawn at `east`, `north`
@@ -494,6 +570,86 @@ mod tests {
             panic!("ground in sight");
         };
         assert!((a.lon - b.lon).abs() > 1e-4, "{a:?} {b:?}");
+    }
+
+    /// Metres from `a` to `b` on the ground, and the bearing to `b`.
+    fn walk(a: LonLat, b: LonLat) -> (f64, f64) {
+        let k = a.lat.to_radians().cos();
+        let (east, north) = ((b.lon - a.lon) * k * 111_320.0, (b.lat - a.lat) * 111_320.0);
+        (
+            east.hypot(north),
+            east.atan2(north).to_degrees().rem_euclid(360.0),
+        )
+    }
+
+    #[test]
+    fn the_eye_stands_back_from_the_center_opposite_the_heading() {
+        let l = lens(30.0, 35.0, 15.0, flat());
+        let eye = l.eye();
+        let (back, up) = (l.cam.dist * l.cam.cos_p, l.cam.dist * l.cam.sin_p);
+        let (m, bearing) = walk(CENTER, eye.at);
+        assert!((m / f64::from(back) - 1.0).abs() < 1e-3, "{m} vs {back}");
+        assert!((bearing - 210.0).abs() < 0.1, "{bearing}");
+        assert!((eye.alt - f64::from(up)).abs() < 1e-3);
+        assert!((eye.fov - 45.0).abs() < 1e-4, "{}", eye.fov);
+
+        let mut high = Relief::new(W, H, 3.0, 300.0);
+        high.lift = 400.0;
+        let lifted = lens(30.0, 35.0, 15.0, high).eye();
+        assert!((lifted.alt - (300.0 + 400.0 + f64::from(up))).abs() < 1e-2);
+        let (m, _) = walk(CENTER, lifted.at);
+        assert!(
+            (m / f64::from(back) - 1.0).abs() < 1e-3,
+            "climbs straight up"
+        );
+    }
+
+    #[test]
+    fn elevation_reads_the_near_and_far_terrain_and_nothing_else() {
+        let zoom = 14.0;
+        let z = tile_zoom(zoom, W);
+        let c = geo::ll2tile(CENTER.lon, CENTER.lat, z);
+        let l = lens(90.0, 30.0, zoom, hilly(zoom));
+        let ridge = geo::tile2ll(c.x + 0.3, c.y, z);
+        let got = l.elevation(ridge).expect("on a near tile");
+        assert!((got - 500.0).abs() < 10.0, "{got}");
+        let plain = geo::tile2ll(c.x + 2.3, c.y, z);
+        assert!((l.elevation(plain).unwrap() - 100.0).abs() < 1.0);
+        assert_eq!(
+            l.elevation(geo::tile2ll(c.x + 20.0, c.y, z)),
+            None,
+            "no tile in"
+        );
+        assert_eq!(lens(90.0, 30.0, zoom, flat()).elevation(CENTER), None);
+
+        let height = range(z, 10.0, 25_000.0);
+        let far = far_lens(0.0, 14.0, zoom, &height);
+        let (x, y) = (
+            c.x + 25_000.0 * 10f64.to_radians().sin() / far.at.tile_m,
+            c.y - 25_000.0 * 10f64.to_radians().cos() / far.at.tile_m,
+        );
+        let peak = far.elevation(geo::tile2ll(x, y, z)).expect("far terrain");
+        assert!(
+            (peak - height(x, y)).abs() < 60.0,
+            "{peak} vs {}",
+            height(x, y)
+        );
+    }
+
+    #[test]
+    fn a_ridge_hides_what_lies_on_the_ground_behind_it() {
+        let zoom = 14.0;
+        let z = tile_zoom(zoom, W);
+        let c = geo::ll2tile(CENTER.lon, CENTER.lat, z);
+        let l = lens(90.0, 30.0, zoom, hilly(zoom));
+        let behind = geo::tile2ll(c.x + 0.6, c.y, z);
+        assert!(l.screen(behind, 0.0).is_some(), "drawn as a mark");
+        assert!(l.hidden(behind, 0.0));
+        assert!(!l.hidden(behind, 3000.0), "high above the ridge");
+        assert!(!l.hidden(geo::tile2ll(c.x + 0.3, c.y, z), 0.0), "the crest");
+        assert!(!l.hidden(CENTER, 0.0));
+        let plain = lens(90.0, 30.0, zoom, flat());
+        assert!(!plain.hidden(behind, 0.0));
     }
 
     #[test]

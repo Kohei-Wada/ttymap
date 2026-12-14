@@ -831,3 +831,97 @@ fn api_frame_now_is_a_monotonic_clock_in_seconds() {
     assert!(a >= 0.0);
     assert!(b - a >= 0.05, "{a} -> {b}");
 }
+
+fn object_ops(handles: &LuaHostHandles) -> Vec<ttymap_engine::map::render::objects::ObjectOp> {
+    let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
+    handles.objects.borrow_mut().take_ops(&theme)
+}
+
+#[test]
+fn add_model_set_and_remove_reach_the_objects() {
+    use ttymap_engine::map::render::objects::ObjectOp;
+
+    let (lua, handles, _ops) = install_for_test();
+    lua.load(
+        r#"plane = ttymap.map:add_model{
+            lon = 138.7, lat = 35.4, alt = 4000, sea = true, heading = 90,
+            scale = 2, color = 9,
+            segments = { { 0, -20, 2, 0, 19, 2 }, { -17, -7, 2, 17, -7, 2 } },
+        }"#,
+    )
+    .exec()
+    .expect("add_model");
+    let ops = object_ops(&handles);
+    let [ObjectOp::Put { id, model }] = &ops[..] else {
+        panic!("{ops:?}");
+    };
+    assert_eq!(model.pose.at.lon, 138.7);
+    assert_eq!(model.pose.alt, 4000.0);
+    assert!(model.pose.sea);
+    assert_eq!(model.pose.heading, 90.0);
+    assert_eq!(model.scale, 2.0);
+    assert_eq!(model.color, 9);
+    assert_eq!(model.segments[1], [-17.0, -7.0, 2.0, 17.0, -7.0, 2.0]);
+
+    lua.load("plane:set{ lon = 138.8, roll = -20 }")
+        .exec()
+        .expect("set");
+    let ops = object_ops(&handles);
+    let [ObjectOp::Pose { id: posed, pose }] = &ops[..] else {
+        panic!("{ops:?}");
+    };
+    assert_eq!(posed, id);
+    assert_eq!(pose.at.lon, 138.8);
+    assert_eq!(pose.at.lat, 35.4, "omitted fields keep their value");
+    assert_eq!(pose.roll, -20.0);
+    assert_eq!(pose.alt, 4000.0);
+
+    lua.load("plane:remove(); plane:remove(); plane:set{ lon = 0 }")
+        .exec()
+        .expect("remove twice, then set");
+    assert_eq!(object_ops(&handles), [ObjectOp::Remove { id: *id }]);
+}
+
+#[test]
+fn add_model_and_set_reject_bad_fields() {
+    let (lua, handles, _ops) = install_for_test();
+    for (code, expected) in [
+        (
+            "ttymap.map:add_model{ lon = 0, segments = {} }",
+            "lon and lat are required",
+        ),
+        (
+            "ttymap.map:add_model{ lon = 0, lat = 0 }",
+            "segments are required",
+        ),
+        (
+            "ttymap.map:add_model{ lon = 0, lat = 0, segments = { { 1, 2, 3 } } }",
+            "segment 1 value 4 must be a number",
+        ),
+        (
+            "ttymap.map:add_model{ lon = 0, lat = 0, segments = {}, size = 3 }",
+            "unknown field \"size\"",
+        ),
+        (
+            "ttymap.map:add_model{ lon = 0, lat = 0, segments = {}, scale = 0 }",
+            "scale must be positive",
+        ),
+        (
+            "ttymap.map:add_model{ lon = 0, lat = 0/0, segments = {} }",
+            "lat must be finite",
+        ),
+        (
+            "ttymap.map:add_model{ lon = 0, lat = 0, segments = {} }:set{ zoom = 3 }",
+            "unknown field \"zoom\"",
+        ),
+        (
+            "ttymap.map:add_model{ lon = 0, lat = 0, segments = {} }:set{ sea = 1 }",
+            "sea must be a boolean",
+        ),
+    ] {
+        let err = lua.load(code).exec().expect_err(code).to_string();
+        assert!(err.contains(expected), "{code}: {err}");
+    }
+    let kept = object_ops(&handles).len();
+    assert_eq!(kept, 2, "only the two models that were made are kept");
+}

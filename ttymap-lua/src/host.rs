@@ -130,4 +130,6 @@ pub struct LuaHostHandles {
     pub ctl: std::rc::Rc<crate::api::ctl::CtlHandlers>,
     /// Flights and followers `ttymap.map:fly` / `:follow` started.
     pub drivers: std::rc::Rc<crate::api::map::Drivers>,
+    /// What `ttymap.map:add_model` placed. Same Rc held by `HostMap`.
+    pub objects: std::rc::Rc<std::cell::RefCell<crate::objects::Objects>>,
 }
