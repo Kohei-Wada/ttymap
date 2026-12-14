@@ -14,9 +14,9 @@
 -- can replace this lib (drop a copy at `~/.config/ttymap/lua/ttymap/user_config.lua`,
 -- which takes priority via runtime-path layering).
 --
--- Missing file = silent no-op. Lua errors during dofile are
--- pcall-recovered and forwarded to the host log so a broken user
--- init.lua doesn't crash the host.
+-- Missing file = silent no-op. A Lua error stops the file where it
+-- happened, goes to the host log, and shows as a notification naming
+-- the file and line, so a broken user init.lua doesn't crash the host.
 
 local M = {}
 
@@ -33,6 +33,25 @@ function M.config_dir()
     return nil
 end
 
+local plain_require = require
+
+-- `require` names no line of its own; this one names its caller's.
+local function require_here(name)
+    local result = table.pack(pcall(plain_require, name))
+    if result[1] then return table.unpack(result, 2, result.n) end
+    local err = result[2]
+    if type(err) == "string" and not err:match("^[^\n]-:%d+:") then
+        error(err, 2)
+    end
+    error(err, 0)
+end
+
+-- The first line of `err`, with paths shown from `dir`.
+local function brief(err, dir)
+    local escaped = (dir .. "/"):gsub("%p", "%%%0")
+    return (tostring(err):match("^[^\n]*"):gsub(escaped, ""):gsub(":$", ""))
+end
+
 function M.load()
     local dir = M.config_dir()
     if not dir then return end
@@ -41,10 +60,22 @@ function M.load()
     if not f then
         return  -- no user config, that's fine
     end
+    local text, err = f:read("a")
     f:close()
-    local ok, err = pcall(dofile, path)
+    local chunk
+    if text then
+        -- Named "init.lua": Lua cuts a long path from the front of its messages.
+        chunk, err = load(text, "@init.lua")
+    end
+    local ok = false
+    if chunk then
+        require = require_here
+        ok, err = pcall(chunk)
+        if require == require_here then require = plain_require end
+    end
     if not ok then
         ttymap.log:warn("init.lua: " .. path .. " failed: " .. tostring(err))
+        ttymap.notify(brief(err, dir), { level = "error" })
     end
 end
 
