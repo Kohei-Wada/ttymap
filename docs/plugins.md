@@ -40,33 +40,36 @@ a four-minute approach into Haneda RWY 34L instead: a base leg over Tokyo
 Bay, a left turn onto a 12 km final, a 3° glide slope down to the runway,
 and the roll-out, after which it stops by itself.
 
-While a flight runs, these keys are the plane's (they are bound only
-then):
+While a flight runs, the map's own keys fly the plane, which always flies
+forward (they are the plane's only then, and follow your
+[rebinds](configuration.md#keys) of the map actions):
 
-| Key | What it does |
-| --- | --- |
-| `Left` / `Right` | Bank and turn; each press banks 15° more, up to 45° |
-| `Up` / `Down` | Climb / descend; each press 5° more, up to 20° |
-| `w` / `s` | Throttle up / down, 10 m/s a press, 40–250 m/s |
-| `v` | Chase distance: 60, 120, 250, 500, 1000 m |
-| `p` | Chase camera / cockpit |
-| `f` | Stop |
+| Keys | Map action | What it does in flight |
+| --- | --- | --- |
+| `<` / `>`, `h` / `l`, `Left` / `Right` | turn, pan left / right | Turn left / right; each press banks 15° more, up to 45° |
+| `(` / `)` | pitch up / down | Nose up / down: climb / descend; each press 5° more, up to 20° |
+| `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 10 m/s a press, 40–250 m/s |
+| `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then chase at 60, 120, 250, 500, 1000 m |
+| `f` | | Stop |
 
 A terminal sends key presses and their repeats but no releases, so a held
 key keeps the plane turning or climbing and it levels out about a second
 after the presses stop. There is no stall; the plane never flies lower
 than 15 m over the ground (the sea where the terrain is not loaded): the
 ground holds it up there and it pulls up, rather than crashing. In the
-demo only `v`, `p` and `f` apply.
+demo only the zoom keys and `f` apply.
+
+The other keys keep their meaning. Those that move the map (`b` / `w`,
+`C-u` / `C-d`, `gg`, `0`, `3`, `n`, the mouse, a jump to a search result
+or bookmark) hand the camera back and stop the flight; opening `:`, `/`,
+`?` or `m`, and `\`, leave it flying; `q` quits.
 
 The chase camera stands behind and above the plane, looking 15° down at
 it, and swings behind it half a second after a turn. The cockpit view
 puts the eye at the nose, looking along the heading 12° down (the 3D
 camera looks down at least that much), more when the nose is down; it
-does not roll with the plane, and the plane is not drawn. Panning,
-zooming, turning or tilting the map hands the camera back and stops the
-flight. The 3D view does not draw runways yet, so the demo lands on the
-bare ground.
+does not roll with the plane, and the plane is not drawn. The 3D view
+does not draw runways yet, so the demo lands on the bare ground.
 
 The camera follows with `ttymap.map:follow` and the plane is a model from
 `ttymap.map:add_model`; `set_camera`'s `alt` and `distance` put the
