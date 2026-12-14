@@ -45,6 +45,11 @@ const CLEARANCE: f32 = 0.1;
 const CLIMB_REACH: f32 = 0.5;
 const CLIMB_RINGS: usize = 4;
 const CLIMB_SPOKES: usize = 8;
+/// Samples of the ground on the way from the camera to the map center.
+const SIGHT_STEPS: usize = 48;
+/// Most the camera climbs to see the center over a ridge: until it
+/// stands this many times farther from the center.
+const SIGHT_FARTHEST: f32 = 2.0;
 
 /// Only z14 tiles know how tall buildings are, so a small canvas, which
 /// sees less ground, keeps using them below zoom 14.
@@ -118,9 +123,12 @@ impl Camera {
 
     /// Climb straight up, still facing the map center, to stand
     /// `CLEARANCE` over the ground around the camera, less for ground
-    /// farther away. `ground` gives the height above the pivot of the
-    /// ground `east`, `north` metres from the center, where known.
-    /// Returns how many metres it climbed.
+    /// farther away, and over the ground at the center, and to see that
+    /// ground over the ground between them, unless that takes it
+    /// `SIGHT_FARTHEST` away.
+    /// `ground` gives the height above the pivot of the ground `east`,
+    /// `north` metres from the center, where known. Returns how many
+    /// metres it climbed.
     pub(super) fn climb(&mut self, mut ground: impl FnMut([f32; 2]) -> Option<f32>) -> f32 {
         let back = self.dist * self.cos_p;
         let eye = self.dist * self.sin_p;
@@ -139,6 +147,20 @@ impl Camera {
                 }
             }
         }
+        // Aim at the ground at the center, or at the pivot over a hollow.
+        let end = ground([0.0, 0.0]).unwrap_or(0.0).max(0.0);
+        let mut sight = 0.0_f32;
+        for k in 0..SIGHT_STEPS {
+            let s = k as f32 / SIGHT_STEPS as f32;
+            // Fades out near the center, or a wall just before it would jerk the camera.
+            let t = (2.0 * s - 1.0).max(0.0);
+            let weight = 1.0 - t * t * (3.0 - 2.0 * t);
+            if let Some(h) = ground(self.unturn([0.0, -back * (1.0 - s)])) {
+                sight = sight.max(weight * ((h - end * s) / (1.0 - s) + clear - eye));
+            }
+        }
+        let most = ((SIGHT_FARTHEST * self.dist).powi(2) - back * back).sqrt() - eye;
+        lift = lift.max(sight.min(most)).max(end + clear - eye);
         self.raise(lift);
         lift
     }
@@ -747,8 +769,8 @@ mod tests {
         let ([_, foot], high) = eye(&cam);
         let dist = cam.dist;
         // A ridge running east to west, twice as high as the camera,
-        // passing from behind the camera to ahead of it.
-        let lifts: Vec<f32> = (-100..=100)
+        // passing from behind the camera to past the center.
+        let lifts: Vec<f32> = (-100..=130)
             .map(|i| {
                 let ridge = foot + dist * i as f32 / 100.0;
                 let mut cam = camera(35.69, 15.0, 0.0, 12.0).0;
@@ -759,7 +781,7 @@ mod tests {
             .collect();
         let top = lifts.iter().copied().fold(0.0, f32::max);
         assert!(top >= high + CLEARANCE * dist - 0.5, "{top}");
-        assert_eq!((lifts[0], lifts[200]), (0.0, 0.0));
+        assert_eq!((lifts[0], lifts[230]), (0.0, 0.0));
         // A third of a camera distance away, it already climbs.
         assert!(lifts[70] > 0.0 && lifts[130] > 0.0, "{lifts:?}");
         for w in lifts.windows(2) {
@@ -773,8 +795,115 @@ mod tests {
         let (dist, sin_p, near_end) = (cam.dist, cam.sin_p, cam.near_end);
         let (_, high) = eye(&cam);
         assert_eq!(cam.climb(|_| Some(0.5 * high)), 0.0);
+        assert_eq!(cam.climb(|_| Some(0.0)), 0.0);
         assert_eq!(cam.climb(|_| None), 0.0);
+        // A hill as high as the camera beside the way to the center.
+        let hill =
+            |[e, n]: [f32; 2]| high * (1.0 - (e - 0.4 * dist).hypot(n) / (0.2 * dist)).max(0.0);
+        assert_eq!(cam.climb(|p| Some(hill(p))), 0.0);
         assert_eq!((cam.dist, cam.sin_p, cam.near_end), (dist, sin_p, near_end));
+    }
+
+    /// A ridge `top` metres high across the way from the camera to the
+    /// center, `at` of the way there.
+    fn ridge(cam: &Camera, at: f32, top: f32) -> impl Fn([f32; 2]) -> f32 + use<> {
+        let (foot, _) = eye(cam);
+        let back = foot[0].hypot(foot[1]);
+        let dir = [foot[0] / back, foot[1] / back];
+        let (mid, half) = ((1.0 - at) * back, 0.2 * cam.dist);
+        move |[e, n]| top * (1.0 - ((e * dir[0] + n * dir[1]) - mid).abs() / half).max(0.0)
+    }
+
+    #[test]
+    fn the_camera_climbs_to_see_the_center_over_a_ridge() {
+        for heading in [0.0, 37.0, 200.0] {
+            for pitch in [12.0, 35.0] {
+                let (mut cam, _) = camera(35.69, 15.0, heading, pitch);
+                let (_, high) = eye(&cam);
+                let ridge = ridge(&cam, 0.4, 1.5 * high);
+                let (foot, _) = eye(&cam);
+                let hidden = |up: f32| {
+                    (1..100).any(|i| {
+                        let s = i as f32 / 100.0;
+                        up * (1.0 - s) < ridge([foot[0] * (1.0 - s), foot[1] * (1.0 - s)])
+                    })
+                };
+                assert!(hidden(high), "{heading} {pitch}");
+                assert!(cam.climb(|p| Some(ridge(p))) > 0.0);
+                let (now, up) = eye(&cam);
+                assert!((now[0] - foot[0]).hypot(now[1] - foot[1]) < 0.5);
+                assert!(!hidden(up), "{heading} {pitch}: {up} m");
+            }
+        }
+    }
+
+    #[test]
+    fn the_camera_stays_over_a_summit_at_the_center() {
+        for pitch in [12.0, 35.0, 60.0] {
+            let (mut cam, _) = camera(35.69, 15.0, 0.0, pitch);
+            let (_, high) = eye(&cam);
+            let dist = cam.dist;
+            // A peak right at the center, higher than the camera, that
+            // the pivot (an average around it) stands far below.
+            let peak =
+                |[e, n]: [f32; 2]| (high + 0.5 * dist) * (1.0 - e.hypot(n) / (0.2 * dist)).max(0.0);
+            assert!(cam.climb(|p| Some(peak(p))) > 0.0);
+            let (_, up) = eye(&cam);
+            assert!(
+                up >= peak([0.0, 0.0]) + CLEARANCE * dist - 0.5,
+                "{pitch}: {up} m over a {} m peak",
+                peak([0.0, 0.0])
+            );
+        }
+    }
+
+    #[test]
+    fn a_huge_ridge_lifts_the_camera_only_twice_as_far() {
+        let (mut cam, _) = camera(35.69, 15.0, 37.0, 12.0);
+        let dist = cam.dist;
+        let ridge = ridge(&cam, 0.7, 50.0 * dist);
+        assert!(cam.climb(|p| Some(ridge(p))) > 0.0);
+        assert!(
+            (cam.dist / dist - SIGHT_FARTHEST).abs() < 1e-3,
+            "{}",
+            cam.dist / dist
+        );
+    }
+
+    #[test]
+    fn the_lift_to_see_over_a_ridge_changes_smoothly() {
+        let (cam, _) = camera(35.69, 15.0, 0.0, 12.0);
+        let (_, high) = eye(&cam);
+        let dist = cam.dist;
+        // A ridge passing from behind the camera to past the center.
+        let lifts: Vec<f32> = (-80..=130)
+            .map(|i| {
+                let mut cam = camera(35.69, 15.0, 0.0, 12.0).0;
+                let ridge = ridge(&cam, i as f32 / 100.0, 3.0 * high);
+                cam.climb(|p| Some(ridge(p)))
+            })
+            .collect();
+        let top = lifts.iter().copied().fold(0.0, f32::max);
+        assert!(top > 3.0 * high, "{top}");
+        assert_eq!((lifts[0], lifts[210]), (0.0, 0.0));
+        for w in lifts.windows(2) {
+            assert!((w[1] - w[0]).abs() < 0.1 * top, "{lifts:?}");
+        }
+        // Turning past a hill halfway to the center.
+        let hill =
+            |[e, n]: [f32; 2]| 3.0 * high * (1.0 - e.hypot(n - 0.5 * dist) / (0.2 * dist)).max(0.0);
+        let lifts: Vec<f32> = (0..360)
+            .map(|h| {
+                camera(35.69, 15.0, f64::from(h), 12.0)
+                    .0
+                    .climb(|p| Some(hill(p)))
+            })
+            .collect();
+        let top = lifts.iter().copied().fold(0.0, f32::max);
+        assert!(top > 0.0 && lifts[0] == 0.0, "{lifts:?}");
+        for w in lifts.windows(2) {
+            assert!((w[1] - w[0]).abs() < 0.1 * top, "{lifts:?}");
+        }
     }
 
     #[test]
