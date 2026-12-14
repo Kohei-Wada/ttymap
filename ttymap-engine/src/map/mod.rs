@@ -13,6 +13,7 @@
 
 pub mod action;
 pub mod camera;
+pub mod flight;
 pub mod render;
 pub mod state;
 pub mod styler;
@@ -21,7 +22,8 @@ pub mod tile;
 
 pub use action::{CameraChange, MapAction};
 pub use camera::View3d;
-pub use state::{MapState, MapStateOptions, Viewport};
+pub use flight::FlyTo;
+pub use state::{Driver, Ended, MapState, MapStateOptions, Viewport};
 
 use std::sync::Arc;
 

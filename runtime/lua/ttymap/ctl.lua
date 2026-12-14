@@ -2,11 +2,10 @@
 -- (`ttymap --listen`, `ttymap ctl ...`). `setup()` registers `camera`,
 -- `goto` and `say`; the bundled init.lua calls it. The host checks
 -- each request against the params declared here. The camera handlers
--- fly with `ttymap.animation` and reply once the flight ends, with the
+-- fly with `ttymap.map:fly` and reply once the flight ends, with the
 -- camera it reached; with `wait = true` the host answers only once the
 -- view has settled too.
 
-local anim = require("ttymap.animation")
 local caption = require("ttymap.caption")
 local nominatim = require("ttymap.nominatim")
 
@@ -31,7 +30,7 @@ local function camera_params(extra)
 end
 
 local function fly(params, duration, reply, found)
-    anim.fly_to({
+    ttymap.map:fly({
         lon = params.lon,
         lat = params.lat,
         zoom = params.zoom,
@@ -41,15 +40,10 @@ local function fly(params, duration, reply, found)
         mode = params.mode,
     }, {
         duration = params.duration or duration,
-        -- The last step shows in `camera()` only from the next tick on.
         on_done = function()
-            local after
-            after = ttymap.api.frame.on_tick(function()
-                after:remove()
-                local cam = ttymap.map:camera()
-                cam.found = found
-                reply(cam)
-            end)
+            local cam = ttymap.map:camera()
+            cam.found = found
+            reply(cam)
         end,
         on_cancel = function() reply(nil, "flight interrupted") end,
     })

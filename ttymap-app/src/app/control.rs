@@ -15,6 +15,7 @@ use base64::Engine;
 use ratatui::buffer::Buffer;
 use serde_json::{Value, json};
 
+use ttymap_engine::map::Driver;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_shared::UserCommand;
 use ttymap_tui::app_event::{ControlReply, ControlRequest};
@@ -195,9 +196,9 @@ impl App {
 
     /// Answer each `wait` whose view has settled or whose time ran out.
     ///
-    /// Settled: the camera rests, the latest frame was drawn from it,
-    /// and that frame missed no tiles, or no frame has come for the
-    /// wait's quiet time.
+    /// Settled: the camera rests (no easing, no flight, no follower),
+    /// the latest frame was drawn from it, and that frame missed no
+    /// tiles, or no frame has come for the wait's quiet time.
     pub(super) fn answer_waits(&mut self) {
         let now = Instant::now();
         for settle in std::mem::take(&mut self.control.settles) {
@@ -223,7 +224,7 @@ impl App {
             return;
         }
         let drawn = self.drawn_current_view();
-        let easing = self.map_state.easing();
+        let easing = self.map_state.easing() || self.map_state.driver() != Driver::User;
         let missing = self.map_frame.as_ref().map_or(0, |f| f.missing);
         let quiet_for = now.duration_since(self.control.last_frame);
         let waits = std::mem::take(&mut self.control.waits);
@@ -273,6 +274,11 @@ impl App {
             "pitch": round(vp.view3d.map_or(0.0, |v| v.user_pitch()), 2),
             "mode": if self.map_state.mode_3d() { "3d" } else { "2d" },
             "easing": self.map_state.easing(),
+            "driver": match self.map_state.driver() {
+                Driver::User => "user",
+                Driver::Flight => "flight",
+                Driver::Follow => "follow",
+            },
             "drawn": self.drawn_current_view(),
             "missing": self.map_frame.as_ref().map_or(0, |f| f.missing),
             "cols": vp.width / 2,
@@ -424,8 +430,12 @@ mod tests {
     }
 
     fn draw_current_view(app: &mut App) {
+        let vp = app.map_state.viewport();
         let frame = MapFrame {
-            view3d: app.map_state.viewport().view3d,
+            center: vp.center,
+            zoom: vp.zoom,
+            heading: vp.heading,
+            view3d: vp.view3d,
             ..(**app.map_frame.as_ref().unwrap()).clone()
         };
         app.map_frame = Some(Arc::new(frame));
@@ -592,5 +602,90 @@ mod tests {
             .read_info()
             .unwrap();
         assert_eq!((reader.info().width, reader.info().height), (640, 384));
+    }
+
+    #[test]
+    fn wait_and_state_see_a_flight() {
+        let mut app = app();
+        app.lua
+            .ctl_eval("ttymap.map:fly({ lon = 20 }, { duration = 1 })")
+            .unwrap();
+        app.apply_lua_ops();
+        let wait = ask(&mut app, "wait", json!({ "quiet_ms": 0 }));
+        for _ in 0..9 {
+            app.advance_camera(0.1);
+            draw_current_view(&mut app);
+            app.answer_waits();
+            assert!(wait.try_recv().is_err(), "answered during the flight");
+            let state = ask(&mut app, "state", json!({}))
+                .try_recv()
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (&state["easing"], &state["driver"]),
+                (&json!(true), &json!("flight"))
+            );
+        }
+        app.advance_camera(0.2);
+        draw_current_view(&mut app);
+        app.answer_waits();
+        let state = wait.try_recv().unwrap().unwrap();
+        assert_eq!(
+            (&state["lon"], &state["easing"], &state["driver"]),
+            (&json!(20.0), &json!(false), &json!("user"))
+        );
+    }
+
+    fn ctl_app() -> App {
+        let (tx, _rx) = mpsc::channel();
+        super::super::tests::app_with_libs(
+            r#"require("ttymap.ctl").setup()"#,
+            EngineHandle::detached(tx),
+        )
+    }
+
+    #[test]
+    fn goto_with_wait_answers_where_the_flight_landed() {
+        let mut app = ctl_app();
+        let answer = ask(
+            &mut app,
+            "goto",
+            json!({ "lon": 10, "lat": 20, "zoom": 5, "wait": true }),
+        );
+        app.apply_lua_ops();
+        assert!(app.map_state.easing());
+        let mut steps = 0;
+        loop {
+            app.advance_camera(0.1);
+            draw_current_view(&mut app);
+            app.answer_waits();
+            steps += 1;
+            if let Ok(state) = answer.try_recv() {
+                let state = state.unwrap();
+                assert_eq!(
+                    (
+                        &state["lon"],
+                        &state["lat"],
+                        &state["zoom"],
+                        &state["easing"]
+                    ),
+                    (&json!(10.0), &json!(20.0), &json!(5.0), &json!(false))
+                );
+                break;
+            }
+            assert!(!app.map_state.easing() || steps < 100, "never answered");
+        }
+        assert!(steps > 5, "answered after {steps} steps");
+    }
+
+    #[test]
+    fn a_camera_move_interrupted_by_a_key_answers_with_an_error() {
+        let mut app = ctl_app();
+        let answer = ask(&mut app, "camera", json!({ "zoom": 8 }));
+        app.apply_lua_ops();
+        app.advance_camera(0.1);
+        assert!(answer.try_recv().is_err());
+        app.dispatch(UserCommand::Map(MapAction::PanLeft));
+        assert_eq!(answer.try_recv().unwrap(), Err("flight interrupted".into()));
     }
 }
