@@ -3,6 +3,7 @@
 
 use super::*;
 use ttymap_engine::map::{CameraChange, MapAction, View3d};
+use ttymap_engine::theme::Indexed;
 use ttymap_shared::UserCommand;
 
 /// Every `ttymap.<name>` userdata namespace [`super::install`] wires up.
@@ -890,7 +891,7 @@ fn add_model_set_and_remove_reach_the_objects() {
     assert!(model.pose.sea);
     assert_eq!(model.pose.heading, 90.0);
     assert_eq!(model.scale, 2.0);
-    assert_eq!(model.color, 9);
+    assert_eq!(model.color, Indexed(9));
     assert_eq!(model.segments[1], [-17.0, -7.0, 2.0, 17.0, -7.0, 2.0]);
 
     lua.load("plane:set{ lon = 138.8, roll = -20 }")
@@ -979,11 +980,11 @@ fn add_marks_set_and_remove_reach_the_objects() {
         .map(|m| (m.at.lon, m.alt, m.text.as_str(), m.color, m.skip))
         .collect();
     let dark = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
-    let accent = crate::map_api::named_xterm(&dark, "accent").unwrap();
+    let accent = crate::map_api::named_color(&dark, "accent").unwrap();
     assert_eq!(
         got,
         [
-            (8.6, 3000.0, "↗", 9, 0),
+            (8.6, 3000.0, "↗", Indexed(9), 0),
             (9.0, 0.0, "LH400", ttymap_engine::theme::DARK.water, 1),
             (10.0, 0.0, "◇", accent, 0),
             (10.0, 0.0, "ground", accent, 1),

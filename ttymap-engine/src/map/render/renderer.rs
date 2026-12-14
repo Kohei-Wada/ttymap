@@ -7,6 +7,7 @@
 //! than baking it into `Feature` at decode time) means the tile cache does not
 //! need to be flushed when the palette or style preset changes.
 
+use crate::theme::Color;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -132,7 +133,7 @@ pub struct Renderer {
 struct ResolvedSymbol<'a> {
     vis: &'a VisibleTile,
     feature: &'a Feature,
-    color: u8,
+    color: Color,
     sort: (u8, i64),
     extent: f64,
 }
@@ -514,6 +515,7 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Indexed;
 
     // `signed_area`, `classify_polygon_groups`, and `scale_ring_into`
     // now live in `super::polygon` and `super::project`; their unit
@@ -571,7 +573,7 @@ mod tests {
                 .to_ansi()
         };
         let mut sky = ColorOverrides::default();
-        assert!(sky.set("sky", 196));
+        assert!(sky.set("sky", Indexed(196)));
         let plain = draw(&ColorOverrides::default());
         assert!(
             plain
@@ -756,7 +758,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let cells = |extent: u32| -> Vec<(char, u8, u8)> {
+        let cells = |extent: u32| -> Vec<(char, Color, Color)> {
             let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 320, 320);
             let f = r
                 .draw(
@@ -839,7 +841,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let cells = |extent: u32| -> Vec<(char, u8, u8)> {
+        let cells = |extent: u32| -> Vec<(char, Color, Color)> {
             let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 320, 320);
             let f = r
                 .draw(
@@ -1092,7 +1094,7 @@ mod tests {
                     lat: -1.0,
                 },
             ],
-            color: 7,
+            color: Indexed(7),
             alts: Vec::new(),
         }];
         let frame = renderer
@@ -1166,7 +1168,7 @@ mod tests {
                 },
                 LonLat { lon: 0.5, lat: 0.0 },
             ],
-            color: 222,
+            color: Indexed(222),
             alts: Vec::new(),
         };
 
@@ -1196,7 +1198,7 @@ mod tests {
                     "cell {i} mask must be replaced with overlay bit (count_ones < 8), got {}",
                     mask_b.count_ones()
                 );
-                assert_eq!(b.fg, 222, "cell {i} fg = overlay colour");
+                assert_eq!(b.fg, Indexed(222), "cell {i} fg = overlay colour");
                 found = true;
                 break;
             }

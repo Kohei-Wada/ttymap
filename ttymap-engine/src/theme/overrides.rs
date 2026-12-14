@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ColorPalette, ThemeId};
+use super::{Color, ColorPalette, Indexed, ThemeId};
 
-type Get = fn(&ColorPalette) -> u8;
-type Apply = fn(&mut ColorPalette, u8);
+type Get = fn(&ColorPalette) -> Color;
+type Apply = fn(&mut ColorPalette, Color);
 
 /// Every public name and what it sets. A name cannot be changed once
 /// released.
@@ -54,7 +54,7 @@ const NAMES: &[(&str, Get, Apply)] = &[
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ColorOverrides(BTreeMap<String, u8>);
+pub struct ColorOverrides(BTreeMap<String, Color>);
 
 impl ColorOverrides {
     /// Whether `name` is one of the public names.
@@ -64,7 +64,7 @@ impl ColorOverrides {
 
     /// The color `name` sets in `palette`, or `None` if there is no
     /// color `name`. A name that sets several colors gives the first.
-    pub fn get(palette: &ColorPalette, name: &str) -> Option<u8> {
+    pub fn get(palette: &ColorPalette, name: &str) -> Option<Color> {
         NAMES
             .iter()
             .find(|(n, ..)| *n == name)
@@ -72,11 +72,15 @@ impl ColorOverrides {
     }
 
     /// `false` if there is no color `name`.
-    pub fn set(&mut self, name: &str, color: u8) -> bool {
+    pub fn set(&mut self, name: &str, color: Color) -> bool {
         let known = Self::has(name);
         if known {
             // The map takes 0 for "no color"; 16 is the same black.
-            let color = if color == 0 { 16 } else { color };
+            let color = if color == Indexed(0) {
+                Indexed(16)
+            } else {
+                color
+            };
             self.0.insert(name.to_string(), color);
         }
         known
@@ -99,6 +103,8 @@ mod tests {
     use super::*;
     use crate::theme::{BRIGHT, DARK};
 
+    const N: Color = Indexed(9);
+
     #[test]
     fn no_colors_keep_the_styles() {
         let colors = ColorOverrides::default();
@@ -111,47 +117,47 @@ mod tests {
         let d = DARK;
         #[rustfmt::skip]
         let cases = [
-            ("background", ColorPalette { background: 9, ..d }),
-            ("text", ColorPalette { fg: 9, ..d }),
-            ("muted", ColorPalette { muted: 9, ..d }),
-            ("focus", ColorPalette { focus: 9, ..d }),
-            ("accent", ColorPalette { accent: 9, ..d }),
-            ("accent_alt", ColorPalette { accent_alt: 9, ..d }),
-            ("water", ColorPalette { water: 9, ..d }),
-            ("river", ColorPalette { waterway: 9, waterway_deep: 9, ..d }),
-            ("park", ColorPalette { landuse_park: 9, landuse_overlay: 9, ..d }),
-            ("wood", ColorPalette { landuse_wood: 9, ..d }),
-            ("building", ColorPalette { building: 9, ..d }),
-            ("building_tall", ColorPalette { building_tall: 9, ..d }),
-            ("terrain_low", ColorPalette { terrain_low: 9, ..d }),
-            ("terrain_mid", ColorPalette { terrain_mid: 9, ..d }),
-            ("terrain_high", ColorPalette { terrain_high: 9, ..d }),
-            ("terrain_rock", ColorPalette { terrain_rock: 9, ..d }),
-            ("terrain_snow", ColorPalette { terrain_snow: 9, ..d }),
-            ("terrain_ridge", ColorPalette { terrain_ridge: 9, ..d }),
-            ("sky", ColorPalette { sky: 9, ..d }),
-            ("road_motorway", ColorPalette { road_motorway: 9, tunnel_motorway: 9, ..d }),
-            ("road_main", ColorPalette { road_trunk_primary: 9, tunnel_link: 9, ..d }),
-            ("road_street", ColorPalette { road_street: 9, ..d }),
-            ("road_path", ColorPalette { road_path_pedestrian: 9, ..d }),
-            ("road_rail", ColorPalette { road_rail: 9, ..d }),
+            ("background", ColorPalette { background: N, ..d }),
+            ("text", ColorPalette { fg: N, ..d }),
+            ("muted", ColorPalette { muted: N, ..d }),
+            ("focus", ColorPalette { focus: N, ..d }),
+            ("accent", ColorPalette { accent: N, ..d }),
+            ("accent_alt", ColorPalette { accent_alt: N, ..d }),
+            ("water", ColorPalette { water: N, ..d }),
+            ("river", ColorPalette { waterway: N, waterway_deep: N, ..d }),
+            ("park", ColorPalette { landuse_park: N, landuse_overlay: N, ..d }),
+            ("wood", ColorPalette { landuse_wood: N, ..d }),
+            ("building", ColorPalette { building: N, ..d }),
+            ("building_tall", ColorPalette { building_tall: N, ..d }),
+            ("terrain_low", ColorPalette { terrain_low: N, ..d }),
+            ("terrain_mid", ColorPalette { terrain_mid: N, ..d }),
+            ("terrain_high", ColorPalette { terrain_high: N, ..d }),
+            ("terrain_rock", ColorPalette { terrain_rock: N, ..d }),
+            ("terrain_snow", ColorPalette { terrain_snow: N, ..d }),
+            ("terrain_ridge", ColorPalette { terrain_ridge: N, ..d }),
+            ("sky", ColorPalette { sky: N, ..d }),
+            ("road_motorway", ColorPalette { road_motorway: N, tunnel_motorway: N, ..d }),
+            ("road_main", ColorPalette { road_trunk_primary: N, tunnel_link: N, ..d }),
+            ("road_street", ColorPalette { road_street: N, ..d }),
+            ("road_path", ColorPalette { road_path_pedestrian: N, ..d }),
+            ("road_rail", ColorPalette { road_rail: N, ..d }),
             ("border", ColorPalette {
-                admin_level_2: 9, admin_level_3: 9, admin_level_4: 9,
-                admin_disputed: 9, admin_maritime_2: 9, admin_maritime_3: 9, ..d
+                admin_level_2: N, admin_level_3: N, admin_level_4: N,
+                admin_disputed: N, admin_maritime_2: N, admin_maritime_3: N, ..d
             }),
-            ("label_city", ColorPalette { place_city: 9, ..d }),
-            ("label_town", ColorPalette { place_town: 9, place_village: 9, ..d }),
-            ("label_place", ColorPalette { place_other: 9, ..d }),
-            ("label_water", ColorPalette { marine_label: 9, water_label: 9, ..d }),
+            ("label_city", ColorPalette { place_city: N, ..d }),
+            ("label_town", ColorPalette { place_town: N, place_village: N, ..d }),
+            ("label_place", ColorPalette { place_other: N, ..d }),
+            ("label_water", ColorPalette { marine_label: N, water_label: N, ..d }),
             ("label_poi", ColorPalette {
-                poi_label_1: 9, poi_label_2: 9, poi_label_3: 9, poi_label_4: 9, ..d
+                poi_label_1: N, poi_label_2: N, poi_label_3: N, poi_label_4: N, ..d
             }),
-            ("label_station", ColorPalette { rail_station_label: 9, ..d }),
-            ("label_road", ColorPalette { road_label: 9, ..d }),
+            ("label_station", ColorPalette { rail_station_label: N, ..d }),
+            ("label_road", ColorPalette { road_label: N, ..d }),
         ];
         for (name, expected) in cases {
             let mut colors = ColorOverrides::default();
-            assert!(colors.set(name, 9), "{name}");
+            assert!(colors.set(name, N), "{name}");
             assert_eq!(colors.palette(ThemeId::Dark), expected, "{name}");
         }
     }
@@ -160,9 +166,9 @@ mod tests {
     fn get_reads_what_set_writes() {
         for (name, ..) in NAMES {
             let mut colors = ColorOverrides::default();
-            colors.set(name, 9);
+            colors.set(name, N);
             let palette = colors.palette(ThemeId::Bright);
-            assert_eq!(ColorOverrides::get(&palette, name), Some(9), "{name}");
+            assert_eq!(ColorOverrides::get(&palette, name), Some(N), "{name}");
         }
         assert_eq!(ColorOverrides::get(&DARK, "north"), None);
     }
@@ -170,12 +176,12 @@ mod tests {
     #[test]
     fn colors_apply_to_both_styles() {
         let mut colors = ColorOverrides::default();
-        colors.set("water", 9);
-        colors.set("text", 10);
+        colors.set("water", N);
+        colors.set("text", Indexed(10));
         for theme in [ThemeId::Dark, ThemeId::Bright] {
             let expected = ColorPalette {
-                water: 9,
-                fg: 10,
+                water: N,
+                fg: Indexed(10),
                 ..*theme.palette()
             };
             assert_eq!(colors.palette(theme), expected);
@@ -186,7 +192,7 @@ mod tests {
     fn an_unknown_name_is_refused() {
         let mut colors = ColorOverrides::default();
         for name in ["", "Water", "landuse_park", "quiet_text"] {
-            assert!(!colors.set(name, 9), "{name}");
+            assert!(!colors.set(name, N), "{name}");
         }
         assert_eq!(colors, ColorOverrides::default());
     }
@@ -195,7 +201,7 @@ mod tests {
     #[test]
     fn black_is_not_the_maps_no_color() {
         let mut colors = ColorOverrides::default();
-        colors.set("background", 0);
-        assert_eq!(colors.palette(ThemeId::Bright).background, 16);
+        colors.set("background", Indexed(0));
+        assert_eq!(colors.palette(ThemeId::Bright).background, Indexed(16));
     }
 }

@@ -16,7 +16,7 @@ use crate::map::terrain::grid::Grid;
 use crate::map::tile::TileKey;
 use crate::map::tile::decode;
 use crate::map::{View3d, Viewport};
-use crate::theme::{ColorOverrides, ThemeId};
+use crate::theme::{Color, ColorOverrides, Indexed, ThemeId};
 
 const COLS: usize = 100;
 const ROWS: usize = 30;
@@ -142,7 +142,7 @@ fn frame_among(
 
 fn styler(theme: ThemeId, name: &str, color: u8) -> Styler {
     let mut colors = ColorOverrides::default();
-    assert!(colors.set(name, color));
+    assert!(colors.set(name, Indexed(color)));
     Styler::with_colors(theme, &colors, Schema::OpenMapTiles)
 }
 
@@ -205,7 +205,7 @@ fn plugin_marks() -> Overlays {
         at: p,
         alt,
         text: text.to_string(),
-        color: 201,
+        color: Indexed(201),
         skip,
     };
     let mut marks = Vec::new();
@@ -227,12 +227,12 @@ fn plugin_marks() -> Overlays {
     let lines = vec![
         UserPolyline {
             coords: around.map(|(x, y)| at(x * 0.002, y * 0.002)).to_vec(),
-            color: 51,
+            color: Indexed(51),
             alts: Vec::new(),
         },
         UserPolyline {
             coords: vec![at(0.0, 0.0), at(0.003, 0.002)],
-            color: 226,
+            color: Indexed(226),
             alts: vec![0.0, 150.0],
         },
     ];
@@ -250,7 +250,7 @@ fn shinjuku_with_plugin_marks_heading_120_pitch_50() {
 }
 
 /// Cells drawn in `color`, by index.
-fn colored(frame: &MapFrame, color: u8) -> Vec<usize> {
+fn colored(frame: &MapFrame, color: Color) -> Vec<usize> {
     let cells = frame.cells.iter().enumerate();
     cells
         .filter(|(_, c)| c.fg == color)
@@ -265,12 +265,12 @@ fn the_users_water_color_paints_the_water() {
     let before = frame(&TOKYO, 0.0, 35.0, dark);
     let after = frame(&TOKYO, 0.0, 35.0, styler(ThemeId::Dark, "water", 9));
     assert!(!colored(&before, water).is_empty());
-    assert_eq!(colored(&after, 9), colored(&before, water));
+    assert_eq!(colored(&after, Indexed(9)), colored(&before, water));
 }
 
 /// Whether the user's `name` color reaches Tokyo's frame as `drawn`,
 /// the color the 3D view makes of it.
-fn paints(name: &str, heading: f64, drawn: impl Fn(&Colors) -> u8) {
+fn paints(name: &str, heading: f64, drawn: impl Fn(&Colors) -> Color) {
     let after = styler(ThemeId::Dark, name, 9);
     let want = drawn(&Colors::new(after.palette()));
     let before = frame(
@@ -318,8 +318,8 @@ fn the_users_building_tall_color_paints_the_towers() {
         35.0,
         styler(ThemeId::Dark, "building_tall", 9),
     );
-    assert!(colored(&before, 9).is_empty());
-    assert!(!colored(&after, 9).is_empty());
+    assert!(colored(&before, Indexed(9)).is_empty());
+    assert!(!colored(&after, Indexed(9)).is_empty());
 }
 
 #[test]
@@ -336,12 +336,12 @@ fn every_cell_lies_on_the_palette_background() {
         35.0,
         styler(ThemeId::Bright, "background", 100),
     );
-    assert!(f.cells.iter().all(|c| c.bg == 100));
+    assert!(f.cells.iter().all(|c| c.bg == Indexed(100)));
 }
 
 #[test]
 fn the_users_label_color_reaches_the_labels() {
-    let lifted = crate::theme::palette::mix(9, ThemeId::Dark.palette().fg, 0.5);
+    let lifted = crate::theme::palette::mix(Indexed(9), ThemeId::Dark.palette().fg, 0.5);
     let before = frame(
         &SHINJUKU,
         0.0,
@@ -417,7 +417,7 @@ fn cone(fixture: &Fixture, top: f32, radius: f64, north: f64) -> impl Fn(f64, f6
     }
 }
 
-fn count(frame: &MapFrame, colors: &[u8]) -> usize {
+fn count(frame: &MapFrame, colors: &[Color]) -> usize {
     frame
         .cells
         .iter()
@@ -454,8 +454,12 @@ fn a_mountain_gets_slope_dots_and_a_ridge() {
     );
     let peak = cone(&BARE, 2500.0, 0.4, 1.2);
     let mountain = frame_on(&BARE, 0.0, 20.0, dark(), Some(&peak), &Overlays::default());
-    assert_eq!(count(&flat, &[9]), 0);
-    assert!(count(&mountain, &[9]) > 10, "{}", count(&mountain, &[9]));
+    assert_eq!(count(&flat, &[Indexed(9)]), 0);
+    assert!(
+        count(&mountain, &[Indexed(9)]) > 10,
+        "{}",
+        count(&mountain, &[Indexed(9)])
+    );
     assert!(count(&mountain, &ramp) > 50, "{}", count(&mountain, &ramp));
 }
 
@@ -469,8 +473,12 @@ fn a_far_mountain_shows_past_the_near_ground() {
     let peak = cone(&BARE, 3000.0, 8.0, 40.0);
     let far = low(&peak);
     let flat = low(&|_, _| 40.0);
-    assert_eq!(count(&flat, &[9]), 0, "a plain gets no outline");
-    assert!(count(&far, &[9]) > 10, "{}", count(&far, &[9]));
+    assert_eq!(count(&flat, &[Indexed(9)]), 0, "a plain gets no outline");
+    assert!(
+        count(&far, &[Indexed(9)]) > 10,
+        "{}",
+        count(&far, &[Indexed(9)])
+    );
     // Above the farthest flat ground: the mountain stands out of the sky.
     let top = |f: &MapFrame| {
         f.cells
@@ -543,7 +551,7 @@ fn a_national_park_leaves_its_mountains_to_the_terrain() {
         &Overlays::default(),
         Some(&park),
     );
-    assert_eq!(count(&f, &[9]), 0);
+    assert_eq!(count(&f, &[Indexed(9)]), 0);
     assert!(count(&f, &ramp) > 50, "{}", count(&f, &ramp));
 }
 
@@ -620,7 +628,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
 fn motorway_cells(frame: &MapFrame) -> Vec<Vec<usize>> {
     let p = crate::theme::DARK;
     let road = Colors::new(&p).way(Way::Motorway);
-    let tints: Vec<u8> = (0..8)
+    let tints: Vec<Color> = (0..8)
         .map(|k| crate::theme::palette::mix(road, p.sky, k as f32 / 7.0))
         .collect();
     (0..ROWS)
@@ -770,14 +778,17 @@ fn plugin_marks_stand_on_the_terrain() {
             at,
             alt: 0.0,
             text: "X".to_string(),
-            color: 201,
+            color: Indexed(201),
             skip: 0,
         }],
     };
     let row = |ground: Option<&dyn Fn(f64, f64) -> f32>| {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
         let f = frame_on(&SHINJUKU, 0.0, 35.0, styler, ground, &overlays);
-        let i = f.cells.iter().position(|c| c.ch == 'X' && c.fg == 201);
+        let i = f
+            .cells
+            .iter()
+            .position(|c| c.ch == 'X' && c.fg == Indexed(201));
         i.expect("mark on screen") / COLS
     };
     let (flat, on_hill) = (row(None), row(Some(&hill)));
@@ -806,7 +817,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
                         at,
                         alt,
                         text: "X".to_string(),
-                        color: 201,
+                        color: Indexed(201),
                         skip: 0,
                     }],
                 };
@@ -815,7 +826,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
                 let drawn = f
                     .cells
                     .iter()
-                    .position(|c| c.ch == 'X' && c.fg == 201)
+                    .position(|c| c.ch == 'X' && c.fg == Indexed(201))
                     .map(|i| (i % COLS, i / COLS));
                 let lens = super::Lens::new(
                     f.center,
@@ -1103,7 +1114,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
             at: BARE.center,
             alt: 0.0,
             text: "X".to_string(),
-            color: 201,
+            color: Indexed(201),
             skip: 0,
         }],
     };
@@ -1124,7 +1135,10 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
     assert!(drawn(&a) > 200, "{}", drawn(&a));
     assert!(differ < drawn(&a) / 20, "{differ} of {} cells", drawn(&a));
     let mark = |f: &MapFrame| {
-        let i = f.cells.iter().position(|c| c.ch == 'X' && c.fg == 201);
+        let i = f
+            .cells
+            .iter()
+            .position(|c| c.ch == 'X' && c.fg == Indexed(201));
         i.map(|i| (i % COLS, i / COLS))
     };
     assert!(mark(&b).is_some());
