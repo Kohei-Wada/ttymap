@@ -14,24 +14,25 @@ use base64::Engine;
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 
-/// `$XDG_RUNTIME_DIR/ttymap.sock`, the path `--listen` binds when
-/// given no explicit value.
+/// `$TTYMAP_LISTEN`, else `$XDG_RUNTIME_DIR/ttymap.sock`: the path
+/// `--listen` binds when given no explicit value.
 pub fn default_socket_path() -> Option<PathBuf> {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|v| !v.is_empty())
-        .map(|dir| PathBuf::from(dir).join("ttymap.sock"))
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    var("TTYMAP_LISTEN")
+        .map(PathBuf::from)
+        .or_else(|| var("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("ttymap.sock")))
 }
 
 #[derive(Args)]
 pub struct CtlArgs {
     /// Socket of the running ttymap (default: $TTYMAP_LISTEN, else
     /// $XDG_RUNTIME_DIR/ttymap.sock).
-    #[arg(long, env = "TTYMAP_LISTEN", global = true)]
+    #[arg(long, global = true)]
     socket: Option<PathBuf>,
 
     /// Seconds to wait for each reply.
-    #[arg(long, default_value_t = 120.0, global = true)]
-    timeout: f64,
+    #[arg(long, default_value = "120", value_parser = parse_timeout, global = true)]
+    timeout: Duration,
 
     #[command(subcommand)]
     cmd: CtlCommand,
@@ -137,17 +138,25 @@ enum CtlCommand {
     },
 }
 
+fn parse_timeout(s: &str) -> Result<Duration, String> {
+    let secs: f64 = s.parse().map_err(|e| format!("{e}"))?;
+    Duration::try_from_secs_f64(secs)
+        .ok()
+        .filter(|d| !d.is_zero())
+        .ok_or_else(|| "must be a positive number of seconds".into())
+}
+
 struct Conn {
     reader: BufReader<UnixStream>,
     next_id: u64,
 }
 
 impl Conn {
-    fn open(path: &Path, timeout: f64) -> Result<Self, String> {
+    fn open(path: &Path, timeout: Duration) -> Result<Self, String> {
         let stream =
             UnixStream::connect(path).map_err(|e| format!("connect {}: {e}", path.display()))?;
         stream
-            .set_read_timeout(Some(Duration::from_secs_f64(timeout)))
+            .set_read_timeout(Some(timeout))
             .map_err(|e| e.to_string())?;
         Ok(Self {
             reader: BufReader::new(stream),
@@ -272,15 +281,14 @@ pub fn run(args: CtlArgs) -> Result<(), Box<dyn std::error::Error>> {
                     .decode(png)
                     .map_err(|e| format!("screen: bad png: {e}"))?;
                 if path.as_os_str() == "-" {
-                    std::io::stdout().write_all(&bytes)?;
-                    return Ok(());
+                    return write_out(&mut std::io::stdout(), &bytes);
                 }
                 std::fs::write(&path, bytes)
                     .map_err(|e| format!("screen: write {}: {e}", path.display()))?;
                 result["path"] = path.display().to_string().into();
             } else if !json {
-                print!("{}", result["text"].as_str().unwrap_or_default());
-                return Ok(());
+                let text = result["text"].as_str().unwrap_or_default();
+                return write_out(&mut std::io::stdout(), text.as_bytes());
             }
             result
         }
@@ -299,8 +307,15 @@ pub fn run(args: CtlArgs) -> Result<(), Box<dyn std::error::Error>> {
             serde_json::from_str(&params).map_err(|e| format!("call: params: {e}"))?,
         )?,
     };
-    println!("{result}");
-    Ok(())
+    write_out(&mut std::io::stdout(), format!("{result}\n").as_bytes())
+}
+
+/// Write `bytes`; a reader that went away early (`| head`) is not an error.
+fn write_out(out: &mut impl Write, bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+    match out.write_all(bytes).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

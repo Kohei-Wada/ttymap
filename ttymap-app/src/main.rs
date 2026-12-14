@@ -65,9 +65,10 @@ struct Cli {
     log: Option<String>,
 
     /// Accept JSON `UserCommand`s, one per line, on a Unix socket
-    /// (default: $XDG_RUNTIME_DIR/ttymap.sock). Off unless given.
+    /// (default: $TTYMAP_LISTEN, else $XDG_RUNTIME_DIR/ttymap.sock).
+    /// Off unless given.
     #[cfg(unix)]
-    #[arg(long, value_name = "PATH", env = "TTYMAP_LISTEN", num_args = 0..=1)]
+    #[arg(long, value_name = "PATH", num_args = 0..=1)]
     listen: Option<Option<std::path::PathBuf>>,
 
     /// Let the socket's `lua` method (`ttymap ctl lua`) run any Lua it
@@ -157,6 +158,7 @@ fn main() {
 
     if let Err(e) = run_event_loop(cli, dirs) {
         eprintln!("Error: {e}");
+        std::process::exit(1);
     }
 }
 
@@ -235,7 +237,7 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         Some(path) => {
             let path = path
                 .or_else(ttymap_app::control::default_socket_path)
-                .ok_or("--listen: no PATH given and $XDG_RUNTIME_DIR is unset")?;
+                .ok_or("--listen: no PATH given and neither $TTYMAP_LISTEN nor $XDG_RUNTIME_DIR is set")?;
             Some(
                 ttymap_app::control::ControlListener::bind(
                     path.clone(),
