@@ -673,8 +673,8 @@ fn a_flat_city_gets_no_terrain_dots() {
         p.terrain_snow,
     ];
     let off = frame(&SHINJUKU, 0.0, 35.0, dark());
-    // Hills of 300 m, close up: quiet as flat ground.
-    let hills = cone(&SHINJUKU, 300.0, 1.0, 0.0);
+    // A hill of 300 m just ahead, close up: quiet as flat ground.
+    let hills = cone(&SHINJUKU, 300.0, 1.0, 0.5);
     let city = frame_on(
         &SHINJUKU,
         0.0,
