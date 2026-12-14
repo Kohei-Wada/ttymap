@@ -64,6 +64,9 @@ boundary.
   plugin can tell from `map:camera().mode == "3d"`. The scale bar shows
   the scale at the pivot, the screen's center (`map:meters_per_cell()`;
   it changes with depth). Windows and notifications are unchanged.
+- **Kept marks**: `ttymap.map:add_marks` keeps points and labels that
+  every frame draws, sent to the engine only when they change
+  ([lua-architecture.md](lua-architecture.md#marks)).
 - **Models**: `ttymap.map:add_model` places a wireframe once, which every
   3D frame draws until it is removed, hidden behind nearer terrain and
   buildings ([lua-architecture.md](lua-architecture.md#models)).

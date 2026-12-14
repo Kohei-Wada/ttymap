@@ -219,8 +219,9 @@ impl View3dRenderer {
     /// whether the tile is wanted now, else it may come later without
     /// holding up the frame. With `terrain`,
     /// the ground stands at its elevation; without, it is flat. Plugin
-    /// `overlays` are drawn in front of the map, the `objects`' models
-    /// behind nearer terrain and buildings.
+    /// `overlays` are drawn in front of the map, over the `objects`'
+    /// marks, and the `objects`' models behind nearer terrain and
+    /// buildings.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
@@ -279,7 +280,7 @@ impl View3dRenderer {
             let labels = labels::project(&cam, &bands.scenes, vp.zoom, &z);
             placed = labels::place(&labels, &at, &mut cells, cols, rows, colors.bg);
         }
-        for mark in &overlays.marks {
+        for mark in objects.marks().chain(&overlays.marks) {
             ground.mark(mark, &mut cells, cols, colors.bg);
         }
         MapFrame {

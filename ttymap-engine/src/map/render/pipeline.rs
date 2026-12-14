@@ -799,6 +799,63 @@ mod tests {
         assert_eq!(frame(&mut pipeline, &tilted), none);
     }
 
+    #[test]
+    fn kept_marks_draw_in_3d_under_the_frames_marks_until_removed() {
+        use crate::map::render::objects::ObjectOp;
+        use crate::map::render::overlay::{Overlays, UserMark};
+
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let (tx, rx) = mpsc::channel();
+        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+            .unwrap();
+        pipeline.poll_tiles();
+        let tilted = shinjuku(Some(View3d {
+            heading: 0.0,
+            pitch: 40.0,
+            alt: None,
+        }));
+        let mark = |text: &str, color| UserMark {
+            at: tilted.center,
+            alt: 0.0,
+            text: text.into(),
+            color,
+            skip: 0,
+        };
+        let cell = |pipeline: &mut RenderPipeline, overlays: &Overlays| {
+            let f = pipeline.render(&tilted, overlays).expect("frame");
+            f.cells
+                .iter()
+                .find(|c| c.ch == 'K' || c.ch == 'F')
+                .map(|c| (c.ch, c.fg))
+        };
+        let none = Overlays::default();
+        assert_eq!(cell(&mut pipeline, &none), None);
+        pipeline.apply_objects(vec![ObjectOp::Marks {
+            id: 1,
+            marks: Arc::from([mark("K", 201)]),
+        }]);
+        assert_eq!(cell(&mut pipeline, &none), Some(('K', 201)));
+        assert_eq!(cell(&mut pipeline, &none), Some(('K', 201)), "kept");
+        let frame_mark = Overlays {
+            marks: vec![mark("F", 202)],
+            ..Overlays::default()
+        };
+        assert_eq!(
+            cell(&mut pipeline, &frame_mark),
+            Some(('F', 202)),
+            "a mark drawn this frame covers a kept one"
+        );
+        pipeline.apply_objects(vec![ObjectOp::Remove { id: 1 }]);
+        assert_eq!(cell(&mut pipeline, &none), None);
+    }
+
     /// Facing north after whole turns draws the golden frame. A half
     /// turn draws the same ground upside down: about as many dots, in
     /// other cells.

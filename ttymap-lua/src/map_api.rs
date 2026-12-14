@@ -335,12 +335,32 @@ impl<'a> MapApi<'a> {
         if self.mark_3d(ll, alt, glyph.to_string(), fg, 0) {
             return;
         }
-        let Some((x, y)) = self.cell_for(ll) else {
-            return;
-        };
+        if let Some((x, y)) = self.cell_for(ll) {
+            self.glyph_at(x, y, glyph, fg);
+        }
+    }
+
+    fn glyph_at(&mut self, x: u16, y: u16, glyph: char, fg: Color) {
         self.buf[(x, y)]
             .set_char(glyph)
             .set_style(Style::default().fg(fg).bg(self.theme.bg));
+    }
+
+    /// Draw a kept mark over the flat map.
+    pub(crate) fn flat_mark(&mut self, mark: &UserMark) {
+        let Some((x, y)) = self.cell_for(mark.at) else {
+            return;
+        };
+        let fg = Color::Indexed(mark.color);
+        match mark.skip {
+            0 => self.glyph_at(x, y, mark.text.chars().next().unwrap_or(' '), fg),
+            skip => self.text_at(x.saturating_add(skip.into()), y, &mark.text, fg),
+        }
+    }
+
+    /// The theme the frame is drawn in.
+    pub(crate) fn theme(&self) -> &UiTheme {
+        self.theme
     }
 
     /// Queue a subpixel polyline for the next render frame. The line is
@@ -397,13 +417,16 @@ impl<'a> MapApi<'a> {
         if self.mark_3d(ll, alt, text.to_string(), fg, 1) {
             return;
         }
-        let Some((x, y)) = self.cell_for(ll) else {
-            return;
-        };
+        if let Some((x, y)) = self.cell_for(ll) {
+            // Skip the marker cell itself.
+            self.text_at(x.saturating_add(1), y, text, fg);
+        }
+    }
+
+    /// Write `text` from cell `label_start`, cut at the map's right edge.
+    fn text_at(&mut self, label_start: u16, y: u16, text: &str, fg: Color) {
         let style = Style::default().fg(fg).bg(self.theme.bg);
         let right_edge = self.map_area.x + self.map_area.width;
-        // Skip the marker cell itself.
-        let label_start = x.saturating_add(1);
         if label_start >= right_edge {
             return;
         }
