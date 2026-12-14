@@ -43,6 +43,11 @@ pub(super) fn width(screen: &Screen, place: Place) -> u16 {
     wanted.min(area(screen.map).width)
 }
 
+/// Outer rows the tallest card can get.
+pub(super) fn height(screen: &Screen) -> u16 {
+    area(screen.map).height
+}
+
 /// Cards to draw, in paint order. `focused` is a card's `idx`.
 pub(super) fn arrange(screen: &Screen, cards: &[Card], focused: Option<usize>) -> Vec<Placed> {
     let at = |place| -> Vec<&Card> { cards.iter().filter(|c| c.place == place).collect() };

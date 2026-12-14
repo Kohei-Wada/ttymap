@@ -237,14 +237,20 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
 
 - **`ttymap.api.window.open(spec) -> OpsCloseHandle`** — push a focused
   `LuaCardComponent` onto the compositor stack: a window floating over
-  the map. Spec carries `name`, `place`, `render`, `items`, `selected`,
-  `handle_key`, `keys`. `place` asks for `"left"` (the default),
+  the map. Spec carries `name`, `place`, `render`, `items`, `count`,
+  `selected`, `handle_key`, `keys`. `place` asks for `"left"` (the default),
   `"right"` or `"center"`; the user's `ttymap.opt.windows[<name>]` wins.
   The window is as tall as what `items` / `render` return, each called at
-  most once per frame. A spec with neither draws nothing. Both are passed
-  the width inside the window, in columns: longer lines wrap. `selected`
-  returns the index of the selected item, which stays in view, and
-  optionally that of the last item to show along with it.
+  most once per frame; `render` is shown while the list is empty. A spec
+  with neither draws nothing. Both are passed the width inside the
+  window, in columns: longer lines wrap. `selected` returns the index of
+  the selected item, which stays in view, and optionally that of the
+  last item to show along with it. A long list also gives `count()`, its
+  number of items; `items` is then called as `items(width, first, n)` and
+  returns only items `first` to `first + n - 1`, about as many as the
+  window can show around the selection, so a list of thousands costs a
+  window's worth of rows a frame. Without `count`, `items(width)`
+  returns the whole list.
 - **`ttymap.api.window.focused() -> { name, keys }`** — the window that
   has focus, with its spec's `keys`; `name` is `""` on the map. While
   the palette has focus, the window that had it before.

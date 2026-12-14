@@ -1075,7 +1075,7 @@ fn plugin_stats_charge_windows_ctl_handlers_and_models_to_their_plugin() {
             _ => {}
         }
     }
-    component.expect("window pushed").measure(30);
+    component.expect("window pushed").measure(30, 20);
     let fly = fly.expect("flight");
     handles
         .drivers

@@ -89,8 +89,8 @@ local function ago(now_sec, ms)
     return math.floor(hours / 24) .. "d ago"
 end
 
--- Empty-state placeholder. Used by the bridge when `items()`
--- returns an empty list — either the feed is off, or the first
+-- Empty-state placeholder. Used by the bridge while `count()`
+-- is 0 — either the feed is off, or the first
 -- fetch hasn't returned yet.
 local function build_lines()
     if not tick_handle then
@@ -105,11 +105,15 @@ local function build_lines()
     }
 end
 
-local function build_items()
-    if not tick_handle then return {} end
+local function count()
+    return tick_handle and #state.quakes or 0
+end
+
+local function build_items(_, first, n)
     local now_sec = os.time()
     local items = {}
-    for _, q in ipairs(state.quakes) do
+    for i = first, first + n - 1 do
+        local q = state.quakes[i]
         local mag_str = string.format("M%.1f", q.mag)
         local place = q.place ~= "" and q.place or "(unknown location)"
         local item = {
@@ -207,6 +211,7 @@ local function open_panel()
             { key = "q / Esc", label = "close" },
         },
         render   = build_lines,
+        count    = count,
         items    = build_items,
         selected = function() return state.selected end,
         handle_key = function(key)
