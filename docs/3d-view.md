@@ -312,8 +312,9 @@ requires them:
   tiles, relative to the pivot, flat where a grid has not arrived (like
   the ground drawn there) and everywhere with terrain off.
 - The camera's state and easing live in `MapState`
-  (`ttymap-engine/src/map/camera.rs`); while it is easing the app loop paints
-  at the pacer's rate without waiting for an event.
+  (`ttymap-engine/src/map/camera.rs`), and so do flights (`flight.rs`) and
+  who drives the camera (`state.rs`); while it is easing or flying the app
+  loop paints at the pacer's rate without waiting for an event.
 - The renderer is `ttymap-engine/src/map/render/view3d/`, split by
   responsibility: scene extraction per tile (`scene.rs`), camera,
   projection and the tiles in sight (`camera.rs`), the dot layers and

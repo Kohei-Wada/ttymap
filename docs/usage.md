@@ -105,14 +105,14 @@ ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 
 | Command | What it does |
 | --- | --- |
-| `state` | The camera (`lon`, `lat`, `zoom`, `heading`, `pitch`, `mode`), the size in cells, and whether the view is still moving (`easing`), drawn from the current camera (`drawn`), and how many tiles its frame is missing (`missing`). |
+| `state` | The camera (`lon`, `lat`, `zoom`, `heading`, `pitch`, `mode`), who drives it (`driver`: `user`, `flight`, or `follow` for a plugin following something, such as autospin), the size in cells, and whether the view is still moving (`easing`: a flight, or heading and pitch easing), drawn from the current camera (`drawn`), and how many tiles its frame is missing (`missing`). |
 | `stats` | Lua time per frame, in ms: `total` and each `on_tick` subscriber as in [`tick_stats()`](lua-architecture.md#imperative-primitives-ttymapapi), and `plugins`, each with its mean, p95 and max over its last 300 frames, the marks, lines and models it drew per frame and their bytes to the renderer, and its time by kind of callback (`parts`). |
 | `goto LON LAT` / `goto NAME...` | Fly there. A name is looked up with Nominatim; `found` in the output says which place it took, so check it. `--zoom`, `--heading`, `--pitch`, `--mode 2d\|3d` set the rest of the camera. |
 | `view 2d\|3d` | Flat map or 3D view. |
 | `turn DEG` | Turn clockwise by `DEG`, any amount (`turn 360` makes a full turn, `turn -90` a quarter turn left). |
 | `pitch DEG` | Tilt the 3D camera (0 looks straight down). |
 | `zoom Z` | Zoom to `Z`. |
-| `wait` | Return once the camera rests and its frame has every tile, or no new frame has come for `--quiet-ms` (default 2000; a tile that fails to load never comes). Gives up after `--timeout-ms` (default 30000). |
+| `wait` | Return once the camera rests (no flight or following plugin moves it) and its frame has every tile, or no new frame has come for `--quiet-ms` (default 2000; a tile that fails to load never comes). Gives up after `--timeout-ms` (default 30000). |
 | `screen` | The screen as text. `--json` adds `labels`: the place names the map drew that are still on screen, each with `text`, `col`, `row`, `lon`, `lat`. `--png -o PATH` writes a picture of the screen instead (8x16 pixels a cell; `-o -` for stdout) and prints the rest as JSON. |
 | `say TEXT...` | Show `TEXT` as a caption centred near the bottom of the map, flat or 3D, in place of the caption before. Long text wraps to two lines and ends in `...` past that. `--for S` takes it away after `S` seconds; without it, it stays until the next `say`. `say --clear` takes it away now. |
 | `send JSON` | Run a `UserCommand` (the `command` method below). |
@@ -120,7 +120,7 @@ ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 | `lua CODE` | Run Lua in the app and print what it returns. Off unless ttymap was started with `--listen-lua`: it runs any code, `ttymap.process` included, for whoever can reach the socket. |
 | `call METHOD [JSON]` | Send any request. |
 
-The moves (`goto`, `view`, `turn`, `pitch`, `zoom`) return once the flight ends and the view has settled, and print what `state` prints then (plus `found` for a `goto` by name); `--no-wait` returns when the flight ends, with the camera it reached, `--duration S` sets how long it takes (a `goto` without it takes longer the farther it goes, zooming out on the way). Moving the map by hand during a flight ends it with `flight interrupted`.
+The moves (`goto`, `view`, `turn`, `pitch`, `zoom`) return once the flight ends and the view has settled, and print what `state` prints then (plus `found` for a `goto` by name); `--no-wait` returns when the flight ends, with the camera it reached, `--duration S` sets how long it takes (a `goto` without it takes longer the farther it goes, zooming out on the way). Panning or zooming during a flight ends it with `flight interrupted`, and so does turning or tilting when the flight turns or tilts; turning a flight that only pans just turns it.
 
 A tour is a script of moves and captions. `set -e` stops it when you take the map back by hand:
 
@@ -140,7 +140,7 @@ One JSON object per line, both ways. A request has a `method`, optional `params`
 
 ```
 → {"id":1,"method":"state","params":{}}
-← {"id":1,"result":{"cols":160,"drawn":true,"easing":false,"heading":0.0,"lat":35.68,"lon":139.76,"missing":0,"mode":"2d","pitch":0.0,"rows":48,"zoom":12.0}}
+← {"id":1,"result":{"cols":160,"driver":"user","drawn":true,"easing":false,"heading":0.0,"lat":35.68,"lon":139.76,"missing":0,"mode":"2d","pitch":0.0,"rows":48,"zoom":12.0}}
 → {"id":2,"method":"nope"}
 ← {"error":{"message":"unknown method \"nope\""},"id":2}
 ```

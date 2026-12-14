@@ -34,22 +34,24 @@
 //! or a direct xterm-256 integer index (0..=255). Palette accessor methods (`accent_color`, `road_color`,
 //! etc.) return xterm indices for round-tripping.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use mlua::{Lua, Scope, Table, UserData};
+use mlua::{Function, Lua, RegistryKey, Scope, Table, UserData};
 
 use crate::MapApi;
 use crate::host::ViewMirror;
 use crate::map_api::Anchor;
 use crate::objects::{ObjectColor, Objects};
-use crate::plugin_stats::{Drawn, PluginStats};
+use crate::plugin_stats::{Charge, Drawn, Part, PluginStats};
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::camera::engine_pitch;
 use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
-use ttymap_engine::map::{CameraChange, MapAction, View3d};
+use ttymap_engine::map::{CameraChange, Ended, FlyTo, MapAction, View3d};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
 
@@ -64,6 +66,7 @@ pub(super) struct HostMap {
     view: Arc<Mutex<ViewMirror>>,
     objects: Rc<RefCell<Objects>>,
     plugins: Rc<PluginStats>,
+    drivers: Rc<Drivers>,
 }
 
 impl HostMap {
@@ -72,12 +75,14 @@ impl HostMap {
         view: Arc<Mutex<ViewMirror>>,
         objects: Rc<RefCell<Objects>>,
         plugins: Rc<PluginStats>,
+        drivers: Rc<Drivers>,
     ) -> Self {
         Self {
             ops,
             view,
             objects,
             plugins,
+            drivers,
         }
     }
 }
@@ -119,11 +124,17 @@ pub(crate) fn camera_table(
     Ok(t)
 }
 
-/// Read a `set_camera{}` table. Unknown keys and non-finite numbers are
-/// errors, so a typo does not silently keep the old value.
-fn camera_change(t: &Table, current: LonLat) -> mlua::Result<CameraChange> {
+/// Read a camera table for `method` (`set_camera` and the like), and
+/// its `turn` where `method` takes one. Unknown keys and non-finite
+/// numbers are errors, so a typo does not silently keep the old value.
+fn camera_change(
+    t: &Table,
+    current: LonLat,
+    method: &str,
+    takes_turn: bool,
+) -> mlua::Result<(CameraChange, Option<f64>)> {
     let mut change = CameraChange::default();
-    let (mut lon, mut lat) = (None, None);
+    let (mut lon, mut lat, mut turn) = (None, None, None);
     for pair in t.pairs::<String, mlua::Value>() {
         let (key, value) = pair?;
         let number = || -> mlua::Result<f64> {
@@ -132,7 +143,7 @@ fn camera_change(t: &Table, current: LonLat) -> mlua::Result<CameraChange> {
                 mlua::Value::Number(n) => *n,
                 other => {
                     return Err(mlua::Error::runtime(format!(
-                        "set_camera: {key} must be a number, got {}",
+                        "{method}: {key} must be a number, got {}",
                         other.type_name()
                     )));
                 }
@@ -141,7 +152,7 @@ fn camera_change(t: &Table, current: LonLat) -> mlua::Result<CameraChange> {
                 Ok(n)
             } else {
                 Err(mlua::Error::runtime(format!(
-                    "set_camera: {key} must be finite"
+                    "{method}: {key} must be finite"
                 )))
             }
         };
@@ -151,20 +162,22 @@ fn camera_change(t: &Table, current: LonLat) -> mlua::Result<CameraChange> {
             "zoom" => change.zoom = Some(number()?),
             "heading" => change.heading = Some(number()?),
             "pitch" => change.pitch = Some(engine_pitch(number()?)),
+            "turn" if takes_turn => turn = Some(number()?),
             "mode" => {
                 change.view3d = Some(match &value {
                     mlua::Value::String(s) if s.as_bytes() == b"3d" => true,
                     mlua::Value::String(s) if s.as_bytes() == b"2d" => false,
                     _ => {
-                        return Err(mlua::Error::runtime(
-                            "set_camera: mode must be \"2d\" or \"3d\"",
-                        ));
+                        return Err(mlua::Error::runtime(format!(
+                            "{method}: mode must be \"2d\" or \"3d\""
+                        )));
                     }
                 })
             }
             _ => {
+                let turn = if takes_turn { ", turn" } else { "" };
                 return Err(mlua::Error::runtime(format!(
-                    "set_camera: unknown field {key:?} (lon, lat, zoom, heading, pitch, mode)"
+                    "{method}: unknown field {key:?} (lon, lat, zoom, heading, pitch, mode{turn})"
                 )));
             }
         }
@@ -175,7 +188,126 @@ fn camera_change(t: &Table, current: LonLat) -> mlua::Result<CameraChange> {
             lat: lat.unwrap_or(current.lat),
         });
     }
-    Ok(change)
+    Ok((change, turn))
+}
+
+/// Ids for flights and followers, unique across Lua VMs since the map
+/// knows them by id alone.
+static NEXT_DRIVER: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
+struct Entry {
+    on_done: Option<RegistryKey>,
+    on_cancel: Option<RegistryKey>,
+    /// A follower's: false once it ended.
+    live: Option<Rc<Cell<bool>>>,
+    charge: Option<Charge>,
+}
+
+/// The flights and followers Lua started that still hold, or wait for,
+/// the camera, with their callbacks. The host reports how each ended
+/// through [`Self::ended`].
+#[derive(Default)]
+pub struct Drivers {
+    lua: RefCell<Option<mlua::WeakLua>>,
+    entries: RefCell<HashMap<u64, Entry>>,
+}
+
+impl Drivers {
+    fn add(&self, lua: &Lua, entry: Entry) -> u64 {
+        *self.lua.borrow_mut() = Some(lua.weak());
+        let id = NEXT_DRIVER.fetch_add(1, Ordering::Relaxed);
+        self.entries.borrow_mut().insert(id, entry);
+        id
+    }
+
+    /// Mark the flights and followers in `ended` ended and run their
+    /// `on_done` or `on_cancel`. Ids this VM didn't start are skipped.
+    pub fn ended(&self, ended: &[(u64, Ended)]) {
+        let lua = self
+            .lua
+            .borrow()
+            .as_ref()
+            .and_then(mlua::WeakLua::try_upgrade);
+        let Some(lua) = lua else { return };
+        for &(id, how) in ended {
+            let Some(entry) = self.entries.borrow_mut().remove(&id) else {
+                continue;
+            };
+            if let Some(live) = &entry.live {
+                live.set(false);
+            }
+            let callback = match how {
+                Ended::Done => entry.on_done,
+                Ended::Cancelled => entry.on_cancel,
+            };
+            let call = |f: Function| match &entry.charge {
+                Some(charge) => charge.run(|| f.call::<()>(())),
+                None => f.call::<()>(()),
+            };
+            if let Some(key) = callback
+                && let Err(e) = lua.registry_value::<Function>(&key).and_then(call)
+            {
+                log::warn!("lua: camera callback failed: {e}");
+            }
+        }
+    }
+}
+
+fn callback(lua: &Lua, opts: Option<&Table>, name: &str) -> mlua::Result<Option<RegistryKey>> {
+    opts.map(|o| o.get::<Option<Function>>(name))
+        .transpose()?
+        .flatten()
+        .map(|f| lua.create_registry_value(f))
+        .transpose()
+}
+
+/// A `ttymap.map:follow()` handle.
+struct Follower {
+    id: u64,
+    live: Rc<Cell<bool>>,
+    ops: OpsBuffer,
+    view: Arc<Mutex<ViewMirror>>,
+    drivers: Rc<Drivers>,
+}
+
+impl UserData for Follower {
+    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+        // `follower:set{lon=, lat=, zoom=, heading=, pitch=, mode=}` —
+        // set the camera at once, as `set_camera` does, and hold the
+        // axes given. Does nothing once the follower ended.
+        methods.add_method("set", |_, this, t: Table| {
+            if !this.live.get() {
+                return Ok(());
+            }
+            let center = this
+                .view
+                .lock()
+                .expect("view mutex poisoned")
+                .viewport
+                .center;
+            let (change, _) = camera_change(&t, center, "follower:set", false)?;
+            this.ops
+                .borrow_mut()
+                .push(Op::Command(UserCommand::Map(MapAction::Follow {
+                    id: this.id,
+                    change,
+                })));
+            Ok(())
+        });
+        // `follower:stop()` — hand the camera back; `on_cancel` doesn't run.
+        methods.add_method("stop", |_, this, ()| {
+            if this.live.replace(false) {
+                this.drivers.entries.borrow_mut().remove(&this.id);
+                this.ops
+                    .borrow_mut()
+                    .push(Op::Command(UserCommand::Map(MapAction::Release(this.id))));
+            }
+            Ok(())
+        });
+        // `follower:active()` — false once stopped or cancelled.
+        methods.add_method("active", |_, this, ()| Ok(this.live.get()));
+    }
 }
 
 impl UserData for HostMap {
@@ -216,11 +348,76 @@ impl UserData for HostMap {
                 .expect("view mutex poisoned")
                 .viewport
                 .center;
-            let change = camera_change(&t, center)?;
+            let (change, _) = camera_change(&t, center, "set_camera", false)?;
             this.ops
                 .borrow_mut()
                 .push(Op::Command(UserCommand::Map(MapAction::SetCamera(change))));
             Ok(())
+        });
+
+        // `ttymap.map:fly(target, { duration=, on_done=, on_cancel= })`
+        // — fly to `target`, shaped like `set_camera`'s table plus
+        // `turn` (degrees clockwise, any amount), along a path that
+        // zooms out on the way. See `MapState::process_action` for what
+        // cancels it. `on_done` runs once it arrives, `on_cancel` if it
+        // doesn't, both after the camera moved there.
+        methods.add_method(
+            "fly",
+            |lua, this, (target, opts): (Table, Option<Table>)| {
+                let center = this
+                    .view
+                    .lock()
+                    .expect("view mutex poisoned")
+                    .viewport
+                    .center;
+                let (change, turn) = camera_change(&target, center, "fly", true)?;
+                let duration = opts
+                    .as_ref()
+                    .map(|o| o.get::<Option<f64>>("duration"))
+                    .transpose()?
+                    .flatten();
+                let entry = Entry {
+                    on_done: callback(lua, opts.as_ref(), "on_done")?,
+                    on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
+                    live: None,
+                    charge: Some(this.plugins.charge(lua, Part::Camera)),
+                };
+                let id = this.drivers.add(lua, entry);
+                this.ops
+                    .borrow_mut()
+                    .push(Op::Command(UserCommand::Map(MapAction::Fly {
+                        id,
+                        to: FlyTo {
+                            change,
+                            turn,
+                            duration,
+                        },
+                    })));
+                Ok(())
+            },
+        );
+
+        // `ttymap.map:follow({ on_cancel= }) -> follower` — a handle
+        // whose `:set{}` moves the camera at once and holds the axes it
+        // set, until the user or anyone else moves one of them, or a
+        // flight or another follower takes the camera; then
+        // `on_cancel` runs and `:set` does nothing.
+        methods.add_method("follow", |lua, this, opts: Option<Table>| {
+            let live = Rc::new(Cell::new(true));
+            let entry = Entry {
+                on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
+                live: Some(live.clone()),
+                charge: Some(this.plugins.charge(lua, Part::Camera)),
+                ..Entry::default()
+            };
+            let id = this.drivers.add(lua, entry);
+            Ok(Follower {
+                id,
+                live,
+                ops: this.ops.clone(),
+                view: this.view.clone(),
+                drivers: this.drivers.clone(),
+            })
         });
 
         // `ttymap.map:add_model{ segments =, lon =, lat =, ... }` -> handle

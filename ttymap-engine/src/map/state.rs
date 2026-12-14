@@ -1,7 +1,10 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use super::action::{CameraChange, MapAction};
 use super::camera::{Orbit, View3d, stand_back};
+use super::flight::{self, Flight, FlyTo};
 use crate::geo::{self, LonLat};
 
 /// Snapshot of the visible map region handed to the render pipeline:
@@ -27,6 +30,119 @@ const TURN_PER_WIDTH: f64 = 360.0;
 /// Degrees a drag down the whole map tilts it.
 const TILT_PER_HEIGHT: f64 = 90.0;
 
+/// Who moves the camera: the user (keys, mouse, and one-off moves
+/// from Lua), a flight, or a follower set by Lua.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Driver {
+    User,
+    Flight,
+    Follow,
+}
+
+/// How a flight or a follower let go of the camera.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// The flight arrived.
+    Done,
+    /// Something else moved an axis it drove, or another flight or
+    /// follower took the camera.
+    Cancelled,
+}
+
+/// The parts of the camera a move touches.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Axes {
+    center: bool,
+    zoom: bool,
+    heading: bool,
+    pitch: bool,
+}
+
+impl Axes {
+    fn of_change(change: &CameraChange) -> Self {
+        Axes {
+            center: change.center.is_some(),
+            zoom: change.zoom.is_some(),
+            heading: change.heading.is_some(),
+            pitch: change.pitch.is_some() || change.view3d.is_some(),
+        }
+    }
+
+    /// What `action` touches, `flat` on the flat map.
+    fn of(action: &MapAction, flat: bool) -> Self {
+        let none = Axes::default();
+        match action {
+            MapAction::PanUp
+            | MapAction::PanDown
+            | MapAction::PanLeft
+            | MapAction::PanRight
+            | MapAction::PanLeftFast
+            | MapAction::PanRightFast
+            | MapAction::PanUpHalf
+            | MapAction::PanDownHalf
+            | MapAction::Jump(_)
+            | MapAction::Drag {
+                secondary: false, ..
+            } => Axes {
+                center: true,
+                ..none
+            },
+            MapAction::ZoomBy(_) | MapAction::ZoomToWorld => Axes { zoom: true, ..none },
+            // In 3D the wheel zooms at the center.
+            MapAction::ZoomAt { .. } => Axes {
+                center: flat,
+                zoom: true,
+                ..none
+            },
+            MapAction::ResetPosition => Axes {
+                center: true,
+                zoom: true,
+                ..none
+            },
+            MapAction::Rotate(_) | MapAction::FaceNorth => Axes {
+                heading: true,
+                ..none
+            },
+            MapAction::Pitch(_) | MapAction::Toggle3d => Axes {
+                pitch: true,
+                ..none
+            },
+            MapAction::Drag {
+                secondary: true, ..
+            } => Axes {
+                heading: true,
+                pitch: true,
+                ..none
+            },
+            MapAction::SetCamera(change) => Self::of_change(change),
+            MapAction::Fly { .. } | MapAction::Follow { .. } | MapAction::Release(_) => none,
+        }
+    }
+
+    fn meets(self, other: Axes) -> bool {
+        (self.center && other.center)
+            || (self.zoom && other.zoom)
+            || (self.heading && other.heading)
+            || (self.pitch && other.pitch)
+    }
+
+    fn with(self, other: Axes) -> Self {
+        Axes {
+            center: self.center || other.center,
+            zoom: self.zoom || other.zoom,
+            heading: self.heading || other.heading,
+            pitch: self.pitch || other.pitch,
+        }
+    }
+}
+
+enum Owner {
+    User,
+    Flight(u64, Flight),
+    /// The axes the follower has set.
+    Follow(u64, Axes),
+}
+
 /// Everything `MapState` needs to boot. Built by the app from `Config`, so
 /// `MapState` itself doesn't import `Config` and its tests don't need one.
 pub struct MapStateOptions {
@@ -51,6 +167,11 @@ pub struct MapState {
     zoom_step: f64,
     max_zoom: f64,
     orbit: Orbit,
+    owner: Owner,
+    /// Flights and followers that let go since the last `take_ended`.
+    ended: Vec<(u64, Ended)>,
+    /// Followers that ended: their sets still queued are stale.
+    retired: HashSet<u64>,
 }
 
 impl MapState {
@@ -74,6 +195,9 @@ impl MapState {
             zoom_step: opts.zoom_step,
             max_zoom: opts.max_zoom,
             orbit: Orbit::new(),
+            owner: Owner::User,
+            ended: Vec::new(),
+            retired: HashSet::new(),
         }
     }
 
@@ -94,7 +218,34 @@ impl MapState {
     }
 
     /// Process a map action. Returns true if redraw needed.
+    ///
+    /// A flight or follower holds the camera until it ends: a flight
+    /// when it arrives, either when another flight or follower takes
+    /// the camera, or when any other move, the user's or Lua's
+    /// `set_camera` / `jump`, touches an axis it drives. A flight drives
+    /// the centre and zoom, the heading when it turns, and the pitch
+    /// when it tilts in 3D; a follower the axes it has set. A move on
+    /// other axes leaves it flying: turning the map during a flight that
+    /// only pans turns it.
     pub fn process_action(&mut self, action: &MapAction) -> bool {
+        match action {
+            MapAction::Fly { id, to } => return self.fly(*id, to),
+            MapAction::Follow { id, change } => return self.follow(*id, change),
+            MapAction::Release(id) => {
+                self.retired.insert(*id);
+                if self.owner_id() == Some(*id) {
+                    self.owner = Owner::User;
+                }
+                return false;
+            }
+            _ => {}
+        }
+        if self
+            .driven()
+            .meets(Axes::of(action, self.orbit.view().is_none()))
+        {
+            self.end(Ended::Cancelled);
+        }
         match action {
             MapAction::Toggle3d => self.orbit.toggle(),
             MapAction::Rotate(dir) => self.orbit.turn(f64::from(*dir) * HEADING_STEP, 0.0),
@@ -123,10 +274,7 @@ impl MapState {
                 self.orbit
                     .turn(-f64::from(*dx) * TURN_PER_WIDTH / cols, 0.0)
             }
-            MapAction::SetCamera(change) => {
-                let turned = self.orbit.set(change);
-                self.set_view(change) || turned
-            }
+            MapAction::SetCamera(change) => self.set(change),
             _ => {
                 let before = (self.center, self.zoom);
                 self.apply(action);
@@ -134,6 +282,102 @@ impl MapState {
                 matches!(action, MapAction::Jump(_)) || (self.center, self.zoom) != before
             }
         }
+    }
+
+    fn set(&mut self, change: &CameraChange) -> bool {
+        let turned = self.orbit.set(change);
+        self.set_view(change) || turned
+    }
+
+    fn fly(&mut self, id: u64, to: &FlyTo) -> bool {
+        self.end(Ended::Cancelled);
+        let steering = self.orbit.steering();
+        let from = flight::From {
+            center: self.center,
+            zoom: self.zoom,
+            heading: self.orbit.heading().rem_euclid(360.0),
+            pitch: self.orbit.view().filter(|_| steering).map(|v| v.pitch),
+        };
+        let heading = match to.turn {
+            Some(turn) => Some((from.heading + turn).rem_euclid(360.0)),
+            None => to.change.heading,
+        };
+        let mode = to.change.view3d.unwrap_or(steering);
+        if mode != steering {
+            self.orbit.set(&CameraChange {
+                heading,
+                pitch: to.change.pitch,
+                view3d: Some(mode),
+                ..CameraChange::default()
+            });
+        }
+        let turns = mode == steering && (heading.is_some() || (mode && to.change.pitch.is_some()));
+        self.owner = Owner::Flight(id, Flight::new(from, to, turns));
+        true
+    }
+
+    fn follow(&mut self, id: u64, change: &CameraChange) -> bool {
+        match self.owner {
+            Owner::Follow(held, _) if held == id => {}
+            _ if !self.retired.contains(&id) => {
+                self.end(Ended::Cancelled);
+                self.owner = Owner::Follow(id, Axes::default());
+            }
+            _ => return false,
+        }
+        if let Owner::Follow(_, axes) = &mut self.owner {
+            *axes = axes.with(Axes::of_change(change));
+        }
+        self.set(change)
+    }
+
+    fn owner_id(&self) -> Option<u64> {
+        match self.owner {
+            Owner::User => None,
+            Owner::Flight(id, _) | Owner::Follow(id, _) => Some(id),
+        }
+    }
+
+    /// The axes the flight or follower holding the camera drives.
+    fn driven(&self) -> Axes {
+        match &self.owner {
+            Owner::User => Axes::default(),
+            Owner::Flight(_, flight) => Axes {
+                center: true,
+                zoom: true,
+                heading: flight.turns_heading(),
+                pitch: flight.turns_pitch(),
+            },
+            Owner::Follow(_, axes) => *axes,
+        }
+    }
+
+    /// Hand the camera back to the user, reporting how the flight or
+    /// follower holding it ended.
+    fn end(&mut self, how: Ended) {
+        match self.owner {
+            Owner::User => {}
+            Owner::Flight(id, _) => self.ended.push((id, how)),
+            Owner::Follow(id, _) => {
+                self.ended.push((id, how));
+                self.retired.insert(id);
+            }
+        }
+        self.owner = Owner::User;
+    }
+
+    /// Who moves the camera now.
+    pub fn driver(&self) -> Driver {
+        match self.owner {
+            Owner::User => Driver::User,
+            Owner::Flight(..) => Driver::Flight,
+            Owner::Follow(..) => Driver::Follow,
+        }
+    }
+
+    /// The flights and followers that ended since the last call, by id.
+    pub fn take_ended(&mut self) -> Vec<(u64, Ended)> {
+        std::mem::take(&mut self.ended)
     }
 
     /// Centre and zoom of a [`CameraChange`]. Returns whether they moved.
@@ -158,14 +402,31 @@ impl MapState {
         self.orbit.steering()
     }
 
-    /// Whether the camera is still moving toward its target.
+    /// Whether the camera is still moving toward its target: easing
+    /// its heading or pitch, or flying.
     pub fn easing(&self) -> bool {
-        self.orbit.easing()
+        self.orbit.easing() || matches!(self.owner, Owner::Flight(..))
     }
 
-    /// Ease the camera toward its target by `dt` seconds.
+    /// Move the camera on by `dt` seconds: ease toward its target and fly.
     pub fn step(&mut self, dt: f64) {
         self.orbit.step(dt);
+        let Owner::Flight(id, flight) = &mut self.owner else {
+            return;
+        };
+        let id = *id;
+        let (at, arrived) = flight.advance(dt);
+        self.set(&CameraChange {
+            center: Some(at.center),
+            zoom: Some(at.zoom),
+            heading: at.heading,
+            pitch: at.pitch,
+            view3d: None,
+        });
+        if arrived {
+            self.owner = Owner::User;
+            self.ended.push((id, Ended::Done));
+        }
     }
 
     /// Turn a (right, up) screen direction into (east, north).
@@ -207,7 +468,10 @@ impl MapState {
             | MapAction::Rotate(_)
             | MapAction::FaceNorth
             | MapAction::Pitch(_)
-            | MapAction::SetCamera(_) => {
+            | MapAction::SetCamera(_)
+            | MapAction::Fly { .. }
+            | MapAction::Follow { .. }
+            | MapAction::Release(_) => {
                 unreachable!("handled by process_action")
             }
         }
@@ -879,5 +1143,231 @@ mod tests {
         }));
         assert_eq!(map.center, before.0);
         assert!(map.zoom > before.1);
+    }
+
+    fn fly(id: u64, change: CameraChange) -> MapAction {
+        MapAction::Fly {
+            id,
+            to: FlyTo {
+                change,
+                turn: None,
+                duration: Some(1.0),
+            },
+        }
+    }
+
+    fn to_lon(lon: f64) -> CameraChange {
+        CameraChange {
+            center: Some(LonLat { lon, lat: 52.5 }),
+            ..CameraChange::default()
+        }
+    }
+
+    fn follow(id: u64, change: CameraChange) -> MapAction {
+        MapAction::Follow { id, change }
+    }
+
+    #[test]
+    fn a_flight_drives_until_it_arrives() {
+        let mut map = default_core();
+        assert_eq!(map.driver(), Driver::User);
+        assert!(map.process_action(&fly(1, to_lon(20.0))));
+        assert_eq!(map.driver(), Driver::Flight);
+        assert!(
+            map.easing(),
+            "a flight is easing although no heading or pitch eases"
+        );
+        map.step(0.5);
+        assert!(map.take_ended().is_empty());
+        map.step(0.5);
+        assert_eq!(map.take_ended(), [(1, Ended::Done)]);
+        assert_eq!(map.driver(), Driver::User);
+        assert!(!map.easing());
+        assert_eq!(map.center.lon, 20.0);
+    }
+
+    #[test]
+    fn a_pan_or_zoom_by_hand_cancels_a_flight() {
+        for action in [
+            MapAction::PanLeft,
+            pan(1, 0),
+            MapAction::ZoomBy(1),
+            MapAction::ZoomAt {
+                anchor_dx: 1.0,
+                anchor_dy: 0.0,
+                dir: 1,
+            },
+            MapAction::ResetPosition,
+        ] {
+            let mut map = default_core();
+            map.process_action(&fly(1, to_lon(20.0)));
+            map.step(0.5);
+            let before = map.center;
+            map.process_action(&action);
+            assert_eq!(map.take_ended(), [(1, Ended::Cancelled)], "{action:?}");
+            assert_eq!(map.driver(), Driver::User, "{action:?}");
+            assert!(!map.easing(), "{action:?}");
+            map.step(0.5);
+            assert!(map.center.lon < 20.0, "{action:?}");
+            if action == MapAction::ZoomBy(1) {
+                assert_eq!(map.center, before);
+            }
+        }
+    }
+
+    #[test]
+    fn so_does_a_one_off_move_from_lua_of_what_the_flight_drives() {
+        let mut map = default_core();
+        map.process_action(&fly(1, to_lon(20.0)));
+        map.process_action(&MapAction::SetCamera(CameraChange {
+            heading: Some(90.0),
+            ..CameraChange::default()
+        }));
+        assert!(map.take_ended().is_empty());
+        map.process_action(&MapAction::Jump(LonLat { lon: 0.0, lat: 0.0 }));
+        assert_eq!(map.take_ended(), [(1, Ended::Cancelled)]);
+        map.process_action(&fly(2, to_lon(20.0)));
+        map.process_action(&zoom_to(5.0));
+        assert_eq!(map.take_ended(), [(2, Ended::Cancelled)]);
+    }
+
+    #[test]
+    fn turning_by_hand_cancels_only_a_flight_that_turns() {
+        let mut map = default_core();
+        map.process_action(&fly(1, to_lon(20.0)));
+        map.process_action(&MapAction::Rotate(1));
+        map.process_action(&MapAction::Toggle3d);
+        map.step(0.5);
+        map.process_action(&MapAction::Pitch(1));
+        assert!(map.take_ended().is_empty());
+        map.step(0.5);
+        assert_eq!(map.take_ended(), [(1, Ended::Done)]);
+        assert_eq!(view(&map).heading, 5.0);
+
+        map.process_action(&fly(
+            2,
+            CameraChange {
+                heading: Some(90.0),
+                ..CameraChange::default()
+            },
+        ));
+        map.process_action(&MapAction::Pitch(1));
+        assert!(map.take_ended().is_empty(), "the flight doesn't tilt");
+        map.process_action(&MapAction::Rotate(1));
+        assert_eq!(map.take_ended(), [(2, Ended::Cancelled)]);
+
+        map.process_action(&fly(
+            3,
+            CameraChange {
+                pitch: Some(40.0),
+                ..CameraChange::default()
+            },
+        ));
+        map.process_action(&turn(0, 1));
+        assert_eq!(map.take_ended(), [(3, Ended::Cancelled)]);
+    }
+
+    #[test]
+    fn a_flight_switching_mode_leaves_heading_and_pitch_to_the_switch() {
+        let mut map = default_core();
+        map.process_action(&fly(
+            1,
+            CameraChange {
+                heading: Some(90.0),
+                pitch: Some(50.0),
+                view3d: Some(true),
+                ..to_lon(20.0)
+            },
+        ));
+        assert!(map.mode_3d());
+        map.process_action(&MapAction::Rotate(1));
+        assert!(map.take_ended().is_empty());
+        map.step(1.0);
+        assert_eq!(map.take_ended(), [(1, Ended::Done)]);
+        map.step(1.0);
+        assert_eq!(
+            view(&map),
+            View3d {
+                heading: 95.0,
+                pitch: 50.0
+            }
+        );
+    }
+
+    #[test]
+    fn a_new_flight_or_follower_takes_over() {
+        let mut map = default_core();
+        map.process_action(&fly(1, to_lon(20.0)));
+        map.process_action(&fly(2, to_lon(30.0)));
+        assert_eq!(map.take_ended(), [(1, Ended::Cancelled)]);
+        map.process_action(&follow(3, to_lon(14.0)));
+        assert_eq!(map.take_ended(), [(2, Ended::Cancelled)]);
+        assert_eq!(map.driver(), Driver::Follow);
+        assert!(!map.easing());
+        map.process_action(&fly(4, to_lon(20.0)));
+        assert_eq!(map.take_ended(), [(3, Ended::Cancelled)]);
+    }
+
+    #[test]
+    fn a_follower_holds_the_axes_it_set() {
+        let mut map = default_core();
+        assert!(map.process_action(&follow(1, to_lon(14.0))));
+        assert_eq!(map.center.lon, 14.0);
+        map.process_action(&MapAction::ZoomBy(1));
+        map.process_action(&MapAction::Rotate(1));
+        assert!(map.process_action(&follow(1, to_lon(15.0))));
+        assert_eq!(map.center.lon, 15.0);
+        assert!(map.take_ended().is_empty());
+        map.process_action(&MapAction::PanUp);
+        assert_eq!(map.take_ended(), [(1, Ended::Cancelled)]);
+        assert_eq!(map.driver(), Driver::User);
+        // Its later sets come too late.
+        let here = map.center;
+        assert!(!map.process_action(&follow(1, to_lon(16.0))));
+        assert_eq!(map.center, here);
+        assert!(map.process_action(&follow(2, to_lon(16.0))));
+        assert_eq!(map.driver(), Driver::Follow);
+        // A follower made before a flight that took the camera from it
+        // takes it back with its first set.
+        map.process_action(&fly(4, to_lon(20.0)));
+        assert!(map.process_action(&follow(3, to_lon(17.0))));
+        assert_eq!(
+            map.take_ended(),
+            [(2, Ended::Cancelled), (4, Ended::Cancelled)]
+        );
+        assert_eq!(map.driver(), Driver::Follow);
+    }
+
+    #[test]
+    fn a_follower_of_the_center_keeps_the_wheel_in_3d_only() {
+        let wheel = MapAction::ZoomAt {
+            anchor_dx: 5.0,
+            anchor_dy: 2.0,
+            dir: 1,
+        };
+        let mut map = default_core();
+        map.process_action(&MapAction::Toggle3d);
+        map.process_action(&follow(1, to_lon(14.0)));
+        map.process_action(&wheel);
+        assert!(map.take_ended().is_empty());
+        map.process_action(&MapAction::Toggle3d);
+        map.step(1.0);
+        map.process_action(&wheel);
+        assert_eq!(map.take_ended(), [(1, Ended::Cancelled)]);
+    }
+
+    #[test]
+    fn a_released_follower_ends_without_a_word() {
+        let mut map = default_core();
+        map.process_action(&follow(1, to_lon(14.0)));
+        map.process_action(&MapAction::Release(2));
+        assert_eq!(map.driver(), Driver::Follow);
+        assert!(!map.process_action(&MapAction::Release(1)));
+        assert_eq!(map.driver(), Driver::User);
+        assert!(map.take_ended().is_empty());
+        assert!(
+            !map.process_action(&follow(1, to_lon(15.0))),
+            "a set queued before the release"
+        );
     }
 }

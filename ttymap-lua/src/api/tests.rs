@@ -233,6 +233,133 @@ fn host_map_set_camera_rejects_typos_and_bad_values() {
     assert!(ops.borrow().is_empty());
 }
 
+fn drain_map_actions(ops: &ttymap_tui::compositor::op::OpsBuffer) -> Vec<MapAction> {
+    std::mem::take(&mut *ops.borrow_mut())
+        .into_iter()
+        .map(|op| match op {
+            ttymap_tui::compositor::op::Op::Command(UserCommand::Map(action)) => action,
+            other => panic!("expected Op::Command(Map), got {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn host_map_fly_pushes_one_fly_and_runs_its_callbacks_once() {
+    use ttymap_engine::map::{Ended, FlyTo};
+    let (lua, handles, ops) = install_for_test();
+    handles.view.lock().unwrap().viewport.center = LonLat { lon: 1.0, lat: 2.0 };
+    lua.load(
+        r#"log = {}
+        local function note(s) return function() log[#log + 1] = s end end
+        ttymap.map:fly({ lat = 35.68, turn = 360, pitch = 0, mode = "3d" },
+            { duration = 2, on_done = note("done 1"), on_cancel = note("cancel 1") })
+        ttymap.map:fly({ zoom = 4 }, { on_cancel = note("cancel 2") })
+        ttymap.map:fly({ zoom = 5 })"#,
+    )
+    .exec()
+    .expect("exec");
+    let actions = drain_map_actions(&ops);
+    let ids: Vec<u64> = actions
+        .iter()
+        .map(|a| match a {
+            MapAction::Fly { id, .. } => *id,
+            other => panic!("expected Fly, got {other:?}"),
+        })
+        .collect();
+    assert!(ids[0] < ids[1] && ids[1] < ids[2], "{ids:?}");
+    assert_eq!(
+        actions[0],
+        MapAction::Fly {
+            id: ids[0],
+            to: FlyTo {
+                change: CameraChange {
+                    center: Some(LonLat {
+                        lon: 1.0,
+                        lat: 35.68
+                    }),
+                    pitch: Some(90.0),
+                    view3d: Some(true),
+                    ..CameraChange::default()
+                },
+                turn: Some(360.0),
+                duration: Some(2.0),
+            },
+        }
+    );
+    let ended = [
+        (ids[1], Ended::Cancelled),
+        (ids[0], Ended::Done),
+        (ids[2], Ended::Done),
+        (ids[0], Ended::Cancelled),
+        (u64::MAX, Ended::Done),
+    ];
+    handles.drivers.ended(&ended);
+    handles.drivers.ended(&ended);
+    let log: Vec<String> = lua.load("return log").eval().expect("log");
+    assert_eq!(log, ["cancel 2", "done 1"]);
+}
+
+#[test]
+fn host_map_fly_rejects_typos_and_bad_values() {
+    let (lua, _handles, ops) = install_for_test();
+    for bad in ["{ zom = 3 }", "{ heading = 'x' }", "{ turn = 0/0 }"] {
+        let err = lua
+            .load(format!("ttymap.map:fly{bad}"))
+            .exec()
+            .expect_err(bad);
+        assert!(err.to_string().contains("fly"), "{bad}: {err}");
+    }
+    let err = lua
+        .load("ttymap.map:set_camera{ turn = 90 }")
+        .exec()
+        .expect_err("set_camera has no turn");
+    assert!(err.to_string().contains("unknown field"), "{err}");
+    assert!(ops.borrow().is_empty());
+}
+
+#[test]
+fn host_map_follower_sets_until_it_ends() {
+    use ttymap_engine::map::Ended;
+    let (lua, handles, ops) = install_for_test();
+    lua.load(
+        r#"cancelled = 0
+        f = ttymap.map:follow({ on_cancel = function() cancelled = cancelled + 1 end })
+        f:set({ lon = 3, zoom = 7 })"#,
+    )
+    .exec()
+    .expect("exec");
+    let actions = drain_map_actions(&ops);
+    let MapAction::Follow { id, change } = &actions[0] else {
+        panic!("expected Follow, got {actions:?}");
+    };
+    let id = *id;
+    assert_eq!(
+        change,
+        &CameraChange {
+            center: Some(LonLat { lon: 3.0, lat: 0.0 }),
+            zoom: Some(7.0),
+            ..CameraChange::default()
+        }
+    );
+    handles.drivers.ended(&[(id, Ended::Cancelled)]);
+    let (active, cancelled): (bool, u32) = lua
+        .load("f:set({ lon = 4 }) f:stop() return f:active(), cancelled")
+        .eval()
+        .expect("eval");
+    assert_eq!((active, cancelled), (false, 1));
+    assert!(ops.borrow().is_empty(), "an ended follower sends nothing");
+
+    lua.load("g = ttymap.map:follow() g:set({ heading = 9 }) g:stop() g:stop()")
+        .exec()
+        .expect("exec");
+    let actions = drain_map_actions(&ops);
+    let [MapAction::Follow { id, .. }, MapAction::Release(released)] = actions.as_slice() else {
+        panic!("expected Follow then one Release, got {actions:?}");
+    };
+    assert_eq!(id, released);
+    assert!(!lua.load("return g:active()").eval::<bool>().unwrap());
+}
+
 #[test]
 fn host_map_has_no_positional_camera_methods() {
     let (lua, _handles, _ops) = install_for_test();
@@ -933,20 +1060,26 @@ fn plugin_stats_charge_windows_ctl_handlers_and_models_to_their_plugin() {
             ttymap.map:add_model({ segments = { { 0, 0, 0, 1, 1, 1 } }, lon = 0, lat = 0 })
             reply(true)
         end)
+        ttymap.map:fly({ lon = 1 }, { on_done = function() end })
         "#,
     )
     .set_name("@lua/plugin/mine.lua")
     .exec()
     .expect("mine");
-    let component = ops
-        .borrow_mut()
-        .drain(..)
-        .find_map(|op| match op {
-            Op::Push { component, .. } => Some(component),
-            _ => None,
-        })
-        .expect("window pushed");
-    component.measure(30);
+    let mut component = None;
+    let mut fly = None;
+    for op in ops.borrow_mut().drain(..) {
+        match op {
+            Op::Push { component: c, .. } => component = Some(c),
+            Op::Command(UserCommand::Map(MapAction::Fly { id, .. })) => fly = Some(id),
+            _ => {}
+        }
+    }
+    component.expect("window pushed").measure(30);
+    let fly = fly.expect("flight");
+    handles
+        .drivers
+        .ended(&[(fly, ttymap_engine::map::Ended::Done)]);
     let (tx, rx) = std::sync::mpsc::channel();
     assert!(handles.ctl.call("ping", &serde_json::json!({}), tx).is_ok());
     assert_eq!(rx.try_recv().unwrap(), Ok(serde_json::json!(true)));
@@ -955,9 +1088,10 @@ fn plugin_stats_charge_windows_ctl_handlers_and_models_to_their_plugin() {
     let report = ticks.plugins().report();
     let mine = plugin_named(&report, "mine");
     let parts: Vec<(Part, u64)> = mine.parts.iter().map(|&(p, _, n)| (p, n)).collect();
-    assert_eq!(parts[0], (Part::Window, 1));
-    assert_eq!(parts[1], (Part::Ctl, 1));
-    assert_eq!(parts.len(), 2);
+    assert_eq!(
+        parts,
+        vec![(Part::Window, 1), (Part::Ctl, 1), (Part::Camera, 1)]
+    );
     assert_eq!(mine.models, 1.0);
     assert!(mine.bytes > 24.0, "{mine:?}");
 }

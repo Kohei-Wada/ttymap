@@ -1,8 +1,9 @@
 //! Lua time and drawing charged to the plugin that caused them.
 //!
 //! Every callback a plugin hands the host (`on_tick`, `on_event`, keys
-//! and palette commands, windows and palettes, control-socket handlers)
-//! is charged to one plugin, picked when it is registered: the
+//! and palette commands, windows and palettes, control-socket handlers,
+//! a flight's or follower's end) is charged to one plugin, picked when
+//! it is registered: the
 //! innermost `lua/plugin/<name>` file on the Lua stack, else the
 //! innermost Lua file (`ttymap.notify`, `init.lua`). A callback that
 //! runs another plugin's callback (a `ttymap.notify` call publishing to
@@ -32,16 +33,18 @@ pub enum Part {
     Key,
     Event,
     Ctl,
+    Camera,
 }
 
 impl Part {
-    pub const ALL: [Part; 6] = [
+    pub const ALL: [Part; 7] = [
         Part::Tick,
         Part::Window,
         Part::Palette,
         Part::Key,
         Part::Event,
         Part::Ctl,
+        Part::Camera,
     ];
 
     pub fn name(self) -> &'static str {
@@ -52,6 +55,7 @@ impl Part {
             Part::Key => "key",
             Part::Event => "event",
             Part::Ctl => "ctl",
+            Part::Camera => "camera",
         }
     }
 }

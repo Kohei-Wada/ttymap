@@ -166,6 +166,14 @@ impl LuaHandle {
             .eval(code)
     }
 
+    /// Run the callbacks of the flights and followers that ended. Call
+    /// it after [`Self::sync_view`], so they see where the camera is.
+    pub fn camera_ended(&self, ended: &[(u64, ttymap_engine::map::Ended)]) {
+        for handles in &self.host_handles {
+            handles.drivers.ended(ended);
+        }
+    }
+
     /// Whether objects changed since the last [`Self::take_object_ops`].
     pub fn objects_unsent(&self) -> bool {
         self.host_handles

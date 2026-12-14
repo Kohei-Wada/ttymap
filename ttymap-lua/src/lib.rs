@@ -270,9 +270,6 @@ pub fn build_subsystem(
 }
 
 #[cfg(test)]
-mod animation_tests;
-
-#[cfg(test)]
 mod autospin_tests;
 
 #[cfg(test)]
@@ -292,9 +289,6 @@ mod hidden_window_tests;
 
 #[cfg(test)]
 mod info_tests;
-
-#[cfg(test)]
-mod timing_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1420,7 +1414,7 @@ mod tests {
         let spawned: usize = lua.globals().get("spawned").unwrap();
         assert_eq!(spawned, 0);
         // Only the plugins' own subscriptions: nothing waits for a tick to install.
-        assert_eq!(ticks.len(), 8);
+        assert_eq!(ticks.len(), 7);
         assert_eq!(palette_of(&registry), SHIPPED_PALETTE);
         let registry = registry.borrow();
         assert_eq!(registry.key_count(), 6);

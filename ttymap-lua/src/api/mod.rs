@@ -37,6 +37,11 @@
 //!                                            pitch, mode}, refreshed per redraw
 //! ttymap.map    :set_camera(table)          change any of those fields in one
 //!                                            dispatch (fire-and-forget)
+//! ttymap.map    :fly(target[, opts])        fly there; opts: duration,
+//!                                            on_done, on_cancel
+//! ttymap.map    :follow([opts]) -> Follower  hold the camera, set each tick:
+//!                                            :set(table), :stop(), :active();
+//!                                            opts: on_cancel
 //! ttymap.json   :parse(s) -> value|nil      JSON → Lua tables (errors → nil)
 //! ttymap.json   :stringify(value) -> string Lua → JSON (mixed-key tables /
 //!                                            function / userdata → error;
@@ -197,6 +202,8 @@ pub fn install(
         mode_3d: false,
     }));
 
+    let drivers = std::rc::Rc::new(map::Drivers::default());
+
     let ttymap: Table = match lua.globals().get::<mlua::Value>("ttymap")? {
         mlua::Value::Table(t) => t,
         _ => {
@@ -227,6 +234,7 @@ pub fn install(
                 view.clone(),
                 objects.clone(),
                 plugins.clone(),
+                drivers.clone(),
             ))?,
         ),
         ("json", lua.create_userdata(json::HostJson)?),
@@ -319,7 +327,12 @@ pub fn install(
     ttymap.set("data_dir", dirs.and_then(|d| d.data.to_str()))?;
     ttymap.set("config_dir", dirs.and_then(|d| d.config.to_str()))?;
 
-    Ok(LuaHostHandles { view, ctl, objects })
+    Ok(LuaHostHandles {
+        view,
+        ctl,
+        objects,
+        drivers,
+    })
 }
 
 #[cfg(test)]

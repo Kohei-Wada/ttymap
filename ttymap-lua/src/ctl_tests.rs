@@ -2,24 +2,29 @@
 //! through the real `ttymap.api.ctl.handle`, which checks their specs;
 //! the host checks params against them before a handler runs.
 //! `ttymap ctl` (ttymap-cli/src/ctl.rs) calls them by these names with
-//! these params and reads `found` from the reply. As in the host, a `set_camera`
-//! shows in `camera()` only from the next tick on.
+//! these params and reads `found` from the reply. The stub map's
+//! `fly` lands at the next tick, or is cancelled with `interrupt()`.
 
 const PRELUDE: &str = r##"
 cam = { lon = 0, lat = 0, zoom = 5, heading = 0, pitch = 0, mode = "2d" }
 sent = {}
-pending = {}
+local flight
 ttymap.map = {
     camera = function()
         local c = {}
         for k, v in pairs(cam) do c[k] = v end
         return c
     end,
-    set_camera = function(_, change)
-        sent[#sent + 1] = change
-        pending[#pending + 1] = change
+    fly = function(_, target, opts)
+        sent[#sent + 1] = { target = target, opts = opts }
+        flight = { target = target, opts = opts }
     end,
 }
+function interrupt()
+    local f = flight
+    flight = nil
+    f.opts.on_cancel()
+end
 local subs = {}
 ttymap.api.frame.on_tick = function(fn)
     local h = { fn = fn }
@@ -51,10 +56,14 @@ require("ttymap.ctl").setup()
 function ticks(n)
     for _ = 1, n do
         clock = clock + 0.1
-        for _, change in ipairs(pending) do
-            for k, v in pairs(change) do cam[k] = v end
+        if flight then
+            local f = flight
+            flight = nil
+            for k, v in pairs(f.target) do cam[k] = v end
+            if f.target.turn then cam.heading = (cam.heading + f.target.turn) % 360 end
+            cam.turn = nil
+            f.opts.on_done()
         end
-        pending = {}
         local snapshot = {}
         for i, h in ipairs(subs) do snapshot[i] = h end
         for _, h in ipairs(snapshot) do
@@ -98,19 +107,31 @@ fn run(body: &str) {
 fn camera_flies_and_replies_once_there() {
     run(r#"
         local out = call("camera", { zoom = 8, turn = 90, mode = "2d", duration = 0.2 })
-        ticks(2)
         assert(not out.replied)
+        assert(sent[1].opts.duration == 0.2)
+        assert(sent[1].target.turn == 90 and sent[1].target.mode == "2d")
         ticks(1)
         assert(out.replied and out.err == nil, tostring(out.err))
         near(out.result.zoom, 8); near(out.result.heading, 90)
+        assert(call("camera", { zoom = 3 }) and sent[2].opts.duration == 1)
+        "#);
+}
+
+#[test]
+fn an_interrupted_flight_replies_with_an_error() {
+    run(r#"
+        local out = call("camera", { zoom = 8 })
+        interrupt()
+        assert(out.replied and out.err == "flight interrupted", tostring(out.err))
         "#);
 }
 
 #[test]
 fn goto_a_coordinate_flies_there() {
     run(r#"
-        local out = call("goto", { lon = 10, lat = 20, zoom = 9, duration = 0.2 })
-        ticks(3)
+        local out = call("goto", { lon = 10, lat = 20, zoom = 9 })
+        assert(sent[1].opts.duration == nil, "goto's flight takes the time its distance takes")
+        ticks(1)
         assert(out.replied and out.err == nil, tostring(out.err))
         near(out.result.lon, 10); near(out.result.lat, 20); near(out.result.zoom, 9)
         assert(out.result.found == nil)

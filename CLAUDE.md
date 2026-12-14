@@ -131,7 +131,8 @@ ttymap-engine/                (ratatui-free; produces MapFrame)
     ipc.rs                    EngineCommand / EngineEvent + postcard codec
                               + run_as_subprocess (engine-worker entry)
     map/                      tile + render + styler + viewport state;
-                              camera.rs eases the 3D camera, render/view3d/
+                              camera.rs eases the 3D camera, flight.rs flies
+                              it (state.rs says who drives), render/view3d/
                               is the 3D renderer (see docs/3d-view.md)
     shared/http/              User-Agent-tagged reqwest wrapper
     theme/                    palette data (ColorPalette + DARK/BRIGHT + ThemeId
