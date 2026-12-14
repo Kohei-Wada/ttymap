@@ -1,4 +1,4 @@
-//! `ttymap.animation` and `ttymap.director` time their work by
+//! `ttymap.animation` times its work by
 //! `ttymap.api.frame.now()`, not by how many ticks they get.
 
 const PRELUDE: &str = r##"
@@ -20,7 +20,6 @@ ttymap.api.frame.on_tick = function(fn)
 end
 
 anim = require "ttymap.animation"
-director = require "ttymap.director"
 
 -- `n` ticks that together last `seconds`.
 function run_for(seconds, n)
@@ -71,46 +70,6 @@ fn a_fly_takes_its_duration_at_any_tick_rate() {
 }
 
 #[test]
-fn director_wait_counts_seconds_not_ticks() {
-    for n in [10, 100] {
-        run(&format!(
-            r#"
-            local finished = false
-            director.run(function()
-                director.wait(2)
-                finished = true
-            end)
-            run_for(1.9, {n})
-            assert(not finished, "wait(2) ended before 2 s")
-            run_for(0.2, {n})
-            assert(finished, "wait(2) still waiting after 2.1 s")
-            "#
-        ));
-    }
-}
-
-#[test]
-fn director_tween_spreads_over_its_seconds() {
-    run(r#"
-        local last
-        director.run(function()
-            director.tween(function(t) last = t end, 1)
-        end)
-        run_for(0.5, 7)
-        assert(near(last, 0.5), last)
-        run_for(0.6, 3)
-        assert(last == 1, last)
-
-        director.run(function()
-            director.tween(function(t) last = t end, 0)
-        end)
-        last = nil
-        run_for(0.01, 1)
-        assert(last == 1, tostring(last))
-        "#);
-}
-
-#[test]
 fn a_fly_started_between_ticks_counts_from_its_start() {
     run(r#"
         run_for(0.9, 1)
@@ -121,16 +80,5 @@ fn a_fly_started_between_ticks_counts_from_its_start() {
         assert(not done, "a 1 s fly ended 0.95 s after it started")
         run_for(0.1, 1)
         assert(done)
-        "#);
-}
-
-#[test]
-fn a_bad_wait_ends_only_its_own_script() {
-    run(r#"
-        local other_done = false
-        director.run(function() director.tween(function() end) end)
-        director.run(function() director.wait(0.5); other_done = true end)
-        run_for(1, 10)
-        assert(other_done)
         "#);
 }

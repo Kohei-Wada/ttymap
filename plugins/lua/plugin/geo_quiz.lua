@@ -42,7 +42,6 @@ end
 
 -- Pick a (centre, zoom) that frames both points with a bit of
 -- margin so the reveal shows the whole error at a glance.
--- Mirrors travel's overview_view heuristic.
 local function reveal_view(p1, p2)
     -- Antimeridian-aware mid-longitude.
     local dlon = p2.lon - p1.lon

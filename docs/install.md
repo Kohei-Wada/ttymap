@@ -2,7 +2,7 @@
 
 ## Requirements
 
-`git` and network access, once per ttymap version, to fetch the [plugins marked ⬇](plugins.md) (about 9 MB on disk). ttymap starts right away and loads them when they arrive. Without git or the network the map and the twelve shipped plugins work, and a notification explains the rest.
+`git` and network access, once per ttymap version, to fetch the [plugins marked ⬇](plugins.md) (about 9 MB on disk). ttymap starts right away and loads them when they arrive. Without git or the network the map and the thirteen shipped plugins work, and a notification explains the rest.
 
 ## Arch Linux (AUR)
 
