@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::View3dRenderer;
 use super::camera::{Camera, tile_zoom};
 use super::look::Colors;
+use super::roads::way_end;
 use super::scene::Way;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
@@ -703,13 +704,16 @@ fn a_flat_city_gets_no_terrain_dots() {
         Some(&hills),
         &Overlays::default(),
     );
+    // Past where the streets end the ground is dotted as far ground.
+    let (cam, row) = bare_rows(15.5, 35.0);
+    let streets = row(&cam, way_end(&cam, Way::Street)) + 1;
     // The horizon, the top of each column, is land colored, not a dot.
     let below = |f: &MapFrame| {
         (0..COLS)
             .map(|x| {
                 let col: Vec<_> = (0..ROWS).map(|r| &f.cells[r * COLS + x]).collect();
                 let top = col.iter().position(|c| c.ch != '\u{2800}').unwrap_or(ROWS);
-                col[(top + 1).min(ROWS)..]
+                col[(top + 1).max(streets).min(ROWS)..]
                     .iter()
                     .filter(|c| c.ch != ' ' && ramp.contains(&c.fg))
                     .count()
@@ -998,22 +1002,10 @@ fn terrain_under_a_city() {
     check_terrain(&SHINJUKU, 15.5, 0.0, 20.0);
 }
 
-#[test]
-fn the_ground_the_floor_adds_to_the_near_range_is_dotted_as_far_ground() {
-    let (zoom, pitch) = (18.0, 15.0);
-    let ground = |_: f64, _: f64| 40.0;
-    let dark = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-    let overlays = Overlays::default();
-    let f = frame_among(
-        &BARE,
-        zoom,
-        0.0,
-        pitch,
-        dark,
-        Some(&ground),
-        &overlays,
-        None,
-    );
+/// The camera of a frame of `BARE` at `zoom` and `pitch` heading north,
+/// and the cell row where level ground that many camera distances deep
+/// lies.
+fn bare_rows(zoom: f64, pitch: f64) -> (Camera, impl Fn(&Camera, f32) -> usize) {
     let (width, height) = (COLS * 2, ROWS * 4);
     let vp = Viewport {
         center: BARE.center,
@@ -1029,22 +1021,71 @@ fn the_ground_the_floor_adds_to_the_near_range_is_dotted_as_far_ground() {
         alt: None,
     };
     let cam = Camera::new(&vp, view, width, height, tile_zoom(zoom, width));
-    assert!(cam.haze < cam.near_end);
-    // The cell row where level ground `ends` camera distances deep lies.
-    let row = |ends: f32| {
+    let row = |cam: &Camera, ends: f32| {
         let d = cam.dist * ends;
         let y = (d - cam.dist) / cam.cos_p;
         (cam.screen(0.0, y, 0.0, d).1 / 4.0) as usize
     };
-    let (haze, end) = (row(cam.haze), row(cam.near_end));
+    (cam, row)
+}
+
+/// A frame of `BARE` on flat ground 40 m up, heading north.
+fn bare_on_flat_ground(zoom: f64, pitch: f64) -> MapFrame {
+    let ground = |_: f64, _: f64| 40.0;
+    let dark = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    frame_among(
+        &BARE,
+        zoom,
+        0.0,
+        pitch,
+        dark,
+        Some(&ground),
+        &Overlays::default(),
+        None,
+    )
+}
+
+/// Cells with a dot in `rows` of `frame`.
+fn drawn(frame: &MapFrame, rows: std::ops::Range<usize>) -> usize {
+    rows.flat_map(|r| &frame.cells[r * COLS..(r + 1) * COLS])
+        .filter(|c| c.ch != '\u{2800}' && c.ch != ' ')
+        .count()
+}
+
+#[test]
+fn the_ground_the_floor_adds_to_the_near_range_is_dotted_as_far_ground() {
+    let (zoom, pitch) = (18.0, 15.0);
+    let f = bare_on_flat_ground(zoom, pitch);
+    let (cam, row) = bare_rows(zoom, pitch);
+    assert!(cam.haze < cam.near_end);
+    let (haze, end) = (row(&cam, cam.haze), row(&cam, cam.near_end));
     assert!(end + 2 < haze, "{end} {haze}");
-    let drawn = |rows: std::ops::Range<usize>| {
-        rows.flat_map(|r| &f.cells[r * COLS..(r + 1) * COLS])
-            .filter(|c| c.ch != '\u{2800}' && c.ch != ' ')
-            .count()
-    };
-    assert_eq!(drawn(haze + 1..ROWS), 0);
-    assert!(drawn(end + 1..haze) > COLS, "{}", drawn(end + 1..haze));
+    assert_eq!(drawn(&f, haze + 1..ROWS), 0);
+    assert!(
+        drawn(&f, end + 1..haze) > COLS,
+        "{}",
+        drawn(&f, end + 1..haze)
+    );
+}
+
+#[test]
+fn the_near_ground_past_the_streets_is_dotted_as_far_ground() {
+    // Looking along the ground, the near range went blank from where its
+    // streets end to the seam, between the streets and the far ground (#523).
+    let (zoom, pitch) = (15.5, 12.0);
+    let f = bare_on_flat_ground(zoom, pitch);
+    let (cam, row) = bare_rows(zoom, pitch);
+    assert_eq!(cam.haze, cam.near_end);
+    let (seam, streets) = (row(&cam, cam.haze), row(&cam, way_end(&cam, Way::Street)));
+    assert!(seam + 3 < streets, "{seam} {streets}");
+    for r in seam + 1..streets {
+        assert!(
+            drawn(&f, r..r + 1) > COLS / 4,
+            "row {r}: {}",
+            drawn(&f, r..r + 1)
+        );
+    }
+    assert_eq!(drawn(&f, streets + 1..ROWS), 0);
 }
 
 /// A frame among `countryside` tiles on flat ground 40 m up, centered on

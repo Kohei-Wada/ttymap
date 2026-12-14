@@ -306,15 +306,15 @@ impl Layers {
         }
     }
 
-    /// Fill the flat ground past the seam with sparse dots of land or
-    /// water, and fade everything there toward the sky's color: fewer
-    /// braille cells keep their dots and their colors pale the thicker
-    /// the fog. Slope dots already there keep their density.
-    pub(super) fn far_ground(&mut self, far: Far, fog: Fog, haze: &Haze) {
+    /// Fill the flat ground farther than inverse depth `from` with sparse
+    /// dots of land or water, and fade everything there toward the sky's
+    /// color: fewer braille cells keep their dots and their colors pale
+    /// the thicker the fog. Slope dots already there keep their density.
+    pub(super) fn far_ground(&mut self, from: f32, fog: Fog, haze: &Haze) {
         let mut tints = Tints::new(haze.sky);
         for i in 0..self.ground.len() {
             let g = self.ground[i];
-            if g == 0.0 || g >= far.seam {
+            if g == 0.0 || g >= from {
                 continue;
             }
             let t = fog.at(1.0 / g);
@@ -528,25 +528,6 @@ impl Layers {
                 near += a;
             }
         });
-    }
-
-    /// Fill the dots inside a screen box at one inverse depth.
-    pub(super) fn block(&mut self, a: (f32, f32), b: (f32, f32), near: f32, color: Color, id: u32) {
-        let x0 = (a.0 - 0.5).ceil().max(0.0) as usize;
-        let x1 = ((b.0 - 0.5).ceil().max(0.0) as usize).min(self.w);
-        let y0 = (a.1 - 0.5).ceil().max(0.0) as usize;
-        let y1 = ((b.1 - 0.5).ceil().max(0.0) as usize).min(self.h);
-        for r in y0..y1 {
-            for i in r * self.w + x0..r * self.w + x1 {
-                if near > self.near[i] {
-                    self.near[i] = near;
-                    self.face[i] = color;
-                    self.line[i] = Color::NONE;
-                    self.dens[i] = 0;
-                    self.id[i] = id;
-                }
-            }
-        }
     }
 
     /// Calls `dot` with the index and the line parameter of each dot from
@@ -934,7 +915,7 @@ mod tests {
     #[test]
     fn far_ground_gets_water_and_land_dots_thinning_with_the_fog() {
         let mut l = far_plain();
-        l.far_ground(FAR, FOG, &HAZE);
+        l.far_ground(FAR.seam, FOG, &HAZE);
         let dots = |rows: std::ops::Range<usize>, cols: std::ops::Range<usize>| {
             rows.flat_map(|r| cols.clone().map(move |x| r * 40 + x))
                 .filter(|&i| l.dens[i] > 0)
@@ -1003,7 +984,7 @@ mod tests {
     fn far_ground_without_its_water_yet_stays_blank() {
         let mut l = far_plain();
         l.cover.fill(cover::UNKNOWN);
-        l.far_ground(FAR, FOG, &HAZE);
+        l.far_ground(FAR.seam, FOG, &HAZE);
         assert!(l.dens.iter().all(|&d| d == 0));
     }
 

@@ -24,7 +24,7 @@ fn road_fog(way: Way) -> f32 {
 /// Camera distances of depth past which a way of the near tiles is left
 /// out, or for the mid band's roads starts to thin out; as much farther
 /// as the near range's floor in metres stretches it.
-fn way_end(cam: &Camera, way: Way) -> f32 {
+pub(super) fn way_end(cam: &Camera, way: Way) -> f32 {
     cam.seen(
         cam.stretch()
             * match way {
