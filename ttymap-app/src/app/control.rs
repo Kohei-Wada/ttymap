@@ -240,6 +240,7 @@ mod tests {
 
     use ttymap_engine::geo::LonLat;
     use ttymap_engine::map::render::frame::{FrameLabel, MapCell};
+    use ttymap_engine::map::{CameraChange, MapAction};
 
     use super::super::tests::{app_with, terminal};
     use super::*;
@@ -301,19 +302,81 @@ mod tests {
         );
     }
 
+    fn set_camera(app: &mut App, change: CameraChange) {
+        app.map_state.process_action(&MapAction::SetCamera(change));
+    }
+
     #[test]
     fn state_rounds_its_floats() {
         let mut app = app();
-        app.dispatch(UserCommand::Map(ttymap_engine::map::MapAction::Rotate(1)));
+        set_camera(
+            &mut app,
+            CameraChange {
+                center: Some(LonLat {
+                    lon: 139.76712345678,
+                    lat: 35.68123456789,
+                }),
+                zoom: Some(12.3456789),
+                heading: Some(30.123456),
+                ..Default::default()
+            },
+        );
+        app.map_state.step(100.0);
         let state = ask(&mut app, "state", json!({}))
             .try_recv()
             .unwrap()
             .unwrap();
-        for key in ["lon", "lat", "zoom", "heading", "pitch"] {
-            let x = state[key].as_f64().unwrap();
-            assert_eq!(x, round(x, 6), "{key}: {x}");
-            assert!(x.to_string().len() < 12, "{key}: {x}");
-        }
+        assert_eq!(
+            [
+                &state["lon"],
+                &state["lat"],
+                &state["zoom"],
+                &state["heading"]
+            ],
+            [
+                &json!(139.767123),
+                &json!(35.681235),
+                &json!(12.346),
+                &json!(30.12)
+            ]
+        );
+    }
+
+    fn draw_current_view(app: &mut App) {
+        let frame = MapFrame {
+            view3d: app.map_state.viewport().view3d,
+            ..(**app.map_frame.as_ref().unwrap()).clone()
+        };
+        app.map_frame = Some(Arc::new(frame));
+    }
+
+    #[test]
+    fn wait_holds_while_the_camera_moves_or_its_view_is_not_drawn() {
+        let mut app = app();
+        set_camera(
+            &mut app,
+            CameraChange {
+                view3d: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(app.map_state.easing());
+        draw_current_view(&mut app);
+        let wait = ask(&mut app, "wait", json!({ "quiet_ms": 0 }));
+        app.answer_waits();
+        assert!(wait.try_recv().is_err(), "answered while easing");
+
+        app.map_state.step(100.0);
+        assert!(!app.map_state.easing());
+        app.answer_waits();
+        assert!(
+            wait.try_recv().is_err(),
+            "answered before the view was drawn"
+        );
+
+        draw_current_view(&mut app);
+        app.answer_waits();
+        assert_eq!(wait.try_recv().unwrap().unwrap()["mode"], json!("3d"));
     }
 
     #[test]

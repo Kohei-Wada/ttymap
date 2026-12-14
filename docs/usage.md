@@ -92,7 +92,7 @@ Lowercase names work too; the uppercase one wins when both are set. Use `socks5h
 `ttymap --listen` takes requests on a Unix socket (mode `0600`), and `ttymap ctl` sends them. A script or an AI agent can drive the map this way and read back what is on screen.
 
 ```bash
-ttymap --listen                     # $XDG_RUNTIME_DIR/ttymap.sock (or --listen PATH / TTYMAP_LISTEN=PATH)
+ttymap --listen                     # $TTYMAP_LISTEN, else $XDG_RUNTIME_DIR/ttymap.sock (or --listen PATH)
 
 ttymap ctl goto Tokyo Tower --zoom 15.5 --mode 3d --pitch 60
 ttymap ctl turn 360                 # clockwise; any amount
@@ -101,7 +101,7 @@ ttymap ctl screen --json            # text + place names with cell and lon/lat
 ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 ```
 
-`ttymap ctl` finds the socket the way `--listen` does (`--socket PATH`, then `TTYMAP_LISTEN`, then `$XDG_RUNTIME_DIR/ttymap.sock`). Each command prints one line of JSON on stdout; an error goes to stderr with exit status 1.
+`ttymap ctl` finds the socket the way `--listen` does (`--socket PATH`, then `TTYMAP_LISTEN`, then `$XDG_RUNTIME_DIR/ttymap.sock`). `TTYMAP_LISTEN` only names the socket: ttymap listens only with `--listen`. Each command prints one line of JSON on stdout; an error goes to stderr with exit status 1. `--timeout SECONDS` (default 120) bounds the wait for each reply.
 
 | Command | What it does |
 | --- | --- |

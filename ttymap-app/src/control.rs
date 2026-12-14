@@ -19,11 +19,12 @@
 //! A line over [`MAX_LINE_BYTES`] closes the connection.
 //!
 //! The socket is created with mode `0600` and removed when the
-//! [`ControlListener`] is dropped.
+//! [`ControlListener`] is dropped, unless another socket has taken its
+//! path by then.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +38,7 @@ use ttymap_shared::UserCommand;
 use ttymap_tui::app_event::{AppEvent, ControlReply, ControlRequest};
 
 const MAX_LINE_BYTES: u64 = 64 * 1024;
+const ACCEPT_POLL: Duration = Duration::from_millis(50);
 
 type Connections = Arc<Mutex<Vec<(UnixStream, JoinHandle<()>)>>>;
 
@@ -44,6 +46,7 @@ type Connections = Arc<Mutex<Vec<(UnixStream, JoinHandle<()>)>>>;
 /// thread. `Drop` stops them all and unlinks the socket file.
 pub struct ControlListener {
     path: PathBuf,
+    inode: (u64, u64),
     should_quit: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
     connections: Connections,
@@ -58,6 +61,8 @@ impl ControlListener {
         remove_stale_socket(&path)?;
         let listener = UnixListener::bind(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        listener.set_nonblocking(true)?;
+        let inode = file_id(&path)?;
         info!("control: listening on {}", path.display());
 
         let should_quit = Arc::new(AtomicBool::new(false));
@@ -69,6 +74,7 @@ impl ControlListener {
         };
         Ok(Self {
             path,
+            inode,
             should_quit,
             accept: Some(accept),
             connections,
@@ -79,8 +85,6 @@ impl ControlListener {
 impl Drop for ControlListener {
     fn drop(&mut self) {
         self.should_quit.store(true, Ordering::Relaxed);
-        // `accept()` has no timeout; a throwaway connection unblocks it.
-        let _ = UnixStream::connect(&self.path);
         if let Some(handle) = self.accept.take() {
             let _ = handle.join();
         }
@@ -90,8 +94,15 @@ impl Drop for ControlListener {
             let _ = stream.shutdown(std::net::Shutdown::Both);
             let _ = handle.join();
         }
-        let _ = fs::remove_file(&self.path);
+        if file_id(&self.path).is_ok_and(|id| id == self.inode) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
+}
+
+fn file_id(path: &Path) -> io::Result<(u64, u64)> {
+    let meta = fs::symlink_metadata(path)?;
+    Ok((meta.dev(), meta.ino()))
 }
 
 /// Refuse to clobber a live instance or a non-socket file; unlink a
@@ -124,17 +135,25 @@ fn accept_loop(
     connections: Connections,
     lua: bool,
 ) {
-    for stream in listener.incoming() {
-        if should_quit.load(Ordering::Relaxed) {
-            return;
-        }
-        let stream = match stream {
-            Ok(s) => s,
+    while !should_quit.load(Ordering::Relaxed) {
+        let stream = match listener.accept() {
+            Ok((s, _)) => s,
             Err(e) => {
-                warn!("control: accept failed: {e}");
+                if e.kind() != io::ErrorKind::WouldBlock {
+                    warn!("control: accept failed: {e}");
+                }
+                connections
+                    .lock()
+                    .unwrap()
+                    .retain(|(_, h)| !h.is_finished());
+                thread::sleep(ACCEPT_POLL);
                 continue;
             }
         };
+        if let Err(e) = stream.set_nonblocking(false) {
+            warn!("control: failed to make the connection blocking: {e}");
+            continue;
+        }
         let Ok(shutdown_handle) = stream.try_clone() else {
             warn!("control: failed to clone connection stream");
             continue;
@@ -173,13 +192,15 @@ fn read_commands(
                 return;
             }
         }
-        match parse_line(&line) {
-            None => {}
+        let (id, answer) = match parse_line(&line) {
+            None => continue,
             Some(Line::Command(cmd)) => {
                 if event_tx.send(AppEvent::Command(cmd)).is_err() {
                     return;
                 }
+                continue;
             }
+            Some(Line::Invalid { id, message }) => (id, Err(message)),
             Some(Line::Request { id, method, params }) => {
                 let answer = if method == "lua" && !lua {
                     Err("the lua method is off; start ttymap with --listen-lua to allow it".into())
@@ -195,12 +216,13 @@ fn read_commands(
                         Err(_) => Err("ttymap is shutting down".to_string()),
                     }
                 };
-                let mut out = response(id, answer).to_string();
-                out.push('\n');
-                if (&*stream).write_all(out.as_bytes()).is_err() {
-                    return;
-                }
+                (id, answer)
             }
+        };
+        let mut out = response(id, answer).to_string();
+        out.push('\n');
+        if (&*stream).write_all(out.as_bytes()).is_err() {
+            return;
         }
     }
 }
@@ -237,6 +259,11 @@ enum Line {
         method: String,
         params: serde_json::Value,
     },
+    /// A request whose `method` is not a string.
+    Invalid {
+        id: serde_json::Value,
+        message: String,
+    },
 }
 
 fn parse_line(line: &str) -> Option<Line> {
@@ -245,20 +272,26 @@ fn parse_line(line: &str) -> Option<Line> {
         return None;
     }
     let parsed = serde_json::from_str::<serde_json::Value>(line).and_then(|mut v| {
-        match v.get("method").and_then(|m| m.as_str()).map(str::to_owned) {
-            Some(method) => Ok(Line::Request {
-                id: v
-                    .get_mut("id")
-                    .map(serde_json::Value::take)
-                    .unwrap_or_default(),
+        let Some(method) = v.get("method") else {
+            return serde_json::from_value(v).map(Line::Command);
+        };
+        let method = method.as_str().map(str::to_owned);
+        let mut take = |key| {
+            v.get_mut(key)
+                .map(serde_json::Value::take)
+                .unwrap_or_default()
+        };
+        Ok(match method {
+            Some(method) => Line::Request {
+                id: take("id"),
                 method,
-                params: v
-                    .get_mut("params")
-                    .map(serde_json::Value::take)
-                    .unwrap_or_default(),
-            }),
-            None => serde_json::from_value(v).map(Line::Command),
-        }
+                params: take("params"),
+            },
+            None => Line::Invalid {
+                id: take("id"),
+                message: "method must be a string".into(),
+            },
+        })
     });
     match parsed {
         Ok(line) => Some(line),
@@ -303,6 +336,13 @@ mod tests {
                 id: serde_json::json!(7),
                 method: "state".into(),
                 params: serde_json::Value::Null,
+            })
+        );
+        assert_eq!(
+            parse_line(r#"{"id":3,"method":5}"#),
+            Some(Line::Invalid {
+                id: serde_json::json!(3),
+                message: "method must be a string".into(),
             })
         );
         assert_eq!(parse_line("   "), None);
@@ -402,6 +442,57 @@ mod tests {
         assert_eq!(ask(&path, lua), "{\"id\":1,\"result\":1}\n");
         answering.join().unwrap();
         drop(on);
+        let _ = fs::remove_dir(&dir);
+    }
+
+    fn drops_within(listener: ControlListener, secs: u64) -> bool {
+        let (done, dropped) = mpsc::channel();
+        thread::spawn(move || {
+            drop(listener);
+            let _ = done.send(());
+        });
+        dropped.recv_timeout(Duration::from_secs(secs)).is_ok()
+    }
+
+    #[test]
+    fn a_request_with_a_bad_method_gets_an_error() {
+        let dir = std::env::temp_dir().join(format!("ttymap-control-bad-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.sock");
+        let (tx, rx) = mpsc::channel();
+        let listener = ControlListener::bind(path.clone(), tx, false).unwrap();
+        assert_eq!(
+            ask(&path, r#"{"id":9,"method":["state"]}"#),
+            "{\"error\":{\"message\":\"method must be a string\"},\"id\":9}\n"
+        );
+        assert!(rx.try_recv().is_err(), "the request reached the app");
+        drop(listener);
+        let _ = fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn it_shuts_down_when_its_socket_file_is_gone() {
+        let dir = std::env::temp_dir().join(format!("ttymap-control-gone-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.sock");
+        let listener = ControlListener::bind(path.clone(), mpsc::channel().0, false).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(drops_within(listener, 5), "drop hung");
+        let _ = fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn it_leaves_a_socket_that_took_its_path() {
+        let dir = std::env::temp_dir().join(format!("ttymap-control-took-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.sock");
+        let old = ControlListener::bind(path.clone(), mpsc::channel().0, false).unwrap();
+        fs::remove_file(&path).unwrap();
+        let new = ControlListener::bind(path.clone(), mpsc::channel().0, false).unwrap();
+        assert!(drops_within(old, 5), "drop hung");
+        assert!(UnixStream::connect(&path).is_ok(), "the new socket is gone");
+        drop(new);
+        assert!(!path.exists());
         let _ = fs::remove_dir(&dir);
     }
 }
