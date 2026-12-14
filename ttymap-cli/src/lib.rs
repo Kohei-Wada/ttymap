@@ -24,6 +24,7 @@ pub enum Command {
     /// parent over a stdin/stdout IPC pipe; rarely useful from a
     /// shell directly (the worker expects postcard-framed
     /// `EngineCommand`s on stdin). See #348.
+    #[command(hide = true)]
     EngineWorker,
 
     /// Drive a running `ttymap --listen`: camera moves, captions, state, stats, screen.
