@@ -9,6 +9,7 @@ use super::look::Colors;
 use super::scene::{Bounds, Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
 use super::{Bands, View3dRenderer};
+use crate::theme::Color;
 
 /// Fog past which a major road is left out: farther on, more and more
 /// roads crowd into each row and pile up into level stripes, so the
@@ -84,7 +85,7 @@ impl View3dRenderer {
         zoom: f64,
         colors: &Colors,
         fog: Option<Fog>,
-        sky: u8,
+        sky: Color,
     ) {
         self.far_roads.clear();
         self.mid_roads.iter_mut().for_each(Vec::clear);
@@ -132,7 +133,7 @@ impl View3dRenderer {
 
     /// The near tiles' ways of one class; with `carry`, under the fog,
     /// those that carry on past their end are queued for later.
-    fn draw_ways(&mut self, cam: &Camera, bands: &Bands, way: Way, color: u8, carry: bool) {
+    fn draw_ways(&mut self, cam: &Camera, bands: &Bands, way: Way, color: Color, carry: bool) {
         let end = way_end(cam, way);
         let mid = MID_WAYS.iter().position(|&m| m == way);
         for (i, (scene, place)) in bands.scenes.iter().enumerate() {
@@ -245,7 +246,7 @@ impl View3dRenderer {
         tile: &BandTile<'_>,
         b: Bounds,
         rings: &[Vec<[f32; 2]>],
-        color: u8,
+        color: Color,
         (cut, mid): (f32, Option<usize>),
     ) {
         let (off, scale) = (tile.off, tile.scale);

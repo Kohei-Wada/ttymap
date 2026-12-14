@@ -100,6 +100,7 @@ pub(crate) mod tests {
     use ratatui::text::Line;
     use ratatui::widgets::Paragraph;
     use ttymap_engine::map::render::frame::MapCell;
+    use ttymap_engine::theme::Indexed;
     use ttymap_tui::compositor::{Component, Placement, window::RenderWindow};
     use ttymap_tui::theme::{DARK, ThemeId};
 
@@ -168,8 +169,8 @@ pub(crate) mod tests {
         let cells = vec![
             MapCell {
                 ch: '.',
-                fg: 7,
-                bg: 0
+                fg: Indexed(7),
+                bg: Indexed(0)
             };
             usize::from(w) * usize::from(h)
         ];

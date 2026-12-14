@@ -2,26 +2,26 @@
 //! their faces, by height class.
 
 use super::scene::{Building, Way};
-use crate::theme::ColorPalette;
 use crate::theme::palette::{contrast, mix};
+use crate::theme::{Color, ColorPalette};
 
 /// Steps an edge takes from its near color to its far one.
 const FADES: usize = 8;
 
 /// The palette's colors as the 3D view draws them.
 pub(super) struct Colors {
-    pub(super) bg: u8,
-    pub(super) water: u8,
+    pub(super) bg: Color,
+    pub(super) water: Color,
     /// Ground dots under parks.
-    pub(super) green: u8,
-    pub(super) wood: u8,
+    pub(super) green: Color,
+    pub(super) wood: Color,
     /// In `Way` order.
-    ways: [u8; 8],
+    ways: [Color; 8],
     /// Edges of low, mid and tall buildings, near to far.
-    edge: [[u8; FADES]; 3],
+    edge: [[Color; FADES]; 3],
     /// Face dots of low, mid and tall buildings: walls dark and lit, then
     /// the roof.
-    faces: [[u8; 3]; 3],
+    faces: [[Color; 3]; 3],
 }
 
 impl Colors {
@@ -62,7 +62,7 @@ impl Colors {
         }
     }
 
-    pub(super) fn way(&self, way: Way) -> u8 {
+    pub(super) fn way(&self, way: Way) -> Color {
         self.ways[way as usize]
     }
 }
@@ -76,17 +76,17 @@ pub(super) const CORNER_GAP: f32 = 6.0;
 /// How one building is drawn.
 pub(super) struct Look {
     /// Color and dither density of the dark and the lit wall.
-    walls: [(u8, u8); 2],
+    walls: [(Color, u8); 2],
     tall: bool,
-    pub(super) roof: (u8, u8),
-    pub(super) edge: Option<u8>,
+    pub(super) roof: (Color, u8),
+    pub(super) edge: Option<Color>,
     pub(super) verticals: bool,
     pub(super) base: bool,
 }
 
 impl Look {
     /// Color and dither density of a wall by its sunlight.
-    pub(super) fn wall(&self, light: f32) -> (u8, u8) {
+    pub(super) fn wall(&self, light: f32) -> (Color, u8) {
         // Tall walls light up on both sides, so a tower reads as two tones.
         let lit = if self.tall {
             light.abs() > 0.707
@@ -97,7 +97,7 @@ impl Look {
     }
 
     /// The same look with every color passed through `f`.
-    pub(super) fn tinted(self, f: impl Fn(u8) -> u8) -> Self {
+    pub(super) fn tinted(self, f: impl Fn(Color) -> Color) -> Self {
         Look {
             walls: self.walls.map(|(c, d)| (f(c), d)),
             roof: (f(self.roof.0), self.roof.1),
@@ -167,6 +167,7 @@ pub(super) fn look(
 mod tests {
     use super::super::scene::Bounds;
     use super::*;
+    use crate::theme::Indexed;
     use crate::theme::{BRIGHT, DARK};
 
     fn building(top: f32) -> Building {
@@ -186,15 +187,15 @@ mod tests {
     fn height_classes_pick_their_colors() {
         let dark = Colors::new(&DARK);
         let tall = look(&building(120.0), &dark, 1.0, 0.0, 10.0, 10.0, true);
-        assert_eq!(tall.roof, (110, 3));
-        assert_eq!(tall.wall(0.9), (67, 2));
-        assert_eq!(tall.wall(-0.9), (67, 2));
-        assert_eq!(tall.wall(0.1), (60, 1));
+        assert_eq!(tall.roof, (Indexed(110), 3));
+        assert_eq!(tall.wall(0.9), (Indexed(67), 2));
+        assert_eq!(tall.wall(-0.9), (Indexed(67), 2));
+        assert_eq!(tall.wall(0.1), (Indexed(60), 1));
         let mid = look(&building(60.0), &dark, 1.0, 0.0, 10.0, 10.0, true);
-        assert_eq!(mid.roof, (244, 2));
-        assert_eq!(mid.wall(-0.9), (240, 1));
+        assert_eq!(mid.roof, (Indexed(244), 2));
+        assert_eq!(mid.wall(-0.9), (Indexed(240), 1));
         let low = look(&building(10.0), &dark, 1.0, 0.0, 10.0, 10.0, true);
-        assert_eq!(low.roof, (240, 0));
+        assert_eq!(low.roof, (Indexed(240), 0));
     }
 
     #[test]
@@ -209,13 +210,13 @@ mod tests {
             false,
         );
         assert_eq!(l.edge, None);
-        assert_eq!(l.roof, (240, 0));
+        assert_eq!(l.roof, (Indexed(240), 0));
     }
 
     #[test]
     fn tall_buildings_take_building_tall() {
         let p = ColorPalette {
-            building_tall: 9,
+            building_tall: Indexed(9),
             ..DARK
         };
         let tall = look(
@@ -227,7 +228,7 @@ mod tests {
             10.0,
             true,
         );
-        assert_eq!(tall.wall(0.9).0, 9);
+        assert_eq!(tall.wall(0.9).0, Indexed(9));
     }
 
     #[test]

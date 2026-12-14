@@ -19,7 +19,7 @@ pub mod palette;
 use serde::{Deserialize, Serialize};
 
 pub use overrides::ColorOverrides;
-pub use palette::{BRIGHT, ColorPalette, DARK, xterm_from_hex};
+pub use palette::{BRIGHT, Color, ColorPalette, DARK, Indexed};
 
 /// Identifies which theme the app is running with. Derives the concrete
 /// [`ColorPalette`] and, separately, the set of styling rules consumed by

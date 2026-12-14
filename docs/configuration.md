@@ -74,7 +74,7 @@ Top-level namespaces:
 | Namespace | What it controls |
 |---|---|
 | `ttymap.opt.map` | initial lat/lon/zoom + zoom envelope |
-| `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain) |
+| `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain), [24-bit colors](#colors) |
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | LRU size, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
@@ -135,8 +135,23 @@ ttymap.opt.colors = {
 ```
 
 A value is a color number from 0 to 255 (xterm-256), or `"#rrggbb"` or
-`"#rgb"`, which becomes the nearest of the colors 16 to 255. 0 is drawn as
-16, plain black.
+`"#rgb"`. 0 is drawn as 16, plain black.
+
+A `"#rrggbb"` color is drawn as it is (24-bit) when the terminal draws
+24-bit colors, and as the nearest of the colors 16 to 255 when it does
+not. ttymap takes the terminal to draw them when `$COLORTERM` is
+`truecolor` or `24bit`; most terminals that do set it. Say so yourself
+when yours does not, or when ttymap guesses wrong:
+
+```lua
+ttymap.opt.render.truecolor = true  -- or false; nil (the default) asks $COLORTERM
+```
+
+The 3D view's shading (the terrain's colors between its heights, the
+haze far ground fades into, buildings toward the background) blends
+24-bit colors in 24 bits, so a theme given in `"#rrggbb"` shades
+smoothly instead of in the steps of the 256 colors. Number colors and
+the styles' own colors stay as they are.
 
 Your colors apply to both styles, `dark` and `bright`, to the 3D view and
 to `ttymap snap`. A color you do not set stays the one of the style. An

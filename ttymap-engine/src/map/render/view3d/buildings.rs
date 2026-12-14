@@ -8,6 +8,7 @@ use super::layers::Edge;
 use super::look::{CORNER_GAP, Colors, look};
 use super::scene::Building;
 use super::{Bands, View3dRenderer};
+use crate::theme::Color;
 use crate::theme::palette::mix;
 
 /// Depths, in camera distances, over which building faces thin out.
@@ -43,7 +44,7 @@ impl View3dRenderer {
         bands: &Bands,
         colors: &Colors,
         fog: Option<Fog>,
-        sky: u8,
+        sky: Color,
     ) {
         for (i, (scene, place)) in bands.scenes.iter().enumerate() {
             let lift = bands.lift(i);
@@ -93,7 +94,7 @@ impl View3dRenderer {
         place: Placement,
         colors: &Colors,
         lz: f32,
-        mid: Option<(u8, f32)>,
+        mid: Option<(Color, f32)>,
     ) {
         let (b_top, b_base) = (b.top + lz, b.base + lz);
         let end = if mid.is_some() {
@@ -253,6 +254,7 @@ mod tests {
     use super::super::scene::{Bounds, Vertex};
     use super::super::tests::camera;
     use super::*;
+    use crate::theme::Indexed;
 
     const BLANK: char = '\u{2800}';
 
@@ -321,7 +323,10 @@ mod tests {
                 "{width}: the top must reach the near plane"
             );
             assert!(r.edges.is_empty(), "{width}: {} edges", r.edges.len());
-            assert!(r.layers.cells(0).iter().all(|c| c.ch == BLANK), "{width}");
+            assert!(
+                r.layers.cells(Indexed(0)).iter().all(|c| c.ch == BLANK),
+                "{width}"
+            );
         }
     }
 
@@ -335,7 +340,10 @@ mod tests {
                     assert!(v.is_finite(), "{width}: {v}");
                 }
             }
-            assert!(r.layers.cells(0).iter().any(|c| c.ch != BLANK), "{width}");
+            assert!(
+                r.layers.cells(Indexed(0)).iter().any(|c| c.ch != BLANK),
+                "{width}"
+            );
         }
     }
 }

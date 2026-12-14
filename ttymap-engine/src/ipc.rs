@@ -329,6 +329,7 @@ mod tests {
     use crate::map::View3d;
     use crate::map::render::objects::{Model, Pose};
     use crate::map::render::overlay::{UserMark, UserPolyline};
+    use crate::theme::Indexed;
 
     /// Encode `value`, decode it back, hand the decoded value to
     /// `check`. EngineCommand / EngineEvent don't impl PartialEq
@@ -431,14 +432,14 @@ mod tests {
                         lat: 10.0,
                     },
                 ],
-                color: 12,
+                color: Indexed(12),
                 alts: vec![0.0, 500.0],
             }],
             marks: vec![UserMark {
                 at: LonLat { lon: 1.0, lat: 2.0 },
                 alt: 1000.0,
                 text: "x".to_string(),
-                color: 3,
+                color: Indexed(3),
                 skip: 0,
             }],
         };
@@ -476,7 +477,7 @@ mod tests {
                     pose,
                     segments: std::sync::Arc::from([[0.0, -20.0, 2.0, 0.0, 19.0, 2.0]]),
                     scale: 2.0,
-                    color: 9,
+                    color: Indexed(9),
                 },
             },
             ObjectOp::Pose { id: 7, pose },
@@ -486,7 +487,7 @@ mod tests {
                     at: pose.at,
                     alt: 3000.0,
                     text: "↗".into(),
-                    color: 11,
+                    color: Indexed(11),
                     skip: 0,
                 }]),
             },
@@ -515,7 +516,7 @@ mod tests {
                     })
                 );
                 assert_eq!(overlays.lines.len(), 1);
-                assert_eq!(overlays.lines[0].color, 12);
+                assert_eq!(overlays.lines[0].color, Indexed(12));
                 assert_eq!(overlays.lines[0].alts, [0.0, 500.0]);
                 assert_eq!(overlays.marks[0].alt, 1000.0);
                 assert_eq!(overlays.marks[0].text, "x");
@@ -557,8 +558,8 @@ mod tests {
         let frame = MapFrame::new(
             vec![MapCell {
                 ch: 'a',
-                fg: 1,
-                bg: 0,
+                fg: Indexed(1),
+                bg: Indexed(0),
             }],
             1,
             1,

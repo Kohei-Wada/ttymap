@@ -3,6 +3,7 @@
 //! labels. The App sends only what changed, as [`ObjectOp`]s inside
 //! `RenderTask::Draw`.
 
+use crate::theme::Color;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -33,7 +34,7 @@ pub struct Model {
     /// `[x1, y1, z1, x2, y2, z2]`, in metres once times `scale`.
     pub segments: Arc<[[f32; 6]]>,
     pub scale: f32,
-    pub color: u8,
+    pub color: Color,
 }
 
 /// One change to the objects.
@@ -108,6 +109,7 @@ impl Objects {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Indexed;
 
     fn model(lon: f64) -> Model {
         Model {
@@ -121,7 +123,7 @@ mod tests {
             },
             segments: Arc::from([[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]]),
             scale: 1.0,
-            color: 1,
+            color: Indexed(1),
         }
     }
 
@@ -167,7 +169,7 @@ mod tests {
                 at: LonLat { lon: 0.0, lat: 0.0 },
                 alt: 0.0,
                 text: (*t).to_string(),
-                color: 1,
+                color: Indexed(1),
                 skip: 0,
             })
             .collect()

@@ -53,6 +53,7 @@ use ttymap_engine::map::camera::engine_pitch;
 use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
 use ttymap_engine::map::render::overlay::UserMark;
 use ttymap_engine::map::{CameraChange, Ended, FlyTo, MapAction, View3d};
+use ttymap_engine::theme::{Color, Indexed};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
 
@@ -464,7 +465,7 @@ impl UserData for HostMap {
                         pose: model.pose,
                         segments: model.segments,
                         scale: model.scale,
-                        color: 0,
+                        color: Color::NONE,
                     },
                 },
             );
@@ -672,7 +673,7 @@ fn object_color(
         mlua::Value::Integer(n) => Ok(ObjectColor::Index((*n).clamp(0, 255) as u8)),
         mlua::Value::String(s) => {
             let name = s.to_str()?;
-            if crate::map_api::named_xterm(dark, &name).is_some() {
+            if crate::map_api::named_color(dark, &name).is_some() {
                 Ok(ObjectColor::Name(name.as_ref().into()))
             } else {
                 crate::bridge::card_parse::warn_unknown_color(&name);
@@ -766,7 +767,7 @@ fn new_marks(what: &str, t: &Table) -> mlua::Result<(Arc<[UserMark]>, Vec<Object
                 at,
                 alt,
                 text,
-                color: 0,
+                color: Color::NONE,
                 skip,
             });
             colors.push(color.clone());
@@ -1057,30 +1058,30 @@ fn anchor_from_str(s: &str) -> Anchor {
 ///   Out-of-range values are clamped (negative → 0, >255 → 255).
 ///
 /// Anything else (table, function, …) falls back to accent.
-fn resolve_color_arg(p: &MapApi<'_>, arg: Option<&mlua::Value>) -> u8 {
+fn resolve_color_arg(p: &MapApi<'_>, arg: Option<&mlua::Value>) -> Color {
     match arg {
-        Some(mlua::Value::Integer(n)) => (*n).clamp(0, 255) as u8,
+        Some(mlua::Value::Integer(n)) => Indexed((*n).clamp(0, 255) as u8),
         Some(mlua::Value::String(s)) => resolve_keyword(p, s),
-        _ => p.accent_color_xterm(),
+        _ => p.accent_color(),
     }
 }
 
 /// A style keyword, else a `ttymap.opt.colors` name, else accent.
-fn resolve_keyword(p: &MapApi<'_>, keyword: &mlua::String) -> u8 {
+fn resolve_keyword(p: &MapApi<'_>, keyword: &mlua::String) -> Color {
     let Ok(name) = keyword.to_str() else {
-        return p.accent_color_xterm();
+        return p.accent_color();
     };
-    p.named_color_xterm(&name).unwrap_or_else(|| {
+    p.named_color(&name).unwrap_or_else(|| {
         crate::bridge::card_parse::warn_unknown_color(&name);
-        p.accent_color_xterm()
+        p.accent_color()
     })
 }
 
-/// Thin wrapper around [`resolve_color_arg`] that returns a
-/// `ratatui::style::Color::Indexed` for use by buffer-side primitives
-/// (`point`, `label`) that take a `Color` directly.
+/// Thin wrapper around [`resolve_color_arg`] that returns a ratatui
+/// color for use by buffer-side primitives (`point`, `label`) that take
+/// one directly.
 fn resolve_color_value(p: &MapApi<'_>, arg: Option<&mlua::Value>) -> ratatui::style::Color {
-    ratatui::style::Color::Indexed(resolve_color_arg(p, arg))
+    ttymap_tui::theme::ui::color(resolve_color_arg(p, arg))
 }
 
 // First param is the receiver from Lua's `map:point(...)` colon
@@ -1578,7 +1579,10 @@ mod tests {
             .exec()
         })
         .expect("scope");
-        assert_eq!((sink.lines[0].color, sink.lines[1].color), (231, 226));
+        assert_eq!(
+            (sink.lines[0].color, sink.lines[1].color),
+            (Indexed(231), Indexed(226))
+        );
     }
 
     /// Only `{ front = true }` holds the text back.
@@ -1728,7 +1732,8 @@ mod tests {
         .expect("scope");
         assert_eq!(sink.lines.len(), 1);
         assert_eq!(
-            sink.lines[0].color, 222,
+            sink.lines[0].color,
+            Indexed(222),
             "integer arg used as direct xterm-256 index"
         );
     }
@@ -1749,8 +1754,16 @@ mod tests {
         })
         .expect("scope");
         assert_eq!(sink.lines.len(), 2);
-        assert_eq!(sink.lines[0].color, 0, "negative integer clamps to 0");
-        assert_eq!(sink.lines[1].color, 255, ">255 integer clamps to 255");
+        assert_eq!(
+            sink.lines[0].color,
+            Indexed(0),
+            "negative integer clamps to 0"
+        );
+        assert_eq!(
+            sink.lines[1].color,
+            Indexed(255),
+            ">255 integer clamps to 255"
+        );
     }
 
     /// `map:road_color()` returns the active palette's road_motorway
@@ -1769,7 +1782,11 @@ mod tests {
                 lua.load(r#"return map:road_color()"#).eval::<u8>()
             })
             .expect("scope");
-        assert_eq!(result, DARK.road_motorway, "matches DARK.road_motorway");
+        assert_eq!(
+            result,
+            DARK.road_motorway.indexed(),
+            "matches DARK.road_motorway"
+        );
     }
 
     /// Plugins can chain accessor → polyline call.

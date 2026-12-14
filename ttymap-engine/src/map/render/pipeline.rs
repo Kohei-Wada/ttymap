@@ -470,6 +470,7 @@ fn query<'a>(
 
 #[cfg(test)]
 mod tests {
+    use crate::theme::Indexed;
     use std::sync::mpsc;
 
     use super::*;
@@ -711,7 +712,7 @@ mod tests {
                     lat: vp.center.lat + 0.002,
                 },
             ],
-            color: 201,
+            color: Indexed(201),
             alts,
         };
         let plain = Overlays {
@@ -724,7 +725,7 @@ mod tests {
                 at: vp.center,
                 alt: 100.0,
                 text: "X".into(),
-                color: 201,
+                color: Indexed(201),
                 skip: 0,
             }],
         };
@@ -777,7 +778,7 @@ mod tests {
                 pose,
                 segments: Arc::from([[-40.0, 0.0, 0.0, 40.0, 0.0, 0.0]]),
                 scale: 1.0,
-                color: 201,
+                color: Indexed(201),
             },
         }]);
         let one = frame(&mut pipeline, &tilted);
@@ -839,17 +840,21 @@ mod tests {
         assert_eq!(cell(&mut pipeline, &none), None);
         pipeline.apply_objects(vec![ObjectOp::Marks {
             id: 1,
-            marks: Arc::from([mark("K", 201)]),
+            marks: Arc::from([mark("K", Indexed(201))]),
         }]);
-        assert_eq!(cell(&mut pipeline, &none), Some(('K', 201)));
-        assert_eq!(cell(&mut pipeline, &none), Some(('K', 201)), "kept");
+        assert_eq!(cell(&mut pipeline, &none), Some(('K', Indexed(201))));
+        assert_eq!(
+            cell(&mut pipeline, &none),
+            Some(('K', Indexed(201))),
+            "kept"
+        );
         let frame_mark = Overlays {
-            marks: vec![mark("F", 202)],
+            marks: vec![mark("F", Indexed(202))],
             ..Overlays::default()
         };
         assert_eq!(
             cell(&mut pipeline, &frame_mark),
-            Some(('F', 202)),
+            Some(('F', Indexed(202))),
             "a mark drawn this frame covers a kept one"
         );
         pipeline.apply_objects(vec![ObjectOp::Remove { id: 1 }]);

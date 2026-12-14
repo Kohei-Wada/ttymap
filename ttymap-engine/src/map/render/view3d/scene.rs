@@ -6,6 +6,7 @@ use crate::map::styler::StyleType;
 use crate::map::tile::PropertyValue;
 use crate::map::tile::decode::{DecodedTile, Feature, TilePoint};
 use crate::map::tile::property::{extract_label, extract_sort};
+use crate::theme::Color;
 use crate::theme::palette::mix;
 
 /// A circle on the ground, in tile units.
@@ -124,7 +125,7 @@ pub(super) struct Building {
 pub(super) struct Label {
     pub(super) text: String,
     pub(super) p: [f32; 2],
-    pub(super) color: u8,
+    pub(super) color: Color,
     pub(super) sort: (u8, i64),
     pub(super) min_zoom: f64,
 }

@@ -12,7 +12,7 @@ use filter::Filter;
 
 use crate::map::tile::{Feature, PropertyValue};
 
-use crate::theme::{ColorOverrides, ColorPalette, ThemeId};
+use crate::theme::{Color, ColorOverrides, ColorPalette, ThemeId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StyleType {
@@ -25,7 +25,7 @@ pub enum StyleType {
 pub struct StyleRule {
     pub source_layer: String,
     pub style_type: StyleType,
-    pub color: u8,
+    pub color: Color,
     pub filter: Filter,
     pub min_zoom: Option<f64>,
     pub max_zoom: Option<f64>,
@@ -48,7 +48,7 @@ pub struct Styler {
     schema: Schema,
     rules: Vec<StyleRule>,
     pub(crate) rules_by_layer: HashMap<String, Vec<RuleId>>,
-    pub background_color: Option<u8>,
+    pub background_color: Option<Color>,
     palette: ColorPalette,
 }
 
@@ -197,6 +197,7 @@ impl Hasher for AddrHasher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Indexed;
 
     #[test]
     fn test_new_dark() {
@@ -444,12 +445,15 @@ mod tests {
     #[test]
     fn user_colors_replace_the_themes() {
         let mut colors = ColorOverrides::default();
-        colors.set("background", 100);
-        colors.set("water", 101);
+        colors.set("background", Indexed(100));
+        colors.set("water", Indexed(101));
         for theme in [ThemeId::Dark, ThemeId::Bright] {
             let styler = Styler::with_colors(theme, &colors, Schema::OpenMapTiles);
-            assert_eq!(styler.background_color, Some(100));
-            assert_eq!(styler.rule(styler.rules_by_layer["water"][0]).color, 101);
+            assert_eq!(styler.background_color, Some(Indexed(100)));
+            assert_eq!(
+                styler.rule(styler.rules_by_layer["water"][0]).color,
+                Indexed(101)
+            );
             assert_eq!(*styler.palette(), colors.palette(theme));
             assert_eq!(
                 styler.rule(styler.rules_by_layer["building"][0]).color,
@@ -571,12 +575,12 @@ mod tests {
         tile.styles.resolve(&dark, &features);
 
         let mut colors = ColorOverrides::default();
-        colors.set("water", 101);
+        colors.set("water", Indexed(101));
         let recolored = Styler::with_colors(ThemeId::Dark, &colors, Schema::OpenMapTiles);
         let rules = tile.styles.resolve(&recolored, &features[..1]);
         let state = tile.styles.0.lock().unwrap();
         assert_eq!(state.styler, Some(recolored.id));
         assert_eq!(state.rules.len(), 1);
-        assert_eq!(recolored.rule(rules[0].unwrap()).color, 101);
+        assert_eq!(recolored.rule(rules[0].unwrap()).color, Indexed(101));
     }
 }

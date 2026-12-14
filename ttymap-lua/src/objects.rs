@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
 use ttymap_engine::map::render::overlay::UserMark;
+use ttymap_engine::theme::{Color, Indexed};
 use ttymap_tui::theme::UiTheme;
 
 /// A color as Lua gave it: an xterm-256 index, or a name resolved
@@ -45,7 +46,7 @@ impl MarkSet {
                     .iter()
                     .zip(&self.colors)
                     .map(|(m, c)| UserMark {
-                        color: xterm(c, theme),
+                        color: color(c, theme),
                         ..m.clone()
                     })
                     .collect()
@@ -54,11 +55,11 @@ impl MarkSet {
     }
 }
 
-fn xterm(color: &ObjectColor, theme: &UiTheme) -> u8 {
+fn color(color: &ObjectColor, theme: &UiTheme) -> Color {
     match color {
-        ObjectColor::Index(i) => *i,
-        ObjectColor::Name(n) => crate::map_api::named_xterm(theme, n)
-            .unwrap_or_else(|| crate::map_api::named_xterm(theme, "accent").unwrap_or(7)),
+        ObjectColor::Index(i) => Indexed(*i),
+        ObjectColor::Name(n) => crate::map_api::named_color(theme, n)
+            .unwrap_or_else(|| crate::map_api::named_color(theme, "accent").unwrap_or(Indexed(7))),
     }
 }
 
@@ -201,7 +202,7 @@ impl Objects {
             pose: s.pose,
             segments: s.segments.clone(),
             scale: s.scale,
-            color: xterm(&s.color, theme),
+            color: color(&s.color, theme),
         };
         let unsent = std::mem::take(&mut self.unsent);
         if std::mem::take(&mut self.resend) {
@@ -269,7 +270,7 @@ mod tests {
                     "marks {id} {}",
                     marks
                         .iter()
-                        .map(|m| format!("{}:{}", m.text, m.color))
+                        .map(|m| format!("{}:{}", m.text, m.color.indexed()))
                         .collect::<Vec<_>>()
                         .join(",")
                 ),
@@ -285,7 +286,7 @@ mod tests {
                 at: LonLat { lon: 0.0, lat: 0.0 },
                 alt: 0.0,
                 text: (*t).to_string(),
-                color: 0,
+                color: Indexed(0),
                 skip: 0,
             })
             .collect();
@@ -345,7 +346,10 @@ mod tests {
         assert_eq!(
             kinds(&objects.take_ops(&dark)),
             [
-                format!("marks 1 a:{},b:3", ttymap_engine::theme::DARK.water),
+                format!(
+                    "marks 1 a:{},b:3",
+                    ttymap_engine::theme::DARK.water.indexed()
+                ),
                 "put 2 1".to_string()
             ]
         );
@@ -359,7 +363,10 @@ mod tests {
             [
                 "clear".to_string(),
                 "put 2 1".to_string(),
-                format!("marks 1 a:{},b:3", ttymap_engine::theme::BRIGHT.water),
+                format!(
+                    "marks 1 a:{},b:3",
+                    ttymap_engine::theme::BRIGHT.water.indexed()
+                ),
             ]
         );
         assert_eq!(
