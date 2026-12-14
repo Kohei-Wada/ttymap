@@ -23,7 +23,10 @@ const RIDGE_MIN_LEN: usize = 16;
 /// Metres per ramp color.
 const RAMP_STEP: u16 = 100;
 /// Where the ramp turns to snow; lit ground above it gets sparse dots too.
-const SNOW: u16 = 3500;
+pub(super) const SNOW: u16 = 3500;
+/// Share of the terrain in sight above `SNOW` over which lit snow loses
+/// its dots: a few peaks keep them, a high massif all in snow does not.
+const SNOW_VIEW: (f32, f32) = (0.5, 0.75);
 /// Lighting of flat ground, 0 dark to 255 lit.
 pub(super) const FLAT: u8 = 180;
 /// Dither density, in eighths, of a slope lit less than each bound.
@@ -60,6 +63,15 @@ pub(super) fn quiet(relief: f32, dist: f32, ways: f32) -> f32 {
     );
     let country = smooth(relief, RELIEF_COUNTRY) * (1.0 - smooth(ways, WAYS_CITY));
     city.max(country)
+}
+
+/// How much of the lit snow keeps its dots, 0 to 1, by the share of the
+/// terrain in sight above the snow line. Where nearly all of it is snow,
+/// those dots would cover the view evenly and hide its relief. The share
+/// moves little as the camera turns, so the dots thin out gradually
+/// instead of switching on and off.
+pub(super) fn lit_snow(share: f32) -> f32 {
+    1.0 - smooth(share, SNOW_VIEW)
 }
 
 fn smooth(x: f32, (lo, hi): (f32, f32)) -> f32 {
@@ -186,11 +198,12 @@ impl Colors {
     }
 }
 
-/// Dither density of a dot by its lighting and elevation.
-pub(super) fn dots(shade: u8, metres: u16) -> u8 {
+/// Dither density of a dot by its lighting and elevation; lit snow gets
+/// dots only with `snow`.
+pub(super) fn dots(shade: u8, metres: u16, snow: bool) -> u8 {
     match DOTS.iter().find(|&&(below, _)| shade < below) {
         Some(&(_, d)) => d,
-        None if metres >= SNOW => 1,
+        None if snow && metres >= SNOW => 1,
         None => 0,
     }
 }
@@ -573,10 +586,31 @@ mod tests {
 
     #[test]
     fn slopes_away_from_the_light_get_more_dots() {
-        assert_eq!(dots(FLAT, 500), 0);
-        assert_eq!(dots(FLAT, 3600), 1, "lit snow still shows");
-        assert!(dots(40, 500) > dots(100, 500));
-        assert!(dots(100, 500) > dots(150, 500));
+        assert_eq!(dots(FLAT, 500, true), 0);
+        assert_eq!(dots(FLAT, 3600, true), 1, "lit snow still shows");
+        assert_eq!(dots(FLAT, 3600, false), 0);
+        assert_eq!(dots(40, 3600, false), dots(40, 3600, true));
+        assert!(dots(40, 500, true) > dots(100, 500, true));
+        assert!(dots(100, 500, true) > dots(150, 500, true));
+    }
+
+    #[test]
+    fn lit_snow_loses_its_dots_only_where_most_of_the_view_is_snow() {
+        // Shares measured in 230x58 snaps: Alps and Fuji views 0.00-0.14,
+        // the Himalaya and the Andes 0.7-1.0.
+        for alps in [0.0, 0.12, 0.3, 0.5] {
+            assert_eq!(lit_snow(alps), 1.0, "{alps}");
+        }
+        assert_eq!(lit_snow(0.8), 0.0);
+        assert!(lit_snow(0.7) < 0.2);
+        let mut last = 1.0;
+        for i in 0..=1000 {
+            let share = i as f32 / 1000.0;
+            let k = lit_snow(share);
+            assert!(k <= last, "{share}");
+            assert!(last - k < 0.01, "a small turn moves it little: {share}");
+            last = k;
+        }
     }
 
     #[test]

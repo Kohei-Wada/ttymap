@@ -127,7 +127,11 @@ shipped:
   kept their peaks. Far tiles keep the one read.
 - Slopes turned away from a north-west light get sparse dots, colored by
   elevation from `terrain_low` up to `terrain_snow` at 3500 m (lit snow gets dots
-  too). Big ridges, where the depth jumps by 15% over 16 dots or more, get a
+  too, unless most of the terrain in sight is above 3500 m: from half of it to
+  three quarters, lit snow loses its dots in the same ordered pattern, so the
+  Himalaya's relief is not dotted over evenly while the Alps and Fuji keep their
+  snow; the share moves little as the camera turns, so nothing flickers).
+  Big ridges, where the depth jumps by 15% over 16 dots or more, get a
   `terrain_ridge` outline. Colors come from the palette.
 - **Quiet in cities.** The dots and outlines are kept by a factor from the relief
   in sight (highest minus lowest ground on the visible tiles), the camera's
