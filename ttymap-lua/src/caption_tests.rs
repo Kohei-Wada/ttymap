@@ -17,7 +17,11 @@ const PRELUDE: &str = r#"
 clock = 0
 ttymap.api.frame.now = function() return clock end
 handlers = {}
-ttymap.api.ctl.handle = function(method, fn) handlers[method] = fn end
+local handle = ttymap.api.ctl.handle
+ttymap.api.ctl.handle = function(method, spec, fn)
+    handle(method, spec, fn)
+    handlers[method] = fn
+end
 require "plugin.attribution"
 require "plugin.scalebar"
 require "plugin.compass"
@@ -181,9 +185,7 @@ fn say_rejects_bad_params() {
     let map = Map::new();
     map.run(
         r#"
-        local r, e = say({ text = 3 })
-        assert(r == nil and e:find("text"), e)
-        r, e = say({ text = "x", seconds = 0 })
+        local r, e = say({ text = "x", seconds = 0 })
         assert(r == nil and e:find("seconds"), e)
         "#,
     );

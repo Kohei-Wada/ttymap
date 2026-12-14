@@ -277,15 +277,22 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   killed or disabled. The bundled `info` plugin shows `total.avg_ms`
   and, over budget, the slowest subscriber.
 
-- **`ttymap.api.ctl.handle(method, fn(params, reply))`** — answer the
-  control socket's requests for `method` ([external
-  control](usage.md#external-control-unix-only-opt-in)); a later call
-  with the same name replaces the handler. `params` is the request's
-  JSON as a Lua table. Call `reply(result)` with a JSON-encodable
-  value, or `reply(nil, message)` for an error, exactly once, now or
-  from a later callback; a handler that raises answers with the error.
-  The built-in methods (`state`, `command`, `wait`, `screen`, `lua`)
-  can't be replaced. The bundled `ttymap.ctl` lib adds `camera`, `goto` and `say`.
+- **`ttymap.api.ctl.handle(method, { doc = "...", params = { lon = "number?", ... } }, fn(params, reply))`**
+  — answer the control socket's requests for `method` ([external
+  control](usage.md#external-control-unix-only-opt-in)). `doc` and
+  `params` are what the `methods` method lists. A param's type is
+  `number`, `integer`, `string`, `boolean`, `any`, or a choice of
+  strings (`'"2d"|"3d"'`); a trailing `?` makes it optional. The host
+  holds each request to them, so `fn` sees only declared params of
+  the declared types (an absent `params` is `{}`); a param named
+  `wait` makes the host answer a request with `wait = true` only once
+  the view has settled. A name already registered, the built-ins
+  (`state`, `command`, `wait`, `screen`, `lua`, `methods`) included,
+  is an error, as is a bad spec. `params` is the request's JSON as a
+  Lua table. Call `reply(result)` with a JSON-encodable value, or
+  `reply(nil, message)` for an error, exactly once, now or from a
+  later callback; a handler that raises answers with the error. The
+  bundled `ttymap.ctl` lib adds `camera`, `goto` and `say`.
 
 `ttymap.notify(msg [, opts])` is a top-level function on the
 `ttymap` global (not under `ttymap.api`) — it enqueues a `notify`

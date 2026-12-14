@@ -16,7 +16,7 @@ cargo run -- --style bright                        # alternate style
 cargo run -- -c 'ttymap.map:set_camera{ mode = "3d" }'  # run Lua after init.lua
 cargo run -- --log                                 # debug log to $XDG_STATE_HOME/ttymap/ttymap.log
 cargo run -- --no-ui                               # map without readouts, scale bar, compass, attribution
-cargo run -- --listen                              # control socket: requests + UserCommands (control.rs)
+cargo run -- --listen                              # control socket: JSON requests with replies (control.rs)
 cargo run -- ctl state                             # drive a --listen ttymap (ttymap-cli/src/ctl.rs)
 cargo run -- snap --lat 35.68 --lon 139.76 --zoom 15 --3d 0,55  # headless frame to ANSI; --3d HEADING,PITCH
 cargo test               # run all tests
@@ -195,7 +195,7 @@ ttymap-app/                   (composition root + binary; ratatui + crossterm sh
       control.rs / screen.rs  answers to control requests; the screen as text or PNG
     engine_handle.rs          parent end of the IPC pipe (pure transport; App owns the MapState)
     logging.rs                XDG state log (`--log`)
-    control.rs                `--listen` socket: requests with replies + JSON UserCommands (#201)
+    control.rs                `--listen` socket: one JSON request per line, one reply each (#201)
   tests/ipc_handshake.rs      spawn `ttymap engine-worker` child + drive
                               Init → Ready → Shutdown round-trip
   tests/startup_lua.rs        `-c <LUA>` startup chunk end to end

@@ -64,7 +64,7 @@ struct Cli {
     #[arg(long, value_name = "LEVEL", num_args = 0..=1, default_missing_value = "debug", global = true)]
     log: Option<String>,
 
-    /// Accept JSON `UserCommand`s, one per line, on a Unix socket
+    /// Take JSON requests (`ttymap ctl`), one per line, on a Unix socket
     /// (default: $TTYMAP_LISTEN, else $XDG_RUNTIME_DIR/ttymap.sock).
     /// Off unless given.
     #[cfg(unix)]
