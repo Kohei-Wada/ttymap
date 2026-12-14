@@ -21,7 +21,7 @@ ttymap.api.ctl.handle = function(method, fn) handlers[method] = fn end
 require "plugin.attribution"
 require "plugin.scalebar"
 require "plugin.compass"
-require "plugin.ctl"
+require("ttymap.ctl").setup()
 
 -- `say(params)` -> result, err
 function say(params)

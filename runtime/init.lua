@@ -97,10 +97,13 @@ ttymap.keymap.set("toggle_windows", { "\\" })
 -- `ttymap.notify(msg)` calls. A lib (not plugin) so users can
 -- pass `setup({ ttl_s = …, ring_cap = …, max_text_width = … })`
 -- to tweak the renderer; skipping the call disables it entirely.
+-- `ttymap.ctl` adds the control socket's `camera`, `goto` and `say`
+-- methods, which `ttymap ctl` relies on.
 ------------------------------------------------------------
 local try = require("ttymap.user_config").try
 
 try("ttymap.notify", function(notify) notify.setup() end)
+try("ttymap.ctl", function(ctl) ctl.setup() end)
 
 ------------------------------------------------------------
 -- 4. Plugins needed offline or on every start — chrome first, then
@@ -116,7 +119,6 @@ try "plugin.info"
 try "plugin.attribution" -- before scalebar, which yields to it
 try "plugin.scalebar"
 try "plugin.compass"
-try "plugin.ctl"
 try "plugin.help"
 
 try "plugin.bookmark"
