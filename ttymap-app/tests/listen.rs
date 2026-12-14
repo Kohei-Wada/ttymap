@@ -1,5 +1,7 @@
 //! `ttymap --listen` and `ttymap ctl` as seen from a shell.
 
+#![cfg(unix)]
+
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
