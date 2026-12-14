@@ -109,7 +109,9 @@ shipped:
   braille-dot resolution into a terrain depth buffer. Buildings, roads, rivers
   and labels stand on it and hide behind ridges; water lies level at its shore's
   mean height; parks and woods keep their dots, read from a land-cover mask per
-  tile.
+  tile. Protected areas (the tiles' `park` layer: national parks, nature
+  reserves) get none: they span whole canyons and ranges, and their dots hid
+  the slopes.
 - **The lower of two reads.** The DEM is a surface model with two kinds of
   false bumps. Coarse Terrarium tiles ring along shores: at Ukishima in
   Kawasaki the z11 tile holds 227 m next to −103 m where the ground is about
