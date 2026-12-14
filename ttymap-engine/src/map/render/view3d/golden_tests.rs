@@ -471,6 +471,71 @@ fn a_far_mountain_shows_past_the_near_ground() {
     assert!(top(&far) < top(&flat), "{} vs {}", top(&far), top(&flat));
 }
 
+/// A tile wholly inside one polygon of `layer` and `class`.
+fn inside(layer: &str, class: &str) -> decode::DecodedTile {
+    use std::collections::HashMap;
+
+    use crate::map::tile::PropertyValue;
+    use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+
+    const EXTENT: i32 = 4096;
+    let ring = [(-1, -1), (2, -1), (2, 2), (-1, 2), (-1, -1)]
+        .map(|(x, y)| TilePoint {
+            x: x * EXTENT,
+            y: y * EXTENT,
+        })
+        .to_vec();
+    let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+    p.insert(Arc::from("$type"), PropertyValue::String("Polygon".into()));
+    p.insert(Arc::from("class"), PropertyValue::String(class.into()));
+    let feature = Feature {
+        layer_name: Arc::from(layer),
+        properties: Arc::new(p),
+        points: Arc::new(vec![ring]),
+        min_x: f64::from(-EXTENT),
+        max_x: f64::from(2 * EXTENT),
+        min_y: f64::from(-EXTENT),
+        max_y: f64::from(2 * EXTENT),
+    };
+    let mut tile = decode::DecodedTile::empty();
+    tile.layers.insert(
+        layer.to_string(),
+        TileLayer {
+            extent: EXTENT as u32,
+            tree: rstar::RTree::bulk_load(vec![feature]),
+        },
+    );
+    tile
+}
+
+#[test]
+fn a_national_park_leaves_its_mountains_to_the_terrain() {
+    // OpenMapTiles' `park` layer outlines protected areas, not land
+    // cover: a national park spans whole ranges and canyons.
+    let p = crate::theme::DARK;
+    let ramp = [
+        p.terrain_low,
+        p.terrain_mid,
+        p.terrain_high,
+        p.terrain_rock,
+        p.terrain_snow,
+    ];
+    let peak = cone(&BARE, 2500.0, 0.4, 1.2);
+    let park = |_: &TileKey| inside("park", "national_park");
+    let f = frame_among(
+        &BARE,
+        14.0,
+        0.0,
+        20.0,
+        styler(ThemeId::Dark, "park", 9),
+        Some(&peak),
+        &Overlays::default(),
+        Some(&park),
+    );
+    assert_eq!(count(&f, &[9]), 0);
+    assert!(count(&f, &ramp) > 50, "{}", count(&f, &ramp));
+}
+
 /// A motorway due north through `BARE`'s center, on every tile it
 /// crosses at any zoom; frames looking north along it, with flat
 /// terrain or none, and with the low-zoom tiles of the far ground or

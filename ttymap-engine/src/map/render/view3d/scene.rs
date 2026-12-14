@@ -223,7 +223,6 @@ impl Scene {
                 let polygon = text(f, "$type") == "Polygon";
                 let ground = match name.as_str() {
                     "water" if polygon => Some(Ground::Water),
-                    "park" if polygon => Some(Ground::Green),
                     "landcover" if polygon => match text(f, "class") {
                         "grass" => Some(Ground::Green),
                         "wood" => Some(Ground::Wood),
