@@ -54,7 +54,9 @@ const RELIEF_REACH: f32 = 4500.0;
 /// Nearest the near tiles may end when too many are in sight, in camera
 /// distances: looking straight down, all the ground is at one depth.
 const MIN_SEAM: f32 = 1.5;
-/// How far the far terrain reaches from the camera, in metres.
+/// Least distance the far terrain reaches from the camera, in metres:
+/// farther than the sea's horizon from a low eye, for the mountains
+/// beyond it.
 pub(super) const HORIZON_M: f32 = 150_000.0;
 /// Most vector tiles the far ground reads its water and roads from in a
 /// frame.
@@ -355,7 +357,7 @@ impl View3dRenderer {
             at.cy,
             z,
             at.tile_m,
-            terrain.is_some().then_some(HORIZON_M),
+            terrain.is_some().then(|| cam.reach(pivot)),
         );
         if let Some(seam) = tiles.seam {
             cam.near_end = cam.near_end.min((seam / cam.dist).max(cam.seen(MIN_SEAM)));
@@ -522,13 +524,13 @@ impl View3dRenderer {
             );
         }
         self.pts = pts;
+        let reach = cam.reach(pivot);
         let far = (!bands.far.is_empty()).then_some(Far {
             seam: 1.0 / seam,
-            horizon: 1.0 / HORIZON_M,
+            horizon: 1.0 / reach,
         });
-        // The sea's horizon from the camera's height over it.
         let eye = pivot.max(0.0) + cam.dist * cam.sin_p;
-        let horizon = fog::horizon(eye).min(HORIZON_M);
+        let horizon = fog::horizon(eye);
         let haze = far.map(|f| {
             (
                 f,
