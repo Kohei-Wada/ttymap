@@ -640,6 +640,88 @@ fn config_dir_holds_the_init_lua_that_load_reads() {
     );
 }
 
+/// Load `init.lua` with `files` in the config directory; what it notified.
+fn load_user_config(name: &str, files: &[(&str, &str)]) -> String {
+    let vm = PackVm::new(name);
+    for (path, content) in files {
+        write_file(&vm.root.join("config").join(path), content);
+    }
+    vm.exec(
+        r#"
+        package.path = test_config_dir .. "/lua/?.lua;" .. package.path
+        local plain = require
+        require("ttymap.user_config").load()
+        assert(require == plain, "require is put back")
+        "#,
+    );
+    vm.notes()
+}
+
+#[test]
+fn a_user_init_lua_that_loads_notifies_nothing() {
+    let init = "local fmt = require 'ttymap.fmt'\nassert(fmt.width)\n";
+    assert_eq!(load_user_config("init-ok", &[("init.lua", init)]), "");
+}
+
+#[test]
+fn a_user_init_lua_error_notifies_its_file_line_and_message() {
+    let mine = "lua/mine.lua";
+    for (name, files, note) in [
+        (
+            "init-syntax",
+            vec![(
+                "init.lua",
+                "ttymap.opt.render.style = 'dark'\nttymap.opt = = 1\n",
+            )],
+            "init.lua:2: unexpected symbol near '='",
+        ),
+        (
+            "init-runtime",
+            vec![("init.lua", "\n\nnope()\n")],
+            "init.lua:3: attempt to call a nil value (global 'nope')",
+        ),
+        (
+            "init-missing",
+            vec![("init.lua", "-- plugins\nrequire \"plugin.travel\"\n")],
+            "init.lua:2: module 'plugin.travel' not found",
+        ),
+        (
+            "init-error-value",
+            vec![(
+                "init.lua",
+                "error(setmetatable({}, { __tostring = function() return 'mine' end }))",
+            )],
+            "mine",
+        ),
+        (
+            "init-mine-runtime",
+            vec![
+                ("init.lua", "require 'mine'\n"),
+                (mine, "local t = nil\nreturn t.x\n"),
+            ],
+            "lua/mine.lua:2: attempt to index a nil value (local 't')",
+        ),
+        (
+            "init-mine-syntax",
+            vec![("init.lua", "\nrequire 'mine'\n"), (mine, "return {\n")],
+            "init.lua:2: error loading module 'mine' from file 'lua/mine.lua'",
+        ),
+        (
+            "init-mine-missing",
+            vec![
+                ("init.lua", "require 'mine'\n"),
+                (mine, "\n\nrequire 'gone'\n"),
+            ],
+            "lua/mine.lua:3: module 'gone' not found",
+        ),
+    ] {
+        let notes = load_user_config(name, &files);
+        // A long temp dir (Windows) shows from the back, behind "...".
+        let cut = notes.starts_with("...") && notes.ends_with(note.trim_start_matches("lua/"));
+        assert!(notes == note || cut, "{name}: {notes}");
+    }
+}
+
 // ── setup ───────────────────────────────────────────────────────────
 
 const ID: &str = "github.com/o/r";
@@ -687,8 +769,6 @@ fn setup_registers_the_two_commands() {
     assert_eq!(vm.commands(), "Restore plugins,Update plugins");
     vm.exec(r#"require("ttymap.pack").setup({ "o/r" })"#);
     assert_eq!(vm.commands(), "Restore plugins,Update plugins");
-    assert_eq!(vm.notes(), "");
-    vm.tick();
     assert!(vm.notes().contains("twice"), "{}", vm.notes());
     assert_eq!(vm.callback_count(), 0);
 }
@@ -746,7 +826,6 @@ fn config_error_skips_that_package_only() {
         })"#,
     );
     assert_eq!(vm.record(), "two");
-    vm.tick();
     assert!(vm.notes().contains("r: config failed"), "{}", vm.notes());
 }
 
@@ -762,7 +841,6 @@ fn plugin_error_does_not_stop_the_rest() {
     );
     vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "bad", "good" } } })"#);
     assert_eq!(vm.record(), "good");
-    vm.tick();
     assert!(vm.notes().contains("bad"), "{}", vm.notes());
 }
 

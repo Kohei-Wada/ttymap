@@ -640,6 +640,8 @@ set `$TTYMAP_RUNTIME` to your own runtime layer with its own
 `init.lua`.
 
 Errors in any `init.lua` are logged + recovered; the host keeps booting.
+An error in the user's `init.lua` also shows as a notification naming
+its file and line.
 
 ## Bundled plugins
 
@@ -712,8 +714,8 @@ glides the camera there with `ttymap.map:set_camera` over
 zooms out and back in, the farther the higher (no higher than zoom 2),
 as Mapbox GL's `flyTo` does, so a long flight crosses continents at a
 low zoom while a short hop barely leaves its zoom. Without
-`opts.duration` the flight takes longer the farther it goes, at least
-0.5 s.
+`opts.duration` the flight takes longer the farther it goes, from 0.5 s
+to 6 s.
 Heading (the short way round) glides too when the target gives it, and
 in 3D pitch. `turn=` instead turns by that many degrees clockwise, any
 amount (`turn = 360` is a full turn, `-90` a quarter turn left). A
