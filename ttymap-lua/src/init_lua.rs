@@ -102,10 +102,10 @@ pub(crate) fn run_init_file(lua: &Lua, path: &Path) {
     let Some(source) = read_init_file(path) else {
         return;
     };
-    let name = path.to_string_lossy();
+    let file = path.to_string_lossy();
     let ran = lua
         .load(&source)
-        .set_name(name.as_ref())
+        .set_name(format!("@{}", crate::vm::chunk_name(lua, &file)))
         .into_function()
         .and_then(|chunk| {
             lua.globals()
@@ -128,7 +128,7 @@ pub(crate) fn run_init_file(lua: &Lua, path: &Path) {
         .get::<Function>("require")
         .and_then(|require| require.call::<Table>("ttymap.user_config"))
         .and_then(|user_config| user_config.get::<Function>("report"))
-        .and_then(|report| report.call::<()>((name.as_ref(), err.clone())));
+        .and_then(|report| report.call::<()>((file.as_ref(), err.clone())));
     if let Err(e) = reported {
         log::warn!(
             "init.lua: {} failed: {:?}; notifying it failed: {}",
