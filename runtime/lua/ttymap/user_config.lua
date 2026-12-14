@@ -46,9 +46,13 @@ local function require_here(name)
     error(err, 0)
 end
 
--- The first line of `err`, with paths shown from the config dir.
+-- The first line of `err`, with paths shown from the config dir. For
+-- a module that did not compile, its own error, which names its file
+-- and line.
 local function brief(err)
-    local line = tostring(err):match("^[^\n]*")
+    local text = tostring(err)
+    local line = text:match("^[^\n]*error loading module [^\n]*\n%s*([^\n]+)")
+        or text:match("^[^\n]*")
     local dir = M.config_dir()
     if dir then line = line:gsub((dir .. "/"):gsub("%p", "%%%0"), "") end
     return (line:gsub(":$", ""))

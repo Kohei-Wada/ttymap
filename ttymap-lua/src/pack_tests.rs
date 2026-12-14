@@ -704,7 +704,7 @@ fn a_user_init_lua_error_notifies_its_file_line_and_message() {
         (
             "init-mine-syntax",
             vec![("init.lua", "\nrequire 'mine'\n"), (mine, "return {\n")],
-            "init.lua:2: error loading module 'mine' from file 'lua/mine.lua'",
+            "lua/mine.lua:2: unexpected symbol near <eof>",
         ),
         (
             "init-mine-missing",
@@ -750,8 +750,8 @@ fn a_bundled_init_lua_error_notifies_the_shadowing_file() {
     for (name, content, note) in [
         (
             "rt-syntax",
-            "local x = = 1\n",
-            "error loading module 'plugin.help' from file 'lua/plugin/help.lua'",
+            "local M = {}\nlocal x = = 1\n",
+            "lua/plugin/help.lua:2: unexpected symbol near '='",
         ),
         (
             "rt-runtime",
