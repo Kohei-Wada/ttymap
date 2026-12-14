@@ -283,6 +283,9 @@ mod caption_tests;
 mod chrome_tests;
 
 #[cfg(test)]
+mod ctl_tests;
+
+#[cfg(test)]
 mod hidden_window_tests;
 
 #[cfg(test)]

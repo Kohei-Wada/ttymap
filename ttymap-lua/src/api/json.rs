@@ -102,7 +102,17 @@ pub(crate) fn json_to_lua(lua: &mlua::Lua, value: &serde_json::Value) -> mlua::R
 ///   keys are rejected with an error.
 /// - `function` / `userdata` / `thread` / `lightuserdata` are
 ///   rejected with an error.
+/// - tables nested deeper than [`MAX_DEPTH`] (as a cycle is) are
+///   rejected with an error.
 pub(crate) fn lua_to_json(value: &mlua::Value) -> mlua::Result<serde_json::Value> {
+    to_json(value, 0)
+}
+
+/// Deeper tables are rejected; a table that contains itself would
+/// otherwise recurse until the stack overflows.
+const MAX_DEPTH: usize = 128;
+
+fn to_json(value: &mlua::Value, depth: usize) -> mlua::Result<serde_json::Value> {
     match value {
         mlua::Value::Nil => Ok(serde_json::Value::Null),
         mlua::Value::Boolean(b) => Ok(serde_json::Value::Bool(*b)),
@@ -115,7 +125,10 @@ pub(crate) fn lua_to_json(value: &mlua::Value) -> mlua::Result<serde_json::Value
             }
         }
         mlua::Value::String(s) => Ok(serde_json::Value::String(s.to_str()?.to_owned())),
-        mlua::Value::Table(t) => table_to_json(t),
+        mlua::Value::Table(t) if depth >= MAX_DEPTH => Err(mlua::Error::external(format!(
+            "ttymap.json:stringify: table nested deeper than {MAX_DEPTH} (a cycle?)"
+        ))),
+        mlua::Value::Table(t) => table_to_json(t, depth + 1),
         other => Err(mlua::Error::external(format!(
             "ttymap.json:stringify: unsupported value type {}",
             other.type_name()
@@ -127,7 +140,7 @@ pub(crate) fn lua_to_json(value: &mlua::Value) -> mlua::Result<serde_json::Value
 /// accordingly. The decision is purely structural: every key is a
 /// positive integer covering `1..=n` exactly → array; every key is
 /// a string → object; anything else → error.
-fn table_to_json(table: &mlua::Table) -> mlua::Result<serde_json::Value> {
+fn table_to_json(table: &mlua::Table, depth: usize) -> mlua::Result<serde_json::Value> {
     // First sweep: peek at every key to classify the table. We don't
     // start emitting until we know which container to build, because
     // a half-encoded array can't be promoted to an object.
@@ -175,7 +188,7 @@ fn table_to_json(table: &mlua::Table) -> mlua::Result<serde_json::Value> {
         let mut items = Vec::with_capacity(int_count);
         for i in 1..=max_int {
             let v: mlua::Value = table.get(i)?;
-            items.push(lua_to_json(&v)?);
+            items.push(to_json(&v, depth)?);
         }
         return Ok(serde_json::Value::Array(items));
     }
@@ -184,7 +197,7 @@ fn table_to_json(table: &mlua::Table) -> mlua::Result<serde_json::Value> {
         let mut map = serde_json::Map::with_capacity(int_count + (has_string_key as usize));
         for pair in table.clone().pairs::<mlua::String, mlua::Value>() {
             let (k, v) = pair?;
-            map.insert(k.to_str()?.to_owned(), lua_to_json(&v)?);
+            map.insert(k.to_str()?.to_owned(), to_json(&v, depth)?);
         }
         return Ok(serde_json::Value::Object(map));
     }
@@ -328,6 +341,17 @@ mod tests {
             msg.contains("mixes integer and string keys") || msg.contains("non-positive"),
             "expected sparse-array rejection, got: {msg}"
         );
+    }
+
+    #[test]
+    fn stringify_a_cycle_errors() {
+        let lua = host();
+        let err = lua
+            .load("local t = {} t.a = t return json:stringify(t)")
+            .eval::<String>()
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("nested deeper than"), "{msg}");
     }
 
     #[test]
