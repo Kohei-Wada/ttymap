@@ -22,7 +22,7 @@
 //!   callback; `opts.before_map` also fires it before the first map
 //!   frame, over a `map` with no frame (screen-space text only).
 //! - `ttymap.api.frame.tick_stats() -> table` — per-subscriber and
-//!   whole-fan-out tick cost.
+//!   whole-fan-out tick cost, and each plugin's cost per frame.
 //! - `ttymap.api.frame.now() -> number` — monotonic seconds, for
 //!   timing that must not depend on the tick rate.
 //! - `ttymap.api.ctl.handle(method, spec, fn(params, reply))` — answer the
@@ -42,7 +42,8 @@ use crate::bridge::card_component::LuaCardComponent;
 use crate::bridge::ops_close_handle::OpsCloseHandle;
 use crate::bridge::palette_provider::LuaPaletteProvider;
 use crate::host::LuaHostShared;
-use crate::tick::{TICK_BUDGET, TickRegistry, TickStat};
+use crate::plugin_stats::{Part, PluginStats};
+use crate::tick::TickRegistry;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
 use ttymap_tui::compositor::{CardId, Component};
 use ttymap_tui::palette::PaletteComponent;
@@ -58,15 +59,19 @@ pub(super) fn install(
     ctl: Rc<super::ctl::CtlHandlers>,
 ) -> mlua::Result<()> {
     let api = lua.create_table()?;
-    api.set("ctl", super::ctl::build_ctl_table(lua, ctl)?)?;
+    let plugins = Rc::clone(ticks.plugins());
+    api.set(
+        "ctl",
+        super::ctl::build_ctl_table(lua, ctl, plugins.clone())?,
+    )?;
 
     api.set(
         "window",
-        build_window_table(lua, ops.clone(), shared.clone())?,
+        build_window_table(lua, ops.clone(), shared.clone(), plugins.clone())?,
     )?;
     api.set(
         "palette",
-        build_palette_table(lua, ops.clone(), shared.clone())?,
+        build_palette_table(lua, ops.clone(), shared.clone(), plugins)?,
     )?;
     api.set("frame", build_frame_table(lua, ops, shared, ticks)?)?;
 
@@ -78,12 +83,14 @@ fn build_window_table(
     lua: &Lua,
     ops: OpsBuffer,
     shared: Arc<LuaHostShared>,
+    plugins: Rc<PluginStats>,
 ) -> mlua::Result<Table> {
     let window_api = lua.create_table()?;
     window_api.set(
         "open",
-        install_open_for(lua, ops, shared.clone(), |lua, spec| {
-            LuaCardComponent::from_spec(lua, spec, "lua")
+        install_open_for(lua, ops, shared.clone(), move |lua, spec| {
+            let charge = plugins.charge(&lua, Part::Window);
+            Ok(LuaCardComponent::from_spec(lua, spec, "lua")?.charged(Some(charge)))
         })?,
     )?;
     // `focused() -> { name, keys = {{key, label}, …} }`: the focused
@@ -117,12 +124,14 @@ fn build_palette_table(
     lua: &Lua,
     ops: OpsBuffer,
     shared: Arc<LuaHostShared>,
+    plugins: Rc<PluginStats>,
 ) -> mlua::Result<Table> {
     let palette_api = lua.create_table()?;
     palette_api.set(
         "open",
-        install_open_for(lua, ops, shared, |lua, spec| {
-            let provider = LuaPaletteProvider::from_spec(lua, spec, "lua")?;
+        install_open_for(lua, ops, shared, move |lua, spec| {
+            let charge = plugins.charge(&lua, Part::Palette);
+            let provider = LuaPaletteProvider::from_spec(lua, spec, "lua")?.charged(Some(charge));
             Ok(PaletteComponent::with_provider(Box::new(provider)))
         })?,
     )?;
@@ -185,23 +194,13 @@ fn build_frame_table(
 
     // `tick_stats()` returns the per-frame Lua cost: the whole
     // fan-out plus one entry per `on_tick` subscriber, labelled by
-    // where its callback was defined. Durations are milliseconds.
+    // where its callback was defined, and each plugin's cost per
+    // frame from every kind of callback. Durations are milliseconds.
     let ticks_for_stats = Rc::clone(&ticks);
     frame_api.set(
         "tick_stats",
-        lua.create_function(move |lua, _: ()| -> mlua::Result<Table> {
-            let stats = ticks_for_stats.stats();
-            let out = lua.create_table()?;
-            out.set("budget_ms", TICK_BUDGET.as_secs_f64() * 1000.0)?;
-            out.set("total", tick_stat_table(lua, &stats.total)?)?;
-            let subs = lua.create_table()?;
-            for sub in &stats.subscribers {
-                let t = tick_stat_table(lua, &sub.stat)?;
-                t.set("label", sub.label.as_str())?;
-                subs.push(t)?;
-            }
-            out.set("subscribers", subs)?;
-            Ok(out)
+        lua.create_function(move |lua, _: ()| {
+            super::json::json_to_lua(lua, &ticks_for_stats.stats_json())
         })?,
     )?;
 
@@ -238,15 +237,4 @@ fn build_frame_table(
         )?,
     )?;
     Ok(frame_api)
-}
-
-fn tick_stat_table(lua: &Lua, stat: &TickStat) -> mlua::Result<Table> {
-    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
-    let t = lua.create_table()?;
-    t.set("last_ms", ms(stat.last))?;
-    t.set("avg_ms", ms(stat.avg))?;
-    t.set("max_ms", ms(stat.max))?;
-    t.set("calls", stat.calls)?;
-    t.set("over_budget", stat.over_budget)?;
-    Ok(t)
 }

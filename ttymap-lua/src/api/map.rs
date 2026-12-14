@@ -44,9 +44,11 @@ use crate::MapApi;
 use crate::host::ViewMirror;
 use crate::map_api::Anchor;
 use crate::objects::{ObjectColor, Objects};
+use crate::plugin_stats::{Drawn, PluginStats};
 use ttymap_engine::geo::LonLat;
+use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::camera::engine_pitch;
-use ttymap_engine::map::render::objects::Pose;
+use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
 use ttymap_engine::map::{CameraChange, MapAction, View3d};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
@@ -61,6 +63,7 @@ pub(super) struct HostMap {
     ops: OpsBuffer,
     view: Arc<Mutex<ViewMirror>>,
     objects: Rc<RefCell<Objects>>,
+    plugins: Rc<PluginStats>,
 }
 
 impl HostMap {
@@ -68,9 +71,31 @@ impl HostMap {
         ops: OpsBuffer,
         view: Arc<Mutex<ViewMirror>>,
         objects: Rc<RefCell<Objects>>,
+        plugins: Rc<PluginStats>,
     ) -> Self {
-        Self { ops, view, objects }
+        Self {
+            ops,
+            view,
+            objects,
+            plugins,
+        }
     }
+}
+
+/// Charge the plugin running now, or else the caller, one model sent
+/// as `op`.
+fn charge_model(plugins: &PluginStats, lua: &Lua, op: &ObjectOp) {
+    let plugin = plugins
+        .current()
+        .unwrap_or_else(|| plugins.caller(lua, None));
+    plugins.drew(
+        plugin,
+        Drawn {
+            models: 1,
+            bytes: u32::try_from(encoded_len(op)).unwrap_or(u32::MAX),
+            ..Drawn::default()
+        },
+    );
 }
 
 /// The Lua camera table: `{lon, lat, zoom, heading, pitch, mode}`.
@@ -203,13 +228,29 @@ impl UserData for HostMap {
         // `handle:remove()`; `handle:set{...}` moves it.
         methods.add_method("add_model", |lua, this, t: Table| {
             let model = new_model(&t)?;
-            let id =
-                this.objects
-                    .borrow_mut()
-                    .add(model.pose, model.segments, model.scale, model.color);
+            let id = this.objects.borrow_mut().add(
+                model.pose,
+                model.segments.clone(),
+                model.scale,
+                model.color,
+            );
+            charge_model(
+                &this.plugins,
+                lua,
+                &ObjectOp::Put {
+                    id,
+                    model: Model {
+                        pose: model.pose,
+                        segments: model.segments,
+                        scale: model.scale,
+                        color: 0,
+                    },
+                },
+            );
             lua.create_userdata(ModelHandle {
                 id,
                 objects: this.objects.clone(),
+                plugins: this.plugins.clone(),
             })
         });
 
@@ -406,13 +447,14 @@ fn object_color(value: &mlua::Value) -> mlua::Result<ObjectColor> {
 struct ModelHandle {
     id: u32,
     objects: Rc<RefCell<Objects>>,
+    plugins: Rc<PluginStats>,
 }
 
 impl UserData for ModelHandle {
     fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
         // `handle:set{ lon =, lat =, alt =, sea =, heading =, pitch =, roll = }`
         // — omitted fields keep their value. Nothing once removed.
-        methods.add_method("set", |_, this, t: Table| {
+        methods.add_method("set", |lua, this, t: Table| {
             let Some(mut pose) = this.objects.borrow().pose(this.id) else {
                 return Ok(());
             };
@@ -425,6 +467,7 @@ impl UserData for ModelHandle {
                 }
             }
             this.objects.borrow_mut().set_pose(this.id, pose);
+            charge_model(&this.plugins, lua, &ObjectOp::Pose { id: this.id, pose });
             Ok(())
         });
 

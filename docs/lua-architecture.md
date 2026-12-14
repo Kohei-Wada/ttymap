@@ -137,7 +137,9 @@ on the bus: `on_tick` subscribes to `TickRegistry` (`tick.rs`), which
   broken plugin can't freeze the host. The bus is shared with non-Lua
   subscribers.
 - **`TickRegistry`** (`tick.rs`) — the `on_tick` subscribers, run once
-  per frame with `(map, dt)`; it times each one for `tick_stats()`.
+  per frame with `(map, dt)`; it times each one for `tick_stats()`,
+  and holds the `PluginStats` (`plugin_stats.rs`) every kind of
+  callback charges its plugin's time to.
 - **`LuaHostShared`** (`host.rs`) — runtime-data carrier
   (attribution, built-in key rows, focused window),
   Arc-cloned into each namespace userdata.
@@ -268,7 +270,7 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   for progress measured from a start time, so a timer started between
   frames still lasts its full length.
 - **`ttymap.api.frame.tick_stats() -> table`** — per-frame Lua cost.
-  `{ budget_ms, total = stat, subscribers = { stat + label, ... } }`
+  `{ budget_ms, total = stat, subscribers = { stat + label, ... }, plugins = { plugin, ... } }`
   where `stat` is `{ last_ms, avg_ms, max_ms, calls, over_budget }`
   (`avg_ms` is a moving average) and `label` is where the callback
   was defined (`plugin/info.lua:138`). `total` covers the whole
@@ -276,6 +278,21 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   warning at most once per 10 s with the overrun count; nothing is
   killed or disabled. The bundled `info` plugin shows `total.avg_ms`
   and, over budget, the slowest subscriber.
+  `plugins` charges every callback a plugin registered — `on_tick`,
+  `on_event`, keys and palette commands, window and palette specs,
+  `ctl.handle` — to that plugin: the innermost `lua/plugin/<name>`
+  file on the stack when it was registered, else the innermost Lua
+  file (`ttymap.notify`, `init.lua`). A callback that runs another's
+  (a `ttymap.notify` publishing to the notify lib) is charged only
+  its own time. Each `plugin` is `{ name, frames, mean_ms, p95_ms,
+  max_ms, marks, lines, models, bytes, parts }`, the costliest first:
+  over its last 300 frames (a frame runs from one map tick to the
+  next), Lua time per frame, and per frame the points and labels,
+  polylines and models placed or moved, and the bytes those add to
+  what the renderer is sent. `parts` is the time and calls since
+  start by kind of callback (`tick`, `window`, `palette`, `key`,
+  `event`, `ctl`). The `Plugins` window shows each plugin's
+  `mean_ms`; `ttymap ctl stats` prints the whole table.
 
 - **`ttymap.api.ctl.handle(method, { doc = "...", params = { lon = "number?", ... } }, fn(params, reply))`**
   — answer the control socket's requests for `method` ([external
@@ -287,7 +304,7 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   the declared types (an absent `params` is `{}`); a param named
   `wait` makes the host answer a request with `wait = true` only once
   the view has settled. A name already registered, the built-ins
-  (`state`, `command`, `wait`, `screen`, `lua`, `methods`) included,
+  (`state`, `stats`, `command`, `wait`, `screen`, `lua`, `methods`) included,
   is an error, as is a bad spec. `params` is the request's JSON as a
   Lua table. Call `reply(result)` with a JSON-encodable value, or
   `reply(nil, message)` for an error, exactly once, now or from a

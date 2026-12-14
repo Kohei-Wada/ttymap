@@ -1,6 +1,7 @@
 -- plugins — a window that shows which plugins are loaded and where
 -- they came from: ttymap itself, files beside the user's init.lua, and
 -- the packages of `ttymap.pack`. One row per source; Enter opens it.
+-- Each shows the Lua time it takes per frame, once there are frames.
 --
 -- Palette "Plugins" opens and closes the window. In it, `u` updates
 -- every package and `R` restores them.
@@ -165,6 +166,26 @@ local function from_package(p, packages)
     }
 end
 
+-- Milliseconds of Lua per frame by plugin name.
+local function costs()
+    local out = {}
+    for _, p in ipairs(ttymap.api.frame.tick_stats().plugins) do
+        if p.frames > 0 then out[p.name] = p.mean_ms end
+    end
+    return out
+end
+
+local function add_costs(list)
+    local ms = costs()
+    for _, source in ipairs(list) do
+        for _, plugin in ipairs(source.plugins) do
+            plugin.ms = ms[plugin.name]
+            if plugin.ms then source.ms = (source.ms or 0) + plugin.ms end
+        end
+    end
+    return list
+end
+
 -- The rows of the window. `setup` problems come first, to be seen.
 local function sources()
     local here, list = loaded(), pack.list()
@@ -188,7 +209,11 @@ local function sources()
     for _, p in ipairs(list.packages) do
         if not p.bundled then out[#out + 1] = from_package(p, list.packages) end
     end
-    return out
+    return add_costs(out)
+end
+
+local function cost(ms)
+    return ms and ("  %.2f ms"):format(ms) or ""
 end
 
 ------------------------------------------------------------
@@ -247,6 +272,7 @@ local function source_row(source, cols)
             text = count:format(#source.plugins, #source.plugins == 1 and "" or "s"),
             style = "muted",
         }
+    spans[#spans + 1] = { text = cost(source.ms), style = "muted" }
     return row(cols, spans)
 end
 
@@ -267,6 +293,8 @@ local function details(source, cols)
                 text = plugin.state == "failed" and "  failed" or "  not loaded",
                 style = "accent",
             }
+        elseif plugin.ms then
+            line[2] = { text = cost(plugin.ms), style = "muted" }
         end
         out[#out + 1] = line
     end

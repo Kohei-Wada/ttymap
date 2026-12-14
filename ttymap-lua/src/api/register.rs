@@ -19,6 +19,7 @@ use mlua::{Lua, Table};
 
 use crate::bridge::event_handle::EventHandle;
 use crate::bridge::registrar_handle::{RegistryRemoveHandle, allocate_handle_id};
+use crate::plugin_stats::{Charge, Part, PluginStats};
 use crate::registrar::{KeyEntry, LuaRegistryHandle};
 use ttymap_shared::UserCommand;
 use ttymap_shared::event::{Event, EventBus, Level};
@@ -30,10 +31,11 @@ pub(super) fn install(
     ttymap: &Table,
     bus: Rc<EventBus>,
     registry: LuaRegistryHandle,
+    plugins: Rc<PluginStats>,
 ) -> mlua::Result<()> {
-    install_register_palette_command(lua, ttymap, registry.clone())?;
-    install_register_keybind(lua, ttymap, registry)?;
-    install_on_event(lua, ttymap, bus)?;
+    install_register_palette_command(lua, ttymap, registry.clone(), plugins.clone())?;
+    install_register_keybind(lua, ttymap, registry, plugins.clone())?;
+    install_on_event(lua, ttymap, bus, plugins)?;
     Ok(())
 }
 
@@ -41,7 +43,12 @@ pub(super) fn install(
 /// registry on each activation and calls it. Errors are logged +
 /// swallowed so a buggy callback doesn't take the host down; `tag`
 /// names the registration kind in the log line.
-fn lua_callback_factory(lua: &Lua, key: mlua::RegistryKey, tag: &'static str) -> SpawnComponent {
+fn lua_callback_factory(
+    lua: &Lua,
+    key: mlua::RegistryKey,
+    tag: &'static str,
+    charge: Charge,
+) -> SpawnComponent {
     let lua = lua.clone();
     Rc::new(move |_ctx| {
         let f: mlua::Function = match lua.registry_value(&key) {
@@ -51,7 +58,7 @@ fn lua_callback_factory(lua: &Lua, key: mlua::RegistryKey, tag: &'static str) ->
                 return None;
             }
         };
-        if let Err(e) = f.call::<mlua::Value>(()) {
+        if let Err(e) = charge.run(|| f.call::<mlua::Value>(())) {
             log::warn!("lua: {} callback failed: {}", tag, e);
         }
         None
@@ -111,6 +118,7 @@ fn install_register_palette_command(
     lua: &Lua,
     ttymap: &Table,
     registry: LuaRegistryHandle,
+    plugins: Rc<PluginStats>,
 ) -> mlua::Result<()> {
     const WHAT: &str = "ttymap.register_palette_command";
     ttymap.set(
@@ -132,7 +140,12 @@ fn install_register_palette_command(
                 }
                 let invoke_key = lua.create_registry_value(invoke)?;
                 let handle = allocate_handle_id();
-                let factory = lua_callback_factory(lua, invoke_key, "palette");
+                let factory = lua_callback_factory(
+                    lua,
+                    invoke_key,
+                    "palette",
+                    plugins.charge(lua, Part::Key),
+                );
 
                 let mut reg = registry.borrow_mut();
                 if let Some(id) = id {
@@ -164,6 +177,7 @@ fn install_register_keybind(
     lua: &Lua,
     ttymap: &Table,
     registry: LuaRegistryHandle,
+    plugins: Rc<PluginStats>,
 ) -> mlua::Result<()> {
     const WHAT: &str = "ttymap.register_keybind";
     ttymap.set(
@@ -191,7 +205,12 @@ fn install_register_keybind(
                 let label: String = spec.get::<Option<String>>("label")?.unwrap_or_default();
                 let invoke_key = lua.create_registry_value(invoke)?;
                 let handle = allocate_handle_id();
-                let factory = lua_callback_factory(lua, invoke_key, "keybind");
+                let factory = lua_callback_factory(
+                    lua,
+                    invoke_key,
+                    "keybind",
+                    plugins.charge(lua, Part::Key),
+                );
 
                 registry.borrow_mut().add_key(
                     handle,
@@ -218,7 +237,12 @@ fn install_register_keybind(
 ///
 /// Returns a handle whose `:remove()` drops the exact subscriber
 /// from the registry it landed in.
-fn install_on_event(lua: &Lua, ttymap: &Table, bus: Rc<EventBus>) -> mlua::Result<()> {
+fn install_on_event(
+    lua: &Lua,
+    ttymap: &Table,
+    bus: Rc<EventBus>,
+    plugins: Rc<PluginStats>,
+) -> mlua::Result<()> {
     ttymap.set(
         "on_event",
         lua.create_function(
@@ -236,6 +260,7 @@ fn install_on_event(lua: &Lua, ttymap: &Table, bus: Rc<EventBus>) -> mlua::Resul
                         Event::NAMES.join(", ")
                     )));
                 };
+                let charge = plugins.charge(lua, Part::Event);
                 let key = Rc::new(lua.create_registry_value(callback)?);
                 let lua_for_closure = lua.clone();
                 let key_for_closure = Rc::clone(&key);
@@ -252,7 +277,8 @@ fn install_on_event(lua: &Lua, ttymap: &Table, bus: Rc<EventBus>) -> mlua::Resul
                                 return;
                             }
                         };
-                    if let Err(e) = call_lua_with_event(&f, &lua_for_closure, event) {
+                    if let Err(e) = charge.run(|| call_lua_with_event(&f, &lua_for_closure, event))
+                    {
                         log::warn!("lua: {} subscriber failed: {}", interned, e);
                     }
                 });

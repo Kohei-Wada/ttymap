@@ -82,6 +82,12 @@ impl LuaHandle {
         self.ticks.dispatch_before_map(map);
     }
 
+    /// The tick's cost and each plugin's, as the control socket's
+    /// `stats` answers: what `ttymap.api.frame.tick_stats()` returns.
+    pub fn stats(&self) -> serde_json::Value {
+        self.ticks.stats_json()
+    }
+
     /// Mirror the latest [`MapFrame`] into the shared cell that
     /// `ttymap.api.frame.to_ansi()` reads from. App calls this on
     /// every `AppEvent::FrameReady` so Lua callers querying

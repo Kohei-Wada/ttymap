@@ -163,11 +163,12 @@ use ttymap_tui::compositor::op::Op;
 /// before this runs. We add fields to the same table rather than
 /// replace it, so `ttymap.opt.*` mutations from `init.lua` survive.
 ///
-/// "Plugin" is purely a Lua-side concept — a `.lua` file's worth of
+/// "Plugin" is a Lua-side concept — a `.lua` file's worth of
 /// `register_palette_command` / `register_keybind` / `on_event`
-/// calls. The host has no notion of plugin identity, no per-script
-/// slot, no attribution. Each `register_*` call pushes directly into
-/// `registry` and returns a handle to Lua.
+/// calls. The host keeps no per-script slot; each `register_*` call
+/// pushes directly into `registry` and returns a handle to Lua. It
+/// only charges each callback's time to the plugin that registered it
+/// (see [`crate::plugin_stats`]).
 pub fn install(
     lua: &Lua,
     shared: Arc<LuaHostShared>,
@@ -182,6 +183,7 @@ pub fn install(
     // `ops`; the App drains and dispatches per iteration alongside
     // every other source. Plugin trust model is nvim-style (anything
     // the user could do, a plugin can also do).
+    let plugins = std::rc::Rc::clone(ticks.plugins());
     let objects = std::rc::Rc::new(std::cell::RefCell::new(crate::objects::Objects::default()));
     let view = Arc::new(Mutex::new(ViewMirror {
         viewport: Viewport {
@@ -220,7 +222,12 @@ pub fn install(
         ),
         (
             "map",
-            lua.create_userdata(HostMap::new(ops.clone(), view.clone(), objects.clone()))?,
+            lua.create_userdata(HostMap::new(
+                ops.clone(),
+                view.clone(),
+                objects.clone(),
+                plugins.clone(),
+            ))?,
         ),
         ("json", lua.create_userdata(json::HostJson)?),
         ("process", lua.create_userdata(process::HostProcess)?),
@@ -248,7 +255,7 @@ pub fn install(
     // into the live `LuaRegistry` (or, for `on_event`, subscribes
     // directly against the bus / tick registry) and returns a
     // Lua-facing handle. No deferred capture, no per-script slot.
-    register::install(lua, &ttymap, bus, registry.clone())?;
+    register::install(lua, &ttymap, bus, registry.clone(), plugins)?;
     keymap::install(lua, &ttymap, registry, shared.clone())?;
 
     // Imperative primitives (`ttymap.api.{window,palette,frame}`) —

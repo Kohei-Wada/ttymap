@@ -16,6 +16,8 @@
 
 use mlua::{Lua, RegistryKey, Table};
 
+use crate::plugin_stats::Charge;
+
 /// Per-adapter Lua state + the registry handle for the dispatch
 /// table. Both adapters (Component, PaletteProvider) compose this
 /// instead of carrying `lua` and `module` as separate fields.
@@ -26,6 +28,7 @@ pub struct LuaBridgeHandle {
     log_tag: &'static str,
     lua: Lua,
     module: RegistryKey,
+    charge: Option<Charge>,
 }
 
 impl LuaBridgeHandle {
@@ -39,7 +42,17 @@ impl LuaBridgeHandle {
             lua,
             module,
             log_tag,
+            charge: None,
         })
+    }
+
+    /// Time every call from now on and charge it to a plugin.
+    pub fn charge_to(&mut self, charge: Option<Charge>) {
+        self.charge = charge;
+    }
+
+    pub fn charge(&self) -> Option<Charge> {
+        self.charge.clone()
     }
 
     /// Re-fetch the registered table. Cheap (registry lookup).
@@ -77,9 +90,10 @@ impl LuaBridgeHandle {
         let result: mlua::Result<Option<R>> = (|| {
             let module = self.module()?;
             let f: Option<mlua::Function> = module.get(method).ok();
-            match f {
-                Some(f) => Ok(Some(f.call(args)?)),
-                None => Ok(None),
+            match (f, &self.charge) {
+                (Some(f), Some(charge)) => Ok(Some(charge.run(|| f.call(args))?)),
+                (Some(f), None) => Ok(Some(f.call(args)?)),
+                (None, _) => Ok(None),
             }
         })();
         match result {

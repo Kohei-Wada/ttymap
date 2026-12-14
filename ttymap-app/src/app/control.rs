@@ -1,8 +1,8 @@
 //! The App's answers to control-socket requests (`--listen`).
 //!
 //! Every request is first held to its method's params
-//! (`LuaHandle::ctl_check`). Built in: `state`, `command`, `wait`,
-//! `screen`, `lua`, `methods`. Any other method goes to the Lua handler
+//! (`LuaHandle::ctl_check`). Built in: `state`, `stats`, `command`,
+//! `wait`, `screen`, `lua`, `methods`. Any other method goes to the Lua handler
 //! registered under its name (`ttymap.api.ctl.handle`), which is where
 //! camera moves live. A request with `wait: true` (for a method that
 //! takes it) is answered once its handler has replied and the view has
@@ -154,6 +154,7 @@ impl App {
         let answer = match method.as_str() {
             "methods" => Ok(self.lua.ctl_methods()),
             "state" => Ok(self.control_state()),
+            "stats" => Ok(self.lua.stats()),
             "command" => serde_json::from_value::<UserCommand>(params)
                 .map(|cmd| {
                     self.dispatch(cmd);
@@ -381,6 +382,36 @@ mod tests {
             dropped.recv().is_err(),
             "a dropped reply closes the channel"
         );
+    }
+
+    #[test]
+    fn stats_charges_each_handler_to_the_code_that_registered_it() {
+        let mut app = app();
+        for x in 0..3 {
+            ask(&mut app, "echo", json!({ "x": x }))
+                .try_recv()
+                .unwrap()
+                .unwrap();
+        }
+        let methods = ask(&mut app, "methods", Value::Null)
+            .try_recv()
+            .unwrap()
+            .unwrap();
+        assert!(
+            methods
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["name"] == "stats")
+        );
+        let stats = ask(&mut app, "stats", Value::Null)
+            .try_recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(stats["budget_ms"], json!(16.0));
+        let plugins = stats["plugins"].as_array().unwrap();
+        let handlers = plugins.iter().find(|p| p["name"] == "-c").unwrap();
+        assert_eq!(handlers["parts"]["ctl"]["calls"], json!(3));
     }
 
     fn set_camera(app: &mut App, change: CameraChange) {

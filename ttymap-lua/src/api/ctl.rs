@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use ttymap_tui::app_event::ControlReply;
 
 use super::json::{json_to_lua, lua_to_json};
+use crate::plugin_stats::{Charge, Part, PluginStats};
 
 /// A method's name, doc, and params with their types.
 type Spec = (
@@ -48,6 +49,11 @@ const BUILT_IN: &[Spec] = &[
         "screen",
         "What is on screen: its text, or a base64 PNG, and the place names still shown.",
         &[("format", "\"text\"|\"png\"?")],
+    ),
+    (
+        "stats",
+        "Lua time per frame: the tick, each on_tick subscriber, and each plugin with what it drew.",
+        &[],
     ),
     (
         "state",
@@ -140,10 +146,12 @@ struct Method {
     params: BTreeMap<String, Param>,
     /// None for a method the App answers itself.
     handler: Option<RegistryKey>,
+    charge: Option<Charge>,
 }
 
 pub struct CtlHandlers {
     lua: RefCell<Option<Lua>>,
+    plugins: RefCell<Option<Rc<PluginStats>>>,
     methods: RefCell<BTreeMap<String, Method>>,
 }
 
@@ -162,12 +170,14 @@ impl Default for CtlHandlers {
                         doc: doc.to_string(),
                         params,
                         handler: None,
+                        charge: None,
                     },
                 )
             })
             .collect();
         Self {
             lua: RefCell::default(),
+            plugins: RefCell::default(),
             methods: RefCell::new(methods),
         }
     }
@@ -230,10 +240,12 @@ impl CtlHandlers {
     ) -> Result<(), Sender<ControlReply>> {
         let lua = self.lua.borrow().clone();
         let Some(lua) = lua else { return Err(reply) };
-        let handler = match self.methods.borrow().get(method) {
+        let (handler, charge) = match self.methods.borrow().get(method) {
             Some(Method {
-                handler: Some(key), ..
-            }) => lua.registry_value::<Function>(key),
+                handler: Some(key),
+                charge,
+                ..
+            }) => (lua.registry_value::<Function>(key), charge.clone()),
             _ => return Err(reply),
         };
         let slot = Rc::new(RefCell::new(Some(reply)));
@@ -254,7 +266,10 @@ impl CtlHandlers {
                     Ok(())
                 })?
             };
-            handler.call::<()>((params, reply_fn))
+            match charge {
+                Some(charge) => charge.run(|| handler.call::<()>((params, reply_fn))),
+                None => handler.call::<()>((params, reply_fn)),
+            }
         })();
         if let Err(e) = result
             && let Some(tx) = slot.borrow_mut().take()
@@ -296,6 +311,11 @@ impl CtlHandlers {
                 params.insert(p, param);
             }
         }
+        let charge = self
+            .plugins
+            .borrow()
+            .as_ref()
+            .map(|p| p.charge_for(p.caller(lua, Some(&f)), Part::Ctl));
         let handler = Some(lua.create_registry_value(f)?);
         self.methods.borrow_mut().insert(
             name,
@@ -303,14 +323,20 @@ impl CtlHandlers {
                 doc,
                 params,
                 handler,
+                charge,
             },
         );
         Ok(())
     }
 }
 
-pub(super) fn build_ctl_table(lua: &Lua, handlers: Rc<CtlHandlers>) -> mlua::Result<Table> {
+pub(super) fn build_ctl_table(
+    lua: &Lua,
+    handlers: Rc<CtlHandlers>,
+    plugins: Rc<PluginStats>,
+) -> mlua::Result<Table> {
     *handlers.lua.borrow_mut() = Some(lua.clone());
+    *handlers.plugins.borrow_mut() = Some(plugins);
     let ctl = lua.create_table()?;
     ctl.set(
         "handle",
@@ -328,7 +354,7 @@ mod tests {
     fn handlers(code: &str) -> (Lua, Rc<CtlHandlers>) {
         let lua = Lua::new();
         let handlers = Rc::new(CtlHandlers::default());
-        let ctl = build_ctl_table(&lua, handlers.clone()).unwrap();
+        let ctl = build_ctl_table(&lua, handlers.clone(), Rc::default()).unwrap();
         lua.globals().set("ctl", ctl).unwrap();
         lua.load(code).exec().unwrap();
         (lua, handlers)
@@ -422,7 +448,7 @@ mod tests {
         assert_eq!(
             names,
             [
-                "command", "fly", "lua", "methods", "screen", "state", "wait"
+                "command", "fly", "lua", "methods", "screen", "state", "stats", "wait"
             ]
         );
         assert_eq!(
