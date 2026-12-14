@@ -106,25 +106,19 @@ fn press_while_hidden(plugin: &str, open: &str, press: &str) -> (Host, &'static 
 
 #[test]
 fn a_hidden_window_is_shown_first_and_closed_next() {
-    let traceroute = r#"
-        commands["Traceroute to host"]()
-        prompt.filter("example.org")
-        prompt.execute(1)
-    "#;
-    for (plugin, command, open) in [
-        ("help", "Toggle help", None),
-        ("bookmark", "Toggle bookmarks", None),
-        ("plugins", "Plugins", None),
-        ("aircraft", "Toggle aircraft", None),
-        ("wiki", "Toggle wiki", None),
-        ("satellite", "Toggle satellite", None),
-        ("quake", "Show quake panel", None),
-        ("geo_quiz", "Geo quiz · easy", None),
-        ("traceroute", "Toggle traceroute display", Some(traceroute)),
+    for (plugin, command) in [
+        ("help", "Toggle help"),
+        ("bookmark", "Toggle bookmarks"),
+        ("plugins", "Plugins"),
+        ("aircraft", "Toggle aircraft"),
+        ("wiki", "Toggle wiki"),
+        ("satellite", "Toggle satellite"),
+        ("quake", "Show quake panel"),
+        ("geo_quiz", "Geo quiz · easy"),
     ] {
         let plugin = format!("plugin.{plugin}");
         let press = format!("commands[{command:?}]()");
-        let (mut host, _) = press_while_hidden(&plugin, open.unwrap_or(&press), &press);
+        let (mut host, _) = press_while_hidden(&plugin, &press, &press);
         host.run(&press);
         assert_eq!(host.windows(), ("", 0), "{plugin} closes when it is seen");
     }
@@ -138,12 +132,6 @@ fn a_new_search_shows_its_hidden_window() {
         prompt.execute(1)
     "#;
     press_while_hidden("plugin.geohash", geohash, geohash);
-    let traceroute = r#"
-        commands["Traceroute to host"]()
-        prompt.filter("example.org")
-        prompt.execute(1)
-    "#;
-    press_while_hidden("plugin.traceroute", traceroute, traceroute);
 }
 
 #[test]

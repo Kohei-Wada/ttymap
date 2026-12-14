@@ -12,6 +12,12 @@
 //!   - `headers` — `{ ["Authorization"] = "Bearer …" }`
 //!   - `form` — `{ k = v }` sent as `x-www-form-urlencoded` (OAuth2
 //!     client-credentials token exchange, …)
+//!   - `json = true` — `try_take` returns the body decoded as JSON
+//!     (same value rules as `ttymap.json:parse`) instead of the text.
+//!     The text is parsed on the worker thread, and the tables are
+//!     built a slice of each `try_take` call at a time, so a large
+//!     feed never stalls one frame. Malformed JSON or a `null`
+//!     document is reported as `"json: …"` through `err`.
 //! - `:fetch_cached(url, ttl_secs)` — read-through disk cache. On
 //!   fresh-enough hit (`age < ttl_secs`) emits the cached body
 //!   without touching the network. On miss, real fetch + write-
@@ -35,11 +41,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use mlua::UserData;
 
 use ttymap_engine::shared::http::HttpClient;
+
+use super::json::LuaDecoder;
 
 pub struct HostHttp {
     pub http: HttpClient,
@@ -57,7 +65,29 @@ struct RequestSpec {
     method: String,
     headers: Vec<(String, String)>,
     form: Vec<(String, String)>,
+    json: bool,
 }
+
+#[derive(Debug, PartialEq)]
+enum Body {
+    Text(String),
+    Json(serde_json::Value),
+}
+
+fn decode(json: bool, body: String) -> Result<Body, String> {
+    if !json {
+        return Ok(Body::Text(body));
+    }
+    match serde_json::from_str(&body) {
+        Ok(serde_json::Value::Null) => Err("json: document is null".to_string()),
+        Ok(value) => Ok(Body::Json(value)),
+        Err(e) => Err(format!("json: {e}")),
+    }
+}
+
+/// How long one `try_take` call may spend building a decoded body's
+/// Lua tables before it returns and lets the frame finish.
+const DECODE_SLICE: Duration = Duration::from_millis(2);
 
 /// Flatten a `{ name = value }` Lua table into ordered pairs. Missing
 /// table → empty; non-string entries are skipped silently.
@@ -90,6 +120,7 @@ fn parse_request_spec(opts: Option<mlua::Table>) -> mlua::Result<RequestSpec> {
         method,
         headers: table_to_pairs(opts.get::<Option<mlua::Table>>("headers")?),
         form: table_to_pairs(opts.get::<Option<mlua::Table>>("form")?),
+        json: opts.get::<Option<bool>>("json")?.unwrap_or(false),
     })
 }
 
@@ -135,8 +166,9 @@ impl UserData for HostHttp {
 /// so the only cost of a cancelled fetch is the worker thread
 /// finishing its current iteration silently.
 pub struct LuaJob {
-    rx: mpsc::Receiver<Result<String, String>>,
+    rx: mpsc::Receiver<Result<Body, String>>,
     cancelled: Arc<AtomicBool>,
+    decoding: Option<LuaDecoder>,
 }
 
 impl LuaJob {
@@ -159,9 +191,10 @@ impl LuaJob {
         let http = http.clone();
         let path = cache_ttl.and_then(|_| http_cache_path(cache_root.as_deref(), &url));
         thread::spawn(move || {
+            let json = spec.json;
             let send = |outcome: Result<String, String>| {
                 if !cancelled_for_worker.load(Ordering::Relaxed) {
-                    let _ = tx.send(outcome);
+                    let _ = tx.send(outcome.and_then(|body| decode(json, body)));
                 }
             };
             // Fresh cache hit → return immediately, skip the network.
@@ -211,30 +244,46 @@ impl LuaJob {
                 }
             }
         });
-        Self { rx, cancelled }
+        Self {
+            rx,
+            cancelled,
+            decoding: None,
+        }
     }
 }
 
 impl UserData for LuaJob {
     fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method_mut("try_take", |_, this, _: mlua::Variadic<mlua::Value>| {
+        methods.add_method_mut("try_take", |lua, this, _: mlua::Variadic<mlua::Value>| {
             // Cancelled jobs report nothing even if the worker
             // raced and managed to send before the cancel landed —
             // `cancel()` should look the same to the caller
             // regardless of timing.
             if this.cancelled.load(Ordering::Relaxed) {
-                return Ok((None, None));
+                return Ok((mlua::Value::Nil, None));
             }
-            Ok(match this.rx.try_recv() {
-                Ok(Ok(body)) => (Some(body), None),
-                Ok(Err(err)) => (None, Some(err)),
-                Err(_) => (None, None),
-            })
+            if this.decoding.is_none() {
+                match this.rx.try_recv() {
+                    Ok(Ok(Body::Text(body))) => {
+                        return Ok((mlua::Value::String(lua.create_string(body)?), None));
+                    }
+                    Ok(Ok(Body::Json(value))) => this.decoding = Some(LuaDecoder::new(value)),
+                    Ok(Err(err)) => return Ok((mlua::Value::Nil, Some(err))),
+                    Err(_) => return Ok((mlua::Value::Nil, None)),
+                }
+            }
+            let decoder = this.decoding.as_mut().expect("set above");
+            let done = decoder.step(lua, Instant::now() + DECODE_SLICE)?;
+            if done.is_some() {
+                this.decoding = None;
+            }
+            Ok((done.unwrap_or(mlua::Value::Nil), None))
         });
         // Idempotent — calling cancel twice (or after the worker
         // has already produced a body) is a harmless no-op.
-        methods.add_method("cancel", |_, this, _: ()| {
+        methods.add_method_mut("cancel", |_, this, _: ()| {
             this.cancelled.store(true, Ordering::Relaxed);
+            this.decoding = None;
             Ok(())
         });
     }
@@ -260,12 +309,14 @@ fn http_cache_path(cache_root: Option<&std::path::Path>, url: &str) -> Option<st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mlua::ObjectLike;
 
-    fn make_job() -> (mpsc::Sender<Result<String, String>>, LuaJob) {
+    fn make_job() -> (mpsc::Sender<Result<Body, String>>, LuaJob) {
         let (tx, rx) = mpsc::channel();
         let job = LuaJob {
             rx,
             cancelled: Arc::new(AtomicBool::new(false)),
+            decoding: None,
         };
         (tx, job)
     }
@@ -327,7 +378,7 @@ mod tests {
         assert!(result.is_none(), "try_take should be nil before send");
 
         // Send a value and the next try_take returns it.
-        tx.send(Ok("hi".to_string())).unwrap();
+        tx.send(Ok(Body::Text("hi".to_string()))).unwrap();
         let result: Option<String> = lua
             .load("return select(1, ...):try_take()")
             .call(ud)
@@ -422,7 +473,7 @@ mod tests {
 
         // Worker sends, then caller cancels — a tight race
         // collapsed onto a single thread for determinism.
-        tx.send(Ok("late".to_string())).unwrap();
+        tx.send(Ok(Body::Text("late".to_string()))).unwrap();
         lua.load("select(1, ...):cancel()")
             .call::<()>(ud.clone())
             .expect("cancel");
@@ -440,5 +491,178 @@ mod tests {
         lua.load("select(1, ...):cancel()")
             .call::<()>(ud)
             .expect("second cancel");
+    }
+
+    /// Serve one `200` response with `body` on a local port.
+    fn serve_once(body: Vec<u8>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            use std::io::{Read, Write};
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(&body);
+            }
+        });
+        format!("http://127.0.0.1:{port}/")
+    }
+
+    /// `ttymap.http:fetch(url, { json = true })` polled until it
+    /// reports.
+    fn fetch_json(lua: &mlua::Lua, url: &str) -> (mlua::Value, Option<String>) {
+        let http = HttpClient::new("test").expect("client");
+        lua.globals()
+            .set(
+                "http",
+                lua.create_userdata(HostHttp {
+                    http,
+                    cache_root: None,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        let job: mlua::AnyUserData = lua
+            .load("return http:fetch(..., { json = true })")
+            .call(url)
+            .expect("fetch");
+        let started = Instant::now();
+        loop {
+            let (value, err): (mlua::Value, Option<String>) =
+                job.call_method("try_take", ()).expect("try_take");
+            if !value.is_nil() || err.is_some() {
+                return (value, err);
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "no outcome");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn fetch_json_hands_lua_a_decoded_table() {
+        let lua = mlua::Lua::new();
+        let url = serve_once(br#"{"time":7,"states":[["a",null,1.5,true]],"name":"x"}"#.to_vec());
+        let (value, err) = fetch_json(&lua, &url);
+        assert_eq!(err, None);
+        lua.globals().set("v", value).unwrap();
+        let ok: bool = lua
+            .load(
+                r#"return v.time == 7 and v.name == "x" and #v.states == 1
+                    and v.states[1][1] == "a" and v.states[1][2] == nil
+                    and v.states[1][3] == 1.5 and v.states[1][4] == true"#,
+            )
+            .eval()
+            .unwrap();
+        assert!(ok);
+    }
+
+    #[test]
+    fn fetch_json_reports_malformed_json_as_an_error() {
+        let lua = mlua::Lua::new();
+        let url = serve_once(br#"{"states":[1,2"#.to_vec());
+        let (value, err) = fetch_json(&lua, &url);
+        assert!(value.is_nil());
+        assert!(
+            err.as_deref().unwrap_or("").starts_with("json: "),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn fetch_json_reports_a_null_document_as_an_error() {
+        let lua = mlua::Lua::new();
+        let (value, err) = fetch_json(&lua, &serve_once(b"null".to_vec()));
+        assert!(value.is_nil());
+        assert_eq!(err.as_deref(), Some("json: document is null"));
+    }
+
+    #[test]
+    fn fetch_json_returns_a_scalar_document() {
+        let lua = mlua::Lua::new();
+        let (value, err) = fetch_json(&lua, &serve_once(b"42".to_vec()));
+        assert_eq!(err, None);
+        assert_eq!(value.as_integer(), Some(42));
+    }
+
+    #[test]
+    fn fetch_json_decodes_a_large_body_completely() {
+        let rows: Vec<String> = (0..20_000)
+            .map(|i| format!(r#"["{i:06x}",{i},{}.5,null,false]"#, i % 90))
+            .collect();
+        let body = format!(r#"{{"states":[{}]}}"#, rows.join(","));
+        let lua = mlua::Lua::new();
+        let (value, err) = fetch_json(&lua, &serve_once(body.into_bytes()));
+        assert_eq!(err, None);
+        lua.globals().set("v", value).unwrap();
+        let ok: bool = lua
+            .load(
+                r#"local s = v.states
+                for i = 1, #s do
+                    local r = s[i]
+                    if r[1] ~= string.format("%06x", i - 1) or r[2] ~= i - 1
+                        or r[3] ~= (i - 1) % 90 + 0.5 or r[4] ~= nil or r[5] ~= false then
+                        return false
+                    end
+                end
+                return #s == 20000"#,
+            )
+            .eval()
+            .unwrap();
+        assert!(ok);
+    }
+
+    #[test]
+    fn decoder_stops_at_its_deadline_and_resumes_where_it_left_off() {
+        let lua = mlua::Lua::new();
+        let doc: serde_json::Value = serde_json::from_str(&format!(
+            "[{}]",
+            (0..5_000)
+                .map(|i| format!(r#"{{"i":{i}}}"#))
+                .collect::<Vec<_>>()
+                .join(",")
+        ))
+        .unwrap();
+        let mut decoder = LuaDecoder::new(doc);
+        let mut slices = 0;
+        let value = loop {
+            slices += 1;
+            if let Some(v) = decoder.step(&lua, Instant::now()).unwrap() {
+                break v;
+            }
+        };
+        assert!(
+            slices > 10,
+            "a passed deadline must stop each slice early: {slices}"
+        );
+        lua.globals().set("v", value).unwrap();
+        let ok: bool = lua
+            .load(
+                "for i = 1, 5000 do if v[i].i ~= i - 1 then return false end end return #v == 5000",
+            )
+            .eval()
+            .unwrap();
+        assert!(ok);
+    }
+
+    #[test]
+    fn cancel_while_decoding_drops_the_rest() {
+        let (tx, job) = make_job();
+        let lua = mlua::Lua::new();
+        let ud = lua.create_userdata(job).expect("create_userdata");
+        let big: serde_json::Value =
+            serde_json::from_str(&format!("[{}]", vec!["[1,2,3]"; 200_000].join(","))).unwrap();
+        tx.send(Ok(Body::Json(big))).unwrap();
+        let (first, _): (mlua::Value, Option<String>) =
+            ud.call_method("try_take", ()).expect("try_take");
+        assert!(first.is_nil(), "200k rows must not finish in one slice");
+        ud.call_method::<()>("cancel", ()).expect("cancel");
+        let (after, err): (mlua::Value, Option<String>) =
+            ud.call_method("try_take", ()).expect("try_take");
+        assert!(after.is_nil() && err.is_none());
     }
 }
