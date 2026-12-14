@@ -141,3 +141,168 @@ fn the_approach_turns_onto_the_final_and_stops_on_the_runway() {
         end
         "#);
 }
+
+/// The plugin against stub map and keymap: the keys it binds while a
+/// flight runs, and where the follower puts the camera.
+const PLUGIN: &str = r##"
+map_keys = {
+    { id = "pan_left", keys = { "h", "Left" }, builtin = true },
+    { id = "pan_right", keys = { "l", "Right" }, builtin = true },
+    { id = "pan_up", keys = { "k", "Up" }, builtin = true },
+    { id = "pan_down", keys = { "j", "Down" }, builtin = true },
+    { id = "zoom_in", keys = { "a", "+" }, builtin = true },
+    { id = "zoom_out", keys = { "z", "-" }, builtin = true },
+    { id = "rotate_left", keys = { "<" }, builtin = true },
+    { id = "rotate_right", keys = { ">" }, builtin = true },
+    { id = "pitch_up", keys = { "(" }, builtin = true },
+    { id = "pitch_down", keys = { ")" }, builtin = true },
+    { id = "north_up", keys = { "n" }, builtin = true },
+}
+ttymap.keymap.list = function() return map_keys end
+bound = {}
+ttymap.register_keybind = function(spec)
+    for _, k in ipairs(type(spec.key) == "table" and spec.key or { spec.key }) do
+        assert(not bound[k], k .. " bound twice")
+        bound[k] = spec
+    end
+    return { remove = function()
+        for k, s in pairs(bound) do if s == spec then bound[k] = nil end end
+    end }
+end
+commands = {}
+ttymap.register_palette_command = function(spec) commands[spec.label] = spec.invoke end
+ttymap.notify = function() end
+cam = { lon = 138.73, lat = 35.36, zoom = 12, heading = 0, pitch = 0, mode = "3d" }
+local view = {
+    camera = function() return cam end,
+    elevation = function() return 1000 end,
+    eye = function() return nil end,
+    area_width = function() return 200 end,
+    text_anchored = function() end,
+}
+ttymap.map = {
+    camera = function() return cam end,
+    follow = function()
+        return {
+            set = function(_, t) for k, v in pairs(t) do cam[k] = v end end,
+            active = function() return true end,
+            stop = function() end,
+        }
+    end,
+    add_model = function()
+        return { set = function() end, remove = function() end }
+    end,
+    set_camera = function() end,
+}
+local on_tick
+ttymap.api.frame.on_tick = function(fn)
+    on_tick = fn
+    return { remove = function() on_tick = nil end }
+end
+function tick() if on_tick then on_tick(view, 0.1) end end
+function press(key) bound[key].invoke() end
+require "plugin.tps"
+"##;
+
+fn run_plugin(body: &str) {
+    super::runtimepath::ensure_runtime_path_for_tests();
+    let lua = super::new_lua();
+    super::api::install(
+        &lua,
+        super::host::LuaHostShared::empty(),
+        super::op::new_ops_buffer(),
+        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
+        std::rc::Rc::new(crate::tick::TickRegistry::default()),
+        super::new_lua_registry(),
+        None,
+    )
+    .expect("install ttymap");
+    super::vm::prepend_package_path(
+        &lua,
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/lua"),
+    );
+    lua.load(PRELUDE).exec().expect("prelude");
+    lua.load(PLUGIN).exec().expect("plugin prelude");
+    if let Err(e) = lua.load(body).exec() {
+        panic!("{e}");
+    }
+}
+
+#[test]
+fn the_map_keys_fly_the_plane_only_while_it_flies() {
+    run_plugin(
+        r#"
+        assert(next(bound) == nil)
+        commands["Toggle flight"]()
+        tick()
+        local want = {
+            h = "tps_left", Left = "tps_left", ["<"] = "tps_left",
+            l = "tps_right", Right = "tps_right", [">"] = "tps_right",
+            ["("] = "tps_climb", [")"] = "tps_descend",
+            k = "tps_faster", Up = "tps_faster", j = "tps_slower", Down = "tps_slower",
+            a = "tps_closer", ["+"] = "tps_closer", z = "tps_farther", ["-"] = "tps_farther",
+        }
+        for key, id in pairs(want) do
+            assert(bound[key] and bound[key].id == id, key)
+        end
+        assert(bound.n == nil, "n keeps its map meaning")
+        local heading = cam.heading
+        for _ = 1, 3 do press(">") end
+        for _ = 1, 20 do tick() end
+        local turned = (cam.heading - heading + 180) % 360 - 180
+        assert(turned > 1, "> turns right: " .. turned)
+        commands["Toggle flight"]()
+        assert(next(bound) == nil)
+        "#,
+    );
+}
+
+#[test]
+fn the_flight_takes_the_keys_the_map_was_given() {
+    run_plugin(
+        r#"
+        map_keys[1].keys = { "y" }
+        commands["Toggle flight"]()
+        assert(bound.y.id == "tps_left")
+        assert(bound.h == nil and bound.Left == nil)
+        "#,
+    );
+}
+
+#[test]
+fn zooming_steps_the_chase_camera_and_in_past_the_nearest_enters_the_cockpit() {
+    run_plugin(
+        r#"
+        commands["Toggle flight"]()
+        tick()
+        assert(cam.distance == 120 and cam.pitch == 75, cam.distance)
+        press("z"); tick()
+        assert(cam.distance == 250)
+        for _ = 1, 5 do press("-") end
+        tick()
+        assert(cam.distance == 1000)
+        for _ = 1, 4 do press("a") end
+        tick()
+        assert(cam.distance == 60 and cam.pitch == 75)
+        press("+"); tick()
+        assert(cam.pitch == 78, "cockpit looks 12 degrees down")
+        press("+"); tick()
+        assert(cam.pitch == 78)
+        press("z"); tick()
+        assert(cam.distance == 60 and cam.pitch == 75)
+        "#,
+    );
+}
+
+#[test]
+fn the_demo_takes_only_the_camera_keys() {
+    run_plugin(
+        r#"
+        commands["Haneda approach demo"]()
+        assert(bound.a and bound.z and bound["+"] and bound["-"])
+        for _, key in ipairs({ "h", "Left", "<", "(", "k", "j" }) do
+            assert(bound[key] == nil, key)
+        end
+        "#,
+    );
+}
