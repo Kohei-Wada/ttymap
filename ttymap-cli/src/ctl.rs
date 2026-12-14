@@ -153,9 +153,15 @@ impl Conn {
             .write_all(line.as_bytes())
             .map_err(|e| e.to_string())?;
         let mut answer = String::new();
-        self.reader
+        let read = self
+            .reader
             .read_line(&mut answer)
             .map_err(|e| format!("{method}: no reply: {e}"))?;
+        if read == 0 {
+            return Err(format!(
+                "{method}: ttymap closed the connection without a reply"
+            ));
+        }
         parse_reply(method, &answer)
     }
 
