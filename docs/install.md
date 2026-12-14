@@ -2,7 +2,7 @@
 
 ## Requirements
 
-`git` and network access, once per ttymap version, to fetch the [plugins marked ⬇](plugins.md) (about 9 MB on disk). ttymap starts right away and loads them when they arrive. Without git or the network the map and the thirteen shipped plugins work, and a notification explains the rest.
+`git` and network access, once per ttymap version, to fetch the [plugins marked ⬇](plugins.md) (about 9 MB on disk). ttymap starts right away and loads them when they arrive. Without git or the network the map and the twelve shipped plugins work, and a notification explains the rest.
 
 ## Arch Linux (AUR)
 
@@ -17,7 +17,7 @@ Or any other AUR helper / plain `makepkg` against [`aur.archlinux.org/ttymap.git
 Each [release](https://github.com/Kohei-Wada/ttymap/releases) ships archives for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (`.tar.gz`) and `x86_64-pc-windows-msvc` (`.zip`), plus a `SHA256SUMS` file. Each archive unpacks to `ttymap-<version>-<target>/` holding the binary, the bundled `runtime/` tree (which the binary needs to start) and this page at `docs/install.md`.
 
 ```bash
-version=v0.3.2 target=x86_64-unknown-linux-gnu
+version=v0.8.0 target=x86_64-unknown-linux-gnu
 base=https://github.com/Kohei-Wada/ttymap/releases/download/$version
 curl -LO "$base/ttymap-$version-$target.tar.gz" -LO "$base/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
@@ -63,7 +63,7 @@ CI runs on Linux, macOS, and Windows for every push (see [`.github/workflows/ci.
 
 ## Troubleshooting
 
-- **Windows: install via `cargo` directly** — `make install` assumes a POSIX shell. Until the Makefile grows a Windows path, build with `cargo build --release` and copy `target/release/ttymap.exe` plus the `runtime/` directory to wherever you want them. Set `TTYMAP_RUNTIME=path\to\runtime` if you don't place it under the platform-default data dir (`%APPDATA%\ttymap\runtime`).
+- **Windows: install via `cargo` directly** — `make install` assumes a POSIX shell. Until the Makefile grows a Windows path, build with `cargo build --release` and copy `target/release/ttymap.exe` plus the `runtime/` directory to wherever you want them. Set `TTYMAP_RUNTIME=path\to\runtime` if you don't copy the contents of `runtime\` into the platform-default data dir (`%APPDATA%\ttymap\data`).
 - **Windows: use Windows Terminal, not legacy ConHost** — Braille glyphs and xterm-256 colors need a font with full Braille coverage (Cascadia Mono works) and a terminal that respects 256-color ANSI. Legacy ConHost (the default `cmd.exe` window pre-Windows 11) renders Braille as boxes and clamps to 16 colors.
-- **macOS: tile cache & exported frames live under `~/Library/Caches/ttymap` and `~/Library/Application Support/ttymap`** — different from Linux's XDG paths. The `directories` crate handles this transparently; only relevant if you script around the cache.
+- **macOS: the tile cache lives under `~/Library/Caches/ttymap`, the runtime and plugin data under `~/Library/Application Support/ttymap`** — different from Linux's XDG paths. The `directories` crate handles this transparently; only relevant if you script around the cache.
 - **Mouse drag/scroll on Windows** — works in Windows Terminal; some third-party emulators don't forward mouse events. Toggle off via config if your terminal traps them.

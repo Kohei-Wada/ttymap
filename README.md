@@ -3,7 +3,7 @@
 [![CI](https://github.com/Kohei-Wada/ttymap/actions/workflows/ci.yml/badge.svg)](https://github.com/Kohei-Wada/ttymap/actions/workflows/ci.yml)
 [![AUR version](https://img.shields.io/aur/version/ttymap)](https://aur.archlinux.org/packages/ttymap)
 
-**Terminal-native scriptable globe.** Mapbox Vector Tiles rendered as Unicode Braille with ANSI 256-color, on top of a first-class Lua plugin runtime — real-time data overlays, animated camera tours, scientific computations, and a control socket that lets a script or an AI agent drive the camera — a programmable canvas for spatial data.
+**Terminal-native scriptable globe.** Mapbox Vector Tiles rendered as Unicode Braille with ANSI 256-color (24-bit where the terminal draws it), on top of a first-class Lua plugin runtime — real-time data overlays, animated camera tours, scientific computations, and a control socket that lets a script or an AI agent drive the camera — a programmable canvas for spatial data.
 
 > ⚠️ **Work in progress.** Stable enough to use daily, but APIs (CLI flags, Lua surface, config schema) may change without notice during the WIP phase.
 
@@ -32,7 +32,7 @@ The flat map turned to NW 335° with the satellite tracker:
 
 ## What you get
 
-- **Map core** — MVT decoding, Mercator projection, Braille rendering at 2×4 sub-pixels per cell, ANSI 256-color, per-feature spatial indexing (R-tree). The original `mapscii`-style terminal viewer is here as one component.
+- **Map core** — MVT decoding, Mercator projection, Braille rendering at 2×4 sub-pixels per cell, ANSI 256-color (24-bit for `#rrggbb` colors where the terminal draws them), per-feature spatial indexing (R-tree). The original `mapscii`-style terminal viewer is here as one component.
 - **Vim-style navigation** — `hjkl` pan, `b`/`w` fast pan, `C-u`/`C-d` half-screen pan, `a`/`z` zoom, `gg` world view, `0` reset, mouse drag + scroll.
 - **Turn and tilt** — `<`/`>` turn the map, flat or 3D, and `n` turns it back to north up. `3` tilts it into a 3D view with buildings at their heights and terrain out to the horizon; `(`/`)` tilt it. A right drag (Ctrl + left drag) turns, and in 3D also tilts.
 - **Command palette** — `:` for actions, `/` for Nominatim location search.

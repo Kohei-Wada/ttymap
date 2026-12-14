@@ -60,12 +60,16 @@ enum CtlCommand {
     Goto {
         #[arg(required = true, num_args = 1.., allow_negative_numbers = true)]
         place: Vec<String>,
+        /// Zoom to reach.
         #[arg(long)]
         zoom: Option<f64>,
+        /// Heading to face, degrees clockwise from north.
         #[arg(long, allow_negative_numbers = true)]
         heading: Option<f64>,
+        /// 3D pitch in degrees (0 looks straight down).
         #[arg(long)]
         pitch: Option<f64>,
+        /// Flat map or 3D view.
         #[arg(long, value_parser = ["2d", "3d"])]
         mode: Option<String>,
         #[command(flatten)]
@@ -100,8 +104,10 @@ enum CtlCommand {
     /// Wait until the camera rests and its frame has every tile, or no
     /// frame has come for QUIET_MS.
     Wait {
+        /// Settle once no frame has come for this long (default 2000).
         #[arg(long)]
         quiet_ms: Option<u64>,
+        /// Give up after this long (default 30000).
         #[arg(long)]
         timeout_ms: Option<u64>,
     },

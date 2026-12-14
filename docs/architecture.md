@@ -14,7 +14,7 @@ The canonical source-tree layout and layering rule live in
   `ttymap-engine` (headless render pipeline, ratatui- and
   crossterm-free) → `ttymap-shared` (`UserCommand`, `EventBus`) →
   `ttymap-config` → `ttymap-tui` (UI primitives) → `ttymap-lua`
-  (plugin runtime) → `ttymap-cli` (`snap`, `engine-worker`) →
+  (plugin runtime) → `ttymap-cli` (`snap`, `ctl`, `engine-worker`) →
   `ttymap-app` (composition root; produces the `ttymap` executable).
 - Layering is enforced at the **crate** level: Cargo rejects
   dependency cycles, so no crate can reach a crate above it, and the
@@ -40,11 +40,13 @@ App::dispatch(intent)
                                      (Map(MapAction::Jump(loc)) recenters,
                                       Map(MapAction::Pan…) scrolls, etc.)
     UserCommand::Quit               → break the event loop
-    UserCommand::SetTheme(id)       → App::switch_theme (rebuilds styler + UI theme)
+    UserCommand::SetTheme(id)       → UI theme, Lua objects resent, engine set_theme
     UserCommand::CursorMoved(c,r)   → cursor overlay
     UserCommand::CycleFocus(fwd)    → Compositor::cycle
     UserCommand::Resize(cols,rows)  → App::handle_resize
     UserCommand::ToggleWindows      → Compositor::toggle_windows
+    UserCommand::SetLabelsVisible / SetLayerVisible → engine, redraw
+    UserCommand::RestartEngine      → App::restart_engine
 ```
 
 Keyboard and mouse take different paths to `UserCommand` — keys go
@@ -168,12 +170,16 @@ thread), skipping the spawn overhead.
 | parent (UI) | engine-reader | child stdout → `AppEvent::FrameReady` etc. |
 | parent (UI) | input | block on `crossterm::event::read()` |
 | parent (UI) | frame-timer | per-iteration wake source |
-| parent (UI) | Lua `ttymap.http:fetch` | one short-lived OS thread per request (Nominatim / Wikipedia / geoip / ADS-B / TLE / USGS) — Lua side polls `job:try_take()` → `body, err` |
+| parent (UI) | Lua `ttymap.http:fetch` | one short-lived OS thread per request (Nominatim / Wikipedia / geoip / ADS-B / TLE / USGS), which also decodes the JSON for `json = true` — Lua side polls `job:try_take()` → `body, err` |
+| parent (UI) | control accept / connection | `--listen` socket: accept, one thread per client |
+| parent (UI) | Lua `ttymap.process` | one per spawned program |
 | child (engine) | main | stdin → `EngineCommand` dispatch |
 | child (engine) | writer | mpsc → child stdout (single-writer fan-in for engine events) |
 | child (engine) | render | MapFrame generation (tile fetch + draw) |
 | child (engine) | tile fetch | HTTP workers with priority queue |
 | child (engine) | tile decoder | MVT decode off the render path |
+| child (engine) | tile-disk | parallel disk read + decode for flat and near 3D tiles |
+| child (engine) | terrain relay | DEM bytes → elevation grid |
 
 crossbeam channels connect the in-process threads; the main thread
 never blocks on I/O. The render thread parks on a `crossbeam::select!`

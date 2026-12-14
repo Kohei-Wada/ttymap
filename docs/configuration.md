@@ -32,7 +32,7 @@ ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 
 Your `init.lua` runs after the twelve plugins shipped with ttymap
 (`runtime/init.lua` lists them) and before the 8 that ttymap fetches.
-See [Choosing plugins](#choosing-plugins) for leaving some of the 11 out.
+See [Choosing plugins](#choosing-plugins) for leaving some of the 8 out.
 
 Every option is optional; omitted values stay at their built-in
 defaults (see `runtime/init.lua` for the full schema with
@@ -76,7 +76,7 @@ Top-level namespaces:
 | `ttymap.opt.map` | initial lat/lon/zoom + zoom envelope |
 | `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain), [24-bit colors](#colors) |
 | `ttymap.opt.colors` | [your own colors](#colors) |
-| `ttymap.opt.cache` | LRU size, on-disk persist toggle |
+| `ttymap.opt.cache` | memory and disk cache sizes, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
 | `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`, default 40), UI chrome visibility |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
@@ -117,7 +117,7 @@ Plugin keys are rebound the same way, by the plugin's key id:
 | `bookmark` | `m` | Toggle bookmarks |
 | `center` | `c` | Toggle center marker |
 | `wiki` | `i` | Toggle wiki |
-| `tps` | `f` | Toggle flight (the `tps_*` keys bound while flying are listed in [plugins.md](plugins.md#flight-tps)) |
+| `tps` | `f` | Toggle flight (while flying, the map's own keys fly the plane: see [plugins.md](plugins.md#flight-tps)) |
 
 Keys are written as one character (`"x"`, `"?"`), `"C-x"` (Ctrl), `"Left"`, `"Right"`, `"Up"`,
 `"Down"`, `"Enter"`, `"Esc"`, `"Tab"` or `"Backspace"`; anything else is
@@ -325,7 +325,8 @@ Code that is already loaded keeps running until you restart ttymap.
 **Plugins** opens a window with one row per source: ttymap itself, its
 fetched plugins (`ttymap extras`), your own (`init.lua`), and each package.
 Enter opens a row: its plugins, the installed commit, and the whole message
-when something failed. `u` and `R` do the same as the two commands.
+when something failed. Each plugin row also shows its Lua time per frame.
+`u` and `R` do the same as the two commands.
 
 The exact commits are recorded in `pack-lock.json` next to your
 `init.lua`. Keep both in your dotfiles and another machine installs the
@@ -342,8 +343,9 @@ runtimepath). Higher layers shadow lower ones — drop a
 2. `<workspace-root>/runtime` — `cargo run` from a git checkout (dev wins over stale install)
 3. `$XDG_CONFIG_HOME/ttymap` (default `~/.config/ttymap`) — user overrides
 4. `$XDG_DATA_HOME/ttymap` (default `~/.local/share/ttymap`) — `make install` target
+5. `/usr/local/share/ttymap`, then `/usr/share/ttymap` — distro packages
 
-A layer counts only when it has a `plugin/` or `lua/` subdirectory.
+A layer counts when its directory exists.
 The user-tier is empty by default; you opt in by creating
 `~/.config/ttymap/lua/plugin/` (require-able plugin modules — activate
 by adding a `require "plugin.<name>"` to your init.lua) or
@@ -360,7 +362,7 @@ by adding a `require "plugin.<name>"` to your init.lua) or
 | `~/.local/share/ttymap/pack/following.json` | Commit of ttymap's own plugins |
 | `~/.config/ttymap/lua/` | User shared libs / overrides for bundled `lua/` scripts |
 | `~/.local/share/ttymap/lua/plugin/` | Bundled Lua plugins (placed by `make install`) |
-| `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`fmt`, `window`) |
-| `~/.local/share/ttymap/exports/` | Frame exports (palette → "Export current frame") |
+| `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`ttymap.*`: `notify`, `ctl`, `pack`, `fmt`, `window`, `animation`, …) |
+| `/tmp/ttymap-<date>-<time>.ans` | Frame exports (palette → "Export frame as ANSI") |
 | `~/.cache/ttymap/` | Disk tile cache |
 | `~/.local/state/ttymap/ttymap.log` | Log file (only when `--log` is passed; truncated at each start, never rotated; the engine worker appends to it too) |

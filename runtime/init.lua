@@ -14,8 +14,10 @@
 -- entirely, point `$TTYMAP_RUNTIME` at your own runtime layer with
 -- its own `init.lua`.
 --
--- Source of truth for the option defaults below: `src/config.rs`.
--- Editing a line here changes the shipping default (via PR); users
+-- These lines are the shipping defaults; the Rust seeds in
+-- `ttymap-config/src/lib.rs` and `ttymap-engine/src/config.rs` apply
+-- only where a line here is missing. Editing a line here changes the
+-- shipping default (via PR); users
 -- override per-leaf in their own init.lua.
 
 ------------------------------------------------------------

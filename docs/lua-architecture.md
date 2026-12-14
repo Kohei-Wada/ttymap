@@ -66,6 +66,10 @@ ttymap-lua/src/
   host.rs          host-side Lua-runtime state (LuaHostShared,
                    LuaHostHandles, NotifyEntry) — Rust
                    structs the api/ namespaces read/write
+  objects.rs       kept models and mark sets (add_model /
+                   add_marks), sent to the engine as diffs
+  plugin_stats.rs  per-plugin Lua time and draw counts
+                   (tick_stats{plugins=true}, ctl stats)
   api/             Rust→Lua API binding (the `ttymap` global).
                    File ↔ Lua-namespace 1:1 (file name = `ttymap.<X>`).
     mod.rs         install() — assembles the namespace userdatas;
@@ -76,7 +80,8 @@ ttymap-lua/src/
                                   (lua_to_json shared with storage.rs)
     process.rs     ttymap.process :spawn (background programs, no shell)
     sgp4.rs        ttymap.sgp4   TLE parse / propagate
-    map.rs         ttymap.map    HostMap userdata (jump/camera/set_camera)
+    map.rs         ttymap.map    HostMap userdata (jump/camera/set_camera,
+                                 fly/follow, add_model/add_marks)
                                 + make_map_table (per-frame on_tick `map` arg)
     keymap.rs      ttymap.keymap .list (set / del come from init_lua.rs)
     log.rs         ttymap.log    :info / :warn / :error
@@ -157,7 +162,7 @@ userdatas:
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
 | `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests; `json = true` hands back the decoded body instead of the text: parsed on the worker thread, its tables built at most 2 ms per `try_take`, so a large feed never stalls a frame, and malformed JSON comes back as `err` `"json: …"`), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
-| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `:add_marks{...}` keeps points and labels drawn every frame until removed (see [Marks](#marks)), `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
+| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:fly(target, opts?)` / `:follow{...}` (see [Who drives the camera](#who-drives-the-camera)), `:add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `:add_marks{...}` keeps points and labels drawn every frame until removed (see [Marks](#marks)), `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
 | `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
@@ -636,26 +641,16 @@ the plugin reads it via `require`, and `init.lua` mutates it via
 `require`:
 
 ```lua
--- runtime/lua/ttymap/export.lua  (config holder)
-return { dir = nil }   -- nil → built-in default
+-- runtime/lua/ttymap/here.lua  (config holder)
+return { endpoint = "https://ipapi.co/json/" }
 
--- runtime/lua/plugin/export.lua  (plugin reads it)
-local cfg = require "ttymap.export"
-local function destination()
-    return cfg.dir or os.getenv("PWD") or "."
-end
-ttymap.register_palette_command({
-    label = "Export frame as ANSI",
-    invoke = function()
-        local ansi = ttymap.api.frame.to_ansi()
-        if not ansi then return end
-        local path = destination() .. "/ttymap.ans"
-        local f = io.open(path, "w"); f:write(ansi); f:close()
-    end,
-})
+-- runtime/lua/ttymap/location.lua  (read by the `here` plugin, info, …)
+local here = require "ttymap.here"
+-- … on every lookup:
+_job = ttymap.http:fetch(here.endpoint)
 
 -- ~/.config/ttymap/init.lua  (user override)
-require("ttymap.export").dir = "/tmp/maps"
+require("ttymap.here").endpoint = "https://my-geoip.example.com/json"
 ```
 
 The user touches one line in `init.lua` instead of forking the whole
@@ -677,7 +672,7 @@ with each api/ namespace — carrying `Op::Push`, `Op::Close`,
   → `Op::Push { id, component }`
 - `ttymap.notify(msg, opts)` → `Op::Publish(Event::Notify { ... })`
 
-`LuaHandle::drain_ops` (`lua/handle.rs`) hands the App the queued
+`LuaHandle::drain_ops` (`ttymap-lua/src/handle.rs`) hands the App the queued
 `Op`s once per loop iteration; `App::apply_ops` applies them
 through the compositor and the dispatch entry point.
 
@@ -715,8 +710,8 @@ shared with `HostMap` userdata via the same Arc.
 
 ## Runtime path resolution
 
-Neovim-style ordered list (`runtimepath.rs`). Every layer with a
-`plugin/` or `lua/` subdir counts:
+Neovim-style ordered list (`runtimepath.rs`). Every layer whose
+directory exists counts:
 
 1. `$TTYMAP_RUNTIME` (env override)
 2. `<workspace-root>/runtime` (dev — wins over stale install)
@@ -736,14 +731,15 @@ Plugins resolve as **plain Lua modules** under
 `<layer>/lua/plugin/<name>/init.lua`). They share the same
 `package.path` mechanism as any other lib — bundled `runtime/init.lua`
 activates the shipped ones by name with `require "plugin.<name>"`. There is no
-custom searcher, no host-side plugin attribution: the chunk runs
+custom searcher: the chunk runs
 once, `register_*` calls inside push directly into the live
 registry, and Lua's `package.loaded` cache makes a duplicate
 `require` from user init.lua a no-op.
 
-The Rust side knows neither the `plugin/` directory convention nor
-the searcher logic — it only owns the `ttymap.runtime_path`
-primitive (used to extend `package.path` for every layer).
+Rust loads no plugin by name and owns no searcher logic — it only
+owns the `ttymap.runtime_path` primitive (used to extend
+`package.path` for every layer), and reads `lua/plugin/<name>` out of
+chunk names only to charge Lua time to a plugin (`plugin_stats.rs`).
 `package.path` carries `<layer>/lua/` only.
 
 A plugin may also return a table for other Lua to call. `plugin.bookmark`
@@ -853,11 +849,13 @@ fetched plugins still load.
 What each one does, for users: [plugins.md](plugins.md).
 
 20 total. Each plugin is a reference implementation of one shape —
-always-on chrome (`attribution`, `scalebar`, `compass`), toggleable
-overlay (`center`, `here`, `terminator`), toggleable window (`info`,
-`aircraft`, `satellite`, `wiki`, `bookmark`, `plugins`), palette
-one-shot (`export`, `quake`),
-palette provider (`search`), or quick game (`geo_quiz`).
+always-on chrome (`attribution`, `scalebar`, `compass`), one-shot
+notification (`turn_hint`), toggleable overlay (`center`, `here`,
+`terminator`), toggleable window (`info`, `aircraft`, `satellite`,
+`wiki`, `bookmark`, `plugins`, `help`), palette one-shot (`export`,
+`quake`), palette one-shot plus window (`geohash`), palette provider
+(`search`), camera follower with a 3D model (`tps`: `map:follow`,
+`map:add_model`), or quick game (`geo_quiz`).
 
 `runtime/lua/plugin/` holds the twelve needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
@@ -903,7 +901,7 @@ here.
 
 | Module                  | Surface                                                        |
 | ----------------------- | -------------------------------------------------------------- |
-| `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string    |
+| `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string; `.width(s)` / `.wrap(s, cols, max_lines)` — display width (CJK as two columns) and wrapping |
 | `ttymap.geo`            | `.haversine_m` / `.bearing_label` — great-circle math helpers |
 | `ttymap.window`         | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`  |
 | `ttymap.animation`      | `.fly_to(target, opts?)` — timed camera animation; `target` is shaped like `ttymap.map:camera()` |
@@ -912,6 +910,7 @@ here.
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
 | `ttymap.nominatim`      | `.url(query)` / `.reverse_url(lat, lon)` / `.parse(payload)` — Nominatim geocoding client |
 | `ttymap.ctl`            | `.setup()` — the control socket's `camera`, `goto` and `say` methods; `runtime/init.lua` calls it |
+| `ttymap.caption`        | `.show(text, seconds?)` / `.clear()` — the caption box behind `ttymap ctl say` |
 
 `ttymap.animation.fly_to{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
 is `ttymap.map:fly`: the host flies the camera there over
@@ -951,8 +950,7 @@ Drop a `*.lua` file (or a `<plugin>/init.lua` directory) into
 `~/.config/ttymap/init.lua` to activate it. Auto-discovery was
 removed — the require makes activation explicit and gives you
 control over load order. `~/.config/ttymap/lua/plugin/` files without
-a corresponding require are silently ignored; the bootstrap logs
-a one-shot warning to point that out.
+a corresponding require are silently ignored.
 
 The directory layout lets a large plugin spread its source across
 `<plugin>/init.lua` + sibling files (`<plugin>/state.lua`, etc.)
