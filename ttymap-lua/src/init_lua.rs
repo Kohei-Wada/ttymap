@@ -35,7 +35,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use mlua::{Lua, Table, Value};
+use mlua::{Function, Lua, Table, Value};
 
 use ttymap_config::Config;
 use ttymap_config::KeybindingOverrides;
@@ -86,22 +86,56 @@ pub fn read_init_lua_config_only(defaults: Config) -> (Config, Vec<String>) {
 /// bundled plugin requires) on the Lua side, where it's editable
 /// without touching Rust.
 ///
-/// IO / Lua errors are warn-logged and recovered — a broken bundled
-/// init.lua still lets the host boot with `Config::default()`.
+/// IO / Lua errors are recovered — a broken bundled init.lua still
+/// lets the host boot with `Config::default()`. An error while it
+/// runs, such as one in a user file that shadows a bundled plugin, is
+/// logged and notified the way the user's init.lua's is.
 pub(crate) fn run_system_init_lua(lua: &Lua, dirs: Option<&ttymap_config::AppDirs>) {
     let Some(path) = bundled_init_path(dirs) else {
         log::info!("init.lua: no bundled init found in runtime path");
         return;
     };
-    let Some(source) = read_init_file(&path) else {
+    run_init_file(lua, &path);
+}
+
+pub(crate) fn run_init_file(lua: &Lua, path: &Path) {
+    let Some(source) = read_init_file(path) else {
         return;
     };
-    if let Err(e) = lua
+    let name = path.to_string_lossy();
+    let ran = lua
         .load(&source)
-        .set_name(path.to_string_lossy().as_ref())
-        .exec()
-    {
-        log::warn!("init.lua: {} failed: {}", path.display(), e);
+        .set_name(name.as_ref())
+        .into_function()
+        .and_then(|chunk| {
+            lua.globals()
+                .get::<Function>("pcall")?
+                .call::<(bool, Value)>(chunk)
+        });
+    let err = match ran {
+        Ok((true, _)) => return,
+        Ok((false, err)) => err,
+        Err(e) => match lua.create_string(e.to_string()) {
+            Ok(s) => Value::String(s),
+            Err(_) => {
+                log::warn!("init.lua: {} failed: {}", path.display(), e);
+                return;
+            }
+        },
+    };
+    let reported = lua
+        .globals()
+        .get::<Function>("require")
+        .and_then(|require| require.call::<Table>("ttymap.user_config"))
+        .and_then(|user_config| user_config.get::<Function>("report"))
+        .and_then(|report| report.call::<()>((name.as_ref(), err.clone())));
+    if let Err(e) = reported {
+        log::warn!(
+            "init.lua: {} failed: {:?}; notifying it failed: {}",
+            path.display(),
+            err,
+            e
+        );
     }
 }
 
