@@ -123,9 +123,8 @@ impl Camera {
 
     /// Climb straight up, still facing the map center, to stand
     /// `CLEARANCE` over the ground around the camera, less for ground
-    /// farther away, and over the ground at the center, and to see that
-    /// ground over the ground between them, unless that takes it
-    /// `SIGHT_FARTHEST` away.
+    /// farther away, and to see the pivot over the ground between them,
+    /// unless that takes it `SIGHT_FARTHEST` away.
     /// `ground` gives the height above the pivot of the ground `east`,
     /// `north` metres from the center, where known. Returns how many
     /// metres it climbed.
@@ -147,8 +146,6 @@ impl Camera {
                 }
             }
         }
-        // Aim at the ground at the center, or at the pivot over a hollow.
-        let end = ground([0.0, 0.0]).unwrap_or(0.0).max(0.0);
         let mut sight = 0.0_f32;
         for k in 0..SIGHT_STEPS {
             let s = k as f32 / SIGHT_STEPS as f32;
@@ -156,11 +153,11 @@ impl Camera {
             let t = (2.0 * s - 1.0).max(0.0);
             let weight = 1.0 - t * t * (3.0 - 2.0 * t);
             if let Some(h) = ground(self.unturn([0.0, -back * (1.0 - s)])) {
-                sight = sight.max(weight * ((h - end * s) / (1.0 - s) + clear - eye));
+                sight = sight.max(weight * (h / (1.0 - s) + clear - eye));
             }
         }
         let most = ((SIGHT_FARTHEST * self.dist).powi(2) - back * back).sqrt() - eye;
-        lift = lift.max(sight.min(most)).max(end + clear - eye);
+        lift = lift.max(sight.min(most));
         self.raise(lift);
         lift
     }
@@ -794,7 +791,6 @@ mod tests {
         let (mut cam, _) = camera(35.69, 15.0, 37.0, 12.0);
         let (dist, sin_p, near_end) = (cam.dist, cam.sin_p, cam.near_end);
         let (_, high) = eye(&cam);
-        assert_eq!(cam.climb(|_| Some(0.5 * high)), 0.0);
         assert_eq!(cam.climb(|_| Some(0.0)), 0.0);
         assert_eq!(cam.climb(|_| None), 0.0);
         // A hill as high as the camera beside the way to the center.
@@ -834,26 +830,6 @@ mod tests {
                 assert!((now[0] - foot[0]).hypot(now[1] - foot[1]) < 0.5);
                 assert!(!hidden(up), "{heading} {pitch}: {up} m");
             }
-        }
-    }
-
-    #[test]
-    fn the_camera_stays_over_a_summit_at_the_center() {
-        for pitch in [12.0, 35.0, 60.0] {
-            let (mut cam, _) = camera(35.69, 15.0, 0.0, pitch);
-            let (_, high) = eye(&cam);
-            let dist = cam.dist;
-            // A peak right at the center, higher than the camera, that
-            // the pivot (an average around it) stands far below.
-            let peak =
-                |[e, n]: [f32; 2]| (high + 0.5 * dist) * (1.0 - e.hypot(n) / (0.2 * dist)).max(0.0);
-            assert!(cam.climb(|p| Some(peak(p))) > 0.0);
-            let (_, up) = eye(&cam);
-            assert!(
-                up >= peak([0.0, 0.0]) + CLEARANCE * dist - 0.5,
-                "{pitch}: {up} m over a {} m peak",
-                peak([0.0, 0.0])
-            );
         }
     }
 
