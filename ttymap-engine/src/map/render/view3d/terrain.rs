@@ -25,8 +25,9 @@ const RAMP_STEP: u16 = 100;
 /// Where the ramp turns to snow; lit ground above it gets sparse dots too.
 pub(super) const SNOW: u16 = 3500;
 /// Share of the terrain in sight above `SNOW` over which lit snow loses
-/// its dots: a few peaks keep them, a high massif all in snow does not.
-const SNOW_VIEW: (f32, f32) = (0.5, 0.75);
+/// its dots: a few peaks keep them, the Andes near Aconcagua about half,
+/// and the Himalaya none.
+const SNOW_VIEW: (f32, f32) = (0.6, 0.85);
 /// Lighting of flat ground, 0 dark to 255 lit.
 pub(super) const FLAT: u8 = 180;
 /// Dither density, in eighths, of a slope lit less than each bound.
@@ -642,12 +643,16 @@ mod tests {
     #[test]
     fn lit_snow_loses_its_dots_only_where_most_of_the_view_is_snow() {
         // Shares measured in 230x58 snaps: Alps and Fuji views 0.00-0.14,
-        // the Himalaya and the Andes 0.7-1.0.
-        for alps in [0.0, 0.12, 0.3, 0.5] {
+        // the Andes near Aconcagua 0.63-0.85, Everest and Annapurna
+        // looking into the range 0.80-1.00.
+        for alps in [0.0, 0.12, 0.3, 0.6] {
             assert_eq!(lit_snow(alps), 1.0, "{alps}");
         }
-        assert_eq!(lit_snow(0.8), 0.0);
-        assert!(lit_snow(0.7) < 0.2);
+        assert_eq!(lit_snow(0.85), 0.0);
+        assert!(
+            (0.4..0.75).contains(&lit_snow(0.7)),
+            "the Andes keep about half"
+        );
         let mut last = 1.0;
         for i in 0..=1000 {
             let share = i as f32 / 1000.0;
