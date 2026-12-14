@@ -377,7 +377,11 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
 /// colors and a removed tile source.
 pub(crate) fn read_problems(lua: &Lua) -> (ColorOverrides, Vec<String>) {
     let colorterm = std::env::var("COLORTERM").ok();
-    let (colors, mut problems) = read_colors(lua, colorterm.as_deref());
+    let auto = draws_truecolor(
+        colorterm.as_deref(),
+        std::env::var_os("WT_SESSION").is_some(),
+    );
+    let (colors, mut problems) = read_colors(lua, auto);
     let source = lua
         .globals()
         .get::<Table>("ttymap")
@@ -390,18 +394,24 @@ pub(crate) fn read_problems(lua: &Lua) -> (ColorOverrides, Vec<String>) {
     (colors, problems)
 }
 
+/// Whether the terminal draws 24-bit colors: `$COLORTERM` is
+/// `truecolor` or `24bit`, or `$WT_SESSION` is set (Windows Terminal,
+/// which does not set `$COLORTERM`).
+fn draws_truecolor(colorterm: Option<&str>, wt_session: bool) -> bool {
+    matches!(colorterm, Some("truecolor" | "24bit")) || wt_session
+}
+
 /// Read `ttymap.opt.colors`. A bad entry is left out and named in the
 /// second value. A `"#rrggbb"` color stays 24-bit only when the
-/// terminal draws those: `ttymap.opt.render.truecolor`, else
-/// `colorterm` (`$COLORTERM`) being `truecolor` or `24bit`.
-pub(crate) fn read_colors(lua: &Lua, colorterm: Option<&str>) -> (ColorOverrides, Vec<String>) {
+/// terminal draws those: `ttymap.opt.render.truecolor`, else `auto`
+/// (see [`draws_truecolor`]).
+pub(crate) fn read_colors(lua: &Lua, auto: bool) -> (ColorOverrides, Vec<String>) {
     let mut colors = ColorOverrides::default();
     let mut problems = Vec::new();
     let opt = lua
         .globals()
         .get::<Table>("ttymap")
         .and_then(|t| t.get::<Table>("opt"));
-    let auto = matches!(colorterm, Some("truecolor" | "24bit"));
     let truecolor = match opt
         .as_ref()
         .ok()
@@ -660,7 +670,7 @@ mod tests {
         let lua = crate::new_lua();
         install_ttymap_global(&lua, &Config::default()).expect("install ttymap");
         lua.load(source).exec().expect("exec");
-        read_colors(&lua, None)
+        read_colors(&lua, false)
     }
 
     fn read_opt_problems(source: &str) -> (ColorOverrides, Vec<String>) {
@@ -693,18 +703,26 @@ mod tests {
     #[test]
     fn opt_colors_hex_is_24_bit_where_the_terminal_draws_it() {
         let rgb = Color::Rgb([0x90, 0xda, 0xee]);
-        for (source, colorterm, water) in [
-            ("", Some("truecolor"), rgb),
-            ("", Some("24bit"), rgb),
-            ("", None, Indexed(117)),
-            ("", Some(""), Indexed(117)),
-            ("", Some("yes"), Indexed(117)),
+        for (source, colorterm, wt_session, water) in [
+            ("", Some("truecolor"), false, rgb),
+            ("", Some("24bit"), false, rgb),
+            ("", None, false, Indexed(117)),
+            ("", Some(""), false, Indexed(117)),
+            ("", Some("yes"), false, Indexed(117)),
+            ("", None, true, rgb),
             (
                 "ttymap.opt.render.truecolor = false",
                 Some("truecolor"),
+                false,
                 Indexed(117),
             ),
-            ("ttymap.opt.render.truecolor = true", None, rgb),
+            (
+                "ttymap.opt.render.truecolor = false",
+                None,
+                true,
+                Indexed(117),
+            ),
+            ("ttymap.opt.render.truecolor = true", None, false, rgb),
         ] {
             crate::runtimepath::ensure_runtime_path_for_tests();
             let lua = crate::new_lua();
@@ -713,14 +731,14 @@ mod tests {
             lua.load(r##"ttymap.opt.colors = { water = "#90daee", park = 2 }"##)
                 .exec()
                 .expect("exec");
-            let (colors, problems) = read_colors(&lua, colorterm);
+            let (colors, problems) = read_colors(&lua, draws_truecolor(colorterm, wt_session));
             let mut expected = ColorOverrides::default();
             expected.set("water", water);
             expected.set("park", Indexed(2));
             assert_eq!(
                 (colors, problems),
                 (expected, vec![]),
-                "{source} {colorterm:?}"
+                "{source} {colorterm:?} {wt_session}"
             );
         }
         let (colors, problems) = colors(
