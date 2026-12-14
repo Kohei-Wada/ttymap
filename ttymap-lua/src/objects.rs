@@ -32,7 +32,8 @@ struct Stored {
 struct MarkSet {
     marks: Arc<[UserMark]>,
     colors: Vec<ObjectColor>,
-    /// `marks` with their colors, in the theme last asked for.
+    /// `marks` with their colors, in the theme first asked for since
+    /// they changed or [`Objects::resend`] (a theme change) dropped it.
     resolved: Option<Arc<[UserMark]>>,
 }
 

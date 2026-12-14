@@ -673,7 +673,7 @@ fn object_color(
 /// for each glyph, then each label beside it, colors left 0 and given
 /// apart.
 fn new_marks(what: &str, t: &Table) -> mlua::Result<(Arc<[UserMark]>, Vec<ObjectColor>)> {
-    let dark = dark_theme();
+    let mut dark = None;
     let mut names: Vec<(mlua::String, ObjectColor)> = Vec::new();
     let mut marks = Vec::with_capacity(t.raw_len());
     let mut colors = Vec::with_capacity(t.raw_len());
@@ -709,13 +709,14 @@ fn new_marks(what: &str, t: &Table) -> mlua::Result<(Arc<[UserMark]>, Vec<Object
                             match names.iter().find(|(k, _)| k.as_bytes() == s.as_bytes()) {
                                 Some((_, c)) => c.clone(),
                                 None => {
-                                    let c = object_color(what, &value, &dark)?;
+                                    let dark = dark.get_or_insert_with(dark_theme);
+                                    let c = object_color(what, &value, dark)?;
                                     names.push((s.clone(), c.clone()));
                                     c
                                 }
                             }
                         }
-                        _ => object_color(what, &value, &dark)?,
+                        _ => object_color(what, &value, dark.get_or_insert_with(dark_theme))?,
                     }
                 }
                 _ => {
