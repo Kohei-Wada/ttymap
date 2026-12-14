@@ -2930,3 +2930,40 @@ fn plugin_window_keys() {
         vm.exec(r#"commands["Plugins"]()"#);
     }
 }
+
+#[test]
+fn plugin_window_shows_the_lua_time_of_each_plugin_once_there_are_frames() {
+    let vm = PackVm::new("w-costs");
+    vm.fake_list(
+        &format!(
+            "{{ {} }}",
+            package(
+                "h/o/r",
+                "plugins = { { name = 'slow', state = 'loaded' }, \
+                 { name = 'quiet', state = 'loaded' }, { name = 'fast', state = 'loaded' } }"
+            )
+        ),
+        "{}",
+    );
+    vm.exec(
+        r#"
+        ttymap.api.frame.tick_stats = function(opts)
+            assert(opts.plugins)
+            return { plugins = {
+                { name = "slow", frames = 10, mean_ms = 1.5 },
+                { name = "fast", frames = 10, mean_ms = 0.25 },
+                { name = "quiet", frames = 0, mean_ms = 0 },
+            } }
+        end
+        "#,
+    );
+    vm.open_plugin_window();
+    vm.press_all(&["<C-n>", "<Enter>"]);
+    assert!(
+        vm.window_at(60).ends_with(
+            "\n  ▾ r                        3 plugins  1.75 ms\n      h/o/r\n      slow   1.50 ms\n      quiet\n      fast   0.25 ms"
+        ),
+        "{}",
+        vm.window_at(60)
+    );
+}
