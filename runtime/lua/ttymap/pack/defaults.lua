@@ -8,16 +8,12 @@ return {
     name = "ttymap plugins",
     plugins = {
         "aircraft",
-        "antipode",
-        "autospin",
         "geo_quiz",
         "geohash",
-        "ping_simulation",
         "quake",
         "satellite",
         "terminator",
         "tps",
-        "traceroute",
         "wiki",
     },
 }
