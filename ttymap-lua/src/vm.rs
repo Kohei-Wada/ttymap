@@ -13,8 +13,11 @@
 //!   `<layer>/lua/<rel>.lua` for `require "ttymap.fmt"`-style
 //!   lookups; returns a plain chunk.
 //! - **`package.path` extension** (`prepend_package_path`): adds
-//!   each layer's `lua/` to `package.path` so the stdlib
-//!   `package.path` searcher resolves the same lib paths.
+//!   each layer's `lua/` to `package.path` so the `package.path`
+//!   searcher resolves the same lib paths.
+//! - **`package.path` searcher** (`install_file_searcher`, in place
+//!   of the stdlib one): names each file from its root, so errors
+//!   and tracebacks keep the file and line (see [`chunk_name`]).
 //!
 //! Plugins resolve as **plain Lua modules** under
 //! `<layer>/lua/plugin/<name>.lua` — same `package.path` mechanism
@@ -26,7 +29,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mlua::{Lua, Table};
+use mlua::{Function, Lua, Table};
 
 use crate::runtime_path;
 
@@ -48,6 +51,9 @@ use crate::runtime_path;
 /// "plugin.<name>"` from `runtime/init.lua` Just Works.
 pub fn new_lua() -> Lua {
     let lua = Lua::new();
+    if let Err(e) = install_file_searcher(&lua) {
+        log::warn!("lua: failed to install file searcher: {}", e);
+    }
     if let Err(e) = install_builtin_searcher(&lua) {
         log::warn!("lua: failed to install builtin searcher: {}", e);
     }
@@ -90,7 +96,8 @@ pub(super) fn install_builtin_searcher(lua: &Lua) -> mlua::Result<()> {
             let path = layer.join("lua").join(format!("{}.lua", rel));
             match std::fs::read_to_string(&path) {
                 Ok(source) => {
-                    let chunk = lua.load(source).set_name(&name).into_function()?;
+                    let name = format!("@{}", chunk_name(lua, &path.to_string_lossy()));
+                    let chunk = lua.load(source).set_name(name).into_function()?;
                     return Ok(mlua::Value::Function(chunk));
                 }
                 Err(_) => tried.push(path.display().to_string()),
@@ -110,6 +117,80 @@ pub(super) fn install_builtin_searcher(lua: &Lua) -> mlua::Result<()> {
     Ok(())
 }
 
+/// What Lua calls `file` in messages and tracebacks: its path from the
+/// user's config dir, from another runtime layer behind `runtime/`, or
+/// else all of it. Lua keeps only the last 60 bytes of a name.
+pub(crate) fn chunk_name(lua: &Lua, file: &str) -> String {
+    let config = lua
+        .globals()
+        .get::<Table>("ttymap")
+        .and_then(|ttymap| ttymap.get::<Option<String>>("config_dir"))
+        .ok()
+        .flatten();
+    short_name(
+        Path::new(file),
+        config.as_deref().map(Path::new),
+        runtime_path(),
+    )
+    .unwrap_or_else(|| file.to_owned())
+}
+
+fn short_name(file: &Path, config: Option<&Path>, layers: &[PathBuf]) -> Option<String> {
+    let from = |root: &Path| {
+        let rel = file.strip_prefix(root).ok()?;
+        (rel.starts_with("lua") || rel == Path::new("init.lua")).then(|| {
+            rel.iter()
+                .map(|part| part.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+    };
+    config.and_then(from).or_else(|| {
+        layers
+            .iter()
+            .find_map(|layer| from(layer))
+            .map(|rel| format!("runtime/{rel}"))
+    })
+}
+
+/// Replace the stdlib `package.path` searcher with one that names each
+/// file by [`chunk_name`]. The full path still goes to the loader and
+/// into a load error's message.
+fn install_file_searcher(lua: &Lua) -> mlua::Result<()> {
+    let name = lua.create_function(|lua, file: String| Ok(chunk_name(lua, &file)))?;
+    let searcher: Function = lua
+        .load(
+            r#"
+            local chunk_name = ...
+            return function(name)
+                local file, err = package.searchpath(name, package.path)
+                if not file then return err end
+                local f, text
+                f, err = io.open(file, "rb")
+                if f then
+                    text, err = f:read("a")
+                    f:close()
+                end
+                local chunk
+                if text then
+                    -- As loadfile does.
+                    text = text:gsub("^\239\187\191", ""):gsub("^#", "--")
+                    chunk, err = load(text, "@" .. chunk_name(file))
+                end
+                if not chunk then
+                    error(("error loading module '%s' from file '%s':\n\t%s"):format(name, file, err), 0)
+                end
+                return chunk, file
+            end
+            "#,
+        )
+        .set_name("=file_searcher")
+        .call(name)?;
+    let package: Table = lua.globals().get("package")?;
+    let searchers: Table = package.get("searchers")?;
+    searchers.set(2, searcher)
+}
+
 /// Prepend `<dir>/?.lua` and `<dir>/?/init.lua` to Lua's
 /// `package.path` so `require "name"` finds files siblings of the
 /// caller in `dir`. Failure is silent — a Lua state without the
@@ -127,5 +208,51 @@ pub(super) fn prepend_package_path(lua: &Lua, dir: &Path) {
     })();
     if let Err(e) = result {
         log::warn!("lua: failed to extend package.path with {}: {}", dir_str, e);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LONG: &str = "/home/someone/a-directory-long-enough-that-lua-would-cut-the-line-off";
+
+    fn name(file: &str) -> Option<String> {
+        let config = PathBuf::from(LONG).join("config");
+        let layers = [config.clone(), PathBuf::from(LONG).join("data")];
+        short_name(Path::new(file), Some(&config), &layers)
+    }
+
+    #[test]
+    fn user_files_are_named_from_the_config_dir() {
+        assert_eq!(
+            name(&format!("{LONG}/config/init.lua")).unwrap(),
+            "init.lua"
+        );
+        assert_eq!(
+            name(&format!("{LONG}/config/lua/plugin/help.lua")).unwrap(),
+            "lua/plugin/help.lua"
+        );
+    }
+
+    #[test]
+    fn runtime_files_are_named_behind_runtime() {
+        assert_eq!(
+            name(&format!("{LONG}/data/lua/plugin/help.lua")).unwrap(),
+            "runtime/lua/plugin/help.lua"
+        );
+        assert_eq!(
+            name(&format!("{LONG}/data/init.lua")).unwrap(),
+            "runtime/init.lua"
+        );
+    }
+
+    #[test]
+    fn other_files_keep_their_path() {
+        assert_eq!(
+            name(&format!("{LONG}/data/pack/o/r/lua/plugin/demo.lua")),
+            None
+        );
+        assert_eq!(name("/elsewhere/lua/plugin/help.lua"), None);
     }
 }
