@@ -248,6 +248,43 @@ fn without_a_duration_the_farther_the_longer() {
 }
 
 #[test]
+fn without_a_duration_a_long_flight_takes_six_seconds_on_the_same_path() {
+    run(r#"
+        local function fly(opts)
+            cam = { lon = 55.2708, lat = 25.2048, zoom = 15, heading = 0, pitch = 0, mode = "2d" }
+            local done, path = false, {}
+            opts.on_done = function() done = true end
+            anim.fly_to({ lon = 2.3522, lat = 48.8566, zoom = 15 }, opts)
+            for i = 1, 59 do
+                ticks(1)
+                path[i] = { cam.lon, cam.lat, cam.zoom }
+            end
+            assert(not done)
+            ticks(2)
+            assert(done)
+            return path
+        end
+        local capped, given = fly({}), fly({ duration = 6 })
+        for i = 1, 59 do
+            for k = 1, 3 do near(capped[i][k], given[i][k]) end
+        end
+        "#);
+}
+
+#[test]
+fn a_given_duration_longer_than_six_seconds_is_kept() {
+    run(r#"
+        cam.zoom = 15
+        local done = false
+        anim.fly_to({ lon = 100 }, { duration = 10, on_done = function() done = true end })
+        ticks(99)
+        assert(not done)
+        ticks(2)
+        assert(done)
+        "#);
+}
+
+#[test]
 fn a_given_duration_holds_for_any_distance() {
     run(r#"
         cam.zoom = 15
