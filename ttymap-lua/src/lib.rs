@@ -1321,19 +1321,23 @@ mod tests {
         }
     }
 
-    /// Moving a plugin out of `runtime/` must not change what a checkout
-    /// registers, and loading it must fetch nothing.
-    #[test]
-    fn checkout_registers_the_same_surface() {
-        use crossterm::event::{KeyCode, KeyModifiers};
-
+    /// Run the shipped `runtime/init.lua` after `stubs`, without the
+    /// developer's own init.lua or a spawned process.
+    fn run_shipped_init(
+        name: &str,
+        stubs: &str,
+    ) -> (
+        Lua,
+        LuaRegistryHandle,
+        std::rc::Rc<crate::tick::TickRegistry>,
+    ) {
         runtimepath::ensure_runtime_path_for_tests();
         let lua = new_lua();
         let defaults = Config::default();
         init_lua::install_ttymap_global(&lua, &defaults).expect("install opt + keymap");
         let registry = new_lua_registry();
         let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-        let root = temp_layer("same-surface");
+        let root = temp_layer(name);
         let dirs = ttymap_config::AppDirs {
             config: root.join("config"),
             data: root.join("data"),
@@ -1350,28 +1354,24 @@ mod tests {
             Some(&dirs),
         )
         .expect("install ttymap");
-        // The developer's own init.lua must not count.
         lua.load(
             r#"
-            package.preload["ttymap.user_config"] = function()
-                return { load = function() end }
-            end
+            require("ttymap.user_config").load = function() end
             spawned = 0
             ttymap.process = { spawn = function() spawned = spawned + 1 end }
             "#,
         )
         .exec()
         .expect("stubs");
+        lua.load(stubs).exec().expect("test stubs");
         let init = runtime_path()[0].join("init.lua");
         lua.load(std::fs::read_to_string(init).expect("init.lua"))
             .exec()
             .expect("run init.lua");
+        (lua, registry, ticks)
+    }
 
-        let spawned: usize = lua.globals().get("spawned").unwrap();
-        assert_eq!(spawned, 0);
-        // Only the plugins' own subscriptions: nothing waits for a tick to install.
-        assert_eq!(ticks.len(), 8);
-
+    fn palette_of(registry: &LuaRegistryHandle) -> Vec<String> {
         let mut palette: Vec<String> = registry
             .borrow()
             .palette_entries()
@@ -1379,33 +1379,47 @@ mod tests {
             .map(|(_, e)| format!("{}|{}", e.label, e.hint))
             .collect();
         palette.sort();
-        assert_eq!(
-            palette,
-            [
-                "Export frame as ANSI|",
-                "Fly to antipode|",
-                "Geo quiz · easy|",
-                "Geo quiz · hard|",
-                "Geohash in map-center graticule (date)|",
-                "Geohash today (your graticule)|",
-                "Jump to here (current location)|",
-                "Plugins|",
-                "Search location|/",
-                "Show quake panel|",
-                "Toggle aircraft|",
-                "Toggle autospin|",
-                "Toggle bookmarks|m",
-                "Toggle center marker|c",
-                "Toggle help|?",
-                "Toggle ping simulation|",
-                "Toggle quakes|",
-                "Toggle satellite|",
-                "Toggle terminator|",
-                "Toggle traceroute display|",
-                "Toggle wiki|i",
-                "Traceroute to host|r",
-            ]
-        );
+        palette
+    }
+
+    const SHIPPED_PALETTE: [&str; 22] = [
+        "Export frame as ANSI|",
+        "Fly to antipode|",
+        "Geo quiz · easy|",
+        "Geo quiz · hard|",
+        "Geohash in map-center graticule (date)|",
+        "Geohash today (your graticule)|",
+        "Jump to here (current location)|",
+        "Plugins|",
+        "Search location|/",
+        "Show quake panel|",
+        "Toggle aircraft|",
+        "Toggle autospin|",
+        "Toggle bookmarks|m",
+        "Toggle center marker|c",
+        "Toggle help|?",
+        "Toggle ping simulation|",
+        "Toggle quakes|",
+        "Toggle satellite|",
+        "Toggle terminator|",
+        "Toggle traceroute display|",
+        "Toggle wiki|i",
+        "Traceroute to host|r",
+    ];
+
+    /// Moving a plugin out of `runtime/` must not change what a checkout
+    /// registers, and loading it must fetch nothing.
+    #[test]
+    fn checkout_registers_the_same_surface() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let (lua, registry, ticks) = run_shipped_init("same-surface", "");
+
+        let spawned: usize = lua.globals().get("spawned").unwrap();
+        assert_eq!(spawned, 0);
+        // Only the plugins' own subscriptions: nothing waits for a tick to install.
+        assert_eq!(ticks.len(), 8);
+        assert_eq!(palette_of(&registry), SHIPPED_PALETTE);
         let registry = registry.borrow();
         assert_eq!(registry.key_count(), 6);
         for key in "/?cimr".chars() {
@@ -1416,6 +1430,28 @@ mod tests {
                 "{key}"
             );
         }
+    }
+
+    #[test]
+    fn a_failing_shipped_plugin_leaves_out_only_itself() {
+        let (lua, registry, _ticks) = run_shipped_init(
+            "help-fails",
+            r#"
+            package.preload["plugin.help"] = function() error("broken help", 0) end
+            notes = {}
+            ttymap.notify = function(msg) notes[#notes + 1] = msg end
+            require("ttymap.user_config").load = function() user_ran = true end
+            "#,
+        );
+
+        let notes: Vec<String> = lua.globals().get("notes").unwrap();
+        assert_eq!(notes, ["broken help"]);
+        assert!(lua.globals().get::<bool>("user_ran").unwrap());
+        let without_help: Vec<&str> = SHIPPED_PALETTE
+            .into_iter()
+            .filter(|e| *e != "Toggle help|?")
+            .collect();
+        assert_eq!(palette_of(&registry), without_help);
     }
 
     #[test]

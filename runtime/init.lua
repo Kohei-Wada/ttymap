@@ -98,7 +98,9 @@ ttymap.keymap.set("toggle_windows", { "\\" })
 -- pass `setup({ ttl_s = …, ring_cap = …, max_text_width = … })`
 -- to tweak the renderer; skipping the call disables it entirely.
 ------------------------------------------------------------
-require("ttymap.notify").setup()
+local try = require("ttymap.user_config").try
+
+try("ttymap.notify", function(notify) notify.setup() end)
 
 ------------------------------------------------------------
 -- 4. Plugins needed offline or on every start — chrome first, then
@@ -107,22 +109,23 @@ require("ttymap.notify").setup()
 -- `<layer>/lua/plugin/<name>.lua` (or `<name>/init.lua`) and is
 -- required as a standard Lua module via `package.path` — no
 -- custom searcher, no host-side plugin attribution. "Plugin"
--- is just a `.lua` file's worth of `register_*` calls.
+-- is just a `.lua` file's worth of `register_*` calls. `try` reports
+-- a plugin or lib that fails and goes on with the rest.
 ------------------------------------------------------------
-require "plugin.info"
-require "plugin.attribution" -- before scalebar, which yields to it
-require "plugin.scalebar"
-require "plugin.compass"
-require "plugin.ctl"
-require "plugin.help"
+try "plugin.info"
+try "plugin.attribution" -- before scalebar, which yields to it
+try "plugin.scalebar"
+try "plugin.compass"
+try "plugin.ctl"
+try "plugin.help"
 
-require "plugin.bookmark"
-require "plugin.center"
-require "plugin.export"
-require "plugin.here"
-require "plugin.plugins"
-require "plugin.search"
-require "plugin.turn_hint"
+try "plugin.bookmark"
+try "plugin.center"
+try "plugin.export"
+try "plugin.here"
+try "plugin.plugins"
+try "plugin.search"
+try "plugin.turn_hint"
 
 ------------------------------------------------------------
 -- 5. User init.lua — runs after the above so the user wins:
