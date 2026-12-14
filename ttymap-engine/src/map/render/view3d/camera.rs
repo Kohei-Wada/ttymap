@@ -34,6 +34,14 @@ pub(super) const MID_TILES: usize = 24;
 /// Screen row of the map center, as a fraction of the height, when the
 /// camera stands back farthest.
 const LOW_ROW: f64 = 0.75;
+/// Least height the camera keeps over the ground around it, in camera
+/// distances.
+const CLEARANCE: f32 = 0.1;
+/// How far around the camera the ground lifts it, in camera distances:
+/// farther ground lifts it less, so it climbs ahead of a slope.
+const CLIMB_REACH: f32 = 0.5;
+const CLIMB_RINGS: usize = 4;
+const CLIMB_SPOKES: usize = 8;
 
 /// Only z14 tiles know how tall buildings are, so a small canvas, which
 /// sees less ground, keeps using them below zoom 14.
@@ -97,6 +105,46 @@ impl Camera {
             zlo: 0.0,
             zhi: 0.0,
         }
+    }
+
+    /// Climb straight up, still facing the map center, to stand
+    /// `CLEARANCE` over the ground around the camera, less for ground
+    /// farther away. `ground` gives the height above the pivot of the
+    /// ground `east`, `north` metres from the center, where known.
+    /// Returns how many metres it climbed.
+    pub(super) fn climb(&mut self, mut ground: impl FnMut([f32; 2]) -> Option<f32>) -> f32 {
+        let back = self.dist * self.cos_p;
+        let eye = self.dist * self.sin_p;
+        let reach = CLIMB_REACH * self.dist;
+        let clear = CLEARANCE * self.dist;
+        let mut lift = 0.0_f32;
+        for ring in 0..CLIMB_RINGS {
+            let t = ring as f32 / CLIMB_RINGS as f32;
+            let weight = 1.0 - t * t * (3.0 - 2.0 * t);
+            let spokes = if ring == 0 { 1 } else { CLIMB_SPOKES };
+            for k in 0..spokes {
+                let (s, c) = (std::f32::consts::TAU * k as f32 / spokes as f32).sin_cos();
+                let at = self.unturn([reach * t * s, reach * t * c - back]);
+                if let Some(h) = ground(at) {
+                    lift = lift.max(weight * (h + clear - eye));
+                }
+            }
+        }
+        self.raise(lift);
+        lift
+    }
+
+    /// Move the camera `dz` metres straight up, still facing the map
+    /// center, with the near range as far in metres.
+    pub(super) fn raise(&mut self, dz: f32) {
+        if dz <= 0.0 {
+            return;
+        }
+        let back = self.dist * self.cos_p;
+        let up = self.dist * self.sin_p + dz;
+        let dist = back.hypot(up);
+        self.near_end *= self.dist / dist;
+        (self.dist, self.sin_p, self.cos_p) = (dist, up / dist, back / dist);
     }
 
     /// Ground coordinates turned so that +y is ahead.
@@ -618,6 +666,82 @@ mod tests {
         let (sx, sy) = project(&cam, 100.0, 0.0);
         assert!((sx - W as f32 / 2.0).abs() < 1e-3, "{sx}");
         assert!(sy < H as f32 / 2.0 - 1.0, "{sy}");
+    }
+
+    /// Where the camera stands, in metres east and north of the center,
+    /// and how high above the pivot.
+    fn eye(cam: &Camera) -> ([f32; 2], f32) {
+        (
+            cam.unturn([0.0, -cam.dist * cam.cos_p]),
+            cam.dist * cam.sin_p,
+        )
+    }
+
+    #[test]
+    fn the_camera_climbs_over_a_cone_behind_the_center() {
+        for heading in [0.0, 37.0, 200.0] {
+            for pitch in [12.0, 35.0] {
+                let (mut cam, _) = camera(35.69, 15.0, heading, pitch);
+                let (foot, high) = eye(&cam);
+                let dist = cam.dist;
+                // Twice as high as the camera, its top right under it.
+                let cone = |[e, n]: [f32; 2]| {
+                    2.0 * high * (1.0 - (e - foot[0]).hypot(n - foot[1]) / dist).max(0.0)
+                };
+                assert!(cam.climb(|p| Some(cone(p))) > 0.0);
+                let (now, up) = eye(&cam);
+                assert!(
+                    (now[0] - foot[0]).hypot(now[1] - foot[1]) < 0.5,
+                    "{heading} {pitch}: moved from {foot:?} to {now:?}"
+                );
+                assert!(
+                    up >= cone(foot) + CLEARANCE * dist - 0.5,
+                    "{heading} {pitch}: {up} m over {} m",
+                    cone(foot)
+                );
+                let (sx, sy) = project(&cam, 0.0, 0.0);
+                assert!(
+                    (sx - W as f32 / 2.0).abs() < 1e-2 && (sy - cam.cy).abs() < 1e-2,
+                    "{heading} {pitch}: center at ({sx}, {sy})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_camera_rises_ahead_of_a_ridge_and_comes_back_down() {
+        let (cam, _) = camera(35.69, 15.0, 0.0, 12.0);
+        let ([_, foot], high) = eye(&cam);
+        let dist = cam.dist;
+        // A ridge running east to west, twice as high as the camera,
+        // passing from behind the camera to ahead of it.
+        let lifts: Vec<f32> = (-100..=100)
+            .map(|i| {
+                let ridge = foot + dist * i as f32 / 100.0;
+                let mut cam = camera(35.69, 15.0, 0.0, 12.0).0;
+                cam.climb(|[_, n]| {
+                    Some(2.0 * high * (1.0 - (n - ridge).abs() / (0.2 * dist)).max(0.0))
+                })
+            })
+            .collect();
+        let top = lifts.iter().copied().fold(0.0, f32::max);
+        assert!(top >= high + CLEARANCE * dist - 0.5, "{top}");
+        assert_eq!((lifts[0], lifts[200]), (0.0, 0.0));
+        // A third of a camera distance away, it already climbs.
+        assert!(lifts[70] > 0.0 && lifts[130] > 0.0, "{lifts:?}");
+        for w in lifts.windows(2) {
+            assert!((w[1] - w[0]).abs() < 0.1 * top, "{lifts:?}");
+        }
+    }
+
+    #[test]
+    fn low_ground_leaves_the_camera_where_it_is() {
+        let (mut cam, _) = camera(35.69, 15.0, 37.0, 12.0);
+        let (dist, sin_p, near_end) = (cam.dist, cam.sin_p, cam.near_end);
+        let (_, high) = eye(&cam);
+        assert_eq!(cam.climb(|_| Some(0.5 * high)), 0.0);
+        assert_eq!(cam.climb(|_| None), 0.0);
+        assert_eq!((cam.dist, cam.sin_p, cam.near_end), (dist, sin_p, near_end));
     }
 
     #[test]

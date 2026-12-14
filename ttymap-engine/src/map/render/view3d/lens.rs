@@ -34,6 +34,8 @@ pub struct Relief {
     pub(super) near_end: f32,
     /// Elevation the camera turns around.
     pub(super) pivot: f32,
+    /// Metres the camera climbed over the ground around it.
+    pub(super) lift: f32,
     /// Grids of the near tiles at the frame's tile zoom, by wrapped
     /// `(x, y)`, sorted; empty on flat ground.
     pub(super) grids: Vec<((i32, i32), Arc<Grid>)>,
@@ -96,6 +98,7 @@ impl Relief {
             height,
             near_end,
             pivot,
+            lift: 0.0,
             grids: Vec::new(),
             far_grids: Vec::new(),
         }
@@ -180,6 +183,7 @@ impl Lens {
         };
         let z = tile_zoom(zoom, width);
         let mut cam = Camera::new(&vp, view, width, height, z);
+        cam.raise(relief.lift);
         cam.near_end = relief.near_end;
         let c = geo::ll2tile(center.lon, center.lat, z);
         let mut far_zooms: Vec<u32> = relief
