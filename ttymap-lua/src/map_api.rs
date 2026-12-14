@@ -230,7 +230,7 @@ impl<'a> MapApi<'a> {
             self.frame_center.lat,
             self.frame_zoom,
             self.frame_view3d,
-        )
+        ) * self.lens.as_ref().map_or(1.0, Lens::farther)
     }
 
     /// Columns the widest text drawn so far this frame `rows_in` rows
