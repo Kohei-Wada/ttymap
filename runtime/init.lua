@@ -33,7 +33,7 @@ ttymap.opt.map.zoom_step = 0.2        -- Per-keypress zoom delta (`+` / `-`).
 ttymap.opt.render.style     = "dark"  -- "dark" | "bright"
 ttymap.opt.render.language  = "en"    -- MVT label tag suffix, e.g. "en", "ja", "de"
 ttymap.opt.render.terrain   = true    -- Mountains and valleys in the 3D view (AWS Terrain Tiles); false = flat ground
-ttymap.opt.render.truecolor = nil     -- Draw "#rrggbb" colors in 24 bits; nil → when $COLORTERM is truecolor or 24bit
+ttymap.opt.render.truecolor = nil     -- Draw "#rrggbb" colors in 24 bits; nil → when $COLORTERM is truecolor or 24bit, or $WT_SESSION is set
 
 ------------------------------------------------------------
 -- ttymap.opt.colors — colors over those of the style, by name. None

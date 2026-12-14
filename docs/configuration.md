@@ -140,11 +140,13 @@ A value is a color number from 0 to 255 (xterm-256), or `"#rrggbb"` or
 A `"#rrggbb"` color is drawn as it is (24-bit) when the terminal draws
 24-bit colors, and as the nearest of the colors 16 to 255 when it does
 not. ttymap takes the terminal to draw them when `$COLORTERM` is
-`truecolor` or `24bit`; most terminals that do set it. Say so yourself
-when yours does not, or when ttymap guesses wrong:
+`truecolor` or `24bit` (most terminals that do set it), or when
+`$WT_SESSION` is set (Windows Terminal, which does not set
+`$COLORTERM`). Say so yourself when yours does not, or when ttymap
+guesses wrong:
 
 ```lua
-ttymap.opt.render.truecolor = true  -- or false; nil (the default) asks $COLORTERM
+ttymap.opt.render.truecolor = true  -- or false; nil (the default) asks the environment
 ```
 
 The 3D view's shading (the terrain's colors between its heights, the
