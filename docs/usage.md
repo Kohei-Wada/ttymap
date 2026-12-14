@@ -116,7 +116,7 @@ ttymap ctl screen --json            # text + place names with cell and lon/lat
 | `lua CODE` | Run Lua in the app and print what it returns. Off unless ttymap was started with `--listen-lua`: it runs any code, `ttymap.process` included, for whoever can reach the socket. |
 | `call METHOD [JSON]` | Send any request. |
 
-The moves (`goto`, `view`, `turn`, `pitch`, `zoom`) return once the flight ends and the view has settled, and print the camera then; `--no-wait` returns when the flight ends, `--duration S` sets how long it takes. Moving the map by hand during a flight ends it with `flight interrupted`.
+The moves (`goto`, `view`, `turn`, `pitch`, `zoom`) return once the flight ends and the view has settled, and print the camera then; `--no-wait` returns when the flight ends, `--duration S` sets how long it takes (a `goto` without it takes longer the farther it goes, zooming out on the way). Moving the map by hand during a flight ends it with `flight interrupted`.
 
 ### Protocol
 

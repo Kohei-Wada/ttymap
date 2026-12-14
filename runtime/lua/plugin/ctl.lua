@@ -6,6 +6,7 @@
 --       Omitted fields keep their value. `turn` is degrees clockwise
 --       from the current heading, any amount (360 is a full turn).
 --   goto { lon, lat } or { query }, plus any `camera` field
+--       Without `duration` the flight takes longer the farther it goes.
 --       A query is looked up with Nominatim (the search plugin's
 --       client); the reply's `found` says which place it took.
 
@@ -13,7 +14,6 @@ local anim = require("ttymap.animation")
 local nominatim = require("plugin.search.nominatim")
 
 local CAMERA_DURATION = 1.0
-local GOTO_DURATION = 2.0
 
 local function fly(params, duration, reply, found)
     anim.fly_to({
@@ -42,7 +42,7 @@ end)
 ttymap.api.ctl.handle("goto", function(params, reply)
     params = params or {}
     if params.lon and params.lat then
-        fly(params, GOTO_DURATION, reply)
+        fly(params, nil, reply)
         return
     end
     if type(params.query) ~= "string" or params.query == "" then
@@ -65,6 +65,6 @@ ttymap.api.ctl.handle("goto", function(params, reply)
             return
         end
         params.lon, params.lat = found.lon, found.lat
-        fly(params, GOTO_DURATION, reply, found)
+        fly(params, nil, reply, found)
     end)
 end)
