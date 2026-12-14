@@ -92,7 +92,7 @@ Lowercase names work too; the uppercase one wins when both are set. Use `socks5h
 `ttymap --listen` takes requests on a Unix socket (mode `0600`), and `ttymap ctl` sends them. A script or an AI agent can drive the map this way and read back what is on screen.
 
 ```bash
-ttymap --listen                     # $XDG_RUNTIME_DIR/ttymap.sock (or --listen PATH / TTYMAP_LISTEN=PATH)
+ttymap --listen                     # $TTYMAP_LISTEN, else $XDG_RUNTIME_DIR/ttymap.sock (or --listen PATH)
 
 ttymap ctl goto Tokyo Tower --zoom 15.5 --mode 3d --pitch 60
 ttymap ctl turn 360                 # clockwise; any amount
@@ -101,7 +101,7 @@ ttymap ctl screen --json            # text + place names with cell and lon/lat
 ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 ```
 
-`ttymap ctl` finds the socket the way `--listen` does (`--socket PATH`, then `TTYMAP_LISTEN`, then `$XDG_RUNTIME_DIR/ttymap.sock`). Each command prints one line of JSON on stdout; an error goes to stderr with exit status 1.
+`ttymap ctl` finds the socket the way `--listen` does (`--socket PATH`, then `TTYMAP_LISTEN`, then `$XDG_RUNTIME_DIR/ttymap.sock`). `TTYMAP_LISTEN` only names the socket: ttymap listens only with `--listen`. Each command prints one line of JSON on stdout; an error goes to stderr with exit status 1. `--timeout SECONDS` (default 120) bounds the wait for each reply.
 
 | Command | What it does |
 | --- | --- |
@@ -118,7 +118,19 @@ ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 | `lua CODE` | Run Lua in the app and print what it returns. Off unless ttymap was started with `--listen-lua`: it runs any code, `ttymap.process` included, for whoever can reach the socket. |
 | `call METHOD [JSON]` | Send any request. |
 
-The moves (`goto`, `view`, `turn`, `pitch`, `zoom`) return once the flight ends and the view has settled, and print the camera then; `--no-wait` returns when the flight ends, `--duration S` sets how long it takes. Moving the map by hand during a flight ends it with `flight interrupted`.
+The moves (`goto`, `view`, `turn`, `pitch`, `zoom`) return once the flight ends and the view has settled, and print the camera then; `--no-wait` returns when the flight ends, `--duration S` sets how long it takes (a `goto` without it takes longer the farther it goes, zooming out on the way). Moving the map by hand during a flight ends it with `flight interrupted`.
+
+A tour is a script of moves and captions. `set -e` stops it when you take the map back by hand:
+
+```bash
+#!/bin/sh
+set -e
+for stop in "Tokyo Tower" "Kiyomizu-dera" "Itsukushima Shrine"; do
+    ttymap ctl goto "$stop" --zoom 15 --mode 3d --pitch 60
+    ttymap ctl say "$stop" --for 5
+    sleep 5
+done
+```
 
 ### Protocol
 

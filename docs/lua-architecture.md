@@ -645,31 +645,31 @@ Errors in any `init.lua` are logged + recovered; the host keeps booting.
 
 What each one does, for users: [plugins.md](plugins.md).
 
-23 total. Each plugin is a reference implementation of one shape —
+24 total. Each plugin is a reference implementation of one shape —
 always-on chrome (`attribution`, `scalebar`, `compass`), toggleable
 overlay (`center`, `here`, `ping_simulation`, `terminator`,
 `autospin`), toggleable window (`info`, `aircraft`, `satellite`,
-`wiki`, `travel`, `bookmark`, `plugins`), palette one-shot (`export`, `quake`, `antipode`),
-palette provider (`search`), or quick game (`geo_quiz`).
+`wiki`, `bookmark`, `plugins`), palette one-shot (`export`, `quake`, `antipode`),
+palette provider (`search`), control-socket handler (`ctl`), or quick game (`geo_quiz`).
 
-`runtime/lua/plugin/` holds the twelve needed offline or on every start,
+`runtime/lua/plugin/` holds the thirteen needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
 
 ```
 attribution.lua  bookmark.lua     center.lua         compass.lua
-export.lua       help.lua         here.lua           info.lua
-plugins.lua      scalebar.lua     search/            turn_hint.lua
+ctl.lua          export.lua       help.lua           here.lua
+info.lua         plugins.lua      scalebar.lua       search/
+turn_hint.lua
 ```
 
-`plugins/lua/plugin/` holds the 12 that `ttymap.pack` fetches. They stay
+`plugins/lua/plugin/` holds the 11 that `ttymap.pack` fetches. They stay
 in this repository so that one change can cover the Lua API and the
 plugins using it; `runtime/lua/ttymap/pack/defaults.lua` lists them:
 
 ```
 aircraft/        antipode.lua     autospin.lua       geo_quiz.lua
 geohash/         ping_simulation.lua                 quake.lua
-satellite/       terminator.lua   traceroute.lua     travel/
-wiki/
+satellite/       terminator.lua   traceroute.lua     wiki/
 ```
 
 The toast renderer for `ttymap.notify(...)` lives as a lib at
@@ -679,7 +679,7 @@ naturally belong on a `setup({...})` call. `runtime/init.lua`
 wires it up via `require("ttymap.notify").setup()`.
 
 Directory plugins (`aircraft/`, `geohash/`, `satellite/`, `search/`,
-`travel/`, `wiki/`) use `<plugin>/init.lua` as the entry; sibling files load via
+`wiki/`) use `<plugin>/init.lua` as the entry; sibling files load via
 `require "plugin.<plugin>.<name>"`.
 
 `satellite` is a **single multi-sat tracker** — one palette entry,
@@ -688,11 +688,6 @@ plus whatever the user appends to `satellite/init.lua`'s spec list).
 Per-sat key chars (`i` / `h` …) inside the panel toggle individual
 visibility. TLE fetch (CelesTrak) and SGP4 propagation
 (`ttymap.sgp4`) run per visible sat from inside `on_tick`.
-
-`travel` packages curated multi-country itineraries (Japan + Italy
-out of the box) and choreographs an animated tour through each
-route's stops via `ttymap.director` — a perfect demonstration of
-the Lua-side scriptable-scenes layer (see [Scriptable scenes](#scriptable-scenes)).
 
 ## Shared libraries (`runtime/lua/ttymap/`)
 
@@ -707,14 +702,18 @@ here.
 | `ttymap.geo`            | `.haversine_m` / `.bearing_label` / `.antipode` — great-circle math helpers |
 | `ttymap.window`         | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`  |
 | `ttymap.animation`      | `.fly_to(target, opts?)` — timed camera animation; `target` is shaped like `ttymap.map:camera()` |
-| `ttymap.director`       | `.run(fn, opts?)` / `.fly` / `.wait` / `.tween` — coroutine-based scheduler |
 | `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
 | `ttymap.pack`           | `.setup(list)` — [plugin manager](#plugin-manager-ttymappack) |
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
 
 `ttymap.animation.fly_to{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
 glides the camera there with `ttymap.map:set_camera` over
-`opts.duration` seconds (default 0.5); omitted fields keep their value.
+`opts.duration` seconds; omitted fields keep their value. On the way it
+zooms out and back in, the farther the higher (no higher than zoom 2),
+as Mapbox GL's `flyTo` does, so a long flight crosses continents at a
+low zoom while a short hop barely leaves its zoom. Without
+`opts.duration` the flight takes longer the farther it goes, at least
+0.5 s.
 Heading (the short way round) glides too when the target gives it, and
 in 3D pitch. `turn=` instead turns by that many degrees clockwise, any
 amount (`turn = 360` is a full turn, `-90` a quarter turn left). A
@@ -727,62 +726,11 @@ the value dispatched last frame (Braille cell tolerance). A fresh
 `fly_to` over an in-flight one fires the previous `on_cancel` —
 pre-emption semantics match manual input.
 
-`ttymap.director` builds a procedural-looking async API on top of
-animation + a timer (durations in seconds):
-
-```lua
-local director = require "ttymap.director"
-director.run(function()
-    ttymap.notify("Starting tour")
-    director.fly{ lon = 139.69, lat = 35.69, zoom = 10 }  -- yields until arrival
-    director.wait(2)                          -- yields 2 seconds
-    for _, stop in ipairs(stops) do
-        director.fly{ lon = stop.lon, lat = stop.lat, zoom = stop.zoom }
-        ttymap.notify(stop.note)
-        director.wait(2)
-    end
-end, { on_cancel = function() ... end })
-```
-
-Internally it's a coroutine + a directive enum (`fly` / `wait` /
-`tween`) yielded back to a single `on_tick` driver. Multiple
-`director.run` calls run in parallel — each registers its own
-coroutine. Cancellation propagates from the animation lib's
-`on_cancel` (manual input pre-empts the active `fly`), or from
-explicit `handle:cancel()`. A natural function return ends the
-script without firing `on_cancel`. The travel plugin's pre /
-stop / post tour is one such script — the whole choreography is
-top-to-bottom procedural Lua, no hand-written state machine.
-
-### Scriptable scenes
-
-The animation + director libs are the bit that takes ttymap past "interactive viewer" into "programmable globe". A complete tour script:
-
-```lua
-local director = require "ttymap.director"
-
-director.run(function()
-    ttymap.notify("Starting tour")
-    director.fly{ lon = 139.69, lat = 35.69, zoom = 10 }  -- yields until the camera arrives in Tokyo
-    director.wait(2)                             -- park there for 2 s
-    director.fly{ lon = -74.00, lat = 40.71, zoom = 10 }  -- glide to New York
-    director.wait(2)
-    director.fly{ lon = 2.35, lat = 48.86, zoom = 10 }    -- glide to Paris
-    director.wait(2)
-end, {
-    on_cancel = function() ttymap.notify("Tour cancelled") end,
-})
-```
-
-`director.run` registers a coroutine; `director.fly` / `director.wait` / `director.tween` yield until their condition is met. Multiple `run` calls execute in parallel under one `on_tick` driver. Manual user pan / zoom during a `fly` cancels the script via the animation lib's tolerance check — same hook used to bail a tour cleanly.
-
-The travel plugin's pre / stop-loop / post phases are one such script. ping_simulation's per-ping animations are another:
-
-https://github.com/user-attachments/assets/6e79d18f-e1e6-4275-a76f-2af6b3a296c1
+ping_simulation's per-ping animations use it:
 
 https://github.com/user-attachments/assets/279b82ca-c643-4290-97d2-931e20c9ac0f
 
-(Regenerate locally with `vhs vhs/travel.tape` / `vhs vhs/ping_simulation.tape`.)
+(Regenerate locally with `vhs vhs/ping_simulation.tape`.)
 
 `ttymap.location` resolves "where is the user, in lon/lat" once
 via IP geoip and serves the answer to every plugin that asks.

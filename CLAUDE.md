@@ -204,7 +204,7 @@ runtime/                      bundled Lua libs + init.lua + the 13 shipped plugi
                               (workspace root, shared by ttymap-lua and
                               ttymap-cli's snap path)
 
-plugins/                      the 12 plugins `ttymap.pack` fetches from this
+plugins/                      the 11 plugins `ttymap.pack` fetches from this
                               repository at the running version's tag; a
                               checkout loads them in place
 
