@@ -1,10 +1,11 @@
 # Maintainer: Kohei Wada <https://github.com/Kohei-Wada>
 #
-# Reference PKGBUILD, kept in-tree as the source of truth; the AUR
-# copy lives in aur.archlinux.org/ttymap.git.
+# Kept in-tree as the source of truth; the AUR copy lives in
+# aur.archlinux.org/ttymap.git.
 #
-# On each release: bump pkgver, refresh sha256sums (`updpkgsums`),
-# then push to the AUR repo.
+# Don't bump pkgver or sha256sums by hand: on each release
+# .github/workflows/aur.yml sets them from the tag, pushes this file
+# and a fresh .SRCINFO to the AUR, and commits it back to main.
 
 pkgname=ttymap
 pkgver=0.8.0

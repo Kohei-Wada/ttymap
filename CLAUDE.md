@@ -212,8 +212,9 @@ plugins/                      the 8 plugins `ttymap.pack` fetches from this
                               repository at the running version's tag; a
                               checkout loads them in place
 
-packaging/                    reference PKGBUILD for the AUR (the published
-                              copy lives in aur.archlinux.org/ttymap.git)
+packaging/                    PKGBUILD for the AUR; .github/workflows/aur.yml
+                              publishes it to aur.archlinux.org/ttymap.git
+                              on each release
 ```
 
 The single layering rule: **the engine crate does not depend on
