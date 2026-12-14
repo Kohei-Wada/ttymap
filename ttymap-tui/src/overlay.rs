@@ -2,7 +2,7 @@
 //!
 //! Lua plugins push polylines (and, over a 3D frame, points and
 //! labels) into the sink during their `on_tick`
-//! callbacks; the App drains the sink into the next
+//! callbacks; the App copies the sink into the next
 //! `RenderTask::Draw`. A plugin that pushes overlays every tick would
 //! otherwise trigger a full tile re-render at every paint, up to
 //! ~60 Hz — wasted work since tile data does not change between
@@ -21,7 +21,8 @@
 //! ghosts disappear (the [#259] symptom), and a sink equal to what
 //! was sent (a plugin redrawing still markers) triggers nothing.
 //! The sink holds one frame's pushes: [`OverlayThrottle::frame_sink`]
-//! empties it before the plugins draw.
+//! empties it before the plugins draw, and every redraw until then
+//! sends them, whether the throttle or a camera move asked for it.
 
 use std::time::{Duration, Instant};
 
@@ -29,7 +30,7 @@ use ttymap_engine::map::render::overlay::Overlays;
 
 pub struct OverlayThrottle {
     sink: Overlays,
-    /// What the last drain sent to the engine.
+    /// What the last redraw sent to the engine.
     sent: Overlays,
     last_redraw: Instant,
     interval: Duration,
@@ -53,12 +54,12 @@ impl OverlayThrottle {
         &mut self.sink
     }
 
-    /// Take the sink's overlays to send to the engine, and remember
-    /// them as the last sent.
-    pub fn drain(&mut self) -> Overlays {
-        let overlays = std::mem::take(&mut self.sink);
-        self.sent = overlays.clone();
-        overlays
+    /// The sink's overlays to send to the engine, remembered as the
+    /// last sent. The sink keeps them until the next frame, so every
+    /// redraw before then draws them.
+    pub fn mark_sent(&mut self) -> Overlays {
+        self.sent.clone_from(&self.sink);
+        self.sink.clone()
     }
 
     /// Returns `true` when the sink differs from what was last sent
@@ -122,13 +123,13 @@ mod tests {
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
         throttle.frame_sink().lines.push(poly());
         assert!(throttle.should_redraw(), "non-empty + interval elapsed");
-        throttle.drain();
+        throttle.mark_sent();
 
         // Empty sink (plugin stopped pushing) — still need one
         // redraw to clear what we just sent.
         throttle.frame_sink();
         assert!(throttle.should_redraw(), "first empty tick after overlays");
-        throttle.drain();
+        throttle.mark_sent();
 
         // Subsequent empty ticks must NOT keep firing — that's a
         // wasteful idle-redraw loop.
@@ -146,7 +147,7 @@ mod tests {
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
         throttle.frame_sink().lines.push(poly());
         assert!(throttle.should_redraw());
-        throttle.drain();
+        throttle.mark_sent();
         for _ in 0..3 {
             throttle.frame_sink().lines.push(poly());
             assert!(!throttle.should_redraw(), "the frame already shows them");
@@ -163,7 +164,7 @@ mod tests {
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
         throttle.frame_sink().lines.push(poly());
         assert!(throttle.should_redraw(), "first push always wins");
-        throttle.drain();
+        throttle.mark_sent();
 
         // Pretend we just installed a long interval.
         throttle.interval = Duration::from_secs(60);
