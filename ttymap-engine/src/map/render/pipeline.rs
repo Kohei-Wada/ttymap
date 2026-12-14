@@ -819,6 +819,7 @@ mod tests {
         let tilted = shinjuku(Some(View3d {
             heading: 0.0,
             pitch: 40.0,
+            alt: None,
         }));
         let mark = |text: &str, color| UserMark {
             at: tilted.center,

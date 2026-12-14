@@ -1098,6 +1098,7 @@ fn kept_marks_draw_on_the_flat_map_only() {
     let buf = draw(Some(View3d {
         heading: 0.0,
         pitch: 40.0,
+        alt: None,
     }));
     assert!(
         (0..20).all(|x| (0..10).all(|y| buf[(x, y)].symbol() == " ")),
