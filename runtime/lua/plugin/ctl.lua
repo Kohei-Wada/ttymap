@@ -1,6 +1,7 @@
--- ctl — camera moves for the control socket (`ttymap --listen`,
--- `ttymap ctl ...`). Each handler flies with `ttymap.animation` and
--- replies once the flight ends, with the camera it reached.
+-- ctl — camera moves and captions for the control socket
+-- (`ttymap --listen`, `ttymap ctl ...`). The camera handlers fly with
+-- `ttymap.animation` and reply once the flight ends, with the camera
+-- it reached.
 --
 --   camera { lon, lat, zoom, heading, turn, pitch, mode, duration }
 --       Omitted fields keep their value. `turn` is degrees clockwise
@@ -9,8 +10,13 @@
 --       Without `duration` the flight takes longer the farther it goes.
 --       A query is looked up with Nominatim (the search plugin's
 --       client); the reply's `found` says which place it took.
+--   say { text, seconds }
+--       Show `text` as the caption (`ttymap.caption`), replacing the
+--       one before, for `seconds` or until the next; no or empty text
+--       clears it. Replies at once.
 
 local anim = require("ttymap.animation")
+local caption = require("ttymap.caption")
 local nominatim = require("plugin.search.nominatim")
 
 local CAMERA_DURATION = 1.0
@@ -67,4 +73,18 @@ ttymap.api.ctl.handle("goto", function(params, reply)
         params.lon, params.lat = found.lon, found.lat
         fly(params, nil, reply, found)
     end)
+end)
+
+ttymap.api.ctl.handle("say", function(params, reply)
+    params = params or {}
+    if params.text ~= nil and type(params.text) ~= "string" then
+        reply(nil, "say: text must be a string")
+        return
+    end
+    if params.seconds ~= nil and (type(params.seconds) ~= "number" or params.seconds <= 0) then
+        reply(nil, "say: seconds must be a positive number")
+        return
+    end
+    caption.show(params.text, params.seconds)
+    reply({ text = params.text or "", seconds = params.seconds })
 end)

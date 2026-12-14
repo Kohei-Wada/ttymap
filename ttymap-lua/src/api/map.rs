@@ -396,6 +396,7 @@ fn anchor_from_str(s: &str) -> Anchor {
         "top-right" | "topright" => Anchor::TopRight,
         "bottom-left" | "bottomleft" => Anchor::BottomLeft,
         "bottom-right" | "bottomright" => Anchor::BottomRight,
+        "bottom" => Anchor::Bottom,
         _ => Anchor::TopLeft,
     }
 }
@@ -476,8 +477,9 @@ fn opts_alt(opts: Option<&mlua::Table>) -> mlua::Result<Option<f32>> {
 }
 
 // `map:text_anchored(anchor, rows_in, text, color?, opts?)` — paints `text`
-// at one of the four screen-space corners. Anchor is a hyphenated
-// keyword ("top-left" / "top-right" / "bottom-left" / "bottom-right");
+// at one of the four screen-space corners, or centred at the bottom.
+// Anchor is a hyphenated keyword ("top-left" / "top-right" /
+// "bottom-left" / "bottom-right") or "bottom";
 // `rows_in` offsets toward the interior. `opts.front = true` paints it
 // after all windows.
 fn text_anchored(
@@ -907,6 +909,31 @@ mod tests {
         assert_eq!(api.into_front().len(), 1);
         let drawn: Vec<&str> = (0..4).map(|y| buf[(0, y)].symbol()).collect();
         assert_eq!(drawn, ["a", "b", "c", " "]);
+    }
+
+    #[test]
+    fn text_anchored_bottom_centres_by_display_width() {
+        let (mut buf, area, frame, theme) = fixture(40, 10);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let lua = Lua::new();
+        let cell = std::cell::RefCell::new(&mut api);
+        lua.scope(|scope| {
+            let map_table = make_map_table(&lua, scope, &cell)?;
+            lua.globals().set("map", map_table)?;
+            lua.load(
+                r#"
+                map:text_anchored("bottom", 0, "abcd")
+                map:text_anchored("bottom", 1, "伊勢神宮")
+                assert(map:anchored_width("bottom", 1) == 8)
+                "#,
+            )
+            .exec()
+        })
+        .expect("scope");
+        assert_eq!(buf[(18, 9)].symbol(), "a");
+        assert_eq!(buf[(16, 8)].symbol(), "伊");
+        assert_eq!(buf[(15, 8)].symbol(), " ");
     }
 
     /// `map:show_ui()` reflects the host's active chrome visibility,

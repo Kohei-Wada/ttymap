@@ -326,8 +326,7 @@ impl LuaCardComponent {
         // 2h ago" lands as a 2-line ListItem.
         //
         // Each input line is run through `wrap_styled_line` first
-        // so long content (travel-plugin route summaries, wiki
-        // article titles, …) wraps at the inner width instead of
+        // so long content (wiki article titles, …) wraps at the inner width instead of
         // truncating at the right edge. ratatui's `List` natively
         // supports multi-line items, so a single Lua-side line that
         // wraps to two display rows just makes the ListItem two
