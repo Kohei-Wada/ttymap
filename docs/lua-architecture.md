@@ -446,13 +446,31 @@ is requested; the per-frame `map:camera()` is the camera the frame on
 screen was drawn from, which lags while frames are in flight. Read the
 first to base a move on the camera as it is, and draw with the second.
 
-`ttymap.map:set_camera{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
-changes any of these in one dispatch; omitted fields keep their value,
-and an unknown field or a non-number is an error. Center and zoom apply
+`ttymap.map:set_camera{ lon=, lat=, zoom=, heading=, pitch=, mode=,
+alt=, distance= }` changes any of these in one dispatch; omitted fields
+keep their value, and an unknown field or a non-number is an error. Center and zoom apply
 at once (zoom is clamped to the map's range). Heading applies at once
 too, on the flat map as in 3D; pitch only in 3D (clamped to `10..78`),
 and the flat map ignores it. A `mode` change eases in or out of 3D like
-the `3` key, toward the given heading and pitch. To animate, use
+the `3` key, toward the given heading and pitch.
+
+Two more fields place the 3D camera off the ground, for a camera that
+chases or rides something in the air; the flat map ignores them:
+
+- `alt`: metres above the sea of the point the camera circles, instead
+  of the ground at the center; `alt = false` goes back to the ground,
+  and leaving 3D does too. It needs terrain on: without it the camera
+  circles the ground.
+- `distance`: metres from the camera to the point it circles. It sets
+  the zoom, up to zoom 22 (about 15 m at 200 columns) even past
+  `ttymap.opt.map.max_zoom`; a zoom key then comes back within the
+  map's range. It counts as a zoom for who drives the camera.
+
+The camera still climbs to keep over the ground around it and to see
+that point over a ridge, so it may stand higher than `alt` and
+`distance` put it. `camera()` does not report them.
+
+To animate, use
 `ttymap.map:fly` (or `ttymap.animation.fly_to`, the same thing).
 
 ### Who drives the camera
@@ -480,8 +498,8 @@ drives (`driver`), and `wait` waits while a flight or follower does.
 
 `ttymap.map:follow({ on_cancel = fn }) -> follower` is for a camera that
 follows something, set each tick: `follower:set{ lon=, lat=, zoom=,
-heading=, pitch=, mode= }` moves the camera at once, as `set_camera`
-does, and takes those axes. Once it is cancelled, `on_cancel` runs and
+heading=, pitch=, mode=, alt=, distance= }` moves the camera at once, as
+`set_camera` does, and takes those axes. Once it is cancelled, `on_cancel` runs and
 `set` does nothing, so a plugin that keeps calling it does not fight the
 user. `follower:stop()` lets go without `on_cancel`; `follower:active()`
 is false after either. Smoothing is the plugin's: it knows how its

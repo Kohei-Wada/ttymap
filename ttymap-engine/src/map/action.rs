@@ -91,6 +91,12 @@ pub struct CameraChange {
     pub pitch: Option<f64>,
     /// `Some(true)` enters 3D, `Some(false)` leaves it; both ease.
     pub view3d: Option<bool>,
+    /// Metres above the sea of the point the 3D camera circles;
+    /// `Some(None)` goes back to the ground at the center. 3D only.
+    pub alt: Option<Option<f64>>,
+    /// Metres from the 3D camera to the point it circles: sets the zoom,
+    /// past the map's zoom range up to [`super::camera::MAX_DISTANCE_ZOOM`]. 3D only.
+    pub distance: Option<f64>,
 }
 
 impl MapAction {
