@@ -787,6 +787,40 @@ mod tests {
     }
 
     #[test]
+    fn kept_marks_cross_to_the_engine_once_per_change() {
+        use ttymap_engine::map::render::objects::ObjectOp;
+
+        let plugin = r#"local set
+        local frames = 0
+        ttymap.api.frame.on_tick(function()
+            frames = frames + 1
+            if not set then
+                set = ttymap.map:add_marks{ { lon = 1, lat = 2, glyph = "x" } }
+            elseif frames == 3 then
+                set:set{ { lon = 3, lat = 4, glyph = "y" }, { lon = 5, lat = 6, glyph = "z" } }
+            end
+        end)"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with(plugin, engine);
+        app.overlay = OverlayThrottle::new(std::time::Duration::ZERO);
+        let mut terminal = terminal();
+        let mut sent = Vec::new();
+        for _ in 0..6 {
+            app.paint(&mut terminal).unwrap();
+            for c in commands.try_iter() {
+                if let EngineCommand::Draw { objects, .. } = c {
+                    sent.extend(objects.into_iter().map(|op| match op {
+                        ObjectOp::Marks { marks, .. } => marks.len(),
+                        op => panic!("{op:?}"),
+                    }));
+                }
+            }
+        }
+        assert_eq!(sent, [1, 2], "the set, then its replacement, once each");
+    }
+
+    #[test]
     fn engine_error_notify_formats_with_error_level() {
         let Event::Notify { message, level } = engine_error_notify("tile fetch failed".into());
         assert_eq!(message, "Engine error: tile fetch failed");

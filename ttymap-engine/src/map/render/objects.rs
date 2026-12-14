@@ -1,6 +1,7 @@
 //! Objects Lua placed in the world once, kept by the engine and drawn
-//! in every 3D frame until removed. The App sends only what changed,
-//! as [`ObjectOp`]s inside `RenderTask::Draw`.
+//! in every 3D frame until removed: models, and sets of points and
+//! labels. The App sends only what changed, as [`ObjectOp`]s inside
+//! `RenderTask::Draw`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -8,6 +9,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::geo::LonLat;
+use crate::map::render::overlay::UserMark;
 
 /// Where an object stands and which way it faces.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -49,6 +51,11 @@ pub enum ObjectOp {
         id: u32,
         pose: Pose,
     },
+    /// Add a set of marks, or replace the one with this id.
+    Marks {
+        id: u32,
+        marks: Arc<[UserMark]>,
+    },
     Remove {
         id: u32,
     },
@@ -58,13 +65,17 @@ pub enum ObjectOp {
 #[derive(Debug, Default)]
 pub struct Objects {
     models: BTreeMap<u32, Model>,
+    marks: BTreeMap<u32, Arc<[UserMark]>>,
 }
 
 impl Objects {
     pub fn apply(&mut self, ops: Vec<ObjectOp>) {
         for op in ops {
             match op {
-                ObjectOp::Clear => self.models.clear(),
+                ObjectOp::Clear => {
+                    self.models.clear();
+                    self.marks.clear();
+                }
                 ObjectOp::Put { id, model } => {
                     self.models.insert(id, model);
                 }
@@ -73,8 +84,12 @@ impl Objects {
                         m.pose = pose;
                     }
                 }
+                ObjectOp::Marks { id, marks } => {
+                    self.marks.insert(id, marks);
+                }
                 ObjectOp::Remove { id } => {
                     self.models.remove(&id);
+                    self.marks.remove(&id);
                 }
             }
         }
@@ -82,6 +97,11 @@ impl Objects {
 
     pub fn models(&self) -> impl ExactSizeIterator<Item = &Model> {
         self.models.values()
+    }
+
+    /// Every kept mark, set by set in the order they were added.
+    pub fn marks(&self) -> impl Iterator<Item = &UserMark> {
+        self.marks.values().flat_map(|m| m.iter())
     }
 }
 
@@ -138,5 +158,55 @@ mod tests {
 
         objects.apply(vec![ObjectOp::Clear]);
         assert_eq!(objects.models().len(), 0);
+    }
+
+    fn marks(texts: &[&str]) -> Arc<[UserMark]> {
+        texts
+            .iter()
+            .map(|t| UserMark {
+                at: LonLat { lon: 0.0, lat: 0.0 },
+                alt: 0.0,
+                text: (*t).to_string(),
+                color: 1,
+                skip: 0,
+            })
+            .collect()
+    }
+
+    fn texts(objects: &Objects) -> Vec<&str> {
+        objects.marks().map(|m| m.text.as_str()).collect()
+    }
+
+    #[test]
+    fn mark_sets_add_replace_remove_and_clear() {
+        let mut objects = Objects::default();
+        objects.apply(vec![
+            ObjectOp::Marks {
+                id: 1,
+                marks: marks(&["a", "b"]),
+            },
+            ObjectOp::Put {
+                id: 2,
+                model: model(1.0),
+            },
+            ObjectOp::Marks {
+                id: 3,
+                marks: marks(&["c"]),
+            },
+        ]);
+        assert_eq!(texts(&objects), ["a", "b", "c"]);
+
+        objects.apply(vec![ObjectOp::Marks {
+            id: 1,
+            marks: marks(&["d"]),
+        }]);
+        assert_eq!(texts(&objects), ["d", "c"], "a set is replaced whole");
+
+        objects.apply(vec![ObjectOp::Remove { id: 3 }]);
+        assert_eq!(texts(&objects), ["d"]);
+        assert_eq!(objects.models().len(), 1);
+
+        objects.apply(vec![ObjectOp::Clear]);
+        assert_eq!(texts(&objects), [] as [&str; 0]);
     }
 }

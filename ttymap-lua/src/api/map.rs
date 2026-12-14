@@ -51,6 +51,7 @@ use ttymap_engine::geo::LonLat;
 use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::camera::engine_pitch;
 use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
+use ttymap_engine::map::render::overlay::UserMark;
 use ttymap_engine::map::{CameraChange, Ended, FlyTo, MapAction, View3d};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
@@ -87,16 +88,20 @@ impl HostMap {
     }
 }
 
-/// Charge the plugin running now, or else the caller, one model sent
-/// as `op`.
-fn charge_model(plugins: &PluginStats, lua: &Lua, op: &ObjectOp) {
+/// Charge the plugin running now, or else the caller, what `op` sends.
+fn charge_object(plugins: &PluginStats, lua: &Lua, op: &ObjectOp) {
     let plugin = plugins
         .current()
         .unwrap_or_else(|| plugins.caller(lua, None));
+    let (models, marks) = match op {
+        ObjectOp::Marks { marks, .. } => (0, u32::try_from(marks.len()).unwrap_or(u32::MAX)),
+        _ => (1, 0),
+    };
     plugins.drew(
         plugin,
         Drawn {
-            models: 1,
+            models,
+            marks,
             bytes: u32::try_from(encoded_len(op)).unwrap_or(u32::MAX),
             ..Drawn::default()
         },
@@ -431,7 +436,7 @@ impl UserData for HostMap {
                 model.scale,
                 model.color,
             );
-            charge_model(
+            charge_object(
                 &this.plugins,
                 lua,
                 &ObjectOp::Put {
@@ -445,6 +450,20 @@ impl UserData for HostMap {
                 },
             );
             lua.create_userdata(ModelHandle {
+                id,
+                objects: this.objects.clone(),
+                plugins: this.plugins.clone(),
+            })
+        });
+
+        // `ttymap.map:add_marks{ { lon =, lat =, glyph =, label = }, ... }`
+        // -> handle — points and labels drawn in every frame, flat or
+        // 3D, until `handle:remove()`; `handle:set{...}` replaces them.
+        methods.add_method("add_marks", |lua, this, t: Table| {
+            let (marks, colors) = new_marks("add_marks", &t)?;
+            let id = this.objects.borrow_mut().add_marks(marks.clone(), colors);
+            charge_object(&this.plugins, lua, &ObjectOp::Marks { id, marks });
+            lua.create_userdata(MarksHandle {
                 id,
                 objects: this.objects.clone(),
                 plugins: this.plugins.clone(),
@@ -573,7 +592,7 @@ fn new_model(t: &Table) -> mlua::Result<NewModel> {
                     return Err(mlua::Error::runtime("add_model: scale must be positive"));
                 }
             }
-            "color" => color = object_color(&value)?,
+            "color" => color = object_color(WHAT, &value, &dark_theme())?,
             _ => {
                 return Err(mlua::Error::runtime(format!(
                     "add_model: unknown field {key:?} (segments, scale, color, {POSE_FIELDS})"
@@ -619,24 +638,150 @@ fn model_segments(value: &mlua::Value) -> mlua::Result<Arc<[[f32; 6]]>> {
     Ok(out.into())
 }
 
-/// An xterm-256 index, or a name `point` and `polyline` take.
-fn object_color(value: &mlua::Value) -> mlua::Result<ObjectColor> {
+fn dark_theme() -> ttymap_tui::theme::UiTheme {
+    ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK)
+}
+
+/// An xterm-256 index, or a name `point` and `polyline` take; `dark`
+/// tells the names.
+fn object_color(
+    what: &str,
+    value: &mlua::Value,
+    dark: &ttymap_tui::theme::UiTheme,
+) -> mlua::Result<ObjectColor> {
     match value {
         mlua::Value::Integer(n) => Ok(ObjectColor::Index((*n).clamp(0, 255) as u8)),
         mlua::Value::String(s) => {
-            let name = s.to_str()?.to_string();
-            let dark = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
-            if crate::map_api::named_xterm(&dark, &name).is_some() {
-                Ok(ObjectColor::Name(name))
+            let name = s.to_str()?;
+            if crate::map_api::named_xterm(dark, &name).is_some() {
+                Ok(ObjectColor::Name(name.as_ref().into()))
             } else {
                 crate::bridge::card_parse::warn_unknown_color(&name);
                 Ok(ObjectColor::Name("accent".into()))
             }
         }
         other => Err(mlua::Error::runtime(format!(
-            "add_model: color must be a name or an xterm-256 index, got {}",
+            "{what}: color must be a name or an xterm-256 index, got {}",
             other.type_name()
         ))),
+    }
+}
+
+// ── marks (`ttymap.map:add_marks`) ───────────────────────────────────
+
+/// `{ { lon =, lat =, glyph =, label =, color =, alt = }, ... }`: a mark
+/// for each glyph, then each label beside it, colors left 0 and given
+/// apart.
+fn new_marks(what: &str, t: &Table) -> mlua::Result<(Arc<[UserMark]>, Vec<ObjectColor>)> {
+    let dark = dark_theme();
+    let mut names: Vec<(mlua::String, ObjectColor)> = Vec::new();
+    let mut marks = Vec::with_capacity(t.raw_len());
+    let mut colors = Vec::with_capacity(t.raw_len());
+    for (n, item) in t.sequence_values::<mlua::Value>().enumerate() {
+        let n = n + 1;
+        let mlua::Value::Table(item) = item? else {
+            return Err(mlua::Error::runtime(format!(
+                "{what}: mark {n} is not a table"
+            )));
+        };
+        let (mut lon, mut lat, mut alt) = (None, None, 0.0);
+        let (mut glyph, mut label) = (None, None);
+        let mut color = ObjectColor::Name("accent".into());
+        for pair in item.pairs::<mlua::String, mlua::Value>() {
+            let (key, value) = pair?;
+            let text = |value: &mlua::Value| match value {
+                mlua::Value::String(s) => Ok(s.to_str()?.to_string()),
+                other => Err(mlua::Error::runtime(format!(
+                    "{what}: mark {n} {} must be a string, got {}",
+                    key.to_string_lossy(),
+                    other.type_name()
+                ))),
+            };
+            match &*key.as_bytes() {
+                b"lon" => lon = Some(finite(what, &format!("mark {n} lon"), &value)?),
+                b"lat" => lat = Some(finite(what, &format!("mark {n} lat"), &value)?),
+                b"alt" => alt = finite(what, &format!("mark {n} alt"), &value)? as f32,
+                b"glyph" => glyph = Some(text(&value)?.chars().next().unwrap_or(' ')),
+                b"label" => label = Some(text(&value)?),
+                b"color" => {
+                    color = match &value {
+                        mlua::Value::String(s) => {
+                            match names.iter().find(|(k, _)| k.as_bytes() == s.as_bytes()) {
+                                Some((_, c)) => c.clone(),
+                                None => {
+                                    let c = object_color(what, &value, &dark)?;
+                                    names.push((s.clone(), c.clone()));
+                                    c
+                                }
+                            }
+                        }
+                        _ => object_color(what, &value, &dark)?,
+                    }
+                }
+                _ => {
+                    return Err(mlua::Error::runtime(format!(
+                        "{what}: unknown field {:?} in mark {n} (lon, lat, glyph, label, color, alt)",
+                        key.to_string_lossy()
+                    )));
+                }
+            }
+        }
+        let (Some(lon), Some(lat)) = (lon, lat) else {
+            return Err(mlua::Error::runtime(format!(
+                "{what}: mark {n} needs lon and lat"
+            )));
+        };
+        if glyph.is_none() && label.is_none() {
+            return Err(mlua::Error::runtime(format!(
+                "{what}: mark {n} needs a glyph or a label"
+            )));
+        }
+        let at = LonLat { lon, lat };
+        let texts = glyph
+            .map(|g| (g.to_string(), 0))
+            .into_iter()
+            .chain(label.map(|l| (l, 1)));
+        for (text, skip) in texts {
+            marks.push(UserMark {
+                at,
+                alt,
+                text,
+                color: 0,
+                skip,
+            });
+            colors.push(color.clone());
+        }
+    }
+    Ok((marks.into(), colors))
+}
+
+/// What `ttymap.map:add_marks` returns.
+struct MarksHandle {
+    id: u32,
+    objects: Rc<RefCell<Objects>>,
+    plugins: Rc<PluginStats>,
+}
+
+impl UserData for MarksHandle {
+    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+        // `handle:set{ { lon =, lat =, ... }, ... }` — the marks drawn
+        // from now on. Nothing once removed.
+        methods.add_method("set", |lua, this, t: Table| {
+            let (marks, colors) = new_marks("set", &t)?;
+            if this
+                .objects
+                .borrow_mut()
+                .set_marks(this.id, marks.clone(), colors)
+            {
+                charge_object(&this.plugins, lua, &ObjectOp::Marks { id: this.id, marks });
+            }
+            Ok(())
+        });
+
+        methods.add_method("remove", |_, this, ()| {
+            this.objects.borrow_mut().remove(this.id);
+            Ok(())
+        });
     }
 }
 
@@ -664,7 +809,7 @@ impl UserData for ModelHandle {
                 }
             }
             this.objects.borrow_mut().set_pose(this.id, pose);
-            charge_model(&this.plugins, lua, &ObjectOp::Pose { id: this.id, pose });
+            charge_object(&this.plugins, lua, &ObjectOp::Pose { id: this.id, pose });
             Ok(())
         });
 

@@ -479,6 +479,16 @@ mod tests {
                 },
             },
             ObjectOp::Pose { id: 7, pose },
+            ObjectOp::Marks {
+                id: 8,
+                marks: std::sync::Arc::from([UserMark {
+                    at: pose.at,
+                    alt: 3000.0,
+                    text: "↗".into(),
+                    color: 11,
+                    skip: 0,
+                }]),
+            },
             ObjectOp::Remove { id: 7 },
         ];
         let cmd = EngineCommand::Draw {
