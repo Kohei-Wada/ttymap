@@ -20,6 +20,7 @@ pub mod handle;
 pub mod host;
 pub mod init_lua;
 pub mod map_api;
+pub mod objects;
 pub mod registrar;
 pub mod runtimepath;
 pub mod tick;

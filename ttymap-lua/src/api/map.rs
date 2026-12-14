@@ -35,6 +35,7 @@
 //! etc.) return xterm indices for round-tripping.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use mlua::{Lua, Scope, Table, UserData};
@@ -42,12 +43,13 @@ use mlua::{Lua, Scope, Table, UserData};
 use crate::MapApi;
 use crate::host::ViewMirror;
 use crate::map_api::Anchor;
+use crate::objects::{ObjectColor, Objects};
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::camera::engine_pitch;
+use ttymap_engine::map::render::objects::Pose;
 use ttymap_engine::map::{CameraChange, MapAction, View3d};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
-use ttymap_tui::theme::StyleKind;
 
 // ── ttymap.map (persistent userdata) ────────────────────────────────
 
@@ -58,11 +60,16 @@ pub(super) struct HostMap {
     /// them identically to a keymap-driven dispatch.
     ops: OpsBuffer,
     view: Arc<Mutex<ViewMirror>>,
+    objects: Rc<RefCell<Objects>>,
 }
 
 impl HostMap {
-    pub(super) fn new(ops: OpsBuffer, view: Arc<Mutex<ViewMirror>>) -> Self {
-        Self { ops, view }
+    pub(super) fn new(
+        ops: OpsBuffer,
+        view: Arc<Mutex<ViewMirror>>,
+        objects: Rc<RefCell<Objects>>,
+    ) -> Self {
+        Self { ops, view, objects }
     }
 }
 
@@ -191,6 +198,21 @@ impl UserData for HostMap {
             Ok(())
         });
 
+        // `ttymap.map:add_model{ segments =, lon =, lat =, ... }` -> handle
+        // — a wireframe the 3D view draws in every frame until
+        // `handle:remove()`; `handle:set{...}` moves it.
+        methods.add_method("add_model", |lua, this, t: Table| {
+            let model = new_model(&t)?;
+            let id =
+                this.objects
+                    .borrow_mut()
+                    .add(model.pose, model.segments, model.scale, model.color);
+            lua.create_userdata(ModelHandle {
+                id,
+                objects: this.objects.clone(),
+            })
+        });
+
         // `ttymap.map:set_labels_visible(b)` — show / hide every
         // tile-rendered text label (place names, road names …).
         // Geometry features (roads, water, fills) keep rendering.
@@ -224,6 +246,192 @@ impl UserData for HostMap {
                 Ok(())
             },
         );
+    }
+}
+
+// ── models (`ttymap.map:add_model`) ──────────────────────────────────
+
+const POSE_FIELDS: &str = "lon, lat, alt, sea, heading, pitch, roll";
+
+struct NewModel {
+    pose: Pose,
+    segments: Arc<[[f32; 6]]>,
+    scale: f32,
+    color: ObjectColor,
+}
+
+fn finite(what: &str, key: &str, value: &mlua::Value) -> mlua::Result<f64> {
+    let n = match value {
+        mlua::Value::Integer(i) => *i as f64,
+        mlua::Value::Number(n) => *n,
+        other => {
+            return Err(mlua::Error::runtime(format!(
+                "{what}: {key} must be a number, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    if n.is_finite() {
+        Ok(n)
+    } else {
+        Err(mlua::Error::runtime(format!(
+            "{what}: {key} must be finite"
+        )))
+    }
+}
+
+/// Set one pose field; false when `key` is not one.
+fn pose_field(pose: &mut Pose, what: &str, key: &str, value: &mlua::Value) -> mlua::Result<bool> {
+    let number = || finite(what, key, value);
+    match key {
+        "lon" => pose.at.lon = number()?,
+        "lat" => pose.at.lat = number()?,
+        "alt" => pose.alt = number()? as f32,
+        "heading" => pose.heading = number()? as f32,
+        "pitch" => pose.pitch = number()? as f32,
+        "roll" => pose.roll = number()? as f32,
+        "sea" => {
+            pose.sea = match value {
+                mlua::Value::Boolean(b) => *b,
+                other => {
+                    return Err(mlua::Error::runtime(format!(
+                        "{what}: sea must be a boolean, got {}",
+                        other.type_name()
+                    )));
+                }
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn new_model(t: &Table) -> mlua::Result<NewModel> {
+    const WHAT: &str = "add_model";
+    let mut pose = Pose {
+        at: LonLat { lon: 0.0, lat: 0.0 },
+        alt: 0.0,
+        sea: false,
+        heading: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+    };
+    let (mut lon, mut lat) = (false, false);
+    let mut segments = None;
+    let mut scale = 1.0;
+    let mut color = ObjectColor::Name("accent".into());
+    for pair in t.pairs::<String, mlua::Value>() {
+        let (key, value) = pair?;
+        lon |= key == "lon";
+        lat |= key == "lat";
+        if pose_field(&mut pose, WHAT, &key, &value)? {
+            continue;
+        }
+        match key.as_str() {
+            "segments" => segments = Some(model_segments(&value)?),
+            "scale" => {
+                scale = finite(WHAT, &key, &value)? as f32;
+                if scale <= 0.0 {
+                    return Err(mlua::Error::runtime("add_model: scale must be positive"));
+                }
+            }
+            "color" => color = object_color(&value)?,
+            _ => {
+                return Err(mlua::Error::runtime(format!(
+                    "add_model: unknown field {key:?} (segments, scale, color, {POSE_FIELDS})"
+                )));
+            }
+        }
+    }
+    if !(lon && lat) {
+        return Err(mlua::Error::runtime("add_model: lon and lat are required"));
+    }
+    let segments =
+        segments.ok_or_else(|| mlua::Error::runtime("add_model: segments are required"))?;
+    Ok(NewModel {
+        pose,
+        segments,
+        scale,
+        color,
+    })
+}
+
+/// `{ {x1, y1, z1, x2, y2, z2}, ... }`.
+fn model_segments(value: &mlua::Value) -> mlua::Result<Arc<[[f32; 6]]>> {
+    let mlua::Value::Table(t) = value else {
+        return Err(mlua::Error::runtime(
+            "add_model: segments must be a list of {x1, y1, z1, x2, y2, z2}",
+        ));
+    };
+    let mut out = Vec::with_capacity(t.raw_len());
+    for (n, s) in t.sequence_values::<mlua::Table>().enumerate() {
+        let s = s.map_err(|_| {
+            mlua::Error::runtime(format!("add_model: segment {} is not a table", n + 1))
+        })?;
+        let mut v = [0.0f32; 6];
+        for (k, slot) in v.iter_mut().enumerate() {
+            *slot = finite(
+                "add_model",
+                &format!("segment {} value {}", n + 1, k + 1),
+                &s.raw_get(k + 1)?,
+            )? as f32;
+        }
+        out.push(v);
+    }
+    Ok(out.into())
+}
+
+/// An xterm-256 index, or a name `point` and `polyline` take.
+fn object_color(value: &mlua::Value) -> mlua::Result<ObjectColor> {
+    match value {
+        mlua::Value::Integer(n) => Ok(ObjectColor::Index((*n).clamp(0, 255) as u8)),
+        mlua::Value::String(s) => {
+            let name = s.to_str()?.to_string();
+            let dark = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
+            if crate::map_api::named_xterm(&dark, &name).is_some() {
+                Ok(ObjectColor::Name(name))
+            } else {
+                crate::bridge::card_parse::warn_unknown_color(&name);
+                Ok(ObjectColor::Name("accent".into()))
+            }
+        }
+        other => Err(mlua::Error::runtime(format!(
+            "add_model: color must be a name or an xterm-256 index, got {}",
+            other.type_name()
+        ))),
+    }
+}
+
+/// What `ttymap.map:add_model` returns.
+struct ModelHandle {
+    id: u32,
+    objects: Rc<RefCell<Objects>>,
+}
+
+impl UserData for ModelHandle {
+    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+        // `handle:set{ lon =, lat =, alt =, sea =, heading =, pitch =, roll = }`
+        // — omitted fields keep their value. Nothing once removed.
+        methods.add_method("set", |_, this, t: Table| {
+            let Some(mut pose) = this.objects.borrow().pose(this.id) else {
+                return Ok(());
+            };
+            for pair in t.pairs::<String, mlua::Value>() {
+                let (key, value) = pair?;
+                if !pose_field(&mut pose, "set", &key, &value)? {
+                    return Err(mlua::Error::runtime(format!(
+                        "set: unknown field {key:?} ({POSE_FIELDS})"
+                    )));
+                }
+            }
+            this.objects.borrow_mut().set_pose(this.id, pose);
+            Ok(())
+        });
+
+        methods.add_method("remove", |_, this, ()| {
+            this.objects.borrow_mut().remove(this.id);
+            Ok(())
+        });
     }
 }
 
@@ -428,10 +636,7 @@ fn resolve_keyword(p: &MapApi<'_>, keyword: &mlua::String) -> u8 {
     let Ok(name) = keyword.to_str() else {
         return p.accent_color_xterm();
     };
-    if let Some(kind) = StyleKind::from_name(&name) {
-        return p.style_color_xterm(kind);
-    }
-    p.palette_color_xterm(&name).unwrap_or_else(|| {
+    p.named_color_xterm(&name).unwrap_or_else(|| {
         crate::bridge::card_parse::warn_unknown_color(&name);
         p.accent_color_xterm()
     })

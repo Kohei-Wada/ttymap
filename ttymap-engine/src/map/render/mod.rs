@@ -6,6 +6,7 @@ pub mod earcut_worker;
 pub mod frame;
 mod geom;
 pub mod label;
+pub mod objects;
 pub mod overlay;
 pub mod panic_silence;
 pub mod pipeline;

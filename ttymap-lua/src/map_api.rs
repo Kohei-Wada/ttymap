@@ -298,24 +298,15 @@ impl<'a> MapApi<'a> {
         color_to_xterm(self.theme.fg)
     }
 
-    /// The foreground of a style keyword as drawn on the map. Accent
-    /// stays the palette accent even in themes whose window text is
-    /// quiet, so markers keep their colour.
+    /// The foreground of a style keyword as drawn on the map.
     pub fn style_color_xterm(&self, kind: StyleKind) -> u8 {
-        match kind {
-            StyleKind::Accent => self.accent_color_xterm(),
-            StyleKind::Road => self.road_color_xterm(),
-            StyleKind::Muted | StyleKind::MutedFg => self.muted_color_xterm(),
-            other => other
-                .resolve(self.theme)
-                .fg
-                .map_or_else(|| self.body_color_xterm(), color_to_xterm),
-        }
+        style_xterm(self.theme, kind)
     }
 
-    /// The color a `ttymap.opt.colors` name sets in the active palette.
-    pub fn palette_color_xterm(&self, name: &str) -> Option<u8> {
-        ColorOverrides::get(&self.theme.palette, name)
+    /// The color a style keyword or `ttymap.opt.colors` name stands for
+    /// in the active theme.
+    pub fn named_color_xterm(&self, name: &str) -> Option<u8> {
+        named_xterm(self.theme, name)
     }
 
     // ── Drawing primitives ──────────────────────────────────────────
@@ -563,6 +554,30 @@ fn draw_anchored(
 /// theme is authored against an indexed palette, so the non-Indexed
 /// arm is unreachable in practice — `7` (light grey) is the
 /// defensive fallback if a future theme ever surfaces an RGB colour.
+/// The foreground of a style keyword as drawn on the map. Accent
+/// stays the palette accent even in themes whose window text is
+/// quiet, so markers keep their colour.
+fn style_xterm(theme: &UiTheme, kind: StyleKind) -> u8 {
+    match kind {
+        StyleKind::Accent => color_to_xterm(theme.accent),
+        StyleKind::Road => theme.palette.road_motorway,
+        StyleKind::Muted | StyleKind::MutedFg => color_to_xterm(theme.muted_color),
+        other => other
+            .resolve(theme)
+            .fg
+            .map_or_else(|| color_to_xterm(theme.fg), color_to_xterm),
+    }
+}
+
+/// The color a style keyword, else a `ttymap.opt.colors` name, stands
+/// for in `theme`.
+pub(crate) fn named_xterm(theme: &UiTheme, name: &str) -> Option<u8> {
+    match StyleKind::from_name(name) {
+        Some(kind) => Some(style_xterm(theme, kind)),
+        None => ColorOverrides::get(&theme.palette, name),
+    }
+}
+
 fn color_to_xterm(color: Color) -> u8 {
     match color {
         Color::Indexed(i) => i,

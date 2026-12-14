@@ -290,9 +290,10 @@ impl App {
         // keypress and undo it.
         self.apply_lua_ops();
 
-        // If plugin `on_tick` callbacks pushed polylines, throttle
-        // the redraw request to the configured interval.
-        if self.overlay.should_redraw() {
+        // If plugin `on_tick` callbacks pushed polylines or moved
+        // objects, throttle the redraw request to the configured
+        // interval.
+        if self.overlay.should_redraw(self.lua.objects_unsent()) {
             self.request_map_redraw();
         }
         Ok(())
@@ -470,6 +471,7 @@ impl App {
             UserCommand::SetTheme(new_id) => {
                 self.theme_id = new_id;
                 self.ui_theme = UiTheme::from_palette(&self.colors.palette(new_id));
+                self.lua.resend_objects();
                 self.map.set_theme(new_id);
                 self.request_map_redraw();
             }
@@ -506,6 +508,7 @@ impl App {
         match self.map.restart(width, height, self.theme_id) {
             Ok(()) => {
                 self.map_state.resize_canvas(width, height);
+                self.lua.resend_objects();
                 self.request_map_redraw();
                 self.pending_events.push(Event::Notify {
                     message: "Engine restarted".into(),
@@ -540,7 +543,8 @@ impl App {
             mode_3d: self.map_state.mode_3d(),
         });
         let overlays = self.overlay.mark_sent();
-        self.map.request_redraw(viewport, overlays);
+        let objects = self.lua.take_object_ops(&self.ui_theme);
+        self.map.request_redraw(viewport, overlays, objects);
         self.paint_pacer.frame_requested(Instant::now());
     }
 
@@ -691,6 +695,68 @@ mod tests {
             })
             .collect();
         assert_eq!(draws, [1], "a pan between paints keeps the lines");
+    }
+
+    #[test]
+    fn a_tick_that_moves_an_object_and_the_camera_sends_both_in_one_draw() {
+        use ttymap_engine::map::render::objects::ObjectOp;
+
+        let follow = r#"local plane
+        ttymap.api.frame.on_tick(function()
+            local cam = ttymap.map:camera()
+            local lon = cam.lon + 1
+            if plane then
+                plane:set{ lon = lon }
+            else
+                plane = ttymap.map:add_model{
+                    lon = lon, lat = 0, segments = { { 0, 0, 0, 1, 0, 0 } },
+                }
+            end
+            ttymap.map:jump(lon, cam.lat)
+        end)"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with(follow, engine);
+        let mut terminal = terminal();
+        let draws = |commands: &std::sync::mpsc::Receiver<EngineCommand>| {
+            commands
+                .try_iter()
+                .filter_map(|c| match c {
+                    EngineCommand::Draw {
+                        viewport, objects, ..
+                    } => Some((viewport.center.lon, objects)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        app.paint(&mut terminal).unwrap();
+        let first = draws(&commands);
+        let [(lon, ops)] = &first[..] else {
+            panic!("{first:?}");
+        };
+        assert!(
+            matches!(&ops[..], [ObjectOp::Put { model, .. }] if model.pose.at.lon == *lon),
+            "{ops:?}"
+        );
+        for paint in 1..4 {
+            app.paint(&mut terminal).unwrap();
+            let got = draws(&commands);
+            let [(lon, ops)] = &got[..] else {
+                panic!("paint {paint}: {got:?}");
+            };
+            assert!(
+                matches!(&ops[..], [ObjectOp::Pose { pose, .. }] if pose.at.lon == *lon),
+                "paint {paint}: the camera's draw carries the pose set with it: {ops:?}"
+            );
+        }
+
+        app.dispatch(UserCommand::SetTheme(ThemeId::Bright));
+        let got = draws(&commands);
+        assert!(
+            matches!(&got[..], [(_, ops)] if matches!(&ops[..], [ObjectOp::Clear, ObjectOp::Put { .. }])),
+            "a theme change sends every object again: {got:?}"
+        );
     }
 
     #[test]
