@@ -39,7 +39,10 @@ defaults (see `runtime/init.lua` for the full schema with
 defaults). An error in `init.lua` (syntax, runtime exception, a
 missing module) stops it there and shows as a notification with the
 file, line and message; it is logged too, and the app keeps booting
-with the defaults for whatever the file had not set yet.
+with the defaults for whatever the file had not set yet. An error in
+a file of yours that replaces a bundled one (see
+[Runtime path resolution](#runtime-path-resolution)) shows the same
+way, naming that file.
 
 ## Lua from the command line
 
