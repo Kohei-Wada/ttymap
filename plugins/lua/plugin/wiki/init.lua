@@ -196,7 +196,7 @@ end
 
 -- Detail mode and the empty-state placeholder both render as
 -- free-form paragraph text (the bridge falls through to `render`
--- when `count()` is 0). The list-mode article list uses the
+-- when `items()` is empty). The list-mode article list uses the
 -- `items` path below.
 local function build_lines()
     if state.detail then
@@ -220,15 +220,11 @@ local function build_lines()
     return { { { text = "Loading...", style = "muted" } } }
 end
 
--- In detail mode there's no list; fall back to render() above.
-local function count()
-    return state.detail and 0 or #state.articles
-end
-
-local function build_items(_, first, n)
+local function build_items()
+    -- In detail mode there's no list; fall back to render() above.
+    if state.detail then return {} end
     local items = {}
-    for i = first, first + n - 1 do
-        local a = state.articles[i]
+    for _, a in ipairs(state.articles) do
         table.insert(items, { {
             { text = a.title,                              style = "accent" },
             { text = "  " .. fmt.distance(a.dist_m),    style = "muted" },
@@ -285,7 +281,6 @@ local function open()
             { key = "q / i",   label = "close wiki" },
         },
         render   = build_lines,
-        count    = count,
         items    = build_items,
         selected = function() return state.selected end,
         handle_key = function(key)
