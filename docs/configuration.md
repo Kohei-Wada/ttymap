@@ -42,7 +42,8 @@ file, line and message; it is logged too, and the app keeps booting
 with the defaults for whatever the file had not set yet. An error in
 a file of yours that replaces a bundled one (see
 [Runtime path resolution](#runtime-path-resolution)) shows the same
-way, naming that file.
+way, naming that file; that one plugin is left out, and the other
+plugins and your `init.lua` still load.
 
 ## Lua from the command line
 
