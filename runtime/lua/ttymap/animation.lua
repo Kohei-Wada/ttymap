@@ -21,7 +21,7 @@
 -- (van Wijk & Nuij's smooth zooming and panning, as in Mapbox GL's
 -- `flyTo`), so a long flight crosses continents at a low zoom and a
 -- short hop barely leaves its zoom. Without `duration` the flight
--- takes longer the farther it goes, never under half a second.
+-- takes longer the farther it goes, from half a second to six.
 -- `heading` glides too, the short way round, and in 3D `pitch`.
 -- `turn` instead turns by that many degrees clockwise, any amount:
 -- `turn = 360` makes a full turn. A `mode` other than the current one
@@ -56,6 +56,7 @@ local MAX_LAT  = 85.0511
 -- length depends neither on the frame rate nor on when in a frame
 -- the animation starts.
 local DEFAULT_DURATION = 0.5
+local MAX_DURATION = 6
 -- Mapbox GL's `flyTo` defaults: `curve` (how high the path climbs)
 -- and `speed` (path length per second).
 local RHO   = 1.42
@@ -207,7 +208,8 @@ function M.fly_to(target, opts)
         to        = to,
         path      = path,
         turn      = turn,
-        duration  = opts.duration or math.max(DEFAULT_DURATION, path.S / SPEED),
+        duration  = opts.duration
+            or math.min(MAX_DURATION, math.max(DEFAULT_DURATION, path.S / SPEED)),
         start     = now(),
         expected  = nil,
         on_done   = opts.on_done,
