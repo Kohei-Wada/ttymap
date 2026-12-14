@@ -113,6 +113,27 @@ impl LuaHandle {
         }
     }
 
+    /// A control request's params as its method takes them, or why it
+    /// can't be run.
+    pub fn ctl_check(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        match self.host_handles.first() {
+            Some(h) => h.ctl.check(method, params),
+            None => crate::api::ctl::CtlHandlers::default().check(method, params),
+        }
+    }
+
+    /// The control socket's methods, built in or from Lua.
+    pub fn ctl_methods(&self) -> serde_json::Value {
+        match self.host_handles.first() {
+            Some(h) => h.ctl.methods(),
+            None => crate::api::ctl::CtlHandlers::default().methods(),
+        }
+    }
+
     /// Hand a control request to the Lua handler named `method`.
     /// Returns the reply unused when there is none.
     pub fn ctl_call(

@@ -12,7 +12,7 @@ mod ground;
 mod labels;
 mod layers;
 mod lens;
-pub use self::lens::{Lens, Relief};
+pub use self::lens::{Eye, Lens, Relief};
 mod look;
 mod marks;
 mod roads;

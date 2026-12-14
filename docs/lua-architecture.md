@@ -277,15 +277,22 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   killed or disabled. The bundled `info` plugin shows `total.avg_ms`
   and, over budget, the slowest subscriber.
 
-- **`ttymap.api.ctl.handle(method, fn(params, reply))`** — answer the
-  control socket's requests for `method` ([external
-  control](usage.md#external-control-unix-only-opt-in)); a later call
-  with the same name replaces the handler. `params` is the request's
-  JSON as a Lua table. Call `reply(result)` with a JSON-encodable
-  value, or `reply(nil, message)` for an error, exactly once, now or
-  from a later callback; a handler that raises answers with the error.
-  The built-in methods (`state`, `command`, `wait`, `screen`, `lua`)
-  can't be replaced. The bundled `ttymap.ctl` lib adds `camera`, `goto` and `say`.
+- **`ttymap.api.ctl.handle(method, { doc = "...", params = { lon = "number?", ... } }, fn(params, reply))`**
+  — answer the control socket's requests for `method` ([external
+  control](usage.md#external-control-unix-only-opt-in)). `doc` and
+  `params` are what the `methods` method lists. A param's type is
+  `number`, `integer`, `string`, `boolean`, `any`, or a choice of
+  strings (`'"2d"|"3d"'`); a trailing `?` makes it optional. The host
+  holds each request to them, so `fn` sees only declared params of
+  the declared types (an absent `params` is `{}`); a param named
+  `wait` makes the host answer a request with `wait = true` only once
+  the view has settled. A name already registered, the built-ins
+  (`state`, `command`, `wait`, `screen`, `lua`, `methods`) included,
+  is an error, as is a bad spec. `params` is the request's JSON as a
+  Lua table. Call `reply(result)` with a JSON-encodable value, or
+  `reply(nil, message)` for an error, exactly once, now or from a
+  later callback; a handler that raises answers with the error. The
+  bundled `ttymap.ctl` lib adds `camera`, `goto` and `say`.
 
 `ttymap.notify(msg [, opts])` is a top-level function on the
 `ttymap` global (not under `ttymap.api`) — it enqueues a `notify`
@@ -305,7 +312,7 @@ Bridged via a per-frame Lua table built inside `Lua::scope`
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
 `polyline`, `arc` (great-circle line between two coords), `camera`,
 `area_width`, `area_height`, `cursor`, `cursor_cell`, `project`,
-`unproject` (below), `credits` (credit for data the frame
+`unproject`, `elevation`, `eye` (below), `credits` (credit for data the frame
 draws besides the map tiles, today the 3D terrain's elevation, or nil;
 the bundled `attribution` plugin appends it), `anchored_width(anchor,
 rows_in)` (the width of the widest text drawn so far this frame on that
@@ -364,7 +371,10 @@ Each returns two nils when it has no answer: off the map area; in 3D
 also behind the camera and for the sky. `project` takes the same
 `opts.alt` as `point`, ignored on the flat map, and goes where the 3D
 view draws the mark, on the terrain; past where the near ground ends it
-returns nils, as marks are not drawn there. `unproject` and `cursor`
+returns nils, as marks are not drawn there. Marks draw in front of
+everything, so `project` answers for a point a ridge hides too; with
+`{ occlude = true }` it returns nils where the terrain between the
+camera and the point hides it (buildings left out). `unproject` and `cursor`
 read the ground at the cell's center: the first terrain the line of
 sight meets, buildings left out, out to the far mountains on the
 horizon (with terrain off, only the near ground). So a far cell
@@ -375,6 +385,28 @@ sky where a plane at altitude may be drawn. They read the frame on
 screen, and cost a few microseconds a call in 3D, up to about 20 over
 the far terrain (see
 [3d-view.md](3d-view.md#screen-and-ground)).
+
+The ground and the camera of a 3D frame:
+
+```lua
+local m = map:elevation(lon, lat)  -- metres above sea level, or nil
+local eye = map:eye()              -- { lon, lat, alt, fov }, or nil
+```
+
+`elevation` reads the terrain the frame was drawn on: the near tiles'
+DEM, or past them the far terrain's, in whole metres. It returns nil
+on the flat map, with terrain off, before that place's DEM tile has
+loaded, and anywhere the frame has no terrain (far off screen). `eye`
+is where the camera stands: `alt` in metres above sea level, including
+the climb that keeps it over a ridge, so it can stand higher and
+farther than `camera()`'s pitch alone puts it; `fov` is the degrees the
+map area spans across, so something `size` metres wide `d` metres from
+the eye is `size * map:area_width() / (2 * d * math.tan(math.rad(eye.fov / 2)))`
+cells across. Nil on the flat map.
+
+Like the rest of this table they read the frame on screen, synchronously,
+so they lag the latest camera by the frames in flight; they cost
+nothing until called.
 
 ### Camera
 

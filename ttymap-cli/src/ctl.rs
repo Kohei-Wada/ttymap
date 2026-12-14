@@ -2,8 +2,8 @@
 //!
 //! Each subcommand sends one request (`{"id","method","params"}`) and
 //! prints the reply's `result` as JSON on stdout; an `error` goes to
-//! stderr with exit status 1. Camera moves then wait until the view has
-//! settled, unless `--no-wait`, and print the camera they reached.
+//! stderr with exit status 1. Camera moves ask the app to answer once
+//! the view has settled (`wait: true`), unless `--no-wait`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -126,8 +126,14 @@ enum CtlCommand {
         #[arg(long)]
         clear: bool,
     },
-    /// Send a fire-and-forget UserCommand, e.g. '{"type":"Map","args":"PanLeft"}'.
+    /// Run a UserCommand, e.g. '{"type":"Map","args":"PanLeft"}'.
     Send { command: String },
+    /// The methods the app answers, with their params.
+    Methods {
+        /// Print the reply as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Run Lua in the app and print what it returns (needs `ttymap --listen-lua`).
     Lua { code: String },
     /// Call any method with JSON params.
@@ -186,18 +192,10 @@ impl Conn {
         parse_reply(method, &answer)
     }
 
-    /// Fly, then report the camera once the view has settled (or, with
-    /// `--no-wait`, as the flight left it), with what `goto` found.
     fn fly(&mut self, method: &str, mut params: Value, mv: Move) -> Result<Value, String> {
-        if let Some(d) = mv.duration {
-            params["duration"] = json!(d);
-        }
-        let flown = self.call(method, params)?;
-        let mut state = self.call(if mv.no_wait { "state" } else { "wait" }, json!({}))?;
-        if let Some(found) = flown.get("found") {
-            state["found"] = found.clone();
-        }
-        Ok(state)
+        put(&mut params, "duration", mv.duration);
+        params["wait"] = (!mv.no_wait).into();
+        self.call(method, params)
     }
 }
 
@@ -301,6 +299,13 @@ pub fn run(args: CtlArgs) -> Result<(), Box<dyn std::error::Error>> {
             "command",
             serde_json::from_str(&command).map_err(|e| format!("send: {e}"))?,
         )?,
+        CtlCommand::Methods { json } => {
+            let methods = conn.call("methods", json!({}))?;
+            if !json {
+                return write_out(&mut std::io::stdout(), list_methods(&methods).as_bytes());
+            }
+            methods
+        }
         CtlCommand::Lua { code } => conn.call("lua", json!({ "code": code }))?,
         CtlCommand::Call { method, params } => conn.call(
             &method,
@@ -308,6 +313,19 @@ pub fn run(args: CtlArgs) -> Result<(), Box<dyn std::error::Error>> {
         )?,
     };
     write_out(&mut std::io::stdout(), format!("{result}\n").as_bytes())
+}
+
+/// `methods`' reply as text: each method's name and params, then its doc.
+fn list_methods(methods: &Value) -> String {
+    let mut out = String::new();
+    for m in methods.as_array().into_iter().flatten() {
+        out += m["name"].as_str().unwrap_or("?");
+        for (name, ty) in m["params"].as_object().into_iter().flatten() {
+            out += &format!(" {name}:{}", ty.as_str().unwrap_or("?"));
+        }
+        out += &format!("\n    {}\n", m["doc"].as_str().unwrap_or_default());
+    }
+    out
 }
 
 /// Write `bytes`; a reader that went away early (`| head`) is not an error.
@@ -336,6 +354,18 @@ mod tests {
             Err("nope: unknown method \"nope\"".to_string())
         );
         assert!(parse_reply("state", "not json").is_err());
+    }
+
+    #[test]
+    fn methods_lists_each_with_its_params_then_its_doc() {
+        let methods = json!([
+            { "name": "goto", "doc": "Fly there.", "params": { "lat": "number?", "mode": "\"2d\"|\"3d\"?" } },
+            { "name": "state", "doc": "The camera.", "params": {} },
+        ]);
+        assert_eq!(
+            list_methods(&methods),
+            "goto lat:number? mode:\"2d\"|\"3d\"?\n    Fly there.\nstate\n    The camera.\n"
+        );
     }
 
     #[test]

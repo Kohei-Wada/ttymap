@@ -114,11 +114,12 @@ ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 | `wait` | Return once the camera rests and its frame has every tile, or no new frame has come for `--quiet-ms` (default 2000; a tile that fails to load never comes). Gives up after `--timeout-ms` (default 30000). |
 | `screen` | The screen as text. `--json` adds `labels`: the place names the map drew that are still on screen, each with `text`, `col`, `row`, `lon`, `lat`. `--png -o PATH` writes a picture of the screen instead (8x16 pixels a cell; `-o -` for stdout) and prints the rest as JSON. |
 | `say TEXT...` | Show `TEXT` as a caption centred near the bottom of the map, flat or 3D, in place of the caption before. Long text wraps to two lines and ends in `...` past that. `--for S` takes it away after `S` seconds; without it, it stays until the next `say`. `say --clear` takes it away now. |
-| `send JSON` | Send a `UserCommand` (see below). |
+| `send JSON` | Run a `UserCommand` (the `command` method below). |
+| `methods` | The methods the running app answers, each with its params and what it does; `--json` prints the reply as is. |
 | `lua CODE` | Run Lua in the app and print what it returns. Off unless ttymap was started with `--listen-lua`: it runs any code, `ttymap.process` included, for whoever can reach the socket. |
 | `call METHOD [JSON]` | Send any request. |
 
-The moves (`goto`, `view`, `turn`, `pitch`, `zoom`) return once the flight ends and the view has settled, and print the camera then; `--no-wait` returns when the flight ends, `--duration S` sets how long it takes (a `goto` without it takes longer the farther it goes, zooming out on the way). Moving the map by hand during a flight ends it with `flight interrupted`.
+The moves (`goto`, `view`, `turn`, `pitch`, `zoom`) return once the flight ends and the view has settled, and print what `state` prints then (plus `found` for a `goto` by name); `--no-wait` returns when the flight ends, with the camera it reached, `--duration S` sets how long it takes (a `goto` without it takes longer the farther it goes, zooming out on the way). Moving the map by hand during a flight ends it with `flight interrupted`.
 
 A tour is a script of moves and captions. `set -e` stops it when you take the map back by hand:
 
@@ -143,14 +144,14 @@ One JSON object per line, both ways. A request has a `method`, optional `params`
 ← {"error":{"message":"unknown method \"nope\""},"id":2}
 ```
 
-Requests on one connection are answered in order. The built-in methods are `state`, `wait` (`quiet_ms`, `timeout_ms`), `screen` (`format`: `"text"` or `"png"`; a PNG comes base64-encoded in `png`, with its `width` and `height`), `command` (a `UserCommand`) and `lua` (`code`). Any other method goes to the Lua handler registered for it with [`ttymap.api.ctl.handle`](lua-architecture.md#imperative-primitives-ttymapapi); the bundled `ttymap.ctl` lib adds `camera` (`lon`, `lat`, `zoom`, `heading`, `turn`, `pitch`, `mode`, `duration`), `goto` (the same, or `query`) and `say` (`text`, `seconds`; no or empty `text` clears the caption).
+Requests on one connection are answered in order. A line that is not a request (not JSON, or no string `method`) gets an error reply with `"id":null`. `ttymap ctl methods` lists every method; the `methods` method answers the same as `[{"name","doc","params"}]`, where each param maps to its type: `number`, `integer`, `string`, `boolean`, `any`, or a choice of strings such as `"2d"|"3d"`, optional when it ends in `?`. The app checks each request against these before running it: an unknown method or param, a param of the wrong type, or a missing one is an error.
 
-A line without a `method` is a fire-and-forget `UserCommand` and gets no reply:
+The built-in methods are `state`, `wait` (`quiet_ms`, `timeout_ms`), `screen` (`format`: `"text"` or `"png"`; a PNG comes base64-encoded in `png`, with its `width` and `height`), `command` (a `UserCommand`, below), `lua` (`code`) and `methods`. The others come from Lua handlers registered with [`ttymap.api.ctl.handle`](lua-architecture.md#imperative-primitives-ttymapapi); the bundled `ttymap.ctl` lib adds `camera` (`lon`, `lat`, `zoom`, `heading`, `turn`, `pitch`, `mode`, `duration`), `goto` (the same, or `query`) and `say` (`text`, `seconds`; no or empty `text` clears the caption). A method that takes `wait`, as `camera` and `goto` do, answers with `wait: true` only once the view has settled, as `wait` would, adding the fields of its own answer that `state` lacks (`goto`'s `found`).
 
-```bash
-echo '{"type":"Map","args":"PanLeft"}'    | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
-echo '{"type":"Map","args":{"ZoomBy":1}}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
-echo '{"type":"SetTheme","args":"Bright"}' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/ttymap.sock
+`command` runs a `UserCommand`, shaped like the internal enum (`ttymap-shared/src/command.rs`, `type` and `args`); that shape may still change between releases:
+
 ```
-
-Commands are shaped like the internal `UserCommand` enum (`ttymap-shared/src/command.rs`); that shape may still change between releases. Malformed lines are logged and dropped.
+→ {"id":3,"method":"command","params":{"type":"Map","args":"PanLeft"}}
+→ {"id":4,"method":"command","params":{"type":"Map","args":{"ZoomBy":1}}}
+→ {"id":5,"method":"command","params":{"type":"SetTheme","args":"Bright"}}
+```
