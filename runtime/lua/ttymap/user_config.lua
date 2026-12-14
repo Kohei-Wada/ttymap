@@ -65,6 +65,16 @@ function M.report(path, err)
     ttymap.notify(brief(err), { level = "error" })
 end
 
+-- Require `name` and hand the module to `use` if given. An error is
+-- reported and skipped, so the rest of the bundled init.lua still runs.
+function M.try(name, use)
+    local ok, err = pcall(function()
+        local module = plain_require(name)
+        if use then use(module) end
+    end)
+    if not ok then M.report(package.searchpath(name, package.path) or name, err) end
+end
+
 function M.load()
     local dir = M.config_dir()
     if not dir then return end
