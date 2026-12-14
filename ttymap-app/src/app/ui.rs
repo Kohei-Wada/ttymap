@@ -107,7 +107,7 @@ pub(crate) mod tests {
     struct Card;
 
     impl Component for Card {
-        fn measure(&self, _width: u16) -> Option<u16> {
+        fn measure(&self, _width: u16, _height: u16) -> Option<u16> {
             Some(5)
         }
         fn render(&self, win: &mut RenderWindow) {

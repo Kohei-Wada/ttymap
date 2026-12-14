@@ -103,10 +103,10 @@ pub trait Component {
     fn render(&self, _win: &mut window::RenderWindow) {}
 
     /// Outer rows a [`Placement::Window`] component wants when its
-    /// window is `width` columns wide, borders included. `None` takes
-    /// no room and is not drawn. Called before [`Self::render`], once
-    /// per frame.
-    fn measure(&self, _width: u16) -> Option<u16> {
+    /// window is `width` columns wide, borders included; it gets at
+    /// most `height`. `None` takes no room and is not drawn. Called
+    /// before [`Self::render`], once per frame.
+    fn measure(&self, _width: u16, _height: u16) -> Option<u16> {
         None
     }
 
