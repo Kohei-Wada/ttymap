@@ -245,16 +245,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_notify_shows_before_the_first_map_frame() {
-        use_test_runtime();
-        let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../runtime/lua/ttymap/");
-        let startup = format!(
-            "package.loaded['ttymap.fmt'] = dofile({:?}); dofile({:?}).setup()",
-            format!("{lib}fmt.lua"),
-            format!("{lib}notify.lua"),
-        );
-        let (lua, ..) =
-            ttymap_lua::build_subsystem(ttymap_config::Config::default(), Some(&startup))
-                .expect("build");
+        let lua = with_notify("");
         lua.bus.publish(ttymap_shared::event::Event::Notify {
             message: "Engine died".to_string(),
             level: ttymap_shared::event::Level::Error,
@@ -272,6 +263,61 @@ pub(crate) mod tests {
                 .any(|r| r.contains("behind") || r.contains("front")),
             "map-only ticks must wait for a frame: {rows:#?}"
         );
+    }
+
+    /// A subsystem with the notify lib set up and `then_run` after it.
+    fn with_notify(then_run: &str) -> ttymap_lua::LuaSubsystem {
+        use_test_runtime();
+        let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../runtime/lua/ttymap/");
+        let startup = format!(
+            "package.loaded['ttymap.fmt'] = dofile({:?}); dofile({:?}).setup(); {then_run}",
+            format!("{lib}fmt.lua"),
+            format!("{lib}notify.lua"),
+        );
+        let (lua, ..) =
+            ttymap_lua::build_subsystem(ttymap_config::Config::default(), Some(&startup))
+                .expect("build");
+        for op in lua.handle.drain_ops() {
+            if let ttymap_tui::compositor::op::Op::Publish(event) = op {
+                lua.bus.publish(event);
+            }
+        }
+        lua
+    }
+
+    #[test]
+    fn a_user_init_lua_error_shows_before_the_first_map_frame() {
+        let dir = std::env::temp_dir().join(format!("ttymap-ui-init-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("init.lua"), "\nrequire \"plugin.travel\"\n").unwrap();
+        let user_config = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../runtime/lua/ttymap/user_config.lua"
+        );
+        let lua = with_notify(&format!(
+            "local u = dofile({user_config:?}); u.config_dir = function() return {:?} end; u.load()",
+            dir.to_string_lossy(),
+        ));
+        let mut c = Compositor::new();
+        c.push(Box::new(Base));
+        let rows = render(&lua.handle, &c, true, None);
+        assert!(
+            rows[H as usize - 11].ends_with("│ init.lua:2: module 'plugin.travel' not found │"),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn a_burst_of_notifies_shows_three_and_counts_the_rest() {
+        let lua = with_notify("for i = 1, 5 do ttymap.notify('n' .. i) end");
+        let mut c = Compositor::new();
+        c.push(Box::new(Base));
+        let rows = render(&lua.handle, &c, true, None);
+        let shown: Vec<&String> = rows.iter().filter(|r| r.contains("│ n")).collect();
+        assert_eq!(shown.len(), 3, "{rows:#?}");
+        assert!(rows[H as usize - 11].ends_with("│ n5 │"), "{rows:#?}");
+        assert!(rows[H as usize - 19].ends_with("│ n3 │"), "{rows:#?}");
+        assert!(rows[H as usize - 22].ends_with("+2 more"), "{rows:#?}");
     }
 
     #[test]

@@ -10,7 +10,7 @@
 -- buffers entries with their post time, and paints bottom-right as one
 -- bordered popup per message for `ttl_s` after arrival, also before the
 -- first map frame. Newest at the bottom; a blank row between popups
--- separates them visually.
+-- separates them visually. At most three show; "+N more" counts the rest.
 --
 -- All popups render in `body` regardless of `level` — severity
 -- gets conveyed by the message text (plugin authors free to prefix
@@ -35,6 +35,8 @@ end
 local dwidth = require("ttymap.fmt").width
 
 local started = false
+
+local MAX_SHOWN = 3
 
 -- `setup(opts)` — wire the renderer up. Idempotent: a second call
 -- logs a warn and returns the same module table without
@@ -100,6 +102,10 @@ function M.setup(opts)
         local row = 9
         local front = { front = true }
         for i = #entries, 1, -1 do
+            if #entries - i == MAX_SHOWN then
+                map:text_anchored("bottom-right", row, "+" .. i .. " more", "body", front)
+                break
+            end
             local inner = " " .. entries[i].message .. " "
             local border = string.rep("─", (dwidth(inner)))
             map:text_anchored("bottom-right", row + 2, "╭" .. border .. "╮", "body", front)

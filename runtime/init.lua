@@ -137,8 +137,8 @@ require "plugin.turn_hint"
 --   * use the handle returned by your own `register_palette_command`
 --     / `register_keybind` / `on_event` and call `:remove()` on it
 --     to drop a registration later
--- Missing / broken user file = logged-and-skipped, the host keeps
--- booting.
+-- Missing user file = skipped. A broken one stops at the error, which
+-- is logged and notified; the host keeps booting.
 ------------------------------------------------------------
 require("ttymap.user_config").load()
 
