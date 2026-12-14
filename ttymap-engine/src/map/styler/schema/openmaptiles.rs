@@ -8,7 +8,7 @@
 //! Within a layer the first matching rule wins, so tunnels come before
 //! the generic road classes.
 
-use crate::theme::ColorPalette;
+use crate::theme::{Color, ColorPalette};
 
 use super::super::filter::Filter;
 use super::super::{StyleRule, StyleType};
@@ -29,7 +29,7 @@ fn strs(vs: &[&str]) -> Vec<PV> {
 fn rule(
     layer: &str,
     style_type: StyleType,
-    color: u8,
+    color: Color,
     filter: Filter,
     min_zoom: Option<f64>,
 ) -> StyleRule {
@@ -46,7 +46,7 @@ fn rule(
 
 fn label(
     layer: &str,
-    color: u8,
+    color: Color,
     filter: Filter,
     min_zoom: Option<f64>,
     label_priority: u8,

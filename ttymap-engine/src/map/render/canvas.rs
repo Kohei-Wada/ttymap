@@ -8,6 +8,7 @@ use super::label::LabelBuffer;
 use super::panic_silence::silence_panics;
 
 use super::VIEWPORT_PADDING;
+use crate::theme::Color;
 
 /// Skip polygons whose vertex count exceeds this — earcut's cost grows
 /// fast on large degenerate input, and anything this big after clipping
@@ -65,7 +66,7 @@ impl Canvas {
         self.labels.clear();
     }
 
-    pub fn set_background(&mut self, color: u8) {
+    pub fn set_background(&mut self, color: Color) {
         self.buffer.set_global_background(color);
     }
 
@@ -73,7 +74,7 @@ impl Canvas {
         self.buffer.to_map_frame()
     }
 
-    pub fn text(&mut self, text: &str, x: usize, y: usize, color: u8) {
+    pub fn text(&mut self, text: &str, x: usize, y: usize, color: Color) {
         self.buffer.write_text(text, x, y, color);
     }
 
@@ -83,7 +84,7 @@ impl Canvas {
         self.labels.write_if_possible(text, x, y, None)
     }
 
-    pub fn polyline(&mut self, points: &[(i32, i32)], color: u8) {
+    pub fn polyline(&mut self, points: &[(i32, i32)], color: Color) {
         if points.len() < 2 {
             return;
         }
@@ -99,7 +100,7 @@ impl Canvas {
     /// cells (fully-filled tile fills) have their mask replaced with
     /// just the overlay's single bit, producing a one-cell gap in the
     /// fill. Sparse cells receive the normal OR-merge.
-    pub fn polyline_punching(&mut self, points: &[(i32, i32)], color: u8) {
+    pub fn polyline_punching(&mut self, points: &[(i32, i32)], color: Color) {
         if points.len() < 2 {
             return;
         }
@@ -110,7 +111,7 @@ impl Canvas {
         }
     }
 
-    pub fn polygon(&mut self, rings: &[Vec<(i32, i32)>], color: u8) {
+    pub fn polygon(&mut self, rings: &[Vec<(i32, i32)>], color: Color) {
         if rings.is_empty() || rings[0].len() < 3 {
             return;
         }
@@ -267,13 +268,13 @@ impl Canvas {
         )
     }
 
-    fn draw_line_clipped(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
+    fn draw_line_clipped(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
         if let Some((cx0, cy0, cx1, cy1)) = clip_line(self.clip_bounds(), x0, y0, x1, y1) {
             self.line_bresenham(cx0, cy0, cx1, cy1, color);
         }
     }
 
-    fn line_bresenham(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
+    fn line_bresenham(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
         for (x, y) in BresenhamIter::new(x0, y0, x1, y1) {
             if x >= 0 && y >= 0 {
                 self.buffer.set_pixel(x as usize, y as usize, color);
@@ -281,13 +282,13 @@ impl Canvas {
         }
     }
 
-    fn draw_line_clipped_punching(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
+    fn draw_line_clipped_punching(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
         if let Some((cx0, cy0, cx1, cy1)) = clip_line(self.clip_bounds(), x0, y0, x1, y1) {
             self.line_bresenham_punching(cx0, cy0, cx1, cy1, color);
         }
     }
 
-    fn line_bresenham_punching(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
+    fn line_bresenham_punching(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
         for (x, y) in BresenhamIter::new(x0, y0, x1, y1) {
             if x >= 0 && y >= 0 {
                 self.buffer
@@ -296,7 +297,7 @@ impl Canvas {
         }
     }
 
-    fn filled_triangle(&mut self, a: [i32; 2], b: [i32; 2], c: [i32; 2], color: u8) {
+    fn filled_triangle(&mut self, a: [i32; 2], b: [i32; 2], c: [i32; 2], color: Color) {
         self.scratch_edge_pixels.clear();
 
         let bounds = self.clip_bounds();
@@ -340,6 +341,7 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Indexed;
 
     #[test]
     fn test_new_canvas() {
@@ -359,7 +361,7 @@ mod tests {
     #[test]
     fn test_polyline_draws_pixels() {
         let mut canvas = Canvas::new(80, 40);
-        canvas.polyline(&[(0, 0), (10, 10)], 7);
+        canvas.polyline(&[(0, 0), (10, 10)], Indexed(7));
         let frame = canvas.to_map_frame();
         let has_braille = frame
             .cells
@@ -375,7 +377,7 @@ mod tests {
     fn test_polygon_draws_pixels() {
         let mut canvas = Canvas::new(80, 40);
         let ring = vec![(5, 5), (20, 5), (12, 20)];
-        canvas.polygon(&[ring], 7);
+        canvas.polygon(&[ring], Indexed(7));
         let frame = canvas.to_map_frame();
         let has_braille = frame
             .cells
@@ -390,7 +392,7 @@ mod tests {
     #[test]
     fn test_text_appears_in_frame() {
         let mut canvas = Canvas::new(80, 40);
-        canvas.text("Hi", 0, 0, 7);
+        canvas.text("Hi", 0, 0, Indexed(7));
         let frame = canvas.to_map_frame();
         assert!(
             frame.cells.iter().any(|c| c.ch == 'H'),
@@ -401,7 +403,7 @@ mod tests {
     #[test]
     fn test_huge_offscreen_line_no_hang() {
         let mut canvas = Canvas::new(100, 100);
-        canvas.polyline(&[(50, 50), (1000000, 1000000)], 7);
+        canvas.polyline(&[(50, 50), (1000000, 1000000)], Indexed(7));
     }
 
     #[test]
@@ -428,7 +430,7 @@ mod tests {
         // Clip first, then polygon — should be fast
         let clipped = canvas.clip_polygon(&[ring]);
         for r in &clipped {
-            canvas.polygon(std::slice::from_ref(r), 7);
+            canvas.polygon(std::slice::from_ref(r), Indexed(7));
         }
         // Should complete without hanging
     }
@@ -439,7 +441,7 @@ mod tests {
     fn test_polygon_collinear_no_hang() {
         let mut canvas = Canvas::new(100, 100);
         let ring = vec![(10, 10), (50, 10), (90, 10)];
-        canvas.polygon(&[ring], 7);
+        canvas.polygon(&[ring], Indexed(7));
     }
 
     #[test]
@@ -449,7 +451,7 @@ mod tests {
         let outer = vec![(10, 10), (50, 10), (30, 30)];
         let hole = vec![(20, 15), (30, 15), (25, 20)];
         // Should not hang (outer_len < 4 with holes → skip)
-        canvas.polygon(&[outer, hole], 7);
+        canvas.polygon(&[outer, hole], Indexed(7));
     }
 
     #[test]
@@ -465,7 +467,7 @@ mod tests {
         }
         let clipped = canvas.clip_polygon(&rings);
         for r in &clipped {
-            canvas.polygon(std::slice::from_ref(r), 7);
+            canvas.polygon(std::slice::from_ref(r), Indexed(7));
         }
         // Should complete without hanging
     }

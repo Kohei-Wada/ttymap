@@ -40,7 +40,7 @@ use mlua::{Function, Lua, Table, Value};
 use ttymap_config::Config;
 use ttymap_config::KeybindingOverrides;
 use ttymap_engine::map::tile::TileSource;
-use ttymap_engine::theme::{ColorOverrides, xterm_from_hex};
+use ttymap_engine::theme::{Color, ColorOverrides, Indexed};
 use ttymap_tui::input::keymap::parse_key_binding;
 
 /// Snapshot config from the user init.lua only — no system init.lua,
@@ -376,7 +376,8 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
 /// What to tell the user about `ttymap.opt`, one line each: bad
 /// colors and a removed tile source.
 pub(crate) fn read_problems(lua: &Lua) -> (ColorOverrides, Vec<String>) {
-    let (colors, mut problems) = read_colors(lua);
+    let colorterm = std::env::var("COLORTERM").ok();
+    let (colors, mut problems) = read_colors(lua, colorterm.as_deref());
     let source = lua
         .globals()
         .get::<Table>("ttymap")
@@ -390,14 +391,34 @@ pub(crate) fn read_problems(lua: &Lua) -> (ColorOverrides, Vec<String>) {
 }
 
 /// Read `ttymap.opt.colors`. A bad entry is left out and named in the
-/// second value.
-pub(crate) fn read_colors(lua: &Lua) -> (ColorOverrides, Vec<String>) {
+/// second value. A `"#rrggbb"` color stays 24-bit only when the
+/// terminal draws those: `ttymap.opt.render.truecolor`, else
+/// `colorterm` (`$COLORTERM`) being `truecolor` or `24bit`.
+pub(crate) fn read_colors(lua: &Lua, colorterm: Option<&str>) -> (ColorOverrides, Vec<String>) {
     let mut colors = ColorOverrides::default();
     let mut problems = Vec::new();
-    let value = lua
+    let opt = lua
         .globals()
         .get::<Table>("ttymap")
-        .and_then(|t| t.get::<Table>("opt"))
+        .and_then(|t| t.get::<Table>("opt"));
+    let auto = matches!(colorterm, Some("truecolor" | "24bit"));
+    let truecolor = match opt
+        .as_ref()
+        .ok()
+        .and_then(|t| t.get::<Table>("render").ok())
+        .and_then(|t| t.get::<Value>("truecolor").ok())
+    {
+        Some(Value::Boolean(b)) => b,
+        Some(Value::Nil) | None => auto,
+        Some(other) => {
+            problems.push(format!(
+                "ttymap.opt.render.truecolor: expected true, false or nil, got {}",
+                other.type_name()
+            ));
+            auto
+        }
+    };
+    let value = opt
         .and_then(|t| t.get::<Value>("colors"))
         .unwrap_or(Value::Nil);
     match value {
@@ -410,7 +431,7 @@ pub(crate) fn read_colors(lua: &Lua) -> (ColorOverrides, Vec<String>) {
                 };
                 if !ColorOverrides::has(&name) {
                     problems.push(format!("ttymap.opt.colors: no color {name:?}"));
-                } else if let Some(color) = read_color(&value) {
+                } else if let Some(color) = read_color(&value, truecolor) {
                     colors.set(&name, color);
                 } else {
                     let value = show(&value);
@@ -427,12 +448,20 @@ pub(crate) fn read_colors(lua: &Lua) -> (ColorOverrides, Vec<String>) {
     (colors, problems)
 }
 
-/// An xterm color index, or `"#rrggbb"` / `"#rgb"`.
-fn read_color(value: &Value) -> Option<u8> {
+/// An xterm color index, or `"#rrggbb"` / `"#rgb"`: 24-bit with
+/// `truecolor`, else the nearest xterm color.
+fn read_color(value: &Value, truecolor: bool) -> Option<Color> {
     match value {
-        Value::Integer(i) => u8::try_from(*i).ok(),
-        Value::Number(n) => (0..=255).find(|i| f64::from(*i) == *n),
-        Value::String(s) => xterm_from_hex(&s.to_string_lossy()),
+        Value::Integer(i) => u8::try_from(*i).ok().map(Indexed),
+        Value::Number(n) => (0..=255).find(|i| f64::from(*i) == *n).map(Indexed),
+        Value::String(s) => {
+            let color = Color::from_hex(&s.to_string_lossy())?;
+            Some(if truecolor {
+                color
+            } else {
+                Indexed(color.indexed())
+            })
+        }
         _ => None,
     }
 }
@@ -631,7 +660,7 @@ mod tests {
         let lua = crate::new_lua();
         install_ttymap_global(&lua, &Config::default()).expect("install ttymap");
         lua.load(source).exec().expect("exec");
-        read_colors(&lua)
+        read_colors(&lua, None)
     }
 
     fn read_opt_problems(source: &str) -> (ColorOverrides, Vec<String>) {
@@ -645,7 +674,7 @@ mod tests {
     fn overrides(entries: &[(&str, u8)]) -> ColorOverrides {
         let mut colors = ColorOverrides::default();
         for (name, color) in entries {
-            assert!(colors.set(name, *color));
+            assert!(colors.set(name, Indexed(*color)));
         }
         colors
     }
@@ -659,6 +688,54 @@ mod tests {
         ] {
             assert_eq!(colors(source), (expected.clone(), vec![]), "{source}");
         }
+    }
+
+    #[test]
+    fn opt_colors_hex_is_24_bit_where_the_terminal_draws_it() {
+        let rgb = Color::Rgb([0x90, 0xda, 0xee]);
+        for (source, colorterm, water) in [
+            ("", Some("truecolor"), rgb),
+            ("", Some("24bit"), rgb),
+            ("", None, Indexed(117)),
+            ("", Some(""), Indexed(117)),
+            ("", Some("yes"), Indexed(117)),
+            (
+                "ttymap.opt.render.truecolor = false",
+                Some("truecolor"),
+                Indexed(117),
+            ),
+            ("ttymap.opt.render.truecolor = true", None, rgb),
+        ] {
+            crate::runtimepath::ensure_runtime_path_for_tests();
+            let lua = crate::new_lua();
+            install_ttymap_global(&lua, &Config::default()).expect("install ttymap");
+            lua.load(source).exec().expect("exec");
+            lua.load(r##"ttymap.opt.colors = { water = "#90daee", park = 2 }"##)
+                .exec()
+                .expect("exec");
+            let (colors, problems) = read_colors(&lua, colorterm);
+            let mut expected = ColorOverrides::default();
+            expected.set("water", water);
+            expected.set("park", Indexed(2));
+            assert_eq!(
+                (colors, problems),
+                (expected, vec![]),
+                "{source} {colorterm:?}"
+            );
+        }
+        let (colors, problems) = colors(
+            r##"ttymap.opt.render.truecolor = "yes"; ttymap.opt.colors = { water = "#90daee" }"##,
+        );
+        assert_eq!(
+            (colors, problems),
+            (
+                overrides(&[("water", 117)]),
+                vec![
+                    "ttymap.opt.render.truecolor: expected true, false or nil, got string"
+                        .to_string()
+                ]
+            )
+        );
     }
 
     #[test]

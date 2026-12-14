@@ -1,6 +1,8 @@
 //! Dot-resolution buffers for the 3D view: faces filled with a depth test,
 //! lines drawn over them, and both turned into braille cells.
 
+use std::collections::HashMap;
+
 use super::camera::Dot;
 use super::cover::{self, Patch};
 use super::fog::{Far, Fog};
@@ -9,6 +11,7 @@ use super::terrain::{self, Corner, Ridges};
 use crate::map::render::braille::BRAILLE_MAP;
 use crate::map::render::frame::MapCell;
 use crate::theme::palette::mix;
+use crate::theme::{Color, Indexed};
 
 /// Face id of ground drawn as scattered dots.
 pub(super) const STIPPLE: u32 = u32::MAX;
@@ -17,7 +20,7 @@ pub(super) const STIPPLE: u32 = u32::MAX;
 pub(super) struct Edge {
     pub(super) a: (f32, f32, f32),
     pub(super) b: (f32, f32, f32),
-    pub(super) color: u8,
+    pub(super) color: Color,
     pub(super) id: u32,
 }
 
@@ -25,10 +28,10 @@ pub(super) struct Edge {
 pub(super) struct Layers {
     w: usize,
     h: usize,
-    face: Vec<u8>,
-    line: Vec<u8>,
+    face: Vec<Color>,
+    line: Vec<Color>,
     /// Plugin lines, in front of everything.
-    over: Vec<u8>,
+    over: Vec<Color>,
     /// Dither density of the face in eighths.
     dens: Vec<u8>,
     /// Inverse depth of the face, 0 for the ground.
@@ -48,13 +51,13 @@ pub(super) struct Layers {
 }
 
 /// A line on screen, its color, and the fog past which it is left out.
-pub(super) type Segment = (Dot, Dot, u8, f32);
+pub(super) type Segment = (Dot, Dot, Color, f32);
 
 /// Colors of the far ground and the sky, from the palette.
 pub(super) struct Haze {
-    pub(super) water: u8,
-    pub(super) land: u8,
-    pub(super) sky: u8,
+    pub(super) water: Color,
+    pub(super) land: Color,
+    pub(super) sky: Color,
 }
 
 /// Fog levels a color is tinted in.
@@ -104,15 +107,12 @@ impl Layers {
     pub(super) fn reset(&mut self, w: usize, h: usize) {
         self.w = w;
         self.h = h;
-        for buf in [
-            &mut self.face,
-            &mut self.line,
-            &mut self.over,
-            &mut self.dens,
-        ] {
+        for buf in [&mut self.face, &mut self.line, &mut self.over] {
             buf.clear();
-            buf.resize(w * h, 0);
+            buf.resize(w * h, Color::NONE);
         }
+        self.dens.clear();
+        self.dens.resize(w * h, 0);
         self.near.clear();
         self.near.resize(w * h, 0.0);
         self.id.clear();
@@ -192,7 +192,7 @@ impl Layers {
     }
 
     /// A line on the terrain, hidden where the terrain stands in front.
-    pub(super) fn terrain_line(&mut self, a: (f32, f32, f32), b: (f32, f32, f32), color: u8) {
+    pub(super) fn terrain_line(&mut self, a: (f32, f32, f32), b: (f32, f32, f32), color: Color) {
         let mut line = std::mem::take(&mut self.line);
         let (ground, w) = (&self.ground, self.w);
         self.walk((a.0, a.1), (b.0, b.1), |i, t| {
@@ -208,7 +208,7 @@ impl Layers {
     /// `far` says it past its seam.
     pub(super) fn silhouettes(
         &mut self,
-        color: u8,
+        color: Color,
         near: Option<Ridges>,
         far: Option<(Far, Ridges)>,
     ) {
@@ -332,7 +332,7 @@ impl Layers {
             } else {
                 self.face[i] = tints.at(self.face[i], Fog::tint(t));
             }
-            if self.line[i] != 0 {
+            if self.line[i] != Color::NONE {
                 self.line[i] = tints.at(self.line[i], Fog::tint(t));
             }
         }
@@ -341,7 +341,7 @@ impl Layers {
     /// Draw the roads past the near ones: on the terrain, hidden where it
     /// stands in front, paled by the fog like the far ground, and thinned
     /// out over the last `fade` of the fog up to each road's own end.
-    pub(super) fn far_roads(&mut self, roads: &[Segment], fog: Fog, sky: u8, fade: f32) {
+    pub(super) fn far_roads(&mut self, roads: &[Segment], fog: Fog, sky: Color, fade: f32) {
         let mut tints = Tints::new(sky);
         let mut line = std::mem::take(&mut self.line);
         let (ground, w) = (&self.ground, self.w);
@@ -377,7 +377,7 @@ impl Layers {
             if r == 0 || depth < from {
                 continue;
             }
-            if self.line[i] == 0 {
+            if self.line[i] == Color::NONE {
                 let color = match self.cover[i] {
                     cover::WATER => haze.water,
                     cover::UNKNOWN if self.elev[i] == 0 => haze.water,
@@ -388,7 +388,10 @@ impl Layers {
             for up in 1..=SKY_DOTS.0 {
                 let Some(r) = r.checked_sub(up) else { break };
                 let j = r * w + x;
-                if order(r, x) < SKY_DOTS.1 * 16.0 && self.face[j] == 0 && self.line[j] == 0 {
+                if order(r, x) < SKY_DOTS.1 * 16.0
+                    && self.face[j] == Color::NONE
+                    && self.line[j] == Color::NONE
+                {
                     self.face[j] = haze.sky;
                     self.dens[j] = 1;
                 }
@@ -398,7 +401,7 @@ impl Layers {
 
     /// Scatter dots over parks and woods on the terrain, as the flat
     /// ground does.
-    pub(super) fn stipple_cover(&mut self, green: u8, wood: u8) {
+    pub(super) fn stipple_cover(&mut self, green: Color, wood: Color) {
         for r in 0..self.h {
             for x in (0..self.w).filter(|&x| stippled(r, x)) {
                 let i = r * self.w + x;
@@ -417,7 +420,7 @@ impl Layers {
         &mut self,
         rings: &[Vec<(f32, f32)>],
         plane: [f32; 3],
-        color: u8,
+        color: Color,
         dens: u8,
     ) {
         let [a, b, c] = plane;
@@ -427,7 +430,7 @@ impl Layers {
                 let g = l.ground[i];
                 if g > 0.0 && near >= g * (1.0 - WATER_SLACK) {
                     l.face[i] = color;
-                    l.line[i] = 0;
+                    l.line[i] = Color::NONE;
                     l.dens[i] = dens;
                 }
                 near += a;
@@ -484,7 +487,7 @@ impl Layers {
         &mut self,
         rings: &[Vec<(f32, f32)>],
         plane: Option<[f32; 3]>,
-        color: u8,
+        color: Color,
         dens: u8,
         id: u32,
     ) {
@@ -509,7 +512,7 @@ impl Layers {
                     return;
                 }
                 l.face[i0..i1].fill(color);
-                l.line[i0..i1].fill(0);
+                l.line[i0..i1].fill(Color::NONE);
                 l.dens[i0..i1].fill(dens);
                 return;
             };
@@ -518,7 +521,7 @@ impl Layers {
                 if near > l.near[i] {
                     l.near[i] = near;
                     l.face[i] = color;
-                    l.line[i] = 0;
+                    l.line[i] = Color::NONE;
                     l.dens[i] = dens;
                     l.id[i] = id;
                 }
@@ -528,7 +531,7 @@ impl Layers {
     }
 
     /// Fill the dots inside a screen box at one inverse depth.
-    pub(super) fn block(&mut self, a: (f32, f32), b: (f32, f32), near: f32, color: u8, id: u32) {
+    pub(super) fn block(&mut self, a: (f32, f32), b: (f32, f32), near: f32, color: Color, id: u32) {
         let x0 = (a.0 - 0.5).ceil().max(0.0) as usize;
         let x1 = ((b.0 - 0.5).ceil().max(0.0) as usize).min(self.w);
         let y0 = (a.1 - 0.5).ceil().max(0.0) as usize;
@@ -538,7 +541,7 @@ impl Layers {
                 if near > self.near[i] {
                     self.near[i] = near;
                     self.face[i] = color;
-                    self.line[i] = 0;
+                    self.line[i] = Color::NONE;
                     self.dens[i] = 0;
                     self.id[i] = id;
                 }
@@ -581,7 +584,7 @@ impl Layers {
     }
 
     /// A line on the ground, under every face.
-    pub(super) fn ground_line(&mut self, a: (f32, f32), b: (f32, f32), color: u8) {
+    pub(super) fn ground_line(&mut self, a: (f32, f32), b: (f32, f32), color: Color) {
         let mut line = std::mem::take(&mut self.line);
         let sky = self.sky * self.w;
         self.walk(a, b, |i, _| {
@@ -606,14 +609,14 @@ impl Layers {
     }
 
     /// A plugin line, in front of everything.
-    pub(super) fn mark_line(&mut self, a: (f32, f32), b: (f32, f32), color: u8) {
+    pub(super) fn mark_line(&mut self, a: (f32, f32), b: (f32, f32), color: Color) {
         let mut over = std::mem::take(&mut self.over);
         self.walk(a, b, |i, _| over[i] = color);
         self.over = over;
     }
 
     /// A model's line, hidden behind nearer terrain and faces.
-    pub(super) fn model_line(&mut self, a: Dot, b: Dot, color: u8) {
+    pub(super) fn model_line(&mut self, a: Dot, b: Dot, color: Color) {
         let mut over = std::mem::take(&mut self.over);
         let w = self.w;
         self.walk((a.0, a.1), (b.0, b.1), |i, t| {
@@ -626,25 +629,25 @@ impl Layers {
     }
 
     /// Lines, and the faces' dither under them, as braille cells.
-    pub(super) fn cells(&self, bg: u8) -> Vec<MapCell> {
+    pub(super) fn cells(&self, bg: Color) -> Vec<MapCell> {
         let (cols, rows) = (self.w / 2, self.h / 4);
         let mut out = Vec::with_capacity(cols * rows);
         for row in 0..rows {
             for col in 0..cols {
                 let (mut bits, mut fill) = (0u8, 0u8);
                 let mut built = 0;
-                let mut lines = [0; 8];
-                let mut faces = [0; 8];
-                let (mut marked, mut marks) = (0u8, [0; 8]);
+                let mut lines = [Color::NONE; 8];
+                let mut faces = [Color::NONE; 8];
+                let (mut marked, mut marks) = (0u8, [Color::NONE; 8]);
                 for y in 0..4 {
                     for x in 0..2 {
                         let i = (row * 4 + y) * self.w + col * 2 + x;
                         built += usize::from(self.id[i] != 0);
-                        if self.over[i] != 0 {
+                        if self.over[i] != Color::NONE {
                             marked |= BRAILLE_MAP[y][x];
                             marks[y * 2 + x] = self.over[i];
                         }
-                        if self.line[i] != 0 {
+                        if self.line[i] != Color::NONE {
                             bits |= BRAILLE_MAP[y][x];
                             lines[y * 2 + x] = self.line[i];
                         } else if self.dens[i] > BAYER[y][x] {
@@ -659,7 +662,7 @@ impl Layers {
                 }
                 let fg = match common(&marks).or_else(|| common(&lines)) {
                     Some(c) => c,
-                    None => common(&faces).unwrap_or(0),
+                    None => common(&faces).unwrap_or(Color::NONE),
                 };
                 out.push(MapCell {
                     ch: char::from_u32(0x2800 + (bits | fill | marked) as u32).unwrap_or(' '),
@@ -689,33 +692,37 @@ fn dot_depth(w: usize, a: (f32, f32, f32), b: (f32, f32, f32), i: usize, t: f32)
 
 /// Colors tinted toward the sky, worked out once each.
 struct Tints {
-    sky: u8,
-    done: Vec<Option<[u8; TINTS]>>,
+    sky: Color,
+    indexed: Vec<Option<[Color; TINTS]>>,
+    rgb: HashMap<[u8; 3], [Color; TINTS]>,
 }
 
 impl Tints {
-    fn new(sky: u8) -> Self {
+    fn new(sky: Color) -> Self {
         Tints {
             sky,
-            done: vec![None; 256],
+            indexed: vec![None; 256],
+            rgb: HashMap::new(),
         }
     }
 
-    fn at(&mut self, color: u8, t: f32) -> u8 {
+    fn at(&mut self, color: Color, t: f32) -> Color {
         let sky = self.sky;
-        let levels = self.done[usize::from(color)].get_or_insert_with(|| {
-            std::array::from_fn(|k| mix(color, sky, k as f32 / (TINTS - 1) as f32))
-        });
+        let tint = || std::array::from_fn(|k| mix(color, sky, k as f32 / (TINTS - 1) as f32));
+        let levels = match color {
+            Indexed(index) => self.indexed[usize::from(index)].get_or_insert_with(tint),
+            Color::Rgb(rgb) => self.rgb.entry(rgb).or_insert_with(tint),
+        };
         levels[((t * (TINTS - 1) as f32).round() as usize).min(TINTS - 1)]
     }
 }
 
 /// The most common color other than 0.
-fn common(colors: &[u8; 8]) -> Option<u8> {
+fn common(colors: &[Color; 8]) -> Option<Color> {
     let mut best = None;
     let mut most = 0;
     for &c in colors {
-        if c == 0 {
+        if c == Color::NONE {
             continue;
         }
         let n = colors.iter().filter(|&&o| o == c).count();
@@ -752,7 +759,7 @@ mod tests {
         Edge {
             a: (0.0, y, near),
             b: (39.9, y, near),
-            color: 250,
+            color: Indexed(250),
             id,
         }
     }
@@ -764,9 +771,9 @@ mod tests {
     #[test]
     fn a_near_face_hides_a_far_line() {
         let mut l = layers(40, 20);
-        l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), 61, 0, 1);
+        l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 1);
         l.edge(&horizontal(9.5, 0.5, 2));
-        let cells = l.cells(0);
+        let cells = l.cells(Indexed(0));
         let r = row(&cells, 2);
         assert!(r[4..12].iter().all(|c| c.ch == BLANK), "covered span");
         assert!(r[..4].iter().all(|c| c.ch != BLANK), "left of the face");
@@ -776,30 +783,34 @@ mod tests {
     #[test]
     fn a_line_nearer_than_the_face_shows() {
         let mut l = layers(40, 20);
-        l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), 61, 0, 1);
+        l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 1);
         l.edge(&horizontal(9.5, 2.0, 2));
-        let cells = l.cells(0);
-        assert!(row(&cells, 2).iter().all(|c| c.ch != BLANK && c.fg == 250));
+        let cells = l.cells(Indexed(0));
+        assert!(
+            row(&cells, 2)
+                .iter()
+                .all(|c| c.ch != BLANK && c.fg == Indexed(250))
+        );
     }
 
     #[test]
     fn a_face_shows_its_own_edges() {
         let mut l = layers(40, 20);
-        l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), 61, 0, 7);
+        l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 7);
         l.edge(&horizontal(9.5, 0.5, 7));
-        let cells = l.cells(0);
+        let cells = l.cells(Indexed(0));
         assert!(row(&cells, 2)[4..12].iter().all(|c| c.ch != BLANK));
     }
 
     #[test]
     fn density_eight_sets_every_dot_and_zero_none() {
         let mut l = layers(40, 20);
-        l.fill(&rect(0.0, 0.0, 20.0, 20.0), flat(1.0), 61, 8, 1);
-        l.fill(&rect(20.0, 0.0, 40.0, 20.0), flat(1.0), 67, 0, 2);
-        let cells = l.cells(0);
+        l.fill(&rect(0.0, 0.0, 20.0, 20.0), flat(1.0), Indexed(61), 8, 1);
+        l.fill(&rect(20.0, 0.0, 40.0, 20.0), flat(1.0), Indexed(67), 0, 2);
+        let cells = l.cells(Indexed(0));
         for r in 0..5 {
             for c in row(&cells, r)[..10].iter() {
-                assert_eq!((c.ch, c.fg, c.bg), ('\u{28ff}', 61, 0));
+                assert_eq!((c.ch, c.fg, c.bg), ('\u{28ff}', Indexed(61), Indexed(0)));
             }
             assert!(row(&cells, r)[10..].iter().all(|c| c.ch == BLANK));
         }
@@ -807,12 +818,12 @@ mod tests {
 
     #[test]
     fn cells_cover_the_canvas_in_braille() {
-        let cells = layers(40, 20).cells(0);
+        let cells = layers(40, 20).cells(Indexed(0));
         assert_eq!(cells.len(), 20 * 5);
         assert!(
             cells
                 .iter()
-                .all(|c| ('\u{2800}'..='\u{28ff}').contains(&c.ch) && c.bg == 0)
+                .all(|c| ('\u{2800}'..='\u{28ff}').contains(&c.ch) && c.bg == Indexed(0))
         );
     }
 
@@ -825,17 +836,17 @@ mod tests {
             (50.0, 70.0),
             (-5.0, 25.0),
         ]];
-        l.fill(&ring, flat(1.0), 61, 4, 1);
-        l.fill(&ring, None, 31, 2, 0);
-        l.fill(&ring, None, 71, 0, STIPPLE);
+        l.fill(&ring, flat(1.0), Indexed(61), 4, 1);
+        l.fill(&ring, None, Indexed(31), 2, 0);
+        l.fill(&ring, None, Indexed(71), 0, STIPPLE);
         l.edge(&Edge {
             a: (-50.0, -50.0, 1.0),
             b: (100.0, 80.0, 1.0),
-            color: 250,
+            color: Indexed(250),
             id: 3,
         });
-        l.ground_line((-10.0, 30.0), (60.0, -4.0), 215);
-        assert_eq!(l.cells(0).len(), 100);
+        l.ground_line((-10.0, 30.0), (60.0, -4.0), Indexed(215));
+        assert_eq!(l.cells(Indexed(0)).len(), 100);
     }
 
     /// Far ground over 40x40 dots: inverse depth by row, 0 for sky.
@@ -861,7 +872,7 @@ mod tests {
     };
 
     fn outlined(l: &Layers) -> usize {
-        l.line.iter().filter(|&&c| c != 0).count()
+        l.line.iter().filter(|&&c| c != Indexed(0)).count()
     }
 
     #[test]
@@ -869,7 +880,7 @@ mod tests {
         // A plane: inverse depth falls linearly up the screen, fast
         // against itself near the horizon (row 0).
         let mut l = far_ground(|r| 2e-6 * (r as f32 + 1.0));
-        l.silhouettes(9, Some(RIDGE), Some((FAR, RIDGE)));
+        l.silhouettes(Indexed(9), Some(RIDGE), Some((FAR, RIDGE)));
         assert_eq!(outlined(&l), 0);
     }
 
@@ -877,7 +888,7 @@ mod tests {
     fn a_far_ridge_over_farther_ground_is_outlined() {
         // A ridge at rows 20 and below hides ground twice as far.
         let mut l = far_ground(|r| if r >= 20 { 2e-5 } else { 1e-5 });
-        l.silhouettes(9, None, Some((FAR, RIDGE)));
+        l.silhouettes(Indexed(9), None, Some((FAR, RIDGE)));
         assert!(outlined(&l) >= 38, "{}", outlined(&l));
         // Unless the outline spans too little elevation.
         let mut l = far_ground(|r| if r >= 20 { 2e-5 } else { 1e-5 });
@@ -885,23 +896,23 @@ mod tests {
             relief: 200.0,
             ..RIDGE
         };
-        l.silhouettes(9, None, Some((FAR, flat)));
+        l.silhouettes(Indexed(9), None, Some((FAR, flat)));
         assert_eq!(outlined(&l), 0);
         for (i, e) in l.elev.iter_mut().enumerate() {
             *e = (i % 40 * 20) as u16;
         }
-        l.silhouettes(9, None, Some((FAR, flat)));
+        l.silhouettes(Indexed(9), None, Some((FAR, flat)));
         assert!(outlined(&l) >= 38, "a range rising 800 m along it");
         // Without far terrain, only the near rule counts: none here.
         let mut l = far_ground(|r| if r >= 20 { 2e-5 } else { 1e-5 });
-        l.silhouettes(9, None, None);
+        l.silhouettes(Indexed(9), None, None);
         assert_eq!(outlined(&l), 0);
     }
 
     const HAZE: Haze = Haze {
-        water: 69,
-        land: 65,
-        sky: 60,
+        water: Indexed(69),
+        land: Indexed(65),
+        sky: Indexed(60),
     };
 
     /// Far ground over 40x40 dots from row 8 down, water on the left
@@ -934,18 +945,18 @@ mod tests {
         assert!(dots(32..40, 20..40) < dots(32..40, 0..20));
         assert!(dots(32..40, 20..40) > 0);
         // Water stays water colored, the farthest tinted toward the sky.
-        let near: Vec<u8> = (0..20)
+        let near: Vec<Color> = (0..20)
             .map(|x| l.face[39 * 40 + x])
-            .filter(|&c| c != 0)
+            .filter(|&c| c != Indexed(0))
             .collect();
         assert!(near.iter().all(|&c| c == HAZE.water), "{near:?}");
-        let far: Vec<u8> = (0..20)
+        let far: Vec<Color> = (0..20)
             .map(|x| l.face[8 * 40 + x])
-            .filter(|&c| c != 0)
+            .filter(|&c| c != Indexed(0))
             .collect();
         assert!(far.iter().all(|&c| c != HAZE.water), "{far:?}");
         assert!(
-            l.face[..8 * 40].iter().all(|&c| c == 0),
+            l.face[..8 * 40].iter().all(|&c| c == Indexed(0)),
             "no ground in the sky"
         );
     }
@@ -1002,9 +1013,12 @@ mod tests {
         l.horizon(1.0, FOG, &HAZE);
         // Row 8 is the top of the ground; water left, land right.
         for x in 0..40 {
-            assert_ne!(l.line[8 * 40 + x], 0, "{x}");
+            assert_ne!(l.line[8 * 40 + x], Indexed(0), "{x}");
         }
-        assert!(l.line[9 * 40..].iter().all(|&c| c == 0), "only the top");
+        assert!(
+            l.line[9 * 40..].iter().all(|&c| c == Indexed(0)),
+            "only the top"
+        );
         let sky = (4..8)
             .flat_map(|r| (0..40).map(move |x| r * 40 + x))
             .filter(|&i| l.face[i] == HAZE.sky && l.dens[i] > 0)
@@ -1014,7 +1028,7 @@ mod tests {
         // A top nearer than `from` is not the horizon.
         let mut l = far_plain();
         l.horizon(1e6, FOG, &HAZE);
-        assert!(l.line.iter().all(|&c| c == 0));
+        assert!(l.line.iter().all(|&c| c == Indexed(0)));
     }
 
     /// A far road across each row of `far_plain`, `cut` its fog limit.
@@ -1022,18 +1036,18 @@ mod tests {
         let g = l.ground[r * 40];
         let y = r as f32 + 0.5;
         l.far_roads(
-            &[((0.0, y, g), (40.0, y, g), 214, cut)],
+            &[((0.0, y, g), (40.0, y, g), Indexed(214), cut)],
             FOG,
             HAZE.sky,
             ROAD_FADE,
         );
     }
 
-    fn drawn(l: &Layers, r: usize) -> Vec<u8> {
+    fn drawn(l: &Layers, r: usize) -> Vec<Color> {
         l.line[r * 40..(r + 1) * 40]
             .iter()
             .copied()
-            .filter(|&c| c != 0)
+            .filter(|&c| c != Indexed(0))
             .collect()
     }
 
@@ -1046,11 +1060,11 @@ mod tests {
         let fog = |r: usize| FOG.at(1.0 / l.ground[r * 40]);
         // Clear of the fog at the bottom, in its own color.
         assert!(fog(39) < 0.01);
-        assert_eq!(drawn(&l, 39), vec![214; 40]);
+        assert_eq!(drawn(&l, 39), vec![Indexed(214); 40]);
         // Paler farther up, whole until the fog nears the road's end.
         let pale = (8..40).find(|&r| fog(r) < 0.6 * (1.0 - ROAD_FADE)).unwrap();
         assert_eq!(drawn(&l, pale).len(), 40);
-        assert!(drawn(&l, pale).iter().all(|&c| c != 214));
+        assert!(drawn(&l, pale).iter().all(|&c| c != Indexed(214)));
         // Thinner past that, none past its end.
         let thin = (8..40)
             .filter(|&r| (0.6 * (1.0 - ROAD_FADE)..0.6).contains(&fog(r)))
@@ -1073,14 +1087,19 @@ mod tests {
         let g = l.ground[39 * 40];
         // Farther than the ground at the bottom row: behind it.
         l.far_roads(
-            &[((0.0, 39.5, g * 0.5), (40.0, 39.5, g * 0.5), 214, 1.0)],
+            &[(
+                (0.0, 39.5, g * 0.5),
+                (40.0, 39.5, g * 0.5),
+                Indexed(214),
+                1.0,
+            )],
             FOG,
             HAZE.sky,
             ROAD_FADE,
         );
         assert!(drawn(&l, 39).is_empty());
         l.far_roads(
-            &[((0.0, 2.5, g), (40.0, 2.5, g), 214, 1.0)],
+            &[((0.0, 2.5, g), (40.0, 2.5, g), Indexed(214), 1.0)],
             FOG,
             HAZE.sky,
             ROAD_FADE,
@@ -1117,15 +1136,15 @@ mod tests {
     #[test]
     fn an_empty_canvas_does_not_panic() {
         let mut l = layers(0, 0);
-        l.fill(&rect(-1.0, -1.0, 3.0, 3.0), flat(1.0), 61, 4, 1);
+        l.fill(&rect(-1.0, -1.0, 3.0, 3.0), flat(1.0), Indexed(61), 4, 1);
         l.edge(&horizontal(1.0, 1.0, 2));
-        l.ground_line((0.0, 0.0), (5.0, 5.0), 215);
+        l.ground_line((0.0, 0.0), (5.0, 5.0), Indexed(215));
         l.far_roads(
-            &[((0.0, 0.0, 1.0), (5.0, 5.0, 1.0), 214, 1.0)],
+            &[((0.0, 0.0, 1.0), (5.0, 5.0, 1.0), Indexed(214), 1.0)],
             FOG,
-            60,
+            Indexed(60),
             ROAD_FADE,
         );
-        assert!(l.cells(0).is_empty());
+        assert!(l.cells(Indexed(0)).is_empty());
     }
 }

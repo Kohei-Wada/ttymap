@@ -8,7 +8,7 @@
 //! [`StyleKind`] in the bridge; the bridge then resolves through the
 //! active [`UiTheme`].
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 
 use super::UiTheme;
 
@@ -65,7 +65,7 @@ impl StyleKind {
                 .bg(theme.bg)
                 .add_modifier(Modifier::UNDERLINED),
             StyleKind::MutedFg => base.fg(theme.muted_color),
-            StyleKind::Road => base.fg(Color::Indexed(theme.palette.road_motorway)),
+            StyleKind::Road => base.fg(super::ui::color(theme.palette.road_motorway)),
         }
     }
 }
@@ -73,6 +73,7 @@ impl StyleKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Color;
 
     #[test]
     fn every_keyword_names_a_tag() {
@@ -97,8 +98,8 @@ mod tests {
         let p = &crate::theme::DARK;
         let theme = UiTheme::from_palette(p);
         let s = StyleKind::Body.resolve(&theme);
-        assert_eq!(s.fg, Some(Color::Indexed(p.fg)));
-        assert_eq!(s.bg, Some(Color::Indexed(p.background)));
+        assert_eq!(s.fg, Some(crate::theme::ui::color(p.fg)));
+        assert_eq!(s.bg, Some(crate::theme::ui::color(p.background)));
     }
 
     #[test]

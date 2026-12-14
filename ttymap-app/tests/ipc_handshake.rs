@@ -15,7 +15,7 @@ use ttymap_engine::Config;
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::ipc::{EngineCommand, EngineEvent, read_message, write_message};
 use ttymap_engine::map::Viewport;
-use ttymap_engine::theme::ThemeId;
+use ttymap_engine::theme::{Color, ThemeId};
 
 /// Hard deadline for the whole handshake. Generous — engine build
 /// is the slowest step and CI shared runners can be sluggish.
@@ -138,7 +138,10 @@ fn engine_worker_init_ready_shutdown_round_trip() {
     assert!(status.success(), "engine-worker exited with {status:?}");
 }
 
-/// The user's colors reach the map, and outlive a theme switch.
+const BACKGROUND: Color = Color::Rgb([0x12, 0x34, 0x56]);
+
+/// The user's colors reach the map, 24-bit ones too, and outlive a
+/// theme switch.
 #[test]
 fn engine_worker_draws_in_the_users_colors() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_ttymap"))
@@ -151,7 +154,7 @@ fn engine_worker_draws_in_the_users_colors() {
     let mut stdout = child.stdout.take().expect("child stdout");
 
     let mut config = workerless_config();
-    config.render.colors.set("background", 100);
+    config.render.colors.set("background", BACKGROUND);
     let init = EngineCommand::Init {
         config,
         cache_dir: None,
@@ -186,7 +189,7 @@ fn engine_worker_draws_in_the_users_colors() {
                 EngineEvent::Ready { .. } => {}
             }
         };
-        assert!(frame.cells.iter().all(|c| c.bg == 100), "{theme:?}");
+        assert!(frame.cells.iter().all(|c| c.bg == BACKGROUND), "{theme:?}");
     }
 
     write_message(&mut stdin, &EngineCommand::Shutdown).expect("write Shutdown");

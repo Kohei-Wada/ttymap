@@ -609,6 +609,7 @@ fn engine_error_notify(msg: String) -> Event {
 mod tests {
     use super::*;
     use ttymap_engine::ipc::EngineCommand;
+    use ttymap_engine::theme::Indexed;
 
     pub(super) fn app_with(plugin: &str, engine: EngineHandle) -> App {
         super::ui::tests::use_test_runtime();
@@ -637,8 +638,8 @@ mod tests {
         let cells = vec![
             ttymap_engine::map::render::frame::MapCell {
                 ch: '.',
-                fg: 7,
-                bg: 0
+                fg: Indexed(7),
+                bg: Indexed(0)
             };
             80 * 24
         ];

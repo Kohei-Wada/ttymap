@@ -8,13 +8,14 @@ use serde::{Deserialize, Serialize};
 use crate::geo::LonLat;
 use crate::map::View3d;
 use crate::map::render::view3d::Relief;
+use crate::theme::{Color, Indexed};
 
 /// A single terminal cell in the rendered map.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MapCell {
     pub ch: char,
-    pub fg: u8,
-    pub bg: u8,
+    pub fg: Color,
+    pub bg: Color,
 }
 
 /// A place or station name the engine wrote into a frame.
@@ -77,9 +78,10 @@ impl MapFrame {
         }
     }
 
-    /// Serialize the frame as an xterm-256-color ANSI string.
+    /// Serialize the frame as an ANSI string.
     ///
-    /// Emits `\x1b[38;5;Nm` / `\x1b[48;5;Nm` only when the fg/bg
+    /// Emits `\x1b[38;5;Nm` / `\x1b[48;5;Nm`, or `38;2;R;G;B` for a
+    /// 24-bit color, only when the fg/bg
     /// changes between adjacent cells, and `\x1b[0m\n` at the end of
     /// each row so copy-paste / stdout pipes produce a well-formed
     /// coloured grid. Used by the in-app `:export` path and by the
@@ -89,18 +91,18 @@ impl MapFrame {
         let cols = self.cols as usize;
         let rows = self.rows as usize;
         for row in 0..rows {
-            let mut last_fg: Option<u8> = None;
-            let mut last_bg: Option<u8> = None;
+            let mut last_fg: Option<Color> = None;
+            let mut last_bg: Option<Color> = None;
             for col in 0..cols {
                 let Some(cell) = self.cells.get(row * cols + col) else {
                     continue;
                 };
                 if last_fg != Some(cell.fg) {
-                    let _ = write!(out, "\x1b[38;5;{}m", cell.fg);
+                    sgr(&mut out, 38, cell.fg);
                     last_fg = Some(cell.fg);
                 }
                 if last_bg != Some(cell.bg) {
-                    let _ = write!(out, "\x1b[48;5;{}m", cell.bg);
+                    sgr(&mut out, 48, cell.bg);
                     last_bg = Some(cell.bg);
                 }
                 out.push(cell.ch);
@@ -111,12 +113,23 @@ impl MapFrame {
     }
 }
 
+fn sgr(out: &mut String, layer: u8, color: Color) {
+    let _ = match color {
+        Indexed(index) => write!(out, "\x1b[{layer};5;{index}m"),
+        Color::Rgb([r, g, b]) => write!(out, "\x1b[{layer};2;{r};{g};{b}m"),
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn cell(ch: char, fg: u8, bg: u8) -> MapCell {
-        MapCell { ch, fg, bg }
+        MapCell {
+            ch,
+            fg: Indexed(fg),
+            bg: Indexed(bg),
+        }
     }
 
     fn frame_2x2() -> MapFrame {
@@ -144,6 +157,23 @@ mod tests {
             ansi,
             "\x1b[38;5;1m\x1b[48;5;0mab\x1b[0m\n\
              \x1b[38;5;2m\x1b[48;5;0mc\x1b[48;5;3md\x1b[0m\n"
+        );
+    }
+
+    #[test]
+    fn to_ansi_writes_24_bit_colors() {
+        let frame = MapFrame::new(
+            vec![MapCell {
+                ch: 'a',
+                fg: Color::Rgb([1, 2, 3]),
+                bg: Color::Rgb([250, 251, 252]),
+            }],
+            1,
+            1,
+        );
+        assert_eq!(
+            frame.to_ansi(),
+            "\x1b[38;2;1;2;3m\x1b[48;2;250;251;252ma\x1b[0m\n"
         );
     }
 

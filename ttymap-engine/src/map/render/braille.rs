@@ -1,4 +1,5 @@
 use super::frame::{MapCell, MapFrame};
+use crate::theme::Color;
 
 /// Braille pixel buffer — maps a 2D pixel grid onto Unicode Braille characters (U+2800..U+28FF).
 /// Each terminal character cell = 2 pixels wide × 4 pixels tall.
@@ -18,16 +19,16 @@ pub struct BrailleBuffer {
     height: usize,
     /// One byte per cell; bits indicate which braille dots are set.
     pixel_buf: Vec<u8>,
-    /// Foreground color index (256-color) per cell.
-    fg_buf: Vec<u8>,
-    /// Background color index (256-color) per cell.
-    bg_buf: Vec<u8>,
+    /// Foreground color per cell.
+    fg_buf: Vec<Color>,
+    /// Background color per cell.
+    bg_buf: Vec<Color>,
     /// Optional character overlay per cell; takes priority over braille rendering.
     char_buf: Vec<Option<char>>,
     /// Color for char_buf entries.
-    char_color_buf: Vec<u8>,
+    char_color_buf: Vec<Color>,
     /// Optional global background color applied when no per-cell bg is set.
-    global_bg: Option<u8>,
+    global_bg: Option<Color>,
 }
 
 impl BrailleBuffer {
@@ -39,10 +40,10 @@ impl BrailleBuffer {
             width,
             height,
             pixel_buf: vec![0u8; cell_count],
-            fg_buf: vec![0u8; cell_count],
-            bg_buf: vec![0u8; cell_count],
+            fg_buf: vec![Color::NONE; cell_count],
+            bg_buf: vec![Color::NONE; cell_count],
             char_buf: vec![None; cell_count],
-            char_color_buf: vec![0u8; cell_count],
+            char_color_buf: vec![Color::NONE; cell_count],
             global_bg: None,
         }
     }
@@ -56,20 +57,20 @@ impl BrailleBuffer {
     /// Zero all buffers.
     pub fn clear(&mut self) {
         self.pixel_buf.fill(0);
-        self.fg_buf.fill(0);
-        self.bg_buf.fill(0);
+        self.fg_buf.fill(Color::NONE);
+        self.bg_buf.fill(Color::NONE);
         self.char_buf.fill(None);
-        self.char_color_buf.fill(0);
+        self.char_color_buf.fill(Color::NONE);
     }
 
-    /// Set the global background color index.
-    pub fn set_global_background(&mut self, color: u8) {
+    /// Set the global background color.
+    pub fn set_global_background(&mut self, color: Color) {
         self.global_bg = Some(color);
     }
 
     /// Set the braille pixel at pixel coordinates (x, y) with a foreground color.
     /// Out-of-bounds coordinates are silently ignored.
-    pub fn set_pixel(&mut self, x: usize, y: usize, color: u8) {
+    pub fn set_pixel(&mut self, x: usize, y: usize, color: Color) {
         if x >= self.width || y >= self.height {
             return;
         }
@@ -108,7 +109,7 @@ impl BrailleBuffer {
     /// saturated cells, accept the 1-cell-wide gap in the fill".
     ///
     /// Out-of-bounds coordinates are silently ignored.
-    pub fn set_pixel_punching(&mut self, x: usize, y: usize, color: u8) {
+    pub fn set_pixel_punching(&mut self, x: usize, y: usize, color: Color) {
         if x >= self.width || y >= self.height {
             return;
         }
@@ -124,7 +125,7 @@ impl BrailleBuffer {
 
     /// Write a single character at pixel position (x, y), overriding any braille content.
     /// Out-of-bounds coordinates are silently ignored.
-    pub fn set_char(&mut self, ch: char, x: usize, y: usize, color: u8) {
+    pub fn set_char(&mut self, ch: char, x: usize, y: usize, color: Color) {
         if x >= self.width || y >= self.height {
             return;
         }
@@ -135,7 +136,7 @@ impl BrailleBuffer {
 
     /// Write a string starting at pixel position (x, y).
     /// Advances by character display width (2 pixels per terminal column).
-    pub fn write_text(&mut self, text: &str, x: usize, y: usize, color: u8) {
+    pub fn write_text(&mut self, text: &str, x: usize, y: usize, color: Color) {
         let mut offset = 0usize;
         for ch in text.chars() {
             self.set_char(ch, x + offset * 2, y, color);
@@ -161,10 +162,10 @@ impl BrailleBuffer {
                     (self.fg_buf[idx], self.bg_buf[idx])
                 };
 
-                let effective_bg = if bg != 0 {
+                let effective_bg = if bg != Color::NONE {
                     bg
                 } else {
-                    self.global_bg.unwrap_or(0)
+                    self.global_bg.unwrap_or(Color::NONE)
                 };
 
                 if let Some(ch) = self.char_buf[idx] {
@@ -172,7 +173,7 @@ impl BrailleBuffer {
                         skip -= 1;
                         cells.push(MapCell {
                             ch: ' ',
-                            fg: 0,
+                            fg: Color::NONE,
                             bg: effective_bg,
                         });
                     } else {
@@ -190,7 +191,7 @@ impl BrailleBuffer {
                     skip -= 1;
                     cells.push(MapCell {
                         ch: ' ',
-                        fg: 0,
+                        fg: Color::NONE,
                         bg: effective_bg,
                     });
                 } else {
@@ -212,6 +213,7 @@ impl BrailleBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Indexed;
 
     #[test]
     fn test_new_buffer_dimensions() {
@@ -229,7 +231,7 @@ mod tests {
     #[test]
     fn test_set_pixel_and_frame_not_empty() {
         let mut buf = BrailleBuffer::new(4, 8);
-        buf.set_pixel(0, 0, 7);
+        buf.set_pixel(0, 0, Indexed(7));
         let frame = buf.to_map_frame();
         // U+2801 is the braille char with dot 1 set (bit 0x01)
         assert!(
@@ -242,23 +244,23 @@ mod tests {
     fn test_set_pixel_out_of_bounds_no_panic() {
         let mut buf = BrailleBuffer::new(4, 8);
         // These should not panic
-        buf.set_pixel(100, 100, 1);
-        buf.set_pixel(4, 0, 1);
-        buf.set_pixel(0, 8, 1);
-        buf.set_pixel(usize::MAX, usize::MAX, 1);
+        buf.set_pixel(100, 100, Indexed(1));
+        buf.set_pixel(4, 0, Indexed(1));
+        buf.set_pixel(0, 8, Indexed(1));
+        buf.set_pixel(usize::MAX, usize::MAX, Indexed(1));
     }
 
     #[test]
     fn test_clear_resets_pixels() {
         let mut buf = BrailleBuffer::new(4, 8);
-        buf.set_pixel(0, 0, 7);
-        buf.set_pixel(1, 1, 3);
+        buf.set_pixel(0, 0, Indexed(7));
+        buf.set_pixel(1, 1, Indexed(3));
         buf.clear();
         for &b in &buf.pixel_buf {
             assert_eq!(b, 0, "pixel_buf should be zeroed after clear");
         }
         for &b in &buf.fg_buf {
-            assert_eq!(b, 0, "fg_buf should be zeroed after clear");
+            assert_eq!(b, Indexed(0), "fg_buf should be zeroed after clear");
         }
         for c in &buf.char_buf {
             assert!(c.is_none(), "char_buf should be None after clear");
@@ -268,7 +270,7 @@ mod tests {
     #[test]
     fn test_write_text_sets_chars() {
         let mut buf = BrailleBuffer::new(8, 8);
-        buf.write_text("AB", 0, 0, 15);
+        buf.write_text("AB", 0, 0, Indexed(15));
         let frame = buf.to_map_frame();
         assert!(
             frame.cells.iter().any(|c| c.ch == 'A'),
@@ -306,8 +308,8 @@ mod tests {
     #[test]
     fn test_set_global_background() {
         let mut buf = BrailleBuffer::new(4, 4);
-        buf.set_global_background(9);
-        assert_eq!(buf.global_bg, Some(9));
+        buf.set_global_background(Indexed(9));
+        assert_eq!(buf.global_bg, Some(Indexed(9)));
     }
 
     /// Saturated cell + `set_pixel_punching` → mask is replaced with
@@ -318,18 +320,18 @@ mod tests {
         let mut buf = BrailleBuffer::new(4, 4);
         for sx in 0..2 {
             for sy in 0..4 {
-                buf.set_pixel(sx, sy, 5);
+                buf.set_pixel(sx, sy, Indexed(5));
             }
         }
         let idx = buf.cell_index(0, 0);
         assert_eq!(buf.pixel_buf[idx], 0xFF, "fixture: saturated");
 
-        buf.set_pixel_punching(0, 0, 7);
+        buf.set_pixel_punching(0, 0, Indexed(7));
 
         let bit = BRAILLE_MAP[0][0];
         assert_eq!(buf.pixel_buf[idx], bit, "mask replaced with overlay bit");
-        assert_eq!(buf.fg_buf[idx], 7, "fg = overlay");
-        assert_eq!(buf.bg_buf[idx], 0, "bg untouched on punch");
+        assert_eq!(buf.fg_buf[idx], Indexed(7), "fg = overlay");
+        assert_eq!(buf.bg_buf[idx], Indexed(0), "bg untouched on punch");
     }
 
     /// Sparse non-empty cell + `set_pixel_punching` → mask OR-merges
@@ -338,15 +340,15 @@ mod tests {
     #[test]
     fn set_pixel_punching_or_merges_on_sparse_cell() {
         let mut buf = BrailleBuffer::new(4, 4);
-        buf.set_pixel(0, 0, 3); // pre-existing tile-feature dot
+        buf.set_pixel(0, 0, Indexed(3)); // pre-existing tile-feature dot
         let idx = buf.cell_index(0, 0);
         let pre = buf.pixel_buf[idx];
 
-        buf.set_pixel_punching(1, 0, 9);
+        buf.set_pixel_punching(1, 0, Indexed(9));
 
         let overlay_bit = BRAILLE_MAP[0][1];
         assert_eq!(buf.pixel_buf[idx], pre | overlay_bit, "OR-merged");
-        assert_eq!(buf.fg_buf[idx], 9, "fg = overlay");
+        assert_eq!(buf.fg_buf[idx], Indexed(9), "fg = overlay");
     }
 
     /// Empty cell + `set_pixel_punching` → just adds the overlay's
@@ -356,11 +358,11 @@ mod tests {
         let mut buf = BrailleBuffer::new(4, 4);
         let idx = buf.cell_index(0, 0);
 
-        buf.set_pixel_punching(0, 0, 7);
+        buf.set_pixel_punching(0, 0, Indexed(7));
 
         let bit = BRAILLE_MAP[0][0];
         assert_eq!(buf.pixel_buf[idx], bit);
-        assert_eq!(buf.fg_buf[idx], 7);
-        assert_eq!(buf.bg_buf[idx], 0);
+        assert_eq!(buf.fg_buf[idx], Indexed(7));
+        assert_eq!(buf.bg_buf[idx], Indexed(0));
     }
 }
