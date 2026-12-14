@@ -14,9 +14,6 @@ use crate::theme::palette::mix;
 /// Depths, in camera distances, over which building faces thin out.
 const FADE_FROM: f32 = 1.0;
 const FADE_TO: f32 = 2.6;
-/// Dots across under which a building past `FADE_FROM` that shows no
-/// edge or dither is drawn as a box: it only hides what is behind it.
-const SPECK: f32 = 4.0;
 /// Buildings of the mid band: only those taller than this, in metres,
 /// the ones that show edges past the near ones; left out from this much
 /// fog on, thinning out over the last `MID_FADE` of it; at most this
@@ -155,17 +152,13 @@ impl View3dRenderer {
         if let Some((sky, tint)) = mid {
             look = look.tinted(|c| mix(c, sky, tint));
         }
-        let id = self.next_id;
-        self.next_id += 1;
-        if look.blank() && depth >= FADE_FROM && (x1 - x0).max(rise) < SPECK {
-            let near = self.walls[..n]
-                .iter()
-                .flatten()
-                .map(|c| 1.0 / c.top_depth.min(c.base_depth))
-                .fold(0.0, f32::max);
-            self.layers.block((x0, y0), (x1, y1), near, look.roof.0, id);
+        // Past where low blocks lose their edges, one that shows nothing
+        // would only hide the roads and ground behind it.
+        if look.blank() && depth >= FADE_FROM {
             return;
         }
+        let id = self.next_id;
+        self.next_id += 1;
 
         // Walls, each a vertical plane; only those facing the camera.
         let eye_y = -cam.dist * cam.cos_p;
@@ -251,6 +244,7 @@ fn facing(p: &Corner, q: &Corner, eye_y: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::layers::Layers;
     use super::super::scene::{Bounds, Vertex};
     use super::super::tests::camera;
     use super::*;
@@ -286,14 +280,27 @@ mod tests {
     /// Draw the tower `ahead` camera distances past the camera's feet.
     fn draw_tower(width: usize, height: usize, ahead: f32) -> (View3dRenderer, Camera, Building) {
         let cam = camera(width, height);
+        draw_tower_over(cam, ahead, |cam| cam.dist * 2.5, |_| {})
+    }
+
+    /// Draw a tower `top(cam)` metres tall `ahead` camera distances past
+    /// the camera's feet, over what `under` drew first.
+    fn draw_tower_over(
+        cam: Camera,
+        ahead: f32,
+        top: impl Fn(&Camera) -> f32,
+        under: impl FnOnce(&mut Layers),
+    ) -> (View3dRenderer, Camera, Building) {
+        let (width, height) = (cam.w as usize, cam.h as usize);
         let place = Placement {
             east: 0.0,
             north: 0.0,
             scale: 1.0,
         };
-        let b = tower(cam.dist * (ahead - cam.cos_p), cam.dist * 2.5);
+        let b = tower(cam.dist * (ahead - cam.cos_p), top(&cam));
         let mut r = View3dRenderer::new();
         r.layers.reset(width, height);
+        under(&mut r.layers);
         r.heights = true;
         assert!(
             place.sees(&cam, b.bounds, b.top, cam.near_end),
@@ -345,5 +352,37 @@ mod tests {
                 "{width}"
             );
         }
+    }
+
+    #[test]
+    fn a_far_low_block_showing_nothing_leaves_the_roads_behind_it() {
+        // Past where low blocks lose their edges they showed nothing but
+        // still hid the roads behind them, emptying a band of the view (#523).
+        let (w, h) = (200, 120);
+        let roads = |l: &mut Layers| {
+            for y in 0..h {
+                let y = y as f32 + 0.5;
+                l.ground_line((0.0, y), (w as f32, y), Indexed(3));
+            }
+        };
+        let drawn = |l: &Layers| {
+            l.cells(Indexed(0))
+                .iter()
+                .filter(|c| c.ch != BLANK && c.fg == Indexed(3))
+                .count()
+        };
+        let all = {
+            let mut l = Layers::default();
+            l.reset(w, h);
+            roads(&mut l);
+            drawn(&l)
+        };
+        let (low, cam, b) = draw_tower_over(camera(w, h), 2.0, |_| 10.0, roads);
+        let [_, y] = cam.turn(0.0, -b.bounds.y);
+        assert!(cam.depth(y, 0.0) / cam.ground_dist() >= FADE_FROM);
+        assert_eq!(drawn(&low.layers), all);
+        // A tower there still stands in front of them.
+        let (tall, _, _) = draw_tower_over(camera(w, h), 2.0, |_| 120.0, roads);
+        assert!(drawn(&tall.layers) < all);
     }
 }

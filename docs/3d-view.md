@@ -302,6 +302,26 @@ shipped:
   - Labels stay on the near tiles.
   - Terrain governs it, like the far band: it lies on far terrain and fades
     with its fog; without terrain the ground ends where the near tiles do.
+- **The near range's tail** (#523). Looking along the ground, a band
+  in the middle of the screen still stayed empty: the near range's last
+  45% or so (at pitch 78, from 1.4 to 2.57 camera distances), between
+  where its streets end and the seam. Two things emptied it, both
+  measured per screen row in New York (z15.5, heading 115) and
+  Philadelphia (z16.7, heading 0) at 260x60:
+  - Low buildings lose their edges at 1.5 camera distances, so past
+    there they showed nothing, yet their faces still hid what lay
+    behind them: 60–85% of the road dots in the band. A building past
+    `FADE_FROM` that shows nothing is now left out, as the mid band
+    leaves out its low ones.
+  - The far ground's dots started at the seam, so the ground between
+    the streets' end and the seam stayed blank. They now start where
+    the streets end, unfogged until the seam. At the default pitch this
+    dots the city ground past the streets too.
+  - Measured on thor (release, 260x60, a full turn at pitch 78, mean /
+    p95 ms averaged over four turns, main → this): New York z15.5
+    13.7 / 19.2 → 12.6 / 17.7, z15 18.8 / 29.0 → 17.2 / 27.9,
+    Philadelphia z16.7 8.5 / 11.2 → 7.2 / 8.5, z16 9.9 / 11.7 →
+    8.9 / 10.8. Fewer buildings are drawn, so frames got faster.
 - The camera turns around the elevation near the center averaged over about a
   tile (Gaussian), so a pan glides over bumps instead of bobbing.
 - Tiles whose elevation is not in yet lie flat at that height until it arrives.

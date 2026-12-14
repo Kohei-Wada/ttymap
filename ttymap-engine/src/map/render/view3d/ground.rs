@@ -5,7 +5,8 @@ use super::camera::{Camera, Placement, clip_near};
 use super::fog::{self, Far, Fog};
 use super::layers::{Haze, STIPPLE};
 use super::look::Colors;
-use super::scene::{Ground, Scene};
+use super::roads::way_end;
+use super::scene::{Ground, Scene, Way};
 use super::terrain::{self, TileGround};
 use super::{Bands, View3dRenderer};
 use crate::theme::ColorPalette;
@@ -45,7 +46,11 @@ impl View3dRenderer {
                 land: palette.terrain_low,
                 sky: palette.sky,
             };
-            self.layers.far_ground(far, fog, &haze);
+            // The near tiles' streets end short of the seam: the ground
+            // between them would stay blank.
+            let streets = cam.dist * way_end(cam, Way::Street);
+            self.layers
+                .far_ground(far.seam.max(1.0 / streets), fog, &haze);
             self.layers
                 .horizon(horizon * fog::HORIZON_SHARE, fog, &haze);
         }
