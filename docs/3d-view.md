@@ -365,6 +365,15 @@ views with one API (#494); the policy (what counts as a hit) stays in Lua.
   ground ends, so `project` still answers nil there: a cell `unproject`
   places on the far terrain projects back to nil, which tells a plugin
   that a mark there would not show.
+- **Hidden marks** (`project` with `occlude`): the line from the eye
+  to the point is sampled in 128 steps over the near grids; the point
+  is hidden where the ground stands over 1 m above that line. Far
+  terrain does not hide: a point `project` answers for is in the near
+  range, and so is the line to it.
+- **Elevation and the eye** (`elevation`, `eye`): read from the same
+  `Relief` and rebuilt camera, so `eye().alt` includes the climb over a
+  ridge (`Relief.lift`, #566) and nothing is sent or computed per frame
+  for them.
 - **Far grids go in whole metres**, as two bytes each: half the size of
   the drawn `f32` heights. Over the pipe the ground found moves under
   10 m in all but about 1% of cells; where a ray grazes a ridge it may
