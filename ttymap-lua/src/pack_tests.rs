@@ -715,10 +715,7 @@ fn a_user_init_lua_error_notifies_its_file_line_and_message() {
             "lua/mine.lua:3: module 'gone' not found",
         ),
     ] {
-        let notes = load_user_config(name, &files);
-        // A long temp dir (Windows) shows from the back, behind "...".
-        let cut = notes.starts_with("...") && notes.ends_with(note.trim_start_matches("lua/"));
-        assert!(notes == note || cut, "{name}: {notes}");
+        assert_eq!(load_user_config(name, &files), note, "{name}");
     }
 }
 
@@ -763,12 +760,73 @@ fn a_bundled_init_lua_error_notifies_the_shadowing_file() {
             "lua/plugin/help.lua:2: attempt to call a nil value (global 'nope')",
         ),
     ] {
-        // Windows's require turns "plugin.help" into "plugin\help".
-        let notes = run_bundled_init(name, "require 'plugin.help'\n", &[(help, content)])
-            .replace('\\', "/");
-        let cut = notes.starts_with("...") && notes.ends_with(note.trim_start_matches("lua/"));
-        assert!(notes == note || cut, "{name}: {notes}");
+        let notes = run_bundled_init(name, "require 'plugin.help'\n", &[(help, content)]);
+        assert_eq!(notes, note, "{name}");
     }
+}
+
+#[test]
+fn a_long_config_dir_still_notifies_the_file_and_line() {
+    let long = "a-config-dir-long-enough-that-lua-would-cut-the-file-and-line-off";
+    for (name, files, note) in [
+        (
+            "syntax",
+            vec![("init.lua", "\nlocal x = = 1\n")],
+            "init.lua:2: unexpected symbol near '='",
+        ),
+        (
+            "runtime",
+            vec![("init.lua", "\n\nnope()\n")],
+            "init.lua:3: attempt to call a nil value (global 'nope')",
+        ),
+        (
+            "shadow-syntax",
+            vec![("lua/plugin/help.lua", "return {\n")],
+            "lua/plugin/help.lua:2: unexpected symbol near <eof>",
+        ),
+        (
+            "shadow-runtime",
+            vec![("lua/plugin/help.lua", "\nnope()\n")],
+            "lua/plugin/help.lua:2: attempt to call a nil value (global 'nope')",
+        ),
+    ] {
+        let vm = PackVm::new(&format!("{name}-{long}"));
+        assert!(vm.root.to_string_lossy().len() > 60);
+        for (path, content) in &files {
+            write_file(&vm.root.join("config").join(path), content);
+        }
+        vm.exec(
+            r#"
+            package.path = test_config_dir .. "/lua/?.lua;" .. package.path
+            local user_config = require("ttymap.user_config")
+            user_config.try("plugin.help")
+            user_config.load()
+            "#,
+        );
+        assert_eq!(vm.notes(), note, "{name}");
+    }
+}
+
+#[test]
+fn a_traceback_names_files_from_their_root() {
+    let vm = PackVm::new("traceback-a-config-dir-long-enough-that-lua-would-cut-it");
+    write_file(
+        &vm.root.join("config/lua/mine.lua"),
+        "local fmt = require 'ttymap.fmt'\nreturn function() fmt.width(nil) end\n",
+    );
+    let err = vm
+        .lua
+        .load(
+            r#"
+            package.path = test_config_dir .. "/lua/?.lua;" .. package.path
+            require("mine")()
+            "#,
+        )
+        .exec()
+        .expect_err("fmt.width(nil) throws")
+        .to_string();
+    assert!(err.contains("\n\truntime/lua/ttymap/fmt.lua:"), "{err}");
+    assert!(err.contains("\n\tlua/mine.lua:2:"), "{err}");
 }
 
 #[test]
@@ -800,9 +858,7 @@ fn a_failing_bundled_plugin_is_skipped_and_the_rest_still_load() {
             ("init.lua", &recorder("init.lua")),
         ];
         let vm = bundled_init_vm(name, init, &files);
-        let notes = vm.notes().replace('\\', "/");
-        let cut = notes.starts_with("...") && notes.ends_with(note.trim_start_matches("lua/"));
-        assert!(notes == note || cut, "{name}: {notes}");
+        assert_eq!(vm.notes(), note, "{name}");
         assert_eq!(vm.record(), "after init.lua", "{name}");
     }
 }
