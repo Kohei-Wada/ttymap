@@ -466,7 +466,8 @@ chases or rides something in the air; the flat map ignores them:
 - `alt`: metres above the sea of the point the camera circles, instead
   of the ground at the center; `alt = false` goes back to the ground,
   and leaving 3D does too. It needs terrain on: without it the camera
-  circles the ground.
+  circles the ground. The ground is drawn as far, and in as much detail,
+  as from a camera circling the ground with its eye as high.
 - `distance`: metres from the camera to the point it circles. It sets
   the zoom, up to zoom 22 (about 15 m at 200 columns) even past
   `ttymap.opt.map.max_zoom`; a zoom key then comes back within the

@@ -40,6 +40,8 @@ pub struct Relief {
     pub(super) pivot: f32,
     /// Metres the camera climbed over the ground around it.
     pub(super) lift: f32,
+    /// Metres the point the camera circles stood over the ground.
+    pub(super) rise: f32,
     /// Grids of the near tiles at the frame's tile zoom, by wrapped
     /// `(x, y)`, sorted; empty on flat ground.
     pub(super) grids: Vec<((i32, i32), Arc<Grid>)>,
@@ -103,6 +105,7 @@ impl Relief {
             near_end,
             pivot,
             lift: 0.0,
+            rise: 0.0,
             grids: Vec::new(),
             far_grids: Vec::new(),
         }
@@ -203,8 +206,9 @@ impl Lens {
             heading: view.heading,
             view3d: Some(view),
         };
-        let z = tile_zoom(zoom, width);
-        let mut cam = Camera::new(&vp, view, width, height, z);
+        let mut cam = Camera::new(&vp, view, width, height, tile_zoom(zoom, width));
+        cam.stand_over(relief.rise);
+        let z = tile_zoom(cam.ground_zoom(zoom), width);
         let stood = cam.dist;
         cam.raise(relief.lift);
         let farther = cam.dist / stood;

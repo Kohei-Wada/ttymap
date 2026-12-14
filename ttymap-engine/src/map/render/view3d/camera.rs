@@ -88,6 +88,8 @@ pub(super) struct Camera {
     /// (0 on flat ground).
     pub(super) zlo: f32,
     pub(super) zhi: f32,
+    /// Metres the point the camera circles stands over the ground there.
+    pub(super) rise: f32,
 }
 
 impl Camera {
@@ -117,7 +119,38 @@ impl Camera {
             dist: dist as f32,
             zlo: 0.0,
             zhi: 0.0,
+            rise: 0.0,
         }
+    }
+
+    /// Stand the point the camera circles `rise` metres over the ground:
+    /// the camera then draws the ground as far as a camera at the same
+    /// pitch circling the ground would, with its eye as high.
+    pub(super) fn stand_over(&mut self, rise: f32) {
+        if rise <= 0.0 {
+            return;
+        }
+        self.rise = rise;
+        self.haze = self.seen(self.haze);
+        self.near_end = self.haze.max(NEAR_FLOOR_M as f32 / self.dist);
+    }
+
+    /// How far from the map center a camera circling the ground stands
+    /// with its eye as high as this one's: `dist` unless the pivot
+    /// stands over the ground.
+    pub(super) fn ground_dist(&self) -> f32 {
+        self.dist + self.rise / self.sin_p
+    }
+
+    /// `d` distances of the camera circling the ground, in this one's.
+    pub(super) fn seen(&self, d: f32) -> f32 {
+        d * (self.ground_dist() / self.dist)
+    }
+
+    /// The zoom the camera circling the ground is drawn at, for this
+    /// one drawn at `zoom`.
+    pub(super) fn ground_zoom(&self, zoom: f64) -> f64 {
+        zoom - f64::from(self.ground_dist() / self.dist).log2()
     }
 
     /// Climb straight up, still facing the map center, to stand
@@ -475,7 +508,7 @@ pub(super) fn sight(
     };
     let back = cam.dist * cam.cos_p;
     let foot = [-back * cam.sin_h, -back * cam.cos_h];
-    let up = cam.dist * cam.sin_p;
+    let up = cam.ground_dist() * cam.sin_p;
     let s = f64::from(1u32 << (z - zr));
     let reach_m = horizon.unwrap_or(0.0).max(near_m);
     let reach = (f64::from(reach_m) / (tile_m * s)).ceil().min(64.0) as i32 + 1;
@@ -723,6 +756,54 @@ mod tests {
             "{sx} vs {dots}"
         );
         assert!((sy - H as f32 / 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_raised_pivot_draws_as_far_as_the_camera_with_its_eye_as_high() {
+        for pitch in [12.0, 15.0, 35.0, 60.0, 90.0] {
+            for (lat, zoom) in [(35.4, 13.4), (35.4, 10.0), (60.0, 15.0)] {
+                let (ground, _) = camera(lat, zoom, 0.0, pitch);
+                let near =
+                    crate::map::camera::zoom_for_distance(lat, 120.0, W, pitch).max(zoom + 1.0);
+                let (mut raised, _) = camera(lat, near, 0.0, pitch);
+                let rise = (ground.dist - raised.dist) * raised.sin_p;
+                raised.stand_over(rise);
+                let close = |a: f32, b: f32| (a / b - 1.0).abs() < 1e-4;
+                let what = format!("{pitch} {lat} {zoom}");
+                assert!(close(raised.ground_dist(), ground.dist), "{what}");
+                assert!((raised.ground_zoom(near) - zoom).abs() < 1e-4, "{what}");
+                assert!(
+                    close(raised.dist * raised.near_end, ground.dist * ground.near_end),
+                    "{what}"
+                );
+                assert!(
+                    close(raised.dist * raised.haze, ground.dist * ground.haze),
+                    "{what}"
+                );
+                assert!(
+                    close(raised.dist * raised.seen(1.6), ground.dist * 1.6),
+                    "{what}"
+                );
+                assert!(close(raised.stretch(), ground.stretch()), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pivot_on_or_under_the_ground_changes_nothing() {
+        let (before, _) = camera(35.69, 18.0, 30.0, 15.0);
+        for rise in [0.0, -50.0] {
+            let (mut cam, _) = camera(35.69, 18.0, 30.0, 15.0);
+            cam.stand_over(rise);
+            assert_eq!(cam.ground_dist(), before.dist);
+            assert_eq!(cam.ground_zoom(18.0), 18.0);
+            assert_eq!(cam.seen(1.6), 1.6);
+            assert_eq!(
+                (cam.near_end, cam.haze),
+                (before.near_end, before.haze),
+                "{rise}"
+            );
+        }
     }
 
     #[test]
