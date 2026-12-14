@@ -205,13 +205,94 @@ fn a_turn_goes_the_way_and_the_amount_asked() {
 }
 
 #[test]
+fn a_long_flight_climbs_high_and_lands_exactly_on_the_target() {
+    run(r#"
+        cam.lon, cam.lat, cam.zoom = 55.2708, 25.2048, 15
+        local done, low = false, 15
+        anim.fly_to({ lon = 2.3522, lat = 48.8566, zoom = 15 }, {
+            duration = 2, on_done = function() done = true end,
+        })
+        for _ = 1, 20 do ticks(1); low = math.min(low, cam.zoom) end
+        assert(done)
+        assert(low < 5, "lowest zoom " .. low)
+        assert(cam.lon == 2.3522 and cam.lat == 48.8566 and cam.zoom == 15)
+        "#);
+}
+
+#[test]
+fn a_short_hop_barely_leaves_its_zoom() {
+    run(r#"
+        cam.zoom = 15
+        local done, low = false, 15
+        anim.fly_to({ lon = 0.002 }, { on_done = function() done = true end })
+        for _ = 1, 4 do ticks(1); low = math.min(low, cam.zoom) end
+        assert(not done)
+        ticks(1)
+        assert(done)
+        assert(low > 14.95, "lowest zoom " .. low)
+        assert(cam.lon == 0.002 and cam.zoom == 15)
+        "#);
+}
+
+#[test]
+fn without_a_duration_the_farther_the_longer() {
+    run(r#"
+        cam.zoom = 15
+        local done = false
+        anim.fly_to({ lon = 100 }, { on_done = function() done = true end })
+        ticks(50)
+        assert(not done)
+        ticks(100)
+        assert(done)
+        "#);
+}
+
+#[test]
+fn a_given_duration_holds_for_any_distance() {
+    run(r#"
+        cam.zoom = 15
+        local done = false
+        anim.fly_to({ lon = 100, lat = 40 }, { duration = 0.4, on_done = function() done = true end })
+        ticks(3)
+        assert(not done)
+        ticks(1)
+        assert(done)
+        near(cam.lon, 100); near(cam.lat, 40); near(cam.zoom, 15)
+        "#);
+}
+
+#[test]
+fn even_across_the_world_the_climb_stops_at_zoom_2() {
+    run(r#"
+        cam.lon, cam.lat, cam.zoom = 139.69, 35.69, 15
+        local low = 15
+        anim.fly_to({ lon = -40.31, lat = -35.69 }, { duration = 2 })
+        for _ = 1, 20 do ticks(1); low = math.min(low, cam.zoom) end
+        assert(low >= 1.99 and low < 2.1, "lowest zoom " .. low)
+        "#);
+}
+
+#[test]
+fn zooming_in_by_hand_during_the_climb_cancels() {
+    run(r#"
+        cam.zoom = 15
+        local cancelled = false
+        anim.fly_to({ lon = 100 }, { duration = 2, on_cancel = function() cancelled = true end })
+        ticks(5)
+        cam.zoom = cam.zoom + 0.5
+        ticks(1)
+        assert(cancelled)
+        "#);
+}
+
+#[test]
 fn a_tick_that_throws_ends_the_flight() {
     run(r#"
         local cancelled = false
-        anim.fly_to({ zoom = "x" }, { duration = 0.3, on_cancel = function() cancelled = true end })
+        anim.fly_to({ heading = "x" }, { duration = 0.3, on_cancel = function() cancelled = true end })
         assert(not pcall(ticks, 1))
         assert(cancelled)
         ticks(3)
-        near(cam.zoom, 5)
+        assert(#sent == 0)
     "#);
 }

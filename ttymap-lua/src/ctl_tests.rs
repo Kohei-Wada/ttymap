@@ -130,6 +130,7 @@ fn bad_params_reply_with_an_error_and_do_not_move() {
     run(r#"
         local bad = {
             { "camera", { zoom = "x" } },
+            { "camera", { heading = "x" } },
             { "camera", { turn = true } },
             { "camera", { mode = "4d" } },
             { "camera", { duration = "1" } },
