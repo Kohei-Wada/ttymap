@@ -233,8 +233,7 @@ impl TickRegistry {
     }
 
     /// [`Self::stats`] and each plugin's cost, in milliseconds, as
-    /// `ttymap.api.frame.tick_stats()` and the control socket's `stats`
-    /// give them.
+    /// the control socket's `stats` gives them.
     pub fn stats_json(&self) -> serde_json::Value {
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         let stat = |s: &TickStat| {

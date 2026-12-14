@@ -255,17 +255,20 @@ impl PluginStats {
                     }
                 };
                 let mut times: Vec<f64> = p.recent.iter().map(|f| ms(f.time)).collect();
-                times.sort_by(f64::total_cmp);
-                let p95 = times
-                    .get((n * 95 / 100).min(n.saturating_sub(1)))
-                    .copied()
-                    .unwrap_or(0.0);
+                let max = times.iter().copied().fold(0.0, f64::max);
+                let p95 = if n == 0 {
+                    0.0
+                } else {
+                    *times
+                        .select_nth_unstable_by((n * 95 / 100).min(n - 1), f64::total_cmp)
+                        .1
+                };
                 PluginReport {
                     name: p.name.clone(),
                     frames: n,
                     mean_ms: mean(&|f| ms(f.time)),
                     p95_ms: p95,
-                    max_ms: times.last().copied().unwrap_or(0.0),
+                    max_ms: max,
                     marks: mean(&|f| f64::from(f.drawn.marks)),
                     lines: mean(&|f| f64::from(f.drawn.lines)),
                     models: mean(&|f| f64::from(f.drawn.models)),

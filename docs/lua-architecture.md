@@ -269,8 +269,9 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   seconds. Only differences mean anything. Use it for a deadline or
   for progress measured from a start time, so a timer started between
   frames still lasts its full length.
-- **`ttymap.api.frame.tick_stats() -> table`** — per-frame Lua cost.
-  `{ budget_ms, total = stat, subscribers = { stat + label, ... }, plugins = { plugin, ... } }`
+- **`ttymap.api.frame.tick_stats([opts]) -> table`** — per-frame Lua cost.
+  `{ budget_ms, total = stat, subscribers = { stat + label, ... } }`, and
+  `plugins = { plugin, ... }` with `opts.plugins = true`
   where `stat` is `{ last_ms, avg_ms, max_ms, calls, over_budget }`
   (`avg_ms` is a moving average) and `label` is where the callback
   was defined (`plugin/info.lua:138`). `total` covers the whole
@@ -278,7 +279,8 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   warning at most once per 10 s with the overrun count; nothing is
   killed or disabled. The bundled `info` plugin shows `total.avg_ms`
   and, over budget, the slowest subscriber.
-  `plugins` charges every callback a plugin registered — `on_tick`,
+  `plugins` (built only when asked for)
+  charges every callback a plugin registered — `on_tick`,
   `on_event`, keys and palette commands, window and palette specs,
   `ctl.handle` — to that plugin: the innermost `lua/plugin/<name>`
   file on the stack when it was registered, else the innermost Lua

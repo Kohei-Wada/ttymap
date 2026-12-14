@@ -21,8 +21,9 @@
 //! - `ttymap.api.frame.on_tick(fn [, opts])` — subscribe a per-frame
 //!   callback; `opts.before_map` also fires it before the first map
 //!   frame, over a `map` with no frame (screen-space text only).
-//! - `ttymap.api.frame.tick_stats() -> table` — per-subscriber and
-//!   whole-fan-out tick cost, and each plugin's cost per frame.
+//! - `ttymap.api.frame.tick_stats([opts]) -> table` — per-subscriber and
+//!   whole-fan-out tick cost; with `opts.plugins`, each plugin's cost
+//!   per frame too.
 //! - `ttymap.api.frame.now() -> number` — monotonic seconds, for
 //!   timing that must not depend on the tick rate.
 //! - `ttymap.api.ctl.handle(method, spec, fn(params, reply))` — answer the
@@ -42,8 +43,8 @@ use crate::bridge::card_component::LuaCardComponent;
 use crate::bridge::ops_close_handle::OpsCloseHandle;
 use crate::bridge::palette_provider::LuaPaletteProvider;
 use crate::host::LuaHostShared;
-use crate::plugin_stats::{Part, PluginStats};
-use crate::tick::TickRegistry;
+use crate::plugin_stats::{Part, PluginReport, PluginStats};
+use crate::tick::{TICK_BUDGET, TickRegistry, TickStat};
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
 use ttymap_tui::compositor::{CardId, Component};
 use ttymap_tui::palette::PaletteComponent;
@@ -194,13 +195,35 @@ fn build_frame_table(
 
     // `tick_stats()` returns the per-frame Lua cost: the whole
     // fan-out plus one entry per `on_tick` subscriber, labelled by
-    // where its callback was defined, and each plugin's cost per
-    // frame from every kind of callback. Durations are milliseconds.
+    // where its callback was defined, and with `{ plugins = true }`
+    // each plugin's cost per frame from every kind of callback. Only on
+    // request: info reads the total every frame. Durations are
+    // milliseconds.
     let ticks_for_stats = Rc::clone(&ticks);
     frame_api.set(
         "tick_stats",
-        lua.create_function(move |lua, _: ()| {
-            super::json::json_to_lua(lua, &ticks_for_stats.stats_json())
+        lua.create_function(move |lua, opts: Option<Table>| -> mlua::Result<Table> {
+            let stats = ticks_for_stats.stats();
+            let out = lua.create_table()?;
+            out.set("budget_ms", TICK_BUDGET.as_secs_f64() * 1000.0)?;
+            out.set("total", tick_stat_table(lua, &stats.total)?)?;
+            let subs = lua.create_table()?;
+            for sub in &stats.subscribers {
+                let t = tick_stat_table(lua, &sub.stat)?;
+                t.set("label", sub.label.as_str())?;
+                subs.push(t)?;
+            }
+            out.set("subscribers", subs)?;
+            if let Some(opts) = opts
+                && opts.get::<Option<bool>>("plugins")?.unwrap_or(false)
+            {
+                let plugins = lua.create_table()?;
+                for report in ticks_for_stats.plugins().report() {
+                    plugins.push(plugin_table(lua, &report)?)?;
+                }
+                out.set("plugins", plugins)?;
+            }
+            Ok(out)
         })?,
     )?;
 
@@ -237,4 +260,37 @@ fn build_frame_table(
         )?,
     )?;
     Ok(frame_api)
+}
+
+fn plugin_table(lua: &Lua, r: &PluginReport) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.set("name", r.name.as_str())?;
+    t.set("frames", r.frames)?;
+    t.set("mean_ms", r.mean_ms)?;
+    t.set("p95_ms", r.p95_ms)?;
+    t.set("max_ms", r.max_ms)?;
+    t.set("marks", r.marks)?;
+    t.set("lines", r.lines)?;
+    t.set("models", r.models)?;
+    t.set("bytes", r.bytes)?;
+    let parts = lua.create_table()?;
+    for &(part, ms, calls) in &r.parts {
+        let p = lua.create_table()?;
+        p.set("ms", ms)?;
+        p.set("calls", calls)?;
+        parts.set(part.name(), p)?;
+    }
+    t.set("parts", parts)?;
+    Ok(t)
+}
+
+fn tick_stat_table(lua: &Lua, stat: &TickStat) -> mlua::Result<Table> {
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+    let t = lua.create_table()?;
+    t.set("last_ms", ms(stat.last))?;
+    t.set("avg_ms", ms(stat.avg))?;
+    t.set("max_ms", ms(stat.max))?;
+    t.set("calls", stat.calls)?;
+    t.set("over_budget", stat.over_budget)?;
+    Ok(t)
 }

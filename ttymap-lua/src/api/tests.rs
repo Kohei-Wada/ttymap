@@ -973,7 +973,8 @@ fn tick_stats_lists_plugins() {
     let (name, frames, marks, tick_calls): (String, i64, f64, i64) = lua
         .load(
             r#"
-            local p = ttymap.api.frame.tick_stats().plugins[1]
+            assert(ttymap.api.frame.tick_stats().plugins == nil)
+            local p = ttymap.api.frame.tick_stats({ plugins = true }).plugins[1]
             return p.name, p.frames, p.marks, p.parts.tick.calls
             "#,
         )

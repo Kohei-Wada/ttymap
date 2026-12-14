@@ -83,7 +83,8 @@ impl LuaHandle {
     }
 
     /// The tick's cost and each plugin's, as the control socket's
-    /// `stats` answers: what `ttymap.api.frame.tick_stats()` returns.
+    /// `stats` answers: what `ttymap.api.frame.tick_stats{ plugins = true }`
+    /// returns.
     pub fn stats(&self) -> serde_json::Value {
         self.ticks.stats_json()
     }

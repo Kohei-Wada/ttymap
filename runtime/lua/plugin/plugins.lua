@@ -169,7 +169,7 @@ end
 -- Milliseconds of Lua per frame by plugin name.
 local function costs()
     local out = {}
-    for _, p in ipairs(ttymap.api.frame.tick_stats().plugins) do
+    for _, p in ipairs(ttymap.api.frame.tick_stats({ plugins = true }).plugins) do
         if p.frames > 0 then out[p.name] = p.mean_ms end
     end
     return out
