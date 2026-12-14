@@ -722,6 +722,49 @@ fn a_user_init_lua_error_notifies_its_file_line_and_message() {
     }
 }
 
+/// Run `init` as the bundled init.lua with `files` in the config
+/// directory, which shadows the runtime; what it notified.
+fn run_bundled_init(name: &str, init: &str, files: &[(&str, &str)]) -> String {
+    let vm = PackVm::new(name);
+    for (path, content) in files {
+        write_file(&vm.root.join("config").join(path), content);
+    }
+    let init_path = vm.root.join("runtime").join("init.lua");
+    write_file(&init_path, init);
+    vm.exec(r#"package.path = test_config_dir .. "/lua/?.lua;" .. package.path"#);
+    crate::init_lua::run_init_file(&vm.lua, &init_path);
+    vm.notes()
+}
+
+#[test]
+fn a_bundled_init_lua_that_loads_notifies_nothing() {
+    let init = "require 'plugin.help'\n";
+    let help = "return {}\n";
+    let files = [("lua/plugin/help.lua", help)];
+    assert_eq!(run_bundled_init("rt-ok", init, &files), "");
+}
+
+#[test]
+fn a_bundled_init_lua_error_notifies_the_shadowing_file() {
+    let help = "lua/plugin/help.lua";
+    for (name, content, note) in [
+        (
+            "rt-syntax",
+            "local x = = 1\n",
+            "error loading module 'plugin.help' from file 'lua/plugin/help.lua'",
+        ),
+        (
+            "rt-runtime",
+            "\nnope()\n",
+            "lua/plugin/help.lua:2: attempt to call a nil value (global 'nope')",
+        ),
+    ] {
+        let notes = run_bundled_init(name, "require 'plugin.help'\n", &[(help, content)]);
+        let cut = notes.starts_with("...") && notes.ends_with(note.trim_start_matches("lua/"));
+        assert!(notes == note || cut, "{name}: {notes}");
+    }
+}
+
 // ── setup ───────────────────────────────────────────────────────────
 
 const ID: &str = "github.com/o/r";
