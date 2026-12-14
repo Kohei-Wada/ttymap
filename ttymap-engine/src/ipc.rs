@@ -454,6 +454,7 @@ mod tests {
             view3d: Some(View3d {
                 heading: 30.0,
                 pitch: 35.0,
+                alt: None,
             }),
         };
         let pose = Pose {
@@ -499,7 +500,8 @@ mod tests {
                     viewport.view3d,
                     Some(View3d {
                         heading: 30.0,
-                        pitch: 35.0
+                        pitch: 35.0,
+                        alt: None
                     })
                 );
                 assert_eq!(overlays.lines.len(), 1);

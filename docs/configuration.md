@@ -118,6 +118,7 @@ Plugin keys are rebound the same way, by the plugin's key id:
 | `center` | `c` | Toggle center marker |
 | `wiki` | `i` | Toggle wiki |
 | `traceroute` | `r` | Traceroute to host |
+| `tps` | `f` | Toggle flight (the `tps_*` keys bound while flying are listed in [plugins.md](plugins.md#flight-tps)) |
 
 Keys are written as one character (`"x"`, `"?"`), `"C-x"` (Ctrl), `"Left"`, `"Right"`, `"Up"`,
 `"Down"`, `"Enter"`, `"Esc"`, `"Tab"` or `"Backspace"`; anything else is

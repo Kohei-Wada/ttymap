@@ -290,6 +290,7 @@ mod tests {
             heading: Some(heading),
             pitch: pitch.map(engine_pitch),
             view3d: Some(pitch.is_some()),
+            ..CameraChange::default()
         }));
         while map.easing() {
             map.step(1.0);
@@ -312,6 +313,7 @@ mod tests {
                 heading,
                 pitch: pitch.map(engine_pitch),
                 view3d: None,
+                ..CameraChange::default()
             },
             turn,
             duration,

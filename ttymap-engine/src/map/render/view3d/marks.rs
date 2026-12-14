@@ -227,6 +227,7 @@ mod tests {
             View3d {
                 heading: 0.0,
                 pitch: 35.0,
+                alt: None,
             },
             W,
             H,

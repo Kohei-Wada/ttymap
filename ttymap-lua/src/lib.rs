@@ -271,6 +271,8 @@ pub fn build_subsystem(
 
 #[cfg(test)]
 mod autospin_tests;
+#[cfg(test)]
+mod tps_tests;
 
 #[cfg(test)]
 mod bookmark_tests;
@@ -1378,13 +1380,14 @@ mod tests {
         palette
     }
 
-    const SHIPPED_PALETTE: [&str; 22] = [
+    const SHIPPED_PALETTE: [&str; 24] = [
         "Export frame as ANSI|",
         "Fly to antipode|",
         "Geo quiz · easy|",
         "Geo quiz · hard|",
         "Geohash in map-center graticule (date)|",
         "Geohash today (your graticule)|",
+        "Haneda approach demo|",
         "Jump to here (current location)|",
         "Plugins|",
         "Search location|/",
@@ -1393,6 +1396,7 @@ mod tests {
         "Toggle autospin|",
         "Toggle bookmarks|m",
         "Toggle center marker|c",
+        "Toggle flight|f",
         "Toggle help|?",
         "Toggle ping simulation|",
         "Toggle quakes|",
@@ -1417,8 +1421,8 @@ mod tests {
         assert_eq!(ticks.len(), 7);
         assert_eq!(palette_of(&registry), SHIPPED_PALETTE);
         let registry = registry.borrow();
-        assert_eq!(registry.key_count(), 6);
-        for key in "/?cimr".chars() {
+        assert_eq!(registry.key_count(), 7);
+        for key in "/?cfimr".chars() {
             assert!(
                 registry
                     .find_key(KeyCode::Char(key), KeyModifiers::NONE)

@@ -17,6 +17,9 @@ use crate::geo;
 pub struct View3d {
     pub heading: f64,
     pub pitch: f64,
+    /// Metres above the sea of the point the camera circles; `None`
+    /// circles the ground at the map center.
+    pub alt: Option<f64>,
 }
 
 impl View3d {
@@ -44,6 +47,7 @@ pub const MAX_PITCH: f64 = 80.0;
 const TOP_DOWN: View3d = View3d {
     heading: 0.0,
     pitch: 90.0,
+    alt: None,
 };
 const FIRST_PITCH: f64 = 35.0;
 /// Time constant of the camera easing, in seconds.
@@ -71,6 +75,21 @@ pub fn meters_per_cell(lat: f64, zoom: f64, view3d: Option<View3d>) -> f64 {
         2.0 * geo::EARTH_CIRCUMFERENCE_M * lat.to_radians().cos() / (geo::TILE_SIZE * zoom.exp2());
     flat * view3d.map_or(1.0, |v| stand_back(v.pitch))
 }
+
+/// The zoom at which the 3D camera at `pitch` stands `metres` from the
+/// point it circles, on a canvas `width` dots wide at `lat`.
+pub fn zoom_for_distance(lat: f64, metres: f64, width: usize, pitch: f64) -> f64 {
+    let f = width as f64 / 2.0 / (FOV_DEG.to_radians() / 2.0).tan();
+    let at_zoom_0 = stand_back(pitch) * f * geo::EARTH_CIRCUMFERENCE_M * lat.to_radians().cos()
+        / geo::TILE_SIZE;
+    (at_zoom_0 / metres).log2()
+}
+
+/// Highest zoom a distance sets: about 15 m at 200 columns.
+pub const MAX_DISTANCE_ZOOM: f64 = 22.0;
+
+/// Horizontal field of view of the 3D camera, in degrees.
+pub(crate) const FOV_DEG: f64 = 45.0;
 
 /// The camera circling the map center: its heading, shared by the flat
 /// map and 3D, and whether 3D is on, where it is and where it eases to.
@@ -133,6 +152,7 @@ impl Orbit {
         self.target = View3d {
             heading: heading.map_or(self.target.heading, |h| near_heading(self.now.heading, h)),
             pitch: self.kept_pitch,
+            alt: self.target.alt,
         };
     }
 
@@ -141,9 +161,11 @@ impl Orbit {
     /// to give up the direction the user chose.
     fn leave(&mut self, heading: Option<f64>) {
         self.leaving = true;
+        self.now.alt = None;
         self.target = View3d {
             heading: heading.map_or(self.target.heading, |h| near_heading(self.now.heading, h)),
             pitch: 90.0,
+            alt: None,
         };
     }
 
@@ -192,6 +214,10 @@ impl Orbit {
                     self.now.heading = near_heading(self.now.heading, h);
                     self.target.heading = self.now.heading;
                 }
+                if steering && let Some(alt) = change.alt {
+                    self.now.alt = alt;
+                    self.target.alt = alt;
+                }
                 if steering && let Some(p) = change.pitch {
                     self.now.pitch = p.clamp(MIN_PITCH, MAX_PITCH);
                     self.target.pitch = self.now.pitch;
@@ -234,6 +260,7 @@ mod tests {
         let v = |pitch| View3d {
             heading: 0.0,
             pitch,
+            alt: None,
         };
         assert_eq!(v(90.0).user_pitch(), 0.0);
         assert_eq!(v(MIN_PITCH).user_pitch(), 78.0);
@@ -269,6 +296,7 @@ mod tests {
         let low = Some(View3d {
             heading: 30.0,
             pitch: LOW_PITCH,
+            alt: None,
         });
         let ratio = meters_per_cell(10.0, 5.0, low) / meters_per_cell(10.0, 5.0, None);
         assert!((ratio - LOW_DIST).abs() < 1e-12);

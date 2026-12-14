@@ -1,6 +1,6 @@
 # Bundled plugins
 
-23 plugins. Twelve ship with the runtime; the 11 marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](install.md#requirements)). Choose among those in [`init.lua`](configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, window, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus two bundled libs: `ttymap.notify` renders `ttymap.notify(...)` toasts bottom-right for every plugin, and `ttymap.ctl` gives the [control socket](usage.md#external-control-unix-only-opt-in) its `camera`, `goto` and `say` methods (`ttymap ctl turn`, `ttymap ctl goto Tokyo Tower`, `ttymap ctl say ...`).
+24 plugins. Twelve ship with the runtime; the 12 marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](install.md#requirements)). Choose among those in [`init.lua`](configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, window, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus two bundled libs: `ttymap.notify` renders `ttymap.notify(...)` toasts bottom-right for every plugin, and `ttymap.ctl` gives the [control socket](usage.md#external-control-unix-only-opt-in) its `camera`, `goto` and `say` methods (`ttymap ctl turn`, `ttymap ctl goto Tokyo Tower`, `ttymap ctl say ...`).
 
 | Plugin | What it does |
 | --- | --- |
@@ -24,8 +24,52 @@
 | `scalebar` | Bottom-right scale ruler on the last row that adapts to current zoom; in 3D it is the scale at the screen's center. |
 | `search` | Forward geocoding via Nominatim, palette-provider style with debounced input. |
 | `terminator` ⬇ | Day/night boundary as a polyline; ☀ subsolar / ☾ antisolar markers; updates from the wall clock. |
+| `tps` ⬇ | `f` → fly a plane over the 3D map, a wireframe airliner with the camera chasing it from behind and above; `:` palette → *Haneda approach demo* replays an approach into Haneda RWY 34L. See [Flight](#flight-tps). |
 | `traceroute` ⬇ | `r` → host prompt → animated polyline grows hop-by-hop along the route as `traceroute(8)` resolves each next-hop IP via ip-api.com; a window lists hops (Enter to fly to a router), per-hop colour gradient, consecutive `*` runs collapsed in the panel. Its `require("ttymap.traceroute").command` override is unstable: its form will change. |
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
 | `wiki` ⬇ | Wikipedia geosearch — markers + a window of nearby articles; Enter opens an extract paragraph. |
 
 Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](../runtime/lua/plugin/) or [`plugins/lua/plugin/`](../plugins/lua/plugin/) — readable as a tutorial for writing your own. How they are laid out and loaded: [lua-architecture.md](lua-architecture.md#bundled-plugins).
+
+## Flight (`tps`)
+
+`f` (palette: *Toggle flight*) starts a flight where the map is centred,
+500 m over the ground, heading where the camera faces, and enters 3D if
+needed; `f` again stops it. *Haneda approach demo* in the palette replays
+a four-minute approach into Haneda RWY 34L instead: a base leg over Tokyo
+Bay, a left turn onto a 12 km final, a 3° glide slope down to the runway,
+and the roll-out, after which it stops by itself.
+
+While a flight runs, these keys are the plane's (they are bound only
+then):
+
+| Key | What it does |
+| --- | --- |
+| `Left` / `Right` | Bank and turn; each press banks 15° more, up to 45° |
+| `Up` / `Down` | Climb / descend; each press 5° more, up to 20° |
+| `w` / `s` | Throttle up / down, 10 m/s a press, 40–250 m/s |
+| `v` | Chase distance: 60, 120, 250, 500, 1000 m |
+| `p` | Chase camera / cockpit |
+| `f` | Stop |
+
+A terminal sends key presses and their repeats but no releases, so a held
+key keeps the plane turning or climbing and it levels out about a second
+after the presses stop. There is no stall; the plane never flies lower
+than 15 m over the ground (the sea where the terrain is not loaded): the
+ground holds it up there and it pulls up, rather than crashing. In the
+demo only `v`, `p` and `f` apply.
+
+The chase camera stands behind and above the plane, looking 15° down at
+it, and swings behind it half a second after a turn. The cockpit view
+puts the eye at the nose, looking along the heading 12° down (the 3D
+camera looks down at least that much), more when the nose is down; it
+does not roll with the plane, and the plane is not drawn. Panning,
+zooming, turning or tilting the map hands the camera back and stops the
+flight. The 3D view does not draw runways yet, so the demo lands on the
+bare ground.
+
+The camera follows with `ttymap.map:follow` and the plane is a model from
+`ttymap.map:add_model`; `set_camera`'s `alt` and `distance` put the
+camera at the plane's height (see
+[Camera](lua-architecture.md#camera)).
+
