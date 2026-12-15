@@ -10,20 +10,25 @@ M.MIN_SPEED, M.MAX_SPEED = 40, 1400
 M.SPEED_STEP, M.CRUISE, M.FAST_STEP = 10, 250, 50
 -- How each plane handles: the most it banks and pitches and how much
 -- a press adds, the degrees a second it turns at full bank, the seconds
--- its attitude and speed take to follow, and the speed it starts at.
+-- its attitude and speed take to follow, the speed it starts at, and the
+-- most metres above the sea it climbs to.
 M.AIRLINER = {
     max_bank = 45, bank_step = 15, max_pitch = 20, pitch_step = 5,
     turn_rate = 20, attitude_tau = 0.3, speed_tau = 1.5, start_speed = 80,
+    ceiling = 12000,
 }
 M.FIGHTER = {
     max_bank = 75, bank_step = 25, max_pitch = 40, pitch_step = 10,
     turn_rate = 45, attitude_tau = 0.15, speed_tau = 0.5, start_speed = 250,
+    ceiling = 15000,
 }
 -- Lowest height over the ground; below it the plane is pushed up and
 -- pulls up.
 M.CLEARANCE = 15
 M.PULL_UP = 10
-M.CEILING = 9000
+-- Over its ceiling (after a switch) a plane sinks this fast, at least
+-- SINK_MIN m/s.
+local SINK_TAU, SINK_MIN = 4, 50
 -- Seconds a press holds before the plane starts to level out.
 M.HOLD = 1.0
 local LEVEL_TAU = 1.0
@@ -44,6 +49,14 @@ function M.new(plane, lon, lat, alt, heading, speed)
 end
 
 local function clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
+
+-- Fly on as `plane`: where `p` is, as fast, its attitude easing into the
+-- new limits.
+function M.switch(p, plane)
+    p.plane = plane
+    p.bank_in = clamp(p.bank_in, -plane.max_bank, plane.max_bank)
+    p.pitch_in = clamp(p.pitch_in, -plane.max_pitch, plane.max_pitch)
+end
 
 -- One key press: `what` is "turn" (+1 right), "climb" (+1 up) or
 -- "throttle" (+1 faster).
@@ -89,7 +102,13 @@ function M.step(p, dt, ground)
     local pr = math.rad(p.pitch)
     p.lon, p.lat = M.move(p.lon, p.lat, p.heading, p.speed * math.cos(pr) * dt)
     if p.lon > 180 then p.lon = p.lon - 360 elseif p.lon < -180 then p.lon = p.lon + 360 end
-    p.alt = math.min(p.alt + p.speed * math.sin(pr) * dt, M.CEILING)
+    local alt = p.alt + p.speed * math.sin(pr) * dt
+    if p.alt > plane.ceiling then
+        local sink = math.max(SINK_MIN, (p.alt - plane.ceiling) / SINK_TAU)
+        p.alt = math.max(plane.ceiling, math.min(alt, p.alt - sink * dt))
+    else
+        p.alt = math.min(alt, plane.ceiling)
+    end
 
     local floor = math.max(ground or 0, 0) + M.CLEARANCE
     if p.alt < floor then
