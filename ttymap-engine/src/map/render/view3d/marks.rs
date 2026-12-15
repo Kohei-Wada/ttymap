@@ -203,6 +203,7 @@ impl Ground<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::camera::{tile_meters, tile_zoom};
+    use super::super::pack;
     use super::*;
     use crate::geo;
     use crate::map::{View3d, Viewport};
@@ -298,8 +299,7 @@ mod tests {
             alts,
         };
         with_ground(|g| g.line(&line, &mut layers));
-        layers
-            .cells(Indexed(0))
+        pack::cells(&layers.dots(), Indexed(0))
             .iter()
             .filter(|c| c.fg == Indexed(201))
             .count()
@@ -332,7 +332,7 @@ mod tests {
         let mut layers = Layers::default();
         layers.reset(W, H);
         with_ground(|g| g.model(m, &mut layers));
-        let cells = layers.cells(Indexed(0));
+        let cells = pack::cells(&layers.dots(), Indexed(0));
         let mut out: Vec<_> = cells
             .iter()
             .enumerate()
@@ -452,7 +452,7 @@ mod tests {
                 alts,
             };
             with_ground(|g| g.line(&line, &mut layers));
-            let cells = layers.cells(Indexed(0));
+            let cells = pack::cells(&layers.dots(), Indexed(0));
             cells.iter().position(|c| c.fg == Indexed(201)).unwrap() / COLS
         };
         assert!(row_of(vec![300.0, 300.0]) + 5 < row_of(Vec::new()));

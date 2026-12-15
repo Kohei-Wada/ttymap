@@ -14,9 +14,12 @@ use std::time::{Duration, Instant};
 
 use log::{debug, trace};
 
-use super::canvas::Canvas;
+use super::canvas::{Canvas, clip_bounds};
 use super::frame::{FrameLabel, MapFrame};
+use super::geom::sutherland_hodgman_into;
+use super::label::LabelBuffer;
 use super::overlay::{UserPolyline, project_polyline_continuous, split_antimeridian};
+use super::picture::Picture;
 use super::polygon::classify_polygon_groups;
 use super::project::scale_ring_into;
 use super::view::VisibleTile;
@@ -48,38 +51,26 @@ pub struct LayerData<'a> {
     pub rules: Option<Vec<Option<RuleId>>>,
 }
 
-/// Scratch buffers reused across `draw_non_symbol` calls within a
-/// single frame. Collecting them here avoids per-ring heap
-/// allocations and keeps the draw helper's signature short.
+/// Scratch buffers reused across `collect_non_symbol` calls, so a
+/// fill's rings cost no allocation once warm.
 ///
-/// - `line` holds a single scaled ring for the polyline path.
 /// - `rings` is a pool of inner Vecs for the fill path; each feature
 ///   may contain multiple rings and we reuse slots across features.
-/// - `clipped` receives the Sutherland–Hodgman-clipped polygon
-///   produced by `Canvas::clip_polygon_into`.
+/// - `sh_a` / `sh_b` are the Sutherland–Hodgman ping-pong buffers.
+#[derive(Default)]
 struct Scratches {
-    line: Vec<(i32, i32)>,
     rings: Vec<Vec<(i32, i32)>>,
-    clipped: Vec<Vec<(i32, i32)>>,
+    sh_a: Vec<(i32, i32)>,
+    sh_b: Vec<(i32, i32)>,
 }
 
-impl Scratches {
-    fn new() -> Self {
-        Self {
-            line: Vec::new(),
-            rings: Vec::new(),
-            clipped: Vec::new(),
-        }
-    }
-}
-
-/// Per-call draw context bundling everything `draw_non_symbol` needs
-/// to mutate (`canvas`, `scratches`) and the viewport dimensions it
+/// Per-call context bundling everything `collect_non_symbol` needs
+/// to mutate (`picture`, `scratches`) and the viewport dimensions it
 /// reads. Constructed fresh per feature so the borrow only covers one
 /// call and doesn't fight the `&self.styler` borrow held by the
 /// enclosing rule loop.
 struct DrawCtx<'a> {
-    canvas: &'a mut Canvas,
+    picture: &'a mut Picture,
     scratches: &'a mut Scratches,
     width: usize,
     height: usize,
@@ -106,7 +97,12 @@ impl Deadline {
     }
 }
 
+/// Draws a frame in two steps: `draw` collects the frame's shapes into
+/// `picture` (styling, projection, clipping, label placement), then
+/// `canvas` packs them into braille cells.
 pub struct Renderer {
+    picture: Picture,
+    labels: LabelBuffer,
     canvas: Canvas,
     styler: Arc<Styler>,
     language: String,
@@ -141,12 +137,14 @@ struct ResolvedSymbol<'a> {
 impl Renderer {
     pub fn new(styler: Arc<Styler>, language: String, width: usize, height: usize) -> Self {
         Renderer {
+            picture: Picture::default(),
+            labels: LabelBuffer::new(),
             canvas: Canvas::new(width, height),
             styler,
             language,
             width,
             height,
-            scratches: Scratches::new(),
+            scratches: Scratches::default(),
             labels_visible: true,
             hidden_layers: HashSet::new(),
         }
@@ -230,11 +228,9 @@ impl Renderer {
         overlays: &[UserPolyline],
         turn: Option<ScreenTurn>,
     ) -> Option<MapFrame> {
-        // Clear canvas
-        self.canvas.clear();
-        if let Some(bg) = self.styler.background_color {
-            self.canvas.set_background(bg);
-        }
+        self.picture.clear();
+        self.labels.clear();
+        self.picture.background = self.styler.background_color;
 
         let tiles_found = tile_data.iter().filter(|t| !t.layers.is_empty()).count();
         let total_features: usize = tile_data
@@ -245,9 +241,10 @@ impl Renderer {
         trace!("draw: tiles={}, features={}", tiles_found, total_features);
 
         let deadline = Deadline::after(RENDER_BUDGET);
-        let symbols = self.draw_features(tile_data, zoom, deadline, turn.as_ref());
-        let labels = self.draw_symbols(symbols, deadline, turn.as_ref());
-        self.draw_overlays(overlays, center, zoom, deadline, turn.as_ref());
+        let symbols = self.collect_features(tile_data, zoom, deadline, turn.as_ref());
+        let labels = self.collect_symbols(symbols, deadline, turn.as_ref());
+        self.collect_overlays(overlays, center, zoom, deadline, turn.as_ref());
+        self.canvas.paint(&self.picture, || deadline.passed());
 
         let mut frame = self.canvas.to_map_frame();
         frame.labels = labels;
@@ -255,10 +252,10 @@ impl Renderer {
         Some(frame)
     }
 
-    /// First pass: non-symbol features draw immediately. Symbol
-    /// features are returned so they can be drawn on top in `sort`
-    /// order.
-    fn draw_features<'a>(
+    /// First pass: non-symbol features go into the picture in tile
+    /// order. Symbol features are returned so they can go on top in
+    /// `sort` order.
+    fn collect_features<'a>(
         &mut self,
         tile_data: &'a [TileData<'_>],
         zoom: f64,
@@ -315,13 +312,15 @@ impl Renderer {
                         }
                     } else {
                         let mut ctx = DrawCtx {
-                            canvas: &mut self.canvas,
+                            picture: &mut self.picture,
                             scratches: &mut self.scratches,
                             width: self.width,
                             height: self.height,
                             turn,
                         };
-                        Self::draw_non_symbol(&mut ctx, &td.vis, feature, rule, tile_size, extent);
+                        Self::collect_non_symbol(
+                            &mut ctx, &td.vis, feature, rule, tile_size, extent,
+                        );
                     }
                 }
             }
@@ -329,7 +328,7 @@ impl Renderer {
         symbols
     }
 
-    fn draw_symbols(
+    fn collect_symbols(
         &mut self,
         mut symbols: Vec<ResolvedSymbol>,
         deadline: Deadline,
@@ -341,12 +340,12 @@ impl Renderer {
             if deadline.passed() {
                 break;
             }
-            labels.extend(self.draw_symbol(resolved, turn));
+            labels.extend(self.collect_symbol(resolved, turn));
         }
         labels
     }
 
-    /// Third pass: user overlays from Lua plugins. Drawn on the same
+    /// Third pass: user overlays from Lua plugins. Painted on the same
     /// canvas as tile features so dots OR-merge / punching applies.
     ///
     /// For each polyline:
@@ -357,7 +356,7 @@ impl Renderer {
     ///    points stay near each other in subpixel space — no Bresenham
     ///    "teleport" across the canvas when one point lands on the
     ///    far left and the other on the far right.
-    fn draw_overlays(
+    fn collect_overlays(
         &mut self,
         overlays: &[UserPolyline],
         center: LonLat,
@@ -373,19 +372,25 @@ impl Renderer {
                 if deadline.passed() {
                     break;
                 }
-                let buf =
-                    project_polyline_continuous(&sub, center, zoom, self.width, self.height, turn);
-                if buf.len() >= 2 {
-                    self.canvas.polyline_punching(&buf, poly.color);
-                }
+                let start = self.picture.points.len();
+                project_polyline_continuous(
+                    &mut self.picture.points,
+                    &sub,
+                    center,
+                    zoom,
+                    self.width,
+                    self.height,
+                    turn,
+                );
+                self.picture.overlay(start, poly.color);
             }
         }
     }
 
     // ── Feature drawing ───────────────────────────────────────────────────
 
-    /// Draw Line / Fill features. `StyleType::Symbol` is handled separately.
-    fn draw_non_symbol(
+    /// Line / Fill features. `StyleType::Symbol` is handled separately.
+    fn collect_non_symbol(
         ctx: &mut DrawCtx,
         vis: &VisibleTile,
         feature: &Feature,
@@ -399,8 +404,9 @@ impl Renderer {
         match rule.style_type {
             StyleType::Line => {
                 for ring in feature.points.iter() {
+                    let start = ctx.picture.points.len();
                     scale_ring_into(
-                        &mut ctx.scratches.line,
+                        &mut ctx.picture.points,
                         vis,
                         ring,
                         scale,
@@ -408,9 +414,7 @@ impl Renderer {
                         true,
                         turn,
                     );
-                    if ctx.scratches.line.len() >= 2 {
-                        ctx.canvas.polyline(&ctx.scratches.line, rule.color);
-                    }
+                    ctx.picture.line(start, rule.color);
                 }
             }
             StyleType::Fill => {
@@ -423,6 +427,7 @@ impl Renderer {
                 }
                 let mut kept = 0;
                 for (i, ring) in feature.points.iter().enumerate() {
+                    rings[i].clear();
                     scale_ring_into(
                         &mut rings[i],
                         vis,
@@ -449,22 +454,29 @@ impl Renderer {
                 // outer-with-its-holes independently — otherwise
                 // earcut treats the second outer as a hole of the
                 // first, mangling the fill.
+                let bounds = clip_bounds(width, height);
+                let picture = &mut *ctx.picture;
                 for group in classify_polygon_groups(&rings[..kept]) {
-                    let clipped_count = ctx.canvas.clip_polygon_into(
-                        &rings[group.start..group.end],
-                        &mut ctx.scratches.clipped,
-                    );
-                    if clipped_count > 0 {
-                        ctx.canvas
-                            .polygon(&ctx.scratches.clipped[..clipped_count], rule.color);
+                    let first = picture.rings.len();
+                    for ring in &rings[group] {
+                        let start = picture.points.len();
+                        sutherland_hodgman_into(
+                            ring,
+                            bounds,
+                            &mut ctx.scratches.sh_a,
+                            &mut ctx.scratches.sh_b,
+                            &mut picture.points,
+                        );
+                        picture.ring(start);
                     }
+                    picture.fill(first, rule.color);
                 }
             }
             StyleType::Symbol => {}
         }
     }
 
-    fn draw_symbol(
+    fn collect_symbol(
         &mut self,
         resolved: &ResolvedSymbol,
         turn: Option<&ScreenTurn>,
@@ -484,10 +496,10 @@ impl Renderer {
         {
             return None;
         }
-        if !self.canvas.try_place_label(&label, sx, sy) {
+        if !self.labels.write_if_possible(&label, sx, sy, None) {
             return None;
         }
-        self.canvas
+        self.picture
             .text(&label, sx as usize, sy as usize, resolved.color);
         // Text anchored off the canvas is dropped, or pinned to its
         // edge where the next name may cover it.

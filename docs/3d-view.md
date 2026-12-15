@@ -387,7 +387,8 @@ requires them:
 - The renderer is `ttymap-engine/src/map/render/view3d/`, split by
   responsibility: scene extraction per tile (`scene.rs`), camera,
   projection and the tiles in sight (`camera.rs`), the dot layers and
-  depth test (`layers.rs`), faces, dither and colors (`look.rs`), the
+  depth test (`layers.rs`), packing those dots into braille cells
+  (`pack.rs`), faces, dither and colors (`look.rs`), the
   terrain mesh (`terrain.rs`), land cover (`cover.rs`), the earth's curve
   and fog (`fog.rs`), and a frame's stages: ground (`ground.rs`), roads
   (`roads.rs`), buildings (`buildings.rs`), labels (`labels.rs`) and

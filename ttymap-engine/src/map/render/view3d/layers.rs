@@ -1,5 +1,5 @@
 //! Dot-resolution buffers for the 3D view: faces filled with a depth test,
-//! lines drawn over them, and both turned into braille cells.
+//! lines drawn over them, handed to `pack` as `Dots`.
 
 use std::collections::HashMap;
 
@@ -8,8 +8,6 @@ use super::cover::{self, Patch};
 use super::fog::{Far, Fog};
 use super::look::BAYER;
 use super::terrain::{self, Corner, Ridges};
-use crate::map::render::braille::BRAILLE_MAP;
-use crate::map::render::frame::MapCell;
 use crate::theme::palette::mix;
 use crate::theme::{Color, Indexed};
 
@@ -625,50 +623,41 @@ impl Layers {
         self.over = over;
     }
 
-    /// Lines, and the faces' dither under them, as braille cells.
-    pub(super) fn cells(&self, bg: Color) -> Vec<MapCell> {
-        let (cols, rows) = (self.w / 2, self.h / 4);
-        let mut out = Vec::with_capacity(cols * rows);
-        for row in 0..rows {
-            for col in 0..cols {
-                let (mut bits, mut fill) = (0u8, 0u8);
-                let mut built = 0;
-                let mut lines = [Color::NONE; 8];
-                let mut faces = [Color::NONE; 8];
-                let (mut marked, mut marks) = (0u8, [Color::NONE; 8]);
-                for y in 0..4 {
-                    for x in 0..2 {
-                        let i = (row * 4 + y) * self.w + col * 2 + x;
-                        built += usize::from(self.id[i] != 0);
-                        if self.over[i] != Color::NONE {
-                            marked |= BRAILLE_MAP[y][x];
-                            marks[y * 2 + x] = self.over[i];
-                        }
-                        if self.line[i] != Color::NONE {
-                            bits |= BRAILLE_MAP[y][x];
-                            lines[y * 2 + x] = self.line[i];
-                        } else if self.dens[i] > BAYER[y][x] {
-                            fill |= BRAILLE_MAP[y][x];
-                            faces[y * 2 + x] = self.face[i];
-                        }
-                    }
-                }
-                // Edges too close to tell apart would fill the cell.
-                if built >= 4 && bits.count_ones() >= 6 {
-                    bits &= 0x47;
-                }
-                let fg = match common(&marks).or_else(|| common(&lines)) {
-                    Some(c) => c,
-                    None => common(&faces).unwrap_or(Color::NONE),
-                };
-                out.push(MapCell {
-                    ch: char::from_u32(0x2800 + (bits | fill | marked) as u32).unwrap_or(' '),
-                    fg,
-                    bg,
-                });
-            }
+    /// What the buffers drew, for `pack` to turn into cells.
+    pub(super) fn dots(&self) -> Dots<'_> {
+        Dots {
+            w: self.w,
+            h: self.h,
+            over: &self.over,
+            line: &self.line,
+            face: &self.face,
+            dens: &self.dens,
+            id: &self.id,
         }
-        out
+    }
+}
+
+/// The 3D view at dot resolution, the colors `w` dots a row: what
+/// `Layers` drew, before it is packed into braille cells.
+pub(super) struct Dots<'a> {
+    pub(super) w: usize,
+    pub(super) h: usize,
+    /// Plugin lines and models, in front of everything.
+    pub(super) over: &'a [Color],
+    /// Lines, over the faces.
+    pub(super) line: &'a [Color],
+    face: &'a [Color],
+    dens: &'a [u8],
+    /// Face id, 0 where there is no face.
+    pub(super) id: &'a [u32],
+}
+
+impl Dots<'_> {
+    /// The face's color at dot `i`, row `r` and column `x`, if its
+    /// dither keeps the dot.
+    #[inline]
+    pub(super) fn face(&self, i: usize, r: usize, x: usize) -> Option<Color> {
+        (self.dens[i] > BAYER[r % 4][x % 2]).then_some(self.face[i])
     }
 }
 
@@ -714,26 +703,11 @@ impl Tints {
     }
 }
 
-/// The most common color other than 0.
-fn common(colors: &[Color; 8]) -> Option<Color> {
-    let mut best = None;
-    let mut most = 0;
-    for &c in colors {
-        if c == Color::NONE {
-            continue;
-        }
-        let n = colors.iter().filter(|&&o| o == c).count();
-        if n > most {
-            most = n;
-            best = Some(c);
-        }
-    }
-    best
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::pack;
     use super::*;
+    use crate::map::render::frame::MapCell;
 
     const BLANK: char = '\u{2800}';
 
@@ -770,7 +744,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 1);
         l.edge(&horizontal(9.5, 0.5, 2));
-        let cells = l.cells(Indexed(0));
+        let cells = pack::cells(&l.dots(), Indexed(0));
         let r = row(&cells, 2);
         assert!(r[4..12].iter().all(|c| c.ch == BLANK), "covered span");
         assert!(r[..4].iter().all(|c| c.ch != BLANK), "left of the face");
@@ -782,7 +756,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 1);
         l.edge(&horizontal(9.5, 2.0, 2));
-        let cells = l.cells(Indexed(0));
+        let cells = pack::cells(&l.dots(), Indexed(0));
         assert!(
             row(&cells, 2)
                 .iter()
@@ -795,7 +769,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 7);
         l.edge(&horizontal(9.5, 0.5, 7));
-        let cells = l.cells(Indexed(0));
+        let cells = pack::cells(&l.dots(), Indexed(0));
         assert!(row(&cells, 2)[4..12].iter().all(|c| c.ch != BLANK));
     }
 
@@ -804,7 +778,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(0.0, 0.0, 20.0, 20.0), flat(1.0), Indexed(61), 8, 1);
         l.fill(&rect(20.0, 0.0, 40.0, 20.0), flat(1.0), Indexed(67), 0, 2);
-        let cells = l.cells(Indexed(0));
+        let cells = pack::cells(&l.dots(), Indexed(0));
         for r in 0..5 {
             for c in row(&cells, r)[..10].iter() {
                 assert_eq!((c.ch, c.fg, c.bg), ('\u{28ff}', Indexed(61), Indexed(0)));
@@ -815,7 +789,7 @@ mod tests {
 
     #[test]
     fn cells_cover_the_canvas_in_braille() {
-        let cells = layers(40, 20).cells(Indexed(0));
+        let cells = pack::cells(&layers(40, 20).dots(), Indexed(0));
         assert_eq!(cells.len(), 20 * 5);
         assert!(
             cells
@@ -843,7 +817,7 @@ mod tests {
             id: 3,
         });
         l.ground_line((-10.0, 30.0), (60.0, -4.0), Indexed(215));
-        assert_eq!(l.cells(Indexed(0)).len(), 100);
+        assert_eq!(pack::cells(&l.dots(), Indexed(0)).len(), 100);
     }
 
     /// Far ground over 40x40 dots: inverse depth by row, 0 for sky.
@@ -1142,6 +1116,6 @@ mod tests {
             Indexed(60),
             ROAD_FADE,
         );
-        assert!(l.cells(Indexed(0)).is_empty());
+        assert!(pack::cells(&l.dots(), Indexed(0)).is_empty());
     }
 }

@@ -245,6 +245,7 @@ fn facing(p: &Corner, q: &Corner, eye_y: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::super::layers::Layers;
+    use super::super::pack;
     use super::super::scene::{Bounds, Vertex};
     use super::super::tests::camera;
     use super::*;
@@ -331,7 +332,9 @@ mod tests {
             );
             assert!(r.edges.is_empty(), "{width}: {} edges", r.edges.len());
             assert!(
-                r.layers.cells(Indexed(0)).iter().all(|c| c.ch == BLANK),
+                pack::cells(&r.layers.dots(), Indexed(0))
+                    .iter()
+                    .all(|c| c.ch == BLANK),
                 "{width}"
             );
         }
@@ -348,7 +351,9 @@ mod tests {
                 }
             }
             assert!(
-                r.layers.cells(Indexed(0)).iter().any(|c| c.ch != BLANK),
+                pack::cells(&r.layers.dots(), Indexed(0))
+                    .iter()
+                    .any(|c| c.ch != BLANK),
                 "{width}"
             );
         }
@@ -366,7 +371,7 @@ mod tests {
             }
         };
         let drawn = |l: &Layers| {
-            l.cells(Indexed(0))
+            pack::cells(&l.dots(), Indexed(0))
                 .iter()
                 .filter(|c| c.ch != BLANK && c.fg == Indexed(3))
                 .count()

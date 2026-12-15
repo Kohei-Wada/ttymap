@@ -83,7 +83,7 @@ pub(crate) fn clip_line(
 // ── Sutherland-Hodgman polygon clipping ──────────────────────────────────────
 
 /// Clip a polygon ring to the rectangle `bounds = (xmin, ymin, xmax, ymax)`.
-/// Writes the clipped ring into `output`. `buf_a` and `buf_b` are scratch
+/// Appends the clipped ring to `output`. `buf_a` and `buf_b` are scratch
 /// ping-pong buffers used between the 4 edge-clipping stages; their contents
 /// are overwritten.
 pub(crate) fn sutherland_hodgman_into(
@@ -93,7 +93,6 @@ pub(crate) fn sutherland_hodgman_into(
     buf_b: &mut Vec<(i32, i32)>,
     output: &mut Vec<(i32, i32)>,
 ) {
-    output.clear();
     if polygon.is_empty() {
         return;
     }

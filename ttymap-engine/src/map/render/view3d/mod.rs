@@ -15,6 +15,7 @@ mod lens;
 pub use self::lens::{Eye, Lens, Relief};
 mod look;
 mod marks;
+mod pack;
 mod roads;
 mod scene;
 mod terrain;
@@ -292,7 +293,7 @@ impl View3dRenderer {
         }
 
         let (cols, rows) = (width / 2, height / 4);
-        let mut cells = self.layers.cells(colors.bg);
+        let mut cells = pack::cells(&self.layers.dots(), colors.bg);
         let mut placed = Vec::new();
         if renderer.labels_visible() {
             let z = |i: usize, p: [f32; 2]| bands.lift(i).map_or(0.0, |g| g.lift(p));

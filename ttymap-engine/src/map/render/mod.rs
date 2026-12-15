@@ -9,6 +9,7 @@ pub mod label;
 pub mod objects;
 pub mod overlay;
 pub mod panic_silence;
+mod picture;
 pub mod pipeline;
 mod polygon;
 mod project;
