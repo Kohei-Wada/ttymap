@@ -5,7 +5,9 @@
 //! almost every colour change is foreground-only (braille strokes on
 //! one background), so most of those background codes are redundant.
 //! [`SgrDiffBackend`] wraps `CrosstermBackend` and replaces only
-//! `draw`; every other call is delegated unchanged.
+//! `draw`; every other call is delegated unchanged. It also skips
+//! unchanged cells along a row with a short relative move instead of
+//! an absolute one, as long as it knows where the cursor stands.
 
 use std::io::{self, Write};
 
@@ -44,12 +46,20 @@ impl<W: Write> Backend for SgrDiffBackend<W> {
         let mut bg = Color::Reset;
         let mut underline_color = Color::Reset;
         let mut modifier = Modifier::empty();
-        let mut last_pos: Option<Position> = None;
+        // Where the terminal's cursor is, if the last symbol printed is
+        // one whose width is certain.
+        let mut cursor: Option<Position> = None;
         for (x, y, cell) in content {
-            if !matches!(last_pos, Some(p) if p.x.checked_add(1) == Some(x) && y == p.y) {
-                queue!(w, crossterm::cursor::MoveTo(x, y))?;
+            match cursor {
+                Some(p) if p.y == y && p.x == x => {}
+                Some(p) if p.y == y && p.x < x => {
+                    queue!(w, crossterm::cursor::MoveRight(x - p.x))?;
+                }
+                _ => queue!(w, crossterm::cursor::MoveTo(x, y))?,
             }
-            last_pos = Some(Position { x, y });
+            cursor = one_column(cell.symbol())
+                .then(|| x.checked_add(1).map(|x| Position { x, y }))
+                .flatten();
             if cell.modifier != modifier {
                 queue_modifier_diff(w, modifier, cell.modifier)?;
                 modifier = cell.modifier;
@@ -120,6 +130,18 @@ impl<W: Write> Backend for SgrDiffBackend<W> {
 }
 
 /// Same sequences as ratatui-crossterm's private `ModifierDiff`.
+/// Whether `symbol` surely takes one column: printable ASCII or a
+/// braille pattern, which is what a map is made of.
+fn one_column(symbol: &str) -> bool {
+    let mut chars = symbol.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => {
+            c.is_ascii_graphic() || c == ' ' || ('\u{2800}'..='\u{28ff}').contains(&c)
+        }
+        _ => false,
+    }
+}
+
 fn queue_modifier_diff(w: &mut impl Write, from: Modifier, to: Modifier) -> io::Result<()> {
     let removed = from - to;
     if removed.contains(Modifier::REVERSED) {
@@ -228,6 +250,30 @@ mod tests {
             .draw(content())
             .unwrap();
         (ours.text(), stock.text())
+    }
+
+    fn draw_at(cells: &[(u16, u16, &str)]) -> String {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 3));
+        for (x, y, s) in cells {
+            buf[(*x, *y)].set_symbol(s);
+        }
+        let out = Shared::default();
+        SgrDiffBackend::new(out.clone())
+            .draw(cells.iter().map(|(x, y, _)| (*x, *y, &buf[(*x, *y)])))
+            .unwrap();
+        out.text()
+    }
+
+    #[test]
+    fn a_gap_along_a_row_is_a_relative_move() {
+        let out = draw_at(&[(0, 0, "⣿"), (1, 0, "a"), (5, 0, "b"), (2, 1, "c")]);
+        assert!(out.starts_with("\x1b[1;1H⣿a\x1b[3Cb\x1b[2;3Hc"), "{out:?}");
+    }
+
+    #[test]
+    fn after_a_symbol_of_unsure_width_the_move_is_absolute() {
+        let out = draw_at(&[(0, 0, "東"), (4, 0, "b")]);
+        assert!(out.starts_with("\x1b[1;1H東\x1b[1;5Hb"), "{out:?}");
     }
 
     #[test]
