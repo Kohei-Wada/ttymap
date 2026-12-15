@@ -135,8 +135,8 @@ impl HttpClient {
         headers: &[(String, String)],
         form: &[(String, String)],
     ) -> Result<Vec<u8>, FetchError> {
-        let proxy = self.proxies.for_url(url);
         let result = if method.eq_ignore_ascii_case("POST") {
+            let proxy = self.proxies.for_url(url);
             let mut req = self.agent.post(url).config().proxy(proxy).build();
             for (k, v) in headers {
                 req = req.header(k, v);
@@ -147,7 +147,7 @@ impl HttpClient {
                 req.send_form(form.iter().map(|(k, v)| (k, v)))
             }
         } else {
-            let mut req = self.agent.get(url).config().proxy(proxy).build();
+            let mut req = self.get(url);
             for (k, v) in headers {
                 req = req.header(k, v);
             }
