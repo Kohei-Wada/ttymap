@@ -4,7 +4,7 @@
 //! `ttymap ctl` (ttymap-cli/src/ctl.rs) calls them by these names with
 //! these params and reads `found` from the reply. The stub map's
 //! `fly` lands at the next tick, or is cancelled with `interrupt()`.
-//! Also the search URL `goto` and `/` share (`ttymap.nominatim`).
+//! Also the search `goto` and the world search share (`ttymap.place_search`).
 
 const PRELUDE: &str = r##"
 cam = { lon = 0, lat = 0, zoom = 5, heading = 0, pitch = 0, mode = "2d" }
@@ -171,7 +171,7 @@ fn goto_a_query_ranks_toward_the_view() {
     run(r#"
         cam.lon, cam.lat, cam.zoom = 139.7, 35.69, 15
         call("goto", { query = "Shinjuku Station" })
-        assert(fetched:find("&limit=10&viewbox=139.0000,34.9900,140.4000,36.3900", 1, true), fetched)
+        assert(fetched:find("&limit=10&namedetails=1&viewbox=139.0000,34.9900,140.4000,36.3900", 1, true), fetched)
         "#);
 }
 
@@ -180,9 +180,9 @@ fn the_search_url_asks_for_ten_results_and_a_box_around_the_view() {
     run(r#"
         local nominatim = require("ttymap.nominatim")
         local url = nominatim.url("Paris")
-        assert(url == "https://nominatim.openstreetmap.org/search?q=Paris&format=json&limit=10", url)
+        assert(url == "https://nominatim.openstreetmap.org/search?q=Paris&format=json&limit=10&namedetails=1", url)
         url = nominatim.url("Paris", { lon = -0.1, lat = 51.5, zoom = 6 })
-        assert(url == "https://nominatim.openstreetmap.org/search?q=Paris&format=json&limit=10&viewbox=-2.9125,48.6875,2.7125,54.3125", url)
+        assert(url == "https://nominatim.openstreetmap.org/search?q=Paris&format=json&limit=10&namedetails=1&viewbox=-2.9125,48.6875,2.7125,54.3125", url)
         "#);
 }
 
@@ -223,6 +223,92 @@ fn the_search_box_stays_on_the_map_at_the_antimeridian_and_the_poles() {
         b = box(0, -80, 2)
         near(b[2], -90); near(b[4], 0)
         "#);
+}
+
+/// Answer each fetch by the start of its URL, in `answers`.
+const BY_URL: &str = r##"
+answers, asked = {}, {}
+ttymap.http.fetch = function(_, url)
+    asked[#asked + 1] = url
+    return { try_take = function()
+        for prefix, a in pairs(answers) do
+            if url:sub(1, #prefix) == prefix then return a[1], a[2] end
+        end
+    end }
+end
+NOMINATIM, PHOTON = "https://nominatim.openstreetmap.org/", "https://photon.komoot.io/"
+"##;
+
+// Trimmed from the answers of 2026-12-16 with `Accept-Encoding: gzip`, as ttymap asks.
+const WORLD: &str = r##"
+shinjuku_eki_world = [=[[
+{"name":"合肥市","display_name":"合肥市, 安徽省, 中国","lat":"31.8665676","lon":"117.2814280","namedetails":{"name":"合肥市","name:en":"Hefei","name:ja":"合肥市"}},
+{"name":"新余市","display_name":"新余市, 江西省, 中国","lat":"27.8535720","lon":"114.8867147","namedetails":{"name":"新余市","name:en":"Xinyu","name:ja":"新余市"}}
+]]=]
+shinjuku_eki_photon = [=[{"type":"FeatureCollection","features":[
+{"type":"Feature","geometry":{"type":"Point","coordinates":[139.6967483,35.6874862]},"properties":{"name":"新宿駅","city":"東京都","country":"日本"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[139.7,35.6]},"properties":{"city":"東京都","country":"日本"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[139.6995959,35.6881787]},"properties":{"name":"新宿駅西南口地区開発事業 南街区","city":"東京都","country":"日本"}}
+]}]=]
+eiffel_world = [=[[
+{"name":"Tour Eiffel","display_name":"Tour Eiffel, 5, Avenue Anatole France, Paris, France","lat":"48.8582599","lon":"2.2945006","namedetails":{"name":"Tour Eiffel","name:en":"Eiffel Tower","name:fr":"Tour Eiffel"}}
+]]=]
+"##;
+
+fn run_world(body: &str) {
+    run(&format!("{BY_URL}\n{WORLD}\n{body}"));
+}
+
+#[test]
+fn goto_asks_photon_when_no_nominatim_hit_is_named_like_the_query() {
+    run_world(
+        r#"
+        cam.zoom = 0.3
+        local out = call("goto", { query = "新宿駅" })
+        answers[NOMINATIM] = { shinjuku_eki_world }
+        ticks(1)
+        assert(not out.replied and #asked == 2 and asked[2]:find("^https://photon.komoot.io/api/%?q=新宿駅&limit=10$"), asked[2])
+        answers[PHOTON] = { shinjuku_eki_photon }
+        ticks(2)
+        assert(out.replied and out.err == nil, tostring(out.err))
+        assert(out.result.found.name == "新宿駅, 東京都, 日本", out.result.found.name)
+        near(out.result.found.lon, 139.6967483)
+        "#,
+    );
+}
+
+#[test]
+fn a_name_in_another_language_keeps_photon_out() {
+    run_world(
+        r#"
+        local out = call("goto", { query = "Eiffel Tower" })
+        answers[NOMINATIM] = { eiffel_world }
+        ticks(2)
+        assert(#asked == 1, asked[2])
+        assert(out.result.found.name:find("^Tour Eiffel"), out.result.found.name)
+        "#,
+    );
+}
+
+#[test]
+fn the_world_search_lists_photon_first_then_nominatim_and_survives_photon_failing() {
+    run_world(
+        r#"
+        local ps = require("ttymap.place_search")
+        answers[NOMINATIM] = { shinjuku_eki_world }
+        answers[PHOTON] = { shinjuku_eki_photon }
+        local names = {}
+        for i, c in ipairs(ps.start("新宿駅"):try_take()) do names[i] = c.name end
+        assert(table.concat(names, "|") == "新宿駅, 東京都, 日本|新宿駅西南口地区開発事業 南街区, 東京都, 日本|合肥市, 安徽省, 中国|新余市, 江西省, 中国",
+            table.concat(names, "|"))
+        answers[PHOTON] = { nil, "timed out" }
+        local found, err = ps.start("新宿駅"):try_take()
+        assert(err == nil and #found == 2 and found[1].name == "合肥市, 安徽省, 中国")
+        answers[NOMINATIM] = { "<html>" }
+        found, err = ps.start("新宿駅"):try_take()
+        assert(found == nil and err == "Nominatim response unparseable", tostring(err))
+        "#,
+    );
 }
 
 // Trimmed from Nominatim's answers on 2026-12-15 (limit=10, view box as `url` builds it).

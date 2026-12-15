@@ -11,10 +11,10 @@
 --     the host's `apply_action`, which calls `win.close()`. No
 --     plugin-side handle bookkeeping needed.
 --
--- The Nominatim REST client (URL builder + result parser) lives in
--- `ttymap.nominatim`.
+-- The search itself (Nominatim, and Photon when Nominatim names nothing
+-- like the query) lives in `ttymap.place_search`.
 
-local nominatim = require("ttymap.nominatim")
+local place_search = require("ttymap.place_search")
 local anim = require("ttymap.animation")
 
 local state = {
@@ -27,25 +27,16 @@ local tick_handle = nil  -- on_tick subscription while a fetch is in flight
 
 local function drain(_map)
     if not state.job then return end
-    local body, err = state.job:try_take()
-    if body or err then
-        local payload = body and ttymap.json:parse(body)
+    local found, err = state.job:try_take()
+    if found or err then
         if err then
-            ttymap.notify("search: Nominatim fetch failed (" .. err .. ")",
-                          { level = "warn" })
-            state.pending = false
-            state.job = nil
-        elseif not payload then
-            -- Short-circuit so we don't follow up with a
-            -- misleading `No results for "X"` info popup —
-            -- there may well be results, we just couldn't read
-            -- the response.
-            ttymap.notify("search: Nominatim response unparseable",
-                          { level = "warn" })
+            -- No `No results for "X"` after it: there may well be
+            -- results, we just couldn't fetch or read them.
+            ttymap.notify("search: " .. err, { level = "warn" })
             state.pending = false
             state.job = nil
         else
-            state.candidates = nominatim.parse(payload, state.last_query)
+            state.candidates = found
             if #state.candidates == 0 and state.last_query ~= "" then
                 ttymap.notify(string.format(
                     "No results for \"%s\"", state.last_query
@@ -94,7 +85,7 @@ local function open()
             end
             state.last_query = trimmed
             state.candidates = {}
-            state.job = ttymap.http:fetch(nominatim.url(trimmed, ttymap.map:camera()))
+            state.job = place_search.start(trimmed, ttymap.map:camera())
             state.pending = true
             ensure_tick()
         end,

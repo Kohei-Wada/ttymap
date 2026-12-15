@@ -107,7 +107,7 @@ ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 | --- | --- |
 | `state` | The camera (`lon`, `lat`, `zoom`, `heading`, `pitch`, `mode`), who drives it (`driver`: `user`, `flight`, or `follow` for a plugin following something, such as the `tps` chase camera), the size in cells, and whether the view is still moving (`easing`: a flight, or heading and pitch easing), drawn from the current camera (`drawn`), and how many tiles its frame is missing (`missing`). |
 | `stats` | Lua time per frame, in ms: `total` and each `on_tick` subscriber as in [`tick_stats()`](lua-architecture.md#imperative-primitives-ttymapapi), and `plugins`, each with its mean, p95 and max over its last 300 frames, the marks, lines and models it drew per frame and their bytes to the renderer, and its time by kind of callback (`parts`). |
-| `goto LON LAT` / `goto NAME...` | Fly there. A name is looked up with Nominatim; `found` in the output says which place it took, so check it. `--zoom`, `--heading`, `--pitch`, `--mode 2d\|3d` set the rest of the camera. |
+| `goto LON LAT` / `goto NAME...` | Fly there. A name is looked up with Nominatim, and with Photon too when no Nominatim hit has a name, in any language, containing it; `found` in the output says which place it took, so check it. `--zoom`, `--heading`, `--pitch`, `--mode 2d\|3d` set the rest of the camera. |
 | `view 2d\|3d` | Flat map or 3D view. |
 | `turn DEG` | Turn clockwise by `DEG`, any amount (`turn 360` makes a full turn, `turn -90` a quarter turn left). |
 | `pitch DEG` | Tilt the 3D camera (0 looks straight down). |

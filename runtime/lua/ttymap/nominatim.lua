@@ -1,6 +1,6 @@
 -- ttymap.nominatim — Nominatim geocoding REST client: URL builders and
--- the forward search's result parser, for `plugin.search`, `ttymap.ctl`
--- and `plugin.info`.
+-- the forward search's result parser, for `ttymap.place_search` and
+-- `plugin.info`.
 --
 -- Source: https://nominatim.openstreetmap.org — a free public endpoint
 -- that asks callers to stay under 1 request a second.
@@ -43,7 +43,7 @@ end
 --- Forward search for `query`, ranked toward `view` (a camera table,
 --- optional) without leaving the rest of the world out.
 function M.url(query, view)
-    local url = string.format("%s/search?q=%s&format=json&limit=%d",
+    local url = string.format("%s/search?q=%s&format=json&limit=%d&namedetails=1",
         BASE_URL, ttymap.http:url_encode(query), LIMIT)
     local lon1, lat1, lon2, lat2 = M.viewbox(view)
     if lon1 then
@@ -59,6 +59,17 @@ end
 
 local function fold(s)
     return (s:match("^%s*(.-)%s*$"):gsub("[A-Z]", function(c) return string.char(c:byte() + 32) end))
+end
+M.fold = fold
+
+-- Whether `item` has a name, in any language, containing `q` (folded).
+local function named(item, q)
+    if type(item.name) == "string" and fold(item.name):find(q, 1, true) then return true end
+    if type(item.namedetails) ~= "table" then return false end
+    for _, n in pairs(item.namedetails) do
+        if type(n) == "string" and fold(n):find(q, 1, true) then return true end
+    end
+    return false
 end
 
 -- An exact name means Nominatim already found the place: London, Ontario must not pass Greater London.
@@ -77,10 +88,13 @@ local function name_first(found, query)
 end
 
 --- Candidates `{ name, lon, lat }` from a search payload; with `query`,
---- those whose place name contains it come first unless one is named it exactly.
+--- those whose place name contains it come first unless one is named it
+--- exactly. Also returns whether any hit has a name, in any language
+--- (`namedetails`), containing `query`.
 function M.parse(payload, query)
-    local out = {}
-    if type(payload) ~= "table" then return out end
+    local out, fits = {}, false
+    if type(payload) ~= "table" then return out, fits end
+    local q = query and fold(query)
     for _, item in ipairs(payload) do
         if type(item) == "table"
             and type(item.display_name) == "string"
@@ -89,6 +103,7 @@ function M.parse(payload, query)
             local lat = tonumber(item.lat)
             local lon = tonumber(item.lon)
             if lat and lon then
+                fits = fits or (q ~= nil and q ~= "" and named(item, q))
                 table.insert(out, {
                     name = item.display_name,
                     lon = lon,
@@ -100,7 +115,7 @@ function M.parse(payload, query)
     end
     if query then out = name_first(out, query) end
     for _, c in ipairs(out) do c.place = nil end
-    return out
+    return out, fits
 end
 
 return M

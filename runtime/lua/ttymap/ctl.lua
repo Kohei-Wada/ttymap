@@ -7,7 +7,7 @@
 -- view has settled too.
 
 local caption = require("ttymap.caption")
-local nominatim = require("ttymap.nominatim")
+local place_search = require("ttymap.place_search")
 
 local M = {}
 
@@ -60,7 +60,8 @@ function M.setup()
     end)
 
     ttymap.api.ctl.handle("goto", {
-        doc = "Fly to lon and lat, or to a place name (query) looked up with Nominatim; "
+        doc = "Fly to lon and lat, or to a place name (query) looked up with Nominatim "
+            .. "(and Photon when no Nominatim hit has a name containing it); "
             .. "found says which place it took. Takes camera's fields too. Without "
             .. "duration the flight takes longer the farther it goes.",
         params = camera_params({ query = "string?" }),
@@ -73,17 +74,17 @@ function M.setup()
             reply(nil, "give lon and lat, or a query")
             return
         end
-        local job = ttymap.http:fetch(nominatim.url(params.query, ttymap.map:camera()))
+        local job = place_search.start(params.query, ttymap.map:camera())
         local tick
         tick = ttymap.api.frame.on_tick(function()
-            local body, err = job:try_take()
-            if not body and not err then return end
+            local all, err = job:try_take()
+            if not all and not err then return end
             tick:remove()
             if err then
-                reply(nil, "Nominatim fetch failed (" .. err .. ")")
+                reply(nil, err)
                 return
             end
-            local found = nominatim.parse(ttymap.json:parse(body), params.query)[1]
+            local found = all[1]
             if not found then
                 reply(nil, "no results for " .. params.query)
                 return

@@ -55,8 +55,9 @@ enum CtlCommand {
     /// Lua time per frame: the tick, each on_tick subscriber, and each
     /// plugin with what it drew.
     Stats,
-    /// Fly to `LON LAT`, or to a place name looked up with Nominatim
-    /// (the reply's `found` says which place it took).
+    /// Fly to `LON LAT`, or to a place name looked up with Nominatim, and
+    /// Photon when Nominatim names nothing like it (the reply's `found`
+    /// says which place it took).
     Goto {
         #[arg(required = true, num_args = 1.., allow_negative_numbers = true)]
         place: Vec<String>,
