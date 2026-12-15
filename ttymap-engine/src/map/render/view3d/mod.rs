@@ -158,8 +158,9 @@ pub(crate) type GridSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Grid>;
 const STRIP_ROWS: usize = 4;
 
 /// Threads a 3D frame is drawn on: `TTYMAP_3D_THREADS`, else half the
-/// cores from 2 up to 8, leaving the rest to the app, the tiles and the
-/// terminal.
+/// cores from 2 up to 4, leaving the rest to the app, the tiles and the
+/// terminal. More than 4 drew no faster on a 16-thread laptop and cost
+/// much more power.
 fn threads() -> usize {
     static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *THREADS.get_or_init(|| {
@@ -170,7 +171,7 @@ fn threads() -> usize {
             .unwrap_or(if cores == 1 {
                 1
             } else {
-                (cores / 2).clamp(2, 8)
+                (cores / 2).clamp(2, 4)
             })
             .max(1)
     })
