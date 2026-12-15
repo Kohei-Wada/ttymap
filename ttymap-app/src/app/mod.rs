@@ -266,6 +266,9 @@ impl App {
         // Component poll: any handler-returned `Op`s apply through
         // the accumulator; any `Op::Publish` lands in
         // `pending_events` and ships out at the next drain.
+        // Paints are spaced from start to start, so a paint's own time
+        // does not lower the frame rate.
+        let started = Instant::now();
         self.poll_compositor();
 
         // Drain Lua-enqueued ops *before* render so that ops
@@ -282,7 +285,7 @@ impl App {
         // Render a frame. Inside `ui::draw`, the per-frame Lua
         // `tick` event fires against the live MapApi.
         self.render_into(terminal)?;
-        self.paint_pacer.painted(Instant::now());
+        self.paint_pacer.painted(started);
 
         // on_tick-emitted ops fired during the render. Apply them
         // before the next input is handled: a camera move computed
@@ -335,7 +338,7 @@ impl App {
     fn handle_event(&mut self, event: AppEvent, event_tx: &std::sync::mpsc::Sender<AppEvent>) {
         match event {
             AppEvent::Command(msg) => self.dispatch(msg),
-            AppEvent::FrameReady(frame) => self.accept_frame(frame),
+            AppEvent::FrameReady(frame, draw) => self.accept_frame(frame, draw),
             AppEvent::Input(input) => self.handle_input(input, event_tx),
             // `Wake` exists purely to unblock `event_rx.recv()`. The
             // per-iteration draw + overlay-redraw rate-check below
@@ -373,8 +376,8 @@ impl App {
 
     /// Mirror the latest [`MapFrame`] into the Lua-readable cell and
     /// update the App-visible cache used by `render_into`.
-    fn accept_frame(&mut self, frame: MapFrame) {
-        self.paint_pacer.frame_arrived();
+    fn accept_frame(&mut self, frame: MapFrame, draw: u64) {
+        self.paint_pacer.frame_arrived(draw);
         self.control.frame_arrived();
         let frame = Arc::new(frame);
         self.lua.set_current_frame(frame.clone());
@@ -558,8 +561,8 @@ impl App {
         });
         let overlays = self.overlay.mark_sent();
         let objects = self.lua.take_object_ops(&self.ui_theme);
-        self.map.request_redraw(viewport, overlays, objects);
-        self.paint_pacer.frame_requested(Instant::now());
+        let id = self.paint_pacer.frame_requested(Instant::now());
+        self.map.request_redraw(id, viewport, overlays, objects);
     }
 
     /// Build the [`Context`] snapshot read by component hooks.

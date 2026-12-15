@@ -10,6 +10,7 @@ use super::roads::way_end;
 use super::scene::Way;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
+use crate::map::render::objects::{Model, ObjectOp, Objects, Pose};
 use crate::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::{Schema, Styler};
@@ -92,6 +93,27 @@ fn frame_among(
     overlays: &Overlays,
     others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
 ) -> MapFrame {
+    let mut r = View3dRenderer::new();
+    let view = (zoom, heading, pitch);
+    let objects = Objects::default();
+    frame_by(
+        &mut r, fixture, view, styler, ground, overlays, &objects, others,
+    )
+}
+
+/// [`frame_among`] drawn by `r` with `objects`, the view as `(zoom,
+/// heading, pitch)`.
+#[allow(clippy::too_many_arguments)]
+fn frame_by(
+    r: &mut View3dRenderer,
+    fixture: &Fixture,
+    (zoom, heading, pitch): (f64, f64, f64),
+    styler: Styler,
+    ground: Option<&dyn Fn(f64, f64) -> f32>,
+    overlays: &Overlays,
+    objects: &Objects,
+    others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
+) -> MapFrame {
     let bytes = std::fs::read(fixture.path).expect("fixture");
     let tile = decode::decode(&bytes);
     let (width, height) = (COLS * 2, ROWS * 4);
@@ -109,12 +131,12 @@ fn frame_among(
         pitch,
         alt: None,
     };
-    let frame = View3dRenderer::new().draw(
+    let frame = r.draw(
         &vp,
         view,
         &renderer,
         overlays,
-        &Default::default(),
+        objects,
         |key, _, f| {
             if *key == fixture.key {
                 f(&tile);
@@ -248,6 +270,72 @@ fn shinjuku_with_plugin_marks_heading_0_pitch_35() {
 #[test]
 fn shinjuku_with_plugin_marks_heading_120_pitch_50() {
     check_with(&SHINJUKU, 120.0, 50.0, "-marks", &plugin_marks());
+}
+
+/// Aircraft over Shinjuku, one long enough to cross many rows.
+fn models() -> Objects {
+    let mut objects = Objects::default();
+    let ops = [(0.0, 0.0, 120.0, 30.0), (0.002, 0.001, 300.0, 200.0)]
+        .into_iter()
+        .enumerate()
+        .map(|(id, (dlon, dlat, alt, scale))| ObjectOp::Put {
+            id: id as u32,
+            model: Model {
+                pose: Pose {
+                    at: LonLat {
+                        lon: SHINJUKU.center.lon + dlon,
+                        lat: SHINJUKU.center.lat + dlat,
+                    },
+                    alt,
+                    sea: false,
+                    heading: 40.0,
+                    pitch: 10.0,
+                    roll: -15.0,
+                },
+                segments: Arc::from([
+                    [0.0, -2.0, 0.0, 0.0, 2.0, 0.0],
+                    [-1.5, 0.0, 0.0, 1.5, 0.0, 0.0],
+                    [0.0, -2.0, 0.0, 0.0, -2.0, 1.0],
+                ]),
+                scale,
+                color: Indexed(202),
+            },
+        })
+        .collect();
+    objects.apply(ops);
+    objects
+}
+
+#[test]
+fn a_frame_drawn_on_more_threads_is_the_same() {
+    let objects = models();
+    let overlays = plugin_marks();
+    let hills = cone(&SHINJUKU, 900.0, 0.5, 0.6);
+    for ground in [None, Some(&hills as &dyn Fn(f64, f64) -> f32)] {
+        for view in [(15.5, 0.0, 35.0), (14.0, 120.0, 70.0), (16.0, 250.0, 12.0)] {
+            let draw = |threads| {
+                let mut r = View3dRenderer::with_threads(threads);
+                let mut frame = || {
+                    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+                    let f = frame_by(
+                        &mut r, &SHINJUKU, view, styler, ground, &overlays, &objects, None,
+                    );
+                    f.to_ansi()
+                };
+                // Again, as the threads keep what they drew last.
+                (frame(), frame())
+            };
+            let (one, again) = draw(1);
+            assert_eq!(one, again, "{view:?}");
+            assert!(one.contains("38;5;202"), "the models are drawn: {view:?}");
+            for threads in [2, 3, 4, 16] {
+                assert!(
+                    draw(threads) == (one.clone(), one.clone()),
+                    "{threads} threads, {view:?}"
+                );
+            }
+        }
+    }
 }
 
 /// Cells drawn in `color`, by index.
