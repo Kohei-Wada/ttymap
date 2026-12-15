@@ -102,11 +102,13 @@ impl MapHandle {
     /// state of its own. `objects` changes the objects kept between draws.
     pub fn request_draw(
         &self,
+        id: u64,
         viewport: Viewport,
         overlays: render::overlay::Overlays,
         objects: Vec<render::objects::ObjectOp>,
     ) {
-        self.render_client.request_draw(viewport, overlays, objects);
+        self.render_client
+            .request_draw(id, viewport, overlays, objects);
     }
 }
 
@@ -123,7 +125,7 @@ pub fn build(
     cache_dir: Option<&std::path::Path>,
     width: usize,
     height: usize,
-    frame_sink: impl FnMut(MapFrame) -> bool + Send + 'static,
+    frame_sink: impl FnMut(MapFrame, u64) -> bool + Send + 'static,
     on_panic: impl FnOnce(String) + Send + 'static,
     theme_id: ThemeId,
 ) -> Result<(RenderHandle, MapHandle), crate::EngineError> {

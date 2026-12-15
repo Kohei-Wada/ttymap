@@ -255,8 +255,15 @@ impl EngineHandle {
         });
     }
 
-    pub fn request_redraw(&self, viewport: Viewport, overlays: Overlays, objects: Vec<ObjectOp>) {
+    pub fn request_redraw(
+        &self,
+        id: u64,
+        viewport: Viewport,
+        overlays: Overlays,
+        objects: Vec<ObjectOp>,
+    ) {
         self.send(EngineCommand::Draw {
+            id,
             viewport,
             overlays,
             objects,
@@ -409,8 +416,8 @@ fn reader_loop(
 ) {
     while let Ok(ev) = read_message::<EngineEvent, _>(&mut stdout) {
         match ev {
-            EngineEvent::FrameReady(frame) => {
-                if event_tx.send(AppEvent::FrameReady(frame)).is_err() {
+            EngineEvent::FrameReady(frame, draw) => {
+                if event_tx.send(AppEvent::FrameReady(frame, draw)).is_err() {
                     return; // App is gone
                 }
             }

@@ -338,7 +338,7 @@ impl App {
     fn handle_event(&mut self, event: AppEvent, event_tx: &std::sync::mpsc::Sender<AppEvent>) {
         match event {
             AppEvent::Command(msg) => self.dispatch(msg),
-            AppEvent::FrameReady(frame) => self.accept_frame(frame),
+            AppEvent::FrameReady(frame, draw) => self.accept_frame(frame, draw),
             AppEvent::Input(input) => self.handle_input(input, event_tx),
             // `Wake` exists purely to unblock `event_rx.recv()`. The
             // per-iteration draw + overlay-redraw rate-check below
@@ -376,8 +376,8 @@ impl App {
 
     /// Mirror the latest [`MapFrame`] into the Lua-readable cell and
     /// update the App-visible cache used by `render_into`.
-    fn accept_frame(&mut self, frame: MapFrame) {
-        self.paint_pacer.frame_arrived();
+    fn accept_frame(&mut self, frame: MapFrame, draw: u64) {
+        self.paint_pacer.frame_arrived(draw);
         self.control.frame_arrived();
         let frame = Arc::new(frame);
         self.lua.set_current_frame(frame.clone());
@@ -561,8 +561,8 @@ impl App {
         });
         let overlays = self.overlay.mark_sent();
         let objects = self.lua.take_object_ops(&self.ui_theme);
-        self.map.request_redraw(viewport, overlays, objects);
-        self.paint_pacer.frame_requested(Instant::now());
+        let id = self.paint_pacer.frame_requested(Instant::now());
+        self.map.request_redraw(id, viewport, overlays, objects);
     }
 
     /// Build the [`Context`] snapshot read by component hooks.

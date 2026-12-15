@@ -65,8 +65,10 @@ pub enum EngineCommand {
     /// the per-frame batch of Lua-pushed polylines drained by the
     /// App after each `ui::draw`. The App owns the camera; the engine
     /// renders exactly the viewport it is handed. `objects` is what
-    /// changed in the objects the engine keeps between draws.
+    /// changed in the objects the engine keeps between draws. `id`
+    /// comes back with the frame drawn for it.
     Draw {
+        id: u64,
         viewport: Viewport,
         overlays: Overlays,
         objects: Vec<ObjectOp>,
@@ -86,7 +88,8 @@ pub enum EngineEvent {
     Ready { attribution: Option<String> },
     /// A completed frame, postcard-encoded: about 115 KB flat at 240×80;
     /// a 3D frame also carries its terrain grids, 2.4–4.7× a flat one.
-    FrameReady(MapFrame),
+    /// With the id of the latest `Draw` the engine had drawn.
+    FrameReady(MapFrame, u64),
     /// Protocol or runtime error from the child. Best-effort; the
     /// child may exit immediately after emitting this.
     Error(String),
@@ -247,9 +250,9 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
 
     // Build the engine. The frame sink routes frames into the event channel.
     let frame_tx = event_tx.clone();
-    let frame_sink = move |frame| {
+    let frame_sink = move |frame, draw| {
         frame_tx
-            .send(Outbound::Event(EngineEvent::FrameReady(frame)))
+            .send(Outbound::Event(EngineEvent::FrameReady(frame, draw)))
             .is_ok()
     };
     // A panicked render thread produces no more frames. Report it and
@@ -307,11 +310,12 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
                 map.set_layer_visible(&layer, visible);
             }
             EngineCommand::Draw {
+                id,
                 viewport,
                 overlays,
                 objects,
             } => {
-                map.request_draw(viewport, overlays, objects);
+                map.request_draw(id, viewport, overlays, objects);
             }
             EngineCommand::Shutdown => break,
         }
@@ -494,16 +498,19 @@ mod tests {
             ObjectOp::Remove { id: 7 },
         ];
         let cmd = EngineCommand::Draw {
+            id: 9,
             viewport,
             overlays,
             objects: objects.clone(),
         };
         roundtrip(&cmd, |d| match d {
             EngineCommand::Draw {
+                id,
                 viewport,
                 overlays,
                 objects: got,
             } => {
+                assert_eq!(id, 9);
                 assert_eq!(got, objects);
                 assert_eq!(viewport.zoom, 6.5);
                 assert_eq!(viewport.center.lon, 13.4);
@@ -565,11 +572,12 @@ mod tests {
             1,
         );
         let mut buf = Vec::new();
-        write_message(&mut buf, &EngineEvent::FrameReady(frame)).unwrap();
+        write_message(&mut buf, &EngineEvent::FrameReady(frame, 4)).unwrap();
         let mut cursor = io::Cursor::new(buf);
         let decoded: EngineEvent = read_message(&mut cursor).unwrap();
         match decoded {
-            EngineEvent::FrameReady(f) => {
+            EngineEvent::FrameReady(f, draw) => {
+                assert_eq!(draw, 4);
                 assert_eq!(f.cols, 1);
                 assert_eq!(f.rows, 1);
                 assert_eq!(f.cells.len(), 1);

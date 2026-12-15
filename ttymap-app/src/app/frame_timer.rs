@@ -89,6 +89,9 @@ pub struct PaintPacer {
     max_frame_wait: Duration,
     last_paint: Option<Instant>,
     awaiting_frame_since: Option<Instant>,
+    /// Id of the latest Draw; only its frame (or a later one) ends the
+    /// wait, so a frame still on its way from an earlier Draw does not.
+    requested: u64,
 }
 
 impl PaintPacer {
@@ -98,6 +101,7 @@ impl PaintPacer {
             max_frame_wait,
             last_paint: None,
             awaiting_frame_since: None,
+            requested: 0,
         }
     }
 
@@ -116,19 +120,25 @@ impl PaintPacer {
         self.last_paint = Some(at);
     }
 
-    /// A map Draw went out. Keeps the oldest outstanding request so a
-    /// stream of requests can't postpone the paint indefinitely.
-    pub fn frame_requested(&mut self, at: Instant) {
+    /// A map Draw is going out; returns its id. Keeps the oldest
+    /// outstanding request so a stream of requests can't postpone the
+    /// paint indefinitely.
+    pub fn frame_requested(&mut self, at: Instant) -> u64 {
         let stale = self
             .awaiting_frame_since
             .is_some_and(|t| at.duration_since(t) >= self.max_frame_wait);
         if self.awaiting_frame_since.is_none() || stale {
             self.awaiting_frame_since = Some(at);
         }
+        self.requested += 1;
+        self.requested
     }
 
-    pub fn frame_arrived(&mut self) {
-        self.awaiting_frame_since = None;
+    /// A frame came, drawn for the Draw with id `answers` or later.
+    pub fn frame_arrived(&mut self, answers: u64) {
+        if answers >= self.requested {
+            self.awaiting_frame_since = None;
+        }
     }
 }
 
@@ -164,10 +174,23 @@ mod tests {
         let t0 = Instant::now();
         let mut pacer = PaintPacer::new(MIN, MAX_WAIT);
         pacer.painted(t0);
-        pacer.frame_requested(t0 + ms(100));
+        let id = pacer.frame_requested(t0 + ms(100));
         assert_eq!(pacer.wait(t0 + ms(104)), Some(ms(46)));
-        pacer.frame_arrived();
+        pacer.frame_arrived(id);
         assert_eq!(pacer.wait(t0 + ms(104)), None);
+    }
+
+    #[test]
+    fn a_frame_for_an_earlier_request_does_not_end_the_hold() {
+        let t0 = Instant::now();
+        let mut pacer = PaintPacer::new(MIN, MAX_WAIT);
+        let first = pacer.frame_requested(t0);
+        pacer.frame_arrived(first);
+        let second = pacer.frame_requested(t0 + ms(20));
+        pacer.frame_arrived(first);
+        assert_eq!(pacer.wait(t0 + ms(24)), Some(ms(46)));
+        pacer.frame_arrived(second);
+        assert_eq!(pacer.wait(t0 + ms(24)), None);
     }
 
     #[test]

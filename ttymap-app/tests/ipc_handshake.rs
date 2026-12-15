@@ -77,6 +77,7 @@ fn engine_worker_init_ready_shutdown_round_trip() {
     write_message(
         &mut stdin,
         &EngineCommand::Draw {
+            id: 1,
             viewport: Viewport {
                 center: LonLat {
                     lon: 13.404954,
@@ -98,7 +99,7 @@ fn engine_worker_init_ready_shutdown_round_trip() {
     let mut frame = None;
     while frame.is_none() && Instant::now() < deadline {
         match read_message(&mut stdout).expect("read EngineEvent") {
-            EngineEvent::FrameReady(f) => frame = Some(f),
+            EngineEvent::FrameReady(f, _) => frame = Some(f),
             EngineEvent::Error(e) => panic!("engine reported error: {e}"),
             EngineEvent::Ready { .. } => {}
         }
@@ -177,6 +178,7 @@ fn engine_worker_draws_in_the_users_colors() {
             view3d: None,
         };
         let draw = EngineCommand::Draw {
+            id: 1,
             viewport,
             overlays: Default::default(),
             objects: Vec::new(),
@@ -184,7 +186,7 @@ fn engine_worker_draws_in_the_users_colors() {
         write_message(&mut stdin, &draw).expect("write Draw");
         let frame = loop {
             match read_message(&mut stdout).expect("read EngineEvent") {
-                EngineEvent::FrameReady(f) => break f,
+                EngineEvent::FrameReady(f, _) => break f,
                 EngineEvent::Error(e) => panic!("engine reported error: {e}"),
                 EngineEvent::Ready { .. } => {}
             }
