@@ -224,3 +224,80 @@ fn the_search_box_stays_on_the_map_at_the_antimeridian_and_the_poles() {
         near(b[2], -90); near(b[4], 0)
         "#);
 }
+
+// Trimmed from Nominatim's answers on 2026-12-15 (limit=10, view box as `url` builds it).
+const PAYLOADS: &str = r##"
+shinjuku_eki_from_tokyo = [=[[
+{"name":"新宿区役所","display_name":"新宿区役所, 1, 歌舞伎町一丁目, 歌舞伎町, 新宿区, 東京都, 160-8484, 日本","lat":"35.6938","lon":"139.7034"},
+{"name":"小田急 新宿駅;地下1階","display_name":"小田急 新宿駅;地下1階, 西新宿一丁目, 西新宿, 新宿区, 東京都, 160-0023, 日本","lat":"35.6905","lon":"139.6995"},
+{"name":"タリーズコーヒー","display_name":"タリーズコーヒー, 2, 千駄ヶ谷五丁目, 千駄ヶ谷, 渋谷区, 東京都, 151-0051, 日本","lat":"35.6866","lon":"139.7024"},
+{"name":"新宿駅東口駅前広場","display_name":"新宿駅東口駅前広場, 新宿三丁目, 新宿, 新宿区, 東京都, 160-0022, 日本","lat":"35.6913","lon":"139.7010"}
+]]=]
+shinjuku_station_from_tokyo = [=[[
+{"name":"新宿","display_name":"新宿, JR新宿駅, 新宿三丁目, 新宿, 新宿区, 東京都, 160-0022, 日本","lat":"35.6896","lon":"139.7006"},
+{"name":"新宿","display_name":"新宿, 小田急 新宿駅;地下1階, 西新宿一丁目, 西新宿, 新宿区, 東京都, 160-0023, 日本","lat":"35.6905","lon":"139.6995"}
+]]=]
+shinjuku_station_from_london = [=[[
+{"name":"新宿","display_name":"新宿, 四谷角筈線, 代々木二丁目, 代々木, 渋谷区, 東京都, 151-0053, 日本","lat":"35.6886","lon":"139.7005"},
+{"name":"新宿","display_name":"新宿, JR新宿駅, 新宿三丁目, 新宿, 新宿区, 東京都, 160-0022, 日本","lat":"35.6896","lon":"139.7006"},
+{"name":"Shinjuku Station","display_name":"Shinjuku Station, 4263, Union Deposit Road, Lakeview Heights, Colonial Park, Harrisburg, Dauphin County, Pennsylvania, 17109, United States","lat":"40.2902","lon":"-76.8197"}
+]]=]
+london_from_tokyo = [=[[
+{"name":"Greater London","display_name":"Greater London, England, United Kingdom","lat":"51.4893","lon":"-0.1441"},
+{"name":"City of London","display_name":"City of London, Greater London, England, United Kingdom","lat":"51.5156","lon":"-0.0920"},
+{"name":"London","display_name":"London, Southwestern Ontario, Ontario, Canada","lat":"42.9837","lon":"-81.2497"}
+]]=]
+paris_texas = [=[[
+{"name":"Paris","display_name":"Paris, Lamar County, Texas, United States","lat":"33.6609","lon":"-95.5555"}
+]]=]
+"##;
+
+fn run_with_payloads(body: &str) {
+    run(&format!("{PAYLOADS}\n{body}"));
+}
+
+#[test]
+fn goto_takes_a_place_named_like_the_query_over_one_ranked_above_it() {
+    run_with_payloads(
+        r#"
+        cam.lon, cam.lat, cam.zoom = 139.76, 35.68, 12
+        local out = call("goto", { query = " 新宿駅 " })
+        body = shinjuku_eki_from_tokyo
+        ticks(2)
+        assert(out.replied and out.err == nil, tostring(out.err))
+        assert(out.result.found.name:find("^小田急 新宿駅"), out.result.found.name)
+        local names = {}
+        for i, c in ipairs(require("ttymap.nominatim").parse(ttymap.json:parse(body), "新宿駅")) do
+            names[i] = c.name:match("^[^,]*")
+        end
+        assert(table.concat(names, "|") == "小田急 新宿駅;地下1階|新宿駅東口駅前広場|新宿区役所|タリーズコーヒー",
+            table.concat(names, "|"))
+        "#,
+    );
+}
+
+#[test]
+fn search_order_stays_when_no_name_contains_the_query() {
+    run_with_payloads(
+        r#"
+        local parse = require("ttymap.nominatim").parse
+        local first = parse(ttymap.json:parse(shinjuku_station_from_tokyo), "Shinjuku Station")[1]
+        assert(first.name:find("JR新宿駅", 1, true), first.name)
+        first = parse(ttymap.json:parse(paris_texas), "Paris, Texas")[1]
+        assert(first.name:find("^Paris, Lamar County"), first.name)
+        "#,
+    );
+}
+
+#[test]
+fn search_order_stays_when_a_name_is_the_query() {
+    run_with_payloads(
+        r#"
+        local parse = require("ttymap.nominatim").parse
+        local first = parse(ttymap.json:parse(london_from_tokyo), "London")[1]
+        assert(first.name:find("^Greater London"), first.name)
+        first = parse(ttymap.json:parse(shinjuku_station_from_london), "shinjuku station")[1]
+        assert(first.name:find("^新宿, 四谷角筈線"), first.name)
+        "#,
+    );
+}

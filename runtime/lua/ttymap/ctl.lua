@@ -83,7 +83,7 @@ function M.setup()
                 reply(nil, "Nominatim fetch failed (" .. err .. ")")
                 return
             end
-            local found = nominatim.parse(ttymap.json:parse(body))[1]
+            local found = nominatim.parse(ttymap.json:parse(body), params.query)[1]
             if not found then
                 reply(nil, "no results for " .. params.query)
                 return

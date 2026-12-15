@@ -57,7 +57,28 @@ function M.reverse_url(lat, lon)
         BASE_URL, lat, lon)
 end
 
-function M.parse(payload)
+local function fold(s)
+    return (s:match("^%s*(.-)%s*$"):gsub("[A-Z]", function(c) return string.char(c:byte() + 32) end))
+end
+
+-- An exact name means Nominatim already found the place: London, Ontario must not pass Greater London.
+local function name_first(found, query)
+    local q = fold(query)
+    if q == "" then return found end
+    for _, c in ipairs(found) do
+        if c.place == q then return found end
+    end
+    local hits, rest = {}, {}
+    for _, c in ipairs(found) do
+        table.insert(c.place:find(q, 1, true) and hits or rest, c)
+    end
+    for _, c in ipairs(rest) do table.insert(hits, c) end
+    return hits
+end
+
+--- Candidates `{ name, lon, lat }` from a search payload; with `query`,
+--- those whose place name contains it come first unless one is named it exactly.
+function M.parse(payload, query)
     local out = {}
     if type(payload) ~= "table" then return out end
     for _, item in ipairs(payload) do
@@ -72,10 +93,13 @@ function M.parse(payload)
                     name = item.display_name,
                     lon = lon,
                     lat = lat,
+                    place = fold(type(item.name) == "string" and item.name or ""),
                 })
             end
         end
     end
+    if query then out = name_first(out, query) end
+    for _, c in ipairs(out) do c.place = nil end
     return out
 end
 
