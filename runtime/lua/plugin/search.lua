@@ -1,5 +1,7 @@
--- search (Lua port) — Nominatim forward geocoding as a palette
--- provider, opened on `/` or "Search location" palette command.
+-- search — the world search: Nominatim forward geocoding as a palette
+-- provider, opened on `s` or the "Search the world" palette command.
+-- `/` (`plugin.find`) searches only the names on screen. Keeps the id
+-- `search`, so a key a user bound to it still opens this search.
 --
 -- Two halves:
 --   * `ttymap.api.frame.on_tick` runs per-frame and drains the
@@ -74,7 +76,7 @@ end
 
 local function open()
     ttymap.api.palette.open({
-        prompt = "/",
+        prompt = "world: ",
         -- Enter triggers the fetch; typing buffers silently. Keeps
         -- the upstream API quiet and gives the user a clear "submit"
         -- moment — no surprise requests while they're still typing.
@@ -116,4 +118,4 @@ local function open()
     })
 end
 
-ttymap.register_palette_command({ id = "search", label = "Search location", key = "/", invoke = open })
+ttymap.register_palette_command({ id = "search", label = "Search the world", key = "s", invoke = open })

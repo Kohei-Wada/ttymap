@@ -871,7 +871,7 @@ notification (`turn_hint`), toggleable overlay (`center`, `here`,
 (`search`), camera follower with a 3D model (`tps`: `map:follow`,
 `map:add_model`), or quick game (`geo_quiz`).
 
-`runtime/lua/plugin/` holds the twelve needed offline or on every start,
+`runtime/lua/plugin/` holds the thirteen needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
 
 ```

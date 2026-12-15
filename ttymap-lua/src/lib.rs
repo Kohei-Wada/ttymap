@@ -285,6 +285,9 @@ mod chrome_tests;
 mod ctl_tests;
 
 #[cfg(test)]
+mod find_tests;
+
+#[cfg(test)]
 mod hidden_window_tests;
 
 #[cfg(test)]
@@ -658,7 +661,8 @@ mod tests {
             r.find_key(KeyCode::Char('h'), KeyModifiers::CONTROL)
                 .is_some()
         );
-        assert!(r.find_key(KeyCode::Char('/'), none).is_none());
+        assert!(r.find_key(KeyCode::Char('s'), none).is_none());
+        assert!(r.find_key(KeyCode::Char('/'), none).is_some());
         assert!(r.find_key(KeyCode::Char('L'), none).is_some());
         assert!(r.find_key(KeyCode::Char('l'), none).is_none());
         let palette: Vec<String> = r
@@ -671,7 +675,7 @@ mod tests {
             "{palette:?}"
         );
         assert!(
-            palette.contains(&"Search location|".to_string()),
+            palette.contains(&"Search the world|".to_string()),
             "{palette:?}"
         );
     }
@@ -1304,6 +1308,7 @@ mod tests {
             "export",
             "help",
             "search",
+            "find",
             "terminator",
             "geo quiz",
             "geohash",
@@ -1376,8 +1381,9 @@ mod tests {
         palette
     }
 
-    const SHIPPED_PALETTE: [&str; 20] = [
+    const SHIPPED_PALETTE: [&str; 21] = [
         "Export frame as ANSI|",
+        "Find a place in view|/",
         "Geo quiz · easy|",
         "Geo quiz · hard|",
         "Geohash in map-center graticule (date)|",
@@ -1385,7 +1391,7 @@ mod tests {
         "Haneda approach demo|",
         "Jump to here (current location)|",
         "Plugins|",
-        "Search location|/",
+        "Search the world|s",
         "Show quake panel|",
         "Toggle aircraft|",
         "Toggle bookmarks|m",
@@ -1413,8 +1419,8 @@ mod tests {
         assert_eq!(ticks.len(), 7);
         assert_eq!(palette_of(&registry), SHIPPED_PALETTE);
         let registry = registry.borrow();
-        assert_eq!(registry.key_count(), 6);
-        for key in "/?cfim".chars() {
+        assert_eq!(registry.key_count(), 7);
+        for key in "/?cfims".chars() {
             assert!(
                 registry
                     .find_key(KeyCode::Char(key), KeyModifiers::NONE)

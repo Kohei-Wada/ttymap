@@ -48,7 +48,8 @@ Keys from the bundled plugins (see [plugins.md](plugins.md)):
 | Keys | What it does |
 | --- | --- |
 | `:` | Command palette |
-| `/` | Location search (Nominatim) |
+| `/` | Find a place among the names on screen, flat or 3D, without the network; the row you are on is marked on the map, Enter flies there |
+| `s` | Search the world (Nominatim) |
 | `?` | Help: the keys of the focused window, then those of plugins and the map |
 | `m` | Bookmarks |
 | `c` | Crosshair at the map center |
