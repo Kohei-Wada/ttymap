@@ -4,6 +4,7 @@
 //! `ttymap ctl` (ttymap-cli/src/ctl.rs) calls them by these names with
 //! these params and reads `found` from the reply. The stub map's
 //! `fly` lands at the next tick, or is cancelled with `interrupt()`.
+//! Also the search URL `goto` and `/` share (`ttymap.nominatim`).
 
 const PRELUDE: &str = r##"
 cam = { lon = 0, lat = 0, zoom = 5, heading = 0, pitch = 0, mode = "2d" }
@@ -162,5 +163,64 @@ fn goto_without_a_place_replies_with_an_error_and_does_not_move() {
         end
         assert(#sent == 0, "the camera moved")
         assert(fetched == nil, "goto fetched without a query")
+        "#);
+}
+
+#[test]
+fn goto_a_query_ranks_toward_the_view() {
+    run(r#"
+        cam.lon, cam.lat, cam.zoom = 139.7, 35.69, 15
+        call("goto", { query = "Shinjuku Station" })
+        assert(fetched:find("&limit=10&viewbox=139.0000,34.9900,140.4000,36.3900", 1, true), fetched)
+        "#);
+}
+
+#[test]
+fn the_search_url_asks_for_ten_results_and_a_box_around_the_view() {
+    run(r#"
+        local nominatim = require("ttymap.nominatim")
+        local url = nominatim.url("Paris")
+        assert(url == "https://nominatim.openstreetmap.org/search?q=Paris&format=json&limit=10", url)
+        url = nominatim.url("Paris", { lon = -0.1, lat = 51.5, zoom = 6 })
+        assert(url == "https://nominatim.openstreetmap.org/search?q=Paris&format=json&limit=10&viewbox=-2.9125,48.6875,2.7125,54.3125", url)
+        "#);
+}
+
+#[test]
+fn the_search_box_keeps_a_minimum_size_and_drops_out_for_the_world() {
+    run(r#"
+        local viewbox = require("ttymap.nominatim").viewbox
+        local function box(lon, lat, zoom)
+            return { viewbox({ lon = lon, lat = lat, zoom = zoom }) }
+        end
+        local b = box(139.7, 35.69, 18)
+        near(b[3] - b[1], 1.4); near(b[4] - b[2], 1.4)
+        b = box(0, 0, 4)
+        near(b[1], -11.25); near(b[3], 11.25)
+        assert(#box(0, 0, 1) == 0, "a view of half the world is not biased")
+        assert(#box(0, 0, -0.7) == 0, "the world view is not biased")
+        assert(viewbox(nil) == nil and viewbox({ lon = 1, lat = 2 }) == nil)
+        "#);
+}
+
+#[test]
+fn the_search_box_stays_on_the_map_at_the_antimeridian_and_the_poles() {
+    run(r#"
+        local viewbox = require("ttymap.nominatim").viewbox
+        local function box(lon, lat, zoom)
+            return { viewbox({ lon = lon, lat = lat, zoom = zoom }) }
+        end
+        local b = box(179.8, -16.5, 12)
+        near(b[1], 178.6); near(b[3], 180)
+        b = box(-179.8, -16.5, 12)
+        near(b[1], -180); near(b[3], -178.6)
+        b = box(180.2, -16.5, 12)
+        near(b[1], -180); near(b[3], -178.6)
+        b = box(0, 85, 12)
+        near(b[2], 84.3); near(b[4], 85.7)
+        b = box(0, 89.9, 12)
+        near(b[2], 88.6); near(b[4], 90)
+        b = box(0, -80, 2)
+        near(b[2], -90); near(b[4], 0)
         "#);
 }

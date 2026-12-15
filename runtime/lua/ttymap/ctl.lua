@@ -73,7 +73,7 @@ function M.setup()
             reply(nil, "give lon and lat, or a query")
             return
         end
-        local job = ttymap.http:fetch(nominatim.url(params.query))
+        local job = ttymap.http:fetch(nominatim.url(params.query, ttymap.map:camera()))
         local tick
         tick = ttymap.api.frame.on_tick(function()
             local body, err = job:try_take()

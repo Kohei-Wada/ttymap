@@ -94,7 +94,7 @@ local function open()
             end
             state.last_query = trimmed
             state.candidates = {}
-            state.job = ttymap.http:fetch(nominatim.url(trimmed))
+            state.job = ttymap.http:fetch(nominatim.url(trimmed, ttymap.map:camera()))
             state.pending = true
             ensure_tick()
         end,
