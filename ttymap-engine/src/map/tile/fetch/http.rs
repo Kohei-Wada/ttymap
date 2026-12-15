@@ -57,19 +57,16 @@ impl HttpFetcher {
     /// `cache` is the source's disk-cache directory (the TileJSON copy
     /// lives there) and the [`TileDir`] the disk layers read; see
     /// [`initial_tile_dir`].
-    pub fn new(
-        source: TileSource,
-        cache: Option<(PathBuf, TileDir)>,
-    ) -> Result<Self, crate::EngineError> {
-        Ok(Self {
-            http: HttpClient::with_timeout("tile", Duration::from_secs(10))?,
+    pub fn new(source: TileSource, cache: Option<(PathBuf, TileDir)>) -> Self {
+        Self {
+            http: HttpClient::with_timeout("tile", Duration::from_secs(10)),
             source,
             cache,
             resolved: Arc::new(Mutex::new(Resolved {
                 template: None,
                 last_failure: None,
             })),
-        })
+        }
     }
 
     /// Resolve the TileJSON on a background thread now, rather than
@@ -255,7 +252,7 @@ mod tests {
         )
         .unwrap();
         let cache = (dir.clone(), TileDir::default());
-        let fetcher = HttpFetcher::new(TileSource::OpenFreeMap, Some(cache)).unwrap();
+        let fetcher = HttpFetcher::new(TileSource::OpenFreeMap, Some(cache));
         // A closed local port stands in for being offline.
         let t = fetcher.resolve("http://127.0.0.1:9/planet");
         let _ = std::fs::remove_dir_all(&dir);
@@ -306,8 +303,7 @@ mod tests {
         fs::write(root.join(TILEJSON_FILE), tilejson("b1")).unwrap();
         fs::create_dir_all(root.join("b1/12")).unwrap();
         let dir = TileDir::new(initial_tile_dir(&root));
-        let fetcher =
-            HttpFetcher::new(TileSource::OpenFreeMap, Some((root.clone(), dir.clone()))).unwrap();
+        let fetcher = HttpFetcher::new(TileSource::OpenFreeMap, Some((root.clone(), dir.clone())));
 
         fetcher.resolve("http://127.0.0.1:9/planet").unwrap();
 
@@ -327,8 +323,7 @@ mod tests {
         // The resolved document says b2; it arrives through the cached
         // copy here only because the test has no TileJSON server.
         fs::write(root.join(TILEJSON_FILE), tilejson("b2")).unwrap();
-        let fetcher =
-            HttpFetcher::new(TileSource::OpenFreeMap, Some((root.clone(), dir.clone()))).unwrap();
+        let fetcher = HttpFetcher::new(TileSource::OpenFreeMap, Some((root.clone(), dir.clone())));
 
         fetcher.resolve("http://127.0.0.1:9/planet").unwrap();
 
@@ -345,7 +340,7 @@ mod tests {
 
     #[test]
     fn tilejson_without_network_or_cache_errors() {
-        let fetcher = HttpFetcher::new(TileSource::OpenFreeMap, None).unwrap();
+        let fetcher = HttpFetcher::new(TileSource::OpenFreeMap, None);
         assert!(fetcher.resolve("http://127.0.0.1:9/planet").is_err());
     }
 }

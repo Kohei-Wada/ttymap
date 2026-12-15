@@ -26,13 +26,6 @@ pub enum EngineError {
         source: io::Error,
     },
 
-    /// `reqwest::Client` builder failed at construction. In
-    /// practice this almost never fires (no I/O happens at build
-    /// time), but it's reachable so we route it instead of
-    /// panicking on the public boundary.
-    #[error("HTTP client init: {0}")]
-    HttpInit(#[source] reqwest::Error),
-
     /// Per-request HTTP fetch error from `shared::http`. Kept as a
     /// distinct variant so narrow callers can keep using
     /// `Result<_, FetchError>` and have it auto-convert via `?`.

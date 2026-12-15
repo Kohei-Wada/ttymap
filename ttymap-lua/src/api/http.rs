@@ -162,7 +162,7 @@ impl UserData for HostHttp {
 /// send and `try_take` honours after the fact. Calling `cancel()` makes the
 /// job poll-empty from then on regardless of whether the worker
 /// finished — the in-flight HTTP request itself isn't aborted (the
-/// underlying `reqwest` GET runs to completion, just into the void),
+/// underlying GET runs to completion, just into the void),
 /// so the only cost of a cancelled fetch is the worker thread
 /// finishing its current iteration silently.
 pub struct LuaJob {
@@ -413,7 +413,7 @@ mod tests {
             .and_then(|l| l.local_addr())
             .expect("bind")
             .port();
-        let http = HttpClient::new("test").expect("client");
+        let http = HttpClient::new("test");
         let job = LuaJob::spawn(
             &http,
             format!("http://127.0.0.1:{port}/"),
@@ -445,7 +445,7 @@ mod tests {
         });
         let cache = std::env::temp_dir().join(format!("ttymap-http-test-{port}"));
         let _ = std::fs::remove_dir_all(&cache);
-        let http = HttpClient::new("test").expect("client");
+        let http = HttpClient::new("test");
         let job = LuaJob::spawn(
             &http,
             format!("http://127.0.0.1:{port}/"),
@@ -516,7 +516,7 @@ mod tests {
     /// `ttymap.http:fetch(url, { json = true })` polled until it
     /// reports.
     fn fetch_json(lua: &mlua::Lua, url: &str) -> (mlua::Value, Option<String>) {
-        let http = HttpClient::new("test").expect("client");
+        let http = HttpClient::new("test");
         lua.globals()
             .set(
                 "http",
