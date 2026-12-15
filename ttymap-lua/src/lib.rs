@@ -1376,7 +1376,7 @@ mod tests {
         palette
     }
 
-    const SHIPPED_PALETTE: [&str; 19] = [
+    const SHIPPED_PALETTE: [&str; 20] = [
         "Export frame as ANSI|",
         "Geo quiz · easy|",
         "Geo quiz · hard|",
@@ -1390,6 +1390,7 @@ mod tests {
         "Toggle aircraft|",
         "Toggle bookmarks|m",
         "Toggle center marker|c",
+        "Toggle fighter flight|",
         "Toggle flight|f",
         "Toggle help|?",
         "Toggle quakes|",

@@ -21,7 +21,7 @@
 | `scalebar` | Bottom-right scale ruler on the last row that adapts to current zoom; in 3D it is the scale at the screen's center. |
 | `search` | Forward geocoding via Nominatim, palette-provider style with debounced input. |
 | `terminator` ⬇ | Day/night boundary as a polyline; ☀ subsolar / ☾ antisolar markers; updates from the wall clock. |
-| `tps` ⬇ | `f` → fly a plane over the 3D map, a wireframe airliner with the camera chasing it from behind and above; `:` palette → *Haneda approach demo* replays an approach into Haneda RWY 34L. See [Flight](#flight-tps). |
+| `tps` ⬇ | `f` → fly a plane over the 3D map, a wireframe airliner with the camera chasing it from behind and above; `:` palette → *Toggle fighter flight* flies a fighter instead, *Haneda approach demo* replays an approach into Haneda RWY 34L. See [Flight](#flight-tps). |
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
 | `wiki` ⬇ | Wikipedia geosearch — markers + a window of nearby articles; Enter opens an extract paragraph. |
 
@@ -31,7 +31,9 @@ Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lu
 
 `f` (palette: *Toggle flight*) starts a flight where the map is centred,
 500 m over the ground, heading where the camera faces, and enters 3D if
-needed; `f` again stops it. *Haneda approach demo* in the palette replays
+needed; `f` again stops it. *Toggle fighter flight* in the palette does
+the same in a fighter, which turns, climbs and speeds up faster (see
+below). *Haneda approach demo* in the palette replays
 a four-minute approach into Haneda RWY 34L instead: a base leg over Tokyo
 Bay, a left turn onto a 12 km final, a 3° glide slope down to the runway,
 and the roll-out, after which it stops by itself.
@@ -42,11 +44,27 @@ forward (they are the plane's only then, and follow your
 
 | Keys | Map action | What it does in flight |
 | --- | --- | --- |
-| `<` / `>`, `h` / `l`, `Left` / `Right` | turn, pan left / right | Turn left / right; each press banks 15° more, up to 45° |
-| `(` / `)` | pitch up / down | Nose up / down: climb / descend; each press 5° more, up to 20° |
+| `<` / `>`, `h` / `l`, `Left` / `Right` | turn, pan left / right | Turn left / right; each press banks more, up to the plane's most (below) |
+| `(` / `)` | pitch up / down | Nose up / down: climb / descend; each press pitches more, up to the plane's most |
 | `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 40–1400 m/s (about 5000 km/h): 10 m/s a press up to 250 m/s, 50 m/s a press above |
-| `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then chase at 60, 120, 250, 500, 1000 m |
+| `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the plane's chase distances |
 | `f` | | Stop |
+
+The two planes differ in how they handle and where the camera stands:
+
+| | Airliner | Fighter |
+| --- | --- | --- |
+| Size | 39 m long, 34 m span | 17.5 m long, 11 m span, twin fins |
+| Bank | 15° a press, up to 45° | 25° a press, up to 75° |
+| Turn at full bank | 20°/s | 45°/s |
+| Nose up / down | 5° a press, up to 20° | 10° a press, up to 40° |
+| Climb at 250 m/s | about 85 m/s | about 160 m/s |
+| Speed | starts at 80 m/s, takes about 3.4 s to reach 90% of a new speed | starts at 250 m/s, about 1.1 s |
+| Chase distances | 60, 120 (start), 250, 500, 1000 m | 30, 60 (start), 120, 250, 500, 1000 m |
+
+The fighter is drawn at its real size, half the airliner's, so its
+camera starts half as far away. In a climb its chase camera aims as low
+as its tail, which keeps the tail on screen.
 
 A terminal sends key presses and their repeats but no releases, so a held
 key keeps the plane turning or climbing and it levels out about a second

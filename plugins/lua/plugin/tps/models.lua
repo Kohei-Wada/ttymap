@@ -66,7 +66,54 @@ function M.airliner_far()
     return s
 end
 
--- Metres across the airliner, for choosing between the two.
-M.SPAN = 39
+-- A generic modern fighter: 17.5 m long, 11 m wingspan, twin fins
+-- canted out, 4.4 m tall. Origin at the wing root, on the belly.
+function M.fighter()
+    local s = {}
+    -- Fuselage stations: y, half width, bottom, top.
+    local st = { { 5, 0.6, 0.4, 1.4 }, { 1, 1.6, 0.1, 1.6 }, { -6, 1.5, 0.1, 1.5 }, { -8.5, 1.1, 0.3, 1.2 } }
+    local rings = {}
+    for _, t in ipairs(st) do
+        local y, w, z0, z1 = t[1], t[2], t[3], t[4]
+        local zm = (z0 + z1) / 2
+        local p = { { -w, y, zm }, { 0, y, z1 }, { w, y, zm }, { 0, y, z0 } }
+        rings[#rings + 1] = p
+        ring(s, p)
+    end
+    for k = 1, 4 do
+        for i = 1, #rings - 1 do seg(s, rings[i][k], rings[i + 1][k]) end
+        seg(s, rings[1][k], { 0, 8.5, 0.9 })
+    end
+    local top, front, back = { 0, 2.8, 2.2 }, { 0, 4.8, 1.4 }, { 0, 0.5, 1.5 }
+    seg(s, front, top)
+    seg(s, top, back)
+    for _, side in ipairs({ -1, 1 }) do
+        local mid = { side * 0.5, 2.8, 1.6 }
+        seg(s, front, mid)
+        seg(s, mid, back)
+        seg(s, top, mid)
+        ring(s, { { side * 1.0, 5.0, 0.9 }, { side * 1.6, 2.5, 0.7 }, { side * 5.5, -2.5, 0.7 },
+                  { side * 5.5, -4.2, 0.7 }, { side * 1.6, -5.0, 0.7 } })
+        ring(s, { { side * 1.4, -5.6, 0.7 }, { side * 4.0, -7.8, 0.7 },
+                  { side * 4.0, -9.0, 0.7 }, { side * 1.4, -8.8, 0.7 } })
+        ring(s, { { side * 1.2, -3.5, 1.4 }, { side * 2.6, -6.5, 4.4 },
+                  { side * 2.6, -8.6, 4.4 }, { side * 1.2, -8.0, 1.4 } })
+    end
+    return s
+end
+
+-- The fighter in a few strokes, fins drawn taller than they are so the
+-- V still shows when it is a few dots across.
+function M.fighter_far()
+    local s = {}
+    seg(s, { 0, -8.5, 1 }, { 0, 8.5, 1 })
+    seg(s, { -5.5, -4, 0.7 }, { 0, 4, 0.9 })
+    seg(s, { 0, 4, 0.9 }, { 5.5, -4, 0.7 })
+    for _, side in ipairs({ -1, 1 }) do seg(s, { side * 1, -5, 1.2 }, { side * 4, -8, 7 }) end
+    return s
+end
+
+-- Metres across each plane, for choosing between its two drawings.
+M.SPAN = { airliner = 39, fighter = 17.5 }
 
 return M
