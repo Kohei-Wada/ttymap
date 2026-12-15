@@ -2,7 +2,8 @@
 -- behind and above.
 --
 -- `f` (or "Toggle flight" in the palette) starts a flight where the map
--- is centred, 500 m over the ground, in 3D. "Haneda approach demo"
+-- is centred, 500 m over the ground, in 3D; "Toggle fighter flight" does
+-- the same in a fighter. "Haneda approach demo"
 -- replays an approach into Haneda RWY 34L instead. While one runs, the
 -- map's own keys fly the plane (see `controls`) and `f` stops it. Keys
 -- the flight does not take, such as `0`, `n` or `3`, move the map, which
@@ -12,9 +13,6 @@ local flight = require("plugin.tps.flight")
 local models = require("plugin.tps.models")
 local approach = require("plugin.tps.approach")
 
--- Metres from the camera to the plane, stepped by the zoom keys; zooming
--- in past the nearest enters the cockpit.
-local CHASE = { 60, 120, 250, 500, 1000 }
 -- Degrees the camera looks down at the plane.
 local LOOK_DOWN = 15
 -- Seconds the camera takes to swing behind the plane after a turn.
@@ -23,7 +21,24 @@ local START_AGL = 500
 -- Below this many dots across, the plane draws in five strokes.
 local FAR_DOTS = 14
 
-local SHAPES = { near = models.airliner(), far = models.airliner_far() }
+-- Each plane's flight model, drawings, and camera: the metres from the
+-- camera to the plane, stepped by the zoom keys (zooming in past the
+-- nearest enters the cockpit), where the eye sits in the cockpit,
+-- metres ahead of and above the origin, and how far behind the origin the
+-- tail ends: the chase camera aims as low as the tail in a climb, which
+-- keeps it on screen when the camera is close.
+local PLANES = {
+    airliner = {
+        flight = flight.AIRLINER, span = models.SPAN.airliner,
+        near = models.airliner(), far = models.airliner_far(),
+        chase = { 60, 120, 250, 500, 1000 }, nose = { 19, 2 }, tail = 0,
+    },
+    fighter = {
+        flight = flight.FIGHTER, span = models.SPAN.fighter,
+        near = models.fighter(), far = models.fighter_far(),
+        chase = { 30, 60, 120, 250, 500, 1000 }, nose = { 8, 1.5 }, tail = 9,
+    },
+}
 
 local state = nil
 local keys = {}
@@ -52,11 +67,11 @@ local function pose(s)
     return { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = p.pitch, roll = p.bank }
 end
 
-local function shape_for(map, eye_m)
+local function shape_for(map, plane, eye_m)
     local eye = map:eye()
     if not eye then return "near" end
     local f = map:area_width() / (2 * math.tan(math.rad(eye.fov / 2)))
-    return models.SPAN * f / eye_m * 2 < FAR_DOTS and "far" or "near"
+    return plane.span * f / eye_m * 2 < FAR_DOTS and "far" or "near"
 end
 
 local function place(s, map, p)
@@ -64,8 +79,7 @@ local function place(s, map, p)
         if s.model then s.model:remove(); s.model = nil end
         return
     end
-    local chase = CHASE[s.chase]
-    local want = shape_for(map, chase)
+    local want = shape_for(map, s.kind, s.kind.chase[s.chase])
     if s.model and want ~= s.shape then
         s.model:remove()
         s.model = nil
@@ -73,7 +87,7 @@ local function place(s, map, p)
     if not s.model then
         s.shape = want
         s.model = ttymap.map:add_model({
-            segments = SHAPES[want], color = "accent_alt", sea = true,
+            segments = s.kind[want], color = "accent_alt", sea = true,
             lon = p.lon, lat = p.lat, alt = p.alt,
             heading = p.heading, pitch = p.pitch, roll = p.roll,
         })
@@ -85,14 +99,15 @@ end
 -- The 3D camera looks at a point it circles, at least 12° down. In the
 -- cockpit that point lies `AHEAD` m along the heading, low enough that
 -- the eye stands at the nose.
-local AHEAD, MIN_LOOK_DOWN, NOSE = 200, 12, { 19, 2 }
+local AHEAD, MIN_LOOK_DOWN = 200, 12
 
 local function cockpit(s, p)
     local look = math.max(MIN_LOOK_DOWN, MIN_LOOK_DOWN - p.pitch)
-    local lon, lat = flight.move(p.lon, p.lat, p.heading, NOSE[1] + AHEAD * math.cos(math.rad(look)))
+    local nose = s.kind.nose
+    local lon, lat = flight.move(p.lon, p.lat, p.heading, nose[1] + AHEAD * math.cos(math.rad(look)))
     s.cam_heading = p.heading
     s.follower:set({
-        lon = lon, lat = lat, alt = p.alt + NOSE[2] - AHEAD * math.sin(math.rad(look)),
+        lon = lon, lat = lat, alt = p.alt + nose[2] - AHEAD * math.sin(math.rad(look)),
         heading = p.heading, pitch = 90 - look,
         distance = AHEAD,
         mode = "3d",
@@ -106,16 +121,16 @@ local function chase(s, p, dt)
     local d = (p.heading - s.cam_heading + 180) % 360 - 180
     s.cam_heading = (s.cam_heading + d * k) % 360
     s.follower:set({
-        lon = p.lon, lat = p.lat, alt = p.alt,
+        lon = p.lon, lat = p.lat, alt = p.alt - s.kind.tail * math.sin(math.rad(math.max(p.pitch, 0))),
         heading = s.cam_heading, pitch = 90 - LOOK_DOWN,
-        distance = CHASE[s.chase],
+        distance = s.kind.chase[s.chase],
         mode = "3d",
     })
 end
 
 local function hud(s, map, p, ground)
     local line
-    local view = s.cockpit and "cockpit" or string.format("cam %d m", CHASE[s.chase])
+    local view = s.cockpit and "cockpit" or string.format("cam %d m", s.kind.chase[s.chase])
     if s.demo then
         line = string.format("Haneda 34L  alt %4.0f m  hdg %03.0f  %s", p.alt, p.heading, view)
     else
@@ -139,7 +154,7 @@ local function tick(map, dt)
             return
         end
         s.ground = ground or 0
-        s.plane = flight.new(s.lon, s.lat, s.ground + START_AGL, s.heading)
+        s.plane = flight.new(s.kind.flight, s.lon, s.lat, s.ground + START_AGL, s.heading)
     end
     if s.demo then
         s.t = s.t + dt
@@ -178,7 +193,7 @@ end
 
 -- The camera ladder: 0 is the cockpit, 1.. the chase distances.
 local function step_camera(s, by)
-    local at = math.max(0, math.min(#CHASE, (s.cockpit and 0 or s.chase) + by))
+    local at = math.max(0, math.min(#s.kind.chase, (s.cockpit and 0 or s.chase) + by))
     if (at == 0) ~= s.cockpit then s.cam_heading = nil end
     s.cockpit = at == 0
     if at > 0 then s.chase = at end
@@ -210,11 +225,12 @@ local function controls(s)
     take("tps_farther", "Flight: camera farther", { "zoom_out" }, function() step_camera(s, 1) end)
 end
 
-local function start(demo)
+-- Fly the plane named `kind`, or replay the approach with `demo`.
+local function start(kind, demo)
     if state then stop() end
     local cam = ttymap.map:camera()
     local s = {
-        demo = demo, t = 0, wait = 0, chase = 2, cockpit = false,
+        kind = PLANES[kind], demo = demo, t = 0, wait = 0, chase = 2, cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
     }
     s.follower = ttymap.map:follow({
@@ -235,11 +251,18 @@ ttymap.register_palette_command({
     label = "Toggle flight",
     key = "f",
     invoke = function()
-        if state then stop() else start(false) end
+        if state then stop() else start("airliner") end
+    end,
+})
+
+ttymap.register_palette_command({
+    label = "Toggle fighter flight",
+    invoke = function()
+        if state then stop() else start("fighter") end
     end,
 })
 
 ttymap.register_palette_command({
     label = "Haneda approach demo",
-    invoke = function() start(true) end,
+    invoke = function() start("airliner", true) end,
 })

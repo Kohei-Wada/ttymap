@@ -8,10 +8,17 @@ local M = {}
 M.MIN_SPEED, M.MAX_SPEED = 40, 1400
 -- Throttle steps: SPEED_STEP a press up to CRUISE, FAST_STEP above it.
 M.SPEED_STEP, M.CRUISE, M.FAST_STEP = 10, 250, 50
-M.MAX_BANK, M.BANK_STEP = 45, 15
-M.MAX_PITCH, M.PITCH_STEP = 20, 5
--- Degrees a second the plane turns at full bank.
-M.TURN_RATE = 20
+-- How each plane handles: the most it banks and pitches and how much
+-- a press adds, the degrees a second it turns at full bank, the seconds
+-- its attitude and speed take to follow, and the speed it starts at.
+M.AIRLINER = {
+    max_bank = 45, bank_step = 15, max_pitch = 20, pitch_step = 5,
+    turn_rate = 20, attitude_tau = 0.3, speed_tau = 1.5, start_speed = 80,
+}
+M.FIGHTER = {
+    max_bank = 75, bank_step = 25, max_pitch = 40, pitch_step = 10,
+    turn_rate = 45, attitude_tau = 0.15, speed_tau = 0.5, start_speed = 250,
+}
 -- Lowest height over the ground; below it the plane is pushed up and
 -- pulls up.
 M.CLEARANCE = 15
@@ -19,14 +26,17 @@ M.PULL_UP = 10
 M.CEILING = 9000
 -- Seconds a press holds before the plane starts to level out.
 M.HOLD = 1.0
-local LEVEL_TAU, ATTITUDE_TAU, SPEED_TAU = 1.0, 0.3, 1.5
+local LEVEL_TAU = 1.0
 local MAX_DT = 0.2
 local R = 6378137.0
 
-function M.new(lon, lat, alt, heading, speed)
+-- A `plane` (M.AIRLINER, M.FIGHTER) at `speed`, its start speed if nil.
+function M.new(plane, lon, lat, alt, heading, speed)
+    speed = speed or plane.start_speed
     return {
+        plane = plane,
         lon = lon, lat = lat, alt = alt, heading = heading % 360,
-        speed = speed or 80, target_speed = speed or 80,
+        speed = speed, target_speed = speed,
         bank = 0, pitch = 0,
         bank_in = 0, pitch_in = 0,
         bank_age = math.huge, pitch_age = math.huge,
@@ -38,11 +48,12 @@ local function clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
 -- One key press: `what` is "turn" (+1 right), "climb" (+1 up) or
 -- "throttle" (+1 faster).
 function M.press(p, what, sign)
+    local plane = p.plane
     if what == "turn" then
-        p.bank_in = clamp(p.bank_in + sign * M.BANK_STEP, -M.MAX_BANK, M.MAX_BANK)
+        p.bank_in = clamp(p.bank_in + sign * plane.bank_step, -plane.max_bank, plane.max_bank)
         p.bank_age = 0
     elseif what == "climb" then
-        p.pitch_in = clamp(p.pitch_in + sign * M.PITCH_STEP, -M.MAX_PITCH, M.MAX_PITCH)
+        p.pitch_in = clamp(p.pitch_in + sign * plane.pitch_step, -plane.max_pitch, plane.max_pitch)
         p.pitch_age = 0
     elseif what == "throttle" then
         local fast = sign > 0 and p.target_speed >= M.CRUISE or sign < 0 and p.target_speed > M.CRUISE
@@ -68,11 +79,12 @@ function M.step(p, dt, ground)
     p.bank_age, p.pitch_age = p.bank_age + dt, p.pitch_age + dt
     if p.bank_age > M.HOLD then p.bank_in = ease(p.bank_in, 0, dt, LEVEL_TAU) end
     if p.pitch_age > M.HOLD then p.pitch_in = ease(p.pitch_in, 0, dt, LEVEL_TAU) end
-    p.bank = ease(p.bank, p.bank_in, dt, ATTITUDE_TAU)
-    p.pitch = ease(p.pitch, p.pitch_in, dt, ATTITUDE_TAU)
-    p.speed = ease(p.speed, p.target_speed, dt, SPEED_TAU)
+    local plane = p.plane
+    p.bank = ease(p.bank, p.bank_in, dt, plane.attitude_tau)
+    p.pitch = ease(p.pitch, p.pitch_in, dt, plane.attitude_tau)
+    p.speed = ease(p.speed, p.target_speed, dt, plane.speed_tau)
 
-    local rate = M.TURN_RATE * math.tan(math.rad(p.bank)) / math.tan(math.rad(M.MAX_BANK))
+    local rate = plane.turn_rate * math.tan(math.rad(p.bank)) / math.tan(math.rad(plane.max_bank))
     p.heading = (p.heading + rate * dt) % 360
     local pr = math.rad(p.pitch)
     p.lon, p.lat = M.move(p.lon, p.lat, p.heading, p.speed * math.cos(pr) * dt)
