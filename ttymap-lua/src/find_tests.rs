@@ -32,8 +32,9 @@ marks = {}
 map = {
     labels = function() return labels end,
     camera = function() return { lon = 139.7005, lat = 35.6895, zoom = 16 } end,
-    unproject = function(_, col, row) return col / 1000, row / 1000 end,
-    point = function(_, lon, lat, glyph) marks[#marks + 1] = { lon, lat, glyph } end,
+    text_at = function(_, col, row, text, color, opts)
+        marks[#marks + 1] = { col, row, text, color, opts and opts.reverse }
+    end,
 }
 
 function tick() marks = {}; if on_tick then on_tick(map) end end
@@ -101,7 +102,7 @@ fn no_match_names_the_world_search_key_without_searching() {
 }
 
 #[test]
-fn the_selected_row_is_marked_left_of_its_name_and_enter_flies_there() {
+fn the_selected_name_is_reversed_on_the_map_and_enter_flies_there() {
     run(r#"
         open()
         tick()
@@ -109,8 +110,8 @@ fn the_selected_row_is_marked_left_of_its_name_and_enter_flies_there() {
         spec.select(2)
         tick()
         eq(#marks, 1)
-        eq(marks[1][1], 0.049)
-        eq(marks[1][2], 0.012)
+        eq(table.concat(marks[1], " ", 1, 4), "50 12 新宿駅9 highlight")
+        eq(marks[1][5], true)
         spec.select(nil)
         tick()
         eq(#marks, 0)

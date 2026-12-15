@@ -1,8 +1,9 @@
 -- find — `/` finds a place among the names the map shows, as Vim's `/`
 -- searches the text on screen: no network, flat or 3D. The candidates
 -- are the frame's `map:labels()`, read each frame while the palette is
--- open, filtered as you type; the row you are on is marked on the map,
--- and Enter flies there. The world search is `plugin.search`.
+-- open, filtered as you type; the selected name is shown reversed on
+-- the map, as Vim shows a match, and Enter flies there. The world
+-- search is `plugin.search`.
 
 local anim = require("ttymap.animation")
 
@@ -77,9 +78,7 @@ local function on_tick(map)
     match()
     local l = state.selected and state.found[state.selected]
     if not l then return end
-    -- Just left of the name, where `point` hides none of it.
-    local lon, lat = map:unproject(math.max(l.col - 1, 0), l.row)
-    if lon then map:point(lon, lat, "▶", "highlight") end
+    map:text_at(l.col, l.row, l.text, "highlight", { reverse = true })
 end
 
 local function open()

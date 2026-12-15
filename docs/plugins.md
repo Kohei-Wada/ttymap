@@ -10,7 +10,7 @@
 | `center` | Crosshair at the map center — handy when fast-panning. |
 | `compass` | Bottom-right dial above the scale bar: the needle points north and turns with the camera, a tick marks where the camera faces, and a line names the heading. Hidden on maps under 20 rows. The needle's color is `require("plugin.compass").needle`. |
 | `export` | `:` palette → dump current frame as ANSI to disk; pipe to `cat` or share as a snapshot. |
-| `find` | `/` → find a place among the names the map shows, as Vim's `/` searches the text on screen: no network, flat or 3D. The row you are on is marked ▶ on the map; Enter flies there. With no match it names the world search's key. |
+| `find` | `/` → find a place among the names the map shows, as Vim's `/` searches the text on screen: no network, flat or 3D. The selected name is shown reversed on the map; Enter flies there. With no match it names the world search's key. |
 | `geo_quiz` ⬇ | "Find this city before time runs out" — a target pops up, you have ~30 s to pan / zoom so the map center lands as close as possible. Submit with Enter; the camera flies out to a view that frames both your guess and the real city with ◎ markers + a connecting line. Score is cumulative km error (golf-style, lower is better). Easy mode shows the country, hard mode doesn't. |
 | `geohash` ⬇ | `:` palette → today's [xkcd #426](https://xkcd.com/426/) geohash in your geoip graticule, or any date in the map-center graticule. MD5 of date + DJIA opening (keyless, from geo.crox.net, cached), 30W rule included; ◎ marker, graticule outline, a window with distance from you. |
 | `help` | `?` opens the keys of the focused window, then those of plugins and the map. |
