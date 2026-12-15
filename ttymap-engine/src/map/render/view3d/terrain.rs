@@ -31,6 +31,9 @@ const SNOW_LIT: u8 = 200;
 pub(super) const FLAT: u8 = 180;
 /// Dither density, in eighths, of a slope lit less than each bound.
 const DOTS: [(u8, u8); 3] = [(77, 3), (128, 2), (166, 1)];
+/// Rise per metre (15 degrees) from which near terrain is steep: as steep
+/// as the flight camera looks down, so it may fill the view.
+const STEEP: f32 = 0.268;
 
 /// Relief in sight, in metres, from which the dots start to show and at
 /// which all of them do, with the camera close (buildings stand) and far.
@@ -308,6 +311,7 @@ pub(super) fn mesh(
                 (Some(g), None) => light(k.map(|k| g.h[k]), cell),
                 (None, None) => FLAT,
             };
+            let steep = ground.bend.is_none() && g.is_some_and(|g| steep(k.map(|k| g.h[k]), cell));
             let corner = |p, k: usize, i: usize, j: usize| Corner {
                 p,
                 metres: ground.metres(k),
@@ -319,13 +323,21 @@ pub(super) fn mesh(
                 corner(c, k[2], i, j + 1),
                 corner(d, k[3], i + 1, j + 1),
             );
-            layers.tri([ca, cb, cc], shade, cover, none);
-            layers.tri([cb, cd, cc], shade, cover, none);
+            layers.tri([ca, cb, cc], shade, steep, cover, none);
+            layers.tri([cb, cd, cc], shade, steep, cover, none);
         }
     }
     if ground.bend.is_some() {
         skirt(cam, place, ground, layers, pts, mesh);
     }
+}
+
+/// Whether a cell `[east, south]` metres long whose corners stand
+/// `[nw, ne, sw, se]` metres high rises `STEEP` or more.
+fn steep([nw, ne, sw, se]: [f32; 4], [east, south]: [f32; 2]) -> bool {
+    let dx = (ne + se - nw - sw) / (2.0 * east);
+    let dy = (sw + se - nw - ne) / (2.0 * south);
+    dx * dx + dy * dy >= STEEP * STEEP
 }
 
 /// Which grid corners a tile is meshed with: `u` cells across, `v` down,
@@ -433,8 +445,8 @@ fn skirt(
             else {
                 continue;
             };
-            layers.tri([a, b, c], FLAT, None, UNKNOWN);
-            layers.tri([b, d, c], FLAT, None, UNKNOWN);
+            layers.tri([a, b, c], FLAT, false, None, UNKNOWN);
+            layers.tri([b, d, c], FLAT, false, None, UNKNOWN);
         }
     }
 }

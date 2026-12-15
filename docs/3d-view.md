@@ -158,6 +158,12 @@ shipped:
   as shaded ground with dots, about half on flat snow, none on slopes facing the
   light, so a snowy massif such as the Himalaya or the Andes keeps its ridges
   and valleys.
+  Near slopes steeper than 15 degrees that get no dots this way, because they
+  face the light, get the far ground's land dots instead (`terrain_low` in half
+  the braille cells, thinned like the slope dots). Flying low up Mt. Fuji's
+  north slope, the slope rose steeper than the camera looked down, filled the
+  view inside the near range, faced the light and went black. 15 degrees is
+  how far the flight camera looks down; flat near ground stays blank.
   Big ridges, where the depth jumps by 15% over 16 dots or more, get a
   `terrain_ridge` outline. Colors come from the palette.
 - **Quiet in cities.** The dots and outlines are kept by a factor from the relief

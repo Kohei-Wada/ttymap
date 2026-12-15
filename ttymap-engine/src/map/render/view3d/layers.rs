@@ -48,6 +48,8 @@ pub(super) struct Layers {
     elev: Vec<u16>,
     /// Land cover under the terrain (`cover::PARK` and so on).
     cover: Vec<u8>,
+    /// Whether the near terrain is steep there.
+    steep: Vec<bool>,
 }
 
 /// A line on screen, its color, and the fog past which it is left out.
@@ -127,12 +129,21 @@ impl Layers {
         self.elev.resize(w * h, 0);
         self.cover.clear();
         self.cover.resize(w * h, 0);
+        self.steep.clear();
+        self.steep.resize(w * h, false);
     }
 
     /// Rasterize a terrain triangle, keeping the nearest terrain at each
     /// dot with its lighting, elevation and land cover.
     /// `cover` says what lies on it; without, `none`.
-    pub(super) fn tri(&mut self, k: [Corner; 3], shade: u8, cover: Option<Patch<'_>>, none: u8) {
+    pub(super) fn tri(
+        &mut self,
+        k: [Corner; 3],
+        shade: u8,
+        steep: bool,
+        cover: Option<Patch<'_>>,
+        none: u8,
+    ) {
         let [a, b, c] = k.map(|k| k.p);
         let x0 = a.0.min(b.0).min(c.0);
         let x1 = a.0.max(b.0).max(c.0);
@@ -177,6 +188,7 @@ impl Layers {
                 self.ground[i] = near;
                 self.near[i] = near;
                 self.shade[i] = shade;
+                self.steep[i] = steep;
                 let metres = wa * k[0].metres + wb * k[1].metres + wc * k[2].metres;
                 self.elev[i] = metres.clamp(0.0, 65535.0) as u16;
                 self.cover[i] = cover.map_or(none, |cover| {
@@ -283,8 +295,9 @@ impl Layers {
 
     /// Dither the terrain by its lighting: slopes turned away from the
     /// light get dots colored by elevation, and lit snow fewer the more it
-    /// faces the light. `quiet` (0 to 1) is the share of braille cells
-    /// that keep their dots.
+    /// faces the light. Steep near slopes left without get the far land's
+    /// dots, so a slope filling the view is not blank. `quiet` (0 to 1) is
+    /// the share of braille cells that keep their dots.
     /// Past `far.seam` the share fades toward the horizon instead.
     pub(super) fn shade_dots(&mut self, colors: &terrain::Colors, quiet: f32, far: Option<Far>) {
         for i in 0..self.ground.len() {
@@ -302,6 +315,9 @@ impl Layers {
             if d > 0 {
                 self.face[i] = colors.at(self.elev[i]);
                 self.dens[i] = d;
+            } else if self.steep[i] && order < keep * LAND_DOTS {
+                self.face[i] = colors.at(0);
+                self.dens[i] = 1;
             }
         }
     }
