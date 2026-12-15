@@ -6,9 +6,10 @@ use super::cover::Patch;
 use super::fog::Fog;
 use super::layers::{self, Segment};
 use super::look::Colors;
+use super::record::{self, Out};
 use super::scene::{Bounds, Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
-use super::{Bands, Painter, record};
+use super::{Bands, Painter};
 use crate::theme::Color;
 
 /// Fog past which a major road is left out: farther on, more and more
@@ -75,7 +76,7 @@ impl BandTile<'_> {
     }
 }
 
-impl Painter {
+impl<O: Out> Painter<O> {
     /// This painter's share of the near tiles' ways class by class, then
     /// past them, under the fog, of the mid band's roads and the far
     /// ground's major ones.
@@ -91,7 +92,7 @@ impl Painter {
             if zoom < way.min_zoom() {
                 continue;
             }
-            self.rec.slot = record::WAYS + c;
+            self.rec.set_slot(record::WAYS + c);
             self.draw_ways(cam, bands, c, colors.way(way), fog);
         }
         let Some(fog) = fog else {

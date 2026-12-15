@@ -4,23 +4,23 @@
 use super::camera::{Camera, Placement, clip_near};
 use super::layers::STIPPLE;
 use super::look::Colors;
-use super::record;
+use super::record::{self, Out};
 use super::scene::{Ground, Scene};
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
 
-impl Painter {
+impl<O: Out> Painter<O> {
     /// This painter's share of the near tiles' water, and their parks and
     /// woods on flat ground, then of the shores drawn over them; `draw`
     /// adds the far ground and the horizon under the fog.
     pub(super) fn draw_ground(&mut self, cam: &Camera, bands: &Bands, colors: &Colors) {
         self.shores.clear();
-        self.rec.slot = record::GROUND;
+        self.rec.set_slot(record::GROUND);
         for i in self.mine(bands.scenes.len()) {
             let (scene, place) = &bands.scenes[i];
             self.scene_ground(cam, scene, *place, bands.lift(i), colors);
         }
-        self.rec.slot = record::SHORES;
+        self.rec.set_slot(record::SHORES);
         let mut shores = std::mem::take(&mut self.shores);
         for &(p, q, color) in &shores {
             let Some((a, b)) = terrain::reach(cam, p, q, cam.near_end) else {

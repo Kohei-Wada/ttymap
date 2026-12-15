@@ -12,7 +12,7 @@ use std::sync::Arc;
 use super::camera::{CORNERS, Camera, Dot, Placement, clip};
 use super::cover::UNKNOWN;
 use super::fog::Bend;
-use super::record::{NO_COVER, Recorder};
+use super::record::{NO_COVER, Out};
 use crate::map::terrain::grid::{Grid, N, light};
 use crate::theme::ColorPalette;
 use crate::theme::palette::mix;
@@ -273,7 +273,7 @@ pub(super) fn mesh(
     place: Placement,
     ground: TileGround<'_>,
     cover: u32,
-    rec: &mut Recorder,
+    rec: &mut impl Out,
     pts: &mut Vec<Option<Dot>>,
 ) {
     let cells = match (ground.grid, ground.bend) {
@@ -407,7 +407,7 @@ fn skirt(
     cam: &Camera,
     place: Placement,
     ground: TileGround<'_>,
-    rec: &mut Recorder,
+    rec: &mut impl Out,
     pts: &[Option<Dot>],
     mesh: Mesh,
 ) {

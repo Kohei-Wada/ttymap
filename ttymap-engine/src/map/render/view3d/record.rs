@@ -65,6 +65,90 @@ enum Call {
     Edge(Edge),
 }
 
+/// Where a painter's drawing goes: recorded to play later, or drawn
+/// right away.
+pub(super) trait Out {
+    /// Send the calls that follow to `slot`.
+    fn set_slot(&mut self, slot: usize);
+    fn tri(&mut self, k: [Corner; 3], shade: u8, steep: bool, cover: u32, none: u8);
+    fn terrain_line(&mut self, a: Dot, b: Dot, color: Color);
+    fn ground_line(&mut self, a: (f32, f32), b: (f32, f32), color: Color);
+    fn fill(
+        &mut self,
+        rings: &[Vec<(f32, f32)>],
+        plane: Option<[f32; 3]>,
+        color: Color,
+        dens: u8,
+        id: u32,
+    );
+    fn fill_on_terrain(
+        &mut self,
+        rings: &[Vec<(f32, f32)>],
+        plane: [f32; 3],
+        color: Color,
+        dens: u8,
+    );
+    /// A road past the near ones into `slot`, paled by `fog` and thinned
+    /// over the last `fade` of it.
+    fn road(&mut self, slot: usize, road: Segment, fog: Fog, fade: f32);
+    fn edge(&mut self, slot: usize, e: Edge);
+}
+
+/// Drawing straight into one `Layers` holding the whole canvas, as one
+/// thread does. Roads past the near ones and building edges come after
+/// what is drawn after them, so they are kept in `later` to play then.
+pub(super) struct Direct<'a> {
+    pub(super) l: &'a mut Layers,
+    pub(super) patches: &'a [Option<Patch<'a>>],
+    pub(super) later: Recorder,
+}
+
+impl Out for Direct<'_> {
+    fn set_slot(&mut self, _: usize) {}
+
+    fn tri(&mut self, k: [Corner; 3], shade: u8, steep: bool, cover: u32, none: u8) {
+        let cover = self.patches.get(cover as usize).copied().flatten();
+        self.l.tri(k, shade, steep, cover, none);
+    }
+
+    fn terrain_line(&mut self, a: Dot, b: Dot, color: Color) {
+        self.l.terrain_line(a, b, color);
+    }
+
+    fn ground_line(&mut self, a: (f32, f32), b: (f32, f32), color: Color) {
+        self.l.ground_line(a, b, color);
+    }
+
+    fn fill(
+        &mut self,
+        rings: &[Vec<(f32, f32)>],
+        plane: Option<[f32; 3]>,
+        color: Color,
+        dens: u8,
+        id: u32,
+    ) {
+        self.l.fill(rings, plane, color, dens, id);
+    }
+
+    fn fill_on_terrain(
+        &mut self,
+        rings: &[Vec<(f32, f32)>],
+        plane: [f32; 3],
+        color: Color,
+        dens: u8,
+    ) {
+        self.l.fill_on_terrain(rings, plane, color, dens);
+    }
+
+    fn road(&mut self, slot: usize, road: Segment, fog: Fog, fade: f32) {
+        self.later.road(slot, road, fog, fade);
+    }
+
+    fn edge(&mut self, slot: usize, e: Edge) {
+        self.later.edge(slot, e);
+    }
+}
+
 /// The calls one painter made, by slot, and for each strip the ones that
 /// may reach it.
 #[derive(Default)]
@@ -74,7 +158,7 @@ pub(super) struct Recorder {
     /// Rows of each strip but maybe the last.
     strip: usize,
     /// The slot calls go to.
-    pub(super) slot: usize,
+    slot: usize,
     slots: Vec<Vec<Call>>,
     /// By slot and strip, where in the slot's calls those reaching the
     /// strip are.
@@ -125,37 +209,15 @@ impl Recorder {
         if !(lo.is_finite() && hi.is_finite()) {
             return 0..self.h as u32;
         }
+        // Truncating what is not negative floors it, without a call to libm.
         let h = self.h as f32;
-        let lo = (lo.floor() - 1.0).clamp(0.0, h) as u32;
-        let hi = (hi.floor() + 2.0).clamp(0.0, h) as u32;
+        let lo = (lo - 1.0).clamp(0.0, h) as u32;
+        let hi = (hi + 2.0).clamp(0.0, h) as u32;
         lo..hi
     }
 
     fn line_rows(&self, a: f32, b: f32) -> Range<u32> {
         self.rows(a.min(b), a.max(b))
-    }
-
-    pub(super) fn tri(&mut self, k: [Corner; 3], shade: u8, steep: bool, cover: u32, none: u8) {
-        if let Some((r0, r1)) = tri_rows(k, self.w, self.h) {
-            let call = Call::Tri {
-                k,
-                shade,
-                steep,
-                none,
-                cover,
-            };
-            self.push(self.slot, r0 as u32..r1 as u32 + 1, call);
-        }
-    }
-
-    pub(super) fn terrain_line(&mut self, a: Dot, b: Dot, color: Color) {
-        let rows = self.line_rows(a.1, b.1);
-        self.push(self.slot, rows, Call::TerrainLine(a, b, color));
-    }
-
-    pub(super) fn ground_line(&mut self, a: (f32, f32), b: (f32, f32), color: Color) {
-        let rows = self.line_rows(a.1, b.1);
-        self.push(self.slot, rows, Call::GroundLine(a, b, color));
     }
 
     /// Keep `rings` for a fill, and the rows they span.
@@ -177,8 +239,37 @@ impl Recorder {
         let rows = if lo <= hi { self.rows(lo, hi) } else { 0..0 };
         (start..self.used, rows)
     }
+}
 
-    pub(super) fn fill(
+impl Out for Recorder {
+    fn set_slot(&mut self, slot: usize) {
+        self.slot = slot;
+    }
+
+    fn tri(&mut self, k: [Corner; 3], shade: u8, steep: bool, cover: u32, none: u8) {
+        if let Some((r0, r1)) = tri_rows(k, self.w, self.h) {
+            let call = Call::Tri {
+                k,
+                shade,
+                steep,
+                none,
+                cover,
+            };
+            self.push(self.slot, r0 as u32..r1 as u32 + 1, call);
+        }
+    }
+
+    fn terrain_line(&mut self, a: Dot, b: Dot, color: Color) {
+        let rows = self.line_rows(a.1, b.1);
+        self.push(self.slot, rows, Call::TerrainLine(a, b, color));
+    }
+
+    fn ground_line(&mut self, a: (f32, f32), b: (f32, f32), color: Color) {
+        let rows = self.line_rows(a.1, b.1);
+        self.push(self.slot, rows, Call::GroundLine(a, b, color));
+    }
+
+    fn fill(
         &mut self,
         rings: &[Vec<(f32, f32)>],
         plane: Option<[f32; 3]>,
@@ -197,7 +288,7 @@ impl Recorder {
         self.push(self.slot, rows, call);
     }
 
-    pub(super) fn fill_on_terrain(
+    fn fill_on_terrain(
         &mut self,
         rings: &[Vec<(f32, f32)>],
         plane: [f32; 3],
@@ -216,12 +307,12 @@ impl Recorder {
 
     /// A road past the near ones into `slot`, paled by `fog` and thinned
     /// over the last `fade` of it.
-    pub(super) fn road(&mut self, slot: usize, road: Segment, fog: Fog, fade: f32) {
+    fn road(&mut self, slot: usize, road: Segment, fog: Fog, fade: f32) {
         let rows = self.line_rows(road.0.1, road.1.1);
         self.push(slot, rows, Call::Road(road, fog, fade));
     }
 
-    pub(super) fn edge(&mut self, slot: usize, e: Edge) {
+    fn edge(&mut self, slot: usize, e: Edge) {
         let rows = self.line_rows(e.a.1, e.b.1);
         self.push(slot, rows, Call::Edge(e));
     }

@@ -6,8 +6,9 @@ use super::camera::{Camera, NEAR_BUILDING, Placement};
 use super::fog::Fog;
 use super::layers::Edge;
 use super::look::{CORNER_GAP, Colors, look};
+use super::record::{self, Out};
 use super::scene::Building;
-use super::{Bands, Painter, record};
+use super::{Bands, Painter};
 use crate::theme::Color;
 use crate::theme::palette::mix;
 
@@ -73,7 +74,7 @@ pub(super) fn mid_buildings(cam: &Camera, bands: &Bands, fog: Fog) -> Vec<MidBui
     mids
 }
 
-impl Painter {
+impl<O: Out> Painter<O> {
     /// This painter's share of the near tiles' buildings, then of the
     /// `mids`, paled toward the `sky`.
     pub(super) fn draw_buildings(
@@ -84,7 +85,8 @@ impl Painter {
         mids: &[MidBuilding],
         sky: Color,
     ) {
-        (self.rec.slot, self.edges) = (record::BUILDINGS, record::EDGES);
+        self.rec.set_slot(record::BUILDINGS);
+        self.edges = record::EDGES;
         for i in self.mine(bands.scenes.len()) {
             let (scene, place) = &bands.scenes[i];
             let lift = bands.lift(i);
@@ -93,7 +95,8 @@ impl Painter {
                 self.draw_building(cam, b, *place, colors, base, None);
             }
         }
-        (self.rec.slot, self.edges) = (record::MID_BUILDINGS, record::MID_EDGES);
+        self.rec.set_slot(record::MID_BUILDINGS);
+        self.edges = record::MID_EDGES;
         for i in self.mine(mids.len()) {
             let m = &mids[i];
             let tile = &bands.mid[m.tile];
@@ -330,14 +333,14 @@ mod tests {
             scale: 1.0,
         };
         let b = tower(cam.dist * (ahead - cam.cos_p), top(&cam));
-        let mut r = Painter {
+        let mut r: Painter = Painter {
             next_id: 1,
             heights: true,
             edges: record::EDGES,
             ..Default::default()
         };
         r.rec.reset(width, height, height);
-        r.rec.slot = record::BUILDINGS;
+        r.rec.set_slot(record::BUILDINGS);
         let mut layers = Layers::default();
         layers.reset(width, height);
         under(&mut layers);
