@@ -1,7 +1,9 @@
 //! Dot-resolution buffers for the 3D view: faces filled with a depth test,
-//! lines drawn over them, handed to `pack` as `Dots`.
+//! lines drawn over them, handed to `pack` as `Dots`. Each `Layers`
+//! holds one strip of rows of the canvas, so strips can be drawn at once.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use super::camera::Dot;
 use super::cover::{self, Patch};
@@ -25,7 +27,12 @@ pub(super) struct Edge {
 #[derive(Default)]
 pub(super) struct Layers {
     w: usize,
+    /// Rows of the whole canvas.
     h: usize,
+    /// The canvas rows this strip holds, `w` dots each: dot `i` of the
+    /// canvas is at `i - base` in the buffers.
+    strip: Range<usize>,
+    base: usize,
     face: Vec<Color>,
     line: Vec<Color>,
     /// Plugin lines, in front of everything.
@@ -48,6 +55,8 @@ pub(super) struct Layers {
     cover: Vec<u8>,
     /// Whether the near terrain is steep there.
     steep: Vec<bool>,
+    /// Whether the terrain is outlined there, while `silhouettes` works.
+    edge: Vec<bool>,
 }
 
 /// A line on screen, its color, and the fog past which it is left out.
@@ -97,6 +106,29 @@ fn floor(v: f32) -> isize {
     t.saturating_sub(isize::from((t as f32) > v))
 }
 
+/// The rows `r0..=r1` of a `w` by `h` canvas whose dots a terrain
+/// triangle may cover, as `Layers::tri` finds them, or `None` if it
+/// covers none.
+pub(super) fn tri_rows(k: [Corner; 3], w: usize, h: usize) -> Option<(usize, usize)> {
+    let [a, b, c] = k.map(|k| k.p);
+    let x0 = a.0.min(b.0).min(c.0);
+    let x1 = a.0.max(b.0).max(c.0);
+    let y0 = a.1.min(b.1).min(c.1);
+    let y1 = a.1.max(b.1).max(c.1);
+    if x1 < 0.0 || y1 < 0.0 || x0 >= w as f32 || y0 >= h as f32 {
+        return None;
+    }
+    let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    if area.abs() < 1e-6 {
+        return None;
+    }
+    let c0 = ceil(x0 - 0.5).max(0);
+    let c1 = floor(x1 - 0.5).min(w as isize - 1);
+    let r0 = ceil(y0 - 0.5).max(0);
+    let r1 = floor(y1 - 0.5).min(h as isize - 1);
+    (c1 >= c0 && r1 >= r0).then_some((r0 as usize, r1 as usize))
+}
+
 /// Whether the dot at row `r`, column `x` is one of a stipple's.
 fn stippled(r: usize, x: usize) -> bool {
     let step = [2, 0, 4, 0][r % 4];
@@ -104,31 +136,46 @@ fn stippled(r: usize, x: usize) -> bool {
 }
 
 impl Layers {
+    #[cfg(test)]
     pub(super) fn reset(&mut self, w: usize, h: usize) {
+        self.reset_strip(w, h, 0..h);
+    }
+
+    /// Clear the buffers to hold rows `strip` of a `w` by `h` canvas.
+    pub(super) fn reset_strip(&mut self, w: usize, h: usize, strip: Range<usize>) {
+        let n = w * strip.len();
         self.w = w;
         self.h = h;
+        self.base = strip.start * w;
+        self.rows.resize_with(strip.len(), Vec::new);
+        self.strip = strip;
         for buf in [&mut self.face, &mut self.line, &mut self.over] {
             buf.clear();
-            buf.resize(w * h, Color::NONE);
+            buf.resize(n, Color::NONE);
         }
         self.dens.clear();
-        self.dens.resize(w * h, 0);
+        self.dens.resize(n, 0);
         self.near.clear();
-        self.near.resize(w * h, 0.0);
+        self.near.resize(n, 0.0);
         self.id.clear();
-        self.id.resize(w * h, 0);
-        self.rows.resize_with(h, Vec::new);
+        self.id.resize(n, 0);
         self.sky = 0;
         self.ground.clear();
-        self.ground.resize(w * h, 0.0);
+        self.ground.resize(n, 0.0);
         self.shade.clear();
-        self.shade.resize(w * h, 0);
+        self.shade.resize(n, 0);
         self.elev.clear();
-        self.elev.resize(w * h, 0);
+        self.elev.resize(n, 0);
         self.cover.clear();
-        self.cover.resize(w * h, 0);
+        self.cover.resize(n, 0);
         self.steep.clear();
-        self.steep.resize(w * h, false);
+        self.steep.resize(n, false);
+        self.edge.resize(n, false);
+    }
+
+    /// The canvas rows this strip holds.
+    pub(super) fn strip(&self) -> Range<usize> {
+        self.strip.clone()
     }
 
     /// Rasterize a terrain triangle, keeping the nearest terrain at each
@@ -157,8 +204,8 @@ impl Layers {
         let inv = 1.0 / area;
         let c0 = ceil(x0 - 0.5).max(0) as usize;
         let c1 = floor(x1 - 0.5).min(self.w as isize - 1);
-        let r0 = ceil(y0 - 0.5).max(0) as usize;
-        let r1 = floor(y1 - 0.5).min(self.h as isize - 1);
+        let r0 = ceil(y0 - 0.5).max(self.strip.start as isize) as usize;
+        let r1 = floor(y1 - 0.5).min(self.strip.end as isize - 1);
         if c1 < c0 as isize || r1 < r0 as isize {
             return;
         }
@@ -167,8 +214,9 @@ impl Layers {
         let past = zhi * (1.0 + 1e-5) + 3e-4 * (zhi - zlo);
         for r in r0..r1 as usize + 1 {
             let py = r as f32 + 0.5;
+            let row = (r - self.strip.start) * self.w;
             for col in c0..c1 as usize + 1 {
-                if self.ground[r * self.w + col] >= past {
+                if self.ground[row + col] >= past {
                     continue;
                 }
                 let px = col as f32 + 0.5;
@@ -179,7 +227,7 @@ impl Layers {
                     continue;
                 }
                 let near = wa * a.2 + wb * b.2 + wc * c.2;
-                let i = r * self.w + col;
+                let i = row + col;
                 if near <= self.ground[i] {
                     continue;
                 }
@@ -204,91 +252,13 @@ impl Layers {
     /// A line on the terrain, hidden where the terrain stands in front.
     pub(super) fn terrain_line(&mut self, a: (f32, f32, f32), b: (f32, f32, f32), color: Color) {
         let mut line = std::mem::take(&mut self.line);
-        let (ground, w) = (&self.ground, self.w);
+        let (ground, w, base) = (&self.ground, self.w, self.base);
         self.walk((a.0, a.1), (b.0, b.1), |i, t| {
-            if dot_depth(w, a, b, i, t) >= ground[i] * (1.0 - SLACK) {
-                line[i] = color;
+            if dot_depth(w, a, b, i, t) >= ground[i - base] * (1.0 - SLACK) {
+                line[i - base] = color;
             }
         });
         self.line = line;
-    }
-
-    /// Outline the terrain where it hides farther terrain or the sky.
-    /// `near` says which outlines near ground gets, `None` for none;
-    /// `far` says it past its seam.
-    pub(super) fn silhouettes(
-        &mut self,
-        color: Color,
-        near: Option<Ridges>,
-        far: Option<(Far, Ridges)>,
-    ) {
-        let w = self.w;
-        let is_far = |g: f32| far.is_some_and(|(f, _)| g < f.seam);
-        let params = |g: f32| match far {
-            Some((f, p)) if g < f.seam => f.outlined(g).then_some(p),
-            _ => near,
-        };
-        let mut edge = vec![false; w * self.h];
-        for r in 1..self.h {
-            for x in 1..w.saturating_sub(1) {
-                let i = r * w + x;
-                let g = self.ground[i];
-                if g == 0.0 {
-                    continue;
-                }
-                let Some(p) = params(g) else { continue };
-                let far = g * (1.0 - p.jump);
-                // Far ground lies near the horizon, where each row up is
-                // much farther even on a plain: measure the jump above
-                // from the slope of the ground below instead.
-                let below = self.ground.get(i + w).copied().unwrap_or(0.0);
-                let up = if is_far(g) && below > g {
-                    (2.0 * g - below) * (1.0 - p.jump)
-                } else {
-                    far
-                };
-                if self.ground[i - w] < up || self.ground[i - 1] < far || self.ground[i + 1] < far {
-                    edge[i] = true;
-                }
-            }
-        }
-        let mut seen = vec![false; edge.len()];
-        let (mut part, mut stack) = (Vec::new(), Vec::new());
-        for start in 0..edge.len() {
-            if !edge[start] || seen[start] {
-                continue;
-            }
-            let Some(p) = params(self.ground[start]) else {
-                continue;
-            };
-            part.clear();
-            seen[start] = true;
-            stack.push(start);
-            let (mut lo, mut hi) = (u16::MAX, 0);
-            while let Some(i) = stack.pop() {
-                part.push(i);
-                (lo, hi) = (lo.min(self.elev[i]), hi.max(self.elev[i]));
-                let (r, x) = ((i / w) as isize, (i % w) as isize);
-                for dr in -1..=1 {
-                    for dx in -1..=1 {
-                        let (rr, xx) = (r + dr, x + dx);
-                        if rr < 0 || xx < 0 || rr >= self.h as isize || xx >= w as isize {
-                            continue;
-                        }
-                        let j = rr as usize * w + xx as usize;
-                        if edge[j] && !seen[j] {
-                            seen[j] = true;
-                            stack.push(j);
-                        }
-                    }
-                }
-            }
-            if part.len() >= p.min_len && f32::from(hi - lo) >= p.relief {
-                for &i in &part {
-                    self.line[i] = color;
-                }
-            }
-        }
     }
 
     /// Dither the terrain by its lighting: slopes turned away from the
@@ -304,7 +274,7 @@ impl Layers {
                 continue;
             }
             let keep = far.and_then(|f| f.dots(g)).unwrap_or(quiet) * 16.0;
-            let order = order(i / self.w, i % self.w);
+            let order = order(self.strip.start + i / self.w, i % self.w);
             if order >= keep {
                 continue;
             }
@@ -332,7 +302,7 @@ impl Layers {
                 continue;
             }
             let t = fog.at(1.0 / g);
-            let order = order(i / self.w, i % self.w);
+            let order = order(self.strip.start + i / self.w, i % self.w);
             if self.dens[i] == 0 {
                 let (color, share) = match self.cover[i] {
                     cover::UNKNOWN => continue,
@@ -352,46 +322,61 @@ impl Layers {
         }
     }
 
-    /// Draw the roads past the near ones: on the terrain, hidden where it
-    /// stands in front, paled by the fog like the far ground, and thinned
-    /// out over the last `fade` of the fog up to each road's own end.
+    #[cfg(test)]
     pub(super) fn far_roads(&mut self, roads: &[Segment], fog: Fog, sky: Color, fade: f32) {
         let mut tints = Tints::new(sky);
-        let mut line = std::mem::take(&mut self.line);
-        let (ground, w) = (&self.ground, self.w);
-        for &(a, b, color, cut) in roads {
-            self.walk((a.0, a.1), (b.0, b.1), |i, t| {
-                let near = dot_depth(w, a, b, i, t);
-                if ground[i] == 0.0 || near < ground[i] * (1.0 - SLACK) {
-                    return;
-                }
-                let t = fog.at(1.0 / near);
-                let keep = ((cut - t) / (cut * fade)).min(1.0);
-                if order(i / w, i % w) >= keep * 16.0 {
-                    return;
-                }
-                line[i] = tints.at(color, Fog::tint(t));
-            });
+        for road in roads {
+            self.far_road(road, fog, fade, &mut tints);
         }
+    }
+
+    /// Draw a road past the near ones: on the terrain, hidden where it
+    /// stands in front, paled by the fog like the far ground, and thinned
+    /// out over the last `fade` of the fog up to the road's own end.
+    pub(super) fn far_road(&mut self, road: &Segment, fog: Fog, fade: f32, tints: &mut Tints) {
+        let &(a, b, color, cut) = road;
+        let mut line = std::mem::take(&mut self.line);
+        let (ground, w, base) = (&self.ground, self.w, self.base);
+        self.walk((a.0, a.1), (b.0, b.1), |i, t| {
+            let near = dot_depth(w, a, b, i, t);
+            let g = ground[i - base];
+            if g == 0.0 || near < g * (1.0 - SLACK) {
+                return;
+            }
+            let t = fog.at(1.0 / near);
+            let keep = ((cut - t) / (cut * fade)).min(1.0);
+            if order(i / w, i % w) >= keep * 16.0 {
+                return;
+            }
+            line[i - base] = tints.at(color, Fog::tint(t));
+        });
         self.line = line;
     }
 
-    /// Draw the horizon along the top of the ground where it lies at
-    /// least `from` metres of depth away, colored by the water or land
-    /// there, with a band of the sky's haze above it.
-    pub(super) fn horizon(&mut self, from: f32, fog: Fog, haze: &Haze) {
+    /// Draw the horizon along the top of the ground, `tops` as
+    /// `ground_tops` gives it, where it lies at least `from` metres of depth away,
+    /// colored by the water or land there, with a band of the sky's haze
+    /// above it.
+    pub(super) fn horizon(
+        &mut self,
+        tops: &[Option<(usize, f32)>],
+        from: f32,
+        fog: Fog,
+        haze: &Haze,
+    ) {
         let mut tints = Tints::new(haze.sky);
         let w = self.w;
-        for x in 0..w {
-            let Some(r) = (0..self.h).find(|&r| self.ground[r * w + x] > 0.0) else {
+        for (x, &top) in tops.iter().enumerate() {
+            let Some((r, g)) = top else {
                 continue;
             };
-            let i = r * w + x;
-            let depth = 1.0 / self.ground[i];
+            let depth = 1.0 / g;
             if r == 0 || depth < from {
                 continue;
             }
-            if self.line[i] == Color::NONE {
+            let i = r * w + x;
+            if self.strip.contains(&r) && self.line[i - self.base] == Color::NONE {
+                let i = i - self.base;
                 let color = match self.cover[i] {
                     cover::WATER => haze.water,
                     cover::UNKNOWN if self.elev[i] == 0 => haze.water,
@@ -401,7 +386,10 @@ impl Layers {
             }
             for up in 1..=SKY_DOTS.0 {
                 let Some(r) = r.checked_sub(up) else { break };
-                let j = r * w + x;
+                if !self.strip.contains(&r) {
+                    continue;
+                }
+                let j = r * w + x - self.base;
                 if order(r, x) < SKY_DOTS.1 * 16.0
                     && self.face[j] == Color::NONE
                     && self.line[j] == Color::NONE
@@ -416,9 +404,9 @@ impl Layers {
     /// Scatter dots over parks and woods on the terrain, as the flat
     /// ground does.
     pub(super) fn stipple_cover(&mut self, green: Color, wood: Color) {
-        for r in 0..self.h {
+        for r in self.strip() {
             for x in (0..self.w).filter(|&x| stippled(r, x)) {
-                let i = r * self.w + x;
+                let i = r * self.w + x - self.base;
                 match self.cover[i] {
                     cover::PARK => self.line[i] = green,
                     cover::WOOD => self.line[i] = wood,
@@ -440,7 +428,8 @@ impl Layers {
         let [a, b, c] = plane;
         self.scan(rings, |l, r, x0, x1| {
             let mut near = a * (x0 as f32 + 0.5) + b * (r as f32 + 0.5) + c;
-            for i in r * l.w + x0..r * l.w + x1 {
+            let row = r * l.w - l.base;
+            for i in row + x0..row + x1 {
                 let g = l.ground[i];
                 if g > 0.0 && near >= g * (1.0 - WATER_SLACK) {
                     l.face[i] = color;
@@ -452,14 +441,15 @@ impl Layers {
         });
     }
 
-    /// Hand `span` each run of dots `x0..x1` on row `r` whose centers lie
-    /// inside `rings`, by the even-odd rule.
+    /// Hand `span` each run of dots `x0..x1` on row `r` of the strip whose
+    /// centers lie inside `rings`, by the even-odd rule.
     fn scan(
         &mut self,
         rings: &[Vec<(f32, f32)>],
         mut span: impl FnMut(&mut Self, usize, usize, usize),
     ) {
-        let (mut top, mut bottom) = (self.h, 0);
+        let strip = self.strip();
+        let (mut top, mut bottom) = (strip.end, strip.start);
         for ring in rings {
             let Some(&last) = ring.last() else {
                 continue;
@@ -467,13 +457,14 @@ impl Layers {
             let mut prev = last;
             for &(x1, y1) in ring {
                 let (x0, y0) = std::mem::replace(&mut prev, (x1, y1));
-                let r0 = (y0.min(y1) - 0.5).ceil().max(0.0) as usize;
-                let r1 = ((y0.max(y1) - 0.5).ceil().max(0.0) as usize).min(self.h);
+                let r0 = ((y0.min(y1) - 0.5).ceil().max(0.0) as usize).max(strip.start);
+                let r1 = ((y0.max(y1) - 0.5).ceil().max(0.0) as usize).min(strip.end);
                 if r0 >= r1 {
                     continue;
                 }
                 let slope = (x1 - x0) / (y1 - y0);
-                for (r, xs) in self.rows[r0..r1].iter_mut().enumerate() {
+                let rows = r0 - strip.start..r1 - strip.start;
+                for (r, xs) in self.rows[rows].iter_mut().enumerate() {
                     xs.push(x0 + ((r0 + r) as f32 + 0.5 - y0) * slope);
                 }
                 top = top.min(r0);
@@ -481,7 +472,8 @@ impl Layers {
             }
         }
         for r in top..bottom {
-            let mut xs = std::mem::take(&mut self.rows[r]);
+            let k = r - strip.start;
+            let mut xs = std::mem::take(&mut self.rows[k]);
             xs.sort_unstable_by(f32::total_cmp);
             for &[left, right] in xs.as_chunks::<2>().0 {
                 let x0 = (left - 0.5).ceil().max(0.0) as usize;
@@ -491,7 +483,7 @@ impl Layers {
                 }
             }
             xs.clear();
-            self.rows[r] = xs;
+            self.rows[k] = xs;
         }
     }
 
@@ -514,14 +506,14 @@ impl Layers {
             return;
         }
         self.scan(rings, |l, r, x0, x1| {
-            let (i0, i1) = (r * l.w + x0, r * l.w + x1);
+            let (i0, i1) = (r * l.w + x0 - l.base, r * l.w + x1 - l.base);
             let Some([a, b, c]) = plane else {
                 if r < l.sky {
                     return;
                 }
                 if id == STIPPLE {
                     for x in (x0..x1).filter(|&x| stippled(r, x)) {
-                        l.line[r * l.w + x] = color;
+                        l.line[r * l.w + x - l.base] = color;
                     }
                     return;
                 }
@@ -544,10 +536,10 @@ impl Layers {
         });
     }
 
-    /// Calls `dot` with the index and the line parameter of each dot from
-    /// `a` to `b` that is on the canvas.
+    /// Calls `dot` with the index on the canvas and the line parameter of
+    /// each dot from `a` to `b` that is in the strip.
     fn walk(&self, a: (f32, f32), b: (f32, f32), mut dot: impl FnMut(usize, f32)) {
-        if self.w == 0 || self.h == 0 {
+        if self.w == 0 || self.strip.is_empty() {
             return;
         }
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -570,10 +562,29 @@ impl Layers {
             return;
         }
         let steps = ((dx.abs().max(dy.abs()) * (t1 - t0)).ceil() as usize).clamp(1, 4096);
-        for s in 0..=steps {
-            let t = t0 + (t1 - t0) * s as f32 / steps as f32;
+        let at = |s: usize| t0 + (t1 - t0) * s as f32 / steps as f32;
+        let row = |t: f32| ((a.1 + dy * t).max(0.0) as usize).min(self.h - 1);
+        // The row moves one way along the line, so the steps in the strip
+        // are one run, found by halving.
+        let (start, end) = (self.strip.start, self.strip.end);
+        let before = |s: usize| {
+            let r = row(at(s));
+            if dy >= 0.0 { r < start } else { r >= end }
+        };
+        let within = |s: usize| {
+            let r = row(at(s));
+            if dy >= 0.0 { r < end } else { r >= start }
+        };
+        let (s0, s1) = if !before(0) && within(steps) {
+            (0, steps + 1)
+        } else {
+            let s0 = first(steps + 1, |s| !before(s));
+            (s0, s0 + first(steps + 1 - s0, |s| !within(s0 + s)))
+        };
+        for s in s0..s1 {
+            let t = at(s);
+            let y = row(t);
             let x = ((a.0 + dx * t).max(0.0) as usize).min(self.w - 1);
-            let y = ((a.1 + dy * t).max(0.0) as usize).min(self.h - 1);
             dot(y * self.w + x, t);
         }
     }
@@ -581,10 +592,10 @@ impl Layers {
     /// A line on the ground, under every face.
     pub(super) fn ground_line(&mut self, a: (f32, f32), b: (f32, f32), color: Color) {
         let mut line = std::mem::take(&mut self.line);
-        let sky = self.sky * self.w;
+        let (sky, base) = (self.sky * self.w, self.base);
         self.walk(a, b, |i, _| {
             if i >= sky {
-                line[i] = color;
+                line[i - base] = color;
             }
         });
         self.line = line;
@@ -594,7 +605,7 @@ impl Layers {
     pub(super) fn edge(&mut self, e: &Edge) {
         let mut line = std::mem::take(&mut self.line);
         self.walk((e.a.0, e.a.1), (e.b.0, e.b.1), |i, t| {
-            let near = e.a.2 + (e.b.2 - e.a.2) * t;
+            let (near, i) = (e.a.2 + (e.b.2 - e.a.2) * t, i - self.base);
             // Slack, so an edge on the boundary of a face does not flicker.
             if self.id[i] == e.id || near * 1.002 > self.near[i] {
                 line[i] = e.color;
@@ -606,7 +617,7 @@ impl Layers {
     /// A plugin line, in front of everything.
     pub(super) fn mark_line(&mut self, a: (f32, f32), b: (f32, f32), color: Color) {
         let mut over = std::mem::take(&mut self.over);
-        self.walk(a, b, |i, _| over[i] = color);
+        self.walk(a, b, |i, _| over[i - self.base] = color);
         self.over = over;
     }
 
@@ -616,6 +627,7 @@ impl Layers {
         let w = self.w;
         self.walk((a.0, a.1), (b.0, b.1), |i, t| {
             let near = dot_depth(w, a, b, i, t);
+            let i = i - self.base;
             if near >= self.ground[i].max(self.near[i]) * (1.0 - SLACK) {
                 over[i] = color;
             }
@@ -623,11 +635,12 @@ impl Layers {
         self.over = over;
     }
 
-    /// What the buffers drew, for `pack` to turn into cells.
+    /// What the buffers drew, for `pack` to turn into cells: the strip's
+    /// rows, which start on a cell's.
     pub(super) fn dots(&self) -> Dots<'_> {
         Dots {
             w: self.w,
-            h: self.h,
+            h: self.strip.len(),
             over: &self.over,
             line: &self.line,
             face: &self.face,
@@ -635,6 +648,174 @@ impl Layers {
             id: &self.id,
         }
     }
+}
+
+/// Which outlines the terrain gets: `near` those of near ground, `None`
+/// for none; `far` those past its seam.
+#[derive(Clone, Copy)]
+pub(super) struct Outlines {
+    pub(super) near: Option<Ridges>,
+    pub(super) far: Option<(Far, Ridges)>,
+}
+
+impl Outlines {
+    fn is_far(&self, g: f32) -> bool {
+        self.far.is_some_and(|(f, _)| g < f.seam)
+    }
+
+    /// The outlines ground at inverse depth `g` gets.
+    fn params(&self, g: f32) -> Option<Ridges> {
+        match self.far {
+            Some((f, p)) if g < f.seam => f.outlined(g).then_some(p),
+            _ => self.near,
+        }
+    }
+
+    /// Whether dot `x` of the terrain row `here` hides farther terrain
+    /// or the sky, `above` the row over it and `below` the one under it
+    /// if any.
+    fn edge(&self, above: &[f32], here: &[f32], below: Option<&[f32]>, x: usize) -> bool {
+        let g = here[x];
+        if g == 0.0 {
+            return false;
+        }
+        let Some(p) = self.params(g) else {
+            return false;
+        };
+        let far = g * (1.0 - p.jump);
+        // Far ground lies near the horizon, where each row up is
+        // much farther even on a plain: measure the jump above
+        // from the slope of the ground below instead.
+        let below = below.map_or(0.0, |b| b[x]);
+        let up = if self.is_far(g) && below > g {
+            (2.0 * g - below) * (1.0 - p.jump)
+        } else {
+            far
+        };
+        above[x] < up || here[x - 1] < far || here[x + 1] < far
+    }
+}
+
+impl Layers {
+    /// The terrain's row `r` of the strip.
+    fn ground_row(&self, r: usize) -> &[f32] {
+        let o = (r - self.strip.start) * self.w;
+        &self.ground[o..o + self.w]
+    }
+
+    /// Mark the dots on an outline in the rows of the strip whose
+    /// neighbours it holds; `silhouettes` does the rest.
+    pub(super) fn outline(&mut self, o: &Outlines) {
+        let (w, h) = (self.w, self.h);
+        let mut edge = std::mem::take(&mut self.edge);
+        for r in self.strip() {
+            let row = &mut edge[(r - self.strip.start) * w..][..w];
+            row.fill(false);
+            if r == 0 || r - 1 < self.strip.start || (r + 1 < h && r + 1 >= self.strip.end) {
+                continue;
+            }
+            let (above, here) = (self.ground_row(r - 1), self.ground_row(r));
+            let below = (r + 1 < h).then(|| self.ground_row(r + 1));
+            for (x, e) in row.iter_mut().enumerate().take(w.saturating_sub(1)).skip(1) {
+                *e = o.edge(above, here, below, x);
+            }
+        }
+        self.edge = edge;
+    }
+}
+
+/// Outline the terrain where it hides farther terrain or the sky, over
+/// the `strips` of one canvas in order from the top, each marked by
+/// `Layers::outline` with `o`.
+pub(super) fn silhouettes(strips: &mut [&mut Layers], color: Color, o: &Outlines) {
+    let (w, h) = (strips[0].w, strips[0].h);
+    if w < 3 {
+        return;
+    }
+    let at: Vec<usize> = (0..strips.len())
+        .flat_map(|k| strips[k].strip().map(move |_| k))
+        .collect();
+    // The rows whose neighbours lie in other strips.
+    for k in 0..strips.len() {
+        let strip = strips[k].strip();
+        for r in strip.clone() {
+            if r == 0 || !(r - 1 < strip.start || (r + 1 < h && r + 1 >= strip.end)) {
+                continue;
+            }
+            let row = |r: usize| strips[at[r]].ground_row(r);
+            let (above, here) = (row(r - 1), row(r));
+            let below = (r + 1 < h).then(|| row(r + 1));
+            let marks: Vec<bool> = (1..w.saturating_sub(1))
+                .map(|x| o.edge(above, here, below, x))
+                .collect();
+            let start = (r - strip.start) * w + 1;
+            strips[k].edge[start..start + marks.len()].copy_from_slice(&marks);
+        }
+    }
+    let mut lit = Vec::new();
+    let (mut part, mut stack) = (Vec::new(), Vec::new());
+    for k in 0..strips.len() {
+        let base = strips[k].base;
+        for local in 0..strips[k].edge.len() {
+            if !strips[k].edge[local] {
+                continue;
+            }
+            let start = base + local;
+            let Some(p) = o.params(strips[k].ground[local]) else {
+                continue;
+            };
+            part.clear();
+            strips[k].edge[local] = false;
+            stack.push(start);
+            let (mut lo, mut hi) = (u16::MAX, 0);
+            while let Some(i) = stack.pop() {
+                part.push(i);
+                let l = &strips[at[i / w]];
+                let elev = l.elev[i - l.base];
+                (lo, hi) = (lo.min(elev), hi.max(elev));
+                let (r, x) = ((i / w) as isize, (i % w) as isize);
+                for dr in -1..=1 {
+                    for dx in -1..=1 {
+                        let (rr, xx) = (r + dr, x + dx);
+                        if rr < 0 || xx < 0 || rr >= h as isize || xx >= w as isize {
+                            continue;
+                        }
+                        let j = rr as usize * w + xx as usize;
+                        let l = &mut strips[at[rr as usize]];
+                        let base = l.base;
+                        if l.edge[j - base] {
+                            l.edge[j - base] = false;
+                            stack.push(j);
+                        }
+                    }
+                }
+            }
+            if part.len() >= p.min_len && f32::from(hi - lo) >= p.relief {
+                lit.extend_from_slice(&part);
+            }
+        }
+    }
+    for i in lit {
+        let l = &mut strips[at[i / w]];
+        l.line[i - l.base] = color;
+    }
+}
+
+/// The top row of the ground in each column of the `strips` of one
+/// canvas, and its inverse depth there.
+pub(super) fn ground_tops(strips: &[&mut Layers]) -> Vec<Option<(usize, f32)>> {
+    let w = strips[0].w;
+    let mut tops = vec![None; w];
+    for l in strips {
+        for (k, row) in l.ground.chunks_exact(w).enumerate() {
+            for (top, &g) in tops.iter_mut().zip(row) {
+                if top.is_none() && g > 0.0 {
+                    *top = Some((l.strip.start + k, g));
+                }
+            }
+        }
+    }
+    tops
 }
 
 /// The 3D view at dot resolution, the colors `w` dots a row: what
@@ -661,6 +842,21 @@ impl Dots<'_> {
     }
 }
 
+/// The first of `0..n` for which `past` holds, `n` if none; `past` holds
+/// from some point on.
+fn first(n: usize, past: impl Fn(usize) -> bool) -> usize {
+    let (mut lo, mut hi) = (0, n);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if past(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    lo
+}
+
 /// Inverse depth of the line from `a` to `b` at the center of dot `i`
 /// (`w` dots a row), where the terrain's is taken, not where the walk
 /// sampled it at `t`: near the horizon, half a row is a step in depth.
@@ -677,14 +873,14 @@ fn dot_depth(w: usize, a: (f32, f32, f32), b: (f32, f32, f32), i: usize, t: f32)
 }
 
 /// Colors tinted toward the sky, worked out once each.
-struct Tints {
+pub(super) struct Tints {
     sky: Color,
     indexed: Vec<Option<[Color; TINTS]>>,
     rgb: HashMap<[u8; 3], [Color; TINTS]>,
 }
 
 impl Tints {
-    fn new(sky: Color) -> Self {
+    pub(super) fn new(sky: Color) -> Self {
         Tints {
             sky,
             indexed: vec![None; 256],
@@ -842,6 +1038,12 @@ mod tests {
         relief: 0.0,
     };
 
+    fn outline(l: &mut Layers, color: Color, near: Option<Ridges>, far: Option<(Far, Ridges)>) {
+        let o = Outlines { near, far };
+        l.outline(&o);
+        silhouettes(&mut [l], color, &o);
+    }
+
     fn outlined(l: &Layers) -> usize {
         l.line.iter().filter(|&&c| c != Indexed(0)).count()
     }
@@ -851,7 +1053,7 @@ mod tests {
         // A plane: inverse depth falls linearly up the screen, fast
         // against itself near the horizon (row 0).
         let mut l = far_ground(|r| 2e-6 * (r as f32 + 1.0));
-        l.silhouettes(Indexed(9), Some(RIDGE), Some((FAR, RIDGE)));
+        outline(&mut l, Indexed(9), Some(RIDGE), Some((FAR, RIDGE)));
         assert_eq!(outlined(&l), 0);
     }
 
@@ -859,7 +1061,7 @@ mod tests {
     fn a_far_ridge_over_farther_ground_is_outlined() {
         // A ridge at rows 20 and below hides ground twice as far.
         let mut l = far_ground(|r| if r >= 20 { 2e-5 } else { 1e-5 });
-        l.silhouettes(Indexed(9), None, Some((FAR, RIDGE)));
+        outline(&mut l, Indexed(9), None, Some((FAR, RIDGE)));
         assert!(outlined(&l) >= 38, "{}", outlined(&l));
         // Unless the outline spans too little elevation.
         let mut l = far_ground(|r| if r >= 20 { 2e-5 } else { 1e-5 });
@@ -867,16 +1069,16 @@ mod tests {
             relief: 200.0,
             ..RIDGE
         };
-        l.silhouettes(Indexed(9), None, Some((FAR, flat)));
+        outline(&mut l, Indexed(9), None, Some((FAR, flat)));
         assert_eq!(outlined(&l), 0);
         for (i, e) in l.elev.iter_mut().enumerate() {
             *e = (i % 40 * 20) as u16;
         }
-        l.silhouettes(Indexed(9), None, Some((FAR, flat)));
+        outline(&mut l, Indexed(9), None, Some((FAR, flat)));
         assert!(outlined(&l) >= 38, "a range rising 800 m along it");
         // Without far terrain, only the near rule counts: none here.
         let mut l = far_ground(|r| if r >= 20 { 2e-5 } else { 1e-5 });
-        l.silhouettes(Indexed(9), None, None);
+        outline(&mut l, Indexed(9), None, None);
         assert_eq!(outlined(&l), 0);
     }
 
@@ -981,7 +1183,8 @@ mod tests {
     #[test]
     fn the_horizon_is_drawn_with_haze_above_it() {
         let mut l = far_plain();
-        l.horizon(1.0, FOG, &HAZE);
+        let tops = ground_tops(&[&mut l]);
+        l.horizon(&tops, 1.0, FOG, &HAZE);
         // Row 8 is the top of the ground; water left, land right.
         for x in 0..40 {
             assert_ne!(l.line[8 * 40 + x], Indexed(0), "{x}");
@@ -998,7 +1201,8 @@ mod tests {
         assert!(l.dens[..4 * 40].iter().all(|&d| d == 0), "haze stays low");
         // A top nearer than `from` is not the horizon.
         let mut l = far_plain();
-        l.horizon(1e6, FOG, &HAZE);
+        let tops = ground_tops(&[&mut l]);
+        l.horizon(&tops, 1e6, FOG, &HAZE);
         assert!(l.line.iter().all(|&c| c == Indexed(0)));
     }
 

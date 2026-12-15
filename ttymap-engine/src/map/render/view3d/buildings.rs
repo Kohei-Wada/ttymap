@@ -7,7 +7,7 @@ use super::fog::Fog;
 use super::layers::Edge;
 use super::look::{CORNER_GAP, Colors, look};
 use super::scene::Building;
-use super::{Bands, View3dRenderer};
+use super::{Bands, Painter, record};
 use crate::theme::Color;
 use crate::theme::palette::mix;
 
@@ -32,52 +32,74 @@ pub(super) struct Corner {
     base_depth: f32,
 }
 
-impl View3dRenderer {
-    /// The near tiles' buildings, then under the fog the mid band's
-    /// tallest, paled toward the `sky`.
+/// A building of the mid band drawn in a frame: its tile, its place in
+/// the tile's scene, the ground it stands on and how far the fog pales it.
+pub(super) struct MidBuilding {
+    tile: usize,
+    building: usize,
+    base: f32,
+    tint: f32,
+}
+
+/// The mid band's buildings drawn under the `fog`: its tallest, thinned
+/// out with the fog.
+pub(super) fn mid_buildings(cam: &Camera, bands: &Bands, fog: Fog) -> Vec<MidBuilding> {
+    let mut mids = Vec::new();
+    'tiles: for (tile, m) in bands.mid.iter().enumerate() {
+        for (i, b) in m.scene.buildings.iter().enumerate() {
+            if b.top <= MID_TOP {
+                continue;
+            }
+            let [x, y] = [b.bounds.x, b.bounds.y];
+            let [gx, gy] = m.place.ground(cam, [x, y]);
+            let t = fog.at(cam.depth(gy, 0.0).max(1.0));
+            let keep = (MID_BUILDING_FOG - t) / (MID_BUILDING_FOG * MID_FADE);
+            // Thinned in a fixed scatter, so a building does not flicker.
+            if (i as f32 * 0.618_034).fract() >= keep {
+                continue;
+            }
+            if mids.len() == MID_BUILDINGS {
+                break 'tiles;
+            }
+            mids.push(MidBuilding {
+                tile,
+                building: i,
+                base: bands.band(&m.grid).z([x, y], [gx, gy]),
+                tint: Fog::tint(t),
+            });
+        }
+    }
+    log::debug!("mid band: {} buildings", mids.len());
+    mids
+}
+
+impl Painter {
+    /// This painter's share of the near tiles' buildings, then of the
+    /// `mids`, paled toward the `sky`.
     pub(super) fn draw_buildings(
         &mut self,
         cam: &Camera,
         bands: &Bands,
         colors: &Colors,
-        fog: Option<Fog>,
+        mids: &[MidBuilding],
         sky: Color,
     ) {
-        for (i, (scene, place)) in bands.scenes.iter().enumerate() {
+        (self.rec.slot, self.edges) = (record::BUILDINGS, record::EDGES);
+        for i in self.mine(bands.scenes.len()) {
+            let (scene, place) = &bands.scenes[i];
             let lift = bands.lift(i);
             for b in &scene.buildings {
                 let base = lift.map_or(0.0, |g| g.lift([b.bounds.x, b.bounds.y]));
                 self.draw_building(cam, b, *place, colors, base, None);
             }
         }
-        // Only z14 tiles know how tall buildings are.
-        let Some(fog) = fog.filter(|_| self.heights) else {
-            return;
-        };
-        let mut left = MID_BUILDINGS;
-        for m in &bands.mid {
-            for (i, b) in m.scene.buildings.iter().enumerate() {
-                if b.top <= MID_TOP {
-                    continue;
-                }
-                let [x, y] = [b.bounds.x, b.bounds.y];
-                let [gx, gy] = m.place.ground(cam, [x, y]);
-                let t = fog.at(cam.depth(gy, 0.0).max(1.0));
-                let keep = (MID_BUILDING_FOG - t) / (MID_BUILDING_FOG * MID_FADE);
-                // Thinned in a fixed scatter, so a building does not flicker.
-                if (i as f32 * 0.618_034).fract() >= keep {
-                    continue;
-                }
-                if left == 0 {
-                    break;
-                }
-                left -= 1;
-                let base = bands.band(&m.grid).z([x, y], [gx, gy]);
-                let tint = Fog::tint(t);
-                self.draw_building(cam, b, m.place, colors, base, Some((sky, tint)));
-            }
+        (self.rec.slot, self.edges) = (record::MID_BUILDINGS, record::MID_EDGES);
+        for i in self.mine(mids.len()) {
+            let m = &mids[i];
+            let tile = &bands.mid[m.tile];
+            let b = &tile.scene.buildings[m.building];
+            self.draw_building(cam, b, tile.place, colors, m.base, Some((sky, m.tint)));
         }
-        log::debug!("mid band: {} buildings", MID_BUILDINGS - left);
     }
 
     /// One building standing `lz` metres up. A building of the mid band
@@ -183,36 +205,45 @@ impl View3dRenderer {
                     let quad = &mut self.rings[0];
                     quad.clear();
                     quad.extend([p.base, q.base, q.top, p.top]);
-                    self.layers
+                    self.rec
                         .fill(&self.rings[..1], Some(plane), color, dens, id);
                 }
                 if let Some(color) = look.edge {
                     if !v.cut {
-                        self.edges.push(Edge {
-                            a: (p.top.0, p.top.1, 1.0 / p.top_depth),
-                            b: (q.top.0, q.top.1, 1.0 / q.top_depth),
-                            color,
-                            id,
-                        });
-                        if faces && look.base {
-                            self.edges.push(Edge {
-                                a: (p.base.0, p.base.1, 1.0 / p.base_depth),
-                                b: (q.base.0, q.base.1, 1.0 / q.base_depth),
+                        self.rec.edge(
+                            self.edges,
+                            Edge {
+                                a: (p.top.0, p.top.1, 1.0 / p.top_depth),
+                                b: (q.top.0, q.top.1, 1.0 / q.top_depth),
                                 color,
                                 id,
-                            });
+                            },
+                        );
+                        if faces && look.base {
+                            self.rec.edge(
+                                self.edges,
+                                Edge {
+                                    a: (p.base.0, p.base.1, 1.0 / p.base_depth),
+                                    b: (q.base.0, q.base.1, 1.0 / q.base_depth),
+                                    color,
+                                    id,
+                                },
+                            );
                         }
                     }
                     let silhouette = faces != facing_prev;
                     let apart = (p.top.0 - last_edge).abs() > CORNER_GAP;
                     if (silhouette || (faces && v.corner && apart)) && look.verticals {
                         last_edge = p.top.0;
-                        self.edges.push(Edge {
-                            a: (p.top.0, p.top.1, 1.0 / p.top_depth),
-                            b: (p.base.0, p.base.1, 1.0 / p.base_depth),
-                            color,
-                            id,
-                        });
+                        self.rec.edge(
+                            self.edges,
+                            Edge {
+                                a: (p.top.0, p.top.1, 1.0 / p.top_depth),
+                                b: (p.base.0, p.base.1, 1.0 / p.base_depth),
+                                color,
+                                id,
+                            },
+                        );
                     }
                 }
                 facing_prev = faces;
@@ -225,7 +256,7 @@ impl View3dRenderer {
                 ring.extend(corners.iter().map(|c| c.top));
             }
             let (color, dens) = look.roof;
-            self.layers
+            self.rec
                 .fill(&self.rings[..n], Some(plane), color, dens, id);
         }
     }
@@ -244,7 +275,7 @@ fn facing(p: &Corner, q: &Corner, eye_y: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::layers::Layers;
+    use super::super::layers::{Layers, Tints};
     use super::super::pack;
     use super::super::scene::{Bounds, Vertex};
     use super::super::tests::camera;
@@ -279,7 +310,7 @@ mod tests {
     }
 
     /// Draw the tower `ahead` camera distances past the camera's feet.
-    fn draw_tower(width: usize, height: usize, ahead: f32) -> (View3dRenderer, Camera, Building) {
+    fn draw_tower(width: usize, height: usize, ahead: f32) -> (Drawn, Camera, Building) {
         let cam = camera(width, height);
         draw_tower_over(cam, ahead, |cam| cam.dist * 2.5, |_| {})
     }
@@ -291,7 +322,7 @@ mod tests {
         ahead: f32,
         top: impl Fn(&Camera) -> f32,
         under: impl FnOnce(&mut Layers),
-    ) -> (View3dRenderer, Camera, Building) {
+    ) -> (Drawn, Camera, Building) {
         let (width, height) = (cam.w as usize, cam.h as usize);
         let place = Placement {
             east: 0.0,
@@ -299,10 +330,17 @@ mod tests {
             scale: 1.0,
         };
         let b = tower(cam.dist * (ahead - cam.cos_p), top(&cam));
-        let mut r = View3dRenderer::new();
-        r.layers.reset(width, height);
-        under(&mut r.layers);
-        r.heights = true;
+        let mut r = Painter {
+            next_id: 1,
+            heights: true,
+            edges: record::EDGES,
+            ..Default::default()
+        };
+        r.rec.reset(width, height, height);
+        r.rec.slot = record::BUILDINGS;
+        let mut layers = Layers::default();
+        layers.reset(width, height);
+        under(&mut layers);
         assert!(
             place.sees(&cam, b.bounds, b.top, cam.near_end),
             "culled before the guard"
@@ -315,10 +353,27 @@ mod tests {
             0.0,
             None,
         );
-        for e in &r.edges {
-            r.layers.edge(e);
+        let mut tints = Tints::new(Indexed(0));
+        record::play(
+            &[&r.rec],
+            record::BUILDINGS..record::SLOTS,
+            0,
+            &mut layers,
+            &[],
+            &mut tints,
+        );
+        (Drawn { painter: r, layers }, cam, b)
+    }
+
+    struct Drawn {
+        painter: Painter,
+        layers: Layers,
+    }
+
+    impl Drawn {
+        fn edges(&self) -> Vec<&Edge> {
+            self.painter.rec.edges(record::EDGES).collect()
         }
-        (r, cam, b)
     }
 
     #[test]
@@ -330,7 +385,7 @@ mod tests {
                 cam.depth(y, b.top) < cam.dist * NEAR_BUILDING,
                 "{width}: the top must reach the near plane"
             );
-            assert!(r.edges.is_empty(), "{width}: {} edges", r.edges.len());
+            assert!(r.edges().is_empty(), "{width}: {} edges", r.edges().len());
             assert!(
                 pack::cells(&r.layers.dots(), Indexed(0))
                     .iter()
@@ -344,8 +399,8 @@ mod tests {
     fn the_same_tower_farther_ahead_is_drawn() {
         for (width, height) in [(200, 120), (40, 40)] {
             let (r, _, _) = draw_tower(width, height, 2.0);
-            assert!(!r.edges.is_empty(), "{width}");
-            for e in &r.edges {
+            assert!(!r.edges().is_empty(), "{width}");
+            for e in r.edges() {
                 for v in [e.a.0, e.a.1, e.a.2, e.b.0, e.b.1, e.b.2] {
                     assert!(v.is_finite(), "{width}: {v}");
                 }

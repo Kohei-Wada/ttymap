@@ -10,9 +10,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::camera::{CORNERS, Camera, Dot, Placement, clip};
-use super::cover::{Patch, UNKNOWN};
+use super::cover::UNKNOWN;
 use super::fog::Bend;
-use super::layers::Layers;
+use super::record::{NO_COVER, Recorder};
 use crate::map::terrain::grid::{Grid, N, light};
 use crate::theme::ColorPalette;
 use crate::theme::palette::mix;
@@ -263,7 +263,8 @@ pub(super) struct Corner {
     pub(super) uv: [f32; 2],
 }
 
-/// Rasterize one tile's ground into the layers' terrain buffers. Far
+/// Record one tile's ground for the layers' terrain buffers, `cover` the
+/// place of its patch of land cover in the frame's. Far
 /// terrain (with a `bend`) hangs a skirt from its edges, so the cracks
 /// toward coarser or finer neighbours stay shut; it is meshed with fewer
 /// cells the smaller it shows.
@@ -271,8 +272,8 @@ pub(super) fn mesh(
     cam: &Camera,
     place: Placement,
     ground: TileGround<'_>,
-    cover: Option<Patch<'_>>,
-    layers: &mut Layers,
+    cover: u32,
+    rec: &mut Recorder,
     pts: &mut Vec<Option<Dot>>,
 ) {
     let cells = match (ground.grid, ground.bend) {
@@ -323,12 +324,12 @@ pub(super) fn mesh(
                 corner(c, k[2], i, j + 1),
                 corner(d, k[3], i + 1, j + 1),
             );
-            layers.tri([ca, cb, cc], shade, steep, cover, none);
-            layers.tri([cb, cd, cc], shade, steep, cover, none);
+            rec.tri([ca, cb, cc], shade, steep, cover, none);
+            rec.tri([cb, cd, cc], shade, steep, cover, none);
         }
     }
     if ground.bend.is_some() {
-        skirt(cam, place, ground, layers, pts, mesh);
+        skirt(cam, place, ground, rec, pts, mesh);
     }
 }
 
@@ -406,7 +407,7 @@ fn skirt(
     cam: &Camera,
     place: Placement,
     ground: TileGround<'_>,
-    layers: &mut Layers,
+    rec: &mut Recorder,
     pts: &[Option<Dot>],
     mesh: Mesh,
 ) {
@@ -445,8 +446,8 @@ fn skirt(
             else {
                 continue;
             };
-            layers.tri([a, b, c], FLAT, false, None, UNKNOWN);
-            layers.tri([b, d, c], FLAT, false, None, UNKNOWN);
+            rec.tri([a, b, c], FLAT, false, NO_COVER, UNKNOWN);
+            rec.tri([b, d, c], FLAT, false, NO_COVER, UNKNOWN);
         }
     }
 }
