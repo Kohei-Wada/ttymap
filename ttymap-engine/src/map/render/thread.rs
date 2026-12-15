@@ -24,6 +24,8 @@ use crate::map::styler::Styler;
 pub enum RenderTask {
     /// Apply `objects` to the kept objects, then draw `viewport`.
     Draw {
+        /// Handed back with the frame drawn for it.
+        id: u64,
         viewport: Viewport,
         overlays: crate::map::render::overlay::Overlays,
         objects: Vec<ObjectOp>,
@@ -69,12 +71,14 @@ impl RenderClient {
 
     pub fn request_draw(
         &self,
+        id: u64,
         viewport: Viewport,
         overlays: crate::map::render::overlay::Overlays,
         objects: Vec<ObjectOp>,
     ) {
         self.send(
             RenderTask::Draw {
+                id,
                 viewport,
                 overlays,
                 objects,
@@ -134,7 +138,7 @@ impl RenderHandle {
     /// that used to bound tile-arrival → frame latency to 50 ms.
     ///
     /// `frame_sink` is a callback that receives every completed
-    /// [`MapFrame`]. The binary wraps it into its own bus protocol
+    /// [`MapFrame`], with the id of the latest `Draw` drawn so far. The binary wraps it into its own bus protocol
     /// (e.g. `AppEvent::FrameReady`); the engine itself stays
     /// oblivious. Returning `false` from the closure signals the
     /// consumer is gone and the thread should exit.
@@ -144,7 +148,7 @@ impl RenderHandle {
     pub fn spawn(
         pipeline: RenderPipeline,
         wake_rx: cb::Receiver<()>,
-        frame_sink: impl FnMut(MapFrame) -> bool + Send + 'static,
+        frame_sink: impl FnMut(MapFrame, u64) -> bool + Send + 'static,
         on_panic: impl FnOnce(String) + Send + 'static,
     ) -> Self {
         let (task_tx, task_rx) = cb::unbounded();
@@ -215,6 +219,7 @@ fn report_panic(body: impl FnOnce(), on_panic: impl FnOnce(String)) {
 enum TaskOutcome {
     Continue,
     Draw {
+        id: u64,
         viewport: Viewport,
         overlays: crate::map::render::overlay::Overlays,
     },
@@ -226,12 +231,17 @@ fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
         // The objects apply now, so a draw dropped for a later one
         // still leaves its changes.
         RenderTask::Draw {
+            id,
             viewport,
             overlays,
             objects,
         } => {
             pipeline.apply_objects(objects);
-            TaskOutcome::Draw { viewport, overlays }
+            TaskOutcome::Draw {
+                id,
+                viewport,
+                overlays,
+            }
         }
         RenderTask::Resize { width, height } => {
             pipeline.resize(width, height);
@@ -254,18 +264,22 @@ fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
 }
 
 /// Apply `first` followed by anything else already buffered on
-/// `task_rx`. Returns the latest `Draw` viewport + overlays (older ones
-/// are stale) or `Err(())` if a `Shutdown` was seen.
+/// `task_rx`. Returns the latest `Draw` id, viewport and overlays (older
+/// ones are stale) or `Err(())` if a `Shutdown` was seen.
 fn drain_tasks(
     first: RenderTask,
     task_rx: &cb::Receiver<RenderTask>,
     pipeline: &mut RenderPipeline,
-) -> Result<Option<(Viewport, crate::map::render::overlay::Overlays)>, ()> {
-    let mut latest_draw: Option<(Viewport, crate::map::render::overlay::Overlays)> = None;
+) -> Result<Option<(u64, Viewport, crate::map::render::overlay::Overlays)>, ()> {
+    let mut latest_draw: Option<(u64, Viewport, crate::map::render::overlay::Overlays)> = None;
     for task in std::iter::once(first).chain(task_rx.try_iter()) {
         match apply_task(task, pipeline) {
-            TaskOutcome::Draw { viewport, overlays } => {
-                latest_draw = Some((viewport, overlays));
+            TaskOutcome::Draw {
+                id,
+                viewport,
+                overlays,
+            } => {
+                latest_draw = Some((id, viewport, overlays));
             }
             TaskOutcome::Continue => {}
             TaskOutcome::Shutdown => return Err(()),
@@ -277,9 +291,13 @@ fn drain_tasks(
 /// Hand a completed `MapFrame` to the frame-sink callback the
 /// binary supplied. Returns `false` only when the consumer has gone
 /// (closure returned `false`) — the run loop exits.
-fn send_frame(sink: &mut impl FnMut(MapFrame) -> bool, frame: Option<MapFrame>) -> bool {
+fn send_frame(
+    sink: &mut impl FnMut(MapFrame, u64) -> bool,
+    frame: Option<MapFrame>,
+    draw: u64,
+) -> bool {
     if let Some(frame) = frame
-        && !sink(frame)
+        && !sink(frame, draw)
     {
         return false;
     }
@@ -289,11 +307,12 @@ fn send_frame(sink: &mut impl FnMut(MapFrame) -> bool, frame: Option<MapFrame>) 
 fn run_loop(
     task_rx: cb::Receiver<RenderTask>,
     wake_rx: cb::Receiver<()>,
-    mut frame_sink: impl FnMut(MapFrame) -> bool,
+    mut frame_sink: impl FnMut(MapFrame, u64) -> bool,
     should_quit: Arc<AtomicBool>,
     mut pipeline: RenderPipeline,
 ) {
     let mut last_viewport: Option<Viewport> = None;
+    let mut last_draw = 0;
     // Redraws without a new `Draw` (tile arrival, theme change) keep
     // the plugin overlays, so marks don't blink while tiles stream in.
     let mut last_overlays = crate::map::render::overlay::Overlays::default();
@@ -325,9 +344,10 @@ fn run_loop(
                     Ok(d) => d,
                 };
                 match latest_draw {
-                    Some((viewport, overlays)) => {
+                    Some((id, viewport, overlays)) => {
+                        last_draw = id;
                         trace!("render: drawing (zoom={:.1}, overlays={})", viewport.zoom, overlays.lines.len() + overlays.marks.len());
-                        if !send_frame(&mut frame_sink, pipeline.render(&viewport, &overlays)) {
+                        if !send_frame(&mut frame_sink, pipeline.render(&viewport, &overlays), last_draw) {
                             return;
                         }
                         last_viewport = Some(viewport);
@@ -345,7 +365,7 @@ fn run_loop(
                         // (e.g. theme change should refresh the
                         // visible frame).
                         if let Some(ref vp) = last_viewport
-                            && !send_frame(&mut frame_sink, pipeline.render(vp, &last_overlays))
+                            && !send_frame(&mut frame_sink, pipeline.render(vp, &last_overlays), last_draw)
                         {
                             return;
                         }
@@ -358,7 +378,7 @@ fn run_loop(
                 while wake_rx.try_recv().is_ok() {}
                 if let Some(ref viewport) = last_viewport
                     && pipeline.poll_tiles()
-                    && !send_frame(&mut frame_sink, pipeline.render(viewport, &last_overlays))
+                    && !send_frame(&mut frame_sink, pipeline.render(viewport, &last_overlays), last_draw)
                 {
                     return;
                 }

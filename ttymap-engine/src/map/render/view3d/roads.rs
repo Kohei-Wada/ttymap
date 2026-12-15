@@ -6,9 +6,10 @@ use super::cover::Patch;
 use super::fog::Fog;
 use super::layers::{self, Segment};
 use super::look::Colors;
+use super::record::{self, Out};
 use super::scene::{Bounds, Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
-use super::{Bands, View3dRenderer};
+use super::{Bands, Painter};
 use crate::theme::Color;
 
 /// Fog past which a major road is left out: farther on, more and more
@@ -75,9 +76,10 @@ impl BandTile<'_> {
     }
 }
 
-impl View3dRenderer {
-    /// The near tiles' ways class by class, then past them, under the
-    /// fog, the mid band's roads and the far ground's major ones.
+impl<O: Out> Painter<O> {
+    /// This painter's share of the near tiles' ways class by class, then
+    /// past them, under the fog, of the mid band's roads and the far
+    /// ground's major ones.
     pub(super) fn draw_roads(
         &mut self,
         cam: &Camera,
@@ -85,20 +87,19 @@ impl View3dRenderer {
         zoom: f64,
         colors: &Colors,
         fog: Option<Fog>,
-        sky: Color,
     ) {
-        self.far_roads.clear();
-        self.mid_roads.iter_mut().for_each(Vec::clear);
-        for way in WAYS {
+        for (c, way) in WAYS.into_iter().enumerate() {
             if zoom < way.min_zoom() {
                 continue;
             }
-            self.draw_ways(cam, bands, way, colors.way(way), fog.is_some());
+            self.rec.set_slot(record::WAYS + c);
+            self.draw_ways(cam, bands, c, colors.way(way), fog);
         }
         let Some(fog) = fog else {
             return;
         };
-        for t in &bands.far {
+        for i in self.mine(bands.far.len()) {
+            let t = &bands.far[i];
             if let Some((c, key, on)) = &t.cover {
                 let Patch { off, scale, .. } = Patch::of(&c.water, key, on);
                 let tile = BandTile {
@@ -110,7 +111,8 @@ impl View3dRenderer {
                 self.far_ways(cam, &tile, &c.roads, zoom, colors, fog);
             }
         }
-        for m in &bands.mid {
+        for i in self.mine(bands.mid.len()) {
+            let m = &bands.mid[i];
             let tile = BandTile {
                 place: m.place,
                 ground: bands.band(&m.grid),
@@ -119,24 +121,17 @@ impl View3dRenderer {
             };
             self.mid_ways(cam, &tile, &m.scene, zoom, colors, fog);
         }
-        for (way, roads) in MID_WAYS.iter().zip(&self.mid_roads) {
-            let from = Fog {
-                start: cam.dist * way_end(cam, *way),
-                ..fog
-            };
-            self.layers.far_roads(roads, from, sky, 1.0);
-        }
-        let roads = std::mem::take(&mut self.far_roads);
-        self.layers.far_roads(&roads, fog, sky, layers::ROAD_FADE);
-        self.far_roads = roads;
     }
 
-    /// The near tiles' ways of one class; with `carry`, under the fog,
-    /// those that carry on past their end are queued for later.
-    fn draw_ways(&mut self, cam: &Camera, bands: &Bands, way: Way, color: Color, carry: bool) {
+    /// This painter's share of the near tiles' ways of the `c`th class;
+    /// under the `fog`, those that carry on past their end are queued for
+    /// later.
+    fn draw_ways(&mut self, cam: &Camera, bands: &Bands, c: usize, color: Color, fog: Option<Fog>) {
+        let (way, carry) = (WAYS[c], fog.is_some());
         let end = way_end(cam, way);
         let mid = MID_WAYS.iter().position(|&m| m == way);
-        for (i, (scene, place)) in bands.scenes.iter().enumerate() {
+        for i in self.mine(bands.scenes.len()) {
+            let (scene, place) = &bands.scenes[i];
             let (place, lift) = (*place, bands.lift(i));
             for w in scene.ways.iter().filter(|w| w.what.way == way) {
                 // Under the fog, major roads carry on to where the far ones
@@ -159,7 +154,7 @@ impl View3dRenderer {
                             if let Some((a, b)) =
                                 terrain::reach(cam, [px, py, 0.0], [qx, qy, 0.0], end)
                             {
-                                self.layers.ground_line((a.0, a.1), (b.0, b.1), color);
+                                self.rec.ground_line((a.0, a.1), (b.0, b.1), color);
                             }
                             continue;
                         };
@@ -169,10 +164,12 @@ impl View3dRenderer {
                                 cam.depth(p[1], p[2]).min(cam.depth(q[1], q[2])) > cam.dist * end;
                             if !(on && beyond) {
                                 if let Some((a, b)) = terrain::reach(cam, p, q, end) {
-                                    self.layers.terrain_line(a, b, color);
+                                    self.rec.terrain_line(a, b, color);
                                 }
-                            } else if let (Some((cut, k)), Some((a, b))) = (cut, clip(cam, p, q)) {
-                                self.roads(k).push((a, b, color, cut));
+                            } else if let (Some((cut, k)), Some((a, b)), Some(fog)) =
+                                (cut, clip(cam, p, q), fog)
+                            {
+                                self.road(cam, fog, Some(c), k, (a, b, color, cut));
                             }
                         }
                     }
@@ -199,7 +196,7 @@ impl View3dRenderer {
         {
             let color = colors.way(r.what);
             let cut = road_fog(r.what);
-            self.band_line(cam, tile, r.bounds, &r.rings, color, (cut, None));
+            self.band_line(cam, tile, r.bounds, &r.rings, color, (cut, None), fog);
         }
     }
 
@@ -233,6 +230,7 @@ impl View3dRenderer {
                     &w.rings,
                     colors.way(way),
                     (cut, Some(k)),
+                    fog,
                 );
             }
         }
@@ -240,6 +238,7 @@ impl View3dRenderer {
 
     /// Queue the part of a line (in the low-zoom tile's units) that lies
     /// on the far tile `tile`, on its terrain and the earth's curve.
+    #[allow(clippy::too_many_arguments)]
     fn band_line(
         &mut self,
         cam: &Camera,
@@ -248,6 +247,7 @@ impl View3dRenderer {
         rings: &[Vec<[f32; 2]>],
         color: Color,
         (cut, mid): (f32, Option<usize>),
+        fog: Fog,
     ) {
         let (off, scale) = (tile.off, tile.scale);
         if b.x + b.r < off[0]
@@ -265,20 +265,39 @@ impl View3dRenderer {
                 };
                 for (p, q) in terrain::pieces(cam, tile.place, tile.ground, a, b) {
                     if let Some((p, q)) = clip(cam, p, q) {
-                        self.roads(mid).push((p, q, color, cut));
+                        self.road(cam, fog, None, mid, (p, q, color, cut));
                     }
                 }
             }
         }
     }
 
-    /// Where a road past the near ones goes: the mid band's `k`th, or
-    /// with `None` the major ones.
-    fn roads(&mut self, k: Option<usize>) -> &mut Vec<Segment> {
-        match k {
-            Some(k) => &mut self.mid_roads[k],
-            None => &mut self.far_roads,
-        }
+    /// Queue a road past the near ones under the `fog`: one of the mid
+    /// band's `k`th, or with `None` a major one; `near` the class of near
+    /// way it carries on, `None` for a mid or far tile's own.
+    fn road(
+        &mut self,
+        cam: &Camera,
+        fog: Fog,
+        near: Option<usize>,
+        k: Option<usize>,
+        road: Segment,
+    ) {
+        let (slot, fog, fade) = match k {
+            Some(k) => {
+                let from = Fog {
+                    start: cam.dist * way_end(cam, MID_WAYS[k]),
+                    ..fog
+                };
+                let slot = record::MID_ROADS + 2 * k + usize::from(near.is_none());
+                (slot, from, 1.0)
+            }
+            None => {
+                let slot = near.map_or(record::FAR_TILE_ROADS, |c| record::FAR_ROADS + c);
+                (slot, fog, layers::ROAD_FADE)
+            }
+        };
+        self.rec.road(slot, road, fog, fade);
     }
 }
 

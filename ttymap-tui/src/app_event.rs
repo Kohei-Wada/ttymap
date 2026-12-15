@@ -50,7 +50,8 @@ pub enum AppEvent {
     /// A freshly rendered [`MapFrame`] from the render thread. Stored
     /// on the App as the next paint snapshot; multiple in flight =>
     /// last one wins, matching the prior dedicated-channel behaviour.
-    FrameReady(MapFrame),
+    /// Carries the id of the latest `Draw` the engine had drawn.
+    FrameReady(MapFrame, u64),
     /// Raw terminal event (key / mouse / resize / paste) read off
     /// the input thread. The main loop classifies and dispatches it
     /// — same downstream code path as the previous inline
