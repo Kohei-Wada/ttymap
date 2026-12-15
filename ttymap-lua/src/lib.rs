@@ -1391,7 +1391,7 @@ mod tests {
         "Toggle bookmarks|m",
         "Toggle center marker|c",
         "Toggle fighter flight|",
-        "Toggle flight|f",
+        "Toggle flight|",
         "Toggle help|?",
         "Toggle quakes|",
         "Toggle satellite|",

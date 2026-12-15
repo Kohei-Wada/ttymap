@@ -21,7 +21,7 @@
 | `scalebar` | Bottom-right scale ruler on the last row that adapts to current zoom; in 3D it is the scale at the screen's center. |
 | `search` | Forward geocoding via Nominatim, palette-provider style with debounced input. |
 | `terminator` ⬇ | Day/night boundary as a polyline; ☀ subsolar / ☾ antisolar markers; updates from the wall clock. |
-| `tps` ⬇ | `f` → fly a plane over the 3D map, a wireframe airliner with the camera chasing it from behind and above; `:` palette → *Toggle fighter flight* flies a fighter instead, *Haneda approach demo* replays an approach into Haneda RWY 34L. See [Flight](#flight-tps). |
+| `tps` ⬇ | `f` → fly a plane over the 3D map, a wireframe airliner with the camera chasing it from behind and above; `:` palette → *Toggle fighter flight* flies a fighter instead (or switches to it in flight), *Haneda approach demo* replays an approach into Haneda RWY 34L. See [Flight](#flight-tps). |
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
 | `wiki` ⬇ | Wikipedia geosearch — markers + a window of nearby articles; Enter opens an extract paragraph. |
 
@@ -31,12 +31,17 @@ Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lu
 
 `f` (palette: *Toggle flight*) starts a flight where the map is centred,
 500 m over the ground, heading where the camera faces, and enters 3D if
-needed; `f` again stops it. *Toggle fighter flight* in the palette does
-the same in a fighter, which turns, climbs and speeds up faster (see
-below). *Haneda approach demo* in the palette replays
-a four-minute approach into Haneda RWY 34L instead: a base leg over Tokyo
-Bay, a left turn onto a 12 km final, a 3° glide slope down to the runway,
-and the roll-out, after which it stops by itself.
+needed. While finer terrain loads in the first seconds, the plane keeps
+that height over it, until you climb or descend. `f` again stops it,
+whichever plane flies. *Toggle fighter flight* in the palette does the
+same in a fighter, which turns, climbs and speeds up faster (see below).
+In flight, choosing the other plane's entry in the palette switches to
+it where the plane is, as high, on the same heading and as fast;
+choosing the one flying stops it. A plane switched in above its ceiling
+sinks to it. *Haneda approach demo* in the palette replays a four-minute
+approach into Haneda RWY 34L instead: a base leg over Tokyo Bay, a left
+turn onto a 12 km final, a 3° glide slope down to the runway, and the
+roll-out, after which it stops by itself.
 
 While a flight runs, the map's own keys fly the plane, which always flies
 forward (they are the plane's only then, and follow your
@@ -60,11 +65,11 @@ The two planes differ in how they handle and where the camera stands:
 | Nose up / down | 5° a press, up to 20° | 10° a press, up to 40° |
 | Climb at 250 m/s | about 85 m/s | about 160 m/s |
 | Speed | starts at 80 m/s, takes about 3.4 s to reach 90% of a new speed | starts at 250 m/s, about 1.1 s |
-| Chase distances | 60, 120 (start), 250, 500, 1000 m | 30, 60 (start), 120, 250, 500, 1000 m |
+| Ceiling | 12000 m above the sea | 15000 m |
+| Chase distances | 60, 120 (start), 250, 500, 1000 m | 30, 60 (start), 120, 250, 500 m |
 
 The fighter is drawn at its real size, half the airliner's, so its
-camera starts half as far away. In a climb its chase camera aims as low
-as its tail, which keeps the tail on screen.
+camera starts half as far away.
 
 A terminal sends key presses and their repeats but no releases, so a held
 key keeps the plane turning or climbing and it levels out about a second
@@ -79,7 +84,10 @@ or bookmark) hand the camera back and stop the flight; opening `:`, `/`,
 `?` or `m`, and `\`, leave it flying; `q` quits.
 
 The chase camera stands behind and above the plane, looking 15° down at
-it, and swings behind it half a second after a turn. The cockpit view
+it, and swings behind it half a second after a turn. In a steep bank,
+climb or dive it aims lower or higher than the plane, as little as keeps
+the whole plane a few rows inside the map; at the start distance it
+always fits, closer in it may not. The cockpit view
 puts the eye at the nose, looking along the heading 12° down (the 3D
 camera looks down at least that much), more when the nose is down; it
 does not roll with the plane, and the plane is not drawn. The 3D view
