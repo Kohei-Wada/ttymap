@@ -2,58 +2,38 @@
 //! and past them the far ground and the horizon in the fog.
 
 use super::camera::{Camera, Placement, clip_near};
-use super::fog::{self, Far, Fog};
-use super::layers::{Haze, STIPPLE};
+use super::layers::STIPPLE;
 use super::look::Colors;
-use super::roads::way_end;
-use super::scene::{Ground, Scene, Way};
+use super::record::{self, Out};
+use super::scene::{Ground, Scene};
 use super::terrain::{self, TileGround};
-use super::{Bands, View3dRenderer};
-use crate::theme::ColorPalette;
+use super::{Bands, Painter};
 
-impl View3dRenderer {
-    /// The near tiles' water, and their parks and woods on flat ground,
-    /// with the shores drawn over them; then under the fog the far
-    /// ground and the horizon.
-    pub(super) fn draw_ground(
-        &mut self,
-        cam: &Camera,
-        bands: &Bands,
-        colors: &Colors,
-        haze: Option<(Far, Fog, f32)>,
-        palette: &ColorPalette,
-    ) {
+impl<O: Out> Painter<O> {
+    /// This painter's share of the near tiles' water, and their parks and
+    /// woods on flat ground, then of the shores drawn over them; `draw`
+    /// adds the far ground and the horizon under the fog.
+    pub(super) fn draw_ground(&mut self, cam: &Camera, bands: &Bands, colors: &Colors) {
         self.shores.clear();
-        for (i, (scene, place)) in bands.scenes.iter().enumerate() {
+        self.rec.set_slot(record::GROUND);
+        for i in self.mine(bands.scenes.len()) {
+            let (scene, place) = &bands.scenes[i];
             self.scene_ground(cam, scene, *place, bands.lift(i), colors);
         }
+        self.rec.set_slot(record::SHORES);
         let mut shores = std::mem::take(&mut self.shores);
         for &(p, q, color) in &shores {
             let Some((a, b)) = terrain::reach(cam, p, q, cam.near_end) else {
                 continue;
             };
             if bands.terrain {
-                self.layers.terrain_line(a, b, color);
+                self.rec.terrain_line(a, b, color);
             } else {
-                self.layers.ground_line((a.0, a.1), (b.0, b.1), color);
+                self.rec.ground_line((a.0, a.1), (b.0, b.1), color);
             }
         }
         shores.clear();
         self.shores = shores;
-        if let Some((far, fog, horizon)) = haze {
-            let haze = Haze {
-                water: colors.water,
-                land: palette.terrain_low,
-                sky: palette.sky,
-            };
-            // The near tiles' streets end short of the seam: the ground
-            // between them would stay blank.
-            let streets = cam.dist * way_end(cam, Way::Street);
-            self.layers
-                .far_ground(far.seam.max(1.0 / streets), fog, &haze);
-            self.layers
-                .horizon(horizon * fog::HORIZON_SHARE, fog, &haze);
-        }
     }
 
     fn scene_ground(
@@ -134,11 +114,11 @@ impl View3dRenderer {
                 Ground::Water => (colors.water, 1, 0),
             };
             if lift.is_none() {
-                self.layers.fill(&self.rings[..n], None, color, dens, id);
+                self.rec.fill(&self.rings[..n], None, color, dens, id);
                 continue;
             }
             if let Some(plane) = cam.level(z0) {
-                self.layers
+                self.rec
                     .fill_on_terrain(&self.rings[..n], plane, color, dens);
             }
         }

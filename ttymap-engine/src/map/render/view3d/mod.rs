@@ -16,6 +16,8 @@ pub use self::lens::{Eye, Lens, Relief};
 mod look;
 mod marks;
 mod pack;
+mod pool;
+mod record;
 mod roads;
 mod scene;
 mod terrain;
@@ -26,16 +28,21 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use self::buildings::Corner;
+use self::buildings::{Corner, MidBuilding, mid_buildings};
 use self::camera::{Anchor, CORNERS, Camera, Placement, SKYLINE_M, sight, tile_meters};
 use self::cover::{Cover, Patch};
 use self::fog::{Bend, Far, Fog};
-use self::layers::{Edge, Layers, Segment};
+use self::layers::{Haze, Layers, Outlines, Tints, ground_tops, silhouettes};
 use self::look::Colors;
 use self::marks::Ground as MarkGround;
+use self::pool::Pool;
+use self::record::{
+    BUILDINGS, Direct, EDGES, GROUND, MID_ROADS, NEAR_TERRAIN, Out, Recorder, SLOTS, WAYS,
+};
+use self::roads::way_end;
 use self::scene::{Scene, Shape, Way};
 use self::terrain::TileGround;
-use super::frame::MapFrame;
+use super::frame::{MapCell, MapFrame};
 use super::objects::Objects;
 use super::overlay::Overlays;
 use super::renderer::Renderer;
@@ -126,37 +133,231 @@ impl Bands {
             bend: Some(self.curve),
         }
     }
+
+    /// The land cover of each terrain tile, near then far, as
+    /// `Painter::mesh_terrain` numbers them.
+    fn patches(&self) -> Vec<Option<Patch<'_>>> {
+        let near = self
+            .ground
+            .iter()
+            .map(|t| t.cover.as_deref().map(Patch::whole));
+        let far = self.far.iter().map(|t| {
+            t.cover
+                .as_ref()
+                .map(|(c, key, on)| Patch::of(&c.water, key, on))
+        });
+        near.chain(far).collect()
+    }
 }
 
 /// Hands out the terrain grid of a tile, or `None` while it is on its way.
 pub(crate) type GridSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Grid>;
 
-pub struct View3dRenderer {
-    scenes: LruCache<TileKey, Arc<Scene>>,
-    layers: Layers,
-    edges: Vec<Edge>,
+/// Rows of cells in a strip of the canvas: the threads take the strips
+/// one by one, so those with more to draw are shared out.
+const STRIP_ROWS: usize = 4;
+
+/// Threads a 3D frame is drawn on: `TTYMAP_3D_THREADS`, else half the
+/// cores from 2 up to 4, leaving the rest to the app, the tiles and the
+/// terminal. More than 4 drew no faster on a 16-thread laptop and cost
+/// much more power.
+fn threads() -> usize {
+    static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *THREADS.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        std::env::var("TTYMAP_3D_THREADS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(if cores == 1 {
+                1
+            } else {
+                (cores / 2).clamp(2, 4)
+            })
+            .max(1)
+    })
+}
+
+/// How the terrain is shaded in a frame, worked out once for every band.
+struct Shading {
+    colors: terrain::Colors,
+    quiet: f32,
+    far: Option<Far>,
+    /// The fog past the near tiles, as `draw_ground` takes it.
+    haze: Option<(Far, Fog, f32)>,
+    /// Outlines of the near ground and of the far ground past its seam,
+    /// if either gets any.
+    outlines: Option<Outlines>,
+}
+
+/// What every thread drawing a frame reads.
+struct Frame<'a> {
+    cam: &'a Camera,
+    bands: &'a Bands,
+    zoom: f64,
+    colors: &'a Colors,
+    palette: &'a ColorPalette,
+    /// `None` on flat ground.
+    shading: Option<&'a Shading>,
+}
+
+impl Frame<'_> {
+    /// The fog past the near tiles, if any far terrain is drawn.
+    fn fog(&self) -> Option<Fog> {
+        self.shading.and_then(|s| s.haze).map(|(_, fog, _)| fog)
+    }
+
+    /// The mid band's buildings, if the tiles carry building `heights`.
+    fn mids(&self, heights: bool) -> Vec<MidBuilding> {
+        self.fog()
+            .filter(|_| heights)
+            .map_or_else(Vec::new, |fog| mid_buildings(self.cam, self.bands, fog))
+    }
+
+    /// Clear `l` for rows `rows` of the canvas; on flat ground, the
+    /// ground ends where the buildings do.
+    fn reset(&self, l: &mut Layers, rows: std::ops::Range<usize>) {
+        let cam = self.cam;
+        l.reset_strip(cam.w as usize, cam.h as usize, rows);
+        if self.shading.is_none() {
+            let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4);
+            l.sky = (end.max(0.0) as usize).min(cam.h as usize);
+        }
+    }
+
+    /// Shade the terrain `l` holds and mark its outlines.
+    fn shade(&self, l: &mut Layers) {
+        if let Some(s) = self.shading {
+            l.shade_dots(&s.colors, s.quiet, s.far);
+            if let Some(o) = &s.outlines {
+                l.outline(o);
+            }
+        }
+    }
+
+    /// Outline the terrain across the `strips` of the canvas; the top of
+    /// the ground in each column, if the horizon needs it.
+    fn silhouettes(&self, strips: &mut [&mut Layers]) -> Vec<Option<(usize, f32)>> {
+        let Some(s) = self.shading else {
+            return Vec::new();
+        };
+        if let Some(o) = &s.outlines {
+            silhouettes(strips, s.colors.ridge, o);
+        }
+        if s.haze.is_some() {
+            ground_tops(strips)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Dot the terrain's land cover into `l`, before the ground is drawn.
+    fn cover(&self, l: &mut Layers) {
+        if self.shading.is_some() {
+            l.stipple_cover(self.colors.green, self.colors.wood);
+        }
+    }
+
+    /// The far ground and the horizon under the fog, the ground's `tops`
+    /// as `silhouettes` gives them.
+    fn beyond(&self, l: &mut Layers, tops: &[Option<(usize, f32)>]) {
+        let Some((far, fog, horizon)) = self.shading.and_then(|s| s.haze) else {
+            return;
+        };
+        let haze = Haze {
+            water: self.colors.water,
+            land: self.palette.terrain_low,
+            sky: self.palette.sky,
+        };
+        // The near tiles' streets end short of the seam: the ground
+        // between them would stay blank.
+        let streets = self.cam.dist * way_end(self.cam, Way::Street);
+        l.far_ground(far.seam.max(1.0 / streets), fog, &haze);
+        l.horizon(tops, horizon * fog::HORIZON_SHARE, fog, &haze);
+    }
+}
+
+/// One of the threads that record a frame's drawing: its share of each
+/// step's items, the calls it made, and its scratch space.
+#[derive(Default)]
+struct Painter<O = Recorder> {
+    rec: O,
+    /// This painter's share of each step's items: the `k`th of `n`.
+    part: (usize, usize),
     /// Whether the tiles on screen carry building heights.
     heights: bool,
     next_id: u32,
+    /// Where the edges of the buildings being drawn go.
+    edges: usize,
     clipped: Vec<[f32; 2]>,
     rings: Vec<Vec<(f32, f32)>>,
     walls: Vec<Vec<Corner>>,
     /// Ground outlines, drawn once every ground face is down.
     shores: Vec<([f32; 3], [f32; 3], Color)>,
+    pts: Vec<Option<(f32, f32, f32)>>,
+}
+
+impl<O> Painter<O> {
+    /// This painter's share of `n` items.
+    fn mine(&self, n: usize) -> std::ops::Range<usize> {
+        let (k, of) = self.part;
+        n * k / of..n * (k + 1) / of
+    }
+
+    /// This painter drawing to `rec` instead, and where it drew before.
+    fn to<P>(self, rec: P) -> (Painter<P>, O) {
+        let p = Painter {
+            rec,
+            part: self.part,
+            heights: self.heights,
+            next_id: self.next_id,
+            edges: self.edges,
+            clipped: self.clipped,
+            rings: self.rings,
+            walls: self.walls,
+            shores: self.shores,
+            pts: self.pts,
+        };
+        (p, self.rec)
+    }
+}
+
+/// One strip of rows of the canvas, the `k`th, and the cells it packs
+/// into.
+#[derive(Default)]
+struct Strip {
+    k: usize,
+    rows: std::ops::Range<usize>,
+    layers: Layers,
+    cells: Vec<MapCell>,
+}
+
+/// Run `f` on each item on the `pool`'s threads and this one, each
+/// taking the next item once done with one.
+fn share<T: Send>(pool: &Pool, items: &mut [T], f: impl Fn(&mut T) + Sync) {
+    let next = std::sync::Mutex::new(items.iter_mut());
+    pool.run(&|| {
+        while let Some(item) = next.lock().map_or(None, |mut items| items.next()) {
+            f(item);
+        }
+    });
+}
+
+pub struct View3dRenderer {
+    scenes: LruCache<TileKey, Arc<Scene>>,
+    painters: Vec<Painter>,
+    strips: Vec<Strip>,
+    threads: usize,
+    /// The threads past this one, once a frame needs them.
+    pool: Option<Pool>,
     grids: LruCache<TileKey, Arc<Grid>>,
     grid_bytes: usize,
     covers: LruCache<TileKey, Arc<Cover>>,
     /// Water and roads of the far ground, by the low-zoom tile they
     /// come from.
     far_covers: LruCache<TileKey, Arc<FarCover>>,
-    /// Major roads past the near ones, drawn once the near ones are.
-    far_roads: Vec<Segment>,
-    /// The mid band's roads by `MID_WAYS`, drawn before the major ones.
-    mid_roads: [Vec<Segment>; 2],
     /// Elevation the camera turns around, kept while the grids near the
     /// center are on their way.
     pivot: f32,
-    pts: Vec<Option<(f32, f32, f32)>>,
 }
 
 impl Default for View3dRenderer {
@@ -167,25 +368,23 @@ impl Default for View3dRenderer {
 
 impl View3dRenderer {
     pub fn new() -> Self {
+        Self::with_threads(threads())
+    }
+
+    /// A renderer drawing each frame on up to `threads` threads.
+    fn with_threads(threads: usize) -> Self {
         let kept = NonZeroUsize::new(KEPT_SCENES).expect("nonzero");
         View3dRenderer {
             scenes: LruCache::new(kept),
-            layers: Layers::default(),
-            edges: Vec::new(),
-            heights: false,
-            next_id: 1,
-            clipped: Vec::new(),
-            rings: Vec::new(),
-            walls: Vec::new(),
-            shores: Vec::new(),
+            painters: Vec::new(),
+            strips: Vec::new(),
+            threads: threads.max(1),
+            pool: None,
             grids: LruCache::unbounded(),
             grid_bytes: 0,
             covers: LruCache::new(kept),
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
-            far_roads: Vec::new(),
-            mid_roads: Default::default(),
             pivot: 0.0,
-            pts: Vec::new(),
         }
     }
 
@@ -268,32 +467,36 @@ impl View3dRenderer {
 
         let palette = renderer.styler().palette();
         let colors = Colors::new(palette);
-        self.layers.reset(width, height);
-        self.edges.clear();
-        self.heights = z == geo::MAX_TILE_ZOOM;
-        self.next_id = 1;
-        let haze = self.draw_terrain(&mut cam, &bands, &colors, palette);
-        self.draw_ground(&cam, &bands, &colors, haze, palette);
-        let fog = haze.map(|(_, fog, _)| fog);
-        self.draw_roads(&cam, &bands, zoom, &colors, fog, palette.sky);
-        self.draw_buildings(&cam, &bands, &colors, fog, palette.sky);
-        for e in &self.edges {
-            self.layers.edge(e);
-        }
+        let shading = shading(&mut cam, &bands, palette);
+        let frame = Frame {
+            cam: &cam,
+            bands: &bands,
+            zoom,
+            colors: &colors,
+            palette,
+            shading: shading.as_ref(),
+        };
+        let heights = z == geo::MAX_TILE_ZOOM;
         let ground = MarkGround {
             cam: &cam,
             relief: &relief,
             at,
         };
-        for model in objects.models() {
-            ground.model(model, &mut self.layers);
-        }
-        for line in &overlays.lines {
-            ground.line(line, &mut self.layers);
-        }
-
+        let over = |l: &mut Layers| {
+            for model in objects.models() {
+                ground.model(model, l);
+            }
+            for line in &overlays.lines {
+                ground.line(line, l);
+            }
+        };
+        let mut cells = if self.threads == 1 {
+            self.draw_alone(&frame, heights, over)
+        } else {
+            self.record(&frame, heights);
+            self.paint(&frame, over)
+        };
         let (cols, rows) = (width / 2, height / 4);
-        let mut cells = pack::cells(&self.layers.dots(), colors.bg);
         let mut placed = Vec::new();
         if renderer.labels_visible() {
             let z = |i: usize, p: [f32; 2]| bands.lift(i).map_or(0.0, |g| g.lift(p));
@@ -316,6 +519,133 @@ impl View3dRenderer {
             labels: placed,
             missing: 0,
         }
+    }
+
+    /// Draw the frame on this thread alone, straight into one strip
+    /// holding the whole canvas, with `over` drawing what comes in front
+    /// last; its cells. With `heights`, the tiles carry building heights.
+    fn draw_alone(
+        &mut self,
+        f: &Frame<'_>,
+        heights: bool,
+        over: impl Fn(&mut Layers),
+    ) -> Vec<MapCell> {
+        let (w, h) = (f.cam.w as usize, f.cam.h as usize);
+        let (cam, bands, colors, sky) = (f.cam, f.bands, f.colors, f.palette.sky);
+        let mids = f.mids(heights);
+        self.strips.resize_with(1, Strip::default);
+        self.painters.resize_with(1, Painter::default);
+        let l = &mut self.strips[0].layers;
+        f.reset(l, 0..h);
+        let patches = bands.patches();
+        let (p, mut later) = std::mem::take(&mut self.painters[0]).to(());
+        later.reset(w, h, h);
+        let (mut p, ()) = p.to(Direct {
+            l,
+            patches: &patches,
+            later,
+        });
+        (p.part, p.heights, p.next_id) = ((0, 1), heights, 1);
+        if bands.terrain {
+            p.mesh_terrain(cam, bands);
+        }
+        f.shade(p.rec.l);
+        let tops = f.silhouettes(&mut [&mut *p.rec.l]);
+        f.cover(p.rec.l);
+        p.draw_ground(cam, bands, colors);
+        f.beyond(p.rec.l, &tops);
+        p.draw_roads(cam, bands, f.zoom, colors, f.fog());
+        let mut tints = Tints::new(sky);
+        let d = &mut p.rec;
+        record::play(
+            &[&d.later],
+            MID_ROADS..BUILDINGS,
+            0,
+            d.l,
+            &patches,
+            &mut tints,
+        );
+        p.draw_buildings(cam, bands, colors, &mids, sky);
+        let d = &mut p.rec;
+        record::play(&[&d.later], EDGES..SLOTS, 0, d.l, &patches, &mut tints);
+        over(d.l);
+        let cells = pack::cells(&d.l.dots(), colors.bg);
+        let (p, d) = p.to(());
+        self.painters[0] = p.to(d.later).0;
+        cells
+    }
+
+    /// Record the frame's drawing on the threads, each painter its share.
+    /// With `heights`, the tiles carry building heights.
+    fn record(&mut self, f: &Frame<'_>, heights: bool) {
+        let (fog, mids) = (f.fog(), f.mids(heights));
+        let (w, h) = (f.cam.w as usize, f.cam.h as usize);
+        // More shares than threads, so those that take longer are shared out.
+        let shares = self.threads * 2;
+        self.painters.resize_with(shares, Painter::default);
+        for (k, p) in self.painters.iter_mut().enumerate() {
+            p.rec.reset(w, h, STRIP_ROWS * 4);
+            p.part = (k, shares);
+            p.heights = heights;
+            // Apart from the other painters' buildings.
+            p.next_id = (k as u32) << 24 | 1;
+        }
+        let pool = self.pool.get_or_insert_with(|| Pool::new(self.threads - 1));
+        share(pool, &mut self.painters, |p| p.record(f, fog, &mids));
+    }
+
+    /// Play what the painters recorded into the strips, on the threads,
+    /// with the terrain's shading and outlines, and `over` drawing what
+    /// comes in front last; the cells of the whole canvas.
+    fn paint(&mut self, f: &Frame<'_>, over: impl Fn(&mut Layers) + Sync) -> Vec<MapCell> {
+        let (w, h) = (f.cam.w as usize, f.cam.h as usize);
+        let rows = STRIP_ROWS * 4;
+        self.strips
+            .resize_with(h.div_ceil(rows).max(1), Strip::default);
+        for (k, s) in self.strips.iter_mut().enumerate() {
+            s.k = k;
+            s.rows = (k * rows).min(h)..((k + 1) * rows).min(h);
+        }
+        let recs: Vec<&Recorder> = self.painters.iter().map(|p| &p.rec).collect();
+        let pool = self.pool.as_ref().expect("recorded on the pool");
+        let patches = f.bands.patches();
+        let sky = f.palette.sky;
+        let mut tops = Vec::new();
+        if f.shading.is_some() {
+            share(pool, &mut self.strips, |s| {
+                f.reset(&mut s.layers, s.rows.clone());
+                let mut tints = Tints::new(sky);
+                record::play(
+                    &recs,
+                    NEAR_TERRAIN..GROUND,
+                    s.k,
+                    &mut s.layers,
+                    &patches,
+                    &mut tints,
+                );
+                f.shade(&mut s.layers);
+            });
+            let mut layers: Vec<_> = self.strips.iter_mut().map(|s| &mut s.layers).collect();
+            tops = f.silhouettes(&mut layers);
+        }
+        share(pool, &mut self.strips, |s| {
+            let (k, l) = (s.k, &mut s.layers);
+            let mut tints = Tints::new(sky);
+            if f.shading.is_none() {
+                f.reset(l, s.rows.clone());
+            }
+            f.cover(l);
+            record::play(&recs, GROUND..WAYS, k, l, &patches, &mut tints);
+            f.beyond(l, &tops);
+            record::play(&recs, WAYS..SLOTS, k, l, &patches, &mut tints);
+            over(l);
+            s.cells = pack::cells(&s.layers.dots(), f.colors.bg);
+        });
+        let mut cells = Vec::with_capacity(w / 2 * (h / 4));
+        for s in &self.strips {
+            cells.extend_from_slice(&s.cells);
+        }
+        cells
     }
 
     /// The tiles in sight of `cam` around `at`, band by band, with their
@@ -472,100 +802,6 @@ impl View3dRenderer {
         (bands, relief)
     }
 
-    /// Mesh the terrain and shade it, and work out the fog past the near
-    /// tiles: the far terrain's span, the fog and the sea's horizon, if
-    /// any far terrain is drawn. On flat ground, end the ground where the
-    /// buildings do.
-    fn draw_terrain(
-        &mut self,
-        cam: &mut Camera,
-        bands: &Bands,
-        colors: &Colors,
-        palette: &ColorPalette,
-    ) -> Option<(Far, Fog, f32)> {
-        if !bands.terrain {
-            // The ground ends where the buildings do.
-            let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4);
-            self.layers.sky = (end.max(0.0) as usize).min(cam.h as usize);
-            return None;
-        }
-        let pivot = bands.pivot;
-        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-        for g in bands.ground.iter().filter_map(|t| t.grid.as_ref()) {
-            (lo, hi) = (lo.min(g.lo), hi.max(g.hi));
-        }
-        let (lo, hi) = if lo <= hi { (lo, hi) } else { (pivot, pivot) };
-        (cam.zlo, cam.zhi) = ((lo - pivot).min(0.0), (hi - pivot).max(0.0));
-        let mut pts = std::mem::take(&mut self.pts);
-        for t in &bands.ground {
-            let tile = TileGround {
-                grid: t.grid.as_deref(),
-                pivot,
-                bend: None,
-            };
-            terrain::mesh(
-                cam,
-                t.place,
-                tile,
-                t.cover.as_deref().map(Patch::whole),
-                &mut self.layers,
-                &mut pts,
-            );
-        }
-        let seam = cam.dist * cam.haze;
-        for t in &bands.far {
-            terrain::mesh(
-                cam,
-                t.place,
-                bands.band(&t.grid),
-                t.cover
-                    .as_ref()
-                    .map(|(c, key, on)| Patch::of(&c.water, key, on)),
-                &mut self.layers,
-                &mut pts,
-            );
-        }
-        self.pts = pts;
-        let reach = cam.reach(pivot);
-        let far = (!bands.far.is_empty()).then_some(Far {
-            seam: 1.0 / seam,
-            horizon: 1.0 / reach,
-        });
-        let eye = pivot.max(0.0) + cam.dist * cam.sin_p;
-        let horizon = fog::horizon(eye);
-        let haze = far.map(|f| {
-            (
-                f,
-                Fog {
-                    start: seam,
-                    end: horizon,
-                },
-                horizon,
-            )
-        });
-        let tc = terrain::Colors::new(palette);
-        let ways = bands
-            .scenes
-            .iter()
-            .map(|(s, _)| s.ways.len())
-            .sum::<usize>() as f32
-            / bands.scenes.len().max(1) as f32;
-        let quiet = terrain::quiet(hi - lo, cam.ground_dist(), ways);
-        log::debug!(
-            "terrain: relief {:.0} m, camera {:.0} m, ways/tile {ways:.0}, quiet {quiet:.2}",
-            hi - lo,
-            cam.dist
-        );
-        self.layers.shade_dots(&tc, quiet, far);
-        let near = terrain::ridges(quiet);
-        if near.is_some() || far.is_some() {
-            let far = far.map(|f| (f, terrain::FAR_RIDGES));
-            self.layers.silhouettes(tc.ridge, near, far);
-        }
-        self.layers.stipple_cover(colors.green, colors.wood);
-        haze
-    }
-
     /// The scene of tile `key`, built once and kept; `now` as `draw`'s
     /// `tile` takes it.
     fn scene(
@@ -606,6 +842,108 @@ impl View3dRenderer {
         let c = built?;
         self.far_covers.put(key.clone(), c.clone());
         Some(c)
+    }
+}
+
+/// How the terrain is shaded in a frame, and the fog past the near
+/// tiles: the far terrain's span, the fog and the sea's horizon, if any
+/// far terrain is drawn. `None` on flat ground.
+fn shading(cam: &mut Camera, bands: &Bands, palette: &ColorPalette) -> Option<Shading> {
+    if !bands.terrain {
+        return None;
+    }
+    let pivot = bands.pivot;
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for g in bands.ground.iter().filter_map(|t| t.grid.as_ref()) {
+        (lo, hi) = (lo.min(g.lo), hi.max(g.hi));
+    }
+    let (lo, hi) = if lo <= hi { (lo, hi) } else { (pivot, pivot) };
+    (cam.zlo, cam.zhi) = ((lo - pivot).min(0.0), (hi - pivot).max(0.0));
+    let seam = cam.dist * cam.haze;
+    let reach = cam.reach(pivot);
+    let far = (!bands.far.is_empty()).then_some(Far {
+        seam: 1.0 / seam,
+        horizon: 1.0 / reach,
+    });
+    let eye = pivot.max(0.0) + cam.dist * cam.sin_p;
+    let horizon = fog::horizon(eye);
+    let haze = far.map(|f| {
+        (
+            f,
+            Fog {
+                start: seam,
+                end: horizon,
+            },
+            horizon,
+        )
+    });
+    let ways = bands
+        .scenes
+        .iter()
+        .map(|(s, _)| s.ways.len())
+        .sum::<usize>() as f32
+        / bands.scenes.len().max(1) as f32;
+    let quiet = terrain::quiet(hi - lo, cam.ground_dist(), ways);
+    log::debug!(
+        "terrain: relief {:.0} m, camera {:.0} m, ways/tile {ways:.0}, quiet {quiet:.2}",
+        hi - lo,
+        cam.dist
+    );
+    let near = terrain::ridges(quiet);
+    let outlines = (near.is_some() || far.is_some()).then_some(Outlines {
+        near,
+        far: far.map(|f| (f, terrain::FAR_RIDGES)),
+    });
+    Some(Shading {
+        colors: terrain::Colors::new(palette),
+        quiet,
+        far,
+        haze,
+        outlines,
+    })
+}
+
+impl<O: Out> Painter<O> {
+    /// Record this painter's share of the frame's drawing under the
+    /// `fog`, with the mid band's buildings `mids`.
+    fn record(&mut self, f: &Frame<'_>, fog: Option<Fog>, mids: &[MidBuilding]) {
+        let (cam, bands, colors) = (f.cam, f.bands, f.colors);
+        if bands.terrain {
+            self.mesh_terrain(cam, bands);
+        }
+        self.draw_ground(cam, bands, colors);
+        self.draw_roads(cam, bands, f.zoom, colors, fog);
+        self.draw_buildings(cam, bands, colors, mids, f.palette.sky);
+    }
+
+    /// Mesh this painter's share of the near and far terrain tiles.
+    fn mesh_terrain(&mut self, cam: &Camera, bands: &Bands) {
+        let pivot = bands.pivot;
+        let mut pts = std::mem::take(&mut self.pts);
+        self.rec.set_slot(record::NEAR_TERRAIN);
+        for i in self.mine(bands.ground.len()) {
+            let t = &bands.ground[i];
+            let tile = TileGround {
+                grid: t.grid.as_deref(),
+                pivot,
+                bend: None,
+            };
+            terrain::mesh(cam, t.place, tile, i as u32, &mut self.rec, &mut pts);
+        }
+        self.rec.set_slot(record::FAR_TERRAIN);
+        for i in self.mine(bands.far.len()) {
+            let t = &bands.far[i];
+            let cover = (bands.ground.len() + i) as u32;
+            terrain::mesh(
+                cam,
+                t.place,
+                bands.band(&t.grid),
+                cover,
+                &mut self.rec,
+                &mut pts,
+            );
+        }
+        self.pts = pts;
     }
 }
 
