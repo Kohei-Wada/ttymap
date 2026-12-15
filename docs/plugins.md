@@ -82,7 +82,15 @@ The chase camera stands behind and above the plane, looking 15° down at
 it, and swings behind it half a second after a turn. The cockpit view
 puts the eye at the nose, looking along the heading 12° down (the 3D
 camera looks down at least that much), more when the nose is down; it
-does not roll with the plane, and the plane is not drawn. The 3D view
+does not roll with the plane, and the plane is not drawn. Instead a
+head-up display shows where the plane goes: a ring with wings where the
+nose points (in level flight on the horizon, above the middle of the
+screen), the wings tilted with the bank, the speed left of it and the
+height above the sea and over the ground right of it. When the nose
+points above the top of the screen, as in a steep climb, the ring turns
+into two chevrons held at the top edge. The display grows with wide
+screens (a very small font) and keeps its size on narrow ones. In the
+cockpit the line at the bottom-left shows only the heading. The 3D view
 does not draw runways yet, so the demo lands on the bare ground.
 
 The camera follows with `ttymap.map:follow` and the plane is a model from

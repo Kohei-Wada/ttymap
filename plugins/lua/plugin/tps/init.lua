@@ -12,6 +12,7 @@
 local flight = require("plugin.tps.flight")
 local models = require("plugin.tps.models")
 local approach = require("plugin.tps.approach")
+local cockpit_hud = require("plugin.tps.hud")
 
 -- Degrees the camera looks down at the plane.
 local LOOK_DOWN = 15
@@ -105,7 +106,7 @@ local function cockpit(s, p)
     local look = math.max(MIN_LOOK_DOWN, MIN_LOOK_DOWN - p.pitch)
     local nose = s.kind.nose
     local lon, lat = flight.move(p.lon, p.lat, p.heading, nose[1] + AHEAD * math.cos(math.rad(look)))
-    s.cam_heading = p.heading
+    s.cam_heading, s.look = p.heading, look
     s.follower:set({
         lon = lon, lat = lat, alt = p.alt + nose[2] - AHEAD * math.sin(math.rad(look)),
         heading = p.heading, pitch = 90 - look,
@@ -128,10 +129,49 @@ local function chase(s, p, dt)
     })
 end
 
-local function hud(s, map, p, ground)
-    local line
-    local view = s.cockpit and "cockpit" or string.format("cam %d m", s.kind.chase[s.chase])
+-- Metres above the sea of the ground marks stand on at a place: where
+-- the frame has no terrain, the ground at the map center.
+local function ground_at(map)
+    local cam = map:camera()
+    local center = map:elevation(cam.lon, cam.lat) or 0
+    return function(lon, lat) return map:elevation(lon, lat) or center end
+end
+
+-- In the cockpit the numbers stand beside the aim mark, so the line
+-- at the bottom leaves them out.
+local function cockpit_hud_line(s, map, p, ground, dt)
+    local speed
     if s.demo then
+        -- The replay has no speed of its own: what it flew since the last tick.
+        local was = s.last or p
+        local north = math.rad(p.lat - was.lat) * 6378137
+        local east = math.rad(p.lon - was.lon) * 6378137 * math.cos(math.rad(p.lat))
+        speed = dt > 0 and math.sqrt(north ^ 2 + east ^ 2 + (p.alt - was.alt) ^ 2) / dt or 0
+        s.last = p
+        ground = map:elevation(p.lon, p.lat)
+    else
+        speed = s.plane.speed
+    end
+    local view = cockpit_hud.view(map)
+    if view and s.look then
+        local left = { string.format("%.0f km/h", speed * 3.6) }
+        local right = { string.format("%.0f m", p.alt) }
+        if ground then right[2] = string.format("%.0f agl", p.alt - math.max(ground, 0)) end
+        local items = cockpit_hud.layout(p, s.look, view, left, right)
+        local lon, lat = flight.move(p.lon, p.lat, p.heading, s.kind.nose[1])
+        cockpit_hud.draw(map, items, { lon = lon, lat = lat, alt = p.alt + s.kind.nose[2] },
+            p.heading, s.look, view.col, cockpit_hud.COLOR, ground_at(map))
+    end
+    return string.format("%shdg %03.0f  cockpit", s.demo and "Haneda 34L  " or "", p.heading)
+end
+
+local function hud(s, map, p, ground, dt)
+    local line
+    local view = string.format("cam %d m", s.kind.chase[s.chase])
+    if s.cockpit then
+        line = cockpit_hud_line(s, map, p, ground, dt)
+    elseif s.demo then
+        s.last = nil
         line = string.format("Haneda 34L  alt %4.0f m  hdg %03.0f  %s", p.alt, p.heading, view)
     else
         local agl = ground and string.format(" (%4.0f over ground)", p.alt - ground) or ""
@@ -175,7 +215,7 @@ local function tick(map, dt)
     local p = pose(s)
     place(s, map, p)
     chase(s, p, dt)
-    hud(s, map, p, not s.demo and s.ground or nil)
+    hud(s, map, p, not s.demo and s.ground or nil, dt)
 end
 
 local function bind(id, key, label, fn)

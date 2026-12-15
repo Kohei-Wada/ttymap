@@ -408,3 +408,108 @@ fn the_palette_flies_a_fighter_and_f_still_flies_the_airliner() {
         "#,
     );
 }
+
+const HUD: &str = r#"
+    hud = require "plugin.tps.hud"
+    -- 200 columns across 45 degrees.
+    VIEW = { col = 2 * math.tan(math.rad(22.5)) / 200, cols = 200 }
+    function level(roll, pitch, view)
+        return hud.layout({ pitch = pitch or 0, roll = roll or 0 }, 12, view or VIEW, { "288 km/h" }, { "518 m" })
+    end
+    function lines(items)
+        local out = {}
+        for _, it in ipairs(items) do
+            if it.kind == "line" then out[#out + 1] = it.pts end
+        end
+        return out
+    end
+"#;
+
+#[test]
+fn in_level_flight_the_aim_mark_stands_on_the_nose_ahead_at_the_eyes_height() {
+    run(&format!(
+        "{HUD}{}",
+        r#"
+        local _, y, held = level()
+        near(y, math.tan(math.rad(12)))
+        assert(not held)
+        for _, heading in ipairs({ 0, 90, 250 }) do
+            local e, n, up = hud.offset(heading, 12, 0, y)
+            near(up, 0, 1e-6)
+            near(math.deg(math.atan(e, n)) % 360, heading, 1e-6)
+        end
+        local items = level()
+        local text = {}
+        for _, it in ipairs(items) do
+            if it.kind == "text" then text[it.text:match("^%s*(.-)%s*$")] = it end
+        end
+        assert(text["288 km/h"].x < 0 and text["518 m"].x > 0)
+        near(text["288 km/h"].y, y)
+        "#
+    ));
+}
+
+#[test]
+fn the_aim_marks_wings_tilt_with_the_bank() {
+    run(&format!(
+        "{HUD}{}",
+        r#"
+        local function wings(roll)
+            local l = lines((level(roll)))
+            return l[1], l[2]
+        end
+        local left, right = wings(0)
+        near(left[1][2], left[2][2])
+        near(right[1][2], right[2][2])
+        for _, roll in ipairs({ 30, -30, 75 }) do
+            left, right = wings(roll)
+            for _, w in ipairs({ left, right }) do
+                local slope = (w[2][2] - w[1][2]) / (w[2][1] - w[1][1])
+                near(slope, -math.tan(math.rad(roll)), 1e-9)
+            end
+            -- A right bank drops the right wing.
+            assert((right[2][2] < left[2][2]) == (roll > 0))
+        end
+        "#
+    ));
+}
+
+#[test]
+fn a_nose_above_the_screen_holds_the_mark_at_the_top_as_chevrons() {
+    run(&format!(
+        "{HUD}{}",
+        r#"
+        local view = { col = VIEW.col, cols = 200, top = math.tan(math.rad(15)) }
+        local items, y, held = level(0, 2, view)
+        assert(not held)
+        near(y, math.tan(math.rad(14)))
+        items, y, held = level(0, 30, view)
+        assert(held)
+        near(y, view.top)
+        local l = lines(items)
+        -- Two wings and two chevrons pointing up, no ring.
+        assert(#l == 4, #l)
+        for i = 3, 4 do
+            local c = l[i]
+            assert(#c == 3 and c[2][2] > c[1][2] and c[2][2] > c[3][2])
+        end
+        "#
+    ));
+}
+
+#[test]
+fn the_hud_grows_with_a_wide_screen_and_keeps_its_size_on_a_narrow_one() {
+    run(&format!(
+        "{HUD}{}",
+        r#"
+        local function span(cols)
+            local view = { col = 2 * math.tan(math.rad(22.5)) / cols, cols = cols }
+            local w = lines((level(0, 0, view)))[2]
+            return (w[2][1] - w[1][1]) / view.col
+        end
+        near(span(200), 4.5)
+        near(span(500), 4.5 * 2.5)
+        near(span(80), 4.5)
+        "#
+    ));
+}
