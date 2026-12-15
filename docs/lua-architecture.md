@@ -343,6 +343,9 @@ fires for any other subscriber).
 Bridged via a per-frame Lua table built inside `Lua::scope`
 (`make_map_table` in `ttymap-lua/src/api/map.rs`) over the host-side
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
+`text_at(col, row, text, color, opts)` (text from an absolute cell of
+the map, cut at its edge, e.g. over a name from `labels`; `{ reverse =
+true }` swaps its colours),
 `polyline`, `arc` (great-circle line between two coords), `camera`,
 `area_width`, `area_height`, `cursor`, `cursor_cell`, `project`,
 `unproject`, `elevation`, `eye` (below), `credits` (credit for data the frame
@@ -386,7 +389,7 @@ engine draws them into the next frame, so points and labels there have
 the one-frame delay polylines always have. On a turned flat map,
 points, labels and lines go where the ground turned to; label text
 stays upright. `text_anchored` draws as on the flat map, upright in
-its corner. Colors are `"body"`, `"accent"` (the default),
+its corner, and `text_at` at its cell. Colors are `"body"`, `"accent"` (the default),
 `"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`), any [`ttymap.opt.colors`](configuration.md#colors) name (`"water"`, `"label_city"`, …) or an xterm-256 index; window lines take the same names except the `ttymap.opt.colors` ones. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
 happens here.**
 

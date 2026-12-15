@@ -19,7 +19,7 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use ttymap_engine::geo::{LonLat, MapProjection};
@@ -438,6 +438,24 @@ impl<'a> MapApi<'a> {
         if let Some((x, y)) = self.cell_for(ll) {
             // Skip the marker cell itself.
             self.text_at(x.saturating_add(1), y, text, fg);
+        }
+    }
+
+    /// Write `text` from the absolute cell (`col`, `row`) of the map, cut
+    /// at its right edge; nothing outside it. `reversed` swaps the
+    /// colours, as Vim shows a search match.
+    pub fn text_at_cell(&mut self, col: u16, row: u16, text: &str, fg: Color, reversed: bool) {
+        let a = self.map_area;
+        if row < a.y || row >= a.bottom() || col < a.x {
+            return;
+        }
+        self.marks += 1;
+        self.text_at(col, row, text, fg);
+        if reversed {
+            let w = u16::try_from(text.width()).unwrap_or(u16::MAX);
+            let cells = Rect::new(col, row, w, 1).intersection(a);
+            self.buf
+                .set_style(cells, Style::default().add_modifier(Modifier::REVERSED));
         }
     }
 
