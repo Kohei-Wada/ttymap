@@ -266,6 +266,9 @@ impl App {
         // Component poll: any handler-returned `Op`s apply through
         // the accumulator; any `Op::Publish` lands in
         // `pending_events` and ships out at the next drain.
+        // Paints are spaced from start to start, so a paint's own time
+        // does not lower the frame rate.
+        let started = Instant::now();
         self.poll_compositor();
 
         // Drain Lua-enqueued ops *before* render so that ops
@@ -282,7 +285,7 @@ impl App {
         // Render a frame. Inside `ui::draw`, the per-frame Lua
         // `tick` event fires against the live MapApi.
         self.render_into(terminal)?;
-        self.paint_pacer.painted(Instant::now());
+        self.paint_pacer.painted(started);
 
         // on_tick-emitted ops fired during the render. Apply them
         // before the next input is handled: a camera move computed
