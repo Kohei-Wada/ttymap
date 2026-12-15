@@ -16,6 +16,24 @@
 
 local place_search = require("ttymap.place_search")
 local anim = require("ttymap.animation")
+local geo = require("ttymap.geo")
+
+local DIRS = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
+
+local function merc(lat)
+    return math.log(math.tan(math.pi / 4 + math.rad(math.max(-85, math.min(85, lat))) / 2))
+end
+
+-- Ground distance and direction on the map from `from` to `c`, as `/`
+-- shows them.
+local function hint(from, c)
+    local d = geo.haversine_m(from.lat, from.lon, c.lat, c.lon)
+    local dx = math.rad((c.lon - from.lon + 180) % 360 - 180)
+    local dir = DIRS[math.floor((math.deg(math.atan(dx, merc(c.lat) - merc(from.lat))) + 22.5) % 360 / 45) + 1]
+    if d < 1000 then return string.format("%d m %s", math.floor(d / 10 + 0.5) * 10, dir) end
+    if d < 100000 then return string.format("%.1f km %s", d / 1000, dir) end
+    return string.format("%d km %s", math.floor(d / 1000 + 0.5), dir)
+end
 
 local state = {
     job = nil,
@@ -91,9 +109,9 @@ local function open()
         end,
 
         items = function()
-            local out = {}
+            local out, from = {}, ttymap.map:camera()
             for _, c in ipairs(state.candidates) do
-                table.insert(out, { label = c.name, hint = "" })
+                table.insert(out, { label = c.name, hint = hint(from, c) })
             end
             return out
         end,

@@ -239,7 +239,7 @@ end
 NOMINATIM, PHOTON = "https://nominatim.openstreetmap.org/", "https://photon.komoot.io/"
 "##;
 
-// Trimmed from the answers of 2026-12-16 with `Accept-Encoding: gzip`, as ttymap asks.
+// Trimmed from the answers of 2026-12-16.
 const WORLD: &str = r##"
 shinjuku_eki_world = [=[[
 {"name":"合肥市","display_name":"合肥市, 安徽省, 中国","lat":"31.8665676","lon":"117.2814280","namedetails":{"name":"合肥市","name:en":"Hefei","name:ja":"合肥市"}},
@@ -392,4 +392,105 @@ fn search_order_stays_when_a_name_is_the_query() {
         assert(first.name:find("^新宿, 四谷角筈線"), first.name)
         "#,
     );
+}
+
+// Nominatim's answers from New York at zoom 6, with ttymap's view box, on
+// 2026-12-16, trimmed.
+const NEW_YORK: &str = r##"
+springfield_ny = [=[[
+{"name":"Springfield","display_name":"Springfield, Hampden County, Massachusetts, United States","lat":"42.1018764","lon":"-72.5886727","importance":0.611,"namedetails":{"name":"Springfield","name:en":"Springfield","_place_name:en":"Springfield"}},
+{"name":"Springfield","display_name":"Springfield, Windsor County, Vermont, United States","lat":"43.2988213","lon":"-72.4817747","importance":0.474,"namedetails":{"name":"Springfield","name:en":"Springfield","_place_name:en":"Springfield"}},
+{"name":"Springfield","display_name":"Springfield, Union County, New Jersey, 07081, United States","lat":"40.7109107","lon":"-74.3099398","importance":0.421,"namedetails":{"name":"Springfield","name:en":"Springfield"}},
+{"name":"Springfield","display_name":"Springfield, Sullivan County, New Hampshire, 03284, United States","lat":"43.4950735","lon":"-72.0334187","importance":0.412,"namedetails":{"name":"Springfield","name:en":"Springfield"}},
+{"name":"Springfield Township","display_name":"Springfield Township, Delaware County, Pennsylvania, 19064, United States","lat":"39.9306677","lon":"-75.3201879","importance":0.411,"namedetails":{"name":"Springfield Township","name:en":"Springfield Township","_place_name":"Springfield"}},
+{"name":"Springfield Township","display_name":"Springfield Township, Bucks County, Pennsylvania, 18081, United States","lat":"40.5249235","lon":"-75.2875331","importance":0.385,"namedetails":{"name":"Springfield Township","name:en":"Springfield Township","alt_name":"Springfield"}},
+{"name":"Town of Springfield","display_name":"Town of Springfield, Otsego County, New York, United States","lat":"42.8361841","lon":"-74.8534838","importance":0.378,"namedetails":{"name":"Town of Springfield","name:en":"Town of Springfield","_place_name":"Springfield"}}
+]]=]
+london_ny = [=[[
+{"name":"New London","display_name":"New London, Southeastern Connecticut Planning Region, Connecticut, 06320, United States","lat":"41.3556187","lon":"-72.0997804","importance":0.57,"namedetails":{"name":"New London","name:en":"New London"}},
+{"name":"New London","display_name":"New London, Merrimack County, New Hampshire, United States","lat":"43.4140260","lon":"-71.9851680","importance":0.448,"namedetails":{"name":"New London","name:en":"New London"}},
+{"name":"New London Township","display_name":"New London Township, Chester County, Pennsylvania, 19352, United States","lat":"39.7682118","lon":"-75.8851364","importance":0.394,"namedetails":{"name":"New London Township"}},
+{"name":"Greater London","display_name":"Greater London, England, United Kingdom","lat":"51.5074456","lon":"-0.1277653","importance":0.892,"namedetails":{"name":"Greater London","name:en":"Greater London","name:hu":"London"}},
+{"name":"London Grove Township","display_name":"London Grove Township, Chester County, Pennsylvania, United States","lat":"39.8322046","lon":"-75.8159699","importance":0.39,"namedetails":{"name":"London Grove Township"}},
+{"name":"London Britain Township","display_name":"London Britain Township, Chester County, Pennsylvania, 19350, United States","lat":"39.7512119","lon":"-75.7843212","importance":0.389,"namedetails":{"name":"London Britain Township"}},
+{"name":"New London","display_name":"New London, Connecticut, 06382, United States","lat":"41.4915013","lon":"-72.1237666","importance":0.24,"namedetails":{"name":"New London"}},
+{"name":"City of London","display_name":"City of London, Greater London, England, United Kingdom","lat":"51.5156177","lon":"-0.0919983","importance":0.662,"namedetails":{"name":"City of London","name:en":"City of London","short_name":"London"}}
+]]=]
+fuji_ny = [=[[
+{"name":"Mount Fuji","display_name":"Mount Fuji, 296, New York State Thruway, Village of Hillburn, Town of Ramapo, Rockland County, New York, 10931, United States","lat":"41.1286629","lon":"-74.1687246","importance":0.0,"namedetails":{"name":"Mount Fuji"}},
+{"name":"Mount Fuji","display_name":"Mount Fuji, 380, Center Avenue, Schuylkill Haven, Schuylkill County, Pennsylvania, 17972, United States","lat":"40.6378933","lon":"-76.1799670","importance":0.0,"namedetails":{"name":"Mount Fuji"}},
+{"name":"Mount Fuji","display_name":"Mount Fuji, State Highway 23, Town of Oneonta, Otsego County, New York, 13820, United States","lat":"42.4475734","lon":"-75.0434743","importance":0.0,"namedetails":{"name":"Mount Fuji"}},
+{"name":"富士山","display_name":"富士山, 小山町, 駿東郡, 静岡県, 日本","lat":"35.3628384","lon":"138.7307677","importance":0.608,"namedetails":{"name":"富士山","name:en":"Mount Fuji"}}
+]]=]
+"##;
+
+fn order_from(view: &str, payload: &str, query: &str) -> String {
+    format!(
+        r#"
+        answers[NOMINATIM] = {{ {payload} }}
+        local found = require("ttymap.place_search").start("{query}", {view}):try_take()
+        local names = {{}}
+        for i, c in ipairs(found) do
+            assert(c.fit == nil and c.importance == nil)
+            names[i] = c.name:match("^[^,]*, ([^,]*)") or c.name
+        end
+        order = table.concat(names, "|")
+        "#
+    )
+}
+
+const FROM_NEW_YORK: &str = "{ lon = -74.0060, lat = 40.7128, zoom = 6 }";
+
+#[test]
+fn from_new_york_the_nearest_of_places_named_alike_comes_first() {
+    run(&format!(
+        "{BY_URL}\n{NEW_YORK}\n{}\n{}",
+        order_from(FROM_NEW_YORK, "springfield_ny", "Springfield"),
+        r#"assert(order == "Union County|Bucks County|Hampden County|Delaware County|Otsego County|Windsor County|Sullivan County", order)"#,
+    ));
+}
+
+#[test]
+fn a_famous_place_stays_ahead_of_near_ones_named_alike() {
+    run(&format!(
+        "{BY_URL}\n{NEW_YORK}\n{}\n{}\n{}\n{}",
+        order_from(FROM_NEW_YORK, "london_ny", "London"),
+        r#"assert(order == "England|Southeastern Connecticut Planning Region|Chester County|Chester County|Chester County|Connecticut|Merrimack County|Greater London", order)"#,
+        order_from(FROM_NEW_YORK, "fuji_ny", "Mount Fuji"),
+        r#"assert(order:find("^小山町|296|380|State Highway 23$"), order)"#,
+    ));
+}
+
+#[test]
+fn from_the_world_view_the_order_is_nominatims() {
+    run(&format!(
+        "{BY_URL}\n{NEW_YORK}\n{}\n{}",
+        order_from(
+            "{ lon = -74.0060, lat = 40.7128, zoom = 0.3 }",
+            "springfield_ny",
+            "Springfield"
+        ),
+        r#"assert(order:find("^Hampden County|Windsor County|Union County"), order)"#,
+    ));
+}
+
+#[test]
+fn world_results_show_how_far_and_which_way_they_are() {
+    run(&format!(
+        "{BY_URL}\n{NEW_YORK}\n{}",
+        r#"
+        cam.lon, cam.lat, cam.zoom = -74.0060, 40.7128, 6
+        local spec
+        ttymap.api.palette.open = function(s) spec = s end
+        ttymap.register_palette_command = function(s) open = s.invoke end
+        require "plugin.search"
+        answers[NOMINATIM] = { london_ny }
+        open()
+        spec.filter("London")
+        ticks(1)
+        local items = spec.items()
+        assert(items[1].label:find("^Greater London") and items[1].hint == "5576 km E", items[1].hint)
+        assert(items[2].hint == "175 km NE", items[2].hint)
+        "#,
+    ));
 }

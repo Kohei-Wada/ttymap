@@ -62,14 +62,24 @@ local function fold(s)
 end
 M.fold = fold
 
--- Whether `item` has a name, in any language, containing `q` (folded).
-local function named(item, q)
-    if type(item.name) == "string" and fold(item.name):find(q, 1, true) then return true end
-    if type(item.namedetails) ~= "table" then return false end
-    for _, n in pairs(item.namedetails) do
-        if type(n) == "string" and fold(n):find(q, 1, true) then return true end
+-- How well `item`'s names, in any language, fit `q` (folded): 2 when
+-- one is `q`, 1 when one contains it, else 0.
+local function fit(item, q)
+    local best = 0
+    local function try(n)
+        if type(n) ~= "string" then return end
+        local f = fold(n)
+        if f == q then
+            best = 2
+        elseif best == 0 and f:find(q, 1, true) then
+            best = 1
+        end
     end
-    return false
+    try(item.name)
+    if type(item.namedetails) == "table" then
+        for _, n in pairs(item.namedetails) do try(n) end
+    end
+    return best
 end
 
 -- An exact name means Nominatim already found the place: London, Ontario must not pass Greater London.
@@ -89,8 +99,10 @@ end
 
 --- Candidates `{ name, lon, lat }` from a search payload; with `query`,
 --- those whose place name contains it come first unless one is named it
---- exactly. Also returns whether any hit has a name, in any language
---- (`namedetails`), containing `query`.
+--- exactly, each with how well its names fit `query` (`fit`: 2 one is
+--- it, 1 one contains it, else 0) and Nominatim's `importance`. Also
+--- returns whether any hit has a name, in any language (`namedetails`),
+--- containing `query`.
 function M.parse(payload, query)
     local out, fits = {}, false
     if type(payload) ~= "table" then return out, fits end
@@ -103,8 +115,11 @@ function M.parse(payload, query)
             local lat = tonumber(item.lat)
             local lon = tonumber(item.lon)
             if lat and lon then
-                fits = fits or (q ~= nil and q ~= "" and named(item, q))
+                local level = (q and q ~= "") and fit(item, q) or 0
+                fits = fits or level > 0
                 table.insert(out, {
+                    fit = level,
+                    importance = tonumber(item.importance),
                     name = item.display_name,
                     lon = lon,
                     lat = lat,
