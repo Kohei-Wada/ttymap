@@ -1,11 +1,14 @@
+//! The braille step of the flat map: packs a `Picture` into cells.
+
+use std::ops::Range;
 use std::time::Duration;
 
 use super::braille::BrailleBuffer;
 use super::earcut_worker::{EarcutWorker, TriangulateError};
 use super::frame::MapFrame;
-use super::geom::{BresenhamIter, clip_line, sutherland_hodgman_into};
-use super::label::LabelBuffer;
+use super::geom::{BresenhamIter, clip_line};
 use super::panic_silence::silence_panics;
+use super::picture::{Picture, Shape};
 
 use super::VIEWPORT_PADDING;
 use crate::theme::Color;
@@ -25,11 +28,24 @@ const POLYGON_TRIANGULATE_TIMEOUT: Duration = Duration::from_millis(200);
 /// thread: the round trip to the worker costs more than earcut on them.
 const INLINE_VERTICES: usize = 64;
 
+/// Shapes painted between two looks at the clock.
+const DEADLINE_STRIDE: usize = 64;
+
+/// The padded viewport of a `width`×`height` dot canvas that shapes are
+/// clipped to.
+pub(super) fn clip_bounds(width: usize, height: usize) -> (i32, i32, i32, i32) {
+    (
+        -VIEWPORT_PADDING,
+        -VIEWPORT_PADDING,
+        width as i32 + VIEWPORT_PADDING,
+        height as i32 + VIEWPORT_PADDING,
+    )
+}
+
 pub struct Canvas {
     width: usize,
     height: usize,
     buffer: BrailleBuffer,
-    labels: LabelBuffer,
     // Scratch buffers reused across polygon() / filled_triangle() calls
     // to avoid per-triangle / per-polygon heap allocations.
     scratch_edge_pixels: Vec<(i32, i32)>,
@@ -38,9 +54,6 @@ pub struct Canvas {
     scratch_triangles: Vec<usize>,
     earcut: earcut::Earcut<f64>,
     earcut_worker: EarcutWorker,
-    // Ping-pong buffers used by sutherland_hodgman_into.
-    sh_buf_a: Vec<(i32, i32)>,
-    sh_buf_b: Vec<(i32, i32)>,
 }
 
 impl Canvas {
@@ -49,42 +62,60 @@ impl Canvas {
             width,
             height,
             buffer: BrailleBuffer::new(width, height),
-            labels: LabelBuffer::new(),
             scratch_edge_pixels: Vec::new(),
             scratch_vertices: Vec::new(),
             scratch_hole_indices: Vec::new(),
             scratch_triangles: Vec::new(),
             earcut: earcut::Earcut::new(),
             earcut_worker: EarcutWorker::new(),
-            sh_buf_a: Vec::new(),
-            sh_buf_b: Vec::new(),
         }
     }
 
-    pub fn clear(&mut self) {
+    /// Paint `picture` over a cleared buffer, in its order. Once `passed`
+    /// says the frame is out of time, lines and fills left are skipped;
+    /// text and plugin lines still go on, so every label the picture
+    /// placed shows.
+    pub(super) fn paint(&mut self, picture: &Picture, mut passed: impl FnMut() -> bool) {
         self.buffer.clear();
-        self.labels.clear();
-    }
-
-    pub fn set_background(&mut self, color: Color) {
-        self.buffer.set_global_background(color);
+        if let Some(bg) = picture.background {
+            self.buffer.set_global_background(bg);
+        }
+        let mut late = false;
+        for (i, shape) in picture.shapes.iter().enumerate() {
+            if !late && i % DEADLINE_STRIDE == 0 && passed() {
+                log::debug!("paint: time budget exceeded");
+                late = true;
+            }
+            match shape {
+                Shape::Line { points, color } => {
+                    if !late {
+                        self.polyline(&picture.points[points.clone()], *color);
+                    }
+                }
+                Shape::Fill { rings, color } => {
+                    if !late {
+                        self.polygon(&picture.points, &picture.rings[rings.clone()], *color);
+                    }
+                }
+                Shape::Text { text, x, y, color } => {
+                    self.text(&picture.text[text.clone()], *x, *y, *color);
+                }
+                Shape::Overlay { points, color } => {
+                    self.polyline_punching(&picture.points[points.clone()], *color);
+                }
+            }
+        }
     }
 
     pub fn to_map_frame(&self) -> MapFrame {
         self.buffer.to_map_frame()
     }
 
-    pub fn text(&mut self, text: &str, x: usize, y: usize, color: Color) {
+    fn text(&mut self, text: &str, x: usize, y: usize, color: Color) {
         self.buffer.write_text(text, x, y, color);
     }
 
-    /// Try to place a label at the given position. Returns true if placed
-    /// (no collision with existing labels).
-    pub fn try_place_label(&mut self, text: &str, x: f64, y: f64) -> bool {
-        self.labels.write_if_possible(text, x, y, None)
-    }
-
-    pub fn polyline(&mut self, points: &[(i32, i32)], color: Color) {
+    fn polyline(&mut self, points: &[(i32, i32)], color: Color) {
         if points.len() < 2 {
             return;
         }
@@ -100,7 +131,7 @@ impl Canvas {
     /// cells (fully-filled tile fills) have their mask replaced with
     /// just the overlay's single bit, producing a one-cell gap in the
     /// fill. Sparse cells receive the normal OR-merge.
-    pub fn polyline_punching(&mut self, points: &[(i32, i32)], color: Color) {
+    fn polyline_punching(&mut self, points: &[(i32, i32)], color: Color) {
         if points.len() < 2 {
             return;
         }
@@ -111,7 +142,8 @@ impl Canvas {
         }
     }
 
-    pub fn polygon(&mut self, rings: &[Vec<(i32, i32)>], color: Color) {
+    /// Fill an outer ring and its holes, each a range into `points`.
+    fn polygon(&mut self, points: &[(i32, i32)], rings: &[Range<usize>], color: Color) {
         if rings.is_empty() || rings[0].len() < 3 {
             return;
         }
@@ -138,7 +170,7 @@ impl Canvas {
         self.scratch_vertices.clear();
         self.scratch_hole_indices.clear();
 
-        for &(x, y) in &rings[0] {
+        for &(x, y) in &points[rings[0].clone()] {
             self.scratch_vertices.push([x as f64, y as f64]);
         }
 
@@ -147,7 +179,7 @@ impl Canvas {
                 continue;
             }
             self.scratch_hole_indices.push(self.scratch_vertices.len());
-            for &(x, y) in ring {
+            for &(x, y) in &points[ring.clone()] {
                 self.scratch_vertices.push([x as f64, y as f64]);
             }
         }
@@ -219,53 +251,8 @@ impl Canvas {
         self.scratch_triangles = indices;
     }
 
-    /// Clip a polygon to the padded viewport using Sutherland-Hodgman. Each
-    /// ring is clipped independently. Writes surviving rings (len >= 3)
-    /// into `output` (reusing existing inner Vec capacities) and returns the
-    /// number of rings written. Entries past the returned count are left in
-    /// place so their capacities can be reused on subsequent calls.
-    pub(super) fn clip_polygon_into(
-        &mut self,
-        rings: &[Vec<(i32, i32)>],
-        output: &mut Vec<Vec<(i32, i32)>>,
-    ) -> usize {
-        let bounds = self.clip_bounds();
-        while output.len() < rings.len() {
-            output.push(Vec::new());
-        }
-        let mut kept = 0;
-        for ring in rings {
-            sutherland_hodgman_into(
-                ring,
-                bounds,
-                &mut self.sh_buf_a,
-                &mut self.sh_buf_b,
-                &mut output[kept],
-            );
-            if output[kept].len() >= 3 {
-                kept += 1;
-            }
-        }
-        kept
-    }
-
-    /// Owned-result variant used by tests. Production code should use
-    /// [`Self::clip_polygon_into`] with a reusable output Vec.
-    #[cfg(test)]
-    pub(super) fn clip_polygon(&mut self, rings: &[Vec<(i32, i32)>]) -> Vec<Vec<(i32, i32)>> {
-        let mut output = Vec::new();
-        let kept = self.clip_polygon_into(rings, &mut output);
-        output.truncate(kept);
-        output
-    }
-
     fn clip_bounds(&self) -> (i32, i32, i32, i32) {
-        (
-            -VIEWPORT_PADDING,
-            -VIEWPORT_PADDING,
-            self.width as i32 + VIEWPORT_PADDING,
-            self.height as i32 + VIEWPORT_PADDING,
-        )
+        clip_bounds(self.width, self.height)
     }
 
     fn draw_line_clipped(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
@@ -341,7 +328,50 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::render::geom::sutherland_hodgman_into;
     use crate::theme::Indexed;
+
+    fn line(picture: &mut Picture, points: &[(i32, i32)]) {
+        let start = picture.points.len();
+        picture.points.extend_from_slice(points);
+        picture.line(start, Indexed(7));
+    }
+
+    /// Add `rings` as one fill, unclipped.
+    fn fill(picture: &mut Picture, rings: &[Vec<(i32, i32)>]) {
+        let first = picture.rings.len();
+        for ring in rings {
+            let start = picture.points.len();
+            picture.points.extend_from_slice(ring);
+            picture.ring(start);
+        }
+        picture.fill(first, Indexed(7));
+    }
+
+    /// Add each of `rings` as its own fill, clipped to a `w`×`h` canvas.
+    fn clipped_fills(picture: &mut Picture, rings: &[Vec<(i32, i32)>], w: usize, h: usize) {
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        for ring in rings {
+            let first = picture.rings.len();
+            let start = picture.points.len();
+            sutherland_hodgman_into(ring, clip_bounds(w, h), &mut a, &mut b, &mut picture.points);
+            picture.ring(start);
+            picture.fill(first, Indexed(7));
+        }
+    }
+
+    fn painted(w: usize, h: usize, picture: &Picture) -> MapFrame {
+        let mut canvas = Canvas::new(w, h);
+        canvas.paint(picture, || false);
+        canvas.to_map_frame()
+    }
+
+    fn has_braille(frame: &MapFrame) -> bool {
+        frame
+            .cells
+            .iter()
+            .any(|c| c.ch > '\u{2800}' && c.ch <= '\u{28FF}')
+    }
 
     #[test]
     fn test_new_canvas() {
@@ -351,74 +381,83 @@ mod tests {
     }
 
     #[test]
-    fn test_clear_and_frame() {
-        let mut canvas = Canvas::new(80, 40);
-        canvas.clear();
-        let frame = canvas.to_map_frame();
+    fn an_empty_picture_paints_a_blank_frame() {
+        let frame = painted(80, 40, &Picture::default());
         assert!(!frame.cells.is_empty());
+        assert!(!has_braille(&frame));
     }
 
     #[test]
     fn test_polyline_draws_pixels() {
-        let mut canvas = Canvas::new(80, 40);
-        canvas.polyline(&[(0, 0), (10, 10)], Indexed(7));
-        let frame = canvas.to_map_frame();
-        let has_braille = frame
-            .cells
-            .iter()
-            .any(|c| c.ch > '\u{2800}' && c.ch <= '\u{28FF}');
+        let mut picture = Picture::default();
+        line(&mut picture, &[(0, 0), (10, 10)]);
         assert!(
-            has_braille,
+            has_braille(&painted(80, 40, &picture)),
             "polyline should draw pixels visible as braille chars"
         );
     }
 
     #[test]
     fn test_polygon_draws_pixels() {
-        let mut canvas = Canvas::new(80, 40);
-        let ring = vec![(5, 5), (20, 5), (12, 20)];
-        canvas.polygon(&[ring], Indexed(7));
-        let frame = canvas.to_map_frame();
-        let has_braille = frame
-            .cells
-            .iter()
-            .any(|c| c.ch > '\u{2800}' && c.ch <= '\u{28FF}');
+        let mut picture = Picture::default();
+        fill(&mut picture, &[vec![(5, 5), (20, 5), (12, 20)]]);
         assert!(
-            has_braille,
+            has_braille(&painted(80, 40, &picture)),
             "polygon should draw pixels visible as braille chars"
         );
     }
 
     #[test]
     fn test_text_appears_in_frame() {
-        let mut canvas = Canvas::new(80, 40);
-        canvas.text("Hi", 0, 0, Indexed(7));
-        let frame = canvas.to_map_frame();
+        let mut picture = Picture::default();
+        picture.text("Hi", 0, 0, Indexed(7));
+        let frame = painted(80, 40, &picture);
         assert!(
             frame.cells.iter().any(|c| c.ch == 'H'),
             "frame should contain 'H'"
         );
     }
 
+    /// Out of time, the lines and fills left are skipped, but labels
+    /// and plugin lines still paint.
     #[test]
-    fn test_huge_offscreen_line_no_hang() {
-        let mut canvas = Canvas::new(100, 100);
-        canvas.polyline(&[(50, 50), (1000000, 1000000)], Indexed(7));
+    fn a_late_paint_skips_lines_and_fills_but_keeps_text_and_overlays() {
+        let mut picture = Picture::default();
+        line(&mut picture, &[(0, 0), (10, 10)]);
+        fill(&mut picture, &[vec![(5, 5), (20, 5), (12, 20)]]);
+        picture.text("Hi", 40, 20, Indexed(7));
+        let start = picture.points.len();
+        picture.points.extend_from_slice(&[(0, 36), (79, 36)]);
+        picture.overlay(start, Indexed(9));
+
+        let mut canvas = Canvas::new(80, 40);
+        canvas.paint(&picture, || true);
+        let frame = canvas.to_map_frame();
+        let row = |r: usize| &frame.cells[r * 40..(r + 1) * 40];
+        assert!(frame.cells.iter().any(|c| c.ch == 'H'));
+        assert!(row(9).iter().all(|c| c.fg == Indexed(9)));
+        assert!(row(0).iter().all(|c| c.ch == '\u{2800}'));
     }
 
     #[test]
-    fn test_clip_polygon_method() {
-        let mut canvas = Canvas::new(100, 100);
+    fn test_huge_offscreen_line_no_hang() {
+        let mut picture = Picture::default();
+        line(&mut picture, &[(50, 50), (1000000, 1000000)]);
+        painted(100, 100, &picture);
+    }
+
+    #[test]
+    fn a_fill_past_the_padding_is_clipped_to_one_ring() {
+        let mut picture = Picture::default();
         // Polygon that extends beyond viewport + padding
         let ring = vec![(-200, -200), (200, -200), (200, 200), (-200, 200)];
-        let clipped = canvas.clip_polygon(&[ring]);
-        assert_eq!(clipped.len(), 1);
-        assert!(clipped[0].len() >= 3);
+        clipped_fills(&mut picture, &[ring], 100, 100);
+        assert_eq!(picture.rings.len(), 1);
+        assert!(picture.rings[0].len() >= 3);
     }
 
     #[test]
     fn test_large_polygon_no_hang() {
-        let mut canvas = Canvas::new(200, 200);
         // 10000-vertex polygon far off-screen — previously caused earcut hang
         let ring: Vec<(i32, i32)> = (0..10000)
             .map(|i| {
@@ -428,35 +467,33 @@ mod tests {
             })
             .collect();
         // Clip first, then polygon — should be fast
-        let clipped = canvas.clip_polygon(&[ring]);
-        for r in &clipped {
-            canvas.polygon(std::slice::from_ref(r), Indexed(7));
-        }
-        // Should complete without hanging
+        let mut picture = Picture::default();
+        clipped_fills(&mut picture, &[ring], 200, 200);
+        painted(200, 200, &picture);
     }
 
     // ── Degenerate polygon tests ─────────────────────────────────────────
 
     #[test]
     fn test_polygon_collinear_no_hang() {
-        let mut canvas = Canvas::new(100, 100);
-        let ring = vec![(10, 10), (50, 10), (90, 10)];
-        canvas.polygon(&[ring], Indexed(7));
+        let mut picture = Picture::default();
+        fill(&mut picture, &[vec![(10, 10), (50, 10), (90, 10)]]);
+        painted(100, 100, &picture);
     }
 
     #[test]
     fn test_polygon_degenerate_outer_with_holes_skipped() {
-        let mut canvas = Canvas::new(100, 100);
         // Outer ring with only 3 vertices + a hole — degenerate
         let outer = vec![(10, 10), (50, 10), (30, 30)];
         let hole = vec![(20, 15), (30, 15), (25, 20)];
         // Should not hang (outer_len < 4 with holes → skip)
-        canvas.polygon(&[outer, hole], Indexed(7));
+        let mut picture = Picture::default();
+        fill(&mut picture, &[outer, hole]);
+        assert!(!has_braille(&painted(100, 100, &picture)));
     }
 
     #[test]
     fn test_polygon_many_holes_no_hang() {
-        let mut canvas = Canvas::new(200, 200);
         // Outer ring + 20 tiny holes
         let outer = vec![(0, 0), (100, 0), (100, 100), (0, 100)];
         let mut rings = vec![outer];
@@ -465,10 +502,8 @@ mod tests {
             let y = (i / 5) * 15 + 10;
             rings.push(vec![(x, y), (x + 5, y), (x + 5, y + 5), (x, y + 5)]);
         }
-        let clipped = canvas.clip_polygon(&rings);
-        for r in &clipped {
-            canvas.polygon(std::slice::from_ref(r), Indexed(7));
-        }
-        // Should complete without hanging
+        let mut picture = Picture::default();
+        clipped_fills(&mut picture, &rings, 200, 200);
+        painted(200, 200, &picture);
     }
 }

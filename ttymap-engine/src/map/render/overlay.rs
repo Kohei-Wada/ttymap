@@ -149,7 +149,8 @@ pub fn split_antimeridian(coords: &[LonLat]) -> Vec<Vec<LonLat>> {
     result
 }
 
-/// Project a polyline into canvas-subpixel space with continuity:
+/// Project a polyline into canvas-subpixel space with continuity,
+/// appending the points to `out`:
 /// the first coord uses the centre-aware shortest-modular projection
 /// from [`ll_to_subpixel`]; each subsequent coord is projected
 /// relative to the previous coord's subpixel x, picking the
@@ -165,15 +166,16 @@ pub fn split_antimeridian(coords: &[LonLat]) -> Vec<Vec<LonLat>> {
 /// behaved `|dlon| ≤ 180` segments going in. A `turn` turns the points
 /// about the canvas center.
 pub fn project_polyline_continuous(
+    out: &mut Vec<(i32, i32)>,
     coords: &[LonLat],
     center: LonLat,
     zoom: f64,
     canvas_w: usize,
     canvas_h: usize,
     turn: Option<&ScreenTurn>,
-) -> Vec<(i32, i32)> {
+) {
     if coords.is_empty() {
-        return Vec::new();
+        return;
     }
     let z = base_zoom(zoom);
     let tile_size = tile_size_at_zoom(zoom);
@@ -183,7 +185,7 @@ pub fn project_polyline_continuous(
     let canvas_w_half = canvas_w as f64 / 2.0;
     let canvas_h_half = canvas_h as f64 / 2.0;
 
-    let mut out = Vec::with_capacity(coords.len());
+    out.reserve(coords.len());
     let at = |x: f64, y: f64| {
         let (x, y) = ScreenTurn::apply_or_keep(turn, x, y);
         (x as i32, y as i32)
@@ -215,8 +217,6 @@ pub fn project_polyline_continuous(
         out.push(at(canvas_w_half + adjusted, py));
         prev_dx_pixels = adjusted;
     }
-
-    out
 }
 
 #[cfg(test)]
@@ -358,7 +358,8 @@ mod tests {
                 lat: 0.0,
             }, // 20° apart on the shorter arc
         ];
-        let pts = project_polyline_continuous(coords.as_slice(), center, 2.0, 800, 200, None);
+        let mut pts = Vec::new();
+        project_polyline_continuous(&mut pts, coords.as_slice(), center, 2.0, 800, 200, None);
         assert_eq!(pts.len(), 2);
         let (x0, _) = pts[0];
         let (x1, _) = pts[1];

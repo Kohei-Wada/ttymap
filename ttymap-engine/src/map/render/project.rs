@@ -37,7 +37,6 @@ pub fn scale_ring_into(
     clip: bool,
     turn: Option<&ScreenTurn>,
 ) {
-    out.clear();
     let pad = super::VIEWPORT_PADDING;
     let min_x = -pad;
     let min_y = -pad;
