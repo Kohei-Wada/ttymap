@@ -31,15 +31,17 @@ Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lu
 
 `f` (palette: *Toggle flight*) starts a flight where the map is centred,
 500 m over the ground, heading where the camera faces, and enters 3D if
-needed; `f` again stops it, whichever plane flies. *Toggle fighter flight*
-in the palette does the same in a fighter, which turns, climbs and speeds
-up faster (see below). In flight, choosing the other plane's entry in the
-palette switches to it where the plane is, as high, on the same heading
-and as fast; choosing the one flying stops it. A plane switched in above
-its ceiling sinks to it. *Haneda approach demo* in the palette replays
-a four-minute approach into Haneda RWY 34L instead: a base leg over Tokyo
-Bay, a left turn onto a 12 km final, a 3° glide slope down to the runway,
-and the roll-out, after which it stops by itself.
+needed. While finer terrain loads in the first seconds, the plane keeps
+that height over it, until you climb or descend. `f` again stops it,
+whichever plane flies. *Toggle fighter flight* in the palette does the
+same in a fighter, which turns, climbs and speeds up faster (see below).
+In flight, choosing the other plane's entry in the palette switches to
+it where the plane is, as high, on the same heading and as fast;
+choosing the one flying stops it. A plane switched in above its ceiling
+sinks to it. *Haneda approach demo* in the palette replays a four-minute
+approach into Haneda RWY 34L instead: a base leg over Tokyo Bay, a left
+turn onto a 12 km final, a 3° glide slope down to the runway, and the
+roll-out, after which it stops by itself.
 
 While a flight runs, the map's own keys fly the plane, which always flies
 forward (they are the plane's only then, and follow your

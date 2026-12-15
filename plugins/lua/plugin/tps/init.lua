@@ -18,6 +18,9 @@ local LOOK_DOWN = 15
 -- Seconds the camera takes to swing behind the plane after a turn.
 local SWING = 0.5
 local START_AGL = 500
+-- Seconds after the start in which finer terrain, loading in, moves the
+-- plane with the ground it shows; climbing or descending ends it.
+local SETTLE = 10
 -- Below this many dots across, the plane draws in five strokes.
 local FAR_DOTS = 14
 
@@ -200,6 +203,7 @@ local function tick(map, dt)
         end
         s.ground = ground or 0
         s.plane = flight.new(s.kind.flight, s.lon, s.lat, s.ground + START_AGL, s.heading)
+        s.settle = SETTLE
     end
     if s.demo then
         s.t = s.t + dt
@@ -208,7 +212,14 @@ local function tick(map, dt)
             return
         end
     else
-        local ground = map:elevation(s.plane.lon, s.plane.lat)
+        if s.settle > 0 then
+            -- Read where the last ground was read: a change there is finer terrain, not a slope.
+            local finer = map:elevation(s.lon, s.lat)
+            if finer then s.plane.alt = s.plane.alt + finer - s.ground end
+            s.settle = s.settle - dt
+        end
+        s.lon, s.lat = s.plane.lon, s.plane.lat
+        local ground = map:elevation(s.lon, s.lat)
         if ground then s.ground = ground end
         if flight.step(s.plane, dt, s.ground) and not s.warned then
             s.warned = true
@@ -255,7 +266,9 @@ local function controls(s)
     end
     local function press(what, sign)
         return function()
-            if s.plane then flight.press(s.plane, what, sign) end
+            if not s.plane then return end
+            if what == "climb" then s.settle = 0 end
+            flight.press(s.plane, what, sign)
         end
     end
     if not s.demo then
