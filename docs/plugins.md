@@ -44,7 +44,7 @@ forward (they are the plane's only then, and follow your
 | --- | --- | --- |
 | `<` / `>`, `h` / `l`, `Left` / `Right` | turn, pan left / right | Turn left / right; each press banks 15° more, up to 45° |
 | `(` / `)` | pitch up / down | Nose up / down: climb / descend; each press 5° more, up to 20° |
-| `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 10 m/s a press, 40–250 m/s |
+| `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 40–1400 m/s (about 5000 km/h): 10 m/s a press up to 250 m/s, 50 m/s a press above |
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then chase at 60, 120, 250, 500, 1000 m |
 | `f` | | Stop |
 
