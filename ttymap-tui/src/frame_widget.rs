@@ -23,7 +23,8 @@ impl<'a> Widget for MapFrameWidget<'a> {
 
         for row in 0..draw_rows {
             for col in 0..draw_cols {
-                let cell = &frame.cells[(row * frame.cols + col) as usize];
+                let cell =
+                    &frame.cells[usize::from(row) * usize::from(frame.cols) + usize::from(col)];
                 let x = area.x + col;
                 let y = area.y + row;
                 if x < area.x + area.width && y < area.y + area.height {
@@ -86,5 +87,23 @@ mod tests {
         MapFrameWidget(&frame).render(area, &mut buf);
         assert_eq!(buf[(0, 0)].symbol(), "A");
         assert_eq!(buf[(1, 0)].symbol(), "B");
+    }
+
+    #[test]
+    fn a_frame_of_more_than_65536_cells_draws_its_last_rows() {
+        let (cols, rows) = (500, 140);
+        let cells = (0..usize::from(cols) * usize::from(rows))
+            .map(|i| MapCell {
+                ch: if i < 70_000 - 500 { 'A' } else { 'B' },
+                fg: Indexed(1),
+                bg: Indexed(0),
+            })
+            .collect();
+        let area = Rect::new(0, 0, cols, rows);
+        let mut buf = Buffer::empty(area);
+        MapFrameWidget(&MapFrame::new(cells, cols, rows)).render(area, &mut buf);
+        assert_eq!(buf[(0, 138)].symbol(), "A");
+        assert_eq!(buf[(0, 139)].symbol(), "B");
+        assert_eq!(buf[(499, 139)].symbol(), "B");
     }
 }
