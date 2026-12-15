@@ -45,7 +45,7 @@ local function drain(_map)
             state.pending = false
             state.job = nil
         else
-            state.candidates = nominatim.parse(payload)
+            state.candidates = nominatim.parse(payload, state.last_query)
             if #state.candidates == 0 and state.last_query ~= "" then
                 ttymap.notify(string.format(
                     "No results for \"%s\"", state.last_query
