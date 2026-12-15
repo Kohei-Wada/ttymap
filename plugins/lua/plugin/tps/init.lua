@@ -3,11 +3,11 @@
 --
 -- `f` (or "Toggle flight" in the palette) starts a flight where the map
 -- is centred, 500 m over the ground, in 3D; "Toggle fighter flight" does
--- the same in a fighter. "Haneda approach demo"
--- replays an approach into Haneda RWY 34L instead. While one runs, the
--- map's own keys fly the plane (see `controls`) and `f` stops it. Keys
--- the flight does not take, such as `0`, `n` or `3`, move the map, which
--- hands the camera back and stops the flight.
+-- the same in a fighter, and either switches the plane in flight. "Haneda
+-- approach demo" replays an approach into Haneda RWY 34L instead. While
+-- one runs, the map's own keys fly the plane (see `controls`) and `f`
+-- stops it. Keys the flight does not take, such as `0`, `n` or `3`, move
+-- the map, which hands the camera back and stops the flight.
 
 local flight = require("plugin.tps.flight")
 local models = require("plugin.tps.models")
@@ -21,24 +21,37 @@ local START_AGL = 500
 -- Below this many dots across, the plane draws in five strokes.
 local FAR_DOTS = 14
 
+-- Cells the chase camera keeps between the plane and the map's edges.
+local MARGIN = 3
+-- The 3D camera puts the point it circles this far down the map.
+local PIVOT_ROW = 0.75
+
+local function corners(segments)
+    local pts = {}
+    for _, s in ipairs(segments) do
+        pts[#pts + 1] = { s[1], s[2], s[3] }
+        pts[#pts + 1] = { s[4], s[5], s[6] }
+    end
+    return pts
+end
+
 -- Each plane's flight model, drawings, and camera: the metres from the
 -- camera to the plane, stepped by the zoom keys (zooming in past the
--- nearest enters the cockpit), where the eye sits in the cockpit,
--- metres ahead of and above the origin, and how far behind the origin the
--- tail ends: the chase camera aims as low as the tail in a climb, which
--- keeps it on screen when the camera is close.
+-- nearest enters the cockpit; the second is where it starts), and where
+-- the eye sits in the cockpit, metres ahead of and above the origin.
 local PLANES = {
     airliner = {
         flight = flight.AIRLINER, span = models.SPAN.airliner,
         near = models.airliner(), far = models.airliner_far(),
-        chase = { 60, 120, 250, 500, 1000 }, nose = { 19, 2 }, tail = 0,
+        chase = { 60, 120, 250, 500, 1000 }, nose = { 19, 2 },
     },
     fighter = {
         flight = flight.FIGHTER, span = models.SPAN.fighter,
         near = models.fighter(), far = models.fighter_far(),
-        chase = { 30, 60, 120, 250, 500, 1000 }, nose = { 8, 1.5 }, tail = 9,
+        chase = { 30, 60, 120, 250, 500 }, nose = { 8, 1.5 },
     },
 }
+for _, plane in pairs(PLANES) do plane.corners = corners(plane.near) end
 
 local state = nil
 local keys = {}
@@ -114,16 +127,48 @@ local function cockpit(s, p)
     })
 end
 
-local function chase(s, p, dt)
+-- Metres above the plane's origin for the chase camera to aim at, nearest
+-- 0 that keeps the turned plane `MARGIN` cells inside the map's top and
+-- bottom (half way between when it cannot), `dist` m from the camera.
+local function aim(map, s, p, dist)
+    local eye = map:eye()
+    if not eye then return 0 end
+    local f = map:area_width() / math.tan(math.rad(eye.fov / 2))
+    local rows = 4 * map:area_height()
+    local below = rows * (1 - PIVOT_ROW) - 4 * MARGIN
+    local above = rows * PIVOT_ROW - 4 * MARGIN
+    local sl, cl = math.sin(math.rad(LOOK_DOWN)), math.cos(math.rad(LOOK_DOWN))
+    local sr, cr = math.sin(math.rad(p.roll)), math.cos(math.rad(p.roll))
+    local sp, cp = math.sin(math.rad(p.pitch)), math.cos(math.rad(p.pitch))
+    local d = math.rad(p.heading - s.cam_heading)
+    local sd, cd = math.sin(d), math.cos(d)
+    local lo, hi = -math.huge, math.huge
+    for _, c in ipairs(s.kind.corners) do
+        local x = c[1] * cr + c[3] * sr
+        local z = -c[1] * sr + c[3] * cr
+        local y = c[2] * cp - z * sp
+        z = c[2] * sp + z * cp
+        y = -x * sd + y * cd
+        -- The heights over the aim at which this point meets the bottom and top edges.
+        local bottom = (-below * (dist + y * cl) - y * sl * f) / (cl * f - below * sl)
+        local top = (above * (dist + y * cl) - y * sl * f) / (cl * f + above * sl)
+        lo, hi = math.max(lo, z - top), math.min(hi, z - bottom)
+    end
+    if lo > hi then return (lo + hi) / 2 end
+    return math.max(lo, math.min(0, hi))
+end
+
+local function chase(s, map, p, dt)
     if s.cockpit then return cockpit(s, p) end
     if not s.cam_heading then s.cam_heading = p.heading end
     local k = 1 - math.exp(-math.min(dt, 0.2) / SWING)
     local d = (p.heading - s.cam_heading + 180) % 360 - 180
     s.cam_heading = (s.cam_heading + d * k) % 360
+    local dist = s.kind.chase[s.chase]
     s.follower:set({
-        lon = p.lon, lat = p.lat, alt = p.alt - s.kind.tail * math.sin(math.rad(math.max(p.pitch, 0))),
+        lon = p.lon, lat = p.lat, alt = p.alt + aim(map, s, p, dist),
         heading = s.cam_heading, pitch = 90 - LOOK_DOWN,
-        distance = s.kind.chase[s.chase],
+        distance = dist,
         mode = "3d",
     })
 end
@@ -174,7 +219,7 @@ local function tick(map, dt)
     end
     local p = pose(s)
     place(s, map, p)
-    chase(s, p, dt)
+    chase(s, map, p, dt)
     hud(s, map, p, not s.demo and s.ground or nil)
 end
 
@@ -246,20 +291,45 @@ local function start(kind, demo)
     end
 end
 
-ttymap.register_palette_command({
+-- Fly on as `kind` from where the plane is.
+local function switch(kind)
+    local s = state
+    s.kind = PLANES[kind]
+    s.chase = 2
+    if s.plane then flight.switch(s.plane, s.kind.flight) end
+    if s.model then s.model:remove(); s.model = nil end
+    ttymap.notify("Flight: " .. kind)
+end
+
+-- The palette: stop the plane named `kind` if it flies, switch to it if
+-- the other one flies, or start it.
+local function choose(kind)
+    if state and not state.demo and state.kind ~= PLANES[kind] then
+        switch(kind)
+    elseif state then
+        stop()
+    else
+        start(kind)
+    end
+end
+
+ttymap.register_keybind({
     id = "tps",
-    label = "Toggle flight",
     key = "f",
+    label = "Toggle flight",
     invoke = function()
         if state then stop() else start("airliner") end
     end,
 })
 
 ttymap.register_palette_command({
+    label = "Toggle flight",
+    invoke = function() choose("airliner") end,
+})
+
+ttymap.register_palette_command({
     label = "Toggle fighter flight",
-    invoke = function()
-        if state then stop() else start("fighter") end
-    end,
+    invoke = function() choose("fighter") end,
 })
 
 ttymap.register_palette_command({

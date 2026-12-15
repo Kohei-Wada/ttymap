@@ -202,6 +202,43 @@ fn the_fighter_climbs_steeper_and_its_speed_follows_sooner() {
 }
 
 #[test]
+fn each_plane_climbs_to_its_own_ceiling() {
+    run(r#"
+        for plane, top in pairs({ [flight.AIRLINER] = 12000, [flight.FIGHTER] = 15000 }) do
+            assert(plane.ceiling == top)
+            local p = flight.new(plane, 0, 0, top - 2000, 0, flight.MAX_SPEED)
+            for _ = 1, 60 do
+                flight.press(p, "climb", 1)
+                fly(p, 0.5)
+            end
+            near(p.alt, top)
+        end
+        "#);
+}
+
+#[test]
+fn a_switch_keeps_where_it_flies_and_eases_into_the_new_limits() {
+    run(r#"
+        local p = flight.new(flight.FIGHTER, 138.7, 35.3, 14000, 90, 600)
+        for _ = 1, 3 do flight.press(p, "turn", 1) end
+        fly(p, 0.5)
+        local lon, lat, alt, heading, bank = p.lon, p.lat, p.alt, p.heading, p.bank
+        flight.switch(p, flight.AIRLINER)
+        assert(p.lon == lon and p.lat == lat and p.alt == alt and p.heading == heading)
+        assert(p.speed == 600 and p.target_speed == 600 and p.bank == bank)
+        assert(p.bank_in == flight.AIRLINER.max_bank)
+        local last = p.alt
+        for _ = 1, 600 do
+            fly(p, 0.1)
+            assert(p.alt <= last and last - p.alt < 0.1 * 600, "sinks smoothly: " .. last .. " -> " .. p.alt)
+            last = p.alt
+        end
+        near(p.alt, flight.AIRLINER.ceiling)
+        assert(p.bank <= flight.AIRLINER.max_bank + 1e-6)
+        "#);
+}
+
+#[test]
 fn the_approach_turns_onto_the_final_and_stops_on_the_runway() {
     run(r#"
         local start = approach.at(0)
@@ -255,7 +292,7 @@ commands = {}
 ttymap.register_palette_command = function(spec) commands[spec.label] = spec.invoke end
 ttymap.notify = function() end
 cam = { lon = 138.73, lat = 35.36, zoom = 12, heading = 0, pitch = 0, mode = "3d" }
-local view = {
+view = {
     camera = function() return cam end,
     elevation = function() return 1000 end,
     eye = function() return nil end,
@@ -273,7 +310,7 @@ ttymap.map = {
     end,
     add_model = function(_, spec)
         model = spec
-        return { set = function() end, remove = function() end }
+        return { set = function(_, t) for k, v in pairs(t) do spec[k] = v end end, remove = function() end }
     end,
     set_camera = function() end,
 }
@@ -284,6 +321,12 @@ ttymap.api.frame.on_tick = function(fn)
 end
 function tick() if on_tick then on_tick(view, 0.1) end end
 function press(key) bound[key].invoke() end
+-- Keys bound besides `f`, which is bound while nothing flies too.
+function flight_keys()
+    local n = 0
+    for k in pairs(bound) do if k ~= "f" then n = n + 1 end end
+    return n
+end
 require "plugin.tps"
 "##;
 
@@ -315,7 +358,7 @@ fn run_plugin(body: &str) {
 fn the_map_keys_fly_the_plane_only_while_it_flies() {
     run_plugin(
         r#"
-        assert(next(bound) == nil)
+        assert(flight_keys() == 0 and bound.f.id == "tps")
         commands["Toggle flight"]()
         tick()
         local want = {
@@ -335,7 +378,7 @@ fn the_map_keys_fly_the_plane_only_while_it_flies() {
         local turned = (cam.heading - heading + 180) % 360 - 180
         assert(turned > 1, "> turns right: " .. turned)
         commands["Toggle flight"]()
-        assert(next(bound) == nil)
+        assert(flight_keys() == 0 and bound.f)
         "#,
     );
 }
@@ -391,20 +434,85 @@ fn the_demo_takes_only_the_camera_keys() {
 }
 
 #[test]
-fn the_palette_flies_a_fighter_and_f_still_flies_the_airliner() {
+fn f_flies_the_airliner_and_stops_whatever_flies() {
     run_plugin(
         r#"
+        press("f")
+        tick()
+        assert(cam.distance == 120, cam.distance)
+        press("f")
+        assert(flight_keys() == 0)
         commands["Toggle fighter flight"]()
         tick()
         assert(cam.distance == 60, cam.distance)
-        local fighter = model.segments
-        press("k"); tick()
-        commands["Toggle fighter flight"]()
-        assert(next(bound) == nil)
+        press("f")
+        assert(flight_keys() == 0)
+        "#,
+    );
+}
+
+#[test]
+fn the_palette_switches_the_plane_in_flight_and_stops_the_one_flying() {
+    run_plugin(
+        r#"
         commands["Toggle flight"]()
         tick()
-        assert(cam.distance == 120, cam.distance)
-        assert(model.segments ~= fighter)
+        local airliner = model.segments
+        for _ = 1, 10 do press("k") end
+        press(">")
+        for _ = 1, 20 do tick() end
+        local before = { cam.lon, cam.lat, cam.alt, cam.heading }
+        commands["Toggle fighter flight"]()
+        assert(flight_keys() > 0, "still flying")
+        tick()
+        assert(model.segments ~= airliner)
+        assert(cam.distance == 60, cam.distance)
+        near(cam.lon, before[1], 1e-3)
+        near(cam.lat, before[2], 1e-3)
+        near(cam.alt, before[3], 50)
+        near(cam.heading, before[4], 10)
+        commands["Toggle flight"]()
+        assert(flight_keys() > 0, "still flying")
+        tick()
+        assert(model.segments == airliner and cam.distance == 120)
+        commands["Toggle flight"]()
+        assert(flight_keys() == 0)
+        "#,
+    );
+}
+
+#[test]
+fn the_fighter_camera_goes_no_farther_than_500_m() {
+    run_plugin(
+        r#"
+        commands["Toggle fighter flight"]()
+        for _ = 1, 10 do press("z") end
+        tick()
+        assert(cam.distance == 500, cam.distance)
+        "#,
+    );
+}
+
+#[test]
+fn the_chase_camera_aims_lower_to_keep_a_banked_plane_on_screen() {
+    run_plugin(
+        r#"
+        view.eye = function() return { fov = 45 } end
+        view.area_height = function() return 50 end
+        commands["Toggle fighter flight"]()
+        for _ = 1, 20 do tick() end
+        near(cam.alt, model.alt)
+        local drop, most = 0, 0
+        for _ = 1, 20 do
+            press(">")
+            tick()
+            local now = model.alt - cam.alt
+            assert(math.abs(now - drop) < 1, "no jump: " .. drop .. " -> " .. now)
+            drop, most = now, math.max(most, now)
+        end
+        assert(most > 1, most)
+        for _ = 1, 60 do tick() end
+        near(cam.alt, model.alt, 0.1)
         "#,
     );
 }
