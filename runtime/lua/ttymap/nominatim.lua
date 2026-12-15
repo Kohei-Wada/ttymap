@@ -9,7 +9,7 @@ local M = {}
 
 local BASE_URL = "https://nominatim.openstreetmap.org"
 local LIMIT = 10
--- A narrower box ranks a station below its ward office (#567).
+-- #567: a 0.06° box ranks 新宿駅 below its ward office; 3° around London gives Hefei.
 local MIN_SPAN = 1.4
 local WORLD_SPAN = 180
 
