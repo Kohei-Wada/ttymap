@@ -104,6 +104,33 @@ fn the_throttle_moves_the_speed_within_its_range() {
 }
 
 #[test]
+fn the_throttle_steps_coarser_above_cruise() {
+    run(r#"
+        local p = flight.new(0, 0, 1000, 0, 240)
+        local seen = {}
+        for _ = 1, 3 do
+            flight.press(p, "throttle", 1)
+            seen[#seen + 1] = p.target_speed
+        end
+        for _ = 1, 3 do
+            flight.press(p, "throttle", -1)
+            seen[#seen + 1] = p.target_speed
+        end
+        assert(table.concat(seen, " ") == "250 300 350 300 250 240", table.concat(seen, " "))
+        "#);
+}
+
+#[test]
+fn it_climbs_faster_the_faster_it_flies() {
+    run(r#"
+        local p = flight.new(138.7, 35.3, 1000, 0, flight.MAX_SPEED)
+        for _ = 1, 10 do flight.press(p, "climb", 1) end
+        fly(p, 1)
+        assert(p.alt > 1300, p.alt)
+        "#);
+}
+
+#[test]
 fn the_ground_pushes_it_up_and_it_pulls_up() {
     run(r#"
         local p = flight.new(138.7, 35.3, 950, 0, 100)

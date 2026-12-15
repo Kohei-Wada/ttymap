@@ -5,7 +5,9 @@
 
 local M = {}
 
-M.MIN_SPEED, M.MAX_SPEED, M.SPEED_STEP = 40, 250, 10
+M.MIN_SPEED, M.MAX_SPEED = 40, 1400
+-- Throttle steps: SPEED_STEP a press up to CRUISE, FAST_STEP above it.
+M.SPEED_STEP, M.CRUISE, M.FAST_STEP = 10, 250, 50
 M.MAX_BANK, M.BANK_STEP = 45, 15
 M.MAX_PITCH, M.PITCH_STEP = 20, 5
 -- Degrees a second the plane turns at full bank.
@@ -43,7 +45,9 @@ function M.press(p, what, sign)
         p.pitch_in = clamp(p.pitch_in + sign * M.PITCH_STEP, -M.MAX_PITCH, M.MAX_PITCH)
         p.pitch_age = 0
     elseif what == "throttle" then
-        p.target_speed = clamp(p.target_speed + sign * M.SPEED_STEP, M.MIN_SPEED, M.MAX_SPEED)
+        local fast = sign > 0 and p.target_speed >= M.CRUISE or sign < 0 and p.target_speed > M.CRUISE
+        local step = fast and M.FAST_STEP or M.SPEED_STEP
+        p.target_speed = clamp(p.target_speed + sign * step, M.MIN_SPEED, M.MAX_SPEED)
     end
 end
 
