@@ -302,8 +302,14 @@ fn the_world_search_lists_photon_first_then_nominatim_and_survives_photon_failin
         assert(table.concat(names, "|") == "新宿駅, 東京都, 日本|新宿駅西南口地区開発事業 南街区, 東京都, 日本|合肥市, 安徽省, 中国|新余市, 江西省, 中国",
             table.concat(names, "|"))
         answers[PHOTON] = { nil, "timed out" }
-        local found, err = ps.start("新宿駅"):try_take()
+        local job = ps.start("新宿駅")
+        local found, err = job:try_take()
         assert(err == nil and #found == 2 and found[1].name == "合肥市, 安徽省, 中国")
+        assert(job:try_take() == nil, "a job answers once")
+        answers[NOMINATIM] = { eiffel_world }
+        job = ps.start("Eiffel Tower")
+        assert(#job:try_take() == 1 and job:try_take() == nil, "a job answers once")
+        answers[NOMINATIM] = { shinjuku_eki_world }
         answers[NOMINATIM] = { "<html>" }
         found, err = ps.start("新宿駅"):try_take()
         assert(found == nil and err == "Nominatim response unparseable", tostring(err))

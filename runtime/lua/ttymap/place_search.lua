@@ -47,12 +47,17 @@ end
 
 --- Start a search for `query`, ranked toward `view` (a camera table,
 --- optional). The job's `try_take()` returns the candidates once both
---- answers it needs are in, or nil and an error.
+--- answers it needs are in, or nil and an error; after that, nil.
 function M.start(query, view)
     local job = ttymap.http:fetch(nominatim.url(query, view))
-    local found, photon
+    local found, photon, done
+    local function deliver(out)
+        done = true
+        return out
+    end
     return {
         try_take = function()
+            if done then return nil end
             if not found then
                 local body, err = job:try_take()
                 if err then return nil, "Nominatim fetch failed (" .. err .. ")" end
@@ -61,15 +66,15 @@ function M.start(query, view)
                 if not payload then return nil, "Nominatim response unparseable" end
                 local fits
                 found, fits = nominatim.parse(payload, query)
-                if fits then return found end
+                if fits then return deliver(found) end
                 photon = ttymap.http:fetch(M.photon_url(query))
             end
             local body, err = photon:try_take()
-            if err then return found end
+            if err then return deliver(found) end
             if not body then return nil end
             local out = M.parse_photon(ttymap.json:parse(body), query)
             for _, c in ipairs(found) do out[#out + 1] = c end
-            return out
+            return deliver(out)
         end,
     }
 end
