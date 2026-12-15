@@ -1189,3 +1189,67 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         .map(|(x, y)| ((x / 2.0) as usize, (y / 4.0) as usize));
     assert_eq!(seen, mark(&b));
 }
+
+/// A frame of bare ground rising `rise` per metre toward the south-east,
+/// lit from the north-west, from a camera 120 m behind a point 15 m over
+/// it, looking 15 degrees down toward the south-east.
+fn up_a_lit_slope(rise: f32) -> MapFrame {
+    let (width, height) = (COLS * 2, ROWS * 4);
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
+    let vp = Viewport {
+        center: BARE.center,
+        zoom: crate::map::camera::zoom_for_distance(BARE.center.lat, 120.0, width, 15.0),
+        width,
+        height,
+        heading: 0.0,
+        view3d: None,
+    };
+    let tile_m = super::camera::tile_meters(&vp, 14) as f32;
+    let ground = move |x: f64, y: f64| {
+        let toward = ((x - c.x) + (y - c.y)) as f32 * std::f32::consts::FRAC_1_SQRT_2;
+        2500.0 + rise * toward * tile_m
+    };
+    let view = View3d {
+        heading: 135.0,
+        pitch: 15.0,
+        alt: Some(2515.0),
+    };
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
+    let mut grids = |key: &TileKey| {
+        let s = (14.0 - f64::from(key.z)).exp2();
+        let (x, y) = (f64::from(key.x) * s, f64::from(key.y) * s);
+        Some(Grid::from_fn(|[u, v]| {
+            ground(x + f64::from(u) * s, y + f64::from(v) * s)
+        }))
+    };
+    View3dRenderer::new().draw(
+        &vp,
+        view,
+        &renderer,
+        &Overlays::default(),
+        &Default::default(),
+        |_, _, _| {},
+        Some(&mut grids as super::GridSource<'_>),
+    )
+}
+
+#[test]
+fn a_lit_slope_rising_ahead_of_a_low_camera_is_not_blank() {
+    // Flying low up the north slope of Mt. Fuji the screen went black:
+    // the slope filled it, lit, so it got no dots.
+    let f = up_a_lit_slope(0.45);
+    for r in 0..ROWS {
+        assert!(
+            drawn(&f, r..r + 1) > COLS / 4,
+            "row {r}: {}",
+            drawn(&f, r..r + 1)
+        );
+    }
+}
+
+#[test]
+fn a_gentle_lit_slope_stays_blank_close_by() {
+    let f = up_a_lit_slope(0.2);
+    assert_eq!(drawn(&f, ROWS / 2..ROWS), 0);
+}
