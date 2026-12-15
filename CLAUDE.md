@@ -135,7 +135,7 @@ ttymap-engine/                (ratatui-free; produces MapFrame)
                               camera.rs eases the 3D camera, flight.rs flies
                               it (state.rs says who drives), render/view3d/
                               is the 3D renderer (see docs/3d-view.md)
-    shared/http/              User-Agent-tagged reqwest wrapper
+    shared/http/              User-Agent-tagged ureq wrapper + env proxy rules
     theme/                    palette data (ColorPalette + DARK/BRIGHT + ThemeId
                               + ColorOverrides)
   proto/vector_tile.proto
@@ -284,7 +284,7 @@ Key modules:
 - **`ttymap-engine/src/geo.rs`**: Foundation: Web Mercator projection math — lon/lat ↔ tile coordinates, distance calculations.
 - **`ttymap-engine/src/map/render/label.rs`**: Collision-free label placement buffer.
 - **`ttymap-lua/src/`**: Lua plugin runtime (mlua + Lua 5.4 vendored). **"Plugin" is purely a Lua-side concept** — a `.lua` file's worth of `register_palette_command` / `register_keybind` / `on_event` / `on_tick` calls; the Rust host has no notion of plugin identity and loads no plugin by name (it only reads `lua/plugin/<name>` out of chunk names to charge Lua time to a plugin, `plugin_stats.rs`). Shipped plugins live in `runtime/lua/plugin/`, fetched ones in `plugins/lua/plugin/` (loaded by `ttymap.pack`). One shared Lua VM: `build_subsystem(defaults, startup)` in `lib.rs` installs `ttymap.opt` / `ttymap.keymap` and the API, then runs only the bundled `runtime/init.lua`, which requires each shipped plugin, loads the user's init.lua through the `ttymap.user_config` lib and the fetched plugins through `ttymap.pack` — Rust knows neither the `lua/plugin/` convention nor the user-config path. `api/` is the `ttymap` global (file ↔ namespace 1:1; `register.rs` for `register_*` / `on_event`, `imperative.rs` for `ttymap.api.*`); `bridge/` adapts Lua specs to `Component` / `PaletteProvider`; `vm.rs` resolves `require` over the runtime layers; `registrar.rs` is the live `LuaRegistry` that `BaseLayer` and the palette read; `tick.rs` runs `on_tick`; `map_api.rs` is the per-frame draw surface; `host.rs` / `handle.rs` hold host-side state and what the App calls. Every `register_*` / `on_event` / `on_tick` / `window.open` / `palette.open` returns a handle whose `:remove()` (`:close()`) drops it. The full surface — namespaces, camera, keys, events, runtime path, config chain, bundled libs — is in **[docs/lua-architecture.md](docs/lua-architecture.md)**; read that before changing the Lua API.
-- **`ttymap-engine/src/shared/http/`**: User-Agent-tagged `reqwest` wrapper. The engine's tile fetcher (`map/tile/fetch/http.rs`) consumes it directly; the Lua `ttymap.http` bridge (`ttymap-lua/src/api/http.rs`) re-borrows it from `ttymap_engine::shared::http` so there's a single source of truth.
+- **`ttymap-engine/src/shared/http/`**: User-Agent-tagged `ureq` wrapper (`proxy.rs` picks the proxy per URL from the environment, as `docs/usage.md` documents). The engine's tile fetcher (`map/tile/fetch/http.rs`) consumes it directly; the Lua `ttymap.http` bridge (`ttymap-lua/src/api/http.rs`) re-borrows it from `ttymap_engine::shared::http` so there's a single source of truth.
 
 ## Rust Edition
 

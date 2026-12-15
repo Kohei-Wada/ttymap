@@ -147,7 +147,6 @@ fn cached(path: &Path) -> Option<Tiles> {
 
 fn fetch(file: Option<PathBuf>) -> Result<Tiles, String> {
     let bytes = HttpClient::with_timeout("maritime", Duration::from_secs(30))
-        .map_err(|e| e.to_string())?
         .get_bytes(URL)
         .map_err(|e| format!("{URL}: {e}"))?;
     if !verified(&bytes) {

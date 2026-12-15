@@ -97,9 +97,9 @@ impl DemCache {
         dir: Option<PathBuf>,
         budget: Option<Arc<DiskBudget>>,
         wake: cb::Sender<()>,
-    ) -> Result<Self, crate::EngineError> {
-        let http = HttpClient::with_timeout("dem", Duration::from_secs(10))?;
-        Ok(Self::with_fetcher(DemFetcher { http, dir, budget }, wake))
+    ) -> Self {
+        let http = HttpClient::with_timeout("dem", Duration::from_secs(10));
+        Self::with_fetcher(DemFetcher { http, dir, budget }, wake)
     }
 
     fn with_fetcher(fetcher: impl TileFetcher + 'static, wake: cb::Sender<()>) -> Self {

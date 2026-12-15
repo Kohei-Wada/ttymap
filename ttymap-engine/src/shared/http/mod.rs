@@ -5,6 +5,7 @@
 //! domain (nominatim, wiki, tile, …) constructs its own instance with
 //! a `tag` used as the log prefix, then calls `get_json` / `get_bytes`.
 
+mod proxy;
 pub mod url;
 
 use std::fmt;
@@ -12,6 +13,12 @@ use std::time::Duration;
 
 use log::debug;
 use serde::de::DeserializeOwned;
+use ureq::config::RedirectAuthHeaders;
+use ureq::http::Response;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::{Agent, Body};
+
+use proxy::Proxies;
 
 const USER_AGENT: &str = concat!(
     "ttymap/",
@@ -25,7 +32,7 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 /// to decide retry / negative-cache / surface-to-UI policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FetchError {
-    /// reqwest IO-level: timeout, DNS, connection refused, mid-body disconnect.
+    /// IO-level: timeout, DNS, connection refused, mid-body disconnect.
     /// Usually transient — worth retrying with backoff.
     Network(String),
     /// Non-2xx HTTP status. May be permanent (404) or transient (503).
@@ -49,37 +56,59 @@ impl std::error::Error for FetchError {}
 
 #[derive(Clone)]
 pub struct HttpClient {
-    inner: reqwest::blocking::Client,
+    agent: Agent,
+    proxies: Proxies,
     tag: &'static str,
 }
 
 impl HttpClient {
-    pub fn new(tag: &'static str) -> Result<Self, crate::EngineError> {
+    pub fn new(tag: &'static str) -> Self {
         Self::with_timeout(tag, DEFAULT_TIMEOUT)
     }
 
-    pub fn with_timeout(tag: &'static str, timeout: Duration) -> Result<Self, crate::EngineError> {
-        let inner = builder()
-            .timeout(timeout)
+    /// `timeout` bounds connecting, waiting for the response head and
+    /// reading the body, each on its own, and the whole request at
+    /// twice that.
+    pub fn with_timeout(tag: &'static str, timeout: Duration) -> Self {
+        let tls = TlsConfig::builder()
+            .provider(TlsProvider::NativeTls)
+            .root_certs(RootCerts::PlatformVerifier)
+            .build();
+        let agent = Agent::config_builder()
+            .user_agent(USER_AGENT)
+            .http_status_as_error(false)
+            .tls_config(tls)
+            .proxy(None)
+            .redirect_auth_headers(RedirectAuthHeaders::SameHost)
+            .timeout_global(Some(timeout * 2))
+            .timeout_connect(Some(timeout))
+            .timeout_recv_response(Some(timeout))
+            .timeout_recv_body(Some(timeout))
+            // HTTP/1.1 only, so each tile fetch worker holds its own
+            // connection; keep one idle per worker between bursts.
+            .max_idle_connections(32)
+            .max_idle_connections_per_host(8)
+            .max_idle_age(Duration::from_secs(90))
             .build()
-            .map_err(crate::EngineError::HttpInit)?;
-        Ok(Self { inner, tag })
+            .new_agent();
+        Self {
+            agent,
+            proxies: Proxies::from_env(),
+            tag,
+        }
     }
 
     /// GET + deserialize as JSON. Low-level `debug!` is emitted per
     /// failure so offline debugging has URL + tag context; callers
     /// get a classified [`FetchError`] for policy decisions.
     pub fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T, FetchError> {
-        let response = self.inner.get(url).send().map_err(|e| {
-            debug!("{}: {}: request error: {}", self.tag, url, e);
-            FetchError::Network(e.to_string())
+        let response = self.check(url, self.get(url).call())?;
+        // A broken body is `Parse` here, as it was with reqwest's `json()`.
+        let body = read_body(response).map_err(|e| {
+            debug!("{}: {}: parse error: {}", self.tag, url, e);
+            FetchError::Parse(e.to_string())
         })?;
-        if !response.status().is_success() {
-            let status = response.status();
-            debug!("{}: {}: status {}", self.tag, url, status);
-            return Err(FetchError::Http(status.as_u16()));
-        }
-        response.json().map_err(|e| {
+        serde_json::from_slice(&body).map_err(|e| {
             debug!("{}: {}: parse error: {}", self.tag, url, e);
             FetchError::Parse(e.to_string())
         })
@@ -88,19 +117,8 @@ impl HttpClient {
     /// GET + raw bytes. Body-streaming failures are reported as
     /// [`FetchError::Network`] (mid-stream disconnects are networky).
     pub fn get_bytes(&self, url: &str) -> Result<Vec<u8>, FetchError> {
-        let response = self.inner.get(url).send().map_err(|e| {
-            debug!("{}: {}: request error: {}", self.tag, url, e);
-            FetchError::Network(e.to_string())
-        })?;
-        if !response.status().is_success() {
-            let status = response.status();
-            debug!("{}: {}: status {}", self.tag, url, status);
-            return Err(FetchError::Http(status.as_u16()));
-        }
-        response.bytes().map(|b| b.to_vec()).map_err(|e| {
-            debug!("{}: {}: body error: {}", self.tag, url, e);
-            FetchError::Network(e.to_string())
-        })
+        let response = self.check(url, self.get(url).call())?;
+        self.body(url, response)
     }
 
     /// General request → raw bytes. `method` is `"POST"` for a POST
@@ -117,18 +135,44 @@ impl HttpClient {
         headers: &[(String, String)],
         form: &[(String, String)],
     ) -> Result<Vec<u8>, FetchError> {
-        let mut req = if method.eq_ignore_ascii_case("POST") {
-            self.inner.post(url)
+        let proxy = self.proxies.for_url(url);
+        let result = if method.eq_ignore_ascii_case("POST") {
+            let mut req = self.agent.post(url).config().proxy(proxy).build();
+            for (k, v) in headers {
+                req = req.header(k, v);
+            }
+            if form.is_empty() {
+                req.send_empty()
+            } else {
+                req.send_form(form.iter().map(|(k, v)| (k, v)))
+            }
         } else {
-            self.inner.get(url)
+            let mut req = self.agent.get(url).config().proxy(proxy).build();
+            for (k, v) in headers {
+                req = req.header(k, v);
+            }
+            if form.is_empty() {
+                req.call()
+            } else {
+                req.force_send_body()
+                    .send_form(form.iter().map(|(k, v)| (k, v)))
+            }
         };
-        for (k, v) in headers {
-            req = req.header(k, v);
-        }
-        if !form.is_empty() {
-            req = req.form(form);
-        }
-        let response = req.send().map_err(|e| {
+        let response = self.check(url, result)?;
+        self.body(url, response)
+    }
+
+    fn get(&self, url: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+        let proxy = self.proxies.for_url(url);
+        self.agent.get(url).config().proxy(proxy).build()
+    }
+
+    fn check(
+        &self,
+        url: &str,
+        result: Result<Response<Body>, ureq::Error>,
+    ) -> Result<Response<Body>, FetchError> {
+        let response = result.map_err(|e| {
             debug!("{}: {}: request error: {}", self.tag, url, e);
             FetchError::Network(e.to_string())
         })?;
@@ -137,15 +181,24 @@ impl HttpClient {
             debug!("{}: {}: status {}", self.tag, url, status);
             return Err(FetchError::Http(status.as_u16()));
         }
-        response.bytes().map(|b| b.to_vec()).map_err(|e| {
+        Ok(response)
+    }
+
+    fn body(&self, url: &str, response: Response<Body>) -> Result<Vec<u8>, FetchError> {
+        read_body(response).map_err(|e| {
             debug!("{}: {}: body error: {}", self.tag, url, e);
             FetchError::Network(e.to_string())
         })
     }
 }
 
-fn builder() -> reqwest::blocking::ClientBuilder {
-    reqwest::blocking::Client::builder().user_agent(USER_AGENT)
+/// The whole body, with no size cap (ureq's default is 10 MB).
+fn read_body(mut response: Response<Body>) -> Result<Vec<u8>, ureq::Error> {
+    response
+        .body_mut()
+        .with_config()
+        .limit(u64::MAX)
+        .read_to_vec()
 }
 
 #[cfg(test)]

@@ -110,7 +110,7 @@ pub fn build(
     let tile_dir = cache_dir
         .as_ref()
         .map(|root| disk::TileDir::new(fetch::http::initial_tile_dir(root)));
-    let http = HttpFetcher::new(source, cache_dir.clone().zip(tile_dir.clone()))?;
+    let http = HttpFetcher::new(source, cache_dir.clone().zip(tile_dir.clone()));
     http.resolve_in_background();
 
     // The lane wraps an HTTP fetcher; if disk cache is enabled, layer
@@ -147,17 +147,11 @@ pub fn build(
     // 3D frame asks for it.
     let dem = if config.render.terrain {
         use crate::map::terrain::source::{DIR, DemCache};
-        match DemCache::new(
+        Some(DemCache::new(
             cache_root.map(|root| root.join(DIR)),
             budget,
             wake_tx.clone(),
-        ) {
-            Ok(dem) => Some(dem),
-            Err(e) => {
-                log::warn!("terrain: no elevation client: {e}");
-                None
-            }
-        }
+        ))
     } else {
         None
     };

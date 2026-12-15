@@ -15,7 +15,7 @@
 //!   [`theme::ThemeId`], `DARK` / `BRIGHT` consts). No `UiTheme` /
 //!   `StyleKind` — those are ratatui adapters and live in the binary.
 //! - **`geo`** — Web Mercator projection math
-//! - **`shared::http`** — User-Agent-tagged reqwest wrapper, used by
+//! - **`shared::http`** — User-Agent-tagged ureq wrapper, used by
 //!   the tile fetcher and (via re-import) by the binary's Lua bridge
 //! - **[`Config`]** — engine-side settings (cache, map initial view,
 //!   render style/language). The binary wraps this with its own

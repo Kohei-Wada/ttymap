@@ -225,7 +225,7 @@ pub fn install(
         (
             "http",
             lua.create_userdata(http::HostHttp {
-                http: HttpClient::new("lua").map_err(mlua::Error::external)?,
+                http: HttpClient::new("lua"),
                 cache_root: dirs.map(|d| d.cache.clone()),
             })?,
         ),
