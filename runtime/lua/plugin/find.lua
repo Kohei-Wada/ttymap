@@ -49,7 +49,7 @@ local function match()
         local dx, dy = l.lon - state.center.lon, l.lat - state.center.lat
         if at then
             table.insert(found, { l = l, first = at == 1, d = dx * dx + dy * dy })
-        elseif utf8.len(name) and utf8.len(name) >= 2 and q:sub(1, #name) == name then
+        elseif (utf8.len(name) or 0) >= 2 and q:sub(1, #name) == name then
             table.insert(within, { l = l, first = false, d = -#name })
         end
     end
