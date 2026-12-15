@@ -1,4 +1,6 @@
 use std::io::{self, Stdout, Write};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
 
 use ratatui::Terminal;
 use ttymap_tui::backend::SgrDiffBackend;
@@ -10,36 +12,101 @@ const END_SYNC: &[u8] = b"\x1b[?2026l";
 
 pub type AppTerminal = Terminal<SgrDiffBackend<FrameWriter<Stdout>>>;
 
-/// Holds everything written until `flush`, then hands it to `inner` as
-/// one `write_all` wrapped in a synchronized update, so a paint reaches
-/// the terminal in a single write instead of one per 1 KiB.
-pub struct FrameWriter<W: Write> {
-    inner: W,
+/// Holds everything written until `flush`, then hands it to a thread
+/// that writes it to `inner` as one `write_all` wrapped in a
+/// synchronized update, so a paint reaches the terminal in a single
+/// write instead of one per 1 KiB, and the app goes on with the next
+/// frame while a slow terminal takes it in. One frame at most is on its
+/// way: `flush` first waits for the one before, so nothing queues up.
+pub struct FrameWriter<W: Write + Send + 'static> {
     buf: Vec<u8>,
+    /// The last frame's buffer, back from the thread, for the next one.
+    spare: Option<Vec<u8>>,
+    to_thread: Option<mpsc::SyncSender<Vec<u8>>>,
+    /// The buffer of the frame written, back with how the write went.
+    from_thread: mpsc::Receiver<(Vec<u8>, io::Result<()>)>,
+    writing: bool,
+    thread: Option<JoinHandle<W>>,
 }
 
-impl<W: Write> FrameWriter<W> {
-    pub fn new(inner: W) -> Self {
+impl<W: Write + Send + 'static> FrameWriter<W> {
+    pub fn new(mut inner: W) -> Self {
         let mut buf = Vec::with_capacity(256 * 1024);
         buf.extend_from_slice(BEGIN_SYNC);
-        Self { inner, buf }
+        let (to_thread, rx) = mpsc::sync_channel::<Vec<u8>>(0);
+        let (tx, from_thread) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("terminal-write".into())
+            .spawn(move || {
+                for frame in rx {
+                    let result = inner.write_all(&frame).and_then(|()| inner.flush());
+                    if tx.send((frame, result)).is_err() {
+                        break;
+                    }
+                }
+                inner
+            })
+            .ok();
+        Self {
+            buf,
+            spare: None,
+            to_thread: Some(to_thread),
+            from_thread,
+            writing: false,
+            thread,
+        }
+    }
+
+    /// Wait until the frame on its way, if any, is written.
+    pub fn wait(&mut self) -> io::Result<()> {
+        if !std::mem::take(&mut self.writing) {
+            return Ok(());
+        }
+        let (spare, result) = self
+            .from_thread
+            .recv()
+            .map_err(|_| io::Error::other("terminal writer thread is gone"))?;
+        self.spare = Some(spare);
+        result
     }
 }
 
-impl<W: Write> Write for FrameWriter<W> {
+impl<W: Write + Send + 'static> Write for FrameWriter<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.buf.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if self.buf.len() > BEGIN_SYNC.len() {
-            self.buf.extend_from_slice(END_SYNC);
-            let result = self.inner.write_all(&self.buf);
-            self.buf.truncate(BEGIN_SYNC.len());
-            result?;
+        if self.buf.len() <= BEGIN_SYNC.len() {
+            return Ok(());
         }
-        self.inner.flush()
+        self.wait()?;
+        self.buf.extend_from_slice(END_SYNC);
+        let mut frame = self.spare.take().unwrap_or_default();
+        frame.clear();
+        frame.extend_from_slice(BEGIN_SYNC);
+        std::mem::swap(&mut frame, &mut self.buf);
+        let to_thread = self
+            .to_thread
+            .as_ref()
+            .ok_or_else(|| io::Error::other("terminal writer thread is gone"))?;
+        to_thread
+            .send(frame)
+            .map_err(|_| io::Error::other("terminal writer thread is gone"))?;
+        self.writing = true;
+        Ok(())
+    }
+}
+
+impl<W: Write + Send + 'static> Drop for FrameWriter<W> {
+    /// Writes what is on its way before the terminal is given back.
+    fn drop(&mut self) {
+        let _ = self.wait();
+        self.to_thread = None;
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
     }
 }
 
@@ -63,27 +130,47 @@ pub fn init() -> io::Result<AppTerminal> {
 mod tests {
     use super::*;
     use ratatui::widgets::Paragraph;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
-    struct Recorder(Rc<RefCell<Vec<Vec<u8>>>>);
+    struct Recorder(Arc<Mutex<Vec<Vec<u8>>>>);
 
     impl Recorder {
         fn writes(&self) -> Vec<Vec<u8>> {
-            self.0.borrow().clone()
+            self.0.lock().unwrap().clone()
         }
     }
 
     impl Write for Recorder {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.borrow_mut().push(bytes.to_vec());
+            self.0.lock().unwrap().push(bytes.to_vec());
             Ok(bytes.len())
         }
 
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    struct Broken;
+
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::other("gone"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_write_is_reported_by_the_next_flush() {
+        let mut w = FrameWriter::new(Broken);
+        w.write_all(b"a").unwrap();
+        w.flush().unwrap();
+        w.write_all(b"b").unwrap();
+        assert!(w.flush().is_err());
     }
 
     fn sync(body: &[u8]) -> Vec<u8> {
@@ -101,6 +188,7 @@ mod tests {
         w.flush().unwrap();
         w.write_all(b"ef").unwrap();
         w.flush().unwrap();
+        w.wait().unwrap();
         let big = [b"ab".as_slice(), &[b'c'; 4096]].concat();
         assert_eq!(rec.writes(), vec![sync(&big), sync(b"ef")]);
     }
@@ -124,9 +212,11 @@ mod tests {
                 )
             })
             .unwrap();
+        // Dropping it also writes the cursor shown again.
+        drop(terminal);
 
         let writes = rec.writes();
-        assert_eq!(writes.len(), 1);
+        assert_eq!(writes.iter().filter(|w| w.contains(&b'x')).count(), 1);
         let out = &writes[0];
         assert!(out.starts_with(BEGIN_SYNC) && out.ends_with(END_SYNC));
         assert_eq!(out.iter().filter(|&&b| b == b'x').count(), 200 * 60);

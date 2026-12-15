@@ -355,6 +355,8 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     // screen while main's error-print fires.
     let run_result = app.run(&mut terminal, &event_rx, &event_tx);
     log::info!("event loop ended");
+    // Lets the last frame finish before the terminal is set back.
+    drop(terminal);
 
     if kitty_pushed {
         let _ = crossterm::execute!(
