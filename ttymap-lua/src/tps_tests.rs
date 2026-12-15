@@ -516,3 +516,48 @@ fn the_chase_camera_aims_lower_to_keep_a_banked_plane_on_screen() {
         "#,
     );
 }
+
+#[test]
+fn it_starts_500_m_over_the_ground_the_finer_terrain_shows() {
+    run_plugin(
+        r#"
+        local ground = 656
+        view.elevation = function() return ground end
+        commands["Toggle flight"]()
+        for _ = 1, 10 do tick() end
+        near(model.alt, 1156)
+        ground = 3700
+        for _ = 1, 10 do tick() end
+        near(model.alt, 4200)
+        commands["Toggle flight"]()
+
+        -- Not known before the plane starts, then known.
+        ground = nil
+        commands["Toggle flight"]()
+        for _ = 1, 40 do tick() end
+        near(model.alt, 500)
+        ground = 2000
+        tick()
+        near(model.alt, 2500)
+        "#,
+    );
+}
+
+#[test]
+fn the_start_height_follows_no_slope_and_yields_to_the_pilot() {
+    run_plugin(
+        r#"
+        local base = 1000
+        view.elevation = function(_, _, lat) return base + (lat - 35.36) * 10000 end
+        commands["Toggle flight"]()
+        for _ = 1, 50 do tick() end
+        near(model.alt, 1500)
+        press("(")
+        for _ = 1, 30 do tick() end
+        local alt = model.alt
+        base = 1100
+        tick()
+        near(model.alt, alt, 5)
+        "#,
+    );
+}
