@@ -225,3 +225,92 @@ fn mid_body_disconnect() {
         .unwrap_err();
     assert!(matches!(err, FetchError::Parse(_)), "{err:?}");
 }
+
+fn target(req: &Request) -> &str {
+    req.head.split(' ').nth(1).unwrap()
+}
+
+#[test]
+fn url_is_percent_encoded_like_a_browser() {
+    let (base, rx) = serve(|_, s| respond(s, "200 OK", "", b"ok"));
+    let http = client(Duration::from_secs(5));
+    for (path, sent) in [
+        ("/w/東京", "/w/%E6%9D%B1%E4%BA%AC"),
+        ("/s?q=a b", "/s?q=a%20b"),
+        ("/s?q=a|b\"c<d>", "/s?q=a|b%22c%3Cd%3E"),
+        ("/w/%E6%9D%B1%E4%BA%AC?q=%20", "/w/%E6%9D%B1%E4%BA%AC?q=%20"),
+    ] {
+        assert_eq!(http.get_bytes(&format!("{base}{path}")).unwrap(), b"ok");
+        assert_eq!(target(&rx.recv().unwrap()), sent, "{path}");
+    }
+}
+
+#[test]
+fn redirect_location_is_encoded_too() {
+    let (base, rx) = serve(|req, s| match target(req) {
+        "/utf8" => respond(s, "302 Found", "Location: /w/東京\r\n", b""),
+        "/space" => respond(s, "301 Moved", "Location: s?q=a b\r\n", b""),
+        _ => respond(s, "200 OK", "", b"ok"),
+    });
+    let http = client(Duration::from_secs(5));
+    for (path, sent) in [("/utf8", "/w/%E6%9D%B1%E4%BA%AC"), ("/space", "/s?q=a%20b")] {
+        assert_eq!(http.get_bytes(&format!("{base}{path}")).unwrap(), b"ok");
+        rx.recv().unwrap();
+        assert_eq!(target(&rx.recv().unwrap()), sent, "{path}");
+    }
+}
+
+#[test]
+fn post_redirects_keep_or_drop_the_body_by_status() {
+    let (base, rx) = serve(|req, s| match target(req) {
+        "/307" => respond(s, "307 Temporary Redirect", "Location: /done\r\n", b""),
+        "/303" => respond(s, "303 See Other", "Location: /done\r\n", b""),
+        _ => respond(s, "200 OK", "", b"ok"),
+    });
+    let http = client(Duration::from_secs(5));
+    let form = [("a".to_string(), "1".to_string())];
+    for (path, method, body) in [("/307", "POST", "a=1"), ("/303", "GET", "")] {
+        let got = http.request_bytes("POST", &format!("{base}{path}"), &[], &form);
+        assert_eq!(got.unwrap(), b"ok", "{path}");
+        rx.recv().unwrap();
+        let next = rx.recv().unwrap();
+        assert!(next.head.starts_with(&format!("{method} /done ")), "{path}");
+        assert_eq!(
+            String::from_utf8(next.body.clone()).unwrap(),
+            body,
+            "{path}"
+        );
+        assert_eq!(next.header("content-type").is_some(), !body.is_empty());
+    }
+}
+
+#[test]
+fn cross_host_redirect_drops_authorization_and_sends_referer() {
+    let (other, other_rx) = serve(|_, s| respond(s, "200 OK", "", b"ok"));
+    let (base, rx) = serve(move |req, s| match target(req) {
+        "/same" => respond(s, "302 Found", "Location: /next\r\n", b""),
+        "/cross" => respond(s, "302 Found", &format!("Location: {other}/next\r\n"), b""),
+        _ => respond(s, "200 OK", "", b"ok"),
+    });
+    let http = client(Duration::from_secs(5));
+    let auth = [("Authorization".to_string(), "Bearer t".to_string())];
+    for (path, kept) in [("/same", true), ("/cross", false)] {
+        let url = format!("{base}{path}");
+        assert_eq!(http.request_bytes("GET", &url, &auth, &[]).unwrap(), b"ok");
+        rx.recv().unwrap();
+        let next = if kept { rx.recv() } else { other_rx.recv() }.unwrap();
+        assert_eq!(next.header("authorization").is_some(), kept, "{path}");
+        assert_eq!(next.header("referer"), Some(url.as_str()), "{path}");
+    }
+}
+
+#[test]
+fn eleventh_redirect_is_an_error() {
+    let (base, _rx) = serve(|req, s| {
+        let n: u32 = target(req)[1..].parse().unwrap();
+        respond(s, "302 Found", &format!("Location: /{}\r\n", n + 1), b"");
+    });
+    let http = client(Duration::from_secs(5));
+    let err = http.get_bytes(&format!("{base}/0")).unwrap_err();
+    assert!(matches!(err, FetchError::Network(_)), "{err:?}");
+}
