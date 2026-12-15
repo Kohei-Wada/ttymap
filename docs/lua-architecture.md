@@ -908,7 +908,7 @@ here.
 | `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
 | `ttymap.pack`           | `.setup(list)` — [plugin manager](#plugin-manager-ttymappack) |
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
-| `ttymap.nominatim`      | `.url(query)` / `.reverse_url(lat, lon)` / `.parse(payload)` — Nominatim geocoding client |
+| `ttymap.nominatim`      | `.url(query, view?)` (10 results, ranked toward `view`, a `camera()` table) / `.viewbox(view)` / `.reverse_url(lat, lon)` / `.parse(payload)` — Nominatim geocoding client |
 | `ttymap.ctl`            | `.setup()` — the control socket's `camera`, `goto` and `say` methods; `runtime/init.lua` calls it |
 | `ttymap.caption`        | `.show(text, seconds?)` / `.clear()` — the caption box behind `ttymap ctl say` |
 
