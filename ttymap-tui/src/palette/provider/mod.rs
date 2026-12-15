@@ -68,6 +68,10 @@ pub trait PaletteProvider {
         PaletteAction::Close
     }
 
+    /// The row the user is on changed: its index, or `None` once the
+    /// list is empty.
+    fn select(&mut self, _idx: Option<usize>) {}
+
     /// When the palette should invoke [`Self::filter`].
     fn submit_mode(&self) -> SubmitMode {
         SubmitMode::OnEachKey

@@ -261,9 +261,11 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   the palette has focus, the window that had it before.
 - **`ttymap.api.palette.open(spec) -> OpsCloseHandle`** — push a
   palette-mode component. Spec carries `prompt`, `submit_mode`,
-  `filter`, `items`, `execute`, `cancel`, `is_loading`. (No `poll` —
+  `filter`, `items`, `execute`, `cancel`, `is_loading`, `select`. (No `poll` —
   async drain belongs in `on_tick`.) `cancel` fires on Esc and
-  Enter+empty (default closes); `submit_mode` controls when `filter`
+  Enter+empty (default closes); `select(idx)` fires when the row the
+  user is on changes, with its index, or nil once no row is left (to
+  mark the candidate on the map, say); `submit_mode` controls when `filter`
   fires — `"on_each_key"` (default), `{ kind = "debounced", ms = N }`,
   or `"on_enter"` (filter only on Enter+empty).
 - **`ttymap.api.frame.to_ansi() -> string|nil`** — return the latest
