@@ -25,7 +25,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use ttymap_engine::geo::{LonLat, MapProjection};
 use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::View3d;
-use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_engine::map::render::frame::{FrameLabel, MapFrame};
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use ttymap_engine::map::render::view3d::{Eye, Lens};
 use ttymap_engine::theme::{Color as PaletteColor, ColorOverrides};
@@ -91,6 +91,8 @@ pub struct MapApi<'a> {
     frame_view3d: Option<View3d>,
     /// Credit for data in the frame besides the map tiles, same caveat.
     frame_credits: Option<String>,
+    /// The names the engine wrote into the frame.
+    frame_labels: &'a [FrameLabel],
     /// Latest mouse cursor in absolute terminal cells. Surfaced
     /// here (in addition to `Context.cursor`) so per-frame Lua
     /// `on_tick` callbacks can reach it without the plugin stashing
@@ -116,7 +118,7 @@ impl<'a> MapApi<'a> {
     pub fn new(
         buf: &'a mut Buffer,
         map_area: Rect,
-        frame: &MapFrame,
+        frame: &'a MapFrame,
         theme: &'a UiTheme,
         cursor: Option<(u16, u16)>,
         overlay_sink: &'a mut Overlays,
@@ -128,7 +130,7 @@ impl<'a> MapApi<'a> {
     pub fn new_with_ui(
         buf: &'a mut Buffer,
         map_area: Rect,
-        frame: &MapFrame,
+        frame: &'a MapFrame,
         theme: &'a UiTheme,
         cursor: Option<(u16, u16)>,
         overlay_sink: &'a mut Overlays,
@@ -153,6 +155,7 @@ impl<'a> MapApi<'a> {
             frame_heading: frame.heading,
             frame_view3d: frame.view3d,
             frame_credits: frame.credits.clone(),
+            frame_labels: &frame.labels,
             cursor,
             show_ui,
             overlay_sink,
@@ -182,6 +185,7 @@ impl<'a> MapApi<'a> {
             frame_heading: 0.0,
             frame_view3d: None,
             frame_credits: None,
+            frame_labels: &[],
             cursor: None,
             show_ui,
             overlay_sink,
@@ -268,6 +272,15 @@ impl<'a> MapApi<'a> {
     /// terrain's elevation); `None` when there is none.
     pub fn credits(&self) -> Option<&str> {
         self.frame_credits.as_deref()
+    }
+
+    /// The place and station names the frame shows, in the order the
+    /// engine placed them, each with its absolute terminal cell.
+    pub fn labels(&self) -> impl Iterator<Item = (&FrameLabel, u16, u16)> {
+        let (x, y) = (self.map_area.x, self.map_area.y);
+        self.frame_labels
+            .iter()
+            .map(move |l| (l, l.col.saturating_add(x), l.row.saturating_add(y)))
     }
 
     /// Whether bundled always-on UI chrome should paint this frame.
@@ -697,6 +710,30 @@ mod tests {
         };
         let theme = UiTheme::from_palette(&DARK);
         (buf, area, frame, theme)
+    }
+
+    #[test]
+    fn labels_are_at_absolute_cells() {
+        let area = Rect::new(3, 2, 20, 6);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 23, 8));
+        let mut frame = MapFrame::new(Vec::new(), 20, 6);
+        frame.labels = vec![FrameLabel {
+            text: "新宿".into(),
+            col: 4,
+            row: 1,
+            ll: LonLat {
+                lon: 139.7,
+                lat: 35.69,
+            },
+        }];
+        let theme = UiTheme::from_palette(&DARK);
+        let mut sink = Overlays::default();
+        let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let got: Vec<_> = api
+            .labels()
+            .map(|(l, c, r)| (l.text.as_str(), c, r))
+            .collect();
+        assert_eq!(got, vec![("新宿", 7, 3)]);
     }
 
     #[test]

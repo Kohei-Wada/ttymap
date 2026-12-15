@@ -929,6 +929,25 @@ where
         scope
             .create_function(|_, _: mlua::Table| Ok(cell.borrow().credits().map(str::to_string)))?,
     )?;
+    // `map:labels() -> { {text, lon, lat, col, row}, ... }` — the place
+    // and station names the frame shows, in 2D and 3D, at absolute cells.
+    table.set(
+        "labels",
+        scope.create_function(|lua, _: mlua::Table| {
+            let p = cell.borrow();
+            let out = lua.create_table()?;
+            for (l, col, row) in p.labels() {
+                let t = lua.create_table()?;
+                t.set("text", l.text.as_str())?;
+                t.set("lon", l.ll.lon)?;
+                t.set("lat", l.ll.lat)?;
+                t.set("col", col)?;
+                t.set("row", row)?;
+                out.push(t)?;
+            }
+            Ok(out)
+        })?,
+    )?;
     // `map:cursor() -> lon, lat | nil, nil` — returns two values so
     // a plugin can `local lon, lat = map:cursor() if lon then ... end`
     // without unwrapping a tuple. `Option<(f64,f64)>` doesn't satisfy

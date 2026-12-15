@@ -417,6 +417,18 @@ screen, and cost a few microseconds a call in 3D, up to about 20 over
 the far terrain (see
 [3d-view.md](3d-view.md#screen-and-ground)).
 
+The names the map wrote into the frame, flat or 3D:
+
+```lua
+for _, l in ipairs(map:labels()) do  -- { text, lon, lat, col, row }
+    -- l.text in ttymap.opt.render.language, l.lon / l.lat the place it names,
+    -- l.col / l.row the absolute cell its first character is in
+end
+```
+
+In the order the engine placed them. Names it left out because they
+would overlap another are not in the list; names a window covers are.
+
 The ground and the camera of a 3D frame:
 
 ```lua
