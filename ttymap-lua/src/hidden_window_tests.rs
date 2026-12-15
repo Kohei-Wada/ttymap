@@ -114,7 +114,6 @@ fn a_hidden_window_is_shown_first_and_closed_next() {
         ("wiki", "Toggle wiki"),
         ("satellite", "Toggle satellite"),
         ("quake", "Show quake panel"),
-        ("geo_quiz", "Geo quiz · easy"),
     ] {
         let plugin = format!("plugin.{plugin}");
         let press = format!("commands[{command:?}]()");

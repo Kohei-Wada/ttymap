@@ -866,14 +866,23 @@ export.lua       help.lua         here.lua           info.lua
 plugins.lua      scalebar.lua     search.lua         turn_hint.lua
 ```
 
-`plugins/lua/plugin/` holds the 8 that `ttymap.pack` fetches. They stay
+`plugins/lua/plugin/` holds 7 that `ttymap.pack` fetches. They stay
 in this repository so that one change can cover the Lua API and the
 plugins using it; `runtime/lua/ttymap/pack/defaults.lua` lists them:
 
 ```
-aircraft/        geo_quiz.lua     geohash/         quake.lua
-satellite/       terminator.lua   tps/             wiki/
+aircraft/        geohash/         quake.lua        satellite/
+terminator.lua   tps/             wiki/
 ```
+
+`geo_quiz` lives in its own repository,
+[ttymap/ttymap-geo-quiz](https://github.com/ttymap/ttymap-geo-quiz).
+`others` in the same file names it and the tag to fetch. That package
+follows ttymap like the 7: its record is `following.json`, and a new tag
+in `defaults.lua` fetches it before it loads. A declaration of this
+repository in `init.lua` that names `geo_quiz`, or names no plugins,
+still gets it from there. A change to the Lua API that breaks it needs a
+new tag there and a bump in `defaults.lua`.
 
 The toast renderer for `ttymap.notify(...)` lives as a lib at
 `runtime/lua/ttymap/notify.lua`, not as a plugin — it's

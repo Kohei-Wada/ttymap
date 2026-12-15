@@ -16,7 +16,8 @@
 -- `Update plugins` (resolve every version again).
 --
 -- ttymap's own plugins come this way too: `add_defaults` declares
--- ttymap's repository at the running version, unless init.lua does.
+-- ttymap's repository at the running version, unless init.lua does, and
+-- the repositories of its other default plugins at their tags.
 --
 -- There is no sandbox: a plugin runs with the user's permissions.
 
@@ -35,6 +36,9 @@ local packages = {}
 local listed = {}
 local problems = {}
 local declared = {}
+
+-- ttymap's own package, once declared.
+local own = nil
 
 -- Content of the lockfiles by `lock.name`, false for an unreadable one.
 local locked = {}
@@ -85,6 +89,16 @@ local function insert_after_layer(layer, extra)
     package.path = extra .. ";" .. package.path
 end
 
+-- Put `extra` in package.path before the entries of `lua`, or last.
+local function insert_before(lua, extra)
+    local at = (";" .. package.path):find(";" .. lua, 1, true)
+    if at then
+        package.path = package.path:sub(1, at - 1) .. extra .. ";" .. package.path:sub(at)
+    else
+        package.path = package.path .. ";" .. extra
+    end
+end
+
 -- A ttymap checkout that holds the plugins of following package `p`:
 -- its runtime layer and the plugins' lua directory, or nil.
 local function find_checkout(p)
@@ -104,7 +118,7 @@ end
 -- ttymap's own may be replaced, but not by a copy from an older install.
 local function unexpected(p, file)
     if file:sub(1, #p.lua) == p.lua then return false end
-    if not p.bundled then return true end
+    if not (p.bundled or p.default) then return true end
     local data = ttymap.data_dir
     return data ~= nil
         and file:sub(1, #data) == data
@@ -116,6 +130,10 @@ local function load_package(p)
     p.loaded = true
     if p.layer then
         insert_after_layer(p.layer, patterns(p.lua))
+    elseif p.default and own and own.lua and not own.layer then
+        -- Ahead of an older fetched ttymap that still holds the plugin,
+        -- and still behind every user and bundled file.
+        insert_before(own.lua, patterns(p.lua))
     else
         -- Appended, so a package cannot replace a user or bundled file.
         package.path = package.path .. ";" .. patterns(p.lua)
@@ -143,7 +161,7 @@ local function load_package(p)
                 p.plugin_states[name] = "failed"
                 warn(p.name .. ": plugin " .. name .. " failed", tostring(err))
             end
-        elseif not p.bundled then
+        elseif not (p.bundled or p.default) then
             warn(p.name .. ": plugin " .. name .. " is already loaded")
         end
     end
@@ -226,10 +244,11 @@ end
 local function add(p)
     declared[p.id] = true
     p.loaded = false
+    if p.bundled then own = p end
     if p.bundled and #p.plugins == 0 then return end
     p.state, p.plugin_states = "ok", {}
     listed[#listed + 1] = p
-    if p.follows then p.layer, p.lua = find_checkout(p) end
+    if p.bundled and p.follows then p.layer, p.lua = find_checkout(p) end
     if p.layer then load_package(p) else manage(p) end
 end
 
@@ -271,11 +290,23 @@ function M.setup(list)
     end
 end
 
--- Declare ttymap's own plugins, unless the user already did. The bundled
--- init.lua calls this last. Never throws.
+-- Declare ttymap's own plugins, unless the user already did, and those
+-- of its other default packages that it asks for and the user did not
+-- declare. These follow ttymap too: their tag is in `defaults`. The
+-- bundled init.lua calls this last. Never throws.
 function M.add_defaults()
-    if not ttymap.register_palette_command or declared[defaults.id] then return end
-    local ok, err = pcall(function() add(assert(spec.parse(defaults.source))) end)
+    if not ttymap.register_palette_command then return end
+    local ok, err = pcall(function()
+        local p = own or assert(spec.parse(defaults.source))
+        for _, entry in ipairs(p.others) do
+            local other = assert(spec.parse(entry))
+            if not declared[other.id] then
+                other.follows, other.default = true, true
+                add(other)
+            end
+        end
+        if not declared[p.id] then add(p) end
+    end)
     if not ok then warn("pack: loading ttymap's plugins failed", tostring(err)) end
 end
 

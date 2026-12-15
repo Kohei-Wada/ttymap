@@ -452,13 +452,13 @@ fn spec_knows_the_ttymap_repository() {
         Some(false),
         Some(true),
         "ttymap plugins".into(),
-        8,
+        7,
     );
     for (entry, want) in [
-        (r#""Kohei-Wada/ttymap""#, following("plugins", 8)),
+        (r#""Kohei-Wada/ttymap""#, following("plugins", 7)),
         (
             r#""https://github.com/Kohei-Wada/ttymap.git""#,
-            following("plugins", 8),
+            following("plugins", 7),
         ),
         (r#"{ "Kohei-Wada/ttymap", version = "v9" }"#, pinned),
         (
@@ -472,6 +472,55 @@ fn spec_knows_the_ttymap_repository() {
     ] {
         assert_eq!(parsed_all(&vm, entry), want, "{entry}");
     }
+}
+
+/// The repositories and plugins of `p.others`, for ttymap's repository
+/// declared as `entry`.
+fn others_of(vm: &PackVm, entry: &str) -> String {
+    parsed(
+        vm,
+        entry,
+        r#"(function()
+            local out = { table.concat(p.plugins, ",") }
+            for _, o in ipairs(p.others) do
+                out[#out + 1] = o[1] .. "@" .. o.version .. ":" .. table.concat(o.plugins, ",")
+            end
+            return table.concat(out, " ")
+        end)()"#,
+    )
+}
+
+#[test]
+fn spec_sends_moved_plugins_to_their_repository() {
+    let vm = PackVm::new("spec-others");
+    let quiz = "ttymap/ttymap-geo-quiz@v1.0.0:geo_quiz";
+    for (entry, want) in [
+        (
+            r#""Kohei-Wada/ttymap""#,
+            format!("aircraft,geohash,quake,satellite,terminator,tps,wiki {quiz}"),
+        ),
+        (
+            r#"{ "Kohei-Wada/ttymap", version = "v0.9.0" }"#,
+            format!("aircraft,geohash,quake,satellite,terminator,tps,wiki {quiz}"),
+        ),
+        (
+            r#"{ "Kohei-Wada/ttymap", plugins = { "wiki", "geo_quiz" } }"#,
+            format!("wiki {quiz}"),
+        ),
+        (
+            r#"{ "Kohei-Wada/ttymap", plugins = { "geo_quiz" } }"#,
+            format!(" {quiz}"),
+        ),
+        (
+            r#"{ "Kohei-Wada/ttymap", plugins = { "wiki" } }"#,
+            "wiki".into(),
+        ),
+        (r#"{ "Kohei-Wada/ttymap", plugins = {} }"#, "".into()),
+    ] {
+        assert_eq!(others_of(&vm, entry), want, "{entry}");
+    }
+    let none: Option<usize> = parsed(&vm, r#""me/ttymap""#, "p.others and #p.others");
+    assert_eq!(none, None);
 }
 
 #[test]
@@ -494,7 +543,7 @@ fn spec_copies_the_default_plugin_list() {
         return #require("ttymap.pack.defaults").plugins
         "#,
     );
-    assert_eq!(names, 8);
+    assert_eq!(names, 7);
 }
 
 // ── lock ────────────────────────────────────────────────────────────
@@ -1581,6 +1630,7 @@ impl PackVm {
             defaults.id = require("ttymap.pack.spec").parse(own_url).id
             defaults.source = own_url
             defaults.plugins = {{ "demo", "other" }}
+            defaults.others = {{}}
             "#
         ));
         self.eval(r#"return require("ttymap.pack.defaults").id"#)
@@ -2023,6 +2073,192 @@ fn a_fork_does_not_replace_the_defaults() {
     vm.exec(ADD_DEFAULTS);
     assert_eq!(vm.record(), "demo1 other1");
     assert_eq!(vm.notes(), "");
+}
+
+// ── ttymap's default plugins in other repositories ─────────────────
+
+/// A plugin repository with tags v1.0.0 and v2.0.0 whose `quiz` plugin
+/// leaves `quiz1` and `quiz2` in `record`.
+fn quiz_upstream(vm: &PackVm) -> Upstream {
+    let up = Upstream::named(vm, "quiz");
+    for n in ["1", "2"] {
+        up.commit(&[("lua/plugin/quiz.lua", &recorder(&format!("quiz{n}")))]);
+        up.tag(&format!("v{n}.0.0"));
+    }
+    up
+}
+
+impl PackVm {
+    /// Make `quiz` of `up` at `version` one of ttymap's default plugins
+    /// kept in another repository; returns that repository's id.
+    fn pose_with_quiz(&self, up: &Upstream, version: &str) -> String {
+        self.lua.globals().set("quiz_url", up.url()).unwrap();
+        self.exec(&format!(
+            r#"require("ttymap.pack.defaults").others = {{
+                {{ quiz_url, version = {version:?}, plugins = {{ "quiz" }} }},
+            }}"#
+        ));
+        self.eval(r#"return require("ttymap.pack.spec").parse(quiz_url).id"#)
+    }
+}
+
+/// ttymap 1.0.0 whose default `quiz` lives in another repository at v1.0.0.
+fn with_quiz(test_name: &str) -> (PackVm, Upstream, Upstream, String) {
+    let vm = PackVm::new(test_name);
+    let own = bundled_upstream(&vm);
+    let quiz = quiz_upstream(&vm);
+    vm.pose_as(&own, "1.0.0");
+    let id = vm.pose_with_quiz(&quiz, "v1.0.0");
+    (vm, own, quiz, id)
+}
+
+#[test]
+fn other_default_installs_and_follows_its_tag() {
+    let (vm, own, quiz, id) = with_quiz("o-first");
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "quiz1 demo1 other1");
+    assert_eq!(vm.notes(), "quiz: installed\nttymap plugins: installed");
+    let tagged = git(&quiz.dir, &["rev-parse", "v1.0.0^{commit}"]);
+    assert_eq!(vm.followed(&id), (Some("v1.0.0".into()), tagged));
+    assert!(!vm.lock_path().exists());
+
+    let vm = vm.restart_as(&own, "1.0.0");
+    vm.pose_with_quiz(&quiz, "v1.0.0");
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "quiz1 demo1 other1");
+    assert_eq!((vm.notes(), vm.spawn_count()), ("".into(), 0));
+
+    let vm = vm.restart_as(&own, "1.0.0");
+    vm.pose_with_quiz(&quiz, "v2.0.0");
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "demo1 other1", "before the fetch");
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1 quiz2");
+    assert_eq!(vm.followed(&id).0.as_deref(), Some("v2.0.0"));
+    assert!(!vm.lock_path().exists());
+}
+
+#[test]
+fn other_default_comes_with_a_declaration_of_ttymap() {
+    for (list, record, fetched) in [
+        (
+            r#"{ { url, plugins = { "other", "quiz" } } }"#,
+            "other1 quiz1",
+            true,
+        ),
+        (r#"{ { url, plugins = { "quiz" } } }"#, "quiz1", true),
+        (r#"{ { url, plugins = { "other" } } }"#, "other1", false),
+        (r#"{ { url, plugins = {} } }"#, "", false),
+        (
+            r#"{ { url, version = "v2.0.0" } }"#,
+            "demo2 other2 quiz1",
+            true,
+        ),
+    ] {
+        let (vm, own, _, id) = with_quiz("o-declared");
+        vm.declare(&own, list);
+        vm.exec(ADD_DEFAULTS);
+        vm.run_to_end();
+        assert_eq!(vm.record(), record, "{list}");
+        assert_eq!(vm.checkout_dir(&id).exists(), fetched, "{list}");
+        assert!(!vm.notes().contains("fail"), "{list}: {}", vm.notes());
+    }
+}
+
+#[test]
+fn user_declaration_replaces_an_other_default() {
+    let (vm, _, quiz, id) = with_quiz("o-user");
+    vm.declare(
+        &quiz,
+        r#"{ { url, version = "v2.0.0", plugins = { "quiz" } } }"#,
+    );
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "quiz2 demo1 other1");
+    assert_eq!(vm.locked(&id).1.as_deref(), Some("v2.0.0"));
+    let following = std::fs::read_to_string(vm.following_path()).unwrap();
+    assert!(!following.contains(&id), "{following}");
+}
+
+/// ttymap's repository at v1.0.0 still holds `quiz`, which leaves
+/// `quiz-old`, as before it moved to its own repository.
+fn upstream_with_old_quiz(vm: &PackVm) -> Upstream {
+    let up = Upstream::named(vm, "tt");
+    up.commit(&[
+        (BUNDLED_DEMO, &recorder("demo1")),
+        ("plugins/lua/plugin/other/init.lua", &recorder("other1")),
+        ("plugins/lua/plugin/quiz.lua", &recorder("quiz-old")),
+    ]);
+    up.tag("v1.0.0");
+    git(&up.dir, &["rm", "-q", "plugins/lua/plugin/quiz.lua"]);
+    up.commit(&[
+        (BUNDLED_DEMO, &recorder("demo2")),
+        ("plugins/lua/plugin/other/init.lua", &recorder("other2")),
+    ]);
+    up.tag("v2.0.0");
+    up
+}
+
+#[test]
+fn upgrade_takes_a_moved_plugin_from_its_repository() {
+    let vm = PackVm::new("o-upgrade");
+    let own = upstream_with_old_quiz(&vm);
+    let quiz = quiz_upstream(&vm);
+    vm.pose_as(&own, "1.0.0");
+    vm.exec(r#"require("ttymap.pack.defaults").plugins = { "demo", "other", "quiz" }"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1 quiz-old");
+
+    // 3.0.0 has no tag: the fetch fails and the old code runs.
+    for (version, record) in [
+        ("3.0.0", "quiz1 demo1 other1"),
+        ("2.0.0", "quiz1 demo2 other2"),
+    ] {
+        let vm = vm.restart_as(&own, version);
+        vm.pose_with_quiz(&quiz, "v1.0.0");
+        vm.exec(ADD_DEFAULTS);
+        vm.run_to_end();
+        assert_eq!(vm.record(), record, "{version}");
+        assert!(
+            !vm.notes().contains("replaced"),
+            "{version}: {}",
+            vm.notes()
+        );
+    }
+}
+
+#[test]
+fn old_copy_in_a_pinned_ttymap_does_not_shadow_a_moved_plugin() {
+    let vm = PackVm::new("o-pinned");
+    let own = upstream_with_old_quiz(&vm);
+    let quiz = quiz_upstream(&vm);
+    vm.pose_as(&own, "2.0.0");
+    vm.pose_with_quiz(&quiz, "v1.0.0");
+    let list = r#"{ { url, version = "v1.0.0", plugins = { "demo", "quiz" } } }"#;
+    vm.declare(&own, list);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 quiz1");
+
+    let vm = vm.restart_as(&own, "2.0.0");
+    vm.pose_with_quiz(&quiz, "v1.0.0");
+    vm.declare(&own, list);
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "demo1 quiz1");
+    assert_eq!(vm.notes(), "");
+}
+
+#[test]
+fn other_default_is_fetched_in_a_checkout() {
+    let (vm, _, _, id) = with_quiz("o-checkout");
+    vm.in_checkout();
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "demo-checkout other-checkout");
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo-checkout other-checkout quiz1");
+    assert!(vm.checkout_dir(&id).exists());
 }
 
 #[test]

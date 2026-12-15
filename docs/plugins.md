@@ -1,6 +1,6 @@
 # Bundled plugins
 
-20 plugins. Twelve ship with the runtime; the 8 marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](install.md#requirements)). Choose among those in [`init.lua`](configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, window, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus two bundled libs: `ttymap.notify` renders `ttymap.notify(...)` toasts bottom-right for every plugin, and `ttymap.ctl` gives the [control socket](usage.md#external-control-unix-only-opt-in) its `camera`, `goto` and `say` methods (`ttymap ctl turn`, `ttymap ctl goto Tokyo Tower`, `ttymap ctl say ...`).
+20 plugins. Twelve ship with the runtime; the 8 marked ⬇ are fetched on the first start after an install or update: `geo_quiz` from [its own repository](https://github.com/ttymap/ttymap-geo-quiz) at the tag this version of ttymap names, the others from this repository at the tag of the running version (see [Requirements](install.md#requirements)). Choose among those in [`init.lua`](configuration.md#choosing-plugins). Each is a reference for one shape — toggleable overlay, palette one-shot, window, palette provider, and a quick game. The list is the answer to "what is ttymap actually for". Plus two bundled libs: `ttymap.notify` renders `ttymap.notify(...)` toasts bottom-right for every plugin, and `ttymap.ctl` gives the [control socket](usage.md#external-control-unix-only-opt-in) its `camera`, `goto` and `say` methods (`ttymap ctl turn`, `ttymap ctl goto Tokyo Tower`, `ttymap ctl say ...`).
 
 | Plugin | What it does |
 | --- | --- |
@@ -25,7 +25,7 @@
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
 | `wiki` ⬇ | Wikipedia geosearch — markers + a window of nearby articles; Enter opens an extract paragraph. |
 
-Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](../runtime/lua/plugin/) or [`plugins/lua/plugin/`](../plugins/lua/plugin/) — readable as a tutorial for writing your own. How they are laid out and loaded: [lua-architecture.md](lua-architecture.md#bundled-plugins).
+Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](../runtime/lua/plugin/) or [`plugins/lua/plugin/`](../plugins/lua/plugin/), or in its own repository (`geo_quiz`) — readable as a tutorial for writing your own. How they are laid out and loaded: [lua-architecture.md](lua-architecture.md#bundled-plugins).
 
 ## Flight (`tps`)
 

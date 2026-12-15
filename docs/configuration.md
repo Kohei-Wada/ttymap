@@ -252,23 +252,26 @@ windows. The key of a window that is open but hidden shows them too.
 
 Eight of ttymap's plugins are not shipped with it: `aircraft`,
 `geo_quiz`, `geohash`, `quake`, `satellite`, `terminator`, `tps` and
-`wiki`. ttymap
-fetches them from its own repository, at the tag of the running version,
-on the first start after an install or update. This needs `git` and the
-network.
+`wiki`. ttymap fetches them on the first start after an install or
+update: `geo_quiz` from
+[its own repository](https://github.com/ttymap/ttymap-geo-quiz) at the
+tag this version of ttymap names, the others from ttymap's repository at
+the tag of the running version. This needs `git` and the network.
 
-All 8 load by default. To load only some, declare the repository:
+All 8 load by default. To load only some, declare ttymap's repository:
 
 ```lua
 require("ttymap.pack").setup({
-    { "Kohei-Wada/ttymap", plugins = { "wiki", "quake" } },
+    { "Kohei-Wada/ttymap", plugins = { "wiki", "quake", "geo_quiz" } },
 })
 ```
 
-`plugins = {}` loads none of them and fetches nothing. `version` pins
-them to another tag, branch or commit, recorded in `pack-lock.json` like
+`geo_quiz` in that list still comes from its own repository. `plugins = {}`
+loads none of them and fetches nothing. `version` pins
+the 7 in ttymap's repository to another tag, branch or commit, recorded in `pack-lock.json` like
 [any other plugin](#plugins-from-git-repositories); without it they follow
-ttymap and stay out of that file.
+ttymap and stay out of that file. `geo_quiz` always follows ttymap, unless
+you declare `ttymap/ttymap-geo-quiz` yourself with a `version`.
 
 Your `config` function, or plain lines above `setup`, can set their options
 (`require("ttymap.aircraft")`, …). `require "plugin.wiki"` does not work,
@@ -281,8 +284,9 @@ Delete `~/.local/share/ttymap/pack/github.com/Kohei-Wada/ttymap` and it is
 fetched afresh. If `replaced by another file` comes up, an older install
 left its plugins in `~/.local/share/ttymap/lua/plugin/`; delete them.
 
-In a git checkout of ttymap that also holds its `runtime/`, the 8 load
-from the checkout's `plugins/` directory instead, and nothing is fetched.
+In a git checkout of ttymap that also holds its `runtime/`, the 7 load
+from the checkout's `plugins/` directory instead and are not fetched.
+`geo_quiz` is fetched as usual.
 
 ## Plugins from git repositories
 

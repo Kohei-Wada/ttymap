@@ -65,12 +65,39 @@ local function copy_plugins(plugins)
     return out
 end
 
+-- Split the plugin `names` asked of ttymap's repository into those it
+-- holds and the declarations of `defaults.others` that serve the rest.
+-- No `names` asks for all of them.
+local function split_off_others(names)
+    local moved, others = {}, {}
+    for _, other in ipairs(defaults.others) do
+        local taken = {}
+        for _, name in ipairs(other.plugins) do
+            local asked = names == nil
+            for _, n in ipairs(names or {}) do asked = asked or n == name end
+            if asked then
+                taken[#taken + 1] = name
+                moved[name] = true
+            end
+        end
+        if #taken > 0 then
+            others[#others + 1] = { other[1], version = other.version, plugins = taken }
+        end
+    end
+    local own = {}
+    for _, name in ipairs(names or defaults.plugins) do
+        if not moved[name] then own[#own + 1] = name end
+    end
+    return own, others
+end
+
 -- parse(entry) -> package | nil, err
 --
 -- package = { id, name, url, source, version?, root?, plugins, config?,
--- bundled, follows }. `url` is what git gets; `source` is `url` without
--- secrets. `bundled` marks ttymap's own repository, and `follows` that its
--- version is the running ttymap's.
+-- bundled, follows, others? }. `url` is what git gets; `source` is `url`
+-- without secrets. `bundled` marks ttymap's own repository, and `follows`
+-- that its version is the running ttymap's. `others` are the declarations
+-- of ttymap's other default packages that this one asks for.
 function M.parse(entry)
     if type(entry) == "string" then entry = { entry } end
     if type(entry) ~= "table" then
@@ -108,10 +135,11 @@ function M.parse(entry)
 
     local bundled = id == defaults.id
     local follows = bundled and version == nil
+    local others
     if bundled then
         root = root or defaults.root
         version = version or ("v" .. ttymap.version)
-        if entry.plugins == nil then plugins = copy_plugins(defaults.plugins) end
+        plugins, others = split_off_others(entry.plugins and plugins)
     end
 
     return {
@@ -125,6 +153,7 @@ function M.parse(entry)
         config = entry.config,
         bundled = bundled,
         follows = follows,
+        others = others,
     }
 end
 

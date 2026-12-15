@@ -1305,7 +1305,6 @@ mod tests {
             "help",
             "search",
             "terminator",
-            "geo quiz",
             "geohash",
         ] {
             assert!(
@@ -1378,13 +1377,12 @@ mod tests {
 
     const SHIPPED_PALETTE: [&str; 20] = [
         "Export frame as ANSI|",
-        "Geo quiz · easy|",
-        "Geo quiz · hard|",
         "Geohash in map-center graticule (date)|",
         "Geohash today (your graticule)|",
         "Haneda approach demo|",
         "Jump to here (current location)|",
         "Plugins|",
+        "Restore plugins|",
         "Search location|/",
         "Show quake panel|",
         "Toggle aircraft|",
@@ -1397,10 +1395,13 @@ mod tests {
         "Toggle satellite|",
         "Toggle terminator|",
         "Toggle wiki|i",
+        "Update plugins|",
     ];
 
     /// Moving a plugin out of `runtime/` must not change what a checkout
-    /// registers, and loading it must fetch nothing.
+    /// registers, and loading it must fetch nothing. The default plugins
+    /// kept in other repositories are fetched at the first frame, so the
+    /// two pack commands are there.
     #[test]
     fn checkout_registers_the_same_surface() {
         use crossterm::event::{KeyCode, KeyModifiers};
@@ -1409,8 +1410,9 @@ mod tests {
 
         let spawned: usize = lua.globals().get("spawned").unwrap();
         assert_eq!(spawned, 0);
-        // Only the plugins' own subscriptions: nothing waits for a tick to install.
-        assert_eq!(ticks.len(), 7);
+        // The plugins' own subscriptions, and the wait for the first frame
+        // to install geo_quiz.
+        assert_eq!(ticks.len(), 8);
         assert_eq!(palette_of(&registry), SHIPPED_PALETTE);
         let registry = registry.borrow();
         assert_eq!(registry.key_count(), 6);
