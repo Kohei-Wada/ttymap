@@ -22,7 +22,16 @@ function M.photon_url(query)
     return string.format("%s?q=%s&limit=%d", PHOTON_URL, ttymap.http:url_encode(query), LIMIT)
 end
 
---- Photon's hits whose name contains `query`, as candidates.
+-- Photon's `extent` (west, north, east, south) as `{ west, south,
+-- east, north }`, or nil; a point has none.
+local function box(x)
+    if type(x) ~= "table" then return nil end
+    local w, n, e, s = tonumber(x[1]), tonumber(x[2]), tonumber(x[3]), tonumber(x[4])
+    if w and n and e and s then return { w, s, e, n } end
+end
+
+--- Photon's hits whose name contains `query`, as candidates, with the
+--- `box` and `kind` ("country", "state") the world search zooms by.
 function M.parse_photon(payload, query)
     local out = {}
     if type(payload) ~= "table" or type(payload.features) ~= "table" then return out end
@@ -45,6 +54,8 @@ function M.parse_photon(payload, query)
                 lon = tonumber(xy[1]),
                 lat = tonumber(xy[2]),
                 fit = nominatim.fold(p.name) == q and 2 or 1,
+                box = box(p.extent),
+                kind = (p.type == "country" or p.type == "state") and p.type or nil,
             }
         end
     end

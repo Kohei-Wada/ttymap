@@ -494,3 +494,23 @@ fn world_results_show_how_far_and_which_way_they_are() {
         "#,
     ));
 }
+
+#[test]
+fn a_photon_hit_carries_its_extent_and_kind() {
+    run(r#"
+        local ps = require("ttymap.place_search")
+        local hits = ps.parse_photon(ttymap.json:parse([=[{"features":[
+            {"geometry":{"coordinates":[139.70,35.69]},"properties":{"name":"新宿駅東口駅前広場","type":"locality","extent":[139.7014,35.6912,139.7016,35.6909]}},
+            {"geometry":{"coordinates":[139.69,35.68]},"properties":{"name":"新宿駅","type":"house"}},
+            {"geometry":{"coordinates":[139.76,35.68]},"properties":{"name":"東京都","type":"state","extent":[138.9,35.9,139.9,35.5]}}
+        ]}]=]), "新宿駅")
+        assert(#hits == 2)
+        local b = hits[1].box
+        assert(b[1] == 139.7014 and b[2] == 35.6909 and b[3] == 139.7016 and b[4] == 35.6912)
+        assert(hits[2].box == nil and hits[2].kind == nil)
+        local tokyo = ps.parse_photon(ttymap.json:parse([=[{"features":[
+            {"geometry":{"coordinates":[139.76,35.68]},"properties":{"name":"東京都","type":"state","extent":[138.9,35.9,139.9,35.5]}}
+        ]}]=]), "東京")[1]
+        assert(tokyo.kind == "state" and tokyo.box[2] == 35.5)
+        "#);
+}
