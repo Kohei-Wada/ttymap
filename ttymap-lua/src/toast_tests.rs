@@ -66,3 +66,14 @@ fn notification_of_several_lines_stays_on_one_row() {
     assert!(rows[7].contains("│ a b c │"), "{:?}", rows[7]);
     assert!(rows[6].contains(&format!("╭{}╮", "─".repeat(7))));
 }
+
+#[test]
+fn ttl_secs_sets_how_long_a_popup_stays() {
+    let shown = |setup: &str| {
+        notified(setup, &["hello"])
+            .iter()
+            .any(|r| r.contains("hello"))
+    };
+    assert!(shown(NOTIFY));
+    assert!(!shown(r#"require("ttymap.toast").setup({ ttl_secs = 0 })"#));
+}

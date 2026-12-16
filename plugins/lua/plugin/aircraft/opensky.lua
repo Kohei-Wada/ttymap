@@ -45,11 +45,11 @@ local auth = {
 
 -- Refresh cadence. OpenSky's state resolution is 5 s authenticated /
 -- 10 s anonymous, so polling faster just re-fetches identical data.
--- Authenticated → 5 s, anonymous → 12 s; the `interval_sec` option
+-- Authenticated → 5 s, anonymous → 12 s; the `interval_secs` option
 -- overrides. (At ~2 credits/call, 5 s burns ~24/min, so the 4000/day
 -- authed budget lasts ~2.5 h of continuous viewing.)
-function M.interval_sec()
-    if cfg.interval_sec then return cfg.interval_sec end
+function M.interval_secs()
+    if cfg.interval_secs then return cfg.interval_secs end
     if auth.token then return 5 end
     return 12
 end

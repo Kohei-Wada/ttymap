@@ -1077,20 +1077,20 @@ where
             .create_function(|_, _: mlua::Table| Ok(cell.borrow().credits().map(str::to_string)))?,
     )?;
     // `map:labels() -> { {text, lon, lat, col, row, kind, color}, ... }` —
-    // the names the frame shows, in 2D and 3D, at absolute cells.
+    // the names the frame shows, in 2D and 3D, at their map cells.
     table.set(
         "labels",
         scope.create_function(|lua, _: mlua::Table| {
             let p = cell.borrow();
             let labels = p.labels();
-            let out = lua.create_table_with_capacity(labels.size_hint().0, 0)?;
-            for (i, (l, col, row)) in labels.enumerate() {
+            let out = lua.create_table_with_capacity(labels.len(), 0)?;
+            for (i, l) in labels.iter().enumerate() {
                 let t = lua.create_table_with_capacity(0, 7)?;
                 t.raw_set("text", l.text.as_str())?;
                 t.raw_set("lon", l.ll.lon)?;
                 t.raw_set("lat", l.ll.lat)?;
-                t.raw_set("col", col)?;
-                t.raw_set("row", row)?;
+                t.raw_set("col", l.col)?;
+                t.raw_set("row", l.row)?;
                 t.raw_set("kind", l.kind.as_str())?;
                 match l.color {
                     Indexed(i) => t.raw_set("color", i)?,
@@ -1114,8 +1114,8 @@ where
             None => Ok((None, None)),
         })?,
     )?;
-    // `map:cursor_cell() -> col, row | nil, nil` — the absolute terminal
-    // cell of the mouse cursor while it is over the map, also over the
+    // `map:cursor_cell() -> col, row | nil, nil` — the map cell of the
+    // mouse cursor while it is over the map, also over the
     // 3D view's sky, where `cursor` has no ground.
     table.set(
         "cursor_cell",
@@ -1124,8 +1124,8 @@ where
             None => Ok((None, None)),
         })?,
     )?;
-    // `map:project(lon, lat, opts?) -> col, row | nil, nil` — the
-    // absolute terminal cell a world coordinate draws at, `opts.alt`
+    // `map:project(lon, lat, opts?) -> col, row | nil, nil` — the map
+    // cell a world coordinate draws at, `opts.alt`
     // metres above the ground as `point` draws it (nil when off the
     // visible map area, or in 3D behind the camera; with `opts.occlude`
     // also where terrain hides it). For screen-space
@@ -1152,11 +1152,11 @@ where
         )?,
     )?;
     // `map:unproject(col, row) -> lon, lat | nil, nil` — the ground
-    // under an absolute terminal cell, as `cursor` reads it.
+    // under a map cell, as `cursor` reads it.
     table.set(
         "unproject",
         scope.create_function(|_, (_self, col, row): (mlua::Table, u16, u16)| {
-            match cell.borrow().cursor_ll((col, row)) {
+            match cell.borrow().ground_at((col, row)) {
                 Some(ll) => Ok((Some(ll.lon), Some(ll.lat))),
                 None => Ok((None, None)),
             }
@@ -1374,7 +1374,7 @@ fn label(
 }
 
 // `map:text_at(col, row, text, color?, opts?)` — paints `text` from an
-// absolute terminal cell of the map, cut at its edge, e.g. over a name
+// map cell, cut at the map's edge, e.g. over a name
 // from `map:labels()`. `opts.reverse = true` swaps its colours.
 fn text_at(
     cell: &RefCell<&mut MapApi<'_>>,

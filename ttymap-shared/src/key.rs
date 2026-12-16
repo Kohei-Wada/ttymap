@@ -146,11 +146,29 @@ fn parse_key_code(s: &str) -> Option<KeyCode> {
         "Esc" => Some(KeyCode::Esc),
         "Tab" => Some(KeyCode::Tab),
         "Backspace" => Some(KeyCode::Backspace),
-        s if s.len() == 1 => Some(KeyCode::Char(s.chars().next().unwrap())),
+        s if s.chars().count() == 1 => s.chars().next().map(KeyCode::Char),
         s => s
             .strip_prefix('F')
             .and_then(|n| n.parse().ok())
             .filter(|n| (1..=12).contains(n))
             .map(KeyCode::F),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_letter_of_any_script_is_a_key() {
+        assert_eq!(parse_key_binding("ä").unwrap().code, KeyCode::Char('ä'));
+        assert_eq!(parse_key_binding("東").unwrap().code, KeyCode::Char('東'));
+        let ctrl = parse_key_binding("C-é").unwrap();
+        assert_eq!(
+            (ctrl.code, ctrl.modifiers),
+            (KeyCode::Char('é'), KeyModifiers::CONTROL)
+        );
+        assert_eq!(ctrl.display(), "C-é");
+        assert!(parse_key_binding("äö").is_none());
     }
 }

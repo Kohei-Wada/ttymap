@@ -1,7 +1,10 @@
 # Migrating plugins to the 1.0 Lua API
 
-Old lines on the left, new on the right. Most old lines now stop with an
-error that names the new one; the first change does not.
+Old lines on the left, new on the right. An old name now stops with an
+error that names the new one. What cannot raise one keeps running with a
+new meaning: the camera's `alt`, cells, F keys, the arguments of
+`loc.get`, `loc.cached` and `nominatim.reverse_url`, a satellite's
+position fields, and a pack entry's `config`.
 
 ## `alt` on the camera is measured from the ground
 
@@ -15,6 +18,28 @@ where the height is above the sea:
 |---|---|
 | `ttymap.map:set_camera{ alt = plane.alt }` | `ttymap.map.set_camera{ alt = plane.alt, sea = true }` |
 | `follower:set{ alt = 3000 }` (above the sea) | `follower:set{ alt = 3000, sea = true }` |
+
+## Cells count from the map
+
+`project`, `unproject`, `cursor_cell`, `text_at` and the `col` / `row`
+of `labels()` counted cells from the terminal's top left; now they count
+from the map area's, as `area_width`, `area_height` and `text_anchored`
+always did. While the map fills the terminal, as it does today, the
+numbers are the same. **An old line keeps working**; one that adds or
+takes away the map's offset itself is now off by it.
+
+| Before | After |
+|---|---|
+| `frame:text_at(col + x0, row + y0, s)` | `frame:text_at(col, row, s)` |
+
+## F keys have their own code
+
+A window's `handle_key` got `code = "Other"` for F1 to F12; now `code`
+is `"F1"` to `"F12"`. `key.name` was and is `"F5"`.
+
+| Before | After |
+|---|---|
+| `key.code == "Other" and key.name == "F5"` | `key.code == "F5"` |
 
 ## Namespaces take a dot
 
@@ -61,7 +86,7 @@ that draws notifications moved to its own name:
 
 | Before | After |
 |---|---|
-| `require("ttymap.notify").setup{ ttl_s = 8 }` | `require("ttymap.toast").setup{ ttl_s = 8 }` |
+| `require("ttymap.notify").setup{ ttl_s = 8 }` | `require("ttymap.toast").setup{ ttl_secs = 8 }` |
 | `ttymap.notify("hi")` | unchanged |
 
 ## One way to move the camera
@@ -87,6 +112,7 @@ that draws notifications moved to its own name:
 |---|---|
 | `pos.alt_km` | `pos.alt / 1000` (`pos.alt` is metres) |
 | `pos.vel_kms` | `pos.speed / 1000` (`pos.speed` is m/s) |
+| `tle:name()` | gone: the name is the line above the TLE's two lines |
 
 ## A plugin gets its options in `setup`
 
@@ -97,6 +123,7 @@ modules are gone; each old name is an error that shows the new line.
 | Before | After |
 |---|---|
 | `require("ttymap.aircraft").client_id = "id"` | `{ "Kohei-Wada/ttymap", opts = { aircraft = { client_id = "id", client_secret = "secret" } } }` |
+| `require("ttymap.aircraft").interval_sec = 8` | `opts = { aircraft = { interval_secs = 8 } }` |
 | `config = function() require("tps.config").default = "fighter" end` | `opts = { tps = { default = "fighter" } }` |
 | `table.insert(require("tps.config").aircraft, "glider")` | `opts = { tps = { aircraft = { "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone", "glider" } } }` |
 | `require "ttymap.cities"` | gone: geo_quiz keeps its own list, `plugin.geo_quiz.cities` |

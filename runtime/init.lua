@@ -100,7 +100,7 @@ ttymap.keymap.set("toggle_windows", { "\\" })
 ------------------------------------------------------------
 -- 3. Bundled libs — infrastructure consumed by every plugin's
 -- `ttymap.notify(msg)` calls. A lib (not plugin) so users can
--- pass `setup({ ttl_s = …, ring_cap = …, max_text_width = … })`
+-- pass `setup({ ttl_secs = …, ring_cap = …, max_text_width = … })`
 -- to tweak the renderer; skipping the call disables it entirely.
 -- `ttymap.ctl` adds the control socket's `camera`, `goto` and `say`
 -- methods, which `ttymap ctl` relies on.

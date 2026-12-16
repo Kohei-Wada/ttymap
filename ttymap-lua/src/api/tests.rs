@@ -86,6 +86,46 @@ fn the_old_api_paths_name_the_new_ones() {
     }
 }
 
+/// Each name a v0.9.0 plugin could use and that is gone names its new
+/// place.
+#[test]
+fn names_from_v0_9_name_the_new_ones() {
+    let vm = Vm::new();
+    let tle = "ISS (ZARYA)\n\
+        1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927\n\
+        2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537";
+    for (old, new) in [
+        ("ttymap.map.jump(0, 0)", "is now ttymap.map.set_camera{"),
+        ("ttymap.map:jump(0, 0)", "is now ttymap.map.set_camera{"),
+        (
+            "require('ttymap.geo').haversine_m(0, 0, 1, 1)",
+            "is now geo.distance(a, b)",
+        ),
+        (
+            "require('ttymap.geo').bearing_label(0, 0, 1, 1)",
+            "is now geo.compass(",
+        ),
+        ("require('ttymap.animation')", "is now ttymap.map.fly("),
+        (
+            "require('ttymap.notify').setup{ ttl_s = 8 }",
+            "require(\"ttymap.toast\").setup{ ttl_secs",
+        ),
+        ("require('ttymap.cities')", "plugin.geo_quiz.cities"),
+        (
+            &format!("ttymap.sgp4.parse_tle({tle:?}):name()"),
+            "the line above",
+        ),
+    ] {
+        let err = vm.lua.load(old).exec().unwrap_err().to_string();
+        assert!(err.contains(new), "{old}: {err}");
+    }
+    let geo: mlua::Table = vm.lua.load("return require('ttymap.geo')").eval().unwrap();
+    assert!(
+        geo.get::<mlua::Value>("nope").unwrap().is_nil(),
+        "other names are nil"
+    );
+}
+
 fn install_with_dirs(dirs: Option<&ttymap_config::AppDirs>) -> mlua::Lua {
     Vm::install(mlua::Lua::new(), dirs).lua
 }

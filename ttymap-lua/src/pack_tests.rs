@@ -680,6 +680,28 @@ fn an_old_settings_module_shows_the_new_lines() {
 }
 
 #[test]
+fn aircraft_takes_its_refresh_time_in_interval_secs() {
+    let vm = crate::test_support::Vm::new();
+    crate::vm::prepend_package_path(&vm.lua, &crate::test_support::fetched_plugins());
+    let run = |opts: &str| {
+        vm.lua
+            .load(format!(
+                "package.loaded['plugin.aircraft'] = nil
+                 require('plugin.aircraft').setup({opts})
+                 return require('plugin.aircraft.opensky').interval_secs()"
+            ))
+            .eval::<f64>()
+    };
+    assert_eq!(run("{ interval_secs = 8 }").unwrap(), 8.0);
+    assert_eq!(run("{}").unwrap(), 12.0, "anonymous default");
+    let err = run("{ interval_sec = 8 }").unwrap_err().to_string();
+    assert!(
+        err.contains("unknown option interval_sec;") && err.contains("interval_secs"),
+        "{err}"
+    );
+}
+
+#[test]
 fn an_old_config_function_shows_the_new_lines() {
     let vm = PackVm::new("old-tps-config");
     vm.fake_checkout(

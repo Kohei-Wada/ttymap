@@ -144,6 +144,20 @@ priority first). Both directories are `nil` when none could be resolved. On macO
 before, is kept for one release: every name under it is an error that
 names the new place (`ttymap.api.frame.on_tick is now ttymap.on_tick`).
 
+Two things only mean something in a terminal: `ttymap.frame.to_ansi()`
+and colors given as xterm-256 numbers. Everything else is in degrees,
+metres, seconds and text cells.
+
+Each kind of handle ends with its own verb, for what it ends: a
+registration (`register_*`, `on_tick`, `on_event`, marks, a model) is
+`:remove()`d, a window `:close()`d, a job (`fetch`, `spawn`)
+`:cancel()`ed, and a flight or a follower, which moves the camera,
+`:stop()`ped. Times are in seconds. A name that is not a time by itself
+ends in `_secs` (`ttl_secs`, aircraft's `interval_secs`); `duration` and
+`seconds` need no ending. Two older settings count milliseconds and say
+so, `ttymap.opt.runtime.overlay_redraw_ms` and `poll_timeout_ms`, as do
+the costs `tick_stats` measures (`avg_ms`).
+
 ## Mistakes are errors
 
 - A spec or opts table with a field the function does not read is an
@@ -263,8 +277,8 @@ and the dispatch loop continues.
 
 `ttymap.on_tick(fn)` calls `fn(frame, dt)` with a table of the frame on
 screen. Methods: `point`, `label`, `text_anchored`,
-`text_at(col, row, text, color, opts)` (text from an absolute cell of
-the map, cut at its edge, e.g. over a name from `labels`; `{ reverse =
+`text_at(col, row, text, color, opts)` (text from a map cell, cut at
+the map's edge, e.g. over a name from `labels`; `{ reverse =
 true }` swaps its colours),
 `polyline`, `arc` (great-circle line between two coords), `camera`,
 `area_width`, `area_height`, `cursor`, `cursor_cell`, `project`,
@@ -296,7 +310,7 @@ for i, l in ipairs(lines) do
 end
 ```
 
-`frame:meters_per_cell()` is the metres of ground one terminal cell spans
+`frame:meters_per_cell()` is the metres of ground one cell spans
 across the screen at the frame's center, for this frame: on the flat map
 the scale everywhere at that latitude, in 3D the scale at the camera's
 pivot (the ground farther away is smaller, nearer larger). The bundled
@@ -326,8 +340,11 @@ its corner, and `text_at` at its cell. Colors are `"body"`, `"accent"` (the defa
 `"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`), any [`ttymap.opt.colors`](configuration.md#colors) name (`"water"`, `"label_city"`, …) or an xterm-256 index; window lines take the same names except the `ttymap.opt.colors` ones. An unknown name is an error. **All drawing for non-window plugins
 happens here.**
 
-Screen positions and the ground, flat or 3D, turned or not; cells are
-absolute terminal cells, as the mouse reports them:
+Screen positions and the ground, flat or 3D, turned or not. A cell is
+one character of the text grid, counted from the map area's top left:
+`0, 0` is its top-left cell, `area_width() - 1, area_height() - 1` its
+bottom-right one. `text_at`, `labels` and `text_anchored` count the
+same way:
 
 ```lua
 local col, row = frame:project(lon, lat, { alt = 1000 })  -- where `point` draws it
@@ -360,7 +377,7 @@ The names the map wrote into the frame, flat or 3D:
 ```lua
 for _, l in ipairs(frame:labels()) do  -- { text, lon, lat, col, row, kind, color }
     -- l.text in ttymap.opt.render.language, l.lon / l.lat the place it names,
-    -- l.col / l.row the absolute cell its first character is in
+    -- l.col / l.row the map cell its first character is in
 end
 ```
 
@@ -657,7 +674,11 @@ tick as the camera shows in the same frame.
 
 A window's `handle_key(key)` gets `key.name`, the key in the notation of
 `ttymap.keymap.set` (`"j"`, `"C-n"`, `"Down"`, `"F5"`; nil for other keys
-and with Alt), besides `code`, `char`, `ctrl`, `shift` and `alt`:
+and with Alt), besides `code`, `char`, `ctrl`, `shift` and `alt`.
+`code` is one of `"Char"` (the letter is in `char`), `"Enter"`, `"Esc"`,
+`"Tab"`, `"BackTab"`, `"Backspace"`, `"Up"`, `"Down"`, `"Left"`,
+`"Right"`, `"Home"`, `"End"`, `"PageUp"`, `"PageDown"`, `"Delete"`,
+`"Insert"`, `"F1"` to `"F12"`, or `"Other"` for any other key:
 
 ```lua
 handle_key = function(key)
@@ -707,7 +728,7 @@ event on the host bus. The bundled `ttymap.toast` lib
 (`runtime/lua/ttymap/toast.lua`, wired up by
 `runtime/init.lua`'s `require("ttymap.toast").setup()`) subscribes
 via `ttymap.on_event("notify", ...)` and renders recent entries
-bottom-right, over the windows. Pass `setup({ ttl_s = …, ring_cap = …,
+bottom-right, over the windows. Pass `setup({ ttl_secs = …, ring_cap = …,
 max_text_width = … })` to override the renderer knobs; skipping
 the call disables the toast renderer entirely (the bus event still
 fires for any other subscriber).
@@ -739,8 +760,8 @@ fires for any other subscriber).
   start by kind of callback (`tick`, `window`, `palette`, `key`,
   `event`, `ctl`, `camera`). The `Plugins` window shows each plugin's
   `mean_ms`; `ttymap ctl stats` prints the whole table.
-- **`ttymap.frame.to_ansi() -> string|nil`** — return the latest
-  `MapFrame` rendered as an ANSI string, or `nil` if no frame has
+- **`ttymap.frame.to_ansi() -> string|nil`** — terminal only: return
+  the latest `MapFrame` rendered as an ANSI string, or `nil` if no frame has
   arrived yet. Producers (today: bundled `export.lua`) decide where +
   how to persist it.
 
