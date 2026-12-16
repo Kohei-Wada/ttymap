@@ -22,7 +22,7 @@
 | `scalebar` | Bottom-right scale ruler on the last row that adapts to current zoom; in 3D it is the scale at the screen's center. |
 | `search` | `s` → search the world: forward geocoding via Nominatim, submitted with Enter. Enter on a result flies there and zooms in to show the place whole (street level when it has no extent, zoom 10 for a natural feature such as a mountain; a country no farther out than zoom 4 and a state than 6, as their extents take in far islands), never farther out than the view was when the place is in it or within half a screen of it, unless the place would not fit; elsewhere, at the zoom that fits the place. Each result shows its distance and direction from the view's centre, and among places named alike the near ones come first. Its id stays `search`, so a key bound to it with `ttymap.keymap.set` still opens it. |
 | `terminator` ⬇ | Day/night boundary as a polyline; ☀ subsolar / ☾ antisolar markers; updates from the wall clock. |
-| `tps` ⬇ | `f` → fly a plane over the 3D map, a wireframe airliner with the camera chasing it from behind and above; `:` palette → *Toggle fighter flight* flies a fighter instead (or switches to it in flight), *Haneda approach demo* replays an approach into Haneda RWY 34L. See [Flight](#flight-tps). |
+| `tps` ⬇ | `f` → fly an aircraft over the 3D map, a wireframe airliner by default, with the camera chasing it from behind and above; `:` palette → *Fly* lists the aircraft (airliner, fighter, your own) and a replayed approach into Haneda RWY 34L. See [Flight](#flight-tps). |
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
 | `wiki` ⬇ | Wikipedia geosearch — markers + a window of nearby articles; Enter opens an extract paragraph. |
 
@@ -30,19 +30,23 @@ Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lu
 
 ## Flight (`tps`)
 
-`f` (palette: *Toggle flight*) starts a flight where the map is centred,
-500 m over the ground, heading where the camera faces, and enters 3D if
-needed. While finer terrain loads in the first seconds, the plane keeps
-that height over it, until you climb or descend. `f` again stops it,
-whichever plane flies. *Toggle fighter flight* in the palette does the
-same in a fighter, which turns, climbs and speeds up faster (see below).
-In flight, choosing the other plane's entry in the palette switches to
-it where the plane is, as high, on the same heading and as fast;
-choosing the one flying stops it. A plane switched in above its ceiling
-sinks to it. *Haneda approach demo* in the palette replays a four-minute
-approach into Haneda RWY 34L instead: a base leg over Tokyo Bay, a left
-turn onto a 12 km final, a 3° glide slope down to the runway, and the
-roll-out, after which it stops by itself.
+`f` starts a flight where the map is centred, 500 m over the ground,
+heading where the camera faces, and enters 3D if needed. It flies the
+aircraft set as the default (see [Settings](#settings)), else the one
+flown last in this session, else the airliner. While finer terrain loads
+in the first seconds, the plane keeps that height over it, until you
+climb or descend. `f` again stops it, whichever aircraft flies.
+
+*Fly* in the `:` palette lists the aircraft: the airliner, the fighter,
+which turns, climbs and speeds up faster (see below), and
+[your own](#your-own-aircraft). Enter flies the one chosen. In flight,
+choosing another switches to it where the aircraft is, as high and on
+the same heading, a plane as fast; choosing the one flying stops it. A
+plane switched in above its ceiling sinks to it. The last row, *Haneda
+approach demo*, replays a four-minute approach into Haneda RWY 34L
+instead: a base leg over Tokyo Bay, a left turn onto a 12 km final, a 3°
+glide slope down to the runway, and the roll-out, after which it stops
+by itself.
 
 While a flight runs, the map's own keys fly the plane, which always flies
 forward, and look around it (they are the plane's only then, and follow
@@ -54,7 +58,7 @@ the flight's own:
 | `h` / `l`, `Left` / `Right` | pan left / right | Turn left / right; each press banks more, up to the plane's most (below) |
 | `K` / `J` | | Nose up / down: climb / descend; each press pitches more, up to the plane's most |
 | `<` / `>` | turn | Look left / right: swing the camera round the plane, the way they turn the map |
-| `(` / `)` | pitch up / down | Look up / down, within the map's range (12° to 80° down) |
+| `(` / `)` | pitch up / down | Look up / down, from 80° down at the plane up to level with it |
 | `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 40–1400 m/s (about 5000 km/h): 10 m/s a press up to 250 m/s, 50 m/s a press above |
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the plane's chase distances |
 | `f` | | Stop |
@@ -102,7 +106,10 @@ around from the cockpit) the way a right drag turns the 3D map; two
 seconds after the last drag it swings back behind the plane.
 
 The chase camera stands behind and above the plane, looking 15° down at
-it, and swings behind it half a second after a turn. In a steep bank,
+it, and swings behind it half a second after a turn. Looking up past 12°
+down, which the map's own camera does not go past, it stands as an eye
+(`eye = true`), up to level with the plane, never lower than 2 m over
+the ground. In a steep bank,
 climb or dive it aims lower or higher than the plane, as little as keeps
 the whole plane a few rows inside the map; at the start distance it
 always fits, closer in it may not. The cockpit view
@@ -115,4 +122,90 @@ The camera follows with `ttymap.map.follow` and the plane is a model from
 `ttymap.map.add_model`; `set_camera`'s `alt` and `distance` put the
 camera at the plane's height (see
 [The camera](plugin-api.md#the-camera)).
+
+### Settings
+
+`require("tps.config")` holds the settings. It can be required where
+the plugins of ttymap's repository are, in the `config` function of that
+repository's entry in [`ttymap.pack`](configuration.md#choosing-plugins):
+
+```lua
+require("ttymap.pack").setup({
+    {
+        "Kohei-Wada/ttymap",
+        plugins = { "aircraft", "geo_quiz", "geohash", "quake", "satellite", "terminator", "tps", "wiki" },
+        config = function()
+            local tps = require("tps.config")
+            tps.default = "fighter"           -- what `f` flies
+            tps.colors.airliner = "#ff8800"  -- the airliner's color, as frame:point takes it
+            table.insert(tps.aircraft, "glider")
+        end,
+    },
+})
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `default` | `nil` | The id of the aircraft `f` flies, the last part of its module's name; nil: the one flown last, at first the airliner |
+| `aircraft` | `{ "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter" }` | Modules that each return an aircraft, in the order *Fly* lists them |
+| `colors` | `{}` | Colors by aircraft id, over the aircraft's own |
+
+### Your own aircraft
+
+An aircraft is a Lua module that returns a table; its name in
+`aircraft` above adds it, as the airliner and the fighter are added. A
+module of your own is a file in `~/.config/ttymap/lua/` (`glider.lua` is
+`"glider"`), or a file in the `lua/` directory of a
+[plugin repository](plugin-api.md#in-a-git-repository) declared in
+`ttymap.pack`. A plane takes its flying from `plugin.tps.plane`:
+
+```lua
+-- ~/.config/ttymap/lua/glider.lua
+local plane = require("plugin.tps.plane")
+
+return plane.aircraft({
+    name = "Glider",
+    color = "#e0e0e0",
+    -- Lines { x1, y1, z1, x2, y2, z2 } in metres: x right, y ahead, z up.
+    shape = {
+        { 0, -4, 0.5, 0, 3, 0.5 },
+        { -9, 0, 0.6, 9, 0, 0.6 },
+        { -1.5, -4, 0.6, 1.5, -4, 0.6 },
+        { 0, -4, 0.5, 0, -4.5, 1.8 },
+    },
+    chase = { 15, 30, 60 }, chase_start = 2,
+    eye = { 2, 1 },
+    handling = {
+        max_bank = 50, bank_step = 10, max_pitch = 15, pitch_step = 5,
+        turn_rate = 25, attitude_tau = 0.4, speed_tau = 2, start_speed = 25,
+        min_speed = 20, max_speed = 70, speed_step = 5, cruise = 70, fast_step = 5,
+        ceiling = 4000,
+    },
+})
+```
+
+What the table holds:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Its row in *Fly* |
+| `color` | The model's color, `"accent_alt"` if nil |
+| `shape` | Its drawing, as `ttymap.map.add_model` takes `segments` |
+| `far`, `span` | Optional: a drawing of a few strokes for when it is under 14 dots across, and the metres it spans |
+| `chase` | Metres from the camera to it, stepped by the zoom keys and the wheel; `chase_start` is the step it starts at |
+| `eye` | `{ ahead, up }`: metres from its origin to the nearest step, the cockpit |
+| `handling` | For `plugin.tps.plane`: the most it banks and pitches and how much a press adds, the degrees a second it turns at full bank, the seconds its attitude and speed take to follow, the speed it starts at, its speeds in m/s (`speed_step` a press up to `cruise`, `fast_step` above), and its ceiling in metres above the sea |
+
+`plane.aircraft` fills in how a plane moves. An aircraft that moves
+another way gives these itself:
+
+| Field | Meaning |
+| --- | --- |
+| `start(at, old)` | Returns its state, `craft`, starting at `at` = `{ lon, lat, heading, ground }` (`ground`: metres above the sea), with `alt` too when switched to in flight; `old` is the state of the aircraft switched from |
+| `keys` | A list of `{ id, label, map = { actions } or key = { keys }, press = fn(craft), release = fn(craft) }`: keys bound while it flies, `map` taking the keys of those [map actions](configuration.md#keys). The map's turn and pitch actions look around unless it takes them |
+| `step(craft, dt, ground_at)` | Moves it `dt` seconds on; `ground_at(lon, lat)` gives the ground's height there, or nil. A string returned is notified; `craft.ended`, a reason, ends the flight |
+| `pose(craft)` | `{ lon, lat, alt, heading, pitch, roll }`, `alt` in metres above the sea |
+| `hud(craft)` | The line shown bottom left |
+| `hint` | Optional: notified when it starts |
+
 

@@ -1389,14 +1389,14 @@ mod tests {
         palette
     }
 
-    const SHIPPED_PALETTE: [&str; 21] = [
+    const SHIPPED_PALETTE: [&str; 19] = [
         "Export frame as ANSI|",
         "Find a place in view|/",
+        "Fly|",
         "Geo quiz · easy|",
         "Geo quiz · hard|",
         "Geohash in map-center graticule (date)|",
         "Geohash today (your graticule)|",
-        "Haneda approach demo|",
         "Jump to here (current location)|",
         "Plugins|",
         "Search the world|s",
@@ -1404,8 +1404,6 @@ mod tests {
         "Toggle aircraft|",
         "Toggle bookmarks|m",
         "Toggle center marker|c",
-        "Toggle fighter flight|",
-        "Toggle flight|",
         "Toggle help|?",
         "Toggle quakes|",
         "Toggle satellite|",

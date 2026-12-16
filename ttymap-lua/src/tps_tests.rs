@@ -2,8 +2,10 @@
 //! in plain Lua.
 
 const PRELUDE: &str = r##"
-flight = require "plugin.tps.flight"
+flight = require "plugin.tps.plane"
 approach = require "plugin.tps.approach"
+AIRLINER = require("plugin.tps.aircraft.airliner").handling
+FIGHTER = require("plugin.tps.aircraft.fighter").handling
 near = function(a, b, eps)
     assert(math.abs(a - b) < (eps or 1e-6), a .. " ~= " .. b)
 end
@@ -38,7 +40,7 @@ fn run(body: &str) {
 #[test]
 fn it_flies_straight_and_level_at_its_speed() {
     run(r#"
-        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 0, 100)
+        local p = flight.new(AIRLINER, 138.7, 35.3, 1000, 0, 100)
         fly(p, 10)
         local north, east = offset(p, 138.7, 35.3)
         near(north, 1000, 1)
@@ -51,12 +53,12 @@ fn it_flies_straight_and_level_at_its_speed() {
 #[test]
 fn a_bank_turns_it_and_it_levels_out_once_the_presses_stop() {
     run(r#"
-        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 90)
+        local p = flight.new(AIRLINER, 138.7, 35.3, 1000, 90)
         flight.press(p, "turn", 1)
         flight.press(p, "turn", 1)
         flight.press(p, "turn", 1)
         flight.press(p, "turn", 1)
-        assert(p.bank_in == flight.AIRLINER.max_bank)
+        assert(p.bank_in == AIRLINER.max_bank)
         fly(p, 0.5)
         assert(p.bank > 30 and p.heading > 90, p.bank .. " " .. p.heading)
         fly(p, 8)
@@ -73,9 +75,9 @@ fn a_bank_turns_it_and_it_levels_out_once_the_presses_stop() {
 #[test]
 fn up_climbs_down_descends_and_neither_holds() {
     run(r#"
-        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 0, 100)
+        local p = flight.new(AIRLINER, 138.7, 35.3, 1000, 0, 100)
         for _ = 1, 10 do flight.press(p, "climb", 1) end
-        near(p.pitch_in, flight.AIRLINER.max_pitch)
+        near(p.pitch_in, AIRLINER.max_pitch)
         fly(p, 1)
         assert(p.alt > 1020, p.alt)
         fly(p, 10)
@@ -92,21 +94,21 @@ fn up_climbs_down_descends_and_neither_holds() {
 #[test]
 fn the_throttle_moves_the_speed_within_its_range() {
     run(r#"
-        local p = flight.new(flight.AIRLINER, 0, 0, 1000, 0, 80)
+        local p = flight.new(AIRLINER, 0, 0, 1000, 0, 80)
         for _ = 1, 100 do flight.press(p, "throttle", 1) end
-        near(p.target_speed, flight.MAX_SPEED)
+        near(p.target_speed, AIRLINER.max_speed)
         fly(p, 20)
-        near(p.speed, flight.MAX_SPEED, 1)
+        near(p.speed, AIRLINER.max_speed, 1)
         for _ = 1, 100 do flight.press(p, "throttle", -1) end
         fly(p, 20)
-        near(p.speed, flight.MIN_SPEED, 1)
+        near(p.speed, AIRLINER.min_speed, 1)
         "#);
 }
 
 #[test]
 fn the_throttle_steps_coarser_above_cruise() {
     run(r#"
-        local p = flight.new(flight.AIRLINER, 0, 0, 1000, 0, 240)
+        local p = flight.new(AIRLINER, 0, 0, 1000, 0, 240)
         local seen = {}
         for _ = 1, 3 do
             flight.press(p, "throttle", 1)
@@ -123,7 +125,7 @@ fn the_throttle_steps_coarser_above_cruise() {
 #[test]
 fn it_climbs_faster_the_faster_it_flies() {
     run(r#"
-        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 0, flight.MAX_SPEED)
+        local p = flight.new(AIRLINER, 138.7, 35.3, 1000, 0, AIRLINER.max_speed)
         for _ = 1, 10 do flight.press(p, "climb", 1) end
         fly(p, 1)
         assert(p.alt > 1300, p.alt)
@@ -133,13 +135,13 @@ fn it_climbs_faster_the_faster_it_flies() {
 #[test]
 fn the_ground_pushes_it_up_and_it_pulls_up() {
     run(r#"
-        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 950, 0, 100)
+        local p = flight.new(AIRLINER, 138.7, 35.3, 950, 0, 100)
         for _ = 1, 10 do flight.press(p, "climb", -1) end
         assert(fly(p, 20, 900), "pushed")
         assert(p.alt >= 900 + flight.CLEARANCE)
         assert(p.pitch >= 0)
         -- Unknown ground is the sea.
-        local q = flight.new(flight.AIRLINER, 0, 0, 10, 0, 100)
+        local q = flight.new(AIRLINER, 0, 0, 10, 0, 100)
         flight.press(q, "climb", -1)
         fly(q, 5, nil)
         assert(q.alt >= flight.CLEARANCE)
@@ -149,7 +151,7 @@ fn the_ground_pushes_it_up_and_it_pulls_up() {
 #[test]
 fn the_airliner_handles_as_it_did() {
     run(r#"
-        local a = flight.AIRLINER
+        local a = AIRLINER
         local got = { a.max_bank, a.bank_step, a.max_pitch, a.pitch_step,
                       a.turn_rate, a.attitude_tau, a.speed_tau, a.start_speed }
         assert(table.concat(got, " ") == "45 15 20 5 20 0.3 1.5 80", table.concat(got, " "))
@@ -161,35 +163,35 @@ fn the_airliner_handles_as_it_did() {
 #[test]
 fn the_fighter_banks_steeper_and_turns_faster() {
     run(r#"
-        local p = flight.new(flight.FIGHTER, 138.7, 35.3, 1000, 0)
+        local p = flight.new(FIGHTER, 138.7, 35.3, 1000, 0)
         for _ = 1, 3 do flight.press(p, "turn", 1) end
-        near(p.bank_in, flight.FIGHTER.max_bank)
-        assert(flight.FIGHTER.max_bank > flight.AIRLINER.max_bank)
+        near(p.bank_in, FIGHTER.max_bank)
+        assert(FIGHTER.max_bank > AIRLINER.max_bank)
         local h
         for i = 1, 20 do
             if i == 11 then h = p.heading end
             flight.press(p, "turn", 1)
             fly(p, 0.1)
         end
-        near(p.heading - h, flight.FIGHTER.turn_rate, 0.5)
-        assert(flight.FIGHTER.turn_rate > 2 * flight.AIRLINER.turn_rate)
+        near(p.heading - h, FIGHTER.turn_rate, 0.5)
+        assert(FIGHTER.turn_rate > 2 * AIRLINER.turn_rate)
         "#);
 }
 
 #[test]
 fn the_fighter_climbs_steeper_and_its_speed_follows_sooner() {
     run(r#"
-        local f = flight.new(flight.FIGHTER, 138.7, 35.3, 1000, 0, 250)
-        local a = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 0, 250)
+        local f = flight.new(FIGHTER, 138.7, 35.3, 1000, 0, 250)
+        local a = flight.new(AIRLINER, 138.7, 35.3, 1000, 0, 250)
         for _ = 1, 10 do
             flight.press(f, "climb", 1)
             flight.press(a, "climb", 1)
         end
-        near(f.pitch_in, flight.FIGHTER.max_pitch)
+        near(f.pitch_in, FIGHTER.max_pitch)
         fly(f, 0.5); fly(a, 0.5)
         local fa, aa = f.alt, a.alt
         fly(f, 0.5); fly(a, 0.5)
-        near((f.alt - fa) * 2, 250 * math.sin(math.rad(flight.FIGHTER.max_pitch)), 3)
+        near((f.alt - fa) * 2, 250 * math.sin(math.rad(FIGHTER.max_pitch)), 3)
         assert(f.alt - fa > 1.8 * (a.alt - aa), (f.alt - fa) .. " " .. (a.alt - aa))
         for _ = 1, 10 do
             flight.press(f, "throttle", 1)
@@ -197,16 +199,16 @@ fn the_fighter_climbs_steeper_and_its_speed_follows_sooner() {
         end
         fly(f, 1); fly(a, 1)
         assert(f.speed > 650 and a.speed < 550, f.speed .. " " .. a.speed)
-        assert(flight.new(flight.FIGHTER, 0, 0, 0, 0).speed == flight.FIGHTER.start_speed)
+        assert(flight.new(FIGHTER, 0, 0, 0, 0).speed == FIGHTER.start_speed)
         "#);
 }
 
 #[test]
 fn each_plane_climbs_to_its_own_ceiling() {
     run(r#"
-        for plane, top in pairs({ [flight.AIRLINER] = 12000, [flight.FIGHTER] = 15000 }) do
+        for plane, top in pairs({ [AIRLINER] = 12000, [FIGHTER] = 15000 }) do
             assert(plane.ceiling == top)
-            local p = flight.new(plane, 0, 0, top - 2000, 0, flight.MAX_SPEED)
+            local p = flight.new(plane, 0, 0, top - 2000, 0, AIRLINER.max_speed)
             for _ = 1, 60 do
                 flight.press(p, "climb", 1)
                 fly(p, 0.5)
@@ -219,22 +221,22 @@ fn each_plane_climbs_to_its_own_ceiling() {
 #[test]
 fn a_switch_keeps_where_it_flies_and_eases_into_the_new_limits() {
     run(r#"
-        local p = flight.new(flight.FIGHTER, 138.7, 35.3, 14000, 90, 600)
+        local p = flight.new(FIGHTER, 138.7, 35.3, 14000, 90, 600)
         for _ = 1, 3 do flight.press(p, "turn", 1) end
         fly(p, 0.5)
         local lon, lat, alt, heading, bank = p.lon, p.lat, p.alt, p.heading, p.bank
-        flight.switch(p, flight.AIRLINER)
+        flight.switch(p, AIRLINER)
         assert(p.lon == lon and p.lat == lat and p.alt == alt and p.heading == heading)
         assert(p.speed == 600 and p.target_speed == 600 and p.bank == bank)
-        assert(p.bank_in == flight.AIRLINER.max_bank)
+        assert(p.bank_in == AIRLINER.max_bank)
         local last = p.alt
         for _ = 1, 600 do
             fly(p, 0.1)
             assert(p.alt <= last and last - p.alt < 0.1 * 600, "sinks smoothly: " .. last .. " -> " .. p.alt)
             last = p.alt
         end
-        near(p.alt, flight.AIRLINER.ceiling)
-        assert(p.bank <= flight.AIRLINER.max_bank + 1e-6)
+        near(p.alt, AIRLINER.ceiling)
+        assert(p.bank <= AIRLINER.max_bank + 1e-6)
         "#);
 }
 
@@ -290,6 +292,15 @@ ttymap.register_keybind = function(spec)
 end
 commands = {}
 ttymap.register_palette_command = function(spec) commands[spec.label] = spec.invoke end
+ttymap.palette = { open = function(spec) palette = spec end }
+-- Open `:` Fly and press Enter on the row labelled `name`.
+function choose(name)
+    commands["Fly"]()
+    for i, row in ipairs(palette.items()) do
+        if row.label == name then return palette.execute(i) end
+    end
+    error("no row " .. name)
+end
 ttymap.notify = function() end
 cam = { lon = 138.73, lat = 35.36, zoom = 12, heading = 0, pitch = 0, mode = "3d" }
 view = {
@@ -304,7 +315,10 @@ ttymap.map = {
     follow = function(opts)
         follow_opts = opts
         return {
-            set = function(_, t) for k, v in pairs(t) do cam[k] = v end end,
+            set = function(_, t)
+                last_follow = t
+                for k, v in pairs(t) do cam[k] = v end
+            end,
             active = function() return true end,
             stop = function() end,
         }
@@ -363,7 +377,7 @@ fn the_map_keys_fly_the_plane_only_while_it_flies() {
     run_plugin(
         r#"
         assert(flight_keys() == 0 and bound.f.id == "tps")
-        commands["Toggle flight"]()
+        choose("Airliner")
         tick()
         local want = {
             h = "tps_left", Left = "tps_left", ["<"] = "tps_look_left",
@@ -382,7 +396,7 @@ fn the_map_keys_fly_the_plane_only_while_it_flies() {
         for _ = 1, 20 do tick() end
         local turned = (cam.heading - heading + 180) % 360 - 180
         assert(turned > 1, "l turns right: " .. turned)
-        commands["Toggle flight"]()
+        choose("Airliner")
         assert(flight_keys() == 0 and bound.f)
         "#,
     );
@@ -393,7 +407,7 @@ fn the_flight_takes_the_keys_the_map_was_given() {
     run_plugin(
         r#"
         map_keys[1].keys = { "y" }
-        commands["Toggle flight"]()
+        choose("Airliner")
         assert(bound.y.id == "tps_left")
         assert(bound.h == nil and bound.Left == nil)
         "#,
@@ -404,7 +418,7 @@ fn the_flight_takes_the_keys_the_map_was_given() {
 fn zooming_steps_the_chase_camera_and_in_past_the_nearest_enters_the_cockpit() {
     run_plugin(
         r#"
-        commands["Toggle flight"]()
+        choose("Airliner")
         tick()
         assert(cam.distance == 120 and cam.pitch == 75, cam.distance)
         press("z"); tick()
@@ -431,7 +445,7 @@ fn zooming_steps_the_chase_camera_and_in_past_the_nearest_enters_the_cockpit() {
 fn the_demo_takes_only_the_camera_keys() {
     run_plugin(
         r#"
-        commands["Haneda approach demo"]()
+        choose("Haneda approach demo")
         assert(bound.a and bound.z and bound["+"] and bound["-"])
         for _, key in ipairs({ "h", "Left", "K", "J", "k", "j" }) do
             assert(bound[key] == nil, key)
@@ -451,7 +465,7 @@ fn f_flies_the_airliner_and_stops_whatever_flies() {
         assert(cam.distance == 120, cam.distance)
         press("f")
         assert(flight_keys() == 0)
-        commands["Toggle fighter flight"]()
+        choose("Fighter")
         tick()
         assert(cam.distance == 60, cam.distance)
         press("f")
@@ -464,14 +478,14 @@ fn f_flies_the_airliner_and_stops_whatever_flies() {
 fn the_palette_switches_the_plane_in_flight_and_stops_the_one_flying() {
     run_plugin(
         r#"
-        commands["Toggle flight"]()
+        choose("Airliner")
         tick()
         local airliner = model.segments
         for _ = 1, 10 do press("k") end
         press("l")
         for _ = 1, 20 do tick() end
         local before = { cam.lon, cam.lat, cam.alt, cam.heading }
-        commands["Toggle fighter flight"]()
+        choose("Fighter")
         assert(flight_keys() > 0, "still flying")
         tick()
         assert(model.segments ~= airliner)
@@ -480,11 +494,11 @@ fn the_palette_switches_the_plane_in_flight_and_stops_the_one_flying() {
         near(cam.lat, before[2], 1e-3)
         near(cam.alt, before[3], 50)
         near(cam.heading, before[4], 10)
-        commands["Toggle flight"]()
+        choose("Airliner")
         assert(flight_keys() > 0, "still flying")
         tick()
         assert(model.segments == airliner and cam.distance == 120)
-        commands["Toggle flight"]()
+        choose("Airliner")
         assert(flight_keys() == 0)
         "#,
     );
@@ -514,7 +528,7 @@ fn the_follower_releases_to_zoom_16_and_f_comes_back_to_it() {
 fn the_wheel_steps_the_camera_once_a_swipe_and_a_drag_looks_around() {
     run_plugin(
         r#"
-        commands["Toggle flight"]()
+        choose("Airliner")
         tick()
         local mouse = follow_opts.on_mouse
         for _ = 1, 30 do mouse({ wheel = -1 }) end
@@ -543,7 +557,7 @@ fn the_wheel_steps_the_camera_once_a_swipe_and_a_drag_looks_around() {
 fn the_fighter_camera_goes_no_farther_than_500_m() {
     run_plugin(
         r#"
-        commands["Toggle fighter flight"]()
+        choose("Fighter")
         for _ = 1, 10 do press("z") end
         tick()
         assert(cam.distance == 500, cam.distance)
@@ -557,7 +571,7 @@ fn the_chase_camera_aims_lower_to_keep_a_banked_plane_on_screen() {
         r#"
         view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
-        commands["Toggle fighter flight"]()
+        choose("Fighter")
         for _ = 1, 20 do tick() end
         near(cam.alt, model.alt)
         local drop, most = 0, 0
@@ -581,17 +595,17 @@ fn it_starts_500_m_over_the_ground_the_finer_terrain_shows() {
         r#"
         local ground = 656
         view.elevation = function() return ground end
-        commands["Toggle flight"]()
+        choose("Airliner")
         for _ = 1, 10 do tick() end
         near(model.alt, 1156)
         ground = 3700
         for _ = 1, 10 do tick() end
         near(model.alt, 4200)
-        commands["Toggle flight"]()
+        choose("Airliner")
 
         -- Not known before the plane starts, then known.
         ground = nil
-        commands["Toggle flight"]()
+        choose("Airliner")
         for _ = 1, 40 do tick() end
         near(model.alt, 500)
         ground = 2000
@@ -607,7 +621,7 @@ fn the_start_height_follows_no_slope_and_yields_to_the_pilot() {
         r#"
         local base = 1000
         view.elevation = function(_, _, lat) return base + (lat - 35.36) * 10000 end
-        commands["Toggle flight"]()
+        choose("Airliner")
         for _ = 1, 50 do tick() end
         near(model.alt, 1500)
         press("K")
@@ -623,29 +637,29 @@ fn the_start_height_follows_no_slope_and_yields_to_the_pilot() {
 #[test]
 fn a_held_key_holds_the_bank_and_letting_go_levels_out_at_once() {
     run(r#"
-        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 90)
+        local p = flight.new(AIRLINER, 138.7, 35.3, 1000, 90)
         for _ = 1, 3 do flight.press(p, "turn", 1) end
         flight.hold(p, "turn", 1, true)
         fly(p, 3)
-        near(p.bank_in, flight.AIRLINER.max_bank)
+        near(p.bank_in, AIRLINER.max_bank)
         flight.hold(p, "turn", 1, false)
         fly(p, 0.5)
-        assert(p.bank_in < 0.7 * flight.AIRLINER.max_bank, p.bank_in)
+        assert(p.bank_in < 0.7 * AIRLINER.max_bank, p.bank_in)
         "#);
 }
 
 #[test]
 fn a_tap_still_holds_for_a_moment() {
     run(r#"
-        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 90)
+        local p = flight.new(AIRLINER, 138.7, 35.3, 1000, 90)
         flight.press(p, "turn", 1)
         flight.hold(p, "turn", 1, true)
         fly(p, 0.1)
         flight.hold(p, "turn", 1, false)
         fly(p, 0.2)
-        near(p.bank_in, flight.AIRLINER.bank_step)
+        near(p.bank_in, AIRLINER.bank_step)
         fly(p, 1)
-        assert(p.bank_in < flight.AIRLINER.bank_step, p.bank_in)
+        assert(p.bank_in < AIRLINER.bank_step, p.bank_in)
         assert(p.heading > 91, p.heading)
         "#);
 }
@@ -653,7 +667,7 @@ fn a_tap_still_holds_for_a_moment() {
 #[test]
 fn letting_go_of_one_key_leaves_the_other_held() {
     run(r#"
-        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 90)
+        local p = flight.new(AIRLINER, 138.7, 35.3, 1000, 90)
         for _ = 1, 4 do flight.press(p, "climb", 1) end
         flight.hold(p, "climb", 1, true)
         flight.press(p, "turn", 1)
@@ -663,7 +677,7 @@ fn letting_go_of_one_key_leaves_the_other_held() {
         fly(p, 1)
         flight.hold(p, "turn", 1, false)
         fly(p, 2)
-        near(p.pitch_in, 4 * flight.AIRLINER.pitch_step)
+        near(p.pitch_in, 4 * AIRLINER.pitch_step)
         flight.hold(p, "turn", -1, false)
         flight.hold(p, "climb", 1, false)
         fly(p, 3)
@@ -808,7 +822,7 @@ fn the_look_keys_look_in_the_cockpit_and_the_demo() {
         releases = true
         view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
-        commands["Haneda approach demo"]()
+        choose("Haneda approach demo")
         ticks(5)
         local behind = cam.heading
         press("<"); ticks(4); release("<"); tick()
@@ -827,7 +841,7 @@ fn the_look_keys_look_in_the_cockpit_and_the_demo() {
 }
 
 #[test]
-fn the_pitch_keys_tilt_the_look_within_the_map_range_and_back() {
+fn the_pitch_keys_look_down_and_up_to_level_and_back() {
     run_look(
         r#"
         releases = true
@@ -836,10 +850,13 @@ fn the_pitch_keys_tilt_the_look_within_the_map_range_and_back() {
         press(")"); release(")"); ticks(3)
         near(cam.pitch, 70, 1e-6)
         press("("); ticks(10)
-        near(cam.pitch, 78, 1e-6)
+        assert(last_follow.eye, "an eye past the map's range")
+        near(last_follow.alt, model.alt, 1e-6)
+        near(cam.pitch, 90, 1e-6)
         release("(")
         press(")")
         ticks(30)
+        assert(not last_follow.eye)
         near(cam.pitch, 10, 1e-6)
         release(")")
         ticks(19)
@@ -848,4 +865,116 @@ fn the_pitch_keys_tilt_the_look_within_the_map_range_and_back() {
         near(cam.pitch, 75, 1)
         "#,
     );
+}
+
+#[test]
+fn looking_level_keeps_the_camera_over_the_ground() {
+    run_look(
+        r#"
+        -- A ridge behind the plane, which flies north.
+        view.elevation = function(_, _, lat) return lat < 35.355 and 1600 or 1000 end
+        press("f"); ticks(5)
+        for _ = 1, 4 do press("z") end
+        mouse = follow_opts.on_mouse
+        mouse({ turn = 0, tilt = 60 })
+        tick()
+        assert(last_follow.eye, "an eye")
+        near(last_follow.alt, 1602, 1e-6)
+        assert(cam.pitch < 90, "looks down at the plane from the ridge: " .. cam.pitch)
+        "#,
+    );
+}
+
+#[test]
+fn f_flies_the_configured_aircraft_else_the_last_one_flown() {
+    run_plugin(
+        r#"
+        press("f"); tick()
+        assert(cam.distance == 120, "the airliner at first")
+        press("f")
+        choose("Fighter"); tick()
+        press("f")
+        press("f"); tick()
+        assert(cam.distance == 60, "the fighter, flown last")
+        press("f")
+        require("tps.config").default = "airliner"
+        press("f"); tick()
+        assert(cam.distance == 120, "the configured one")
+        press("f")
+        "#,
+    );
+}
+
+#[test]
+fn the_list_shows_each_aircraft_and_the_demo_and_marks_which_flies() {
+    run_plugin(
+        r#"
+        commands["Fly"]()
+        local rows = palette.items()
+        assert(#rows == 3, #rows)
+        assert(rows[1].label == "Airliner" and rows[1].hint == "f")
+        assert(rows[2].label == "Fighter" and rows[2].hint == "")
+        assert(rows[3].label == "Haneda approach demo")
+        palette.execute(2)
+        commands["Fly"]()
+        assert(palette.items()[2].hint == "flying")
+        palette.filter("FIG")
+        rows = palette.items()
+        assert(#rows == 1 and rows[1].label == "Fighter")
+        "#,
+    );
+}
+
+#[test]
+fn a_broken_aircraft_module_is_left_out_with_a_warning() {
+    run_plugin(
+        r#"
+        local said = {}
+        ttymap.notify = function(msg) said[#said + 1] = msg end
+        package.preload["no_wings"] = function() return { name = "No wings" } end
+        table.insert(require("tps.config").aircraft, "no_wings")
+        table.insert(require("tps.config").aircraft, "not_there")
+        commands["Fly"]()
+        assert(#palette.items() == 3)
+        assert(said[1]:find("no_wings: its ", 1, true), said[1])
+        assert(said[2]:find("not_there", 1, true), said[2])
+        commands["Fly"]()
+        assert(#said == 2, "warned once")
+        "#,
+    );
+}
+
+/// The ```lua block of docs/plugins.md whose text contains `marker`.
+fn doc_block(marker: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/plugins.md");
+    let text = std::fs::read_to_string(path).expect("docs/plugins.md");
+    text.split("```lua\n")
+        .skip(1)
+        .map(|b| b.split("```").next().unwrap())
+        .find(|b| b.contains(marker))
+        .unwrap_or_else(|| panic!("no block with {marker}"))
+        .to_string()
+}
+
+#[test]
+fn the_glider_in_the_docs_flies_with_the_settings_there() {
+    let glider = doc_block("~/.config/ttymap/lua/glider.lua");
+    let settings = doc_block("require(\"tps.config\")");
+    run_plugin(&format!(
+        r##"
+        package.preload["glider"] = load([==[{glider}]==])
+        package.loaded["ttymap.pack"] = {{ setup = function(list) list[1].config() end }}
+        load([==[{settings}]==])()
+        press("f"); tick()
+        assert(cam.distance == 60, "f flies the fighter")
+        press("f")
+        local lon, lat = cam.lon, cam.lat
+        choose("Glider")
+        for _ = 1, 10 do tick() end
+        assert(cam.distance == 30 and model.color == "#e0e0e0", cam.distance)
+        near(offset(model, lon, lat), 25, 0.1)
+        choose("Airliner"); tick()
+        assert(model.color == "#ff8800", model.color)
+        "##
+    ));
 }
