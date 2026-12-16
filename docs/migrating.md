@@ -119,6 +119,7 @@ modules are gone; each old name is an error that shows the new line.
 | Before | After |
 |---|---|
 | `require("ttymap.aircraft").client_id = "id"` | `{ "Kohei-Wada/ttymap", opts = { aircraft = { client_id = "id", client_secret = "secret" } } }` |
+| `require("ttymap.aircraft").interval_sec = 8` | `opts = { aircraft = { interval_secs = 8 } }` |
 | `config = function() require("tps.config").default = "fighter" end` | `opts = { tps = { default = "fighter" } }` |
 | `table.insert(require("tps.config").aircraft, "glider")` | `opts = { tps = { aircraft = { "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone", "glider" } } }` |
 | `require "ttymap.cities"` | gone: geo_quiz keeps its own list, `plugin.geo_quiz.cities` |

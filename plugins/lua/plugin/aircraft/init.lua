@@ -140,7 +140,7 @@ local function on_tick(frame)
     end
     -- Schedule the next fetch when the interval has elapsed.
     local now = os.time()
-    if not state.job and (now - state.last_fetch_sec) >= opensky.interval_sec() then
+    if not state.job and (now - state.last_fetch_sec) >= opensky.interval_secs() then
         state.last_fetch_sec = now
         local cam = frame:camera()
         state.job = opensky.fetch_states(cam.lon, cam.lat)
@@ -254,7 +254,7 @@ local DEFAULTS = {
     client_id     = false,
     client_secret = false,
     max_count     = false,
-    interval_sec  = false,
+    interval_secs = false,
     bbox_half_deg = 5,
 }
 

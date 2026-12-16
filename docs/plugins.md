@@ -271,5 +271,5 @@ require("ttymap.pack").setup({
 | --- | --- | --- |
 | `client_id`, `client_secret` | `false` | OpenSky API client; false: anonymous |
 | `max_count` | `false` | Show only this many aircraft, those nearest the map's center; false: all |
-| `interval_sec` | `false` | Seconds between refreshes; false: 5 with credentials, 12 without |
+| `interval_secs` | `false` | Seconds between refreshes; false: 5 with credentials, 12 without |
 | `bbox_half_deg` | `5` | Half the side of the box queried around the map's center, in degrees. A bigger box shows more aircraft and costs more credits (up to 25 square degrees 1, 100 2, 400 3, else 4) |
