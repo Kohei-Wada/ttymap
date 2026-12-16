@@ -1,9 +1,9 @@
 //! User-overlay primitives for the render thread.
 //!
 //! `UserPolyline` is the value passed from `App` to the render thread
-//! via `RenderTask::Draw { overlays, .. }`. `ll_to_subpixel` projects
-//! a world coordinate into the canvas's subpixel grid (canvas units,
-//! not cells), matching the coordinate space `Canvas::polyline`
+//! via `RenderTask::Draw { overlays, .. }`. `project_polyline_continuous`
+//! projects world coordinates into the canvas's subpixel grid (canvas
+//! units, not cells), matching the coordinate space `Canvas::polyline`
 //! expects.
 //!
 //! Subpixel coords differ from `MapProjection::ll_to_cell` only in
@@ -63,37 +63,6 @@ impl Overlays {
     }
 }
 
-/// Project a world coordinate into canvas-subpixel `(x, y)`.
-///
-/// `canvas_w` / `canvas_h` are the renderer's pixel dimensions
-/// (`cols * 2`, `rows * 4`). Output may fall outside `[0, canvas_w) ×
-/// [0, canvas_h)` — the caller (Bresenham via `Canvas::polyline`)
-/// takes care of clipping by relying on `BrailleBuffer::set_pixel`'s
-/// bounds check.
-pub fn ll_to_subpixel(
-    ll: LonLat,
-    center: LonLat,
-    zoom: f64,
-    canvas_w: usize,
-    canvas_h: usize,
-) -> (i32, i32) {
-    let z = base_zoom(zoom);
-    let tile_size = tile_size_at_zoom(zoom);
-    let center_t = ll2tile(center.lon, center.lat, z);
-    let pt = ll2tile(ll.lon, ll.lat, z);
-
-    // Antimeridian wrap: pick the shorter modular path on x so a point
-    // on the wrap side projects right next to the centre instead of
-    // way off-screen. Mirrors the same fix in `MapProjection::ll_to_cell`
-    // (issue #96).
-    let grid = (1u64 << z) as f64;
-    let dx = shortest_modular_dx(pt.x - center_t.x, grid);
-
-    let px = canvas_w as f64 / 2.0 + dx * tile_size;
-    let py = canvas_h as f64 / 2.0 + (pt.y - center_t.y) * tile_size;
-    (px as i32, py as i32)
-}
-
 /// Split a polyline at antimeridian crossings (|dlon| > 180 between
 /// consecutive points). Each crossing inserts a pair of wrap points
 /// at `lon = ±180` with linearly-interpolated lat, ending one sub-
@@ -151,9 +120,9 @@ pub fn split_antimeridian(coords: &[LonLat]) -> Vec<Vec<LonLat>> {
 
 /// Project a polyline into canvas-subpixel space with continuity,
 /// appending the points to `out`:
-/// the first coord uses the centre-aware shortest-modular projection
-/// from [`ll_to_subpixel`]; each subsequent coord is projected
-/// relative to the previous coord's subpixel x, picking the
+/// the first coord uses the centre-aware shortest-modular projection;
+/// each subsequent coord is projected relative to the previous
+/// coord's subpixel x, picking the
 /// representative within `±grid_subpixels/2` of `prev_x`. This keeps
 /// adjacent polyline points "next to each other" in subpixel space
 /// even when the modular wrap would otherwise place one on the far
@@ -222,6 +191,18 @@ pub fn project_polyline_continuous(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ll_to_subpixel(
+        ll: LonLat,
+        center: LonLat,
+        zoom: f64,
+        canvas_w: usize,
+        canvas_h: usize,
+    ) -> (i32, i32) {
+        let mut out = Vec::new();
+        project_polyline_continuous(&mut out, &[ll], center, zoom, canvas_w, canvas_h, None);
+        out[0]
+    }
 
     #[test]
     fn centre_projects_to_canvas_centre() {
@@ -340,7 +321,7 @@ mod tests {
     fn project_continuous_keeps_adjacent_points_close() {
         // Antimeridian-centred view (lon=180). Tokyo on the wrap-east
         // side, a point just past -180 lon on the wrap-west side. With
-        // standard `ll_to_subpixel`, both project independently to the
+        // a per-point projection, both project independently to the
         // shortest mod path; with `project_polyline_continuous`, the
         // second point is anchored to the first.
         let center = LonLat {

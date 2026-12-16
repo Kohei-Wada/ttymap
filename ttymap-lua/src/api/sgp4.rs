@@ -123,21 +123,13 @@ pub struct LuaTle {
 }
 
 struct TleInner {
-    name: Option<String>,
     /// Unix seconds at the TLE epoch. Pre-computed once so per-call
     /// propagation is just a subtraction + divide.
     epoch_unix: f64,
     constants: Constants,
 }
 
-impl UserData for LuaTle {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        // `tle:name() -> string | nil` — convenience for plugins
-        // that want the satellite's name without keeping it
-        // alongside the handle.
-        methods.add_method("name", |_, this, _: ()| Ok(this.inner.name.clone()));
-    }
-}
+impl UserData for LuaTle {}
 
 // ── parse helpers ──────────────────────────────────────────────────
 
@@ -191,9 +183,7 @@ fn parse_many(text: &str) -> Vec<LuaTle> {
 fn inner_from(elements: Elements) -> Option<TleInner> {
     let constants = Constants::from_elements(&elements).ok()?;
     let epoch_unix = elements.epoch() * SECS_PER_JULIAN_YEAR + J2000_UNIX_SECS;
-    let name = elements.object_name.clone();
     Some(TleInner {
-        name,
         epoch_unix,
         constants,
     })
@@ -297,15 +287,15 @@ mod tests {
 
     #[test]
     fn parse_tle_accepts_3line_format() {
-        let tle = parse_one(ISS_3LE).expect("parse must succeed");
-        assert_eq!(tle.inner.name.as_deref(), Some("ISS (ZARYA)"));
+        parse_one(ISS_3LE).expect("parse must succeed");
     }
 
     #[test]
     fn parse_tle_accepts_2line_format() {
         let two_line: String = ISS_3LE.lines().skip(1).collect::<Vec<_>>().join("\n");
-        let tle = parse_one(&two_line).expect("parse must succeed");
-        assert!(tle.inner.name.is_none());
+        let two = parse_one(&two_line).expect("parse must succeed");
+        let three = parse_one(ISS_3LE).expect("parse must succeed");
+        assert_eq!(two.inner.epoch_unix, three.inner.epoch_unix);
     }
 
     #[test]

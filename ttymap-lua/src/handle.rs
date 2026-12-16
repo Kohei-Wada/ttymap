@@ -36,7 +36,7 @@ use ttymap_tui::theme::UiTheme;
 /// [`crate::LuaSubsystem`].
 pub struct LuaHandle {
     ticks: Rc<TickRegistry>,
-    host_handles: Vec<LuaHostHandles>,
+    host_handles: Option<LuaHostHandles>,
     /// Shared buffer that Lua callbacks push [`Op`]s into; App
     /// drains via [`Self::drain_ops`] once per loop iteration.
     ops: OpsBuffer,
@@ -51,7 +51,7 @@ pub struct LuaHandle {
 impl LuaHandle {
     pub fn new(
         ticks: Rc<TickRegistry>,
-        host_handles: Vec<LuaHostHandles>,
+        host_handles: Option<LuaHostHandles>,
         ops: OpsBuffer,
         shared: Arc<LuaHostShared>,
     ) -> Self {
@@ -74,7 +74,7 @@ impl LuaHandle {
     /// Called by `ui::draw` once per frame after composing the map.
     /// Kept marks draw first, under what plugins draw this frame.
     pub fn tick(&self, map: &mut MapApi<'_>) {
-        for h in &self.host_handles {
+        if let Some(h) = &self.host_handles {
             h.objects.borrow_mut().draw_flat(map);
         }
         self.ticks.dispatch(map);
@@ -133,7 +133,7 @@ impl LuaHandle {
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        match self.host_handles.first() {
+        match self.host_handles.as_ref() {
             Some(h) => h.ctl.check(method, params),
             None => crate::api::ctl::CtlHandlers::default().check(method, params),
         }
@@ -141,7 +141,7 @@ impl LuaHandle {
 
     /// The control socket's methods, built in or from Lua.
     pub fn ctl_methods(&self) -> serde_json::Value {
-        match self.host_handles.first() {
+        match self.host_handles.as_ref() {
             Some(h) => h.ctl.methods(),
             None => crate::api::ctl::CtlHandlers::default().methods(),
         }
@@ -155,7 +155,7 @@ impl LuaHandle {
         params: &serde_json::Value,
         reply: std::sync::mpsc::Sender<ttymap_tui::app_event::ControlReply>,
     ) -> Result<(), std::sync::mpsc::Sender<ttymap_tui::app_event::ControlReply>> {
-        match self.host_handles.first() {
+        match self.host_handles.as_ref() {
             Some(h) => h.ctl.call(method, params, reply),
             None => Err(reply),
         }
@@ -164,7 +164,7 @@ impl LuaHandle {
     /// Run a Lua chunk from the control socket.
     pub fn ctl_eval(&self, code: &str) -> ttymap_tui::app_event::ControlReply {
         self.host_handles
-            .first()
+            .as_ref()
             .ok_or("lua: no Lua runtime")?
             .ctl
             .eval(code)
@@ -173,7 +173,7 @@ impl LuaHandle {
     /// Run the callbacks of the flights and followers that ended. Call
     /// it after [`Self::sync_view`], so they see where the camera is.
     pub fn camera_ended(&self, ended: &[(u64, ttymap_engine::map::Ended)]) {
-        for handles in &self.host_handles {
+        if let Some(handles) = &self.host_handles {
             handles.drivers.ended(ended);
         }
     }
@@ -181,8 +181,8 @@ impl LuaHandle {
     /// Whether objects changed since the last [`Self::take_object_ops`].
     pub fn objects_unsent(&self) -> bool {
         self.host_handles
-            .iter()
-            .any(|h| h.objects.borrow().has_unsent())
+            .as_ref()
+            .is_some_and(|h| h.objects.borrow().has_unsent())
     }
 
     /// What changed in the objects since the last call, for the next
@@ -197,7 +197,7 @@ impl LuaHandle {
     /// Send every object again with the next draw: the engine restarted
     /// or the theme changed.
     pub fn resend_objects(&self) {
-        for h in &self.host_handles {
+        if let Some(h) = &self.host_handles {
             h.objects.borrow_mut().resend();
         }
     }
@@ -205,10 +205,10 @@ impl LuaHandle {
     /// Refresh the view mirror `ttymap.map:camera()` reads from.
     /// Called by `App::request_map_redraw` on every redraw request.
     pub fn sync_view(&self, view: ViewMirror) {
-        for handles in &self.host_handles {
-            if let Ok(mut cell) = handles.view.lock() {
-                *cell = view;
-            }
+        if let Some(handles) = &self.host_handles
+            && let Ok(mut cell) = handles.view.lock()
+        {
+            *cell = view;
         }
     }
 }
@@ -257,7 +257,7 @@ mod tests {
                 None,
             )
             .expect("install ttymap");
-            Self(LuaHandle::new(ticks, Vec::new(), ops, shared), lua)
+            Self(LuaHandle::new(ticks, None, ops, shared), lua)
         }
 
         fn focused(&self, compositor: &Compositor) -> String {

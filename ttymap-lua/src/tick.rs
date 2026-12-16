@@ -351,24 +351,12 @@ impl TickRegistry {
             .map(|s| s.id)
             .collect();
 
-        // One `map` table per run of subscribers on the same VM, not
-        // one per subscriber.
-        let mut rest = ids.as_slice();
-        while let Some(&first) = rest.first() {
-            let Some(lua) = self.lua_of(first) else {
-                rest = &rest[1..];
-                continue;
-            };
-            let vm = lua.weak();
-            let n = rest
-                .iter()
-                .take_while(|&&id| self.lua_of(id).is_some_and(|l| l.weak() == vm))
-                .count();
-            let (run, tail) = rest.split_at(n);
-            rest = tail;
+        // Every subscriber lives on ttymap's one VM, so one `map` table
+        // serves them all.
+        if let Some(lua) = ids.first().and_then(|&id| self.lua_of(id)) {
             let result: mlua::Result<()> = lua.scope(|scope| {
                 let map_table = map::make_map_table(&lua, scope, &cell)?;
-                for &id in run {
+                for &id in &ids {
                     self.call_subscriber(id, &map_table, &cell, dt);
                 }
                 Ok(())
@@ -477,6 +465,11 @@ mod tests {
 
     fn lua_with_counter(global: &str) -> (mlua::Lua, mlua::RegistryKey) {
         let lua = mlua::Lua::new();
+        let key = counter(&lua, global);
+        (lua, key)
+    }
+
+    fn counter(lua: &mlua::Lua, global: &str) -> mlua::RegistryKey {
         lua.load(format!(
             r#"
             {global} = 0
@@ -488,26 +481,25 @@ mod tests {
         .exec()
         .expect("lua exec");
         let f: mlua::Function = lua.globals().get(format!("tick_{global}")).expect("get fn");
-        let key = lua.create_registry_value(f).expect("registry");
-        (lua, key)
+        lua.create_registry_value(f).expect("registry")
     }
 
     #[test]
     fn each_subscriber_fires_once_per_dispatch() {
-        let (lua_a, key_a) = lua_with_counter("a");
-        let (lua_b, key_b) = lua_with_counter("b");
+        let (lua, key_a) = lua_with_counter("a");
+        let key_b = counter(&lua, "b");
 
         let ticks = TickRegistry::default();
-        ticks.subscribe(lua_a.clone(), key_a);
-        ticks.subscribe(lua_b.clone(), key_b);
+        ticks.subscribe(lua.clone(), key_a);
+        ticks.subscribe(lua.clone(), key_b);
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
 
-        let a: i64 = lua_a.globals().get("a").expect("read a");
-        let b: i64 = lua_b.globals().get("b").expect("read b");
+        let a: i64 = lua.globals().get("a").expect("read a");
+        let b: i64 = lua.globals().get("b").expect("read b");
         assert_eq!(a, 1);
         assert_eq!(b, 1);
     }
@@ -535,44 +527,41 @@ mod tests {
 
     #[test]
     fn one_failing_subscriber_does_not_stop_the_others() {
-        let lua_bad = mlua::Lua::new();
-        lua_bad
-            .load(r#"function bang(_map) error("boom") end"#)
+        let (lua, good_key) = lua_with_counter("good");
+        lua.load(r#"function bang(_map) error("boom") end"#)
             .exec()
             .unwrap();
-        let bad_fn: mlua::Function = lua_bad.globals().get("bang").unwrap();
-        let bad_key = lua_bad.create_registry_value(bad_fn).unwrap();
-
-        let (lua_good, good_key) = lua_with_counter("good");
+        let bad_fn: mlua::Function = lua.globals().get("bang").unwrap();
+        let bad_key = lua.create_registry_value(bad_fn).unwrap();
 
         let ticks = TickRegistry::default();
-        ticks.subscribe(lua_bad, bad_key);
-        ticks.subscribe(lua_good.clone(), good_key);
+        ticks.subscribe(lua.clone(), bad_key);
+        ticks.subscribe(lua.clone(), good_key);
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
 
-        let good: i64 = lua_good.globals().get("good").unwrap();
+        let good: i64 = lua.globals().get("good").unwrap();
         assert_eq!(good, 1);
     }
 
     #[test]
     fn only_before_map_subscribers_fire_before_the_first_frame() {
-        let (lua_map, key_map) = lua_with_counter("on_map");
-        let (lua_early, key_early) = lua_with_counter("early");
+        let (lua, key_map) = lua_with_counter("on_map");
+        let key_early = counter(&lua, "early");
         let ticks = TickRegistry::default();
-        ticks.subscribe(lua_map.clone(), key_map);
-        ticks.subscribe_with(lua_early.clone(), key_early, true);
+        ticks.subscribe(lua.clone(), key_map);
+        ticks.subscribe_with(lua.clone(), key_early, true);
 
         let (mut buf, area, _, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
         let mut api = MapApi::without_frame(&mut buf, area, &theme, &mut sink, true);
         ticks.dispatch_before_map(&mut api);
 
-        let on_map: i64 = lua_map.globals().get("on_map").unwrap();
-        let early: i64 = lua_early.globals().get("early").unwrap();
+        let on_map: i64 = lua.globals().get("on_map").unwrap();
+        let early: i64 = lua.globals().get("early").unwrap();
         assert_eq!((on_map, early), (0, 1));
     }
 

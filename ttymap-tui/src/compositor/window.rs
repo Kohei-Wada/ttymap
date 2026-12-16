@@ -184,9 +184,8 @@ impl<'a> Window<'a> {
 // ── RenderWindow: draw-time handle ─────────────────────────────────
 
 /// Render-time companion to [`Window`]. Carries the ratatui
-/// [`Frame`], the layout area the component may draw into, a
-/// read-only snapshot of [`Context`], and — internally, never
-/// exposed — the active [`UiTheme`].
+/// [`Frame`], the layout area the component may draw into, and —
+/// internally, never exposed — the active [`UiTheme`].
 ///
 /// **Components never see `UiTheme`.** They ask for semantic styles
 /// via [`StyleKind`] (`Body` / `Muted` / `Accent` / `Highlight` /
@@ -198,8 +197,6 @@ pub struct RenderWindow<'a, 'b> {
     frame: &'a mut Frame<'b>,
     area: Rect,
     theme: &'a UiTheme,
-    #[allow(dead_code)] // read via ctx(); kept even if unused
-    ctx: &'a Context,
     /// Whether the component being rendered into this window is
     /// the focused one. Drives the panel border colour: focused
     /// ⇒ `focus`, otherwise muted. Set by the compositor
@@ -209,17 +206,11 @@ pub struct RenderWindow<'a, 'b> {
 }
 
 impl<'a, 'b> RenderWindow<'a, 'b> {
-    pub(crate) fn new(
-        frame: &'a mut Frame<'b>,
-        area: Rect,
-        theme: &'a UiTheme,
-        ctx: &'a Context,
-    ) -> Self {
+    pub(crate) fn new(frame: &'a mut Frame<'b>, area: Rect, theme: &'a UiTheme) -> Self {
         Self {
             frame,
             area,
             theme,
-            ctx,
             focused: false,
         }
     }
@@ -237,13 +228,6 @@ impl<'a, 'b> RenderWindow<'a, 'b> {
     /// the map viewport minus the border).
     pub fn area(&self) -> Rect {
         self.area
-    }
-
-    /// App-level snapshot (center, theme id). Kept for parity with
-    /// [`Window::ctx`] so render-side hooks can read it uniformly.
-    #[allow(dead_code)]
-    pub fn ctx(&self) -> &Context {
-        self.ctx
     }
 
     /// Clear `rect` and draw a theme-styled bordered panel with
