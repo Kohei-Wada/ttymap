@@ -36,7 +36,7 @@ pub use activation::{Activation, ActivationIndex, PaletteEntry, PaletteIndex, Sp
 pub use base::BaseLayer;
 pub use component::{Component, Context, Place, Placement};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ttymap_shared::key::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::compositor::op::Op;
 use ttymap_shared::UserCommand;
@@ -528,7 +528,7 @@ mod tests {
     /// "remember to Ignore Tab" contract.
     #[test]
     fn tab_is_intercepted_before_components() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ttymap_shared::key::{KeyCode, KeyEvent, KeyModifiers};
 
         /// Absorbs every event and emits a no-op msg — the "bad
         /// plugin" that would swallow Tab if Tab reached it.

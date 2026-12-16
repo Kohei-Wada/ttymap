@@ -24,7 +24,7 @@ pub use action::PaletteAction;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ttymap_shared::key::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::compositor::window::{RenderWindow, Window};
 use crate::compositor::{Activation, Component, Context, PaletteIndex};

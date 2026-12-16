@@ -27,7 +27,7 @@
 
 use std::rc::Rc;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ttymap_shared::key::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::window::{RenderWindow, Window};
 use super::{Activation, ActivationIndex, Component, SpawnComponent};

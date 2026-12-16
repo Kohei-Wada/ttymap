@@ -630,7 +630,7 @@ fn on_event_returns_handle_whose_remove_drops_subscriber() {
 
 #[test]
 fn register_palette_command_and_keybind_land_in_registry() {
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use ttymap_shared::key::{KeyCode, KeyModifiers};
     // `register_palette_command` / `register_keybind` push directly
     // into the live `LuaRegistry`: visible the moment the chunk
     // returns.
@@ -700,7 +700,7 @@ fn bad_key_registrations_are_errors() {
 
 #[test]
 fn keys_live_and_die_with_their_registration() {
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use ttymap_shared::key::{KeyCode, KeyModifiers};
     let none = KeyModifiers::NONE;
     let lua = crate::new_lua();
     let overrides = crate::init_lua::install_ttymap_global(&lua, &ttymap_config::Config::default())
@@ -1670,9 +1670,9 @@ fn frame_labels_say_what_each_name_is_and_its_color() {
 fn press_key(registry: &crate::registrar::LuaRegistryHandle, held: &crate::HeldKeys, c: char) {
     use ttymap_tui::compositor::ActivationIndex;
     let index = crate::LuaActivationIndex::new(registry.clone());
-    let code = crossterm::event::KeyCode::Char(c);
+    let code = ttymap_shared::key::KeyCode::Char(c);
     let spawn = index
-        .find_spawn(code, crossterm::event::KeyModifiers::NONE)
+        .find_spawn(code, ttymap_shared::key::KeyModifiers::NONE)
         .expect("bound");
     let ctx = ttymap_tui::compositor::Context {
         theme_id: ttymap_tui::theme::ThemeId::Dark,
@@ -1702,7 +1702,7 @@ fn on_release_comes_once_per_release_once_releases_are_known() {
     let (lua, _handles, _ticks, _bus, registry, _ops) = install_with_ticks();
     let held = crate::HeldKeys::new(registry.clone());
     lua.load(HOLD_KEYS).exec().unwrap();
-    let k = crossterm::event::KeyCode::Char('k');
+    let k = ttymap_shared::key::KeyCode::Char('k');
 
     assert!(
         !lua.load("return ttymap.keymap.releases()")
@@ -1735,9 +1735,9 @@ fn a_key_let_go_leaves_the_other_held() {
     lua.load(HOLD_KEYS).exec().unwrap();
     press_key(&registry, &held, 'k');
     press_key(&registry, &held, 'l');
-    held.release(crossterm::event::KeyCode::Char('l'));
+    held.release(ttymap_shared::key::KeyCode::Char('l'));
     assert_eq!(log(&lua), "k,l,l up");
-    held.release(crossterm::event::KeyCode::Char('k'));
+    held.release(ttymap_shared::key::KeyCode::Char('k'));
     assert_eq!(log(&lua), "k,l,l up,k up");
 }
 
@@ -1754,7 +1754,7 @@ fn a_held_key_is_let_go_when_its_keybind_goes_or_focus_is_lost() {
     assert_eq!(log(&lua), "k,l,k up");
     held.release_all();
     held.release_all();
-    held.release(crossterm::event::KeyCode::Char('l'));
+    held.release(ttymap_shared::key::KeyCode::Char('l'));
     assert_eq!(log(&lua), "k,l,k up,l up");
 }
 

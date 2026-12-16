@@ -9,7 +9,8 @@
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEventKind};
+use crossterm::event::KeyEventKind;
+use ttymap_shared::key::KeyCode;
 
 /// How long a release waits for the same key to come again.
 pub const SETTLE: Duration = Duration::from_millis(30);

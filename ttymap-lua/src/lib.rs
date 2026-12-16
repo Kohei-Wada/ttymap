@@ -400,7 +400,7 @@ mod tests {
 
     #[test]
     fn keymap_set_and_del_rebind_plugin_keys() {
-        use crossterm::event::{KeyCode, KeyModifiers};
+        use ttymap_shared::key::{KeyCode, KeyModifiers};
         runtimepath::ensure_runtime_path_for_tests();
         // `-c` runs after the bundled init.lua and its plugins, like a
         // user's init.lua before pack plugins register.

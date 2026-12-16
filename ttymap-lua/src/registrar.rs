@@ -27,11 +27,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crossterm::event::{KeyCode, KeyModifiers};
+use ttymap_shared::key::{KeyCode, KeyModifiers};
 
 use ttymap_config::KeybindingOverrides;
+use ttymap_shared::key::{KeyBinding, parse_key_binding};
 use ttymap_tui::compositor::{ActivationIndex, PaletteEntry, PaletteIndex, SpawnComponent};
-use ttymap_tui::input::keymap::{KeyBinding, parse_key_binding};
 
 /// A plugin key: `register_keybind`, or `register_palette_command`
 /// with an `id`. `keys` are the plugin's defaults; a
