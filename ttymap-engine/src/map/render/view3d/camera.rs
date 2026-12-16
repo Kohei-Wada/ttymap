@@ -4,9 +4,9 @@ use super::HORIZON_M;
 use super::fog::{self, Bend};
 use super::scene::Bounds;
 use crate::geo::{self, LonLat};
+use crate::map::View3d;
 use crate::map::camera::{FOV_DEG, LOW_DIST, MAX_EYE_PITCH, MIN_EYE_PITCH, MIN_PITCH, stand_back};
 use crate::map::tile::TileKey;
-use crate::map::{View3d, Viewport};
 
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
@@ -58,6 +58,54 @@ const SIGHT_STEPS: usize = 48;
 /// stands this many times farther from the center.
 const SIGHT_FARTHEST: f32 = 2.0;
 
+/// The camera a 3D frame of the map `center` at `zoom` is drawn with
+/// from `view`, `width` by `height` dots, the point it circles, or the
+/// eye, standing `rise` metres over the ground at the center; with the
+/// anchor of its tiles and the zoom its ground is drawn at.
+pub(super) fn frame(
+    center: LonLat,
+    zoom: f64,
+    view: View3d,
+    width: usize,
+    height: usize,
+    rise: f32,
+) -> (Camera, Anchor, f64) {
+    let (cam, zoom) = if view.alt.is_some_and(|a| a.eye) {
+        let cam = Camera::eye(view, width, height, rise);
+        let pitch = view.pitch.max(MIN_PITCH);
+        let d = f64::from(cam.dist);
+        (
+            cam,
+            crate::map::camera::zoom_for_distance(center.lat, d, width, pitch),
+        )
+    } else {
+        let mut cam = Camera::new(
+            center.lat,
+            zoom,
+            view,
+            width,
+            height,
+            tile_zoom(zoom, width),
+        );
+        cam.stand_over(rise);
+        let zoom = cam.ground_zoom(zoom);
+        (cam, zoom)
+    };
+    let z = tile_zoom(zoom, width);
+    let c = geo::ll2tile(center.lon, center.lat, z);
+    let mut at = Anchor {
+        cx: c.x,
+        cy: c.y,
+        z,
+        tile_m: tile_meters(center.lat, z),
+    };
+    if cam.eye {
+        let [east, north] = cam.ahead();
+        (at.cx, at.cy) = at.tile(east, north);
+    }
+    (cam, at, zoom)
+}
+
 /// Only z14 tiles know how tall buildings are, so a small canvas, which
 /// sees less ground, keeps using them below zoom 14.
 pub(crate) fn tile_zoom(zoom: f64, width: usize) -> u32 {
@@ -70,9 +118,8 @@ pub(crate) fn tile_zoom(zoom: f64, width: usize) -> u32 {
     }
 }
 
-pub(super) fn tile_meters(vp: &Viewport, z: u32) -> f64 {
-    geo::EARTH_CIRCUMFERENCE_M * vp.center.lat.to_radians().cos()
-        / f64::from(geo::tile_grid_size(z))
+pub(super) fn tile_meters(lat: f64, z: u32) -> f64 {
+    geo::EARTH_CIRCUMFERENCE_M * lat.to_radians().cos() / f64::from(geo::tile_grid_size(z))
 }
 
 #[derive(Clone)]
@@ -107,8 +154,15 @@ pub(super) struct Camera {
 }
 
 impl Camera {
-    pub(super) fn new(vp: &Viewport, view: View3d, width: usize, height: usize, z: u32) -> Self {
-        let tile_m = tile_meters(vp, z);
+    pub(super) fn new(
+        lat: f64,
+        zoom: f64,
+        view: View3d,
+        width: usize,
+        height: usize,
+        z: u32,
+    ) -> Self {
+        let tile_m = tile_meters(lat, z);
         let f = width as f64 / 2.0 / (FOV_DEG.to_radians() / 2.0).tan();
         let heading = view.heading.to_radians();
         let pitch = view.pitch.to_radians();
@@ -116,7 +170,7 @@ impl Camera {
         let t = (back - 1.0) / (LOW_DIST - 1.0);
         let row = 0.5 + (LOW_ROW - 0.5) * t;
         // So that straight down matches the flat map's scale.
-        let dist = back * f * tile_m / geo::tile_size_at(vp.zoom, z);
+        let dist = back * f * tile_m / geo::tile_size_at(zoom, z);
         // As far in meters as before the camera stood back: ground costs time.
         let haze = f64::from(NEAR_END) / back;
         Camera {
@@ -767,6 +821,7 @@ pub(super) fn sight(
 mod tests {
     use super::*;
     use crate::geo::LonLat;
+    use crate::map::Viewport;
 
     const W: usize = 200;
     const H: usize = 120;
@@ -787,7 +842,8 @@ mod tests {
         let z = tile_zoom(zoom, W);
         (
             Camera::new(
-                &vp,
+                vp.center.lat,
+                vp.zoom,
                 View3d {
                     heading,
                     pitch,
@@ -917,7 +973,7 @@ mod tests {
             pitch: 35.0,
             alt: None,
         };
-        let cam = Camera::new(&vp, view, w, h, tile_zoom(zoom, w));
+        let cam = Camera::new(vp.center.lat, vp.zoom, view, w, h, tile_zoom(zoom, w));
         let [x, y] = cam.turn(0.0, 1000.0);
         for z in [0.0, 634.0] {
             let (sx, sy) = cam.screen(x, y, z, cam.depth(y, z));
@@ -933,7 +989,7 @@ mod tests {
         let zoom = 15.3;
         let vp = viewport(35.69, zoom);
         let (cam, z) = camera(35.69, zoom, 0.0, 90.0);
-        let (sx, sy) = project(&cam, tile_meters(&vp, z) as f32, 0.0);
+        let (sx, sy) = project(&cam, tile_meters(vp.center.lat, z) as f32, 0.0);
         let dots = 256.0 * (zoom - f64::from(z)).exp2();
         assert!(
             (f64::from(sx) - (W as f64 / 2.0 + dots)).abs() < 0.01,
@@ -1206,7 +1262,7 @@ mod tests {
 
     fn near(cam: &Camera, vp: &Viewport, z: u32) -> Vec<(i32, i32, Placement)> {
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-        sight(cam, c.x, c.y, z, tile_meters(vp, z), None).near
+        sight(cam, c.x, c.y, z, tile_meters(vp.center.lat, z), None).near
     }
 
     #[test]
@@ -1217,7 +1273,8 @@ mod tests {
                     let vp = viewport(lat, zoom);
                     let z = tile_zoom(zoom, W);
                     let cam = Camera::new(
-                        &vp,
+                        vp.center.lat,
+                        vp.zoom,
                         View3d {
                             heading,
                             pitch,
@@ -1253,9 +1310,16 @@ mod tests {
                 pitch: 35.0,
                 alt: None,
             };
-            let cam = Camera::new(&vp, view, W, H, z);
+            let cam = Camera::new(vp.center.lat, vp.zoom, view, W, H, z);
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-            let tiles = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), Some(150_000.0));
+            let tiles = sight(
+                &cam,
+                c.x,
+                c.y,
+                z,
+                tile_meters(vp.center.lat, z),
+                Some(150_000.0),
+            );
             assert!(tiles.near.len() <= MAX_TILES, "{lat} {zoom}");
             assert!(tiles.far.len() <= FAR_TILES, "{lat} {zoom}");
         }
@@ -1266,7 +1330,7 @@ mod tests {
         let back = cam.dist * cam.cos_p;
         let foot = [-back * cam.sin_h, -back * cam.cos_h];
         let mid = [t.2.east + t.2.scale / 2.0, t.2.north - t.2.scale / 2.0];
-        f64::from((mid[0] - foot[0]).hypot(mid[1] - foot[1])) / tile_meters(vp, z)
+        f64::from((mid[0] - foot[0]).hypot(mid[1] - foot[1])) / tile_meters(vp.center.lat, z)
     }
 
     #[test]
@@ -1317,9 +1381,9 @@ mod tests {
             pitch: 12.0,
             alt: None,
         };
-        let cam = Camera::new(&vp, view, w, h, z);
+        let cam = Camera::new(vp.center.lat, vp.zoom, view, w, h, z);
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-        let tm = tile_meters(&vp, z);
+        let tm = tile_meters(vp.center.lat, z);
         let tiles = sight(&cam, c.x, c.y, z, tm, Some(150_000.0));
         assert_eq!(tiles.near.len(), MAX_TILES);
         let seam = tiles.seam.expect("cut short");
@@ -1372,7 +1436,14 @@ mod tests {
         let vp = viewport(35.69, zoom);
         let (cam, z) = camera(35.69, zoom, heading, 14.0);
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-        let tiles = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), Some(horizon));
+        let tiles = sight(
+            &cam,
+            c.x,
+            c.y,
+            z,
+            tile_meters(vp.center.lat, z),
+            Some(horizon),
+        );
         (
             z,
             tiles.near.into_iter().map(|(x, y, _)| (x, y)).collect(),
@@ -1457,7 +1528,8 @@ mod tests {
                 };
                 let z = tile_zoom(vp.zoom, w);
                 let cam = Camera::new(
-                    &vp,
+                    vp.center.lat,
+                    vp.zoom,
                     View3d {
                         heading,
                         pitch,
@@ -1468,7 +1540,7 @@ mod tests {
                     z,
                 );
                 let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-                let tm = tile_meters(&vp, z);
+                let tm = tile_meters(vp.center.lat, z);
                 let tiles = sight(&cam, c.x, c.y, z, tm, Some(150_000.0));
                 let grid = geo::tile_grid_size(z);
                 let leaves: Vec<TileKey> = tiles
@@ -1511,7 +1583,14 @@ mod tests {
                 let vp = viewport(35.69, zoom);
                 let (cam, z) = camera(35.69, zoom, heading, pitch);
                 let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-                let tiles = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), Some(150_000.0));
+                let tiles = sight(
+                    &cam,
+                    c.x,
+                    c.y,
+                    z,
+                    tile_meters(vp.center.lat, z),
+                    Some(150_000.0),
+                );
                 let at = format!("zoom {zoom} heading {heading} pitch {pitch}");
                 // Near the horizon there is ground past the near range.
                 assert!(pitch > 12.0 || !tiles.mid.is_empty(), "{at}");
@@ -1529,7 +1608,7 @@ mod tests {
                     let reach = cam.dist * cam.near_end * MID_REACH;
                     assert!(nearest < reach, "{at}: {k} at {nearest} past {reach}");
                 }
-                let without = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), None);
+                let without = sight(&cam, c.x, c.y, z, tile_meters(vp.center.lat, z), None);
                 assert!(without.mid.is_empty(), "{at}");
             }
         }
@@ -1576,7 +1655,15 @@ mod tests {
             let vp = viewport(lat, zoom);
             let (cam, z) = camera(lat, zoom, 0.0, 14.0);
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-            let tiles = sight(&cam, c.x, c.y, z, tile_meters(&vp, z), Some(150_000.0)).far;
+            let tiles = sight(
+                &cam,
+                c.x,
+                c.y,
+                z,
+                tile_meters(vp.center.lat, z),
+                Some(150_000.0),
+            )
+            .far;
             assert!(tiles.len() <= FAR_TILES, "{lat} {zoom}");
             for (k, _, _) in &tiles {
                 assert!((0..geo::tile_grid_size(k.z)).contains(&k.y), "{k}");

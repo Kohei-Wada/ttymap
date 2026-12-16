@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::camera::{Anchor, Camera, tile_meters, tile_zoom};
+use super::camera::{Anchor, Camera};
 use super::marks::Ground;
 use super::terrain::TileGround;
 use crate::geo::{self, LonLat};
+use crate::map::View3d;
 use crate::map::terrain::grid::{Grid, N};
 use crate::map::tile::TileKey;
-use crate::map::{View3d, Viewport};
 
 /// Steps a ray takes across the near ground before the crossing is
 /// narrowed down.
@@ -39,7 +39,8 @@ pub struct Relief {
     pub(super) pivot: f32,
     /// Metres the camera climbed over the ground around it.
     pub(super) lift: f32,
-    /// Metres the point the camera circles stood over the ground.
+    /// Metres the point the camera circled, or the eye, stood over the
+    /// ground at the center.
     pub(super) rise: f32,
     /// Grids of the near tiles at the frame's tile zoom, by wrapped
     /// `(x, y)`, sorted; empty on flat ground.
@@ -203,38 +204,11 @@ impl Lens {
     /// The lens of a frame drawn at `center` and `zoom` from `view`.
     pub fn new(center: LonLat, zoom: f64, view: View3d, relief: Arc<Relief>) -> Self {
         let (width, height) = (relief.width, relief.height);
-        let vp = Viewport {
-            center,
-            zoom,
-            width,
-            height,
-            heading: view.heading,
-            view3d: Some(view),
-        };
-        let eye = view.alt.is_some_and(|a| a.eye);
-        let (mut cam, z, farther) = if eye {
-            let cam = Camera::eye(view, width, height, relief.rise);
-            let z = tile_zoom(super::eye_zoom(&vp, &cam, view), width);
-            (cam, z, 1.0)
-        } else {
-            let mut cam = Camera::new(&vp, view, width, height, tile_zoom(zoom, width));
-            cam.stand_over(relief.rise);
-            let z = tile_zoom(cam.ground_zoom(zoom), width);
-            let stood = cam.dist;
-            cam.raise(relief.lift);
-            let farther = cam.dist / stood;
-            (cam, z, farther)
-        };
+        let (mut cam, at, _) = super::camera::frame(center, zoom, view, width, height, relief.rise);
+        let stood = cam.dist;
+        cam.raise(relief.lift);
         cam.near_end = relief.near_end;
-        let mut c = geo::ll2tile(center.lon, center.lat, z);
-        let tile_m = tile_meters(&vp, z);
-        if eye {
-            let [east, north] = cam.ahead();
-            (c.x, c.y) = (
-                c.x + f64::from(east) / tile_m,
-                c.y - f64::from(north) / tile_m,
-            );
-        }
+        let z = at.z;
         let mut far_zooms: Vec<u32> = relief
             .far_grids
             .iter()
@@ -251,17 +225,12 @@ impl Lens {
             .reduce(f32::max)
             .map(|hi| hi - relief.pivot);
         Lens {
+            farther: cam.dist / stood,
             cam,
-            at: Anchor {
-                cx: c.x,
-                cy: c.y,
-                z,
-                tile_m,
-            },
+            at,
             relief,
             far_zooms,
             top,
-            farther,
         }
     }
 
@@ -472,6 +441,7 @@ fn cross(from: f32, steps: impl Iterator<Item = f32>, above: impl Fn(f32) -> f32
 #[cfg(test)]
 mod tests {
     use super::super::HORIZON_M;
+    use super::super::camera::tile_zoom;
     use super::*;
 
     const W: usize = 400;
@@ -738,21 +708,7 @@ mod tests {
         let mut cam = probe.cam;
         let Anchor { cx, cy, z, tile_m } = probe.at;
         (cam.zlo, cam.zhi) = (-4500.0, 4500.0);
-        cam.near_end = Camera::new(
-            &Viewport {
-                center: CENTER,
-                zoom,
-                width: W,
-                height: H,
-                heading,
-                view3d: Some(view),
-            },
-            view,
-            W,
-            H,
-            z,
-        )
-        .near_end;
+        cam.near_end = Camera::new(CENTER.lat, zoom, view, W, H, z).near_end;
         let tiles = super::super::camera::sight(&cam, cx, cy, z, tile_m, Some(cam.reach(300.0)));
         if let Some(seam) = tiles.seam {
             cam.near_end = cam.near_end.min((seam / cam.dist).max(1.5));

@@ -32,7 +32,7 @@ use std::sync::Arc;
 use lru::LruCache;
 
 use self::buildings::{Corner, Footing, MidBuilding, mid_buildings};
-use self::camera::{Anchor, CORNERS, Camera, Placement, SKYLINE_M, sight, tile_meters};
+use self::camera::{Anchor, CORNERS, Camera, Placement, SKYLINE_M, sight};
 use self::cover::{Cover, Patch};
 use self::fog::{Bend, Far, Fog};
 use self::layers::{Haze, Layers, Outlines, Tints, ground_tops, silhouettes};
@@ -483,93 +483,23 @@ impl View3dRenderer {
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
         let (width, height) = (renderer.width(), renderer.height());
-        if let Some(alt) = view.alt.filter(|a| a.eye) {
-            return self.draw_eye(vp, view, alt, renderer, overlays, objects, tile, terrain);
-        }
-        let mut z = tile_zoom(vp.zoom, width);
-        let mut cam = Camera::new(vp, view, width, height, z);
-        let mut zoom = vp.zoom;
-        if let Some(source) = terrain.as_mut() {
-            let center = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-            let grid = geo::tile_grid_size(z);
-            if let Some(p) = terrain::pivot((center.x, center.y), |tx, ty| {
+        let (probe, at, _) = camera::frame(vp.center, vp.zoom, view, width, height, 0.0);
+        let ground = terrain.as_mut().map(|source| {
+            let c = geo::ll2tile(vp.center.lon, vp.center.lat, at.z);
+            let grid = geo::tile_grid_size(at.z);
+            if let Some(p) = terrain::pivot((c.x, c.y), probe.eye, |tx, ty| {
                 (0..grid).contains(&ty).then_some(())?;
-                self.grid(&TileKey::new(z, tx.rem_euclid(grid), ty), source)
+                self.grid(&TileKey::new(at.z, tx.rem_euclid(grid), ty), source)
             }) {
                 self.pivot = p;
             }
-            if let Some(alt) = view.alt {
-                cam.stand_over(alt.above_sea(f64::from(self.pivot)) as f32 - self.pivot);
-                zoom = cam.ground_zoom(vp.zoom);
-                z = tile_zoom(zoom, width);
-            }
-        }
-        let center = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-        let at = Anchor {
-            cx: center.x,
-            cy: center.y,
-            z,
-            tile_m: tile_meters(vp, z),
-        };
-        let (bands, relief) =
-            self.gather(at, view.alt, &mut cam, renderer, &mut tile, &mut terrain);
-        self.finish(
-            vp, view, cam, at, zoom, bands, relief, renderer, overlays, objects,
-        )
-    }
-
-    /// Draw from an eye standing `alt` over the map center.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_eye(
-        &mut self,
-        vp: &Viewport,
-        view: View3d,
-        alt: Alt,
-        renderer: &Renderer,
-        overlays: &Overlays,
-        objects: &Objects,
-        mut tile: impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
-        mut terrain: Option<GridSource<'_>>,
-    ) -> MapFrame {
-        let (width, height) = (renderer.width(), renderer.height());
-        let near = Camera::eye(view, width, height, 0.0);
-        let z = tile_zoom(eye_zoom(vp, &near, view), width);
-        let ground = match terrain.as_mut() {
-            Some(source) => {
-                let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-                let grid = geo::tile_grid_size(z);
-                let (tx, ty) = (c.x.floor(), c.y.floor());
-                if (0.0..f64::from(grid)).contains(&ty) {
-                    let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
-                    if let Some(g) = self.grid(&key, source) {
-                        self.pivot = g.at([(c.x - tx) as f32, (c.y - ty) as f32]);
-                    }
-                }
-                self.pivot
-            }
-            None => 0.0,
-        };
-        let high = if alt.sea {
-            alt.m as f32 - ground
-        } else {
-            alt.m as f32
-        };
-        let mut cam = Camera::eye(view, width, height, high);
-        let zoom = eye_zoom(vp, &cam, view);
-        let z = tile_zoom(zoom, width);
-        let center = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-        let at = Anchor {
-            cx: center.x,
-            cy: center.y,
-            z,
-            tile_m: tile_meters(vp, z),
-        };
-        let [east, north] = cam.ahead();
-        let (cx, cy) = at.tile(east, north);
-        let at = Anchor { cx, cy, ..at };
+            self.pivot
+        });
+        let rise = view.alt.map_or(0.0, |a| rise(a, ground));
+        let (mut cam, at, zoom) = camera::frame(vp.center, vp.zoom, view, width, height, rise);
         let (bands, mut relief) =
-            self.gather(at, None, &mut cam, renderer, &mut tile, &mut terrain);
-        relief.rise = cam.eye_z();
+            self.gather(at, view.alt, &mut cam, renderer, &mut tile, &mut terrain);
+        relief.rise = rise;
         self.finish(
             vp, view, cam, at, zoom, bands, relief, renderer, overlays, objects,
         )
@@ -815,12 +745,9 @@ impl View3dRenderer {
         let mut lift = 0.0;
         let mut pivot = self.pivot;
         if let Some(source) = terrain.as_mut() {
-            pivot = alt.map_or(self.pivot, |a| a.above_sea(f64::from(self.pivot)) as f32);
-            let ground = self.pivot - pivot;
-            (cam.zlo, cam.zhi) = (ground - RELIEF_REACH, ground + RELIEF_REACH);
-            if cam.eye {
-                // An eye stands where it was put.
-            } else {
+            // An eye stands where it was put, over the ground.
+            if !cam.eye {
+                pivot = alt.map_or(self.pivot, |a| a.above_sea(f64::from(self.pivot)) as f32);
                 lift = cam.climb(|[east, north]| {
                     let (x, y) = at.tile(east, north);
                     let (tx, ty) = (x.floor(), y.floor());
@@ -831,6 +758,8 @@ impl View3dRenderer {
                 });
                 log::debug!("camera climbs {lift:.0} m");
             }
+            let ground = self.pivot - pivot;
+            (cam.zlo, cam.zhi) = (ground - RELIEF_REACH, ground + RELIEF_REACH);
         }
 
         let mut scenes = Vec::new();
@@ -860,7 +789,6 @@ impl View3dRenderer {
         }
         let mut relief = Relief::new(renderer.width(), renderer.height(), cam.near_end, pivot);
         relief.lift = lift;
-        relief.rise = cam.rise;
         let mut far = Vec::new();
         if let Some(source) = terrain.as_mut() {
             let mut asked = Vec::new();
@@ -1009,11 +937,15 @@ impl View3dRenderer {
     }
 }
 
-/// The zoom an eye camera draws at: that of the camera circling the
-/// ground whose range it draws.
-fn eye_zoom(vp: &Viewport, cam: &Camera, view: View3d) -> f64 {
-    let pitch = view.pitch.max(crate::map::camera::MIN_PITCH);
-    crate::map::camera::zoom_for_distance(vp.center.lat, f64::from(cam.dist), cam.w as usize, pitch)
+/// Metres the point the camera circles, or an eye, stands over the
+/// ground at the map center, `alt` up over `ground` where terrain is
+/// drawn. Without terrain the camera circles the flat ground.
+fn rise(alt: Alt, ground: Option<f32>) -> f32 {
+    match ground {
+        Some(g) if alt.sea => alt.m as f32 - g,
+        None if !alt.eye => 0.0,
+        _ => alt.m as f32,
+    }
 }
 
 /// Metres the eye stands over the sea, the ground it turns around
@@ -1146,7 +1078,14 @@ mod tests {
             pitch: 12.0,
             alt: None,
         };
-        Camera::new(&vp, view, width, height, tile_zoom(vp.zoom, width))
+        Camera::new(
+            vp.center.lat,
+            vp.zoom,
+            view,
+            width,
+            height,
+            tile_zoom(vp.zoom, width),
+        )
     }
 
     #[test]

@@ -1236,7 +1236,14 @@ fn bare_rows(zoom: f64, pitch: f64) -> (Camera, impl Fn(&Camera, f32) -> usize) 
         pitch,
         alt: None,
     };
-    let cam = Camera::new(&vp, view, width, height, tile_zoom(zoom, width));
+    let cam = Camera::new(
+        vp.center.lat,
+        vp.zoom,
+        view,
+        width,
+        height,
+        tile_zoom(zoom, width),
+    );
     let row = |cam: &Camera, ends: f32| {
         let d = cam.dist * ends;
         let y = (d - cam.dist) / cam.cos_p;
@@ -1348,9 +1355,17 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         view3d: None,
     };
     let near = crate::map::camera::zoom_for_distance(BARE.center.lat, 120.0, width, pitch);
-    let on_ground = Camera::new(&vp, view, width, height, tile_zoom(zoom, width));
+    let on_ground = Camera::new(
+        vp.center.lat,
+        vp.zoom,
+        view,
+        width,
+        height,
+        tile_zoom(zoom, width),
+    );
     let up_close = Camera::new(
-        &Viewport { zoom: near, ..vp },
+        vp.center.lat,
+        near,
         view,
         width,
         height,
@@ -1359,7 +1374,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
     // Circle a point 120 m ahead of the same eye, high in the air.
     let gap = on_ground.dist - up_close.dist;
     let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
-    let south = f64::from(gap * on_ground.cos_p) / super::camera::tile_meters(&vp, 14);
+    let south = f64::from(gap * on_ground.cos_p) / super::camera::tile_meters(vp.center.lat, 14);
     let center = crate::geo::tile2ll(c.x, c.y + south, 14);
     let raised = View3d {
         alt: Some(crate::map::Alt {
@@ -1424,7 +1439,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
         heading: 0.0,
         view3d: None,
     };
-    let tile_m = super::camera::tile_meters(&vp, 14) as f32;
+    let tile_m = super::camera::tile_meters(vp.center.lat, 14) as f32;
     let ground = move |x: f64, y: f64| {
         let toward = ((x - c.x) + (y - c.y)) as f32 * std::f32::consts::FRAC_1_SQRT_2;
         2500.0 + rise * toward * tile_m
