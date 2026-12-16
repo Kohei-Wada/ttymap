@@ -11,9 +11,10 @@
 //!   the user-facing override shape that Lua's `keymap.set`
 //!   populates, lives in `ttymap-config` (it's a setting);
 //!   `KeyMap::with_overrides` folds the override map into a
-//!   live binding table. The binary resolves raw
-//!   `crossterm::event::KeyEvent`s against this table to produce
-//!   a [`UserCommand`](ttymap_shared::UserCommand).
+//!   live binding table. [`key_event`] turns a crossterm key event
+//!   into `ttymap_shared::key`'s, the only keys past this module;
+//!   the binary resolves those against this table to produce a
+//!   [`UserCommand`](ttymap_shared::UserCommand).
 //! - [`mouse`] holds the [`MouseAdapter`] that translates raw
 //!   `crossterm::event::MouseEvent`s — drag, scroll, click — into
 //!   `UserCommand`s using the current viewport for screen → world

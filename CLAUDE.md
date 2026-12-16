@@ -38,7 +38,9 @@ do not copy it into another file.
 
 ## Rules the code does not show
 
-- `ttymap-engine` does not depend on ratatui, crossterm or mlua.
+- `ttymap-engine` does not depend on ratatui, crossterm or mlua. Which
+  crates may use them is in `deny.toml`; keys past the terminal are
+  `ttymap_shared::key` ([docs/architecture.md](docs/architecture.md#layers)).
 - The parent process owns the only camera (`MapState`); the engine child
   draws the viewport it is sent. `App::dispatch` is the one place state
   changes.

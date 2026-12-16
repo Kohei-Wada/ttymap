@@ -13,7 +13,7 @@ Cargo rejects anything else.
 | Crate | What it holds | Depends on |
 |---|---|---|
 | `ttymap-engine` | Tiles (fetch, decode, cache), styler, flat and 3D renderer, `MapState` and the camera, `MapFrame`, color data, IPC types, HTTP client. **No ratatui, crossterm or mlua.** | nothing |
-| `ttymap-shared` | `UserCommand` and `EventBus` / `Event` | engine |
+| `ttymap-shared` | `UserCommand`, `EventBus` / `Event`, and keys (`key`) | engine |
 | `ttymap-config` | `Config` / `RuntimeConfig` (engine config plus app knobs), `KeybindingOverrides`, XDG dirs | engine |
 | `ttymap-tui` | compositor, palette, ratatui theme adapter, input (keymap, mouse, input thread), `AppEvent`, overlay sink | engine, shared, config |
 | `ttymap-lua` | the Lua VM and the `ttymap` global; see [lua-architecture.md](lua-architecture.md) | engine, shared, config, tui |
@@ -28,6 +28,17 @@ Inside a crate, modules are flat peers named for what they do. A strict
 too many exceptions (sidebar policy was "UI" but lived in core because
 the dispatcher owned it; `theme_id` leaked into core because every
 command tracked it). The real layering boundary is between crates.
+
+## Layers
+
+Only `ttymap-tui`, `ttymap-cli` and `ttymap-app` use crossterm; ratatui
+only those and, for now, `ttymap-lua`; mlua only `ttymap-lua`. The bans
+in `deny.toml` fail CI otherwise.
+
+Keys are `ttymap_shared::key`, ttymap's own names for them. The
+terminal's key events become them in `ttymap_tui::input::key_event`, the
+one place crossterm keys appear; the compositor, the keymap and the Lua
+host see only those.
 
 ## Processes
 
