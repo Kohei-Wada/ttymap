@@ -1,0 +1,137 @@
+//! The `find` plugin: `/` over the names the frame shows.
+
+const PRELUDE: &str = r##"
+ttymap.http = { fetch = function() error("find must not use the network") end }
+
+flown = nil
+package.loaded["ttymap.animation"] = { fly_to = function(cam) flown = cam end }
+
+world_keys = { "s" }
+ttymap.keymap.list = function()
+    return { { id = "zoom_in", keys = { "a" } }, { id = "search", keys = world_keys } }
+end
+
+spec, ticks, on_tick = nil, 0, nil
+ttymap.api.frame.on_tick = function(fn)
+    ticks, on_tick = ticks + 1, fn
+    return { remove = function() ticks, on_tick = ticks - 1, nil end }
+end
+ttymap.api.palette.open = function(s) spec = s; s.filter("") end
+ttymap.register_palette_command = function(s) assert(s.key == "/"); open = s.invoke end
+
+require "plugin.find"
+
+labels = {
+    { text = "新宿", lon = 139.7006, lat = 35.6900, col = 40, row = 10 },
+    { text = "西新宿一丁目", lon = 139.6950, lat = 35.6920, col = 10, row = 8 },
+    { text = "新宿駅9", lon = 139.7010, lat = 35.6890, col = 50, row = 12 },
+    { text = "Shinjuku Expressway Bus Terminal", lon = 139.7000, lat = 35.6880, col = 30, row = 20 },
+    { text = "Okubo", lon = 139.6990, lat = 35.7010, col = 30, row = 2 },
+}
+marks = {}
+map = {
+    labels = function() return labels end,
+    camera = function() return { lon = 139.7005, lat = 35.6895, zoom = 16 } end,
+    text_at = function(_, col, row, text, color, opts)
+        marks[#marks + 1] = { col, row, text, color, opts and opts.reverse }
+    end,
+}
+
+function tick() marks = {}; if on_tick then on_tick(map) end end
+
+function type_(q) spec.filter(q); tick() end
+
+function rows()
+    local out = {}
+    for _, i in ipairs(spec.items()) do out[#out + 1] = i.label end
+    return table.concat(out, "|")
+end
+
+function eq(a, b) assert(a == b, tostring(a) .. " ~= " .. tostring(b)) end
+"##;
+
+fn run(body: &str) {
+    super::runtimepath::ensure_runtime_path_for_tests();
+    let lua = super::new_lua();
+    super::api::install(
+        &lua,
+        super::host::LuaHostShared::empty(),
+        super::op::new_ops_buffer(),
+        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
+        std::rc::Rc::new(crate::tick::TickRegistry::default()),
+        super::new_lua_registry(),
+        None,
+    )
+    .expect("install ttymap");
+    lua.load(PRELUDE).exec().expect("prelude");
+    if let Err(e) = lua.load(body).exec() {
+        panic!("{e}");
+    }
+}
+
+#[test]
+fn typing_keeps_the_names_that_match_those_starting_with_it_first() {
+    run(r#"
+        open()
+        tick()
+        eq(rows(), "新宿|新宿駅9|Shinjuku Expressway Bus Terminal|西新宿一丁目|Okubo")
+        type_("新宿")
+        eq(rows(), "新宿|新宿駅9|西新宿一丁目")
+        type_("新宿駅")
+        eq(rows(), "新宿駅9")
+        type_("shinjuku")
+        eq(rows(), "Shinjuku Expressway Bus Terminal")
+        eq(spec.items()[1].hint, "170 m S")
+        "#);
+}
+
+#[test]
+fn no_match_names_the_world_search_key_without_searching() {
+    run(r#"
+        open()
+        tick()
+        type_("新宿駅西口")
+        eq(rows(), "新宿")
+        type_("Hefei")
+        eq(rows(), "no match in view; s searches the world")
+        world_keys = { "S" }
+        eq(rows(), "no match in view; S searches the world")
+        world_keys = {}
+        eq(rows(), "no match in view; the world search is in :")
+        "#);
+}
+
+#[test]
+fn the_selected_name_is_reversed_on_the_map_and_enter_flies_there() {
+    run(r#"
+        open()
+        tick()
+        type_("新宿")
+        spec.select(2)
+        tick()
+        eq(#marks, 1)
+        eq(table.concat(marks[1], " ", 1, 4), "50 12 新宿駅9 highlight")
+        eq(marks[1][5], true)
+        spec.select(nil)
+        tick()
+        eq(#marks, 0)
+        spec.select(1)
+        spec.execute(1)
+        eq(flown.lon, 139.7006)
+        eq(flown.lat, 35.6900)
+        eq(ticks, 0)
+        "#);
+}
+
+#[test]
+fn esc_stops_reading_the_frame() {
+    run(r#"
+        open()
+        eq(ticks, 1)
+        spec.cancel()
+        eq(ticks, 0)
+        open()
+        open()
+        eq(ticks, 1)
+        "#);
+}

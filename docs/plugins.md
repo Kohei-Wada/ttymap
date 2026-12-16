@@ -10,6 +10,7 @@
 | `center` | Crosshair at the map center — handy when fast-panning. |
 | `compass` | Bottom-right dial above the scale bar: the needle points north and turns with the camera, a tick marks where the camera faces, and a line names the heading. Hidden on maps under 20 rows. The needle's color is `require("plugin.compass").needle`. |
 | `export` | `:` palette → dump current frame as ANSI to disk; pipe to `cat` or share as a snapshot. |
+| `find` | `/` → find a place among the names the map shows, as Vim's `/` searches the text on screen: no network, flat or 3D. The selected name is shown reversed on the map; Enter flies there. With no match it names the world search's key. |
 | `geo_quiz` ⬇ | "Find this city before time runs out" — a target pops up, you have ~30 s to pan / zoom so the map center lands as close as possible. Submit with Enter; the camera flies out to a view that frames both your guess and the real city with ◎ markers + a connecting line. Score is cumulative km error (golf-style, lower is better). Easy mode shows the country, hard mode doesn't. |
 | `geohash` ⬇ | `:` palette → today's [xkcd #426](https://xkcd.com/426/) geohash in your geoip graticule, or any date in the map-center graticule. MD5 of date + DJIA opening (keyless, from geo.crox.net, cached), 30W rule included; ◎ marker, graticule outline, a window with distance from you. |
 | `help` | `?` opens the keys of the focused window, then those of plugins and the map. |
@@ -19,7 +20,7 @@
 | `quake` ⬇ | USGS magnitude-2.5+ earthquakes from the past 24 hours; colored markers + a list window, auto-jumps to the highest-magnitude event. |
 | `satellite` ⬇ | Multi-sat tracker (ISS, Hubble, …) with TLE fetch from CelesTrak and SGP4 propagation (the host's `ttymap.sgp4`). |
 | `scalebar` | Bottom-right scale ruler on the last row that adapts to current zoom; in 3D it is the scale at the screen's center. |
-| `search` | Forward geocoding via Nominatim, palette-provider style with debounced input. |
+| `search` | `s` → search the world: forward geocoding via Nominatim, submitted with Enter. Enter on a result flies there and zooms in to show the place whole (street level when it has no extent, zoom 10 for a natural feature such as a mountain; a country no farther out than zoom 4 and a state than 6, as their extents take in far islands), never farther out than the view was unless the place would not fit. Each result shows its distance and direction from the view's centre, and among places named alike the near ones come first. Its id stays `search`, so a key bound to it with `ttymap.keymap.set` still opens it. |
 | `terminator` ⬇ | Day/night boundary as a polyline; ☀ subsolar / ☾ antisolar markers; updates from the wall clock. |
 | `tps` ⬇ | `f` → fly a plane over the 3D map, a wireframe airliner with the camera chasing it from behind and above; `:` palette → *Toggle fighter flight* flies a fighter instead (or switches to it in flight), *Haneda approach demo* replays an approach into Haneda RWY 34L. See [Flight](#flight-tps). |
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
@@ -80,7 +81,7 @@ demo only the zoom keys and `f` apply.
 
 The other keys keep their meaning. Those that move the map (`b` / `w`,
 `C-u` / `C-d`, `gg`, `0`, `3`, `n`, the mouse, a jump to a search result
-or bookmark) hand the camera back and stop the flight; opening `:`, `/`,
+or bookmark) hand the camera back and stop the flight; opening `:`, `/`, `s`,
 `?` or `m`, and `\`, leave it flying; `q` quits.
 
 The chase camera stands behind and above the plane, looking 15° down at

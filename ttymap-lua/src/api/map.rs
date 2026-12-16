@@ -859,6 +859,10 @@ where
     table.set("point", scope.create_function(|_, args| point(cell, args))?)?;
     table.set("label", scope.create_function(|_, args| label(cell, args))?)?;
     table.set(
+        "text_at",
+        scope.create_function(|_, args| text_at(cell, args))?,
+    )?;
+    table.set(
         "text_anchored",
         scope.create_function(|_, args| text_anchored(cell, args))?,
     )?;
@@ -928,6 +932,25 @@ where
         "credits",
         scope
             .create_function(|_, _: mlua::Table| Ok(cell.borrow().credits().map(str::to_string)))?,
+    )?;
+    // `map:labels() -> { {text, lon, lat, col, row}, ... }` — the place
+    // and station names the frame shows, in 2D and 3D, at absolute cells.
+    table.set(
+        "labels",
+        scope.create_function(|lua, _: mlua::Table| {
+            let p = cell.borrow();
+            let out = lua.create_table()?;
+            for (l, col, row) in p.labels() {
+                let t = lua.create_table()?;
+                t.set("text", l.text.as_str())?;
+                t.set("lon", l.ll.lon)?;
+                t.set("lat", l.ll.lat)?;
+                t.set("col", col)?;
+                t.set("row", row)?;
+                out.push(t)?;
+            }
+            Ok(out)
+        })?,
     )?;
     // `map:cursor() -> lon, lat | nil, nil` — returns two values so
     // a plugin can `local lon, lat = map:cursor() if lon then ... end`
@@ -1168,6 +1191,28 @@ fn label(
     Ok(())
 }
 
+// `map:text_at(col, row, text, color?, opts?)` — paints `text` from an
+// absolute terminal cell of the map, cut at its edge, e.g. over a name
+// from `map:labels()`. `opts.reverse = true` swaps its colours.
+fn text_at(
+    cell: &RefCell<&mut MapApi<'_>>,
+    (_self, col, row, text, color_arg, opts): (
+        mlua::Table,
+        u16,
+        u16,
+        mlua::String,
+        Option<mlua::Value>,
+        Option<mlua::Table>,
+    ),
+) -> mlua::Result<()> {
+    let text_str = text.to_str()?;
+    let reverse = opts.is_some_and(|o| o.get("reverse").unwrap_or(false));
+    let mut p = cell.borrow_mut();
+    let color = resolve_color_value(&p, color_arg.as_ref());
+    p.text_at_cell(col, row, &text_str, color, reverse);
+    Ok(())
+}
+
 // `map:polyline(coords, color?, opts?)` — coords is a Lua sequence of
 // `{lon, lat}` or `{lon, lat, alt}`; color is either a theme keyword
 // string (`"accent"` / `"accent_alt"` / `"muted"` / `"road"`) or a
@@ -1269,6 +1314,7 @@ mod tests {
     use mlua::Lua;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
+    use ratatui::style::Modifier;
     use ttymap_engine::map::render::frame::MapFrame;
     use ttymap_engine::map::render::overlay::Overlays;
     use ttymap_tui::theme::DARK;
@@ -1635,6 +1681,35 @@ mod tests {
         assert_eq!(buf[(18, 9)].symbol(), "a");
         assert_eq!(buf[(16, 8)].symbol(), "伊");
         assert_eq!(buf[(15, 8)].symbol(), " ");
+    }
+
+    #[test]
+    fn text_at_reverses_a_wide_name_at_its_cell_within_the_map() {
+        let (mut buf, area, frame, theme) = fixture(10, 3);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let lua = Lua::new();
+        let cell = std::cell::RefCell::new(&mut api);
+        lua.scope(|scope| {
+            let map_table = make_map_table(&lua, scope, &cell)?;
+            lua.globals().set("map", map_table)?;
+            lua.load(
+                r#"
+                map:text_at(2, 1, "新宿駅", "highlight", { reverse = true })
+                map:text_at(7, 2, "abcdef")
+                map:text_at(0, 3, "below")
+                "#,
+            )
+            .exec()
+        })
+        .expect("scope");
+        let reversed = |x: u16, y: u16| buf[(x, y)].modifier.contains(Modifier::REVERSED);
+        assert_eq!(buf[(2, 1)].symbol(), "新");
+        assert_eq!(buf[(6, 1)].symbol(), "駅");
+        assert!((2..8).all(|x| reversed(x, 1)));
+        assert!(!reversed(1, 1) && !reversed(8, 1));
+        assert_eq!(buf[(9, 2)].symbol(), "c");
+        assert!(!reversed(7, 2));
     }
 
     /// `map:show_ui()` reflects the host's active chrome visibility,

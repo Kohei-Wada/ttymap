@@ -1,5 +1,7 @@
--- search (Lua port) — Nominatim forward geocoding as a palette
--- provider, opened on `/` or "Search location" palette command.
+-- search — the world search: Nominatim forward geocoding as a palette
+-- provider, opened on `s` or the "Search the world" palette command.
+-- `/` (`plugin.find`) searches only the names on screen. Keeps the id
+-- `search`, so a key a user bound to it still opens this search.
 --
 -- Two halves:
 --   * `ttymap.api.frame.on_tick` runs per-frame and drains the
@@ -72,9 +74,56 @@ local function ensure_tick()
     end
 end
 
+-- Street level: where a place with no extent lands, and the closest a
+-- small one zooms.
+local STREET_ZOOM = 16
+
+local function merc_y(lat)
+    local r = math.rad(math.max(-85.05, math.min(85.05, lat)))
+    return (1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) / 2
+end
+
+-- The zoom at which `box` fills `share` of a map `cols` x `rows` cells
+-- wide: a cell is 2 x 4 dots, the world 256 * 2^zoom dots wide.
+local function fit_zoom(box, cols, rows, share)
+    local w = (box[3] - box[1]) % 360 / 360
+    local h = math.abs(merc_y(box[2]) - merc_y(box[4]))
+    local z = math.huge
+    if w > 0 then z = math.min(z, math.log(share * 2 * cols / (256 * w), 2)) end
+    if h > 0 then z = math.min(z, math.log(share * 4 * rows / (256 * h), 2)) end
+    return z
+end
+
+-- The closest a country or state zooms out: its box takes in far islands.
+local MIN_ZOOM = { country = 4, state = 6 }
+-- The closest a natural feature zooms in: a peak is a point, and at
+-- street level, or even 12, 富士山 fills the screen with bare rock.
+local MAX_ZOOM = { natural = 10 }
+
+-- The zoom to arrive at `c` with, from `zoom`: close enough to see the
+-- place whole, and no farther out than now unless it would not fit.
+local function arrival_zoom(c, zoom, cols, rows)
+    local most = MAX_ZOOM[c.kind] or STREET_ZOOM
+    if not c.box then return math.max(zoom, most) end
+    local least = MIN_ZOOM[c.kind] or 0
+    local fit = math.max(math.min(fit_zoom(c.box, cols, rows, 0.8), most), least)
+    if zoom > math.max(fit_zoom(c.box, cols, rows, 1), least) then return fit end
+    return math.max(zoom, fit)
+end
+
+-- Fly to `c` on the next frame, which knows the map's size.
+local function arrive(c)
+    local handle
+    handle = ttymap.api.frame.on_tick(function(map)
+        handle:remove()
+        local zoom = arrival_zoom(c, ttymap.map:camera().zoom, map:area_width(), map:area_height())
+        anim.fly_to{ lon = c.lon, lat = c.lat, zoom = zoom }
+    end)
+end
+
 local function open()
     ttymap.api.palette.open({
-        prompt = "/",
+        prompt = "world: ",
         -- Enter triggers the fetch; typing buffers silently. Keeps
         -- the upstream API quiet and gives the user a clear "submit"
         -- moment — no surprise requests while they're still typing.
@@ -109,11 +158,11 @@ local function open()
 
         execute = function(idx)
             local c = state.candidates[idx]
-            if c then anim.fly_to{ lon = c.lon, lat = c.lat } end
+            if c then arrive(c) end
         end,
 
         is_loading = function() return state.pending end,
     })
 end
 
-ttymap.register_palette_command({ id = "search", label = "Search location", key = "/", invoke = open })
+ttymap.register_palette_command({ id = "search", label = "Search the world", key = "s", invoke = open })

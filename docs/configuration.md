@@ -30,7 +30,7 @@ local heavy = os.getenv("TTYMAP_HEAVY") ~= nil
 ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 ```
 
-Your `init.lua` runs after the twelve plugins shipped with ttymap
+Your `init.lua` runs after the thirteen plugins shipped with ttymap
 (`runtime/init.lua` lists them) and before the 8 that ttymap fetches.
 See [Choosing plugins](#choosing-plugins) for leaving some of the 8 out.
 

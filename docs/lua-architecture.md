@@ -261,9 +261,11 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   the palette has focus, the window that had it before.
 - **`ttymap.api.palette.open(spec) -> OpsCloseHandle`** — push a
   palette-mode component. Spec carries `prompt`, `submit_mode`,
-  `filter`, `items`, `execute`, `cancel`, `is_loading`. (No `poll` —
+  `filter`, `items`, `execute`, `cancel`, `is_loading`, `select`. (No `poll` —
   async drain belongs in `on_tick`.) `cancel` fires on Esc and
-  Enter+empty (default closes); `submit_mode` controls when `filter`
+  Enter+empty (default closes); `select(idx)` fires when the row the
+  user is on changes, with its index, or nil once no row is left (to
+  mark the candidate on the map, say); `submit_mode` controls when `filter`
   fires — `"on_each_key"` (default), `{ kind = "debounced", ms = N }`,
   or `"on_enter"` (filter only on Enter+empty).
 - **`ttymap.api.frame.to_ansi() -> string|nil`** — return the latest
@@ -341,6 +343,9 @@ fires for any other subscriber).
 Bridged via a per-frame Lua table built inside `Lua::scope`
 (`make_map_table` in `ttymap-lua/src/api/map.rs`) over the host-side
 `MapApi` struct (`ttymap-lua/src/map_api.rs`). Methods: `point`, `label`, `text_anchored`,
+`text_at(col, row, text, color, opts)` (text from an absolute cell of
+the map, cut at its edge, e.g. over a name from `labels`; `{ reverse =
+true }` swaps its colours),
 `polyline`, `arc` (great-circle line between two coords), `camera`,
 `area_width`, `area_height`, `cursor`, `cursor_cell`, `project`,
 `unproject`, `elevation`, `eye` (below), `credits` (credit for data the frame
@@ -384,7 +389,7 @@ engine draws them into the next frame, so points and labels there have
 the one-frame delay polylines always have. On a turned flat map,
 points, labels and lines go where the ground turned to; label text
 stays upright. `text_anchored` draws as on the flat map, upright in
-its corner. Colors are `"body"`, `"accent"` (the default),
+its corner, and `text_at` at its cell. Colors are `"body"`, `"accent"` (the default),
 `"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`), any [`ttymap.opt.colors`](configuration.md#colors) name (`"water"`, `"label_city"`, …) or an xterm-256 index; window lines take the same names except the `ttymap.opt.colors` ones. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
 happens here.**
 
@@ -416,6 +421,18 @@ sky where a plane at altitude may be drawn. They read the frame on
 screen, and cost a few microseconds a call in 3D, up to about 20 over
 the far terrain (see
 [3d-view.md](3d-view.md#screen-and-ground)).
+
+The names the map wrote into the frame, flat or 3D:
+
+```lua
+for _, l in ipairs(map:labels()) do  -- { text, lon, lat, col, row }
+    -- l.text in ttymap.opt.render.language, l.lon / l.lat the place it names,
+    -- l.col / l.row the absolute cell its first character is in
+end
+```
+
+In the order the engine placed them. Names it left out because they
+would overlap another are not in the list; names a window covers are.
 
 The ground and the camera of a 3D frame:
 
@@ -857,7 +874,7 @@ notification (`turn_hint`), toggleable overlay (`center`, `here`,
 (`search`), camera follower with a 3D model (`tps`: `map:follow`,
 `map:add_model`), or quick game (`geo_quiz`).
 
-`runtime/lua/plugin/` holds the twelve needed offline or on every start,
+`runtime/lua/plugin/` holds the thirteen needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
 
 ```
