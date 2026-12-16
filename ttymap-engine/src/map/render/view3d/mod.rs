@@ -882,15 +882,15 @@ impl View3dRenderer {
     }
 }
 
-/// How the terrain is shaded in a frame, and the fog past the near
-/// tiles: the far terrain's span, the fog and the sea's horizon, if any
-/// far terrain is drawn. `None` on flat ground.
 /// Metres the eye stands over the sea, the ground it turns around
 /// `pivot` metres up.
 fn eye_height(cam: &Camera, pivot: f32) -> f32 {
     pivot.max(0.0) + cam.dist * cam.sin_p
 }
 
+/// How the terrain is shaded in a frame, and the fog past the near
+/// tiles: the far terrain's span, the fog and the sea's horizon, if any
+/// far terrain is drawn. `None` on flat ground.
 fn shading(cam: &mut Camera, bands: &Bands, palette: &ColorPalette) -> Option<Shading> {
     if !bands.terrain {
         return None;

@@ -124,6 +124,66 @@ roads, rails, water and parks use the names they use on the flat map
 `building_tall` (see [configuration.md](configuration.md)). Both styles,
 `dark` and `bright`, apply.
 
+## Sky
+
+Over a dark background the 3D view paints a sky above the ground, as
+the cells' background color (#642; on by default,
+`ttymap.opt.render.sky`, see [configuration.md](configuration.md#sky)).
+
+- **The sun**: its height and bearing come from the map's center and the
+  time, by the U.S. Naval Observatory's approximate solar coordinates
+  (well within 0.5°), with no network. The time is the clock taken to the minute, a
+  fixed time of day (mean solar time at the center, today), or for `snap
+  --time` a fixed moment. While the view stands still the render thread
+  draws the frame again when a minute turns, if the sky's colors at the
+  horizon and the top have changed with it: every minute around sunset,
+  not at all by day or at night.
+- **Colors**: five palette colors (`sky_day`, `sky_day_low`,
+  `sky_twilight`, `sky_sunset`, `sky_night`) blended by the sun's
+  height: night to day between -14° and +8°, purple over the horizon and
+  an orange band right on it within 9° of sunset or sunrise. Each cell
+  row takes the color for how far up the sky it looks, from the horizon
+  (0) to the top of the screen (1), however high or low the camera
+  looks, so a sliver of sky over a far view still runs from the horizon's
+  color to the zenith's. The orange band fades out within the lowest 25%.
+  The horizon is where the ground ends: under the eye's level by the
+  eye's height over that distance and by the earth curving away, about
+  1.3° seen from 2000 m. Without 24-bit colors the sky is one xterm
+  color, the nearest that is not a gray (24 by day, 60 around sunset,
+  17 at night): a gradient in the cube's few dark blues broke into two
+  stripes, and grays read as fog.
+- **Which dots are sky**: those with no line, plugin drawing or building
+  face on them and no ground behind (terrain), or above where flat ground
+  ends. The haze color over the end of flat ground counts as sky.
+- **The skyline**: a cell part sky and part ground takes the sky as its
+  background and a block element in the background color in front: a
+  lower eighth block (`▁`..`▇`) where both its dot columns are sky above
+  ground, else the quadrants (`▘`..`▟`) the ground fills. The height of
+  an eighth block is the terrain's top edge in each column, kept by the
+  rasterizer to a fraction of a dot; without terrain, the sky dots of the
+  cell's two columns and one on each side, weighted 1:3:3:1. Roads and
+  shores (`hard` dots), models and plugin lines keep their braille cells,
+  and labels, written after the cells, stand in front. The terrain's
+  outline dots on the skyline become the edge between the two colors.
+  `ttymap.opt.render.blocks = false` keeps braille on the skyline, for a
+  terminal that takes block elements from a font with gaps between them.
+- **Spike** (#642, three rounds): flat, gradient and dark skies, with the
+  haze matching the sky or not, over the dark and bright styles and next
+  to today's look. The bright style kept its look: a sky under its dark
+  lines lost too much contrast. The first gradient reached the light
+  blue and orange of a real sky and dropped roads and white text to
+  1.1–1.5:1 against it near the horizon. By day the shipped colors keep
+  them at 6.3:1 or more (WCAG, 24 bits: motorway 6.3, white text 8.7,
+  the plugins' cyan 6.9 against `sky_day_low`). The sunset band goes
+  half way back toward the first gradient's orange, for a mountain
+  against the sunset: right on the horizon a motorway stands at 2.9:1,
+  cyan 3.1, the yellow `accent` 3.7 and white 3.9; 5% of the way up at
+  4.2, 4.6, 5.4 and 5.8; 10% up at 5.7 or more. In braille alone the
+  skyline stepped a whole cell at a time; the block elements step an
+  eighth, and in a slow turn its small up and down jitter fell from 5.4
+  to 2.5 reversals a frame (200x50, Fuji at dusk, 0.05° a frame) once
+  eighth blocks took the terrain's true edge.
+
 ## Terrain
 
 The ground stands at its real elevation (on by default; `ttymap.opt.render.terrain
@@ -243,7 +303,7 @@ shipped:
     A still view fetches up to 6 more DEM tiles and 15 more vector tiles
     cold (Kanto z10: 28 / 29 → 31 / 44); Kanto z12.5 none, Fuji z13 2
     DEM tiles.
-  - The rows above the horizon stay empty: that is the sky. In the tps
+  - The rows above the horizon are the sky ([Sky](#sky)). In the tps
     chase view over Shinjuku at 500 m the horizon lies on row 14 of 60,
     and the ground reaches it.
   - With terrain off none of this is drawn, like far terrain.
@@ -489,5 +549,12 @@ views with one API (#494); the policy (what counts as a hit) stays in Lua.
   an OpenFreeMap z14 tile of Shinjuku (attribution in
   `ttymap-engine/tests/fixtures/`), so a change in the look shows up in
   review. Regenerate with `UPDATE_GOLDEN=1`.
+- The `sky-*` golden frames draw the sky at a fixed moment: over the
+  synthetic hills at sunset in 24 bits with block elements, and over
+  Tokyo by day in 256 colors without them. Unit tests cover the sun, the
+  times, the colors and the one xterm color, when a minute changes the
+  sky, no sky over a light background or below the horizon, and the
+  skyline's blocks (eighths, quadrants, roads and models keeping their
+  dots).
 - `ttymap snap --3d HEADING,PITCH` draws a 3D still for checks by hand and
-  for docs.
+  for docs; `--time` fixes the sky's moment.
