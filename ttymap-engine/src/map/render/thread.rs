@@ -188,8 +188,8 @@ impl RenderHandle {
 impl Drop for RenderHandle {
     /// Cooperative shutdown is the *only* way to wind a
     /// `RenderHandle` down — no public `shutdown()` exists to call
-    /// manually. CLAUDE.md / docs/design.md state "Cleanup via
-    /// Drop, not manual"; making it the sole path enforces that at
+    /// manually. docs/design.md says "Cleanup via Drop, not
+    /// manual"; making it the sole path enforces that at
     /// the type level.
     fn drop(&mut self) {
         self.should_quit.store(true, Ordering::Relaxed);
@@ -434,8 +434,8 @@ mod tests {
     /// `self.thread.take()` which only **drops** the `JoinHandle` —
     /// `Drop for JoinHandle` is detach, not join. So control returned
     /// to the caller while the render thread was still running,
-    /// contradicting CLAUDE.md's claim that "RenderHandle's thread
-    /// shutdown is handled by its Drop impl".
+    /// although its Drop impl is meant to shut the thread down
+    /// (docs/design.md, "Cleanup via Drop, not manual").
     ///
     /// Probe: a thread that does a brief wind-down sleep before
     /// flipping a flag. After the handle drops, the flag must be set

@@ -8,7 +8,7 @@
 //! bootstrap → loop run), `EngineHandle` (TUI-side handle to the
 //! `ttymap engine-worker` IPC subprocess), and XDG state logging.
 //! Every other concern lives in a peer crate of the workspace —
-//! see the top-level `CLAUDE.md` for the full layout.
+//! see `docs/architecture.md` for the crates.
 
 /// Application — central state hub + event loop driver. Holds every
 /// piece of mutable app-level state (map handle, lua handle,
