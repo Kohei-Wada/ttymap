@@ -488,11 +488,11 @@ impl View3dRenderer {
         let colors = Colors::new(palette);
         let now = sky::now();
         let (lon, lat) = (vp.center.lon, vp.center.lat);
-        // The sea's horizon, seen from over the earth's curve.
-        let eye = bands.pivot.max(0.0) + cam.dist * cam.sin_p;
+        // The ground ends `reach` away, under the eye's level by its
+        // height over that far and by the earth curving away.
         let dip = if bands.terrain {
-            f64::from(2.0 * eye.max(0.0) / fog::EARTH_R)
-                .sqrt()
+            let reach = cam.reach(bands.pivot);
+            f64::from(eye_height(&cam, bands.pivot) / reach + reach / (2.0 * fog::EARTH_R))
                 .to_degrees()
         } else {
             0.0
@@ -885,6 +885,12 @@ impl View3dRenderer {
 /// How the terrain is shaded in a frame, and the fog past the near
 /// tiles: the far terrain's span, the fog and the sea's horizon, if any
 /// far terrain is drawn. `None` on flat ground.
+/// Metres the eye stands over the sea, the ground it turns around
+/// `pivot` metres up.
+fn eye_height(cam: &Camera, pivot: f32) -> f32 {
+    pivot.max(0.0) + cam.dist * cam.sin_p
+}
+
 fn shading(cam: &mut Camera, bands: &Bands, palette: &ColorPalette) -> Option<Shading> {
     if !bands.terrain {
         return None;
@@ -902,7 +908,7 @@ fn shading(cam: &mut Camera, bands: &Bands, palette: &ColorPalette) -> Option<Sh
         seam: 1.0 / seam,
         horizon: 1.0 / reach,
     });
-    let eye = pivot.max(0.0) + cam.dist * cam.sin_p;
+    let eye = eye_height(cam, pivot);
     let horizon = fog::horizon(eye);
     let haze = far.map(|f| {
         (
