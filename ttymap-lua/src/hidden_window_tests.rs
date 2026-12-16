@@ -65,7 +65,7 @@ impl Host {
         compositor.push(Box::new(Map));
         Self {
             lua,
-            handle: LuaHandle::new(ticks, Vec::new(), ops, shared),
+            handle: LuaHandle::new(ticks, None, ops, shared),
             compositor,
         }
     }

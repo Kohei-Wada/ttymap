@@ -21,7 +21,6 @@ pub struct Context {
     /// terminals without mouse support). Project to a `LonLat` via
     /// [`MapApi::cursor_ll`](crate::lua::MapApi::cursor_ll)
     /// at paint time.
-    #[allow(dead_code)] // plugin-author API; the in-tree reader (info plugin) lands later
     pub cursor: Option<(u16, u16)>,
 }
 

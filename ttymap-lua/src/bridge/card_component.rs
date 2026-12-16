@@ -921,17 +921,13 @@ mod tests {
     /// or (60 wide) the center of a large map.
     fn painted(compositor: &ttymap_tui::compositor::Compositor) -> Vec<String> {
         use ratatui::{Terminal, backend::TestBackend};
-        use ttymap_tui::theme::{DARK, ThemeId, UiTheme};
+        use ttymap_tui::theme::{DARK, UiTheme};
         let theme = UiTheme::from_palette(&DARK);
-        let ctx = ttymap_tui::compositor::Context {
-            theme_id: ThemeId::Dark,
-            cursor: None,
-        };
         let mut terminal = Terminal::new(TestBackend::new(200, 100)).unwrap();
         terminal
             .draw(|f| {
                 let area = f.area();
-                ttymap_tui::compositor::render::paint(compositor, f, area, 0, 40, &theme, &ctx)
+                ttymap_tui::compositor::render::paint(compositor, f, area, 0, 40, &theme)
             })
             .unwrap();
         let buf = terminal.backend().buffer();
@@ -1098,17 +1094,13 @@ mod tests {
     /// `(first, n)` of each `items` call.
     fn shown(spec: &str, count: usize, selections: &[Range]) -> (Vec<Range>, Vec<Range>) {
         use ratatui::{Terminal, backend::TestBackend};
-        use ttymap_tui::theme::{DARK, ThemeId, UiTheme};
+        use ttymap_tui::theme::{DARK, UiTheme};
         let lua = mlua::Lua::new();
         let spec: Table = lua.load(spec).eval().expect("spec");
         let card = LuaCardComponent::from_spec(lua.clone(), spec, "demo").expect("from_spec");
         let mut compositor = ttymap_tui::compositor::Compositor::new();
         compositor.push(Box::new(card));
         let theme = UiTheme::from_palette(&DARK);
-        let ctx = ttymap_tui::compositor::Context {
-            theme_id: ThemeId::Dark,
-            cursor: None,
-        };
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
         let shown = selections
             .iter()
@@ -1118,15 +1110,7 @@ mod tests {
                 terminal
                     .draw(|f| {
                         let area = f.area();
-                        ttymap_tui::compositor::render::paint(
-                            &compositor,
-                            f,
-                            area,
-                            0,
-                            40,
-                            &theme,
-                            &ctx,
-                        )
+                        ttymap_tui::compositor::render::paint(&compositor, f, area, 0, 40, &theme)
                     })
                     .unwrap();
                 let buf = terminal.backend().buffer();
