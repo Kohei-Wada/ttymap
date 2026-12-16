@@ -223,8 +223,7 @@ pub fn build_subsystem(
         log::warn!("lua: read_back failed: {} — falling back to defaults", e);
         defaults
     });
-    let (colors, problems) = init_lua::read_problems(&lua);
-    config.engine.render.colors = colors;
+    let problems = init_lua::read_problems(&lua, &mut config.engine.render);
     for message in problems {
         log::warn!("init.lua: {message}");
         ops.borrow_mut().push(op::Op::Publish(Event::Notify {
@@ -308,6 +307,9 @@ mod search_tests;
 
 #[cfg(test)]
 mod shipped_tests;
+
+#[cfg(test)]
+mod sky_tests;
 
 #[cfg(test)]
 mod test_support;

@@ -72,6 +72,67 @@ pub struct RenderConfig {
     /// Raise the 3D view's ground to real elevation (fetches AWS
     /// Terrain Tiles). Off draws the 3D view on flat ground.
     pub terrain: bool,
+    /// The time the 3D view's sky is drawn for, or none.
+    pub sky: Sky,
+    /// Draw the skyline with block elements; off for a terminal that
+    /// takes them from a font that leaves gaps.
+    pub blocks: bool,
+    /// The terminal draws 24-bit colors.
+    pub truecolor: bool,
+}
+
+impl RenderConfig {
+    /// How the 3D view draws its sky.
+    pub fn sky_look(&self) -> crate::map::render::view3d::SkyLook {
+        crate::map::render::view3d::SkyLook {
+            when: self.sky,
+            blocks: self.blocks,
+            truecolor: self.truecolor,
+        }
+    }
+}
+
+/// The time the 3D view's sky is drawn for. The sky shows over a dark
+/// background only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sky {
+    /// No sky: the background shows above the ground.
+    Off,
+    /// The time now.
+    Clock,
+    /// Minutes after midnight, mean solar time at the map's center, today.
+    SolarTime(u16),
+    /// Unix seconds.
+    At(i64),
+    /// One time of day's sky as it is, the same anywhere.
+    Look(SkyTime),
+}
+
+/// The four looks of the 3D view's sky.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkyTime {
+    Morning,
+    Noon,
+    Evening,
+    Night,
+}
+
+impl SkyTime {
+    pub const ALL: [SkyTime; 4] = [Self::Morning, Self::Noon, Self::Evening, Self::Night];
+
+    /// `"morning"`, `"noon"`, `"evening"` or `"night"`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Morning => "morning",
+            Self::Noon => "noon",
+            Self::Evening => "evening",
+            Self::Night => "night",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.word() == word)
+    }
 }
 
 impl Default for RenderConfig {
@@ -81,6 +142,9 @@ impl Default for RenderConfig {
             language: "en".to_string(),
             colors: ColorOverrides::default(),
             terrain: true,
+            sky: Sky::Clock,
+            blocks: true,
+            truecolor: false,
         }
     }
 }

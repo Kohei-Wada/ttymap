@@ -76,6 +76,12 @@ pub(super) fn png(buffer: &Buffer) -> Result<Vec<u8>, png::EncodingError> {
                     fill(x + dx * 4, y + dy * 4, 3, 3, fg);
                 }
             }
+        } else if let Some(rects) = block(ch) {
+            // Drawn as shapes, as a terminal that draws block elements
+            // itself does.
+            for (x0, y0, x1, y1) in rects {
+                fill(x + x0, y + y0, x1 - x0, y1 - y0, fg);
+            }
         } else if let Some(glyph) = unifont::get_glyph(ch).filter(|_| !ch.is_whitespace()) {
             for gy in 0..CELL_H {
                 for gx in 0..glyph.get_width() {
@@ -92,6 +98,46 @@ pub(super) fn png(buffer: &Buffer) -> Result<Vec<u8>, png::EncodingError> {
     encoder.set_depth(png::BitDepth::Eight);
     encoder.write_header()?.write_image_data(&pixels)?;
     Ok(out)
+}
+
+/// The rectangles, in pixels of the cell, of the block elements the 3D
+/// sky's skyline uses: lower eighths, halves and quadrants.
+fn block(ch: char) -> Option<Vec<(usize, usize, usize, usize)>> {
+    let (w, h) = (CELL_W, CELL_H);
+    let q = |bits: u8| {
+        let mut v = Vec::new();
+        for (bit, r) in [
+            (1, (0, 0, w / 2, h / 2)),
+            (2, (w / 2, 0, w, h / 2)),
+            (4, (0, h / 2, w / 2, h)),
+            (8, (w / 2, h / 2, w, h)),
+        ] {
+            if bits & bit != 0 {
+                v.push(r);
+            }
+        }
+        v
+    };
+    Some(match ch {
+        '\u{2581}'..='\u{2588}' => {
+            let n = (u32::from(ch) - 0x2580) as usize;
+            vec![(0, h - h * n / 8, w, h)]
+        }
+        '▀' => q(3),
+        '▌' => q(5),
+        '▐' => q(10),
+        '▘' => q(1),
+        '▝' => q(2),
+        '▖' => q(4),
+        '▗' => q(8),
+        '▚' => q(9),
+        '▞' => q(6),
+        '▛' => q(7),
+        '▜' => q(11),
+        '▙' => q(13),
+        '▟' => q(14),
+        _ => return None,
+    })
 }
 
 /// Where each of a Braille cell's eight dots sits, by bit.
@@ -148,6 +194,19 @@ mod tests {
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut pixels).unwrap();
         (info, pixels)
+    }
+
+    #[test]
+    fn block_elements_fill_their_part_of_the_cell() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 2, 1));
+        buffer[(0, 0)].set_char('▃').set_fg(Color::Indexed(196));
+        buffer[(1, 0)].set_char('▙').set_fg(Color::Indexed(196));
+        let (_, pixels) = decode(&png(&buffer).unwrap());
+        let red = |x: usize, y: usize| pixels[(y * 16 + x) * 3..][..3] == [255, 0, 0];
+        // Three eighths of 16 rows: the bottom 6.
+        assert!((0..8).all(|x| (10..16).all(|y| red(x, y)) && (0..10).all(|y| !red(x, y))));
+        // All but the top right quadrant.
+        assert!(red(9, 2) && !red(13, 2) && red(13, 12) && red(9, 12));
     }
 
     #[test]

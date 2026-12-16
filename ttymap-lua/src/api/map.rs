@@ -71,6 +71,8 @@ pub(super) struct HostMap {
     objects: Rc<RefCell<Objects>>,
     plugins: Rc<PluginStats>,
     drivers: Rc<Drivers>,
+    /// The sky `set_sky` set for the session; `None` keeps the option's.
+    sky: Cell<Option<ttymap_engine::config::Sky>>,
 }
 
 impl HostMap {
@@ -87,6 +89,7 @@ impl HostMap {
             objects,
             plugins,
             drivers,
+            sky: Cell::new(None),
         }
     }
 }
@@ -609,6 +612,37 @@ impl HostMap {
                 .borrow_mut()
                 .push(Op::Command(UserCommand::SetLabelsVisible(visible)));
             Ok(())
+        });
+
+        // `ttymap.map.set_sky(value)` — the 3D view's sky for the
+        // session: what `ttymap.opt.render.sky` takes (`true`, `false`,
+        // "HH:MM", "morning", "noon", "evening", "night"). A wrong value
+        // is an error. `ttymap.map.sky()` gives it back.
+        methods.add_method("set_sky", |_, this, value: mlua::Value| {
+            let sky = crate::init_lua::read_sky(&value)
+                .map_err(|e| mlua::Error::runtime(format!("set_sky: {e}")))?;
+            this.sky.set(Some(sky));
+            this.ops
+                .borrow_mut()
+                .push(Op::Command(UserCommand::SetSky(sky)));
+            Ok(())
+        });
+        methods.add_method("sky", |lua, this, ()| {
+            let sky = match this.sky.get() {
+                Some(sky) => sky,
+                None => {
+                    let opt = lua
+                        .globals()
+                        .get::<Table>("ttymap")
+                        .and_then(|t| t.get::<Table>("opt"))
+                        .and_then(|t| t.get::<Table>("render"))
+                        .and_then(|t| t.get::<mlua::Value>("sky"))
+                        .unwrap_or(mlua::Value::Nil);
+                    // A bad option left the clock, as the engine does.
+                    crate::init_lua::read_sky(&opt).unwrap_or(ttymap_engine::config::Sky::Clock)
+                }
+            };
+            crate::init_lua::sky_value(lua, sky)
         });
 
         // `ttymap.map.set_layer_visible(name, b)` — show / hide

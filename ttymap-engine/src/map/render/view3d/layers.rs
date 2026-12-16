@@ -45,6 +45,16 @@ pub(super) struct Layers {
     rows: Vec<Vec<f32>>,
     /// Rows above the end of the ground.
     pub(super) sky: usize,
+    /// Whether the ground is terrain, else flat.
+    pub(super) terrain: bool,
+    /// The haze's color, whose dots above the horizon are sky.
+    pub(super) haze: Option<Color>,
+    /// Dots of roads, shores and buildings' edges, which a skyline glyph
+    /// must not cover.
+    hard: Vec<bool>,
+    /// For each column of dots, the canvas row (to a fraction of a dot)
+    /// the terrain's top edge crosses its middle at: the true skyline.
+    ridge: Vec<f32>,
     /// Inverse depth of the terrain, 0 where there is none.
     ground: Vec<f32>,
     /// Lighting of the terrain, 0 dark to 255 lit.
@@ -155,6 +165,10 @@ impl Layers {
         }
         self.dens.clear();
         self.dens.resize(n, 0);
+        self.hard.clear();
+        self.hard.resize(n, false);
+        self.ridge.clear();
+        self.ridge.resize(w, f32::INFINITY);
         self.near.clear();
         self.near.resize(n, 0.0);
         self.id.clear();
@@ -209,6 +223,11 @@ impl Layers {
         if c1 < c0 as isize || r1 < r0 as isize {
             return;
         }
+        for (col, ridge) in self.ridge[c0..c1 as usize + 1].iter_mut().enumerate() {
+            if y0 < *ridge {
+                *ridge = ridge.min(top_at([a, b, c], (c0 + col) as f32 + 0.5));
+            }
+        }
         // No dot of the triangle is nearer than `past`, rounding included.
         let (zlo, zhi) = (a.2.min(b.2).min(c.2), a.2.max(b.2).max(c.2));
         let past = zhi * (1.0 + 1e-5) + 3e-4 * (zhi - zlo);
@@ -252,13 +271,16 @@ impl Layers {
     /// A line on the terrain, hidden where the terrain stands in front.
     pub(super) fn terrain_line(&mut self, a: (f32, f32, f32), b: (f32, f32, f32), color: Color) {
         let mut line = std::mem::take(&mut self.line);
+        let mut hard = std::mem::take(&mut self.hard);
         let (ground, w, base) = (&self.ground, self.w, self.base);
         self.walk((a.0, a.1), (b.0, b.1), |i, t| {
             if dot_depth(w, a, b, i, t) >= ground[i - base] * (1.0 - SLACK) {
                 line[i - base] = color;
+                hard[i - base] = true;
             }
         });
         self.line = line;
+        self.hard = hard;
     }
 
     /// Dither the terrain by its lighting: slopes turned away from the
@@ -336,6 +358,7 @@ impl Layers {
     pub(super) fn far_road(&mut self, road: &Segment, fog: Fog, fade: f32, tints: &mut Tints) {
         let &(a, b, color, cut) = road;
         let mut line = std::mem::take(&mut self.line);
+        let mut hard = std::mem::take(&mut self.hard);
         let (ground, w, base) = (&self.ground, self.w, self.base);
         self.walk((a.0, a.1), (b.0, b.1), |i, t| {
             let near = dot_depth(w, a, b, i, t);
@@ -349,8 +372,10 @@ impl Layers {
                 return;
             }
             line[i - base] = tints.at(color, Fog::tint(t));
+            hard[i - base] = true;
         });
         self.line = line;
+        self.hard = hard;
     }
 
     /// Draw the horizon along the top of the ground, `tops` as
@@ -592,29 +617,36 @@ impl Layers {
     /// A line on the ground, under every face.
     pub(super) fn ground_line(&mut self, a: (f32, f32), b: (f32, f32), color: Color) {
         let mut line = std::mem::take(&mut self.line);
+        let mut hard = std::mem::take(&mut self.hard);
         let (sky, base) = (self.sky * self.w, self.base);
         self.walk(a, b, |i, _| {
             if i >= sky {
                 line[i - base] = color;
+                hard[i - base] = true;
             }
         });
         self.line = line;
+        self.hard = hard;
     }
 
-    /// A line hidden where a nearer face covers it, except on its own face.
+    /// A building's line hidden where a nearer face covers it, except on
+    /// its own face.
     pub(super) fn edge(&mut self, e: &Edge) {
         if e.a == e.b {
             return self.dot(e);
         }
         let mut line = std::mem::take(&mut self.line);
+        let mut hard = std::mem::take(&mut self.hard);
         self.walk((e.a.0, e.a.1), (e.b.0, e.b.1), |i, t| {
             let (near, i) = (e.a.2 + (e.b.2 - e.a.2) * t, i - self.base);
             // Slack, so an edge on the boundary of a face does not flicker.
             if self.id[i] == e.id || near * 1.002 > self.near[i] {
                 line[i] = e.color;
+                hard[i] = true;
             }
         });
         self.line = line;
+        self.hard = hard;
     }
 
     /// An edge that is one dot, as `edge` draws it.
@@ -665,6 +697,14 @@ impl Layers {
             face: &self.face,
             dens: &self.dens,
             id: &self.id,
+            near: &self.near,
+            ground: &self.ground,
+            hard: &self.hard,
+            ridge: &self.ridge,
+            terrain: self.terrain,
+            flat_sky: self.sky,
+            row0: self.strip.start,
+            haze: self.haze,
         }
     }
 }
@@ -850,6 +890,19 @@ pub(super) struct Dots<'a> {
     dens: &'a [u8],
     /// Face id, 0 where there is no face.
     pub(super) id: &'a [u32],
+    near: &'a [f32],
+    ground: &'a [f32],
+    /// Roads, shores and buildings' edges, which a skyline glyph must not
+    /// cover.
+    pub(super) hard: &'a [bool],
+    /// The terrain's top edge in each column of dots, as a canvas row.
+    pub(super) ridge: &'a [f32],
+    terrain: bool,
+    /// Rows above the end of flat ground.
+    flat_sky: usize,
+    /// Canvas row of the first dot row.
+    pub(super) row0: usize,
+    haze: Option<Color>,
 }
 
 impl Dots<'_> {
@@ -859,6 +912,36 @@ impl Dots<'_> {
     pub(super) fn face(&self, i: usize, r: usize, x: usize) -> Option<Color> {
         (self.dens[i] > BAYER[r % 4][x % 2]).then_some(self.face[i])
     }
+
+    /// Whether dot `i`, on strip row `r`, shows the sky: nothing drawn
+    /// there, no building in front and no ground behind.
+    #[inline]
+    pub(super) fn sky(&self, i: usize, r: usize) -> bool {
+        if self.line[i] != Color::NONE || self.over[i] != Color::NONE || self.near[i] > 0.0 {
+            return false;
+        }
+        // The haze over the end of flat ground is sky too.
+        if self.face[i] != Color::NONE && Some(self.face[i]) != self.haze {
+            return false;
+        }
+        if self.terrain {
+            self.ground[i] == 0.0
+        } else {
+            self.row0 + r < self.flat_sky
+        }
+    }
+}
+
+/// The highest canvas row the triangle `k` reaches at column `x`.
+fn top_at(k: [(f32, f32, f32); 3], x: f32) -> f32 {
+    let mut top = f32::INFINITY;
+    for (p, q) in [(k[0], k[1]), (k[1], k[2]), (k[2], k[0])] {
+        let (lo, hi) = if p.0 <= q.0 { (p, q) } else { (q, p) };
+        if lo.0 <= x && x <= hi.0 && hi.0 > lo.0 {
+            top = top.min(lo.1 + (hi.1 - lo.1) * (x - lo.0) / (hi.0 - lo.0));
+        }
+    }
+    top
 }
 
 /// The first of `0..n` for which `past` holds, `n` if none; `past` holds
@@ -954,12 +1037,101 @@ mod tests {
         &cells[r * 20..(r + 1) * 20]
     }
 
+    /// 40x20 dots of flat ground under `sky` rows of sky, packed with a
+    /// sky of color 24 drawn in blocks or not.
+    fn under_sky(sky: usize, draw: impl Fn(&mut Layers), blocks: bool) -> Vec<MapCell> {
+        let mut l = layers(40, 20);
+        l.sky = sky;
+        draw(&mut l);
+        let sky = super::super::sky::Paint::with_rows(vec![Indexed(24); 5], blocks);
+        pack::cells(&l.dots(), Indexed(16), Some(&sky))
+    }
+
+    #[test]
+    fn the_skyline_is_a_block_in_the_grounds_color_on_the_sky() {
+        let cells = under_sky(6, |_| {}, true);
+        for c in row(&cells, 0) {
+            assert_eq!((c.ch, c.bg), (BLANK, Indexed(24)), "sky");
+        }
+        // Dot rows 4 and 5 sky, 6 and 7 ground: the lower half.
+        for c in row(&cells, 1) {
+            assert_eq!(
+                (c.ch, c.fg, c.bg),
+                ('▄', Indexed(16), Indexed(24)),
+                "skyline"
+            );
+        }
+        for c in row(&cells, 2) {
+            assert_eq!(c.bg, Indexed(16), "ground");
+        }
+    }
+
+    #[test]
+    fn a_slope_gets_eighths_and_a_wall_quadrants() {
+        let cells = under_sky(
+            8,
+            |l| {
+                // Ground up to dot row 5 left of x 20, to row 7 right of it.
+                l.fill(&rect(0.0, 5.0, 20.0, 20.0), flat(1.0), Indexed(61), 0, 1);
+                l.fill(&rect(20.0, 7.0, 40.0, 20.0), flat(1.0), Indexed(61), 0, 2);
+            },
+            true,
+        );
+        let r = row(&cells, 1);
+        assert_eq!(r[5].ch, '▆', "three dot rows of ground: six eighths");
+        assert_eq!(r[15].ch, '▂', "one dot row of ground: two eighths");
+        assert_eq!(r[9].ch, '▅', "next to the step: between");
+        assert_eq!(r[10].ch, '▂');
+    }
+
+    #[test]
+    fn roads_and_models_keep_their_dots_on_the_skyline() {
+        let road = under_sky(
+            6,
+            |l| l.ground_line((0.0, 6.5), (39.9, 6.5), Indexed(222)),
+            true,
+        );
+        assert!(
+            row(&road, 1)
+                .iter()
+                .all(|c| c.ch != '▄' && c.fg == Indexed(222))
+        );
+        let model = under_sky(
+            6,
+            |l| l.mark_line((0.0, 5.5), (39.9, 5.5), Indexed(14)),
+            true,
+        );
+        assert!(
+            row(&model, 1)
+                .iter()
+                .all(|c| c.ch != '▄' && c.fg == Indexed(14))
+        );
+        assert!(row(&model, 1).iter().all(|c| c.bg == Indexed(24)));
+    }
+
+    #[test]
+    fn a_roof_keeps_its_line_on_the_skyline() {
+        let roof = under_sky(6, |l| l.edge(&horizontal(5.5, 1.0, 7)), true);
+        for c in row(&roof, 1) {
+            assert_eq!((c.fg, c.bg), (Indexed(250), Indexed(24)));
+            assert!(c.ch != '▄');
+        }
+    }
+
+    #[test]
+    fn without_blocks_the_skyline_keeps_its_braille_on_the_sky() {
+        let cells = under_sky(6, |_| {}, false);
+        for c in row(&cells, 1) {
+            assert_eq!((c.ch, c.bg), (BLANK, Indexed(24)));
+        }
+    }
+
     #[test]
     fn a_near_face_hides_a_far_line() {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 1);
         l.edge(&horizontal(9.5, 0.5, 2));
-        let cells = pack::cells(&l.dots(), Indexed(0));
+        let cells = pack::cells(&l.dots(), Indexed(0), None);
         let r = row(&cells, 2);
         assert!(r[4..12].iter().all(|c| c.ch == BLANK), "covered span");
         assert!(r[..4].iter().all(|c| c.ch != BLANK), "left of the face");
@@ -971,7 +1143,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 1);
         l.edge(&horizontal(9.5, 2.0, 2));
-        let cells = pack::cells(&l.dots(), Indexed(0));
+        let cells = pack::cells(&l.dots(), Indexed(0), None);
         assert!(
             row(&cells, 2)
                 .iter()
@@ -984,7 +1156,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 7);
         l.edge(&horizontal(9.5, 0.5, 7));
-        let cells = pack::cells(&l.dots(), Indexed(0));
+        let cells = pack::cells(&l.dots(), Indexed(0), None);
         assert!(row(&cells, 2)[4..12].iter().all(|c| c.ch != BLANK));
     }
 
@@ -993,7 +1165,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(0.0, 0.0, 20.0, 20.0), flat(1.0), Indexed(61), 8, 1);
         l.fill(&rect(20.0, 0.0, 40.0, 20.0), flat(1.0), Indexed(67), 0, 2);
-        let cells = pack::cells(&l.dots(), Indexed(0));
+        let cells = pack::cells(&l.dots(), Indexed(0), None);
         for r in 0..5 {
             for c in row(&cells, r)[..10].iter() {
                 assert_eq!((c.ch, c.fg, c.bg), ('\u{28ff}', Indexed(61), Indexed(0)));
@@ -1004,7 +1176,7 @@ mod tests {
 
     #[test]
     fn cells_cover_the_canvas_in_braille() {
-        let cells = pack::cells(&layers(40, 20).dots(), Indexed(0));
+        let cells = pack::cells(&layers(40, 20).dots(), Indexed(0), None);
         assert_eq!(cells.len(), 20 * 5);
         assert!(
             cells
@@ -1032,7 +1204,7 @@ mod tests {
             id: 3,
         });
         l.ground_line((-10.0, 30.0), (60.0, -4.0), Indexed(215));
-        assert_eq!(pack::cells(&l.dots(), Indexed(0)).len(), 100);
+        assert_eq!(pack::cells(&l.dots(), Indexed(0), None).len(), 100);
     }
 
     /// Far ground over 40x40 dots: inverse depth by row, 0 for sky.
@@ -1339,6 +1511,6 @@ mod tests {
             Indexed(60),
             ROAD_FADE,
         );
-        assert!(pack::cells(&l.dots(), Indexed(0)).is_empty());
+        assert!(pack::cells(&l.dots(), Indexed(0), None).is_empty());
     }
 }
