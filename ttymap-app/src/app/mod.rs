@@ -832,6 +832,40 @@ mod tests {
     }
 
     #[test]
+    fn two_set_cameras_in_one_tick_keep_both_axes() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = app_with(
+            "ttymap.map:set_camera{ lon = 10 } ttymap.map:set_camera{ lat = 20 }",
+            EngineHandle::detached(tx),
+        );
+        app.apply_lua_ops();
+        let center = app.map_state.center();
+        assert_eq!((center.lon, center.lat), (10.0, 20.0));
+    }
+
+    #[test]
+    fn a_flight_after_follow_cancels_the_follower_before_its_first_set() {
+        use ttymap_engine::map::Driver;
+        let code = r#"
+            log = {}
+            f = ttymap.map:follow({ on_cancel = function() log[#log + 1] = "follower" end })
+            require("ttymap.animation").fly_to({ lon = 50, lat = 10 }, {
+                on_cancel = function() log[#log + 1] = "flight" end,
+            })"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = app_with_libs(code, EngineHandle::detached(tx));
+        app.apply_lua_ops();
+        app.lua.ctl_eval("f:set({ zoom = 8 })").unwrap();
+        app.apply_lua_ops();
+        app.advance_camera(0.1);
+        assert_eq!(app.map_state.driver(), Driver::Flight);
+        assert_eq!(
+            app.lua.ctl_eval("return log").unwrap(),
+            serde_json::json!(["follower"])
+        );
+    }
+
+    #[test]
     fn a_key_cancels_a_flight_from_lua() {
         use ttymap_engine::map::{Driver, MapAction};
         let fly = r#"

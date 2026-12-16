@@ -526,7 +526,8 @@ flight or follower does.
 `ttymap.map:fly(target, opts?)`: see `ttymap.animation.fly_to` below.
 
 `ttymap.map:follow({ on_cancel = fn }) -> follower` is for a camera that
-follows something, set each tick: `follower:set{ lon=, lat=, zoom=,
+follows something, set each tick. It takes the camera at once, so a flight
+started before its first `set` cancels it. `follower:set{ lon=, lat=, zoom=,
 heading=, pitch=, mode=, alt=, distance= }` moves the camera at once, as
 `set_camera` does, and takes those axes. Once it is cancelled, `on_cancel` runs and
 `set` does nothing, so a plugin that keeps calling it does not fight the

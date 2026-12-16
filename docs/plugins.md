@@ -81,7 +81,8 @@ demo only the zoom keys and `f` apply.
 
 The other keys keep their meaning. Those that move the map (`b` / `w`,
 `C-u` / `C-d`, `gg`, `0`, `3`, `n`, the mouse, a jump to a search result
-or bookmark) hand the camera back and stop the flight; opening `:`, `/`, `s`,
+or bookmark) hand the camera back and stop the flight, and the map ends
+where they take it; opening `:`, `/`, `s`,
 `?` or `m`, and `\`, leave it flying; `q` quits.
 
 The chase camera stands behind and above the plane, looking 15° down at

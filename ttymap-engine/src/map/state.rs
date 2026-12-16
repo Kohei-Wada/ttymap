@@ -61,7 +61,7 @@ struct Axes {
 impl Axes {
     fn of_change(change: &CameraChange) -> Self {
         Axes {
-            center: change.center.is_some(),
+            center: change.lon.is_some() || change.lat.is_some(),
             zoom: change.zoom.is_some() || change.distance.is_some(),
             heading: change.heading.is_some(),
             pitch: change.pitch.is_some() || change.view3d.is_some(),
@@ -383,7 +383,7 @@ impl MapState {
     /// Centre and zoom of a [`CameraChange`]. Returns whether they moved.
     fn set_view(&mut self, change: &CameraChange) -> bool {
         let before = (self.center, self.zoom);
-        if let Some(center) = change.center {
+        if let Some(center) = change.center(self.center) {
             self.center = geo::normalize(center);
         }
         if let Some(z) = change.zoom {
@@ -426,7 +426,8 @@ impl MapState {
         let id = *id;
         let (at, arrived) = flight.advance(dt);
         self.set(&CameraChange {
-            center: Some(at.center),
+            lon: Some(at.center.lon),
+            lat: Some(at.center.lat),
             zoom: Some(at.zoom),
             heading: at.heading,
             pitch: at.pitch,
@@ -660,7 +661,8 @@ mod tests {
             lat: 35.6828,
         };
         map.process_action(&MapAction::SetCamera(CameraChange {
-            center: Some(target),
+            lon: Some(target.lon),
+            lat: Some(target.lat),
             zoom: Some(99.0),
             ..CameraChange::default()
         }));
@@ -717,10 +719,8 @@ mod tests {
         map.process_action(&MapAction::Toggle3d);
         map.step(0.01);
         let pan = MapAction::SetCamera(CameraChange {
-            center: Some(LonLat {
-                lon: 13.5,
-                lat: 52.5,
-            }),
+            lon: Some(13.5),
+            lat: Some(52.5),
             ..CameraChange::default()
         });
         assert!(map.process_action(&pan));
@@ -772,7 +772,8 @@ mod tests {
         assert!(!map.process_action(&zoom_to(map.zoom)));
         let here = map.center;
         assert!(!map.process_action(&MapAction::SetCamera(CameraChange {
-            center: Some(here),
+            lon: Some(here.lon),
+            lat: Some(here.lat),
             zoom: Some(map.zoom),
             ..CameraChange::default()
         })));
@@ -1195,7 +1196,8 @@ mod tests {
 
     fn to_lon(lon: f64) -> CameraChange {
         CameraChange {
-            center: Some(LonLat { lon, lat: 52.5 }),
+            lon: Some(lon),
+            lat: Some(52.5),
             ..CameraChange::default()
         }
     }

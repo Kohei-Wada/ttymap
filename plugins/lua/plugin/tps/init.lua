@@ -64,7 +64,8 @@ local function unbind()
     keys = {}
 end
 
-local function stop(reason)
+-- `yielded` when another camera move ended the flight: let that move keep its zoom.
+local function stop(reason, yielded)
     if not state then return end
     local s = state
     state = nil
@@ -73,7 +74,7 @@ local function stop(reason)
     if s.model then s.model:remove() end
     if s.follower:active() then s.follower:stop() end
     -- Let go of the plane's height, and come back within the map's zoom range.
-    ttymap.map:set_camera({ alt = false, zoom = 16 })
+    ttymap.map:set_camera({ alt = false, zoom = not yielded and 16 or nil })
     ttymap.notify("Flight: " .. (reason or "off"))
 end
 
@@ -292,7 +293,7 @@ local function start(kind, demo)
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
     }
     s.follower = ttymap.map:follow({
-        on_cancel = function() stop("yielded to the map") end,
+        on_cancel = function() stop("yielded to the map", true) end,
     })
     state = s
     s.tick = ttymap.api.frame.on_tick(tick)
