@@ -12,49 +12,46 @@ ttymap -c 'require("plugin.bookmark").open("home")'   # at the bookmark "home"
 
 `-c` runs Lua once `init.lua` is done. See [configuration.md](configuration.md#lua-from-the-command-line).
 
-To use other [colors](configuration.md#colors), set them in `~/.config/ttymap/init.lua`:
-
-```lua
-ttymap.opt.colors = { water = "#90daee", road_motorway = 67 }
-```
-
-For "jump to my current location" use the bundled `here` plugin from the `:` palette — it does an IP-geolocation lookup on demand and flies the camera over.
+Colors, the 3D view's sky and every option: [configuration.md](configuration.md).
+For "jump to my current location", run *here* from the `:` palette: it looks up where you are from your IP address and flies there.
 
 ## Keys
 
-Press `?` in interactive mode for the live keymap cheatsheet.
+Press `?` for the keys of the focused window, the plugins and the map.
 
-Map keys (rebind them in `init.lua`, see [configuration.md](configuration.md#keys)):
+Map keys. Rebind them by action name in `init.lua` (see [configuration.md](configuration.md#keys)):
 
-| Keys | What it does |
-| --- | --- |
-| `h` `j` `k` `l` / arrow keys | Pan |
-| `b` / `w` | Pan ten steps left / right |
-| `C-u` / `C-d` | Pan half a screen up / down |
-| `a` `+` / `z` `-` | Zoom in / out |
-| `gg` | Zoom out to the whole world |
-| `0` | Back to the start position |
-| `3` | Enter or leave the 3D view (buildings at their heights) |
-| `<` / `>` | Turn the map, flat or 3D |
-| `n` | Turn back to north up |
-| `(` / `)` | Pitch the 3D camera up, toward the horizon / down, toward straight down |
-| `\` | Hide or show the windows |
-| `q` | Quit |
-| mouse drag / scroll | Pan / zoom |
-| right drag or Ctrl + left drag | Turn the map; in 3D also tilt it |
+| Keys | Action | What it does |
+| --- | --- | --- |
+| `h` `j` `k` `l` / arrow keys | `pan_left` `pan_down` `pan_up` `pan_right` | Pan |
+| `b` / `w` | `pan_left_fast` / `pan_right_fast` | Pan ten steps left / right |
+| `C-u` / `C-d` | `pan_up_half` / `pan_down_half` | Pan half a screen up / down |
+| `a` `+` / `z` `-` | `zoom_in` / `zoom_out` | Zoom in / out |
+| `gg` | `zoom_to_world` | Zoom out to the whole world (the action has no key of its own; `gg` always works) |
+| `0` | `reset_position` | Back to the start position |
+| `3` | `toggle_3d` | Enter or leave the 3D view (buildings at their heights) |
+| `<` / `>` | `rotate_left` / `rotate_right` | Turn the map, flat or 3D |
+| `n` | `north_up` | Turn back to north up |
+| `(` / `)` | `pitch_up` / `pitch_down` | Pitch the 3D camera up, toward the horizon / down, toward straight down |
+| `\` | `toggle_windows` | Hide or show the windows |
+| `q` | `quit` | Quit |
+| | `restart_engine` | Restart the map engine (also in the `:` palette) |
+| mouse drag / scroll | | Pan / zoom |
+| right drag or Ctrl + left drag | | Turn the map; in 3D also tilt it |
 
-Keys from the bundled plugins (see [plugins.md](plugins.md)):
+Keys from the bundled plugins ([plugins.md](plugins.md)), rebound by their id the same way:
 
-| Keys | What it does |
-| --- | --- |
-| `:` | Command palette |
-| `/` | Find a place among the names on screen, flat or 3D, without the network; each name is listed in its map color with what it is (`Tokyo  city`), the selected name is shown reversed on the map, Enter flies there |
-| `s` | Search the world (Nominatim), each hit with what it is where the service says so |
-| `?` | Help: the keys of the focused window, then those of plugins and the map |
-| `m` | Bookmarks |
-| `c` | Crosshair at the map center |
-| `i` | Wikipedia articles nearby (`wiki` ⬇) |
-| `f` | Fly a plane over the 3D map (`tps` ⬇) with the map keys above: `h` `l` turn, `K` `J` nose up / down, `k` / `j` speed, `<` `>` `(` `)` look around, `a` / `z` camera; see [plugins.md](plugins.md#flight-tps) |
+| Keys | Id | What it does |
+| --- | --- | --- |
+| `:` | | Command palette |
+| `/` | `find` | Find a place among the names on screen, without the network; each listed in its map color with what it is |
+| `s` | `search` | Search the world (Nominatim); each hit with what it is, in its map color |
+| `?` | `help` | Help: the keys of the focused window, then those of plugins and the map |
+| `m` | `bookmark` | Bookmarks |
+| `c` | `center` | Crosshair at the map center |
+| `i` | `wiki` | Wikipedia articles nearby (⬇) |
+| `f` | `tps` | Fly over the 3D map (⬇): the airliner, the fighter or the drone, chosen with *Fly* in the `:` palette. In flight the map keys fly it, `<` `>` `(` `)` and a mouse drag look around, the wheel moves the camera. See [Flight](plugins.md#flight-tps) |
+| | `sky` | *Sky* in the `:` palette: hold the 3D view's [sky](configuration.md#sky) at a time of day, or turn it off |
 
 ## Headless snapshot
 
@@ -148,7 +145,7 @@ One JSON object per line, both ways. A request has a `method`, optional `params`
 
 Requests on one connection are answered in order. A line that is not a request (not JSON, or no string `method`) gets an error reply with `"id":null`. `ttymap ctl methods` lists every method; the `methods` method answers the same as `[{"name","doc","params"}]`, where each param maps to its type: `number`, `integer`, `string`, `boolean`, `any`, or a choice of strings such as `"2d"|"3d"`, optional when it ends in `?`. The app checks each request against these before running it: an unknown method or param, a param of the wrong type, or a missing one is an error.
 
-The built-in methods are `state`, `stats`, `wait` (`quiet_ms`, `timeout_ms`), `screen` (`format`: `"text"` or `"png"`; a PNG comes base64-encoded in `png`, with its `width` and `height`), `command` (a `UserCommand`, below), `lua` (`code`) and `methods`. The others come from Lua handlers registered with [`ttymap.ctl.handle`](lua-architecture.md#imperative-primitives-ttymapapi); the bundled `ttymap.ctl` lib adds `camera` (`lon`, `lat`, `zoom`, `heading`, `turn`, `pitch`, `mode`, `duration`), `goto` (the same, or `query`) and `say` (`text`, `seconds`; no or empty `text` clears the caption). A method that takes `wait`, as `camera` and `goto` do, answers with `wait: true` only once the view has settled, as `wait` would, adding the fields of its own answer that `state` lacks (`goto`'s `found`).
+The built-in methods are `state`, `stats`, `wait` (`quiet_ms`, `timeout_ms`), `screen` (`format`: `"text"` or `"png"`; a PNG comes base64-encoded in `png`, with its `width` and `height`), `command` (a `UserCommand`, below), `lua` (`code`) and `methods`. The others come from Lua handlers registered with [`ttymap.ctl.handle`](plugin-api.md#the-control-socket); the bundled `ttymap.ctl` lib adds `camera` (`lon`, `lat`, `zoom`, `heading`, `turn`, `pitch`, `mode`, `duration`), `goto` (the same, or `query`) and `say` (`text`, `seconds`; no or empty `text` clears the caption). A method that takes `wait`, as `camera` and `goto` do, answers with `wait: true` only once the view has settled, as `wait` would, adding the fields of its own answer that `state` lacks (`goto`'s `found`).
 
 `command` runs a `UserCommand`, shaped like the internal enum (`ttymap-shared/src/command.rs`, `type` and `args`); that shape may still change between releases:
 
