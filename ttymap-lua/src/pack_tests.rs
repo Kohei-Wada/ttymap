@@ -2936,7 +2936,7 @@ fn plugin_window_leaves_out_what_is_not_there() {
 #[test]
 fn plugin_window_lists_the_users_copy_once() {
     let vm = PackVm::new("w-copy");
-    vm.exec("ttymap.runtime_path = {}");
+    vm.exec(r#"ttymap.version, ttymap.runtime_path = "1.0.0", {}"#);
     vm.load_from_layer("config", "wiki");
     vm.fake_checkout(
         ID,

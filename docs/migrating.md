@@ -1,4 +1,4 @@
-# Migrating plugins to the 1.0 Lua API
+# Migrating plugins to v0.10.0
 
 Old lines on the left, new on the right. An old name now stops with an
 error that names the new one. What cannot raise one keeps running with a

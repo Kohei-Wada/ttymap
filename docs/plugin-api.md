@@ -5,7 +5,7 @@ A plugin is a Lua 5.4 file that calls the `ttymap` global. Every plugin,
 state in local variables of its file. The standard libraries are there,
 `io` and `os` included: a plugin runs with your permissions.
 
-What changed in 1.0 and how to move a plugin: [migrating.md](migrating.md).
+What changed in v0.10.0 and how to move a plugin: [migrating.md](migrating.md).
 How the host side works: [lua-architecture.md](lua-architecture.md).
 
 ## A first plugin
