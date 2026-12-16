@@ -2034,12 +2034,8 @@ fn walls_reach_down_to_the_ground_on_a_slope() {
 fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
     let flat = |_: f64, _: f64| 40.0;
     let peak = cone(&BARE, 2500.0, 1.5, -1.0);
-    let grounds: [(&str, Option<&dyn Fn(f64, f64) -> f32>); 4] = [
-        ("none", None),
-        ("flat", Some(&flat)),
-        ("peak", Some(&peak)),
-        ("valley", Some(&valley)),
-    ];
+    let grounds: [Option<&dyn Fn(f64, f64) -> f32>; 4] =
+        [None, Some(&flat), Some(&peak), Some(&valley)];
     let alt = |m: f64, sea: bool, eye: bool| Some(crate::map::Alt { m, sea, eye });
     let views = [
         (None, 12.0),
@@ -2063,7 +2059,7 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
         })
         .collect();
     let (mut seen, mut climbed) = (0, 0);
-    for (name, ground) in grounds {
+    for (name, ground) in ["none", "flat", "peak", "valley"].into_iter().zip(grounds) {
         for (alt, pitch) in views {
             let view = View3d {
                 heading: 30.0,
