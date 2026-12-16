@@ -1,0 +1,14 @@
+[book]
+title = "ttymap"
+description = "A terminal map viewer: vector tiles as Unicode braille, flat or in 3D, driven by Lua plugins."
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "target/book"
+create-missing = false
+
+[output.html]
+site-url = "/ttymap/"
+git-repository-url = "https://github.com/Kohei-Wada/ttymap"
+edit-url-template = "https://github.com/Kohei-Wada/ttymap/edit/main/{path}"

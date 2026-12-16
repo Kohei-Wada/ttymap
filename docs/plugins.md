@@ -27,7 +27,7 @@ Most plugins ship with ttymap. Those marked ⬇ are fetched from this repository
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
 | `wiki` ⬇ | Wikipedia geosearch — markers + a window of nearby articles; Enter opens an extract paragraph. |
 
-Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](../runtime/lua/plugin/) or [`plugins/lua/plugin/`](../plugins/lua/plugin/) — readable as a tutorial for writing your own. How they are laid out and loaded: [lua-architecture.md](lua-architecture.md#bundled-plugins).
+Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](https://github.com/Kohei-Wada/ttymap/tree/main/runtime/lua/plugin) or [`plugins/lua/plugin/`](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin) — readable as a tutorial for writing your own. How they are laid out and loaded: [lua-architecture.md](lua-architecture.md#bundled-plugins).
 
 ## Flight (`tps`)
 
