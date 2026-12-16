@@ -7,7 +7,7 @@
 -- world view Nominatim gives 新宿駅 as Hefei, while Photon alone would
 -- give the Eiffel Tower in Virginia (#567, #623).
 --
---   local job = require("ttymap.place_search").start(query, ttymap.map:camera())
+--   local job = require("ttymap.place_search").start(query, ttymap.map.camera())
 --   local found, err = job:try_take()  -- nil, nil while it is still fetching
 
 local nominatim = require("ttymap.nominatim")
@@ -19,7 +19,7 @@ local PHOTON_URL = "https://photon.komoot.io/api/"
 local LIMIT = 10
 
 function M.photon_url(query)
-    return string.format("%s?q=%s&limit=%d", PHOTON_URL, ttymap.http:url_encode(query), LIMIT)
+    return string.format("%s?q=%s&limit=%d", PHOTON_URL, ttymap.http.url_encode(query), LIMIT)
 end
 
 -- Photon's `extent` (west, north, east, south) as `{ west, south,
@@ -109,7 +109,7 @@ function M.near_first(found, view)
         slots[f] = slots[f] or {}
         table.insert(slots[f], i)
         if inside(h, w, s, e, n) then
-            local km = geo.haversine_m(view.lat, view.lon, h.lat, h.lon) / 1000
+            local km = geo.distance(view, h) / 1000
             -- Doubling bands: 26 km passes 194 km, 200 m within 6 km keeps the service's order.
             near[h] = math.floor(math.log(km + 1, 2))
         end
@@ -139,7 +139,7 @@ end
 --- optional). The job's `try_take()` returns the candidates once both
 --- answers it needs are in, or nil and an error; after that, nil.
 function M.start(query, view)
-    local job = ttymap.http:fetch(nominatim.url(query, view))
+    local job = ttymap.http.fetch(nominatim.url(query, view))
     local found, photon, done
     local function deliver(out)
         done = true
@@ -152,17 +152,17 @@ function M.start(query, view)
                 local body, err = job:try_take()
                 if err then return nil, "Nominatim fetch failed (" .. err .. ")" end
                 if not body then return nil end
-                local payload = ttymap.json:parse(body)
+                local payload = ttymap.json.parse(body)
                 if not payload then return nil, "Nominatim response unparseable" end
                 local fits
                 found, fits = nominatim.parse(payload, query)
                 if fits then return deliver(finish(found, view)) end
-                photon = ttymap.http:fetch(M.photon_url(query))
+                photon = ttymap.http.fetch(M.photon_url(query))
             end
             local body, err = photon:try_take()
             if err then return deliver(finish(found, view)) end
             if not body then return nil end
-            local out = M.parse_photon(ttymap.json:parse(body), query)
+            local out = M.parse_photon(ttymap.json.parse(body), query)
             for _, c in ipairs(found) do out[#out + 1] = c end
             return deliver(finish(out, view))
         end,

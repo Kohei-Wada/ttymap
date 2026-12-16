@@ -47,6 +47,7 @@ use super::objects::Objects;
 use super::overlay::Overlays;
 use super::renderer::Renderer;
 use crate::geo;
+use crate::map::Alt;
 use crate::map::terrain::grid::Grid;
 use crate::map::tile::TileKey;
 use crate::map::tile::decode::DecodedTile;
@@ -450,7 +451,7 @@ impl View3dRenderer {
                 self.pivot = p;
             }
             if let Some(alt) = view.alt {
-                cam.stand_over(alt as f32 - self.pivot);
+                cam.stand_over(alt.above_sea(f64::from(self.pivot)) as f32 - self.pivot);
                 zoom = cam.ground_zoom(vp.zoom);
                 z = tile_zoom(zoom, width);
             }
@@ -655,7 +656,7 @@ impl View3dRenderer {
     fn gather(
         &mut self,
         at: Anchor,
-        alt: Option<f64>,
+        alt: Option<Alt>,
         cam: &mut Camera,
         renderer: &Renderer,
         tile: &mut impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
@@ -666,7 +667,7 @@ impl View3dRenderer {
         let mut lift = 0.0;
         let mut pivot = self.pivot;
         if let Some(source) = terrain.as_mut() {
-            pivot = alt.map_or(self.pivot, |a| a as f32);
+            pivot = alt.map_or(self.pivot, |a| a.above_sea(f64::from(self.pivot)) as f32);
             let ground = self.pivot - pivot;
             (cam.zlo, cam.zhi) = (ground - RELIEF_REACH, ground + RELIEF_REACH);
             lift = cam.climb(|[east, north]| {

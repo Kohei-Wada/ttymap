@@ -12,9 +12,9 @@ local function toggle()
         handle:remove()
         handle = nil
     else
-        handle = ttymap.api.frame.on_tick(function(map)
-            local cam = map:camera()
-            map:point(cam.lon, cam.lat, "+", "accent_alt")
+        handle = ttymap.on_tick(function(frame)
+            local cam = frame:camera()
+            frame:point(cam.lon, cam.lat, "+", "accent_alt")
         end)
     end
 end

@@ -22,12 +22,11 @@
 -- than a popup.
 
 local window = require "ttymap.window"
-local anim    = require "ttymap.animation"
 local CITIES  = require "ttymap.cities"
 
 -- Seconds per round, on the monotonic clock.
 local TIME_LIMIT_SECONDS = 30
-local now = ttymap.api.frame.now
+local now = ttymap.now
 
 -- Haversine — proper great-circle distance.
 local function distance_km(a, b)
@@ -70,7 +69,7 @@ end
 local state = {
     difficulty   = "easy",      -- "easy" | "hard"
     target       = nil,         -- { lon, lat, name, country }
-    deadline     = 0,           -- ttymap.api.frame.now() at which the round ends
+    deadline     = 0,           -- ttymap.now() at which the round ends
     submitted    = false,
     result       = nil,         -- { distance_km, seconds_used, guess }
     total_km     = 0,
@@ -91,7 +90,7 @@ local function start_round()
     -- Snap to a world view — every round starts from the same
     -- vantage point so the puzzle is about navigation, not where
     -- the camera happened to be.
-    ttymap.map:set_camera{ lon = 0, lat = 20, zoom = 1 }
+    ttymap.map.set_camera{ lon = 0, lat = 20, zoom = 1 }
 end
 
 local function close_card()
@@ -106,13 +105,13 @@ local function close_card()
     -- Restore tile labels in case hard mode hid them. Idempotent —
     -- showing labels when they're already on is a no-op on the
     -- render thread.
-    ttymap.map:set_labels_visible(true)
+    ttymap.map.set_labels_visible(true)
 end
 
 local function submit()
     if state.submitted or not state.target then return end
     state.submitted = true
-    local cam = ttymap.map:camera()
+    local cam = ttymap.map.camera()
     local guess = { lon = cam.lon, lat = cam.lat }
     local d = distance_km(guess, state.target)
     state.result = {
@@ -125,28 +124,28 @@ local function submit()
     -- Reveal: fly to a view that frames both the target and the
     -- guess so the error is visible at a glance.
     local mid_lon, mid_lat, zoom = reveal_view(guess, state.target)
-    anim.fly_to{ lon = mid_lon, lat = mid_lat, zoom = zoom }
+    ttymap.map.fly{ lon = mid_lon, lat = mid_lat, zoom = zoom }
 end
 
 -- Per-frame work runs only while a session is active (subscribed in
 -- `open_card`, removed in `close_card`).
-local function on_tick(map)
+local function on_tick(frame)
     if not state.target then return end
 
     -- Reveal painting. Pre-submit nothing is drawn — that would
     -- defeat the puzzle.
     if state.submitted then
         local t = state.target
-        map:point(t.lon, t.lat, "◎", "accent")
-        map:label(t.lon, t.lat, t.name, "accent")
+        frame:point(t.lon, t.lat, "◎", "accent")
+        frame:label(t.lon, t.lat, t.name, "accent")
         if state.result and state.result.guess then
             local g = state.result.guess
-            map:point(g.lon, g.lat, "◎", "accent_alt")
-            map:label(g.lon, g.lat, "your guess", "accent_alt")
+            frame:point(g.lon, g.lat, "◎", "accent_alt")
+            frame:label(g.lon, g.lat, "your guess", "accent_alt")
             -- Polyline connecting guess → target so the player
             -- sees the magnitude of the error even when the two
             -- markers don't fit the same screenful.
-            map:polyline({
+            frame:polyline({
                 { g.lon, g.lat },
                 { t.lon, t.lat },
             }, "muted")
@@ -216,8 +215,8 @@ end
 
 local function open_card()
     if state.w then return end
-    tick_handle = ttymap.api.frame.on_tick(on_tick)
-    state.w = ttymap.api.window.open({
+    tick_handle = ttymap.on_tick(on_tick)
+    state.w = ttymap.window.open({
         name = "geo_quiz",
         keys = {
             { key = "hjkl / arrows / mouse", label = "pan" },
@@ -261,7 +260,7 @@ local function start_session(difficulty)
     -- session — without that the country / city names baked into
     -- the map make every guess trivial. close_card() restores them
     -- on quit.
-    ttymap.map:set_labels_visible(difficulty ~= "hard")
+    ttymap.map.set_labels_visible(difficulty ~= "hard")
     start_round()
     open_card()
 end

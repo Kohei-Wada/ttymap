@@ -19,8 +19,6 @@
 -- meaningful.
 
 local window  = require("ttymap.window")
-local anim = require("ttymap.animation")
-
 local URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson"
 local INTERVAL_SEC = 300
 local NOTABLE_MAGNITUDE = 5.0
@@ -131,7 +129,7 @@ end
 -- one, and paints markers. Subscribed only while the feed is on
 -- (palette toggle below holds the handle). The window visibility
 -- is independent — closing the panel doesn't pause the feed.
-local function on_tick(map)
+local function on_tick(frame)
     if state.job then
         local body, err = state.job:try_take()
         if err then
@@ -143,7 +141,7 @@ local function on_tick(map)
             end
         elseif body then
             state.failing = false
-            local payload = ttymap.json:parse(body)
+            local payload = ttymap.json.parse(body)
             if not payload then
                 ttymap.notify("quake: USGS response unparseable",
                               { level = "warn" })
@@ -162,7 +160,7 @@ local function on_tick(map)
                 local top = highest_magnitude(state.quakes)
                 if top then
                     state.initial_jump_done = true
-                    anim.fly_to{ lon = top.lon, lat = top.lat }
+                    ttymap.map.fly{ lon = top.lon, lat = top.lat }
                     ttymap.notify(string.format(
                         "quake: %d recent", #state.quakes
                     ))
@@ -174,7 +172,7 @@ local function on_tick(map)
     local now = os.time()
     if not state.job and (now - state.last_fetch_sec) >= INTERVAL_SEC then
         state.last_fetch_sec = now
-        state.job = ttymap.http:fetch(URL)
+        state.job = ttymap.http.fetch(URL)
     end
     for i, q in ipairs(state.quakes) do
         local color
@@ -186,7 +184,7 @@ local function on_tick(map)
             color = "accent"
         end
         local marker = q.mag >= NOTABLE_MAGNITUDE and "✸" or "·"
-        map:point(q.lon, q.lat, marker, color)
+        frame:point(q.lon, q.lat, marker, color)
     end
 end
 
@@ -199,7 +197,7 @@ end
 
 local function open_panel()
     if w then return end
-    w = ttymap.api.window.open({
+    w = ttymap.window.open({
         name = "quake",
         keys = {
             { key = "C-n/C-p", label = "select" },
@@ -221,7 +219,7 @@ local function open_panel()
             end
             if key.code == "Enter" then
                 local q = state.quakes[state.selected]
-                if q then anim.fly_to{ lon = q.lon, lat = q.lat } end
+                if q then ttymap.map.fly{ lon = q.lon, lat = q.lat } end
                 return nil
             end
             if window.is_close_key(key) then
@@ -238,7 +236,7 @@ local function toggle_feed()
         tick_handle:remove()
         tick_handle = nil
     else
-        tick_handle = ttymap.api.frame.on_tick(on_tick)
+        tick_handle = ttymap.on_tick(on_tick)
     end
 end
 

@@ -36,13 +36,13 @@ local function clamp(v, lo, hi)
     return v
 end
 
-ttymap.api.frame.on_tick(function(map)
-    if not map:show_ui() then return end
+ttymap.on_tick(function(frame)
+    if not frame:show_ui() then return end
 
-    local width = map:area_width()
+    local width = frame:area_width()
     if width == 0 then return end
 
-    local mpc = map:meters_per_cell()
+    local mpc = frame:meters_per_cell()
     local target_cells = math.max(width / 5, 4)
     local target_meters = target_cells * mpc
     local distance = pick_distance(target_meters)
@@ -51,7 +51,7 @@ ttymap.api.frame.on_tick(function(map)
     if cells < 2 then return end
 
     local bar = "├" .. string.rep("─", cells - 2) .. "┤ " .. fmt.distance(distance) .. " "
-    local left = map:anchored_width("bottom-left", 0)
+    local left = frame:anchored_width("bottom-left", 0)
     if left > 0 and left + 1 + utf8.len(bar) > width then return end
-    map:text_anchored("bottom-right", 0, bar, "body")
+    frame:text_anchored("bottom-right", 0, bar, "body")
 end)

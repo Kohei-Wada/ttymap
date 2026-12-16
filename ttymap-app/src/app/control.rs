@@ -3,7 +3,7 @@
 //! Every request is first held to its method's params
 //! (`LuaHandle::ctl_check`). Built in: `state`, `stats`, `command`,
 //! `wait`, `screen`, `lua`, `methods`. Any other method goes to the Lua handler
-//! registered under its name (`ttymap.api.ctl.handle`), which is where
+//! registered under its name (`ttymap.ctl.handle`), which is where
 //! camera moves live. A request with `wait: true` (for a method that
 //! takes it) is answered once its handler has replied and the view has
 //! settled, as `wait` would answer, with the handler's other fields.
@@ -303,7 +303,7 @@ mod tests {
     use ttymap_engine::theme::Indexed;
 
     const HANDLERS: &str = r#"
-        local ctl = ttymap.api.ctl
+        local ctl = ttymap.ctl
         ctl.handle("echo", { doc = "Echo x.", params = { x = "number?" } },
             function(params, reply) reply({ got = params.x }) end)
         ctl.handle("refuse", { doc = "" }, function(_, reply) reply(nil, "not today") end)
@@ -642,7 +642,7 @@ mod tests {
     fn wait_and_state_see_a_flight() {
         let mut app = app();
         app.lua
-            .ctl_eval("ttymap.map:fly({ lon = 20 }, { duration = 1 })")
+            .ctl_eval("ttymap.map.fly({ lon = 20 }, { duration = 1 })")
             .unwrap();
         app.apply_lua_ops();
         let wait = ask(&mut app, "wait", json!({ "quiet_ms": 0 }));

@@ -1,5 +1,5 @@
 //! [`LuaCardComponent`] — a focused [`Component`] pushed onto the
-//! compositor stack by `ttymap.api.window.open(spec)` (A3).
+//! compositor stack by `ttymap.window.open(spec)` (A3).
 //!
 //! Spec table fields (all optional):
 //! - `name = "..."` — title of the window, and its heading in the help
@@ -16,7 +16,7 @@
 //!   `ttymap.opt.windows[name]` in init.lua overrides it
 //!
 //! **No map-paint or `poll` / `loop` keys** — per-frame work belongs
-//! on a `ttymap.api.frame.on_tick(fn)` (or `ttymap.on_event`)
+//! on a `ttymap.on_tick(fn)` (or `ttymap.on_event`)
 //! subscription. A card opened via `window.open` does focused-UI work
 //! only; map paint and async drain run in the per-frame tick on the
 //! main thread.
@@ -32,13 +32,13 @@
 //! Idempotent — repeated `close()` calls just enqueue duplicate
 //! `Op::Close` entries that are no-ops once the component is gone.
 //!
-//! Drain plumbing (`ttymap.map:jump`, `ttymap.api.frame.export`)
+//! Drain plumbing (`ttymap.map.set_camera`, `ttymap.frame.export`)
 //! lives in the **shared Lua state** — *not* on this per-window
 //! component. The shared cells are returned by
 //! [`crate::api::install`] inside [`LuaHostHandles`] (one set
 //! for the whole subsystem) and drained centrally by `App` per
 //! frame. `window.open` runs in the shared Lua VM, so its callbacks'
-//! `ttymap.map:jump(...)` calls hit the same shared senders every
+//! `ttymap.map.set_camera(...)` calls hit the same shared senders every
 //! other plugin uses.
 //!
 //! Per audit §13: errors are logged and recovered, never propagated.
@@ -81,7 +81,7 @@ struct Page {
 // ── Component ──────────────────────────────────────────────────────
 
 /// A [`Component`] backed by a Lua spec table. Pushed onto the
-/// compositor stack by `ttymap.api.window.open(spec)`; popped when
+/// compositor stack by `ttymap.window.open(spec)`; popped when
 /// the matching [`OpsCloseHandle`](super::ops_close_handle::OpsCloseHandle)
 /// enqueues an [`Op::Close`](ttymap_tui::compositor::op::Op::Close) keyed by the
 /// reserved [`CardId`](ttymap_tui::compositor::CardId), or when
@@ -205,8 +205,9 @@ impl LuaCardComponent {
     /// - **string** → single Body span: `"hello"`
     /// - **array of `{text, style}` records** — multi-span line.
     fn render_lines(&self, width: u16) -> Vec<Spans> {
-        match self.handle.try_call::<_, Vec<mlua::Value>>("render", width) {
-            CallOutcome::Ok(raw) => raw.into_iter().map(parse_line_value).collect(),
+        let read = |raw: Vec<mlua::Value>| raw.into_iter().map(parse_line_value).collect();
+        match self.handle.try_call_then("render", width, read) {
+            CallOutcome::Ok(lines) => lines,
             CallOutcome::Missing | CallOutcome::Errored => Vec::new(),
         }
     }
@@ -217,8 +218,9 @@ impl LuaCardComponent {
     /// `Vec<Vec<Span>>` of length 2. Empty list on missing /
     /// errored / non-function spec field.
     fn render_items(&self, args: impl mlua::IntoLuaMulti) -> Vec<Vec<Spans>> {
-        match self.handle.try_call::<_, Vec<mlua::Value>>("items", args) {
-            CallOutcome::Ok(raw) => raw.into_iter().map(parse_item_value).collect(),
+        let read = |raw: Vec<mlua::Value>| raw.into_iter().map(parse_item_value).collect();
+        match self.handle.try_call_then("items", args, read) {
+            CallOutcome::Ok(items) => items,
             CallOutcome::Missing | CallOutcome::Errored => Vec::new(),
         }
     }

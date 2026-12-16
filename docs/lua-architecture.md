@@ -19,7 +19,7 @@ A script joins host loops by calling some combination of:
 - `ttymap.on_event(name, fn)` — generic pub/sub subscription; the
   callback fires once per host event with event-specific args
   (see [Event bus](#event-bus) below)
-- `ttymap.api.frame.on_tick(fn)` — per-frame work, multiple calls per
+- `ttymap.on_tick(fn)` — per-frame work, multiple calls per
   script stack
 - `register_palette_command({ label, invoke [, id, key] })` — palette row,
   bound to `key` too when it has one
@@ -28,7 +28,7 @@ A script joins host loops by calling some combination of:
 
 At least one of those is required at script load. Everything dynamic
 (panels, palettes) is *imperative*, opened from inside callbacks via
-`ttymap.api.window.open` / `ttymap.api.palette.open`.
+`ttymap.window.open` / `ttymap.palette.open`.
 
 ## Module layout (`ttymap-lua/src/`)
 
@@ -45,7 +45,7 @@ ttymap-lua/src/
                    `plugin.<name>`) — standard `package.path`,
                    no custom plugin searcher
   tick.rs          TickRegistry — the on_tick subscribers, called
-                   once per frame with (map, dt); separate from the
+                   once per frame with (frame, dt); separate from the
                    EventBus, which carries no mlua types
   runtimepath.rs   runtime path resolution (env > workspace runtime/ >
                    XDG config > XDG data > /usr/local > /usr)
@@ -72,28 +72,32 @@ ttymap-lua/src/
                    (tick_stats{plugins=true}, ctl stats)
   api/             Rust→Lua API binding (the `ttymap` global).
                    File ↔ Lua-namespace 1:1 (file name = `ttymap.<X>`).
-    mod.rs         install() — assembles the namespace userdatas;
+    mod.rs         install() — assembles the namespaces;
                    also installs top-level `ttymap.notify` /
                    `ttymap.on_event` on the global
-    http.rs        ttymap.http   :fetch / :fetch_cached / :url_encode
-    json.rs        ttymap.json   :parse / :stringify
+    ns.rs          Namespace: a table of functions called with a dot;
+                   a colon call is an error that names the dot
+    args.rs        unknown keys / values and lat checks
+    http.rs        ttymap.http   .fetch / .fetch_cached / .url_encode
+    json.rs        ttymap.json   .parse / .stringify
                                   (lua_to_json shared with storage.rs)
-    process.rs     ttymap.process :spawn (background programs, no shell)
+    process.rs     ttymap.process .spawn (background programs, no shell)
     sgp4.rs        ttymap.sgp4   TLE parse / propagate
-    map.rs         ttymap.map    HostMap userdata (jump/camera/set_camera,
+    map.rs         ttymap.map    HostMap (camera/set_camera,
                                  fly/follow, add_model/add_marks)
-                                + make_map_table (per-frame on_tick `map` arg)
+                                + make_map_table (per-frame on_tick `frame` arg)
     keymap.rs      ttymap.keymap .list (set / del come from init_lua.rs)
-    log.rs         ttymap.log    :info / :warn / :error
-    tile.rs        ttymap.tile   :attribution
-    storage.rs     ttymap.storage :open(ns) -> Store userdata
+    log.rs         ttymap.log    .info / .warn / .error
+    tile.rs        ttymap.tile   .attribution
+    storage.rs     ttymap.storage .open(ns) -> Store userdata
                                   (:get(k, default) / :set(k, v) / :delete(k);
                                    JSON-on-disk under XDG data dir; atomic
                                    write; corrupt / missing → default)
     register.rs    `ttymap.register_*` / `on_event` — every call pushes
                    directly into the live LuaRegistry / EventBus and
                    returns a Lua-facing handle (no deferred capture)
-    imperative.rs  `ttymap.api.{window,palette,frame}` runtime cluster
+    imperative.rs  `ttymap.{window,palette,frame,ctl}`, `on_tick`, `now`;
+                   `ttymap.api`, which names where each moved
   bridge/          Lua→Rust trait adapters
     handle.rs           shared dispatch plumbing
     card_component.rs   LuaCardComponent: Component for a Lua spec
@@ -120,11 +124,11 @@ on the bus: `on_tick` subscribes to `TickRegistry` (`tick.rs`), which
 
 - **`LuaCardComponent`** (`bridge/card_component.rs`) — implements
   `Component` by dispatching to a Lua spec table. One per
-  `ttymap.api.window.open(spec)` call.
+  `ttymap.window.open(spec)` call.
 - **`LuaPaletteProvider`** (`bridge/palette_provider.rs`) — same idea
   for `PaletteProvider`. Built by `from_spec`.
 - **`OpsCloseHandle`** (`bridge/ops_close_handle.rs`) — userdata
-  returned to Lua by `api.window.open` / `api.palette.open`. `:close()`
+  returned to Lua by `window.open` / `palette.open`. `:close()`
   enqueues `Op::Close(id)` on the shared `OpsBuffer`; the App pops
   the matching component on its next drain (idempotent). `:show()`
   enqueues `Op::Show(id)`, only while the windows are hidden.
@@ -142,12 +146,12 @@ on the bus: `on_tick` subscribes to `TickRegistry` (`tick.rs`), which
   swallowed so a single broken plugin can't freeze the host. The bus is shared with non-Lua
   subscribers.
 - **`TickRegistry`** (`tick.rs`) — the `on_tick` subscribers, run once
-  per frame with `(map, dt)`; it times each one for `tick_stats()`,
+  per frame with `(frame, dt)`; it times each one for `tick_stats()`,
   and holds the `PluginStats` (`plugin_stats.rs`) every kind of
   callback charges its plugin's time to.
 - **`LuaHostShared`** (`host.rs`) — runtime-data carrier
   (attribution, built-in key rows, focused window),
-  Arc-cloned into each namespace userdata.
+  Arc-cloned into each namespace.
 - **`LuaRegistry`** (`registrar.rs`) — live `Rc<RefCell<...>>`
   registry of activations + palette entries that `ttymap.register_*`
   push directly into. `BaseLayer` borrows it on each keypress; the
@@ -156,20 +160,23 @@ on the bus: `on_tick` subscribes to `TickRegistry` (`tick.rs`), which
 
 ## Plugin runtime API (`ttymap` global)
 
-Built by `ttymap::install` (`ttymap-lua/src/api/mod.rs`). Domain-namespaced
-userdatas:
+Built by `ttymap::install` (`ttymap-lua/src/api/mod.rs`). A namespace
+is a table of functions, called with a dot: `ttymap.http.fetch(url)`.
+Only things that hold state take a colon: a `Job`, a `Store`, a handle,
+a follower, and the per-frame `frame`. `ttymap.http:fetch(url)` is an
+error that says to use the dot.
 
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
-| `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests; `json = true` hands back the decoded body instead of the text: parsed on the worker thread, its tables built at most 2 ms per `try_take`, so a large feed never stalls a frame, and malformed JSON comes back as `err` `"json: …"`), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body; each outcome is delivered once. When the request fails and `fetch_cached` has a disk copy, it serves that and says so with a third value: `body, nil, { stale = true, age = seconds, err = "…" }`. `job:cancel()` discards it |
-| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:fly(target, opts?)` / `:follow{...}` (see [Who drives the camera](#who-drives-the-camera)), `:add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `:add_marks{...}` keeps points and labels drawn every frame until removed (see [Marks](#marks)), `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer the map draws, e.g. `"water"`, `"building"`; another name is an error) |
-| `ttymap.json`    | `:parse(s)` → value, or `nil, err`; `:stringify(value)` → string                               |
-| `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
-| `ttymap.sgp4`    | `:parse_tle(text)` → handle, or `nil, err`; `:parse_tles(text)` → handles, and `err` when none parse; `:propagate`, `:propagate_batch` |
-| `ttymap.tile`    | `:attribution()`                                                                               |
+| `ttymap.http`    | `.fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests; `json = true` hands back the decoded body instead of the text: parsed on the worker thread, its tables built at most 2 ms per `try_take`, so a large feed never stalls a frame, and malformed JSON comes back as `err` `"json: …"`), `.fetch_cached(url, ttl_secs)`, `.url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body; each outcome is delivered once. When the request fails and `fetch_cached` has a disk copy, it serves that and says so with a third value: `body, nil, { stale = true, age = seconds, err = "…" }`. `job:cancel()` discards it |
+| `ttymap.map`     | `.camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `.set_camera{...}` changes any of those fields at once, `.fly(target, opts?)` / `.follow{...}` (see [Who drives the camera](#who-drives-the-camera)), `.add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `.add_marks{...}` keeps points and labels drawn every frame until removed (see [Marks](#marks)), `.set_labels_visible(bool)` (all map labels), `.set_layer_visible(name, bool)` (every feature of one tile layer the map draws, e.g. `"water"`, `"building"`; another name is an error) |
+| `ttymap.json`    | `.parse(s)` → value, or `nil, err`; `.stringify(value)` → string                               |
+| `ttymap.process` | `.spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
+| `ttymap.sgp4`    | `.parse_tle(text)` → handle, or `nil, err`; `.parse_tles(text)` → handles, and `err` when none parse; `.propagate(handle, t?)` → `{ lon, lat, alt, speed }` (metres above the ellipsoid, m/s), `.propagate_batch` |
+| `ttymap.tile`    | `.attribution()`                                                                               |
 | `ttymap.keymap`  | `.set(name, keys)`, `.del(name)`, `.list()` → `{ { id, keys, label, builtin }, … }`: every built-in action, then every plugin key (`keys` empty when unbound) |
-| `ttymap.log`     | `:info(msg)`, `:warn(msg)`, `:error(msg)` — forward to host log at target `lua`                |
-| `ttymap.storage` | `:open(namespace)` → `Store`; `Store:get(key, default)`, `:set(key, v)`, `:delete(key)`        |
+| `ttymap.log`     | `.info(msg)`, `.warn(msg)`, `.error(msg)` — forward to host log at target `lua`                |
+| `ttymap.storage` | `.open(namespace)` → `Store`; `Store:get(key, default)`, `.set(key, v)`, `.delete(key)`        |
 
 Four plain values sit beside them: `ttymap.version`, `ttymap.data_dir`
 (the per-user data directory), `ttymap.config_dir` (the per-user runtime
@@ -184,9 +191,10 @@ priority first). Both directories are `nil` when none could be resolved. On macO
   `{ durations = 1 }` fails where it is written instead of doing nothing.
   So is a value outside a fixed set: a palette `submit_mode`, a
   `text_anchored` anchor, a `notify` level, a window `place`, a
-  `set_layer_visible` layer.
+  `set_layer_visible` layer, a color name, and what a palette's
+  `execute` / `cancel` returns (`{ close = true }` or `{ switch = spec }`).
 - A latitude outside -90..90 is an error wherever a point goes in
-  (`set_camera`, `fly`, `follower:set`, `jump`, models, marks, and the
+  (`set_camera`, `fly`, `follower:set`, models, marks, and the
   per-frame `point`, `label`, `polyline`, `arc`, `project`,
   `elevation`). That catches most `lat, lon` pairs passed as `lon, lat`.
 - An error raised in a callback (`on_tick`, a palette or key `invoke`,
@@ -205,11 +213,11 @@ shape, so a plugin can keep its handles and drop them all the same way.
 - `ttymap.on_event(name, fn) -> EventHandle` — subscribe to a host
   event by name. See the [Event bus](#event-bus) for the canonical
   event-name set. `:remove()` drops the subscriber from the bus.
-- `ttymap.api.frame.on_tick(fn [, opts]) -> EventHandle` — call `fn(map, dt)` once
+- `ttymap.on_tick(fn [, opts]) -> EventHandle` — call `fn(frame, dt)` once
   per frame, `dt` being the seconds since the previous frame (0 on the
   first). `:remove()` drops the subscriber. With `opts.before_map` it
-  also runs before the first map frame arrives, over a `map` with no
-  frame: screen-space text draws, points and labels draw nothing (notify
+  also runs before the first map frame arrives, over a `frame` with no
+  map: screen-space text draws, points and labels draw nothing (notify
   uses this so popups show while the map loads).
 - `ttymap.register_palette_command({ label, invoke [, id, key] }) -> RegistryRemoveHandle`
   — adds a palette row whose `invoke` callback runs in the shared
@@ -244,7 +252,7 @@ lookup against the registry returns `None`).
 an event is published under is `Event::name()`, and `Event::NAMES`
 lists them all. `on_event` with any other name is an error, so a typo
 fails at load instead of never firing. Per-frame work is not an event:
-it subscribes with `ttymap.api.frame.on_tick`.
+it subscribes with `ttymap.on_tick`.
 
 | Name              | Fired                                                 | Payload              |
 |-------------------|-------------------------------------------------------|----------------------|
@@ -254,11 +262,11 @@ Subscribers under different names are independent. One broken
 subscriber doesn't stop the others — errors are logged, shown once
 and the dispatch loop continues.
 
-### Imperative primitives (`ttymap.api`)
+### Imperative primitives
 
 Called from inside callbacks (palette invoke, keybind, on_tick):
 
-- **`ttymap.api.window.open(spec) -> OpsCloseHandle`** — push a focused
+- **`ttymap.window.open(spec) -> OpsCloseHandle`** — push a focused
   `LuaCardComponent` onto the compositor stack: a window floating over
   the map. Spec carries `name`, `place`, `render`, `items`, `count`,
   `selected`, `handle_key`, `keys`. `place` asks for `"left"` (the default),
@@ -274,10 +282,10 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   window can show around the selection, so a list of thousands costs a
   window's worth of rows a frame. Without `count`, `items(width)`
   returns the whole list.
-- **`ttymap.api.window.focused() -> { name, keys }`** — the window that
+- **`ttymap.window.focused() -> { name, keys }`** — the window that
   has focus, with its spec's `keys`; `name` is `""` on the map. While
   the palette has focus, the window that had it before.
-- **`ttymap.api.palette.open(spec) -> OpsCloseHandle`** — push a
+- **`ttymap.palette.open(spec) -> OpsCloseHandle`** — push a
   palette-mode component. Spec carries `prompt`, `submit_mode`,
   `filter`, `items`, `execute`, `cancel`, `is_loading`, `select`. (No `poll` —
   async drain belongs in `on_tick`.) `cancel` fires on Esc and
@@ -286,21 +294,21 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   mark the candidate on the map, say); `submit_mode` controls when `filter`
   fires — `"on_each_key"` (default), `{ kind = "debounced", ms = N }`,
   or `"on_enter"` (filter only on Enter+empty).
-- **`ttymap.api.frame.to_ansi() -> string|nil`** — return the latest
+- **`ttymap.frame.to_ansi() -> string|nil`** — return the latest
   `MapFrame` rendered as an ANSI string, or `nil` if no frame has
   arrived yet. Producers (today: bundled `export.lua`) decide where +
   how to persist it.
-- **`ttymap.api.frame.on_tick(fn [, opts])`** — subscribe a per-frame callback
-  receiving a `MapApi` table and `dt`, the seconds since the previous
+- **`ttymap.on_tick(fn [, opts])`** — subscribe a per-frame callback
+  receiving the `frame` (below) and `dt`, the seconds since the previous
   frame. Stacks across calls. Frames are paced to at most ~60 Hz
   (20 Hz when idle), so a callback that moves the camera every tick
   runs at that rate, not at the engine's render rate (#343). The rate
   varies, so anything timed scales by `dt` rather than counting calls.
-- **`ttymap.api.frame.now() -> number`** — a monotonic clock in
+- **`ttymap.now() -> number`** — a monotonic clock in
   seconds. Only differences mean anything. Use it for a deadline or
   for progress measured from a start time, so a timer started between
   frames still lasts its full length.
-- **`ttymap.api.frame.tick_stats([opts]) -> table`** — per-frame Lua cost.
+- **`ttymap.frame.tick_stats([opts]) -> table`** — per-frame Lua cost.
   `{ budget_ms, total = stat, subscribers = { stat + label, ... } }`, and
   `plugins = { plugin, ... }` with `opts.plugins = true`
   where `stat` is `{ last_ms, avg_ms, max_ms, calls, over_budget }`
@@ -317,7 +325,7 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   that plugin: the innermost `lua/plugin/<name>`
   file on the stack when it was registered, else the innermost Lua
   file (`ttymap.notify`, `init.lua`). A callback that runs another's
-  (a `ttymap.notify` publishing to the notify lib) is charged only
+  (a `ttymap.notify` publishing to the toast lib) is charged only
   its own time. Each `plugin` is `{ name, frames, mean_ms, p95_ms,
   max_ms, marks, lines, models, bytes, parts }`, the costliest first:
   over its last 300 frames (a frame runs from one map tick to the
@@ -328,7 +336,7 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   `event`, `ctl`, `camera`). The `Plugins` window shows each plugin's
   `mean_ms`; `ttymap ctl stats` prints the whole table.
 
-- **`ttymap.api.ctl.handle(method, { doc = "...", params = { lon = "number?", ... } }, fn(params, reply))`**
+- **`ttymap.ctl.handle(method, { doc = "...", params = { lon = "number?", ... } }, fn(params, reply))`**
   — answer the control socket's requests for `method` ([external
   control](usage.md#external-control-unix-only-opt-in)). `doc` and
   `params` are what the `methods` method lists. A param's type is
@@ -343,13 +351,18 @@ Called from inside callbacks (palette invoke, keybind, on_tick):
   Lua table. Call `reply(result)` with a JSON-encodable value, or
   `reply(nil, message)` for an error, exactly once, now or from a
   later callback; a handler that raises answers with the error. The
-  bundled `ttymap.ctl` lib adds `camera`, `goto` and `say`.
+  bundled `ttymap.ctl` lib adds `setup()` to this table, which
+  registers `camera`, `goto` and `say`.
+
+`ttymap.api.*`, where `window`, `palette`, `frame` and `ctl` lived
+before, is kept for one release: every name under it is an error that
+names the new place (`ttymap.api.frame.on_tick is now ttymap.on_tick`).
 
 `ttymap.notify(msg [, opts])` is a top-level function on the
-`ttymap` global (not under `ttymap.api`) — it enqueues a `notify`
-event on the host bus. The bundled `ttymap.notify` lib
-(`runtime/lua/ttymap/notify.lua`, wired up by
-`runtime/init.lua`'s `require("ttymap.notify").setup()`) subscribes
+`ttymap` global — it enqueues a `notify`
+event on the host bus. The bundled `ttymap.toast` lib
+(`runtime/lua/ttymap/toast.lua`, wired up by
+`runtime/init.lua`'s `require("ttymap.toast").setup()`) subscribes
 via `ttymap.on_event("notify", ...)` and renders recent entries
 bottom-right, over the windows. Pass `setup({ ttl_s = …, ring_cap = …,
 max_text_width = … })` to override the renderer knobs; skipping
@@ -375,13 +388,15 @@ row in from that corner, so other text there can yield to it),
 farthest text there so far; windows on the right start below the
 `top-right` rows) and
 `meters_per_cell` (below). Each `on_tick`
-callback receives this table. `text_anchored`'s anchor is a corner
+callback receives this table; these docs and the bundled plugins call it
+`frame`. It is the frame on screen, unlike `ttymap.map`, which is the
+latest camera and the things kept on the map. `text_anchored`'s anchor is a corner
 (`"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`) or
 `"bottom"`, centred on the bottom row. `text_anchored(anchor, rows_in,
 text, color, { front = true })` draws its text after all windows;
 everything else is under them.
 
-`map:meters_per_cell()` is the metres of ground one terminal cell spans
+`frame:meters_per_cell()` is the metres of ground one terminal cell spans
 across the screen at the frame's center, for this frame: on the flat map
 the scale everywhere at that latitude, in 3D the scale at the camera's
 pivot (the ground farther away is smaller, nearer larger). The bundled
@@ -392,15 +407,15 @@ The world-space calls take an optional trailing `opts` table whose
 `alt` is a height in meters above the ground; the flat map ignores it:
 
 ```lua
-map:point(lon, lat, glyph, color, { alt = 1000 })
-map:label(lon, lat, text, color, { alt = 1000 })
-map:polyline({ { lon, lat, alt }, { lon, lat } }, color, { alt = 50 })
-map:arc({ lon, lat, alt }, { lon, lat, alt }, color, { alt = 50 })
+frame:point(lon, lat, glyph, color, { alt = 1000 })
+frame:label(lon, lat, text, color, { alt = 1000 })
+frame:polyline({ { lon, lat, alt }, { lon, lat } }, color, { alt = 50 })
+frame:arc({ lon, lat, alt }, { lon, lat, alt }, color, { alt = 50 })
 ```
 
 A polyline vertex or arc end without its own third element takes
 `opts.alt`, else the ground; an arc climbs evenly from one end's height
-to the other's. Over a 3D frame (`map:camera().mode == "3d"`) the same
+to the other's. Over a 3D frame (`frame:camera().mode == "3d"`) the same
 calls are drawn through the 3D camera: on the ground or at `alt`, in
 front of buildings, and dropped behind the camera or off screen. The
 engine draws them into the next frame, so points and labels there have
@@ -408,17 +423,17 @@ the one-frame delay polylines always have. On a turned flat map,
 points, labels and lines go where the ground turned to; label text
 stays upright. `text_anchored` draws as on the flat map, upright in
 its corner, and `text_at` at its cell. Colors are `"body"`, `"accent"` (the default),
-`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`), any [`ttymap.opt.colors`](configuration.md#colors) name (`"water"`, `"label_city"`, …) or an xterm-256 index; window lines take the same names except the `ttymap.opt.colors` ones. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
+`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`), any [`ttymap.opt.colors`](configuration.md#colors) name (`"water"`, `"label_city"`, …) or an xterm-256 index; window lines take the same names except the `ttymap.opt.colors` ones. An unknown name is an error. **All drawing for non-window plugins
 happens here.**
 
 Screen positions and the ground, flat or 3D, turned or not; cells are
 absolute terminal cells, as the mouse reports them:
 
 ```lua
-local col, row = map:project(lon, lat, { alt = 1000 })  -- where `point` draws it
-local lon, lat = map:unproject(col, row)                 -- the ground under a cell
-local lon, lat = map:cursor()                            -- the ground under the mouse
-local col, row = map:cursor_cell()                       -- the mouse's cell
+local col, row = frame:project(lon, lat, { alt = 1000 })  -- where `point` draws it
+local lon, lat = frame:unproject(col, row)                 -- the ground under a cell
+local lon, lat = frame:cursor()                            -- the ground under the mouse
+local col, row = frame:cursor_cell()                       -- the mouse's cell
 ```
 
 Each returns two nils when it has no answer: off the map area; in 3D
@@ -433,7 +448,7 @@ read the ground at the cell's center: the first terrain the line of
 sight meets, buildings left out, out to the far mountains on the
 horizon (with terrain off, only the near ground). So a far cell
 `unproject` answers for projects back to nils. To hit-test marks
-against the mouse, compare `map:project(...)` with `map:cursor_cell()`,
+against the mouse, compare `frame:project(...)` with `frame:cursor_cell()`,
 which also works over the
 sky where a plane at altitude may be drawn. They read the frame on
 screen, and cost a few microseconds a call in 3D, up to about 20 over
@@ -443,7 +458,7 @@ the far terrain (see
 The names the map wrote into the frame, flat or 3D:
 
 ```lua
-for _, l in ipairs(map:labels()) do  -- { text, lon, lat, col, row }
+for _, l in ipairs(frame:labels()) do  -- { text, lon, lat, col, row }
     -- l.text in ttymap.opt.render.language, l.lon / l.lat the place it names,
     -- l.col / l.row the absolute cell its first character is in
 end
@@ -455,8 +470,8 @@ would overlap another are not in the list; names a window covers are.
 The ground and the camera of a 3D frame:
 
 ```lua
-local m = map:elevation(lon, lat)  -- metres above sea level, or nil
-local eye = map:eye()              -- { lon, lat, alt, fov }, or nil
+local m = frame:elevation(lon, lat)  -- metres above sea level, or nil
+local eye = frame:eye()              -- { lon, lat, alt, fov }, or nil
 ```
 
 `elevation` reads the terrain the frame was drawn on: the near tiles'
@@ -467,7 +482,7 @@ is where the camera stands: `alt` in metres above sea level, including
 the climb that keeps it over a ridge, so it can stand higher and
 farther than `camera()`'s pitch alone puts it; `fov` is the degrees the
 map area spans across, so something `size` metres wide `d` metres from
-the eye is `size * map:area_width() / (2 * d * math.tan(math.rad(eye.fov / 2)))`
+the eye is `size * frame:area_width() / (2 * d * math.tan(math.rad(eye.fov / 2)))`
 cells across. Nil on the flat map.
 
 Like the rest of this table they read the frame on screen, synchronously,
@@ -476,7 +491,7 @@ nothing until called.
 
 ### Camera
 
-`ttymap.map:camera()` and the per-frame `map:camera()` return a table
+`ttymap.map.camera()` and the per-frame `frame:camera()` return a table
 of the same shape:
 
 | Field     | Meaning |
@@ -487,12 +502,12 @@ of the same shape:
 | `pitch`   | degrees the 3D camera is tilted away from straight down: `0` looks straight down, larger looks toward the horizon (the web-map convention, as in MapLibre). In 3D it stays within `10..78`; `0` on the flat map |
 | `mode`    | `"2d"` or `"3d"`. The latest camera turns `"2d"` as soon as 3D starts easing out (heading and pitch follow the easing until it lands); the per-frame one says whether that frame was drawn in 3D |
 
-`ttymap.map:camera()` is the latest camera, mirrored before each redraw
-is requested; the per-frame `map:camera()` is the camera the frame on
+`ttymap.map.camera()` is the latest camera, mirrored before each redraw
+is requested; the per-frame `frame:camera()` is the camera the frame on
 screen was drawn from, which lags while frames are in flight. Read the
 first to base a move on the camera as it is, and draw with the second.
 
-`ttymap.map:set_camera{ lon=, lat=, zoom=, heading=, pitch=, mode=,
+`ttymap.map.set_camera{ lon=, lat=, zoom=, heading=, pitch=, mode=,
 alt=, distance= }` changes any of these in one dispatch; omitted fields
 keep their value, and an unknown field or a non-number is an error. Center and zoom apply
 at once (zoom is clamped to the map's range). Heading applies at once
@@ -503,9 +518,9 @@ the `3` key, toward the given heading and pitch.
 Two more fields place the 3D camera off the ground, for a camera that
 chases or rides something in the air; the flat map ignores them:
 
-- `alt`: metres above the sea of the point the camera circles, instead
-  of the ground at the center; `alt = false` goes back to the ground,
-  and leaving 3D does too. It needs terrain on: without it the camera
+- `alt`: metres above the ground at the center of the point the camera
+  circles, as for models and marks; with `sea = true`, metres above the
+  sea. `alt = false` goes back to the ground, and leaving 3D does too. It needs terrain on: without it the camera
   circles the ground. The ground is drawn as far, and in as much detail,
   as from a camera circling the ground with its eye as high.
 - `distance`: metres from the camera to the point it circles. It sets
@@ -517,21 +532,20 @@ The camera still climbs to keep over the ground around it and to see
 that point over a ridge, so it may stand higher than `alt` and
 `distance` put it. `camera()` does not report them.
 
-To animate, use
-`ttymap.map:fly` (or `ttymap.animation.fly_to`, the same thing).
+To animate, use `ttymap.map.fly` (below).
 
 ### Who drives the camera
 
 The host keeps one owner of the camera: the user (keys, mouse, and
-one-off moves such as `set_camera` and `jump`), a flight
-(`ttymap.map:fly`), or a follower (`ttymap.map:follow`). One flight or
+one-off moves such as `set_camera`), a flight
+(`ttymap.map.fly`), or a follower (`ttymap.map.follow`). One flight or
 follower holds the camera at a time; a new one takes it over and the
 old one is cancelled. A flight or follower is also cancelled when any
 other move touches an axis it drives, the user's or Lua's:
 
 | Axis    | Driven by a flight                     | Touched by                                                       |
 | ------- | -------------------------------------- | ---------------------------------------------------------------- |
-| center  | always                                 | pans (keys, drag), the wheel on the flat map, reset, `jump`, `set_camera{lon/lat}` |
+| center  | always                                 | pans (keys, drag), the wheel on the flat map, reset, `set_camera{lon/lat}` |
 | zoom    | always                                 | zoom keys, the wheel, zoom to world, reset, `set_camera{zoom}`   |
 | heading | when it turns (`heading` or `turn`)    | rotate keys, north up, the secondary drag, `set_camera{heading}` |
 | pitch   | when it tilts (`pitch`, in 3D)         | pitch keys, the `3` key, the secondary drag, `set_camera{pitch/mode}` |
@@ -541,12 +555,27 @@ alone: turning the map during a flight that only pans turns it.
 `ttymap ctl state` says who drives (`driver`), and `wait` waits while a
 flight or follower does.
 
-`ttymap.map:fly(target, opts?)`: see `ttymap.animation.fly_to` below.
+`ttymap.map.fly{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
+flies the camera there over
+`opts.duration` seconds; omitted fields keep their value, and an
+unknown field or a non-number is an error. On the way it
+zooms out and back in, the farther the higher (no higher than zoom 2),
+as Mapbox GL's `flyTo` does, so a long flight crosses continents at a
+low zoom while a short hop barely leaves its zoom. Without
+`opts.duration` the flight takes longer the farther it goes, from 0.5 s
+to 6 s.
+Heading (the short way round) glides too when the target gives it, and
+in 3D pitch. `turn=` instead turns by that many degrees clockwise, any
+amount (`turn = 360` is a full turn, `-90` a quarter turn left). A
+`mode` other than the current one switches at the start and eases
+on its own. Optional `on_done` / `on_cancel`
+callbacks run once it arrives / once it is cancelled, after
+`ttymap.map.camera()` shows where it stopped.
 
-`ttymap.map:follow({ on_cancel = fn }) -> follower` is for a camera that
+`ttymap.map.follow({ on_cancel = fn }) -> follower` is for a camera that
 follows something, set each tick. It takes the camera at once, so a flight
 started before its first `set` cancels it. `follower:set{ lon=, lat=, zoom=,
-heading=, pitch=, mode=, alt=, distance= }` moves the camera at once, as
+heading=, pitch=, mode=, alt=, sea=, distance= }` moves the camera at once, as
 `set_camera` does, and takes those axes. Once it is cancelled, `on_cancel` runs and
 `set` does nothing, so a plugin that keeps calling it does not fight the
 user. `follow{ release = { ... } }`, a `set_camera` table, is where the
@@ -559,17 +588,17 @@ each tick).
 
 ### Marks
 
-`ttymap.map:add_marks{...}` keeps a set of points and labels that the
+`ttymap.map.add_marks{...}` keeps a set of points and labels that the
 host draws in every frame, flat and 3D, with no Lua work per frame. It
 returns a handle: `handle:set{...}` replaces the whole set,
 `handle:remove()` drops it (idempotent; `set` on a removed handle does
 nothing). A plugin whose data changes now and then (aircraft refreshes
 every few seconds) builds the set when it changes instead of calling
-`map:point` every frame; in 3D the set crosses to the engine only when
+`frame:point` every frame; in 3D the set crosses to the engine only when
 it changes.
 
 ```lua
-local planes = ttymap.map:add_marks{
+local planes = ttymap.map.add_marks{
   { lon = 8.57, lat = 50.03, glyph = "↗", color = "accent", alt = 3000 },
   { lon = 8.68, lat = 50.11, glyph = "●", label = "Frankfurt" },
 }
@@ -580,15 +609,15 @@ planes:remove()
 | Field | Meaning |
 |-------|---------|
 | `lon`, `lat` | required; where the point stands |
-| `glyph` | drawn as `map:point` draws it: the first character, on the point |
-| `label` | drawn as `map:label` draws it: the cell right of the point onward |
-| `color` | a color as `map:point` takes it, default `"accent"`; names follow the theme |
+| `glyph` | drawn as `frame:point` draws it: the first character, on the point |
+| `label` | drawn as `frame:label` draws it: the cell right of the point onward |
+| `color` | a color as `frame:point` takes it, default `"accent"`; names follow the theme |
 | `alt` | metres above the ground, used by the 3D view; default 0 |
 
 Each mark needs a `glyph`, a `label` or both. An unknown field or a
 non-number is an error.
 
-Sets draw under whatever `map:point` and `map:label` draw in that frame,
+Sets draw under whatever `frame:point` and `frame:label` draw in that frame,
 and in the order they were added, so a plugin can keep every marker in a
 set and draw a highlighted one on top per frame. One set is one handle
 because the data it suits arrives in batches: 10000 planes cost one
@@ -597,14 +626,14 @@ call and one message per refresh, where a handle per mark would cost
 
 ### Models
 
-`ttymap.map:add_model{...}` places a wireframe in the world once; the
+`ttymap.map.add_model{...}` places a wireframe in the world once; the
 3D view draws it in every frame until it is removed, with nothing sent
 again per frame. It returns a handle: `handle:set{...}` moves it,
 `handle:remove()` drops it (idempotent; `set` on a removed handle does
 nothing).
 
 ```lua
-local plane = ttymap.map:add_model{
+local plane = ttymap.map.add_model{
   segments = { { 0, -20, 2, 0, 19, 2 }, { -17, -7, 2, 17, -7, 2 } },
   scale = 1, color = "accent",
   lon = 138.73, lat = 35.36, alt = 4500, sea = true,
@@ -618,7 +647,7 @@ plane:remove()
 |-------|---------|
 | `segments` | required; `{ x1, y1, z1, x2, y2, z2 }` lines in the model's own frame: x right, y ahead, z up, origin where it stands |
 | `scale` | metres per model unit, default 1 |
-| `color` | a color as `map:point` takes it, default `"accent"`; names follow the theme |
+| `color` | a color as `frame:point` takes it, default `"accent"`; names follow the theme |
 | `lon`, `lat` | required on `add_model`; where the origin stands |
 | `alt` | metres above the ground, or above the sea with `sea = true`; default 0 |
 | `heading`, `pitch`, `roll` | degrees: clockwise from north, nose up, right wing down; default 0 |
@@ -658,7 +687,7 @@ exactly because the closures share the same module-level locals:
 ```lua
 local w = nil
 ttymap.register_keybind({ id = "mine", key = "i", invoke = function()
-  if not w then w = ttymap.api.window.open(spec)
+  if not w then w = ttymap.window.open(spec)
   elseif not w:show() then w:close(); w = nil
   end
 end })
@@ -686,7 +715,7 @@ return { endpoint = "https://ipapi.co/json/" }
 -- runtime/lua/ttymap/location.lua  (read by the `here` plugin, info, …)
 local here = require "ttymap.here"
 -- … on every lookup:
-_job = ttymap.http:fetch(here.endpoint)
+_job = ttymap.http.fetch(here.endpoint)
 
 -- ~/.config/ttymap/init.lua  (user override)
 require("ttymap.here").endpoint = "https://my-geoip.example.com/json"
@@ -705,9 +734,8 @@ with each api/ namespace — carrying `Op::Push`, `Op::Close`,
 `Op::Show`, `Op::Command(UserCommand)`, and `Op::Publish(Event)` variants
 (`compositor/op.rs`). Examples:
 
-- `ttymap.map:jump(lon, lat)` → `Op::Command(UserCommand::Map(MapAction::Jump))`
-- `ttymap.map:set_camera{...}` → `Op::Command(UserCommand::Map(MapAction::SetCamera))`
-- `ttymap.api.window.open(spec)` / `ttymap.api.palette.open(spec)`
+- `ttymap.map.set_camera{...}` → `Op::Command(UserCommand::Map(MapAction::SetCamera))`
+- `ttymap.window.open(spec)` / `ttymap.palette.open(spec)`
   → `Op::Push { id, component }`
 - `ttymap.notify(msg, opts)` → `Op::Publish(Event::Notify { ... })`
 
@@ -715,7 +743,7 @@ with each api/ namespace — carrying `Op::Push`, `Op::Close`,
 `Op`s once per loop iteration; `App::apply_ops` applies them
 through the compositor and the dispatch entry point.
 
-`map:polyline` overlays use a separate sink: `App.overlay.sink:
+`frame:polyline` overlays use a separate sink: `App.overlay.sink:
 Overlays` (`ttymap-tui/src/overlay.rs`) is borrowed by the per-frame
 `MapApi`, plugins push during `on_tick`, App drains the sink
 immediately after `ui::draw` into the next
@@ -726,8 +754,8 @@ via OR-merge into existing braille cells). Over a 3D frame `point` and
 marks last (`view3d/marks.rs`). The render thread keeps the last
 overlays for redraws that bring none (a tile arriving, a theme change).
 
-Models from `ttymap.map:add_model` and mark sets from
-`ttymap.map:add_marks` are not resent: the Lua host keeps them
+Models from `ttymap.map.add_model` and mark sets from
+`ttymap.map.add_marks` are not resent: the Lua host keeps them
 (`ttymap-lua/src/objects.rs`) and every `Draw` carries only what changed
 since the last (`objects`: put, pose, marks, remove). The engine keeps
 them in `RenderPipeline` (`render/objects.rs`) and draws them into each
@@ -737,7 +765,7 @@ change sends all of them again.
 
 ## Live host-state read-back
 
-`ttymap.map:camera()` reads a
+`ttymap.map.camera()` reads a
 shared `Arc<Mutex<ViewMirror>>` cell (the viewport, and whether 3D is
 on and not easing out). The host refreshes it through
 `LuaHandle::sync_view` in `App::request_map_redraw`, so every view
@@ -893,8 +921,8 @@ notification (`turn_hint`), toggleable overlay (`center`, `here`,
 `terminator`), toggleable window (`info`, `aircraft`, `satellite`,
 `wiki`, `bookmark`, `plugins`, `help`), palette one-shot (`export`,
 `quake`), palette one-shot plus window (`geohash`), palette provider
-(`search`), camera follower with a 3D model (`tps`: `map:follow`,
-`map:add_model`), or quick game (`geo_quiz`).
+(`search`), camera follower with a 3D model (`tps`: `ttymap.map.follow`,
+`ttymap.map.add_model`), or quick game (`geo_quiz`).
 
 `runtime/lua/plugin/` holds the thirteen needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
@@ -915,10 +943,10 @@ satellite/       terminator.lua   tps/             wiki/
 ```
 
 The toast renderer for `ttymap.notify(...)` lives as a lib at
-`runtime/lua/ttymap/notify.lua`, not as a plugin — it's
+`runtime/lua/ttymap/toast.lua`, not as a plugin — it's
 infrastructure for every plugin's notify calls, with knobs that
 naturally belong on a `setup({...})` call. `runtime/init.lua`
-wires it up via `require("ttymap.notify").setup()`.
+wires it up via `require("ttymap.toast").setup()`.
 
 Directory plugins (`aircraft/`, `geohash/`, `satellite/`, `tps/`,
 `wiki/`) use `<plugin>/init.lua` as the entry; sibling files load via
@@ -941,34 +969,16 @@ here.
 | Module                  | Surface                                                        |
 | ----------------------- | -------------------------------------------------------------- |
 | `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string; `.width(s)` / `.wrap(s, cols, max_lines)` — display width (CJK as two columns) and wrapping |
-| `ttymap.geo`            | `.haversine_m` / `.bearing_label` — great-circle math helpers |
-| `ttymap.window`         | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`  |
-| `ttymap.animation`      | `.fly_to(target, opts?)` — timed camera animation; `target` is shaped like `ttymap.map:camera()` |
+| `ttymap.geo`            | `.distance(a, b)` (metres) / `.bearing(a, b)` (degrees `0..360`, nil where the points coincide) / `.compass(deg)` (`"NE"`) — great-circle math over points `{ lon =, lat = }` |
+| `ttymap.window`         | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`, added to the host's `ttymap.window`: the lib returns that table |
 | `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
 | `ttymap.pack`           | `.setup(list)` — [plugin manager](#plugin-manager-ttymappack) |
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
-| `ttymap.nominatim`      | `.url(query, view?)` (10 results, ranked toward `view`, a `camera()` table) / `.viewbox(view)` / `.reverse_url(lat, lon)` / `.parse(payload, query?)` (places whose name contains `query` first, unless one is named it exactly; second result: whether any hit has a name, in any language, containing `query`) — Nominatim geocoding client |
+| `ttymap.nominatim`      | `.url(query, view?)` (10 results, ranked toward `view`, a `camera()` table) / `.viewbox(view)` / `.reverse_url(lon, lat)` / `.parse(payload, query?)` (places whose name contains `query` first, unless one is named it exactly; second result: whether any hit has a name, in any language, containing `query`) — Nominatim geocoding client |
 | `ttymap.place_search`   | `.start(query, view?)` → a job whose `try_take()` gives the candidates `{ name, lon, lat }`, or nil and an error: Nominatim, and Photon too when no Nominatim hit has a name containing `query`, its hits so named first; among hits named alike, those inside the view's box nearest first unless a far one is much better known (`.near_first`). `plugin.search` and `goto` use it |
-| `ttymap.ctl`            | `.setup()` — the control socket's `camera`, `goto` and `say` methods; `runtime/init.lua` calls it |
+| `ttymap.ctl`            | `.setup()` — the control socket's `camera`, `goto` and `say` methods, added to the host's `ttymap.ctl`; `runtime/init.lua` calls it |
+| `ttymap.toast`          | `.setup(opts?)` — draws `notify` events; `runtime/init.lua` calls it |
 | `ttymap.caption`        | `.show(text, seconds?)` / `.clear()` — the caption box behind `ttymap ctl say` |
-
-`ttymap.animation.fly_to{ lon=, lat=, zoom=, heading=, pitch=, mode= }`
-is `ttymap.map:fly`: the host flies the camera there over
-`opts.duration` seconds; omitted fields keep their value, and an
-unknown field or a non-number is an error. On the way it
-zooms out and back in, the farther the higher (no higher than zoom 2),
-as Mapbox GL's `flyTo` does, so a long flight crosses continents at a
-low zoom while a short hop barely leaves its zoom. Without
-`opts.duration` the flight takes longer the farther it goes, from 0.5 s
-to 6 s.
-Heading (the short way round) glides too when the target gives it, and
-in 3D pitch. `turn=` instead turns by that many degrees clockwise, any
-amount (`turn = 360` is a full turn, `-90` a quarter turn left). A
-`mode` other than the current one switches at the start and eases
-on its own. Optional `on_done` / `on_cancel`
-callbacks run once it arrives / once it is cancelled (see
-[who drives the camera](#who-drives-the-camera)), after
-`ttymap.map:camera()` shows where it stopped.
 
 `ttymap.location` resolves "where is the user, in lon/lat" once
 via IP geoip and serves the answer to every plugin that asks.
@@ -977,11 +987,12 @@ sessions, TTL-bounded — default 24h), and an HTTP fetch against
 `require("ttymap.here").endpoint` (the canonical source, shared
 with the `here` plugin). Concurrent `loc.get` calls coalesce onto
 a single in-flight job; the cb fires sync on cache hit or once the
-shared response lands. A failed fetch (network error, non-2xx
-status, or a response without lat/lon) fires `cb(nil, nil, "error")`
+shared response lands, with `{ lon =, lat =, source = }` (`source` is
+`"memory"`, `"storage"` or `"network"`). A failed fetch (network error,
+non-2xx status, or a response without lat/lon) fires `cb(nil)`
 plus a `ttymap.notify` warning, and the next `loc.get` retries. `loc.refresh(cb)` skips the TTL
 and always re-fetches; `loc.cached()` is a sync read that returns
-`nil, nil` on miss / stale and never starts a fetch.
+`{ lon =, lat = }`, or nil on miss / stale, and never starts a fetch.
 
 ## User plugins
 
@@ -1062,19 +1073,21 @@ A repository mirrors the runtime layout and may hold several plugins:
 ```
 my-plugins/
   lua/plugin/hello.lua      loaded as require "plugin.hello"
-  lua/ttymap/hello.lua      optional: config the user can set
+  lua/hello/config.lua      optional: config the user can set
 ```
 
 `lua/plugin/<name>.lua` is the same file a user plugin would be: its top
-level calls `register_*`. Settings belong in a lib under `lua/ttymap/`,
-which the user's `config` function changes before the plugin loads:
+level calls `register_*`. Settings belong in a lib under `lua/<name>/`,
+which the user's `config` function changes before the plugin loads.
+`ttymap.*` is the core's: a plugin's lib there could be hidden by one the
+core adds later.
 
 ```lua
--- lua/ttymap/hello.lua
+-- lua/hello/config.lua
 return { greeting = "hello" }
 
 -- lua/plugin/hello.lua
-local settings = require "ttymap.hello"
+local settings = require "hello.config"
 
 ttymap.register_palette_command({
     label = "Say hello",
@@ -1088,10 +1101,10 @@ that are unlikely to collide. Tag releases, so users can pin them.
 ## Keys in the help
 
 The help lists the keys of the window that had focus when it opened
-(`ttymap.api.window.focused()`), then the bound plugin keys, then the map
+(`ttymap.window.focused()`), then the bound plugin keys, then the map
 keys (both from `ttymap.keymap.list()`). **The core names no
 plugin.**
 
 A window's keys live inline in the
-`ttymap.api.window.open(spec)` spec via
+`ttymap.window.open(spec)` spec via
 `keys = { {key, label}, ... }`.

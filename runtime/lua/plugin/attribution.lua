@@ -7,15 +7,15 @@
 -- nothing is painted. Data the frame draws besides the tiles (the 3D
 -- terrain) adds its credit from `map:credits()`.
 
-ttymap.api.frame.on_tick(function(map)
-    if not map:show_ui() then return end
+ttymap.on_tick(function(frame)
+    if not frame:show_ui() then return end
 
-    local text = ttymap.tile:attribution()
-    local credits = map:credits()
+    local text = ttymap.tile.attribution()
+    local credits = frame:credits()
     if credits then
         text = text and #text > 0 and (text .. " · " .. credits) or credits
     end
     if text and #text > 0 then
-        map:text_anchored("bottom-left", 0, text, "muted")
+        frame:text_anchored("bottom-left", 0, text, "muted")
     end
 end)

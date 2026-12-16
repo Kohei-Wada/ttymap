@@ -44,15 +44,15 @@ impl LuaPaletteProvider {
     /// constructed in an existing Lua VM (the *shared Lua state* — the VM
     /// that ran the script's top-level `register_*` calls and continues
     /// to run palette / keybind callbacks). Used by
-    /// `ttymap.api.palette.open(spec)` where the script builds the spec
+    /// `ttymap.palette.open(spec)` where the script builds the spec
     /// inline inside an activation callback rather than at top level.
     ///
     /// Host services (`ttymap.map`, `ttymap.api`, …) are already
     /// installed on `lua` by the prior [`crate::api::install`]
-    /// call that produced the shared Lua state. `ttymap.map:jump` inside
+    /// call that produced the shared Lua state. `ttymap.map.set_camera` inside
     /// this provider's `execute` callback hits the shared Lua state's
     /// shared `intent_tx` — drained centrally by [`crate::app::App`]
-    /// per frame and dispatched as `UserCommand::Map(MapAction::Jump)`.
+    /// per frame and dispatched as `UserCommand::Map(MapAction::SetCamera)`.
     /// `execute` returns purely structural [`PaletteAction`] variants
     /// (`Close`, future `Push` / `SwitchProvider`); map intents leave
     /// through the host channel, not the action return value.
@@ -169,11 +169,9 @@ impl PaletteProvider for LuaPaletteProvider {
     fn execute(&mut self, idx: usize, _ctx: &Context) -> PaletteAction {
         // Lua arrays are 1-indexed; PaletteProvider hands us a
         // 0-based index. Bridge here so the script reads naturally.
-        match self
-            .handle
-            .try_call::<_, mlua::Value>("execute", (idx + 1) as i64)
-        {
-            CallOutcome::Ok(ret) => self.action_from_lua(ret),
+        let read = |ret| self.action_from_lua("execute", ret);
+        match self.handle.try_call_then("execute", (idx + 1) as i64, read) {
+            CallOutcome::Ok(action) => action,
             // Missing handler or runtime error → close. Errors are
             // already logged inside `try_call`.
             CallOutcome::Missing | CallOutcome::Errored => PaletteAction::Close,
@@ -185,8 +183,9 @@ impl PaletteProvider for LuaPaletteProvider {
         // Lua plugin can react to non-confirm closes (clear a handle,
         // log, …). Missing callback is normal — most providers don't
         // need a hook — so it falls through to the default Close.
-        match self.handle.try_call::<_, mlua::Value>("cancel", ()) {
-            CallOutcome::Ok(ret) => self.action_from_lua(ret),
+        let read = |ret| self.action_from_lua("cancel", ret);
+        match self.handle.try_call_then("cancel", (), read) {
+            CallOutcome::Ok(action) => action,
             CallOutcome::Missing | CallOutcome::Errored => PaletteAction::Close,
         }
     }
@@ -219,46 +218,48 @@ impl LuaPaletteProvider {
     /// Translate a Lua-returned execute() / cancel() value into a
     /// [`PaletteAction`]. Recognised table shapes:
     ///
-    /// - `nil` / `{ close = true }` / unrecognised → `Close`
+    /// - `nil` / `{ close = true }` / anything but a table → `Close`
     /// - `{ switch = spec_table }` → `SwitchProvider` with a new
     ///   [`LuaPaletteProvider`] built from `spec_table` (same shape as
-    ///   the spec passed to `ttymap.api.palette.open`). Lets a Lua
+    ///   the spec passed to `ttymap.palette.open`). Lets a Lua
     ///   plugin do an in-place sub-mode transition (palette stays open,
     ///   prompt + filter + items swap) without close-then-open
-    ///   stacking. Invalid spec → warn + `Close`.
+    ///   stacking.
     ///
-    /// Map intents (`ttymap.map:jump` inside `execute`) take a
+    /// An unknown field, a `switch` that is no table and an invalid
+    /// spec are errors, reported as `method`'s.
+    ///
+    /// Map intents (`ttymap.map.set_camera` inside `execute`) take a
     /// different path: they push onto the shared Lua state's shared
     /// `intent_tx`, which the App drains centrally and dispatches.
     /// `Run([UserCommand::*])` therefore has no return-value form — Lua
     /// emits map intents through the host channel, not the action.
-    /// `Push` similarly is reachable today via `ttymap.api.window.open`
+    /// `Push` similarly is reachable today via `ttymap.window.open`
     /// inside the callback (1 frame of layout latency vs. an in-band
     /// return).
-    fn action_from_lua(&self, value: mlua::Value) -> PaletteAction {
+    fn action_from_lua(&self, method: &str, value: mlua::Value) -> mlua::Result<PaletteAction> {
         let mlua::Value::Table(t) = &value else {
-            return PaletteAction::Close;
+            return Ok(PaletteAction::Close);
         };
-        if let Ok(mlua::Value::Table(spec)) = t.get::<mlua::Value>("switch") {
-            return match LuaPaletteProvider::from_spec(
-                self.handle.lua().clone(),
-                spec,
-                self.handle.log_tag(),
-            ) {
-                Ok(provider) => {
-                    PaletteAction::SwitchProvider(Box::new(provider.charged(self.handle.charge())))
-                }
-                Err(e) => {
-                    log::warn!(
-                        "lua[{}]: palette execute returned invalid switch spec, closing: {}",
-                        self.handle.log_tag(),
-                        e
-                    );
-                    PaletteAction::Close
-                }
-            };
+        let what = format!("palette {method}");
+        crate::api::args::check_keys(t, &what, &["close", "switch"])?;
+        match t.get::<mlua::Value>("switch")? {
+            mlua::Value::Nil => Ok(PaletteAction::Close),
+            mlua::Value::Table(spec) => {
+                let provider = LuaPaletteProvider::from_spec(
+                    self.handle.lua().clone(),
+                    spec,
+                    self.handle.log_tag(),
+                )?;
+                Ok(PaletteAction::SwitchProvider(Box::new(
+                    provider.charged(self.handle.charge()),
+                )))
+            }
+            other => Err(mlua::Error::runtime(format!(
+                "{what}: switch must be a palette spec table, got {}",
+                other.type_name()
+            ))),
         }
-        PaletteAction::Close
     }
 }
 
@@ -278,7 +279,7 @@ mod tests {
 
     /// Build a shared Lua VM with the `ttymap` global installed and run
     /// `script` against it, expecting `script` to return the spec
-    /// table for `from_spec`. Mirrors how `ttymap.api.palette.open`
+    /// table for `from_spec`. Mirrors how `ttymap.palette.open`
     /// receives a spec from a Lua callback at runtime.
     fn build_provider(script: &str) -> LuaPaletteProvider {
         let lua = Lua::new();
@@ -441,10 +442,10 @@ mod tests {
     }
 
     #[test]
-    fn execute_switch_with_non_table_spec_falls_back_to_close() {
+    fn execute_switch_with_non_table_spec_is_an_error_and_closes() {
         // `switch` value must itself be a table (the new provider's
-        // spec). Anything else is malformed — falls through to Close
-        // rather than crashing the host.
+        // spec). Anything else is reported as the callback's error and
+        // closes rather than crashing the host.
         let mut p = build_provider(
             r#"
             return {

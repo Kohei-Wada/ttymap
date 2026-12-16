@@ -96,16 +96,16 @@ end
 -- is drawn whole, then each north run is redrawn from its start to the
 -- row's end in the needle's colour and what follows it back in the body
 -- colour.
-local function draw_row(map, rows_in, cells, north)
-    map:text_anchored("bottom-right", rows_in, table.concat(cells), "body")
+local function draw_row(frame, rows_in, cells, north)
+    frame:text_anchored("bottom-right", rows_in, table.concat(cells), "body")
     local c = 1
     while c <= W do
         if north[c] then
             local e = c
             while e < W and north[e + 1] do e = e + 1 end
-            map:text_anchored("bottom-right", rows_in, table.concat(cells, "", c), M.needle)
+            frame:text_anchored("bottom-right", rows_in, table.concat(cells, "", c), M.needle)
             if e < W then
-                map:text_anchored("bottom-right", rows_in, table.concat(cells, "", e + 1), "body")
+                frame:text_anchored("bottom-right", rows_in, table.concat(cells, "", e + 1), "body")
             end
             c = e + 1
         else
@@ -114,15 +114,15 @@ local function draw_row(map, rows_in, cells, north)
     end
 end
 
-ttymap.api.frame.on_tick(function(map)
-    if not map:show_ui() then return end
-    if map:area_height() < MIN_ROWS or map:area_width() < W then return end
+ttymap.on_tick(function(frame)
+    if not frame:show_ui() then return end
+    if frame:area_height() < MIN_ROWS or frame:area_width() < W then return end
 
-    local heading = map:camera().heading
+    local heading = frame:camera().heading
     local text, north = dial(heading)
-    map:text_anchored("bottom-right", ROW, label(heading), "muted")
+    frame:text_anchored("bottom-right", ROW, label(heading), "muted")
     for r = 1, H do
-        draw_row(map, ROW + H + 1 - r, text[r], north[r])
+        draw_row(frame, ROW + H + 1 - r, text[r], north[r])
     end
 end)
 

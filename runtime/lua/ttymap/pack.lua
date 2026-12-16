@@ -51,7 +51,7 @@ local function on_first_tick()
 end
 
 local function wait_for_first_tick()
-    subscription = subscription or ttymap.api.frame.on_tick(on_first_tick)
+    subscription = subscription or ttymap.on_tick(on_first_tick)
 end
 
 local function notify(msg, level)
@@ -59,8 +59,9 @@ local function notify(msg, level)
 end
 
 local function warn(msg, detail)
-    ttymap.log:warn("pack: " .. msg .. (detail and (": " .. detail) or ""))
-    notify(msg, "warn")
+    ttymap.log.warn("pack: " .. msg .. (detail and (": " .. detail) or ""))
+    local first = detail and detail:match("^[^\n]*")
+    notify(first and (msg .. ": " .. runner.clean(first)) or msg, "warn")
 end
 
 local function problem(text)

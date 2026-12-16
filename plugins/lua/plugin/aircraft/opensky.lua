@@ -90,7 +90,7 @@ function M.poll_auth()
         local body, err = auth.job:try_take()
         if body or err then
             auth.job = nil
-            local payload = body and ttymap.json:parse(body)
+            local payload = body and ttymap.json.parse(body)
             if payload and payload.access_token then
                 auth.token = payload.access_token
                 local ttl = tonumber(payload.expires_in) or 1800
@@ -113,7 +113,7 @@ function M.poll_auth()
     end
 
     if not auth.job and os.time() >= auth.expires_at then
-        auth.job = ttymap.http:fetch(TOKEN_URL, {
+        auth.job = ttymap.http.fetch(TOKEN_URL, {
             method = "POST",
             form   = {
                 grant_type    = "client_credentials",
@@ -132,7 +132,7 @@ function M.fetch_states(lon, lat)
     if configured() and auth.token then
         opts.headers = { Authorization = "Bearer " .. auth.token }
     end
-    return ttymap.http:fetch(M.url(lon, lat), opts)
+    return ttymap.http.fetch(M.url(lon, lat), opts)
 end
 
 -- Build the display list: cap to the nearest `ttymap.aircraft.max_count`

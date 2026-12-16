@@ -1,4 +1,4 @@
--- ttymap.notify — popup-style renderer for the host's "notify" bus
+-- ttymap.toast — popup-style renderer for the host's "notify" bus
 -- event. Lib (not plugin): infrastructure consumed by every plugin
 -- that calls `ttymap.notify(msg)`, and the knobs (TTL, ring cap,
 -- text width) belong on the caller's `setup({...})` rather than as
@@ -55,7 +55,7 @@ local MAX_SHOWN = 3
 --                                          map.
 function M.setup(opts)
     if started then
-        ttymap.log:warn("ttymap.notify: setup() called twice; ignoring second call")
+        ttymap.log.warn("ttymap.notify: setup() called twice; ignoring second call")
         return M
     end
     started = true
@@ -86,7 +86,7 @@ function M.setup(opts)
         end
     end)
 
-    ttymap.api.frame.on_tick(function(map)
+    ttymap.on_tick(function(frame)
         if #entries == 0 then return end
 
         -- Prune expired entries from the head.
@@ -103,14 +103,14 @@ function M.setup(opts)
         local front = { front = true }
         for i = #entries, 1, -1 do
             if #entries - i == MAX_SHOWN then
-                map:text_anchored("bottom-right", row, "+" .. i .. " more", "body", front)
+                frame:text_anchored("bottom-right", row, "+" .. i .. " more", "body", front)
                 break
             end
             local inner = " " .. entries[i].message .. " "
             local border = string.rep("─", (dwidth(inner)))
-            map:text_anchored("bottom-right", row + 2, "╭" .. border .. "╮", "body", front)
-            map:text_anchored("bottom-right", row + 1, "│" .. inner .. "│",  "body", front)
-            map:text_anchored("bottom-right", row,     "╰" .. border .. "╯", "body", front)
+            frame:text_anchored("bottom-right", row + 2, "╭" .. border .. "╮", "body", front)
+            frame:text_anchored("bottom-right", row + 1, "│" .. inner .. "│",  "body", front)
+            frame:text_anchored("bottom-right", row,     "╰" .. border .. "╯", "body", front)
             row = row + 4
         end
     end, { before_map = true })

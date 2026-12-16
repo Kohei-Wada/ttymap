@@ -359,13 +359,14 @@ mod tests {
         use ttymap_engine::map::MapAction;
         use ttymap_shared::UserCommand;
         use ttymap_tui::compositor::op::Op;
-        let (subsystem, ..) = build_with("ttymap.map:jump(134.5, 34.75)").expect("build");
+        let (subsystem, ..) =
+            build_with("ttymap.map.set_camera{ lon = 134.5, lat = 34.75 }").expect("build");
         let ops = subsystem.handle.drain_ops();
         assert!(
             matches!(
-                ops[..],
-                [Op::Command(UserCommand::Map(MapAction::Jump(to)))]
-                    if to.lon == 134.5 && to.lat == 34.75
+                &ops[..],
+                [Op::Command(UserCommand::Map(MapAction::SetCamera(c)))]
+                    if c.lon == Some(134.5) && c.lat == Some(34.75)
             ),
             "{ops:?}"
         );
@@ -714,7 +715,7 @@ mod tests {
             Config::default(),
             Some(
                 r#"
-                ttymap.api.frame.on_tick(function(map)
+                ttymap.on_tick(function(map)
                     -- Below the bundled chrome's top-right rows.
                     for i, row in ipairs(ttymap.keymap.list()) do
                         map:text_anchored("top-left", 12 + i, row.id .. "=" .. table.concat(row.keys, ",")
@@ -748,14 +749,14 @@ mod tests {
 
     #[test]
     fn on_tick_subscriptions_land_in_the_tick_registry() {
-        // Each `ttymap.api.frame.on_tick(fn)` call subscribes
+        // Each `ttymap.on_tick(fn)` call subscribes
         // directly against the per-frame `TickRegistry` (not the
         // typed-event bus — the tick payload is a borrowed
         // `MapApi`, see `lua/tick.rs`).
         let (_lua, _registry, _bus, ticks) = run_in_fresh_vm(
             r#"
-            ttymap.api.frame.on_tick(function(_map) end)
-            ttymap.api.frame.on_tick(function(_map) end)
+            ttymap.on_tick(function(_map) end)
+            ttymap.on_tick(function(_map) end)
             "#,
         );
         assert_eq!(ticks.len(), 2);
@@ -772,7 +773,7 @@ mod tests {
             &layer,
             "demo.lua",
             r#"
-            ttymap.api.frame.on_tick(function(_map) end)
+            ttymap.on_tick(function(_map) end)
             ttymap.register_palette_command({ id = "demo", label = "Toggle demo", key = "d", invoke = function() return true end })
             "#,
         );
@@ -990,11 +991,11 @@ mod tests {
         let (lua, ..) = run_in_fresh_vm(
             r#"
             ttymap.version = "9.9"
-            ttymap.api.window.open = function(spec)
+            ttymap.window.open = function(spec)
                 spec_render = spec.render
                 return { close = function() end }
             end
-            ttymap.api.window.focused = function() return focused end
+            ttymap.window.focused = function() return focused end
             ttymap.register_palette_command = function(spec) toggle = spec.invoke end
             ttymap.keymap.list = function()
                 return {
@@ -1100,7 +1101,7 @@ mod tests {
             .collect()
     }
 
-    const NOTIFY: &str = r#"require("ttymap.notify").setup()"#;
+    const NOTIFY: &str = r#"require("ttymap.toast").setup()"#;
 
     #[test]
     fn notification_borders_line_up() {
@@ -1118,7 +1119,7 @@ mod tests {
     #[test]
     fn long_notification_is_cut_between_characters() {
         let rows = notified(
-            r#"require("ttymap.notify").setup({ max_text_width = 10 })"#,
+            r#"require("ttymap.toast").setup({ max_text_width = 10 })"#,
             &["書写山円教寺"],
         );
         assert!(rows[7].contains("│ 書写山... │"), "{:?}", rows[7]);

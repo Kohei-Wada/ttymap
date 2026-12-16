@@ -57,7 +57,7 @@ end
 -- git(args) -> stdout | nil, detail, no_git. Yields until git is done.
 local function git(args)
     local argv = table.move(args, 1, #args, 2, { "git" })
-    local job = ttymap.process:spawn(argv, { env = git_env() })
+    local job = ttymap.process.spawn(argv, { env = git_env() })
     local deadline = os.time() + TIME_LIMIT_S
     while true do
         local result, err = job:try_take()
@@ -139,7 +139,7 @@ local function operate(kind, packages, hooks, locked)
         local msg = p.name .. ": " .. what
         detail = M.clean(detail or "")
         set_failed(p, detail == "" and what or (what .. ": " .. detail))
-        ttymap.log:warn("pack: " .. msg .. ": " .. detail)
+        ttymap.log.warn("pack: " .. msg .. ": " .. detail)
         hooks.notify(msg, "warn")
     end
 
@@ -201,7 +201,7 @@ local function with_lockfile(packages, hooks, locked)
         if locked[name] == nil then
             local content, err = lock.read(lock.path(p))
             if not content then
-                ttymap.log:warn("pack: cannot read " .. name .. ": " .. tostring(err))
+                ttymap.log.warn("pack: cannot read " .. name .. ": " .. tostring(err))
                 hooks.notify("pack: cannot read " .. name, "warn")
             end
             locked[name] = content or false
@@ -236,10 +236,10 @@ function M.start(kind, packages, hooks, locked)
     for _, p in ipairs(usable) do p.state, p.message = "waiting", nil end
     local co = coroutine.create(operate)
     local subscription
-    subscription = ttymap.api.frame.on_tick(function()
+    subscription = ttymap.on_tick(function()
         local ok, err = coroutine.resume(co, kind, usable, hooks, locked)
         if not ok then
-            ttymap.log:error("pack: " .. tostring(err))
+            ttymap.log.error("pack: " .. tostring(err))
             hooks.notify("pack: internal error", "error")
             for _, p in ipairs(usable) do
                 if p.state == "waiting" or p.state == "working" then

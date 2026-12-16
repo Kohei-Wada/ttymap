@@ -1,7 +1,7 @@
 -- export — palette action that snapshots the current frame to disk.
 --
 -- The host hands over the rendered ANSI bytes via
--- `ttymap.api.frame.to_ansi()`; everything below — path choice,
+-- `ttymap.frame.to_ansi()`; everything below — path choice,
 -- success / failure notification — is plugin-side policy. Nothing
 -- file-related lives in Rust; this script is the canonical example
 -- of the "Rust hands the bytes, Lua decides what to do with them"
@@ -19,7 +19,7 @@ end
 ttymap.register_palette_command({
     label = "Export frame as ANSI",
     invoke = function()
-        local ansi = ttymap.api.frame.to_ansi()
+        local ansi = ttymap.frame.to_ansi()
         if not ansi then
             ttymap.notify("export: no frame to write yet", { level = "warn" })
             return

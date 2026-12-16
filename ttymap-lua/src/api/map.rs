@@ -22,8 +22,8 @@
 //!   `MapApi` ref.
 //!
 //! Both `camera()`s return the same table shape,
-//! `{lon, lat, zoom, heading, pitch, mode}`: `ttymap.map:camera()` is
-//! the latest camera, the per-frame `map:camera()` the one the frame
+//! `{lon, lat, zoom, heading, pitch, mode}`: `ttymap.map.camera()` is
+//! the latest camera, the per-frame `frame:camera()` the one the frame
 //! on screen was drawn from. Pitch counts from straight down (0) toward
 //! the horizon, as web maps do; the engine's own convention is
 //! converted here.
@@ -33,6 +33,7 @@
 //! `"accent_alt"` | `"muted"` | `"road"`, or any `ttymap.opt.colors` name)
 //! or a direct xterm-256 integer index (0..=255).
 
+use super::ns::Methods;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -52,7 +53,7 @@ use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::camera::engine_pitch;
 use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
 use ttymap_engine::map::render::overlay::UserMark;
-use ttymap_engine::map::{CameraChange, Ended, FlyTo, MapAction, View3d};
+use ttymap_engine::map::{Alt, CameraChange, Ended, FlyTo, MapAction, View3d};
 use ttymap_engine::theme::{Color, Indexed};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
@@ -140,6 +141,7 @@ fn camera_change(
 ) -> mlua::Result<(CameraChange, Option<f64>)> {
     let mut change = CameraChange::default();
     let mut turn = None;
+    let mut sea = false;
     for pair in t.pairs::<String, mlua::Value>() {
         let (key, value) = pair?;
         let number = || -> mlua::Result<f64> {
@@ -171,8 +173,22 @@ fn camera_change(
             "alt" if !takes_turn => {
                 change.alt = Some(match &value {
                     mlua::Value::Boolean(false) => None,
-                    _ => Some(number()?),
+                    _ => Some(Alt {
+                        m: number()?,
+                        sea: false,
+                    }),
                 })
+            }
+            "sea" if !takes_turn => {
+                sea = match value {
+                    mlua::Value::Boolean(b) => b,
+                    other => {
+                        return Err(mlua::Error::runtime(format!(
+                            "{method}: sea must be a boolean, got {}",
+                            other.type_name()
+                        )));
+                    }
+                }
             }
             "distance" if !takes_turn => {
                 let m = number()?;
@@ -198,10 +214,20 @@ fn camera_change(
                 let more = if takes_turn {
                     ", turn"
                 } else {
-                    ", alt, distance"
+                    ", alt, sea, distance"
                 };
                 return Err(mlua::Error::runtime(format!(
                     "{method}: unknown field {key:?} (lon, lat, zoom, heading, pitch, mode{more})"
+                )));
+            }
+        }
+    }
+    if sea {
+        match &mut change.alt {
+            Some(Some(alt)) => alt.sea = true,
+            _ => {
+                return Err(mlua::Error::runtime(format!(
+                    "{method}: sea goes with a number alt"
                 )));
             }
         }
@@ -281,7 +307,7 @@ fn callback(lua: &Lua, opts: Option<&Table>, name: &str) -> mlua::Result<Option<
         .transpose()
 }
 
-/// A `ttymap.map:follow()` handle.
+/// A `ttymap.map.follow()` handle.
 struct Follower {
     id: u64,
     live: Rc<Cell<bool>>,
@@ -323,21 +349,9 @@ impl UserData for Follower {
     }
 }
 
-impl UserData for HostMap {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        // `ttymap.map:jump(lon, lat)` — request the map recentre on
-        // the given coordinate. Enqueues `UserCommand::Map(Jump)` onto
-        // the shared op buffer so the host treats it identically to a
-        // keymap-driven jump.
-        methods.add_method("jump", |_, this, (lon, lat): (f64, f64)| {
-            let at = args::point("jump", lon, lat)?;
-            this.ops
-                .borrow_mut()
-                .push(Op::Command(UserCommand::Map(MapAction::Jump(at))));
-            Ok(())
-        });
-
-        // `ttymap.map:camera()` -> `{lon, lat, zoom, heading, pitch, mode}`
+impl HostMap {
+    pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
+        // `ttymap.map.camera()` -> `{lon, lat, zoom, heading, pitch, mode}`
         // — the latest camera, refreshed by the host on every redraw
         // request. `mode` turns "2d" as soon as 3D starts easing out,
         // while heading and pitch still follow the easing.
@@ -347,7 +361,7 @@ impl UserData for HostMap {
             camera_table(lua, vp.center, vp.zoom, vp.heading, vp.view3d, m.mode_3d)
         });
 
-        // `ttymap.map:set_camera{lon=, lat=, zoom=, heading=, pitch=, mode=}`
+        // `ttymap.map.set_camera{lon=, lat=, zoom=, heading=, pitch=, mode=}`
         // — change any part of the camera in one dispatch; omitted
         // fields keep their value. Applied at once, except that a
         // `mode` change eases in or out of 3D like the 3 key. Heading
@@ -360,7 +374,7 @@ impl UserData for HostMap {
             Ok(())
         });
 
-        // `ttymap.map:fly(target, { duration=, on_done=, on_cancel= })`
+        // `ttymap.map.fly(target, { duration=, on_done=, on_cancel= })`
         // — fly to `target`, shaped like `set_camera`'s table plus
         // `turn` (degrees clockwise, any amount), along a path that
         // zooms out on the way. See `MapState::process_action` for what
@@ -397,7 +411,7 @@ impl UserData for HostMap {
             },
         );
 
-        // `ttymap.map:follow({ on_cancel=, release= }) -> follower` — a
+        // `ttymap.map.follow({ on_cancel=, release= }) -> follower` — a
         // handle that takes the camera at once, and whose `:set{}` moves
         // it at once and holds the axes it set, until the user or anyone
         // else moves one of them, or a flight or another follower takes
@@ -435,7 +449,7 @@ impl UserData for HostMap {
             })
         });
 
-        // `ttymap.map:add_model{ segments =, lon =, lat =, ... }` -> handle
+        // `ttymap.map.add_model{ segments =, lon =, lat =, ... }` -> handle
         // — a wireframe the 3D view draws in every frame until
         // `handle:remove()`; `handle:set{...}` moves it.
         methods.add_method("add_model", |lua, this, t: Table| {
@@ -466,7 +480,7 @@ impl UserData for HostMap {
             })
         });
 
-        // `ttymap.map:add_marks{ { lon =, lat =, glyph =, label = }, ... }`
+        // `ttymap.map.add_marks{ { lon =, lat =, glyph =, label = }, ... }`
         // -> handle — points and labels drawn in every frame, flat or
         // 3D, until `handle:remove()`; `handle:set{...}` replaces them.
         methods.add_method("add_marks", |lua, this, t: Table| {
@@ -480,7 +494,7 @@ impl UserData for HostMap {
             })
         });
 
-        // `ttymap.map:set_labels_visible(b)` — show / hide every
+        // `ttymap.map.set_labels_visible(b)` — show / hide every
         // tile-rendered text label (place names, road names …).
         // Geometry features (roads, water, fills) keep rendering.
         // Used by `geo_quiz` hard mode to suppress city-name hints;
@@ -495,7 +509,7 @@ impl UserData for HostMap {
             Ok(())
         });
 
-        // `ttymap.map:set_layer_visible(name, b)` — show / hide
+        // `ttymap.map.set_layer_visible(name, b)` — show / hide
         // every feature whose MVT `source_layer` matches `name`
         // (e.g. "water", "road", "building"). Skipped at the
         // outermost per-tile loop on the render thread, so hidden
@@ -519,7 +533,7 @@ impl UserData for HostMap {
     }
 }
 
-// ── models (`ttymap.map:add_model`) ──────────────────────────────────
+// ── models (`ttymap.map.add_model`) ──────────────────────────────────
 
 const POSE_FIELDS: &str = "lon, lat, alt, sea, heading, pitch, roll";
 
@@ -669,8 +683,7 @@ fn object_color(
             if crate::map_api::named_color(dark, &name).is_some() {
                 Ok(ObjectColor::Name(name.as_ref().into()))
             } else {
-                crate::bridge::card_parse::warn_unknown_color(&name);
-                Ok(ObjectColor::Name("accent".into()))
+                Err(crate::bridge::card_parse::unknown_color(what, &name))
             }
         }
         other => Err(mlua::Error::runtime(format!(
@@ -680,7 +693,7 @@ fn object_color(
     }
 }
 
-// ── marks (`ttymap.map:add_marks`) ───────────────────────────────────
+// ── marks (`ttymap.map.add_marks`) ───────────────────────────────────
 
 /// `{ { lon =, lat =, glyph =, label =, color =, alt = }, ... }`: a mark
 /// for each glyph, then each label beside it, colors left 0 and given
@@ -772,7 +785,7 @@ fn new_marks(what: &str, t: &Table) -> mlua::Result<(Arc<[UserMark]>, Vec<Object
     Ok((marks.into(), colors))
 }
 
-/// What `ttymap.map:add_marks` returns.
+/// What `ttymap.map.add_marks` returns.
 struct MarksHandle {
     id: u32,
     objects: Rc<RefCell<Objects>>,
@@ -802,7 +815,7 @@ impl UserData for MarksHandle {
     }
 }
 
-/// What `ttymap.map:add_model` returns.
+/// What `ttymap.map.add_model` returns.
 struct ModelHandle {
     id: u32,
     objects: Rc<RefCell<Objects>>,
@@ -1067,36 +1080,37 @@ fn anchor_from_str(what: &str, s: &mlua::String) -> mlua::Result<Anchor> {
 /// - **String keyword** → any style keyword window lines accept
 ///   (`"body"`, `"accent"`, `"accent_alt"`, `"highlight"`, `"link"`, …),
 ///   or any `ttymap.opt.colors` name (`"water"`, `"label_city"`, …),
-///   resolved through the active palette. Unknown keywords fall back to
-///   accent and log a warning once.
+///   resolved through the active palette. An unknown one is an error.
 /// - **Integer** → used as a raw xterm-256 palette index (0..=255).
 ///   Out-of-range values are clamped (negative → 0, >255 → 255).
 ///
 /// Anything else (table, function, …) falls back to accent.
-fn resolve_color_arg(p: &MapApi<'_>, arg: Option<&mlua::Value>) -> Color {
+fn resolve_color_arg(what: &str, p: &MapApi<'_>, arg: Option<&mlua::Value>) -> mlua::Result<Color> {
     match arg {
-        Some(mlua::Value::Integer(n)) => Indexed((*n).clamp(0, 255) as u8),
-        Some(mlua::Value::String(s)) => resolve_keyword(p, s),
-        _ => p.accent_color(),
+        Some(mlua::Value::Integer(n)) => Ok(Indexed((*n).clamp(0, 255) as u8)),
+        Some(mlua::Value::String(s)) => resolve_keyword(what, p, s),
+        _ => Ok(p.accent_color()),
     }
 }
 
-/// A style keyword, else a `ttymap.opt.colors` name, else accent.
-fn resolve_keyword(p: &MapApi<'_>, keyword: &mlua::String) -> Color {
-    let Ok(name) = keyword.to_str() else {
-        return p.accent_color();
-    };
-    p.named_color(&name).unwrap_or_else(|| {
-        crate::bridge::card_parse::warn_unknown_color(&name);
-        p.accent_color()
-    })
+/// A style keyword, else a `ttymap.opt.colors` name.
+fn resolve_keyword(what: &str, p: &MapApi<'_>, keyword: &mlua::String) -> mlua::Result<Color> {
+    let name = keyword.to_str()?;
+    p.named_color(&name)
+        .ok_or_else(|| crate::bridge::card_parse::unknown_color(what, &name))
 }
 
 /// Thin wrapper around [`resolve_color_arg`] that returns a ratatui
 /// color for use by buffer-side primitives (`point`, `label`) that take
-/// one directly.
-fn resolve_color_value(p: &MapApi<'_>, arg: Option<&mlua::Value>) -> ratatui::style::Color {
-    ttymap_tui::theme::ui::color(resolve_color_arg(p, arg))
+/// one.
+fn resolve_color_value(
+    what: &str,
+    p: &MapApi<'_>,
+    arg: Option<&mlua::Value>,
+) -> mlua::Result<ratatui::style::Color> {
+    Ok(ttymap_tui::theme::ui::color(resolve_color_arg(
+        what, p, arg,
+    )?))
 }
 
 // First param is the receiver from Lua's `map:point(...)` colon
@@ -1119,7 +1133,7 @@ fn point(
     let glyph_char = glyph_str.chars().next().unwrap_or(' ');
     let alt = opts_alt("point", opts.as_ref())?.unwrap_or(0.0);
     let mut p = cell.borrow_mut();
-    let color = resolve_color_value(&p, color_arg.as_ref());
+    let color = resolve_color_value("point", &p, color_arg.as_ref())?;
     p.point(at, alt, glyph_char, color);
     Ok(())
 }
@@ -1161,7 +1175,7 @@ fn text_anchored(
     };
     let text_str = text.to_str()?;
     let mut p = cell.borrow_mut();
-    let color = resolve_color_value(&p, color_arg.as_ref());
+    let color = resolve_color_value("text_anchored", &p, color_arg.as_ref())?;
     if front {
         p.text_anchored_front(anchor, rows_in, &text_str, color);
     } else {
@@ -1188,7 +1202,7 @@ fn label(
     let text_str = text.to_str()?;
     let alt = opts_alt("label", opts.as_ref())?.unwrap_or(0.0);
     let mut p = cell.borrow_mut();
-    let color = resolve_color_value(&p, color_arg.as_ref());
+    let color = resolve_color_value("label", &p, color_arg.as_ref())?;
     p.label(at, alt, &text_str, color);
     Ok(())
 }
@@ -1214,7 +1228,7 @@ fn text_at(
         None => false,
     };
     let mut p = cell.borrow_mut();
-    let color = resolve_color_value(&p, color_arg.as_ref());
+    let color = resolve_color_value("text_at", &p, color_arg.as_ref())?;
     p.text_at_cell(col, row, &text_str, color, reverse);
     Ok(())
 }
@@ -1253,7 +1267,7 @@ fn polyline(
         Vec::new()
     };
     let mut p = cell.borrow_mut();
-    let color = resolve_color_arg(&p, color_arg.as_ref());
+    let color = resolve_color_arg("polyline", &p, color_arg.as_ref())?;
     p.push_polyline_overlay(coords, alts, color);
     Ok(())
 }
@@ -1299,7 +1313,7 @@ fn arc(
         Vec::new()
     };
     let mut p = cell.borrow_mut();
-    let color = resolve_color_arg(&p, color_arg.as_ref());
+    let color = resolve_color_arg("arc", &p, color_arg.as_ref())?;
     p.push_polyline_overlay(coords, alts, color);
     Ok(())
 }
@@ -1806,21 +1820,22 @@ mod tests {
     /// Unknown colour keyword falls back to "accent" — same behaviour
     /// as `resolve_color` for `point`/`label`.
     #[test]
-    fn polyline_unknown_color_falls_back_to_accent() {
+    fn polyline_unknown_color_is_an_error() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let accent_idx = DARK.accent;
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
-            lua.load(r#"map:polyline({{0,0},{1,1}}, "zzzz")"#).exec()
-        })
-        .expect("scope");
-        assert_eq!(sink.lines.len(), 1);
-        assert_eq!(sink.lines[0].color, accent_idx);
+        let err = lua
+            .scope(|scope| {
+                let map_table = make_map_table(&lua, scope, &cell)?;
+                lua.globals().set("map", map_table)?;
+                lua.load(r#"map:polyline({{0,0},{1,1}}, "zzzz")"#).exec()
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(r#"polyline: unknown color "zzzz""#), "{err}");
+        assert!(sink.lines.is_empty());
     }
 
     #[test]

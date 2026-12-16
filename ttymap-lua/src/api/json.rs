@@ -1,12 +1,12 @@
 //! `ttymap.json` — JSON parsing surface for Lua plugins.
 //!
 //! Two methods on a single userdata:
-//! - `ttymap.json:parse(s) -> value | nil, err` — JSON text → Lua
+//! - `ttymap.json.parse(s) -> value | nil, err` — JSON text → Lua
 //!   value. Objects become string-keyed tables, arrays become 1-indexed
 //!   tables, `null` becomes `nil`. Invalid JSON returns `nil` and
 //!   `"json: <why>"` rather than raising, so a flaky upstream doesn't
 //!   take a plugin down.
-//! - `ttymap.json:stringify(value) -> string` — Lua value → JSON
+//! - `ttymap.json.stringify(value) -> string` — Lua value → JSON
 //!   text. Type-strict: function / userdata / thread are rejected
 //!   with an error so a silent drop can't corrupt persisted state.
 //!   Mixed-key tables (integer + string keys) are rejected for the
@@ -20,12 +20,12 @@
 //! type for the supported value set (nil / boolean / integer /
 //! number / string / array table / object table).
 
-use mlua::UserData;
+use super::ns::Methods;
 
 pub struct HostJson;
 
-impl UserData for HostJson {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+impl HostJson {
+    pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
         methods.add_method(
             "parse",
             |lua, _this, source: String| match serde_json::from_str::<serde_json::Value>(&source) {
@@ -47,7 +47,7 @@ impl UserData for HostJson {
 /// `Integer` when they fit and `Number` otherwise.
 ///
 /// `pub(crate)` so `ttymap.storage` (reading a JSON-on-disk value back
-/// into Lua) and `ttymap.api.ctl` (a request's params) reuse it.
+/// into Lua) and `ttymap.ctl` (a request's params) reuse it.
 pub(crate) fn json_to_lua(lua: &mlua::Lua, value: &serde_json::Value) -> mlua::Result<mlua::Value> {
     match value {
         serde_json::Value::Null => Ok(mlua::Value::Nil),
@@ -85,7 +85,7 @@ pub(crate) fn json_to_lua(lua: &mlua::Lua, value: &serde_json::Value) -> mlua::R
 
 /// [`json_to_lua`] that can stop and resume, so a large document
 /// already parsed off the frame is turned into Lua tables a slice at a
-/// time instead of in one long frame (`ttymap.http:fetch` with
+/// time instead of in one long frame (`ttymap.http.fetch` with
 /// `json = true`).
 pub(crate) struct LuaDecoder {
     root: Option<serde_json::Value>,
@@ -235,11 +235,11 @@ fn to_json(value: &mlua::Value, depth: usize) -> mlua::Result<serde_json::Value>
         }
         mlua::Value::String(s) => Ok(serde_json::Value::String(s.to_str()?.to_owned())),
         mlua::Value::Table(t) if depth >= MAX_DEPTH => Err(mlua::Error::external(format!(
-            "ttymap.json:stringify: table nested deeper than {MAX_DEPTH} (a cycle?)"
+            "ttymap.json.stringify: table nested deeper than {MAX_DEPTH} (a cycle?)"
         ))),
         mlua::Value::Table(t) => table_to_json(t, depth + 1),
         other => Err(mlua::Error::external(format!(
-            "ttymap.json:stringify: unsupported value type {}",
+            "ttymap.json.stringify: unsupported value type {}",
             other.type_name()
         ))),
     }
@@ -268,12 +268,12 @@ fn table_to_json(table: &mlua::Table, depth: usize) -> mlua::Result<serde_json::
             mlua::Value::String(_) => has_string_key = true,
             mlua::Value::Integer(_) | mlua::Value::Number(_) => {
                 return Err(mlua::Error::external(
-                    "ttymap.json:stringify: table has non-positive numeric key",
+                    "ttymap.json.stringify: table has non-positive numeric key",
                 ));
             }
             other => {
                 return Err(mlua::Error::external(format!(
-                    "ttymap.json:stringify: table has unsupported key type {}",
+                    "ttymap.json.stringify: table has unsupported key type {}",
                     other.type_name()
                 )));
             }
@@ -312,7 +312,7 @@ fn table_to_json(table: &mlua::Table, depth: usize) -> mlua::Result<serde_json::
     }
 
     Err(mlua::Error::external(
-        "ttymap.json:stringify: table mixes integer and string keys (cannot encode as JSON)",
+        "ttymap.json.stringify: table mixes integer and string keys (cannot encode as JSON)",
     ))
 }
 
@@ -323,7 +323,11 @@ mod tests {
     fn host() -> mlua::Lua {
         let lua = mlua::Lua::new();
         lua.globals()
-            .set("json", lua.create_userdata(HostJson).unwrap())
+            .set(
+                "json",
+                crate::api::ns::Namespace::build(&lua, "json", HostJson, HostJson::add_methods)
+                    .unwrap(),
+            )
             .unwrap();
         lua
     }
@@ -344,7 +348,7 @@ mod tests {
         ];
         for (input, want) in cases {
             let got: String = lua
-                .load(format!("return json:stringify({input})"))
+                .load(format!("return json.stringify({input})"))
                 .eval()
                 .unwrap_or_else(|e| panic!("stringify({input}): {e}"));
             assert_eq!(got, want, "stringify({input})");
@@ -354,7 +358,7 @@ mod tests {
     #[test]
     fn stringify_array_table() {
         let lua = host();
-        let got: String = lua.load("return json:stringify({1, 2, 3})").eval().unwrap();
+        let got: String = lua.load("return json.stringify({1, 2, 3})").eval().unwrap();
         assert_eq!(got, "[1,2,3]");
     }
 
@@ -364,7 +368,7 @@ mod tests {
         // Order is not guaranteed across runs, so parse round-trip
         // and assert key set instead of literal string match.
         let got: String = lua
-            .load(r#"return json:stringify({name = "Tokyo", lon = 139.7, lat = 35.6})"#)
+            .load(r#"return json.stringify({name = "Tokyo", lon = 139.7, lat = 35.6})"#)
             .eval()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&got).unwrap();
@@ -378,7 +382,7 @@ mod tests {
     fn stringify_nested() {
         let lua = host();
         let got: String = lua
-            .load(r#"return json:stringify({{name = "A", lon = 1}, {name = "B", lon = 2}})"#)
+            .load(r#"return json.stringify({{name = "A", lon = 1}, {name = "B", lon = 2}})"#)
             .eval()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&got).unwrap();
@@ -393,7 +397,7 @@ mod tests {
         // Lua's overwhelming convention for `{}` is "empty object".
         // Document the choice via test.
         let lua = host();
-        let got: String = lua.load("return json:stringify({})").eval().unwrap();
+        let got: String = lua.load("return json.stringify({})").eval().unwrap();
         assert_eq!(got, "{}");
     }
 
@@ -401,7 +405,7 @@ mod tests {
     fn stringify_mixed_key_table_errors() {
         let lua = host();
         let err = lua
-            .load("return json:stringify({1, 2, name = 'oops'})")
+            .load("return json.stringify({1, 2, name = 'oops'})")
             .eval::<String>()
             .unwrap_err();
         let msg = err.to_string();
@@ -415,7 +419,7 @@ mod tests {
     fn stringify_unsupported_function_errors() {
         let lua = host();
         let err = lua
-            .load("return json:stringify(function() end)")
+            .load("return json.stringify(function() end)")
             .eval::<String>()
             .unwrap_err();
         let msg = err.to_string();
@@ -428,9 +432,9 @@ mod tests {
     #[test]
     fn stringify_nan_and_infinity_become_null() {
         let lua = host();
-        let nan: String = lua.load("return json:stringify(0/0)").eval().unwrap();
-        let inf: String = lua.load("return json:stringify(1/0)").eval().unwrap();
-        let neg_inf: String = lua.load("return json:stringify(-1/0)").eval().unwrap();
+        let nan: String = lua.load("return json.stringify(0/0)").eval().unwrap();
+        let inf: String = lua.load("return json.stringify(1/0)").eval().unwrap();
+        let neg_inf: String = lua.load("return json.stringify(-1/0)").eval().unwrap();
         assert_eq!(nan, "null");
         assert_eq!(inf, "null");
         assert_eq!(neg_inf, "null");
@@ -442,7 +446,7 @@ mod tests {
         // rather than silently fill with null.
         let lua = host();
         let err = lua
-            .load("return json:stringify({[1]=1, [3]=3})")
+            .load("return json.stringify({[1]=1, [3]=3})")
             .eval::<String>()
             .unwrap_err();
         let msg = err.to_string();
@@ -456,7 +460,7 @@ mod tests {
     fn stringify_a_cycle_errors() {
         let lua = host();
         let err = lua
-            .load("local t = {} t.a = t return json:stringify(t)")
+            .load("local t = {} t.a = t return json.stringify(t)")
             .eval::<String>()
             .unwrap_err();
         let msg = err.to_string();
@@ -478,8 +482,8 @@ mod tests {
                 visited = true,
                 tags = { "tower", "landmark" },
             }
-            local s = json:stringify(input)
-            local out = json:parse(s)
+            local s = json.stringify(input)
+            local out = json.parse(s)
             assert(out.name == input.name, "name")
             assert(out.lon == input.lon, "lon")
             assert(out.lat == input.lat, "lat")

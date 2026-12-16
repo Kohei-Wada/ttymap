@@ -54,23 +54,21 @@ pub enum MapAction {
         anchor_dy: f64,
         dir: i8,
     },
-    /// Re-centre the map on a specific location. Produced by search,
-    /// the here-plugin, and `ttymap.map:jump` from any Lua plugin — anything
-    /// that yields a `LonLat` and wants to move the view there.
+    /// Re-centre the map on a specific location.
     Jump(LonLat),
     /// Set any part of the camera in one dispatch, so no frame shows
-    /// it half-applied. Produced by `ttymap.map:set_camera{}` from Lua.
+    /// it half-applied. Produced by `ttymap.map.set_camera{}` from Lua.
     SetCamera(CameraChange),
     /// Fly the camera to a target over time; `id` names the flight in
     /// what [`super::MapState::take_ended`] reports. Produced by
-    /// `ttymap.map:fly_to`.
+    /// `ttymap.map.fly`.
     Fly {
         id: u64,
         to: FlyTo,
     },
     /// Set the camera at once as follower `id`, which holds the camera
     /// until something else moves an axis it set. Produced by a
-    /// `ttymap.map:follow()` handle's `set`.
+    /// `ttymap.map.follow()` handle's `set`.
     Follow {
         id: u64,
         change: CameraChange,
@@ -95,9 +93,9 @@ pub struct CameraChange {
     pub pitch: Option<f64>,
     /// `Some(true)` enters 3D, `Some(false)` leaves it; both ease.
     pub view3d: Option<bool>,
-    /// Metres above the sea of the point the 3D camera circles;
-    /// `Some(None)` goes back to the ground at the center. 3D only.
-    pub alt: Option<Option<f64>>,
+    /// How high the point the 3D camera circles stands; `Some(None)`
+    /// goes back to the ground at the center. 3D only.
+    pub alt: Option<Option<super::camera::Alt>>,
     /// Metres from the 3D camera to the point it circles: sets the zoom,
     /// past the map's zoom range up to [`super::camera::MAX_DISTANCE_ZOOM`]. 3D only.
     pub distance: Option<f64>,

@@ -233,7 +233,7 @@ fn install_register_keybind(
 /// `ttymap.on_event(name, fn) -> EventHandle` — generic pub/sub
 /// subscription against the [`EventBus`]. `name` must be one of
 /// [`Event::NAMES`]; anything else (a typo, or `"tick"`, which is
-/// `ttymap.api.frame.on_tick`) is an error. The Lua callback is
+/// `ttymap.on_tick`) is an error. The Lua callback is
 /// wrapped in a Rust closure that captures the `mlua::Lua` +
 /// `RegistryKey` and converts the [`Event`] payload to the typed Lua
 /// arg the plugin expects (today: `notify` → `{ message, level }`).
@@ -254,7 +254,7 @@ fn install_on_event(
                   -> mlua::Result<EventHandle> {
                 let Some(&interned) = Event::NAMES.iter().find(|n| **n == event_name) else {
                     let hint = if event_name == "tick" {
-                        "; per-frame callbacks use ttymap.api.frame.on_tick"
+                        "; per-frame callbacks use ttymap.on_tick"
                     } else {
                         ""
                     };

@@ -29,7 +29,7 @@ const HARNESS: &str = r#"
         return register(spec)
     end
 
-    ttymap.api.frame.on_tick = function(callback)
+    ttymap.on_tick = function(callback)
         local entry = { run = callback }
         callbacks[#callbacks + 1] = entry
         local handle = {}
@@ -44,9 +44,9 @@ const HARNESS: &str = r#"
     local process = ttymap.process
     spawns = {}
     ttymap.process = {
-        spawn = function(_, argv, opts)
+        spawn = function(argv, opts)
             spawns[#spawns + 1] = { argv = argv, opts = opts, line = table.concat(argv, " ") }
-            return process:spawn(argv, opts)
+            return process.spawn(argv, opts)
         end,
     }
 
@@ -833,7 +833,7 @@ fn a_traceback_names_files_from_their_root() {
 fn a_failing_bundled_plugin_is_skipped_and_the_rest_still_load() {
     let init = r#"
         local try = require("ttymap.user_config").try
-        try("ttymap.notify", function(notify) notify.setup() end)
+        try("ttymap.toast", function(toast) toast.setup() end)
         try "plugin.help"
         try "plugin.after"
         require("ttymap.user_config").load()
@@ -847,9 +847,9 @@ fn a_failing_bundled_plugin_is_skipped_and_the_rest_still_load() {
         ),
         (
             "rt-skip-lib",
-            "lua/ttymap/notify.lua",
+            "lua/ttymap/toast.lua",
             "return {\n",
-            "lua/ttymap/notify.lua:2: unexpected symbol near <eof>",
+            "lua/ttymap/toast.lua:2: unexpected symbol near <eof>",
         ),
     ] {
         let files = [
@@ -1470,7 +1470,7 @@ fn token_goes_to_git_but_not_to_the_lockfile() {
     let vm = PackVm::new("i-token");
     vm.exec(&format!(
         r#"
-        ttymap.process = {{ spawn = function(_, argv)
+        ttymap.process = {{ spawn = function(argv)
             record[#record + 1] = table.concat(argv, " ")
             return {{ try_take = function()
                 return {{ code = 0, stdout = "{HASH_A}\n", stderr = "" }}
@@ -1537,7 +1537,14 @@ fn plugin_replaced_by_an_earlier_file_warns() {
     );
     assert_eq!(vm.record(), "user");
     vm.tick();
-    assert_eq!(vm.notes(), "r: plugin demo is replaced by another file");
+    // package.searchpath joins the module's parts with the platform's separator.
+    assert_eq!(
+        vm.notes().replace('\\', "/"),
+        format!(
+            "r: plugin demo is replaced by another file: {}",
+            path_str(&user.join("plugin/demo.lua"))
+        )
+    );
 }
 
 #[test]
@@ -1850,7 +1857,7 @@ fn corrupt_user_lockfile_leaves_the_defaults_alone() {
     assert_eq!(vm.record(), "demo2 other2");
     assert_eq!(
         vm.notes(),
-        "pack: cannot read pack-lock.json\nttymap plugins: installed"
+        "pack: cannot read pack-lock.json: not valid JSON\nttymap plugins: installed"
     );
 }
 
@@ -1870,7 +1877,7 @@ fn corrupt_record_leaves_other_packages_alone() {
     assert_eq!(vm.record(), "demo1 other1 mine");
     assert_eq!(
         vm.notes(),
-        "pack: cannot read following.json\nup: installed"
+        "pack: cannot read following.json: not valid JSON\nup: installed"
     );
 
     let moved = up.commit(&[("lua/plugin/mine.lua", &recorder("moved"))]);
@@ -2007,9 +2014,12 @@ fn stale_copy_in_data_dir_warns() {
     vm.exec(r#"package.path = ttymap.data_dir .. "/lua/?.lua;" .. package.path"#);
     vm.exec(ADD_DEFAULTS);
     vm.tick();
-    assert_eq!(
-        vm.notes(),
-        "ttymap plugins: plugin demo is replaced by another file"
+    assert!(
+        vm.notes()
+            .starts_with("ttymap plugins: plugin demo is replaced by another file: ")
+            && vm.notes().ends_with("demo.lua"),
+        "{}",
+        vm.notes()
     );
 }
 
@@ -2391,7 +2401,7 @@ impl PackVm {
     fn open_plugin_window(&self) {
         self.exec(
             r#"
-            ttymap.api.window.open = function(spec)
+            ttymap.window.open = function(spec)
                 card = spec
                 return { close = function() card = nil end, show = function() return false end }
             end
@@ -2947,7 +2957,7 @@ fn plugin_window_shows_the_lua_time_of_each_plugin_once_there_are_frames() {
     );
     vm.exec(
         r#"
-        ttymap.api.frame.tick_stats = function(opts)
+        ttymap.frame.tick_stats = function(opts)
             assert(opts.plugins)
             return { plugins = {
                 { name = "slow", frames = 10, mean_ms = 1.5 },

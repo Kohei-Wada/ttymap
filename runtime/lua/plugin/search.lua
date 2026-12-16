@@ -4,10 +4,10 @@
 -- `search`, so a key a user bound to it still opens this search.
 --
 -- Two halves:
---   * `ttymap.api.frame.on_tick` runs per-frame and drains the
+--   * `ttymap.on_tick` runs per-frame and drains the
 --     in-flight HTTP job (the palette spec carries no `poll` field;
 --     async drain belongs in the plugin's tick callback).
---   * `open()` calls `ttymap.api.palette.open(spec)` which pushes a
+--   * `open()` calls `ttymap.palette.open(spec)` which pushes a
 --     `PaletteComponent` onto the compositor. The palette closes
 --     itself on Enter / Esc — `execute` + `cancel` both return to
 --     the host's `apply_action`, which calls `win.close()`. No
@@ -17,7 +17,6 @@
 -- like the query) lives in `ttymap.place_search`.
 
 local place_search = require("ttymap.place_search")
-local anim = require("ttymap.animation")
 local geo = require("ttymap.geo")
 
 local DIRS = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
@@ -29,7 +28,7 @@ end
 -- Ground distance and direction on the map from `from` to `c`, as `/`
 -- shows them.
 local function hint(from, c)
-    local d = geo.haversine_m(from.lat, from.lon, c.lat, c.lon)
+    local d = geo.distance(from, c)
     local dx = math.rad((c.lon - from.lon + 180) % 360 - 180)
     local dir = DIRS[math.floor((math.deg(math.atan(dx, merc(c.lat) - merc(from.lat))) + 22.5) % 360 / 45) + 1]
     if d < 1000 then return string.format("%d m %s", math.floor(d / 10 + 0.5) * 10, dir) end
@@ -79,7 +78,7 @@ end
 -- `tick_handle` keeps draining.
 local function ensure_tick()
     if not tick_handle then
-        tick_handle = ttymap.api.frame.on_tick(drain)
+        tick_handle = ttymap.on_tick(drain)
     end
 end
 
@@ -134,15 +133,15 @@ end
 -- Fly to `c` on the next frame, which knows the map's size.
 local function arrive(c)
     local handle
-    handle = ttymap.api.frame.on_tick(function(map)
+    handle = ttymap.on_tick(function(frame)
         handle:remove()
-        local zoom = arrival_zoom(c, ttymap.map:camera(), map:area_width(), map:area_height())
-        anim.fly_to{ lon = c.lon, lat = c.lat, zoom = zoom }
+        local zoom = arrival_zoom(c, ttymap.map.camera(), frame:area_width(), frame:area_height())
+        ttymap.map.fly{ lon = c.lon, lat = c.lat, zoom = zoom }
     end)
 end
 
 local function open()
-    ttymap.api.palette.open({
+    ttymap.palette.open({
         prompt = "world: ",
         -- Enter triggers the fetch; typing buffers silently. Keeps
         -- the upstream API quiet and gives the user a clear "submit"
@@ -163,13 +162,13 @@ local function open()
             end
             state.last_query = trimmed
             state.candidates = {}
-            state.job = place_search.start(trimmed, ttymap.map:camera())
+            state.job = place_search.start(trimmed, ttymap.map.camera())
             state.pending = true
             ensure_tick()
         end,
 
         items = function()
-            local out, from = {}, ttymap.map:camera()
+            local out, from = {}, ttymap.map.camera()
             for _, c in ipairs(state.candidates) do
                 table.insert(out, { label = c.name, hint = hint(from, c) })
             end

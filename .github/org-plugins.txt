@@ -1,0 +1,13 @@
+# The plugins of the ttymap organization that CI's org-plugins job loads
+# with this build, one per line: repository and full commit. The job
+# fails when one of them raises an error.
+#
+# A pin moves only here, in the change that needs it: when a ttymap change
+# breaks a plugin, push the plugin's fix to its repository first (a branch
+# is enough), then point its line at that commit in the same pull request
+# as the ttymap change. Until then the old pin keeps loading the old code,
+# so a plugin repository that is not updated yet cannot turn main red; a
+# plugin that does not work with this build at any pushed commit is
+# commented out with the reason.
+ttymap/ttymap-hello b998136d8c99bb9946c3e00371e808a80f11dd18
+# ttymap/ttymap-geo-quiz: its port to the 1.0 Lua API (branch api-v1) is not pushed yet

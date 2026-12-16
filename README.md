@@ -44,7 +44,7 @@ The flat map turned to NW 335° with the satellite tracker:
 - **Lua plugin runtime** — every in-tree feature is a Lua script under `runtime/lua/plugin/` or `plugins/lua/plugin/`; user plugins go in `~/.config/ttymap/lua/plugin/` (Neovim-style stem-dedup).
 - **Plugin manager** — declare plugins from git repositories in `init.lua`; they are fetched in the background and pinned by a lockfile. See [docs/configuration.md](docs/configuration.md#plugins-from-git-repositories).
 - **Lua-based config** — `~/.config/ttymap/init.lua`, with conditional / computed values (the killer feature over TOML).
-- **Scriptable camera** — `ttymap.animation.fly_to` glides the camera from Lua; plugins can chain flights with its `on_done` callback.
+- **Scriptable camera** — `ttymap.map.fly` glides the camera from Lua; plugins can chain flights with its `on_done` callback.
 - **Headless snapshot** — `ttymap snap …` writes the current view as ANSI text for dashboards / cron / pipes.
 - **Remote control** — `ttymap --listen`, then `ttymap ctl goto Tokyo Tower`, `ttymap ctl turn 360`, `ttymap ctl screen --png -o view.png`: drive a running ttymap from a script or an AI agent and read back the camera, the place names on screen, or a picture of it.
 
@@ -87,7 +87,8 @@ The full key list, CLI flags, headless `ttymap snap` and external control: [docs
 - **[docs/usage.md](docs/usage.md)** — CLI, keys, headless snapshot, proxy, external control socket.
 - **[docs/plugins.md](docs/plugins.md)** — the 20 bundled plugins.
 - **[docs/configuration.md](docs/configuration.md)** — `init.lua` reference, runtime path resolution, file locations.
-- **[docs/lua-architecture.md](docs/lua-architecture.md)** — plugin authoring guide: `ttymap.api.*` surface, shared libraries (`ttymap.fmt` / `.window` / `.animation` / `.location` / `.geo`), plugin shapes, dispatcher semantics.
+- **[docs/migrating.md](docs/migrating.md)** — moving a plugin to the 1.0 Lua API, old and new lines side by side.
+- **[docs/lua-architecture.md](docs/lua-architecture.md)** — plugin authoring guide: the `ttymap` global, shared libraries (`ttymap.fmt` / `.window` / `.location` / `.geo`), plugin shapes, dispatcher semantics.
 - **[docs/architecture.md](docs/architecture.md)** — system layout, threads, message + render flow, focus model, concurrency.
 - **[docs/design.md](docs/design.md)** — load-bearing design decisions (UserCommand vs direct call, controller split, Drop-based cleanup).
 - **[docs/3d-view.md](docs/3d-view.md)** — how the 3D view works: camera and pitch convention, look, renderer design.

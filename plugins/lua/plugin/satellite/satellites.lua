@@ -1,7 +1,7 @@
 -- satellite.satellites — multi-sat tracker.
 --
 -- Each `make(specs)` call wires up one tracker:
---   * subscribes a `ttymap.api.frame.on_tick` callback that drives TLE
+--   * subscribes a `ttymap.on_tick` callback that drives TLE
 --     fetch + SGP4 propagation + map paint while the panel is open
 --     (gated on the captured `w` card handle, same convention as
 --     aircraft / wiki),
@@ -17,7 +17,7 @@
 --   * **group** — a CelesTrak group endpoint (`stations`, `starlink`,
 --     `science`, …). Returns N TLEs in one fetch; render as N markers
 --     without labels (would clutter for thousands of sats) and a row
---     showing the live count. Uses `ttymap.sgp4:propagate_batch` so
+--     showing the live count. Uses `ttymap.sgp4.propagate_batch` so
 --     N propagations cross the Lua/Rust boundary in one call.
 --
 -- One palette entry, one card, regardless of how many entries the
@@ -28,8 +28,6 @@
 -- prior body for an hour anyway, so this is a non-issue.
 
 local window = require "ttymap.window"
-local anim = require "ttymap.animation"
-
 local M = {}
 
 local function single_url(norad_id)
@@ -48,7 +46,7 @@ local function format_position(pos)
     if not pos then return "(awaiting…)" end
     return string.format("%.1f°N, %.1f°E  %dkm",
         pos.lat, pos.lon,
-        math.floor(pos.alt_km + 0.5))
+        math.floor(pos.alt / 1000 + 0.5))
 end
 
 --- First lon/lat that actually represents a position for `sat`, or
@@ -84,7 +82,7 @@ end
 --- @return table { open, close, toggle } — caller wires `toggle`
 ---   (or `open` / `close` individually) to a palette command /
 ---   keybind. The factory itself subscribes the per-frame callback
----   via `ttymap.api.frame.on_tick`.
+---   via `ttymap.on_tick`.
 function M.make(specs)
     -- Per-entry runtime state. Lives for the program lifetime;
     -- visibility flags persist across panel toggles. TLE fetches are
@@ -158,7 +156,7 @@ function M.make(specs)
             if sats[idx].visible then
                 selected = idx
                 local lon, lat = focus_point(sats[idx])
-                if lon then anim.fly_to{ lon = lon, lat = lat } end
+                if lon then ttymap.map.fly{ lon = lon, lat = lat } end
                 return
             end
         end
@@ -191,7 +189,7 @@ function M.make(specs)
     local w = nil           -- window handle while open; nil while closed
     local tick_handle = nil -- on_tick subscription while open
 
-    local function paint_markers(map)
+    local function paint_markers(frame)
         -- Spatial dedup for group entries: at low zoom Starlink-class
         -- constellations pack hundreds of sats into a few pixels and
         -- the map turns into solid colour. Bucket positions into a
@@ -199,7 +197,7 @@ function M.make(specs)
         -- cell renders. 5° at zoom 0 (~world view) → 0.005° at zoom 10.
         -- Same icon (`◉`) as single sats — by the time dedup runs,
         -- count is low enough that a real marker reads fine.
-        local cell_deg = 5 / (2 ^ map:camera().zoom)
+        local cell_deg = 5 / (2 ^ frame:camera().zoom)
 
         for i, sat in ipairs(sats) do
             if not sat.visible then goto continue end
@@ -214,15 +212,15 @@ function M.make(specs)
                             local k = kx .. ":" .. ky
                             if not seen[k] then
                                 seen[k] = true
-                                map:point(p.lon, p.lat, "◉", color)
+                                frame:point(p.lon, p.lat, "◉", color)
                             end
                         end
                     end
                 end
             else
                 if sat.positions then
-                    map:point(sat.positions.lon, sat.positions.lat, "◉", color)
-                    map:label(sat.positions.lon, sat.positions.lat, " " .. sat.display, color)
+                    frame:point(sat.positions.lon, sat.positions.lat, "◉", color)
+                    frame:label(sat.positions.lon, sat.positions.lat, " " .. sat.display, color)
                 end
             end
             ::continue::
@@ -247,7 +245,7 @@ function M.make(specs)
                 -- bucket. `fetch_cached` reads the prior body
                 -- from disk first, falls back to it on HTTP
                 -- error, and only round-trips when stale.
-                sat.fetch_job = ttymap.http:fetch_cached(url, 3600)
+                sat.fetch_job = ttymap.http.fetch_cached(url, 3600)
             end
             if sat.fetch_job then
                 local body, err = sat.fetch_job:try_take()
@@ -260,9 +258,9 @@ function M.make(specs)
                     sat.retry_at = os.time() + 60
                 elseif body then
                     if sat.kind == "group" then
-                        sat.tles = ttymap.sgp4:parse_tles(body)
+                        sat.tles = ttymap.sgp4.parse_tles(body)
                     else
-                        sat.tles = ttymap.sgp4:parse_tle(body)
+                        sat.tles = ttymap.sgp4.parse_tle(body)
                     end
                     if not sat.tles then
                         ttymap.notify(string.format(
@@ -291,9 +289,9 @@ function M.make(specs)
             -- one Lua/Rust crossing per frame.
             if sat.visible and sat.tles then
                 if sat.kind == "group" then
-                    sat.positions = ttymap.sgp4:propagate_batch(sat.tles)
+                    sat.positions = ttymap.sgp4.propagate_batch(sat.tles)
                 else
-                    local pos = ttymap.sgp4:propagate(sat.tles)
+                    local pos = ttymap.sgp4.propagate(sat.tles)
                     if pos then sat.positions = pos end
                 end
             end
@@ -308,7 +306,7 @@ function M.make(specs)
                 local lon, lat = focus_point(sat)
                 if lon then
                     initial_jump_done = true
-                    anim.fly_to{ lon = lon, lat = lat }
+                    ttymap.map.fly{ lon = lon, lat = lat }
                     break
                 end
             end
@@ -320,9 +318,9 @@ function M.make(specs)
     -- (handle stored in `tick_handle`); removing the subscription on
     -- close stops SGP4 propagation entirely (was previously gated by
     -- `if not w then return` early-return inside the callback).
-    local function on_tick(map)
-        step(map)
-        paint_markers(map)
+    local function on_tick(frame)
+        step(frame)
+        paint_markers(frame)
     end
 
     local function close()
@@ -343,8 +341,8 @@ function M.make(specs)
             return selected
         end
 
-        tick_handle = ttymap.api.frame.on_tick(on_tick)
-        w = ttymap.api.window.open({
+        tick_handle = ttymap.on_tick(on_tick)
+        w = ttymap.window.open({
             name = "satellite",
             keys = hints,
             items    = build_items,
@@ -382,7 +380,7 @@ function M.make(specs)
                     -- Re-centre on the focused sat — handy after the
                     -- user pans away to look at something else.
                     local lon, lat = focus_point(sats[selected])
-                    if lon then anim.fly_to{ lon = lon, lat = lat } end
+                    if lon then ttymap.map.fly{ lon = lon, lat = lat } end
                     return nil
                 end
 

@@ -58,7 +58,7 @@ the other flags still win over a `ttymap.opt` it sets, but a place it moves
 the map to wins over `--lat`, `--lon` and `--zoom`. If the Lua fails, ttymap
 prints why and exits with status 1.
 
-The map is not there yet when it runs: `ttymap.map:camera()` does not
+The map is not there yet when it runs: `ttymap.map.camera()` does not
 say where the map will start.
 
 ## Options reference
@@ -293,10 +293,10 @@ Declare plugins that live outside ttymap in your `init.lua`. This needs
 require("ttymap.pack").setup({
     {
         "ttymap/ttymap-hello",
-        version = "v1.1.1",      -- tag, branch or full commit; default: remote HEAD
+        version = "v2.0.0",      -- tag, branch or full commit; default: remote HEAD
         plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
         config  = function()     -- optional; runs before the plugins load
-            require("ttymap.hello").greeting = "hi"
+            require("hello.config").greeting = "hi"
         end,
     },
 })
@@ -362,7 +362,7 @@ by adding a `require "plugin.<name>"` to your init.lua) or
 | `~/.local/share/ttymap/pack/following.json` | Commit of ttymap's own plugins |
 | `~/.config/ttymap/lua/` | User shared libs / overrides for bundled `lua/` scripts |
 | `~/.local/share/ttymap/lua/plugin/` | Bundled Lua plugins (placed by `make install`) |
-| `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`ttymap.*`: `notify`, `ctl`, `pack`, `fmt`, `window`, `animation`, …) |
+| `~/.local/share/ttymap/lua/ttymap/` | Bundled shared libs (`ttymap.*`: `toast`, `ctl`, `pack`, `fmt`, `window`, `geo`, …) |
 | `/tmp/ttymap-<date>-<time>.ans` | Frame exports (palette → "Export frame as ANSI") |
 | `~/.cache/ttymap/` | Disk tile cache |
 | `~/.local/state/ttymap/ttymap.log` | Log file (only when `--log` is passed; truncated at each start, never rotated; the engine worker appends to it too) |

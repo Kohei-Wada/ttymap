@@ -10,7 +10,7 @@ local function copy(v)
 end
 
 saved = {}
-ttymap.storage = { open = function(_, ns)
+ttymap.storage = { open = function(ns)
     assert(ns == "bookmark")
     return {
         get = function(_, key, default)
@@ -36,7 +36,7 @@ ttymap.map = {
 }
 
 answer, failure, url = nil, nil, nil
-ttymap.http = { fetch = function(_, u)
+ttymap.http = { fetch = function(u)
     url = u
     return { try_take = function()
         local a, f = answer, failure
@@ -46,10 +46,8 @@ ttymap.http = { fetch = function(_, u)
 end }
 
 flown, moved = nil, nil
-ttymap.map.set_camera = function(_, cam) moved = cam end
-package.loaded["ttymap.animation"] = {
-    fly_to = function(cam) flown = cam end,
-}
+ttymap.map.set_camera = function(cam) moved = cam end
+ttymap.map.fly = function(cam) flown = cam end
 
 -- A camera table as "lon lat zoom mode heading pitch", nil as "-".
 function cam(c)
@@ -62,11 +60,11 @@ end
 
 card, ticks = nil, 0
 local on_tick
-ttymap.api.frame.on_tick = function(fn)
+ttymap.on_tick = function(fn)
     ticks, on_tick = ticks + 1, fn
     return { remove = function() ticks, on_tick = ticks - 1, nil end }
 end
-ttymap.api.window.open = function(spec)
+ttymap.window.open = function(spec)
     card = spec
     return { close = function() card = nil end, show = function() return false end }
 end

@@ -1,9 +1,8 @@
 //! `ttymap.tile` userdata — read-only access to the active tile
 //! provider's metadata.
 
+use super::ns::Methods;
 use std::sync::Arc;
-
-use mlua::UserData;
 
 use crate::host::LuaHostShared;
 
@@ -17,9 +16,9 @@ impl HostTile {
     }
 }
 
-impl UserData for HostTile {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        // `ttymap.tile:attribution() -> string | nil` — active
+impl HostTile {
+    pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
+        // `ttymap.tile.attribution() -> string | nil` — active
         // TileClient's attribution string (typically "© OpenStreetMap
         // …"). The attribution overlay paints this; other plugins may
         // use it for their own attribution rows. Read at every call:

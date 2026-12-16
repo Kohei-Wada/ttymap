@@ -2,14 +2,15 @@
 -- (`ttymap --listen`, `ttymap ctl ...`). `setup()` registers `camera`,
 -- `goto` and `say`; the bundled init.lua calls it. The host checks
 -- each request against the params declared here. The camera handlers
--- fly with `ttymap.map:fly` and reply once the flight ends, with the
+-- fly with `ttymap.map.fly` and reply once the flight ends, with the
 -- camera it reached; with `wait = true` the host answers only once the
--- view has settled too.
+-- view has settled too. `setup` is added to the host's `ttymap.ctl`
+-- (`handle`): requiring this returns that same table.
 
 local caption = require("ttymap.caption")
 local place_search = require("ttymap.place_search")
 
-local M = {}
+local M = ttymap.ctl
 
 local CAMERA_DURATION = 1.0
 
@@ -30,7 +31,7 @@ local function camera_params(extra)
 end
 
 local function fly(params, duration, reply, found)
-    ttymap.map:fly({
+    ttymap.map.fly({
         lon = params.lon,
         lat = params.lat,
         zoom = params.zoom,
@@ -41,7 +42,7 @@ local function fly(params, duration, reply, found)
     }, {
         duration = params.duration or duration,
         on_done = function()
-            local cam = ttymap.map:camera()
+            local cam = ttymap.map.camera()
             cam.found = found and { name = found.name, lon = found.lon, lat = found.lat }
             reply(cam)
         end,
@@ -50,7 +51,7 @@ local function fly(params, duration, reply, found)
 end
 
 function M.setup()
-    ttymap.api.ctl.handle("camera", {
+    ttymap.ctl.handle("camera", {
         doc = "Fly the camera; omitted fields keep their value. turn is degrees clockwise "
             .. "from the current heading, any amount (360 is a full turn). With wait, "
             .. "answer once the view has settled.",
@@ -59,7 +60,7 @@ function M.setup()
         fly(params, CAMERA_DURATION, reply)
     end)
 
-    ttymap.api.ctl.handle("goto", {
+    ttymap.ctl.handle("goto", {
         doc = "Fly to lon and lat, or to a place name (query) looked up with Nominatim "
             .. "(and Photon when no Nominatim hit has a name containing it); "
             .. "found says which place it took. Takes camera's fields too. Without "
@@ -74,9 +75,9 @@ function M.setup()
             reply(nil, "give lon and lat, or a query")
             return
         end
-        local job = place_search.start(params.query, ttymap.map:camera())
+        local job = place_search.start(params.query, ttymap.map.camera())
         local tick
-        tick = ttymap.api.frame.on_tick(function()
+        tick = ttymap.on_tick(function()
             local all, err = job:try_take()
             if not all and not err then return end
             tick:remove()
@@ -94,7 +95,7 @@ function M.setup()
         end)
     end)
 
-    ttymap.api.ctl.handle("say", {
+    ttymap.ctl.handle("say", {
         doc = "Show text as the caption, replacing the one before, for seconds or until "
             .. "the next; no or empty text clears it.",
         params = { text = "string?", seconds = "number?" },

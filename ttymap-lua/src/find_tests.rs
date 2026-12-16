@@ -4,7 +4,7 @@ const PRELUDE: &str = r##"
 ttymap.http = { fetch = function() error("find must not use the network") end }
 
 flown = nil
-package.loaded["ttymap.animation"] = { fly_to = function(cam) flown = cam end }
+ttymap.map.fly = function(cam) flown = cam end
 
 world_keys = { "s" }
 ttymap.keymap.list = function()
@@ -12,11 +12,11 @@ ttymap.keymap.list = function()
 end
 
 spec, ticks, on_tick = nil, 0, nil
-ttymap.api.frame.on_tick = function(fn)
+ttymap.on_tick = function(fn)
     ticks, on_tick = ticks + 1, fn
     return { remove = function() ticks, on_tick = ticks - 1, nil end }
 end
-ttymap.api.palette.open = function(s) spec = s; s.filter("") end
+ttymap.palette.open = function(s) spec = s; s.filter("") end
 ttymap.register_palette_command = function(s) assert(s.key == "/"); open = s.invoke end
 
 require "plugin.find"

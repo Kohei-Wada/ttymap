@@ -3,7 +3,7 @@
 -- Two-stage fetch: first the geosearch endpoint returns titles +
 -- coordinates + distance for nearby articles, then a second call to
 -- the extracts endpoint pulls a 5-sentence summary per title. We
--- chain them via a small state machine because each `ttymap.http:fetch`
+-- chain them via a small state machine because each `ttymap.http.fetch`
 -- handle is a single in-flight job; the original Rust impl did both
 -- requests synchronously inside one worker.
 --
@@ -15,8 +15,6 @@
 
 local fmt = require "ttymap.fmt"
 local window = require "ttymap.window"
-local anim = require "ttymap.animation"
-
 local LANGUAGE = "en"
 local LIMIT = 50
 local RETRY_SEC = 30
@@ -26,7 +24,7 @@ local state = {
     selected = 1,           -- 1-based index into articles
     detail = nil,           -- snapshot of the article being read
     phase = "idle",         -- "idle" | "geosearching" | "extracting"
-    job = nil,              -- in-flight ttymap.http:fetch handle
+    job = nil,              -- in-flight ttymap.http.fetch handle
     pending_pages = nil,    -- titles + coords + dist between geosearch and extracts
     needs_refresh = false,  -- true on (re)open and on 'r'
 }
@@ -43,13 +41,13 @@ end
 
 local function extracts_url(titles)
     -- Wikipedia accepts pipe-separated titles. Encode each title
-    -- individually (ttymap.http:url_encode handles spaces / non-ASCII /
+    -- individually (ttymap.http.url_encode handles spaces / non-ASCII /
     -- reserved chars) and join with a literal `|`, which the API
     -- treats as the separator. For our ~50-entry limit the URL
     -- fits well under the host's path length limits.
     local encoded = {}
     for _, t in ipairs(titles) do
-        table.insert(encoded, ttymap.http:url_encode(t))
+        table.insert(encoded, ttymap.http.url_encode(t))
     end
     return string.format(
         "https://%s.wikipedia.org/w/api.php?action=query&prop=extracts"
@@ -114,9 +112,9 @@ local function merge_articles(new_articles)
 end
 
 local function start_refresh()
-    local cam = ttymap.map:camera()
+    local cam = ttymap.map.camera()
     state.phase = "geosearching"
-    state.job = ttymap.http:fetch(geosearch_url(cam.lat, cam.lon))
+    state.job = ttymap.http.fetch(geosearch_url(cam.lat, cam.lon))
 end
 
 local function step_state_machine()
@@ -133,7 +131,7 @@ local function step_state_machine()
     if not body then return end
 
     if state.phase == "geosearching" then
-        local payload = ttymap.json:parse(body)
+        local payload = ttymap.json.parse(body)
         if not payload then
             ttymap.notify("wiki: geosearch response unparseable",
                           { level = "warn" })
@@ -152,9 +150,9 @@ local function step_state_machine()
         for _, p in ipairs(pages) do table.insert(titles, p.title) end
         state.pending_pages = pages
         state.phase = "extracting"
-        state.job = ttymap.http:fetch(extracts_url(titles))
+        state.job = ttymap.http.fetch(extracts_url(titles))
     elseif state.phase == "extracting" then
-        local payload = ttymap.json:parse(body)
+        local payload = ttymap.json.parse(body)
         if not payload then
             ttymap.notify("wiki: extracts response unparseable",
                           { level = "warn" })
@@ -191,7 +189,7 @@ local function move_selection(direction)
     if n == 0 then return end
     state.selected = window.cycle(state.selected, n, direction)
     local a = state.articles[state.selected]
-    if a then anim.fly_to{ lon = a.lon, lat = a.lat } end
+    if a then ttymap.map.fly{ lon = a.lon, lat = a.lat } end
 end
 
 -- Detail mode and the empty-state placeholder both render as
@@ -238,7 +236,7 @@ end
 -- only while the panel is open (handle stored in `tick_handle`),
 -- removed on close so this callback is gone from the bus iteration
 -- entirely when wiki is hidden.
-local function on_tick(map)
+local function on_tick(frame)
     if state.needs_refresh and not state.job then
         state.needs_refresh = false
         start_refresh()
@@ -251,7 +249,7 @@ local function on_tick(map)
     end
     for i, a in ipairs(state.articles) do
         local color = (i == state.selected) and "accent_alt" or "accent"
-        map:point(a.lon, a.lat, "●", color)
+        frame:point(a.lon, a.lat, "●", color)
     end
 end
 
@@ -270,8 +268,8 @@ local function open()
     if w then return end
     -- Trigger a fresh fetch on (re)open.
     state.needs_refresh = true
-    tick_handle = ttymap.api.frame.on_tick(on_tick)
-    w = ttymap.api.window.open({
+    tick_handle = ttymap.on_tick(on_tick)
+    w = ttymap.window.open({
         name = "wiki",
         keys = {
             { key = "C-n/C-p", label = "select" },
@@ -332,7 +330,7 @@ local function open()
                 local a = state.articles[state.selected]
                 if a then
                     state.detail = a
-                    anim.fly_to{ lon = a.lon, lat = a.lat }
+                    ttymap.map.fly{ lon = a.lon, lat = a.lat }
                 end
                 return nil
             end

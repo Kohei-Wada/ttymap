@@ -105,7 +105,7 @@ ttymap.keymap.set("toggle_windows", { "\\" })
 ------------------------------------------------------------
 local try = require("ttymap.user_config").try
 
-try("ttymap.notify", function(notify) notify.setup() end)
+try("ttymap.toast", function(toast) toast.setup() end)
 try("ttymap.ctl", function(ctl) ctl.setup() end)
 
 ------------------------------------------------------------

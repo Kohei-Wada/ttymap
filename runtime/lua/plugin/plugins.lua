@@ -173,7 +173,7 @@ end
 -- Milliseconds of Lua per frame by plugin name.
 local function costs()
     local out = {}
-    for _, p in ipairs(ttymap.api.frame.tick_stats({ plugins = true }).plugins) do
+    for _, p in ipairs(ttymap.frame.tick_stats({ plugins = true }).plugins) do
         if p.frames > 0 then out[p.name] = p.mean_ms end
     end
     return out
@@ -369,7 +369,7 @@ local function toggle()
     end
     opened, cursor, selected = {}, nil, 1
     build_items(0)
-    w = ttymap.api.window.open({
+    w = ttymap.window.open({
         name = "plugins",
         place = "center",
         keys = {

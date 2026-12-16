@@ -689,12 +689,15 @@ mod tests {
         map.step(1.0);
         map.process_action(&MapAction::SetCamera(CameraChange {
             distance: Some(30.0),
-            alt: Some(Some(1500.0)),
+            alt: Some(Some(super::super::camera::Alt {
+                m: 1500.0,
+                sea: true,
+            })),
             ..CameraChange::default()
         }));
         assert!(map.zoom > map.max_zoom, "{}", map.zoom);
         let view = map.view3d().expect("3d");
-        assert_eq!(view.alt, Some(1500.0));
+        assert_eq!(view.alt.map(|a| a.m), Some(1500.0));
         let back =
             super::super::camera::zoom_for_distance(map.center.lat, 30.0, map.width, view.pitch);
         assert!((map.zoom - back).abs() < 1e-9);

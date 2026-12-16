@@ -87,6 +87,21 @@ impl LuaBridgeHandle {
         A: mlua::IntoLuaMulti,
         R: mlua::FromLuaMulti,
     {
+        self.try_call_then(method, args, Ok)
+    }
+
+    /// [`Self::try_call`], then `read` what it returned; an error from
+    /// `read` is reported as the call's own.
+    pub fn try_call_then<A, R, T>(
+        &self,
+        method: &str,
+        args: A,
+        read: impl FnOnce(R) -> mlua::Result<T>,
+    ) -> CallOutcome<T>
+    where
+        A: mlua::IntoLuaMulti,
+        R: mlua::FromLuaMulti,
+    {
         let f = match self.module().map(|m| m.get::<mlua::Function>(method).ok()) {
             Ok(Some(f)) => f,
             Ok(None) => return CallOutcome::Missing,
@@ -98,7 +113,8 @@ impl LuaBridgeHandle {
         let result = match &self.charge {
             Some(charge) => charge.run(|| f.call(args)),
             None => f.call(args),
-        };
+        }
+        .and_then(read);
         match result {
             Ok(r) => CallOutcome::Ok(r),
             Err(e) => {

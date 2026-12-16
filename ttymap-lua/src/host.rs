@@ -42,14 +42,14 @@ pub struct LuaHostShared {
     /// stretch during registration is invisible.
     pub builtin_keys: Mutex<Vec<(String, Vec<String>, String)>>,
     /// Latest [`MapFrame`] drained from the render thread, mirrored
-    /// here for Lua's read side (`ttymap.api.frame.to_ansi()`).
+    /// here for Lua's read side (`ttymap.frame.to_ansi()`).
     /// `None` until the first frame arrives. App refreshes this on
     /// every `AppEvent::FrameReady` via [`crate::LuaHandle::set_current_frame`];
     /// it never crosses threads (single main-thread accessor) but
     /// uses `Mutex` for shape-uniformity with the other shared
     /// fields and to keep `LuaHostShared` Sync.
     pub current_frame: Mutex<Option<Arc<MapFrame>>>,
-    /// Name and keys of the focused window, for `ttymap.api.window.focused()`.
+    /// Name and keys of the focused window, for `ttymap.window.focused()`.
     pub focused_window: Mutex<FocusedWindow>,
     /// Whether the open windows are hidden, for a card's `handle:show()`.
     pub windows_hidden: AtomicBool,
@@ -76,7 +76,7 @@ impl LuaHostShared {
 
     /// Set the tile provider's attribution string. Called once by
     /// the binary after the tile cache spins up; reads from
-    /// `ttymap.tile:attribution()` see the new value next call.
+    /// `ttymap.tile.attribution()` see the new value next call.
     pub fn set_attribution(&self, attribution: Option<String>) {
         if let Ok(mut slot) = self.attribution.lock() {
             *slot = attribution;
@@ -102,7 +102,7 @@ impl LuaHostShared {
     }
 }
 
-/// What `ttymap.map:camera()` reads.
+/// What `ttymap.map.camera()` reads.
 #[derive(Debug, Clone, Copy)]
 pub struct ViewMirror {
     /// Centre, zoom and the 3D view being drawn.
@@ -117,19 +117,19 @@ pub struct ViewMirror {
 /// [`crate::api::install`] returns this **once** for the whole
 /// subsystem.
 ///
-/// Lua intents (`ttymap.map:jump` / `:set_camera`, window and palette
+/// Lua intents (`ttymap.map.set_camera`, window and palette
 /// pushes, …) are not here: they ride the shared
 /// [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer) as
 /// [`Op`](ttymap_tui::compositor::op::Op)s, and the App drains them.
 pub struct LuaHostHandles {
     /// The latest camera mirrored from the host for
-    /// `ttymap.map:camera()`. Same Arc held by the `ttymap.map`
+    /// `ttymap.map.camera()`. Same Arc held by the `ttymap.map`
     /// userdata (`HostMap`).
     pub view: Arc<Mutex<ViewMirror>>,
-    /// Handlers Lua registered with `ttymap.api.ctl.handle`.
+    /// Handlers Lua registered with `ttymap.ctl.handle`.
     pub ctl: std::rc::Rc<crate::api::ctl::CtlHandlers>,
-    /// Flights and followers `ttymap.map:fly` / `:follow` started.
+    /// Flights and followers `ttymap.map.fly` / `:follow` started.
     pub drivers: std::rc::Rc<crate::api::map::Drivers>,
-    /// What `ttymap.map:add_model` placed. Same Rc held by `HostMap`.
+    /// What `ttymap.map.add_model` placed. Same Rc held by `HostMap`.
     pub objects: std::rc::Rc<std::cell::RefCell<crate::objects::Objects>>,
 }

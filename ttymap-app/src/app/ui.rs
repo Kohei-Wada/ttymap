@@ -131,7 +131,7 @@ pub(crate) mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(
                 dir.join("init.lua"),
-                r#"ttymap.api.frame.on_tick(function(map)
+                r#"ttymap.on_tick(function(map)
                        map:text_anchored("top-left", 2, "     behind")
                        map:text_anchored("top-left", 3, "     front", "accent", { front = true })
                    end)"#,
@@ -265,14 +265,14 @@ pub(crate) mod tests {
         );
     }
 
-    /// A subsystem with the notify lib set up and `then_run` after it.
+    /// A subsystem with the toast lib set up and `then_run` after it.
     fn with_notify(then_run: &str) -> ttymap_lua::LuaSubsystem {
         use_test_runtime();
         let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../runtime/lua/ttymap/");
         let startup = format!(
             "package.loaded['ttymap.fmt'] = dofile({:?}); dofile({:?}).setup(); {then_run}",
             format!("{lib}fmt.lua"),
-            format!("{lib}notify.lua"),
+            format!("{lib}toast.lua"),
         );
         let (lua, ..) =
             ttymap_lua::build_subsystem(ttymap_config::Config::default(), Some(&startup))

@@ -15,10 +15,10 @@ use crate::tick::TickRegistry;
 
 const PRELUDE: &str = r#"
 clock = 0
-ttymap.api.frame.now = function() return clock end
+ttymap.now = function() return clock end
 handlers = {}
-local handle = ttymap.api.ctl.handle
-ttymap.api.ctl.handle = function(method, spec, fn)
+local handle = ttymap.ctl.handle
+ttymap.ctl.handle = function(method, spec, fn)
     handle(method, spec, fn)
     handlers[method] = fn
 end

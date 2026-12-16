@@ -165,7 +165,7 @@ impl Renderer {
 
     /// Show / hide tile-rendered text labels (place names, road
     /// names, …). Geometry features (roads, water, fills) are
-    /// unaffected. Drives the `ttymap.map:set_labels_visible(b)`
+    /// unaffected. Drives the `ttymap.map.set_labels_visible(b)`
     /// Lua API — used e.g. by the `geo_quiz` plugin's hard mode
     /// to suppress city-name hints.
     pub fn set_labels_visible(&mut self, visible: bool) {
@@ -175,7 +175,7 @@ impl Renderer {
     /// Show / hide every feature whose MVT `source_layer` matches
     /// `layer`. Checked at the outermost per-tile loop so the
     /// inner feature loop never runs for hidden layers. Drives
-    /// the `ttymap.map:set_layer_visible(name, b)` Lua API — used
+    /// the `ttymap.map.set_layer_visible(name, b)` Lua API — used
     /// to express view modes like roads-only or no-buildings.
     /// Orthogonal to `set_labels_visible`: a layer can be hidden
     /// independently of whether label rendering is on.

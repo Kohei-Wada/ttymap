@@ -21,7 +21,7 @@ of background color.
 `View3d { heading, pitch }` in degrees. Heading is clockwise from north.
 Pitch is how far the camera is tilted from straight down: `0` looks straight
 down, larger looks toward the horizon. This is the web-map convention
-(MapLibre), and it is what Lua (`ttymap.map:camera()`), the keys and
+(MapLibre), and it is what Lua (`ttymap.map.camera()`), the keys and
 `ttymap snap --3d HEADING,PITCH` use. In 3D, pitch stays within `10..78`, and
 the first time the view enters 3D it eases to pitch `55`.
 
@@ -75,25 +75,25 @@ boundary.
   a 200x60 screen.
 - **Labels**: place and station names stand at their projected spot, nearer
   ones first, never overlapping.
-- **Plugins**: per-frame `map:point`, `label`, `polyline` and `arc` draw
+- **Plugins**: per-frame `frame:point`, `label`, `polyline` and `arc` draw
   through the 3D camera with no change to the plugin: on the ground (the
   terrain when it is drawn), or `alt` meters above it when the call passes
   `{ alt = … }` (see
   [lua-architecture.md](lua-architecture.md)). They are drawn in front of
   buildings and labels, and dropped behind the camera, past the far end of
   the ground or off screen. `text_anchored` draws as on the flat map. A
-  plugin can tell from `map:camera().mode == "3d"`. The scale bar shows
-  the scale at the pivot, the screen's center (`map:meters_per_cell()`;
+  plugin can tell from `frame:camera().mode == "3d"`. The scale bar shows
+  the scale at the pivot, the screen's center (`frame:meters_per_cell()`;
   it changes with depth). Windows and notifications are unchanged.
-- **Kept marks**: `ttymap.map:add_marks` keeps points and labels that
+- **Kept marks**: `ttymap.map.add_marks` keeps points and labels that
   every frame draws, sent to the engine only when they change
   ([lua-architecture.md](lua-architecture.md#marks)).
-- **Models**: `ttymap.map:add_model` places a wireframe once, which every
+- **Models**: `ttymap.map.add_model` places a wireframe once, which every
   3D frame draws until it is removed, hidden behind nearer terrain and
   buildings ([lua-architecture.md](lua-architecture.md#models)).
-- **Screen and ground**: `map:project(lon, lat, { alt = … })` gives the
-  cell a point at `alt` draws at, and `map:cursor()` /
-  `map:unproject(col, row)` the ground under a cell, with the camera and
+- **Screen and ground**: `frame:project(lon, lat, { alt = … })` gives the
+  cell a point at `alt` draws at, and `frame:cursor()` /
+  `frame:unproject(col, row)` the ground under a cell, with the camera and
   terrain the frame was drawn with (see [Screen and ground](#screen-and-ground)).
   info shows the ground under the mouse, and the aircraft plugin picks the
   plane drawn under it, up in the sky too.

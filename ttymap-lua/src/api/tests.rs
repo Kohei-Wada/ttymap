@@ -2,7 +2,7 @@
 //! namespace wiring, and the op-buffer shape each Lua call lowers to.
 
 use super::*;
-use ttymap_engine::map::{CameraChange, MapAction, View3d};
+use ttymap_engine::map::{Alt, CameraChange, MapAction, View3d};
 use ttymap_engine::theme::Indexed;
 use ttymap_shared::UserCommand;
 
@@ -12,8 +12,9 @@ use ttymap_shared::UserCommand;
 /// this mirrors that list so drift in either direction fails
 /// [`ttymap_table_is_installed_with_namespaces`] rather than silently
 /// dropping a namespace from the plugin surface.
-const USERDATA_NAMESPACES: &[&str] = &[
-    "http", "map", "json", "sgp4", "tile", "log", "storage", "process",
+const NAMESPACES: &[&str] = &[
+    "http", "map", "json", "sgp4", "tile", "log", "storage", "process", "window", "palette",
+    "frame", "ctl", "keymap",
 ];
 
 /// Helper for tests: install the `ttymap` table into a fresh Lua
@@ -49,25 +50,55 @@ fn install_for_test() -> (
 }
 
 #[test]
-fn ttymap_table_is_installed_with_namespaces() {
+fn every_namespace_refuses_a_colon_call() {
     let (lua, _handles, _ops) = install_for_test();
     let ttymap: Table = lua.globals().get("ttymap").expect("ttymap global");
 
-    // Every userdata-valued key on `ttymap` is a namespace — the
-    // other install sites (register / imperative / notify) only
-    // ever set functions, tables or strings.
     let mut installed: Vec<String> = ttymap
         .pairs::<String, mlua::Value>()
         .map(|pair| pair.expect("ttymap pair"))
-        .filter(|(_, value)| matches!(value, mlua::Value::UserData(_)))
+        .filter(|(name, value)| {
+            matches!(value, mlua::Value::Table(_))
+                && !["opt", "runtime_path", "api"].contains(&name.as_str())
+        })
         .map(|(name, _)| name)
         .collect();
     installed.sort();
-
-    let mut expected: Vec<String> = USERDATA_NAMESPACES.iter().map(|s| s.to_string()).collect();
+    let mut expected: Vec<String> = NAMESPACES.iter().map(|s| s.to_string()).collect();
     expected.sort();
-
     assert_eq!(installed, expected);
+
+    for ns in NAMESPACES {
+        let table: Table = ttymap.get(*ns).unwrap();
+        for pair in table.pairs::<String, mlua::Value>() {
+            let (key, value) = pair.unwrap();
+            let mlua::Value::Function(f) = value else {
+                continue;
+            };
+            let err = f
+                .call::<mlua::Value>(table.clone())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(&format!("use ttymap.{ns}.{key}(...) with a dot")),
+                "ttymap.{ns}:{key}: {err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_old_api_paths_name_the_new_ones() {
+    let (lua, _handles, _ops) = install_for_test();
+    for (old, new) in [
+        ("ttymap.api.window.open({})", "ttymap.window.open"),
+        ("ttymap.api.frame.on_tick(function() end)", "ttymap.on_tick"),
+        ("ttymap.api.frame.to_ansi()", "ttymap.frame.to_ansi"),
+        ("ttymap.api.ctl.handle('x')", "ttymap.ctl.handle"),
+    ] {
+        let err = lua.load(old).exec().unwrap_err().to_string();
+        assert!(err.contains(&format!("is now {new}")), "{old}: {err}");
+    }
 }
 
 fn install_with_dirs(dirs: Option<&ttymap_config::AppDirs>) -> mlua::Lua {
@@ -113,29 +144,6 @@ fn per_user_directories_are_nil_without_dirs() {
     }
 }
 
-#[test]
-fn host_map_jump_pushes_appmsg_jump() {
-    // `ttymap.map:jump(lon, lat)` enqueues a fully-formed
-    // `Op::Command(UserCommand::Map(MapAction::Jump(LonLat)))` on
-    // the shared op buffer; the App drains and dispatches.
-    let (lua, _handles, ops) = install_for_test();
-
-    // Lua-side call: longitude first, then latitude.
-    lua.load("ttymap.map:jump(139.7595, 35.6828)")
-        .exec()
-        .expect("exec");
-
-    let drained: Vec<ttymap_tui::compositor::op::Op> = std::mem::take(&mut *ops.borrow_mut());
-    assert_eq!(drained.len(), 1);
-    match &drained[0] {
-        ttymap_tui::compositor::op::Op::Command(UserCommand::Map(MapAction::Jump(ll))) => {
-            assert!((ll.lon - 139.7595).abs() < 1e-9);
-            assert!((ll.lat - 35.6828).abs() < 1e-9);
-        }
-        other => panic!("expected Op::Command(Map(Jump)), got {other:?}"),
-    }
-}
-
 fn drain_camera_change(ops: &ttymap_tui::compositor::op::OpsBuffer) -> CameraChange {
     let drained: Vec<ttymap_tui::compositor::op::Op> = std::mem::take(&mut *ops.borrow_mut());
     assert_eq!(drained.len(), 1);
@@ -152,7 +160,7 @@ fn host_map_camera_reads_the_mirrored_view() {
     let (lua, handles, ops) = install_for_test();
     let read = || -> (f64, f64, f64, f64, f64, String) {
         lua.load(
-            "local c = ttymap.map:camera() \
+            "local c = ttymap.map.camera() \
              return c.lon, c.lat, c.zoom, c.heading, c.pitch, c.mode",
         )
         .eval()
@@ -188,7 +196,7 @@ fn host_map_camera_reads_the_mirrored_view() {
 #[test]
 fn host_map_set_camera_pushes_one_set_camera() {
     let (lua, _handles, ops) = install_for_test();
-    lua.load("ttymap.map:set_camera{ lat = 35.68, zoom = 12, pitch = 0, mode = '3d' }")
+    lua.load("ttymap.map.set_camera{ lat = 35.68, zoom = 12, pitch = 0, mode = '3d' }")
         .exec()
         .expect("exec");
     assert_eq!(
@@ -202,7 +210,7 @@ fn host_map_set_camera_pushes_one_set_camera() {
             ..CameraChange::default()
         }
     );
-    lua.load("ttymap.map:set_camera{ heading = 90 }")
+    lua.load("ttymap.map.set_camera{ heading = 90 }")
         .exec()
         .expect("exec");
     assert_eq!(
@@ -215,20 +223,48 @@ fn host_map_set_camera_pushes_one_set_camera() {
 }
 
 #[test]
-fn host_map_set_camera_takes_the_pivot_height_and_distance() {
+fn host_map_set_camera_takes_the_pivot_height_from_the_ground_or_the_sea_and_distance() {
     let (lua, _handles, ops) = install_for_test();
-    lua.load("ttymap.map:set_camera{ alt = 1200, distance = 150 }")
+    lua.load("ttymap.map.set_camera{ alt = 1200, distance = 150 }")
         .exec()
         .expect("exec");
     assert_eq!(
         drain_camera_change(&ops),
         CameraChange {
-            alt: Some(Some(1200.0)),
+            alt: Some(Some(Alt {
+                m: 1200.0,
+                sea: false
+            })),
             distance: Some(150.0),
             ..CameraChange::default()
         }
     );
-    lua.load("ttymap.map:set_camera{ alt = false }")
+    lua.load("ttymap.map.set_camera{ alt = 1200, sea = true }")
+        .exec()
+        .expect("exec");
+    assert_eq!(
+        drain_camera_change(&ops),
+        CameraChange {
+            alt: Some(Some(Alt {
+                m: 1200.0,
+                sea: true
+            })),
+            ..CameraChange::default()
+        }
+    );
+    for bad in [
+        "{ sea = true }",
+        "{ alt = false, sea = true }",
+        "{ alt = 1, sea = 1 }",
+    ] {
+        let err = lua
+            .load(format!("ttymap.map.set_camera{bad}"))
+            .exec()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("sea"), "{bad}: {err}");
+    }
+    lua.load("ttymap.map.set_camera{ alt = false }")
         .exec()
         .expect("exec");
     assert_eq!(
@@ -252,7 +288,7 @@ fn host_map_set_camera_rejects_typos_and_bad_values() {
         "{ alt = true }",
     ] {
         let err = lua
-            .load(format!("ttymap.map:set_camera{bad}"))
+            .load(format!("ttymap.map.set_camera{bad}"))
             .exec()
             .expect_err(bad);
         assert!(err.to_string().contains("set_camera"), "{bad}: {err}");
@@ -277,10 +313,10 @@ fn host_map_fly_pushes_one_fly_and_runs_its_callbacks_once() {
     lua.load(
         r#"log = {}
         local function note(s) return function() log[#log + 1] = s end end
-        ttymap.map:fly({ lat = 35.68, turn = 360, pitch = 0, mode = "3d" },
+        ttymap.map.fly({ lat = 35.68, turn = 360, pitch = 0, mode = "3d" },
             { duration = 2, on_done = note("done 1"), on_cancel = note("cancel 1") })
-        ttymap.map:fly({ zoom = 4 }, { on_cancel = note("cancel 2") })
-        ttymap.map:fly({ zoom = 5 })"#,
+        ttymap.map.fly({ zoom = 4 }, { on_cancel = note("cancel 2") })
+        ttymap.map.fly({ zoom = 5 })"#,
     )
     .exec()
     .expect("exec");
@@ -327,13 +363,13 @@ fn host_map_fly_rejects_typos_and_bad_values() {
     let (lua, _handles, ops) = install_for_test();
     for bad in ["{ zom = 3 }", "{ heading = 'x' }", "{ turn = 0/0 }"] {
         let err = lua
-            .load(format!("ttymap.map:fly{bad}"))
+            .load(format!("ttymap.map.fly{bad}"))
             .exec()
             .expect_err(bad);
         assert!(err.to_string().contains("fly"), "{bad}: {err}");
     }
     let err = lua
-        .load("ttymap.map:set_camera{ turn = 90 }")
+        .load("ttymap.map.set_camera{ turn = 90 }")
         .exec()
         .expect_err("set_camera has no turn");
     assert!(err.to_string().contains("unknown field"), "{err}");
@@ -346,7 +382,7 @@ fn host_map_follower_sets_until_it_ends() {
     let (lua, handles, ops) = install_for_test();
     lua.load(
         r#"cancelled = 0
-        f = ttymap.map:follow({
+        f = ttymap.map.follow({
             on_cancel = function() cancelled = cancelled + 1 end,
             release = { zoom = 16, alt = false },
         })
@@ -400,7 +436,7 @@ fn host_map_follower_sets_until_it_ends() {
     assert_eq!((active, cancelled), (false, 1));
     assert!(ops.borrow().is_empty(), "an ended follower sends nothing");
 
-    lua.load("g = ttymap.map:follow() g:set({ heading = 9 }) g:stop() g:stop()")
+    lua.load("g = ttymap.map.follow() g:set({ heading = 9 }) g:stop() g:stop()")
         .exec()
         .expect("exec");
     let actions = drain_map_actions(&ops);
@@ -435,7 +471,7 @@ fn api_frame_to_ansi_returns_nil_until_a_frame_arrives() {
     // this and surface "no frame yet" via `ttymap.notify`.
     let (lua, _handles, _ops) = install_for_test();
     let v: mlua::Value = lua
-        .load(r#"return ttymap.api.frame.to_ansi()"#)
+        .load(r#"return ttymap.frame.to_ansi()"#)
         .eval()
         .expect("eval");
     assert!(matches!(v, mlua::Value::Nil), "got {:?}", v);
@@ -471,7 +507,7 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
     }
 
     let s: String = lua
-        .load(r#"return ttymap.api.frame.to_ansi()"#)
+        .load(r#"return ttymap.frame.to_ansi()"#)
         .eval()
         .expect("eval");
     assert_eq!(s, "");
@@ -479,7 +515,7 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
 
 #[test]
 fn api_frame_on_tick_subscribes_each_callback_against_the_tick_registry() {
-    // Each `ttymap.api.frame.on_tick(fn)` call subscribes
+    // Each `ttymap.on_tick(fn)` call subscribes
     // directly to the per-frame `TickRegistry` (not the
     // typed-event bus — the tick payload is a borrowed
     // `MapApi` that can't ride `&Event`).
@@ -498,8 +534,8 @@ fn api_frame_on_tick_subscribes_each_callback_against_the_tick_registry() {
     .expect("install ttymap table");
     lua.load(
         r#"
-        ttymap.api.frame.on_tick(function() end)
-        ttymap.api.frame.on_tick(function() end)
+        ttymap.on_tick(function() end)
+        ttymap.on_tick(function() end)
         "#,
     )
     .exec()
@@ -514,7 +550,7 @@ fn api_frame_on_tick_subscribes_each_callback_against_the_tick_registry() {
 #[test]
 fn on_event_takes_only_bus_event_names() {
     // `ttymap.on_event(name, fn)` takes bus event names only; per-frame
-    // work goes through `ttymap.api.frame.on_tick`.
+    // work goes through `ttymap.on_tick`.
     let lua = mlua::Lua::new();
     let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
     let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
@@ -532,7 +568,7 @@ fn on_event_takes_only_bus_event_names() {
         r#"
         ttymap.on_event("notify", function() end)
         ttymap.on_event("notify", function() end)
-        ttymap.api.frame.on_tick(function() end)
+        ttymap.on_tick(function() end)
         "#,
     )
     .exec()
@@ -592,12 +628,12 @@ fn url_encode_round_trips_query_chars() {
     // Spaces become `+`, reserved chars become `%HH`, unicode is
     // percent-encoded byte by byte.
     let encoded: String = lua
-        .load(r#"return ttymap.http:url_encode("São Paulo?")"#)
+        .load(r#"return ttymap.http.url_encode("São Paulo?")"#)
         .eval()
         .expect("eval");
     assert_eq!(encoded, "S%C3%A3o+Paulo%3F");
     let plain: String = lua
-        .load(r#"return ttymap.http:url_encode("abc-_.~")"#)
+        .load(r#"return ttymap.http.url_encode("abc-_.~")"#)
         .eval()
         .expect("eval");
     assert_eq!(plain, "abc-_.~");
@@ -607,17 +643,17 @@ fn url_encode_round_trips_query_chars() {
 fn parse_json_round_trips_primitives() {
     let (lua, _handles, _ops) = install_for_test();
     let n: i64 = lua
-        .load(r#"return ttymap.json:parse("42")"#)
+        .load(r#"return ttymap.json.parse("42")"#)
         .eval()
         .expect("eval");
     assert_eq!(n, 42);
     let s: String = lua
-        .load(r#"return ttymap.json:parse('"hi"')"#)
+        .load(r#"return ttymap.json.parse('"hi"')"#)
         .eval()
         .expect("eval");
     assert_eq!(s, "hi");
     let b: bool = lua
-        .load(r#"return ttymap.json:parse("true")"#)
+        .load(r#"return ttymap.json.parse("true")"#)
         .eval()
         .expect("eval");
     assert!(b);
@@ -629,7 +665,7 @@ fn parse_json_object_becomes_string_keyed_table() {
     let (name, age): (String, i64) = lua
         .load(
             r#"
-            local t = ttymap.json:parse('{"name": "alice", "age": 30}')
+            local t = ttymap.json.parse('{"name": "alice", "age": 30}')
             return t.name, t.age
             "#,
         )
@@ -646,7 +682,7 @@ fn parse_json_array_is_one_indexed_in_lua() {
     let (first, third, len): (i64, i64, i64) = lua
         .load(
             r#"
-            local t = ttymap.json:parse("[10, 20, 30]")
+            local t = ttymap.json.parse("[10, 20, 30]")
             return t[1], t[3], #t
             "#,
         )
@@ -661,7 +697,7 @@ fn parse_json_array_is_one_indexed_in_lua() {
 fn parse_json_invalid_returns_nil() {
     let (lua, _handles, _ops) = install_for_test();
     let v: mlua::Value = lua
-        .load(r#"return ttymap.json:parse("not json !")"#)
+        .load(r#"return ttymap.json.parse("not json !")"#)
         .eval()
         .expect("eval");
     assert!(matches!(v, mlua::Value::Nil), "got {:?}", v);
@@ -671,7 +707,7 @@ fn parse_json_invalid_returns_nil() {
 fn parse_json_null_is_nil() {
     let (lua, _handles, _ops) = install_for_test();
     let v: mlua::Value = lua
-        .load(r#"return ttymap.json:parse("null")"#)
+        .load(r#"return ttymap.json.parse("null")"#)
         .eval()
         .expect("eval");
     assert!(matches!(v, mlua::Value::Nil), "got {:?}", v);
@@ -711,7 +747,7 @@ fn notify_lua_api_enqueues_publish_op_with_typed_level() {
 
 #[test]
 fn log_namespace_methods_round_trip() {
-    // `ttymap.log:info/warn/error` are thin wrappers — no return
+    // `ttymap.log.info/warn/error` are thin wrappers — no return
     // value, no error path. The unit test confirms the bindings
     // exist and accept a string. Anything observable downstream
     // (target = "lua[<plugin>]") is exercised by integration; here
@@ -719,9 +755,9 @@ fn log_namespace_methods_round_trip() {
     let (lua, _handles, _ops) = install_for_test();
     lua.load(
         r#"
-        ttymap.log:info("info-ok")
-        ttymap.log:warn("warn-ok")
-        ttymap.log:error("error-ok")
+        ttymap.log.info("info-ok")
+        ttymap.log.warn("warn-ok")
+        ttymap.log.error("error-ok")
         "#,
     )
     .exec()
@@ -738,32 +774,35 @@ fn sgp4_namespace_propagates_iss_through_lua() {
     let pos: mlua::Table = lua
         .load(
             r#"
-            local tle = ttymap.sgp4:parse_tle(
+            local tle = ttymap.sgp4.parse_tle(
                 "ISS (ZARYA)\n" ..
                 "1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927\n" ..
                 "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537"
             )
-            return ttymap.sgp4:propagate(tle, 1220568000)
+            return ttymap.sgp4.propagate(tle, 1220568000)
             "#,
         )
         .eval()
         .expect("propagate from Lua");
     let lon: f64 = pos.get("lon").expect("lon");
     let lat: f64 = pos.get("lat").expect("lat");
-    let alt: f64 = pos.get("alt_km").expect("alt_km");
-    let vel: f64 = pos.get("vel_kms").expect("vel_kms");
+    let alt: f64 = pos.get("alt").expect("alt");
+    let speed: f64 = pos.get("speed").expect("speed");
     assert!((-180.0..=180.0).contains(&lon));
     assert!((-90.0..=90.0).contains(&lat));
     assert!(
-        (300.0..500.0).contains(&alt),
-        "altitude {alt} km not LEO-ish",
+        (300_000.0..500_000.0).contains(&alt),
+        "altitude {alt} m not LEO-ish",
     );
-    assert!((7.0..8.0).contains(&vel), "velocity {vel} not ISS-ish");
+    assert!(
+        (7000.0..8000.0).contains(&speed),
+        "speed {speed} m/s not ISS-ish"
+    );
 }
 
 #[test]
 fn api_card_open_pushes_component_and_returns_handle() {
-    // `ttymap.api.window.open(spec)` must do two things on the same
+    // `ttymap.window.open(spec)` must do two things on the same
     // call: enqueue an `Op::Push` onto the shared `OpsBuffer` so
     // the App can push the component onto the compositor stack,
     // and hand back an `OpsCloseHandle` whose `:close()` enqueues
@@ -773,7 +812,7 @@ fn api_card_open_pushes_component_and_returns_handle() {
     let (lua, _handles, ops) = install_for_test();
     lua.load(
         r#"
-        local h = ttymap.api.window.open({
+        local h = ttymap.window.open({
             name = "demo",
             render = function() return { "hello" } end,
         })
@@ -806,14 +845,14 @@ fn api_card_open_pushes_component_and_returns_handle() {
 #[test]
 fn api_palette_open_pushes_component_and_returns_handle() {
     // Mirror of `api_card_open_pushes_component_and_returns_handle`:
-    // `ttymap.api.palette.open(spec)` must enqueue an `Op::Push`
+    // `ttymap.palette.open(spec)` must enqueue an `Op::Push`
     // for the wrapped `PaletteComponent` and hand back a
     // `OpsCloseHandle` whose `:close()` enqueues `Op::Close` keyed
     // by the same id — no `App` plumbing required.
     let (lua, _handles, ops) = install_for_test();
     lua.load(
         r#"
-        local h = ttymap.api.palette.open({
+        local h = ttymap.palette.open({
             prompt = "/",
             filter = function(_) end,
             items = function() return {} end,
@@ -852,8 +891,8 @@ fn api_frame_tick_stats_lists_on_tick_subscribers() {
     let (lua, _handles, _ops) = install_for_test();
     lua.load(
         r#"
-        ttymap.api.frame.on_tick(function() end)
-        local s = ttymap.api.frame.tick_stats()
+        ttymap.on_tick(function() end)
+        local s = ttymap.frame.tick_stats()
         stats_budget = s.budget_ms
         stats_count = #s.subscribers
         stats_label = s.subscribers[1].label
@@ -875,11 +914,7 @@ fn api_frame_tick_stats_lists_on_tick_subscribers() {
 #[test]
 fn api_frame_now_is_a_monotonic_clock_in_seconds() {
     let (lua, _handles, _ops) = install_for_test();
-    let now = || -> f64 {
-        lua.load("return ttymap.api.frame.now()")
-            .eval()
-            .expect("now")
-    };
+    let now = || -> f64 { lua.load("return ttymap.now()").eval().expect("now") };
     let a = now();
     std::thread::sleep(std::time::Duration::from_millis(50));
     let b = now();
@@ -898,7 +933,7 @@ fn add_model_set_and_remove_reach_the_objects() {
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
-        r#"plane = ttymap.map:add_model{
+        r#"plane = ttymap.map.add_model{
             lon = 138.7, lat = 35.4, alt = 4000, sea = true, heading = 90,
             scale = 2, color = 9,
             segments = { { 0, -20, 2, 0, 19, 2 }, { -17, -7, 2, 17, -7, 2 } },
@@ -942,35 +977,35 @@ fn add_model_and_set_reject_bad_fields() {
     let (lua, handles, _ops) = install_for_test();
     for (code, expected) in [
         (
-            "ttymap.map:add_model{ lon = 0, segments = {} }",
+            "ttymap.map.add_model{ lon = 0, segments = {} }",
             "lon and lat are required",
         ),
         (
-            "ttymap.map:add_model{ lon = 0, lat = 0 }",
+            "ttymap.map.add_model{ lon = 0, lat = 0 }",
             "segments are required",
         ),
         (
-            "ttymap.map:add_model{ lon = 0, lat = 0, segments = { { 1, 2, 3 } } }",
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = { { 1, 2, 3 } } }",
             "segment 1 value 4 must be a number",
         ),
         (
-            "ttymap.map:add_model{ lon = 0, lat = 0, segments = {}, size = 3 }",
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, size = 3 }",
             "unknown field \"size\"",
         ),
         (
-            "ttymap.map:add_model{ lon = 0, lat = 0, segments = {}, scale = 0 }",
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, scale = 0 }",
             "scale must be positive",
         ),
         (
-            "ttymap.map:add_model{ lon = 0, lat = 0/0, segments = {} }",
+            "ttymap.map.add_model{ lon = 0, lat = 0/0, segments = {} }",
             "lat must be finite",
         ),
         (
-            "ttymap.map:add_model{ lon = 0, lat = 0, segments = {} }:set{ zoom = 3 }",
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = {} }:set{ zoom = 3 }",
             "unknown field \"zoom\"",
         ),
         (
-            "ttymap.map:add_model{ lon = 0, lat = 0, segments = {} }:set{ sea = 1 }",
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = {} }:set{ sea = 1 }",
             "sea must be a boolean",
         ),
     ] {
@@ -987,7 +1022,7 @@ fn add_marks_set_and_remove_reach_the_objects() {
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
-        r#"planes = ttymap.map:add_marks{
+        r#"planes = ttymap.map.add_marks{
             { lon = 8.6, lat = 50.0, glyph = "↗x", color = 9, alt = 3000 },
             { lon = 9.0, lat = 51.0, label = "LH400", color = "water" },
             { lon = 10, lat = 52, glyph = "◇", label = "ground" },
@@ -1045,32 +1080,32 @@ fn add_marks_and_set_reject_bad_marks() {
     let (lua, handles, _ops) = install_for_test();
     for (code, expected) in [
         (
-            "ttymap.map:add_marks{ { lat = 0, glyph = 'x' } }",
+            "ttymap.map.add_marks{ { lat = 0, glyph = 'x' } }",
             "mark 1 needs lon and lat",
         ),
         (
-            "ttymap.map:add_marks{ { lon = 0, lat = 0, glyph = 'x' }, { lon = 0, lat = 0 } }",
+            "ttymap.map.add_marks{ { lon = 0, lat = 0, glyph = 'x' }, { lon = 0, lat = 0 } }",
             "mark 2 needs a glyph or a label",
         ),
-        ("ttymap.map:add_marks{ 3 }", "mark 1 is not a table"),
+        ("ttymap.map.add_marks{ 3 }", "mark 1 is not a table"),
         (
-            "ttymap.map:add_marks{ { lon = 0, lat = 0, glyph = 'x', size = 3 } }",
+            "ttymap.map.add_marks{ { lon = 0, lat = 0, glyph = 'x', size = 3 } }",
             "unknown field \"size\" in mark 1",
         ),
         (
-            "ttymap.map:add_marks{ { lon = 0, lat = 0/0, glyph = 'x' } }",
+            "ttymap.map.add_marks{ { lon = 0, lat = 0/0, glyph = 'x' } }",
             "mark 1 lat must be finite",
         ),
         (
-            "ttymap.map:add_marks{ { lon = 0, lat = 0, glyph = 3 } }",
+            "ttymap.map.add_marks{ { lon = 0, lat = 0, glyph = 3 } }",
             "mark 1 glyph must be a string",
         ),
         (
-            "ttymap.map:add_marks{ { lon = 0, lat = 0, glyph = 'x', color = {} } }",
+            "ttymap.map.add_marks{ { lon = 0, lat = 0, glyph = 'x', color = {} } }",
             "color must be a name or an xterm-256 index",
         ),
         (
-            "ttymap.map:add_marks{}:set{ { lon = 0, lat = 0 } }",
+            "ttymap.map.add_marks{}:set{ { lon = 0, lat = 0 } }",
             "set: mark 1 needs a glyph or a label",
         ),
     ] {
@@ -1091,7 +1126,7 @@ fn kept_marks_draw_on_the_flat_map_only() {
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
-        r#"ttymap.map:add_marks{
+        r#"ttymap.map.add_marks{
             { lon = 0, lat = 0, glyph = "A", label = "bc", color = 9 },
             { lon = 179, lat = 0, glyph = "Z" },
         }"#,
@@ -1194,9 +1229,9 @@ fn plugin_stats_charge_a_busy_plugin_and_not_an_idle_one() {
     let (lua, _handles, ticks, bus, registry, _ops) = install_with_ticks();
     lua.load(
         r#"
-        local now = ttymap.api.frame.now
+        local now = ttymap.now
         local function spin(s) local t = now() while now() - t < s do end end
-        ttymap.api.frame.on_tick(function(map)
+        ttymap.on_tick(function(map)
             spin(0.002)
             map:polyline({ { 0, 0 }, { 1, 1 } })
             map:point(0, 0, "x")
@@ -1211,7 +1246,7 @@ fn plugin_stats_charge_a_busy_plugin_and_not_an_idle_one() {
     lua.load(
         r#"
         ttymap.register_palette_command({ label = "Idle", invoke = function() end })
-        ttymap.api.ctl.handle("idle", { doc = "" }, function(_, reply) reply(true) end)
+        ttymap.ctl.handle("idle", { doc = "" }, function(_, reply) reply(true) end)
         "#,
     )
     .set_name("@runtime/lua/plugin/idle.lua")
@@ -1260,12 +1295,12 @@ fn plugin_stats_charge_windows_ctl_handlers_and_models_to_their_plugin() {
     let (lua, handles, ticks, _bus, _registry, ops) = install_with_ticks();
     lua.load(
         r#"
-        ttymap.api.window.open({ name = "w", render = function() return { "row" } end })
-        ttymap.api.ctl.handle("ping", { doc = "" }, function(_, reply)
-            ttymap.map:add_model({ segments = { { 0, 0, 0, 1, 1, 1 } }, lon = 0, lat = 0 })
+        ttymap.window.open({ name = "w", render = function() return { "row" } end })
+        ttymap.ctl.handle("ping", { doc = "" }, function(_, reply)
+            ttymap.map.add_model({ segments = { { 0, 0, 0, 1, 1, 1 } }, lon = 0, lat = 0 })
             reply(true)
         end)
-        ttymap.map:fly({ lon = 1 }, { on_done = function() end })
+        ttymap.map.fly({ lon = 1 }, { on_done = function() end })
         "#,
     )
     .set_name("@lua/plugin/mine.lua")
@@ -1304,7 +1339,7 @@ fn plugin_stats_charge_windows_ctl_handlers_and_models_to_their_plugin() {
 #[test]
 fn tick_stats_lists_plugins() {
     let (lua, _handles, ticks, _bus, _registry, _ops) = install_with_ticks();
-    lua.load("ttymap.api.frame.on_tick(function(map) map:point(0, 0, 'x') end)")
+    lua.load("ttymap.on_tick(function(map) map:point(0, 0, 'x') end)")
         .set_name("@lua/plugin/dot.lua")
         .exec()
         .expect("dot");
@@ -1312,8 +1347,8 @@ fn tick_stats_lists_plugins() {
     let (name, frames, marks, tick_calls): (String, i64, f64, i64) = lua
         .load(
             r#"
-            assert(ttymap.api.frame.tick_stats().plugins == nil)
-            local p = ttymap.api.frame.tick_stats({ plugins = true }).plugins[1]
+            assert(ttymap.frame.tick_stats().plugins == nil)
+            local p = ttymap.frame.tick_stats({ plugins = true }).plugins[1]
             return p.name, p.frames, p.marks, p.parts.tick.calls
             "#,
         )
@@ -1341,7 +1376,7 @@ fn a_failing_callback_is_notified_once_with_its_file_and_line() {
     let (lua, _handles, ticks, bus, registry, ops) = install_with_ticks();
     lua.load(
         r#"
-        ttymap.api.frame.on_tick(function(map)
+        ttymap.on_tick(function(map)
             map:point(35.6, 139.7, "x")
         end)
         ttymap.on_event("notify", function() error("boom") end)
@@ -1405,58 +1440,54 @@ fn unknown_fields_and_values_are_errors() {
             r#"ttymap.notify: unknown field "lvl" (level)"#,
         ),
         (
-            r#"ttymap.map:fly({ lon = 1 }, { durations = 1 })"#,
+            r#"ttymap.map.fly({ lon = 1 }, { durations = 1 })"#,
             r#"fly: unknown field "durations" (duration, on_done, on_cancel)"#,
         ),
         (
-            r#"ttymap.map:follow({ on_done = function() end })"#,
+            r#"ttymap.map.follow({ on_done = function() end })"#,
             r#"follow: unknown field "on_done" (on_cancel, release)"#,
         ),
         (
-            r#"ttymap.map:set_camera({ lat = 200 })"#,
+            r#"ttymap.map.set_camera({ lat = 200 })"#,
             "set_camera: lat must be within -90..90, got 200",
         ),
         (
-            r#"ttymap.map:jump(35.6, 139.7)"#,
-            "jump: lat must be within -90..90, got 139.7 (lon comes first)",
-        ),
-        (
-            r#"ttymap.map:add_marks({ { lon = 0, lat = 139, glyph = "x" } })"#,
+            r#"ttymap.map.add_marks({ { lon = 0, lat = 139, glyph = "x" } })"#,
             "add_marks: mark 1: lat must be within -90..90, got 139",
         ),
         (
-            r#"ttymap.map:set_layer_visible("roads", false)"#,
+            r#"ttymap.map.set_layer_visible("roads", false)"#,
             r#"set_layer_visible: unknown "roads" (expected "landcover""#,
         ),
         (
-            r#"ttymap.api.frame.on_tick(function() end, { before = true })"#,
+            r#"ttymap.on_tick(function() end, { before = true })"#,
             r#"on_tick: unknown field "before" (before_map)"#,
         ),
         (
-            r#"ttymap.http:fetch("http://127.0.0.1:1/", { timeout = 5 })"#,
-            r#"ttymap.http:fetch: unknown field "timeout" (method, headers, form, json)"#,
+            r#"ttymap.http.fetch("http://127.0.0.1:1/", { timeout = 5 })"#,
+            r#"ttymap.http.fetch: unknown field "timeout" (method, headers, form, json)"#,
         ),
         (
-            r#"ttymap.api.palette.open({ submit_mode = "debounce" })"#,
+            r#"ttymap.palette.open({ submit_mode = "debounce" })"#,
             r#"palette.open: submit_mode: unknown "debounce" (expected "on_each_key", "debounced", "on_enter")"#,
         ),
         (
-            r#"ttymap.api.palette.open({ submit_mode = { kind = "debounced", wait = 1 } })"#,
+            r#"ttymap.palette.open({ submit_mode = { kind = "debounced", wait = 1 } })"#,
             r#"palette.open: submit_mode: unknown field "wait" (kind, ms)"#,
         ),
         (
-            r#"ttymap.api.window.open({ name = "x", title = "X" })"#,
+            r#"ttymap.window.open({ name = "x", title = "X" })"#,
             r#"window.open: unknown field "title""#,
         ),
         (
-            r#"ttymap.api.ctl.handle("x", { doc = "", param = {} }, function() end)"#,
+            r#"ttymap.ctl.handle("x", { doc = "", param = {} }, function() end)"#,
             r#"ctl.handle("x"): unknown field "param" (doc, params)"#,
         ),
     ] {
         let err = lua.load(code).exec().expect_err(code).to_string();
         assert!(err.contains(expected), "{code}: {err}");
     }
-    lua.load(r#"ttymap.map:set_layer_visible("water", false)"#)
+    lua.load(r#"ttymap.map.set_layer_visible("water", false)"#)
         .exec()
         .expect("a known layer");
 }
@@ -1465,19 +1496,19 @@ fn unknown_fields_and_values_are_errors() {
 fn json_and_sgp4_parse_say_why_they_fail() {
     let (lua, _handles, _ops) = install_for_test();
     let (value, err): (mlua::Value, Option<String>) = lua
-        .load(r#"return ttymap.json:parse("{")"#)
+        .load(r#"return ttymap.json.parse("{")"#)
         .eval()
         .expect("parse");
     assert!(value.is_nil());
     assert!(err.expect("err").starts_with("json: EOF"));
     let (value, err): (mlua::Value, Option<String>) = lua
-        .load(r#"return ttymap.sgp4:parse_tle("not a tle")"#)
+        .load(r#"return ttymap.sgp4.parse_tle("not a tle")"#)
         .eval()
         .expect("parse_tle");
     assert!(value.is_nil());
     assert_eq!(err.as_deref(), Some("sgp4: a TLE has 2 or 3 lines, got 1"));
     let (n, err): (usize, Option<String>) = lua
-        .load(r#"local t, err = ttymap.sgp4:parse_tles("x\ny\nz"); return #t, err"#)
+        .load(r#"local t, err = ttymap.sgp4.parse_tles("x\ny\nz"); return #t, err"#)
         .eval()
         .expect("parse_tles");
     assert_eq!(n, 0);

@@ -20,17 +20,17 @@ impl Info {
                 return { try_take = function() return body end }
             end
             ttymap = {
-                api = { frame = {
-                    on_tick = function(fn) tick = fn end,
+                on_tick = function(fn) tick = fn end,
+                frame = {
                     tick_stats = function()
                         return { total = { avg_ms = 0 }, budget_ms = 8, subscribers = {} }
                     end,
-                } },
-                http = { fetch = function(_, _)
+                },
+                http = { fetch = function()
                     fetches = fetches + 1
                     return job('{"address":{"city":"Berlin","country":"DE"}}')
                 end },
-                json = { parse = function(_, _)
+                json = { parse = function()
                     return { address = { city = "Berlin", country = "DE" } }
                 end },
                 log = { warn = function() end },

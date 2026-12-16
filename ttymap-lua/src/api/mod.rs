@@ -1,27 +1,27 @@
 //! Builder for the runtime `ttymap` Lua global — the API surface every
 //! plugin script reaches into.
 //!
-//! `ttymap` is a Lua **table** (not a single userdata) whose fields
-//! are domain-namespaced userdatas. Each namespace owns the slice of
+//! `ttymap` is a Lua **table** whose fields are namespaces: tables of
+//! functions called with a dot ([`ns`]). Each namespace owns the slice of
 //! state its methods need; nothing forces every plugin's call to walk
 //! a kitchen-sink struct. Adding a new domain (orbit propagation,
 //! logging, scheduling, …) is one new namespace, no churn on existing
 //! ones.
 //!
 //! Submodules: one per Lua namespace (`ttymap.<X>`).
-//! - [`http`], [`json`], [`process`], [`sgp4`] — top-level userdata namespaces
-//! - [`map`] — `ttymap.map` userdata (`HostMap`) **and** the per-frame
-//!   `map` table handed to `on_tick` callbacks (`make_map_table`,
+//! - [`http`], [`json`], [`process`], [`sgp4`] — top-level namespaces
+//! - [`map`] — `ttymap.map` (`HostMap`) **and** the per-frame
+//!   `frame` table handed to `on_tick` callbacks (`make_map_table`,
 //!   wrapping the host-side [`crate::MapApi`])
 //! - `log`, `tile` — host-state namespaces
 //! - `keymap` — `ttymap.keymap.list()` (`set` / `del` come from `init_lua`)
-//! - `imperative` — `ttymap.api.{window,palette,frame}` cluster
+//! - `imperative` — `ttymap.{window,palette,frame,ctl}`, `on_tick`, `now`
 //! - `register` — setup-time `ttymap.register_*` / `on_event` capture
 //!
 //! Surface today:
 //!
 //! ```text
-//! ttymap.http   :fetch(url) -> Job          background HTTP GET (UTF-8 body;
+//! ttymap.http.fetch(url) -> Job          background HTTP GET (UTF-8 body;
 //!                                            opts `json = true` → decoded
 //!                                            table, built across frames).
 //!                                            Job: :try_take() -> body, err
@@ -30,72 +30,71 @@
 //!                                            disposes (idempotent — buffered
 //!                                            outcome becomes unreachable from
 //!                                            try_take after cancel).
-//! ttymap.http   :fetch_cached(url, ttl) -> Job  disk-cached GET; on HTTP
+//! ttymap.http.fetch_cached(url, ttl) -> Job  disk-cached GET; on HTTP
 //!                                            error falls back to the
 //!                                            stale on-disk copy if any,
 //!                                            and try_take's third value
 //!                                            says so
-//! ttymap.http   :url_encode(s) -> string    RFC 3986 query encoding
-//! ttymap.map    :jump(lon, lat)             recentre the map (fire-and-forget)
-//! ttymap.map    :camera() -> table          latest {lon, lat, zoom, heading,
+//! ttymap.http.url_encode(s) -> string    RFC 3986 query encoding
+//! ttymap.map.camera() -> table          latest {lon, lat, zoom, heading,
 //!                                            pitch, mode}, refreshed per redraw
-//! ttymap.map    :set_camera(table)          change any of those fields in one
+//! ttymap.map.set_camera(table)          change any of those fields in one
 //!                                            dispatch (fire-and-forget)
-//! ttymap.map    :fly(target[, opts])        fly there; opts: duration,
+//! ttymap.map.fly(target[, opts])        fly there; opts: duration,
 //!                                            on_done, on_cancel
-//! ttymap.map    :follow([opts]) -> Follower  hold the camera, set each tick:
+//! ttymap.map.follow([opts]) -> Follower  hold the camera, set each tick:
 //!                                            :set(table), :stop(), :active();
 //!                                            opts: on_cancel
-//! ttymap.json   :parse(s) -> value | nil, err  JSON → Lua tables
-//! ttymap.json   :stringify(value) -> string Lua → JSON (mixed-key tables /
+//! ttymap.json.parse(s) -> value | nil, err  JSON → Lua tables
+//! ttymap.json.stringify(value) -> string Lua → JSON (mixed-key tables /
 //!                                            function / userdata → error;
 //!                                            NaN / Infinity → null;
 //!                                            empty `{}` → empty object)
-//! ttymap.process:spawn(argv [, opts]) -> Job  run a program in the
+//! ttymap.process.spawn(argv [, opts]) -> Job  run a program in the
 //!                                            background, no shell. Job:
 //!                                            :try_take() -> result, err polls
 //!                                            (nil, nil while running; result
 //!                                            is { code, stdout, stderr });
 //!                                            :cancel() stops it. opts: `cwd`,
 //!                                            `env` (false removes a variable)
-//! ttymap.sgp4   :parse_tle(text) -> handle  parse a TLE for SGP4 propagation
-//! ttymap.sgp4   :parse_tles(text) -> array  parse a multi-TLE block (groups)
-//! ttymap.sgp4   :propagate(h[, t]) -> table propagate a handle to unix time t
-//! ttymap.sgp4   :propagate_batch(hs[, t])   batch propagate (Starlink-scale)
-//! ttymap.tile   :attribution() -> string?   active tile provider's attribution
+//! ttymap.sgp4.parse_tle(text) -> handle  parse a TLE for SGP4 propagation
+//! ttymap.sgp4.parse_tles(text) -> array  parse a multi-TLE block (groups)
+//! ttymap.sgp4.propagate(h[, t]) -> table propagate a handle to unix time t
+//! ttymap.sgp4.propagate_batch(hs[, t])   batch propagate (Starlink-scale)
+//! ttymap.tile.attribution() -> string?   active tile provider's attribution
 //! ttymap.keymap.list() -> list              every key: {id, keys, label, builtin}
 //! ttymap.version                            workspace version string (e.g. "0.2.0")
 //! ttymap.data_dir                           per-user data directory (string),
 //!                                            nil when none could be resolved
 //! ttymap.config_dir                         per-user runtime layer, likewise
-//! ttymap.log    :info(msg) / :warn(msg) / :error(msg)
+//! ttymap.log.info(msg) / :warn(msg) / :error(msg)
 //!                                            forward to host log at
 //!                                            target `lua`
-//! ttymap.storage:open(ns) -> Store           per-namespace persistent KV
+//! ttymap.storage.open(ns) -> Store           per-namespace persistent KV
 //!                                            under XDG data dir; values
 //!                                            are JSON-encoded via the same
 //!                                            `lua_to_json` rules as
-//!                                            `ttymap.json:stringify`.
+//!                                            `ttymap.json.stringify`.
 //!                                            Store: :get(k, default) -> v,
 //!                                            :set(k, v), :delete(k).
 //!                                            Atomic write (temp + rename);
 //!                                            corrupt / missing files
 //!                                            return `default`. Namespace
 //!                                            and key match `[A-Za-z0-9_-]+`.
-//! ttymap.api.window.open(spec) -> Handle    push a focused window
+//! ttymap.window.open(spec) -> Handle    push a focused window
 //!                                            (LuaCardComponent) onto
 //!                                            the stack; handle:close()
 //!                                            pops it (idempotent)
-//! ttymap.api.window.focused() -> table       name and keys of the focused
+//! ttymap.window.focused() -> table       name and keys of the focused
 //!                                            window; empty on the map
-//! ttymap.api.palette.open(spec) -> Handle   push a palette provider
+//! ttymap.palette.open(spec) -> Handle   push a palette provider
 //!                                            onto the stack; handle:close()
 //!                                            pops it (idempotent)
-//! ttymap.api.frame.to_ansi() -> string?    latest frame as ANSI bytes,
+//! ttymap.frame.to_ansi() -> string?    latest frame as ANSI bytes,
 //!                                            or nil if no frame yet (caller
 //!                                            decides where to persist)
-//! ttymap.api.frame.on_tick(callback [, opts]) register a per-frame callback
-//!                                            (called with `MapApi` and `dt`,
+//! ttymap.on_tick(callback [, opts]) register a per-frame callback
+//!                                            (called with `frame` and `dt`,
 //!                                            the seconds since the previous
 //!                                            frame); multiple calls per
 //!                                            script are stacked.
@@ -103,12 +102,12 @@
 //!                                            before the first map frame,
 //!                                            where only screen-space text
 //!                                            draws
-//! ttymap.api.frame.now() -> number          monotonic clock in seconds
+//! ttymap.now() -> number          monotonic clock in seconds
 //! ttymap.notify(msg [, opts])               post a transient status message;
 //!                                            opts.level is `info` (default) /
 //!                                            `warn` / `error`. Lowers to
 //!                                            `Op::Publish(Event::Notify)`;
-//!                                            the bundled `notify.lua`
+//!                                            the bundled `ttymap.toast`
 //!                                            subscriber renders recent
 //!                                            entries in a corner.
 //! ttymap.on_event("notify", fn)              subscribe to bus events;
@@ -116,20 +115,18 @@
 //!                                            `{ message, level }` table.
 //! ```
 //!
-//! `ttymap.map:jump(...)` is fire-and-forget from the Lua side; the
-//! matching `Receiver` on the App drains after each setup-state
-//! callback. `ttymap.map:camera()` reads a `Mutex<ViewMirror>` the
+//! `ttymap.map.set_camera(...)` is fire-and-forget from the Lua side;
+//! the App drains the ops after each callback. `ttymap.map.camera()` reads a `Mutex<ViewMirror>` the
 //! App refreshes on every redraw request, so callers see the latest
 //! camera without threading anything through their signatures.
 //!
 //! `ttymap` is a Neovim-style **single-VM global**: `init.lua`
 //! installs `ttymap.opt` / `ttymap.keymap` first; this module then
-//! adds `ttymap.http` / `map` / `api` / `register_*` / `notify` /
+//! adds `ttymap.http` / `map` / `window` / `register_*` / `notify` /
 //! `on_event` to the same table before plugins load. Every plugin
-//! sees one unified `ttymap` namespace, and `init.lua` can
-//! `require "ttymap.<plugin_name>"` and mutate a config table the
-//! plugin will read later (Lua's module cache makes the require
-//! return the same table on the plugin side).
+//! sees one unified `ttymap` namespace. A runtime lib with the name
+//! of a namespace here (`ttymap.window`, `ttymap.ctl`) adds to that
+//! same table and returns it.
 
 pub(crate) mod args;
 pub mod ctl;
@@ -142,6 +139,7 @@ pub mod sgp4;
 mod imperative;
 mod keymap;
 mod log;
+pub(crate) mod ns;
 mod register;
 mod storage;
 mod tile;
@@ -188,7 +186,7 @@ pub fn install(
     registry: crate::registrar::LuaRegistryHandle,
     dirs: Option<&ttymap_config::AppDirs>,
 ) -> mlua::Result<LuaHostHandles> {
-    // Fire-and-forget Lua intents (`map:jump`, `:set_camera`,
+    // Fire-and-forget Lua intents (`map.set_camera`,
     // `frame.export`) enqueue `Op::Command(UserCommand::...)` onto
     // `ops`; the App drains and dispatches per iteration alongside
     // every other source. Plugin trust model is nvim-style (anything
@@ -221,46 +219,104 @@ pub fn install(
         }
     };
 
-    // One row per `ttymap.<name>` userdata namespace — adding a domain
-    // is one line here. `tests::USERDATA_NAMESPACES` mirrors the list
+    // One row per `ttymap.<name>` namespace — adding a domain
+    // is one line here. `tests::NAMESPACES` mirrors the list
     // and the coverage test compares the two in both directions, so a
     // namespace added to only one of them fails loudly.
+    use ns::Namespace;
+    let build = |name: &str| format!("ttymap.{name}");
     let namespaces = [
         (
             "http",
-            lua.create_userdata(http::HostHttp {
-                http: HttpClient::new("lua"),
-                cache_root: dirs.map(|d| d.cache.clone()),
-            })?,
+            Namespace::build(
+                lua,
+                &build("http"),
+                http::HostHttp {
+                    http: HttpClient::new("lua"),
+                    cache_root: dirs.map(|d| d.cache.clone()),
+                },
+                http::HostHttp::add_methods,
+            )?,
         ),
         (
             "map",
-            lua.create_userdata(HostMap::new(
-                ops.clone(),
-                view.clone(),
-                objects.clone(),
-                plugins.clone(),
-                drivers.clone(),
-            ))?,
+            Namespace::build(
+                lua,
+                &build("map"),
+                HostMap::new(
+                    ops.clone(),
+                    view.clone(),
+                    objects.clone(),
+                    plugins.clone(),
+                    drivers.clone(),
+                ),
+                HostMap::add_methods,
+            )?,
         ),
-        ("json", lua.create_userdata(json::HostJson)?),
-        ("process", lua.create_userdata(process::HostProcess)?),
-        ("sgp4", lua.create_userdata(sgp4::HostSgp4)?),
-        ("tile", lua.create_userdata(HostTile::new(shared.clone()))?),
-        ("log", lua.create_userdata(HostLog::new("lua".to_string()))?),
+        (
+            "json",
+            Namespace::build(
+                lua,
+                &build("json"),
+                json::HostJson,
+                json::HostJson::add_methods,
+            )?,
+        ),
+        (
+            "process",
+            Namespace::build(
+                lua,
+                &build("process"),
+                process::HostProcess,
+                process::HostProcess::add_methods,
+            )?,
+        ),
+        (
+            "sgp4",
+            Namespace::build(
+                lua,
+                &build("sgp4"),
+                sgp4::HostSgp4,
+                sgp4::HostSgp4::add_methods,
+            )?,
+        ),
+        (
+            "tile",
+            Namespace::build(
+                lua,
+                &build("tile"),
+                HostTile::new(shared.clone()),
+                HostTile::add_methods,
+            )?,
+        ),
+        (
+            "log",
+            Namespace::build(
+                lua,
+                &build("log"),
+                HostLog::new("lua".to_string()),
+                HostLog::add_methods,
+            )?,
+        ),
     ];
-    for (name, userdata) in namespaces {
-        ttymap.set(name, userdata)?;
+    for (name, table) in namespaces {
+        ttymap.set(name, table)?;
     }
 
     if let Some(host_storage) = HostStorage::new(dirs) {
-        ttymap.set("storage", lua.create_userdata(host_storage)?)?;
+        ttymap.set(
+            "storage",
+            Namespace::build(
+                lua,
+                &build("storage"),
+                host_storage,
+                HostStorage::add_methods,
+            )?,
+        )?;
     } else {
-        // No per-user data dir resolved — `:open` would have nowhere
-        // to write. Skip wiring rather than expose a userdata that
-        // errors on every call; plugins probing `ttymap.storage` for
-        // nil will see "feature unavailable" instead of cryptic
-        // ProjectDirs failures.
+        // No per-user data dir resolved — `open` would have nowhere
+        // to write. Plugins probing `ttymap.storage` for nil see
+        // "feature unavailable" instead of cryptic ProjectDirs failures.
         ::log::warn!("lua-host: ttymap.storage not installed (no data dir resolved)");
     }
 
@@ -271,8 +327,9 @@ pub fn install(
     // Lua-facing handle. No deferred capture, no per-script slot.
     register::install(lua, &ttymap, bus, registry.clone(), plugins)?;
     keymap::install(lua, &ttymap, registry, shared.clone())?;
+    ns::Namespace::of(ttymap.get("keymap")?, "ttymap.keymap").guard(lua)?;
 
-    // Imperative primitives (`ttymap.api.{window,palette,frame}`) —
+    // Imperative primitives (`ttymap.{window,palette,frame,ctl}`) —
     // runtime-time `open` / `to_ansi` / `on_tick` calls a plugin
     // makes from inside its callbacks.
     let ctl = std::rc::Rc::new(ctl::CtlHandlers::default());

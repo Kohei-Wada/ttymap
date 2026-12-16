@@ -2,8 +2,8 @@
 -- the map is drawn in 3D, then stop watching.
 
 local handle
-handle = ttymap.api.frame.on_tick(function(map)
-    if map:camera().mode ~= "3d" then return end
+handle = ttymap.on_tick(function(frame)
+    if frame:camera().mode ~= "3d" then return end
     handle:remove()
     ttymap.notify("Right-drag to turn the camera")
 end)

@@ -9,18 +9,19 @@
 -- Usage:
 --   local loc = require "ttymap.location"
 --
---   -- Async getter — cb fires sync on cache hit, async on network.
+--   -- Async getter — cb fires sync on cache hit, async on network,
+--   -- with `{ lon =, lat =, source = "memory"|"storage"|"network" }`.
 --   -- Concurrent calls coalesce onto a single in-flight fetch.
---   -- On failure cb fires with (nil, nil, "error").
---   loc.get(function(lat, lon, source)
---       if lat then ... else ... end
+--   -- On failure cb fires with nil.
+--   loc.get(function(here)
+--       if here then ... here.lon, here.lat ... else ... end
 --   end)
 --
 --   -- Force refresh — skip TTL, always hit the network.
---   loc.refresh(function(lat, lon, source) end)
+--   loc.refresh(function(here) end)
 --
---   -- Sync read — returns nil, nil on miss or stale. Never fetches.
---   local lat, lon = loc.cached()
+--   -- Sync read — `{ lon =, lat = }`, or nil on miss or stale. Never fetches.
+--   local here = loc.cached()
 --
 -- Config (mutate via `require("ttymap.location").<field> = ...`):
 --   ttl_seconds  TTL for cache freshness (default 24h)
@@ -60,7 +61,7 @@ local function store()
         if not (ttymap and ttymap.storage) then
             return nil
         end
-        store_handle = ttymap.storage:open(STORE_NS)
+        store_handle = ttymap.storage.open(STORE_NS)
     end
     return store_handle
 end
@@ -86,11 +87,11 @@ end
 
 -- Drain `_waiters` exactly once, swapping the buffer first so that a
 -- callback re-entering via `loc.get` enqueues into a fresh list.
-local function notify_waiters(lat, lon, source)
+local function notify_waiters(entry, source)
     local pending = _waiters
     _waiters = {}
     for _, cb in ipairs(pending) do
-        cb(lat, lon, source)
+        cb(entry and { lon = entry.lon, lat = entry.lat, source = source })
     end
 end
 
@@ -112,11 +113,11 @@ local function drain()
     if err then
         ttymap.notify("location: geoip fetch failed (" .. err .. ")",
                       { level = "warn" })
-        notify_waiters(nil, nil, "error")
+        notify_waiters(nil)
         return
     end
 
-    local parsed = ttymap.json:parse(body)
+    local parsed = ttymap.json.parse(body)
     if parsed
         and type(parsed.latitude)  == "number"
         and type(parsed.longitude) == "number" then
@@ -127,11 +128,11 @@ local function drain()
         }
         _mem = entry
         save_to_storage(entry)
-        notify_waiters(entry.lat, entry.lon, "network")
+        notify_waiters(entry, "network")
     else
         ttymap.notify("location: geoip response missing lat/lon",
                       { level = "warn" })
-        notify_waiters(nil, nil, "error")
+        notify_waiters(nil)
     end
 end
 
@@ -139,8 +140,8 @@ end
 -- callers piggyback on the in-flight job via `_waiters`.
 local function start_fetch()
     if _job then return end
-    _job = ttymap.http:fetch(here.endpoint)
-    _tick_handle = ttymap.api.frame.on_tick(drain)
+    _job = ttymap.http.fetch(here.endpoint)
+    _tick_handle = ttymap.on_tick(drain)
 end
 
 function M.get(cb)
@@ -149,14 +150,14 @@ function M.get(cb)
     end
 
     if fresh(_mem) then
-        cb(_mem.lat, _mem.lon, "memory")
+        cb({ lon = _mem.lon, lat = _mem.lat, source = "memory" })
         return
     end
 
     local disk = load_from_storage()
     if fresh(disk) then
         _mem = disk
-        cb(disk.lat, disk.lon, "storage")
+        cb({ lon = disk.lon, lat = disk.lat, source = "storage" })
         return
     end
 
@@ -174,14 +175,14 @@ end
 
 function M.cached()
     if fresh(_mem) then
-        return _mem.lat, _mem.lon
+        return { lon = _mem.lon, lat = _mem.lat }
     end
     local disk = load_from_storage()
     if fresh(disk) then
         _mem = disk
-        return disk.lat, disk.lon
+        return { lon = disk.lon, lat = disk.lat }
     end
-    return nil, nil
+    return nil
 end
 
 return M
