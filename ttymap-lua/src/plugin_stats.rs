@@ -358,11 +358,7 @@ mod tests {
     #[test]
     fn without_a_plugin_file_the_innermost_file_names_it() {
         assert_eq!(
-            name(&[
-                "=[C]",
-                "@runtime/lua/ttymap/toast.lua",
-                "@runtime/init.lua"
-            ]),
+            name(&["=[C]", "@runtime/lua/ttymap/toast.lua", "@runtime/init.lua"]),
             "ttymap.toast"
         );
         assert_eq!(name(&["@runtime/lua/ttymap/pack/init.lua"]), "ttymap.pack");
