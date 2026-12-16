@@ -156,7 +156,9 @@ smoothly instead of in the steps of the 256 colors. Number colors and
 the styles' own colors stay as they are.
 
 Your colors apply to both styles, `dark` and `bright`, to the 3D view and
-to `ttymap snap`. A color you do not set stays the one of the style. An
+to `ttymap snap`. Your `background`, light or dark, also lies under the
+3D view's ground and buildings, unless you set `ground` or
+`building_face` too. A color you do not set stays the one of the style. An
 unknown name or a bad value is left out, and a notification names it.
 The 3D view draws no borders, tunnels, or names of shops and roads, so
 `border`, `label_poi` and `label_road` do not show there.
@@ -166,7 +168,9 @@ another name or number: `require("plugin.compass").needle = 196`.
 
 | Name | What it colors |
 |---|---|
-| `background` | behind the map and in the windows |
+| `background` | behind the map and in the windows; in the 3D view also `ground` and `building_face` |
+| `ground` | the ground of the 3D view |
+| `building_face` | the faces of buildings in the 3D view, behind their dots |
 | `text` | text |
 | `muted` | less important text, borders |
 | `focus` | the focused border, the selected row |

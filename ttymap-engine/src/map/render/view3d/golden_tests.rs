@@ -470,13 +470,22 @@ fn the_users_building_tall_color_paints_the_towers() {
 }
 
 #[test]
-fn every_cell_lies_on_the_palette_background() {
+fn every_cell_lies_on_the_ground_or_a_face() {
     for theme in [ThemeId::Dark, ThemeId::Bright] {
         let styler = Styler::new(theme, Schema::OpenMapTiles);
-        let bg = styler.palette().background;
+        let p = styler.palette().in_3d(false);
         let f = frame(&SHINJUKU, 0.0, 35.0, styler);
-        assert!(f.cells.iter().all(|c| c.bg == bg), "{theme:?}");
+        assert!(
+            f.cells
+                .iter()
+                .all(|c| c.bg == p.ground || c.bg == p.building_face),
+            "{theme:?}"
+        );
+        if theme == ThemeId::Bright {
+            assert!(f.cells.iter().any(|c| c.bg == p.building_face));
+        }
     }
+    // A background of the user's own lies under the ground and the faces.
     let f = frame(
         &SHINJUKU,
         0.0,
@@ -1210,6 +1219,23 @@ fn a_light_sky_over_the_hills_at_sunset_in_the_bright_style() {
         &BARE,
         (13.0, 0.0, 12.0),
         true,
+        look,
+    );
+}
+
+#[test]
+fn cream_faces_under_a_light_sky_over_the_city_in_the_bright_style() {
+    let look = SkyLook {
+        when: Sky::At(SUNSET - 5 * 3600),
+        blocks: true,
+        truecolor: true,
+    };
+    check_sky(
+        "tokyo-day-bright-24bit",
+        ThemeId::Bright,
+        &TOKYO,
+        (15.5, 250.0, 12.0),
+        false,
         look,
     );
 }

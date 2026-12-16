@@ -1055,7 +1055,7 @@ mod tests {
         l.sky = sky;
         draw(&mut l);
         let sky = super::super::sky::Paint::with_rows(vec![Indexed(24); 5], blocks);
-        pack::cells(&l.dots(), Indexed(16), Some(&sky))
+        pack::cells(&l.dots(), Indexed(16), Indexed(16), Some(&sky))
     }
 
     #[test]
@@ -1152,7 +1152,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 1);
         l.edge(&horizontal(9.5, 0.5, 2));
-        let cells = pack::cells(&l.dots(), Indexed(0), None);
+        let cells = pack::cells(&l.dots(), Indexed(0), Indexed(0), None);
         let r = row(&cells, 2);
         assert!(r[4..12].iter().all(|c| c.ch == BLANK), "covered span");
         assert!(r[..4].iter().all(|c| c.ch != BLANK), "left of the face");
@@ -1164,7 +1164,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 1);
         l.edge(&horizontal(9.5, 2.0, 2));
-        let cells = pack::cells(&l.dots(), Indexed(0), None);
+        let cells = pack::cells(&l.dots(), Indexed(0), Indexed(0), None);
         assert!(
             row(&cells, 2)
                 .iter()
@@ -1177,7 +1177,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 7);
         l.edge(&horizontal(9.5, 0.5, 7));
-        let cells = pack::cells(&l.dots(), Indexed(0), None);
+        let cells = pack::cells(&l.dots(), Indexed(0), Indexed(0), None);
         assert!(row(&cells, 2)[4..12].iter().all(|c| c.ch != BLANK));
     }
 
@@ -1186,7 +1186,7 @@ mod tests {
         let mut l = layers(40, 20);
         l.fill(&rect(0.0, 0.0, 20.0, 20.0), flat(1.0), Indexed(61), 8, 1);
         l.fill(&rect(20.0, 0.0, 40.0, 20.0), flat(1.0), Indexed(67), 0, 2);
-        let cells = pack::cells(&l.dots(), Indexed(0), None);
+        let cells = pack::cells(&l.dots(), Indexed(0), Indexed(0), None);
         for r in 0..5 {
             for c in row(&cells, r)[..10].iter() {
                 assert_eq!((c.ch, c.fg, c.bg), ('\u{28ff}', Indexed(61), Indexed(0)));
@@ -1197,7 +1197,7 @@ mod tests {
 
     #[test]
     fn cells_cover_the_canvas_in_braille() {
-        let cells = pack::cells(&layers(40, 20).dots(), Indexed(0), None);
+        let cells = pack::cells(&layers(40, 20).dots(), Indexed(0), Indexed(0), None);
         assert_eq!(cells.len(), 20 * 5);
         assert!(
             cells
@@ -1225,7 +1225,10 @@ mod tests {
             id: 3,
         });
         l.ground_line((-10.0, 30.0), (60.0, -4.0), Indexed(215));
-        assert_eq!(pack::cells(&l.dots(), Indexed(0), None).len(), 100);
+        assert_eq!(
+            pack::cells(&l.dots(), Indexed(0), Indexed(0), None).len(),
+            100
+        );
     }
 
     /// Far ground over 40x40 dots: inverse depth by row, 0 for sky.
@@ -1532,6 +1535,6 @@ mod tests {
             Indexed(60),
             ROAD_FADE,
         );
-        assert!(pack::cells(&l.dots(), Indexed(0), None).is_empty());
+        assert!(pack::cells(&l.dots(), Indexed(0), Indexed(0), None).is_empty());
     }
 }

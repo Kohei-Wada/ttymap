@@ -224,6 +224,20 @@ color (#642; on by default,
   top at noon and in the evening, 3.4–4.3 near the horizon) and 2.3 at
   the night's top; a motorway 2.1–3.1 by day and 1.6–2.3 at night; black
   text 8.9 or more.
+- **The bright style's ground and buildings**: cream ground (#faf6ec)
+  and darker cream faces (#ebe4d4) under gray edges (245), with a
+  gray-blue haze (#98a4b4), so buildings stand as masses as they do on
+  the dark style's black. A cell takes the face's background when four
+  or more of its eight dots are building, so the step falls where the
+  edge crosses the cell's middle; one or two dots flipped about as many
+  cells in a slow turn, six more. Labels on a face keep the face behind them. Tall
+  buildings' dots go paler (`building_tall` toward the face) so the
+  towers do not turn blue. Without 24-bit colors these are picked by
+  hand: ground 231, faces 254, edges 245, haze 103. Roads and parks
+  rarely lie over a face (buildings hide what is behind them), so the
+  faces were not made lighter for them. Lit and dark walls in two shades
+  were left out: a cell would need its walls' side, and each change of
+  shade is one more background change to send.
 - **Which dots are sky**: those with no line, plugin drawing or building
   face on them and no ground behind (terrain), or above where flat ground
   ends. The haze color over the end of flat ground counts as sky.

@@ -14,7 +14,12 @@ type Apply = fn(&mut ColorPalette, Color);
 /// released.
 #[rustfmt::skip]
 const NAMES: &[(&str, Get, Apply)] = &[
-    ("background", |p| p.background, |p, c| p.background = c),
+    ("background", |p| p.background, |p, c| {
+        [p.background, p.ground, p.building_face] = [c; 3];
+        [p.xterm_3d.ground, p.xterm_3d.face] = [c; 2];
+    }),
+    ("ground", |p| p.ground, |p, c| [p.ground, p.xterm_3d.ground] = [c; 2]),
+    ("building_face", |p| p.building_face, |p, c| [p.building_face, p.xterm_3d.face] = [c; 2]),
     ("text", |p| p.fg, |p, c| p.fg = c),
     ("muted", |p| p.muted, |p, c| p.muted = c),
     ("focus", |p| p.focus, |p, c| p.focus = c),
@@ -24,7 +29,9 @@ const NAMES: &[(&str, Get, Apply)] = &[
     ("river", |p| p.waterway, |p, c| [p.waterway, p.waterway_deep] = [c; 2]),
     ("park", |p| p.landuse_park, |p, c| [p.landuse_park, p.landuse_overlay] = [c; 2]),
     ("wood", |p| p.landuse_wood, |p, c| p.landuse_wood = c),
-    ("building", |p| p.building, |p, c| p.building = c),
+    ("building", |p| p.building, |p, c| {
+        [p.building, p.building_edge, p.xterm_3d.edge] = [c; 3];
+    }),
     ("building_tall", |p| p.building_tall, |p, c| p.building_tall = c),
     ("terrain_low", |p| p.terrain_low, |p, c| p.terrain_low = c),
     ("terrain_mid", |p| p.terrain_mid, |p, c| p.terrain_mid = c),
@@ -32,7 +39,7 @@ const NAMES: &[(&str, Get, Apply)] = &[
     ("terrain_rock", |p| p.terrain_rock, |p, c| p.terrain_rock = c),
     ("terrain_snow", |p| p.terrain_snow, |p, c| p.terrain_snow = c),
     ("terrain_ridge", |p| p.terrain_ridge, |p, c| p.terrain_ridge = c),
-    ("sky", |p| p.sky, |p, c| p.sky = c),
+    ("sky", |p| p.sky, |p, c| [p.sky, p.xterm_3d.haze] = [c; 2]),
     ("sky_morning", |p| p.sky_morning.high, |p, c| p.sky_morning.high = c),
     ("sky_morning_low", |p| p.sky_morning.low, |p, c| p.sky_morning.low = c),
     ("sky_morning_glow", |p| p.sky_morning.glow, |p, c| p.sky_morning.glow = c),
@@ -117,7 +124,7 @@ impl ColorOverrides {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::{BRIGHT, DARK, SkyColors};
+    use crate::theme::{BRIGHT, DARK, SkyColors, Xterm3d};
 
     const N: Color = Indexed(9);
 
@@ -133,7 +140,14 @@ mod tests {
         let d = DARK;
         #[rustfmt::skip]
         let cases = [
-            ("background", ColorPalette { background: N, ..d }),
+            ("background", ColorPalette {
+                background: N, ground: N, building_face: N,
+                xterm_3d: Xterm3d { ground: N, face: N, ..d.xterm_3d }, ..d
+            }),
+            ("ground", ColorPalette { ground: N, xterm_3d: Xterm3d { ground: N, ..d.xterm_3d }, ..d }),
+            ("building_face", ColorPalette {
+                building_face: N, xterm_3d: Xterm3d { face: N, ..d.xterm_3d }, ..d
+            }),
             ("text", ColorPalette { fg: N, ..d }),
             ("muted", ColorPalette { muted: N, ..d }),
             ("focus", ColorPalette { focus: N, ..d }),
@@ -143,7 +157,9 @@ mod tests {
             ("river", ColorPalette { waterway: N, waterway_deep: N, ..d }),
             ("park", ColorPalette { landuse_park: N, landuse_overlay: N, ..d }),
             ("wood", ColorPalette { landuse_wood: N, ..d }),
-            ("building", ColorPalette { building: N, ..d }),
+            ("building", ColorPalette {
+                building: N, building_edge: N, xterm_3d: Xterm3d { edge: N, ..d.xterm_3d }, ..d
+            }),
             ("building_tall", ColorPalette { building_tall: N, ..d }),
             ("terrain_low", ColorPalette { terrain_low: N, ..d }),
             ("terrain_mid", ColorPalette { terrain_mid: N, ..d }),
@@ -151,7 +167,7 @@ mod tests {
             ("terrain_rock", ColorPalette { terrain_rock: N, ..d }),
             ("terrain_snow", ColorPalette { terrain_snow: N, ..d }),
             ("terrain_ridge", ColorPalette { terrain_ridge: N, ..d }),
-            ("sky", ColorPalette { sky: N, ..d }),
+            ("sky", ColorPalette { sky: N, xterm_3d: Xterm3d { haze: N, ..d.xterm_3d }, ..d }),
             ("sky_morning", ColorPalette { sky_morning: SkyColors { high: N, ..d.sky_morning }, ..d }),
             ("sky_morning_low", ColorPalette { sky_morning: SkyColors { low: N, ..d.sky_morning }, ..d }),
             ("sky_morning_glow", ColorPalette { sky_morning: SkyColors { glow: N, ..d.sky_morning }, ..d }),

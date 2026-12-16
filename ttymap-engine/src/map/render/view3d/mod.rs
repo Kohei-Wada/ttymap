@@ -593,7 +593,7 @@ impl View3dRenderer {
     ) -> MapFrame {
         let (width, height) = (renderer.width(), renderer.height());
         let z = at.z;
-        let palette = renderer.styler().palette();
+        let palette = &renderer.styler().palette().in_3d(self.sky.truecolor);
         let colors = Colors::new(palette);
         let now = sky::now();
         let (lon, lat) = (vp.center.lon, vp.center.lat);
@@ -655,6 +655,7 @@ impl View3dRenderer {
                 cols,
                 rows,
                 colors.bg,
+                colors.face,
                 &models,
                 &mut self.held,
                 Instant::now(),
@@ -727,7 +728,7 @@ impl View3dRenderer {
         let d = &mut p.rec;
         record::play(&[&d.later], EDGES..SLOTS, 0, d.l, &patches, &mut tints);
         over(d.l);
-        let cells = pack::cells(&d.l.dots(), colors.bg, f.sky);
+        let cells = pack::cells(&d.l.dots(), colors.bg, colors.face, f.sky);
         let (p, d) = p.to(());
         self.painters[0] = p.to(d.later).0;
         cells
@@ -797,7 +798,7 @@ impl View3dRenderer {
             f.beyond(l, &tops);
             record::play(&recs, WAYS..SLOTS, k, l, &patches, &mut tints);
             over(l);
-            s.cells = pack::cells(&s.layers.dots(), f.colors.bg, f.sky);
+            s.cells = pack::cells(&s.layers.dots(), f.colors.bg, f.colors.face, f.sky);
         });
         let mut cells = Vec::with_capacity(w / 2 * (h / 4));
         for s in &self.strips {
