@@ -99,7 +99,8 @@ pub struct SnapArgs {
 
     /// Draw the 3D view's sky for this time: `2026-12-16T16:40+09:00`
     /// (or `Z` for UTC), or `16:40`, solar time at the map's center
-    /// today. Defaults to the config's, the clock unless set.
+    /// today, even where the config turns the sky off. Without it, the
+    /// config's time, the clock unless set.
     #[arg(long, value_name = "TIME", value_parser = parse_time)]
     pub time: Option<Sky>,
 
@@ -145,9 +146,7 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     if let Some(lang) = args.language {
         config.engine.render.language = lang;
     }
-    if let Some(time) = args.time
-        && config.engine.render.sky != Sky::Off
-    {
+    if let Some(time) = args.time {
         config.engine.render.sky = time;
     }
 
