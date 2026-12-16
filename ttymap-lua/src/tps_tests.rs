@@ -1344,11 +1344,14 @@ fn a_plane_too_close_to_turn_climbs_steeper_than_its_keys_let_it() {
 fn a_plane_started_right_before_a_tower_starts_over_it() {
     run_tower(
         r#"
-        local away = tower(150, 0, 100, 2000)
-        press("f")
+        local away = tower(1080, 0, 1000, 2000)
+        press("f"); tick()
+        local last = model.alt
         for _ = 1, 100 do
             tick()
-            assert(away() > 100 or model.alt > 2000, "inside at " .. model.alt)
+            assert(away() > 1000 or model.alt > 2000, "inside at " .. model.alt)
+            assert(math.abs(model.alt - last) < 20, "jumped from " .. last .. " to " .. model.alt)
+            last = model.alt
         end
         "#,
     );
