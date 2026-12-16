@@ -452,23 +452,8 @@ fn ms(d: Duration) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect;
-    use ttymap_engine::map::render::frame::MapFrame;
+    use crate::test_support::fixture;
     use ttymap_engine::map::render::overlay::Overlays;
-    use ttymap_tui::theme::DARK;
-    use ttymap_tui::theme::UiTheme;
-
-    fn fixture(area_w: u16, area_h: u16) -> (Buffer, Rect, MapFrame, UiTheme) {
-        let area = Rect::new(0, 0, area_w, area_h);
-        let buf = Buffer::empty(area);
-        let frame = MapFrame {
-            zoom: 1.0,
-            ..MapFrame::new(Vec::new(), area_w, area_h)
-        };
-        let theme = UiTheme::from_palette(&DARK);
-        (buf, area, frame, theme)
-    }
 
     fn lua_with_counter(global: &str) -> (mlua::Lua, mlua::RegistryKey) {
         let lua = mlua::Lua::new();

@@ -2,17 +2,9 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mlua::{FromLuaMulti, Lua};
-
-use crate::api;
-use crate::host::LuaHostShared;
-use crate::tick::TickRegistry;
-use ttymap_config::AppDirs;
-use ttymap_shared::event::EventBus;
-use ttymap_tui::compositor::op;
 
 /// Records what the library shows and subscribes, and lets a test tick.
 const HARNESS: &str = r#"
@@ -77,24 +69,8 @@ impl PackVm {
     }
 
     fn open(root: PathBuf) -> Self {
-        crate::runtimepath::ensure_runtime_path_for_tests();
-        let lua = crate::new_lua();
-        let dirs = AppDirs {
-            config: root.join("config"),
-            data: root.join("data"),
-            cache: root.join("cache"),
-            state: root.join("state"),
-        };
-        api::install(
-            &lua,
-            LuaHostShared::empty(),
-            op::new_ops_buffer(),
-            Rc::new(EventBus::default()),
-            Rc::new(TickRegistry::default()),
-            crate::new_lua_registry(),
-            Some(&dirs),
-        )
-        .expect("install");
+        let dirs = crate::test_support::app_dirs(&root);
+        let lua = crate::test_support::Vm::with_dirs(Some(&dirs)).lua;
         lua.globals()
             .set("test_config_dir", path_str(&dirs.config))
             .unwrap();

@@ -1,15 +1,11 @@
 //! What a plugin's command does while its window is open but hidden.
 
-use std::rc::Rc;
-
 use crossterm::event::KeyEvent;
 use ttymap_tui::compositor::op::Op;
 use ttymap_tui::compositor::window::{RenderWindow, Window};
 use ttymap_tui::compositor::{Component, Compositor};
 
 use crate::LuaHandle;
-use crate::host::LuaHostShared;
-use crate::tick::TickRegistry;
 
 struct Map;
 
@@ -26,27 +22,11 @@ struct Host {
 
 impl Host {
     fn new() -> Self {
-        crate::runtimepath::ensure_runtime_path_for_tests();
-        let lua = crate::new_lua();
-        let shared = LuaHostShared::empty();
-        let ops = crate::op::new_ops_buffer();
-        let ticks = Rc::new(TickRegistry::default());
-        crate::api::install(
-            &lua,
-            shared.clone(),
-            ops.clone(),
-            Rc::new(ttymap_shared::event::EventBus::default()),
-            ticks.clone(),
-            crate::new_lua_registry(),
-            None,
-        )
-        .expect("install ttymap");
-        crate::vm::prepend_package_path(
-            &lua,
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/lua"),
-        );
-        lua.load(
-            r#"
+        let vm = crate::test_support::Vm::new();
+        crate::vm::prepend_package_path(&vm.lua, &crate::test_support::fetched_plugins());
+        vm.lua
+            .load(
+                r#"
             commands = {}
             ttymap.register_palette_command = function(spec) commands[spec.label] = spec.invoke end
             ttymap.storage = { open = function()
@@ -58,14 +38,14 @@ impl Host {
             ttymap.palette.open = function(spec) prompt = spec end
             os.execute = function() end
             "#,
-        )
-        .exec()
-        .expect("stubs");
+            )
+            .exec()
+            .expect("stubs");
         let mut compositor = Compositor::new();
         compositor.push(Box::new(Map));
         Self {
-            lua,
-            handle: LuaHandle::new(ticks, None, ops, shared),
+            handle: vm.handle(),
+            lua: vm.lua,
             compositor,
         }
     }

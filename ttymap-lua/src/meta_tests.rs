@@ -2,7 +2,6 @@
 //! every name in it exists, and every name ttymap gives is in it.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use ratatui::{buffer::Buffer, layout::Rect};
 use ttymap_engine::map::render::frame::MapFrame;
@@ -10,7 +9,7 @@ use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_tui::theme::{DARK, UiTheme};
 
 use crate::map_api::MapApi;
-use crate::tick::TickRegistry;
+use crate::test_support::{Vm, app_dirs};
 
 /// What the VM gives: `ttymap.<a>` and `ttymap.<a>.<b>`, and the
 /// per-frame table's methods as `Frame:<m>`.
@@ -33,26 +32,10 @@ return names
 fn given() -> BTreeSet<String> {
     crate::runtimepath::ensure_runtime_path_for_tests();
     let lua = crate::new_lua();
-    let ticks = Rc::new(TickRegistry::default());
     let root = std::env::temp_dir().join(format!("ttymap-meta-{}", std::process::id()));
-    let dirs = ttymap_config::AppDirs {
-        config: root.join("config"),
-        data: root.join("data"),
-        cache: root.join("cache"),
-        state: root.join("state"),
-    };
     crate::init_lua::install_ttymap_global(&lua, &ttymap_config::Config::default())
         .expect("opt and keymap");
-    crate::api::install(
-        &lua,
-        crate::host::LuaHostShared::empty(),
-        crate::op::new_ops_buffer(),
-        Rc::new(ttymap_shared::event::EventBus::default()),
-        ticks.clone(),
-        crate::new_lua_registry(),
-        Some(&dirs),
-    )
-    .expect("install ttymap");
+    let Vm { lua, ticks, .. } = Vm::install(lua, Some(&app_dirs(&root)));
     let names: mlua::Table = lua.load(WALK).eval().expect("walk");
     let area = Rect::new(0, 0, 40, 10);
     let mut buf = Buffer::empty(area);
