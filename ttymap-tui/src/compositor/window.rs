@@ -42,6 +42,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::widgets::{Clear, Scrollbar, ScrollbarOrientation, ScrollbarState, Widget};
+use ttymap_engine::theme::Color as PaletteColor;
 
 use unicode_width::UnicodeWidthStr;
 
@@ -320,8 +321,15 @@ impl<'a, 'b> RenderWindow<'a, 'b> {
 
     /// The color a style keyword or `ttymap.opt.colors` name stands
     /// for under the active theme.
-    pub fn named_color(&self, name: &str) -> Option<Color> {
-        self.theme.named_color(name).map(crate::theme::ui::color)
+    pub fn named_color(&self, name: &str) -> Option<PaletteColor> {
+        self.theme.named_color(name)
+    }
+
+    /// `color` as text on the theme's background, beside muted text:
+    /// lifted to stand out from both (see [`PaletteColor::readable_on`]).
+    pub fn readable(&self, color: PaletteColor) -> Color {
+        let p = &self.theme.palette;
+        crate::theme::ui::color(color.readable_on(p.background, p.muted))
     }
 }
 

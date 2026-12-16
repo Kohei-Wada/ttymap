@@ -620,7 +620,9 @@ tick as the camera shows in the same frame.
   or `"on_enter"` (filter only on Enter+empty). `items()` returns the
   rows, `{ label, hint, color, kind }` each: `hint` is shown in brackets
   on the right; `color` colors the label, a name map drawing takes, an
-  xterm-256 index or `"#rrggbb"` (what `frame:labels()` gives);
+  xterm-256 index or `"#rrggbb"` (what `frame:labels()` gives), made
+  lighter or darker in its own hue where it is too close to the
+  palette's background (WCAG 4.5:1) or, a gray, to the grey `kind`;
   `kind`, a short word for what the row is, is shown in grey beside the
   label when the row has room for it after the label and the hint.
 

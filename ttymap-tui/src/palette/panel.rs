@@ -9,7 +9,7 @@ use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 use unicode_width::UnicodeWidthStr;
 
 use crate::compositor::window::RenderWindow;
-use crate::theme::{StyleKind, ui};
+use crate::theme::StyleKind;
 
 use super::provider::ItemColor;
 
@@ -85,6 +85,8 @@ pub fn render_panel(widget: &PaletteComponent, win: &mut RenderWindow) {
             .width
             .saturating_sub(HIGHLIGHT.len() as u16 + 1 + HINT_WIDTH),
     );
+    // A list shows few colors: each is made readable once.
+    let mut readable = Vec::new();
     let mut table_rows: Vec<Row<'static>> = items
         .iter()
         .map(|item| {
@@ -93,10 +95,21 @@ pub fn render_panel(widget: &PaletteComponent, win: &mut RenderWindow) {
             } else {
                 format!("[{}]", item.hint)
             };
-            let color = item.color.as_ref().and_then(|c| match c {
-                ItemColor::Name(name) => win.named_color(name),
-                ItemColor::Value(c) => Some(ui::color(*c)),
-            });
+            let color = item
+                .color
+                .as_ref()
+                .and_then(|c| match c {
+                    ItemColor::Name(name) => win.named_color(name),
+                    ItemColor::Value(c) => Some(*c),
+                })
+                .map(|c| match readable.iter().find(|(from, _)| *from == c) {
+                    Some((_, to)) => *to,
+                    None => {
+                        let to = win.readable(c);
+                        readable.push((c, to));
+                        to
+                    }
+                });
             let mut label = vec![Span::styled(
                 item.label.clone(),
                 color.map_or(body, |c| body.fg(c)),
@@ -169,7 +182,7 @@ mod tests {
     use super::*;
     use crate::compositor::Context;
     use crate::palette::PaletteAction;
-    use crate::theme::{DARK, UiTheme};
+    use crate::theme::{DARK, UiTheme, ui};
     use ttymap_engine::theme::Indexed;
 
     struct Rows(Vec<PaletteItem>);
@@ -263,6 +276,23 @@ mod tests {
         below.reverse();
         let (_, shinjuku) = draw(below, 120, "新宿");
         assert_eq!(shinjuku, Some(Color::Indexed(214)));
+    }
+
+    #[test]
+    fn a_dark_gray_label_is_lifted_clear_of_the_grey_kind() {
+        let items = vec![
+            item("Tokyo", "city", ItemColor::Name("label_city".into())),
+            item("新宿", "station", ItemColor::Value(DARK.rail_station_label)),
+        ];
+        let (_, name) = draw(items, 120, "新宿");
+        let grey = StyleKind::Muted.resolve(&UiTheme::from_palette(&DARK)).fg;
+        assert_ne!(name, Some(ui::color(DARK.rail_station_label)));
+        assert_ne!(name, grey);
+        let Some(Color::Indexed(lifted)) = name else {
+            panic!("{name:?}")
+        };
+        let lightness = |i| ttymap_engine::theme::palette::xterm_rgb(i)[0];
+        assert!(lightness(lifted) > lightness(242), "{lifted}");
     }
 
     #[test]
