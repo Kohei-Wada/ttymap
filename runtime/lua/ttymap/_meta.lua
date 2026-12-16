@@ -228,6 +228,20 @@ function Frame:unproject(col, row) end
 ---@param lat number
 ---@return number? metres
 function Frame:elevation(lon, lat) end
+---@param lon number
+---@param lat number
+---@return number|false|nil metres
+function Frame:roof(lon, lat) end
+---@param lon number
+---@param lat number
+---@param alt number metres above sea
+---@param heading number degrees
+---@param distance number metres
+---@param opts? { width?: number }
+---@return number|false|nil metres
+---@return number? top
+---@return number? facing
+function Frame:wall(lon, lat, alt, heading, distance, opts) end
 ---@return ttymap.Eye?
 function Frame:eye() end
 ---@return ttymap.Label[]

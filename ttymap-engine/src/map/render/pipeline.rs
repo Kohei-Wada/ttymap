@@ -688,6 +688,77 @@ mod tests {
         assert_eq!(frame.missing, pipeline.gaps().count());
     }
 
+    /// The frame's buildings answer where they stand, as they cross to
+    /// the parent: whole the first time, from what it kept after.
+    #[test]
+    fn a_frame_tells_its_buildings_once_across_the_pipe() {
+        use crate::map::render::view3d::{KeptBlocks, Lens, SentBlocks};
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let (tx, rx) = mpsc::channel();
+        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        let vp = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            alt: None,
+        }));
+        pipeline.render(&vp, &Default::default());
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+            .unwrap();
+        pipeline.poll_tiles();
+        // The Tokyo Metropolitan Government Building's north tower, a
+        // street west of it, and a tile not loaded.
+        let tower = LonLat {
+            lon: 139.69164,
+            lat: 35.68978,
+        };
+        let street = LonLat {
+            lon: 139.6890,
+            lat: 35.6898,
+        };
+        let away = LonLat {
+            lon: 139.75,
+            lat: 35.69,
+        };
+        let (mut sent, mut kept) = (SentBlocks::default(), KeptBlocks::default());
+        let mut sizes = Vec::new();
+        for _ in 0..2 {
+            let frame = pipeline.render(&vp, &Default::default()).unwrap();
+            let mut relief = (**frame.relief.as_ref().unwrap()).clone();
+            relief.strip_sent(&mut sent);
+            let wire = postcard::to_allocvec(&relief).unwrap();
+            sizes.push(wire.len());
+            let mut relief: crate::map::render::view3d::Relief =
+                postcard::from_bytes(&wire).unwrap();
+            relief.fill_kept(&mut kept);
+            let lens = Lens::new(vp.center, vp.zoom, vp.view3d.unwrap(), Arc::new(relief));
+            let top = lens.roof(tower).flatten().expect("a roof");
+            assert!((200.0..260.0).contains(&top), "{top}");
+            assert_eq!(lens.roof(street), Some(None), "open");
+            assert_eq!(lens.roof(away), None, "not loaded");
+            let wall = lens
+                .wall(street, 100.0, 90.0, 1000.0, 30.0)
+                .flatten()
+                .expect("in the way");
+            assert!((50.0..200.0).contains(&wall.distance), "{wall:?}");
+            assert!(
+                (200.0..300.0).contains(&wall.facing),
+                "faces west: {wall:?}"
+            );
+            assert_eq!(
+                lens.wall(street, 300.0, 90.0, 1000.0, 30.0),
+                Some(None),
+                "over it"
+            );
+        }
+        assert!(sizes[0] > sizes[1] + 100_000, "{sizes:?}");
+    }
+
     /// Every name the frame lists is written in its cells where it says
     /// (cut at the right edge), and lies by the fixture's tile.
     #[test]
