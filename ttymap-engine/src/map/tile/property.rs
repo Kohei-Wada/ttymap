@@ -29,6 +29,34 @@ impl PropertyValue {
     }
 }
 
+/// What a name the map writes is, in a word (OpenMapTiles): the place's `class`
+/// (`city`, `suburb`, `lake`, …), `station`, `airport`, a shop's or
+/// other point's `class`, `road` or `railway`.
+pub fn extract_kind(layer: &str, props: &HashMap<Arc<str>, PropertyValue>) -> String {
+    let text = |key: &str| match props.get(key) {
+        Some(PropertyValue::String(v)) => &**v,
+        _ => "",
+    };
+    let (class, subclass) = (text("class"), text("subclass"));
+    let kind = match layer {
+        "place" | "water_name" if !class.is_empty() => class,
+        "water_name" => "water",
+        "aerodrome_label" => "airport",
+        "poi"
+            if class == "railway"
+                && matches!(subclass, "station" | "halt" | "subway" | "tram_stop") =>
+        {
+            "station"
+        }
+        "poi" if !class.is_empty() => class,
+        "transportation_name" if matches!(class, "rail" | "transit") => "railway",
+        "transportation_name" => "road",
+        "housenumber" => "address",
+        _ => "place",
+    };
+    kind.replace('_', " ")
+}
+
 /// Pick a display label from a feature's properties using the requested
 /// language (falling back to `name_en`, then `name`, then the house
 /// number). OpenMapTiles spells most languages `name:ja` but keeps
@@ -104,5 +132,27 @@ mod tests {
         let mut p = HashMap::new();
         p.insert(Arc::from("rank"), PropertyValue::Number(3.0));
         assert_eq!(extract_sort(&p), 3);
+    }
+
+    #[test]
+    fn a_name_says_what_it_is() {
+        let kind = |layer, pairs: &[(&str, &str)]| extract_kind(layer, &props(pairs));
+        assert_eq!(kind("place", &[("class", "city")]), "city");
+        assert_eq!(
+            kind("place", &[("class", "neighbourhood")]),
+            "neighbourhood"
+        );
+        assert_eq!(kind("water_name", &[("class", "lake")]), "lake");
+        assert_eq!(kind("water_name", &[]), "water");
+        assert_eq!(
+            kind("aerodrome_label", &[("class", "international")]),
+            "airport"
+        );
+        let station = [("class", "railway"), ("subclass", "subway")];
+        assert_eq!(kind("poi", &station), "station");
+        assert_eq!(kind("poi", &[("class", "fast_food")]), "fast food");
+        assert_eq!(kind("transportation_name", &[("class", "primary")]), "road");
+        assert_eq!(kind("transportation_name", &[("class", "rail")]), "railway");
+        assert_eq!(kind("housenumber", &[]), "address");
     }
 }

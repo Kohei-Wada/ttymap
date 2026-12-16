@@ -45,6 +45,51 @@ local function kind(item)
     if rank <= 9 then return "state" end
 end
 
+local STATION = { station = true, halt = true, tram_stop = true }
+local ROAD = {
+    motorway = true, trunk = true, primary = true, secondary = true, tertiary = true,
+    unclassified = true, residential = true, living_street = true, service = true,
+}
+local WATER = { water = true, bay = true, strait = true, sea = true, ocean = true }
+-- The map's colors of the kinds `/` shows, by what this calls them.
+local COLOR = {
+    country = "accent",
+    city = "label_city",
+    town = "label_town",
+    village = "label_town",
+    hamlet = "label_place",
+    suburb = "label_place",
+    quarter = "label_place",
+    neighbourhood = "label_place",
+    island = "label_place",
+    islet = "label_place",
+    station = "label_station",
+    road = "label_road",
+}
+
+--- What a hit is, in a word, from its OSM `key` and `value` and, for
+--- an administrative boundary, the `level` the geocoder names it
+--- ("city", "province"); and the map color of that kind of name when
+--- there is one. Words as `/` writes them: "station", "road", "lake".
+function M.place_type(key, value, level)
+    if type(key) ~= "string" or type(value) ~= "string" then return nil end
+    local word, color = value, nil
+    if key == "boundary" and type(level) == "string" then
+        word = level
+    elseif key == "railway" and STATION[value] then
+        word = "station"
+    elseif key == "highway" and ROAD[value] then
+        word = "road"
+    elseif key == "aeroway" and value == "aerodrome" then
+        word = "airport"
+    end
+    if key == "water" or (key == "natural" or key == "place") and WATER[value] then
+        color = "label_water"
+    end
+    if word == "yes" or word == "administrative" then return nil end
+    return (word:gsub("_", " ")), color or COLOR[word]
+end
+
 --- The box Nominatim should prefer for a camera `{ lon, lat, zoom }`:
 --- `lon1, lat1, lon2, lat2`, or nil when the view shows most of the
 --- world. About a 256-pixel view, at least MIN_SPAN degrees wide; a box
@@ -118,7 +163,8 @@ local function name_first(found, query)
     return hits
 end
 
---- Candidates `{ name, lon, lat }` from a search payload; with `query`,
+--- Candidates `{ name, lon, lat, type, color }` from a search payload
+--- (`type` and `color` from `place_type`, nil when unknown); with `query`,
 --- those whose place name contains it come first unless one is named it
 --- exactly, each with how well its names fit `query` (`fit`: 2 one is
 --- it, 1 one contains it, else 0) and Nominatim's `importance`. Also
@@ -148,6 +194,8 @@ function M.parse(payload, query)
                     box = box(item.boundingbox),
                     kind = kind(item),
                 })
+                local c = out[#out]
+                c.type, c.color = M.place_type(item.class, item.type, item.addresstype)
             end
         end
     end

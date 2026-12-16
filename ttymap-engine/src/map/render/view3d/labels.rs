@@ -127,6 +127,8 @@ pub(super) fn place(
             col: col as u16,
             row: row as u16,
             ll: geo::normalize(geo::tile2ll(x.rem_euclid(grid), y, at.z)),
+            kind: l.label.kind.clone(),
+            color: l.label.color,
         });
     }
     placed
@@ -145,6 +147,7 @@ mod tests {
             text: text.to_string(),
             p: [0.0, 0.0],
             color: Indexed(180),
+            kind: "city".to_string(),
             sort: (0, 0),
             min_zoom: 0.0,
         }
@@ -292,5 +295,9 @@ mod tests {
         let tile_lat = 360.0 / 2f64.powi(14);
         assert!(placed[1].ll.lat > 35.6812 && placed[1].ll.lat < 35.6812 + tile_lat);
         assert!((placed[1].ll.lon - 139.7671).abs() < 1e-9);
+        assert_eq!(
+            (placed[0].kind.as_str(), placed[0].color),
+            ("city", Indexed(180))
+        );
     }
 }

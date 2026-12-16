@@ -58,8 +58,9 @@ impl MarkSet {
 fn color(color: &ObjectColor, theme: &UiTheme) -> Color {
     match color {
         ObjectColor::Index(i) => Indexed(*i),
-        ObjectColor::Name(n) => crate::map_api::named_color(theme, n)
-            .unwrap_or_else(|| crate::map_api::named_color(theme, "accent").unwrap_or(Indexed(7))),
+        ObjectColor::Name(n) => theme
+            .named_color(n)
+            .unwrap_or_else(|| theme.named_color("accent").unwrap_or(Indexed(7))),
     }
 }
 

@@ -40,7 +40,7 @@
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::widgets::{Clear, Scrollbar, ScrollbarOrientation, ScrollbarState, Widget};
 
 use unicode_width::UnicodeWidthStr;
@@ -316,6 +316,12 @@ impl<'a, 'b> RenderWindow<'a, 'b> {
     /// under the active theme.
     pub fn style(&self, kind: StyleKind) -> Style {
         kind.resolve(self.theme)
+    }
+
+    /// The color a style keyword or `ttymap.opt.colors` name stands
+    /// for under the active theme.
+    pub fn named_color(&self, name: &str) -> Option<Color> {
+        self.theme.named_color(name).map(crate::theme::ui::color)
     }
 }
 

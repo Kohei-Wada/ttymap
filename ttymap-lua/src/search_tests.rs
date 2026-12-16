@@ -147,3 +147,35 @@ fn geo_destination_and_wrap_lon_agree_with_distance_and_bearing() {
         assert(east.lon < -179 and math.abs(east.lat) < 1e-9, east.lon)
     "#);
 }
+
+#[test]
+fn a_world_result_says_what_it_is_and_takes_the_maps_color_for_it() {
+    run(r#"
+        local nom = require("ttymap.nominatim")
+        local function is(want_type, want_color, ...)
+            local t, c = nom.place_type(...)
+            assert(t == want_type and c == want_color, tostring(t) .. " " .. tostring(c))
+        end
+        is("city", "label_city", "boundary", "administrative", "city")
+        is("province", nil, "boundary", "administrative", "province")
+        is("station", "label_station", "railway", "station", "railway")
+        is("stop", nil, "railway", "stop", "railway")
+        is("airport", nil, "aeroway", "aerodrome", "aeroway")
+        is("lake", "label_water", "water", "lake", "lake")
+        is("road", "label_road", "highway", "primary", "road")
+        is("bus stop", nil, "highway", "bus_stop", "highway")
+        is("quarter", "label_place", "place", "quarter", "locality")
+        is(nil, nil, "building", "yes", "building")
+
+        camera.zoom = 10
+        body = ttymap.json.stringify({
+            { display_name = "新宿, 東京都", name = "新宿", lat = "35.69", lon = "139.70",
+              class = "railway", type = "station", addresstype = "railway" },
+        })
+        open()
+        spec.filter("新宿")
+        tick()
+        local row = spec.items()[1]
+        assert(row.kind == "station" and row.color == "label_station", row.kind)
+    "#);
+}
