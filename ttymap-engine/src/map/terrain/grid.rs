@@ -30,6 +30,10 @@ pub(crate) struct Grid {
     pub(crate) h: Vec<f32>,
     pub(crate) lo: f32,
     pub(crate) hi: f32,
+    /// Read without the buildings around it, which are on their way:
+    /// drawn, not kept.
+    #[serde(skip)]
+    pub(crate) provisional: bool,
     /// The cells' lighting and the cell size it was worked out for.
     #[serde(skip)]
     lit: Mutex<Option<(f32, Arc<[u8]>)>>,
@@ -43,6 +47,7 @@ impl Grid {
             h,
             lo,
             hi,
+            provisional: false,
             lit: Mutex::default(),
         }
     }

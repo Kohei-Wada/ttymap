@@ -135,31 +135,27 @@ impl RenderPipeline {
             let talls = &mut self.talls;
             let mut grid = |key: &TileKey| {
                 let mut cache = cache.borrow_mut();
-                let tall = if key.z == bare::ZOOM {
-                    cache.load_tiles(&bare::around(key));
-                    let tall = bare::Tall::new(key, |k| {
+                let tall = (key.z == bare::ZOOM).then(|| {
+                    bare::Tall::new(key, |k| {
                         if let Some(t) = talls.get(k) {
                             return Some(t.clone());
                         }
                         let t: Arc<[f32]> = bare::tallest(cache.want_tile(k)?).into();
                         talls.put(k.clone(), t.clone());
                         Some(t)
-                    });
-                    if tall.is_none() {
-                        flat.insert(key.clone());
-                        return None;
-                    }
-                    tall
-                } else {
-                    None
-                };
-                let g = crate::map::terrain::grid::grid(
+                    })
+                });
+                let mut g = crate::map::terrain::grid::grid(
                     key,
                     cache.dem_mut()?,
                     (center.x, center.y),
                     z,
-                    tall.as_ref(),
+                    tall.as_ref().and_then(Option::as_ref),
                 );
+                if let (Some(g), Some(None)) = (&mut g, &tall) {
+                    g.provisional = true;
+                    flat.insert(key.clone());
+                }
                 if g.is_none() {
                     flat.insert(key.clone());
                 }

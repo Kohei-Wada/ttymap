@@ -41,15 +41,20 @@ impl Tall {
     ) -> Option<Tall> {
         let w = 3 * N;
         let mut cells = vec![0.0; w * w];
+        let mut all = true;
         for k in around(key) {
-            let t = tile(&k)?;
+            // Each asked for, so the missing ones come together.
+            let Some(t) = tile(&k) else {
+                all = false;
+                continue;
+            };
             let dx = (k.x - key.x + 1).rem_euclid(1 << key.z) as usize;
             let (ox, oy) = (dx * N, (k.y - key.y + 1) as usize * N);
             for j in 0..N {
                 cells[(oy + j) * w + ox..][..N].copy_from_slice(&t[j * N..][..N]);
             }
         }
-        Some(Tall(cells))
+        all.then_some(Tall(cells))
     }
 
     /// The tallest building within `REACH` cells of corner `(i, j)` of
