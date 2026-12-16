@@ -140,6 +140,10 @@ layer) and `ttymap.runtime_path` (the resolved runtime layers, highest
 priority first). Both directories are `nil` when none could be resolved. On macOS
 `config_dir` is not where `init.lua` is.
 
+`ttymap.api.*`, where `window`, `palette`, `frame` and `ctl` lived
+before, is kept for one release: every name under it is an error that
+names the new place (`ttymap.api.frame.on_tick is now ttymap.on_tick`).
+
 Two things only mean something in a terminal: `ttymap.frame.to_ansi()`
 and colors given as xterm-256 numbers. Everything else is in degrees,
 metres, seconds and text cells.
@@ -148,8 +152,11 @@ Each kind of handle ends with its own verb, for what it ends: a
 registration (`register_*`, `on_tick`, `on_event`, marks, a model) is
 `:remove()`d, a window `:close()`d, a job (`fetch`, `spawn`)
 `:cancel()`ed, and a flight or a follower, which moves the camera,
-`:stop()`ped. Times in option tables are in seconds and end in `_secs`
-(`ttl_secs`); a cost measured in milliseconds ends in `_ms`.
+`:stop()`ped. Times are in seconds. A name that is not a time by itself
+ends in `_secs` (`ttl_secs`, aircraft's `interval_secs`); `duration` and
+`seconds` need no ending. Two older settings count milliseconds and say
+so, `ttymap.opt.runtime.overlay_redraw_ms` and `poll_timeout_ms`, as do
+the costs `tick_stats` measures (`avg_ms`).
 
 ## Mistakes are errors
 

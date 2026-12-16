@@ -77,15 +77,3 @@ fn ttl_secs_sets_how_long_a_popup_stays() {
     assert!(shown(NOTIFY));
     assert!(!shown(r#"require("ttymap.toast").setup({ ttl_secs = 0 })"#));
 }
-
-#[test]
-fn the_old_ttl_s_names_its_new_name() {
-    let vm = Vm::new();
-    let err = vm
-        .lua
-        .load(r#"require("ttymap.toast").setup({ ttl_s = 8 })"#)
-        .exec()
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("ttl_s is now ttl_secs"), "{err}");
-}

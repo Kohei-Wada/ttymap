@@ -58,12 +58,9 @@ function M.setup(opts)
         ttymap.log.warn("ttymap.notify: setup() called twice; ignoring second call")
         return M
     end
-    opts = opts or {}
-    if opts.ttl_s ~= nil then
-        error("ttymap.toast.setup: ttl_s is now ttl_secs", 2)
-    end
     started = true
 
+    opts = opts or {}
     local ttl_secs = opts.ttl_secs or 4
     local ring_cap = opts.ring_cap or 32
     local max_text_width = opts.max_text_width or 60

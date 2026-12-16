@@ -1,7 +1,10 @@
 # Migrating plugins to the 1.0 Lua API
 
-Old lines on the left, new on the right. Most old lines now stop with an
-error that names the new one; the first three changes do not.
+Old lines on the left, new on the right. An old name now stops with an
+error that names the new one. What cannot raise one keeps running with a
+new meaning: the camera's `alt`, cells, F keys, the arguments of
+`loc.get`, `loc.cached` and `nominatim.reverse_url`, a satellite's
+position fields, and a pack entry's `config`.
 
 ## `alt` on the camera is measured from the ground
 
@@ -63,7 +66,8 @@ colon: a job, a store, a handle, a follower, the per-frame `frame`.
 
 ## `ttymap.api` is gone
 
-Every name under `ttymap.api` has moved:
+For one release every name under `ttymap.api` is an error that names
+the new place.
 
 | Before | After |
 |---|---|
@@ -83,7 +87,6 @@ that draws notifications moved to its own name:
 | Before | After |
 |---|---|
 | `require("ttymap.notify").setup{ ttl_s = 8 }` | `require("ttymap.toast").setup{ ttl_secs = 8 }` |
-| `require("ttymap.toast").setup{ ttl_s = 8 }` | `require("ttymap.toast").setup{ ttl_secs = 8 }` |
 | `ttymap.notify("hi")` | unchanged |
 
 ## One way to move the camera
@@ -109,6 +112,7 @@ that draws notifications moved to its own name:
 |---|---|
 | `pos.alt_km` | `pos.alt / 1000` (`pos.alt` is metres) |
 | `pos.vel_kms` | `pos.speed / 1000` (`pos.speed` is m/s) |
+| `tle:name()` | gone: the name is the line above the TLE's two lines |
 
 ## A plugin gets its options in `setup`
 

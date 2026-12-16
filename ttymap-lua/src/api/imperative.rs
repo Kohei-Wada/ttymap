@@ -25,6 +25,9 @@
 //!   timing that must not depend on the tick rate.
 //! - `ttymap.ctl.handle(method, spec, fn(params, reply))` — answer the
 //!   control socket's requests for `method` (see [`super::ctl`]).
+//!
+//! `ttymap.api`, where these lived before, raises an error naming the
+//! new place for one release.
 
 use mlua::{Function, Lua, Table};
 
@@ -82,7 +85,33 @@ pub(super) fn install(
         frame.set(key, mlua::Value::Nil)?;
     }
     ttymap.set("frame", guarded("frame", frame)?)?;
+    ttymap.set("api", moved_api(lua)?)?;
     Ok(())
+}
+
+/// `ttymap.api` for one release: every name under it raises an error
+/// that names where it went.
+fn moved_api(lua: &Lua) -> mlua::Result<Table> {
+    lua.load(
+        r#"
+local moved = {
+    frame = { on_tick = "ttymap.on_tick", now = "ttymap.now",
+              to_ansi = "ttymap.frame.to_ansi", tick_stats = "ttymap.frame.tick_stats" },
+}
+local function gone(path, to)
+    error(path .. " is now " .. to .. " (see docs/migrating.md)", 3)
+end
+return setmetatable({}, { __index = function(_, ns)
+    return setmetatable({}, { __index = function(_, key)
+        local path = "ttymap.api." .. tostring(ns) .. "." .. tostring(key)
+        local to = moved[ns] and moved[ns][key] or ("ttymap." .. tostring(ns) .. "." .. tostring(key))
+        gone(path, to)
+    end })
+end })
+"#,
+    )
+    .set_name("=ttymap.api")
+    .eval()
 }
 
 fn build_window_table(

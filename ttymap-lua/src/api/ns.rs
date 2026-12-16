@@ -6,6 +6,31 @@ use std::rc::Rc;
 
 use mlua::{FromLuaMulti, IntoLuaMulti, Lua, MultiValue, Table, Value};
 
+/// Make each `(old, new)` name of `table`, known to Lua as `name`, an
+/// error that names its new place, as `ttymap.api` does.
+pub(crate) fn moved(
+    lua: &Lua,
+    table: &Table,
+    name: &str,
+    names: &[(&str, &str)],
+) -> mlua::Result<()> {
+    let to = lua.create_table_from(names.iter().copied())?;
+    let setup: mlua::Function = lua
+        .load(
+            r#"
+local t, name, to = ...
+setmetatable(t, { __index = function(_, key)
+    if to[key] then
+        error(name .. "." .. key .. " is now " .. to[key] .. " (see docs/migrating.md)", 2)
+    end
+end })
+"#,
+        )
+        .set_name("=ttymap.moved")
+        .into_function()?;
+    setup.call((table.clone(), name, to))
+}
+
 pub(crate) struct Namespace {
     table: Table,
     name: Rc<str>,
