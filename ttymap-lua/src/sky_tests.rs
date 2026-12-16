@@ -74,6 +74,8 @@ fn moving_shows_each_and_escape_puts_the_old_one_back() {
     let sent = run(r#"
         ttymap.opt.render.sky = "18:30"
         open()
+        eq(spec.prompt, "sky (now 18:30): ")
+        eq(rows(), "Follow the time|Morning|Noon|Evening|Night|Off")
         spec.select(2)
         eq(ttymap.map.sky(), "morning")
         spec.select(4)

@@ -22,7 +22,8 @@ local function open()
     local before = ttymap.map.sky()
     local chosen = false
     ttymap.palette.open({
-        prompt = "sky: ",
+        -- A time from the option is not in the list: name it here.
+        prompt = type(before) == "string" and before:find(":") and ("sky (now " .. before .. "): ") or "sky: ",
 
         items = function()
             local out = {}
