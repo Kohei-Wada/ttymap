@@ -18,7 +18,13 @@ pub const SETTLE: Duration = Duration::from_millis(30);
 /// let go as the lower-case one.
 pub fn key_id(code: KeyCode) -> KeyCode {
     match code {
-        KeyCode::Char(c) if c.is_ascii_uppercase() => KeyCode::Char(c.to_ascii_lowercase()),
+        KeyCode::Char(c) => {
+            let mut lower = c.to_lowercase();
+            match (lower.next(), lower.next()) {
+                (Some(l), None) => KeyCode::Char(l),
+                _ => code,
+            }
+        }
         other => other,
     }
 }
@@ -183,6 +189,15 @@ mod tests {
         r.press(ch('K'), PRESS);
         r.release(ch('k'), t);
         assert_eq!(r.take_released(t + SETTLE), vec![ch('k')]);
+    }
+
+    #[test]
+    fn a_shifted_letter_outside_ascii_is_let_go_as_its_lower_case() {
+        let t = Instant::now();
+        let mut r = KeyRelease::default();
+        r.press(ch('Ä'), PRESS);
+        r.release(ch('ä'), t);
+        assert_eq!(r.take_released(t + SETTLE), vec![ch('ä')]);
     }
 
     #[test]
