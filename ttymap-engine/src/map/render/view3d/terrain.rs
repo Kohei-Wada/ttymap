@@ -555,10 +555,15 @@ pub(super) fn pieces<'a>(
             [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
         )
     };
-    let k = ((b[0] - a[0]).hypot(b[1] - a[1]) * N as f32)
-        .ceil()
-        .clamp(1.0, 64.0) as usize;
+    let k = steps(a, b);
     (0..k).map(move |s| (at(s as f32 / k as f32), at((s + 1) as f32 / k as f32)))
+}
+
+/// How many pieces [`pieces`] cuts the segment from `a` to `b` into.
+pub(super) fn steps(a: [f32; 2], b: [f32; 2]) -> usize {
+    ((b[0] - a[0]).hypot(b[1] - a[1]) * N as f32)
+        .ceil()
+        .clamp(1.0, 64.0) as usize
 }
 
 #[cfg(test)]

@@ -2,14 +2,17 @@
 //! thinning out with depth, and past the near tiles the mid band's
 //! tallest, paled by the fog.
 
+use std::sync::Arc;
+
 use super::camera::{Camera, Placement, clip, clip_near, clip_polygon};
 use super::fog::Fog;
 use super::layers::Edge;
 use super::look::{CORNER_GAP, Colors, look};
 use super::record::{self, Out};
-use super::scene::Building;
+use super::scene::{Bounds, Building, Scene};
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
+use crate::map::terrain::grid::Grid;
 use crate::theme::Color;
 use crate::theme::palette::mix;
 
@@ -33,6 +36,85 @@ pub(super) struct Corner {
     base: (f32, f32),
     base_depth: f32,
     base_z: f32,
+}
+
+/// The ground under a tile's buildings: its elevation at every corner
+/// and under the middle of each, and how far each corner strays from
+/// that middle. A tile's grid does not change, so it is read once.
+pub(super) struct Footing {
+    scene: Arc<Scene>,
+    grid: Arc<Grid>,
+    corners: Vec<f32>,
+    start: Vec<usize>,
+    middle: Vec<f32>,
+    stray: Vec<f32>,
+}
+
+impl Footing {
+    pub(super) fn new(scene: Arc<Scene>, grid: Arc<Grid>) -> Self {
+        let mut f = Footing {
+            corners: Vec::new(),
+            start: Vec::with_capacity(scene.buildings.len()),
+            middle: Vec::with_capacity(scene.buildings.len()),
+            stray: Vec::with_capacity(scene.buildings.len()),
+            scene,
+            grid,
+        };
+        for b in &f.scene.buildings {
+            let middle = f.grid.at([b.bounds.x, b.bounds.y]);
+            f.start.push(f.corners.len());
+            let mut stray = 0.0_f32;
+            for v in b.rings.iter().flatten() {
+                let h = f.grid.at(v.p);
+                stray = stray.max((h - middle).abs());
+                f.corners.push(h);
+            }
+            f.middle.push(middle);
+            f.stray.push(stray);
+        }
+        f
+    }
+
+    /// Whether this was read for `scene` from `grid`.
+    pub(super) fn reads(&self, scene: &Arc<Scene>, grid: &Arc<Grid>) -> bool {
+        Arc::ptr_eq(&self.scene, scene) && Arc::ptr_eq(&self.grid, grid)
+    }
+}
+
+/// The ground one building stands on: the tile's, and its elevation at
+/// each corner and how far that strays from its middle.
+#[derive(Clone, Copy)]
+pub(super) struct Foot<'a> {
+    ground: TileGround<'a>,
+    corners: &'a [f32],
+    stray: f32,
+}
+
+/// Stand the `walls` of a building whose top is at `top` on the
+/// ground at their corners; whether one then reaches the near plane.
+#[inline(never)]
+fn stand(cam: &Camera, walls: &mut [Vec<Corner>], f: Foot<'_>, top: f32) -> bool {
+    let mut cut = false;
+    for (c, h) in walls.iter_mut().flatten().zip(f.corners) {
+        let [x, y] = c.ground;
+        c.base_z = (h - f.ground.pivot).min(top);
+        c.base_depth = cam.depth(y, c.base_z);
+        cut |= c.base_depth < cam.near();
+        c.base = cam.screen(x, y, c.base_z, c.base_depth);
+    }
+    cut
+}
+
+/// Whether ground straying `stray` metres under `b`, standing `lz`
+/// metres up, shows on screen: half a dot or more, seen from its
+/// nearest point.
+fn uneven(cam: &Camera, place: Placement, b: &Building, lz: f32, stray: f32) -> bool {
+    let Bounds { x, y, r } = b.bounds;
+    let c = place.ground(cam, [x, y]);
+    let e = place.ground(cam, [x + r, y]);
+    let reach = (e[0] - c[0]).hypot(e[1] - c[1]);
+    let depth = (cam.depth(c[1], lz) - reach).max(cam.near());
+    stray * cam.f / depth >= 0.5
 }
 
 /// A building of the mid band drawn in a frame: its tile, its place in
@@ -92,9 +174,20 @@ impl<O: Out> Painter<O> {
         for i in self.mine(bands.scenes.len()) {
             let (scene, place) = &bands.scenes[i];
             let lift = bands.lift(i);
-            for b in &scene.buildings {
-                let base = lift.map_or(0.0, |g| g.lift([b.bounds.x, b.bounds.y]));
-                self.draw_building(cam, b, *place, colors, base, lift, None);
+            let footing = bands.footings[i].as_deref();
+            for (k, b) in scene.buildings.iter().enumerate() {
+                let (base, foot) = match (lift, footing) {
+                    (Some(ground), Some(f)) => (
+                        f.middle[k] - ground.pivot,
+                        Some(Foot {
+                            ground,
+                            corners: &f.corners[f.start[k]..],
+                            stray: f.stray[k],
+                        }),
+                    ),
+                    _ => (lift.map_or(0.0, |g| g.lift([b.bounds.x, b.bounds.y])), None),
+                };
+                self.draw_building(cam, b, *place, colors, base, foot, None);
             }
         }
         self.rec.set_slot(record::MID_BUILDINGS);
@@ -129,7 +222,7 @@ impl<O: Out> Painter<O> {
         place: Placement,
         colors: &Colors,
         lz: f32,
-        ground: Option<TileGround<'_>>,
+        foot: Option<Foot<'_>>,
         mid: Option<(Color, f32)>,
     ) {
         let (b_top, b_base) = (b.top + lz, b.base + lz);
@@ -144,7 +237,7 @@ impl<O: Out> Painter<O> {
         // A top this close would project mirrored or blow up; an eye
         // cuts the building at the near plane instead.
         let near = cam.near_building();
-        let follow = ground.filter(|_| b.base <= 0.0);
+        let clip_at = cam.near();
         let mut cut = false;
         let (mut x0, mut x1) = (f32::MAX, f32::MIN);
         let (mut y0, mut y1) = (f32::MAX, f32::MIN);
@@ -160,15 +253,12 @@ impl<O: Out> Painter<O> {
             corners.clear();
             for v in ring {
                 let [x, y] = place.ground(cam, v.p);
-                let base_z = match follow {
-                    Some(g) => g.lift(v.p).min(b_top),
-                    None => b_base,
-                };
+                let base_z = b_base;
                 let (dt, db) = (cam.depth(y, b_top), cam.depth(y, base_z));
                 if dt < near {
                     return;
                 }
-                cut |= dt.min(db) < cam.near();
+                cut |= dt.min(db) < clip_at;
                 let top = cam.screen(x, y, b_top, dt);
                 let base = cam.screen(x, y, base_z, db);
                 x0 = x0.min(top.0).min(base.0);
@@ -188,6 +278,10 @@ impl<O: Out> Painter<O> {
         }
         if !cut && (x1 < 0.0 || y1 < 0.0 || x0 > cam.w || y0 > cam.h) {
             return;
+        }
+        let follow = foot.filter(|f| b.base <= 0.0 && uneven(cam, place, b, lz, f.stray));
+        if let Some(f) = follow {
+            cut |= stand(cam, &mut self.walls[..n], f, b_top);
         }
 
         let [_, cy] = place.ground(cam, [b.bounds.x, b.bounds.y]);
@@ -221,13 +315,21 @@ impl<O: Out> Painter<O> {
                 let faces = den < 0.0;
                 let at = |c: &Corner, z: f32| [c.ground[0], c.ground[1], z];
                 self.foot.clear();
-                if faces && let Some(g) = follow {
+                if faces && let Some(Foot { ground: g, .. }) = follow {
                     let (a, b) = (v.p, ring[(i + 1) % len].p);
-                    self.foot.push(at(p, p.base_z));
-                    self.foot.extend(
-                        terrain::pieces(cam, place, g, a, b)
-                            .map(|(_, [x, y, z])| [x, y, z.min(b_top)]),
-                    );
+                    let k = terrain::steps(a, b);
+                    if k > 1 {
+                        self.foot.push(at(p, p.base_z));
+                        self.foot.extend((1..=k).map(|s| {
+                            let t = s as f32 / k as f32;
+                            let [x, y, z] = g.point(
+                                cam,
+                                place,
+                                [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+                            );
+                            [x, y, z.min(b_top)]
+                        }));
+                    }
                 }
                 if faces {
                     let (nx, ny) = normal(p, q);

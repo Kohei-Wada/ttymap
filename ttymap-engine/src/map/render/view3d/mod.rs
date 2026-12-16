@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use self::buildings::{Corner, MidBuilding, mid_buildings};
+use self::buildings::{Corner, Footing, MidBuilding, mid_buildings};
 use self::camera::{Anchor, CORNERS, Camera, Placement, SKYLINE_M, sight, tile_meters};
 use self::cover::{Cover, Patch};
 use self::fog::{Bend, Far, Fog};
@@ -105,6 +105,7 @@ struct Bands {
     /// The near tiles with a scene, and the grid under each on terrain.
     scenes: Vec<(Arc<Scene>, Placement)>,
     grids: Vec<Option<Arc<Grid>>>,
+    footings: Vec<Option<Arc<Footing>>>,
     /// The ground of every near tile on terrain.
     ground: Vec<NearGround>,
     far: Vec<FarTile>,
@@ -363,6 +364,7 @@ pub struct View3dRenderer {
     grids: LruCache<TileKey, Arc<Grid>>,
     grid_bytes: usize,
     covers: LruCache<TileKey, Arc<Cover>>,
+    footings: LruCache<TileKey, Arc<Footing>>,
     /// Water and roads of the far ground, by the low-zoom tile they
     /// come from.
     far_covers: LruCache<TileKey, Arc<FarCover>>,
@@ -394,6 +396,7 @@ impl View3dRenderer {
             grids: LruCache::unbounded(),
             grid_bytes: 0,
             covers: LruCache::new(kept),
+            footings: LruCache::new(kept),
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             pivot: 0.0,
         }
@@ -404,6 +407,7 @@ impl View3dRenderer {
     pub fn forget(&mut self) {
         self.scenes.clear();
         self.covers.clear();
+        self.footings.clear();
         self.far_covers.clear();
     }
 
@@ -779,6 +783,7 @@ impl View3dRenderer {
 
         let mut scenes = Vec::new();
         let mut grids = Vec::new();
+        let mut footings = Vec::new();
         let mut ground = Vec::new();
         let tiles = sight(
             cam,
@@ -851,8 +856,17 @@ impl View3dRenderer {
                 });
             }
             if let Some(scene) = scene {
+                let footing = g.as_ref().map(|g| match self.footings.get(&key) {
+                    Some(f) if f.reads(&scene, g) => f.clone(),
+                    _ => {
+                        let f = Arc::new(Footing::new(scene.clone(), g.clone()));
+                        self.footings.put(key.clone(), f.clone());
+                        f
+                    }
+                });
                 scenes.push((scene, place));
                 grids.push(g);
+                footings.push(footing);
             }
         }
         // The ground past the near tiles drops with the earth's curve.
@@ -889,6 +903,7 @@ impl View3dRenderer {
         let bands = Bands {
             scenes,
             grids,
+            footings,
             ground,
             far,
             mid,
