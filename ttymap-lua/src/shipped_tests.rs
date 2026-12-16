@@ -1,0 +1,126 @@
+//! What the shipped `runtime/init.lua` registers.
+
+use crossterm::event::{KeyCode, KeyModifiers};
+use ttymap_config::Config;
+
+use crate::registrar::LuaRegistryHandle;
+use crate::test_support::{Vm, app_dirs, fetched_plugins, temp_dir};
+
+/// Run the shipped `runtime/init.lua` after `stubs`, without the
+/// developer's own init.lua or a spawned process.
+fn run_shipped_init(name: &str, stubs: &str) -> Vm {
+    crate::runtimepath::ensure_runtime_path_for_tests();
+    let lua = crate::new_lua();
+    crate::init_lua::install_ttymap_global(&lua, &Config::default()).expect("install opt + keymap");
+    let vm = Vm::install(lua, Some(&app_dirs(&temp_dir(name))));
+    vm.exec(
+        r#"
+        require("ttymap.user_config").load = function() end
+        spawned = 0
+        ttymap.process = { spawn = function() spawned = spawned + 1 end }
+        "#,
+    );
+    vm.exec(stubs);
+    let init = crate::runtime_path()[0].join("init.lua");
+    vm.lua
+        .load(std::fs::read_to_string(init).expect("init.lua"))
+        .exec()
+        .expect("run init.lua");
+    vm
+}
+
+fn palette_of(registry: &LuaRegistryHandle) -> Vec<String> {
+    let mut palette: Vec<String> = registry
+        .borrow()
+        .palette_entries()
+        .iter()
+        .map(|(_, e)| format!("{}|{}", e.label, e.hint))
+        .collect();
+    palette.sort();
+    palette
+}
+
+const SHIPPED_PALETTE: [&str; 20] = [
+    "Export frame as ANSI|",
+    "Find a place in view|/",
+    "Fly|",
+    "Geo quiz · easy|",
+    "Geo quiz · hard|",
+    "Geohash in map-center graticule (date)|",
+    "Geohash today (your graticule)|",
+    "Jump to here (current location)|",
+    "Plugins|",
+    "Search the world|s",
+    "Show quake panel|",
+    "Sky|",
+    "Toggle aircraft|",
+    "Toggle bookmarks|m",
+    "Toggle center marker|c",
+    "Toggle help|?",
+    "Toggle quakes|",
+    "Toggle satellite|",
+    "Toggle terminator|",
+    "Toggle wiki|i",
+];
+
+/// Moving a plugin out of `runtime/` must not change what a checkout
+/// registers, and loading it must fetch nothing.
+#[test]
+fn checkout_registers_the_same_surface() {
+    let vm = run_shipped_init("same-surface", "");
+
+    let spawned: usize = vm.lua.globals().get("spawned").unwrap();
+    assert_eq!(spawned, 0);
+    // Only the plugins' own subscriptions: nothing waits for a tick to install.
+    assert_eq!(vm.ticks.len(), 7);
+    assert_eq!(palette_of(&vm.registry), SHIPPED_PALETTE);
+    let registry = vm.registry.borrow();
+    // Seven keys and `sky`, which has none until a user binds one.
+    assert_eq!(registry.key_count(), 8);
+    for key in "/?cfims".chars() {
+        assert!(
+            registry
+                .find_key(KeyCode::Char(key), KeyModifiers::NONE)
+                .is_some(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn a_failing_shipped_plugin_leaves_out_only_itself() {
+    let vm = run_shipped_init(
+        "help-fails",
+        r#"
+        package.preload["plugin.help"] = function() error("broken help", 0) end
+        notes = {}
+        ttymap.notify = function(msg) notes[#notes + 1] = msg end
+        require("ttymap.user_config").load = function() user_ran = true end
+        "#,
+    );
+
+    let notes: Vec<String> = vm.lua.globals().get("notes").unwrap();
+    assert_eq!(notes, ["broken help"]);
+    assert!(vm.lua.globals().get::<bool>("user_ran").unwrap());
+    let without_help: Vec<&str> = SHIPPED_PALETTE
+        .into_iter()
+        .filter(|e| *e != "Toggle help|?")
+        .collect();
+    assert_eq!(palette_of(&vm.registry), without_help);
+}
+
+#[test]
+fn default_list_matches_the_plugins_directory() {
+    crate::runtimepath::ensure_runtime_path_for_tests();
+    let listed: Vec<String> = crate::new_lua()
+        .load(r#"return require("ttymap.pack.defaults").plugins"#)
+        .eval()
+        .expect("defaults");
+    let mut present: Vec<String> = std::fs::read_dir(fetched_plugins().join("plugin"))
+        .expect("plugins directory")
+        .map(|e| e.unwrap().path())
+        .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    present.sort();
+    assert_eq!(listed, present);
+}

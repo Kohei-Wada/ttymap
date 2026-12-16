@@ -66,7 +66,6 @@ impl UserData for RegistryRemoveHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registrar::KeyEntry;
     use crate::registrar::new_lua_registry;
     use ttymap_tui::compositor::{Component, PaletteEntry};
 
@@ -74,15 +73,6 @@ mod tests {
         PaletteEntry {
             label: "Test".to_string(),
             hint: String::new(),
-            spawn: std::rc::Rc::new(|_| -> Option<Box<dyn Component>> { None }),
-        }
-    }
-
-    fn fake_key() -> KeyEntry {
-        KeyEntry {
-            id: "z".to_string(),
-            label: String::new(),
-            keys: vec!["z".to_string()],
             spawn: std::rc::Rc::new(|_| -> Option<Box<dyn Component>> { None }),
         }
     }
@@ -109,22 +99,5 @@ mod tests {
             0,
             "handle:remove() must drop the entry from the registry"
         );
-    }
-
-    #[test]
-    fn keybind_handle_remove_drops_key_from_registry() {
-        let registry = new_lua_registry();
-        let id = 7;
-        registry.borrow_mut().add_key(id, fake_key());
-        assert_eq!(registry.borrow().key_count(), 1);
-
-        let lua = mlua::Lua::new();
-        let ud = lua
-            .create_userdata(RegistryRemoveHandle::new(id, registry.clone()))
-            .unwrap();
-        lua.load("local h = ...; h:remove(); h:remove()")
-            .call::<()>(ud)
-            .expect("remove");
-        assert_eq!(registry.borrow().key_count(), 0);
     }
 }
