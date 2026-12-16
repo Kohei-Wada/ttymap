@@ -228,3 +228,63 @@ fn engine_worker_exits_cleanly_on_stdin_eof_before_init() {
     };
     assert!(status.success(), "engine-worker exited with {status:?}");
 }
+
+/// A frame too large to send ends the worker with an error instead of
+/// leaving it alive and silent, so the parent sees the engine stop.
+#[test]
+fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
+    // About 8 bytes a cell: 3000x1500 cells is well over 16 MiB.
+    let (width, height) = (6000, 6000);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ttymap"))
+        .arg("engine-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn engine-worker");
+    let mut stdin = child.stdin.take().expect("child stdin");
+    let mut stdout = child.stdout.take().expect("child stdout");
+
+    let init = EngineCommand::Init {
+        config: workerless_config(),
+        cache_dir: None,
+        width,
+        height,
+        theme: ThemeId::Dark,
+    };
+    write_message(&mut stdin, &init).expect("write Init");
+    let draw = EngineCommand::Draw {
+        id: 1,
+        viewport: Viewport {
+            center: LonLat { lon: 0.0, lat: 0.0 },
+            zoom: 4.0,
+            width,
+            height,
+            heading: 0.0,
+            view3d: None,
+        },
+        overlays: Default::default(),
+        objects: Vec::new(),
+    };
+    write_message(&mut stdin, &draw).expect("write Draw");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let mut errors = Vec::new();
+        while let Ok(ev) = read_message::<EngineEvent, _>(&mut stdout) {
+            if let EngineEvent::Error(e) = ev {
+                errors.push(e);
+            }
+        }
+        let _ = tx.send(errors);
+    });
+    let errors = rx.recv_timeout(Duration::from_secs(120));
+    let _ = child.kill();
+    let status = child.wait().expect("wait");
+    drop(stdin);
+    let errors = errors.expect("engine-worker is still running");
+    assert_eq!(
+        errors,
+        ["cannot send an event: message exceeds MAX_MESSAGE_BYTES"]
+    );
+    assert_eq!(status.code(), Some(1));
+}

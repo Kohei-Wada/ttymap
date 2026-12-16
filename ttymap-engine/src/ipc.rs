@@ -195,8 +195,8 @@ pub fn run_as_subprocess() -> ! {
 }
 
 /// Drain `EngineEvent`s to stdout. Exits when the channel closes
-/// (no more senders) or stdout breaks (parent dropped its end);
-/// ends the process on [`Outbound::Exit`].
+/// (no more senders); ends the process on [`Outbound::Exit`] or when
+/// an event cannot be written.
 fn writer_loop(rx: mpsc::Receiver<Outbound>) {
     let stdout = io::stdout();
     let mut writer = io::BufWriter::new(stdout.lock());
@@ -208,15 +208,22 @@ fn writer_loop(rx: mpsc::Receiver<Outbound>) {
                 std::process::exit(code);
             }
         };
-        if write_message(&mut writer, &ev).is_err() {
-            return;
+        // Without its writer the worker would live on silently, so it
+        // exits and the parent's reader sees the stream end.
+        if let Err(e) = write_message(&mut writer, &ev) {
+            let _ = write_message(
+                &mut writer,
+                &EngineEvent::Error(format!("cannot send an event: {e}")),
+            );
+            let _ = writer.flush();
+            std::process::exit(1);
         }
         // Flush every message: events are infrequent (~30/s during
         // active rendering) and IPC latency dominates over syscall
         // cost. Frame loss from a missed flush is harder to debug
         // than the modest write amplification.
         if writer.flush().is_err() {
-            return;
+            std::process::exit(1);
         }
     }
     let _ = writer.flush();
