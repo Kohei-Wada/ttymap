@@ -522,6 +522,11 @@ impl App {
     fn dispatch(&mut self, msg: UserCommand) {
         match msg {
             UserCommand::Map(action) => {
+                if let Some((id, mouse)) = self.map_state.follower_mouse(&action)
+                    && self.lua.follower_mouse(id, mouse)
+                {
+                    return;
+                }
                 if self.map_state.process_action(&action) {
                     self.request_map_redraw();
                 }
@@ -1087,5 +1092,66 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         app.paint(&mut terminal).unwrap();
         assert_eq!(app.map_state.center(), here);
+    }
+
+    #[test]
+    fn a_follower_that_takes_the_mouse_keeps_the_camera_through_it() {
+        use ttymap_engine::map::{Driver, MapAction};
+        let follower = r#"
+            log = {}
+            function start(take)
+                f = ttymap.map.follow({
+                    on_cancel = function() log[#log + 1] = "yielded" end,
+                    on_mouse = take and function(m)
+                        log[#log + 1] = m.wheel or string.format("%.1f %.1f", m.turn, m.tilt)
+                    end or nil,
+                })
+                f:set({ lon = 10, zoom = 12 })
+            end"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = app_with_libs(follower, EngineHandle::detached(tx));
+        app.lua.ctl_eval("start(true)").unwrap();
+        app.apply_lua_ops();
+        let at = (app.map_state.center(), app.map_state.zoom());
+        let wheel = |dir| {
+            UserCommand::Map(MapAction::ZoomAt {
+                anchor_dx: 5.0,
+                anchor_dy: 2.0,
+                dir,
+            })
+        };
+        let drag = |secondary| {
+            UserCommand::Map(MapAction::Drag {
+                dx: 2,
+                dy: -1,
+                secondary,
+            })
+        };
+        for msg in [wheel(1), wheel(-1), drag(false), drag(true)] {
+            app.dispatch(msg);
+        }
+        app.dispatch(UserCommand::CursorMoved(3, 4));
+        assert_eq!(app.map_state.driver(), Driver::Follow);
+        assert_eq!((app.map_state.center(), app.map_state.zoom()), at);
+        assert_eq!(app.cursor, Some((3, 4)));
+        let (cols, rows) = (
+            app.map_state.width() as f64 / 2.0,
+            app.map_state.height() as f64 / 4.0,
+        );
+        let step = format!("{:.1} {:.1}", -2.0 * 360.0 / cols, 90.0 / rows);
+        assert_eq!(
+            app.lua.ctl_eval("return log").unwrap(),
+            serde_json::json!([1, -1, step, step])
+        );
+
+        app.lua.ctl_eval("f:stop() log = {} start(false)").unwrap();
+        app.apply_lua_ops();
+        app.dispatch(wheel(1));
+        assert_eq!(app.map_state.driver(), Driver::User);
+        app.report_camera_ends();
+        assert_eq!(
+            app.lua.ctl_eval("return log").unwrap(),
+            serde_json::json!(["yielded"])
+        );
     }
 }

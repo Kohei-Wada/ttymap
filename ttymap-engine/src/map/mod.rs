@@ -23,7 +23,7 @@ pub mod tile;
 pub use action::{CameraChange, MapAction};
 pub use camera::{Alt, View3d};
 pub use flight::FlyTo;
-pub use state::{Driver, Ended, MapState, MapStateOptions, Viewport};
+pub use state::{Driver, Ended, FollowMouse, MapState, MapStateOptions, Viewport};
 
 use std::sync::Arc;
 

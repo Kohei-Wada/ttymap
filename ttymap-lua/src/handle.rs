@@ -178,6 +178,14 @@ impl LuaHandle {
         }
     }
 
+    /// Hand `mouse` to the follower `id` if it takes the mouse. Returns
+    /// whether it did.
+    pub fn follower_mouse(&self, id: u64, mouse: ttymap_engine::map::FollowMouse) -> bool {
+        self.host_handles
+            .as_ref()
+            .is_some_and(|h| h.drivers.mouse(id, mouse))
+    }
+
     /// Whether objects changed since the last [`Self::take_object_ops`].
     pub fn objects_unsent(&self) -> bool {
         self.host_handles
