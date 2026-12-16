@@ -114,7 +114,7 @@ impl<W: Write + Send + 'static> Drop for FrameWriter<W> {
 pub fn init() -> io::Result<AppTerminal> {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = reset_input(&mut io::stdout());
+        reset_input(&mut io::stdout());
         ratatui::restore();
         hook(info);
     }));
@@ -128,13 +128,11 @@ pub fn init() -> io::Result<AppTerminal> {
 }
 
 /// Turns off what `main` turns on after `init`: the kitty keyboard
-/// flags, pushed on the alternate screen, and mouse reporting.
-fn reset_input(out: &mut impl Write) -> io::Result<()> {
-    crossterm::execute!(
-        out,
-        crossterm::event::PopKeyboardEnhancementFlags,
-        crossterm::event::DisableMouseCapture
-    )
+/// flags, pushed on the alternate screen, and mouse reporting. Each on
+/// its own, as the legacy Windows console refuses the first.
+fn reset_input(out: &mut impl Write) {
+    let _ = crossterm::execute!(out, crossterm::event::PopKeyboardEnhancementFlags);
+    let _ = crossterm::execute!(out, crossterm::event::DisableMouseCapture);
 }
 
 #[cfg(test)]
@@ -184,10 +182,11 @@ mod tests {
         assert!(w.flush().is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn reset_input_turns_off_kitty_flags_and_mouse_reporting() {
         let mut out = Vec::new();
-        reset_input(&mut out).unwrap();
+        reset_input(&mut out);
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "\x1b[<1u\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l"
