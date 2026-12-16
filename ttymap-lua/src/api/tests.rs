@@ -346,15 +346,26 @@ fn host_map_follower_sets_until_it_ends() {
     let (lua, handles, ops) = install_for_test();
     lua.load(
         r#"cancelled = 0
-        f = ttymap.map:follow({ on_cancel = function() cancelled = cancelled + 1 end })
+        f = ttymap.map:follow({
+            on_cancel = function() cancelled = cancelled + 1 end,
+            release = { zoom = 16, alt = false },
+        })
         f:set({ lon = 3, zoom = 7 })"#,
     )
     .exec()
     .expect("exec");
     let actions = drain_map_actions(&ops);
     let [
-        MapAction::Follow { id, change: taken },
-        MapAction::Follow { id: set, change },
+        MapAction::Follow {
+            id,
+            change: taken,
+            release,
+        },
+        MapAction::Follow {
+            id: set,
+            change,
+            release: None,
+        },
     ] = actions.as_slice()
     else {
         panic!("expected two Follows, got {actions:?}");
@@ -363,6 +374,14 @@ fn host_map_follower_sets_until_it_ends() {
         (id, taken),
         (set, &CameraChange::default()),
         "takes the camera at once"
+    );
+    assert_eq!(
+        release,
+        &Some(Box::new(CameraChange {
+            zoom: Some(16.0),
+            alt: Some(None),
+            ..CameraChange::default()
+        }))
     );
     let id = *id;
     assert_eq!(

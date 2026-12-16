@@ -74,6 +74,9 @@ pub enum MapAction {
     Follow {
         id: u64,
         change: CameraChange,
+        /// Set at once when something else ends the follower, before
+        /// that move, which can override it. Replaces the one before.
+        release: Option<Box<CameraChange>>,
     },
     /// Follower `id` lets go of the camera.
     Release(u64),

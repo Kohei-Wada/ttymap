@@ -302,6 +302,7 @@ impl UserData for Follower {
                 .push(Op::Command(UserCommand::Map(MapAction::Follow {
                     id: this.id,
                     change,
+                    release: None,
                 })));
             Ok(())
         });
@@ -395,12 +396,20 @@ impl UserData for HostMap {
             },
         );
 
-        // `ttymap.map:follow({ on_cancel= }) -> follower` — a handle
-        // that takes the camera at once, and whose `:set{}` moves it at
-        // once and holds the axes it set, until the user or anyone else
-        // moves one of them, or a flight or another follower takes the
-        // camera; then `on_cancel` runs and `:set` does nothing.
+        // `ttymap.map:follow({ on_cancel=, release= }) -> follower` — a
+        // handle that takes the camera at once, and whose `:set{}` moves
+        // it at once and holds the axes it set, until the user or anyone
+        // else moves one of them, or a flight or another follower takes
+        // the camera; then the camera takes `release` (a `set_camera`
+        // table) before that move, `on_cancel` runs and `:set` does nothing.
         methods.add_method("follow", |lua, this, opts: Option<Table>| {
+            let release = opts
+                .as_ref()
+                .map(|o| o.get::<Option<Table>>("release"))
+                .transpose()?
+                .flatten()
+                .map(|t| camera_change(&t, "follow: release", false).map(|(c, _)| Box::new(c)))
+                .transpose()?;
             let live = Rc::new(Cell::new(true));
             let entry = Entry {
                 on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
@@ -414,6 +423,7 @@ impl UserData for HostMap {
                 .push(Op::Command(UserCommand::Map(MapAction::Follow {
                     id,
                     change: CameraChange::default(),
+                    release,
                 })));
             Ok(Follower {
                 id,

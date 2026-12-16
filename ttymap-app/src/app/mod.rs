@@ -866,6 +866,40 @@ mod tests {
     }
 
     #[test]
+    fn a_follower_release_comes_before_the_move_that_ends_it() {
+        use ttymap_engine::map::{Driver, MapAction};
+        let code = r#"
+            function start()
+                f = ttymap.map:follow({ release = { zoom = 16 } })
+                f:set({ heading = 10, zoom = 17 })
+            end"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = app_with_libs(code, EngineHandle::detached(tx));
+        let follow = |app: &mut App| {
+            app.lua.ctl_eval("start()").unwrap();
+            app.apply_lua_ops();
+            assert_eq!(app.map_state.driver(), Driver::Follow);
+            assert_eq!(app.map_state.zoom(), 17.0);
+        };
+
+        follow(&mut app);
+        app.dispatch(UserCommand::Map(MapAction::FaceNorth));
+        assert_eq!(app.map_state.zoom(), 16.0, "a move without a zoom");
+
+        follow(&mut app);
+        app.dispatch(UserCommand::Map(MapAction::ResetPosition));
+        assert_eq!(app.map_state.zoom(), 3.0, "a move with its own zoom");
+
+        follow(&mut app);
+        app.lua
+            .ctl_eval(r#"require("ttymap.animation").fly_to({ lon = 5, lat = 5, zoom = 6 }, { duration = 1 })"#)
+            .unwrap();
+        app.apply_lua_ops();
+        app.advance_camera(2.0);
+        assert_eq!(app.map_state.zoom(), 6.0, "a flight");
+    }
+
+    #[test]
     fn a_key_cancels_a_flight_from_lua() {
         use ttymap_engine::map::{Driver, MapAction};
         let fly = r#"

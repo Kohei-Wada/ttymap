@@ -139,8 +139,8 @@ impl Axes {
 enum Owner {
     User,
     Flight(u64, Flight),
-    /// The axes the follower has set.
-    Follow(u64, Axes),
+    /// The axes the follower has set, and its release.
+    Follow(u64, Axes, CameraChange),
 }
 
 /// Everything `MapState` needs to boot. Built by the app from `Config`, so
@@ -230,7 +230,11 @@ impl MapState {
     pub fn process_action(&mut self, action: &MapAction) -> bool {
         match action {
             MapAction::Fly { id, to } => return self.fly(*id, to),
-            MapAction::Follow { id, change } => return self.follow(*id, change),
+            MapAction::Follow {
+                id,
+                change,
+                release,
+            } => return self.follow(*id, change, release.as_deref()),
             MapAction::Release(id) => {
                 self.retired.insert(*id);
                 if self.owner_id() == Some(*id) {
@@ -240,13 +244,11 @@ impl MapState {
             }
             _ => {}
         }
-        if self
+        let released = self
             .driven()
             .meets(Axes::of(action, self.orbit.view().is_none()))
-        {
-            self.end(Ended::Cancelled);
-        }
-        match action {
+            && self.end(Ended::Cancelled);
+        let moved = match action {
             MapAction::Toggle3d => self.orbit.toggle(),
             MapAction::Rotate(dir) => self.orbit.turn(f64::from(*dir) * HEADING_STEP, 0.0),
             MapAction::FaceNorth => self.orbit.face_north(),
@@ -281,7 +283,8 @@ impl MapState {
                 // `Jump` always redraws, even onto the current centre.
                 matches!(action, MapAction::Jump(_)) || (self.center, self.zoom) != before
             }
-        }
+        };
+        moved || released
     }
 
     fn set(&mut self, change: &CameraChange) -> bool {
@@ -316,25 +319,29 @@ impl MapState {
         true
     }
 
-    fn follow(&mut self, id: u64, change: &CameraChange) -> bool {
+    fn follow(&mut self, id: u64, change: &CameraChange, release: Option<&CameraChange>) -> bool {
+        let mut released = false;
         match self.owner {
-            Owner::Follow(held, _) if held == id => {}
+            Owner::Follow(held, ..) if held == id => {}
             _ if !self.retired.contains(&id) => {
-                self.end(Ended::Cancelled);
-                self.owner = Owner::Follow(id, Axes::default());
+                released = self.end(Ended::Cancelled);
+                self.owner = Owner::Follow(id, Axes::default(), CameraChange::default());
             }
             _ => return false,
         }
-        if let Owner::Follow(_, axes) = &mut self.owner {
+        if let Owner::Follow(_, axes, held) = &mut self.owner {
             *axes = axes.with(Axes::of_change(change));
+            if let Some(release) = release {
+                *held = release.clone();
+            }
         }
-        self.set(change)
+        self.set(change) || released
     }
 
     fn owner_id(&self) -> Option<u64> {
         match self.owner {
             Owner::User => None,
-            Owner::Flight(id, _) | Owner::Follow(id, _) => Some(id),
+            Owner::Flight(id, _) | Owner::Follow(id, ..) => Some(id),
         }
     }
 
@@ -348,22 +355,26 @@ impl MapState {
                 heading: flight.turns_heading(),
                 pitch: flight.turns_pitch(),
             },
-            Owner::Follow(_, axes) => *axes,
+            Owner::Follow(_, axes, _) => *axes,
         }
     }
 
     /// Hand the camera back to the user, reporting how the flight or
     /// follower holding it ended.
-    fn end(&mut self, how: Ended) {
-        match self.owner {
-            Owner::User => {}
-            Owner::Flight(id, _) => self.ended.push((id, how)),
-            Owner::Follow(id, _) => {
+    /// Returns whether a follower's release moved the camera.
+    fn end(&mut self, how: Ended) -> bool {
+        match std::mem::replace(&mut self.owner, Owner::User) {
+            Owner::User => false,
+            Owner::Flight(id, _) => {
+                self.ended.push((id, how));
+                false
+            }
+            Owner::Follow(id, _, release) => {
                 self.ended.push((id, how));
                 self.retired.insert(id);
+                self.set(&release)
             }
         }
-        self.owner = Owner::User;
     }
 
     /// Who moves the camera now.
@@ -1203,7 +1214,11 @@ mod tests {
     }
 
     fn follow(id: u64, change: CameraChange) -> MapAction {
-        MapAction::Follow { id, change }
+        MapAction::Follow {
+            id,
+            change,
+            release: None,
+        }
     }
 
     #[test]

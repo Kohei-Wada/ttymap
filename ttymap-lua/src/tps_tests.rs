@@ -483,14 +483,17 @@ fn the_palette_switches_the_plane_in_flight_and_stops_the_one_flying() {
 }
 
 #[test]
-fn another_camera_move_keeps_its_zoom_and_f_comes_back_to_16() {
+fn the_follower_releases_to_zoom_16_and_f_comes_back_to_it() {
     run_plugin(
         r#"
         press("f")
         tick()
+        local release = follow_opts.release
+        assert(release.alt == false and release.zoom == 16, tostring(release.zoom))
+        last_set = nil
         follow_opts.on_cancel()
         assert(flight_keys() == 0, "stopped")
-        assert(last_set.alt == false and last_set.zoom == nil, tostring(last_set.zoom))
+        assert(last_set == nil, "the release, set before the other move, is enough")
         press("f")
         tick()
         press("f")

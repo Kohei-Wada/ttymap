@@ -531,7 +531,10 @@ started before its first `set` cancels it. `follower:set{ lon=, lat=, zoom=,
 heading=, pitch=, mode=, alt=, distance= }` moves the camera at once, as
 `set_camera` does, and takes those axes. Once it is cancelled, `on_cancel` runs and
 `set` does nothing, so a plugin that keeps calling it does not fight the
-user. `follower:stop()` lets go without `on_cancel`; `follower:active()`
+user. `follow{ release = { ... } }`, a `set_camera` table, is where the
+camera goes when something else ends the follower, before that move: a
+move with its own zoom keeps it, `n` or `3` end at the release's (`tps`
+comes back to zoom 16 this way). `follower:stop()` lets go without `on_cancel`; `follower:active()`
 is false after either. Smoothing is the plugin's: it knows how its
 target moves (`tps` swings its heading toward the plane's a little
 each tick).
