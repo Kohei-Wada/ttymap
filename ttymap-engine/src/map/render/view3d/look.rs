@@ -13,7 +13,6 @@ pub(super) struct Colors {
     pub(super) bg: Color,
     /// Behind cells mostly of building faces.
     pub(super) face: Color,
-
     pub(super) water: Color,
     /// Ground dots under parks.
     pub(super) green: Color,
