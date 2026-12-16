@@ -23,7 +23,7 @@
 //!
 //! Both `camera()`s return the same table shape,
 //! `{lon, lat, zoom, heading, pitch, mode}`: `ttymap.map.camera()` is
-//! the latest camera, the per-frame `map:camera()` the one the frame
+//! the latest camera, the per-frame `frame:camera()` the one the frame
 //! on screen was drawn from. Pitch counts from straight down (0) toward
 //! the horizon, as web maps do; the engine's own convention is
 //! converted here.

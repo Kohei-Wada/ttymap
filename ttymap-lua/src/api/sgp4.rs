@@ -3,10 +3,10 @@
 //! Surface:
 //!
 //! ```text
-//! ttymap.sgp4 :parse_tle(text)            -> handle | nil, err
-//! ttymap.sgp4 :parse_tles(text)           -> array of handles [, err]
-//! ttymap.sgp4 :propagate(handle [, t])    -> { lon, lat, alt, speed } | nil
-//! ttymap.sgp4 :propagate_batch(handles [, t]) -> array (false on per-item fail)
+//! ttymap.sgp4.parse_tle(text) -> handle | nil, err
+//! ttymap.sgp4.parse_tles(text) -> array of handles [, err]
+//! ttymap.sgp4.propagate(handle [, t]) -> { lon, lat, alt, speed } | nil
+//! ttymap.sgp4.propagate_batch(handles [, t]) -> array (false on per-item fail)
 //! ```
 //!
 //! `t` is a unix timestamp in seconds (fractional accepted). Omitted
