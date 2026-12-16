@@ -279,9 +279,12 @@ local function step(p, dt, ground_at, frame, span)
     if not p.placed and frame and frame.wall then
         -- Start over a building it stands in or could not fly round.
         p.placed = true
-        local roof = frame:roof(p.lon, p.lat)
-        local d, top = frame:wall(p.lon, p.lat, p.alt - M.CLEARANCE, p.heading, p.speed * SOON, { width = span + 2 * WALL_GAP })
-        p.alt = math.max(p.alt, (roof or 0) + M.CLEARANCE, d and top + M.CLEARANCE or 0)
+        p.alt = math.max(p.alt, (frame:roof(p.lon, p.lat) or 0) + M.CLEARANCE)
+        for _ = 1, 8 do
+            local d, top = frame:wall(p.lon, p.lat, p.alt - M.CLEARANCE, p.heading, p.speed * SOON, { width = span })
+            if not d then break end
+            p.alt = top + M.CLEARANCE
+        end
     end
     if frame and frame.wall and p.speed > 0 then avoid(p, math.min(dt, MAX_DT), frame, span) end
     if p.settle > 0 then

@@ -88,16 +88,22 @@ ground holds it up there and it pulls up, rather than crashing. In the
 demo only the look keys, the zoom keys and `f` apply.
 
 The plane does not fly through the buildings drawn near it. It looks
-three seconds of its flight ahead, along the path your steering makes,
+ahead along the path your steering makes, three seconds of its flight
+or as far as it takes to turn 90° or climb 150 m if that is further,
 for a building that would come within its span and 8 m of a wingtip, or
-whose roof would come within 15 m under it. When one would, it banks
-round it or climbs over it, whichever is the smaller change, as far as
-clears it and no faster than a key press turns it, up to three times as
-fast when the building is under 1.5 s away. Between
-towers, along walls and low over streets it flies as you steer it, and
-your steering takes over again as soon as it leads clear. A building it
-meets all the same (one that loads in right ahead, or at top speed)
-holds it 15 m over its roof, as the ground does, and it pulls up.
+whose roof would come within 15 m under it. Already that close to a
+wall, it looks past it with the room it has. When a building would
+come that close, it banks round it or climbs over it, whichever is the
+smaller change, as far as clears it and no faster than a key press
+turns it, up to three times as fast when the building is under 1.5 s
+away; it may climb up to twice as steeply as its keys let it (60° at
+most), and when nothing clears it climbs as steeply as tops the roof.
+Between towers, along walls and low over streets it flies as you steer
+it, and your steering takes over again as soon as it leads clear. It
+starts over a building it would start in or could not fly round. A
+roof it comes within 15 m of all the same (one that loads in right
+ahead, or at top speed) lifts it over about half a second, and it
+pulls up.
 The chase camera comes in toward the plane when a building stands
 between them and goes back out over half a second; looking level, it
 stands over the roofs as over the ground.

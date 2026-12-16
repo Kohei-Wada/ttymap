@@ -1324,6 +1324,37 @@ fn a_plane_climbs_over_a_block_too_wide_to_go_round() {
 }
 
 #[test]
+fn a_plane_too_close_to_turn_climbs_steeper_than_its_keys_let_it() {
+    run_tower(
+        r#"
+        local away = tower(1950, 0, 1700, 1650)
+        press("f")
+        local steepest = 0
+        for _ = 1, 400 do
+            tick()
+            steepest = math.max(steepest, model.pitch)
+            assert(away() > 1700 or model.alt > 1650, "inside at " .. model.alt)
+        end
+        assert(steepest > 20, steepest)
+        "#,
+    );
+}
+
+#[test]
+fn a_plane_started_right_before_a_tower_starts_over_it() {
+    run_tower(
+        r#"
+        local away = tower(150, 0, 100, 2000)
+        press("f")
+        for _ = 1, 100 do
+            tick()
+            assert(away() > 100 or model.alt > 2000, "inside at " .. model.alt)
+        end
+        "#,
+    );
+}
+
+#[test]
 fn the_pilot_turning_clear_of_a_tower_keeps_the_turn() {
     run_tower(
         r#"
