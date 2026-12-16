@@ -161,9 +161,14 @@ the cells' background color (#642; on by default,
   ground, else the quadrants (`▘`..`▟`) the ground fills. The height of
   an eighth block is the terrain's top edge in each column, kept by the
   rasterizer to a fraction of a dot; without terrain, the sky dots of the
-  cell's two columns and one on each side, weighted 1:3:3:1. Roads and
-  shores (`hard` dots), models and plugin lines keep their braille cells,
-  and labels, written after the cells, stand in front. The terrain's
+  cell's two columns and one on each side, weighted 1:3:3:1. Roads,
+  shores and buildings' edges (`hard` dots), models and plugin lines keep
+  their braille cells, and labels, written after the cells, stand in
+  front. A building's top cell then shows the sky behind its roof line
+  rather than lose the line under a block: of the three ways tried (that,
+  the block in the line's color, and no sky in the cell), it read best
+  as a roof, and in a slow turn over Shinjuku its skyline reversed less
+  often (2.6 against 4.7 a frame) by steps of whole dots. The terrain's
   outline dots on the skyline become the edge between the two colors.
   `ttymap.opt.render.blocks = false` keeps braille on the skyline, for a
   terminal that takes block elements from a font with gaps between them.

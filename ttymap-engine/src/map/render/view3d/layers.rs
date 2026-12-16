@@ -49,7 +49,8 @@ pub(super) struct Layers {
     pub(super) terrain: bool,
     /// The haze's color, whose dots above the horizon are sky.
     pub(super) haze: Option<Color>,
-    /// Dots of roads and shores, which a skyline glyph must not cover.
+    /// Dots of roads, shores and buildings' edges, which a skyline glyph
+    /// must not cover.
     hard: Vec<bool>,
     /// For each column of dots, the canvas row (to a fraction of a dot)
     /// the terrain's top edge crosses its middle at: the true skyline.
@@ -628,17 +629,21 @@ impl Layers {
         self.hard = hard;
     }
 
-    /// A line hidden where a nearer face covers it, except on its own face.
+    /// A building's line hidden where a nearer face covers it, except on
+    /// its own face.
     pub(super) fn edge(&mut self, e: &Edge) {
         let mut line = std::mem::take(&mut self.line);
+        let mut hard = std::mem::take(&mut self.hard);
         self.walk((e.a.0, e.a.1), (e.b.0, e.b.1), |i, t| {
             let (near, i) = (e.a.2 + (e.b.2 - e.a.2) * t, i - self.base);
             // Slack, so an edge on the boundary of a face does not flicker.
             if self.id[i] == e.id || near * 1.002 > self.near[i] {
                 line[i] = e.color;
+                hard[i] = true;
             }
         });
         self.line = line;
+        self.hard = hard;
     }
 
     /// A plugin line, in front of everything.
@@ -868,7 +873,8 @@ pub(super) struct Dots<'a> {
     pub(super) id: &'a [u32],
     near: &'a [f32],
     ground: &'a [f32],
-    /// Roads and shores, which a skyline glyph must not cover.
+    /// Roads, shores and buildings' edges, which a skyline glyph must not
+    /// cover.
     pub(super) hard: &'a [bool],
     /// The terrain's top edge in each column of dots, as a canvas row.
     pub(super) ridge: &'a [f32],
@@ -1082,6 +1088,15 @@ mod tests {
                 .all(|c| c.ch != '▄' && c.fg == Indexed(14))
         );
         assert!(row(&model, 1).iter().all(|c| c.bg == Indexed(24)));
+    }
+
+    #[test]
+    fn a_roof_keeps_its_line_on_the_skyline() {
+        let roof = under_sky(6, |l| l.edge(&horizontal(5.5, 1.0, 7)), true);
+        for c in row(&roof, 1) {
+            assert_eq!((c.fg, c.bg), (Indexed(250), Indexed(24)));
+            assert!(c.ch != '▄');
+        }
     }
 
     #[test]

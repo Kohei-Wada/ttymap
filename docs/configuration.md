@@ -260,9 +260,9 @@ default colors 24 by day, 60 around sunset and sunrise, and 17 at night.
 Where the ground meets the sky, a cell gets a block element in the
 ground's color on the sky: `▁` to `▇` on slopes, quadrants such as `▙`
 at walls, so the skyline is smooth to an eighth of a cell. Roads, shores,
-models and plugin lines on the skyline keep their braille dots, and labels
-stand in front of it. Terminals that draw block elements themselves, as
-ghostty does, show them without gaps. If yours takes them from a font and
+buildings' edges, models and plugin lines on the skyline keep their braille
+dots, and labels stand in front of it. Terminals that draw block elements
+themselves, as ghostty does, show them without gaps. If yours takes them from a font and
 shows gaps or seams, turn them off; the skyline then keeps its braille
 dots, on the sky:
 

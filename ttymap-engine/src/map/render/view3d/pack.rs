@@ -56,7 +56,8 @@ pub(super) fn cells(dots: &Dots, bg: Color, sky: Option<&Paint>) -> Vec<MapCell>
             };
             if let Some(sky) = sky {
                 cell.bg = sky.bg((dots.row0 + row * 4) / 4, open, bg);
-                // Roads, shores, models and plugin lines keep their dots.
+                // Roads, shores, buildings' edges, models and plugin lines keep
+                // their dots.
                 if sky.blocks() && (1..8).contains(&open) && marked == 0 && !hard {
                     cell.ch = skyline(dots, row, col);
                     cell.fg = bg;
