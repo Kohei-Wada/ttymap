@@ -335,7 +335,7 @@ function ttymap.map.set_camera(change) end
 ---@param opts? { duration?: number, on_done?: fun(), on_cancel?: fun() }
 ---@return ttymap.Flight
 function ttymap.map.fly(target, opts) end
----@param opts? { on_cancel?: fun(), release?: ttymap.CameraChange }
+---@param opts? { on_cancel?: fun(), on_mouse?: fun(m: { wheel?: integer, turn?: number, tilt?: number }), release?: ttymap.CameraChange }
 ---@return ttymap.Follower
 function ttymap.map.follow(opts) end
 ---@param model { segments: number[][], scale?: number, color?: ttymap.Color } | ttymap.Pose

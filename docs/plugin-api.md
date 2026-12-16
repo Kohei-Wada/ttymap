@@ -492,7 +492,17 @@ user. `follow{ release = { ... } }`, a `set_camera` table, is where the
 camera goes when something else ends the follower, before that move: a
 move with its own zoom keeps it, `n` or `3` end at the release's (`tps`
 comes back to zoom 16 this way). `follower:stop()` lets go without `on_cancel`; `follower:active()`
-is false after either. Smoothing is the plugin's: it knows how its
+is false after either.
+
+`follow{ on_mouse = fn }` takes the mouse while the follower holds the
+camera: a drag (either button) and the wheel go to `fn` instead of moving
+the map, so they do not end it. `fn` gets `{ wheel = 1 }` (toward the map)
+or `{ wheel = -1 }` for each notch, and `{ turn =, tilt = }` for each step
+of a drag, in degrees as a right drag turns the 3D map: add `turn` to the
+heading and `tilt` to the pitch to follow the hand. A trackpad sends many
+notches in one swipe. Moving and clicking still only move the cursor
+(`frame:cursor()`). Without `on_mouse` a drag or the wheel ends the
+follower as above. Smoothing is the plugin's: it knows how its
 target moves (`tps` swings its heading toward the plane's a little
 each tick).
 

@@ -80,10 +80,16 @@ ground holds it up there and it pulls up, rather than crashing. In the
 demo only the zoom keys and `f` apply.
 
 The other keys keep their meaning. Those that move the map (`b` / `w`,
-`C-u` / `C-d`, `gg`, `0`, `3`, `n`, the mouse, a jump to a search result
+`C-u` / `C-d`, `gg`, `0`, `3`, `n`, a jump to a search result
 or bookmark) hand the camera back and stop the flight at zoom 16, unless
 they bring their own zoom (`0`, a search result); opening `:`, `/`, `s`,
 `?` or `m`, and `\`, leave it flying; `q` quits.
+
+The mouse stays with the flight. The wheel steps the camera as the zoom
+keys do, once a swipe, so a trackpad does not run through every step. A
+drag, with either button, swings the camera round the plane (or looks
+around from the cockpit) the way a right drag turns the 3D map; two
+seconds after the last drag it swings back behind the plane.
 
 The chase camera stands behind and above the plane, looking 15° down at
 it, and swings behind it half a second after a turn. In a steep bank,
