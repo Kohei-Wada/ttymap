@@ -1,14 +1,14 @@
 //! The sky over the 3D view's ground, painted as the cells' background:
-//! colored by the sun's height at the map's center, darker toward the
-//! top, with an orange band on the horizon around sunset and sunrise.
-//! Over a light background there is none. See docs/3d-view.md.
+//! morning, noon, evening or night by the sun's height and whether it
+//! rises or sets at the map's center, blended between them. Over a light
+//! background there is none. See docs/3d-view.md.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::camera::Camera;
 use crate::config::Sky;
 use crate::theme::palette::{contrast, mix};
-use crate::theme::{Color, ColorPalette, Indexed};
+use crate::theme::{Color, ColorPalette, Indexed, SkyColors};
 
 /// How the 3D view draws its sky: the time it is drawn for, and what the
 /// terminal draws.
@@ -55,8 +55,9 @@ pub(crate) fn now() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// The sun's elevation and azimuth (clockwise from north), degrees, at
-/// `lon`, `lat` and unix time `t`. Low precision (about 0.5°).
+/// Where the sun stands at `lon`, `lat` and unix time `t`: its
+/// elevation in degrees, low precision (about 0.5°), and the sine of its
+/// hour angle, below 0 while it rises and above while it sets.
 pub(crate) fn sun(lon: f64, lat: f64, t: f64) -> (f64, f64) {
     let d = t / 86_400.0 - 10_957.5;
     let rad = f64::to_radians;
@@ -70,8 +71,7 @@ pub(crate) fn sun(lon: f64, lat: f64, t: f64) -> (f64, f64) {
     let ha = rad(gmst * 15.0 + lon) - ra;
     let lat = rad(lat);
     let el = (lat.sin() * dec.sin() + lat.cos() * dec.cos() * ha.cos()).asin();
-    let az = (-ha.sin()).atan2(dec.tan() * lat.cos() - lat.sin() * ha.cos());
-    (el.to_degrees(), az.to_degrees().rem_euclid(360.0))
+    (el.to_degrees(), ha.sin())
 }
 
 fn smooth(a: f64, b: f64, x: f64) -> f32 {
@@ -79,48 +79,58 @@ fn smooth(a: f64, b: f64, x: f64) -> f32 {
     (t * t * (3.0 - 2.0 * t)) as f32
 }
 
-/// Share of the way up the sky the orange band of a sunset fades out by.
+/// Share of the way up the sky the band on the horizon fades out by.
 const BAND: f64 = 0.25;
 /// Least degrees over the horizon the top of the screen is taken to be,
 /// so a sliver of sky still runs from the horizon's color to the top's.
 const LEAST_SPAN: f64 = 1.0;
-/// How far up the sky one xterm color is taken from.
-const FLAT_UP: f64 = 0.3;
+/// The sun's heights, degrees, between which night turns to morning or
+/// evening, and those between which morning or evening turns to noon.
+const DUSK: (f64, f64) = (-12.0, -4.0);
+const DAY: (f64, f64) = (2.0, 20.0);
 
-/// The sky's color with the sun `el` degrees high, `up` of the way from
-/// the horizon to the top of the screen.
-fn color(p: &ColorPalette, el: f64, up: f64) -> Color {
-    let day = mix(p.sky_day_low, p.sky_day, smooth(0.0, 1.0, up));
-    let night = mix(
-        mix(p.sky_night, p.sky_day_low, 0.2),
-        p.sky_night,
-        smooth(0.0, 0.6, up),
-    );
-    let c = mix(night, day, smooth(-14.0, 8.0, el));
-    // Sunset and sunrise: purple over the horizon, orange right on it.
-    let glow = 1.0 - smooth(0.5, 9.0, el.abs());
-    let hump = (1.0 - (up - 0.3).abs() / 0.45).max(0.0) as f32;
-    let c = mix(c, p.sky_twilight, glow * 0.85 * hump);
-    let band = ((1.0 - up / BAND).max(0.0).powi(2)) as f32;
-    mix(c, p.sky_sunset, glow * band)
+fn blend(a: SkyColors, b: SkyColors, t: f32) -> SkyColors {
+    SkyColors {
+        high: mix(a.high, b.high, t),
+        low: mix(a.low, b.low, t),
+        glow: mix(a.glow, b.glow, t),
+        horizon: mix(a.horizon, b.horizon, t),
+    }
 }
 
-/// The xterm color nearest `c` off the gray ramp: grays read as fog,
-/// not as sky.
-fn xterm(c: Color) -> Color {
-    let Color::Rgb(rgb) = c else { return c };
-    let rgb = rgb.map(i32::from);
-    let index = (16..=231u8)
-        .filter(|&i| {
-            let [r, g, b] = crate::theme::palette::xterm_rgb(i);
-            r != g || g != b
-        })
-        .min_by_key(|&i| {
-            let near = crate::theme::palette::xterm_rgb(i);
-            (0..3).map(|k| (rgb[k] - near[k]).pow(2)).sum::<i32>()
-        })
-        .expect("nonempty");
-    Indexed(index)
+/// The sky with the sun `el` degrees high, `setting` the sine of its
+/// hour angle: night, morning or evening, and noon, each blended into
+/// the next as the sun climbs, so that the day runs on without a jump.
+fn colors(p: &ColorPalette, el: f64, setting: f64) -> SkyColors {
+    let twilight = blend(p.sky_morning, p.sky_evening, smooth(-0.3, 0.3, setting));
+    let day = blend(twilight, p.sky_noon, smooth(DAY.0, DAY.1, el));
+    blend(p.sky_night, day, smooth(DUSK.0, DUSK.1, el))
+}
+
+/// The color `up` of the way from the horizon to the top of the screen:
+/// low to high, the glow over the horizon, the band right on it.
+fn color(c: &SkyColors, up: f64) -> Color {
+    let sky = mix(c.low, c.high, smooth(0.0, 1.0, up));
+    let hump = (1.0 - (up - 0.3).abs() / 0.45).max(0.0) as f32;
+    let sky = mix(sky, c.glow, 0.85 * hump);
+    let band = ((1.0 - up / BAND).max(0.0).powi(2)) as f32;
+    mix(sky, c.horizon, band)
+}
+
+/// Without 24-bit colors, one xterm color for the whole sky, picked by
+/// hand for each time of day: the nearest to a blend can be anything,
+/// a magenta at dusk among them.
+fn flat(el: f64, setting: f64) -> Color {
+    let mid = |(a, b): (f64, f64)| (a + b) / 2.0;
+    Indexed(if el < mid(DUSK) {
+        17 // #00005f
+    } else if el >= mid(DAY) {
+        25 // #005faf
+    } else if setting >= 0.0 {
+        60 // #5f5f87
+    } else {
+        24 // #005f87
+    })
 }
 
 /// What the sky looks like at `lon`, `lat` at `now`, to tell whether it
@@ -133,11 +143,12 @@ pub(super) fn key(
     lat: f64,
     now: f64,
 ) -> Option<[Color; 2]> {
-    let (el, _) = sun(lon, lat, look.time(lon, now)?);
+    let (el, setting) = sun(lon, lat, look.time(lon, now)?);
     Some(if look.truecolor {
-        [color(palette, el, 0.0), color(palette, el, 1.0)]
+        let c = colors(palette, el, setting);
+        [color(&c, 0.0), color(&c, 1.0)]
     } else {
-        [xterm(color(palette, el, FLAT_UP)); 2]
+        [flat(el, setting); 2]
     })
 }
 
@@ -175,14 +186,15 @@ impl Paint {
             return None;
         }
         let span = top.max(LEAST_SPAN);
-        let (el, _) = sun(lon, lat, t);
-        let flat = (!look.truecolor).then(|| xterm(color(palette, el, FLAT_UP)));
+        let (el, setting) = sun(lon, lat, t);
+        let c = colors(palette, el, setting);
         let rows = (0..cam.h as usize / 4)
             .map(|r| {
-                flat.unwrap_or_else(|| {
-                    let up = (over(r as f32 * 4.0 + 2.0) / span).clamp(0.0, 1.0);
-                    color(palette, el, up)
-                })
+                if look.truecolor {
+                    color(&c, (over(r as f32 * 4.0 + 2.0) / span).clamp(0.0, 1.0))
+                } else {
+                    flat(el, setting)
+                }
             })
             .collect();
         Some(Paint {
@@ -221,11 +233,15 @@ mod tests {
 
     #[test]
     fn the_sun_is_high_at_noon_in_tokyo_and_down_at_night() {
-        let (el, az) = sun(139.7, 35.7, NOON);
+        let (el, setting) = sun(139.7, 35.7, NOON);
         assert!((25.0..35.0).contains(&el), "{el}");
-        assert!((160.0..200.0).contains(&az), "{az}");
+        assert!(setting.abs() < 0.15, "{setting}");
         let (el, _) = sun(139.7, 35.7, NOON + 9.0 * 3600.0);
         assert!(el < -30.0, "{el}");
+        let (_, setting) = sun(139.7, 35.7, NOON - 4.0 * 3600.0);
+        assert!(setting < -0.8, "rising in the morning: {setting}");
+        let (_, setting) = sun(139.7, 35.7, NOON + 4.0 * 3600.0);
+        assert!(setting > 0.8, "setting in the afternoon: {setting}");
     }
 
     #[test]
@@ -258,12 +274,14 @@ mod tests {
             Color::Rgb(c) => c.map(i32::from),
             Color::Indexed(_) => panic!("24-bit"),
         };
-        let horizon = rgb(color(&DARK, 0.0, 0.0));
-        assert_eq!(horizon, rgb(DARK.sky_sunset));
-        let above = rgb(color(&DARK, 0.0, BAND));
+        let evening = colors(&DARK, -2.0, 1.0);
+        assert_eq!(evening, DARK.sky_evening);
+        let horizon = rgb(color(&evening, 0.0));
+        assert_eq!(horizon, rgb(DARK.sky_evening.horizon));
+        let above = rgb(color(&evening, BAND));
         assert!(above[0] < horizon[0] - 60, "{above:?}");
-        // By day there is no band.
-        assert_eq!(color(&DARK, 30.0, 0.0), DARK.sky_day_low);
+        // At noon the horizon is the sky low down.
+        assert_eq!(color(&colors(&DARK, 30.0, 0.0), 0.0), DARK.sky_noon.low);
     }
 
     #[test]
@@ -313,7 +331,7 @@ mod tests {
             |p: &ColorPalette, pitch| Paint::new(&look, p, &cam(pitch), 0.0, 139.7, 35.7, NOON);
         let low = paint(&DARK, 12.0).expect("a sky over the horizon");
         assert_eq!(low.rows.len(), 30);
-        assert_eq!(low.bg(0, 8, DARK.background), DARK.sky_day, "the top");
+        assert_eq!(low.bg(0, 8, DARK.background), DARK.sky_noon.high, "the top");
         assert_eq!(low.bg(0, 0, DARK.background), DARK.background, "no sky dot");
         assert!(paint(&crate::theme::BRIGHT, 12.0).is_none(), "bright");
         assert!(paint(&DARK, 60.0).is_none(), "looking down");
@@ -325,9 +343,80 @@ mod tests {
     }
 
     #[test]
-    fn one_xterm_sky_is_blue_by_day_and_never_gray() {
-        assert_eq!(xterm(color(&DARK, 30.0, FLAT_UP)), Indexed(24));
-        assert_eq!(xterm(color(&DARK, 0.0, FLAT_UP)), Indexed(60));
-        assert_eq!(xterm(color(&DARK, -30.0, FLAT_UP)), Indexed(17));
+    fn the_four_looks_are_themselves_at_their_times() {
+        assert_eq!(colors(&DARK, -2.0, -1.0), DARK.sky_morning);
+        assert_eq!(colors(&DARK, 40.0, 0.3), DARK.sky_noon);
+        assert_eq!(colors(&DARK, -2.0, 1.0), DARK.sky_evening);
+        assert_eq!(colors(&DARK, -30.0, 0.0), DARK.sky_night);
+    }
+
+    #[test]
+    fn every_minute_of_a_day_takes_one_of_four_xterm_skies_in_turn() {
+        // Tokyo in December and June, Tromsø in polar night and midnight
+        // sun, the equator, Sydney.
+        let places = [
+            (139.7, 35.7, 0.0),
+            (139.7, 35.7, -182.0),
+            (18.96, 69.65, 0.0),
+            (18.96, 69.65, -182.0),
+            (0.0, 0.0, 0.0),
+            (151.2, -33.9, 0.0),
+        ];
+        let skies = [Indexed(17), Indexed(24), Indexed(25), Indexed(60)];
+        for (lon, lat, days) in places {
+            let look = SkyLook {
+                when: Sky::Clock,
+                truecolor: false,
+                blocks: true,
+            };
+            let start = NOON + days * 86_400.0;
+            let day: Vec<Color> = (0..24 * 60)
+                .map(|m| key(&look, &DARK, lon, lat, start + f64::from(m) * 60.0).unwrap()[0])
+                .collect();
+            assert!(day.iter().all(|c| skies.contains(c)), "{lat} {days}");
+            // Once around the day, never back and forth: night, morning,
+            // noon, evening at most, and no change for 30 minutes after one.
+            let turns: Vec<usize> = (1..day.len()).filter(|&i| day[i] != day[i - 1]).collect();
+            assert!(turns.len() <= 4, "{lat} {days}: {turns:?}");
+            for w in turns.windows(2) {
+                assert!(w[1] - w[0] >= 30, "{lat} {days}: {turns:?}");
+            }
+        }
+        // In Tromsø in December the sun stays under the horizon: night,
+        // and twilight around noon, never the noon sky; in June never night.
+        let tromso = |t: f64| flat(sun(18.96, 69.65, t).0, sun(18.96, 69.65, t).1);
+        let hours =
+            |days: f64| (0..24).map(move |h| NOON + days * 86_400.0 + f64::from(h) * 3600.0);
+        assert!(hours(0.0).all(|t| tromso(t) != Indexed(25)));
+        assert!(hours(0.0).any(|t| tromso(t) == Indexed(17)));
+        assert!(hours(-182.0).all(|t| tromso(t) != Indexed(17)));
+    }
+
+    #[test]
+    fn the_24_bit_sky_runs_on_without_a_jump_over_a_day() {
+        let rgb = |c: Color| match c {
+            Color::Rgb(c) => c.map(i32::from),
+            Color::Indexed(_) => panic!("24-bit"),
+        };
+        for (lon, lat, days) in [
+            (139.7, 35.7, 0.0),
+            (18.96, 69.65, -182.0),
+            (18.96, 69.65, 0.0),
+        ] {
+            let mut last: Option<[[i32; 3]; 3]> = None;
+            for m in 0..24 * 60 {
+                let (el, setting) = sun(lon, lat, NOON + days * 86_400.0 + f64::from(m) * 60.0);
+                let c = colors(&DARK, el, setting);
+                let now = [color(&c, 0.0), color(&c, 0.5), color(&c, 1.0)].map(rgb);
+                if let Some(last) = last {
+                    let step = (0..3)
+                        .flat_map(|k| (0..3).map(move |i| (now[k][i] - last[k][i]).abs()))
+                        .max()
+                        .unwrap();
+                    assert!(step <= 6, "{lat} {days} minute {m}: {step}");
+                }
+                last = Some(now);
+            }
+        }
     }
 }

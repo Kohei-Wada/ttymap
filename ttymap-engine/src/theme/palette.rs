@@ -45,14 +45,11 @@ pub struct ColorPalette {
     /// The haze the 3D view's far ground fades into, and the sky just
     /// above its horizon.
     pub sky: Color,
-    /// The 3D view's sky over a dark background: by day high up and
-    /// near the horizon, at sunset and sunrise over the horizon and the
-    /// band right on it, and at night.
-    pub sky_day: Color,
-    pub sky_day_low: Color,
-    pub sky_twilight: Color,
-    pub sky_sunset: Color,
-    pub sky_night: Color,
+    /// The 3D view's sky over a dark background, at each time of day.
+    pub sky_morning: SkyColors,
+    pub sky_noon: SkyColors,
+    pub sky_evening: SkyColors,
+    pub sky_night: SkyColors,
     pub aeroway: Color,
     // roads
     pub road_motorway: Color,
@@ -298,11 +295,44 @@ pub fn xterm_rgb(index: u8) -> [i32; 3] {
 
 // The sky, in 24 bits so it can shade smoothly; the bright style has
 // the same, though it draws none.
-const SKY_DAY: Color = Color::Rgb([0x0c, 0x2a, 0x6a]);
-const SKY_DAY_LOW: Color = Color::Rgb([0x1e, 0x4a, 0x8c]);
-const SKY_TWILIGHT: Color = Color::Rgb([0x5a, 0x3a, 0x6a]);
-const SKY_SUNSET: Color = Color::Rgb([0xc5, 0x66, 0x31]);
-const SKY_NIGHT: Color = Color::Rgb([0x05, 0x07, 0x0d]);
+const SKY_MORNING: SkyColors = SkyColors {
+    high: Color::Rgb([0x1c, 0x3a, 0x66]),
+    low: Color::Rgb([0x4a, 0x73, 0x98]),
+    glow: Color::Rgb([0x58, 0x78, 0x9a]),
+    horizon: Color::Rgb([0xa2, 0x73, 0x57]),
+};
+const SKY_NOON: SkyColors = SkyColors {
+    high: Color::Rgb([0x14, 0x3a, 0x72]),
+    low: Color::Rgb([0x3a, 0x74, 0xa8]),
+    glow: Color::Rgb([0x3a, 0x74, 0xa8]),
+    horizon: Color::Rgb([0x3a, 0x74, 0xa8]),
+};
+const SKY_EVENING: SkyColors = SkyColors {
+    high: Color::Rgb([0x09, 0x19, 0x3c]),
+    low: Color::Rgb([0x14, 0x2f, 0x59]),
+    glow: Color::Rgb([0x5a, 0x3a, 0x6a]),
+    horizon: Color::Rgb([0xc5, 0x66, 0x31]),
+};
+const SKY_NIGHT: SkyColors = SkyColors {
+    high: Color::Rgb([0x07, 0x0f, 0x1c]),
+    low: Color::Rgb([0x17, 0x32, 0x4e]),
+    glow: Color::Rgb([0x18, 0x2a, 0x42]),
+    horizon: Color::Rgb([0x5a, 0x4a, 0x44]),
+};
+
+/// One time of day's sky, from the top of the screen down to the
+/// horizon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkyColors {
+    /// High up.
+    pub high: Color,
+    /// Near the horizon.
+    pub low: Color,
+    /// Over the horizon, fading up and down.
+    pub glow: Color,
+    /// The band right on the horizon.
+    pub horizon: Color,
+}
 
 pub const DARK: ColorPalette = ColorPalette {
     background: Indexed(16), // #000
@@ -330,11 +360,10 @@ pub const DARK: ColorPalette = ColorPalette {
     terrain_snow: Indexed(231),         // #fff
     terrain_ridge: Indexed(250),        // #bcbcbc
     sky: Indexed(60),                   // #5f5f87
-    sky_day: SKY_DAY,                   // #0c2a6a
-    sky_day_low: SKY_DAY_LOW,           // #1e4a8c
-    sky_twilight: SKY_TWILIGHT,         // #5a3a6a
-    sky_sunset: SKY_SUNSET,             // #c56631
-    sky_night: SKY_NIGHT,               // #05070d
+    sky_morning: SKY_MORNING,           // high #1c3a66
+    sky_noon: SKY_NOON,                 // high #143a72
+    sky_evening: SKY_EVENING,           // high #09193c
+    sky_night: SKY_NIGHT,               // high #070f1c
     aeroway: Indexed(255),              // #f0ede9
     road_motorway: Indexed(222),        // #fc8
     road_trunk_primary: Indexed(229),   // #fea
@@ -392,11 +421,10 @@ pub const BRIGHT: ColorPalette = ColorPalette {
     terrain_snow: Indexed(67),          // #5f87af
     terrain_ridge: Indexed(242),        // #6c6c6c
     sky: Indexed(153),                  // #afd7ff
-    sky_day: SKY_DAY,                   // #0c2a6a
-    sky_day_low: SKY_DAY_LOW,           // #1e4a8c
-    sky_twilight: SKY_TWILIGHT,         // #5a3a6a
-    sky_sunset: SKY_SUNSET,             // #c56631
-    sky_night: SKY_NIGHT,               // #05070d
+    sky_morning: SKY_MORNING,           // high #1c3a66
+    sky_noon: SKY_NOON,                 // high #143a72
+    sky_evening: SKY_EVENING,           // high #09193c
+    sky_night: SKY_NIGHT,               // high #070f1c
     aeroway: Indexed(250),              // silver (#bcbcbc)
     road_motorway: Indexed(166),        // dark orange (#d75f00)
     road_trunk_primary: Indexed(166), // dark orange — matches motorway in bright (was 130 brown, never visible)

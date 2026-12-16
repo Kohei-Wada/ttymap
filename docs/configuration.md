@@ -185,11 +185,10 @@ another name or number: `require("plugin.compass").needle = 196`.
 | `terrain_snow` | 3D terrain dots from 3500 m up |
 | `terrain_ridge` | outlines of big ridges in the 3D view |
 | `sky` | the haze far ground fades into and the sky just above the horizon in the 3D view |
-| `sky_day` | the [3D view's sky](#sky) by day, high up |
-| `sky_day_low` | the 3D view's sky by day, near the horizon |
-| `sky_twilight` | the 3D view's sky over the horizon at sunset and sunrise |
-| `sky_sunset` | the band right on the horizon at sunset and sunrise |
-| `sky_night` | the 3D view's sky at night |
+| `sky_morning`, `sky_noon`, `sky_evening`, `sky_night` | the [3D view's sky](#sky) at that time of day, high up |
+| `sky_morning_low`, `sky_noon_low`, ... | the same, near the horizon |
+| `sky_morning_glow`, `sky_noon_glow`, ... | the same, the glow over the horizon |
+| `sky_morning_horizon`, `sky_noon_horizon`, ... | the same, the band right on the horizon |
 | `road_motorway` | motorways and their tunnels |
 | `road_main` | trunk and other main roads, their tunnels |
 | `road_street` | streets |
@@ -251,11 +250,24 @@ ttymap.opt.render.sky = false
 `true`, the default, follows the clock. `ttymap snap --time` draws a still
 for a given moment ([usage.md](usage.md#headless-snapshot)).
 
-The colors are `sky_day`, `sky_day_low`, `sky_twilight`, `sky_sunset` and
-`sky_night` in [`ttymap.opt.colors`](#colors); ttymap blends them by the
-sun's height. Without 24-bit colors the sky is one color at a time instead
-of a gradient: the nearest xterm color that is not a gray, with the
-default colors 24 by day, 60 around sunset and sunrise, and 17 at night.
+The sky has four looks, morning, noon, evening and night, and runs from
+one into the next by the sun's height; while the sun climbs it is the
+morning, while it sinks the evening. Each look has four
+[colors](#colors), from high up to the horizon:
+
+```lua
+ttymap.opt.colors = {
+  sky_evening = "#09193c",         -- high up
+  sky_evening_low = "#142f59",     -- near the horizon
+  sky_evening_glow = "#5a3a6a",    -- the glow over the horizon
+  sky_evening_horizon = "#c56631", -- the band right on it
+}
+```
+
+and the same for `sky_morning`, `sky_noon` and `sky_night`. Without
+24-bit colors the sky is one fixed xterm color for each look instead of
+a gradient: 24 in the morning, 25 at noon, 60 in the evening and 17 at
+night, whatever the colors above.
 
 Where the ground meets the sky, a cell gets a block element in the
 ground's color on the sky: `▁` to `▇` on slopes, quadrants such as `▙`

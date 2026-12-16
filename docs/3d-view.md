@@ -167,20 +167,25 @@ the cells' background color (#642; on by default,
   draws the frame again when a minute turns, if the sky's colors at the
   horizon and the top have changed with it: every minute around sunset,
   not at all by day or at night.
-- **Colors**: five palette colors (`sky_day`, `sky_day_low`,
-  `sky_twilight`, `sky_sunset`, `sky_night`) blended by the sun's
-  height: night to day between -14° and +8°, purple over the horizon and
-  an orange band right on it within 9° of sunset or sunrise. Each cell
+- **Colors**: four looks, morning, noon, evening and night, each of
+  four palette colors (`SkyColors`: high up, near the horizon, the glow
+  over it and the band on it). Night turns to morning or evening while
+  the sun climbs from -12° to -4°, and those to noon from +2° to +20°;
+  the sign of the sun's hour angle tells morning from evening, blended
+  over its middle so that noon and midnight have no jump where the sun
+  stays low (in a day the colors move by at most 6 of 255 a minute, at
+  Tromsø too). Each cell
   row takes the color for how far up the sky it looks, from the horizon
   (0) to the top of the screen (1), however high or low the camera
   looks, so a sliver of sky over a far view still runs from the horizon's
-  color to the zenith's. The orange band fades out within the lowest 25%.
+  color to the zenith's. The band fades out within the lowest 25%.
   The horizon is where the ground ends: under the eye's level by the
   eye's height over that distance and by the earth curving away, about
   1.3° seen from 2000 m. Without 24-bit colors the sky is one xterm
-  color, the nearest that is not a gray (24 by day, 60 around sunset,
-  17 at night): a gradient in the cube's few dark blues broke into two
-  stripes, and grays read as fog.
+  color, fixed for each look (24 morning, 25 noon, 60 evening, 17
+  night) and switched halfway through each blend: a gradient in the
+  cube's few dark blues broke into two stripes, and the xterm color
+  nearest a blend turned the dusk into a magenta (#5f005f).
 - **Which dots are sky**: those with no line, plugin drawing or building
   face on them and no ground behind (terrain), or above where flat ground
   ends. The haze color over the end of flat ground counts as sky.
@@ -208,7 +213,7 @@ the cells' background color (#642; on by default,
   blue and orange of a real sky and dropped roads and white text to
   1.1–1.5:1 against it near the horizon. By day the shipped colors keep
   them at 6.3:1 or more (WCAG, 24 bits: motorway 6.3, white text 8.7,
-  the plugins' cyan 6.9 against `sky_day_low`). The sunset band goes
+  the plugins' cyan 6.9 against the noon's low sky then). The sunset band goes
   half way back toward the first gradient's orange, for a mountain
   against the sunset: right on the horizon a motorway stands at 2.9:1,
   cyan 3.1, the yellow `accent` 3.7 and white 3.9; 5% of the way up at
@@ -216,7 +221,12 @@ the cells' background color (#642; on by default,
   skyline stepped a whole cell at a time; the block elements step an
   eighth, and in a slow turn its small up and down jitter fell from 5.4
   to 2.5 reversals a frame (200x50, Fuji at dusk, 0.05° a frame) once
-  eighth blocks took the terrain's true edge.
+  eighth blocks took the terrain's true edge. Sunrise and sunset first shared
+  their colors; the four looks came after flying at every hour. Their
+  horizons hold a motorway at 2.9:1 or more (morning 3.0, noon 3.6,
+  evening 2.9, night 6.1; 3.3 or more 5% up): the morning's band was
+  picked as #d8a888 and darkened to #a27357 for it. Labels and windows
+  stand on the map's background, not on the sky.
 
 ## Terrain
 
