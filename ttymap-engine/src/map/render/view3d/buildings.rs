@@ -8,6 +8,7 @@ use super::layers::Edge;
 use super::look::{CORNER_GAP, Colors, look};
 use super::record::{self, Out};
 use super::scene::Building;
+use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
 use crate::theme::Color;
 use crate::theme::palette::mix;
@@ -31,6 +32,7 @@ pub(super) struct Corner {
     top_depth: f32,
     base: (f32, f32),
     base_depth: f32,
+    base_z: f32,
 }
 
 /// A building of the mid band drawn in a frame: its tile, its place in
@@ -92,7 +94,7 @@ impl<O: Out> Painter<O> {
             let lift = bands.lift(i);
             for b in &scene.buildings {
                 let base = lift.map_or(0.0, |g| g.lift([b.bounds.x, b.bounds.y]));
-                self.draw_building(cam, b, *place, colors, base, None);
+                self.draw_building(cam, b, *place, colors, base, lift, None);
             }
         }
         self.rec.set_slot(record::MID_BUILDINGS);
@@ -101,14 +103,17 @@ impl<O: Out> Painter<O> {
             let m = &mids[i];
             let tile = &bands.mid[m.tile];
             let b = &tile.scene.buildings[m.building];
-            self.draw_building(cam, b, tile.place, colors, m.base, Some((sky, m.tint)));
+            self.draw_building(cam, b, tile.place, colors, m.base, None, Some((sky, m.tint)));
         }
     }
 
-    /// One building standing `lz` metres up. A building of the mid band
+    /// One building standing `lz` metres up; one that starts on the
+    /// ground reaches down to the `ground` at each corner, so its walls
+    /// meet the roads around it. A building of the mid band
     /// (`mid`: the sky's color and how far the fog turns it toward it)
     /// stands past the near range and is paled by the fog instead of
     /// thinned out with depth.
+    #[allow(clippy::too_many_arguments)]
     fn draw_building(
         &mut self,
         cam: &Camera,
@@ -116,6 +121,7 @@ impl<O: Out> Painter<O> {
         place: Placement,
         colors: &Colors,
         lz: f32,
+        ground: Option<TileGround<'_>>,
         mid: Option<(Color, f32)>,
     ) {
         let (b_top, b_base) = (b.top + lz, b.base + lz);
@@ -130,6 +136,7 @@ impl<O: Out> Painter<O> {
         // A top this close would project mirrored or blow up; an eye
         // cuts the building at the near plane instead.
         let near = cam.near_building();
+        let follow = ground.filter(|_| b.base <= 0.0);
         let mut cut = false;
         let (mut x0, mut x1) = (f32::MAX, f32::MIN);
         let (mut y0, mut y1) = (f32::MAX, f32::MIN);
@@ -145,13 +152,17 @@ impl<O: Out> Painter<O> {
             corners.clear();
             for v in ring {
                 let [x, y] = place.ground(cam, v.p);
-                let (dt, db) = (cam.depth(y, b_top), cam.depth(y, b_base));
+                let base_z = match follow {
+                    Some(g) => g.lift(v.p).min(b_top),
+                    None => b_base,
+                };
+                let (dt, db) = (cam.depth(y, b_top), cam.depth(y, base_z));
                 if dt < near {
                     return;
                 }
                 cut |= dt.min(db) < cam.near();
                 let top = cam.screen(x, y, b_top, dt);
-                let base = cam.screen(x, y, b_base, db);
+                let base = cam.screen(x, y, base_z, db);
                 x0 = x0.min(top.0).min(base.0);
                 x1 = x1.max(top.0).max(base.0);
                 y0 = y0.min(top.1).min(base.1);
@@ -163,6 +174,7 @@ impl<O: Out> Painter<O> {
                     top_depth: dt,
                     base,
                     base_depth: db,
+                    base_z,
                 });
             }
         }
@@ -200,6 +212,15 @@ impl<O: Out> Painter<O> {
                 let den = facing(p, q, eye_y);
                 let faces = den < 0.0;
                 let at = |c: &Corner, z: f32| [c.ground[0], c.ground[1], z];
+                self.foot.clear();
+                if faces && let Some(g) = follow {
+                    let (a, b) = (v.p, ring[(i + 1) % len].p);
+                    self.foot.push(at(p, p.base_z));
+                    self.foot.extend(
+                        terrain::pieces(cam, place, g, a, b)
+                            .map(|(_, [x, y, z])| [x, y, z.min(b_top)]),
+                    );
+                }
                 if faces {
                     let (nx, ny) = normal(p, q);
                     let k = 1.0 / (cam.f * den);
@@ -211,8 +232,13 @@ impl<O: Out> Painter<O> {
                     let (color, dens) = look.wall(v.light);
                     let quad = &mut self.rings[0];
                     quad.clear();
-                    if cut {
-                        let wall = [at(p, b_base), at(q, b_base), at(q, b_top), at(p, b_top)];
+                    if !self.foot.is_empty() {
+                        self.foot.extend([at(q, b_top), at(p, b_top)]);
+                        clip_polygon(cam, &self.foot, &mut self.cuts);
+                        self.foot.truncate(self.foot.len() - 2);
+                        quad.extend(self.cuts.iter().map(|&(x, y, _)| (x, y)));
+                    } else if cut {
+                        let wall = [at(p, p.base_z), at(q, q.base_z), at(q, b_top), at(p, b_top)];
                         clip_polygon(cam, &wall, &mut self.cuts);
                         quad.extend(self.cuts.iter().map(|&(x, y, _)| (x, y)));
                     } else {
@@ -236,13 +262,19 @@ impl<O: Out> Painter<O> {
                         {
                             self.rec.edge(self.edges, Edge { a, b, color, id });
                         }
-                        let base = (at(p, b_base), at(q, b_base));
-                        if faces
-                            && look.base
-                            && let Some((a, b)) =
+                        if faces && look.base && !self.foot.is_empty() {
+                            for k in 1..self.foot.len() {
+                                if let Some((a, b)) = clip(cam, self.foot[k - 1], self.foot[k]) {
+                                    self.rec.edge(self.edges, Edge { a, b, color, id });
+                                }
+                            }
+                        } else if faces && look.base {
+                            let base = (at(p, p.base_z), at(q, q.base_z));
+                            if let Some((a, b)) =
                                 line(base.0, base.1, p.base, q.base, p.base_depth, q.base_depth)
-                        {
-                            self.rec.edge(self.edges, Edge { a, b, color, id });
+                            {
+                                self.rec.edge(self.edges, Edge { a, b, color, id });
+                            }
                         }
                     }
                     let silhouette = faces != facing_prev;
@@ -251,7 +283,7 @@ impl<O: Out> Painter<O> {
                         && look.verticals
                         && let Some((a, b)) = line(
                             at(p, b_top),
-                            at(p, b_base),
+                            at(p, p.base_z),
                             p.top,
                             p.base,
                             p.top_depth,
@@ -377,6 +409,7 @@ mod tests {
             place,
             &Colors::new(&crate::theme::DARK),
             0.0,
+            None,
             None,
         );
         let mut tints = Tints::new(Indexed(0));
