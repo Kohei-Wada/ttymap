@@ -215,6 +215,35 @@ pub(super) fn prepend_package_path(lua: &Lua, dir: &Path) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn lua_evaluates_a_basic_expression() {
+        let lua = new_lua();
+        let n: i64 = lua.load("return 2 + 2").eval().expect("eval 2+2");
+        assert_eq!(n, 4);
+    }
+
+    #[test]
+    fn lua_can_call_a_rust_closure() {
+        let lua = new_lua();
+        let double = lua
+            .create_function(|_, n: i64| Ok(n * 2))
+            .expect("create_function");
+        lua.globals().set("double", double).expect("set global");
+        let n: i64 = lua.load("return double(7)").eval().expect("call");
+        assert_eq!(n, 14);
+    }
+
+    #[test]
+    fn lua_can_return_a_table_to_rust() -> mlua::Result<()> {
+        let lua = new_lua();
+        let table: mlua::Table = lua.load("return { name = 'hi', n = 3 }").eval()?;
+        let name: String = table.get("name")?;
+        let n: i64 = table.get("n")?;
+        assert_eq!(name, "hi");
+        assert_eq!(n, 3);
+        Ok(())
+    }
+
     const LONG: &str = "/home/someone/a-directory-long-enough-that-lua-would-cut-the-line-off";
 
     fn name(file: &str) -> Option<String> {

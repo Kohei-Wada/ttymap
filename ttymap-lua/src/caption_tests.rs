@@ -42,19 +42,7 @@ struct Map {
 
 impl Map {
     fn new() -> Self {
-        crate::runtimepath::ensure_runtime_path_for_tests();
-        let lua = crate::new_lua();
-        let ticks = Rc::new(TickRegistry::default());
-        crate::api::install(
-            &lua,
-            crate::host::LuaHostShared::empty(),
-            crate::op::new_ops_buffer(),
-            Rc::new(ttymap_shared::event::EventBus::default()),
-            ticks.clone(),
-            crate::new_lua_registry(),
-            None,
-        )
-        .expect("install ttymap");
+        let crate::test_support::Vm { lua, ticks, .. } = crate::test_support::Vm::new();
         lua.load(PRELUDE).exec().expect("prelude");
         Self { lua, ticks }
     }

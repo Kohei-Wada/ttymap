@@ -1,0 +1,68 @@
+//! Notifications as `ttymap.toast` draws them.
+
+use ttymap_engine::map::render::overlay::Overlays;
+use ttymap_shared::event::{Event, Level};
+
+use crate::MapApi;
+use crate::test_support::{Vm, fixture};
+
+/// The rows a 40x18 map shows after `messages` were notified.
+fn notified(setup: &str, messages: &[&str]) -> Vec<String> {
+    let vm = Vm::new();
+    vm.exec(setup);
+    for message in messages {
+        vm.bus.publish(Event::Notify {
+            message: message.to_string(),
+            level: Level::Info,
+        });
+    }
+    // Tall enough for the nine rows kept free under the popups.
+    let (mut buf, area, frame, theme) = fixture(40, 18);
+    let mut sink = Overlays::default();
+    let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+    vm.ticks.dispatch(&mut api);
+    let front = api.into_front();
+    crate::map_api::draw_front(&front, &mut buf, area, &theme);
+    let wide = |x: u16, y: u16| {
+        x > 0 && unicode_width::UnicodeWidthStr::width(buf[(x - 1, y)].symbol()) == 2
+    };
+    (0..18)
+        .map(|y| {
+            (0..40)
+                .filter(|&x| !wide(x, y))
+                .map(|x| buf[(x, y)].symbol())
+                .collect()
+        })
+        .collect()
+}
+
+const NOTIFY: &str = r#"require("ttymap.toast").setup()"#;
+
+#[test]
+fn notification_borders_line_up() {
+    let rows = notified(NOTIFY, &["first", "書写山 ok"]);
+    let popup: Vec<&str> = rows[6..9].iter().map(|r| r.trim()).collect();
+    assert_eq!(popup, ["╭───────────╮", "│ 書写山 ok │", "╰───────────╯"]);
+    for row in &rows[6..9] {
+        assert_eq!(unicode_width::UnicodeWidthStr::width(row.as_str()), 40);
+        assert!(!row.ends_with(' '), "{row:?}");
+    }
+    assert!(rows[3].contains("│ first │"), "older ones are above");
+    assert!(rows[9..].iter().all(|r| r.trim().is_empty()));
+}
+
+#[test]
+fn long_notification_is_cut_between_characters() {
+    let rows = notified(
+        r#"require("ttymap.toast").setup({ max_text_width = 10 })"#,
+        &["書写山円教寺"],
+    );
+    assert!(rows[7].contains("│ 書写山... │"), "{:?}", rows[7]);
+}
+
+#[test]
+fn notification_of_several_lines_stays_on_one_row() {
+    let rows = notified(NOTIFY, &["a\nb\tc"]);
+    assert!(rows[7].contains("│ a b c │"), "{:?}", rows[7]);
+    assert!(rows[6].contains(&format!("╭{}╮", "─".repeat(7))));
+}
