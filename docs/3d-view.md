@@ -201,6 +201,15 @@ color (#642; on by default,
   (0) to the top of the screen (1), however high or low the camera
   looks, so a sliver of sky over a far view still runs from the horizon's
   color to the zenith's. The band fades out within the lowest 25%.
+  With 24-bit colors and blocks, a cell all sky with nothing else in it
+  is an upper half block (`▀`) in the color of its upper half on that of
+  its lower half, so the gradient steps twice a row (#642); cells with
+  dots or the skyline keep the row's one color. A dither of whole
+  cells was tried and showed a checkered grain. Standing still or flying
+  at 250 m/s the bytes a frame stayed within 0.2%; when the whole sky
+  is drawn again (tilting the view) they nearly double, as the cursor is
+  moved to the cell after each block element, whose width a terminal may
+  take as two.
   The horizon is where the ground ends: under the eye's level by the
   eye's height over that distance and by the earth curving away, about
   1.3° seen from 2000 m. Without 24-bit colors the sky is one xterm
