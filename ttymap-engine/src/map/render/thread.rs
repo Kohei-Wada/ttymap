@@ -40,6 +40,8 @@ pub enum RenderTask {
     /// `SetLabelsVisible` issued *between* two Draws will only
     /// affect the second.
     SetLabelsVisible(bool),
+    /// The time the 3D view's sky is drawn for, from the next Draw on.
+    SetSky(crate::config::Sky),
     /// Show / hide one MVT source layer. Same ordering rules as
     /// `SetLabelsVisible`: a `SetLayerVisible` issued between two
     /// Draws only affects the second. Per-call (not per-set) so
@@ -103,6 +105,12 @@ impl RenderClient {
     /// command alone only flips the flag.
     pub fn set_labels_visible(&self, visible: bool) {
         self.send(RenderTask::SetLabelsVisible(visible), "set_labels_visible");
+    }
+
+    /// Set the time the 3D view's sky is drawn for. Caller must follow
+    /// up with a `request_draw` to see the change.
+    pub fn set_sky(&self, sky: crate::config::Sky) {
+        self.send(RenderTask::SetSky(sky), "set_sky");
     }
 
     /// Show / hide one MVT source layer on the render thread.
@@ -253,6 +261,10 @@ fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
         }
         RenderTask::SetLabelsVisible(visible) => {
             pipeline.set_labels_visible(visible);
+            TaskOutcome::Continue
+        }
+        RenderTask::SetSky(sky) => {
+            pipeline.set_sky_time(sky);
             TaskOutcome::Continue
         }
         RenderTask::SetLayerVisible { layer, visible } => {

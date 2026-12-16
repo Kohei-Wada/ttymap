@@ -39,7 +39,7 @@ use mlua::{Function, Lua, Table, Value};
 
 use ttymap_config::Config;
 use ttymap_config::KeybindingOverrides;
-use ttymap_engine::config::{RenderConfig, Sky};
+use ttymap_engine::config::{RenderConfig, Sky, SkyTime};
 use ttymap_engine::map::tile::TileSource;
 use ttymap_engine::theme::{Color, ColorOverrides, Indexed};
 use ttymap_tui::input::keymap::parse_key_binding;
@@ -240,11 +240,7 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     render.set("style", d.engine.render.style.clone())?;
     render.set("language", d.engine.render.language.clone())?;
     render.set("terrain", d.engine.render.terrain)?;
-    match d.engine.render.sky {
-        Sky::Off => render.set("sky", false)?,
-        Sky::SolarTime(m) => render.set("sky", format!("{:02}:{:02}", m / 60, m % 60))?,
-        Sky::Clock | Sky::At(_) => render.set("sky", true)?,
-    }
+    render.set("sky", sky_value(lua, d.engine.render.sky)?)?;
     render.set("blocks", d.engine.render.blocks)?;
     opt.set("render", render)?;
 
@@ -419,7 +415,7 @@ pub(crate) fn read_problems(lua: &Lua, render: &mut RenderConfig) -> Vec<String>
         .unwrap_or(Value::Nil);
     match read_sky(&sky) {
         Ok(sky) => render.sky = sky,
-        Err(problem) => problems.push(problem),
+        Err(problem) => problems.push(format!("ttymap.opt.render.sky: {problem}")),
     }
     let source = lua
         .globals()
@@ -550,9 +546,10 @@ fn read_truecolor(lua: &Lua, auto: bool) -> (bool, Option<String>) {
     }
 }
 
-/// `ttymap.opt.render.sky`: `true` (or nil) follows the clock, `"HH:MM"`
-/// holds that solar time, `false` draws none.
-fn read_sky(value: &Value) -> Result<Sky, String> {
+/// `ttymap.opt.render.sky` and `ttymap.map.set_sky`: `true` (or nil)
+/// follows the clock, `"HH:MM"` holds that solar time, `"morning"`,
+/// `"noon"`, `"evening"` or `"night"` that look, `false` draws none.
+pub(crate) fn read_sky(value: &Value) -> Result<Sky, String> {
     let time = |s: &str| {
         let (h, m) = s.split_once(':')?;
         let (h, m) = (h.parse::<u16>().ok()?, m.parse::<u16>().ok()?);
@@ -564,11 +561,26 @@ fn read_sky(value: &Value) -> Result<Sky, String> {
         Value::String(s) if time(&s.to_string_lossy()).is_some() => {
             Ok(Sky::SolarTime(time(&s.to_string_lossy()).unwrap_or(0)))
         }
+        Value::String(s) if SkyTime::from_word(&s.to_string_lossy()).is_some() => Ok(Sky::Look(
+            SkyTime::from_word(&s.to_string_lossy()).expect("a word"),
+        )),
         other => Err(format!(
-            "ttymap.opt.render.sky: expected true, false or a time like \"18:30\", got {}",
+            "expected true, false, \"morning\", \"noon\", \"evening\", \"night\" or a time like \"18:30\", got {}",
             show(other)
         )),
     }
+}
+
+/// `sky` as `read_sky` takes it.
+pub(crate) fn sky_value(lua: &Lua, sky: Sky) -> mlua::Result<Value> {
+    Ok(match sky {
+        Sky::Off => Value::Boolean(false),
+        Sky::SolarTime(m) => {
+            Value::String(lua.create_string(format!("{:02}:{:02}", m / 60, m % 60))?)
+        }
+        Sky::Look(t) => Value::String(lua.create_string(t.word())?),
+        Sky::Clock | Sky::At(_) => Value::Boolean(true),
+    })
 }
 
 /// An xterm color index, or `"#rrggbb"` / `"#rgb"`: 24-bit with
@@ -822,6 +834,10 @@ mod tests {
             (
                 r#"ttymap.opt.render.sky = "5:07""#,
                 Sky::SolarTime(5 * 60 + 7),
+            ),
+            (
+                r#"ttymap.opt.render.sky = "evening""#,
+                Sky::Look(SkyTime::Evening),
             ),
         ] {
             let (render, problems) = read_render(source);

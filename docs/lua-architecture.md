@@ -382,13 +382,14 @@ notification (`turn_hint`), toggleable overlay (`center`, `here`,
 (`search`), camera follower with a 3D model (`tps`: `ttymap.map.follow`,
 `ttymap.map.add_model`), or quick game (`geo_quiz`).
 
-`runtime/lua/plugin/` holds the thirteen needed offline or on every start,
+`runtime/lua/plugin/` holds the fourteen needed offline or on every start,
 all `require`-d from `runtime/init.lua`:
 
 ```
 attribution.lua  bookmark.lua     center.lua         compass.lua
-export.lua       help.lua         here.lua           info.lua
-plugins.lua      scalebar.lua     search.lua         turn_hint.lua
+export.lua       find.lua         help.lua           here.lua
+info.lua         plugins.lua      scalebar.lua       search.lua
+sky.lua          turn_hint.lua
 ```
 
 `plugins/lua/plugin/` holds the 8 that `ttymap.pack` fetches. They stay

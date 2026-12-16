@@ -521,6 +521,12 @@ each tick).
 
 `ttymap.map.set_labels_visible(bool)` shows or hides every map label, and
 `ttymap.map.set_layer_visible(name, bool)` every feature of one tile layer.
+`ttymap.map.set_sky(value)` sets the 3D view's sky for the session and
+takes what [`ttymap.opt.render.sky`](configuration.md#sky) takes: `true`
+(follow the time), `false` (none), `"HH:MM"` (that solar time) or
+`"morning"`, `"noon"`, `"evening"`, `"night"` (that look, the same at any
+place and season); another value is an error. `ttymap.map.sky()` gives
+back the sky now in the same form, the option's until `set_sky` is called.
 
 ### Marks
 

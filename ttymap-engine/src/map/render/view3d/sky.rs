@@ -6,7 +6,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::camera::Camera;
-use crate::config::Sky;
+use crate::config::{Sky, SkyTime};
 use crate::theme::palette::{contrast, mix};
 use crate::theme::{Color, ColorPalette, Indexed, SkyColors};
 
@@ -30,12 +30,13 @@ impl SkyLook {
     };
 
     /// Unix seconds the sky is drawn for at `lon`, `now` being the clock,
-    /// or `None` for no sky. The clock is taken to the minute.
+    /// or `None` for no sky or one look held. The clock is taken to the
+    /// minute.
     pub(crate) fn time(&self, lon: f64, now: f64) -> Option<f64> {
         const DAY: f64 = 86_400.0;
         let now = (now / 60.0).floor() * 60.0;
         match self.when {
-            Sky::Off => None,
+            Sky::Off | Sky::Look(_) => None,
             Sky::Clock => Some(now),
             Sky::At(t) => Some(t as f64),
             Sky::SolarTime(minutes) => {
@@ -44,6 +45,21 @@ impl SkyLook {
                 let day = ((now + ahead) / DAY).floor() * DAY;
                 Some(day + f64::from(minutes) * 60.0 - ahead)
             }
+        }
+    }
+}
+
+impl SkyLook {
+    /// The sun's height and hour angle the sky is drawn for, as `sun`
+    /// gives them; for a look held, where the sun stands in it.
+    fn sun(&self, lon: f64, lat: f64, now: f64) -> Option<(f64, f64)> {
+        match self.when {
+            Sky::Off => None,
+            Sky::Look(SkyTime::Morning) => Some((-1.0, -1.0)),
+            Sky::Look(SkyTime::Noon) => Some((90.0, 0.0)),
+            Sky::Look(SkyTime::Evening) => Some((-1.0, 1.0)),
+            Sky::Look(SkyTime::Night) => Some((-90.0, 0.0)),
+            _ => self.time(lon, now).map(|t| sun(lon, lat, t)),
         }
     }
 }
@@ -143,7 +159,7 @@ pub(super) fn key(
     lat: f64,
     now: f64,
 ) -> Option<[Color; 2]> {
-    let (el, setting) = sun(lon, lat, look.time(lon, now)?);
+    let (el, setting) = look.sun(lon, lat, now)?;
     Some(if look.truecolor {
         let c = colors(palette, el, setting);
         [color(&c, 0.0), color(&c, 1.0)]
@@ -176,7 +192,7 @@ impl Paint {
         if contrast(palette.background, Indexed(16)) > 0.5 {
             return None;
         }
-        let t = look.time(lon, now)?;
+        let (el, setting) = look.sun(lon, lat, now)?;
         // Degrees over the horizon a dot row `y` looks, the horizon
         // `dip` under the eye.
         let pitch = f64::from(cam.sin_p.atan2(cam.cos_p));
@@ -186,7 +202,6 @@ impl Paint {
             return None;
         }
         let span = top.max(LEAST_SPAN);
-        let (el, setting) = sun(lon, lat, t);
         let c = colors(palette, el, setting);
         let rows = (0..cam.h as usize / 4)
             .map(|r| {
@@ -340,6 +355,35 @@ mod tests {
             ..look
         };
         assert!(Paint::new(&none, &DARK, &cam(12.0), 0.0, 139.7, 35.7, NOON).is_none());
+    }
+
+    #[test]
+    fn a_look_held_is_the_same_anywhere_at_any_time() {
+        for (t, colors) in [
+            (SkyTime::Morning, DARK.sky_morning),
+            (SkyTime::Noon, DARK.sky_noon),
+            (SkyTime::Evening, DARK.sky_evening),
+            (SkyTime::Night, DARK.sky_night),
+        ] {
+            let look = SkyLook {
+                when: Sky::Look(t),
+                truecolor: true,
+                blocks: true,
+            };
+            let want = Some([color(&colors, 0.0), color(&colors, 1.0)]);
+            // Tokyo in June at midnight, Tromsø in December at noon.
+            assert_eq!(
+                key(
+                    &look,
+                    &DARK,
+                    139.7,
+                    35.7,
+                    NOON - 182.0 * 86_400.0 + 43_200.0
+                ),
+                want
+            );
+            assert_eq!(key(&look, &DARK, 18.96, 69.65, NOON), want);
+        }
     }
 
     #[test]

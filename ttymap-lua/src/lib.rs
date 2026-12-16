@@ -294,6 +294,9 @@ mod find_tests;
 mod hidden_window_tests;
 
 #[cfg(test)]
+mod sky_tests;
+
+#[cfg(test)]
 mod info_tests;
 
 #[cfg(test)]
@@ -1388,7 +1391,7 @@ mod tests {
         palette
     }
 
-    const SHIPPED_PALETTE: [&str; 21] = [
+    const SHIPPED_PALETTE: [&str; 22] = [
         "Export frame as ANSI|",
         "Find a place in view|/",
         "Geo quiz · easy|",
@@ -1400,6 +1403,7 @@ mod tests {
         "Plugins|",
         "Search the world|s",
         "Show quake panel|",
+        "Sky|",
         "Toggle aircraft|",
         "Toggle bookmarks|m",
         "Toggle center marker|c",
@@ -1426,7 +1430,8 @@ mod tests {
         assert_eq!(ticks.len(), 7);
         assert_eq!(palette_of(&registry), SHIPPED_PALETTE);
         let registry = registry.borrow();
-        assert_eq!(registry.key_count(), 7);
+        // Seven keys and `sky`, which has none until a user binds one.
+        assert_eq!(registry.key_count(), 8);
         for key in "/?cfims".chars() {
             assert!(
                 registry

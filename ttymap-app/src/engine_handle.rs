@@ -248,6 +248,10 @@ impl EngineHandle {
         self.send(EngineCommand::SetLabelsVisible(visible));
     }
 
+    pub fn set_sky(&self, sky: ttymap_engine::config::Sky) {
+        self.send(EngineCommand::SetSky(sky));
+    }
+
     pub fn set_layer_visible(&self, layer: &str, visible: bool) {
         self.send(EngineCommand::SetLayerVisible {
             layer: layer.to_string(),

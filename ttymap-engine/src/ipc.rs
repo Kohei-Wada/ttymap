@@ -56,6 +56,9 @@ pub enum EngineCommand {
     /// Toggle tile-rendered text labels. Caller is responsible for
     /// the follow-up [`EngineCommand::Draw`].
     SetLabelsVisible(bool),
+    /// The time the 3D view's sky is drawn for. Caller is responsible
+    /// for the follow-up [`EngineCommand::Draw`].
+    SetSky(crate::config::Sky),
     /// Show / hide one MVT source layer. Caller is responsible for
     /// the follow-up [`EngineCommand::Draw`]. Unknown layer names
     /// are accepted silently so the API stays forward-compatible
@@ -313,6 +316,9 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
             EngineCommand::SetLabelsVisible(visible) => {
                 map.set_labels_visible(visible);
             }
+            EngineCommand::SetSky(sky) => {
+                map.set_sky(sky);
+            }
             EngineCommand::SetLayerVisible { layer, visible } => {
                 map.set_layer_visible(&layer, visible);
             }
@@ -407,6 +413,18 @@ mod tests {
             EngineCommand::SetTheme(t) => assert_eq!(t, ThemeId::Bright),
             _ => panic!("expected SetTheme"),
         });
+    }
+
+    #[test]
+    fn command_set_sky_round_trips() {
+        use crate::config::{Sky, SkyTime};
+        roundtrip(
+            &EngineCommand::SetSky(Sky::Look(SkyTime::Evening)),
+            |d| match d {
+                EngineCommand::SetSky(s) => assert_eq!(s, Sky::Look(SkyTime::Evening)),
+                _ => panic!("expected SetSky"),
+            },
+        );
     }
 
     #[test]

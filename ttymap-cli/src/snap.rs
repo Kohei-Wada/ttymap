@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use clap::Args;
 
 use ttymap_config::{self as config, AppDirs};
-use ttymap_engine::config::Sky;
+use ttymap_engine::config::{Sky, SkyTime};
 use ttymap_engine::map::camera::{MAX_PITCH, MIN_PITCH, engine_pitch};
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::{Gaps, RenderPipeline};
@@ -98,9 +98,10 @@ pub struct SnapArgs {
     pub view3d: Option<String>,
 
     /// Draw the 3D view's sky for this time: `2026-12-16T16:40+09:00`
-    /// (or `Z` for UTC), or `16:40`, solar time at the map's center
-    /// today, even where the config turns the sky off. Without it, the
-    /// config's time, the clock unless set.
+    /// (or `Z` for UTC), `16:40`, solar time at the map's center today,
+    /// or `morning`, `noon`, `evening` or `night` for that look, even
+    /// where the config turns the sky off. Without it, the config's
+    /// time, the clock unless set.
     #[arg(long, value_name = "TIME", value_parser = parse_time)]
     pub time: Option<Sky>,
 
@@ -260,10 +261,18 @@ fn parse_heading(s: &str) -> Result<f64, String> {
         .ok_or_else(|| "--heading wants degrees".to_string())
 }
 
-/// `--time`: `YYYY-MM-DDTHH:MM[:SS]` with `Z` or `+HH:MM` / `-HH:MM`, or
-/// `HH:MM`, solar time at the map's center today.
+/// `--time`: `YYYY-MM-DDTHH:MM[:SS]` with `Z` or `+HH:MM` / `-HH:MM`,
+/// `HH:MM`, solar time at the map's center today, or one of the sky's
+/// looks.
 fn parse_time(spec: &str) -> Result<Sky, String> {
-    let wants = || format!("--time wants 2026-12-16T16:40+09:00 or 16:40, got {spec:?}");
+    if let Some(look) = SkyTime::from_word(spec) {
+        return Ok(Sky::Look(look));
+    }
+    let wants = || {
+        format!(
+            "--time wants 2026-12-16T16:40+09:00, 16:40, morning, noon, evening or night, got {spec:?}"
+        )
+    };
     let num = |s: &str| s.parse::<i64>().ok();
     let clock = |s: &str| -> Option<i64> {
         let mut parts = s.split(':');
@@ -437,6 +446,8 @@ mod tests {
         assert_eq!(parse_time("2026-12-16T07:40:00Z"), Ok(t));
         assert_eq!(parse_time("2026-12-15T21:40-10:00"), Ok(t));
         assert_eq!(parse_time("16:40"), Ok(Sky::SolarTime(16 * 60 + 40)));
+        assert_eq!(parse_time("evening"), Ok(Sky::Look(SkyTime::Evening)));
+        assert!(parse_time("dusk").is_err());
         for bad in [
             "16:40:30",
             "24:00",

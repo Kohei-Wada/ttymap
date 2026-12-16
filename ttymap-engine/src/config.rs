@@ -104,6 +104,35 @@ pub enum Sky {
     SolarTime(u16),
     /// Unix seconds.
     At(i64),
+    /// One time of day's sky as it is, the same anywhere.
+    Look(SkyTime),
+}
+
+/// The four looks of the 3D view's sky.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkyTime {
+    Morning,
+    Noon,
+    Evening,
+    Night,
+}
+
+impl SkyTime {
+    pub const ALL: [SkyTime; 4] = [Self::Morning, Self::Noon, Self::Evening, Self::Night];
+
+    /// `"morning"`, `"noon"`, `"evening"` or `"night"`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Morning => "morning",
+            Self::Noon => "noon",
+            Self::Evening => "evening",
+            Self::Night => "night",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.word() == word)
+    }
 }
 
 impl Default for RenderConfig {

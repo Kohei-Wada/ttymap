@@ -100,6 +100,11 @@ impl RenderPipeline {
         self.view3d.sky = sky;
     }
 
+    /// The time the 3D view's sky is drawn for from the next frame on.
+    pub fn set_sky_time(&mut self, when: crate::config::Sky) {
+        self.view3d.sky.when = when;
+    }
+
     /// Whether `vp` shows a sky that follows the clock.
     pub fn sky_follows_clock(&self, vp: &Viewport) -> bool {
         vp.view3d.is_some() && self.view3d.sky.when == crate::config::Sky::Clock

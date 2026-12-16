@@ -88,6 +88,12 @@ impl MapHandle {
         self.render_client.set_labels_visible(visible);
     }
 
+    /// Set the time the 3D view's sky is drawn for. Caller is
+    /// responsible for the follow-up [`Self::request_redraw`].
+    pub fn set_sky(&self, sky: crate::config::Sky) {
+        self.render_client.set_sky(sky);
+    }
+
     /// Show / hide one MVT source layer on the render thread.
     /// Caller is responsible for the follow-up [`Self::request_redraw`]
     /// — updating the hidden set alone won't redraw the visible frame.

@@ -243,11 +243,16 @@ sky is drawn again when a minute turns and its colors have changed. The
 To hold the sky at one time of day, or to draw none:
 
 ```lua
-ttymap.opt.render.sky = "18:30" -- mean solar time at the map's center: "12:00" is noon anywhere
+ttymap.opt.render.sky = "evening" -- or "morning", "noon", "night": that look, anywhere, in any season
+ttymap.opt.render.sky = "18:30"   -- mean solar time at the map's center: "12:00" is noon anywhere
 ttymap.opt.render.sky = false
 ```
 
-`true`, the default, follows the clock. `ttymap snap --time` draws a still
+`true`, the default, follows the clock. The *Sky* command in the `:`
+palette changes it while ttymap runs, for that session only: moving
+through its list shows each sky, Enter keeps one, Escape goes back. To
+keep a choice, set the option above in your `init.lua`; to give the
+command a key, `ttymap.keymap.set("sky", "S")`. `ttymap snap --time` draws a still
 for a given moment ([usage.md](usage.md#headless-snapshot)).
 
 The sky has four looks, morning, noon, evening and night, and runs from
