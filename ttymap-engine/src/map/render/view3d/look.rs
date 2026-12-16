@@ -11,6 +11,9 @@ const FADES: usize = 8;
 /// The palette's colors as the 3D view draws them.
 pub(super) struct Colors {
     pub(super) bg: Color,
+    /// Behind cells mostly of building faces.
+    pub(super) face: Color,
+
     pub(super) water: Color,
     /// Ground dots under parks.
     pub(super) green: Color,
@@ -58,6 +61,7 @@ impl Colors {
             // so a bright map's roofs do not turn black.
             roof: fades(loud(b, 0.8 * contrast(b, bg))),
             bg,
+            face: p.building_face,
             water: p.water,
             green: p.landuse_park,
             wood: p.landuse_wood,
@@ -75,7 +79,13 @@ impl Colors {
             faces: [
                 [quiet(b, 0.5), quiet(b, 0.45), quiet(b, 0.4)],
                 [quiet(b, 0.4), quiet(b, 0.35), quiet(b, 0.15)],
-                [quiet(t, 0.15), t, loud(t, 0.3)],
+                // On a face of its own color a tower's dots go paler, or
+                // it takes theirs.
+                if p.building_face != bg {
+                    [quiet(t, 0.55), quiet(t, 0.45), quiet(t, 0.3)]
+                } else {
+                    [quiet(t, 0.15), t, loud(t, 0.3)]
+                },
             ],
         }
     }

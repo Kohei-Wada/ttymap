@@ -299,7 +299,7 @@ mod tests {
             alts,
         };
         with_ground(|g| g.line(&line, &mut layers));
-        pack::cells(&layers.dots(), Indexed(0), None)
+        pack::cells(&layers.dots(), Indexed(0), Indexed(0), None)
             .iter()
             .filter(|c| c.fg == Indexed(201))
             .count()
@@ -332,7 +332,7 @@ mod tests {
         let mut layers = Layers::default();
         layers.reset(W, H);
         with_ground(|g| g.model(m, &mut layers));
-        let cells = pack::cells(&layers.dots(), Indexed(0), None);
+        let cells = pack::cells(&layers.dots(), Indexed(0), Indexed(0), None);
         let mut out: Vec<_> = cells
             .iter()
             .enumerate()
@@ -452,7 +452,7 @@ mod tests {
                 alts,
             };
             with_ground(|g| g.line(&line, &mut layers));
-            let cells = pack::cells(&layers.dots(), Indexed(0), None);
+            let cells = pack::cells(&layers.dots(), Indexed(0), Indexed(0), None);
             cells.iter().position(|c| c.fg == Indexed(201)).unwrap() / COLS
         };
         assert!(row_of(vec![300.0, 300.0]) + 5 < row_of(Vec::new()));
