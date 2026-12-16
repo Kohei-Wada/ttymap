@@ -40,6 +40,8 @@ pub enum RenderTask {
     /// `SetLabelsVisible` issued *between* two Draws will only
     /// affect the second.
     SetLabelsVisible(bool),
+    /// The time the 3D view's sky is drawn for, from the next Draw on.
+    SetSky(crate::config::Sky),
     /// Show / hide one MVT source layer. Same ordering rules as
     /// `SetLabelsVisible`: a `SetLayerVisible` issued between two
     /// Draws only affects the second. Per-call (not per-set) so
@@ -103,6 +105,12 @@ impl RenderClient {
     /// command alone only flips the flag.
     pub fn set_labels_visible(&self, visible: bool) {
         self.send(RenderTask::SetLabelsVisible(visible), "set_labels_visible");
+    }
+
+    /// Set the time the 3D view's sky is drawn for. Caller must follow
+    /// up with a `request_draw` to see the change.
+    pub fn set_sky(&self, sky: crate::config::Sky) {
+        self.send(RenderTask::SetSky(sky), "set_sky");
     }
 
     /// Show / hide one MVT source layer on the render thread.
@@ -255,6 +263,10 @@ fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
             pipeline.set_labels_visible(visible);
             TaskOutcome::Continue
         }
+        RenderTask::SetSky(sky) => {
+            pipeline.set_sky_time(sky);
+            TaskOutcome::Continue
+        }
         RenderTask::SetLayerVisible { layer, visible } => {
             pipeline.set_layer_visible(&layer, visible);
             TaskOutcome::Continue
@@ -304,6 +316,16 @@ fn send_frame(
     true
 }
 
+/// Time left until the clock's next minute.
+fn until_next_minute() -> std::time::Duration {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    std::time::Duration::from_secs(60 - now.as_secs() % 60).saturating_sub(
+        std::time::Duration::from_nanos(u64::from(now.subsec_nanos())),
+    ) + std::time::Duration::from_millis(50)
+}
+
 fn run_loop(
     task_rx: cb::Receiver<RenderTask>,
     wake_rx: cb::Receiver<()>,
@@ -326,7 +348,12 @@ fn run_loop(
         // Park until something happens. Either a task (Draw / Resize
         // / SetStyler / Shutdown) arrives on `task_rx`, or the
         // decoder pings `wake_rx` because at least one tile is now
-        // in the cache.
+        // in the cache, or a minute turns while a 3D view's sky
+        // follows the clock.
+        let minute = match &last_viewport {
+            Some(vp) if pipeline.sky_follows_clock(vp) => cb::after(until_next_minute()),
+            _ => cb::never(),
+        };
         cb::select! {
             recv(task_rx) -> task => {
                 // The select! arm pops one message; `drain_tasks`
@@ -370,6 +397,14 @@ fn run_loop(
                             return;
                         }
                     }
+                }
+            }
+            recv(minute) -> _ => {
+                if let Some(ref viewport) = last_viewport
+                    && pipeline.sky_moved(viewport)
+                    && !send_frame(&mut frame_sink, pipeline.render(viewport, &last_overlays), last_draw)
+                {
+                    return;
                 }
             }
             recv(wake_rx) -> _ => {

@@ -350,6 +350,12 @@ function ttymap.map.set_labels_visible(visible) end
 ---@param layer string
 ---@param visible boolean
 function ttymap.map.set_layer_visible(layer, visible) end
+--- The 3D view's sky for the session, as `ttymap.opt.render.sky` takes it.
+---@param sky boolean|"morning"|"noon"|"evening"|"night"|string `true` follows the time, `false` is none, "HH:MM" a solar time.
+function ttymap.map.set_sky(sky) end
+--- The 3D view's sky now, in the form `set_sky` takes.
+---@return boolean|string
+function ttymap.map.sky() end
 
 ttymap.process = {}
 ---@param argv string[]
