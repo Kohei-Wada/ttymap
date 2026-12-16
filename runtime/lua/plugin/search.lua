@@ -13,11 +13,29 @@
 --     the host's `apply_action`, which calls `win.close()`. No
 --     plugin-side handle bookkeeping needed.
 --
--- The Nominatim REST client (URL builder + result parser) lives in
--- `ttymap.nominatim`.
+-- The search itself (Nominatim, and Photon when Nominatim names nothing
+-- like the query) lives in `ttymap.place_search`.
 
-local nominatim = require("ttymap.nominatim")
+local place_search = require("ttymap.place_search")
 local anim = require("ttymap.animation")
+local geo = require("ttymap.geo")
+
+local DIRS = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
+
+local function merc(lat)
+    return math.log(math.tan(math.pi / 4 + math.rad(math.max(-85, math.min(85, lat))) / 2))
+end
+
+-- Ground distance and direction on the map from `from` to `c`, as `/`
+-- shows them.
+local function hint(from, c)
+    local d = geo.haversine_m(from.lat, from.lon, c.lat, c.lon)
+    local dx = math.rad((c.lon - from.lon + 180) % 360 - 180)
+    local dir = DIRS[math.floor((math.deg(math.atan(dx, merc(c.lat) - merc(from.lat))) + 22.5) % 360 / 45) + 1]
+    if d < 1000 then return string.format("%d m %s", math.floor(d / 10 + 0.5) * 10, dir) end
+    if d < 100000 then return string.format("%.1f km %s", d / 1000, dir) end
+    return string.format("%d km %s", math.floor(d / 1000 + 0.5), dir)
+end
 
 local state = {
     job = nil,
@@ -29,25 +47,16 @@ local tick_handle = nil  -- on_tick subscription while a fetch is in flight
 
 local function drain(_map)
     if not state.job then return end
-    local body, err = state.job:try_take()
-    if body or err then
-        local payload = body and ttymap.json:parse(body)
+    local found, err = state.job:try_take()
+    if found or err then
         if err then
-            ttymap.notify("search: Nominatim fetch failed (" .. err .. ")",
-                          { level = "warn" })
-            state.pending = false
-            state.job = nil
-        elseif not payload then
-            -- Short-circuit so we don't follow up with a
-            -- misleading `No results for "X"` info popup —
-            -- there may well be results, we just couldn't read
-            -- the response.
-            ttymap.notify("search: Nominatim response unparseable",
-                          { level = "warn" })
+            -- No `No results for "X"` after it: there may well be
+            -- results, we just couldn't fetch or read them.
+            ttymap.notify("search: " .. err, { level = "warn" })
             state.pending = false
             state.job = nil
         else
-            state.candidates = nominatim.parse(payload, state.last_query)
+            state.candidates = found
             if #state.candidates == 0 and state.last_query ~= "" then
                 ttymap.notify(string.format(
                     "No results for \"%s\"", state.last_query
@@ -143,15 +152,15 @@ local function open()
             end
             state.last_query = trimmed
             state.candidates = {}
-            state.job = ttymap.http:fetch(nominatim.url(trimmed, ttymap.map:camera()))
+            state.job = place_search.start(trimmed, ttymap.map:camera())
             state.pending = true
             ensure_tick()
         end,
 
         items = function()
-            local out = {}
+            local out, from = {}, ttymap.map:camera()
             for _, c in ipairs(state.candidates) do
-                table.insert(out, { label = c.name, hint = "" })
+                table.insert(out, { label = c.name, hint = hint(from, c) })
             end
             return out
         end,
