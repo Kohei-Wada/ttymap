@@ -9,10 +9,27 @@ use std::ops::Range;
 use super::camera::Dot;
 use super::cover::Patch;
 use super::fog::Fog;
-use super::layers::{Edge, Layers, Segment, Tints, tri_rows};
+use super::layers::{Layers, Tints, tri_rows};
 use super::scene::WAYS as WAY_KINDS;
 use super::terrain::Corner;
 use crate::theme::Color;
+
+/// Face id of ground drawn as scattered dots.
+pub(super) const STIPPLE: u32 = u32::MAX;
+
+/// A screen-space line; `.2` of each end is its inverse depth.
+pub(super) struct Edge {
+    pub(super) a: (f32, f32, f32),
+    pub(super) b: (f32, f32, f32),
+    pub(super) color: Color,
+    pub(super) id: u32,
+}
+
+/// A line on screen, its color, and the fog past which it is left out.
+pub(super) type Segment = (Dot, Dot, Color, f32);
+
+/// Share of a far road's reach in fog over which it thins out.
+pub(super) const ROAD_FADE: f32 = 0.3;
 
 pub(super) const NEAR_TERRAIN: usize = 0;
 pub(super) const FAR_TERRAIN: usize = 1;

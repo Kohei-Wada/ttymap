@@ -8,21 +8,14 @@ use std::ops::Range;
 use super::camera::Dot;
 use super::cover::{self, Patch};
 use super::fog::{Far, Fog};
-use super::look::BAYER;
 use super::terrain::{self, Corner, Ridges};
 use crate::theme::palette::mix;
 use crate::theme::{Color, Indexed};
 
-/// Face id of ground drawn as scattered dots.
-pub(super) const STIPPLE: u32 = u32::MAX;
+use super::record::{Edge, STIPPLE, Segment};
 
-/// A screen-space line; `.2` of each end is its inverse depth.
-pub(super) struct Edge {
-    pub(super) a: (f32, f32, f32),
-    pub(super) b: (f32, f32, f32),
-    pub(super) color: Color,
-    pub(super) id: u32,
-}
+/// Ordered-dither rank of each dot in a braille cell, out of 8.
+const BAYER: [[u8; 2]; 4] = [[0, 4], [6, 2], [1, 5], [7, 3]];
 
 #[derive(Default)]
 pub(super) struct Layers {
@@ -71,9 +64,6 @@ pub(super) struct Layers {
     models: Vec<usize>,
 }
 
-/// A line on screen, its color, and the fog past which it is left out.
-pub(super) type Segment = (Dot, Dot, Color, f32);
-
 /// Colors of the far ground and the sky, from the palette.
 pub(super) struct Haze {
     pub(super) water: Color,
@@ -89,9 +79,6 @@ const LAND_DOTS: f32 = 0.5;
 /// Dots above the horizon the sky's haze reaches, and the share of
 /// braille cells it shows in.
 const SKY_DOTS: (usize, f32) = (4, 0.5);
-
-/// Share of a far road's reach in fog over which it thins out.
-pub(super) const ROAD_FADE: f32 = 0.3;
 
 /// How far, in inverse depth, terrain may stand in front of what is
 /// drawn on it before it hides it.
@@ -1015,6 +1002,7 @@ impl Tints {
 #[cfg(test)]
 mod tests {
     use super::super::pack;
+    use super::super::record::ROAD_FADE;
     use super::*;
     use crate::map::render::frame::MapCell;
 
