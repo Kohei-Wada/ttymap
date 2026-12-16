@@ -306,7 +306,7 @@ mod tests {
                 .iter()
                 .map(|&i| PaletteItem {
                     label: self.all[i].clone(),
-                    hint: String::new(),
+                    ..Default::default()
                 })
                 .collect();
         }
@@ -520,7 +520,7 @@ mod tests {
         let prov = CancelCountProvider {
             items: vec![PaletteItem {
                 label: "A".into(),
-                hint: String::new(),
+                ..Default::default()
             }],
             cancel_calls: cancels.clone(),
         };
@@ -549,7 +549,7 @@ mod tests {
         let prov = CancelCountProvider {
             items: vec![PaletteItem {
                 label: "A".into(),
-                hint: String::new(),
+                ..Default::default()
             }],
             cancel_calls: cancels.clone(),
         };

@@ -6,8 +6,12 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::compositor::window::RenderWindow;
 use crate::theme::StyleKind;
+
+use super::provider::ItemColor;
 
 use super::PaletteComponent;
 
@@ -16,6 +20,11 @@ use super::PaletteComponent;
 /// scrollable viewport — ratatui's `Table` auto-scrolls to keep the
 /// selected row in view when items overflow this window.
 const MAX_VISIBLE_ROWS: u16 = 10;
+
+const HIGHLIGHT: &str = "> ";
+const HINT_WIDTH: u16 = 16;
+/// Between a label and the grey word for its kind.
+const KIND_GAP: &str = "  ";
 
 pub fn render_panel(widget: &PaletteComponent, win: &mut RenderWindow) {
     let map_inner = win.area();
@@ -69,6 +78,15 @@ pub fn render_panel(widget: &PaletteComponent, win: &mut RenderWindow) {
     .style(body);
     win.frame().render_widget(input_text, chunks[0]);
 
+    // What the label column holds beside the "> " the table keeps for
+    // the selected row and the gap before the hint.
+    let label_width = usize::from(
+        chunks[2]
+            .width
+            .saturating_sub(HIGHLIGHT.len() as u16 + 1 + HINT_WIDTH),
+    );
+    // A list shows few colors: each is made readable once.
+    let mut readable = Vec::new();
     let mut table_rows: Vec<Row<'static>> = items
         .iter()
         .map(|item| {
@@ -77,8 +95,33 @@ pub fn render_panel(widget: &PaletteComponent, win: &mut RenderWindow) {
             } else {
                 format!("[{}]", item.hint)
             };
+            let color = item
+                .color
+                .as_ref()
+                .and_then(|c| match c {
+                    ItemColor::Name(name) => win.named_color(name),
+                    ItemColor::Value(c) => Some(*c),
+                })
+                .map(|c| match readable.iter().find(|(from, _)| *from == c) {
+                    Some((_, to)) => *to,
+                    None => {
+                        let to = win.readable(c);
+                        readable.push((c, to));
+                        to
+                    }
+                });
+            let mut label = vec![Span::styled(
+                item.label.clone(),
+                color.map_or(body, |c| body.fg(c)),
+            )];
+            if !item.kind.is_empty()
+                && item.label.width() + KIND_GAP.len() + item.kind.width() <= label_width
+            {
+                label.push(Span::raw(KIND_GAP));
+                label.push(Span::styled(item.kind.clone(), muted));
+            }
             Row::new(vec![
-                Cell::from(item.label.clone()).style(body),
+                Cell::from(Line::from(label)).style(body),
                 Cell::from(hint_cell).style(muted),
             ])
         })
@@ -101,11 +144,14 @@ pub fn render_panel(widget: &PaletteComponent, win: &mut RenderWindow) {
         Some(widget.selected)
     });
 
-    let table = Table::new(table_rows, [Constraint::Min(10), Constraint::Length(16)])
-        .style(body)
-        .highlight_symbol("> ")
-        .row_highlight_style(selected)
-        .column_spacing(1);
+    let table = Table::new(
+        table_rows,
+        [Constraint::Min(10), Constraint::Length(HINT_WIDTH)],
+    )
+    .style(body)
+    .highlight_symbol(HIGHLIGHT)
+    .row_highlight_style(selected)
+    .column_spacing(1);
 
     win.frame()
         .render_stateful_widget(table, chunks[2], &mut state);
@@ -124,4 +170,138 @@ pub fn render_panel(widget: &PaletteComponent, win: &mut RenderWindow) {
         .saturating_add(1)
         .saturating_sub(rows);
     win.scrollbar(scrollbar_rect, items.len() as u16, position, rows);
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
+
+    use super::super::provider::{ItemColor, PaletteItem, PaletteProvider};
+    use super::*;
+    use crate::compositor::Context;
+    use crate::palette::PaletteAction;
+    use crate::theme::{DARK, UiTheme, ui};
+    use ttymap_engine::theme::Indexed;
+
+    struct Rows(Vec<PaletteItem>);
+
+    impl PaletteProvider for Rows {
+        fn prompt(&self) -> &str {
+            "/"
+        }
+        fn filter(&mut self, _query: &str) {}
+        fn items(&self) -> &[PaletteItem] {
+            &self.0
+        }
+        fn execute(&mut self, _idx: usize, _ctx: &Context) -> PaletteAction {
+            PaletteAction::Close
+        }
+    }
+
+    fn item(label: &str, kind: &str, color: ItemColor) -> PaletteItem {
+        PaletteItem {
+            label: label.into(),
+            hint: "1.2 km NE".into(),
+            color: Some(color),
+            kind: kind.into(),
+        }
+    }
+
+    /// The palette drawn over a `w` columns wide map: its text rows, and
+    /// the color of the first cell of `find` on its row.
+    fn draw(items: Vec<PaletteItem>, w: u16, find: &str) -> (Vec<String>, Option<Color>) {
+        let p = PaletteComponent::with_provider(Box::new(Rows(items)));
+        let mut terminal = Terminal::new(TestBackend::new(w, 20)).unwrap();
+        let theme = UiTheme::from_palette(&DARK);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_panel(&p, &mut RenderWindow::new(f, area, &theme));
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let mut rows = Vec::new();
+        let mut color = None;
+        for y in 0..20 {
+            // Each cell's text and where it starts in the row.
+            let (mut row, mut starts) = (String::new(), Vec::new());
+            let mut x = 0;
+            while x < w {
+                let cell = &buf[(x, y)];
+                starts.push((row.len(), cell.fg));
+                row.push_str(cell.symbol());
+                x += cell.symbol().width().max(1) as u16;
+            }
+            if let Some(i) = row
+                .find(find)
+                .filter(|_| !find.is_empty() && color.is_none())
+            {
+                color = starts.iter().find(|(at, _)| *at == i).map(|(_, fg)| *fg);
+            }
+            rows.push(row);
+        }
+        (rows, color)
+    }
+
+    #[test]
+    fn a_row_shows_its_label_in_its_color_and_what_it_is_in_grey() {
+        let items = || {
+            vec![
+                item("新宿", "station", ItemColor::Value(Indexed(214))),
+                item("Tokyo", "city", ItemColor::Name("label_city".into())),
+            ]
+        };
+        let (rows, tokyo) = draw(items(), 120, "Tokyo");
+        assert!(
+            rows.iter().any(|r| r.contains("新宿  station")),
+            "{rows:#?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("Tokyo  city") && r.contains("[1.2 km NE]"))
+        );
+        assert_eq!(tokyo, Some(ui::color(DARK.place_city)));
+        let (_, city) = draw(items(), 120, "city");
+        let grey = StyleKind::Muted.resolve(&UiTheme::from_palette(&DARK)).fg;
+        assert_eq!(city, grey);
+        // The selected row reads as every selected row does.
+        let (_, shinjuku) = draw(items(), 120, "新宿");
+        let selected = StyleKind::Selected
+            .resolve(&UiTheme::from_palette(&DARK))
+            .fg;
+        assert_eq!(shinjuku, selected);
+        let mut below = items();
+        below.reverse();
+        let (_, shinjuku) = draw(below, 120, "新宿");
+        assert_eq!(shinjuku, Some(Color::Indexed(214)));
+    }
+
+    #[test]
+    fn a_dark_gray_label_is_lifted_clear_of_the_grey_kind() {
+        let items = vec![
+            item("Tokyo", "city", ItemColor::Name("label_city".into())),
+            item("新宿", "station", ItemColor::Value(DARK.rail_station_label)),
+        ];
+        let (_, name) = draw(items, 120, "新宿");
+        let grey = StyleKind::Muted.resolve(&UiTheme::from_palette(&DARK)).fg;
+        assert_ne!(name, Some(ui::color(DARK.rail_station_label)));
+        assert_ne!(name, grey);
+        let Some(Color::Indexed(lifted)) = name else {
+            panic!("{name:?}")
+        };
+        let lightness = |i| ttymap_engine::theme::palette::xterm_rgb(i)[0];
+        assert!(lightness(lifted) > lightness(242), "{lifted}");
+    }
+
+    #[test]
+    fn a_narrow_row_keeps_the_name_and_distance_and_drops_the_kind() {
+        let long = "東京都新宿区西新宿二丁目八番一号";
+        let items = vec![item(long, "neighbourhood", ItemColor::Value(Indexed(214)))];
+        let (rows, _) = draw(items, 80, "");
+        let row = rows.iter().find(|r| r.contains(long)).expect("the name");
+        assert!(row.contains("[1.2 km NE]"), "{row}");
+        assert!(!row.contains("neighbourhood"), "{row}");
+    }
 }

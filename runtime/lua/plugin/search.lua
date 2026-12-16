@@ -168,7 +168,7 @@ local function open()
         items = function()
             local out, from = {}, ttymap.map.camera()
             for _, c in ipairs(state.candidates) do
-                table.insert(out, { label = c.name, hint = hint(from, c) })
+                table.insert(out, { label = c.name, hint = hint(from, c), color = c.color, kind = c.type })
             end
             return out
         end,

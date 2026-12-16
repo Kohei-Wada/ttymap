@@ -45,13 +45,16 @@ turn onto a 12 km final, a 3° glide slope down to the runway, and the
 roll-out, after which it stops by itself.
 
 While a flight runs, the map's own keys fly the plane, which always flies
-forward (they are the plane's only then, and follow your
-[rebinds](configuration.md#keys) of the map actions):
+forward, and look around it (they are the plane's only then, and follow
+your [rebinds](configuration.md#keys) of the map actions); `K` / `J` are
+the flight's own:
 
 | Keys | Map action | What it does in flight |
 | --- | --- | --- |
-| `<` / `>`, `h` / `l`, `Left` / `Right` | turn, pan left / right | Turn left / right; each press banks more, up to the plane's most (below) |
-| `(` / `)` | pitch up / down | Nose up / down: climb / descend; each press pitches more, up to the plane's most |
+| `h` / `l`, `Left` / `Right` | pan left / right | Turn left / right; each press banks more, up to the plane's most (below) |
+| `K` / `J` | | Nose up / down: climb / descend; each press pitches more, up to the plane's most |
+| `<` / `>` | turn | Look left / right: swing the camera round the plane, the way they turn the map |
+| `(` / `)` | pitch up / down | Look up / down, within the map's range (12° to 80° down) |
 | `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 40–1400 m/s (about 5000 km/h): 10 m/s a press up to 250 m/s, 50 m/s a press above |
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the plane's chase distances |
 | `f` | | Stop |
@@ -77,13 +80,26 @@ key keeps the plane turning or climbing and it levels out about a second
 after the presses stop. There is no stall; the plane never flies lower
 than 15 m over the ground (the sea where the terrain is not loaded): the
 ground holds it up there and it pulls up, rather than crashing. In the
-demo only the zoom keys and `f` apply.
+demo only the look keys, the zoom keys and `f` apply.
+
+The look keys move the camera 5° a tap. Where the terminal sends key
+releases, a held key turns it 90°/s (up and down 50°/s) after the first
+0.2 s; elsewhere each press and repeat is a 5° step, eased in. Two
+seconds after the last look key is let go, as after a drag, the camera
+swings back behind the plane. A look key and a flight key held together
+each stop when let go. In the cockpit they look around from the nose.
 
 The other keys keep their meaning. Those that move the map (`b` / `w`,
-`C-u` / `C-d`, `gg`, `0`, `3`, `n`, the mouse, a jump to a search result
+`C-u` / `C-d`, `gg`, `0`, `3`, `n`, a jump to a search result
 or bookmark) hand the camera back and stop the flight at zoom 16, unless
 they bring their own zoom (`0`, a search result); opening `:`, `/`, `s`,
 `?` or `m`, and `\`, leave it flying; `q` quits.
+
+The mouse stays with the flight. The wheel steps the camera as the zoom
+keys do, once a swipe, so a trackpad does not run through every step. A
+drag, with either button, swings the camera round the plane (or looks
+around from the cockpit) the way a right drag turns the 3D map; two
+seconds after the last drag it swings back behind the plane.
 
 The chase camera stands behind and above the plane, looking 15° down at
 it, and swings behind it half a second after a turn. In a steep bank,

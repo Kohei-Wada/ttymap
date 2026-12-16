@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use self::buildings::{Corner, MidBuilding, mid_buildings};
+use self::buildings::{Corner, Footing, MidBuilding, mid_buildings};
 use self::camera::{Anchor, CORNERS, Camera, Placement, SKYLINE_M, sight, tile_meters};
 use self::cover::{Cover, Patch};
 use self::fog::{Bend, Far, Fog};
@@ -106,6 +106,7 @@ struct Bands {
     /// The near tiles with a scene, and the grid under each on terrain.
     scenes: Vec<(Arc<Scene>, Placement)>,
     grids: Vec<Option<Arc<Grid>>>,
+    footings: Vec<Option<Arc<Footing>>>,
     /// The ground of every near tile on terrain.
     ground: Vec<NearGround>,
     far: Vec<FarTile>,
@@ -301,6 +302,7 @@ struct Painter<O = Recorder> {
     cuts: Vec<(f32, f32, f32)>,
     /// A wall's foot along the ground, on the turned ground.
     foot: Vec<[f32; 3]>,
+    stops: Vec<f32>,
     rings: Vec<Vec<(f32, f32)>>,
     walls: Vec<Vec<Corner>>,
     /// Ground outlines, drawn once every ground face is down.
@@ -327,6 +329,7 @@ impl<O> Painter<O> {
             clipped: self.clipped,
             cuts: self.cuts,
             foot: self.foot,
+            stops: self.stops,
             rings: self.rings,
             walls: self.walls,
             shores: self.shores,
@@ -367,6 +370,7 @@ pub struct View3dRenderer {
     grids: LruCache<TileKey, Arc<Grid>>,
     grid_bytes: usize,
     covers: LruCache<TileKey, Arc<Cover>>,
+    footings: LruCache<TileKey, Arc<Footing>>,
     /// Water and roads of the far ground, by the low-zoom tile they
     /// come from.
     far_covers: LruCache<TileKey, Arc<FarCover>>,
@@ -398,6 +402,7 @@ impl View3dRenderer {
             grids: LruCache::unbounded(),
             grid_bytes: 0,
             covers: LruCache::new(kept),
+            footings: LruCache::new(kept),
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             pivot: 0.0,
         }
@@ -408,6 +413,7 @@ impl View3dRenderer {
     pub fn forget(&mut self) {
         self.scenes.clear();
         self.covers.clear();
+        self.footings.clear();
         self.far_covers.clear();
     }
 
@@ -421,6 +427,9 @@ impl View3dRenderer {
             return Some(g.clone());
         }
         let g = Arc::new(source(key)?);
+        if g.provisional {
+            return Some(g);
+        }
         self.grid_bytes += g.bytes();
         self.grids.put(key.clone(), g.clone());
         while self.grid_bytes > KEPT_GRID_BYTES {
@@ -783,6 +792,7 @@ impl View3dRenderer {
 
         let mut scenes = Vec::new();
         let mut grids = Vec::new();
+        let mut footings = Vec::new();
         let mut ground = Vec::new();
         let tiles = sight(
             cam,
@@ -855,8 +865,17 @@ impl View3dRenderer {
                 });
             }
             if let Some(scene) = scene {
+                let footing = g.as_ref().map(|g| match self.footings.get(&key) {
+                    Some(f) if f.reads(&scene, g) => f.clone(),
+                    _ => {
+                        let f = Arc::new(Footing::new(scene.clone(), g.clone()));
+                        self.footings.put(key.clone(), f.clone());
+                        f
+                    }
+                });
                 scenes.push((scene, place));
                 grids.push(g);
+                footings.push(footing);
             }
         }
         // The ground past the near tiles drops with the earth's curve.
@@ -893,6 +912,7 @@ impl View3dRenderer {
         let bands = Bands {
             scenes,
             grids,
+            footings,
             ground,
             far,
             mid,
@@ -1103,5 +1123,23 @@ mod tests {
             r.grid_bytes,
             r.grids.iter().map(|(_, g)| g.bytes()).sum::<usize>()
         );
+    }
+
+    #[test]
+    fn a_provisional_grid_is_drawn_and_read_again() {
+        let mut r = View3dRenderer::new();
+        let built = std::cell::Cell::new(0);
+        let mut source = |_: &TileKey| {
+            built.set(built.get() + 1);
+            let mut g = Grid::from_fn(|_| 0.0);
+            g.provisional = built.get() == 1;
+            Some(g)
+        };
+        let mut source: GridSource<'_> = &mut source;
+        let key = TileKey::new(14, 0, 0);
+        for _ in 0..3 {
+            assert!(r.grid(&key, &mut source).is_some());
+        }
+        assert_eq!(built.get(), 2);
     }
 }

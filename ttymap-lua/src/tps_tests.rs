@@ -366,9 +366,9 @@ fn the_map_keys_fly_the_plane_only_while_it_flies() {
         commands["Toggle flight"]()
         tick()
         local want = {
-            h = "tps_left", Left = "tps_left", ["<"] = "tps_left",
-            l = "tps_right", Right = "tps_right", [">"] = "tps_right",
-            ["("] = "tps_climb", [")"] = "tps_descend",
+            h = "tps_left", Left = "tps_left", ["<"] = "tps_look_left",
+            l = "tps_right", Right = "tps_right", [">"] = "tps_look_right",
+            ["("] = "tps_look_up", [")"] = "tps_look_down", K = "tps_climb", J = "tps_descend",
             k = "tps_faster", Up = "tps_faster", j = "tps_slower", Down = "tps_slower",
             a = "tps_closer", ["+"] = "tps_closer", z = "tps_farther", ["-"] = "tps_farther",
         }
@@ -376,11 +376,12 @@ fn the_map_keys_fly_the_plane_only_while_it_flies() {
             assert(bound[key] and bound[key].id == id, key)
         end
         assert(bound.n == nil, "n keeps its map meaning")
+        assert(bound.K.on_release and bound.J.on_release)
         local heading = cam.heading
-        for _ = 1, 3 do press(">") end
+        for _ = 1, 3 do press("l") end
         for _ = 1, 20 do tick() end
         local turned = (cam.heading - heading + 180) % 360 - 180
-        assert(turned > 1, "> turns right: " .. turned)
+        assert(turned > 1, "l turns right: " .. turned)
         commands["Toggle flight"]()
         assert(flight_keys() == 0 and bound.f)
         "#,
@@ -432,9 +433,11 @@ fn the_demo_takes_only_the_camera_keys() {
         r#"
         commands["Haneda approach demo"]()
         assert(bound.a and bound.z and bound["+"] and bound["-"])
-        for _, key in ipairs({ "h", "Left", "<", "(", "k", "j" }) do
+        for _, key in ipairs({ "h", "Left", "K", "J", "k", "j" }) do
             assert(bound[key] == nil, key)
         end
+        assert(bound["<"].id == "tps_look_left" and bound[">"].id == "tps_look_right")
+        assert(bound["("].id == "tps_look_up" and bound[")"].id == "tps_look_down")
         "#,
     );
 }
@@ -465,7 +468,7 @@ fn the_palette_switches_the_plane_in_flight_and_stops_the_one_flying() {
         tick()
         local airliner = model.segments
         for _ = 1, 10 do press("k") end
-        press(">")
+        press("l")
         for _ = 1, 20 do tick() end
         local before = { cam.lon, cam.lat, cam.alt, cam.heading }
         commands["Toggle fighter flight"]()
@@ -508,6 +511,35 @@ fn the_follower_releases_to_zoom_16_and_f_comes_back_to_it() {
 }
 
 #[test]
+fn the_wheel_steps_the_camera_once_a_swipe_and_a_drag_looks_around() {
+    run_plugin(
+        r#"
+        commands["Toggle flight"]()
+        tick()
+        local mouse = follow_opts.on_mouse
+        for _ = 1, 30 do mouse({ wheel = -1 }) end
+        tick()
+        assert(cam.distance == 250, "one swipe, one step: " .. cam.distance)
+        for _ = 1, 3 do tick() end
+        mouse({ wheel = 1 }); tick()
+        assert(cam.distance == 120, cam.distance)
+        local behind = cam.heading
+        mouse({ turn = -40, tilt = 2 }); mouse({ turn = -50, tilt = -12 })
+        tick()
+        local off = (cam.heading - behind + 180) % 360 - 180
+        assert(math.abs(off + 90) < 1, "looks 90 degrees left: " .. off)
+        assert(math.abs(cam.pitch - 65) < 1e-9, cam.pitch)
+        for _ = 1, 15 do tick() end
+        off = (cam.heading - behind + 180) % 360 - 180
+        assert(math.abs(off + 90) < 1, "holds the look a while: " .. off)
+        for _ = 1, 40 do tick() end
+        off = (cam.heading - behind + 180) % 360 - 180
+        assert(math.abs(off) < 1 and math.abs(cam.pitch - 75) < 1, "back behind: " .. off)
+        "#,
+    );
+}
+
+#[test]
 fn the_fighter_camera_goes_no_farther_than_500_m() {
     run_plugin(
         r#"
@@ -530,7 +562,7 @@ fn the_chase_camera_aims_lower_to_keep_a_banked_plane_on_screen() {
         near(cam.alt, model.alt)
         local drop, most = 0, 0
         for _ = 1, 20 do
-            press(">")
+            press("l")
             tick()
             local now = model.alt - cam.alt
             assert(math.abs(now - drop) < 1, "no jump: " .. drop .. " -> " .. now)
@@ -578,7 +610,7 @@ fn the_start_height_follows_no_slope_and_yields_to_the_pilot() {
         commands["Toggle flight"]()
         for _ = 1, 50 do tick() end
         near(model.alt, 1500)
-        press("(")
+        press("K")
         for _ = 1, 30 do tick() end
         local alt = model.alt
         base = 1100
@@ -645,11 +677,11 @@ fn the_plane_turns_while_a_key_is_held_where_releases_come() {
         r#"
         releases = true
         press("f"); tick()
-        for _ = 1, 3 do press(">") end
+        for _ = 1, 3 do press("l") end
         for _ = 1, 30 do tick() end
         local plane_bank = model.roll
         assert(plane_bank > 30, plane_bank)
-        release(">")
+        release("l")
         for _ = 1, 10 do tick() end
         assert(model.roll < 0.5 * plane_bank, model.roll)
         "#,
@@ -661,12 +693,159 @@ fn without_releases_the_plane_flies_as_before() {
     run_plugin(
         r#"
         press("f"); tick()
-        for _ = 1, 3 do press(">") end
+        for _ = 1, 3 do press("l") end
         for _ = 1, 3 do tick() end
         local bank = model.roll
-        release(">")
+        release("l")
         for _ = 1, 4 do tick() end
         assert(model.roll > bank, model.roll .. " " .. bank)
+        "#,
+    );
+}
+
+const LOOK: &str = r#"
+function off() return (cam.heading - model.heading + 180) % 360 - 180 end
+function ticks(n) for _ = 1, n do tick() end end
+"#;
+
+fn run_look(body: &str) {
+    run_plugin(&format!("{LOOK}\n{body}"));
+}
+
+#[test]
+fn a_held_look_key_swings_the_view_round_the_plane_and_back_once_let_go() {
+    run_look(
+        r#"
+        releases = true
+        press("f"); ticks(5)
+        near(off(), 0, 1e-6)
+        press(">")
+        ticks(2)
+        near(off(), 5, 1e-6)
+        ticks(10)
+        near(off(), 95, 1e-6)
+        for _ = 1, 10 do press(">") end
+        ticks(30)
+        near(off(), 95 + 270 - 360, 1e-6)
+        near(model.roll, 0, 1e-6)
+        release(">")
+        local let_go = off()
+        ticks(19)
+        near(off(), let_go, 1e-6)
+        ticks(40)
+        assert(math.abs(off()) < 1, "back behind: " .. off())
+        "#,
+    );
+}
+
+#[test]
+fn a_look_tap_is_one_small_step_the_way_the_map_turns() {
+    run_look(
+        r#"
+        releases = true
+        press("f"); ticks(5)
+        press("<")
+        release("<")
+        ticks(5)
+        near(off(), -5, 1e-6)
+        press(">"); tick(); release(">"); ticks(3)
+        near(off(), 0, 1e-6)
+        "#,
+    );
+}
+
+#[test]
+fn without_releases_each_look_press_is_a_step_eased_in() {
+    run_look(
+        r#"
+        press("f"); ticks(5)
+        press(">")
+        tick()
+        local first = off()
+        assert(first > 2 and first < 5, first)
+        ticks(6)
+        near(off(), 5, 1e-6)
+        for _ = 1, 10 do press(">"); tick() end
+        assert(off() > 40 and off() < 55, off())
+        ticks(19)
+        assert(off() > 50, "holds the look a while: " .. off())
+        ticks(40)
+        assert(math.abs(off()) < 1, "back behind: " .. off())
+        "#,
+    );
+}
+
+#[test]
+fn the_plane_turns_and_the_view_looks_with_their_keys_held_together() {
+    run_look(
+        r#"
+        releases = true
+        press("f"); ticks(5)
+        for _ = 1, 3 do press("l") end
+        press(">")
+        ticks(10)
+        assert(model.roll > 10, "the plane banks: " .. model.roll)
+        local looking = off()
+        assert(looking > 60, looking)
+        release(">")
+        ticks(10)
+        near(off(), looking, 5)
+        assert(model.roll > 30, "l still held: " .. model.roll)
+        release("l")
+        press("<"); ticks(5)
+        assert(off() < looking - 10, off())
+        release("<")
+        ticks(5)
+        assert(model.roll < 30, "l let go: " .. model.roll)
+        "#,
+    );
+}
+
+#[test]
+fn the_look_keys_look_in_the_cockpit_and_the_demo() {
+    run_look(
+        r#"
+        releases = true
+        view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
+        view.area_height = function() return 50 end
+        commands["Haneda approach demo"]()
+        ticks(5)
+        local behind = cam.heading
+        press("<"); ticks(4); release("<"); tick()
+        local by = (cam.heading - behind + 180) % 360 - 180
+        assert(by < -10, "demo looks left: " .. by)
+        press("f")
+        press("f"); ticks(5)
+        for _ = 1, 3 do press("a") end
+        ticks(30)
+        behind = cam.heading
+        press(">"); ticks(4); release(">"); tick()
+        by = (cam.heading - behind + 180) % 360 - 180
+        assert(by > 10, "cockpit looks right: " .. by)
+        "#,
+    );
+}
+
+#[test]
+fn the_pitch_keys_tilt_the_look_within_the_map_range_and_back() {
+    run_look(
+        r#"
+        releases = true
+        press("f"); ticks(5)
+        near(cam.pitch, 75, 1e-6)
+        press(")"); release(")"); ticks(3)
+        near(cam.pitch, 70, 1e-6)
+        press("("); ticks(10)
+        near(cam.pitch, 78, 1e-6)
+        release("(")
+        press(")")
+        ticks(30)
+        near(cam.pitch, 10, 1e-6)
+        release(")")
+        ticks(19)
+        near(cam.pitch, 10, 1e-6)
+        ticks(60)
+        near(cam.pitch, 75, 1)
         "#,
     );
 }
