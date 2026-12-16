@@ -2728,7 +2728,6 @@ dependencies = [
 name = "ttymap-lua"
 version = "0.9.0"
 dependencies = [
- "crossterm",
  "libc",
  "log",
  "mlua",

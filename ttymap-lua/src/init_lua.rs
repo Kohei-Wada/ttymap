@@ -42,7 +42,7 @@ use ttymap_config::KeybindingOverrides;
 use ttymap_engine::config::{RenderConfig, Sky, SkyTime};
 use ttymap_engine::map::tile::TileSource;
 use ttymap_engine::theme::{Color, ColorOverrides, Indexed};
-use ttymap_tui::input::keymap::parse_key_binding;
+use ttymap_shared::key::parse_key_binding;
 
 /// Snapshot config from the user init.lua only — no system init.lua,
 /// no bundled plugin requires. Used by the `snap` subcommand

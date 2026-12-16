@@ -1,7 +1,7 @@
 //! What the shipped `runtime/init.lua` registers.
 
-use crossterm::event::{KeyCode, KeyModifiers};
 use ttymap_config::Config;
+use ttymap_shared::key::{KeyCode, KeyModifiers};
 
 use crate::registrar::LuaRegistryHandle;
 use crate::test_support::{Vm, app_dirs, fetched_plugins, temp_dir};

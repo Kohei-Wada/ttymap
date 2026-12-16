@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use crossterm::event::{KeyCode, KeyModifiers};
+use ttymap_shared::key::{KeyCode, KeyModifiers};
 
 use super::component::{Component, Context};
 
