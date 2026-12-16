@@ -72,7 +72,8 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            # The oldest glibc a user may have: ubuntu-latest would require its newer one.
+            os: ubuntu-24.04
           - target: aarch64-apple-darwin
             os: macos-latest
           # Cross-compiled on the arm64 runner; native-tls uses the
