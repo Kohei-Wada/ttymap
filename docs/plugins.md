@@ -262,6 +262,44 @@ What the table holds:
 | `drag(craft, turn, tilt)` | Optional: what a drag does, in place of looking around |
 | `eye_name` | Optional: what the HUD calls the nearest step, `"cockpit"` if nil |
 
+### For other plugins
+
+Another plugin reads the aircraft that flies from `require("plugin.tps")`:
+
+| Function | What it does |
+| --- | --- |
+| `current()` | The aircraft flying, as `on_step` last gave it, or nil while nothing flies or it waits for the ground to load |
+| `on_step(fn)` | `fn(flight, frame)` each frame the aircraft moves, from the flight's own tick, after it moved and was drawn: `flight` is where it is in this frame, whichever `on_tick` runs first, and `frame` is that tick's [frame](plugin-api.md#drawing-each-frame) |
+| `on_change(fn)` | `fn(flight)` when a flight starts, on its first step, or switches aircraft; `fn(nil)` when it ends, however it ends |
+
+Each returns a handle whose `:remove()` stops the calls. A function that
+raises is dropped with an error notification, and the flight flies on.
+`flight` is a new table each step:
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `name` | The aircraft's id (the last part of its module's name, `"demo"` for the demo) and its row in *Fly* |
+| `lon`, `lat`, `alt` | Where it is, `alt` in metres above the sea |
+| `heading`, `pitch`, `roll` | Degrees, as `pose` gives them; `heading` in `0..360` |
+| `speed` | Metres a second it moved along its path in this step; 0 on its first |
+| `span` | Metres from wingtip to wingtip of its drawing |
+| `dt` | Seconds it moved by in this step, the `dt` of this frame's tick |
+
+A plugin that keeps something beside the aircraft moves it by `dt`
+there, so it never lags a frame behind:
+
+```lua
+-- ~/.config/ttymap/lua/plugin/shadow.lua: a mark on the ground under the aircraft.
+local tps = require("plugin.tps")
+local shadow = ttymap.map.add_marks({})
+tps.on_step(function(f)
+    shadow:set({ { lon = f.lon, lat = f.lat, glyph = "x" } })
+end)
+tps.on_change(function(f)
+    if not f then shadow:set({}) end
+end)
+```
+
 
 
 ## Aircraft settings

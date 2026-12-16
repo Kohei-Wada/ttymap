@@ -13,6 +13,9 @@
 -- a table: its name, drawing, color and camera, and how it moves
 -- (`start`, `keys`, `step`, `pose`, `hud`). `plugin.tps.plane` makes the
 -- planes; docs/plugins.md has the whole contract and the options.
+--
+-- Other plugins read the flown aircraft with `current`, `on_step` and
+-- `on_change` (docs/plugins.md, "For other plugins").
 
 local options = require("ttymap.options")
 local plane = require("plugin.tps.plane")
@@ -63,6 +66,13 @@ local function corners(segments)
     return pts
 end
 
+-- Metres from wingtip to wingtip.
+local function span(pts)
+    local lo, hi = 0, 0
+    for _, c in ipairs(pts) do lo, hi = math.min(lo, c[1]), math.max(hi, c[1]) end
+    return hi - lo
+end
+
 -- What an aircraft must have, and of which type.
 local REQUIRED = {
     name = "string", shape = "table", chase = "table", eye = "table",
@@ -104,6 +114,7 @@ local function entry(module)
     local e = entries[a]
     if not e then
         e = { aircraft = a, id = module:match("([^.]+)$"), corners = corners(a.shape) }
+        e.span = span(e.corners)
         entries[a] = e
     end
     e.color = config.colors[e.id] or a.color or "accent_alt"
@@ -129,7 +140,7 @@ local function demo_entry()
     if not base then return end
     if not demo or demo.base ~= base.aircraft then
         local a = approach.aircraft(base.aircraft)
-        demo = { aircraft = a, id = "demo", corners = base.corners, base = base.aircraft }
+        demo = { aircraft = a, id = "demo", corners = base.corners, span = base.span, base = base.aircraft }
     end
     demo.color = base.color
     return demo
@@ -153,6 +164,52 @@ local RELEASE = { alt = false, zoom = 16 }
 local state = nil
 local keys = {}
 
+-- Other plugins' functions, by handle: each step of the flight, and each
+-- start, switch and end.
+local watchers = { step = {}, change = {} }
+
+local function watch(list, fn)
+    if type(fn) ~= "function" then error("expects a function, got " .. type(fn), 3) end
+    local h = {}
+    function h.remove() list[h] = nil end
+    list[h] = fn
+    return h
+end
+
+-- A watcher that raises is dropped, so it cannot stop the flight.
+local function tell(list, ...)
+    local all = {}
+    for h, fn in pairs(list) do all[#all + 1] = { h, fn } end
+    for _, w in ipairs(all) do
+        if list[w[1]] then
+            local ok, err = pcall(w[2], ...)
+            if not ok then
+                list[w[1]] = nil
+                ttymap.notify("Flight: a watcher failed and was dropped: " .. tostring(err), { level = "error" })
+            end
+        end
+    end
+end
+
+local function metres(a, b)
+    local north = math.rad(b.lat - a.lat) * 6378137
+    local east = math.rad((b.lon - a.lon + 180) % 360 - 180) * 6378137 * math.cos(math.rad(a.lat))
+    return math.sqrt(north * north + east * east + (b.alt - a.alt) ^ 2)
+end
+
+-- What other plugins see of the aircraft at pose `p`, `dt` seconds after the last.
+local function report(s, p, dt)
+    local e = s.kind
+    local before = s.flight
+    return {
+        id = e.id, name = e.aircraft.name, span = e.span,
+        lon = p.lon, lat = p.lat, alt = p.alt,
+        heading = p.heading % 360, pitch = p.pitch, roll = p.roll,
+        speed = before and dt > 0 and metres(before, p) / dt or 0,
+        dt = dt,
+    }
+end
+
 local function unbind()
     for _, k in ipairs(keys) do k:remove() end
     keys = {}
@@ -170,6 +227,7 @@ local function stop(reason, yielded)
     if s.follower:active() then s.follower:stop() end
     if not yielded then ttymap.map.set_camera(RELEASE) end
     ttymap.notify("Flight: " .. (reason or "off"))
+    tell(watchers.change, nil)
 end
 
 local function shape_for(frame, s, eye_m)
@@ -393,7 +451,8 @@ local function tick(frame, dt)
     local s = state
     if not s then return end
     local a = s.kind.aircraft
-    if not s.craft then
+    local new = not s.craft
+    if new then
         local at = s.from
         if at then
             at.ground = frame:elevation(at.lon, at.lat) or 0
@@ -426,6 +485,9 @@ local function tick(frame, dt)
     place(s, frame, p)
     chase(s, frame, p, dt)
     hud(s, frame)
+    s.flight = report(s, p, dt)
+    if new then tell(watchers.change, s.flight) end
+    tell(watchers.step, s.flight, frame)
 end
 
 local function bind(id, key, label, fn, on_release)
@@ -571,6 +633,18 @@ local function choose(e)
 end
 
 local M = {}
+
+-- The aircraft flying, as `on_step` gives it, or nil.
+function M.current()
+    return state and state.flight
+end
+
+-- `fn(flight, frame)` each frame the aircraft moves, from the flight's own
+-- tick: `flight.dt` is the step it moved by.
+function M.on_step(fn) return watch(watchers.step, fn) end
+
+-- `fn(flight)` when a flight starts or switches aircraft, `fn(nil)` when it ends.
+function M.on_change(fn) return watch(watchers.change, fn) end
 
 function M.setup(opts)
     config = options.merge(DEFAULTS, opts)
