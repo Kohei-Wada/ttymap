@@ -88,7 +88,8 @@ The full key list, CLI flags, headless `ttymap snap` and external control: [docs
 - **[docs/plugins.md](docs/plugins.md)** — the 20 bundled plugins.
 - **[docs/configuration.md](docs/configuration.md)** — `init.lua` reference, runtime path resolution, file locations.
 - **[docs/migrating.md](docs/migrating.md)** — moving a plugin to the 1.0 Lua API, old and new lines side by side.
-- **[docs/lua-architecture.md](docs/lua-architecture.md)** — plugin authoring guide: the `ttymap` global, shared libraries (`ttymap.fmt` / `.window` / `.location` / `.geo`), plugin shapes, dispatcher semantics.
+- **[docs/plugin-api.md](docs/plugin-api.md)** — writing plugins: a first plugin, then every name the `ttymap` global and the shared libraries give, by what it does.
+- **[docs/lua-architecture.md](docs/lua-architecture.md)** — how the Lua subsystem works inside: the binding layer, loading, the plugin manager.
 - **[docs/architecture.md](docs/architecture.md)** — system layout, threads, message + render flow, focus model, concurrency.
 - **[docs/design.md](docs/design.md)** — load-bearing design decisions (UserCommand vs direct call, controller split, Drop-based cleanup).
 - **[docs/3d-view.md](docs/3d-view.md)** — how the 3D view works: camera and pitch convention, look, renderer design.

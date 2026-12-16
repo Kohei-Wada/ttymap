@@ -98,5 +98,5 @@ does not draw runways yet, so the demo lands on the bare ground.
 The camera follows with `ttymap.map.follow` and the plane is a model from
 `ttymap.map.add_model`; `set_camera`'s `alt` and `distance` put the
 camera at the plane's height (see
-[Camera](lua-architecture.md#camera)).
+[The camera](plugin-api.md#the-camera)).
 

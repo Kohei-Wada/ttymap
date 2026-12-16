@@ -97,6 +97,17 @@ impl RenderPipeline {
         vp: &Viewport,
         overlays: &crate::map::render::overlay::Overlays,
     ) -> Option<MapFrame> {
+        let started = std::time::Instant::now();
+        let mut frame = self.draw(vp, overlays)?;
+        frame.render_ms = started.elapsed().as_secs_f32() * 1000.0;
+        Some(frame)
+    }
+
+    fn draw(
+        &mut self,
+        vp: &Viewport,
+        overlays: &crate::map::render::overlay::Overlays,
+    ) -> Option<MapFrame> {
         if let Some(view) = vp.view3d {
             let z = super::view3d::tile_zoom(vp.zoom, self.renderer.width());
             self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);

@@ -519,6 +519,7 @@ impl View3dRenderer {
             credits: None,
             labels: placed,
             missing: 0,
+            render_ms: 0.0,
         }
     }
 

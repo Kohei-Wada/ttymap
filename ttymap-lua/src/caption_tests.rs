@@ -243,3 +243,28 @@ fn fmt_wrap_breaks_at_spaces_else_between_characters() {
         "#,
     );
 }
+
+#[test]
+fn a_plugin_credit_shows_on_the_attribution_line_until_removed() {
+    let map = Map::new();
+    map.run(
+        r#"local attribution = require("ttymap.attribution")
+           quakes = attribution.add("Earthquakes: USGS")
+           attribution.add("Earthquakes: USGS")
+           planes = attribution.add("Aircraft: OpenSky")"#,
+    );
+    let last = |rows: Vec<String>| rows.last().unwrap().clone();
+    let row = last(map.draw(120, 30, None));
+    assert!(
+        row.starts_with("Earthquakes: USGS · Aircraft: OpenSky "),
+        "{row:?}"
+    );
+    map.run("quakes:remove()");
+    let row = last(map.draw(120, 30, None));
+    assert!(
+        row.starts_with("Earthquakes: USGS · Aircraft"),
+        "the other copy stays: {row:?}"
+    );
+    map.run("planes:remove()");
+    assert!(!last(map.draw(120, 30, None)).contains("OpenSky"));
+}

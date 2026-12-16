@@ -137,6 +137,16 @@ pub(crate) mod tests {
                    end)"#,
             )
             .unwrap();
+            let lib = dir.join("lua/ttymap");
+            std::fs::create_dir_all(&lib).unwrap();
+            std::fs::copy(
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../runtime/lua/ttymap/attribution.lua"
+                ),
+                lib.join("attribution.lua"),
+            )
+            .unwrap();
             ttymap_lua::set_runtime_path(vec![dir]);
         });
     }

@@ -24,7 +24,7 @@ the roadmap — even if you don't plan to implement it yourself.
 - **Write a plugin** — fastest way to extend ttymap without touching
   Rust. Drop a `*.lua` into `~/.config/ttymap/lua/plugin/` to test
   without rebuilding. See
-  [docs/lua-architecture.md](docs/lua-architecture.md). Reference
+  [docs/plugin-api.md](docs/plugin-api.md). Reference
   plugins:
   - Simplest fetch+render: `plugins/lua/plugin/quake.lua`
   - Full panel + selection + modal: `plugins/lua/plugin/wiki/`

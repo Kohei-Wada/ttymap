@@ -67,8 +67,8 @@ end
 
 -- parse(entry) -> package | nil, err
 --
--- package = { id, name, url, source, version?, root?, plugins, config?,
--- bundled, follows }. `url` is what git gets; `source` is `url` without
+-- package = { id, name, url, source, version?, root?, local_dir?, plugins,
+-- config?, bundled, follows }. `url` is what git gets; `source` is `url` without
 -- secrets. `bundled` marks ttymap's own repository, and `follows` that its
 -- version is the running ttymap's.
 function M.parse(entry)
@@ -100,6 +100,13 @@ function M.parse(entry)
     if root ~= nil and not valid_root(root) then
         return nil, "root must be a relative path inside the repository"
     end
+    local dir = entry.dir
+    if dir ~= nil and (type(dir) ~= "string" or dir == "") then
+        return nil, "dir must be a path"
+    end
+    if dir and version then
+        return nil, "dir and version cannot go together"
+    end
     local plugins = copy_plugins(entry.plugins)
     if not plugins then return nil, "plugins must be a list of names" end
     if entry.config ~= nil and type(entry.config) ~= "function" then
@@ -107,10 +114,10 @@ function M.parse(entry)
     end
 
     local bundled = id == defaults.id
-    local follows = bundled and version == nil
+    local follows = bundled and version == nil and dir == nil
     if bundled then
         root = root or defaults.root
-        version = version or ("v" .. ttymap.version)
+        version = version or (not dir and ("v" .. ttymap.version)) or nil
         if entry.plugins == nil then plugins = copy_plugins(defaults.plugins) end
     end
 
@@ -121,6 +128,7 @@ function M.parse(entry)
         source = without_secrets(url),
         version = version,
         root = root,
+        local_dir = dir and dir:gsub("[/\\]+$", ""),
         plugins = plugins,
         config = entry.config,
         bundled = bundled,

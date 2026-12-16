@@ -310,6 +310,11 @@ require("ttymap.pack").setup({
 repository instead of its top. `owner/repo` means GitHub; a full URL or `git@host:path` works too, with
 your usual git credentials. ttymap never prompts for a password.
 
+`dir = "/path/to/checkout"` loads the package from that directory as it
+is, without git or the lockfile, so edits show on the next start: for
+working on a plugin ([plugin-api.md](plugin-api.md#in-a-git-repository)).
+It does not go with `version`.
+
 A plugin that is not installed yet is fetched in the background when
 ttymap starts, and works as soon as it arrives. Apart from
 [ttymap's own plugins](#choosing-plugins), which follow the running version,

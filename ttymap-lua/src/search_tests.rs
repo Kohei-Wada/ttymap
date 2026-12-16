@@ -131,3 +131,19 @@ fn a_closer_view_stays_only_when_the_place_is_in_or_next_to_it() {
         near(arrive("新宿駅", 35.6898, 139.7008, nil, 15, 30), 16)
         "#);
 }
+
+#[test]
+fn geo_destination_and_wrap_lon_agree_with_distance_and_bearing() {
+    run(r#"
+        local geo = require("ttymap.geo")
+        assert(geo.wrap_lon(190) == -170 and geo.wrap_lon(-180) == -180 and geo.wrap_lon(45) == 45)
+        local a = { lon = 139.76, lat = 35.68 }
+        for _, b in ipairs({ 0, 45, 135, 270 }) do
+            local p = geo.destination(a, b, 100000)
+            near(geo.distance(a, p) / 1000, 100)
+            near(geo.bearing(a, p), b)
+        end
+        local east = geo.destination({ lon = 179.9, lat = 0 }, 90, 50000)
+        assert(east.lon < -179 and math.abs(east.lat) < 1e-9, east.lon)
+    "#);
+}

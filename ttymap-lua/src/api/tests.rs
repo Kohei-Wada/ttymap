@@ -2,7 +2,7 @@
 //! namespace wiring, and the op-buffer shape each Lua call lowers to.
 
 use super::*;
-use ttymap_engine::map::{Alt, CameraChange, MapAction, View3d};
+use ttymap_engine::map::{Alt, CameraChange, Ended, MapAction, View3d};
 use ttymap_engine::theme::Indexed;
 use ttymap_shared::UserCommand;
 
@@ -308,7 +308,7 @@ fn drain_map_actions(ops: &ttymap_tui::compositor::op::OpsBuffer) -> Vec<MapActi
 
 #[test]
 fn host_map_fly_pushes_one_fly_and_runs_its_callbacks_once() {
-    use ttymap_engine::map::{Ended, FlyTo};
+    use ttymap_engine::map::FlyTo;
     let (lua, handles, ops) = install_for_test();
     lua.load(
         r#"log = {}
@@ -450,6 +450,37 @@ fn host_map_follower_sets_until_it_ends() {
     };
     assert_eq!(id, released);
     assert!(!lua.load("return g:active()").eval::<bool>().unwrap());
+}
+
+#[test]
+fn a_flight_stops_on_its_own_handle_without_on_cancel() {
+    let (lua, handles, ops) = install_for_test();
+    lua.load(
+        r#"cancelled, done = 0, 0
+           a = ttymap.map.fly({ lon = 1 }, { on_cancel = function() cancelled = cancelled + 1 end })
+           b = ttymap.map.fly({ lon = 2 }, { on_done = function() done = done + 1 end })
+           a:stop() a:stop()"#,
+    )
+    .exec()
+    .expect("exec");
+    let actions = drain_map_actions(&ops);
+    let [
+        MapAction::Fly { id: a, .. },
+        MapAction::Fly { id: b, .. },
+        MapAction::Release(released),
+    ] = actions.as_slice()
+    else {
+        panic!("expected two Flys then one Release, got {actions:?}");
+    };
+    assert_eq!(a, released);
+    handles
+        .drivers
+        .ended(&[(*a, Ended::Cancelled), (*b, Ended::Done)]);
+    let got: (bool, bool, u32, u32) = lua
+        .load("return a:active(), b:active(), cancelled, done")
+        .eval()
+        .expect("eval");
+    assert_eq!(got, (false, false, 0, 1));
 }
 
 #[test]

@@ -1,0 +1,436 @@
+---@meta
+-- The `ttymap` global for lua-language-server: what the host gives every
+-- plugin, with the types it takes and returns. ttymap never loads this
+-- file. The libraries under `lua/ttymap/` (geo, fmt, location, …) are
+-- plain Lua and carry their own comments. Prose and examples:
+-- docs/plugin-api.md. A test checks that every name here exists and that
+-- every name ttymap gives is here.
+
+---@alias ttymap.Color string|integer A style keyword ("accent", "muted", …), a `ttymap.opt.colors` name, or an xterm-256 index.
+---@alias ttymap.Anchor "top-left"|"top-right"|"bottom-left"|"bottom-right"|"bottom"
+
+---@class ttymap.Camera
+---@field lon number
+---@field lat number
+---@field zoom number
+---@field heading number Degrees clockwise from north the top of the map faces, `0..360`.
+---@field pitch number Degrees tilted away from straight down; `0` on the flat map.
+---@field mode "2d"|"3d"
+
+---@class ttymap.CameraChange
+---@field lon? number
+---@field lat? number
+---@field zoom? number
+---@field heading? number
+---@field pitch? number
+---@field mode? "2d"|"3d"
+---@field alt? number|false Metres above the ground at the point the camera circles; `false` goes back to the ground.
+---@field sea? boolean `alt` is above the sea.
+---@field distance? number Metres from the camera to the point it circles.
+
+---@class ttymap.Handle
+local Handle = {}
+--- Drop the registration. Idempotent.
+function Handle:remove() end
+
+---@class ttymap.Window
+local Window = {}
+--- Close the window. Idempotent.
+function Window:close() end
+--- Bring hidden windows back with this one focused; false when they were not hidden.
+---@return boolean
+function Window:show() end
+
+---@class ttymap.Job
+local Job = {}
+--- `nil, nil` while in flight, then once `body, nil` or `nil, err`; a stale cached copy adds `{ stale = true, age, err }`.
+---@return any body
+---@return string? err
+---@return { stale: boolean, age: number, err: string }? stale
+function Job:try_take() end
+--- Discard the request.
+function Job:cancel() end
+
+---@class ttymap.ProcessJob
+local ProcessJob = {}
+--- `nil, nil` while running, then once `{ code, stdout, stderr }` or `nil, err`.
+---@return { code: integer, stdout: string, stderr: string }?
+---@return string? err
+function ProcessJob:try_take() end
+--- Stop the program and discard its outcome.
+function ProcessJob:cancel() end
+
+---@class ttymap.Store
+local Store = {}
+---@param key string
+---@param default? any
+---@return any
+function Store:get(key, default) end
+---@param key string
+---@param value any
+function Store:set(key, value) end
+---@param key string
+function Store:delete(key) end
+
+---@class ttymap.Flight
+local Flight = {}
+--- Stop where the camera is; `on_cancel` does not run.
+function Flight:stop() end
+--- False once it arrived, was stopped or was cancelled.
+---@return boolean
+function Flight:active() end
+
+---@class ttymap.Follower
+local Follower = {}
+--- Move the camera at once and hold the axes given; nothing once the follower ended.
+---@param change ttymap.CameraChange
+function Follower:set(change) end
+--- Hand the camera back; `on_cancel` does not run.
+function Follower:stop() end
+--- False once stopped or cancelled.
+---@return boolean
+function Follower:active() end
+
+---@class ttymap.Mark
+---@field lon number
+---@field lat number
+---@field glyph? string
+---@field label? string
+---@field color? ttymap.Color
+---@field alt? number Metres above the ground.
+
+---@class ttymap.Marks
+local Marks = {}
+--- Replace the whole set.
+---@param marks ttymap.Mark[]
+function Marks:set(marks) end
+function Marks:remove() end
+
+---@class ttymap.Pose
+---@field lon? number
+---@field lat? number
+---@field alt? number
+---@field sea? boolean
+---@field heading? number
+---@field pitch? number Nose up, degrees.
+---@field roll? number Right wing down, degrees.
+
+---@class ttymap.Model
+local Model = {}
+---@param pose ttymap.Pose
+function Model:set(pose) end
+function Model:remove() end
+
+---@class ttymap.Tle
+
+---@class ttymap.Key
+---@field name? string The key in the notation of `ttymap.keymap.set` ("x", "C-n", "Down", "F5"); nil for other keys and with Alt.
+---@field code string
+---@field char? string
+---@field ctrl boolean
+---@field shift boolean
+---@field alt boolean
+
+---@class ttymap.Eye
+---@field lon number
+---@field lat number
+---@field alt number Metres above sea level.
+---@field fov number Degrees the map area spans across.
+---@field row number How far down the map the point the camera circles lies, 0 top to 1 bottom.
+---@field min_look_down number The least angle, in degrees, the 3D camera looks down.
+
+---@class ttymap.Label
+---@field text string
+---@field lon number
+---@field lat number
+---@field col integer
+---@field row integer
+
+--- The frame on screen, handed to `ttymap.on_tick` callbacks.
+---@class ttymap.Frame
+local Frame = {}
+---@param lon number
+---@param lat number
+---@param glyph string
+---@param color? ttymap.Color
+---@param opts? { alt?: number }
+function Frame:point(lon, lat, glyph, color, opts) end
+---@param lon number
+---@param lat number
+---@param text string
+---@param color? ttymap.Color
+---@param opts? { alt?: number }
+function Frame:label(lon, lat, text, color, opts) end
+---@param coords number[][] `{ lon, lat [, alt] }` each.
+---@param color? ttymap.Color
+---@param opts? { alt?: number }
+function Frame:polyline(coords, color, opts) end
+--- A great-circle line between two points `{ lon, lat [, alt] }`.
+---@param a number[]
+---@param b number[]
+---@param color? ttymap.Color
+---@param opts? { alt?: number }
+function Frame:arc(a, b, color, opts) end
+---@param anchor ttymap.Anchor
+---@param rows_in integer
+---@param text string
+---@param color? ttymap.Color
+---@param opts? { front?: boolean, width?: integer }
+function Frame:text_anchored(anchor, rows_in, text, color, opts) end
+---@param col integer
+---@param row integer
+---@param text string
+---@param color? ttymap.Color
+---@param opts? { reverse?: boolean }
+function Frame:text_at(col, row, text, color, opts) end
+---@param anchor ttymap.Anchor
+---@param rows_in integer
+---@return integer
+function Frame:anchored_width(anchor, rows_in) end
+---@param anchor ttymap.Anchor
+---@return integer
+function Frame:anchored_rows(anchor) end
+--- The camera this frame was drawn from.
+---@return ttymap.Camera
+function Frame:camera() end
+---@return integer
+function Frame:area_width() end
+---@return integer
+function Frame:area_height() end
+---@return number
+function Frame:meters_per_cell() end
+---@return boolean
+function Frame:show_ui() end
+--- Credit for data drawn besides the map tiles, or nil.
+---@return string?
+function Frame:credits() end
+---@return number? lon
+---@return number? lat
+function Frame:cursor() end
+---@return integer? col
+---@return integer? row
+function Frame:cursor_cell() end
+---@param lon number
+---@param lat number
+---@param opts? { alt?: number, occlude?: boolean }
+---@return integer? col
+---@return integer? row
+function Frame:project(lon, lat, opts) end
+---@param col integer
+---@param row integer
+---@return number? lon
+---@return number? lat
+function Frame:unproject(col, row) end
+---@param lon number
+---@param lat number
+---@return number? metres
+function Frame:elevation(lon, lat) end
+---@return ttymap.Eye?
+function Frame:eye() end
+---@return ttymap.Label[]
+function Frame:labels() end
+
+---@class ttymap.WindowSpec
+---@field name string
+---@field place? "left"|"right"|"center"
+---@field render? fun(width: integer): table
+---@field items? fun(width: integer, first?: integer, n?: integer): table
+---@field count? fun(): integer
+---@field selected? fun(): integer, integer?
+---@field handle_key? fun(key: ttymap.Key): table?
+---@field keys? { key: string, label: string }[]
+
+---@class ttymap.PaletteSpec
+---@field prompt? string
+---@field submit_mode? "on_each_key"|"on_enter"|{ kind: "debounced", ms: integer }
+---@field filter? fun(query: string)
+---@field items? fun(): table
+---@field execute? fun(index: integer): table?
+---@field cancel? fun(): table?
+---@field is_loading? fun(): boolean
+---@field select? fun(index: integer?)
+
+ttymap = {}
+
+---@type string
+ttymap.version = ""
+--- The per-user data directory, or nil.
+---@type string?
+ttymap.data_dir = nil
+--- The per-user runtime layer, or nil.
+---@type string?
+ttymap.config_dir = nil
+--- The runtime layers, highest priority first.
+---@type string[]
+ttymap.runtime_path = {}
+--- Settings `init.lua` sets (docs/configuration.md).
+---@type table
+ttymap.opt = {}
+
+--- Show a notification.
+---@param message string
+---@param opts? { level?: "info"|"warn"|"error" }
+function ttymap.notify(message, opts) end
+
+--- A monotonic clock in seconds.
+---@return number
+function ttymap.now() end
+
+--- Call `fn(frame, dt)` once per frame.
+---@param fn fun(frame: ttymap.Frame, dt: number)
+---@param opts? { before_map?: boolean }
+---@return ttymap.Handle
+function ttymap.on_tick(fn, opts) end
+
+---@param name "notify"
+---@param fn fun(payload: table)
+---@return ttymap.Handle
+function ttymap.on_event(name, fn) end
+
+---@param spec { label: string, invoke: fun(), id?: string, key?: string|string[] }
+---@return ttymap.Handle
+function ttymap.register_palette_command(spec) end
+
+---@param spec { id: string, key: string|string[], invoke: fun(), label?: string }
+---@return ttymap.Handle
+function ttymap.register_keybind(spec) end
+
+ttymap.http = {}
+---@param url string
+---@param opts? { method?: string, headers?: table<string, string>, form?: table<string, string>, json?: boolean }
+---@return ttymap.Job
+function ttymap.http.fetch(url, opts) end
+---@param url string
+---@param ttl_secs number
+---@return ttymap.Job
+function ttymap.http.fetch_cached(url, ttl_secs) end
+---@param s string
+---@return string
+function ttymap.http.url_encode(s) end
+
+ttymap.json = {}
+---@param s string
+---@return any value
+---@return string? err
+function ttymap.json.parse(s) end
+---@param value any
+---@return string
+function ttymap.json.stringify(value) end
+
+ttymap.map = {}
+--- The latest camera.
+---@return ttymap.Camera
+function ttymap.map.camera() end
+---@param change ttymap.CameraChange
+function ttymap.map.set_camera(change) end
+---@param target ttymap.CameraChange|{ turn?: number }
+---@param opts? { duration?: number, on_done?: fun(), on_cancel?: fun() }
+---@return ttymap.Flight
+function ttymap.map.fly(target, opts) end
+---@param opts? { on_cancel?: fun(), release?: ttymap.CameraChange }
+---@return ttymap.Follower
+function ttymap.map.follow(opts) end
+---@param model { segments: number[][], scale?: number, color?: ttymap.Color } | ttymap.Pose
+---@return ttymap.Model
+function ttymap.map.add_model(model) end
+---@param marks ttymap.Mark[]
+---@return ttymap.Marks
+function ttymap.map.add_marks(marks) end
+---@param visible boolean
+function ttymap.map.set_labels_visible(visible) end
+---@param layer string
+---@param visible boolean
+function ttymap.map.set_layer_visible(layer, visible) end
+
+ttymap.process = {}
+---@param argv string[]
+---@param opts? { cwd?: string, env?: table<string, string|false> }
+---@return ttymap.ProcessJob
+function ttymap.process.spawn(argv, opts) end
+
+ttymap.sgp4 = {}
+---@param text string
+---@return ttymap.Tle?
+---@return string? err
+function ttymap.sgp4.parse_tle(text) end
+---@param text string
+---@return ttymap.Tle[]
+---@return string? err
+function ttymap.sgp4.parse_tles(text) end
+---@param tle ttymap.Tle
+---@param t? number Unix seconds; now when nil.
+---@return { lon: number, lat: number, alt: number, speed: number }?
+function ttymap.sgp4.propagate(tle, t) end
+---@param tles ttymap.Tle[]
+---@param t? number
+---@return ({ lon: number, lat: number, alt: number, speed: number }|false)[]
+function ttymap.sgp4.propagate_batch(tles, t) end
+
+ttymap.tile = {}
+---@return string?
+function ttymap.tile.attribution() end
+
+ttymap.keymap = {}
+---@param name string
+---@param keys string|string[]
+function ttymap.keymap.set(name, keys) end
+---@param name string
+function ttymap.keymap.del(name) end
+---@return { id: string, keys: string[], label: string, builtin: boolean }[]
+function ttymap.keymap.list() end
+
+ttymap.log = {}
+---@param message string
+function ttymap.log.info(message) end
+---@param message string
+function ttymap.log.warn(message) end
+---@param message string
+function ttymap.log.error(message) end
+
+ttymap.storage = {}
+---@param namespace string
+---@return ttymap.Store
+function ttymap.storage.open(namespace) end
+
+ttymap.window = {}
+---@param spec ttymap.WindowSpec
+---@return ttymap.Window
+function ttymap.window.open(spec) end
+---@return { name: string, keys: table }
+function ttymap.window.focused() end
+---@param key ttymap.Key
+---@return boolean
+function ttymap.window.up_pressed(key) end
+---@param key ttymap.Key
+---@return boolean
+function ttymap.window.down_pressed(key) end
+---@param key ttymap.Key
+---@return boolean
+function ttymap.window.is_close_key(key) end
+--- Move `index` through `1..n` by `dir` (+1 or -1), wrapping.
+---@param index integer
+---@param n integer
+---@param dir integer
+---@return integer
+function ttymap.window.cycle(index, n, dir) end
+
+ttymap.palette = {}
+---@param spec ttymap.PaletteSpec
+---@return ttymap.Window
+function ttymap.palette.open(spec) end
+
+ttymap.frame = {}
+--- The latest map frame as ANSI text, or nil before one arrived.
+---@return string?
+function ttymap.frame.to_ansi() end
+---@param opts? { plugins?: boolean }
+---@return table
+function ttymap.frame.tick_stats(opts) end
+
+ttymap.ctl = {}
+---@param method string
+---@param spec { doc?: string, params?: table<string, string> }
+---@param fn fun(params: table, reply: fun(result: any, err?: string))
+function ttymap.ctl.handle(method, spec, fn) end
+--- Register the control socket's `camera`, `goto` and `say` methods.
+function ttymap.ctl.setup() end

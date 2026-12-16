@@ -7,6 +7,7 @@
 --       {
 --           "owner/repo",
 --           version = "v1.0.0",      -- tag, branch or commit (default: remote HEAD)
+--           dir = "/home/me/src/repo", -- or load your own copy in place, unfetched
 --           plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
 --           config  = function() end -- optional; runs before the plugins load
 --       },
@@ -230,6 +231,10 @@ local function add(p)
     if p.bundled and #p.plugins == 0 then return end
     p.state, p.plugin_states = "ok", {}
     listed[#listed + 1] = p
+    if p.local_dir then
+        p.lua = p.local_dir .. (p.root and ("/" .. p.root) or "") .. "/lua/"
+        return load_package(p)
+    end
     if p.follows then p.layer, p.lua = find_checkout(p) end
     if p.layer then load_package(p) else manage(p) end
 end
@@ -301,6 +306,7 @@ local function describe(p)
         bundled = p.bundled,
         source = github and github:gsub("%.git$", "") or source,
         version = p.version,
+        dir = p.local_dir,
         commit = p.commit,
         checkout = p.layer ~= nil,
         state = state,
@@ -312,7 +318,7 @@ end
 -- list() -> { packages, problems } as they are now, for display. The
 -- packages are in load order with ttymap's own last:
 --
---   { id, bundled, source, version?, commit?, checkout, state, message?,
+--   { id, bundled, source, version?, dir?, commit?, checkout, state, message?,
 --     plugins = { { name, state }, ... } }
 --
 -- `bundled` marks ttymap's own. A package's state is "waiting", "working",

@@ -26,6 +26,8 @@
 --     stays below (full night) — which is exactly what happens at
 --     each solstice.
 
+local geo = require("ttymap.geo")
+
 local handle = nil
 
 local function solar_declination_rad(yday)
@@ -33,10 +35,10 @@ local function solar_declination_rad(yday)
 end
 
 -- Subsolar longitude in degrees. UTC noon → 0°, each hour westward
--- by 15°. Wraps via `((x + 540) % 360) - 180` to land in [-180, 180).
+-- by 15°, wrapped into [-180, 180).
 local function subsolar_lon_deg(utc_hour)
     local lon = -15 * (utc_hour - 12)
-    return ((lon + 540) % 360) - 180
+    return geo.wrap_lon(lon)
 end
 
 -- Recompute cache (polyline + sun/moon points) at 1Hz only —
