@@ -103,7 +103,8 @@ boundary.
   south of the Tokyo Skytree (634 m) and heading north, the whole tower fits on
   a 200x60 screen.
 - **Labels**: place and station names stand at their projected spot, nearer
-  ones first, never overlapping.
+  ones first, never overlapping each other or a model
+  ([plugin-api.md](plugin-api.md#models)).
 - **Plugins**: per-frame `frame:point`, `label`, `polyline` and `arc` draw
   through the 3D camera with no change to the plugin: on the ground (the
   terrain when it is drawn), or `alt` meters above it when the call passes

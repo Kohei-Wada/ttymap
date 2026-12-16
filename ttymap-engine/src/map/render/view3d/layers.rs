@@ -67,6 +67,8 @@ pub(super) struct Layers {
     steep: Vec<bool>,
     /// Whether the terrain is outlined there, while `silhouettes` works.
     edge: Vec<bool>,
+    /// Canvas dots a model shows on.
+    models: Vec<usize>,
 }
 
 /// A line on screen, its color, and the fog past which it is left out.
@@ -185,6 +187,7 @@ impl Layers {
         self.steep.clear();
         self.steep.resize(n, false);
         self.edge.resize(n, false);
+        self.models.clear();
     }
 
     /// The canvas rows this strip holds.
@@ -675,15 +678,23 @@ impl Layers {
     /// A model's line, hidden behind nearer terrain and faces.
     pub(super) fn model_line(&mut self, a: Dot, b: Dot, color: Color) {
         let mut over = std::mem::take(&mut self.over);
+        let mut models = std::mem::take(&mut self.models);
         let w = self.w;
         self.walk((a.0, a.1), (b.0, b.1), |i, t| {
             let near = dot_depth(w, a, b, i, t);
-            let i = i - self.base;
-            if near >= self.ground[i].max(self.near[i]) * (1.0 - SLACK) {
-                over[i] = color;
+            let k = i - self.base;
+            if near >= self.ground[k].max(self.near[k]) * (1.0 - SLACK) {
+                over[k] = color;
+                models.push(i);
             }
         });
         self.over = over;
+        self.models = models;
+    }
+
+    /// Canvas dots a model shows on, in front of what is behind it.
+    pub(super) fn model_dots(&self) -> &[usize] {
+        &self.models
     }
 
     /// What the buffers drew, for `pack` to turn into cells: the strip's
@@ -1107,6 +1118,16 @@ mod tests {
                 .all(|c| c.ch != '▄' && c.fg == Indexed(14))
         );
         assert!(row(&model, 1).iter().all(|c| c.bg == Indexed(24)));
+    }
+
+    #[test]
+    fn a_model_behind_a_nearer_face_shows_on_no_dots() {
+        let mut l = layers(40, 20);
+        l.fill(&rect(0.0, 0.0, 20.0, 20.0), flat(1.0), Indexed(250), 8, 7);
+        l.model_line((5.0, 10.5, 0.5), (35.0, 10.5, 0.5), Indexed(14));
+        let shown: Vec<_> = l.model_dots().iter().map(|i| i % 40).collect();
+        assert!(shown.iter().all(|&x| x >= 20), "{shown:?}");
+        assert!(shown.contains(&30));
     }
 
     #[test]

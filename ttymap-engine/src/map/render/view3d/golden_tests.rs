@@ -357,6 +357,45 @@ fn a_frame_drawn_on_more_threads_is_the_same() {
     }
 }
 
+#[test]
+fn no_label_is_placed_on_or_beside_a_model() {
+    let objects = models();
+    let draw = |objects: &Objects| {
+        let mut r = View3dRenderer::with_threads(2);
+        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+        let view = (15.5, 0.0, 35.0);
+        frame_by(
+            &mut r,
+            &SHINJUKU,
+            view,
+            styler,
+            None,
+            &Overlays::default(),
+            objects,
+            None,
+        )
+    };
+    let (alone, with) = (draw(&Objects::default()), draw(&objects));
+    let cols = usize::from(with.cols);
+    let model: Vec<_> = colored(&with, Indexed(202))
+        .into_iter()
+        .map(|i| (i / cols, i % cols))
+        .collect();
+    assert!(!model.is_empty());
+    for l in &with.labels {
+        let (row, col) = (usize::from(l.row), usize::from(l.col));
+        let end = col + l.text.chars().count() * 2;
+        assert!(
+            !model
+                .iter()
+                .any(|&(r, c)| r.abs_diff(row) <= 1 && c + 3 >= col && c < end + 3),
+            "{} at {col},{row}",
+            l.text
+        );
+    }
+    assert!(with.labels.len() < alone.labels.len());
+}
+
 /// Cells drawn in `color`, by index.
 fn colored(frame: &MapFrame, color: Color) -> Vec<usize> {
     let cells = frame.cells.iter().enumerate();
