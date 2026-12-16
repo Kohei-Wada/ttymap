@@ -117,7 +117,7 @@ Plugin keys are rebound the same way, by the plugin's key id:
 | `bookmark` | `m` | Toggle bookmarks |
 | `center` | `c` | Toggle center marker |
 | `wiki` | `i` | Toggle wiki |
-| `tps` | `f` | Toggle flight (while flying, the map's own keys fly the plane: see [plugins.md](plugins.md#flight-tps)) |
+| `tps` | `f` | Fly the default aircraft, or stop (while flying, the map's own keys fly it: see [plugins.md](plugins.md#flight-tps)) |
 
 Keys are written as one character (`"x"`, `"?"`), `"C-x"` (Ctrl), `"Left"`, `"Right"`, `"Up"`,
 `"Down"`, `"Enter"`, `"Esc"`, `"Tab"` or `"Backspace"`; anything else is

@@ -1,28 +1,19 @@
--- tps.flight — arcade flight: speed, heading and altitude, steered by
--- key presses. No stall, no wind. A turn or climb holds while presses keep
--- coming and the plane levels out on its own once they stop; where the
--- terminal sends key releases, it holds while the key is down and levels
--- out once it is let go.
+-- plugin.tps.plane — how a plane moves, shared by the airliner and the
+-- fighter: arcade flight, always forward, banking to turn. Speed, heading
+-- and altitude, steered by key presses. No stall, no wind. A turn or
+-- climb holds while presses keep coming and the plane levels out on its
+-- own once they stop; where the terminal sends key releases, it holds
+-- while the key is down and levels out once it is let go.
+--
+-- `M.aircraft(spec)` makes an aircraft for the `tps` plugin from a
+-- plane's drawing, camera and `handling`: the most it banks and pitches
+-- and how much a press adds, the degrees a second it turns at full bank,
+-- the seconds its attitude and speed take to follow, the speed it starts
+-- at, its speeds (`speed_step` a press up to `cruise`, `fast_step`
+-- above) and the most metres above the sea it climbs to.
 
 local M = {}
 
-M.MIN_SPEED, M.MAX_SPEED = 40, 1400
--- Throttle steps: SPEED_STEP a press up to CRUISE, FAST_STEP above it.
-M.SPEED_STEP, M.CRUISE, M.FAST_STEP = 10, 250, 50
--- How each plane handles: the most it banks and pitches and how much
--- a press adds, the degrees a second it turns at full bank, the seconds
--- its attitude and speed take to follow, the speed it starts at, and the
--- most metres above the sea it climbs to.
-M.AIRLINER = {
-    max_bank = 45, bank_step = 15, max_pitch = 20, pitch_step = 5,
-    turn_rate = 20, attitude_tau = 0.3, speed_tau = 1.5, start_speed = 80,
-    ceiling = 12000,
-}
-M.FIGHTER = {
-    max_bank = 75, bank_step = 25, max_pitch = 40, pitch_step = 10,
-    turn_rate = 45, attitude_tau = 0.15, speed_tau = 0.5, start_speed = 250,
-    ceiling = 15000,
-}
 -- Lowest height over the ground; below it the plane is pushed up and
 -- pulls up.
 M.CLEARANCE = 15
@@ -38,10 +29,11 @@ local LEVEL_TAU = 1.0
 local MAX_DT = 0.2
 local R = 6378137.0
 
--- A `plane` (M.AIRLINER, M.FIGHTER) at `speed`, its start speed if nil.
+-- A plane with `handling` at `speed`, its start speed if nil.
 function M.new(plane, lon, lat, alt, heading, speed)
     speed = speed or plane.start_speed
     return {
+        moves = M,
         plane = plane,
         lon = lon, lat = lat, alt = alt, heading = heading % 360,
         speed = speed, target_speed = speed,
@@ -73,9 +65,10 @@ function M.press(p, what, sign)
         p.pitch_in = clamp(p.pitch_in + sign * plane.pitch_step, -plane.max_pitch, plane.max_pitch)
         p.pitch_age = 0
     elseif what == "throttle" then
-        local fast = sign > 0 and p.target_speed >= M.CRUISE or sign < 0 and p.target_speed > M.CRUISE
-        local step = fast and M.FAST_STEP or M.SPEED_STEP
-        p.target_speed = clamp(p.target_speed + sign * step, M.MIN_SPEED, M.MAX_SPEED)
+        local cruise = plane.cruise
+        local fast = sign > 0 and p.target_speed >= cruise or sign < 0 and p.target_speed > cruise
+        local step = fast and plane.fast_step or plane.speed_step
+        p.target_speed = clamp(p.target_speed + sign * step, plane.min_speed, plane.max_speed)
     end
 end
 
@@ -146,6 +139,88 @@ function M.step(p, dt, ground)
         return true
     end
     return false
+end
+
+-- Metres over the ground a plane starts at, and the seconds after the
+-- start in which finer terrain, loading in, moves it with the ground it
+-- shows; climbing or descending ends it.
+local START_AGL, SETTLE = 500, 10
+
+local function start(handling, at, old)
+    if old and old.moves == M then
+        M.switch(old, handling)
+        return old
+    end
+    local p = M.new(handling, at.lon, at.lat, at.alt or at.ground + START_AGL, at.heading)
+    p.ground, p.settle = at.ground, at.alt and 0 or SETTLE
+    p.ground_lon, p.ground_lat = at.lon, at.lat
+    return p
+end
+
+local function step(p, dt, ground_at)
+    if p.settle > 0 then
+        -- Read where the last ground was read: a change there is finer terrain, not a slope.
+        local finer = ground_at(p.ground_lon, p.ground_lat)
+        if finer then p.alt = p.alt + finer - p.ground end
+        p.settle = p.settle - dt
+    end
+    p.ground_lon, p.ground_lat = p.lon, p.lat
+    local ground = ground_at(p.lon, p.lat)
+    if ground then p.ground = ground end
+    if M.step(p, dt, p.ground) and not p.warned then
+        p.warned = true
+        return "terrain, pull up"
+    elseif p.alt > p.ground + 3 * M.CLEARANCE then
+        p.warned = false
+    end
+end
+
+local function pose(p)
+    return { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = p.pitch, roll = p.bank }
+end
+
+local function hud(p)
+    return string.format("%3.0f km/h  alt %4.0f m (%4.0f over ground)  hdg %03.0f",
+        p.speed * 3.6, p.alt, p.alt - p.ground, p.heading)
+end
+
+local function steer(what, sign)
+    return function(p)
+        if what == "climb" then p.settle = 0 end
+        M.press(p, what, sign)
+        if ttymap.keymap.releases() then M.hold(p, what, sign, true) end
+    end
+end
+
+local function let_go(what, sign)
+    return function(p) M.hold(p, what, sign, false) end
+end
+
+-- The map's pan keys turn and set the speed; K and J pitch the nose.
+M.KEYS = {
+    { id = "tps_left", label = "Flight: turn left", map = { "pan_left" },
+      press = steer("turn", -1), release = let_go("turn", -1) },
+    { id = "tps_right", label = "Flight: turn right", map = { "pan_right" },
+      press = steer("turn", 1), release = let_go("turn", 1) },
+    { id = "tps_climb", label = "Flight: nose up", key = { "K" },
+      press = steer("climb", 1), release = let_go("climb", 1) },
+    { id = "tps_descend", label = "Flight: nose down", key = { "J" },
+      press = steer("climb", -1), release = let_go("climb", -1) },
+    { id = "tps_faster", label = "Flight: speed up", map = { "pan_up" }, press = steer("throttle", 1) },
+    { id = "tps_slower", label = "Flight: slow down", map = { "pan_down" }, press = steer("throttle", -1) },
+}
+
+-- `spec` with what a plane does filled in: how it starts, its keys, how
+-- it flies, its pose and its HUD line.
+function M.aircraft(spec)
+    local handling = spec.handling
+    spec.start = spec.start or function(at, old) return start(handling, at, old) end
+    spec.keys = spec.keys or M.KEYS
+    spec.step = spec.step or step
+    spec.pose = spec.pose or pose
+    spec.hud = spec.hud or hud
+    spec.hint = spec.hint or "the map's keys fly and look around, K J nose (? lists them), f stop"
+    return spec
 end
 
 return M
