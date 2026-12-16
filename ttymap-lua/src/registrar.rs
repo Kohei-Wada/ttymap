@@ -60,7 +60,16 @@ pub struct LuaRegistry {
     /// The `ttymap.keymap.set/del` table, read on every lookup so a
     /// user's `init.lua` can rebind a plugin that registers later.
     overrides: Rc<RefCell<KeybindingOverrides>>,
+    /// The key being pressed while the compositor handles it.
+    pressing: Option<KeyCode>,
+    /// Keys held on plugin keys with an `on_release`, by key and handle.
+    held: Vec<(KeyCode, u64, ReleaseFn)>,
+    /// Whether the terminal has sent a key release.
+    releases_seen: bool,
 }
+
+/// A plugin key's `on_release`.
+pub type ReleaseFn = Rc<dyn Fn()>;
 
 /// Cheap-clone shared owner of a [`LuaRegistry`]. Cloned into
 /// every consumer that needs to read or mutate the registry.
@@ -169,6 +178,84 @@ impl LuaRegistry {
 
     pub fn key_count(&self) -> usize {
         self.keys.len()
+    }
+
+    /// Whether releases come: the terminal has sent one.
+    pub fn releases_seen(&self) -> bool {
+        self.releases_seen
+    }
+
+    /// The plugin key `handle` was invoked: hold its `release` until the
+    /// key pressed now is let go. Not for an invoke that no key press
+    /// made, nor before the terminal is known to send releases.
+    pub fn hold(&mut self, handle: u64, release: &ReleaseFn) {
+        let Some(key) = self.pressing else { return };
+        if !self.releases_seen
+            || !self.keys.iter().any(|(i, _)| *i == handle)
+            || self.held.iter().any(|(k, h, _)| *k == key && *h == handle)
+        {
+            return;
+        }
+        self.held.push((key, handle, release.clone()));
+    }
+
+    fn take_held(&mut self, mut pick: impl FnMut(&KeyCode, u64) -> bool) -> Vec<ReleaseFn> {
+        let mut out = Vec::new();
+        self.held.retain(|(k, h, f)| {
+            if pick(k, *h) {
+                out.push(f.clone());
+                false
+            } else {
+                true
+            }
+        });
+        out
+    }
+}
+
+/// What the App tells plugin keys of keys going down and up. Each
+/// `on_release` runs once, after the registry borrow is dropped, so it
+/// may register or remove keys.
+pub struct HeldKeys(LuaRegistryHandle);
+
+impl HeldKeys {
+    pub fn new(registry: LuaRegistryHandle) -> Self {
+        Self(registry)
+    }
+
+    /// Run `f`, the compositor handling a press of `key`
+    /// ([`ttymap_tui::input::release::key_id`]).
+    pub fn pressing<T>(&self, key: KeyCode, f: impl FnOnce() -> T) -> T {
+        self.0.borrow_mut().pressing = Some(key);
+        let out = f();
+        self.0.borrow_mut().pressing = None;
+        out
+    }
+
+    pub fn saw_release(&self) {
+        self.0.borrow_mut().releases_seen = true;
+    }
+
+    /// `key` was let go.
+    pub fn release(&self, key: KeyCode) {
+        let fns = self.0.borrow_mut().take_held(|k, _| *k == key);
+        fns.iter().for_each(|f| f());
+    }
+
+    /// Every key was let go, as far as ttymap can tell.
+    pub fn release_all(&self) {
+        let fns = self.0.borrow_mut().take_held(|_, _| true);
+        fns.iter().for_each(|f| f());
+    }
+
+    /// Let go of the keys held on plugin keys removed since.
+    pub fn release_removed(&self) {
+        let fns = {
+            let mut r = self.0.borrow_mut();
+            let live: Vec<u64> = r.keys.iter().map(|(i, _)| *i).collect();
+            r.take_held(|_, h| !live.contains(&h))
+        };
+        fns.iter().for_each(|f| f());
     }
 }
 

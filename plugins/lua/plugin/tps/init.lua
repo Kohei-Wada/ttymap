@@ -238,8 +238,10 @@ local function tick(frame, dt)
     hud(s, frame, p, not s.demo and s.ground or nil)
 end
 
-local function bind(id, key, label, fn)
-    keys[#keys + 1] = ttymap.register_keybind({ id = id, key = key, label = label, invoke = fn })
+local function bind(id, key, label, fn, on_release)
+    keys[#keys + 1] = ttymap.register_keybind({
+        id = id, key = key, label = label, invoke = fn, on_release = on_release,
+    })
 end
 
 -- The keys of these built-in map actions, by action.
@@ -261,25 +263,34 @@ end
 
 local function controls(s)
     local from_map = map_keys()
-    local function take(id, label, actions, fn)
+    local function take(id, label, actions, fn, on_release)
         local list = {}
         for _, action in ipairs(actions) do
             for _, key in ipairs(from_map[action] or {}) do list[#list + 1] = key end
         end
-        if #list > 0 then bind(id, list, label, fn) end
+        if #list > 0 then bind(id, list, label, fn, on_release) end
     end
     local function press(what, sign)
         return function()
             if not s.plane then return end
             if what == "climb" then s.settle = 0 end
             flight.press(s.plane, what, sign)
+            if ttymap.keymap.releases() then flight.hold(s.plane, what, sign, true) end
         end
     end
+    local function let_go(what, sign)
+        return function()
+            if s.plane then flight.hold(s.plane, what, sign, false) end
+        end
+    end
+    local function steer(id, label, actions, what, sign)
+        take(id, label, actions, press(what, sign), let_go(what, sign))
+    end
     if not s.demo then
-        take("tps_left", "Flight: turn left", { "pan_left", "rotate_left" }, press("turn", -1))
-        take("tps_right", "Flight: turn right", { "pan_right", "rotate_right" }, press("turn", 1))
-        take("tps_climb", "Flight: nose up", { "pitch_up" }, press("climb", 1))
-        take("tps_descend", "Flight: nose down", { "pitch_down" }, press("climb", -1))
+        steer("tps_left", "Flight: turn left", { "pan_left", "rotate_left" }, "turn", -1)
+        steer("tps_right", "Flight: turn right", { "pan_right", "rotate_right" }, "turn", 1)
+        steer("tps_climb", "Flight: nose up", { "pitch_up" }, "climb", 1)
+        steer("tps_descend", "Flight: nose down", { "pitch_down" }, "climb", -1)
         take("tps_faster", "Flight: speed up", { "pan_up" }, press("throttle", 1))
         take("tps_slower", "Flight: slow down", { "pan_down" }, press("throttle", -1))
     end

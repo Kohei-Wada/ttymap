@@ -1,5 +1,6 @@
 //! `ttymap.keymap.list()` — every bound key and what it does, read
-//! fresh on each call. `set` / `del` sit beside it in the same table
+//! fresh on each call — and `releases()`, whether the terminal sends key
+//! releases. `set` / `del` sit beside it in the same table
 //! (installed by [`crate::init_lua`] before `init.lua` runs).
 
 use std::sync::Arc;
@@ -23,6 +24,11 @@ pub(super) fn install(
             t
         }
     };
+    let seen = registry.clone();
+    keymap.set(
+        "releases",
+        lua.create_function(move |_, ()| Ok(seen.borrow().releases_seen()))?,
+    )?;
     // `list() -> [{ id, keys = {…}, label, builtin }, …]`: built-in
     // actions first, then plugin keys in registration order. `keys`
     // is empty for an unbound entry.
