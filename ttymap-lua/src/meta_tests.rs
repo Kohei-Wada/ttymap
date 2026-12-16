@@ -47,7 +47,6 @@ fn given() -> BTreeSet<String> {
     names
         .sequence_values::<String>()
         .map(|n| n.expect("name"))
-        .filter(|n| n != "ttymap.api")
         .collect()
 }
 

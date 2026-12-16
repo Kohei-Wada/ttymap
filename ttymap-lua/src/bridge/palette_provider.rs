@@ -50,7 +50,7 @@ impl LuaPaletteProvider {
     /// `ttymap.palette.open(spec)` where the script builds the spec
     /// inline inside an activation callback rather than at top level.
     ///
-    /// Host services (`ttymap.map`, `ttymap.api`, …) are already
+    /// Host services (`ttymap.map`, `ttymap.window`, …) are already
     /// installed on `lua` by the prior [`crate::api::install`]
     /// call that produced the shared Lua state. `ttymap.map.set_camera` inside
     /// this provider's `execute` callback hits the shared Lua state's

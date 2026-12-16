@@ -72,20 +72,6 @@ fn every_namespace_refuses_a_colon_call() {
     }
 }
 
-#[test]
-fn the_old_api_paths_name_the_new_ones() {
-    let (lua, _handles, _ops) = install_for_test();
-    for (old, new) in [
-        ("ttymap.api.window.open({})", "ttymap.window.open"),
-        ("ttymap.api.frame.on_tick(function() end)", "ttymap.on_tick"),
-        ("ttymap.api.frame.to_ansi()", "ttymap.frame.to_ansi"),
-        ("ttymap.api.ctl.handle('x')", "ttymap.ctl.handle"),
-    ] {
-        let err = lua.load(old).exec().unwrap_err().to_string();
-        assert!(err.contains(&format!("is now {new}")), "{old}: {err}");
-    }
-}
-
 fn install_with_dirs(dirs: Option<&ttymap_config::AppDirs>) -> mlua::Lua {
     Vm::install(mlua::Lua::new(), dirs).lua
 }

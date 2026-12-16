@@ -223,14 +223,14 @@ impl<'a> MapApi<'a> {
     /// [`cursor_ll`](Self::cursor_ll) — the cursor is already known to
     /// the API.
     pub fn cursor(&self) -> Option<LonLat> {
-        self.cursor_ll(self.cursor?)
+        self.ground_at(self.cursor_cell()?)
     }
 
-    /// The absolute terminal cell of the mouse cursor, or `None` when it
-    /// is outside the map area or no mouse event has arrived yet.
+    /// The map cell of the mouse cursor, counted from the map area's top
+    /// left, or `None` when it is outside the map area or no mouse event
+    /// has arrived yet.
     pub fn cursor_cell(&self) -> Option<(u16, u16)> {
-        let cursor = self.cursor?;
-        self.local(cursor).map(|_| cursor)
+        self.local(self.cursor?)
     }
 
     /// Width of the visible map area in terminal cells. Useful for
@@ -276,12 +276,9 @@ impl<'a> MapApi<'a> {
     }
 
     /// The place and station names the frame shows, in the order the
-    /// engine placed them, each with its absolute terminal cell.
-    pub fn labels(&self) -> impl Iterator<Item = (&FrameLabel, u16, u16)> {
-        let (x, y) = (self.map_area.x, self.map_area.y);
+    /// engine placed them; each one's `col` / `row` is its map cell.
+    pub fn labels(&self) -> &'a [FrameLabel] {
         self.frame_labels
-            .iter()
-            .map(move |l| (l, l.col.saturating_add(x), l.row.saturating_add(y)))
     }
 
     /// Whether bundled always-on UI chrome should paint this frame.
@@ -409,14 +406,15 @@ impl<'a> MapApi<'a> {
         }
     }
 
-    /// Write `text` from the absolute cell (`col`, `row`) of the map, cut
-    /// at its right edge; nothing outside it. `reversed` swaps the
-    /// colours, as Vim shows a search match.
+    /// Write `text` from the map cell (`col`, `row`), cut at the map's
+    /// right edge; nothing outside it. `reversed` swaps the colours, as
+    /// Vim shows a search match.
     pub fn text_at_cell(&mut self, col: u16, row: u16, text: &str, fg: Color, reversed: bool) {
         let a = self.map_area;
-        if row < a.y || row >= a.bottom() || col < a.x {
+        if row >= a.height || col >= a.width {
             return;
         }
+        let (col, row) = (a.x + col, a.y + row);
         self.marks += 1;
         self.text_at(col, row, text, fg);
         if reversed {
@@ -541,22 +539,21 @@ impl<'a> MapApi<'a> {
         widths[row] = widths[row].max(cols);
     }
 
-    /// The ground at the center of an absolute terminal cell (a mouse
-    /// position, as [`Context::cursor`](ttymap_tui::compositor::Context::cursor)
-    /// surfaces it). `None` when the cell is outside the visible map
-    /// area; in 3D also over the sky and, with terrain off, past where
-    /// the near ground ends. Over the far terrain it answers though
-    /// [`project`](Self::project) does not.
-    pub fn cursor_ll(&self, cell: (u16, u16)) -> Option<LonLat> {
-        let (col, row) = self.local(cell)?;
+    /// The ground at the center of a map cell. `None` when the cell is
+    /// outside the visible map area; in 3D also over the sky and, with
+    /// terrain off, past where the near ground ends. Over the far terrain
+    /// it answers though [`project`](Self::project) does not.
+    pub fn ground_at(&self, (col, row): (u16, u16)) -> Option<LonLat> {
+        if col >= self.map_area.width || row >= self.map_area.height {
+            return None;
+        }
         if let Some(lens) = &self.lens {
             return lens.ground(f32::from(col) * 2.0 + 1.0, f32::from(row) * 4.0 + 2.0);
         }
         self.proj.as_ref()?.cell_to_ll(col, row)
     }
 
-    /// The absolute terminal cell a point `alt` metres above the ground
-    /// draws at, as `point` draws it there, or `None` when it falls
+    /// The map cell a point `alt` metres above the ground draws at, as `point` draws it there, or `None` when it falls
     /// outside the visible map area; in 3D also behind the camera and
     /// past where the near ground ends. The flat map ignores `alt`.
     /// Plugin-facing: lets a plugin hit-test the mouse cursor against
@@ -564,17 +561,14 @@ impl<'a> MapApi<'a> {
     /// With `occlude`, also `None` in 3D where terrain hides the point.
     pub fn project(&self, ll: LonLat, alt: f32, occlude: bool) -> Option<(u16, u16)> {
         let Some(lens) = &self.lens else {
-            return self.cell_for(ll);
+            return self.local(self.cell_for(ll)?);
         };
         if occlude && lens.hidden(ll, alt) {
             return None;
         }
         let (x, y) = lens.screen(ll, alt)?;
         let (col, row) = ((x / 2.0) as u16, (y / 4.0) as u16);
-        if col >= self.map_area.width || row >= self.map_area.height {
-            return None;
-        }
-        Some((self.map_area.x + col, self.map_area.y + row))
+        (col < self.map_area.width && row < self.map_area.height).then_some((col, row))
     }
 
     /// Metres above sea level of the terrain the 3D frame was drawn on
@@ -654,7 +648,7 @@ mod tests {
     use ttymap_tui::theme::UiTheme;
 
     #[test]
-    fn labels_are_at_absolute_cells() {
+    fn labels_are_at_map_cells() {
         let area = Rect::new(3, 2, 20, 6);
         let mut buf = Buffer::empty(Rect::new(0, 0, 23, 8));
         let mut frame = MapFrame::new(Vec::new(), 20, 6);
@@ -674,9 +668,29 @@ mod tests {
         let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let got: Vec<_> = api
             .labels()
-            .map(|(l, c, r)| (l.text.as_str(), c, r))
+            .iter()
+            .map(|l| (l.text.as_str(), l.col, l.row))
             .collect();
-        assert_eq!(got, vec![("新宿", 7, 3)]);
+        assert_eq!(got, vec![("新宿", 4, 1)]);
+    }
+
+    #[test]
+    fn text_at_counts_from_the_map_area() {
+        let area = Rect::new(3, 2, 10, 4);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 13, 6));
+        let frame = MapFrame::new(Vec::new(), 10, 4);
+        let theme = UiTheme::from_palette(&DARK);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        api.text_at_cell(0, 0, "AB", Color::Indexed(9), false);
+        api.text_at_cell(10, 0, "C", Color::Indexed(9), false);
+        drop(api);
+        assert_eq!(buf[(3, 2)].symbol(), "A");
+        assert_eq!(buf[(4, 2)].symbol(), "B");
+        assert!(
+            (0..13).all(|x| buf[(x, 0)].symbol() == " "),
+            "nothing above the map"
+        );
     }
 
     #[test]
@@ -959,9 +973,9 @@ mod tests {
             frame.heading = heading;
             let mut sink = Overlays::default();
             let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-            for col in area.x..area.right() {
-                for row in area.y..area.bottom() {
-                    let ll = api.cursor_ll((col, row)).expect("on the map");
+            for col in 0..area.width {
+                for row in 0..area.height {
+                    let ll = api.ground_at((col, row)).expect("on the map");
                     assert_eq!(
                         api.project(ll, 0.0, false),
                         Some((col, row)),
@@ -976,7 +990,7 @@ mod tests {
             };
             let (col, row) = api.project(ahead, 500.0, false).expect("on screen");
             assert!(
-                (i32::from(col) - 35).abs() <= 1 && row < 13,
+                (i32::from(col) - 30).abs() <= 1 && row < 10,
                 "{heading}: {col},{row}"
             );
         }
@@ -1007,9 +1021,9 @@ mod tests {
             let api = MapApi::new(&mut buf, area, &frame, &theme, Some((3, 2)), &mut sink);
             assert_eq!(api.cursor_cell(), None, "left of the map");
             let mut ground = 0;
-            for col in area.x..area.right() {
-                for row in area.y..area.bottom() {
-                    let Some(ll) = api.cursor_ll((col, row)) else {
+            for col in 0..area.width {
+                for row in 0..area.height {
+                    let Some(ll) = api.ground_at((col, row)) else {
                         continue;
                     };
                     ground += 1;
@@ -1022,10 +1036,10 @@ mod tests {
             }
             assert!(ground > 1000, "{heading}: {ground}");
             if pitch < 20.0 {
-                assert_eq!(api.cursor_ll((area.x + 50, area.y)), None, "sky");
+                assert_eq!(api.ground_at((50, 0)), None, "sky");
             }
             let (col, row) = api.project(frame.center, 0.0, false).expect("center");
-            assert_eq!(col, area.x + 50);
+            assert_eq!(col, 50);
             let (high_col, high_row) = api.project(frame.center, 300.0, false).expect("raised");
             assert_eq!(high_col, col);
             assert!(high_row < row, "{heading}: {high_row} vs {row}");
@@ -1046,7 +1060,7 @@ mod tests {
             let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((10, 2)), &mut sink);
             assert_eq!(api.project(center, 0.0, false), None, "no relief, no lens");
             assert_eq!(api.cursor(), None);
-            assert_eq!(api.cursor_cell(), Some((10, 2)));
+            assert_eq!(api.cursor_cell(), Some((10, 2)), "area at 0, 0");
             api.point(center, 0.0, 'X', Color::Indexed(9));
             api.label(center, 250.0, "AB", Color::Indexed(10));
             let line = vec![center, LonLat { lon: 1.0, lat: 1.0 }];

@@ -8,7 +8,7 @@
 -- `LuaHandle::notify`) publish `Event::Notify { message, level }`
 -- on the bus. `setup()` subscribes via `ttymap.on_event("notify", ...)`,
 -- buffers entries with their post time, and paints bottom-right as one
--- bordered popup per message for `ttl_s` after arrival, also before the
+-- bordered popup per message for `ttl_secs` after arrival, also before the
 -- first map frame. Newest at the bottom; a blank row between popups
 -- separates them visually. At most three show; "+N more" counts the rest.
 --
@@ -44,7 +44,7 @@ local MAX_SHOWN = 3
 -- baked constants.
 --
 -- Options:
---   ttl_s          (number, default 4)  — popup lifetime in wall
+--   ttl_secs       (number, default 4)  — popup lifetime in wall
 --                                          seconds (1 s resolution
 --                                          is fine).
 --   ring_cap       (number, default 32) — max in-flight entries;
@@ -58,10 +58,13 @@ function M.setup(opts)
         ttymap.log.warn("ttymap.notify: setup() called twice; ignoring second call")
         return M
     end
+    opts = opts or {}
+    if opts.ttl_s ~= nil then
+        error("ttymap.toast.setup: ttl_s is now ttl_secs", 2)
+    end
     started = true
 
-    opts = opts or {}
-    local ttl_s = opts.ttl_s or 4
+    local ttl_secs = opts.ttl_secs or 4
     local ring_cap = opts.ring_cap or 32
     local max_text_width = opts.max_text_width or 60
 
@@ -91,7 +94,7 @@ function M.setup(opts)
 
         -- Prune expired entries from the head.
         local now = now_s()
-        while #entries > 0 and now - entries[1].posted_at >= ttl_s do
+        while #entries > 0 and now - entries[1].posted_at >= ttl_secs do
             table.remove(entries, 1)
         end
         if #entries == 0 then return end

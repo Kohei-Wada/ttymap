@@ -66,3 +66,26 @@ fn notification_of_several_lines_stays_on_one_row() {
     assert!(rows[7].contains("│ a b c │"), "{:?}", rows[7]);
     assert!(rows[6].contains(&format!("╭{}╮", "─".repeat(7))));
 }
+
+#[test]
+fn ttl_secs_sets_how_long_a_popup_stays() {
+    let shown = |setup: &str| {
+        notified(setup, &["hello"])
+            .iter()
+            .any(|r| r.contains("hello"))
+    };
+    assert!(shown(NOTIFY));
+    assert!(!shown(r#"require("ttymap.toast").setup({ ttl_secs = 0 })"#));
+}
+
+#[test]
+fn the_old_ttl_s_names_its_new_name() {
+    let vm = Vm::new();
+    let err = vm
+        .lua
+        .load(r#"require("ttymap.toast").setup({ ttl_s = 8 })"#)
+        .exec()
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("ttl_s is now ttl_secs"), "{err}");
+}

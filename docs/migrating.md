@@ -1,7 +1,7 @@
 # Migrating plugins to the 1.0 Lua API
 
 Old lines on the left, new on the right. Most old lines now stop with an
-error that names the new one; the first change does not.
+error that names the new one; the first three changes do not.
 
 ## `alt` on the camera is measured from the ground
 
@@ -15,6 +15,28 @@ where the height is above the sea:
 |---|---|
 | `ttymap.map:set_camera{ alt = plane.alt }` | `ttymap.map.set_camera{ alt = plane.alt, sea = true }` |
 | `follower:set{ alt = 3000 }` (above the sea) | `follower:set{ alt = 3000, sea = true }` |
+
+## Cells count from the map
+
+`project`, `unproject`, `cursor_cell`, `text_at` and the `col` / `row`
+of `labels()` counted cells from the terminal's top left; now they count
+from the map area's, as `area_width`, `area_height` and `text_anchored`
+always did. While the map fills the terminal, as it does today, the
+numbers are the same. **An old line keeps working**; one that adds or
+takes away the map's offset itself is now off by it.
+
+| Before | After |
+|---|---|
+| `frame:text_at(col + x0, row + y0, s)` | `frame:text_at(col, row, s)` |
+
+## F keys have their own code
+
+A window's `handle_key` got `code = "Other"` for F1 to F12; now `code`
+is `"F1"` to `"F12"`. `key.name` was and is `"F5"`.
+
+| Before | After |
+|---|---|
+| `key.code == "Other" and key.name == "F5"` | `key.code == "F5"` |
 
 ## Namespaces take a dot
 
@@ -41,8 +63,7 @@ colon: a job, a store, a handle, a follower, the per-frame `frame`.
 
 ## `ttymap.api` is gone
 
-For one release every name under `ttymap.api` is an error that names
-the new place.
+Every name under `ttymap.api` has moved:
 
 | Before | After |
 |---|---|
@@ -61,7 +82,8 @@ that draws notifications moved to its own name:
 
 | Before | After |
 |---|---|
-| `require("ttymap.notify").setup{ ttl_s = 8 }` | `require("ttymap.toast").setup{ ttl_s = 8 }` |
+| `require("ttymap.notify").setup{ ttl_s = 8 }` | `require("ttymap.toast").setup{ ttl_secs = 8 }` |
+| `require("ttymap.toast").setup{ ttl_s = 8 }` | `require("ttymap.toast").setup{ ttl_secs = 8 }` |
 | `ttymap.notify("hi")` | unchanged |
 
 ## One way to move the camera
