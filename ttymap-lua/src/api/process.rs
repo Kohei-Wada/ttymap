@@ -76,6 +76,7 @@ fn parse_command(argv: &Table, opts: Option<&Table>) -> mlua::Result<Command> {
     let mut command = Command::new(program);
     command.args(args);
 
+    super::args::check_opts(opts, "ttymap.process:spawn", &["cwd", "env"])?;
     let Some(opts) = opts else {
         return Ok(command);
     };

@@ -51,6 +51,9 @@ pub enum Place {
 }
 
 impl Place {
+    /// What [`Self::parse`] reads.
+    pub const NAMES: &'static [&'static str] = &["left", "right", "center"];
+
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "left" => Some(Self::Left),

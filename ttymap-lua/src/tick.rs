@@ -357,7 +357,7 @@ impl TickRegistry {
             let result: mlua::Result<()> = lua.scope(|scope| {
                 let map_table = map::make_map_table(&lua, scope, &cell)?;
                 for &id in &ids {
-                    self.call_subscriber(id, &map_table, &cell, dt);
+                    self.call_subscriber(&lua, id, &map_table, &cell, dt);
                 }
                 Ok(())
             });
@@ -390,7 +390,14 @@ impl TickRegistry {
     /// borrow that drops before the Lua callback runs, so the callback
     /// can call `:remove()` (or `:subscribe()` a new entry) on the
     /// registry without panicking on a re-borrow.
-    fn call_subscriber(&self, id: u64, map: &mlua::Table, api: &RefCell<&mut MapApi<'_>>, dt: f64) {
+    fn call_subscriber(
+        &self,
+        lua: &Lua,
+        id: u64,
+        map: &mlua::Table,
+        api: &RefCell<&mut MapApi<'_>>,
+        dt: f64,
+    ) {
         let (callback, plugin) = {
             let subs = self.subscribers.borrow();
             let Some(s) = subs.iter().find(|s| s.id == id) else {
@@ -412,7 +419,7 @@ impl TickRegistry {
         self.record_subscriber(id, start.elapsed());
         self.plugins.drew(plugin, api.borrow().drawn_since(at));
         if let Err(e) = result {
-            log::warn!("lua: tick subscriber failed: {}", e);
+            crate::fault::report(lua, &callback, "tick subscriber", &e);
         }
     }
 

@@ -54,6 +54,7 @@ use super::card_parse::{
     KeyAction, key_code_to_lua, parse_item_value, parse_keys, parse_line_value,
 };
 use super::handle::{CallOutcome, LuaBridgeHandle};
+use crate::api::args::{check_keys, unknown_value};
 use crate::plugin_stats::Charge;
 use ttymap_tui::compositor::window::{RenderWindow, Window};
 use ttymap_tui::compositor::{Component, Place};
@@ -157,6 +158,7 @@ impl LuaCardComponent {
     /// this component does not drain them (App drains them
     /// centrally per loop iteration).
     pub fn from_spec(lua: Lua, spec: Table, log_tag: &'static str) -> mlua::Result<Self> {
+        check_keys(&spec, "window.open", SPEC_FIELDS)?;
         // Display name: spec's `name` if set, else the log tag.
         // Leak once; bounded by the number of windows opened.
         let display: &'static str = spec
@@ -178,7 +180,7 @@ impl LuaCardComponent {
             Ok(mlua::Value::Function(_))
         );
         let keys = parse_keys(&spec);
-        let place = resolve_place(&lua, &spec, display);
+        let place = resolve_place(&lua, &spec, display)?;
         let handle = LuaBridgeHandle::new(lua, spec, log_tag)?;
         Ok(Self {
             handle,
@@ -574,9 +576,22 @@ impl Component for LuaCardComponent {
 
 // ── Helpers ────────────────────────────────────────────────────────
 
+/// The fields `window.open` reads.
+const SPEC_FIELDS: &[&str] = &[
+    "name",
+    "place",
+    "render",
+    "items",
+    "count",
+    "selected",
+    "handle_key",
+    "keys",
+];
+
 /// `ttymap.opt.windows[name]`, else the spec's `place`, else the
-/// default. An unusable value logs a warning and falls through.
-fn resolve_place(lua: &Lua, spec: &Table, name: &str) -> Place {
+/// default. An unusable value in the config logs a warning and falls
+/// through; one in the spec is an error.
+fn resolve_place(lua: &Lua, spec: &Table, name: &str) -> mlua::Result<Place> {
     let windows = lua
         .globals()
         .get::<Table>("ttymap")
@@ -594,11 +609,28 @@ fn resolve_place(lua: &Lua, spec: &Table, name: &str) -> Place {
             mlua::Value::Nil
         }
     };
-    let requested = spec.get("place").unwrap_or(mlua::Value::Nil);
-    [configured, requested]
-        .iter()
-        .find_map(|value| parse_place(value, name))
-        .unwrap_or_default()
+    let requested = match spec.get::<mlua::Value>("place")? {
+        mlua::Value::Nil => None,
+        mlua::Value::String(s) => match Place::parse(&s.to_string_lossy()) {
+            Some(place) => Some(place),
+            None => {
+                return Err(unknown_value(
+                    "window.open: place",
+                    &s.to_string_lossy(),
+                    Place::NAMES,
+                ));
+            }
+        },
+        other => {
+            return Err(mlua::Error::runtime(format!(
+                "window.open: place must be a string, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    Ok(parse_place(&configured, name)
+        .or(requested)
+        .unwrap_or_default())
 }
 
 fn parse_place(value: &mlua::Value, name: &str) -> Option<Place> {
@@ -816,11 +848,43 @@ mod tests {
     }
 
     #[test]
-    fn unknown_place_in_the_spec_is_left() {
-        for bad in [r#""top""#, "1", "{}", "true"] {
-            let spec = format!(r#"{{ name = "demo", place = {bad} }}"#);
-            assert_eq!(place_of("{}", &spec), Place::Left, "{bad}");
+    fn an_unknown_place_in_the_spec_is_an_error() {
+        for (bad, expected) in [
+            (
+                r#""top""#,
+                r#"window.open: place: unknown "top" (expected "left", "right", "center")"#,
+            ),
+            ("1", "window.open: place must be a string, got integer"),
+            ("{}", "window.open: place must be a string, got table"),
+        ] {
+            let lua = mlua::Lua::new();
+            let spec: Table = lua
+                .load(format!(r#"return {{ name = "demo", place = {bad} }}"#))
+                .eval()
+                .expect("spec");
+            let err = LuaCardComponent::from_spec(lua, spec, "tag")
+                .err()
+                .expect(bad)
+                .to_string();
+            assert!(err.contains(expected), "{bad}: {err}");
         }
+    }
+
+    #[test]
+    fn an_unknown_spec_field_is_an_error() {
+        let lua = mlua::Lua::new();
+        let spec: Table = lua
+            .load(r#"return { name = "demo", title = "Demo" }"#)
+            .eval()
+            .expect("spec");
+        let err = LuaCardComponent::from_spec(lua, spec, "tag")
+            .err()
+            .expect("title")
+            .to_string();
+        assert!(
+            err.contains(r#"window.open: unknown field "title" (name, place"#),
+            "{err}"
+        );
     }
 
     #[test]

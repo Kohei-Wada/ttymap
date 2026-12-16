@@ -16,6 +16,7 @@
 
 pub mod api;
 pub mod bridge;
+pub(crate) mod fault;
 pub mod handle;
 pub mod host;
 pub mod init_lua;

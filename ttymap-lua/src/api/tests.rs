@@ -775,7 +775,6 @@ fn api_card_open_pushes_component_and_returns_handle() {
         r#"
         local h = ttymap.api.window.open({
             name = "demo",
-            layout = { anchor = "left", width = 30 },
             render = function() return { "hello" } end,
         })
         ttymap_test_handle = h
@@ -1322,4 +1321,165 @@ fn tick_stats_lists_plugins() {
         .expect("tick_stats");
     assert_eq!((name.as_str(), frames, tick_calls), ("dot", 3, 3));
     assert!((marks - 2.0 / 3.0).abs() < 1e-9, "{marks}");
+}
+
+fn notifications(ops: &ttymap_tui::compositor::op::OpsBuffer) -> Vec<(String, Level)> {
+    ops.borrow_mut()
+        .drain(..)
+        .filter_map(|op| match op {
+            ttymap_tui::compositor::op::Op::Publish(ttymap_shared::event::Event::Notify {
+                message,
+                level,
+            }) => Some((message, level)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_failing_callback_is_notified_once_with_its_file_and_line() {
+    let (lua, _handles, ticks, bus, registry, ops) = install_with_ticks();
+    lua.load(
+        r#"
+        ttymap.api.frame.on_tick(function(map)
+            map:point(35.6, 139.7, "x")
+        end)
+        ttymap.on_event("notify", function() error("boom") end)
+        ttymap.register_palette_command({ label = "Bad", invoke = function() local t = nil; return t.x end })
+        "#,
+    )
+    .set_name("@plugin/bad.lua")
+    .exec()
+    .expect("load");
+    dispatch_frames(&ticks, 3);
+    for _ in 0..2 {
+        bus.publish(ttymap_shared::event::Event::Notify {
+            message: "hi".into(),
+            level: Level::Info,
+        });
+    }
+    let entries = registry.borrow().palette_entries();
+    let ctx = ttymap_tui::compositor::Context {
+        theme_id: ttymap_tui::theme::ThemeId::Dark,
+        cursor: None,
+    };
+    for _ in 0..2 {
+        (entries[0].1.spawn)(&ctx);
+    }
+    let shown = notifications(&ops);
+    assert_eq!(
+        shown,
+        vec![
+            (
+                "plugin/bad.lua:3: point: lat must be within -90..90, got 139.7 (lon comes first)"
+                    .to_string(),
+                Level::Error
+            ),
+            ("plugin/bad.lua:5: boom".to_string(), Level::Error),
+            (
+                "plugin/bad.lua:6: attempt to index a nil value (local 't')".to_string(),
+                Level::Error
+            ),
+        ]
+    );
+}
+
+#[test]
+fn unknown_fields_and_values_are_errors() {
+    let (lua, _handles, _ticks, _bus, _registry, _ops) = install_with_ticks();
+    for (code, expected) in [
+        (
+            r#"ttymap.register_palette_command({ label = "x", hint = "H", invoke = function() end })"#,
+            r#"ttymap.register_palette_command: unknown field "hint" (label, invoke, id, key)"#,
+        ),
+        (
+            r#"ttymap.register_keybind({ id = "x", key = "H", invoke = function() end, callback = 1 })"#,
+            r#"ttymap.register_keybind: unknown field "callback" (id, key, invoke, label)"#,
+        ),
+        (
+            r#"ttymap.notify("hi", { level = "warning" })"#,
+            r#"ttymap.notify: level: unknown "warning" (expected "info", "warn", "error")"#,
+        ),
+        (
+            r#"ttymap.notify("hi", { lvl = "warn" })"#,
+            r#"ttymap.notify: unknown field "lvl" (level)"#,
+        ),
+        (
+            r#"ttymap.map:fly({ lon = 1 }, { durations = 1 })"#,
+            r#"fly: unknown field "durations" (duration, on_done, on_cancel)"#,
+        ),
+        (
+            r#"ttymap.map:follow({ on_done = function() end })"#,
+            r#"follow: unknown field "on_done" (on_cancel, release)"#,
+        ),
+        (
+            r#"ttymap.map:set_camera({ lat = 200 })"#,
+            "set_camera: lat must be within -90..90, got 200",
+        ),
+        (
+            r#"ttymap.map:jump(35.6, 139.7)"#,
+            "jump: lat must be within -90..90, got 139.7 (lon comes first)",
+        ),
+        (
+            r#"ttymap.map:add_marks({ { lon = 0, lat = 139, glyph = "x" } })"#,
+            "add_marks: mark 1: lat must be within -90..90, got 139",
+        ),
+        (
+            r#"ttymap.map:set_layer_visible("roads", false)"#,
+            r#"set_layer_visible: unknown "roads" (expected "landcover""#,
+        ),
+        (
+            r#"ttymap.api.frame.on_tick(function() end, { before = true })"#,
+            r#"on_tick: unknown field "before" (before_map)"#,
+        ),
+        (
+            r#"ttymap.http:fetch("http://127.0.0.1:1/", { timeout = 5 })"#,
+            r#"ttymap.http:fetch: unknown field "timeout" (method, headers, form, json)"#,
+        ),
+        (
+            r#"ttymap.api.palette.open({ submit_mode = "debounce" })"#,
+            r#"palette.open: submit_mode: unknown "debounce" (expected "on_each_key", "debounced", "on_enter")"#,
+        ),
+        (
+            r#"ttymap.api.palette.open({ submit_mode = { kind = "debounced", wait = 1 } })"#,
+            r#"palette.open: submit_mode: unknown field "wait" (kind, ms)"#,
+        ),
+        (
+            r#"ttymap.api.window.open({ name = "x", title = "X" })"#,
+            r#"window.open: unknown field "title""#,
+        ),
+        (
+            r#"ttymap.api.ctl.handle("x", { doc = "", param = {} }, function() end)"#,
+            r#"ctl.handle("x"): unknown field "param" (doc, params)"#,
+        ),
+    ] {
+        let err = lua.load(code).exec().expect_err(code).to_string();
+        assert!(err.contains(expected), "{code}: {err}");
+    }
+    lua.load(r#"ttymap.map:set_layer_visible("water", false)"#)
+        .exec()
+        .expect("a known layer");
+}
+
+#[test]
+fn json_and_sgp4_parse_say_why_they_fail() {
+    let (lua, _handles, _ops) = install_for_test();
+    let (value, err): (mlua::Value, Option<String>) = lua
+        .load(r#"return ttymap.json:parse("{")"#)
+        .eval()
+        .expect("parse");
+    assert!(value.is_nil());
+    assert!(err.expect("err").starts_with("json: EOF"));
+    let (value, err): (mlua::Value, Option<String>) = lua
+        .load(r#"return ttymap.sgp4:parse_tle("not a tle")"#)
+        .eval()
+        .expect("parse_tle");
+    assert!(value.is_nil());
+    assert_eq!(err.as_deref(), Some("sgp4: a TLE has 2 or 3 lines, got 1"));
+    let (n, err): (usize, Option<String>) = lua
+        .load(r#"local t, err = ttymap.sgp4:parse_tles("x\ny\nz"); return #t, err"#)
+        .eval()
+        .expect("parse_tles");
+    assert_eq!(n, 0);
+    assert!(err.expect("err").starts_with("sgp4: "));
 }

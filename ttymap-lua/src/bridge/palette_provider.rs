@@ -14,6 +14,7 @@ use std::time::Duration;
 use mlua::{Lua, Table};
 
 use super::handle::{CallOutcome, LuaBridgeHandle};
+use crate::api::args::{check_keys, unknown_value};
 use crate::plugin_stats::Charge;
 use ttymap_tui::compositor::Context;
 use ttymap_tui::palette::PaletteAction;
@@ -56,8 +57,11 @@ impl LuaPaletteProvider {
     /// (`Close`, future `Push` / `SwitchProvider`); map intents leave
     /// through the host channel, not the action return value.
     pub fn from_spec(lua: Lua, spec: Table, log_tag: &'static str) -> mlua::Result<Self> {
-        let prompt: String = spec.get("prompt").unwrap_or_else(|_| ":".to_string());
-        let submit_mode = parse_submit_mode(&spec);
+        check_keys(&spec, "palette.open", SPEC_FIELDS)?;
+        let prompt: String = spec
+            .get::<Option<String>>("prompt")?
+            .unwrap_or_else(|| ":".to_string());
+        let submit_mode = parse_submit_mode(&spec)?;
         let handle = LuaBridgeHandle::new(lua, spec, log_tag)?;
 
         Ok(Self {
@@ -94,6 +98,20 @@ impl LuaPaletteProvider {
     }
 }
 
+/// The fields `palette.open` reads.
+const SPEC_FIELDS: &[&str] = &[
+    "prompt",
+    "submit_mode",
+    "filter",
+    "items",
+    "execute",
+    "cancel",
+    "select",
+    "is_loading",
+];
+
+const SUBMIT_MODES: &[&str] = &["on_each_key", "debounced", "on_enter"];
+
 /// Parse `module.submit_mode` — defaults to `OnEachKey` so a plugin
 /// that omits it gets the same shape as the built-in command picker.
 /// Accepted forms:
@@ -103,27 +121,34 @@ impl LuaPaletteProvider {
 /// - `"on_enter"` → OnEnter (filter only fires on Enter+empty)
 /// - `{ kind = "debounced", ms = 400 }` → Debounced(custom)
 /// - `{ kind = "on_enter" }` → OnEnter
-fn parse_submit_mode(module: &Table) -> SubmitMode {
-    let val = module.get::<mlua::Value>("submit_mode").ok();
-    match val {
-        Some(mlua::Value::Nil) | None => SubmitMode::OnEachKey,
-        Some(mlua::Value::String(s)) => match s.to_str().as_deref() {
-            Ok("debounced") => SubmitMode::Debounced(Duration::from_millis(400)),
-            Ok("on_enter") => SubmitMode::OnEnter,
-            _ => SubmitMode::OnEachKey,
-        },
-        Some(mlua::Value::Table(t)) => {
-            let kind: String = t.get("kind").unwrap_or_default();
-            match kind.as_str() {
-                "debounced" => {
-                    let ms: u64 = t.get("ms").unwrap_or(400);
-                    SubmitMode::Debounced(Duration::from_millis(ms))
-                }
-                "on_enter" => SubmitMode::OnEnter,
-                _ => SubmitMode::OnEachKey,
-            }
+///
+/// Anything else is an error.
+fn parse_submit_mode(module: &Table) -> mlua::Result<SubmitMode> {
+    const WHAT: &str = "palette.open: submit_mode";
+    let (kind, ms) = match module.get::<mlua::Value>("submit_mode")? {
+        mlua::Value::Nil => return Ok(SubmitMode::OnEachKey),
+        mlua::Value::String(s) => (s.to_str()?.to_string(), None),
+        mlua::Value::Table(t) => {
+            check_keys(&t, WHAT, &["kind", "ms"])?;
+            (
+                t.get::<Option<String>>("kind")?.unwrap_or_default(),
+                t.get::<Option<u64>>("ms")?,
+            )
         }
-        _ => SubmitMode::OnEachKey,
+        other => {
+            return Err(mlua::Error::runtime(format!(
+                "{WHAT} must be a string or a table, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    match kind.as_str() {
+        "on_each_key" => Ok(SubmitMode::OnEachKey),
+        "debounced" => Ok(SubmitMode::Debounced(Duration::from_millis(
+            ms.unwrap_or(400),
+        ))),
+        "on_enter" => Ok(SubmitMode::OnEnter),
+        other => Err(unknown_value(WHAT, other, SUBMIT_MODES)),
     }
 }
 

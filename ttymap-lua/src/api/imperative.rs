@@ -39,6 +39,7 @@ use mlua::{Function, Lua, Table};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::args::check_opts;
 use crate::bridge::card_component::LuaCardComponent;
 use crate::bridge::ops_close_handle::OpsCloseHandle;
 use crate::bridge::palette_provider::LuaPaletteProvider;
@@ -203,6 +204,7 @@ fn build_frame_table(
     frame_api.set(
         "tick_stats",
         lua.create_function(move |lua, opts: Option<Table>| -> mlua::Result<Table> {
+            check_opts(opts.as_ref(), "tick_stats", &["plugins"])?;
             let stats = ticks_for_stats.stats();
             let out = lua.create_table()?;
             out.set("budget_ms", TICK_BUDGET.as_secs_f64() * 1000.0)?;
@@ -246,6 +248,7 @@ fn build_frame_table(
                   (callback, opts): (mlua::Function, Option<Table>)|
                   -> mlua::Result<crate::bridge::event_handle::EventHandle> {
                 use crate::bridge::event_handle::EventHandle;
+                check_opts(opts.as_ref(), "on_tick", &["before_map"])?;
                 let before_map = match opts {
                     Some(t) => t.get::<Option<bool>>("before_map")?.unwrap_or(false),
                     None => false,

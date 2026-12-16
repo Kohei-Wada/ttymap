@@ -3,8 +3,8 @@
 //! Surface:
 //!
 //! ```text
-//! ttymap.sgp4 :parse_tle(text)            -> handle | nil
-//! ttymap.sgp4 :parse_tles(text)           -> array of handles
+//! ttymap.sgp4 :parse_tle(text)            -> handle | nil, err
+//! ttymap.sgp4 :parse_tles(text)           -> array of handles [, err]
 //! ttymap.sgp4 :propagate(handle [, t])    -> { lon, lat, alt_km, vel_kms } | nil
 //! ttymap.sgp4 :propagate_batch(handles [, t]) -> array (false on per-item fail)
 //! ```
@@ -42,16 +42,12 @@ impl UserData for HostSgp4 {
     fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
         // `ttymap.sgp4:parse_tle(text)` — accepts either 3-line
         // format (object name + 2 element lines, CelesTrak default)
-        // or bare 2-line format. Returns nil on parse failure (a
-        // logged warning, no panic) so a flaky upstream doesn't
-        // crash a plugin.
+        // or bare 2-line format. Returns nil and the reason on parse
+        // failure, so a flaky upstream doesn't crash a plugin.
         methods.add_method("parse_tle", |lua, _this, text: String| {
             match parse_one(&text) {
-                Some(t) => Ok(Some(lua.create_userdata(t)?)),
-                None => {
-                    log::warn!("lua-host: sgp4:parse_tle failed");
-                    Ok(None)
-                }
+                Ok(t) => Ok((Some(lua.create_userdata(t)?), None)),
+                Err(e) => Ok((None, Some(format!("sgp4: {e}")))),
             }
         });
 
@@ -59,13 +55,17 @@ impl UserData for HostSgp4 {
         // returned by CelesTrak group endpoints (`FORMAT=tle`,
         // 3-line). Falls back to `FORMAT=2le` when the input has no
         // name lines. Returns a 1-indexed array of handles; an
-        // empty array means parse failed entirely.
+        // empty array and the reason when the block does not parse.
         methods.add_method("parse_tles", |lua, _this, text: String| {
             let table = lua.create_table()?;
-            for (i, tle) in parse_many(&text).into_iter().enumerate() {
+            let (tles, err) = match parse_many(&text) {
+                Ok(tles) => (tles, None),
+                Err(e) => (Vec::new(), Some(format!("sgp4: {e}"))),
+            };
+            for (i, tle) in tles.into_iter().enumerate() {
                 table.set(i + 1, lua.create_userdata(tle)?)?;
             }
-            Ok(table)
+            Ok((table, err))
         });
 
         // `ttymap.sgp4:propagate(handle [, unix_time])` — propagate
@@ -133,22 +133,24 @@ impl UserData for LuaTle {}
 
 // ── parse helpers ──────────────────────────────────────────────────
 
-fn parse_one(text: &str) -> Option<LuaTle> {
+fn parse_one(text: &str) -> Result<LuaTle, String> {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let elements = match lines.as_slice() {
         [name, l1, l2] => Elements::from_tle(
             Some((*name).trim().to_owned()),
             l1.as_bytes(),
             l2.as_bytes(),
-        )
-        .ok()?,
-        [l1, l2] => Elements::from_tle(None, l1.as_bytes(), l2.as_bytes()).ok()?,
-        _ => return None,
-    };
-    inner_from(elements).map(LuaTle::wrap)
+        ),
+        [l1, l2] => Elements::from_tle(None, l1.as_bytes(), l2.as_bytes()),
+        _ => return Err(format!("a TLE has 2 or 3 lines, got {}", lines.len())),
+    }
+    .map_err(|e| e.to_string())?;
+    inner_from(elements)
+        .map(LuaTle::wrap)
+        .ok_or_else(|| "the elements do not propagate".to_string())
 }
 
-fn parse_many(text: &str) -> Vec<LuaTle> {
+fn parse_many(text: &str) -> Result<Vec<LuaTle>, String> {
     // Trim blank lines so a stray trailing newline doesn't desync the
     // parser's 3-line cadence.
     let cleaned: String = text
@@ -167,17 +169,14 @@ fn parse_many(text: &str) -> Vec<LuaTle> {
         sgp4::parse_3les(&cleaned)
     };
 
-    match elements_vec {
-        Ok(v) => v
-            .into_iter()
-            .filter_map(inner_from)
-            .map(LuaTle::wrap)
-            .collect(),
-        Err(e) => {
-            log::warn!("lua-host: sgp4:parse_tles failed: {e}");
-            Vec::new()
-        }
-    }
+    elements_vec
+        .map(|v| {
+            v.into_iter()
+                .filter_map(inner_from)
+                .map(LuaTle::wrap)
+                .collect()
+        })
+        .map_err(|e| e.to_string())
 }
 
 fn inner_from(elements: Elements) -> Option<TleInner> {
@@ -300,8 +299,8 @@ mod tests {
 
     #[test]
     fn parse_tle_rejects_garbage() {
-        assert!(parse_one("not a tle").is_none());
-        assert!(parse_one("").is_none());
+        assert!(parse_one("not a tle").is_err());
+        assert!(parse_one("").is_err());
     }
 
     #[test]
@@ -349,7 +348,7 @@ mod tests {
         // Two ISS-like blocks back to back. Same TLE twice is fine
         // for the parser's purposes.
         let multi = format!("{}\n{}", ISS_3LE, ISS_3LE);
-        let tles = parse_many(&multi);
+        let tles = parse_many(&multi).expect("parse");
         assert_eq!(tles.len(), 2);
     }
 }

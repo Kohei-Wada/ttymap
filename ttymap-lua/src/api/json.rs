@@ -1,10 +1,11 @@
 //! `ttymap.json` — JSON parsing surface for Lua plugins.
 //!
 //! Two methods on a single userdata:
-//! - `ttymap.json:parse(s) -> value | nil` — JSON text → Lua value.
-//!   Objects become string-keyed tables, arrays become 1-indexed
-//!   tables, `null` becomes `nil`. Parse errors are swallowed
-//!   (warning logged) so a flaky upstream doesn't take a plugin down.
+//! - `ttymap.json:parse(s) -> value | nil, err` — JSON text → Lua
+//!   value. Objects become string-keyed tables, arrays become 1-indexed
+//!   tables, `null` becomes `nil`. Invalid JSON returns `nil` and
+//!   `"json: <why>"` rather than raising, so a flaky upstream doesn't
+//!   take a plugin down.
 //! - `ttymap.json:stringify(value) -> string` — Lua value → JSON
 //!   text. Type-strict: function / userdata / thread are rejected
 //!   with an error so a silent drop can't corrupt persisted state.
@@ -28,11 +29,8 @@ impl UserData for HostJson {
         methods.add_method(
             "parse",
             |lua, _this, source: String| match serde_json::from_str::<serde_json::Value>(&source) {
-                Ok(v) => json_to_lua(lua, &v).map(Some),
-                Err(e) => {
-                    log::warn!("lua-host: json:parse failed: {}", e);
-                    Ok(None)
-                }
+                Ok(v) => Ok((json_to_lua(lua, &v)?, None)),
+                Err(e) => Ok((mlua::Value::Nil, Some(format!("json: {e}")))),
             },
         );
 

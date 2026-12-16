@@ -20,3 +20,12 @@ pub enum Schema {
     /// `place`, …), served by OpenFreeMap.
     OpenMapTiles,
 }
+
+impl Schema {
+    /// Every source layer the schema draws.
+    pub fn layers(self) -> &'static [&'static str] {
+        match self {
+            Self::OpenMapTiles => openmaptiles::draw_order(f64::INFINITY),
+        }
+    }
+}
