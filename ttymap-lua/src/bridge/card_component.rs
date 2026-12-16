@@ -44,10 +44,10 @@
 //! Per audit §13: errors are logged and recovered, never propagated.
 //! A buggy plugin must not take the host down.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use mlua::{Lua, Table};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
+use ttymap_shared::key::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::card_parse::{
@@ -467,7 +467,7 @@ impl LuaCardComponent {
         }
         table.set(
             "name",
-            ttymap_tui::input::keymap::KeyBinding::name_of(event.code, event.modifiers),
+            ttymap_shared::key::KeyBinding::name_of(event.code, event.modifiers),
         )?;
         table.set("ctrl", event.modifiers.contains(KeyModifiers::CONTROL))?;
         table.set("shift", event.modifiers.contains(KeyModifiers::SHIFT))?;

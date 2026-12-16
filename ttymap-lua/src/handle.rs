@@ -224,7 +224,7 @@ impl LuaHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::KeyEvent;
+    use ttymap_shared::key::KeyEvent;
     use ttymap_tui::compositor::{
         Component, Placement,
         window::{RenderWindow, Window},

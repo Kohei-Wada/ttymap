@@ -24,8 +24,8 @@ use crate::plugin_stats::{Charge, Part, PluginStats};
 use crate::registrar::{KeyEntry, LuaRegistryHandle, ReleaseFn};
 use ttymap_shared::UserCommand;
 use ttymap_shared::event::{Event, EventBus, Level};
+use ttymap_shared::key::parse_key_binding;
 use ttymap_tui::compositor::{PaletteEntry, SpawnComponent};
-use ttymap_tui::input::keymap::parse_key_binding;
 
 pub(super) fn install(
     lua: &Lua,

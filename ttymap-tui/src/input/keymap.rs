@@ -14,69 +14,15 @@
 //! [`crate::compositor::window::Window`] queue, applied atomically
 //! after the [`crate::compositor::BaseLayer`] hook returns.)
 //!
-//! Lives in `ttymap-tui` (not `ttymap-shared`) so the crossterm
-//! dependency that backs [`KeyCode`] / [`KeyModifiers`] stays out
-//! of the cross-cutting vocabulary crate. The user-facing
-//! [`KeybindingOverrides`] settings type lives in `ttymap-config`
-//! alongside the rest of the runtime config shape; this module
-//! imports it to fold overrides into a live table.
+//! The key types and the `C-x` notation live in `ttymap_shared::key`;
+//! this module holds only the live table.
 
-use crossterm::event::{KeyCode, KeyModifiers};
+use ttymap_shared::key::{KeyBinding, KeyCode, KeyModifiers, parse_key_binding};
 
 use ttymap_config::KeybindingOverrides;
 use ttymap_shared::UserCommand;
 
 /// A key binding: a key code + optional modifiers.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct KeyBinding {
-    pub code: KeyCode,
-    pub modifiers: KeyModifiers,
-}
-
-impl KeyBinding {
-    /// The notation [`parse_key_binding`] reads (`"h"`, `"Left"`,
-    /// `"C-d"`), for the help, the palette and `ttymap.keymap.list()`.
-    pub fn display(&self) -> String {
-        let key = key_name(self.code).unwrap_or_else(|| "?".to_string());
-        if self.modifiers.contains(KeyModifiers::CONTROL) {
-            format!("C-{}", key)
-        } else {
-            key
-        }
-    }
-
-    /// The notation for a key event, as a window's `handle_key` gets it
-    /// in `key.name`; `None` for a key the notation has no name for, or
-    /// with Alt held.
-    pub fn name_of(code: KeyCode, modifiers: KeyModifiers) -> Option<String> {
-        if modifiers.contains(KeyModifiers::ALT) {
-            return None;
-        }
-        let key = key_name(code)?;
-        Some(if modifiers.contains(KeyModifiers::CONTROL) {
-            format!("C-{key}")
-        } else {
-            key
-        })
-    }
-}
-
-fn key_name(code: KeyCode) -> Option<String> {
-    Some(match code {
-        KeyCode::Char(c) => c.to_string(),
-        KeyCode::Left => "Left".to_string(),
-        KeyCode::Right => "Right".to_string(),
-        KeyCode::Up => "Up".to_string(),
-        KeyCode::Down => "Down".to_string(),
-        KeyCode::Enter => "Enter".to_string(),
-        KeyCode::Esc => "Esc".to_string(),
-        KeyCode::Tab => "Tab".to_string(),
-        KeyCode::Backspace => "Backspace".to_string(),
-        KeyCode::F(n @ 1..=12) => format!("F{n}"),
-        _ => return None,
-    })
-}
-
 pub struct KeyMap {
     pub bindings: Vec<(KeyBinding, UserCommand)>,
 }
@@ -162,46 +108,6 @@ impl Default for KeyMap {
         Self {
             bindings: Vec::new(),
         }
-    }
-}
-
-// ── Key binding parser ────────────────────────────────────────────────────────
-
-/// Parse a key binding string like "h", "Left", "C-d".
-/// Notation: "C-x" for Ctrl+x, "Left"/"Enter"/etc for special keys. No
-/// "S-x": lookups ignore Shift, so a shifted key is its character ("X", "?").
-pub fn parse_key_binding(s: &str) -> Option<KeyBinding> {
-    if let Some(ch) = s.strip_prefix("C-") {
-        let code = parse_key_code(ch)?;
-        Some(KeyBinding {
-            code,
-            modifiers: KeyModifiers::CONTROL,
-        })
-    } else {
-        let code = parse_key_code(s)?;
-        Some(KeyBinding {
-            code,
-            modifiers: KeyModifiers::NONE,
-        })
-    }
-}
-
-fn parse_key_code(s: &str) -> Option<KeyCode> {
-    match s {
-        "Left" => Some(KeyCode::Left),
-        "Right" => Some(KeyCode::Right),
-        "Up" => Some(KeyCode::Up),
-        "Down" => Some(KeyCode::Down),
-        "Enter" => Some(KeyCode::Enter),
-        "Esc" => Some(KeyCode::Esc),
-        "Tab" => Some(KeyCode::Tab),
-        "Backspace" => Some(KeyCode::Backspace),
-        s if s.len() == 1 => Some(KeyCode::Char(s.chars().next().unwrap())),
-        s => s
-            .strip_prefix('F')
-            .and_then(|n| n.parse().ok())
-            .filter(|n| (1..=12).contains(n))
-            .map(KeyCode::F),
     }
 }
 

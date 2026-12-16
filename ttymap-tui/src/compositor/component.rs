@@ -5,7 +5,7 @@
 //! snapshot a component sees during a hook) and [`Placement`] (where
 //! the component is drawn).
 
-use crossterm::event::KeyEvent;
+use ttymap_shared::key::KeyEvent;
 
 use super::window::{self, Window};
 use crate::theme::ThemeId;

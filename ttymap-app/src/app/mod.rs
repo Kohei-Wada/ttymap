@@ -43,8 +43,9 @@ use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event as CrosstermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event as CrosstermEvent, KeyEventKind};
 use log::{debug, info};
+use ttymap_shared::key::{KeyCode, KeyEvent, KeyModifiers};
 
 use ttymap_config::Config;
 pub use ttymap_config::KeybindingOverrides;
@@ -57,7 +58,7 @@ use ttymap_shared::event::{Event, EventBus, Level};
 use ttymap_tui::compositor::op::Op;
 use ttymap_tui::compositor::{BaseLayer, Compositor, Context};
 use ttymap_tui::input::release::{self, KeyRelease};
-use ttymap_tui::input::{KeyMap, MouseAdapter};
+use ttymap_tui::input::{self, KeyMap, MouseAdapter};
 use ttymap_tui::overlay::OverlayThrottle;
 use ttymap_tui::theme::{ThemeId, UiTheme};
 
@@ -430,8 +431,9 @@ impl App {
         event_tx: &std::sync::mpsc::Sender<AppEvent>,
     ) {
         match event {
-            CrosstermEvent::Key(key_event) if key_event.kind == KeyEventKind::Release => {
-                self.keys_down.release(key_event.code, Instant::now());
+            CrosstermEvent::Key(raw) if raw.kind == KeyEventKind::Release => {
+                self.keys_down
+                    .release(input::key_event(&raw).code, Instant::now());
                 self.held.saw_release();
                 self.settle_keys();
             }
@@ -439,7 +441,8 @@ impl App {
                 self.keys_down.clear();
                 self.held.release_all();
             }
-            CrosstermEvent::Key(key_event) => {
+            CrosstermEvent::Key(raw) => {
+                let key_event = input::key_event(&raw);
                 if key_event.modifiers.contains(KeyModifiers::CONTROL)
                     && key_event.code == KeyCode::Char('c')
                 {
@@ -447,7 +450,7 @@ impl App {
                     let _ = event_tx.send(AppEvent::Command(UserCommand::Quit));
                 } else {
                     debug!("key event: {:?}", key_event.code);
-                    self.handle_key_event(key_event);
+                    self.handle_key_event(key_event, raw.kind);
                 }
             }
             CrosstermEvent::Resize(cols, rows) => {
@@ -465,8 +468,8 @@ impl App {
 
     /// Deliver a key event to the compositor and apply any resulting
     /// ops. Called from [`Self::handle_input`] for non-Ctrl-C keys.
-    fn handle_key_event(&mut self, key: KeyEvent) {
-        self.keys_down.press(key.code, key.kind);
+    fn handle_key_event(&mut self, key: KeyEvent, kind: KeyEventKind) {
+        self.keys_down.press(key.code, kind);
         self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
         let id = release::key_id(key.code);

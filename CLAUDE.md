@@ -38,12 +38,17 @@ do not copy it into another file.
 
 ## Rules the code does not show
 
-- `ttymap-engine` does not depend on ratatui, crossterm or mlua.
+- `ttymap-engine` does not depend on ratatui, crossterm or mlua. Which
+  crates may use them is in `deny.toml`; keys past the terminal are
+  `ttymap_shared::key` ([docs/architecture.md](docs/architecture.md#layers)).
 - The parent process owns the only camera (`MapState`); the engine child
   draws the viewport it is sent. `App::dispatch` is the one place state
   changes.
 - The engine's pitch is 90 = straight down. Lua, keys and `snap --3d` use
   0 = straight down and convert at the boundary.
+- Scene code in `render/view3d/` hands what it draws to `record::Out` and
+  never names `Layers`, `Dots`, `MapCell` or `pack`; `view3d/seam_tests.rs`
+  fails if it does (`labels.rs` and `marks.rs` excepted).
 - "Plugin" is a Lua idea only. Rust loads no plugin by name; it reads
   `lua/plugin/<name>` out of chunk names only to charge Lua time to it.
 - A change to the `ttymap` global updates `docs/plugin-api.md` and

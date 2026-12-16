@@ -5,8 +5,8 @@
 //! function: input is a `mlua::Value` / `mlua::Table`, output is a
 //! shaped Rust value, no state held between calls.
 
-use crossterm::event::KeyCode;
 use mlua::Table;
+use ttymap_shared::key::KeyCode;
 
 use ttymap_tui::theme::StyleKind;
 
@@ -164,10 +164,10 @@ impl KeyAction {
     }
 }
 
-/// Translate a crossterm `KeyCode` into the Lua-side `code` string
+/// Translate a `KeyCode` into the Lua-side `code` string
 /// plus, for `Char(c)`, the actual character. Unknown variants
 /// surface as `"Other"` so a Lua handler can at least see the event
-/// arrived without reaching for the full crossterm vocabulary.
+/// arrived without reaching for the full key vocabulary.
 pub(super) fn key_code_to_lua(code: KeyCode) -> (&'static str, Option<char>) {
     match code {
         KeyCode::Char(c) => ("Char", Some(c)),
