@@ -40,11 +40,12 @@ local LOOK_HOLD = 2
 local LOOK_STEP, LOOK_TAP, LOOK_EASE = 5, 0.2, 0.1
 local LOOK = { turn = { rate = 90 }, tilt = { rate = 50 } }
 -- The chase camera looks 80 degrees down at most and LOOK_UP degrees up
--- at the aircraft at most: level, as above it there is nothing to see. Below ORBIT degrees down, which the map's
+-- at the aircraft at most: a little past level, where the sky fills the
+-- view and the horizon stays at its foot. Below ORBIT degrees down, which the map's
 -- camera does not go past, it stands as an eye, EYE_CLEAR m over the
 -- ground at least, and keeps the aircraft on the row where the map's
 -- camera has it, ROW of the way down.
-local LOOK_UP, ORBIT, EYE_CLEAR, ROW = 0, 12, 2, 0.75
+local LOOK_UP, ORBIT, EYE_CLEAR, ROW = 5, 12, 2, 0.75
 local function clamp_tilt(t) return math.max(LOOK_DOWN - 80, math.min(LOOK_DOWN + LOOK_UP, t)) end
 
 local move = plane.move

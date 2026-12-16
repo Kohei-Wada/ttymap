@@ -59,7 +59,7 @@ the flight's own:
 | `h` / `l`, `Left` / `Right` | pan left / right | Turn left / right; each press banks more, up to the plane's most (below) |
 | `K` / `J` | | Nose up / down: climb / descend; each press pitches more, up to the plane's most |
 | `<` / `>` | turn | Look left / right: swing the camera round the plane, the way they turn the map |
-| `(` / `)` | pitch up / down | Look up / down, from 80° down at the plane up to level with it |
+| `(` / `)` | pitch up / down | Look up / down, from 80° down at the plane up to 5° above level |
 | `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 40–1400 m/s (about 5000 km/h): 10 m/s a press up to 250 m/s, 50 m/s a press above |
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the plane's chase distances |
 | `f` | | Stop |
@@ -109,7 +109,7 @@ seconds after the last drag it swings back behind the plane.
 The chase camera stands behind and above the plane, looking 15° down at
 it, and swings behind it half a second after a turn. Looking up past 12°
 down, which the map's own camera does not go past, it stands as an eye
-(`eye = true`), up to level with the plane, never lower than 2 m over
+(`eye = true`), up to 5° above level with the plane, never lower than 2 m over
 the ground. In a steep bank,
 climb or dive it aims lower or higher than the plane, as little as keeps
 the whole plane a few rows inside the map; at the start distance it
