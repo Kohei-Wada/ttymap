@@ -1136,6 +1136,36 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_cell_all_sky_is_an_upper_half_in_two_colors() {
+        let mut l = layers(40, 20);
+        l.sky = 6;
+        l.mark_line((0.0, 1.5), (9.9, 1.5), Indexed(14));
+        let sky = super::super::sky::Paint::with_halves(
+            vec![Indexed(24); 5],
+            vec![[Indexed(23), Indexed(25)]; 5],
+        );
+        let cells = pack::cells(&l.dots(), Indexed(16), Indexed(16), Some(&sky));
+        for c in &row(&cells, 0)[5..] {
+            assert_eq!((c.ch, c.fg, c.bg), ('▀', Indexed(23), Indexed(25)));
+        }
+        for c in &row(&cells, 0)[..5] {
+            assert!(('\u{2801}'..='\u{28ff}').contains(&c.ch), "{c:?}");
+            assert_eq!(
+                (c.fg, c.bg),
+                (Indexed(14), Indexed(24)),
+                "a line on the sky"
+            );
+        }
+        for c in row(&cells, 1) {
+            assert_eq!(
+                (c.ch, c.fg, c.bg),
+                ('▄', Indexed(16), Indexed(24)),
+                "skyline"
+            );
+        }
+    }
+
+    #[test]
     fn a_near_face_hides_a_far_line() {
         let mut l = layers(40, 20);
         l.fill(&rect(8.0, 0.0, 24.0, 20.0), flat(1.0), Indexed(61), 0, 1);

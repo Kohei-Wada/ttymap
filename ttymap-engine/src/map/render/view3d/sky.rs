@@ -173,6 +173,9 @@ pub(super) fn key(
 /// the ground.
 pub(super) struct Paint {
     rows: Vec<Color>,
+    /// With 24-bit colors and blocks, the colors of each row's upper and
+    /// lower half, for a cell all sky.
+    halves: Vec<[Color; 2]>,
     blocks: bool,
 }
 
@@ -200,25 +203,50 @@ impl Paint {
         }
         let span = top.max(LEAST_SPAN);
         let c = colors(palette, el, setting);
-        let rows = (0..cam.h as usize / 4)
+        let at = |y: f32| color(&c, (over(y) / span).clamp(0.0, 1.0));
+        let n = cam.h as usize / 4;
+        let rows = (0..n)
             .map(|r| {
                 if look.truecolor {
-                    color(&c, (over(r as f32 * 4.0 + 2.0) / span).clamp(0.0, 1.0))
+                    at(r as f32 * 4.0 + 2.0)
                 } else {
                     flat(palette, el, setting)
                 }
             })
             .collect();
+        let halves = if look.truecolor && look.blocks {
+            (0..n)
+                .map(|r| [at(r as f32 * 4.0 + 1.0), at(r as f32 * 4.0 + 3.0)])
+                .collect()
+        } else {
+            Vec::new()
+        };
         Some(Paint {
             rows,
+            halves,
             blocks: look.blocks,
         })
+    }
+
+    /// A sky of one color per row of cells, and these halves for a cell
+    /// all sky.
+    #[cfg(test)]
+    pub(super) fn with_halves(rows: Vec<Color>, halves: Vec<[Color; 2]>) -> Self {
+        Paint {
+            rows,
+            halves,
+            blocks: true,
+        }
     }
 
     /// A sky of one color per row of cells.
     #[cfg(test)]
     pub(super) fn with_rows(rows: Vec<Color>, blocks: bool) -> Self {
-        Paint { rows, blocks }
+        Paint {
+            rows,
+            halves: Vec::new(),
+            blocks,
+        }
     }
 
     pub(super) fn blocks(&self) -> bool {
@@ -232,6 +260,12 @@ impl Paint {
             Some(&sky) if open > 0 => sky,
             _ => bg,
         }
+    }
+
+    /// The colors of the upper and lower half of an empty cell all sky
+    /// in row `row`, to draw as `▀`; `None` where the row has one color.
+    pub(super) fn halves(&self, row: usize) -> Option<[Color; 2]> {
+        self.halves.get(row).copied()
     }
 }
 
@@ -360,6 +394,50 @@ mod tests {
             ..look
         };
         assert!(Paint::new(&none, &DARK, &cam(12.0), 0.0, 139.7, 35.7, NOON).is_none());
+    }
+
+    #[test]
+    fn a_row_has_two_halves_only_in_24_bits_with_blocks() {
+        use crate::geo::LonLat;
+        use crate::map::{View3d, Viewport};
+        let vp = Viewport {
+            center: LonLat {
+                lon: 139.7,
+                lat: 35.7,
+            },
+            zoom: 15.0,
+            width: 200,
+            height: 120,
+            heading: 0.0,
+            view3d: None,
+        };
+        let view = View3d {
+            heading: 0.0,
+            pitch: 12.0,
+            alt: None,
+        };
+        let cam = Camera::new(vp.center.lat, vp.zoom, view, 200, 120, 15);
+        let look = SkyLook {
+            when: Sky::Look(SkyTime::Evening),
+            truecolor: true,
+            blocks: true,
+        };
+        let paint = |look: &SkyLook| Paint::new(look, &DARK, &cam, 0.0, 139.7, 35.7, NOON).unwrap();
+        let p = paint(&look);
+        assert_eq!(p.halves.len(), p.rows.len());
+        assert!((0..p.rows.len()).any(|r| p.halves(r).is_some_and(|[up, down]| up != down)));
+        for look in [
+            SkyLook {
+                truecolor: false,
+                ..look
+            },
+            SkyLook {
+                blocks: false,
+                ..look
+            },
+        ] {
+            assert_eq!(paint(&look).halves(0), None, "{look:?}");
+        }
     }
 
     #[test]
