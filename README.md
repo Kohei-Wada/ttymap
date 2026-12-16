@@ -51,7 +51,8 @@ The flat map turned to NW 335° with the satellite tracker:
 ## Install
 
 ```bash
-yay -S ttymap        # Arch Linux (AUR)
+yay -S ttymap                                 # Arch Linux (AUR)
+nix profile install github:Kohei-Wada/ttymap  # Nix
 ```
 
 From source (Rust toolchain; `make install` runs `cargo install` and places the bundled runtime, which plain `cargo install` does not):

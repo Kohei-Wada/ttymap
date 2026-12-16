@@ -65,3 +65,24 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check all
+
+  # Builds flake.nix and starts the result with a clean HOME: the runtime
+  # and ttymap's own plugins must come from the store.
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v32
+      - run: nix build -L
+      - name: Run
+        run: |
+          ttymap=$(readlink -f result)/bin/ttymap
+          "$ttymap" --version
+          export HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d) TERM=xterm-256color
+          export TTYMAP_LISTEN=$XDG_RUNTIME_DIR/ttymap.sock
+          script -qec "$ttymap --listen --listen-lua" /dev/null > /dev/null &
+          for _ in $(seq 30); do [ -S "$TTYMAP_LISTEN" ] && break; sleep 1; done
+          "$ttymap" ctl lua 'return { runtime = ttymap.runtime_path[1], pack = require("ttymap.pack").list().packages }' | tee out.json
+          kill %1
+          jq -e --arg rt "$(readlink -f result)/share/ttymap/runtime" \
+            '.runtime == $rt and .pack[0].checkout and all(.pack[0].plugins[]; .state == "loaded")' out.json

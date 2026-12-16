@@ -12,6 +12,17 @@ yay -S ttymap
 
 Or any other AUR helper / plain `makepkg` against [`aur.archlinux.org/ttymap.git`](https://aur.archlinux.org/packages/ttymap). Installs `/usr/bin/ttymap` + `/usr/share/ttymap/` (bundled runtime).
 
+## Nix
+
+```bash
+nix run github:Kohei-Wada/ttymap                 # try it without installing
+nix profile install github:Kohei-Wada/ttymap     # install
+nix profile upgrade ttymap                       # update
+nix profile remove ttymap                        # remove
+```
+
+The flake builds the latest `main`; releases up to v0.9.0 have no flake. Its package carries the runtime and ttymap's own plugins in the store, so they match the binary and are not fetched with git. It sets `TTYMAP_RUNTIME` to the store copy unless you set it yourself; that layer then ranks above `~/.config/ttymap`.
+
 ## Prebuilt binaries
 
 Each [release](https://github.com/Kohei-Wada/ttymap/releases) ships archives for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (`.tar.gz`) and `x86_64-pc-windows-msvc` (`.zip`), plus a `SHA256SUMS` file. Each archive unpacks to `ttymap-<version>-<target>/` holding the binary, the bundled `runtime/` tree (which the binary needs to start) and this page at `docs/install.md`.
