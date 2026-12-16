@@ -294,6 +294,8 @@ struct Painter<O = Recorder> {
     /// Where the edges of the buildings being drawn go.
     edges: usize,
     clipped: Vec<[f32; 2]>,
+    /// A wall cut at the near plane, on screen.
+    cuts: Vec<(f32, f32, f32)>,
     rings: Vec<Vec<(f32, f32)>>,
     walls: Vec<Vec<Corner>>,
     /// Ground outlines, drawn once every ground face is down.
@@ -317,6 +319,7 @@ impl<O> Painter<O> {
             next_id: self.next_id,
             edges: self.edges,
             clipped: self.clipped,
+            cuts: self.cuts,
             rings: self.rings,
             walls: self.walls,
             shores: self.shores,

@@ -234,6 +234,7 @@ fn host_map_set_camera_takes_the_pivot_height_from_the_ground_or_the_sea_and_dis
             alt: Some(Some(Alt {
                 m: 1200.0,
                 sea: false
+                eye: false,
             })),
             distance: Some(150.0),
             ..CameraChange::default()
@@ -248,6 +249,7 @@ fn host_map_set_camera_takes_the_pivot_height_from_the_ground_or_the_sea_and_dis
             alt: Some(Some(Alt {
                 m: 1200.0,
                 sea: true
+                eye: false,
             })),
             ..CameraChange::default()
         }

@@ -114,6 +114,29 @@ fn frame_by(
     objects: &Objects,
     others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
 ) -> MapFrame {
+    let view = View3d {
+        heading,
+        pitch,
+        alt: None,
+    };
+    frame_view(
+        r, fixture, zoom, view, styler, ground, overlays, objects, others,
+    )
+}
+
+/// [`frame_by`] from any `view`.
+#[allow(clippy::too_many_arguments)]
+fn frame_view(
+    r: &mut View3dRenderer,
+    fixture: &Fixture,
+    zoom: f64,
+    view: View3d,
+    styler: Styler,
+    ground: Option<&dyn Fn(f64, f64) -> f32>,
+    overlays: &Overlays,
+    objects: &Objects,
+    others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
+) -> MapFrame {
     let bytes = std::fs::read(fixture.path).expect("fixture");
     let tile = decode::decode(&bytes);
     let (width, height) = (COLS * 2, ROWS * 4);
@@ -125,11 +148,6 @@ fn frame_by(
         height,
         heading: 0.0,
         view3d: None,
-    };
-    let view = View3d {
-        heading,
-        pitch,
-        alt: None,
     };
     let frame = r.draw(
         &vp,
@@ -1237,6 +1255,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         alt: Some(crate::map::Alt {
             m: 40.0 + f64::from(gap * on_ground.sin_p),
             sea: true,
+            eye: false,
         }),
         ..view
     };
@@ -1306,6 +1325,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
         alt: Some(crate::map::Alt {
             m: 2515.0,
             sea: true,
+            eye: false,
         }),
     };
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
@@ -1346,4 +1366,39 @@ fn a_lit_slope_rising_ahead_of_a_low_camera_is_not_blank() {
 fn a_gentle_lit_slope_stays_blank_close_by() {
     let f = up_a_lit_slope(0.2);
     assert_eq!(drawn(&f, ROWS / 2..ROWS), 0);
+}
+
+/// A frame from an eye `high` metres over the ground at the fixture's
+/// center.
+fn eye(fixture: &Fixture, heading: f64, pitch: f64, high: f64) -> MapFrame {
+    let view = View3d {
+        heading,
+        pitch,
+        alt: Some(crate::map::Alt {
+            m: high,
+            sea: false,
+            eye: true,
+        }),
+    };
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    frame_view(
+        &mut View3dRenderer::new(),
+        fixture,
+        15.5,
+        view,
+        styler,
+        None,
+        &Overlays::default(),
+        &Objects::default(),
+        None,
+    )
+}
+
+#[test]
+fn eye_debug() {
+    for (h, p, high) in [(0.0, 90.0, 2.0), (0.0, 0.0, 2.0), (0.0, -30.0, 2.0)] {
+        let f = eye(&SHINJUKU, h, p, high);
+        let text: String = f.cells.chunks(COLS).map(|r| r.iter().map(|c| c.ch).collect::<String>() + "\n").collect();
+        eprintln!("{h} {p} {high}\n{text}");
+    }
 }

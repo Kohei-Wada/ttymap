@@ -692,6 +692,7 @@ mod tests {
             alt: Some(Some(super::super::camera::Alt {
                 m: 1500.0,
                 sea: true,
+                eye: false,
             })),
             ..CameraChange::default()
         }));

@@ -5,7 +5,7 @@
 use crate::theme::Color;
 use unicode_width::UnicodeWidthChar;
 
-use super::camera::{Anchor, Camera, NEAR, clip};
+use super::camera::{Anchor, Camera, clip};
 use super::layers::Layers;
 use super::lens::Relief;
 use crate::geo::LonLat;
@@ -70,7 +70,7 @@ impl Ground<'_> {
         let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
         // Each bound keeps where `va + (vb - va) * t >= 0`.
         for (va, vb) in [
-            (da - cam.dist * NEAR, db - cam.dist * NEAR),
+            (da - cam.near(), db - cam.near()),
             (cam.dist * cam.near_end - da, cam.dist * cam.near_end - db),
             (da * side - ax, db * side - bx),
             (da * side + ax, db * side + bx),

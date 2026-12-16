@@ -179,6 +179,17 @@ impl Camera {
         self.unturn([0.0, self.dist * self.cos_p])
     }
 
+    /// Screen row where flat ground ends, `near_end` camera distances
+    /// of depth away.
+    pub(super) fn ground_end(&self) -> f32 {
+        if self.cos_p < 1e-4 {
+            return 0.0;
+        }
+        let d = self.dist * self.near_end;
+        let y = (d - self.dist - self.zp * self.sin_p) / self.cos_p;
+        self.screen(0.0, y, 0.0, d).1
+    }
+
     /// Height of the eye over the level the ground is measured from.
     pub(super) fn eye_z(&self) -> f32 {
         self.zp + self.dist * self.sin_p
@@ -526,6 +537,27 @@ pub(super) fn clip_near(
     }
     if let (Some(a), Some(b)) = (prev, first) {
         step(a, b);
+    }
+}
+
+/// A polygon on the turned ground and above it clipped to what lies
+/// ahead of the near plane, on screen with inverse depths.
+pub(super) fn clip_polygon(cam: &Camera, poly: &[[f32; 3]], out: &mut Vec<Dot>) {
+    out.clear();
+    let near = cam.near();
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let (da, db) = (cam.depth(a[1], a[2]), cam.depth(b[1], b[2]));
+        if da >= near {
+            let (x, y) = cam.screen(a[0], a[1], a[2], da);
+            out.push((x, y, 1.0 / da));
+        }
+        if (da < near) != (db < near) {
+            let c = cross_near(a, b, da, db, near);
+            let (x, y) = cam.screen(c[0], c[1], c[2], near);
+            out.push((x, y, 1.0 / near));
+        }
     }
 }
 

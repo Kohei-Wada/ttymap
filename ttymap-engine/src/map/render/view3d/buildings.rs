@@ -2,7 +2,7 @@
 //! thinning out with depth, and past the near tiles the mid band's
 //! tallest, paled by the fog.
 
-use super::camera::{Camera, NEAR_BUILDING, Placement};
+use super::camera::{Camera, Placement, clip, clip_near, clip_polygon};
 use super::fog::Fog;
 use super::layers::Edge;
 use super::look::{CORNER_GAP, Colors, look};
@@ -127,8 +127,10 @@ impl<O: Out> Painter<O> {
         if !place.sees(cam, b.bounds, b.top, end) {
             return;
         }
-        // A top this close would project mirrored or blow up.
-        let near = cam.dist * NEAR_BUILDING;
+        // A top this close would project mirrored or blow up; an eye
+        // cuts the building at the near plane instead.
+        let near = cam.near_building();
+        let mut cut = false;
         let (mut x0, mut x1) = (f32::MAX, f32::MIN);
         let (mut y0, mut y1) = (f32::MAX, f32::MIN);
         let mut rise = 0.0_f32;
@@ -147,6 +149,7 @@ impl<O: Out> Painter<O> {
                 if dt < near {
                     return;
                 }
+                cut |= dt.min(db) < cam.near();
                 let top = cam.screen(x, y, b_top, dt);
                 let base = cam.screen(x, y, b_base, db);
                 x0 = x0.min(top.0).min(base.0);
@@ -163,7 +166,7 @@ impl<O: Out> Painter<O> {
                 });
             }
         }
-        if x1 < 0.0 || y1 < 0.0 || x0 > cam.w || y0 > cam.h {
+        if !cut && (x1 < 0.0 || y1 < 0.0 || x0 > cam.w || y0 > cam.h) {
             return;
         }
 
@@ -196,6 +199,7 @@ impl<O: Out> Painter<O> {
                 let (p, q) = (&corners[i], &corners[(i + 1) % len]);
                 let den = facing(p, q, eye_y);
                 let faces = den < 0.0;
+                let at = |c: &Corner, z: f32| [c.ground[0], c.ground[1], z];
                 if faces {
                     let (nx, ny) = normal(p, q);
                     let k = 1.0 / (cam.f * den);
@@ -207,46 +211,55 @@ impl<O: Out> Painter<O> {
                     let (color, dens) = look.wall(v.light);
                     let quad = &mut self.rings[0];
                     quad.clear();
-                    quad.extend([p.base, q.base, q.top, p.top]);
+                    if cut {
+                        let wall = [at(p, b_base), at(q, b_base), at(q, b_top), at(p, b_top)];
+                        clip_polygon(cam, &wall, &mut self.cuts);
+                        quad.extend(self.cuts.iter().map(|&(x, y, _)| (x, y)));
+                    } else {
+                        quad.extend([p.base, q.base, q.top, p.top]);
+                    }
                     self.rec
                         .fill(&self.rings[..1], Some(plane), color, dens, id);
                 }
                 if let Some(color) = look.edge {
+                    let line = |a: [f32; 3], b: [f32; 3], pa: (f32, f32), pb: (f32, f32), da, db| {
+                        if cut {
+                            clip(cam, a, b)
+                        } else {
+                            Some(((pa.0, pa.1, 1.0 / da), (pb.0, pb.1, 1.0 / db)))
+                        }
+                    };
                     if !v.cut {
-                        self.rec.edge(
-                            self.edges,
-                            Edge {
-                                a: (p.top.0, p.top.1, 1.0 / p.top_depth),
-                                b: (q.top.0, q.top.1, 1.0 / q.top_depth),
-                                color,
-                                id,
-                            },
-                        );
-                        if faces && look.base {
-                            self.rec.edge(
-                                self.edges,
-                                Edge {
-                                    a: (p.base.0, p.base.1, 1.0 / p.base_depth),
-                                    b: (q.base.0, q.base.1, 1.0 / q.base_depth),
-                                    color,
-                                    id,
-                                },
-                            );
+                        let top = (at(p, b_top), at(q, b_top));
+                        if let Some((a, b)) =
+                            line(top.0, top.1, p.top, q.top, p.top_depth, q.top_depth)
+                        {
+                            self.rec.edge(self.edges, Edge { a, b, color, id });
+                        }
+                        let base = (at(p, b_base), at(q, b_base));
+                        if faces
+                            && look.base
+                            && let Some((a, b)) =
+                                line(base.0, base.1, p.base, q.base, p.base_depth, q.base_depth)
+                        {
+                            self.rec.edge(self.edges, Edge { a, b, color, id });
                         }
                     }
                     let silhouette = faces != facing_prev;
                     let apart = (p.top.0 - last_edge).abs() > CORNER_GAP;
-                    if (silhouette || (faces && v.corner && apart)) && look.verticals {
+                    if (silhouette || (faces && v.corner && apart))
+                        && look.verticals
+                        && let Some((a, b)) = line(
+                            at(p, b_top),
+                            at(p, b_base),
+                            p.top,
+                            p.base,
+                            p.top_depth,
+                            p.base_depth,
+                        )
+                    {
                         last_edge = p.top.0;
-                        self.rec.edge(
-                            self.edges,
-                            Edge {
-                                a: (p.top.0, p.top.1, 1.0 / p.top_depth),
-                                b: (p.base.0, p.base.1, 1.0 / p.base_depth),
-                                color,
-                                id,
-                            },
-                        );
+                        self.rec.edge(self.edges, Edge { a, b, color, id });
                     }
                 }
                 facing_prev = faces;
@@ -256,7 +269,17 @@ impl<O: Out> Painter<O> {
         if let Some(plane) = cam.level(b_top) {
             for (ring, corners) in self.rings.iter_mut().zip(&self.walls[..n]) {
                 ring.clear();
-                ring.extend(corners.iter().map(|c| c.top));
+                if cut {
+                    self.clipped.clear();
+                    clip_near(cam, b_top, corners.iter().map(|c| c.ground), &mut self.clipped);
+                    ring.extend(
+                        self.clipped
+                            .iter()
+                            .map(|&[x, y]| cam.screen(x, y, b_top, cam.depth(y, b_top))),
+                    );
+                } else {
+                    ring.extend(corners.iter().map(|c| c.top));
+                }
             }
             let (color, dens) = look.roof;
             self.rec
@@ -385,7 +408,7 @@ mod tests {
             let (r, cam, b) = draw_tower(width, height, 0.5);
             let [_, y] = cam.turn(0.0, -b.bounds.y);
             assert!(
-                cam.depth(y, b.top) < cam.dist * NEAR_BUILDING,
+                cam.depth(y, b.top) < cam.near_building(),
                 "{width}: the top must reach the near plane"
             );
             assert!(r.edges().is_empty(), "{width}: {} edges", r.edges().len());
