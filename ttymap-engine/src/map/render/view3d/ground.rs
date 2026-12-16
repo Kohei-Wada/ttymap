@@ -2,8 +2,8 @@
 //! and past them the far ground and the horizon in the fog.
 
 use super::camera::{Camera, Placement, clip_near};
-use super::layers::STIPPLE;
 use super::look::Colors;
+use super::record::STIPPLE;
 use super::record::{self, Out};
 use super::scene::{Ground, Scene};
 use super::terrain::{self, TileGround};

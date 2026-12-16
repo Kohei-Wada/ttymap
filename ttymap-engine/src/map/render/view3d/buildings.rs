@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use super::camera::{Camera, Placement, clip, clip_near, clip_polygon};
 use super::fog::Fog;
-use super::layers::Edge;
 use super::look::{CORNER_GAP, Colors, look};
+use super::record::Edge;
 use super::record::{self, Out};
 use super::scene::{Bounds, Building, Scene};
 use super::terrain::{self, TileGround};
