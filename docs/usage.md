@@ -54,7 +54,7 @@ Keys from the bundled plugins (see [plugins.md](plugins.md)):
 | `m` | Bookmarks |
 | `c` | Crosshair at the map center |
 | `i` | Wikipedia articles nearby (`wiki` ⬇) |
-| `f` | Fly a plane over the 3D map (`tps` ⬇) with the map keys above: `<` `>` turn, `(` `)` nose up / down, `k` / `j` speed, `a` / `z` camera; see [plugins.md](plugins.md#flight-tps) |
+| `f` | Fly a plane over the 3D map (`tps` ⬇) with the map keys above: `h` `l` turn, `K` `J` nose up / down, `k` / `j` speed, `<` `>` `(` `)` look around, `a` / `z` camera; see [plugins.md](plugins.md#flight-tps) |
 
 ## Headless snapshot
 
