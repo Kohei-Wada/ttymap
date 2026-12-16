@@ -348,10 +348,19 @@ function flight_keys()
     for k in pairs(bound) do if k ~= "f" then n = n + 1 end end
     return n
 end
-require "plugin.tps"
+tps = require "plugin.tps"
 "##;
 
 fn run_plugin(body: &str) {
+    run_plugin_with("{}", body);
+}
+
+/// The plugin started with `opts`.
+fn run_plugin_with(opts: &str, body: &str) {
+    run_unstarted(&format!("tps.setup({opts})\n{body}"));
+}
+
+fn run_unstarted(body: &str) {
     let vm = crate::test_support::Vm::new();
     super::vm::prepend_package_path(&vm.lua, &crate::test_support::fetched_plugins());
     vm.exec(PRELUDE);
@@ -873,7 +882,7 @@ fn looking_level_keeps_the_camera_over_the_ground() {
 }
 
 #[test]
-fn f_flies_the_configured_aircraft_else_the_last_one_flown() {
+fn f_flies_the_last_one_flown_at_first_the_airliner() {
     run_plugin(
         r#"
         press("f"); tick()
@@ -884,10 +893,30 @@ fn f_flies_the_configured_aircraft_else_the_last_one_flown() {
         press("f"); tick()
         assert(cam.distance == 60, "the fighter, flown last")
         press("f")
-        require("tps.config").default = "airliner"
-        press("f"); tick()
-        assert(cam.distance == 120, "the configured one")
+        "#,
+    );
+}
+
+#[test]
+fn f_flies_the_default_aircraft_whichever_flew_last() {
+    run_plugin_with(
+        r#"{ default = "airliner" }"#,
+        r#"
+        choose("Fighter"); tick()
         press("f")
+        press("f"); tick()
+        assert(cam.distance == 120, "the default one")
+        press("f")
+        "#,
+    );
+}
+
+#[test]
+fn a_wrong_option_name_is_an_error_that_lists_the_options() {
+    run_unstarted(
+        r#"
+        local ok, err = pcall(tps.setup, { defualt = "fighter" })
+        assert(not ok and err == "unknown option defualt; the options: aircraft, colors, default", err)
         "#,
     );
 }
@@ -915,13 +944,15 @@ fn the_list_shows_each_aircraft_and_the_demo_and_marks_which_flies() {
 
 #[test]
 fn a_broken_aircraft_module_is_left_out_with_a_warning() {
-    run_plugin(
+    run_plugin_with(
+        r#"{ aircraft = {
+            "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter",
+            "plugin.tps.aircraft.drone", "no_wings", "not_there",
+        } }"#,
         r#"
         local said = {}
         ttymap.notify = function(msg) said[#said + 1] = msg end
         package.preload["no_wings"] = function() return { name = "No wings" } end
-        table.insert(require("tps.config").aircraft, "no_wings")
-        table.insert(require("tps.config").aircraft, "not_there")
         commands["Fly"]()
         assert(#palette.items() == 4)
         assert(said[1]:find("no_wings: its ", 1, true), said[1])
@@ -949,11 +980,11 @@ fn doc_block(marker: &str) -> String {
 #[test]
 fn the_glider_in_the_docs_flies_with_the_settings_there() {
     let glider = doc_block("~/.config/ttymap/lua/glider.lua");
-    let settings = doc_block("require(\"tps.config\")");
-    run_plugin(&format!(
+    let settings = doc_block("tps = {");
+    run_unstarted(&format!(
         r##"
         package.preload["glider"] = load([==[{glider}]==])
-        package.loaded["ttymap.pack"] = {{ setup = function(list) list[1].config() end }}
+        package.loaded["ttymap.pack"] = {{ setup = function(list) tps.setup(list[1].opts.tps) end }}
         load([==[{settings}]==])()
         press("f"); tick()
         assert(cam.distance == 60, "f flies the fighter")

@@ -65,12 +65,55 @@ local function copy_plugins(plugins)
     return out
 end
 
+local function default_of(id)
+    for _, d in ipairs(defaults) do
+        if d.id == id then return d end
+    end
+end
+
+-- With more than one plugin in the repository, `opts` is keyed by
+-- plugin name; with one, it is that plugin's own.
+local function check_opts(opts, names)
+    if opts == nil then return true end
+    if type(opts) ~= "table" then return nil, "opts must be a table" end
+    if #names < 2 then return true end
+    local known = {}
+    for _, name in ipairs(names) do known[name] = true end
+    for name, value in pairs(opts) do
+        if not known[name] then
+            return nil, ("opts: no plugin %s here; the plugins: %s"):format(
+                tostring(name), table.concat(names, ", "))
+        end
+        if type(value) ~= "table" then
+            return nil, "opts." .. name .. " must be a table"
+        end
+    end
+    return true
+end
+
+-- The plugins of the repository as far as ttymap knows: the default
+-- list of a default repository and those the declaration names.
+local function names_of(default, plugins)
+    local seen, names = {}, {}
+    for _, list in ipairs({ default and default.plugins or {}, plugins }) do
+        for _, name in ipairs(list) do
+            if not seen[name] then
+                seen[name] = true
+                names[#names + 1] = name
+            end
+        end
+    end
+    table.sort(names)
+    return names
+end
+
 -- parse(entry) -> package | nil, err
 --
 -- package = { id, name, url, source, version?, root?, local_dir?, plugins,
--- config?, bundled, follows }. `url` is what git gets; `source` is `url` without
--- secrets. `bundled` marks ttymap's own repository, and `follows` that its
--- version is the running ttymap's.
+-- opts?, keyed, config?, bundled, follows }. `url` is what git gets; `source`
+-- is `url` without secrets. `bundled` marks a default repository, `follows`
+-- that its version is the default one, and `keyed` that `opts` is keyed by
+-- plugin name.
 function M.parse(entry)
     if type(entry) == "string" then entry = { entry } end
     if type(entry) ~= "table" then
@@ -113,23 +156,29 @@ function M.parse(entry)
         return nil, "config must be a function"
     end
 
-    local bundled = id == defaults.id
+    local default = default_of(id)
+    local bundled = default ~= nil
     local follows = bundled and version == nil and dir == nil
     if bundled then
-        root = root or defaults.root
-        version = version or (not dir and ("v" .. ttymap.version)) or nil
-        if entry.plugins == nil then plugins = copy_plugins(defaults.plugins) end
+        root = root or default.root
+        version = version or (not dir and (default.version or ("v" .. ttymap.version))) or nil
+        if entry.plugins == nil then plugins = copy_plugins(default.plugins) end
     end
+    local names = names_of(default, plugins)
+    local ok, err = check_opts(entry.opts, names)
+    if not ok then return nil, err end
 
     return {
         id = id,
-        name = bundled and defaults.name or id:match("[^/]+$"),
+        name = default and default.name or id:match("[^/]+$"),
         url = url,
         source = without_secrets(url),
         version = version,
         root = root,
         local_dir = dir and dir:gsub("[/\\]+$", ""),
         plugins = plugins,
+        opts = entry.opts,
+        keyed = #names > 1,
         config = entry.config,
         bundled = bundled,
         follows = follows,

@@ -315,14 +315,23 @@ require("ttymap.pack").setup({
 })
 ```
 
-`plugins = {}` loads none of them and fetches nothing. `version` pins
-them to another tag, branch or commit, recorded in `pack-lock.json` like
-[any other plugin](#plugins-from-git-repositories); without it they follow
-ttymap and stay out of that file.
+A declaration of this repository changes only what it says; the rest
+stays the default. `plugins = {}` loads none of them and fetches nothing.
+`version` pins them to another tag, branch or commit, recorded in
+`pack-lock.json` like [any other plugin](#plugins-from-git-repositories);
+without it they follow ttymap and stay out of that file.
 
-Your `config` function, or plain lines above `setup`, can set their options
-(`require("ttymap.aircraft")`, …). `require "plugin.wiki"` does not work,
-unless you have your own copy of that file: a
+`opts` sets their options, keyed by plugin name, as this repository holds
+several. Without `plugins`, all of them still load:
+
+```lua
+require("ttymap.pack").setup({
+    { "Kohei-Wada/ttymap", opts = { tps = { default = "drone" }, aircraft = { max_count = 50 } } },
+})
+```
+
+The options of each are in [plugins.md](plugins.md). `require "plugin.wiki"`
+in `init.lua` does not work, unless you have your own copy of that file: a
 `~/.config/ttymap/lua/plugin/wiki.lua` replaces the fetched `wiki`.
 
 If `ttymap plugins: checkout failed` comes up on every start, files in the
@@ -345,11 +354,27 @@ require("ttymap.pack").setup({
         "ttymap/ttymap-hello",
         version = "v2.0.0",      -- tag, branch or full commit; default: remote HEAD
         plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
-        config  = function()     -- optional; runs before the plugins load
-            require("hello.config").greeting = "hi"
-        end,
+        opts = { greeting = "hi" }, -- optional; the plugin's options
     },
 })
+```
+
+Each plugin gets its `opts` when it starts, as with lazy.nvim. With more
+than one plugin in the repository, as far as ttymap knows (those you list,
+and the default ones of a [default repository](#choosing-plugins)), `opts`
+is keyed by plugin name, `opts = { wiki = { ... }, quake = { ... } }`, and
+a name that is not one of them is an error that lists them. With one, it
+is that plugin's own. A wrong option name is an error where the plugin
+checks them.
+
+`config = function(opts) ... end` starts the plugins yourself: it runs
+once they are loaded, gets `opts` as you wrote it, and ttymap then calls
+no plugin's `setup`:
+
+```lua
+config = function(opts)
+    require("plugin.hello").setup(opts)
+end
 ```
 
 > ⚠️ **There is no sandbox.** Installing a plugin runs its author's code
