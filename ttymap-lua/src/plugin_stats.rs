@@ -360,10 +360,10 @@ mod tests {
         assert_eq!(
             name(&[
                 "=[C]",
-                "@runtime/lua/ttymap/notify.lua",
+                "@runtime/lua/ttymap/toast.lua",
                 "@runtime/init.lua"
             ]),
-            "ttymap.notify"
+            "ttymap.toast"
         );
         assert_eq!(name(&["@runtime/lua/ttymap/pack/init.lua"]), "ttymap.pack");
         assert_eq!(name(&["=[C]", "@init.lua"]), "init.lua");
