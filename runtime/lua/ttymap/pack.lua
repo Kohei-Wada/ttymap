@@ -174,14 +174,30 @@ local function load_package(p)
     end
 end
 
--- A following package whose update failed runs its old code after all.
-local function load_old_code(p)
-    if p.follows and not p.loaded and runner.head(p.dir) then
+-- A following package that is not fetched yet runs the copy from before.
+local function fall_back(p)
+    if not p.fallback or not runner.head(p.dir) then return end
+    local why = ("using %s until %s can be fetched"):format(p.fallback, p.version)
+    if not p.loaded then
         load_package(p)
+        notify(p.name .. ": " .. why)
     end
+    p.state, p.message = "differs", why
 end
 
-hooks = { load = load_package, failed = load_old_code, notify = notify }
+-- Seconds a following package waits for its fetch before it falls back.
+local GRACE_S = 10
+
+local function fall_back_later(p)
+    local deadline, subscription
+    subscription = ttymap.on_tick(function()
+        deadline = deadline or ttymap.now() + GRACE_S
+        if not p.loaded and ttymap.now() >= deadline then fall_back(p) end
+        if p.loaded then subscription:remove() end
+    end)
+end
+
+hooks = { load = load_package, failed = fall_back, notify = notify }
 
 -- The entries of `list` in order, or nil when it is not a list. A
 -- declaration passed on its own would otherwise lose its `version`.
@@ -239,6 +255,11 @@ local function manage(p)
         p.state = "waiting"
         missing[#missing + 1] = p
         wait_for_first_tick()
+        if head and p.follows then
+            local before = lockfile[p.id]
+            p.fallback = before and before.version or head:sub(1, 12)
+            fall_back_later(p)
+        end
     elseif head then
         if lockfile and not at_lock then
             p.state = "differs"
