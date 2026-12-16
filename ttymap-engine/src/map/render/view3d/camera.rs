@@ -75,6 +75,7 @@ pub(super) fn tile_meters(vp: &Viewport, z: u32) -> f64 {
         / f64::from(geo::tile_grid_size(z))
 }
 
+#[derive(Clone)]
 pub(super) struct Camera {
     pub(super) w: f32,
     pub(super) h: f32,

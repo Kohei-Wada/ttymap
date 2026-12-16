@@ -385,6 +385,8 @@ pub struct View3dRenderer {
     pub(crate) sky: SkyLook,
     /// What the sky of the last frame looked like.
     drawn_sky: Option<[Color; 2]>,
+    #[cfg(test)]
+    drawn: Option<(Camera, Anchor)>,
 }
 
 impl Default for View3dRenderer {
@@ -415,6 +417,8 @@ impl View3dRenderer {
             pivot: 0.0,
             sky: SkyLook::OFF,
             drawn_sky: None,
+            #[cfg(test)]
+            drawn: None,
         }
     }
 
@@ -645,6 +649,10 @@ impl View3dRenderer {
         }
         for mark in objects.marks().chain(&overlays.marks) {
             ground.mark(mark, &mut cells, cols, colors.bg);
+        }
+        #[cfg(test)]
+        {
+            self.drawn = Some((cam.clone(), at));
         }
         MapFrame {
             cells,

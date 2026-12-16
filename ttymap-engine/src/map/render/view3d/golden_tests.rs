@@ -2014,3 +2014,83 @@ fn walls_reach_down_to_the_ground_on_a_slope() {
         assert_eq!(below, None, "tilt {tilt}: the part reaches down");
     }
 }
+
+#[test]
+fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
+    let flat = |_: f64, _: f64| 40.0;
+    let peak = cone(&BARE, 2500.0, 1.5, -1.0);
+    let grounds: [(&str, Option<&dyn Fn(f64, f64) -> f32>); 4] = [
+        ("none", None),
+        ("flat", Some(&flat)),
+        ("peak", Some(&peak)),
+        ("valley", Some(&valley)),
+    ];
+    let alt = |m: f64, sea: bool, eye: bool| Some(crate::map::Alt { m, sea, eye });
+    let views = [
+        (None, 12.0),
+        (None, 70.0),
+        (alt(30.0, false, false), 35.0),
+        (alt(2000.0, false, false), 50.0),
+        (alt(3000.0, true, false), 35.0),
+        (alt(2.0, false, true), 80.0),
+        (alt(300.0, false, true), 30.0),
+        (alt(1500.0, false, true), -20.0),
+        (alt(1200.0, true, true), 60.0),
+    ];
+    let spots: Vec<(LonLat, f32)> = (-6..=6)
+        .flat_map(|i| (-6..=6).map(move |j| (i, j)))
+        .flat_map(|(i, j)| {
+            let at = LonLat {
+                lon: BARE.center.lon + 0.004 * f64::from(i),
+                lat: BARE.center.lat + 0.004 * f64::from(j),
+            };
+            [(at, 0.0), (at, 300.0)]
+        })
+        .collect();
+    let (mut seen, mut climbed) = (0, 0);
+    for (name, ground) in grounds {
+        for (alt, pitch) in views {
+            let view = View3d {
+                heading: 30.0,
+                pitch,
+                alt,
+            };
+            let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+            let mut r = View3dRenderer::new();
+            let f = frame_view(
+                &mut r,
+                &BARE,
+                15.5,
+                view,
+                styler,
+                ground,
+                &Overlays::default(),
+                &Objects::default(),
+                None,
+            );
+            let relief = f.relief.clone().expect("relief");
+            climbed += usize::from(relief.lift > 0.0);
+            let (cam, at) = r.drawn.take().expect("drawn");
+            let drawn = super::marks::Ground {
+                cam: &cam,
+                relief: &relief,
+                at,
+            };
+            let lens = eye_lens(&f);
+            let (mut worst, mut apart) = (0.0_f32, 0);
+            for &(ll, up) in &spots {
+                match (drawn.at(ll, up), lens.screen(ll, up)) {
+                    (Some(a), Some(b)) => {
+                        worst = worst.max((a.0 - b.0).hypot(a.1 - b.1));
+                        seen += 1;
+                    }
+                    (None, None) => {}
+                    _ => apart += 1,
+                }
+            }
+            eprintln!("{name} {alt:?} {pitch}: {worst:.3} dots apart, {apart} on one only");
+            assert!(worst < 0.01 && apart == 0, "{name} {alt:?} {pitch}");
+        }
+    }
+    assert!(seen > 400 && climbed > 0, "{seen} {climbed}");
+}
