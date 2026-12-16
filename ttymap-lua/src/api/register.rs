@@ -21,7 +21,7 @@ use super::args::check_keys;
 use crate::bridge::event_handle::EventHandle;
 use crate::bridge::registrar_handle::{RegistryRemoveHandle, allocate_handle_id};
 use crate::plugin_stats::{Charge, Part, PluginStats};
-use crate::registrar::{KeyEntry, LuaRegistryHandle};
+use crate::registrar::{KeyEntry, LuaRegistryHandle, ReleaseFn};
 use ttymap_shared::UserCommand;
 use ttymap_shared::event::{Event, EventBus, Level};
 use ttymap_tui::compositor::{PaletteEntry, SpawnComponent};
@@ -40,28 +40,36 @@ pub(super) fn install(
     Ok(())
 }
 
-/// Build a [`SpawnComponent`] that re-fetches `key` from the Lua
-/// registry on each activation and calls it. Errors are logged +
-/// swallowed so a buggy callback doesn't take the host down; `tag`
-/// names the registration kind in the log line.
+/// A closure that re-fetches `key` from the Lua registry and calls it.
+/// Errors are logged + swallowed so a buggy callback doesn't take the
+/// host down; `tag` names the registration kind in the log line.
+fn lua_callback(lua: &Lua, key: mlua::RegistryKey, tag: &'static str, charge: Charge) -> ReleaseFn {
+    let lua = lua.clone();
+    Rc::new(move || {
+        let f: mlua::Function = match lua.registry_value(&key) {
+            Ok(f) => f,
+            Err(e) => {
+                log::warn!("lua: {} callback registry lookup failed: {}", tag, e);
+                return;
+            }
+        };
+        if let Err(e) = charge.run(|| f.call::<mlua::Value>(())) {
+            crate::fault::report(&lua, &f, &format!("{tag} callback"), &e);
+        }
+    })
+}
+
+/// Build a [`SpawnComponent`] that calls the Lua function at `key` on
+/// each activation and opens nothing.
 fn lua_callback_factory(
     lua: &Lua,
     key: mlua::RegistryKey,
     tag: &'static str,
     charge: Charge,
 ) -> SpawnComponent {
-    let lua = lua.clone();
+    let call = lua_callback(lua, key, tag, charge);
     Rc::new(move |_ctx| {
-        let f: mlua::Function = match lua.registry_value(&key) {
-            Ok(f) => f,
-            Err(e) => {
-                log::warn!("lua: {} callback registry lookup failed: {}", tag, e);
-                return None;
-            }
-        };
-        if let Err(e) = charge.run(|| f.call::<mlua::Value>(())) {
-            crate::fault::report(&lua, &f, &format!("{tag} callback"), &e);
-        }
+        call();
         None
     })
 }
@@ -191,7 +199,7 @@ fn install_register_keybind(
                         "{WHAT} takes a spec {{ id, key, invoke }}, not (key, fn)"
                     )));
                 };
-                check_keys(&spec, WHAT, &["id", "key", "invoke", "label"])?;
+                check_keys(&spec, WHAT, &["id", "key", "invoke", "on_release", "label"])?;
                 let Some(id) = spec_id(&spec, &registry, WHAT)? else {
                     return Err(mlua::Error::external(format!(
                         "{WHAT}: spec.id is required"
@@ -205,15 +213,35 @@ fn install_register_keybind(
                 let invoke: mlua::Function = spec.get("invoke").map_err(|_| {
                     mlua::Error::external(format!("{WHAT}: spec.invoke (a function) is required"))
                 })?;
+                let on_release: Option<mlua::Function> = spec.get("on_release").map_err(|_| {
+                    mlua::Error::external(format!("{WHAT}: spec.on_release must be a function"))
+                })?;
                 let label: String = spec.get::<Option<String>>("label")?.unwrap_or_default();
                 let invoke_key = lua.create_registry_value(invoke)?;
                 let handle = allocate_handle_id();
-                let factory = lua_callback_factory(
+                let mut factory = lua_callback_factory(
                     lua,
                     invoke_key,
                     "keybind",
                     plugins.charge(lua, Part::Key),
                 );
+                if let Some(f) = on_release {
+                    let release = lua_callback(
+                        lua,
+                        lua.create_registry_value(f)?,
+                        "keybind on_release",
+                        plugins.charge(lua, Part::Key),
+                    );
+                    let registry = Rc::downgrade(&registry);
+                    let invoke = factory;
+                    factory = Rc::new(move |ctx| {
+                        let out = invoke(ctx);
+                        if let Some(r) = registry.upgrade() {
+                            r.borrow_mut().hold(handle, &release);
+                        }
+                        out
+                    });
+                }
 
                 registry.borrow_mut().add_key(
                     handle,

@@ -118,7 +118,7 @@ error that says to use the dot.
 | `ttymap.process` | `.spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
 | `ttymap.sgp4`    | `.parse_tle(text)` → handle, or `nil, err`; `.parse_tles(text)` → handles, and `err` when none parse; `.propagate(handle, t?)` → `{ lon, lat, alt, speed }` (metres above the ellipsoid, m/s), `.propagate_batch` |
 | `ttymap.tile`    | `.attribution()`                                                                               |
-| `ttymap.keymap`  | `.set(name, keys)`, `.del(name)`, `.list()` → `{ { id, keys, label, builtin }, … }`: every built-in action, then every plugin key (`keys` empty when unbound) |
+| `ttymap.keymap`  | `.set(name, keys)`, `.del(name)`, `.list()` → `{ { id, keys, label, builtin }, … }`: every built-in action, then every plugin key (`keys` empty when unbound); `.releases()` → whether the terminal sends key releases (see [Holding a key](#holding-a-key)) |
 | `ttymap.log`     | `.info(msg)`, `.warn(msg)`, `.error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `.open(namespace)` → `Store`; `Store:get(key, default)`, `.set(key, v)`, `.delete(key)`        |
 
@@ -174,10 +174,11 @@ shape, so a plugin can keep its handles and drop them all the same way.
   the help show them; `key` needs an `id`. An `id` without a `key` adds an
   unbound key the user can bind. `:remove()` drops the row and the key;
   the next palette open won't list it.
-- `ttymap.register_keybind({ id, key, invoke [, label] }) -> handle`
-  — a key on the map with no palette row. `:remove()` drops it; the next
+- `ttymap.register_keybind({ id, key, invoke [, label, on_release] }) -> handle`
+  — a key on the map with no palette row. `invoke` runs on each press and
+  each repeat while the key is held. `:remove()` drops it; the next
   press of that key falls through to the keymap as if the plugin had
-  never bound it.
+  never bound it. See [Holding a key](#holding-a-key) for `on_release`.
 
 Keys use the notation of `ttymap.keymap.set` (`"x"`, `"C-x"`, `"Left"`,
 `"Enter"`, …); anything else is an error. The `id` is the name the user
@@ -190,6 +191,39 @@ Removal is idempotent — calling `:remove()` on an
 already-dropped handle is a no-op. If the palette is open with an
 entry visible at the moment a plugin removes it, selecting that
 entry afterwards does nothing.
+
+### Holding a key
+
+`on_release` runs once when a key that ran `invoke` is let go, so a
+plugin can act for as long as the key is held:
+
+```lua
+local held = false
+ttymap.register_keybind({
+    id = "boost", key = "b",
+    invoke = function() held = ttymap.keymap.releases() end,
+    on_release = function() held = false end,
+})
+```
+
+- Releases come only from terminals that speak the kitty keyboard
+  protocol (kitty, ghostty, foot, WezTerm, …), not through tmux.
+  `ttymap.keymap.releases()` is true once the terminal has sent one,
+  which is when the first key is let go; ask it on each press, and
+  where it is false fall back to the presses alone. `on_release` comes
+  only for presses made while it is true.
+- With two keys held, the terminal repeats only the last one pressed,
+  but the first one's `on_release` still waits for it to be let go.
+- A release counts once the same key has not come again within 30 ms,
+  as some terminals send each repeat as a release and a press. A
+  terminal that sends real repeats is trusted at once.
+- `on_release` also comes when ttymap can no longer tell: the terminal
+  loses focus, the keybind is removed (on the next frame), and for
+  Enter, Tab and Backspace, which report no release, right after each
+  press. A symbol typed with Shift (`(`, `>`) is reported let go under
+  its unshifted key; a release ttymap saw no press for lets go of the
+  symbols held. Opening a window or the palette does not end a hold;
+  the release still arrives.
 
 - **`ttymap.on_tick(fn [, opts])`** — subscribe a per-frame callback
   receiving the `frame` (below) and `dt`, the seconds since the previous

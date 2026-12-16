@@ -43,7 +43,7 @@ use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event as CrosstermEvent, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event as CrosstermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use log::{debug, info};
 
 use ttymap_config::Config;
@@ -51,11 +51,12 @@ pub use ttymap_config::KeybindingOverrides;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::state::MapState;
 use ttymap_engine::theme::ColorOverrides;
-use ttymap_lua::{LuaHandle, LuaSubsystem, ViewMirror};
+use ttymap_lua::{HeldKeys, LuaHandle, LuaSubsystem, ViewMirror};
 use ttymap_shared::UserCommand;
 use ttymap_shared::event::{Event, EventBus, Level};
 use ttymap_tui::compositor::op::Op;
 use ttymap_tui::compositor::{BaseLayer, Compositor, Context};
+use ttymap_tui::input::release::{self, KeyRelease};
 use ttymap_tui::input::{KeyMap, MouseAdapter};
 use ttymap_tui::overlay::OverlayThrottle;
 use ttymap_tui::theme::{ThemeId, UiTheme};
@@ -80,6 +81,9 @@ pub struct App {
     colors: ColorOverrides,
     ui_theme: UiTheme,
     lua: LuaHandle,
+    /// Which keys are down, and the plugin keys waiting for them to be let go.
+    keys_down: KeyRelease,
+    held: HeldKeys,
     compositor: Compositor,
     window_width: u16,
     cursor: Option<(u16, u16)>,
@@ -154,7 +158,7 @@ impl App {
         // for the palette) are kept in their own Vec so plugins
         // can't accidentally shadow host shortcuts.
         let activation_index: std::rc::Rc<dyn ttymap_tui::compositor::ActivationIndex> =
-            std::rc::Rc::new(ttymap_lua::LuaActivationIndex::new(registry));
+            std::rc::Rc::new(ttymap_lua::LuaActivationIndex::new(registry.clone()));
         let mut compositor = Compositor::new();
         compositor.push(Box::new(BaseLayer::new(
             keymap,
@@ -172,6 +176,8 @@ impl App {
             colors,
             ui_theme,
             lua,
+            keys_down: KeyRelease::default(),
+            held: HeldKeys::new(registry),
             compositor,
             window_width: config.runtime.window_width,
             cursor: None,
@@ -224,15 +230,29 @@ impl App {
             // event; drain any further buffered events non-blockingly
             // so a burst doesn't push the paint behind. An easing
             // camera needs no event; the pacer sets its pace.
+            // A release waiting to count wakes the loop when it does.
             if !self.map_state.easing() {
-                match event_rx.recv() {
-                    Ok(event) => self.handle_event(event, event_tx),
-                    Err(_) => break,
+                let event = match self.keys_down.deadline() {
+                    Some(at) => {
+                        match event_rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                            Ok(event) => Some(event),
+                            Err(RecvTimeoutError::Timeout) => None,
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                    None => match event_rx.recv() {
+                        Ok(event) => Some(event),
+                        Err(_) => break,
+                    },
+                };
+                if let Some(event) = event {
+                    self.handle_event(event, event_tx);
                 }
             }
             while let Ok(event) = event_rx.try_recv() {
                 self.handle_event(event, event_tx);
             }
+            self.settle_keys();
             self.step_camera();
             self.answer_waits();
 
@@ -269,6 +289,7 @@ impl App {
         // Paints are spaced from start to start, so a paint's own time
         // does not lower the frame rate.
         let started = Instant::now();
+        self.settle_keys();
         self.poll_compositor();
 
         // Drain Lua-enqueued ops *before* render so that ops
@@ -405,6 +426,15 @@ impl App {
         event_tx: &std::sync::mpsc::Sender<AppEvent>,
     ) {
         match event {
+            CrosstermEvent::Key(key_event) if key_event.kind == KeyEventKind::Release => {
+                self.keys_down.release(key_event.code, Instant::now());
+                self.held.saw_release();
+                self.settle_keys();
+            }
+            CrosstermEvent::FocusLost => {
+                self.keys_down.clear();
+                self.held.release_all();
+            }
             CrosstermEvent::Key(key_event) => {
                 if key_event.modifiers.contains(KeyModifiers::CONTROL)
                     && key_event.code == KeyCode::Char('c')
@@ -432,10 +462,26 @@ impl App {
     /// Deliver a key event to the compositor and apply any resulting
     /// ops. Called from [`Self::handle_input`] for non-Ctrl-C keys.
     fn handle_key_event(&mut self, key: KeyEvent) {
+        self.keys_down.press(key.code, key.kind);
         self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
-        let ops = self.compositor.handle_key(key, &ctx);
+        let id = release::key_id(key.code);
+        let ops = self
+            .held
+            .pressing(id, || self.compositor.handle_key(key, &ctx));
         self.apply_ops(ops);
+        if !release::reports_release(key.code) {
+            self.held.release(id);
+        }
+    }
+
+    /// Tell plugin keys of the keys let go by now, and of those held on
+    /// plugin keys since removed.
+    fn settle_keys(&mut self) {
+        for key in self.keys_down.take_released(Instant::now()) {
+            self.held.release(key);
+        }
+        self.held.release_removed();
     }
 
     /// Drive a single `compositor.poll` pass. Called once per loop

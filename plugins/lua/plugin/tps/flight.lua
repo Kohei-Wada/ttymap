@@ -1,7 +1,8 @@
 -- tps.flight — arcade flight: speed, heading and altitude, steered by
--- key presses. No stall, no wind. A terminal sends presses and their
--- repeats but no releases, so a turn or climb holds while presses keep
--- coming and the plane levels out on its own once they stop.
+-- key presses. No stall, no wind. A turn or climb holds while presses keep
+-- coming and the plane levels out on its own once they stop; where the
+-- terminal sends key releases, it holds while the key is down and levels
+-- out once it is let go.
 
 local M = {}
 
@@ -29,8 +30,10 @@ M.PULL_UP = 10
 -- Over its ceiling (after a switch) a plane sinks this fast, at least
 -- SINK_MIN m/s.
 local SINK_TAU, SINK_MIN = 4, 50
--- Seconds a press holds before the plane starts to level out.
+-- Seconds a press holds before the plane starts to level out, and the
+-- least a key let go holds.
 M.HOLD = 1.0
+M.TAP = 0.3
 local LEVEL_TAU = 1.0
 local MAX_DT = 0.2
 local R = 6378137.0
@@ -45,6 +48,7 @@ function M.new(plane, lon, lat, alt, heading, speed)
         bank = 0, pitch = 0,
         bank_in = 0, pitch_in = 0,
         bank_age = math.huge, pitch_age = math.huge,
+        down = { turn = {}, climb = {} },
     }
 end
 
@@ -75,6 +79,24 @@ function M.press(p, what, sign)
     end
 end
 
+-- A key that turns or climbs (`what`, `sign` as for `press`) went down
+-- (`down` true) or was let go. While one is down the attitude holds; once
+-- none is, the plane levels out, after M.TAP from the press for a tap.
+function M.hold(p, what, sign, down)
+    local keys = p.down[what]
+    if not keys then return end
+    if down then
+        keys[sign] = keys[sign] or 0
+        return
+    end
+    local held = keys[sign]
+    if not held then return end
+    keys[sign] = nil
+    if next(keys) then return end
+    local age = what == "turn" and "bank_age" or "pitch_age"
+    p[age] = M.HOLD - math.max(0, M.TAP - held)
+end
+
 -- Move `metres` along `bearing` degrees from `lon, lat`.
 function M.move(lon, lat, bearing, metres)
     local b = math.rad(bearing)
@@ -90,6 +112,12 @@ local function ease(x, to, dt, tau) return x + (to - x) * (1 - math.exp(-dt / ta
 function M.step(p, dt, ground)
     dt = math.min(dt, MAX_DT)
     p.bank_age, p.pitch_age = p.bank_age + dt, p.pitch_age + dt
+    for what, keys in pairs(p.down) do
+        if next(keys) then
+            for sign, t in pairs(keys) do keys[sign] = t + dt end
+            if what == "turn" then p.bank_age = 0 else p.pitch_age = 0 end
+        end
+    end
     if p.bank_age > M.HOLD then p.bank_in = ease(p.bank_in, 0, dt, LEVEL_TAU) end
     if p.pitch_age > M.HOLD then p.pitch_in = ease(p.pitch_in, 0, dt, LEVEL_TAU) end
     local plane = p.plane
