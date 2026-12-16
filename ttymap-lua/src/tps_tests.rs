@@ -1152,3 +1152,144 @@ fn e_steps_the_drone_speed_and_space_stops_it() {
         "#,
     );
 }
+
+const TOWER: &str = r#"
+-- A round tower `r` m across `north`, `east` m from the start, its roof
+-- `top` m above the sea, answering as frame:roof and frame:wall do.
+function tower(north, east, r, top)
+    local lat0 = cam.lat + math.deg(north / 6378137)
+    local lon0 = cam.lon + math.deg(east / (6378137 * math.cos(math.rad(cam.lat))))
+    local function from(lon, lat)
+        return math.rad(lon - lon0) * 6378137 * math.cos(math.rad(lat0)), math.rad(lat - lat0) * 6378137
+    end
+    view.roof = function(_, lon, lat)
+        local x, y = from(lon, lat)
+        return x * x + y * y < r * r and top or false
+    end
+    view.wall = function(_, lon, lat, alt, heading, dist, opts)
+        if top <= alt then return false end
+        local reach = r + (opts and opts.width or 0) / 2
+        local x, y = from(lon, lat)
+        local ux, uy = math.sin(math.rad(heading)), math.cos(math.rad(heading))
+        local b, c = x * ux + y * uy, x * x + y * y - reach * reach
+        if c <= 0 then return 0, top, math.deg(math.atan(x, y)) % 360 end
+        if b > 0 or b * b < c then return false end
+        local t = -b - math.sqrt(b * b - c)
+        if t > dist then return false end
+        return t, top, math.deg(math.atan(x + ux * t, y + uy * t)) % 360
+    end
+    return function()
+        local x, y = from(model.lon, model.lat)
+        return math.sqrt(x * x + y * y)
+    end
+end
+function ticks(n) for _ = 1, n do tick() end end
+"#;
+
+fn run_tower(body: &str) {
+    run_plugin(&format!("{TOWER}\n{body}"));
+}
+
+#[test]
+fn a_plane_flies_round_a_tower_ahead_banking_no_faster_than_a_press() {
+    run_tower(
+        r#"
+        local away = tower(1500, 0, 40, 1800)
+        press("f"); tick()
+        local fastest, before = 0, model.roll
+        for _ = 1, 300 do
+            tick()
+            assert(away() > 40 or model.alt > 1800, "inside at " .. away())
+            fastest = math.max(fastest, math.abs(model.roll - before)); before = model.roll
+        end
+        assert(math.abs((model.heading + 180) % 360 - 180) > 3, "turned: " .. model.heading)
+        near(model.alt, 1500, 1)
+        assert(fastest <= 3 * 15 / 0.3 * 0.1, "bank rate " .. fastest)
+        "#,
+    );
+}
+
+#[test]
+fn a_plane_passing_beside_a_tower_flies_on_as_it_was() {
+    run_tower(
+        r#"
+        tower(1500, 100, 20, 1800)
+        press("f")
+        for _ = 1, 300 do tick(); assert(model.roll == 0 and model.pitch == 0, model.roll) end
+        "#,
+    );
+}
+
+#[test]
+fn a_plane_climbs_over_a_block_too_wide_to_go_round() {
+    run_tower(
+        r#"
+        local away = tower(2000, 0, 1500, 1600)
+        press("f")
+        for _ = 1, 400 do
+            tick()
+            assert(away() > 1500 or model.alt > 1600, "inside at " .. model.alt)
+        end
+        assert(model.alt > 1600, model.alt)
+        "#,
+    );
+}
+
+#[test]
+fn the_pilot_turning_clear_of_a_tower_keeps_the_turn() {
+    run_tower(
+        r#"
+        tower(1500, 0, 40, 1800)
+        press("f"); tick()
+        for _ = 1, 60 do press("h"); tick() end
+        assert(model.heading > 180 and model.heading < 350, "turned left: " .. model.heading)
+        "#,
+    );
+}
+
+#[test]
+fn the_drone_stops_at_a_wall_and_slides_along_it() {
+    run_drone(&format!(
+        "{TOWER}\n{}",
+        r#"
+        releases = true
+        local away = tower(60, 5, 30, 2000)
+        choose("Drone"); tick()
+        local from = at()
+        press("e"); press("k")
+        for _ = 1, 100 do tick(); assert(away() >= 30 + 1.4, away()) end
+        local north, east = moved(from)
+        assert(north > 25, "went as far as the wall: " .. north)
+        assert(math.abs(east) > 10, "slid round it: " .. east)
+        "#
+    ));
+}
+
+#[test]
+fn the_drone_stands_on_a_roof_and_starts_out_of_a_building() {
+    run_drone(&format!(
+        "{TOWER}\n{}",
+        r#"
+        releases = true
+        tower(0, 0, 100, 1300)
+        choose("Drone"); tick()
+        near(model.alt, 1301.5, 1e-6)
+        tower(0, 0, 100, 1050)
+        press("J"); ticks(1000); release("J"); ticks(3)
+        near(model.alt, 1051.5, 1e-6)
+        "#
+    ));
+}
+
+#[test]
+fn the_chase_camera_comes_in_short_of_a_tower_behind_and_goes_back_out() {
+    run_tower(
+        r#"
+        tower(-70, 0, 20, 1800)
+        press("f"); tick(); tick()
+        assert(last_follow.distance < 80, last_follow.distance)
+        ticks(100)
+        near(last_follow.distance, 120, 1)
+        "#,
+    );
+}

@@ -87,6 +87,21 @@ than 15 m over the ground (the sea where the terrain is not loaded): the
 ground holds it up there and it pulls up, rather than crashing. In the
 demo only the look keys, the zoom keys and `f` apply.
 
+The plane does not fly through the buildings drawn near it. It looks
+three seconds of its flight ahead, along the path your steering makes,
+for a building that would come within its span and 8 m of a wingtip, or
+whose roof would come within 15 m under it. When one would, it banks
+round it or climbs over it, whichever is the smaller change, as far as
+clears it and no faster than a key press turns it, up to three times as
+fast when the building is under 1.5 s away. Between
+towers, along walls and low over streets it flies as you steer it, and
+your steering takes over again as soon as it leads clear. A building it
+meets all the same (one that loads in right ahead, or at top speed)
+holds it 15 m over its roof, as the ground does, and it pulls up.
+The chase camera comes in toward the plane when a building stands
+between them and goes back out over half a second; looking level, it
+stands over the roofs as over the ground.
+
 The look keys move the camera 5° a tap. Where the terminal sends key
 releases, a held key turns it 90°/s (up and down 50°/s) after the first
 0.2 s; elsewhere each press and repeat is a 5° step, eased in. Two
@@ -129,7 +144,8 @@ camera at the plane's height (see
 The drone hovers over the place the map shows, 150 m over the ground,
 facing where the camera faces, and looks at the town from there down to
 street height. It goes where its keys say and stops when they are let
-go; it flies through buildings. Its keys:
+go. It stops at a wall and slides along it, and stands on a roof as on
+the ground; started inside a building, it stands on its roof. Its keys:
 
 | Keys | Map action | What it does |
 | --- | --- | --- |
@@ -150,7 +166,7 @@ each stop when let go. Elsewhere a press moves it at once and the motion
 lasts while the terminal repeats the key, so after a tap it goes on for
 the terminal's repeat delay, learned from the repeats it sends. The
 camera behind it stands back along where it looks, never lower than 1 m
-over the ground. The wheel steps the camera, a drag turns the drone and
+over the ground, and comes in short of a wall behind it. The wheel steps the camera, a drag turns the drone and
 tilts its camera.
 
 ### Settings
@@ -238,7 +254,7 @@ What the table holds:
 | --- | --- |
 | `start(at, old)` | Returns its state, `craft`, starting at `at` = `{ lon, lat, heading, ground }` (`ground`: metres above the sea), with `alt` too when switched to in flight; `old` is the state of the aircraft switched from |
 | `keys` | A list of `{ id, label, map = { actions } or key = { keys }, press = fn(craft), release = fn(craft) }`: keys bound while it flies, `map` taking the keys of those [map actions](configuration.md#keys). The map's turn and pitch actions look around unless it takes them |
-| `step(craft, dt, ground_at)` | Moves it `dt` seconds on; `ground_at(lon, lat)` gives the ground's height there, or nil. A string returned is notified; `craft.ended`, a reason, ends the flight |
+| `step(craft, dt, ground_at, frame)` | Moves it `dt` seconds on; `ground_at(lon, lat)` gives the ground's height there, or nil, and `frame` is the frame it flies over, for its buildings (`frame:roof`, `frame:wall`, see [plugin-api.md](plugin-api.md#drawing-each-frame)). A string returned is notified; `craft.ended`, a reason, ends the flight |
 | `pose(craft)` | `{ lon, lat, alt, heading, pitch, roll }`, `alt` in metres above the sea |
 | `hud(craft)` | The line shown bottom left |
 | `hint` | Optional: notified when it starts |

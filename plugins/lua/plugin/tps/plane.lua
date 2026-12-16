@@ -114,8 +114,8 @@ function M.step(p, dt, ground)
     if p.bank_age > M.HOLD then p.bank_in = ease(p.bank_in, 0, dt, LEVEL_TAU) end
     if p.pitch_age > M.HOLD then p.pitch_in = ease(p.pitch_in, 0, dt, LEVEL_TAU) end
     local plane = p.plane
-    p.bank = ease(p.bank, p.bank_in, dt, plane.attitude_tau)
-    p.pitch = ease(p.pitch, p.pitch_in, dt, plane.attitude_tau)
+    p.bank = ease(p.bank, p.aim_bank or p.bank_in, dt, plane.attitude_tau)
+    p.pitch = ease(p.pitch, p.aim_pitch or p.pitch_in, dt, plane.attitude_tau)
     p.speed = ease(p.speed, p.target_speed, dt, plane.speed_tau)
 
     local rate = plane.turn_rate * math.tan(math.rad(p.bank)) / math.tan(math.rad(plane.max_bank))
@@ -141,6 +141,103 @@ function M.step(p, dt, ground)
     return false
 end
 
+-- Buildings. A plane looks LOOK_T seconds of its flight ahead (LOOK_MIN
+-- to LOOK_MAX m) along the path its steering makes, in SEGMENTS legs, for
+-- a building whose roof stands less than CLEARANCE under it, with its
+-- span and WALL_GAP m each side clear. When the pilot's path meets one,
+-- it banks or climbs as little as clears it, from BANKS and CLIMBS of its
+-- most, turning its attitude no faster than a press does; RELEASE m more
+-- each side must be clear before the pilot's steering takes over again.
+local LOOK_T, LOOK_MIN, LOOK_MAX, SEGMENTS, SUB = 3, 150, 3000, 6, 3
+local WALL_GAP, RELEASE = 8, 10
+local BANKS = { 0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1, -1 }
+local CLIMBS = { 0, 0.34, 0.67, 1 }
+-- Seconds to a wall under which the dodge turns up to URGENT times as fast.
+local SOON, URGENT = 1.5, 3
+
+local function approach(x, to, by)
+    if x < to then return math.min(to, x + by) end
+    return math.max(to, x - by)
+end
+
+-- How far along the path the plane flies with its attitude led to
+-- `bank`, `pitch` it first meets a building, in metres; nil when clear.
+local function meets(p, frame, bank, pitch, width)
+    local plane = p.plane
+    local tau, rate = plane.attitude_tau, plane.turn_rate / math.tan(math.rad(plane.max_bank))
+    local sb, sp = plane.bank_step / tau, plane.pitch_step / tau
+    local reach = math.max(LOOK_MIN, math.min(LOOK_MAX, p.speed * LOOK_T))
+    local h = reach / p.speed / (SEGMENTS * SUB)
+    local x, y, z, hdg = 0, 0, p.alt, p.heading
+    local b, q = p.bank, p.pitch
+    local ab, aq = p.aim_bank or p.bank_in, p.aim_pitch or p.pitch_in
+    local k = math.cos(math.rad(p.lat))
+    local gone = 0
+    for _ = 1, SEGMENTS do
+        local x0, y0, z0 = x, y, z
+        for _ = 1, SUB do
+            ab, aq = approach(ab, bank, sb * h), approach(aq, pitch, sp * h)
+            b, q = ease(b, ab, h, tau), ease(q, aq, h, tau)
+            hdg = hdg + rate * math.tan(math.rad(b)) * h
+            local run = p.speed * math.cos(math.rad(q)) * h
+            x, y = x + run * math.sin(math.rad(hdg)), y + run * math.cos(math.rad(hdg))
+            z = z + p.speed * math.sin(math.rad(q)) * h
+        end
+        local dx, dy = x - x0, y - y0
+        local len = math.sqrt(dx * dx + dy * dy)
+        local lon = p.lon + math.deg(x0 / (R * k))
+        local lat = p.lat + math.deg(y0 / R)
+        local d = frame:wall(lon, lat, math.min(z0, z) - M.CLEARANCE, math.deg(math.atan(dx, dy)), len, { width = width })
+        if d then return gone + d end
+        gone = gone + len
+    end
+end
+
+-- Lead the plane's attitude round or over the buildings the pilot's
+-- steering would fly it into, `span` m across, over `dt` seconds.
+local function avoid(p, dt, frame, span)
+    local plane = p.plane
+    local width = span + 2 * WALL_GAP
+    local dodging = p.aim_bank ~= nil
+    local want_b, want_q, soon = p.bank_in, p.pitch_in, math.huge
+    local hit = meets(p, frame, want_b, want_q, width + (dodging and 2 * RELEASE or 0))
+    if hit then
+        soon = hit / p.speed
+        local best, far = nil, -1
+        local tried = {}
+        for _, fb in ipairs(BANKS) do
+            for _, fq in ipairs(CLIMBS) do
+                local b = math.max(-plane.max_bank, math.min(plane.max_bank, p.bank_in + fb * plane.max_bank))
+                local q = math.max(p.pitch_in, fq * plane.max_pitch)
+                local cost = math.abs(b - p.bank_in) / plane.max_bank + (q - p.pitch_in) / plane.max_pitch
+                if p.side and (b - p.bank_in) * p.side < 0 then cost = cost + 0.3 end
+                tried[#tried + 1] = { b = b, q = q, cost = cost }
+            end
+        end
+        table.sort(tried, function(a, b) return a.cost < b.cost end)
+        for _, c in ipairs(tried) do
+            if c.b ~= p.bank_in or c.q ~= p.pitch_in then
+                local d = meets(p, frame, c.b, c.q, width)
+                if not d then best = c; break end
+                if d > far + 1 then best, far = c, d end
+            end
+        end
+        if best then
+            want_b, want_q = best.b, best.q
+            local turn = want_b - p.bank_in
+            if math.abs(turn) > 0.5 then p.side = turn > 0 and 1 or -1 end
+        end
+    end
+    local hurry = math.max(1, math.min(URGENT, SOON / soon))
+    local ab = approach(p.aim_bank or p.bank_in, want_b, plane.bank_step / plane.attitude_tau * hurry * dt)
+    local aq = approach(p.aim_pitch or p.pitch_in, want_q, plane.pitch_step / plane.attitude_tau * hurry * dt)
+    if not hit and ab == p.bank_in and aq == p.pitch_in then
+        p.aim_bank, p.aim_pitch, p.side = nil, nil, nil
+    else
+        p.aim_bank, p.aim_pitch = ab, aq
+    end
+end
+
 -- Metres over the ground a plane starts at, and the seconds after the
 -- start in which finer terrain, loading in, moves it with the ground it
 -- shows; climbing or descending ends it.
@@ -157,7 +254,8 @@ local function start(handling, at, old)
     return p
 end
 
-local function step(p, dt, ground_at)
+local function step(p, dt, ground_at, frame, span)
+    if frame and frame.wall and p.speed > 0 then avoid(p, math.min(dt, MAX_DT), frame, span) end
     if p.settle > 0 then
         -- Read where the last ground was read: a change there is finer terrain, not a slope.
         local finer = ground_at(p.ground_lon, p.ground_lat)
@@ -170,7 +268,17 @@ local function step(p, dt, ground_at)
     if M.step(p, dt, p.ground) and not p.warned then
         p.warned = true
         return "terrain, pull up"
-    elseif p.alt > p.ground + 3 * M.CLEARANCE then
+    end
+    local roof = frame and frame.roof and frame:roof(p.lon, p.lat)
+    if roof and p.alt < roof + M.CLEARANCE then
+        p.alt = roof + M.CLEARANCE
+        p.pitch = math.max(p.pitch, 0)
+        p.pitch_in, p.pitch_age = M.PULL_UP, 0
+        if not p.warned then
+            p.warned = true
+            return "building, pull up"
+        end
+    elseif p.alt > math.max(p.ground, roof or 0) + 3 * M.CLEARANCE then
         p.warned = false
     end
 end
@@ -216,7 +324,8 @@ function M.aircraft(spec)
     local handling = spec.handling
     spec.start = spec.start or function(at, old) return start(handling, at, old) end
     spec.keys = spec.keys or M.KEYS
-    spec.step = spec.step or step
+    local span = spec.span or 30
+    spec.step = spec.step or function(p, dt, ground_at, frame) return step(p, dt, ground_at, frame, span) end
     spec.pose = spec.pose or pose
     spec.hud = spec.hud or hud
     spec.hint = spec.hint or "the map's keys fly and look around, K J nose (? lists them), f stop"
