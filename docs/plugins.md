@@ -23,7 +23,7 @@
 | `sky` | `:` palette → *Sky*: hold the 3D view's [sky](configuration.md#sky) at morning, noon, evening or night, follow the time again, or turn it off, for the session. Moving through the list shows each on the map; Escape puts the old one back. No key by default. |
 | `search` | `s` → search the world: forward geocoding via Nominatim, submitted with Enter. Enter on a result flies there and zooms in to show the place whole (street level when it has no extent, zoom 10 for a natural feature such as a mountain; a country no farther out than zoom 4 and a state than 6, as their extents take in far islands), never farther out than the view was when the place is in it or within half a screen of it, unless the place would not fit; elsewhere, at the zoom that fits the place. Each result shows its distance and direction from the view's centre, and among places named alike the near ones come first. Its id stays `search`, so a key bound to it with `ttymap.keymap.set` still opens it. |
 | `terminator` ⬇ | Day/night boundary as a polyline; ☀ subsolar / ☾ antisolar markers; updates from the wall clock. |
-| `tps` ⬇ | `f` → fly an aircraft over the 3D map, a wireframe airliner by default, with the camera chasing it from behind and above; `:` palette → *Fly* lists the aircraft (airliner, fighter, your own) and a replayed approach into Haneda RWY 34L. See [Flight](#flight-tps). |
+| `tps` ⬇ | `f` → fly an aircraft over the 3D map, a wireframe airliner by default, with the camera chasing it from behind and above; `:` palette → *Fly* lists the aircraft (airliner, fighter, a drone to look at towns, your own) and a replayed approach into Haneda RWY 34L. See [Flight](#flight-tps). |
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
 | `wiki` ⬇ | Wikipedia geosearch — markers + a window of nearby articles; Enter opens an extract paragraph. |
 
@@ -39,8 +39,8 @@ in the first seconds, the plane keeps that height over it, until you
 climb or descend. `f` again stops it, whichever aircraft flies.
 
 *Fly* in the `:` palette lists the aircraft: the airliner, the fighter,
-which turns, climbs and speeds up faster (see below), and
-[your own](#your-own-aircraft). Enter flies the one chosen. In flight,
+which turns, climbs and speeds up faster (see below), the
+[drone](#drone), and [your own](#your-own-aircraft). Enter flies the one chosen. In flight,
 choosing another switches to it where the aircraft is, as high and on
 the same heading, a plane as fast; choosing the one flying stops it. A
 plane switched in above its ceiling sinks to it. The last row, *Haneda
@@ -124,6 +124,35 @@ The camera follows with `ttymap.map.follow` and the plane is a model from
 camera at the plane's height (see
 [The camera](plugin-api.md#the-camera)).
 
+### Drone
+
+The drone hovers over the place the map shows, 150 m over the ground,
+facing where the camera faces, and looks at the town from there down to
+street height. It goes where its keys say and stops when they are let
+go; it flies through buildings. Its keys:
+
+| Keys | Map action | What it does |
+| --- | --- | --- |
+| `k` `Up` / `j` `Down` | pan up / down | Forward / back, where it faces |
+| `h` `Left` / `l` `Right` | pan left / right | Sideways left / right |
+| `<` / `>` | turn | Turn left / right |
+| `K` / `J` | | Up / down, 1.5 to 300 m over the ground |
+| `(` / `)` | pitch up / down | Its camera looks up / down, from straight down to 60° above level |
+| `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: 120, 60, 30, 12 m behind it, then its own camera |
+| `e` | | Speed: walk (5 km/h), town (29 km/h, the start), fast (101 km/h) |
+| `Space` | | Stop |
+| `f` | | Stop flying |
+
+Where the terminal sends key releases, a press moves it at half speed
+for 0.2 s, which is all a tap does, then at full speed while the key is
+held, and letting go stops it within 0.04 s; two keys held together
+each stop when let go. Elsewhere a press moves it at once and the motion
+lasts while the terminal repeats the key, so after a tap it goes on for
+the terminal's repeat delay, learned from the repeats it sends. The
+camera behind it stands back along where it looks, never lower than 1 m
+over the ground. The wheel steps the camera, a drag turns the drone and
+tilts its camera.
+
 ### Settings
 
 `require("tps.config")` holds the settings. It can be required where
@@ -148,7 +177,7 @@ require("ttymap.pack").setup({
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `default` | `nil` | The id of the aircraft `f` flies, the last part of its module's name; nil: the one flown last, at first the airliner |
-| `aircraft` | `{ "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter" }` | Modules that each return an aircraft, in the order *Fly* lists them |
+| `aircraft` | `{ "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone" }` | Modules that each return an aircraft, in the order *Fly* lists them |
 | `colors` | `{}` | Colors by aircraft id, over the aircraft's own |
 
 ### Your own aircraft
@@ -197,8 +226,9 @@ What the table holds:
 | `eye` | `{ ahead, up }`: metres from its origin to the nearest step, the cockpit |
 | `handling` | For `plugin.tps.plane`: the most it banks and pitches and how much a press adds, the degrees a second it turns at full bank, the seconds its attitude and speed take to follow, the speed it starts at, its speeds in m/s (`speed_step` a press up to `cruise`, `fast_step` above), and its ceiling in metres above the sea |
 
-`plane.aircraft` fills in how a plane moves. An aircraft that moves
-another way gives these itself:
+`plane.aircraft` fills in how a plane moves, and `plugin.tps.hover`'s
+`aircraft` how a drone moves (`speeds` and `speed` in place of
+`handling`). An aircraft that moves another way gives these itself:
 
 | Field | Meaning |
 | --- | --- |
@@ -208,5 +238,8 @@ another way gives these itself:
 | `pose(craft)` | `{ lon, lat, alt, heading, pitch, roll }`, `alt` in metres above the sea |
 | `hud(craft)` | The line shown bottom left |
 | `hint` | Optional: notified when it starts |
+| `look(craft)` | Optional: the heading and pitch (`0..150`, as `eye = true` takes it) its camera looks at; the camera then stands back along them, or at `eye`, and the map's turn and pitch actions do not look around |
+| `drag(craft, turn, tilt)` | Optional: what a drag does, in place of looking around |
+| `eye_name` | Optional: what the HUD calls the nearest step, `"cockpit"` if nil |
 
 

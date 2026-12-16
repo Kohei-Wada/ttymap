@@ -243,7 +243,27 @@ local function aim(frame, s, p, dist, heading, look_down, row)
     return math.max(lo, math.min(0, hi))
 end
 
+-- An aircraft that aims its own camera: its eye at the nearest step, else
+-- standing back along where it looks, kept over the ground.
+local function look_along(s, frame, p)
+    local a = s.kind.aircraft
+    local heading, pitch = a.look(s.craft)
+    local lon, lat, alt = p.lon, p.lat, p.alt
+    if s.cockpit then
+        lon, lat = move(lon, lat, p.heading, a.eye[1])
+        alt = alt + a.eye[2]
+    else
+        local back = a.chase[s.chase]
+        lon, lat = move(p.lon, p.lat, heading, -back * math.sin(math.rad(pitch)))
+        local under = frame:elevation(lon, lat) or frame:elevation(p.lon, p.lat) or 0
+        alt = math.max(alt + back * math.cos(math.rad(pitch)), under + 1)
+    end
+    s.follower:set({ lon = lon, lat = lat, alt = alt, sea = true, eye = true,
+        heading = heading, pitch = pitch, mode = "3d" })
+end
+
 local function chase(s, frame, p, dt)
+    if s.kind.aircraft.look then return look_along(s, frame, p) end
     if s.cockpit then return cockpit(s, frame, p) end
     if not s.cam_heading then s.cam_heading = p.heading end
     local k = 1 - math.exp(-math.min(dt, 0.2) / SWING)
@@ -284,7 +304,7 @@ local function chase(s, frame, p, dt)
 end
 
 local function hud(s, frame)
-    local view = s.cockpit and "cockpit" or string.format("cam %d m", s.kind.aircraft.chase[s.chase])
+    local view = s.cockpit and (s.kind.aircraft.eye_name or "cockpit") or string.format("cam %d m", s.kind.aircraft.chase[s.chase])
     frame:text_anchored("bottom-left", 1, s.kind.aircraft.hud(s.craft) .. "  " .. view, "accent")
 end
 
@@ -442,11 +462,17 @@ local function controls(s)
     take("tps_farther", "Flight: camera farther", { "zoom_out" }, function() step_camera(s, 1) end)
 end
 
--- The wheel steps the camera ladder once a swipe; a drag looks around.
+-- The wheel steps the camera ladder once a swipe; a drag looks around,
+-- or goes to an aircraft that aims its own camera.
 local function mouse(s, m)
     if m.wheel then
         if s.clock - s.wheeled > WHEEL_GAP then step_camera(s, -m.wheel) end
         s.wheeled = s.clock
+        return
+    end
+    local drag = s.kind.aircraft.drag
+    if drag then
+        if s.craft then drag(s.craft, m.turn, m.tilt) end
         return
     end
     s.dragged = s.clock
