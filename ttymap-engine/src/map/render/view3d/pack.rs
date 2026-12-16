@@ -57,7 +57,18 @@ pub(super) fn cells(dots: &Dots, ground: Color, face: Color, sky: Option<&Paint>
                 bg,
             };
             if let Some(sky) = sky {
-                cell.bg = sky.bg((dots.row0 + row * 4) / 4, open, bg);
+                let r = (dots.row0 + row * 4) / 4;
+                cell.bg = sky.bg(r, open, bg);
+                if open == 8
+                    && bits | fill | marked == 0
+                    && let Some([up, down]) = sky.halves(r)
+                {
+                    cell = MapCell {
+                        ch: '▀',
+                        fg: up,
+                        bg: down,
+                    };
+                }
                 // Roads, shores, buildings' edges, models and plugin lines keep
                 // their dots.
                 if sky.blocks() && (1..8).contains(&open) && marked == 0 && !hard {

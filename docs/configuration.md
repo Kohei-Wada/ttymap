@@ -270,7 +270,8 @@ buildings' edges, models and plugin lines on the skyline keep their braille
 dots, and labels stand in front of it. Terminals that draw block elements
 themselves, as ghostty does, show them without gaps. If yours takes them from a font and
 shows gaps or seams, turn them off; the skyline then keeps its braille
-dots, on the sky:
+dots, on the sky, and the sky, drawn in half blocks with 24-bit colors,
+steps once a cell row:
 
 ```lua
 ttymap.opt.render.blocks = false
