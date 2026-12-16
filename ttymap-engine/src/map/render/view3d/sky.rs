@@ -333,7 +333,7 @@ mod tests {
                 pitch,
                 alt: None,
             };
-            Camera::new(&vp, view, 200, 120, 15)
+            Camera::new(vp.center.lat, vp.zoom, view, 200, 120, 15)
         };
         let look = SkyLook {
             when: Sky::At(NOON as i64),

@@ -230,7 +230,8 @@ mod tests {
         };
         let z = tile_zoom(vp.zoom, W);
         let cam = Camera::new(
-            &vp,
+            vp.center.lat,
+            vp.zoom,
             View3d {
                 heading: 0.0,
                 pitch: 35.0,
@@ -248,7 +249,7 @@ mod tests {
                 cx: c.x,
                 cy: c.y,
                 z,
-                tile_m: tile_meters(&vp, z),
+                tile_m: tile_meters(vp.center.lat, z),
             },
         })
     }
