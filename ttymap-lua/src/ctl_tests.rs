@@ -86,22 +86,7 @@ end
 "##;
 
 fn run(body: &str) {
-    super::runtimepath::ensure_runtime_path_for_tests();
-    let lua = super::new_lua();
-    super::api::install(
-        &lua,
-        super::host::LuaHostShared::empty(),
-        super::op::new_ops_buffer(),
-        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
-        std::rc::Rc::new(crate::tick::TickRegistry::default()),
-        super::new_lua_registry(),
-        None,
-    )
-    .expect("install ttymap");
-    lua.load(PRELUDE).exec().expect("prelude");
-    if let Err(e) = lua.load(body).exec() {
-        panic!("{e}");
-    }
+    crate::test_support::run(PRELUDE, body);
 }
 
 #[test]

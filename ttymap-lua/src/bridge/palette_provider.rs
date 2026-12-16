@@ -299,8 +299,6 @@ impl LuaPaletteProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::install;
-    use crate::host::LuaHostShared;
     use ttymap_tui::theme::ThemeId;
 
     fn ctx() -> Context {
@@ -315,19 +313,7 @@ mod tests {
     /// table for `from_spec`. Mirrors how `ttymap.palette.open`
     /// receives a spec from a Lua callback at runtime.
     fn build_provider(script: &str) -> LuaPaletteProvider {
-        let lua = Lua::new();
-        let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
-        let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-        let _handles = install(
-            &lua,
-            LuaHostShared::empty(),
-            ttymap_tui::compositor::op::new_ops_buffer(),
-            bus,
-            ticks,
-            crate::new_lua_registry(),
-            None,
-        )
-        .expect("install ttymap");
+        let lua = crate::test_support::Vm::install(Lua::new(), None).lua;
         let spec: Table = lua.load(script).eval().expect("eval spec");
         LuaPaletteProvider::from_spec(lua, spec, "lua-test").expect("from_spec")
     }

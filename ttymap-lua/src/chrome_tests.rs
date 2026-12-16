@@ -9,6 +9,7 @@ use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_tui::theme::{DARK, UiTheme};
 
 use crate::map_api::MapApi;
+use crate::test_support::Vm;
 
 struct Shot {
     rows: Vec<String>,
@@ -22,19 +23,7 @@ fn draw(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>) -> Shot {
 
 /// [`draw`], running `init` after the chrome loads.
 fn draw_after(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>, init: &str) -> Shot {
-    crate::runtimepath::ensure_runtime_path_for_tests();
-    let lua = crate::new_lua();
-    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-    crate::api::install(
-        &lua,
-        crate::host::LuaHostShared::empty(),
-        crate::op::new_ops_buffer(),
-        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
-        ticks.clone(),
-        crate::new_lua_registry(),
-        None,
-    )
-    .expect("install ttymap");
+    let Vm { lua, ticks, .. } = Vm::new();
     lua.load(
         r#"
         require "plugin.attribution"
@@ -192,20 +181,9 @@ fn the_compass_hides_on_a_short_map() {
 
 #[test]
 fn the_turn_hint_shows_once_on_the_first_3d_frame() {
-    crate::runtimepath::ensure_runtime_path_for_tests();
-    let lua = crate::new_lua();
-    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-    let ops = crate::op::new_ops_buffer();
-    crate::api::install(
-        &lua,
-        crate::host::LuaHostShared::empty(),
-        ops.clone(),
-        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
-        ticks.clone(),
-        crate::new_lua_registry(),
-        None,
-    )
-    .expect("install ttymap");
+    let Vm {
+        lua, ticks, ops, ..
+    } = Vm::new();
     lua.load(r#"require "plugin.turn_hint""#)
         .exec()
         .expect("load turn_hint");

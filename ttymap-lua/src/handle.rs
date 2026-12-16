@@ -251,21 +251,8 @@ mod tests {
 
     impl Focus {
         fn new() -> Self {
-            let shared = LuaHostShared::empty();
-            let ops = ttymap_tui::compositor::op::new_ops_buffer();
-            let ticks = Rc::new(TickRegistry::default());
-            let lua = crate::new_lua();
-            crate::api::install(
-                &lua,
-                shared.clone(),
-                ops.clone(),
-                Rc::new(ttymap_shared::event::EventBus::default()),
-                ticks.clone(),
-                crate::new_lua_registry(),
-                None,
-            )
-            .expect("install ttymap");
-            Self(LuaHandle::new(ticks, None, ops, shared), lua)
+            let vm = crate::test_support::Vm::install(crate::new_lua(), None);
+            Self(vm.handle(), vm.lua)
         }
 
         fn focused(&self, compositor: &Compositor) -> String {

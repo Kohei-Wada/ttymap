@@ -1492,24 +1492,23 @@ fn lonlat_from_pair(what: &str, pair: &mlua::Table) -> mlua::Result<LonLat> {
 mod tests {
     use super::*;
     use crate::MapApi;
+    use crate::test_support::fixture;
     use mlua::Lua;
     use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect;
     use ratatui::style::Modifier;
     use ttymap_engine::map::render::frame::MapFrame;
     use ttymap_engine::map::render::overlay::Overlays;
     use ttymap_tui::theme::DARK;
-    use ttymap_tui::theme::UiTheme;
 
-    fn fixture(area_w: u16, area_h: u16) -> (Buffer, Rect, MapFrame, UiTheme) {
-        let area = Rect::new(0, 0, area_w, area_h);
-        let buf = Buffer::empty(area);
-        let frame = MapFrame {
-            zoom: 1.0,
-            ..MapFrame::new(Vec::new(), area_w, area_h)
-        };
-        let theme = UiTheme::from_palette(&DARK);
-        (buf, area, frame, theme)
+    /// Run `f` with the global `map` drawing on `api`.
+    fn with_map<R>(api: &mut MapApi, f: impl FnOnce(&Lua) -> mlua::Result<R>) -> mlua::Result<R> {
+        let lua = Lua::new();
+        let cell = std::cell::RefCell::new(api);
+        lua.scope(|scope| {
+            lua.globals()
+                .set("map", make_map_table(&lua, scope, &cell)?)?;
+            f(&lua)
+        })
     }
 
     /// `map:polyline({{0,0},{1,1}}, "accent")` pushes one entry into the
@@ -1519,11 +1518,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(r#"map:polyline({{0,0},{1,1}}, "accent")"#).exec()
         })
         .expect("scope");
@@ -1539,14 +1534,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
-            lua.load(r#"map:polyline({{0,0}})"#).exec()
-        })
-        .expect("scope");
+        with_map(&mut api, |lua| lua.load(r#"map:polyline({{0,0}})"#).exec()).expect("scope");
         assert!(sink.lines.is_empty());
     }
 
@@ -1558,11 +1546,7 @@ mod tests {
         let mut sink = Overlays::default();
         let road_idx = DARK.road_motorway;
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(r#"map:polyline({{0,0},{1,1}}, "road")"#).exec()
         })
         .expect("scope");
@@ -1580,11 +1564,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(r#"map:arc({0, 0}, {10, 5}, "accent")"#).exec()
         })
         .expect("scope");
@@ -1600,11 +1580,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(r#"map:arc({139.69, 35.69}, {-157.86, 21.31}, "accent")"#)
                 .exec()
         })
@@ -1620,12 +1596,8 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        let (c1, r1, c2, _r2): (Option<u16>, Option<u16>, Option<u16>, Option<u16>) = lua
-            .scope(|scope| {
-                let map_table = make_map_table(&lua, scope, &cell)?;
-                lua.globals().set("map", map_table)?;
+        let (c1, r1, c2, _r2): (Option<u16>, Option<u16>, Option<u16>, Option<u16>) =
+            with_map(&mut api, |lua| {
                 lua.load(
                     r#"local c1, r1 = map:project(0, 0)
                        local c2, r2 = map:project(179, 85)
@@ -1658,25 +1630,20 @@ mod tests {
         ));
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((22, 6)), &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        let got: Vec<Option<f64>> = lua
-            .scope(|scope| {
-                let map_table = make_map_table(&lua, scope, &cell)?;
-                lua.globals().set("map", map_table)?;
-                lua.load(
-                    r#"local lon, lat = map:cursor()
+        let got: Vec<Option<f64>> = with_map(&mut api, |lua| {
+            lua.load(
+                r#"local lon, lat = map:cursor()
                        local ulon, ulat = map:unproject(22, 6)
                        local cc, cr = map:cursor_cell()
                        local c, r = map:project(lon, lat)
                        local hc, hr = map:project(lon, lat, { alt = 40 })
                        local _, sky = map:unproject(20, 0)
                        return { lon - ulon, lat - ulat, cc, cr, c, r, hc, hr, sky }"#,
-                )
-                .eval::<mlua::Table>()
-                .map(|t| (1..=9).map(|i| t.get(i).ok()).collect())
-            })
-            .expect("scope");
+            )
+            .eval::<mlua::Table>()
+            .map(|t| (1..=9).map(|i| t.get(i).ok()).collect())
+        })
+        .expect("scope");
         let n = |i: usize| got[i].unwrap_or(f64::NAN);
         assert_eq!((n(0), n(1)), (0.0, 0.0), "cursor is unproject at its cell");
         assert_eq!((n(2), n(3)), (22.0, 6.0));
@@ -1699,11 +1666,7 @@ mod tests {
         let run = |frame: &MapFrame, buf: &mut Buffer| -> Vec<Option<f64>> {
             let mut sink = Overlays::default();
             let mut api = MapApi::new(buf, area, frame, &theme, None, &mut sink);
-            let lua = Lua::new();
-            let cell = std::cell::RefCell::new(&mut api);
-            lua.scope(|scope| {
-                let map_table = make_map_table(&lua, scope, &cell)?;
-                lua.globals().set("map", map_table)?;
+            with_map(&mut api, |lua| {
                 lua.load(
                     r#"local cam = map:camera()
                        local eye = map:eye() or {}
@@ -1760,11 +1723,7 @@ mod tests {
         });
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(
                 r#"
                 map:point(1, 2, "●", 196)
@@ -1802,11 +1761,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(
                 r#"map:polyline({{0,0},{1,1}}, "body"); map:polyline({{0,0},{1,1}}, "accent")"#,
             )
@@ -1825,11 +1780,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(
                 r#"
                 map:text_anchored("top-left", 0, "a")
@@ -1851,11 +1802,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             for (code, expected) in [
                 (
                     r#"map:text_anchored("top-centre", 0, "a")"#,
@@ -1903,11 +1850,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(
                 r#"
                 map:text_anchored("bottom", 0, "abcd")
@@ -1931,11 +1874,7 @@ mod tests {
         }
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(
                 r#"
                 map:text_anchored("top-left", 0, "ab", nil, { width = 5 })
@@ -1957,11 +1896,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(10, 3);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(
                 r#"
                 map:text_at(2, 1, "新宿駅", "highlight", { reverse = true })
@@ -1988,15 +1923,10 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new_with_ui(&mut buf, area, &frame, &theme, None, &mut sink, false);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        let result: bool = lua
-            .scope(|scope| {
-                let map_table = make_map_table(&lua, scope, &cell)?;
-                lua.globals().set("map", map_table)?;
-                lua.load(r#"return map:show_ui()"#).eval::<bool>()
-            })
-            .expect("scope");
+        let result: bool = with_map(&mut api, |lua| {
+            lua.load(r#"return map:show_ui()"#).eval::<bool>()
+        })
+        .expect("scope");
         assert!(!result);
     }
 
@@ -2007,11 +1937,7 @@ mod tests {
         let mut sink = Overlays::default();
         let road_idx = DARK.road_motorway;
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(r#"map:arc({0, 0}, {10, 5}, "road")"#).exec()
         })
         .expect("scope");
@@ -2026,16 +1952,11 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        let err = lua
-            .scope(|scope| {
-                let map_table = make_map_table(&lua, scope, &cell)?;
-                lua.globals().set("map", map_table)?;
-                lua.load(r#"map:polyline({{0,0},{1,1}}, "zzzz")"#).exec()
-            })
-            .unwrap_err()
-            .to_string();
+        let err = with_map(&mut api, |lua| {
+            lua.load(r#"map:polyline({{0,0},{1,1}}, "zzzz")"#).exec()
+        })
+        .unwrap_err()
+        .to_string();
         assert!(err.contains(r#"polyline: unknown color "zzzz""#), "{err}");
         assert!(sink.lines.is_empty());
     }
@@ -2045,11 +1966,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(
                 r#"map:polyline({{0,0},{1,1}}, "water"); map:polyline({{0,0},{1,1}}, "muted")"#,
             )
@@ -2067,11 +1984,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(r#"map:polyline({{0,0},{1,1}}, 222)"#).exec()
         })
         .expect("scope");
@@ -2089,11 +2002,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(r#"map:polyline({{0,0},{1,1}}, -50); map:polyline({{0,0},{1,1}}, 500)"#)
                 .exec()
         })
@@ -2118,11 +2027,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(r#"map:point(0, 0, "x", 196)"#).exec()
         })
         .expect("scope");
@@ -2150,11 +2055,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
+        with_map(&mut api, |lua| {
             lua.load(r#"map:label(0, 0, "hi", 214)"#).exec()
         })
         .expect("scope");
