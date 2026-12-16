@@ -134,12 +134,11 @@ pub(crate) fn camera_table(
 /// numbers are errors, so a typo does not silently keep the old value.
 fn camera_change(
     t: &Table,
-    current: LonLat,
     method: &str,
     takes_turn: bool,
 ) -> mlua::Result<(CameraChange, Option<f64>)> {
     let mut change = CameraChange::default();
-    let (mut lon, mut lat, mut turn) = (None, None, None);
+    let mut turn = None;
     for pair in t.pairs::<String, mlua::Value>() {
         let (key, value) = pair?;
         let number = || -> mlua::Result<f64> {
@@ -162,8 +161,8 @@ fn camera_change(
             }
         };
         match key.as_str() {
-            "lon" => lon = Some(number()?),
-            "lat" => lat = Some(number()?),
+            "lon" => change.lon = Some(number()?),
+            "lat" => change.lat = Some(number()?),
             "zoom" => change.zoom = Some(number()?),
             "heading" => change.heading = Some(number()?),
             "pitch" => change.pitch = Some(engine_pitch(number()?)),
@@ -205,12 +204,6 @@ fn camera_change(
                 )));
             }
         }
-    }
-    if lon.is_some() || lat.is_some() {
-        change.center = Some(LonLat {
-            lon: lon.unwrap_or(current.lon),
-            lat: lat.unwrap_or(current.lat),
-        });
     }
     Ok((change, turn))
 }
@@ -291,7 +284,6 @@ struct Follower {
     id: u64,
     live: Rc<Cell<bool>>,
     ops: OpsBuffer,
-    view: Arc<Mutex<ViewMirror>>,
     drivers: Rc<Drivers>,
 }
 
@@ -304,18 +296,13 @@ impl UserData for Follower {
             if !this.live.get() {
                 return Ok(());
             }
-            let center = this
-                .view
-                .lock()
-                .expect("view mutex poisoned")
-                .viewport
-                .center;
-            let (change, _) = camera_change(&t, center, "follower:set", false)?;
+            let (change, _) = camera_change(&t, "follower:set", false)?;
             this.ops
                 .borrow_mut()
                 .push(Op::Command(UserCommand::Map(MapAction::Follow {
                     id: this.id,
                     change,
+                    release: None,
                 })));
             Ok(())
         });
@@ -366,13 +353,7 @@ impl UserData for HostMap {
         // `mode` change eases in or out of 3D like the 3 key. Heading
         // turns the flat map and 3D alike; pitch only applies in 3D.
         methods.add_method("set_camera", |_, this, t: Table| {
-            let center = this
-                .view
-                .lock()
-                .expect("view mutex poisoned")
-                .viewport
-                .center;
-            let (change, _) = camera_change(&t, center, "set_camera", false)?;
+            let (change, _) = camera_change(&t, "set_camera", false)?;
             this.ops
                 .borrow_mut()
                 .push(Op::Command(UserCommand::Map(MapAction::SetCamera(change))));
@@ -388,13 +369,7 @@ impl UserData for HostMap {
         methods.add_method(
             "fly",
             |lua, this, (target, opts): (Table, Option<Table>)| {
-                let center = this
-                    .view
-                    .lock()
-                    .expect("view mutex poisoned")
-                    .viewport
-                    .center;
-                let (change, turn) = camera_change(&target, center, "fly", true)?;
+                let (change, turn) = camera_change(&target, "fly", true)?;
                 let duration = opts
                     .as_ref()
                     .map(|o| o.get::<Option<f64>>("duration"))
@@ -421,12 +396,20 @@ impl UserData for HostMap {
             },
         );
 
-        // `ttymap.map:follow({ on_cancel= }) -> follower` — a handle
-        // whose `:set{}` moves the camera at once and holds the axes it
-        // set, until the user or anyone else moves one of them, or a
-        // flight or another follower takes the camera; then
-        // `on_cancel` runs and `:set` does nothing.
+        // `ttymap.map:follow({ on_cancel=, release= }) -> follower` — a
+        // handle that takes the camera at once, and whose `:set{}` moves
+        // it at once and holds the axes it set, until the user or anyone
+        // else moves one of them, or a flight or another follower takes
+        // the camera; then the camera takes `release` (a `set_camera`
+        // table) before that move, `on_cancel` runs and `:set` does nothing.
         methods.add_method("follow", |lua, this, opts: Option<Table>| {
+            let release = opts
+                .as_ref()
+                .map(|o| o.get::<Option<Table>>("release"))
+                .transpose()?
+                .flatten()
+                .map(|t| camera_change(&t, "follow: release", false).map(|(c, _)| Box::new(c)))
+                .transpose()?;
             let live = Rc::new(Cell::new(true));
             let entry = Entry {
                 on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
@@ -435,11 +418,17 @@ impl UserData for HostMap {
                 ..Entry::default()
             };
             let id = this.drivers.add(lua, entry);
+            this.ops
+                .borrow_mut()
+                .push(Op::Command(UserCommand::Map(MapAction::Follow {
+                    id,
+                    change: CameraChange::default(),
+                    release,
+                })));
             Ok(Follower {
                 id,
                 live,
                 ops: this.ops.clone(),
-                view: this.view.clone(),
                 drivers: this.drivers.clone(),
             })
         });

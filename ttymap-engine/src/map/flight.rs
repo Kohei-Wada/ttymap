@@ -73,11 +73,11 @@ impl Flight {
     pub(super) fn new(from: From, to: &FlyTo, turns: bool) -> Self {
         let target = (
             LonLat {
-                lon: to.change.center.map_or(from.center.lon, |c| c.lon),
+                lon: to.change.lon.unwrap_or(from.center.lon),
                 lat: to
                     .change
-                    .center
-                    .map_or(from.center.lat, |c| c.lat)
+                    .lat
+                    .unwrap_or(from.center.lat)
                     .clamp(-geo::MAX_LAT, geo::MAX_LAT),
             },
             to.change.zoom.unwrap_or(from.zoom),
@@ -285,7 +285,8 @@ mod tests {
             92,
         );
         map.process_action(&MapAction::SetCamera(CameraChange {
-            center: Some(LonLat { lon, lat }),
+            lon: Some(lon),
+            lat: Some(lat),
             zoom: Some(zoom),
             heading: Some(heading),
             pitch: pitch.map(engine_pitch),
@@ -308,7 +309,8 @@ mod tests {
     ) -> FlyTo {
         FlyTo {
             change: CameraChange {
-                center: center.map(|(lon, lat)| LonLat { lon, lat }),
+                lon: center.map(|(lon, _)| lon),
+                lat: center.map(|(_, lat)| lat),
                 zoom,
                 heading,
                 pitch: pitch.map(engine_pitch),

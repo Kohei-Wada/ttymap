@@ -431,10 +431,8 @@ mod tests {
         set_camera(
             &mut app,
             CameraChange {
-                center: Some(LonLat {
-                    lon: 139.76712345678,
-                    lat: 35.68123456789,
-                }),
+                lon: Some(139.76712345678),
+                lat: Some(35.68123456789),
                 zoom: Some(12.3456789),
                 heading: Some(30.123456),
                 ..Default::default()
