@@ -88,7 +88,7 @@ Every key, CLI flags, headless `ttymap snap` and external control: [docs/usage.m
 - **[docs/usage.md](docs/usage.md)** — CLI, keys, headless snapshot, proxy, external control socket.
 - **[docs/plugins.md](docs/plugins.md)** — the bundled plugins, and flying over the 3D map.
 - **[docs/configuration.md](docs/configuration.md)** — `init.lua` reference, runtime path resolution, file locations.
-- **[docs/migrating.md](docs/migrating.md)** — moving a plugin to the 1.0 Lua API, old and new lines side by side.
+- **[docs/migrating.md](docs/migrating.md)** — moving a plugin to v0.10.0, old and new lines side by side.
 - **[docs/plugin-api.md](docs/plugin-api.md)** — writing plugins: a first plugin, then every name the `ttymap` global and the shared libraries give, by what it does.
 - **[docs/lua-architecture.md](docs/lua-architecture.md)** — how the Lua subsystem works inside: the binding layer, loading, the plugin manager.
 - **[docs/architecture.md](docs/architecture.md)** — system layout, threads, message + render flow, focus model, concurrency.
