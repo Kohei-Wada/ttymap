@@ -74,7 +74,7 @@ Top-level namespaces:
 | Namespace | What it controls |
 |---|---|
 | `ttymap.opt.map` | initial lat/lon/zoom + zoom envelope |
-| `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain), [24-bit colors](#colors) |
+| `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain), [3D sky](#sky), [24-bit colors](#colors) |
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | memory and disk cache sizes, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
@@ -185,6 +185,10 @@ another name or number: `require("plugin.compass").needle = 196`.
 | `terrain_snow` | 3D terrain dots from 3500 m up |
 | `terrain_ridge` | outlines of big ridges in the 3D view |
 | `sky` | the haze far ground fades into and the sky just above the horizon in the 3D view |
+| `sky_morning`, `sky_noon`, `sky_evening`, `sky_night` | the [3D view's sky](#sky) at that time of day, high up |
+| `sky_morning_low`, `sky_noon_low`, ... | the same, near the horizon |
+| `sky_morning_glow`, `sky_noon_glow`, ... | the same, the glow over the horizon |
+| `sky_morning_horizon`, `sky_noon_horizon`, ... | the same, the band right on the horizon |
 | `road_motorway` | motorways and their tunnels |
 | `road_main` | trunk and other main roads, their tunnels |
 | `road_street` | streets |
@@ -225,6 +229,65 @@ ttymap.opt.render.terrain = false
 ```
 
 The option is read at startup. The flat map is the same either way.
+
+## Sky
+
+In the `dark` style the 3D view paints a sky over the ground, colored by
+the sun's height at the map's center: blue by day, dark at night, and
+around sunset and sunrise purple with an orange band on the horizon. It
+darkens toward the top of the screen. The sun's height is worked out from
+the place and the clock, with no network. While the map stands still, the
+sky is drawn again when a minute turns and its colors have changed. The
+`bright` style draws no sky.
+
+To hold the sky at one time of day, or to draw none:
+
+```lua
+ttymap.opt.render.sky = "evening" -- or "morning", "noon", "night": that look, anywhere, in any season
+ttymap.opt.render.sky = "18:30"   -- mean solar time at the map's center: "12:00" is noon anywhere
+ttymap.opt.render.sky = false
+```
+
+`true`, the default, follows the clock. The *Sky* command in the `:`
+palette changes it while ttymap runs, for that session only: moving
+through its list shows each sky, Enter keeps one, Escape goes back. To
+keep a choice, set the option above in your `init.lua`; to give the
+command a key, `ttymap.keymap.set("sky", "S")`. `ttymap snap --time` draws a still
+for a given moment ([usage.md](usage.md#headless-snapshot)).
+
+The sky has four looks, morning, noon, evening and night, and runs from
+one into the next by the sun's height; while the sun climbs it is the
+morning, while it sinks the evening. Each look has four
+[colors](#colors), from high up to the horizon:
+
+```lua
+ttymap.opt.colors = {
+  sky_evening = "#09193c",         -- high up
+  sky_evening_low = "#142f59",     -- near the horizon
+  sky_evening_glow = "#5a3a6a",    -- the glow over the horizon
+  sky_evening_horizon = "#c56631", -- the band right on it
+}
+```
+
+and the same for `sky_morning`, `sky_noon` and `sky_night`. Without
+24-bit colors the sky is one fixed xterm color for each look instead of
+a gradient: 24 in the morning, 25 at noon, 60 in the evening and 17 at
+night, whatever the colors above.
+
+Where the ground meets the sky, a cell gets a block element in the
+ground's color on the sky: `▁` to `▇` on slopes, quadrants such as `▙`
+at walls, so the skyline is smooth to an eighth of a cell. Roads, shores,
+buildings' edges, models and plugin lines on the skyline keep their braille
+dots, and labels stand in front of it. Terminals that draw block elements
+themselves, as ghostty does, show them without gaps. If yours takes them from a font and
+shows gaps or seams, turn them off; the skyline then keeps its braille
+dots, on the sky:
+
+```lua
+ttymap.opt.render.blocks = false
+```
+
+The options are read at startup.
 
 ## Windows
 

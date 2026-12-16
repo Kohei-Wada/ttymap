@@ -88,6 +88,12 @@ impl MapHandle {
         self.render_client.set_labels_visible(visible);
     }
 
+    /// Set the time the 3D view's sky is drawn for. Caller is
+    /// responsible for the follow-up [`Self::request_redraw`].
+    pub fn set_sky(&self, sky: crate::config::Sky) {
+        self.render_client.set_sky(sky);
+    }
+
     /// Show / hide one MVT source layer on the render thread.
     /// Caller is responsible for the follow-up [`Self::request_redraw`]
     /// — updating the hidden set alone won't redraw the visible frame.
@@ -138,13 +144,14 @@ pub fn build(
     let colors = config.render.colors.clone();
     let styler = Arc::new(Styler::with_colors(theme_id, &colors, schema));
 
-    let pipeline = RenderPipeline::new(
+    let mut pipeline = RenderPipeline::new(
         tile_cache,
         styler,
         config.render.language.clone(),
         width,
         height,
     );
+    pipeline.set_sky(config.render.sky_look());
     let render_handle = RenderHandle::spawn(pipeline, wake_rx, frame_sink, on_panic);
     let render_client = render_handle.client();
 
