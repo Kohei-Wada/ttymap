@@ -2,7 +2,7 @@
 
 ## Requirements
 
-`git` and network access, once per ttymap version, to fetch the [plugins marked ⬇](plugins.md) (about 9 MB on disk). ttymap starts right away and loads them when they arrive. Without git or the network the map and the thirteen shipped plugins work, and a notification explains the rest.
+`git` and network access, once per ttymap version, to fetch the [plugins marked ⬇](plugins.md) (about 9 MB on disk). ttymap starts right away and loads them when they arrive. Without git or the network the map and the shipped plugins work, and a notification explains the rest.
 
 ## Arch Linux (AUR)
 
@@ -77,4 +77,4 @@ CI runs on Linux, macOS, and Windows for every push (see [`.github/workflows/ci.
 - **Windows: install via `cargo` directly** — `make install` assumes a POSIX shell. Until the Makefile grows a Windows path, build with `cargo build --release` and copy `target/release/ttymap.exe` plus the `runtime/` directory to wherever you want them. Set `TTYMAP_RUNTIME=path\to\runtime` if you don't copy the contents of `runtime\` into the platform-default data dir (`%APPDATA%\ttymap\data`).
 - **Windows: use Windows Terminal, not legacy ConHost** — Braille glyphs and xterm-256 colors need a font with full Braille coverage (Cascadia Mono works) and a terminal that respects 256-color ANSI. Legacy ConHost (the default `cmd.exe` window pre-Windows 11) renders Braille as boxes and clamps to 16 colors.
 - **macOS: the tile cache lives under `~/Library/Caches/ttymap`, the runtime and plugin data under `~/Library/Application Support/ttymap`** — different from Linux's XDG paths. The `directories` crate handles this transparently; only relevant if you script around the cache.
-- **Mouse drag/scroll on Windows** — works in Windows Terminal; some third-party emulators don't forward mouse events. Toggle off via config if your terminal traps them.
+- **Mouse drag/scroll on Windows** — works in Windows Terminal; some third-party emulators don't forward mouse events.

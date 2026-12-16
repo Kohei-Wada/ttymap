@@ -30,9 +30,9 @@ local heavy = os.getenv("TTYMAP_HEAVY") ~= nil
 ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 ```
 
-Your `init.lua` runs after the thirteen plugins shipped with ttymap
-(`runtime/init.lua` lists them) and before the 8 that ttymap fetches.
-See [Choosing plugins](#choosing-plugins) for leaving some of the 8 out.
+Your `init.lua` runs after the plugins shipped with ttymap
+(`runtime/init.lua` lists them) and before the ones ttymap fetches.
+See [Choosing plugins](#choosing-plugins) for leaving some of those out.
 
 Every option is optional; omitted values stay at their built-in
 defaults (see `runtime/init.lua` for the full schema with
@@ -88,36 +88,11 @@ Top-level namespaces:
 
 ## Keys
 
-The actions `ttymap.keymap.set` / `ttymap.keymap.del` take, with their
-default keys:
-
-| Action | Default keys | What it does |
-|---|---|---|
-| `pan_left` / `pan_right` | `h` `Left` / `l` `Right` | Pan |
-| `pan_up` / `pan_down` | `k` `Up` / `j` `Down` | Pan |
-| `pan_left_fast` / `pan_right_fast` | `b` / `w` | Pan ten steps |
-| `pan_up_half` / `pan_down_half` | `C-u` / `C-d` | Pan half a screen |
-| `zoom_in` / `zoom_out` | `a` `+` / `z` `-` | Zoom |
-| `zoom_to_world` | | Zoom out to the whole world (`gg` too) |
-| `reset_position` | `0` | Back to the start position |
-| `toggle_3d` | `3` | Enter or leave the 3D view |
-| `rotate_left` / `rotate_right` | `<` / `>` | Turn the map, flat or 3D |
-| `north_up` | `n` | Turn back to north up |
-| `pitch_up` / `pitch_down` | `(` / `)` | Pitch the 3D camera up, toward the horizon / down, toward straight down |
-| `quit` | `q` | Quit |
-| `toggle_windows` | `\` | Hide or show the windows |
-| `restart_engine` | | Restart the map engine |
-
-Plugin keys are rebound the same way, by the plugin's key id:
-
-| Plugin key | Default keys | What it does |
-|---|---|---|
-| `help` | `?` | Toggle help |
-| `search` | `/` | Search location |
-| `bookmark` | `m` | Toggle bookmarks |
-| `center` | `c` | Toggle center marker |
-| `wiki` | `i` | Toggle wiki |
-| `tps` | `f` | Fly the default aircraft, or stop (while flying, the map's own keys fly it: see [plugins.md](plugins.md#flight-tps)) |
+`ttymap.keymap.set(name, keys)` binds an action or a plugin key to one
+key or a list of them; `ttymap.keymap.del(name)` unbinds it. The names
+and their default keys are in the tables in
+[usage.md](usage.md#keys): an action name for a map key, an id for a
+plugin key.
 
 Keys are written as one character (`"x"`, `"?"`), `"C-x"` (Ctrl), `"Left"`, `"Right"`, `"Up"`,
 `"Down"`, `"Enter"`, `"Esc"`, `"Tab"` or `"Backspace"`; anything else is
@@ -148,6 +123,10 @@ guesses wrong:
 ```lua
 ttymap.opt.render.truecolor = true  -- or false; nil (the default) asks the environment
 ```
+
+Over `ssh`, `$COLORTERM` usually does not reach ttymap, so it draws the
+256 colors. If your terminal draws 24-bit colors, set
+`ttymap.opt.render.truecolor = true`.
 
 The 3D view's shading (the terrain's colors between its heights, the
 haze far ground fades into, buildings toward the background) blends
@@ -323,14 +302,12 @@ windows. The key of a window that is open but hidden shows them too.
 
 ## Choosing plugins
 
-Eight of ttymap's plugins are not shipped with it: `aircraft`,
-`geo_quiz`, `geohash`, `quake`, `satellite`, `terminator`, `tps` and
-`wiki`. ttymap
-fetches them from its own repository, at the tag of the running version,
+The plugins marked ⬇ in [plugins.md](plugins.md) are not shipped with
+ttymap. It fetches them from its own repository, at the tag of the running version,
 on the first start after an install or update. This needs `git` and the
 network.
 
-All 8 load by default. To load only some, declare the repository:
+All of them load by default. To load only some, declare the repository:
 
 ```lua
 require("ttymap.pack").setup({
@@ -354,7 +331,7 @@ Delete `~/.local/share/ttymap/pack/github.com/Kohei-Wada/ttymap` and it is
 fetched afresh. If `replaced by another file` comes up, an older install
 left its plugins in `~/.local/share/ttymap/lua/plugin/`; delete them.
 
-In a git checkout of ttymap that also holds its `runtime/`, the 8 load
+In a git checkout of ttymap that also holds its `runtime/`, they load
 from the checkout's `plugins/` directory instead, and nothing is fetched.
 
 ## Plugins from git repositories
