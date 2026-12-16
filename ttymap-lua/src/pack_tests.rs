@@ -1702,8 +1702,55 @@ fn defaults_fall_back_to_old_code() {
     vm.exec(ADD_DEFAULTS);
     vm.run_to_end();
     assert_eq!(vm.record(), "demo1 other1");
-    assert_eq!(vm.notes(), "ttymap plugins: fetch failed");
+    assert_eq!(
+        vm.notes(),
+        "ttymap plugins: using v1.0.0 until v3.0.0 can be fetched"
+    );
     assert_eq!(vm.followed(&id), record);
+    let state: String = vm.eval(r#"return require("ttymap.pack").list().packages[1].state"#);
+    assert_eq!(state, "differs");
+}
+
+/// A clock that moves 100 s each time it is read.
+const RUSHING_CLOCK: &str = r#"
+    local t = 0
+    ttymap.now = function() t = t + 100 return t end
+"#;
+
+#[test]
+fn defaults_fall_back_while_the_fetch_hangs() {
+    let (vm, up, _) = with_defaults("d-hang");
+    let vm = vm.restart_as(&up, "2.0.0");
+    vm.exec(RUSHING_CLOCK);
+    vm.exec(
+        r#"ttymap.process = { spawn = function()
+            return { try_take = function() end, cancel = function() end }
+        end }"#,
+    );
+    vm.exec(ADD_DEFAULTS);
+    vm.tick();
+    vm.tick();
+    assert_eq!(vm.record(), "demo1 other1");
+    assert_eq!(
+        vm.notes(),
+        "ttymap plugins: using v1.0.0 until v2.0.0 can be fetched"
+    );
+}
+
+#[test]
+fn a_fetch_that_lands_after_the_fallback_asks_for_a_restart() {
+    let (vm, up, id) = with_defaults("d-late");
+    let vm = vm.restart_as(&up, "2.0.0");
+    vm.exec(RUSHING_CLOCK);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1");
+    assert_eq!(
+        vm.notes(),
+        "ttymap plugins: using v1.0.0 until v2.0.0 can be fetched\n\
+         ttymap plugins: installed, restart ttymap to load it"
+    );
+    assert_eq!(vm.followed(&id).0.as_deref(), Some("v2.0.0"));
 }
 
 #[test]
@@ -1715,7 +1762,11 @@ fn defaults_keep_local_edits() {
     vm.exec(ADD_DEFAULTS);
     vm.run_to_end();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), recorder("mine"));
-    assert_eq!(vm.notes(), "ttymap plugins: checkout failed");
+    assert_eq!(
+        vm.notes(),
+        "ttymap plugins: checkout failed\n\
+         ttymap plugins: using v1.0.0 until v2.0.0 can be fetched"
+    );
     assert_eq!(vm.record(), "mine other1");
 }
 
@@ -1734,7 +1785,10 @@ fn missing_git_still_loads_old_code() {
     vm.exec(ADD_DEFAULTS);
     vm.run_to_end();
     assert_eq!(vm.record(), "demo1 other1");
-    assert_eq!(vm.notes(), "r: cannot run git");
+    assert_eq!(
+        vm.notes(),
+        "r: cannot run git\nttymap plugins: using v1.0.0 until v2.0.0 can be fetched"
+    );
 }
 
 #[test]
@@ -1745,7 +1799,10 @@ fn internal_error_still_loads_old_code() {
     vm.exec(ADD_DEFAULTS);
     vm.run_to_end();
     assert_eq!(vm.record(), "demo1 other1");
-    assert_eq!(vm.notes(), "pack: internal error");
+    assert_eq!(
+        vm.notes(),
+        "pack: internal error\nttymap plugins: using v1.0.0 until v2.0.0 can be fetched"
+    );
 }
 
 #[test]

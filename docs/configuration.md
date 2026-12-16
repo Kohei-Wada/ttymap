@@ -305,7 +305,10 @@ windows. The key of a window that is open but hidden shows them too.
 The plugins marked ⬇ in [plugins.md](plugins.md) are not shipped with
 ttymap. It fetches them from its own repository, at the tag of the running version,
 on the first start after an install or update. This needs `git` and the
-network.
+network. Without it, or when the fetch takes more than 10 seconds, they
+load from the copy fetched for the version before, with one notification,
+until the new one can be fetched; one that lands later loads on the next
+start.
 
 All of them load by default. To load only some, declare the repository:
 

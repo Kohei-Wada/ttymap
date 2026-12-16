@@ -134,13 +134,13 @@ local function operate(kind, packages, hooks, locked)
     local changed, failed, restart = 0, 0, false
     local git_missing = false
 
-    local function fail(p, what, detail)
+    local function fail(p, what, detail, quiet)
         failed = failed + 1
         local msg = p.name .. ": " .. what
         detail = M.clean(detail or "")
         set_failed(p, detail == "" and what or (what .. ": " .. detail))
         ttymap.log.warn("pack: " .. msg .. ": " .. detail)
-        hooks.notify(msg, "warn")
+        if not quiet then hooks.notify(msg, "warn") end
     end
 
     local function process(p)
@@ -160,7 +160,9 @@ local function operate(kind, packages, hooks, locked)
         local commit, step, detail, no_git = fetch(p, target)
         if not commit then
             git_missing = no_git
-            fail(p, no_git and "cannot run git" or (step .. " failed"), detail)
+            -- Offline, a package with a copy from before says so once, itself.
+            local quiet = kind == "install" and step == "fetch" and p.fallback ~= nil
+            fail(p, no_git and "cannot run git" or (step .. " failed"), detail, quiet)
             hooks.failed(p)
             return
         end
@@ -169,12 +171,15 @@ local function operate(kind, packages, hooks, locked)
         if commit ~= before then changed = changed + 1 end
         local ok, err = write_lock(p, commit)
         if not ok then fail(p, "lock failed", err) end
+        local stale = p.loaded and commit ~= before
         if p.loaded then
-            restart = restart or commit ~= before
+            restart = restart or stale
         else
             hooks.load(p)
         end
-        if kind == "install" then hooks.notify(p.name .. ": installed") end
+        if kind == "install" then
+            hooks.notify(p.name .. (stale and ": installed, restart ttymap to load it" or ": installed"))
+        end
     end
 
     for _, p in ipairs(packages) do

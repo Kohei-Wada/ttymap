@@ -215,7 +215,10 @@ package **follows** ttymap:
   in the user's `pack-lock.json`.
 - When the record does not match the running version, the new code is
   fetched *before* anything loads: old plugins against a new API are worse
-  than plugins that appear a second late. If that fails, the old code loads.
+  than plugins that appear a second late. If that fails, or takes more than
+  10 seconds, the old code loads, with one info notice and the state
+  `differs`; a fetch failure is then only logged. A fetch that lands after
+  the old code loaded asks for a restart.
 - In a checkout of ttymap (a runtime layer named `runtime` with the plugins
   in a sibling `plugins/lua/plugin/`) it loads from there: no fetch, no
   record, not touched by the palette commands. The sibling ranks right
