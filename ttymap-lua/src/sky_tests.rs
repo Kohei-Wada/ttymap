@@ -32,23 +32,7 @@ function eq(a, b) assert(a == b, tostring(a) .. " ~= " .. tostring(b)) end
 
 /// Run `body` after the prelude; the skies it sent.
 fn run(body: &str) -> Vec<Sky> {
-    super::runtimepath::ensure_runtime_path_for_tests();
-    let lua = super::new_lua();
-    let ops = super::op::new_ops_buffer();
-    super::api::install(
-        &lua,
-        super::host::LuaHostShared::empty(),
-        ops.clone(),
-        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
-        std::rc::Rc::new(crate::tick::TickRegistry::default()),
-        super::new_lua_registry(),
-        None,
-    )
-    .expect("install ttymap");
-    lua.load(PRELUDE).exec().expect("prelude");
-    if let Err(e) = lua.load(body).exec() {
-        panic!("{e}");
-    }
+    let ops = crate::test_support::run(PRELUDE, body).ops;
     ops.borrow()
         .iter()
         .filter_map(|op| match op {

@@ -27,14 +27,9 @@ end
 fn run(body: &str) {
     super::runtimepath::ensure_runtime_path_for_tests();
     let lua = super::new_lua();
-    super::vm::prepend_package_path(
-        &lua,
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/lua"),
-    );
-    lua.load(PRELUDE).exec().expect("prelude");
-    if let Err(e) = lua.load(body).exec() {
-        panic!("{e}");
-    }
+    super::vm::prepend_package_path(&lua, &crate::test_support::fetched_plugins());
+    crate::test_support::exec(&lua, PRELUDE);
+    crate::test_support::exec(&lua, body);
 }
 
 #[test]
@@ -349,27 +344,11 @@ require "plugin.tps"
 "##;
 
 fn run_plugin(body: &str) {
-    super::runtimepath::ensure_runtime_path_for_tests();
-    let lua = super::new_lua();
-    super::api::install(
-        &lua,
-        super::host::LuaHostShared::empty(),
-        super::op::new_ops_buffer(),
-        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
-        std::rc::Rc::new(crate::tick::TickRegistry::default()),
-        super::new_lua_registry(),
-        None,
-    )
-    .expect("install ttymap");
-    super::vm::prepend_package_path(
-        &lua,
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/lua"),
-    );
-    lua.load(PRELUDE).exec().expect("prelude");
-    lua.load(PLUGIN).exec().expect("plugin prelude");
-    if let Err(e) = lua.load(body).exec() {
-        panic!("{e}");
-    }
+    let vm = crate::test_support::Vm::new();
+    super::vm::prepend_package_path(&vm.lua, &crate::test_support::fetched_plugins());
+    vm.exec(PRELUDE);
+    vm.exec(PLUGIN);
+    vm.exec(body);
 }
 
 #[test]

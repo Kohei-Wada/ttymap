@@ -6,6 +6,8 @@ use ttymap_engine::map::{Alt, CameraChange, Ended, MapAction, View3d};
 use ttymap_engine::theme::Indexed;
 use ttymap_shared::UserCommand;
 
+use crate::test_support::Vm;
+
 /// Every `ttymap.<name>` userdata namespace [`super::install`] wires up.
 ///
 /// The install itself is driven by a local `(name, userdata)` table;
@@ -18,35 +20,18 @@ const NAMESPACES: &[&str] = &[
 ];
 
 /// Helper for tests: install the `ttymap` table into a fresh Lua
-/// and hand back the host handles + the shared op buffer. Mirrors
-/// the production install path; the bus is dropped since these
-/// tests don't exercise registration or dispatch.
+/// and hand back the host handles + the shared op buffer.
 fn install_for_test() -> (
     mlua::Lua,
     LuaHostHandles,
     ttymap_tui::compositor::op::OpsBuffer,
 ) {
-    let lua = mlua::Lua::new();
-    let ops = ttymap_tui::compositor::op::new_ops_buffer();
-    let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
-    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-    let registry = crate::new_lua_registry();
     // Resolve real XDG dirs so `ttymap.storage` wires up (it
     // gates on `AppDirs.data` and silently skips when None).
     // Matches pre-#362 behavior where every test relied on a
     // real `$HOME` being present.
-    let dirs = ttymap_config::AppDirs::resolve();
-    let handles = install(
-        &lua,
-        LuaHostShared::empty(),
-        ops.clone(),
-        bus,
-        ticks,
-        registry,
-        dirs.as_ref(),
-    )
-    .expect("install ttymap table");
-    (lua, handles, ops)
+    let vm = Vm::install(mlua::Lua::new(), ttymap_config::AppDirs::resolve().as_ref());
+    (vm.lua, vm.handles, vm.ops)
 }
 
 #[test]
@@ -102,18 +87,7 @@ fn the_old_api_paths_name_the_new_ones() {
 }
 
 fn install_with_dirs(dirs: Option<&ttymap_config::AppDirs>) -> mlua::Lua {
-    let lua = mlua::Lua::new();
-    install(
-        &lua,
-        LuaHostShared::empty(),
-        ttymap_tui::compositor::op::new_ops_buffer(),
-        std::rc::Rc::new(ttymap_shared::event::EventBus::default()),
-        std::rc::Rc::new(crate::tick::TickRegistry::default()),
-        crate::new_lua_registry(),
-        dirs,
-    )
-    .expect("install ttymap table");
-    lua
+    Vm::install(mlua::Lua::new(), dirs).lua
 }
 
 #[test]
@@ -544,20 +518,12 @@ fn api_frame_to_ansi_returns_string_after_frame_set() {
     // `to_ansi()` returns the rendered string.
     use ttymap_engine::map::render::frame::MapFrame;
 
-    let lua = mlua::Lua::new();
-    let shared = LuaHostShared::empty();
-    let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
-    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-    let _handles = install(
-        &lua,
-        shared.clone(),
-        ttymap_tui::compositor::op::new_ops_buffer(),
-        bus,
-        ticks,
-        crate::new_lua_registry(),
-        None,
-    )
-    .expect("install ttymap table");
+    let Vm {
+        lua,
+        shared,
+        handles: _handles,
+        ..
+    } = Vm::install(mlua::Lua::new(), None);
 
     // Empty frame still renders to something deterministic
     // (an empty string per `MapFrame::to_ansi` semantics).
@@ -579,19 +545,12 @@ fn api_frame_on_tick_subscribes_each_callback_against_the_tick_registry() {
     // directly to the per-frame `TickRegistry` (not the
     // typed-event bus — the tick payload is a borrowed
     // `MapApi` that can't ride `&Event`).
-    let lua = mlua::Lua::new();
-    let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
-    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-    let _handles = install(
-        &lua,
-        LuaHostShared::empty(),
-        ttymap_tui::compositor::op::new_ops_buffer(),
-        bus,
-        ticks.clone(),
-        crate::new_lua_registry(),
-        None,
-    )
-    .expect("install ttymap table");
+    let Vm {
+        lua,
+        ticks,
+        handles: _handles,
+        ..
+    } = Vm::install(mlua::Lua::new(), None);
     lua.load(
         r#"
         ttymap.on_tick(function() end)
@@ -611,19 +570,13 @@ fn api_frame_on_tick_subscribes_each_callback_against_the_tick_registry() {
 fn on_event_takes_only_bus_event_names() {
     // `ttymap.on_event(name, fn)` takes bus event names only; per-frame
     // work goes through `ttymap.on_tick`.
-    let lua = mlua::Lua::new();
-    let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
-    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-    let _handles = install(
-        &lua,
-        LuaHostShared::empty(),
-        ttymap_tui::compositor::op::new_ops_buffer(),
-        bus.clone(),
-        ticks.clone(),
-        crate::new_lua_registry(),
-        None,
-    )
-    .expect("install ttymap table");
+    let Vm {
+        lua,
+        bus,
+        ticks,
+        handles: _handles,
+        ..
+    } = Vm::install(mlua::Lua::new(), None);
     lua.load(
         r#"
         ttymap.on_event("notify", function() end)
@@ -651,19 +604,12 @@ fn on_event_returns_handle_whose_remove_drops_subscriber() {
     // The handle returned to Lua exposes a single `:remove()`
     // method; calling it must remove that exact subscriber from
     // the bus. Idempotent: a second call is a no-op.
-    let lua = mlua::Lua::new();
-    let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
-    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-    let _handles = install(
-        &lua,
-        LuaHostShared::empty(),
-        ttymap_tui::compositor::op::new_ops_buffer(),
-        bus.clone(),
-        ticks,
-        crate::new_lua_registry(),
-        None,
-    )
-    .expect("install ttymap table");
+    let Vm {
+        lua,
+        bus,
+        handles: _handles,
+        ..
+    } = Vm::install(mlua::Lua::new(), None);
     lua.load(
         r#"
         handle = ttymap.on_event("notify", function() end)
@@ -679,6 +625,130 @@ fn on_event_returns_handle_whose_remove_drops_subscriber() {
         bus.count("notify"),
         0,
         "handle:remove() must drop the subscriber",
+    );
+}
+
+#[test]
+fn register_palette_command_and_keybind_land_in_registry() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    // `register_palette_command` / `register_keybind` push directly
+    // into the live `LuaRegistry`: visible the moment the chunk
+    // returns.
+    let vm = Vm::new();
+    vm.exec(
+        r#"
+        ttymap.register_palette_command({ label = "Toggle x", invoke = function() end })
+        ttymap.register_palette_command({ id = "y", label = "Toggle y", key = "y", invoke = function() end })
+        ttymap.register_keybind({ id = "x", key = { "C-x", "Left" }, invoke = function() end })
+        "#,
+    );
+    let r = vm.registry.borrow();
+    let palette: Vec<String> = r
+        .palette_entries()
+        .into_iter()
+        .map(|(_, e)| format!("{}|{}", e.label, e.hint))
+        .collect();
+    assert_eq!(palette, ["Toggle x|", "Toggle y|y"]);
+    assert_eq!(r.key_count(), 2);
+    assert!(
+        r.find_key(KeyCode::Char('x'), KeyModifiers::CONTROL)
+            .is_some()
+    );
+    assert!(r.find_key(KeyCode::Left, KeyModifiers::NONE).is_some());
+    assert!(r.find_key(KeyCode::Char('C'), KeyModifiers::NONE).is_none());
+    assert!(r.find_key(KeyCode::Char('y'), KeyModifiers::NONE).is_some());
+}
+
+#[test]
+fn bad_key_registrations_are_errors() {
+    let vm = Vm::new();
+    vm.exec(r#"ttymap.register_keybind({ id = "taken", key = "t", invoke = function() end })"#);
+    let cases = [
+        (
+            r#"{ id = "a", key = "Ctrl-x" }"#,
+            "can't parse key \"Ctrl-x\"",
+        ),
+        (r#"{ id = "a", key = "xy" }"#, "can't parse key \"xy\""),
+        (r#"{ id = "a", key = {} }"#, "spec.key is empty"),
+        (r#"{ id = "a" }"#, "spec.key is required"),
+        (r#"{ key = "a" }"#, "spec.id is required"),
+        (r#"{ id = "zoom_in", key = "a" }"#, "is a built-in action"),
+        (r#"{ id = "taken", key = "a" }"#, "is already registered"),
+    ];
+    for (spec, want) in cases {
+        let err = vm
+            .lua
+            .load(format!(
+                "local s = {spec}; s.invoke = function() end; ttymap.register_keybind(s)"
+            ))
+            .exec()
+            .expect_err(spec)
+            .to_string();
+        assert!(err.contains(want), "{spec}: {err}");
+    }
+    let err = vm
+        .lua
+        .load(
+            r#"ttymap.register_palette_command({ label = "p", key = "p", invoke = function() end })"#,
+        )
+        .exec()
+        .expect_err("key without id")
+        .to_string();
+    assert!(err.contains("spec.key needs spec.id"), "{err}");
+    assert_eq!(vm.registry.borrow().key_count(), 1);
+}
+
+#[test]
+fn keys_live_and_die_with_their_registration() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let none = KeyModifiers::NONE;
+    let lua = crate::new_lua();
+    let overrides = crate::init_lua::install_ttymap_global(&lua, &ttymap_config::Config::default())
+        .expect("opt");
+    let vm = Vm::install(lua, None);
+    vm.registry.borrow_mut().set_overrides(overrides);
+    vm.exec(
+        r#"
+        local h = ttymap.register_keybind({ id = "k", key = "k", invoke = function() end })
+        h:remove()
+        ttymap.register_keybind({ id = "k", key = "K", invoke = function() end })
+        ttymap.register_palette_command({ id = "unbound", label = "Unbound", invoke = function() end })
+        "#,
+    );
+    let registry = &vm.registry;
+    assert!(
+        registry
+            .borrow()
+            .find_key(KeyCode::Char('k'), none)
+            .is_none()
+    );
+    assert!(
+        registry
+            .borrow()
+            .find_key(KeyCode::Char('K'), none)
+            .is_some()
+    );
+    assert_eq!(registry.borrow().palette_entries()[0].1.hint, "");
+
+    // Later, e.g. from a callback: takes effect on the next press.
+    vm.exec(r#"ttymap.keymap.set("unbound", "u")"#);
+    assert!(
+        registry
+            .borrow()
+            .find_key(KeyCode::Char('u'), none)
+            .is_some()
+    );
+    assert_eq!(registry.borrow().palette_entries()[0].1.hint, "u");
+
+    let err = vm
+        .lua
+        .load(r#"ttymap.register_keybind("x", function() end)"#)
+        .exec()
+        .expect_err("old form")
+        .to_string();
+    assert!(
+        err.contains("takes a spec { id, key, invoke }, not (key, fn)"),
+        "{err}"
     );
 }
 
@@ -1235,36 +1305,13 @@ fn install_with_ticks() -> (
     crate::registrar::LuaRegistryHandle,
     ttymap_tui::compositor::op::OpsBuffer,
 ) {
-    let lua = mlua::Lua::new();
-    let ops = ttymap_tui::compositor::op::new_ops_buffer();
-    let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
-    let ticks = std::rc::Rc::new(crate::tick::TickRegistry::default());
-    let registry = crate::new_lua_registry();
-    let handles = install(
-        &lua,
-        LuaHostShared::empty(),
-        ops.clone(),
-        bus.clone(),
-        ticks.clone(),
-        registry.clone(),
-        None,
-    )
-    .expect("install ttymap table");
-    (lua, handles, ticks, bus, registry, ops)
+    let vm = Vm::install(mlua::Lua::new(), None);
+    (vm.lua, vm.handles, vm.ticks, vm.bus, vm.registry, vm.ops)
 }
 
 fn dispatch_frames(ticks: &crate::tick::TickRegistry, n: usize) {
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect;
-    use ttymap_engine::map::render::frame::MapFrame;
     use ttymap_engine::map::render::overlay::Overlays;
-    let area = Rect::new(0, 0, 40, 10);
-    let mut buf = Buffer::empty(area);
-    let frame = MapFrame {
-        zoom: 1.0,
-        ..MapFrame::new(Vec::new(), 40, 10)
-    };
-    let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
+    let (mut buf, area, frame, theme) = crate::test_support::fixture(40, 10);
     for _ in 0..n {
         let mut sink = Overlays::default();
         let mut api = crate::MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
