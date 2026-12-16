@@ -1,6 +1,8 @@
 //! Bird's-eye 3D view. Each tile's geometry is extracted once into a
 //! scene; a frame projects the scenes through a perspective camera.
 
+mod blocks;
+pub use self::blocks::{KeptBlocks, SentBlocks};
 mod buildings;
 mod camera;
 mod cover;
@@ -12,7 +14,7 @@ mod ground;
 mod labels;
 mod layers;
 mod lens;
-pub use self::lens::{Eye, Lens, Relief};
+pub use self::lens::{Eye, Lens, Relief, Wall};
 mod look;
 mod marks;
 mod pack;
@@ -864,6 +866,7 @@ impl View3dRenderer {
                         f
                     }
                 });
+                relief.add_blocks(&key, &scene.blocks);
                 scenes.push((scene, place));
                 grids.push(g);
                 footings.push(footing);

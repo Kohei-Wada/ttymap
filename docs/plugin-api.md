@@ -419,6 +419,28 @@ flat map. For a camera set with `eye = true`, `lon`, `lat` and `alt` are
 where it was put, `row` is 0.5 and `min_look_down` is -60: it can look
 up to 60° above level.
 
+The buildings of a 3D frame, to fly round or stand on:
+
+```lua
+local top = frame:roof(lon, lat)  -- metres above sea, false, or nil
+local d, top, facing = frame:wall(lon, lat, alt, heading, distance, { width = 30 })
+```
+
+Both read the buildings of the near tiles the frame was drawn with, each
+solid from the ground up to its roof as drawn, standing on the same
+ground; a courtyard is open. `roof` is the top of the highest building
+drawn over the point, `false` over open ground, nil where the frame has
+no buildings: the flat map, a tile not in yet, past the near tiles.
+`wall` follows a level path from the point at `alt` metres above sea,
+`distance` metres along `heading` (degrees clockwise from north), as a
+disc `width` metres across (default 0): only buildings whose roof stands
+above `alt` count. It returns the metres along the path to where the
+disc first touches one (0 when it starts in it or on it), that
+building's roof in metres above sea, and the bearing its wall faces,
+outward; `false` when the path is clear as far as buildings are loaded,
+nil where none are loaded at its start. A call over 2 km of Shinjuku
+takes about 20 µs.
+
 Like the rest of this table they read the frame on screen, synchronously,
 so they lag the latest camera by the frames in flight; they cost
 nothing until called.

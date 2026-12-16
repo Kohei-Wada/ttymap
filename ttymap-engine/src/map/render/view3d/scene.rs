@@ -1,6 +1,9 @@
 //! One tile's geometry, extracted once for the 3D view. Coordinates are in
 //! tile units, 0..1 across the tile, y down.
 
+use std::sync::Arc;
+
+use super::blocks::Blocks;
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::StyleType;
 use crate::map::tile::PropertyValue;
@@ -136,6 +139,8 @@ pub(super) struct Scene {
     pub(super) ways: Vec<Shape<Line>>,
     pub(super) buildings: Vec<Building>,
     pub(super) labels: Vec<Label>,
+    /// The buildings as solid blocks, for a plugin's questions.
+    pub(super) blocks: Arc<Blocks>,
 }
 
 fn text<'a>(f: &'a Feature, key: &str) -> &'a str {
@@ -211,7 +216,9 @@ impl Scene {
             ways: Vec::new(),
             buildings: Vec::new(),
             labels: Vec::new(),
+            blocks: Arc::default(),
         };
+        let mut building_extent = 4096;
         // Sorted, so the same tile always yields the same scene.
         let mut layers: Vec<_> = tile.layers.iter().collect();
         layers.sort_by_key(|(name, _)| name.as_str());
@@ -248,7 +255,10 @@ impl Scene {
                             rings: scaled(f, scale),
                         });
                     }
-                    "building" => s.add_building(f, extent),
+                    "building" => {
+                        building_extent = extent;
+                        s.add_building(f, extent)
+                    }
                     "place" | "water_name" | "aerodrome_label" | "poi" => {
                         s.add_label(f, renderer, scale)
                     }
@@ -257,6 +267,7 @@ impl Scene {
             }
         }
         s.ground.sort_by_key(|g| g.what == Ground::Water);
+        s.blocks = Arc::new(Blocks::new(&s.buildings, building_extent));
         s
     }
 

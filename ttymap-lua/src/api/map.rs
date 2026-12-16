@@ -1171,6 +1171,65 @@ where
             Ok(cell.borrow().elevation(at))
         })?,
     )?;
+    // `map:roof(lon, lat) -> metres | false | nil` — the roof of the
+    // building the 3D frame drew over the point; false over open ground,
+    // nil where it has no buildings.
+    table.set(
+        "roof",
+        scope.create_function(|_, (_self, lon, lat): (mlua::Table, f64, f64)| {
+            let at = args::point("roof", lon, lat)?;
+            Ok(match cell.borrow().roof(at) {
+                Some(Some(top)) => mlua::Value::Number(f64::from(top)),
+                Some(None) => mlua::Value::Boolean(false),
+                None => mlua::Value::Nil,
+            })
+        })?,
+    )?;
+    // `map:wall(lon, lat, alt, heading, distance, {width}?) -> metres,
+    // top, facing | false | nil` — the first building whose roof stands
+    // above `alt` that a path `width` wide meets.
+    table.set(
+        "wall",
+        scope.create_function(
+            |_,
+             (_self, lon, lat, alt, heading, distance, opts): (
+                mlua::Table,
+                f64,
+                f64,
+                f64,
+                f64,
+                f64,
+                Option<mlua::Table>,
+            )| {
+                let at = args::point("wall", lon, lat)?;
+                check_opts(opts.as_ref(), "wall", &["width"])?;
+                let width = match &opts {
+                    Some(o) => o.get::<Option<f64>>("width")?.unwrap_or(0.0),
+                    None => 0.0,
+                };
+                if ![alt, heading, distance, width]
+                    .iter()
+                    .all(|v| v.is_finite())
+                {
+                    return Err(mlua::Error::runtime(
+                        "wall: alt, heading, distance and width must be finite",
+                    ));
+                }
+                let none = (mlua::Value::Nil, None, None);
+                Ok(
+                    match cell.borrow().wall(at, alt as f32, heading, distance, width) {
+                        Some(Some(w)) => (
+                            mlua::Value::Number(w.distance),
+                            Some(f64::from(w.top)),
+                            Some(w.facing),
+                        ),
+                        Some(None) => (mlua::Value::Boolean(false), None, None),
+                        None => none,
+                    },
+                )
+            },
+        )?,
+    )?;
     // `map:eye() -> {lon, lat, alt, fov, row, min_look_down} | nil` — where
     // the 3D frame's camera stands, how wide it sees, how far down the map
     // (0 top, 1 bottom) the point it circles lies, and the least angle it
@@ -1672,17 +1731,21 @@ mod tests {
                        local eye = map:eye() or {}
                        local c, r = map:project(cam.lon, cam.lat)
                        local oc, orow = map:project(cam.lon, cam.lat, { occlude = true })
+                       local roof = map:roof(cam.lon, cam.lat)
+                       local wall = map:wall(cam.lon, cam.lat, 0, 90, 500, { width = 10 })
                        return { map:elevation(cam.lon, cam.lat), eye.lon, eye.lat,
-                                eye.alt, eye.fov, c, r, oc, orow, eye.row, eye.min_look_down }"#,
+                                eye.alt, eye.fov, c, r, oc, orow, eye.row, eye.min_look_down,
+                                roof == nil and 1 or 0, wall == nil and 1 or 0 }"#,
                 )
                 .eval::<mlua::Table>()
-                .map(|t| (1..=11).map(|i| t.get(i).ok().flatten()).collect())
+                .map(|t| (1..=13).map(|i| t.get(i).ok().flatten()).collect())
             })
             .expect("scope")
         };
         let flat = run(&frame, &mut buf);
         assert_eq!(flat[..5], [None; 5], "2D: {flat:?}");
-        assert_eq!(flat[9..], [None; 2], "2D: {flat:?}");
+        assert_eq!(flat[9..11], [None; 2], "2D: {flat:?}");
+        assert_eq!(flat[11..], [Some(1.0); 2], "2D has no buildings: {flat:?}");
         assert!(flat[5].is_some() && flat[5..7] == flat[7..9]);
 
         frame.view3d = Some(View3d {
@@ -1695,6 +1758,7 @@ mod tests {
         ));
         let got = run(&frame, &mut buf);
         assert_eq!(got[0], None, "no terrain in yet");
+        assert_eq!(got[11..], [Some(1.0); 2], "no buildings in yet: {got:?}");
         let (lon, lat, alt, fov) = (got[1].unwrap(), got[2].unwrap(), got[3].unwrap(), got[4]);
         assert!(
             (lon - frame.center.lon).abs() < 1e-9 && lat < frame.center.lat,
@@ -1831,6 +1895,18 @@ mod tests {
                 (
                     r#"map:polyline({ { 0, 0 }, { 1, 95 } })"#,
                     "polyline: lat must be within -90..90, got 95",
+                ),
+                (
+                    r#"map:roof(35.6, 139.7)"#,
+                    "roof: lat must be within -90..90, got 139.7 (lon comes first)",
+                ),
+                (
+                    r#"map:wall(139.7, 35.6, 0, 90, 100, { span = 3 })"#,
+                    r#"wall: unknown field "span" (width)"#,
+                ),
+                (
+                    r#"map:wall(139.7, 35.6, 0, 0 / 0, 100)"#,
+                    "wall: alt, heading, distance and width must be finite",
                 ),
                 (
                     r#"map:elevation(35.6, 139.7)"#,

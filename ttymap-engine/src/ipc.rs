@@ -16,7 +16,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,7 @@ use crate::map::Viewport;
 use crate::map::render::frame::MapFrame;
 use crate::map::render::objects::ObjectOp;
 use crate::map::render::overlay::Overlays;
+use crate::map::render::view3d::SentBlocks;
 use crate::theme::ThemeId;
 
 /// Parent → child commands. The first message after spawn must be
@@ -90,7 +91,8 @@ pub enum EngineEvent {
     /// it during `crate::map::build`, IPC has no reason to lose it).
     Ready { attribution: Option<String> },
     /// A completed frame, postcard-encoded: about 115 KB flat at 240×80;
-    /// a 3D frame also carries its terrain grids, 2.4–4.7× a flat one.
+    /// a 3D frame also carries its terrain grids, 2.4–4.7× a flat one,
+    /// and a near tile's buildings the first time (about 300 KB in Shinjuku).
     /// With the id of the latest `Draw` the engine had drawn.
     FrameReady(MapFrame, u64),
     /// Protocol or runtime error from the child. Best-effort; the
@@ -260,7 +262,12 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
 
     // Build the engine. The frame sink routes frames into the event channel.
     let frame_tx = event_tx.clone();
-    let frame_sink = move |frame, draw| {
+    // A tile's buildings cross once; the parent keeps them (`KeptBlocks`).
+    let mut sent = SentBlocks::default();
+    let frame_sink = move |mut frame: MapFrame, draw| {
+        if let Some(relief) = &mut frame.relief {
+            Arc::make_mut(relief).strip_sent(&mut sent);
+        }
         frame_tx
             .send(Outbound::Event(EngineEvent::FrameReady(frame, draw)))
             .is_ok()

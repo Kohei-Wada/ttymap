@@ -27,7 +27,7 @@ use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::{FrameLabel, MapFrame};
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
-use ttymap_engine::map::render::view3d::{Eye, Lens};
+use ttymap_engine::map::render::view3d::{Eye, Lens, Wall};
 use ttymap_engine::theme::Color as PaletteColor;
 use ttymap_tui::compositor::window::cover;
 use ttymap_tui::theme::ui::palette_color;
@@ -575,6 +575,26 @@ impl<'a> MapApi<'a> {
     /// at `ll`; `None` on the flat map and where the frame has none.
     pub fn elevation(&self, ll: LonLat) -> Option<f32> {
         self.lens.as_ref()?.elevation(ll)
+    }
+
+    /// The roof of the building the 3D frame drew over `ll`, in metres
+    /// above sea: `Some(None)` over open ground, `None` where it has no
+    /// buildings.
+    pub fn roof(&self, ll: LonLat) -> Option<Option<f32>> {
+        self.lens.as_ref()?.roof(ll)
+    }
+
+    /// The first building the 3D frame drew in the way of a path; see
+    /// [`Lens::wall`].
+    pub fn wall(
+        &self,
+        ll: LonLat,
+        alt: f32,
+        heading: f64,
+        distance: f64,
+        width: f64,
+    ) -> Option<Option<Wall>> {
+        self.lens.as_ref()?.wall(ll, alt, heading, distance, width)
     }
 
     /// Where the 3D frame's camera stands; `None` on the flat map.

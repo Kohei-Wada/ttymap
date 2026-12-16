@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::blocks::{Blocks, FRAME_POINTS, KeptBlocks, SentBlocks, Shared};
 use super::camera::{Anchor, Camera};
 use super::marks::Ground;
 use super::terrain::TileGround;
@@ -49,6 +50,10 @@ pub struct Relief {
     /// by `(z, wrapped x, y)`, sorted.
     #[serde(default)]
     pub(super) far_grids: Vec<((u32, i32, i32), Metres)>,
+    /// The buildings of the near tiles with a scene, by wrapped `(x, y)`,
+    /// sorted.
+    #[serde(default)]
+    pub(super) blocks: Vec<((i32, i32), Shared)>,
 }
 
 /// A far tile's grid, sent in whole metres, two bytes each: half the
@@ -108,7 +113,45 @@ impl Relief {
             rise: 0.0,
             grids: Vec::new(),
             far_grids: Vec::new(),
+            blocks: Vec::new(),
         }
+    }
+
+    pub(super) fn add_blocks(&mut self, key: &TileKey, blocks: &Arc<Blocks>) {
+        let k = (key.x, key.y);
+        if let Err(i) = self.blocks.binary_search_by(|(at, _)| at.cmp(&k)) {
+            self.blocks.insert(i, (k, Shared::new(blocks.clone())));
+        }
+    }
+
+    /// Leave out the buildings `sent` has sent before.
+    pub fn strip_sent(&mut self, sent: &mut SentBlocks) {
+        let mut budget = FRAME_POINTS;
+        for (_, s) in &mut self.blocks {
+            sent.strip(s, &mut budget);
+        }
+    }
+
+    /// Fill in the buildings left out from those `kept`.
+    pub fn fill_kept(&mut self, kept: &mut KeptBlocks) {
+        for (_, s) in &mut self.blocks {
+            kept.fill(s);
+        }
+    }
+
+    fn blocks(&self, x: i32, y: i32) -> Option<&Blocks> {
+        let i = self
+            .blocks
+            .binary_search_by(|(at, _)| at.cmp(&(x, y)))
+            .ok()?;
+        self.blocks[i].1.blocks.as_deref()
+    }
+
+    /// Metres above sea of the ground the buildings of near tile `x`,
+    /// `y` stand on at `p` (tile units): as drawn, the grid's, else flat
+    /// at the pivot.
+    fn footing(&self, x: i32, y: i32, p: [f32; 2]) -> f32 {
+        self.grid(x, y).map_or(self.pivot, |g| g.at(p))
     }
 
     pub(super) fn add(&mut self, key: &TileKey, grid: &Arc<Grid>) {
@@ -183,6 +226,15 @@ pub struct Eye {
     /// Degrees below level it can look down to at least: negative for
     /// an eye, which looks up.
     pub min_look_down: f64,
+}
+
+/// The first building in the way of a path: metres along it, its roof
+/// in metres above sea, and the bearing in degrees its wall faces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wall {
+    pub distance: f64,
+    pub top: f32,
+    pub facing: f64,
 }
 
 /// Maps a 3D frame's screen, in braille dots, to the ground and back.
@@ -282,6 +334,80 @@ impl Lens {
             let g = self.relief.far_grid(zt, wrap, y.floor() as i32)?;
             Some(g.at(at(x, y)))
         })
+    }
+
+    /// Metres above sea of the roof of the building drawn over `ll`,
+    /// the highest there: `Some(None)` over open ground, a courtyard
+    /// too, and `None` where the frame has no buildings.
+    pub fn roof(&self, ll: LonLat) -> Option<Option<f32>> {
+        let z = self.at.z;
+        let t = geo::ll2tile(ll.lon, ll.lat, z);
+        let size = geo::tile_grid_size(z);
+        if !(t.x.is_finite() && (0.0..f64::from(size)).contains(&t.y)) {
+            return None;
+        }
+        let (tx, ty) = (t.x.floor(), t.y.floor());
+        let (x, y) = ((tx as i32).rem_euclid(size), ty as i32);
+        let blocks = self.relief.blocks(x, y)?;
+        Some(blocks.roof([t.x - tx, t.y - ty], |p| self.relief.footing(x, y, p)))
+    }
+
+    /// The first building whose roof stands above `alt` (metres above
+    /// sea) that a disc `width` metres across meets going `distance`
+    /// metres along `heading` (degrees) from `ll`: `Some(None)` when the
+    /// path is clear as far as buildings are in, `None` where the frame
+    /// has none at its start.
+    pub fn wall(
+        &self,
+        ll: LonLat,
+        alt: f32,
+        heading: f64,
+        distance: f64,
+        width: f64,
+    ) -> Option<Option<Wall>> {
+        let z = self.at.z;
+        let t = geo::ll2tile(ll.lon, ll.lat, z);
+        let size = geo::tile_grid_size(z);
+        if !(t.x.is_finite() && (0.0..f64::from(size)).contains(&t.y)) {
+            return None;
+        }
+        self.relief
+            .blocks((t.x.floor() as i32).rem_euclid(size), t.y.floor() as i32)?;
+        let m = geo::EARTH_CIRCUMFERENCE_M * ll.lat.to_radians().cos() / f64::from(size);
+        let h = heading.to_radians();
+        let u = [h.sin(), -h.cos()];
+        let (len, r) = (distance.max(0.0) / m, width.max(0.0) / 2.0 / m);
+        let e = [t.x + u[0] * len, t.y + u[1] * len];
+        let tiles = |a: f64, b: f64| (a.min(b) - r).floor() as i32..=(a.max(b) + r).floor() as i32;
+        let mut best: Option<super::blocks::Hit> = None;
+        for ty in tiles(t.y, e[1]) {
+            if !(0..size).contains(&ty) {
+                continue;
+            }
+            for tx in tiles(t.x, e[0]) {
+                let x = tx.rem_euclid(size);
+                let Some(blocks) = self.relief.blocks(x, ty) else {
+                    continue;
+                };
+                let s = [t.x - f64::from(tx), t.y - f64::from(ty)];
+                let limit = best.map_or(len, |b| b.t);
+                if let Some(hit) =
+                    blocks.wall(s, u, limit, r, alt, |p| self.relief.footing(x, ty, p))
+                {
+                    best = Some(hit);
+                }
+            }
+        }
+        Some(best.map(|b| {
+            Wall {
+                distance: b.t * m,
+                top: b.top,
+                facing: b.normal[0]
+                    .atan2(-b.normal[1])
+                    .to_degrees()
+                    .rem_euclid(360.0),
+            }
+        }))
     }
 
     /// Whether terrain stands between the camera and a point `alt`

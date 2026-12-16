@@ -31,6 +31,7 @@ use ttymap_engine::ipc::{EngineCommand, EngineEvent, read_message, write_message
 use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::objects::ObjectOp;
 use ttymap_engine::map::render::overlay::Overlays;
+use ttymap_engine::map::render::view3d::KeptBlocks;
 use ttymap_engine::theme::ThemeId;
 
 use crate::app::AppEvent;
@@ -418,9 +419,13 @@ fn reader_loop(
     event_tx: mpsc::Sender<AppEvent>,
     shutting_down: Arc<AtomicBool>,
 ) {
+    let mut kept = KeptBlocks::default();
     while let Ok(ev) = read_message::<EngineEvent, _>(&mut stdout) {
         match ev {
-            EngineEvent::FrameReady(frame, draw) => {
+            EngineEvent::FrameReady(mut frame, draw) => {
+                if let Some(relief) = &mut frame.relief {
+                    Arc::make_mut(relief).fill_kept(&mut kept);
+                }
                 if event_tx.send(AppEvent::FrameReady(frame, draw)).is_err() {
                     return; // App is gone
                 }
