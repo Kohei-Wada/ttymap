@@ -37,22 +37,18 @@ the roadmap — even if you don't plan to implement it yourself.
 ## Dev workflow
 
 ```bash
-cargo build       # build.rs compiles ttymap-engine/proto/vector_tile.proto via protox
-cargo test
-cargo clippy
-cargo fmt
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
 ```
 
-Rust 2024 edition. The build uses `protox` so no system `protoc` is
-needed.
+CI runs these three on Linux, macOS and Windows. Rust 2024 edition;
+the build compiles the tile protobuf with `protox`, so no system
+`protoc` is needed.
 
-The pre-commit hook runs tests, clippy, and rustfmt. Don't bypass
-it with `--no-verify` — if a hook fails, fix the underlying issue.
-
-For docs: when you change module structure, source-tree layout, or
-a documented keybinding/CLI flag, grep the corresponding docs
-(`README.md`, `CLAUDE.md`, `docs/`) for stale references and
-update them in the same PR. Docs are part of "done".
+Docs are part of done. When you change a key, flag, option or module,
+grep `README.md`, `CLAUDE.md` and `docs/` for it in the same PR. Each
+fact lives in one file; other files link to it.
 
 ## License
 

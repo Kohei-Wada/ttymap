@@ -162,11 +162,14 @@ shape, so a plugin can keep its handles and drop them all the same way.
   event by name. See the [Event bus](#events) for the canonical
   event-name set. `:remove()` drops the subscriber from the bus.
 - `ttymap.on_tick(fn [, opts]) -> handle` — call `fn(frame, dt)` once
-  per frame, `dt` being the seconds since the previous frame (0 on the
-  first). `:remove()` drops the subscriber. With `opts.before_map` it
-  also runs before the first map frame arrives, over a `frame` with no
-  map: screen-space text draws, points and labels draw nothing (notify
-  uses this so popups show while the map loads).
+  per frame (see [Drawing each frame](#drawing-each-frame)), `dt` being
+  the seconds since the previous frame (0 on the first). Calls stack.
+  Frames come at most ~60 Hz (20 Hz when idle), not at the engine's
+  render rate, and the rate varies: scale anything timed by `dt`.
+  `:remove()` drops the subscriber. With `opts.before_map` it also runs
+  before the first map frame arrives, over a `frame` with no map:
+  screen-space text draws, points and labels draw nothing (notify uses
+  this so popups show while the map loads).
 - `ttymap.register_palette_command({ label, invoke [, id, key] }) -> handle`
   — adds a palette row whose `invoke` callback runs in the shared
   Lua state when selected. With `key` (a key string or a list of them)
@@ -179,6 +182,10 @@ shape, so a plugin can keep its handles and drop them all the same way.
   each repeat while the key is held. `:remove()` drops it; the next
   press of that key falls through to the keymap as if the plugin had
   never bound it. See [Holding a key](#holding-a-key) for `on_release`.
+- `ttymap.now() -> number` — a monotonic clock in seconds. Only
+  differences mean anything. Use it for a deadline or for progress
+  measured from a start time, so a timer started between frames still
+  lasts its full length.
 
 Keys use the notation of `ttymap.keymap.set` (`"x"`, `"C-x"`, `"Left"`,
 `"Enter"`, …); anything else is an error. The `id` is the name the user
@@ -224,17 +231,6 @@ ttymap.register_keybind({
   its unshifted key; a release ttymap saw no press for lets go of the
   symbols held. Opening a window or the palette does not end a hold;
   the release still arrives.
-
-- **`ttymap.on_tick(fn [, opts])`** — subscribe a per-frame callback
-  receiving the `frame` (below) and `dt`, the seconds since the previous
-  frame. Stacks across calls. Frames are paced to at most ~60 Hz
-  (20 Hz when idle), so a callback that moves the camera every tick
-  runs at that rate, not at the engine's render rate. The rate
-  varies, so anything timed scales by `dt` rather than counting calls.
-- **`ttymap.now() -> number`** — a monotonic clock in
-  seconds. Only differences mean anything. Use it for a deadline or
-  for progress measured from a start time, so a timer started between
-  frames still lasts its full length.
 
 ### Events
 
@@ -766,21 +762,6 @@ The same text added twice shows once.
   bundled `ttymap.ctl` lib adds `setup()` to this table, which
   registers `camera`, `goto` and `say`.
 
-`ttymap.api.*`, where `window`, `palette`, `frame` and `ctl` lived
-before, is kept for one release: every name under it is an error that
-names the new place (`ttymap.api.frame.on_tick is now ttymap.on_tick`).
-
-`ttymap.notify(msg [, opts])` is a top-level function on the
-`ttymap` global — it enqueues a `notify`
-event on the host bus. The bundled `ttymap.toast` lib
-(`runtime/lua/ttymap/toast.lua`, wired up by
-`runtime/init.lua`'s `require("ttymap.toast").setup()`) subscribes
-via `ttymap.on_event("notify", ...)` and renders recent entries
-bottom-right, over the windows. Pass `setup({ ttl_s = …, ring_cap = …,
-max_text_width = … })` to override the renderer knobs; skipping
-the call disables the toast renderer entirely (the bus event still
-fires for any other subscriber).
-
 ## Settings
 
 The single-VM design enables the Neovim-style override pattern: a
@@ -816,7 +797,7 @@ any plugin or `init.lua`. Their files carry their own comments.
 | `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string; `.width(s)` / `.wrap(s, cols, max_lines)` — display width (CJK as two columns) and wrapping |
 | `ttymap.geo`            | `.distance(a, b)` (metres) / `.bearing(a, b)` (degrees `0..360`, nil where the points coincide) / `.compass(deg)` (`"NE"`) / `.destination(p, bearing, metres)` (the point that far along the great circle, `{ lon =, lat = }`) / `.wrap_lon(lon)` (into `-180..180`) — great-circle math over points `{ lon =, lat = }` |
 | `ttymap.window`         | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`, added to the host's `ttymap.window`: the lib returns that table |
-| `ttymap.cities`         | array of `{lon, lat, name, country}` — ~170 worldwide cities  |
+| `ttymap.cities`         | array of `{lon, lat, name, country}`, cities around the world |
 | `ttymap.pack`           | `.setup(list)` — the plugin manager ([configuration.md](configuration.md#plugins-from-git-repositories)) |
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
 | `ttymap.nominatim`      | `.url(query, view?)` (10 results, ranked toward `view`, a `camera()` table) / `.viewbox(view)` / `.reverse_url(lon, lat)` / `.parse(payload, query?)` (places whose name contains `query` first, unless one is named it exactly; second result: whether any hit has a name, in any language, containing `query`) — Nominatim geocoding client |

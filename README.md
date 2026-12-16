@@ -74,18 +74,19 @@ Prebuilt binaries, packaging, platform support and troubleshooting: [docs/instal
 | `gg` / `0` | World view / back to the start position |
 | `<` `>` / `n` | Turn the map / back to north up |
 | `3` | 3D view; `(` `)` tilt |
+| `f` | Fly over the 3D map |
 | `:` | Command palette |
 | `/` / `s` | Find a place on screen / search the world |
 | `?` | Help with every key |
 | `q` | Quit |
 
-The full key list, CLI flags, headless `ttymap snap` and external control: [docs/usage.md](docs/usage.md).
+Every key, CLI flags, headless `ttymap snap` and external control: [docs/usage.md](docs/usage.md).
 
 ## Documentation
 
 - **[docs/install.md](docs/install.md)** — install options, packaging, platform support, troubleshooting.
 - **[docs/usage.md](docs/usage.md)** — CLI, keys, headless snapshot, proxy, external control socket.
-- **[docs/plugins.md](docs/plugins.md)** — the 20 bundled plugins.
+- **[docs/plugins.md](docs/plugins.md)** — the bundled plugins, and flying over the 3D map.
 - **[docs/configuration.md](docs/configuration.md)** — `init.lua` reference, runtime path resolution, file locations.
 - **[docs/migrating.md](docs/migrating.md)** — moving a plugin to the 1.0 Lua API, old and new lines side by side.
 - **[docs/plugin-api.md](docs/plugin-api.md)** — writing plugins: a first plugin, then every name the `ttymap` global and the shared libraries give, by what it does.
