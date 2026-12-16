@@ -22,7 +22,7 @@
 -- than a popup.
 
 local window = require "ttymap.window"
-local CITIES  = require "ttymap.cities"
+local CITIES  = require "plugin.geo_quiz.cities"
 
 -- Seconds per round, on the monotonic clock.
 local TIME_LIMIT_SECONDS = 30

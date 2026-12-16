@@ -739,8 +739,9 @@ mod tests {
 
     /// The plugins of the checkouts under `$TTYMAP_ORG_PLUGINS` (CI's
     /// `org-plugins` job clones them at the commits in
-    /// `.github/org-plugins.txt`): each loads beside the bundled libs,
-    /// draws, and runs each palette command it registers, with no error.
+    /// `.github/org-plugins.txt`): each loads beside the bundled libs, is
+    /// set up as `ttymap.pack` does it, draws, and runs each palette
+    /// command it registers, with no error.
     #[test]
     #[ignore = "needs TTYMAP_ORG_PLUGINS, set by CI's org-plugins job"]
     fn org_plugins_load_and_run_without_errors() {
@@ -769,7 +770,10 @@ mod tests {
                         invokes[#invokes + 1] = spec.invoke
                         return register(spec)
                     end
-                    require "plugin.{name}"
+                    local plugin = require "plugin.{name}"
+                    if type(plugin) == "table" and type(plugin.setup) == "function" then
+                        plugin.setup({{}})
+                    end
                     ttymap.register_palette_command = register"#
                 );
                 let (tx, _rx) = std::sync::mpsc::channel();

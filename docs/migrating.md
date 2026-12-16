@@ -88,15 +88,27 @@ that draws notifications moved to its own name:
 | `pos.alt_km` | `pos.alt / 1000` (`pos.alt` is metres) |
 | `pos.vel_kms` | `pos.speed / 1000` (`pos.speed` is m/s) |
 
-## Plugin settings live under the plugin's name
+## A plugin gets its options in `setup`
 
-`ttymap.*` is the core's. A plugin from a git repository keeps its
-settings in `lua/<name>/`:
+As in lazy.nvim, a plugin returns a table with `setup(opts)`, and
+`ttymap.pack` calls it with the `opts` of the plugin's entry. The settings
+modules are gone; each old name is an error that shows the new line.
 
 | Before | After |
 |---|---|
-| `lua/ttymap/hello.lua` | `lua/hello/config.lua` |
-| `require("ttymap.hello").greeting = "hi"` | `require("hello.config").greeting = "hi"` |
+| `require("ttymap.aircraft").client_id = "id"` | `{ "Kohei-Wada/ttymap", opts = { aircraft = { client_id = "id", client_secret = "secret" } } }` |
+| `config = function() require("tps.config").default = "fighter" end` | `opts = { tps = { default = "fighter" } }` |
+| `table.insert(require("tps.config").aircraft, "glider")` | `opts = { tps = { aircraft = { "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone", "glider" } } }` |
+| `require "ttymap.cities"` | gone: geo_quiz keeps its own list, `plugin.geo_quiz.cities` |
+| `lua/hello/config.lua` and `require "hello.config"` in `lua/plugin/hello.lua` | `function M.setup(opts) ... end` in `lua/plugin/hello.lua`, which registers there ([plugin-api.md](plugin-api.md#in-a-git-repository)) |
+
+`config` changed. It ran before the plugins were loaded; now it runs after,
+gets `opts`, and takes the place of their `setup`. **A `config` that only
+set options now leaves the plugins that have `setup` unstarted.** Move its
+lines to `opts`, or call `require("plugin.<name>").setup(opts)` in it.
+
+ttymap's own plugins need no list any more: `{ "Kohei-Wada/ttymap", opts =
+{ ... } }` keeps the default plugins and version.
 
 ## More mistakes are errors
 

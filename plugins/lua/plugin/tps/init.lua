@@ -9,12 +9,12 @@
 -- Keys the flight does not take, such as `0`, `n` or `3`, move the map,
 -- which hands the camera back and stops the flight.
 --
--- An aircraft is a module named in `require("tps.config").aircraft`
--- that returns a table: its name, drawing, color and camera, and how it
--- moves (`start`, `keys`, `step`, `pose`, `hud`). `plugin.tps.plane`
--- makes the planes; docs/plugins.md has the whole contract.
+-- An aircraft is a module named in the `aircraft` option that returns
+-- a table: its name, drawing, color and camera, and how it moves
+-- (`start`, `keys`, `step`, `pose`, `hud`). `plugin.tps.plane` makes the
+-- planes; docs/plugins.md has the whole contract and the options.
 
-local config = require("tps.config")
+local options = require("ttymap.options")
 local plane = require("plugin.tps.plane")
 local approach = require("plugin.tps.approach")
 
@@ -73,6 +73,15 @@ local function check(a)
     if a.far and type(a.span) ~= "number" then return "its far drawing needs a span" end
 end
 
+local DEFAULTS = {
+    -- The id of the aircraft `f` flies; false: the one flown last.
+    default = false,
+    aircraft = { "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone" },
+    -- Colors by aircraft id over the aircraft's own.
+    colors = {},
+}
+local config = DEFAULTS
+
 -- Modules already warned about, so a broken one warns once.
 local warned = {}
 
@@ -129,7 +138,7 @@ local function default()
     if config.default then
         local e = find(config.default)
         if e then return e end
-        warn("tps.config", "no aircraft " .. tostring(config.default))
+        warn("default", "no aircraft " .. tostring(config.default))
     end
     return last and find(last) or find("airliner") or fleet()[1]
 end
@@ -540,47 +549,55 @@ local function choose(e)
     end
 end
 
-ttymap.register_keybind({
-    id = "tps",
-    key = "f",
-    label = "Fly the default aircraft, or stop",
-    invoke = function()
-        if state then
-            stop()
-        else
-            local e = default()
-            if e then start(e) end
-        end
-    end,
-})
+local M = {}
 
-ttymap.register_palette_command({
-    label = "Fly",
-    invoke = function()
-        local all = fleet()
-        all[#all + 1] = demo_entry()
-        local by_f = default()
-        local rows = all
-        ttymap.palette.open({
-            prompt = "fly> ",
-            filter = function(query)
-                query = query:lower()
-                rows = {}
-                for _, e in ipairs(all) do
-                    if e.aircraft.name:lower():find(query, 1, true) then rows[#rows + 1] = e end
-                end
-            end,
-            items = function()
-                local out = {}
-                for i, e in ipairs(rows) do
-                    local hint = state and state.kind == e and "flying" or e == by_f and "f" or ""
-                    out[i] = { label = e.aircraft.name, hint = hint }
-                end
-                return out
-            end,
-            execute = function(idx)
-                if rows[idx] then choose(rows[idx]) end
-            end,
-        })
-    end,
-})
+function M.setup(opts)
+    config = options.merge(DEFAULTS, opts)
+
+    ttymap.register_keybind({
+        id = "tps",
+        key = "f",
+        label = "Fly the default aircraft, or stop",
+        invoke = function()
+            if state then
+                stop()
+            else
+                local e = default()
+                if e then start(e) end
+            end
+        end,
+    })
+
+    ttymap.register_palette_command({
+        label = "Fly",
+        invoke = function()
+            local all = fleet()
+            all[#all + 1] = demo_entry()
+            local by_f = default()
+            local rows = all
+            ttymap.palette.open({
+                prompt = "fly> ",
+                filter = function(query)
+                    query = query:lower()
+                    rows = {}
+                    for _, e in ipairs(all) do
+                        if e.aircraft.name:lower():find(query, 1, true) then rows[#rows + 1] = e end
+                    end
+                end,
+                items = function()
+                    local out = {}
+                    for i, e in ipairs(rows) do
+                        local hint = state and state.kind == e and "flying" or e == by_f and "f" or ""
+                        out[i] = { label = e.aircraft.name, hint = hint }
+                    end
+                    return out
+                end,
+                execute = function(idx)
+                    if rows[idx] then choose(rows[idx]) end
+                end,
+            })
+        end,
+    })
+end
+
+return M

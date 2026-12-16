@@ -1,8 +1,6 @@
--- ttymap.cities — curated list of globally-recognisable cities
--- with coordinates and country tags. Shared across plugins that
--- need a worldwide pool: geo_quiz picks targets at random; future
--- plugins can use it for tour planning, heatmaps, or seed data
--- without each one re-curating their own table.
+-- geo_quiz.cities — curated list of globally-recognisable cities
+-- with coordinates and country tags, from which geo_quiz picks its
+-- targets at random.
 --
 -- ~150 entries spanning all inhabited continents, mixing megacities
 -- (Tokyo, NYC, Paris) with regional capitals (Tallinn, La Paz,
@@ -10,7 +8,7 @@
 -- are city-centric, accurate to ~0.1°. Country names use the
 -- common short form (e.g. "USA" not "United States of America").
 --
--- Loaded via `require "ttymap.cities"`. Returns an array of
+-- Loaded via `require "plugin.geo_quiz.cities"`. Returns an array of
 --   { lon = number, lat = number, name = string, country = string }
 
 return {

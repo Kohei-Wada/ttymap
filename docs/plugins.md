@@ -4,7 +4,7 @@ Most plugins ship with ttymap. Those marked ⬇ are fetched from this repository
 
 | Plugin | What it does |
 | --- | --- |
-| `aircraft` ⬇ | Live aircraft markers from the OpenSky ADS-B feed; a window lists altitude / speed; Enter centers the map. Anonymous by default; set OpenSky OAuth2 credentials via `require("ttymap.aircraft")` to lift the rate limit. |
+| `aircraft` ⬇ | Live aircraft markers from the OpenSky ADS-B feed; a window lists altitude / speed; Enter centers the map. Anonymous by default; give it OpenSky OAuth2 credentials to lift the rate limit (see [Aircraft settings](#aircraft-settings)). |
 | `attribution` | Always-on © OpenStreetMap chrome (legal hygiene for a map renderer). |
 | `bookmark` | `m` opens the list of saved places: `Enter` flies there, `a` adds the current view, `r` renames, `d` `d` deletes. `require("plugin.bookmark").open("home")` goes there from Lua. Persists across sessions via `ttymap.storage`. Reference for runtime-saved state with zero new Rust. |
 | `center` | Crosshair at the map center — handy when fast-panning. |
@@ -155,29 +155,33 @@ tilts its camera.
 
 ### Settings
 
-`require("tps.config")` holds the settings. It can be required where
-the plugins of ttymap's repository are, in the `config` function of that
-repository's entry in [`ttymap.pack`](configuration.md#choosing-plugins):
+The settings are the `tps` options of ttymap's repository in
+[`ttymap.pack`](configuration.md#choosing-plugins):
 
 ```lua
 require("ttymap.pack").setup({
     {
         "Kohei-Wada/ttymap",
-        plugins = { "aircraft", "geo_quiz", "geohash", "quake", "satellite", "terminator", "tps", "wiki" },
-        config = function()
-            local tps = require("tps.config")
-            tps.default = "fighter"           -- what `f` flies
-            tps.colors.airliner = "#ff8800"  -- the airliner's color, as frame:point takes it
-            table.insert(tps.aircraft, "glider")
-        end,
+        opts = {
+            tps = {
+                default = "fighter",                 -- what `f` flies
+                colors = { airliner = "#ff8800" },   -- the airliner's color, as frame:point takes it
+                aircraft = {
+                    "plugin.tps.aircraft.airliner",
+                    "plugin.tps.aircraft.fighter",
+                    "plugin.tps.aircraft.drone",
+                    "glider",
+                },
+            },
+        },
     },
 })
 ```
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `default` | `nil` | The id of the aircraft `f` flies, the last part of its module's name; nil: the one flown last, at first the airliner |
-| `aircraft` | `{ "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone" }` | Modules that each return an aircraft, in the order *Fly* lists them |
+| `default` | `false` | The id of the aircraft `f` flies, the last part of its module's name; false: the one flown last, at first the airliner |
+| `aircraft` | `{ "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone" }` | Modules that each return an aircraft, in the order *Fly* lists them. A list given replaces this one |
 | `colors` | `{}` | Colors by aircraft id, over the aircraft's own |
 
 ### Your own aircraft
@@ -243,3 +247,29 @@ What the table holds:
 | `eye_name` | Optional: what the HUD calls the nearest step, `"cockpit"` if nil |
 
 
+
+## Aircraft settings
+
+OpenSky lets anonymous users spend 400 credits a day; a query around the
+map costs one to four. An API client, made at
+<https://opensky-network.org> under Account → API clients, gets 4000.
+Give `aircraft` its credentials as options of ttymap's repository in
+[`ttymap.pack`](configuration.md#choosing-plugins):
+
+```lua
+require("ttymap.pack").setup({
+    {
+        "Kohei-Wada/ttymap",
+        opts = {
+            aircraft = { client_id = "your-client-id", client_secret = "your-client-secret" },
+        },
+    },
+})
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `client_id`, `client_secret` | `false` | OpenSky API client; false: anonymous |
+| `max_count` | `false` | Show only this many aircraft, those nearest the map's center; false: all |
+| `interval_sec` | `false` | Seconds between refreshes; false: 5 with credentials, 12 without |
+| `bbox_half_deg` | `5` | Half the side of the box queried around the map's center, in degrees. A bigger box shows more aircraft and costs more credits (up to 25 square degrees 1, 100 2, 400 3, else 4) |
