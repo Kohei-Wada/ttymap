@@ -532,7 +532,8 @@ impl View3dRenderer {
         let [east, north] = cam.ahead();
         let (cx, cy) = at.tile(east, north);
         let at = Anchor { cx, cy, ..at };
-        let (bands, mut relief) = self.gather(at, None, &mut cam, renderer, &mut tile, &mut terrain);
+        let (bands, mut relief) =
+            self.gather(at, None, &mut cam, renderer, &mut tile, &mut terrain);
         relief.rise = cam.eye_z();
         self.finish(
             vp, view, cam, at, zoom, bands, relief, renderer, overlays, objects,
@@ -764,15 +765,15 @@ impl View3dRenderer {
             if cam.eye {
                 // An eye stands where it was put.
             } else {
-            lift = cam.climb(|[east, north]| {
-                let (x, y) = at.tile(east, north);
-                let (tx, ty) = (x.floor(), y.floor());
-                (0.0..f64::from(grid)).contains(&ty).then_some(())?;
-                let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
-                let g = self.grid(&key, source)?;
-                Some(g.at([(x - tx) as f32, (y - ty) as f32]) - pivot)
-            });
-            log::debug!("camera climbs {lift:.0} m");
+                lift = cam.climb(|[east, north]| {
+                    let (x, y) = at.tile(east, north);
+                    let (tx, ty) = (x.floor(), y.floor());
+                    (0.0..f64::from(grid)).contains(&ty).then_some(())?;
+                    let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
+                    let g = self.grid(&key, source)?;
+                    Some(g.at([(x - tx) as f32, (y - ty) as f32]) - pivot)
+                });
+                log::debug!("camera climbs {lift:.0} m");
             }
         }
 

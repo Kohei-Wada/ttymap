@@ -254,6 +254,33 @@ fn host_map_set_camera_takes_the_pivot_height_from_the_ground_or_the_sea_and_dis
             ..CameraChange::default()
         }
     );
+    lua.load("ttymap.map.set_camera{ alt = 2, sea = true, eye = true, pitch = 150 }")
+        .exec()
+        .expect("exec");
+    assert_eq!(
+        drain_camera_change(&ops),
+        CameraChange {
+            alt: Some(Some(Alt {
+                m: 2.0,
+                sea: true,
+                eye: true,
+            })),
+            pitch: Some(-60.0),
+            ..CameraChange::default()
+        }
+    );
+    for bad in [
+        "{ eye = true }",
+        "{ alt = false, eye = true }",
+        "{ alt = 1, eye = 1 }",
+    ] {
+        let err = lua
+            .load(format!("ttymap.map.set_camera{bad}"))
+            .exec()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("eye"), "{bad}: {err}");
+    }
     for bad in [
         "{ sea = true }",
         "{ alt = false, sea = true }",

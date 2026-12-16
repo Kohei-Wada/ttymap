@@ -4,9 +4,7 @@ use super::HORIZON_M;
 use super::fog::{self, Bend};
 use super::scene::Bounds;
 use crate::geo::{self, LonLat};
-use crate::map::camera::{
-    FOV_DEG, LOW_DIST, MAX_EYE_PITCH, MIN_EYE_PITCH, MIN_PITCH, stand_back,
-};
+use crate::map::camera::{FOV_DEG, LOW_DIST, MAX_EYE_PITCH, MIN_EYE_PITCH, MIN_PITCH, stand_back};
 use crate::map::tile::TileKey;
 use crate::map::{View3d, Viewport};
 

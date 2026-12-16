@@ -103,7 +103,15 @@ impl<O: Out> Painter<O> {
             let m = &mids[i];
             let tile = &bands.mid[m.tile];
             let b = &tile.scene.buildings[m.building];
-            self.draw_building(cam, b, tile.place, colors, m.base, None, Some((sky, m.tint)));
+            self.draw_building(
+                cam,
+                b,
+                tile.place,
+                colors,
+                m.base,
+                None,
+                Some((sky, m.tint)),
+            );
         }
     }
 
@@ -248,13 +256,14 @@ impl<O: Out> Painter<O> {
                         .fill(&self.rings[..1], Some(plane), color, dens, id);
                 }
                 if let Some(color) = look.edge {
-                    let line = |a: [f32; 3], b: [f32; 3], pa: (f32, f32), pb: (f32, f32), da, db| {
-                        if cut {
-                            clip(cam, a, b)
-                        } else {
-                            Some(((pa.0, pa.1, 1.0 / da), (pb.0, pb.1, 1.0 / db)))
-                        }
-                    };
+                    let line =
+                        |a: [f32; 3], b: [f32; 3], pa: (f32, f32), pb: (f32, f32), da, db| {
+                            if cut {
+                                clip(cam, a, b)
+                            } else {
+                                Some(((pa.0, pa.1, 1.0 / da), (pb.0, pb.1, 1.0 / db)))
+                            }
+                        };
                     if !v.cut {
                         let top = (at(p, b_top), at(q, b_top));
                         if let Some((a, b)) =
@@ -303,7 +312,12 @@ impl<O: Out> Painter<O> {
                 ring.clear();
                 if cut {
                     self.clipped.clear();
-                    clip_near(cam, b_top, corners.iter().map(|c| c.ground), &mut self.clipped);
+                    clip_near(
+                        cam,
+                        b_top,
+                        corners.iter().map(|c| c.ground),
+                        &mut self.clipped,
+                    );
                     ring.extend(
                         self.clipped
                             .iter()

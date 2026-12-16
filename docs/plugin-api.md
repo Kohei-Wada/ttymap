@@ -346,7 +346,9 @@ circles lies, from 0 at the top to 1 at the bottom: it drops from the
 middle toward three quarters as the camera tilts toward the horizon.
 `min_look_down` is the least angle, in degrees, the 3D camera looks down,
 so a camera set with `pitch = 90 - look` stays within reach. Nil on the
-flat map.
+flat map. For a camera set with `eye = true`, `lon`, `lat` and `alt` are
+where it was put, `row` is 0.5 and `min_look_down` is -60: it can look
+up to 60° above level.
 
 Like the rest of this table they read the frame on screen, synchronously,
 so they lag the latest camera by the frames in flight; they cost
@@ -371,14 +373,14 @@ screen was drawn from, which lags while frames are in flight. Read the
 first to base a move on the camera as it is, and draw with the second.
 
 `ttymap.map.set_camera{ lon=, lat=, zoom=, heading=, pitch=, mode=,
-alt=, distance= }` changes any of these in one dispatch; omitted fields
+alt=, sea=, eye=, distance= }` changes any of these in one dispatch; omitted fields
 keep their value, and an unknown field or a non-number is an error. Center and zoom apply
 at once (zoom is clamped to the map's range). Heading applies at once
 too, on the flat map as in 3D; pitch only in 3D (clamped to `10..78`),
 and the flat map ignores it. A `mode` change eases in or out of 3D like
 the `3` key, toward the given heading and pitch.
 
-Two more fields place the 3D camera off the ground, for a camera that
+More fields place the 3D camera off the ground, for a camera that
 chases or rides something in the air; the flat map ignores them:
 
 - `alt`: metres above the ground at the center of the point the camera
@@ -386,6 +388,15 @@ chases or rides something in the air; the flat map ignores them:
   sea. `alt = false` goes back to the ground, and leaving 3D does too. It needs terrain on: without it the camera
   circles the ground. The ground is drawn as far, and in as much detail,
   as from a camera circling the ground with its eye as high.
+- `eye = true` (with a number `alt`): `lon`, `lat` and `alt` place the
+  camera itself instead of the point it circles, `alt` metres above the
+  ground there (or above the sea with `sea = true`), down to half a
+  metre. `heading` is where it looks and `pitch` how far from straight
+  down: `0..150`, so `90` looks level and `150` 60° up. It does not
+  climb. Walls closer than its near plane (10 cm) are cut there; from
+  inside a building only its edges show, since walls face out and a
+  roof is not drawn from below. `alt = false` goes back to the camera
+  circling the ground, and leaving 3D does too.
 - `distance`: metres from the camera to the point it circles. It sets
   the zoom, up to zoom 22 (about 15 m at 200 columns) even past
   `ttymap.opt.map.max_zoom`; a zoom key then comes back within the
@@ -441,7 +452,7 @@ cancelled. A plugin stops its own flight this way, not another's.
 `ttymap.map.follow({ on_cancel = fn }) -> follower` is for a camera that
 follows something, set each tick. It takes the camera at once, so a flight
 started before its first `set` cancels it. `follower:set{ lon=, lat=, zoom=,
-heading=, pitch=, mode=, alt=, sea=, distance= }` moves the camera at once, as
+heading=, pitch=, mode=, alt=, sea=, eye=, distance= }` moves the camera at once, as
 `set_camera` does, and takes those axes. Once it is cancelled, `on_cancel` runs and
 `set` does nothing, so a plugin that keeps calling it does not fight the
 user. `follow{ release = { ... } }`, a `set_camera` table, is where the
