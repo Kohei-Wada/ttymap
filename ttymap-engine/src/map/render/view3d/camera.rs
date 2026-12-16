@@ -4,7 +4,7 @@ use super::HORIZON_M;
 use super::fog::{self, Bend};
 use super::scene::Bounds;
 use crate::geo::{self, LonLat};
-use crate::map::camera::{FOV_DEG, LOW_DIST, stand_back};
+use crate::map::camera::{FOV_DEG, LOW_DIST, MAX_EYE_PITCH, MIN_EYE_PITCH, MIN_PITCH, stand_back};
 use crate::map::tile::TileKey;
 use crate::map::{View3d, Viewport};
 
@@ -45,6 +45,13 @@ const CLEARANCE: f32 = 0.1;
 const CLIMB_REACH: f32 = 0.5;
 const CLIMB_RINGS: usize = 4;
 const CLIMB_SPOKES: usize = 8;
+/// Least metres an eye camera keeps over the ground under it.
+pub(super) const EYE_CLEAR: f32 = 0.5;
+/// Metres of depth an eye camera starts to draw at.
+const EYE_NEAR: f32 = 0.1;
+/// An eye camera draws as far as a camera circling the ground this many
+/// metres away, or as one at its pitch with its eye as high.
+const EYE_RANGE_M: f32 = 300.0;
 /// Samples of the ground on the way from the camera to the map center.
 const SIGHT_STEPS: usize = 48;
 /// Most the camera climbs to see the center over a ridge: until it
@@ -91,6 +98,11 @@ pub(super) struct Camera {
     pub(super) zhi: f32,
     /// Metres the point the camera circles stands over the ground there.
     pub(super) rise: f32,
+    /// Metres the point the camera faces, `dist` ahead, stands over the
+    /// level the ground is measured from: 0 unless the camera is an eye.
+    pub(super) zp: f32,
+    /// The camera stands where it was put instead of circling a point.
+    pub(super) eye: bool,
 }
 
 impl Camera {
@@ -121,6 +133,87 @@ impl Camera {
             zlo: 0.0,
             zhi: 0.0,
             rise: 0.0,
+            zp: 0.0,
+            eye: false,
+        }
+    }
+
+    /// A camera standing `high` metres over the ground under the map
+    /// center, looking along the view's heading and pitch. It faces a
+    /// point `dist` ahead, the map center moved there with
+    /// [`Camera::ahead`], and draws as far as a camera circling the
+    /// ground from that far away.
+    pub(super) fn eye(view: View3d, width: usize, height: usize, high: f32) -> Self {
+        let f = width as f64 / 2.0 / (FOV_DEG.to_radians() / 2.0).tan();
+        let heading = view.heading.to_radians();
+        let pitch = view.pitch.clamp(MIN_EYE_PITCH, MAX_EYE_PITCH);
+        let high = high.max(EYE_CLEAR);
+        let dist = eye_dist(high, pitch);
+        let (sin_p, cos_p) = pitch.to_radians().sin_cos();
+        let haze = f64::from(NEAR_END) / stand_back(pitch);
+        Camera {
+            w: width as f32,
+            h: height as f32,
+            f: f as f32,
+            sin_h: heading.sin() as f32,
+            cos_h: heading.cos() as f32,
+            sin_p: sin_p as f32,
+            cos_p: cos_p as f32,
+            dist,
+            cy: height as f32 / 2.0,
+            near_end: haze.max(NEAR_FLOOR_M / f64::from(dist)) as f32,
+            haze: haze as f32,
+            zlo: 0.0,
+            zhi: 0.0,
+            rise: 0.0,
+            zp: high - dist * sin_p as f32,
+            eye: true,
+        }
+    }
+
+    /// Metres east and north from where an eye stands to the point it
+    /// faces.
+    pub(super) fn ahead(&self) -> [f32; 2] {
+        self.unturn([0.0, self.dist * self.cos_p])
+    }
+
+    /// Screen row where flat ground ends, `near_end` camera distances
+    /// of depth away.
+    pub(super) fn ground_end(&self) -> f32 {
+        if self.cos_p < 1e-4 {
+            return 0.0;
+        }
+        let d = self.dist * self.near_end;
+        let y = (d - self.dist - self.zp * self.sin_p) / self.cos_p;
+        self.screen(0.0, y, 0.0, d).1
+    }
+
+    /// Height of the eye over the level the ground is measured from.
+    pub(super) fn eye_z(&self) -> f32 {
+        self.zp + self.dist * self.sin_p
+    }
+
+    /// Height of the eye over the ground it was put over.
+    fn up(&self) -> f32 {
+        if self.eye {
+            self.eye_z()
+        } else {
+            self.ground_dist() * self.sin_p
+        }
+    }
+
+    /// Depth of the near plane, in metres.
+    pub(super) fn near(&self) -> f32 {
+        if self.eye { EYE_NEAR } else { self.dist * NEAR }
+    }
+
+    /// Buildings with a corner nearer than this are left out; an eye
+    /// cuts them at the near plane instead.
+    pub(super) fn near_building(&self) -> f32 {
+        if self.eye {
+            0.0
+        } else {
+            self.dist * NEAR_BUILDING
         }
     }
 
@@ -140,6 +233,9 @@ impl Camera {
     /// with its eye as high as this one's: `dist` unless the pivot
     /// stands over the ground.
     pub(super) fn ground_dist(&self) -> f32 {
+        if self.rise == 0.0 {
+            return self.dist;
+        }
         self.dist + self.rise / self.sin_p
     }
 
@@ -213,7 +309,7 @@ impl Camera {
     /// `pivot` metres over the sea at the map center: to the sea's
     /// horizon from the eye's height over it.
     pub(super) fn reach(&self, pivot: f32) -> f32 {
-        fog::horizon(pivot.max(0.0) + self.dist * self.sin_p).max(HORIZON_M)
+        fog::horizon(pivot.max(0.0) + self.eye_z()).max(HORIZON_M)
     }
 
     /// How many times farther than its haze the near range reaches.
@@ -249,7 +345,7 @@ impl Camera {
     /// `[a, b, c]` for `a * x + b * y + c`; `None` unless the camera
     /// stands above it.
     pub(super) fn level(&self, z: f32) -> Option<[f32; 3]> {
-        let above = self.dist * self.sin_p - z;
+        let above = self.eye_z() - z;
         (above > 0.0).then(|| {
             [
                 0.0,
@@ -260,10 +356,12 @@ impl Camera {
     }
 
     pub(super) fn depth(&self, y: f32, z: f32) -> f32 {
+        let z = z - self.zp;
         y * self.cos_p - z * self.sin_p + self.dist
     }
 
     pub(super) fn screen(&self, x: f32, y: f32, z: f32, depth: f32) -> (f32, f32) {
+        let z = z - self.zp;
         let k = self.f / depth;
         (
             self.w / 2.0 + x * k,
@@ -275,7 +373,7 @@ impl Camera {
     /// before the near plane or past `far` camera distances.
     pub(super) fn project(&self, x: f32, y: f32, z: f32, far: f32) -> Option<(f32, f32, f32)> {
         let depth = self.depth(y, z);
-        if depth < self.dist * NEAR || depth > self.dist * far {
+        if depth < self.near() || depth > self.dist * far {
             return None;
         }
         let (sx, sy) = self.screen(x, y, z, depth);
@@ -288,6 +386,10 @@ impl Camera {
 
     /// Whether anything standing on a ground circle may be on screen.
     pub(super) fn sees(&self, [x, y]: [f32; 2], r: f32, height: f32, far: f32) -> bool {
+        if self.eye {
+            let square = [[-r, -r], [r, -r], [r, r], [-r, r]].map(|[a, b]| [x + a, y + b]);
+            return !box_outside(self, &square, self.zlo, height + self.zhi, self.dist * far);
+        }
         let d = self.depth(y, 0.0);
         if d + r < self.dist * NEAR || d - r > self.dist * far {
             return false;
@@ -350,7 +452,7 @@ pub(super) type Dot = (f32, f32, f32);
 /// ends on screen; `None` when all of it is behind.
 #[inline]
 pub(super) fn clip(cam: &Camera, p: [f32; 3], q: [f32; 3]) -> Option<(Dot, Dot)> {
-    let near = cam.dist * NEAR;
+    let near = cam.near();
     let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
     if dp < near && dq < near {
         return None;
@@ -412,7 +514,7 @@ pub(super) fn clip_near(
     ring: impl Iterator<Item = [f32; 2]>,
     out: &mut Vec<[f32; 2]>,
 ) {
-    let near = cam.dist * NEAR;
+    let near = cam.near();
     let mut first: Option<[f32; 2]> = None;
     let mut prev: Option<[f32; 2]> = None;
     let mut step = |a: [f32; 2], b: [f32; 2]| {
@@ -436,6 +538,27 @@ pub(super) fn clip_near(
     }
 }
 
+/// A polygon on the turned ground and above it clipped to what lies
+/// ahead of the near plane, on screen with inverse depths.
+pub(super) fn clip_polygon(cam: &Camera, poly: &[[f32; 3]], out: &mut Vec<Dot>) {
+    out.clear();
+    let near = cam.near();
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let (da, db) = (cam.depth(a[1], a[2]), cam.depth(b[1], b[2]));
+        if da >= near {
+            let (x, y) = cam.screen(a[0], a[1], a[2], da);
+            out.push((x, y, 1.0 / da));
+        }
+        if (da < near) != (db < near) {
+            let c = cross_near(a, b, da, db, near);
+            let (x, y) = cam.screen(c[0], c[1], c[2], near);
+            out.push((x, y, 1.0 / near));
+        }
+    }
+}
+
 pub(super) const CORNERS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
 /// Whether a ground quad nearer than `far` metres of depth reaches into
@@ -447,6 +570,9 @@ fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32) -> bool {
 /// Whether anything from `lo` to `hi` metres over a ground quad nearer
 /// than `far` metres of depth may be in view.
 fn quad_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32, lo: f32, hi: f32) -> bool {
+    if cam.eye {
+        return !box_outside(cam, corners, lo, hi, far);
+    }
     let side = cam.w / 2.0 / cam.f;
     let up = cam.cy / cam.f;
     let down = (cam.h - cam.cy) / cam.f;
@@ -464,6 +590,43 @@ fn quad_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32, lo: f32, hi: f32) 
             .all(|c| c[1] * cam.sin_p + skyline < -d(c) * down),
     ];
     !outside.contains(&true)
+}
+
+/// Whether everything from `lo` to `hi` metres over a ground quad lies
+/// outside one side of the view, before its near plane or past `far`
+/// metres of depth.
+fn box_outside(cam: &Camera, corners: &[[f32; 2]; 4], lo: f32, hi: f32, far: f32) -> bool {
+    let side = cam.w / 2.0 / cam.f;
+    let up = cam.cy / cam.f;
+    let down = (cam.h - cam.cy) / cam.f;
+    let near = cam.near();
+    let mut out = [true; 6];
+    for c in corners {
+        for z in [lo, hi] {
+            let d = cam.depth(c[1], z);
+            let u = c[1] * cam.sin_p + (z - cam.zp) * cam.cos_p;
+            let inside = [
+                d >= near,
+                d <= far,
+                c[0] <= d * side,
+                c[0] >= -d * side,
+                u <= d * up,
+                u >= -d * down,
+            ];
+            for (o, i) in out.iter_mut().zip(inside) {
+                *o &= !i;
+            }
+        }
+    }
+    out.contains(&true)
+}
+
+/// Metres an eye camera `high` metres up at `pitch` stands from the
+/// point it faces: as far as the camera circling the ground whose
+/// range it draws.
+pub(crate) fn eye_dist(high: f32, pitch: f64) -> f32 {
+    let down = pitch.max(MIN_PITCH).to_radians().sin() as f32;
+    EYE_RANGE_M.max(high / down)
 }
 
 /// The tiles the camera sees, from one walk of the tile quadtree.
@@ -516,7 +679,7 @@ pub(super) fn sight(
     };
     let back = cam.dist * cam.cos_p;
     let foot = [-back * cam.sin_h, -back * cam.cos_h];
-    let up = cam.ground_dist() * cam.sin_p;
+    let up = cam.up();
     let s = f64::from(1u32 << (z - zr));
     let reach_m = horizon.unwrap_or(0.0).max(near_m);
     let reach = (f64::from(reach_m) / (tile_m * s)).ceil().min(64.0) as i32 + 1;

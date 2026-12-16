@@ -143,6 +143,7 @@ fn camera_change(
     let mut change = CameraChange::default();
     let mut turn = None;
     let mut sea = false;
+    let mut eye = false;
     for pair in t.pairs::<String, mlua::Value>() {
         let (key, value) = pair?;
         let number = || -> mlua::Result<f64> {
@@ -177,8 +178,20 @@ fn camera_change(
                     _ => Some(Alt {
                         m: number()?,
                         sea: false,
+                        eye: false,
                     }),
                 })
+            }
+            "eye" if !takes_turn => {
+                eye = match value {
+                    mlua::Value::Boolean(b) => b,
+                    other => {
+                        return Err(mlua::Error::runtime(format!(
+                            "{method}: eye must be a boolean, got {}",
+                            other.type_name()
+                        )));
+                    }
+                }
             }
             "sea" if !takes_turn => {
                 sea = match value {
@@ -215,7 +228,7 @@ fn camera_change(
                 let more = if takes_turn {
                     ", turn"
                 } else {
-                    ", alt, sea, distance"
+                    ", alt, sea, eye, distance"
                 };
                 return Err(mlua::Error::runtime(format!(
                     "{method}: unknown field {key:?} (lon, lat, zoom, heading, pitch, mode{more})"
@@ -223,12 +236,18 @@ fn camera_change(
             }
         }
     }
-    if sea {
+    for (flag, name) in [(sea, "sea"), (eye, "eye")] {
+        if !flag {
+            continue;
+        }
         match &mut change.alt {
-            Some(Some(alt)) => alt.sea = true,
+            Some(Some(alt)) => {
+                alt.sea |= sea;
+                alt.eye |= eye;
+            }
             _ => {
                 return Err(mlua::Error::runtime(format!(
-                    "{method}: sea goes with a number alt"
+                    "{method}: {name} goes with a number alt"
                 )));
             }
         }
@@ -1134,7 +1153,7 @@ where
             t.set("alt", eye.alt)?;
             t.set("fov", eye.fov)?;
             t.set("row", eye.row)?;
-            t.set("min_look_down", ttymap_engine::map::camera::MIN_PITCH)?;
+            t.set("min_look_down", eye.min_look_down)?;
             Ok(Some(t))
         })?,
     )?;

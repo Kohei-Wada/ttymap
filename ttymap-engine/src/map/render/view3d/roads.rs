@@ -68,7 +68,10 @@ impl BandTile<'_> {
     /// Depth where the tile comes nearest, allowing for its highest ground.
     fn nearest(&self, cam: &Camera) -> f32 {
         let g = &self.ground;
-        let rise = g.grid.map_or(0.0, |grid| (grid.hi - g.pivot).max(0.0)) * cam.sin_p;
+        let rise = match g.grid {
+            Some(grid) if cam.sin_p < 0.0 => (grid.lo - g.pivot).min(0.0) * cam.sin_p,
+            grid => grid.map_or(0.0, |grid| (grid.hi - g.pivot).max(0.0)) * cam.sin_p,
+        };
         CORNERS
             .map(|c| cam.depth(self.place.ground(cam, c)[1], 0.0) - rise)
             .into_iter()

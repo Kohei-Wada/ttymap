@@ -70,6 +70,35 @@ boundary.
   up kept the 2 km near range of a camera 120 m away; the ground in sight
   starts some 5 km out, so only the far terrain showed. The frame's
   `Relief` carries the rise, so a `Lens` rebuilds the same camera.
+- **An eye** (`alt` with `eye = true`): a plugin places the camera
+  itself, down to half a metre over the ground, looking from straight
+  down to 60° above level (engine pitch `90..-60`). The camera is the
+  orbit one with its pivot a fixed distance ahead along the view
+  (`max(300 m, height / sin(pitch))`, the pitch taken as at least 12
+  for that), raised or sunk so the eye stands where it was put
+  (`Camera::zp`), so the orbit view's formulas and numbers stay as they
+  were. The ground is drawn as far as for a camera circling it from that
+  pivot, its zoom set by that distance; it does not climb. The near
+  plane is 10 cm: a wall, road, terrain cell or mark that crosses it is
+  cut there, not dropped, and tiles and buildings are culled against the
+  whole view, so a building overhead or the ground behind the eye is
+  neither drawn nor kept for nothing. Inside a building only its edges
+  show: walls face out and the roof is not drawn from below.
+- **Walls on the ground**: a building part that starts on the ground
+  (no `render_min_height`) reaches down to the terrain along each wall,
+  as the roads follow it, and its roof stays level at the ground at its
+  middle plus its height. Before, the whole building stood on the
+  ground at its middle, so on a slope, and on the DEM's bumps in city
+  centres (tens of metres between a building's corners in Shinjuku),
+  the walls on the low side hung over the roads. Each wall reads the
+  ground where it crosses a cell of the grid or the diagonal that
+  splits it, and three times between, so its foot stays within a few
+  centimetres of the ground the roads stand on (measured from 2 m in
+  Shinjuku, Asakusa, Shibuya, Nagasaki, Hong Kong and San Francisco:
+  under half a dot). The ground under a tile's buildings is read once
+  per tile and grid, and a building follows it only where that shows,
+  half a dot or more. A part that starts higher, a tower on its podium
+  or a skywalk, stays up.
 - **Tall towers**: at the default pitch and zoom 15, with the center 1 km
   south of the Tokyo Skytree (634 m) and heading north, the whole tower fits on
   a 200x60 screen.

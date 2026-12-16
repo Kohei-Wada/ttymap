@@ -26,6 +26,7 @@
 ---@field mode? "2d"|"3d"
 ---@field alt? number|false Metres above the ground at the point the camera circles; `false` goes back to the ground.
 ---@field sea? boolean `alt` is above the sea.
+---@field eye? boolean Stand the camera itself at `lon`, `lat` and `alt`, looking along `heading` and `pitch`.
 ---@field distance? number Metres from the camera to the point it circles.
 
 ---@class ttymap.Handle

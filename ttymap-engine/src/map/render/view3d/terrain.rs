@@ -296,17 +296,34 @@ pub(super) fn mesh(
     for j in 0..mesh.v {
         for i in 0..mesh.u {
             let q = j * row + i;
-            let (Some(a), Some(b), Some(c), Some(d)) =
-                (pts[q], pts[q + 1], pts[q + row], pts[q + row + 1])
-            else {
-                continue;
-            };
             let k = [
                 mesh.k(i, j),
                 mesh.k(i + 1, j),
                 mesh.k(i, j + 1),
                 mesh.k(i + 1, j + 1),
             ];
+            let (Some(a), Some(b), Some(c), Some(d)) =
+                (pts[q], pts[q + 1], pts[q + row], pts[q + row + 1])
+            else {
+                if cam.eye {
+                    let shade = g.map_or(FLAT, |g| light(k.map(|k| g.h[k]), cell));
+                    let corner = |i: usize, j: usize, k: usize| {
+                        let uv = mesh.uv(i, j);
+                        let [x, y] = place.ground(cam, uv);
+                        ([x, y, ground.corner(k, [x, y])], ground.metres(k), uv)
+                    };
+                    let (ca, cb, cc, cd) = (
+                        corner(i, j, k[0]),
+                        corner(i + 1, j, k[1]),
+                        corner(i, j + 1, k[2]),
+                        corner(i + 1, j + 1, k[3]),
+                    );
+                    for t in [[ca, cb, cc], [cb, cd, cc]] {
+                        clipped_tri(cam, t, |tri| rec.tri(tri, shade, false, cover, none));
+                    }
+                }
+                continue;
+            };
             let shade = match (g, &lit) {
                 (_, Some(lit)) => lit[j * N + i],
                 (Some(g), None) => light(k.map(|k| g.h[k]), cell),
@@ -330,6 +347,41 @@ pub(super) fn mesh(
     }
     if ground.bend.is_some() {
         skirt(cam, place, ground, rec, pts, mesh);
+    }
+}
+
+/// A triangle on the turned ground, each corner with its elevation and
+/// place on the tile, cut at the near plane and handed to `out` as
+/// triangles on screen.
+fn clipped_tri(cam: &Camera, t: [([f32; 3], f32, [f32; 2]); 3], mut out: impl FnMut([Corner; 3])) {
+    let near = cam.near();
+    let depth = |p: [f32; 3]| cam.depth(p[1], p[2]);
+    let mut poly: Vec<Corner> = Vec::with_capacity(4);
+    for i in 0..3 {
+        let (a, b) = (t[i], t[(i + 1) % 3]);
+        let (da, db) = (depth(a.0), depth(b.0));
+        if da >= near {
+            let (x, y) = cam.screen(a.0[0], a.0[1], a.0[2], da);
+            poly.push(Corner {
+                p: (x, y, 1.0 / da),
+                metres: a.1,
+                uv: a.2,
+            });
+        }
+        if (da < near) != (db < near) {
+            let s = (near - da) / (db - da);
+            let at = |u: f32, v: f32| u + (v - u) * s;
+            let p: [f32; 3] = std::array::from_fn(|k| at(a.0[k], b.0[k]));
+            let (x, y) = cam.screen(p[0], p[1], p[2], near);
+            poly.push(Corner {
+                p: (x, y, 1.0 / near),
+                metres: at(a.1, b.1),
+                uv: [at(a.2[0], b.2[0]), at(a.2[1], b.2[1])],
+            });
+        }
+    }
+    for i in 1..poly.len().saturating_sub(1) {
+        out([poly[0], poly[i], poly[i + 1]]);
     }
 }
 
@@ -503,10 +555,49 @@ pub(super) fn pieces<'a>(
             [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
         )
     };
-    let k = ((b[0] - a[0]).hypot(b[1] - a[1]) * N as f32)
-        .ceil()
-        .clamp(1.0, 64.0) as usize;
+    let k = steps(a, b);
     (0..k).map(move |s| (at(s as f32 / k as f32), at((s + 1) as f32 / k as f32)))
+}
+
+/// Where along the segment from `a` to `b`, from 0 to 1, the ground
+/// under it is read so it follows the ground: the ends of
+/// [`pieces`], every crossing of a cell's edge or of the diagonal that
+/// splits it, and three between each two of those, in order, leaving
+/// out 0.
+pub(super) fn grid_stops(a: [f32; 2], b: [f32; 2], out: &mut Vec<f32>) {
+    out.clear();
+    let k = steps(a, b);
+    out.extend((1..=k).map(|s| s as f32 / k as f32));
+    let n = N as f32;
+    let lines = [
+        (a[0] * n, b[0] * n),
+        (a[1] * n, b[1] * n),
+        ((a[0] + a[1]) * n, (b[0] + b[1]) * n),
+    ];
+    for (p, q) in lines {
+        let (lo, hi) = (p.min(q), p.max(q));
+        let mut line = lo.floor() + 1.0;
+        while line < hi {
+            out.push((line - p) / (q - p));
+            line += 1.0;
+        }
+    }
+    out.sort_unstable_by(f32::total_cmp);
+    // Quartered, so the bilinear ground sags little between two reads.
+    let mut last = 0.0;
+    for i in 0..out.len() {
+        let t = out[i];
+        out.extend([1.0, 2.0, 3.0].map(|q| last + (t - last) * q / 4.0));
+        last = t;
+    }
+    out.sort_unstable_by(f32::total_cmp);
+}
+
+/// How many pieces [`pieces`] cuts the segment from `a` to `b` into.
+pub(super) fn steps(a: [f32; 2], b: [f32; 2]) -> usize {
+    ((b[0] - a[0]).hypot(b[1] - a[1]) * N as f32)
+        .ceil()
+        .clamp(1.0, 64.0) as usize
 }
 
 #[cfg(test)]
@@ -514,6 +605,19 @@ mod tests {
     use super::*;
     use crate::theme::Indexed;
     use crate::theme::{BRIGHT, DARK};
+
+    #[test]
+    fn a_wall_reads_the_ground_where_it_crosses_a_cell_or_its_diagonal() {
+        let n = N as f32;
+        let (a, b) = ([0.2 / n, 0.5 / n], [1.6 / n, 0.5 / n]);
+        let mut stops = Vec::new();
+        grid_stops(a, b, &mut stops);
+        let at = |u: f32| (u - 0.2) / 1.4;
+        for t in [at(0.5), at(1.0), at(1.5), 1.0] {
+            assert!(stops.iter().any(|s| (s - t).abs() < 1e-5), "{t}: {stops:?}");
+        }
+        assert!(stops.is_sorted() && stops[0] > 0.0);
+    }
 
     #[test]
     fn on_tile_keeps_the_part_of_a_segment_on_the_tile() {
