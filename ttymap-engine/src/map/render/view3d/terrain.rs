@@ -540,8 +540,9 @@ pub(super) fn on_tile(a: [f32; 2], b: [f32; 2]) -> Option<([f32; 2], [f32; 2])> 
 }
 
 /// The segment from `a` to `b` (tile units) of a tile placed at `place`,
-/// cut where its ground folds, so each piece lies on it: each piece's
-/// ends on the turned ground.
+/// cut into pieces that follow its ground: where a near tile's ground
+/// folds, so each piece lies on it, and in even steps past the near
+/// tiles, whose mesh is coarser; each piece's ends on the turned ground.
 pub(super) fn pieces<'a>(
     cam: &'a Camera,
     place: Placement,
@@ -557,7 +558,12 @@ pub(super) fn pieces<'a>(
         )
     };
     let mut stops = Vec::new();
-    grid_stops(a, b, &mut stops);
+    if ground.bend.is_none() {
+        grid_stops(a, b, &mut stops);
+    } else {
+        let k = steps(a, b);
+        stops.extend((1..=k).map(|s| s as f32 / k as f32));
+    }
     let mut from = at(0.0);
     stops.into_iter().map(move |t| {
         let to = at(t);
