@@ -279,6 +279,15 @@ mod tests {
         });
         assert_eq!(g.at([0.5 / n, 0.5 / n]), 0.0);
         assert!((g.at([0.75 / n, 0.75 / n]) - 50.0).abs() < 1e-3);
+        // No step across the diagonal.
+        for t in [0.1, 0.5, 0.9] {
+            let e = 1e-4;
+            let (a, b) = (
+                g.at([(t - e) / n, (1.0 - t - e) / n]),
+                g.at([(t + e) / n, (1.0 - t + e) / n]),
+            );
+            assert!((a - b).abs() < 0.1, "{t}: {a} {b}");
+        }
     }
 
     /// A z14 tile at Ukishima, Kawasaki, and the DEM tiles under it:
