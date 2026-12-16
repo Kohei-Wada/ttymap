@@ -147,6 +147,27 @@ Three ways to draw faces were built in a spike and compared live:
 - **C, colored faces** (background colors): rejected; the look of ttymap is
   braille.
 
+Near low buildings (B leaves their walls empty) get **dots fixed to the
+wall**, so a street reads as walls the eye walks along, like the towers'
+dots, without claiming windows the tiles do not have:
+
+- A grid of 1 m, 0.5 m and 0.25 m, nested: each finer spacing comes in
+  between the coarser dots as it opens to 4 to 6 screen dots (6 to 9 on a
+  wall turned from the light, which also gets darker dots), so the screen
+  density stays about even. The ground floor of a building on the ground
+  is a spacing finer, so it reads apart.
+- Closer still, as a floor (3.5 m, then 3 m) spans 8 to 14 screen rows,
+  each floor gets a dotted line, the first in a louder color, and the
+  roof's edge turns louder (less on `bright`, where it went heavy).
+- Each dot is kept by a hash of its place on the wall, so dots neither pop
+  nor swim as the eye moves. Dots fade out on walls 100 to 160 m away and
+  as the eye rises 20 to 45 m over the roof, back to B.
+- Dots stand on the wall's foot as its fill draws it, so where the wall
+  follows a bump in the ground between its corners none hang below it.
+- A dot is depth-tested a little nearer than its wall and as no face's
+  own, so a nearer wall of the same building (a courtyard, a concave
+  corner) hides it. With the eye inside a building there are none.
+
 Colors come from the active palette, including the user's `ttymap.opt.colors`:
 roads, rails, water and parks use the names they use on the flat map
 (`road_*`, `water`, `river`, `park`, `wood`); buildings use `building` and
@@ -458,7 +479,8 @@ requires them:
   responsibility: scene extraction per tile (`scene.rs`), camera,
   projection and the tiles in sight (`camera.rs`), the dot layers and
   depth test (`layers.rs`), packing those dots into braille cells
-  (`pack.rs`), faces, dither and colors (`look.rs`), the
+  (`pack.rs`), faces, dither and colors (`look.rs`), dots on near low
+  walls (`walls.rs`), the
   terrain mesh (`terrain.rs`), land cover (`cover.rs`), the earth's curve
   and fog (`fog.rs`), and a frame's stages: ground (`ground.rs`), roads
   (`roads.rs`), buildings (`buildings.rs`), labels (`labels.rs`) and

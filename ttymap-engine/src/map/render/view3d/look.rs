@@ -22,7 +22,16 @@ pub(super) struct Colors {
     /// Face dots of low, mid and tall buildings: walls dark and lit, then
     /// the roof.
     faces: [[Color; 3]; 3],
+    /// Near low walls' dots, on the dark and the lit wall, faint to full.
+    pub(super) marks: [[Color; MARKS]; 2],
+    /// The line over a ground floor, faint to full.
+    pub(super) fascia: [[Color; MARKS]; 2],
+    /// A near low roof's edge, faint to full.
+    pub(super) roof: [Color; MARKS],
 }
+
+/// Steps a near wall's marks take from faint to full.
+pub(super) const MARKS: usize = 4;
 
 impl Colors {
     pub(super) fn new(p: &ColorPalette) -> Self {
@@ -38,7 +47,16 @@ impl Colors {
         // background keeps enough of it.
         let minor = |c, t: f32| quiet(c, t * contrast(c, bg));
         let t = p.building_tall;
+        let fades = |full: Color| -> [Color; MARKS] {
+            std::array::from_fn(|i| mix(full, bg, 0.6 * (1.0 - i as f32 / (MARKS - 1) as f32)))
+        };
+        let fascia = fades(loud(b, 0.35));
         Colors {
+            marks: [fades(quiet(b, 0.3)), fades(b)],
+            fascia: [fascia, fascia],
+            // As much louder as the buildings stand out of the background,
+            // so a bright map's roofs do not turn black.
+            roof: fades(loud(b, 0.8 * contrast(b, bg))),
             bg,
             water: p.water,
             green: p.landuse_park,

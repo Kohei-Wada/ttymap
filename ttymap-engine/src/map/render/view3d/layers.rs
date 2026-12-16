@@ -603,6 +603,9 @@ impl Layers {
 
     /// A line hidden where a nearer face covers it, except on its own face.
     pub(super) fn edge(&mut self, e: &Edge) {
+        if e.a == e.b {
+            return self.dot(e);
+        }
         let mut line = std::mem::take(&mut self.line);
         self.walk((e.a.0, e.a.1), (e.b.0, e.b.1), |i, t| {
             let (near, i) = (e.a.2 + (e.b.2 - e.a.2) * t, i - self.base);
@@ -612,6 +615,22 @@ impl Layers {
             }
         });
         self.line = line;
+    }
+
+    /// An edge that is one dot, as `edge` draws it.
+    fn dot(&mut self, e: &Edge) {
+        let (x, y) = (e.a.0, e.a.1);
+        if !(x >= 0.0 && y >= 0.0 && x < self.w as f32 && y < self.h as f32) {
+            return;
+        }
+        let r = y as usize;
+        if !self.strip.contains(&r) {
+            return;
+        }
+        let i = r * self.w + x as usize - self.base;
+        if self.id[i] == e.id || e.a.2 * 1.002 > self.near[i] {
+            self.line[i] = e.color;
+        }
     }
 
     /// A plugin line, in front of everything.

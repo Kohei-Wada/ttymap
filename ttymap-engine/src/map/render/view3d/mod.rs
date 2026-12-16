@@ -21,6 +21,7 @@ mod record;
 mod roads;
 mod scene;
 mod terrain;
+mod walls;
 
 use crate::theme::Color;
 use std::num::NonZeroUsize;
@@ -291,6 +292,8 @@ struct Painter<O = Recorder> {
     part: (usize, usize),
     /// Whether the tiles on screen carry building heights.
     heights: bool,
+    /// Whether near low walls get their dots in this frame.
+    marks: bool,
     next_id: u32,
     /// Where the edges of the buildings being drawn go.
     edges: usize,
@@ -320,6 +323,7 @@ impl<O> Painter<O> {
             rec,
             part: self.part,
             heights: self.heights,
+            marks: self.marks,
             next_id: self.next_id,
             edges: self.edges,
             clipped: self.clipped,
