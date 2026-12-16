@@ -22,6 +22,9 @@ fn geometry_modules_stay_off_the_dots() {
     let mut leaks = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
         let name = path.file_stem().unwrap().to_str().unwrap().to_string();
         if DOT_SIDE.contains(&name.as_str())
             || KNOWN.contains(&name.as_str())
