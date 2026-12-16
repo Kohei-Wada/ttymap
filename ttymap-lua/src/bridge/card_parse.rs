@@ -164,10 +164,14 @@ impl KeyAction {
     }
 }
 
+const F_KEYS: [&str; 12] = [
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+];
+
 /// Translate a `KeyCode` into the Lua-side `code` string
-/// plus, for `Char(c)`, the actual character. Unknown variants
+/// plus, for `Char(c)`, the actual character. Unknown keys
 /// surface as `"Other"` so a Lua handler can at least see the event
-/// arrived without reaching for the full key vocabulary.
+/// arrived. docs/plugin-api.md lists the codes.
 pub(super) fn key_code_to_lua(code: KeyCode) -> (&'static str, Option<char>) {
     match code {
         KeyCode::Char(c) => ("Char", Some(c)),
@@ -186,6 +190,7 @@ pub(super) fn key_code_to_lua(code: KeyCode) -> (&'static str, Option<char>) {
         KeyCode::PageDown => ("PageDown", None),
         KeyCode::Delete => ("Delete", None),
         KeyCode::Insert => ("Insert", None),
+        KeyCode::F(n @ 1..=12) => (F_KEYS[usize::from(n) - 1], None),
         _ => ("Other", None),
     }
 }
@@ -193,6 +198,13 @@ pub(super) fn key_code_to_lua(code: KeyCode) -> (&'static str, Option<char>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn function_keys_have_their_own_code() {
+        assert_eq!(key_code_to_lua(KeyCode::F(1)), ("F1", None));
+        assert_eq!(key_code_to_lua(KeyCode::F(12)), ("F12", None));
+        assert_eq!(key_code_to_lua(KeyCode::F(13)), ("Other", None));
+    }
 
     #[test]
     fn window_lines_take_the_map_color_names() {

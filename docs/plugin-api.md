@@ -645,7 +645,11 @@ tick as the camera shows in the same frame.
 
 A window's `handle_key(key)` gets `key.name`, the key in the notation of
 `ttymap.keymap.set` (`"j"`, `"C-n"`, `"Down"`, `"F5"`; nil for other keys
-and with Alt), besides `code`, `char`, `ctrl`, `shift` and `alt`:
+and with Alt), besides `code`, `char`, `ctrl`, `shift` and `alt`.
+`code` is one of `"Char"` (the letter is in `char`), `"Enter"`, `"Esc"`,
+`"Tab"`, `"BackTab"`, `"Backspace"`, `"Up"`, `"Down"`, `"Left"`,
+`"Right"`, `"Home"`, `"End"`, `"PageUp"`, `"PageDown"`, `"Delete"`,
+`"Insert"`, `"F1"` to `"F12"`, or `"Other"` for any other key:
 
 ```lua
 handle_key = function(key)

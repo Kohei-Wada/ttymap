@@ -126,7 +126,7 @@ function Model:remove() end
 
 ---@class ttymap.Key
 ---@field name? string The key in the notation of `ttymap.keymap.set` ("x", "C-n", "Down", "F5"); nil for other keys and with Alt.
----@field code string
+---@field code "Char"|"Enter"|"Esc"|"Tab"|"BackTab"|"Backspace"|"Up"|"Down"|"Left"|"Right"|"Home"|"End"|"PageUp"|"PageDown"|"Delete"|"Insert"|"F1"|"F2"|"F3"|"F4"|"F5"|"F6"|"F7"|"F8"|"F9"|"F10"|"F11"|"F12"|"Other"
 ---@field char? string
 ---@field ctrl boolean
 ---@field shift boolean
