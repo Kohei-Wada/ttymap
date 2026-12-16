@@ -29,11 +29,11 @@ struct Cli {
     command: Option<Subcommand>,
 
     /// Initial latitude
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     lat: Option<f64>,
 
     /// Initial longitude
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     lon: Option<f64>,
 
     /// Initial zoom level

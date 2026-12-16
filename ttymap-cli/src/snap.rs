@@ -43,11 +43,11 @@ const POLL_STEP: Duration = Duration::from_millis(50);
 #[derive(Args)]
 pub struct SnapArgs {
     /// Center latitude.
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     pub lat: Option<f64>,
 
     /// Center longitude.
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     pub lon: Option<f64>,
 
     /// Zoom level (1–18, roughly). If omitted, uses the config /
