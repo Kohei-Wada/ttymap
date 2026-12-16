@@ -40,14 +40,14 @@ fn palette_of(registry: &LuaRegistryHandle) -> Vec<String> {
     palette
 }
 
-const SHIPPED_PALETTE: [&str; 22] = [
+const SHIPPED_PALETTE: [&str; 20] = [
     "Export frame as ANSI|",
     "Find a place in view|/",
+    "Fly|",
     "Geo quiz · easy|",
     "Geo quiz · hard|",
     "Geohash in map-center graticule (date)|",
     "Geohash today (your graticule)|",
-    "Haneda approach demo|",
     "Jump to here (current location)|",
     "Plugins|",
     "Search the world|s",
@@ -56,8 +56,6 @@ const SHIPPED_PALETTE: [&str; 22] = [
     "Toggle aircraft|",
     "Toggle bookmarks|m",
     "Toggle center marker|c",
-    "Toggle fighter flight|",
-    "Toggle flight|",
     "Toggle help|?",
     "Toggle quakes|",
     "Toggle satellite|",

@@ -1,45 +1,54 @@
--- tps — fly a plane over the 3D map, with the camera chasing it from
--- behind and above.
+-- tps — fly an aircraft over the 3D map, with the camera chasing it.
 --
--- `f` (or "Toggle flight" in the palette) starts a flight where the map
--- is centred, 500 m over the ground, in 3D; "Toggle fighter flight" does
--- the same in a fighter, and either switches the plane in flight. "Haneda
--- approach demo" replays an approach into Haneda RWY 34L instead. While
--- one runs, the map's own keys fly the plane (see `controls`) and `f`
--- stops it. Keys the flight does not take, such as `0`, `n` or `3`, move
--- the map, which hands the camera back and stops the flight. The wheel
--- moves the camera as the zoom keys do, and a drag or the map's turn and
--- pitch keys look around the plane.
+-- `f` flies the default aircraft where the map is centred, in 3D, and
+-- stops whatever flies. `:` *Fly* lists the aircraft and the Haneda
+-- approach demo: Enter flies one, switches to it in flight, or stops the
+-- one flying. While one flies, its keys take the map's (`?` lists them),
+-- the zoom keys and the wheel step the camera, and the map's turn and
+-- pitch keys and a drag look around it, unless the aircraft takes them.
+-- Keys the flight does not take, such as `0`, `n` or `3`, move the map,
+-- which hands the camera back and stops the flight.
+--
+-- An aircraft is a module named in `require("tps.config").aircraft`
+-- that returns a table: its name, drawing, color and camera, and how it
+-- moves (`start`, `keys`, `step`, `pose`, `hud`). `plugin.tps.plane`
+-- makes the planes; docs/plugins.md has the whole contract.
 
-local flight = require("plugin.tps.flight")
-local models = require("plugin.tps.models")
+local config = require("tps.config")
+local plane = require("plugin.tps.plane")
 local approach = require("plugin.tps.approach")
 
--- Degrees the camera looks down at the plane.
+-- Degrees the camera looks down at the aircraft.
 local LOOK_DOWN = 15
--- Seconds the camera takes to swing behind the plane after a turn.
+-- Seconds the camera takes to swing behind the aircraft after a turn.
 local SWING = 0.5
-local START_AGL = 500
--- Seconds after the start in which finer terrain, loading in, moves the
--- plane with the ground it shows; climbing or descending ends it.
-local SETTLE = 10
--- Below this many dots across, the plane draws in five strokes.
+-- Seconds to wait for the ground under the start to load.
+local GROUND_WAIT = 3
+-- Below this many dots across, an aircraft with a `far` drawing draws it.
 local FAR_DOTS = 14
 
--- Cells the chase camera keeps between the plane and the map's edges.
+-- Cells the chase camera keeps between the aircraft and the map's edges.
 local MARGIN = 3
 -- Seconds without a wheel notch that end a swipe; a swipe steps the camera once.
 local WHEEL_GAP = 0.25
--- Seconds after the last drag before the look swings back behind the plane.
+-- Seconds after the last drag before the look swings back behind the aircraft.
 local LOOK_HOLD = 2
--- The map's turn and pitch keys swing the look round the plane and up or
--- down: `rate` degrees a second while held, LOOK_STEP degrees a press,
+-- The map's turn and pitch keys swing the look round the aircraft and up
+-- or down: `rate` degrees a second while held, LOOK_STEP degrees a press,
 -- over the first LOOK_TAP seconds of a hold or eased over LOOK_EASE where
 -- no releases come.
 local LOOK_STEP, LOOK_TAP, LOOK_EASE = 5, 0.2, 0.1
 local LOOK = { turn = { rate = 90 }, tilt = { rate = 50 } }
--- The map's pitch range: the chase camera looks 12 to 80 degrees down.
-local function clamp_tilt(t) return math.max(LOOK_DOWN - 80, math.min(LOOK_DOWN - 12, t)) end
+-- The chase camera looks 80 degrees down at most and LOOK_UP degrees up
+-- at the aircraft at most: a little past level, where the sky fills the
+-- view and the horizon stays at its foot. Below ORBIT degrees down, which the map's
+-- camera does not go past, it stands as an eye, EYE_CLEAR m over the
+-- ground at least, and keeps the aircraft on the row where the map's
+-- camera has it, ROW of the way down.
+local LOOK_UP, ORBIT, EYE_CLEAR, ROW = 5, 12, 2, 0.75
+local function clamp_tilt(t) return math.max(LOOK_DOWN - 80, math.min(LOOK_DOWN + LOOK_UP, t)) end
+
+local move = plane.move
 
 local function corners(segments)
     local pts = {}
@@ -50,25 +59,82 @@ local function corners(segments)
     return pts
 end
 
--- Each plane's flight model, drawings, and camera: the metres from the
--- camera to the plane, stepped by the zoom keys (zooming in past the
--- nearest enters the cockpit; the second is where it starts), and where
--- the eye sits in the cockpit, metres ahead of and above the origin.
-local PLANES = {
-    airliner = {
-        flight = flight.AIRLINER, span = models.SPAN.airliner,
-        near = models.airliner(), far = models.airliner_far(),
-        chase = { 60, 120, 250, 500, 1000 }, nose = { 19, 2 },
-    },
-    fighter = {
-        flight = flight.FIGHTER, span = models.SPAN.fighter,
-        near = models.fighter(), far = models.fighter_far(),
-        chase = { 30, 60, 120, 250, 500 }, nose = { 8, 1.5 },
-    },
+-- What an aircraft must have, and of which type.
+local REQUIRED = {
+    name = "string", shape = "table", chase = "table", eye = "table",
+    start = "function", keys = "table", step = "function", pose = "function", hud = "function",
 }
-for _, plane in pairs(PLANES) do plane.corners = corners(plane.near) end
 
--- Let go of the plane's height, and come back within the map's zoom range.
+local function check(a)
+    if type(a) ~= "table" then return "returns " .. type(a) .. ", not an aircraft table" end
+    for field, kind in pairs(REQUIRED) do
+        if type(a[field]) ~= kind then return "its " .. field .. " is not a " .. kind end
+    end
+    if a.far and type(a.span) ~= "number" then return "its far drawing needs a span" end
+end
+
+-- Modules already warned about, so a broken one warns once.
+local warned = {}
+
+local function warn(module, why)
+    if warned[module] then return end
+    warned[module] = true
+    ttymap.notify("Flight: " .. module .. ": " .. why, { level = "warn" })
+end
+
+-- The aircraft `module` returns, as the flight uses it, or nil.
+local entries = setmetatable({}, { __mode = "k" })
+local function entry(module)
+    local ok, a = pcall(require, module)
+    local why = ok and check(a) or not ok and tostring(a)
+    if why then return warn(module, why) end
+    local e = entries[a]
+    if not e then
+        e = { aircraft = a, id = module:match("([^.]+)$"), corners = corners(a.shape) }
+        entries[a] = e
+    end
+    e.color = config.colors[e.id] or a.color or "accent_alt"
+    return e
+end
+
+-- The aircraft in the config, in its order.
+local function fleet()
+    local list = {}
+    for _, module in ipairs(config.aircraft) do list[#list + 1] = entry(module) end
+    return list
+end
+
+local function find(id)
+    for _, e in ipairs(fleet()) do
+        if e.id == id then return e end
+    end
+end
+
+local demo = nil
+local function demo_entry()
+    local base = entry("plugin.tps.aircraft.airliner")
+    if not base then return end
+    if not demo or demo.base ~= base.aircraft then
+        local a = approach.aircraft(base.aircraft)
+        demo = { aircraft = a, id = "demo", corners = base.corners, base = base.aircraft }
+    end
+    demo.color = base.color
+    return demo
+end
+
+-- The id of the aircraft last flown in this session.
+local last = nil
+
+local function default()
+    if config.default then
+        local e = find(config.default)
+        if e then return e end
+        warn("tps.config", "no aircraft " .. tostring(config.default))
+    end
+    return last and find(last) or find("airliner") or fleet()[1]
+end
+
+-- Let go of the aircraft's height, and come back within the map's zoom range.
 local RELEASE = { alt = false, zoom = 16 }
 
 local state = nil
@@ -93,17 +159,12 @@ local function stop(reason, yielded)
     ttymap.notify("Flight: " .. (reason or "off"))
 end
 
-local function pose(s)
-    if s.demo then return approach.at(s.t) end
-    local p = s.plane
-    return { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = p.pitch, roll = p.bank }
-end
-
-local function shape_for(frame, plane, eye_m)
+local function shape_for(frame, s, eye_m)
+    local a = s.kind.aircraft
     local eye = frame:eye()
-    if not eye then return "near" end
+    if not a.far or not eye then return "shape" end
     local f = frame:area_width() / (2 * math.tan(math.rad(eye.fov / 2)))
-    return plane.span * f / eye_m * 2 < FAR_DOTS and "far" or "near"
+    return a.span * f / eye_m * 2 < FAR_DOTS and "far" or "shape"
 end
 
 local function place(s, frame, p)
@@ -111,7 +172,7 @@ local function place(s, frame, p)
         if s.model then s.model:remove(); s.model = nil end
         return
     end
-    local want = shape_for(frame, s.kind, s.kind.chase[s.chase])
+    local want = shape_for(frame, s, s.kind.aircraft.chase[s.chase])
     if s.model and want ~= s.shape then
         s.model:remove()
         s.model = nil
@@ -119,7 +180,7 @@ local function place(s, frame, p)
     if not s.model then
         s.shape = want
         s.model = ttymap.map.add_model({
-            segments = s.kind[want], color = "accent_alt", sea = true,
+            segments = s.kind.aircraft[want], color = s.kind.color, sea = true,
             lon = p.lon, lat = p.lat, alt = p.alt,
             heading = p.heading, pitch = p.pitch, roll = p.roll,
         })
@@ -130,7 +191,7 @@ end
 
 -- The 3D camera looks down at a point it circles. In the cockpit that
 -- point lies `AHEAD` m along the heading, low enough that the eye stands
--- at the nose.
+-- at the aircraft's `eye`.
 local AHEAD = 200
 
 local function cockpit(s, frame, p)
@@ -138,9 +199,9 @@ local function cockpit(s, frame, p)
     if not eye then return end
     local look = math.max(eye.min_look_down, eye.min_look_down - p.pitch - s.tilt)
     local heading = p.heading + s.turn
-    local nose = s.kind.nose
-    local lon, lat = flight.move(p.lon, p.lat, p.heading, nose[1])
-    lon, lat = flight.move(lon, lat, heading, AHEAD * math.cos(math.rad(look)))
+    local nose = s.kind.aircraft.eye
+    local lon, lat = move(p.lon, p.lat, p.heading, nose[1])
+    lon, lat = move(lon, lat, heading, AHEAD * math.cos(math.rad(look)))
     s.cam_heading = p.heading
     s.follower:set({
         lon = lon, lat = lat, alt = p.alt + nose[2] - AHEAD * math.sin(math.rad(look)), sea = true,
@@ -150,16 +211,17 @@ local function cockpit(s, frame, p)
     })
 end
 
--- Metres above the plane's origin for the chase camera to aim at, nearest
--- 0 that keeps the turned plane `MARGIN` cells inside the map's top and
--- bottom (half way between when it cannot), `dist` m from the camera.
-local function aim(frame, s, p, dist, heading, look_down)
+-- Metres above the aircraft's origin for the chase camera to aim at,
+-- nearest 0 that keeps the turned aircraft `MARGIN` cells inside the
+-- map's top and bottom (half way between when it cannot), `dist` m from
+-- the camera, with the aim on screen `row` of the way down.
+local function aim(frame, s, p, dist, heading, look_down, row)
     local eye = frame:eye()
     if not eye then return 0 end
     local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
     local rows = 4 * frame:area_height()
-    local below = rows * (1 - eye.row) - 4 * MARGIN
-    local above = rows * eye.row - 4 * MARGIN
+    local below = rows * (1 - row) - 4 * MARGIN
+    local above = rows * row - 4 * MARGIN
     local sl, cl = math.sin(math.rad(look_down)), math.cos(math.rad(look_down))
     local sr, cr = math.sin(math.rad(p.roll)), math.cos(math.rad(p.roll))
     local sp, cp = math.sin(math.rad(p.pitch)), math.cos(math.rad(p.pitch))
@@ -187,28 +249,43 @@ local function chase(s, frame, p, dt)
     local k = 1 - math.exp(-math.min(dt, 0.2) / SWING)
     local d = (p.heading - s.cam_heading + 180) % 360 - 180
     s.cam_heading = (s.cam_heading + d * k) % 360
-    local dist = s.kind.chase[s.chase]
+    local dist = s.kind.aircraft.chase[s.chase]
     local heading = (s.cam_heading + s.turn) % 360
     local look_down = LOOK_DOWN - s.tilt
+    local eye = frame:eye()
+    local row = eye and (eye.min_look_down < 0 and ROW or eye.row)
+    local alt = p.alt + aim(frame, s, p, dist, heading, look_down, row)
+    if look_down >= ORBIT then
+        s.follower:set({
+            lon = p.lon, lat = p.lat, alt = alt, sea = true,
+            heading = heading, pitch = 90 - look_down,
+            distance = dist,
+            mode = "3d",
+        })
+        return
+    end
+    -- Stand where the map's camera would, kept over the ground, looking at
+    -- the aim and up by as much as puts it on that camera's row.
+    local back = dist * math.cos(math.rad(look_down))
+    local lon, lat = move(p.lon, p.lat, heading, -back)
+    local under = frame:elevation(lon, lat) or frame:elevation(p.lon, p.lat) or 0
+    local eye_alt = math.max(alt + dist * math.sin(math.rad(look_down)), under + EYE_CLEAR)
+    local down = math.deg(math.atan(eye_alt - alt, back))
+    local up = 0
+    if eye then
+        local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
+        up = math.deg(math.atan((ROW - 0.5) * 4 * frame:area_height(), f))
+    end
     s.follower:set({
-        lon = p.lon, lat = p.lat, alt = p.alt + aim(frame, s, p, dist, heading, look_down), sea = true,
-        heading = heading, pitch = 90 - look_down,
-        distance = dist,
+        lon = lon, lat = lat, alt = eye_alt, sea = true, eye = true,
+        heading = heading, pitch = math.min(150, 90 - down + up),
         mode = "3d",
     })
 end
 
-local function hud(s, frame, p, ground)
-    local line
-    local view = s.cockpit and "cockpit" or string.format("cam %d m", s.kind.chase[s.chase])
-    if s.demo then
-        line = string.format("Haneda 34L  alt %4.0f m  hdg %03.0f  %s", p.alt, p.heading, view)
-    else
-        local agl = ground and string.format(" (%4.0f over ground)", p.alt - ground) or ""
-        line = string.format("%3.0f km/h  alt %4.0f m%s  hdg %03.0f  %s",
-            s.plane.speed * 3.6, p.alt, agl, p.heading, view)
-    end
-    frame:text_anchored("bottom-left", 1, line, "accent")
+local function hud(s, frame)
+    local view = s.cockpit and "cockpit" or string.format("cam %d m", s.kind.aircraft.chase[s.chase])
+    frame:text_anchored("bottom-left", 1, s.kind.aircraft.hud(s.craft) .. "  " .. view, "accent")
 end
 
 -- A look key of `axis` and `sign` (+1 right, up) went down where releases come.
@@ -265,41 +342,29 @@ end
 local function tick(frame, dt)
     local s = state
     if not s then return end
-    local cam = frame:camera()
-    if not s.demo and not s.plane then
-        -- Wait for the 3D frame to know the ground here, a few seconds at most.
-        s.wait = s.wait + dt
-        local ground = cam.mode == "3d" and frame:elevation(s.lon, s.lat)
-        if not ground and s.wait < 3 then
-            s.follower:set({ lon = s.lon, lat = s.lat, mode = "3d" })
-            return
+    local a = s.kind.aircraft
+    if not s.craft then
+        local at = s.from
+        if at then
+            at.ground = frame:elevation(at.lon, at.lat) or 0
+        elseif not a.scripted then
+            -- Wait for the 3D frame to know the ground here, a few seconds at most.
+            s.wait = s.wait + dt
+            local ground = frame:camera().mode == "3d" and frame:elevation(s.lon, s.lat)
+            if not ground and s.wait < GROUND_WAIT then
+                s.follower:set({ lon = s.lon, lat = s.lat, mode = "3d" })
+                return
+            end
+            at = { lon = s.lon, lat = s.lat, heading = s.heading, ground = ground or 0 }
         end
-        s.ground = ground or 0
-        s.plane = flight.new(s.kind.flight, s.lon, s.lat, s.ground + START_AGL, s.heading)
-        s.settle = SETTLE
+        s.craft = a.start(at, s.old)
+        s.from, s.old = nil, nil
     end
-    if s.demo then
-        s.t = s.t + dt
-        if s.t >= approach.DURATION then
-            stop("landed")
-            return
-        end
-    else
-        if s.settle > 0 then
-            -- Read where the last ground was read: a change there is finer terrain, not a slope.
-            local finer = frame:elevation(s.lon, s.lat)
-            if finer then s.plane.alt = s.plane.alt + finer - s.ground end
-            s.settle = s.settle - dt
-        end
-        s.lon, s.lat = s.plane.lon, s.plane.lat
-        local ground = frame:elevation(s.lon, s.lat)
-        if ground then s.ground = ground end
-        if flight.step(s.plane, dt, s.ground) and not s.warned then
-            s.warned = true
-            ttymap.notify("Flight: terrain, pull up")
-        elseif s.plane.alt > s.ground + 3 * flight.CLEARANCE then
-            s.warned = false
-        end
+    local notice = a.step(s.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end)
+    if notice then ttymap.notify("Flight: " .. notice) end
+    if s.craft.ended then
+        stop(s.craft.ended)
+        return
     end
     s.clock = s.clock + dt
     look(s, dt)
@@ -307,10 +372,10 @@ local function tick(frame, dt)
         local k = math.exp(-math.min(dt, 0.2) / SWING)
         s.turn, s.tilt = s.turn * k, s.tilt * k
     end
-    local p = pose(s)
+    local p = a.pose(s.craft)
     place(s, frame, p)
     chase(s, frame, p, dt)
-    hud(s, frame, p, not s.demo and s.ground or nil)
+    hud(s, frame)
 end
 
 local function bind(id, key, label, fn, on_release)
@@ -328,9 +393,9 @@ local function map_keys()
     return by_id
 end
 
--- The camera ladder: 0 is the cockpit, 1.. the chase distances.
+-- The camera ladder: 0 is the aircraft's own eye, 1.. the chase distances.
 local function step_camera(s, by)
-    local at = math.max(0, math.min(#s.kind.chase, (s.cockpit and 0 or s.chase) + by))
+    local at = math.max(0, math.min(#s.kind.aircraft.chase, (s.cockpit and 0 or s.chase) + by))
     if (at == 0) ~= s.cockpit then s.cam_heading = nil end
     s.cockpit = at == 0
     if at > 0 then s.chase = at end
@@ -345,25 +410,14 @@ local function controls(s)
         end
         if #list > 0 then bind(id, list, label, fn, on_release) end
     end
-    local function press(what, sign)
-        return function()
-            if not s.plane then return end
-            if what == "climb" then s.settle = 0 end
-            flight.press(s.plane, what, sign)
-            if ttymap.keymap.releases() then flight.hold(s.plane, what, sign, true) end
-        end
+    local taken = {}
+    for _, k in ipairs(s.kind.aircraft.keys) do
+        for _, action in ipairs(k.map or {}) do taken[action] = true end
     end
-    local function let_go(what, sign)
-        return function()
-            if s.plane then flight.hold(s.plane, what, sign, false) end
-        end
-    end
-    local function steer(id, label, actions, what, sign)
-        take(id, label, actions, press(what, sign), let_go(what, sign))
-    end
-    local function look_key(id, label, actions, axis, sign)
+    local function look_key(id, label, action, axis, sign)
+        if taken[action] then return end
         local l = s.look[axis]
-        take(id, label, actions, function()
+        take(id, label, { action }, function()
             if ttymap.keymap.releases() then
                 look_down(l, sign)
             else
@@ -371,17 +425,18 @@ local function controls(s)
             end
         end, function() look_up(l, sign) end)
     end
-    look_key("tps_look_left", "Flight: look left", { "rotate_left" }, "turn", -1)
-    look_key("tps_look_right", "Flight: look right", { "rotate_right" }, "turn", 1)
-    look_key("tps_look_up", "Flight: look up", { "pitch_up" }, "tilt", 1)
-    look_key("tps_look_down", "Flight: look down", { "pitch_down" }, "tilt", -1)
-    if not s.demo then
-        steer("tps_left", "Flight: turn left", { "pan_left" }, "turn", -1)
-        steer("tps_right", "Flight: turn right", { "pan_right" }, "turn", 1)
-        bind("tps_climb", { "K" }, "Flight: nose up", press("climb", 1), let_go("climb", 1))
-        bind("tps_descend", { "J" }, "Flight: nose down", press("climb", -1), let_go("climb", -1))
-        take("tps_faster", "Flight: speed up", { "pan_up" }, press("throttle", 1))
-        take("tps_slower", "Flight: slow down", { "pan_down" }, press("throttle", -1))
+    look_key("tps_look_left", "Flight: look left", "rotate_left", "turn", -1)
+    look_key("tps_look_right", "Flight: look right", "rotate_right", "turn", 1)
+    look_key("tps_look_up", "Flight: look up", "pitch_up", "tilt", 1)
+    look_key("tps_look_down", "Flight: look down", "pitch_down", "tilt", -1)
+    for _, k in ipairs(s.kind.aircraft.keys) do
+        local press = function() if s.craft then k.press(s.craft) end end
+        local release = k.release and function() if s.craft then k.release(s.craft) end end
+        if k.map then
+            take(k.id, k.label, k.map, press, release)
+        else
+            bind(k.id, k.key, k.label, press, release)
+        end
     end
     take("tps_closer", "Flight: camera closer, then cockpit", { "zoom_in" }, function() step_camera(s, -1) end)
     take("tps_farther", "Flight: camera farther", { "zoom_out" }, function() step_camera(s, 1) end)
@@ -399,12 +454,16 @@ local function mouse(s, m)
     s.tilt = clamp_tilt(s.tilt + m.tilt)
 end
 
--- Fly the plane named `kind`, or replay the approach with `demo`.
-local function start(kind, demo)
+local function chase_start(a)
+    return math.min(a.chase_start or 1, #a.chase)
+end
+
+-- Fly the aircraft of entry `e` from where the map is centred.
+local function start(e)
     if state then stop() end
     local cam = ttymap.map.camera()
     local s = {
-        kind = PLANES[kind], demo = demo, t = 0, wait = 0, chase = 2, cockpit = false,
+        kind = e, wait = 0, chase = chase_start(e.aircraft), cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
         clock = 0, turn = 0, tilt = 0, dragged = -math.huge, wheeled = -math.huge,
         look = {},
@@ -416,57 +475,86 @@ local function start(kind, demo)
     })
     for axis in pairs(LOOK) do s.look[axis] = { sign = 0, age = 0, down = {}, queued = 0 } end
     state = s
+    if not e.aircraft.scripted then last = e.id end
     s.tick = ttymap.on_tick(tick)
     controls(s)
-    if demo then
-        ttymap.notify("Flight: Haneda 34L approach (zoom keys move the camera, < > ( ) look, f stop)")
-    else
-        ttymap.notify("Flight: the map's keys fly and look around, K J nose (? lists them), f stop")
-    end
+    if e.aircraft.hint then ttymap.notify("Flight: " .. e.aircraft.hint) end
 end
 
--- Fly on as `kind` from where the plane is.
-local function switch(kind)
+-- Fly on as entry `e` from where the aircraft is.
+local function switch(e)
     local s = state
-    s.kind = PLANES[kind]
-    s.chase = 2
-    if s.plane then flight.switch(s.plane, s.kind.flight) end
+    local before = s.kind.aircraft
+    if s.craft then
+        local p = before.pose(s.craft)
+        s.from = { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading }
+        s.old, s.craft = s.craft, nil
+    end
+    s.kind = e
+    s.chase = chase_start(e.aircraft)
+    last = e.id
     if s.model then s.model:remove(); s.model = nil end
-    ttymap.notify("Flight: " .. kind)
+    if e.aircraft.keys ~= before.keys then
+        unbind()
+        controls(s)
+    end
+    ttymap.notify("Flight: " .. e.aircraft.name)
 end
 
--- The palette: stop the plane named `kind` if it flies, switch to it if
--- the other one flies, or start it.
-local function choose(kind)
-    if state and not state.demo and state.kind ~= PLANES[kind] then
-        switch(kind)
-    elseif state then
+-- The list's Enter: stop the aircraft of `e` if it flies, switch to it
+-- if another flies, or start it.
+local function choose(e)
+    local flying = state and state.kind
+    if flying and not flying.aircraft.scripted and not e.aircraft.scripted and flying ~= e then
+        switch(e)
+    elseif flying then
         stop()
     else
-        start(kind)
+        start(e)
     end
 end
 
 ttymap.register_keybind({
     id = "tps",
     key = "f",
-    label = "Toggle flight",
+    label = "Fly the default aircraft, or stop",
     invoke = function()
-        if state then stop() else start("airliner") end
+        if state then
+            stop()
+        else
+            local e = default()
+            if e then start(e) end
+        end
     end,
 })
 
 ttymap.register_palette_command({
-    label = "Toggle flight",
-    invoke = function() choose("airliner") end,
-})
-
-ttymap.register_palette_command({
-    label = "Toggle fighter flight",
-    invoke = function() choose("fighter") end,
-})
-
-ttymap.register_palette_command({
-    label = "Haneda approach demo",
-    invoke = function() start("airliner", true) end,
+    label = "Fly",
+    invoke = function()
+        local all = fleet()
+        all[#all + 1] = demo_entry()
+        local by_f = default()
+        local rows = all
+        ttymap.palette.open({
+            prompt = "fly> ",
+            filter = function(query)
+                query = query:lower()
+                rows = {}
+                for _, e in ipairs(all) do
+                    if e.aircraft.name:lower():find(query, 1, true) then rows[#rows + 1] = e end
+                end
+            end,
+            items = function()
+                local out = {}
+                for i, e in ipairs(rows) do
+                    local hint = state and state.kind == e and "flying" or e == by_f and "f" or ""
+                    out[i] = { label = e.aircraft.name, hint = hint }
+                end
+                return out
+            end,
+            execute = function(idx)
+                if rows[idx] then choose(rows[idx]) end
+            end,
+        })
+    end,
 })

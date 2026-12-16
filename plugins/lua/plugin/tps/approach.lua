@@ -2,7 +2,7 @@
 -- a 3°/s left turn onto a 12 km final, a 3° glide slope at 75 m/s,
 -- and the roll-out on the runway.
 
-local flight = require("plugin.tps.flight")
+local flight = require("plugin.tps.plane")
 
 local M = {}
 
@@ -53,6 +53,28 @@ function M.at(t)
     p.alt = RWY.elev + math.min(to_go * math.tan(math.rad(GLIDE)), 760)
     if to_go * math.tan(math.rad(GLIDE)) > 760 then p.pitch = 0 end
     return p
+end
+
+-- The approach flown by the aircraft `base` (the airliner): it takes no
+-- keys, and stops once it has rolled out.
+function M.aircraft(base)
+    local a = {}
+    for k, v in pairs(base) do a[k] = v end
+    a.name = "Haneda approach demo"
+    a.scripted = true
+    a.keys = {}
+    a.hint = "Haneda 34L approach (zoom keys move the camera, < > ( ) look, f stop)"
+    a.start = function() return { t = 0 } end
+    a.step = function(c, dt)
+        c.t = c.t + dt
+        if c.t >= M.DURATION then c.ended = "landed" end
+    end
+    a.pose = function(c) return M.at(c.t) end
+    a.hud = function(c)
+        local p = M.at(c.t)
+        return string.format("Haneda 34L  alt %4.0f m  hdg %03.0f", p.alt, p.heading)
+    end
+    return a
 end
 
 return M
