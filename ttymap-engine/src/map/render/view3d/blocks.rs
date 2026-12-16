@@ -32,6 +32,9 @@ pub struct Blocks {
     /// Where each building's rings end in `rings`, the outer one first,
     /// and its roof in metres over the ground under its middle.
     buildings: Vec<(u32, f32)>,
+    /// Stands for the content: equal blocks have equal ids.
+    #[serde(skip)]
+    id: u64,
     #[serde(skip)]
     index: OnceLock<Index>,
 }
@@ -90,6 +93,7 @@ impl Blocks {
             points: Vec::new(),
             rings: Vec::new(),
             buildings: Vec::with_capacity(buildings.len()),
+            id: 0,
             index: OnceLock::new(),
         };
         let e = extent as f32;
@@ -103,11 +107,11 @@ impl Blocks {
             }
             b.buildings.push((b.rings.len() as u32, building.top));
         }
+        b.id = b.hash();
         b
     }
 
-    /// Stands for the content: equal blocks have equal ids.
-    fn id(&self) -> u64 {
+    fn hash(&self) -> u64 {
         let mut h = DefaultHasher::new();
         self.extent.hash(&mut h);
         self.points.hash(&mut h);
@@ -397,7 +401,7 @@ pub(super) struct Shared {
 impl Shared {
     pub(super) fn new(blocks: Arc<Blocks>) -> Self {
         Shared {
-            id: blocks.id(),
+            id: blocks.id,
             blocks: Some(blocks),
         }
     }
