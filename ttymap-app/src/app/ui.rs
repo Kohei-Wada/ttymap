@@ -87,7 +87,6 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         top_right_rows,
         window_width,
         theme,
-        ctx,
     );
     draw_front(&front, f.buffer_mut(), map_area, theme);
 }

@@ -288,39 +288,6 @@ impl<'a> MapApi<'a> {
         self.show_ui
     }
 
-    // ── Theme accessors ──────────────────────────────────────────────
-    //
-    // All palette colours are surfaced uniformly as xterm-256 indices
-    // (`u8`) — the same shape `map:polyline` / `map:point` take. Lua
-    // plugins never see a `ratatui::Color`, so exposing only the
-    // `*_xterm` form keeps the surface single-typed.
-
-    /// Active palette's "motorway" road colour as an xterm-256 index.
-    /// Surfaced for the Lua bridge so plugins can request the same
-    /// colour the map uses for major roads — useful for overlay
-    /// polylines that should blend visually with the map's existing
-    /// line features.
-    pub fn road_color_xterm(&self) -> u8 {
-        self.theme.palette.road_motorway.indexed()
-    }
-
-    /// Active palette's `accent` colour as an xterm-256 index. Useful
-    /// for plugins that want to feed the same colour into `map:polyline`
-    /// or other APIs that take xterm indices.
-    pub fn accent_color_xterm(&self) -> u8 {
-        self.accent_color().indexed()
-    }
-
-    /// Active palette's `accent_alt` colour as an xterm-256 index.
-    pub fn accent_alt_color_xterm(&self) -> u8 {
-        palette_color(self.theme.accent_alt).indexed()
-    }
-
-    /// Active palette's `muted` colour as an xterm-256 index.
-    pub fn muted_color_xterm(&self) -> u8 {
-        palette_color(self.theme.muted_color).indexed()
-    }
-
     /// Active palette's `accent` colour.
     pub fn accent_color(&self) -> PaletteColor {
         palette_color(self.theme.accent)
@@ -531,7 +498,6 @@ impl<'a> MapApi<'a> {
     /// Used by chrome overlays (info bar in the top-right, scale bar
     /// in the bottom-left, attribution in the bottom-right) that
     /// don't track world coordinates.
-    #[allow(dead_code)] // plugin-author API; in-tree consumers land in later steps
     pub fn text_anchored(&mut self, anchor: Anchor, rows_in: u16, text: &str, fg: Color) {
         self.note_anchored(anchor, rows_in, text);
         draw_anchored(

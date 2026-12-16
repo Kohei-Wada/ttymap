@@ -616,7 +616,7 @@ mod tests {
 
     pub(super) fn app_with(plugin: &str, engine: EngineHandle) -> App {
         super::ui::tests::use_test_runtime();
-        let (lua, config, _, keymap) =
+        let (lua, config, keymap) =
             ttymap_lua::build_subsystem(Config::default(), Some(plugin)).expect("build");
         let map_state = MapState::new(
             ttymap_engine::map::state::MapStateOptions {

@@ -90,17 +90,16 @@ fn degraded_subsystem(
     bus: std::rc::Rc<ttymap_shared::event::EventBus>,
     registry: LuaRegistryHandle,
     defaults: Config,
-) -> (LuaSubsystem, Config, KeybindingOverrides, KeyMap) {
+) -> (LuaSubsystem, Config, KeyMap) {
     let keymap = KeyMap::with_overrides(&KeybindingOverrides::new());
     (
         LuaSubsystem {
-            handle: LuaHandle::new(ticks.clone(), Vec::new(), ops, shared),
+            handle: LuaHandle::new(ticks.clone(), None, ops, shared),
             bus,
             ticks,
             registry,
         },
         defaults,
-        KeybindingOverrides::new(),
         keymap,
     )
 }
@@ -110,7 +109,7 @@ fn degraded_subsystem(
 /// bundled plugin as `plugin.<name>` via standard `package.path`,
 /// and lets the user's `~/.config/ttymap/init.lua` add or override),
 /// then return the populated subsystem alongside the parsed
-/// [`Config`] and [`KeybindingOverrides`].
+/// [`Config`] and the live [`KeyMap`].
 ///
 /// nvim-style: a single Lua state hosts init.lua, every bundled
 /// plugin, and every user plugin. The whole bootstrap is one
@@ -149,7 +148,7 @@ fn degraded_subsystem(
 pub fn build_subsystem(
     defaults: Config,
     startup: Option<&str>,
-) -> mlua::Result<(LuaSubsystem, Config, KeybindingOverrides, KeyMap)> {
+) -> mlua::Result<(LuaSubsystem, Config, KeyMap)> {
     let registry = new_lua_registry();
     let shared = Arc::new(LuaHostShared::new());
     let bus = std::rc::Rc::new(ttymap_shared::event::EventBus::default());
@@ -254,7 +253,7 @@ pub fn build_subsystem(
         log::warn!("ttymap.keymap.set: no action or plugin key is named {name:?} yet");
     }
 
-    let handle = LuaHandle::new(ticks.clone(), vec![host_handles], ops, shared);
+    let handle = LuaHandle::new(ticks.clone(), Some(host_handles), ops, shared);
 
     Ok((
         LuaSubsystem {
@@ -264,7 +263,6 @@ pub fn build_subsystem(
             registry,
         },
         config,
-        keymap_overrides,
         keymap,
     ))
 }
@@ -319,7 +317,7 @@ mod tests {
         use ttymap_engine::map::MapAction;
         use ttymap_shared::UserCommand;
         runtimepath::ensure_runtime_path_for_tests();
-        let (_sub, _cfg, _ov, keymap) = build_subsystem(Config::default(), None).expect("build");
+        let (_sub, _cfg, keymap) = build_subsystem(Config::default(), None).expect("build");
         assert!(
             keymap
                 .keys_for(&UserCommand::Map(MapAction::PanLeft))
@@ -336,7 +334,7 @@ mod tests {
 
     fn build_with(chunk: &str) -> Result<(LuaSubsystem, Config, KeyMap)> {
         runtimepath::ensure_runtime_path_for_tests();
-        build_subsystem(Config::default(), Some(chunk)).map(|(sub, cfg, _, km)| (sub, cfg, km))
+        build_subsystem(Config::default(), Some(chunk))
     }
 
     #[test]
@@ -1287,7 +1285,7 @@ mod tests {
     #[test]
     fn every_bundled_script_registers_via_init_lua_chain() {
         runtimepath::ensure_runtime_path_for_tests();
-        let (subsystem, _config, _km, _keymap) =
+        let (subsystem, _config, _keymap) =
             build_subsystem(Config::default(), None).expect("build");
 
         let palette: std::collections::HashSet<String> = subsystem

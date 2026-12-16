@@ -2698,7 +2698,6 @@ version = "0.9.0"
 dependencies = [
  "directories",
  "ttymap-engine",
- "ttymap-shared",
 ]
 
 [[package]]
@@ -2709,7 +2708,6 @@ dependencies = [
  "crossbeam-channel",
  "earcut",
  "flate2",
- "indexmap",
  "log",
  "lru",
  "png",

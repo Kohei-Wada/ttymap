@@ -31,8 +31,7 @@
 //! Color args: `point` / `label` / `polyline` / `text_anchored`
 //! accept either a theme-aware keyword (`"body"` | `"accent"` |
 //! `"accent_alt"` | `"muted"` | `"road"`, or any `ttymap.opt.colors` name)
-//! or a direct xterm-256 integer index (0..=255). Palette accessor methods (`accent_color`, `road_color`,
-//! etc.) return xterm indices for round-tripping.
+//! or a direct xterm-256 integer index (0..=255).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -1010,25 +1009,6 @@ where
             Ok(Some(t))
         })?,
     )?;
-    // Palette colour accessors — return the active theme's colour as an
-    // xterm-256 index so plugins can pass them back into `map:polyline`
-    // or compare colours at runtime.
-    table.set(
-        "accent_color",
-        scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().accent_color_xterm()))?,
-    )?;
-    table.set(
-        "accent_alt_color",
-        scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().accent_alt_color_xterm()))?,
-    )?;
-    table.set(
-        "muted_color",
-        scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().muted_color_xterm()))?,
-    )?;
-    table.set(
-        "road_color",
-        scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().road_color_xterm()))?,
-    )?;
     Ok(table)
 }
 
@@ -1818,48 +1798,6 @@ mod tests {
             Indexed(255),
             ">255 integer clamps to 255"
         );
-    }
-
-    /// `map:road_color()` returns the active palette's road_motorway
-    /// xterm-256 index. Verified against `DARK.road_motorway` (= 222).
-    #[test]
-    fn road_color_accessor_returns_palette_road_motorway() {
-        let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        let result: u8 = lua
-            .scope(|scope| {
-                let map_table = make_map_table(&lua, scope, &cell)?;
-                lua.globals().set("map", map_table)?;
-                lua.load(r#"return map:road_color()"#).eval::<u8>()
-            })
-            .expect("scope");
-        assert_eq!(
-            result,
-            DARK.road_motorway.indexed(),
-            "matches DARK.road_motorway"
-        );
-    }
-
-    /// Plugins can chain accessor → polyline call.
-    #[test]
-    fn polyline_accepts_road_color_accessor_result() {
-        let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        let lua = Lua::new();
-        let cell = std::cell::RefCell::new(&mut api);
-        lua.scope(|scope| {
-            let map_table = make_map_table(&lua, scope, &cell)?;
-            lua.globals().set("map", map_table)?;
-            lua.load(r#"map:polyline({{0,0},{1,1}}, map:road_color())"#)
-                .exec()
-        })
-        .expect("scope");
-        assert_eq!(sink.lines.len(), 1);
-        assert_eq!(sink.lines[0].color, DARK.road_motorway);
     }
 
     /// `map:point(0, 0, "x", 196)` accepts an integer as a direct
