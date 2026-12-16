@@ -291,7 +291,7 @@ function ttymap.on_event(name, fn) end
 ---@return ttymap.Handle
 function ttymap.register_palette_command(spec) end
 
----@param spec { id: string, key: string|string[], invoke: fun(), label?: string }
+---@param spec { id: string, key: string|string[], invoke: fun(), label?: string, on_release?: fun() }
 ---@return ttymap.Handle
 function ttymap.register_keybind(spec) end
 
@@ -378,6 +378,9 @@ function ttymap.keymap.set(name, keys) end
 function ttymap.keymap.del(name) end
 ---@return { id: string, keys: string[], label: string, builtin: boolean }[]
 function ttymap.keymap.list() end
+--- Whether the terminal sends key releases: true once it has sent one.
+---@return boolean
+function ttymap.keymap.releases() end
 
 ttymap.log = {}
 ---@param message string

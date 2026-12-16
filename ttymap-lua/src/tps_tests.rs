@@ -322,6 +322,9 @@ ttymap.on_tick = function(fn)
 end
 function tick() if on_tick then on_tick(view, 0.1) end end
 function press(key) bound[key].invoke() end
+function release(key) if bound[key] and bound[key].on_release then bound[key].on_release() end end
+releases = false
+ttymap.keymap.releases = function() return releases end
 -- Keys bound besides `f`, which is bound while nothing flies too.
 function flight_keys()
     local n = 0
@@ -581,6 +584,89 @@ fn the_start_height_follows_no_slope_and_yields_to_the_pilot() {
         base = 1100
         tick()
         near(model.alt, alt, 5)
+        "#,
+    );
+}
+
+#[test]
+fn a_held_key_holds_the_bank_and_letting_go_levels_out_at_once() {
+    run(r#"
+        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 90)
+        for _ = 1, 3 do flight.press(p, "turn", 1) end
+        flight.hold(p, "turn", 1, true)
+        fly(p, 3)
+        near(p.bank_in, flight.AIRLINER.max_bank)
+        flight.hold(p, "turn", 1, false)
+        fly(p, 0.5)
+        assert(p.bank_in < 0.7 * flight.AIRLINER.max_bank, p.bank_in)
+        "#);
+}
+
+#[test]
+fn a_tap_still_holds_for_a_moment() {
+    run(r#"
+        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 90)
+        flight.press(p, "turn", 1)
+        flight.hold(p, "turn", 1, true)
+        fly(p, 0.1)
+        flight.hold(p, "turn", 1, false)
+        fly(p, 0.2)
+        near(p.bank_in, flight.AIRLINER.bank_step)
+        fly(p, 1)
+        assert(p.bank_in < flight.AIRLINER.bank_step, p.bank_in)
+        assert(p.heading > 91, p.heading)
+        "#);
+}
+
+#[test]
+fn letting_go_of_one_key_leaves_the_other_held() {
+    run(r#"
+        local p = flight.new(flight.AIRLINER, 138.7, 35.3, 1000, 90)
+        for _ = 1, 4 do flight.press(p, "climb", 1) end
+        flight.hold(p, "climb", 1, true)
+        flight.press(p, "turn", 1)
+        flight.hold(p, "turn", 1, true)
+        flight.press(p, "turn", -1)
+        flight.hold(p, "turn", -1, true)
+        fly(p, 1)
+        flight.hold(p, "turn", 1, false)
+        fly(p, 2)
+        near(p.pitch_in, 4 * flight.AIRLINER.pitch_step)
+        flight.hold(p, "turn", -1, false)
+        flight.hold(p, "climb", 1, false)
+        fly(p, 3)
+        assert(p.pitch_in < 2, p.pitch_in)
+        "#);
+}
+
+#[test]
+fn the_plane_turns_while_a_key_is_held_where_releases_come() {
+    run_plugin(
+        r#"
+        releases = true
+        press("f"); tick()
+        for _ = 1, 3 do press(">") end
+        for _ = 1, 30 do tick() end
+        local plane_bank = model.roll
+        assert(plane_bank > 30, plane_bank)
+        release(">")
+        for _ = 1, 10 do tick() end
+        assert(model.roll < 0.5 * plane_bank, model.roll)
+        "#,
+    );
+}
+
+#[test]
+fn without_releases_the_plane_flies_as_before() {
+    run_plugin(
+        r#"
+        press("f"); tick()
+        for _ = 1, 3 do press(">") end
+        for _ = 1, 3 do tick() end
+        local bank = model.roll
+        release(">")
+        for _ = 1, 4 do tick() end
+        assert(model.roll > bank, model.roll .. " " .. bank)
         "#,
     );
 }

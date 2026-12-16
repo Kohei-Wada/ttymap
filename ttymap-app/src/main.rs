@@ -333,16 +333,20 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     // C-j arrives as `Char('j') + CONTROL` instead of being
     // collapsed onto `Enter` (= ASCII LF = legacy C-j). Required
     // for the C-j / C-k focus-cycle keybind to be distinct from
-    // Enter (palette submit, plugin "jump"). If the terminal
-    // doesn't speak the protocol the push is a no-op; we ignore
-    // the error so non-supporting terminals still boot.
+    // Enter (palette submit, plugin "jump"). REPORT_EVENT_TYPES adds
+    // the releases a plugin key's `on_release` waits for, and focus
+    // reports let go of held keys when the terminal loses focus. If
+    // the terminal doesn't speak the protocol the push is a no-op; we
+    // ignore the error so non-supporting terminals still boot.
     let kitty_pushed = crossterm::execute!(
         std::io::stdout(),
         crossterm::event::PushKeyboardEnhancementFlags(
             crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                | crossterm::event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES
         )
     )
     .is_ok();
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableFocusChange);
 
     let _input = InputHandle::spawn(event_tx.clone(), app.poll_timeout());
     let _frame_timer = FrameTimer::spawn(event_tx.clone(), app.poll_timeout());
@@ -364,6 +368,7 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
             crossterm::event::PopKeyboardEnhancementFlags
         );
     }
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableFocusChange);
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
     ratatui::restore();
     log::info!("terminal restored, exiting");
