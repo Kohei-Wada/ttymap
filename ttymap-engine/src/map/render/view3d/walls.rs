@@ -34,11 +34,12 @@ const FAR: (f32, f32) = (100.0, 160.0);
 const HIGH: (f32, f32) = (20.0, 45.0);
 
 /// One wall of a low building, on the turned ground.
-pub(super) struct Wall {
+pub(super) struct Wall<'a> {
     pub(super) p: [f32; 2],
     pub(super) q: [f32; 2],
-    /// Height of the wall's foot at `p` and at `q`.
-    pub(super) foot: [f32; 2],
+    /// The wall's foot from `p` to `q`, as its fill draws it: over a
+    /// bump in the ground it rises between the corners.
+    pub(super) foot: &'a [[f32; 3]],
     /// Where `p` lies in its tile, so the wall's dots keep their places.
     pub(super) anchor: [f32; 2],
     pub(super) lit: bool,
@@ -50,6 +51,25 @@ pub(super) struct Wall {
     pub(super) shop: bool,
     /// How much of its dots a building shows by the eye's height over it.
     pub(super) high: f32,
+}
+
+impl Wall<'_> {
+    /// Height of the foot `t` of the way from `p` to `q`.
+    fn foot_at(&self, t: f32) -> f32 {
+        let (p, d) = (self.p, [self.q[0] - self.p[0], self.q[1] - self.p[1]]);
+        let len2 = (d[0] * d[0] + d[1] * d[1]).max(1e-9);
+        let along = |v: &[f32; 3]| ((v[0] - p[0]) * d[0] + (v[1] - p[1]) * d[1]) / len2;
+        let f = self.foot;
+        let k = f.partition_point(|v| along(v) <= t).clamp(1, f.len() - 1);
+        let (a, b) = (f[k - 1], f[k]);
+        let (sa, sb) = (along(&a), along(&b));
+        let u = if sb > sa {
+            ((t - sa) / (sb - sa)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        a[2] + (b[2] - a[2]) * u
+    }
 }
 
 /// Whether the eye stands inside a building of two floors or more:
@@ -184,6 +204,7 @@ fn dots(cam: &Camera, wall: &Wall, colors: &Colors, mut dot: impl FnMut([f32; 3]
     let bay_w = len / bays as f32;
     let cols = (bay_w / FINE) as u32;
     let rows = ((wall.top - wall.ground - 0.7) / FINE).max(0.0) as u32;
+    let mut feet = Vec::with_capacity(cols as usize);
     for j in 0..bays {
         let (t0, t1) = (j as f32 / bays as f32, (j + 1) as f32 / bays as f32);
         let mid = at((t0 + t1) / 2.0, 0.0);
@@ -202,18 +223,20 @@ fn dots(cam: &Camera, wall: &Wall, colors: &Colors, mut dot: impl FnMut([f32; 3]
         if up * FLOOR < FLOOR_ROWS.0 && up * 2.0 < gap.0 {
             continue;
         }
+        let t = |i: u32| t0 + (t1 - t0) * (i as f32 + 0.5) * FINE / bay_w;
+        feet.clear();
+        feet.extend((0..cols).map(|i| wall.foot_at(t(i))));
         // Dots on the bay's row at `z`, `r`th of the rows, kept by `k`.
         let mut row = |z: f32, r: u32, k: f32, gap: (f32, f32), color: &[[Color; MARKS]; 2]| {
             let step = stride(across, gap);
             let kc = STEPS.map(|s| keep(s * across, gap).min(k));
             for i in (0..cols).step_by(step as usize) {
-                let t = (i as f32 + 0.5) * FINE / bay_w;
-                let foot = wall.foot[0] + (wall.foot[1] - wall.foot[0]) * (t0 + (t1 - t0) * t);
                 let k = kc[step_of(i)];
-                if z < foot + 0.2 || k == 0.0 || hash(wall.anchor, j * 1024 + i, r) >= k {
+                if z < feet[i as usize] + 0.2 || k == 0.0 || hash(wall.anchor, j * 1024 + i, r) >= k
+                {
                     continue;
                 }
-                dot(at(t0 + (t1 - t0) * t, z), color[lit][level(k)]);
+                dot(at(t(i), z), color[lit][level(k)]);
             }
         };
         let kf = keep(up * FLOOR, FLOOR_ROWS);
@@ -265,12 +288,14 @@ mod tests {
 
     /// A wall 12 m wide and 9 m tall facing the camera, `ahead` metres
     /// past the eye, its foot on the ground.
-    fn wall(cam: &Camera, ahead: f32, lit: bool) -> Wall {
+    const FLAT: [[f32; 3]; 2] = [[6.0, 0.0, 0.0], [-6.0, 0.0, 0.0]];
+
+    fn wall(cam: &Camera, ahead: f32, lit: bool) -> Wall<'static> {
         let y = ahead - cam.dist * cam.cos_p;
         Wall {
             p: [6.0, y],
             q: [-6.0, y],
-            foot: [0.0, 0.0],
+            foot: &FLAT,
             anchor: [0.25, 0.5],
             lit,
             ground: 0.0,
@@ -309,6 +334,42 @@ mod tests {
         let far_at: Vec<_> = far.iter().map(|v| [v[0], v[2]]).collect();
         let near_at: Vec<_> = near.iter().map(|v| [v[0], v[2]]).collect();
         assert!(far_at.iter().all(|v| near_at.contains(v)));
+    }
+
+    #[test]
+    fn no_dot_hangs_below_a_foot_that_rises_over_a_bump() {
+        let cam = eye();
+        let w = wall(&cam, 12.0, true);
+        let y = w.p[1];
+        let bump = [
+            [6.0, y, 0.0],
+            [2.0, y, 0.5],
+            [0.0, y, 3.0],
+            [-2.0, y, 0.5],
+            [-6.0, y, 0.0],
+        ];
+        let w = Wall { foot: &bump, ..w };
+        let mut low = 0;
+        // The foot under `x`, read off `bump` (its x falls along it).
+        let under = |x: f32| {
+            let k = bump
+                .iter()
+                .position(|v| v[0] <= x)
+                .unwrap_or(bump.len() - 1)
+                .max(1);
+            let (a, b) = (bump[k - 1], bump[k]);
+            a[2] + (b[2] - a[2]) * (x - a[0]) / (b[0] - a[0])
+        };
+        dots(&cam, &w, &Colors::new(&DARK), |v, _| {
+            assert!(
+                v[2] >= under(v[0]) + 0.2 - 1e-4,
+                "{v:?} under {}",
+                under(v[0])
+            );
+            low += usize::from(v[2] < 1.0);
+        });
+        // Near the corners, where the foot stays low, the bottom rows stay.
+        assert!(low > 0);
     }
 
     #[test]

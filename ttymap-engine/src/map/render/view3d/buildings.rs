@@ -378,10 +378,15 @@ impl<O: Out> Painter<O> {
                     let shown = |c: &Corner| [c.top.0, c.base.0].map(|x| x >= 0.0 && x <= cam.w);
                     let on_screen = cut || [p, q].iter().any(|c| shown(c).contains(&true));
                     if near_low && !v.cut && on_screen {
+                        let ends = [at(p, p.base_z), at(q, q.base_z)];
                         let wall = Wall {
                             p: p.ground,
                             q: q.ground,
-                            foot: [p.base_z, q.base_z],
+                            foot: if self.foot.is_empty() {
+                                &ends
+                            } else {
+                                &self.foot
+                            },
                             anchor: v.p,
                             lit: v.light > 0.0,
                             ground: lz,

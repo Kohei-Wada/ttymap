@@ -162,6 +162,8 @@ dots, without claiming windows the tiles do not have:
 - Each dot is kept by a hash of its place on the wall, so dots neither pop
   nor swim as the eye moves. Dots fade out on walls 100 to 160 m away and
   as the eye rises 20 to 45 m over the roof, back to B.
+- Dots stand on the wall's foot as its fill draws it, so where the wall
+  follows a bump in the ground between its corners none hang below it.
 - A dot is depth-tested a little nearer than its wall and as no face's
   own, so a nearer wall of the same building (a courtyard, a concave
   corner) hides it. With the eye inside a building there are none.
