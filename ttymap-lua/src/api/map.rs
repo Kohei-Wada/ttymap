@@ -41,6 +41,7 @@ use std::sync::{Arc, Mutex};
 
 use mlua::{Function, Lua, RegistryKey, Scope, Table, UserData};
 
+use super::args::{self, check_keys, check_opts};
 use crate::MapApi;
 use crate::host::ViewMirror;
 use crate::map_api::Anchor;
@@ -162,7 +163,7 @@ fn camera_change(
         };
         match key.as_str() {
             "lon" => change.lon = Some(number()?),
-            "lat" => change.lat = Some(number()?),
+            "lat" => change.lat = Some(args::lat(method, number()?)?),
             "zoom" => change.zoom = Some(number()?),
             "heading" => change.heading = Some(number()?),
             "pitch" => change.pitch = Some(engine_pitch(number()?)),
@@ -262,10 +263,11 @@ impl Drivers {
                 Some(charge) => charge.run(|| f.call::<()>(())),
                 None => f.call::<()>(()),
             };
-            if let Some(key) = callback
-                && let Err(e) = lua.registry_value::<Function>(&key).and_then(call)
-            {
-                log::warn!("lua: camera callback failed: {e}");
+            let Some(f) = callback.and_then(|key| lua.registry_value::<Function>(&key).ok()) else {
+                continue;
+            };
+            if let Err(e) = call(f.clone()) {
+                crate::fault::report(&lua, &f, "camera callback", &e);
             }
         }
     }
@@ -328,12 +330,10 @@ impl UserData for HostMap {
         // the shared op buffer so the host treats it identically to a
         // keymap-driven jump.
         methods.add_method("jump", |_, this, (lon, lat): (f64, f64)| {
+            let at = args::point("jump", lon, lat)?;
             this.ops
                 .borrow_mut()
-                .push(Op::Command(UserCommand::Map(MapAction::Jump(LonLat {
-                    lon,
-                    lat,
-                }))));
+                .push(Op::Command(UserCommand::Map(MapAction::Jump(at))));
             Ok(())
         });
 
@@ -370,6 +370,7 @@ impl UserData for HostMap {
             "fly",
             |lua, this, (target, opts): (Table, Option<Table>)| {
                 let (change, turn) = camera_change(&target, "fly", true)?;
+                check_opts(opts.as_ref(), "fly", &["duration", "on_done", "on_cancel"])?;
                 let duration = opts
                     .as_ref()
                     .map(|o| o.get::<Option<f64>>("duration"))
@@ -403,6 +404,7 @@ impl UserData for HostMap {
         // the camera; then the camera takes `release` (a `set_camera`
         // table) before that move, `on_cancel` runs and `:set` does nothing.
         methods.add_method("follow", |lua, this, opts: Option<Table>| {
+            check_opts(opts.as_ref(), "follow", &["on_cancel", "release"])?;
             let release = opts
                 .as_ref()
                 .map(|o| o.get::<Option<Table>>("release"))
@@ -499,12 +501,15 @@ impl UserData for HostMap {
         // outermost per-tile loop on the render thread, so hidden
         // layers cost nothing per feature. Orthogonal to
         // `set_labels_visible`. The dispatcher pairs the command
-        // with `request_map_redraw`; unknown layer names are
-        // accepted silently for forward compatibility with
-        // schemas added later.
+        // with `request_map_redraw`. A name the schema does not draw
+        // is an error.
         methods.add_method(
             "set_layer_visible",
             |_, this, (layer, visible): (String, bool)| {
+                let known = ttymap_engine::map::styler::Schema::OpenMapTiles.layers();
+                if !known.contains(&layer.as_str()) {
+                    return Err(args::unknown_value("set_layer_visible", &layer, known));
+                }
                 this.ops
                     .borrow_mut()
                     .push(Op::Command(UserCommand::SetLayerVisible { layer, visible }));
@@ -550,7 +555,7 @@ fn pose_field(pose: &mut Pose, what: &str, key: &str, value: &mlua::Value) -> ml
     let number = || finite(what, key, value);
     match key {
         "lon" => pose.at.lon = number()?,
-        "lat" => pose.at.lat = number()?,
+        "lat" => pose.at.lat = args::lat(what, number()?)?,
         "alt" => pose.alt = number()? as f32,
         "heading" => pose.heading = number()? as f32,
         "pitch" => pose.pitch = number()? as f32,
@@ -707,7 +712,10 @@ fn new_marks(what: &str, t: &Table) -> mlua::Result<(Arc<[UserMark]>, Vec<Object
             };
             match &*key.as_bytes() {
                 b"lon" => lon = Some(finite(what, &format!("mark {n} lon"), &value)?),
-                b"lat" => lat = Some(finite(what, &format!("mark {n} lat"), &value)?),
+                b"lat" => {
+                    let v = finite(what, &format!("mark {n} lat"), &value)?;
+                    lat = Some(args::lat(&format!("{what}: mark {n}"), v)?)
+                }
                 b"alt" => alt = finite(what, &format!("mark {n} alt"), &value)? as f32,
                 b"glyph" => glyph = Some(text(&value)?.chars().next().unwrap_or(' ')),
                 b"label" => label = Some(text(&value)?),
@@ -894,9 +902,8 @@ where
         "anchored_width",
         scope.create_function(
             |_, (_, anchor, rows_in): (mlua::Table, mlua::String, u16)| {
-                Ok(cell
-                    .borrow()
-                    .anchored_width(anchor_from_str(&anchor.to_str()?), rows_in))
+                let anchor = anchor_from_str("anchored_width", &anchor)?;
+                Ok(cell.borrow().anchored_width(anchor, rows_in))
             },
         )?,
     )?;
@@ -905,9 +912,8 @@ where
     table.set(
         "anchored_rows",
         scope.create_function(|_, (_, anchor): (mlua::Table, mlua::String)| {
-            Ok(cell
-                .borrow()
-                .anchored_rows(anchor_from_str(&anchor.to_str()?)))
+            let anchor = anchor_from_str("anchored_rows", &anchor)?;
+            Ok(cell.borrow().anchored_rows(anchor))
         })?,
     )?;
     table.set(
@@ -972,12 +978,16 @@ where
         "project",
         scope.create_function(
             |_, (_self, lon, lat, opts): (mlua::Table, f64, f64, Option<mlua::Table>)| {
-                let alt = opts_alt(opts.as_ref())?.unwrap_or(0.0);
-                let occlude = match &opts {
-                    Some(o) => o.get::<Option<bool>>("occlude")?.unwrap_or(false),
-                    None => false,
+                let at = args::point("project", lon, lat)?;
+                check_opts(opts.as_ref(), "project", &["alt", "occlude"])?;
+                let (alt, occlude) = match &opts {
+                    Some(o) => (
+                        o.get::<Option<f64>>("alt")?.unwrap_or(0.0) as f32,
+                        o.get::<Option<bool>>("occlude")?.unwrap_or(false),
+                    ),
+                    None => (0.0, false),
                 };
-                match cell.borrow().project(LonLat { lon, lat }, alt, occlude) {
+                match cell.borrow().project(at, alt, occlude) {
                     Some((c, r)) => Ok((Some(c), Some(r))),
                     None => Ok((None, None)),
                 }
@@ -1000,7 +1010,8 @@ where
     table.set(
         "elevation",
         scope.create_function(|_, (_self, lon, lat): (mlua::Table, f64, f64)| {
-            Ok(cell.borrow().elevation(LonLat { lon, lat }))
+            let at = args::point("elevation", lon, lat)?;
+            Ok(cell.borrow().elevation(at))
         })?,
     )?;
     // `map:eye() -> {lon, lat, alt, fov} | nil` — where the 3D frame's
@@ -1022,17 +1033,29 @@ where
     Ok(table)
 }
 
+const ANCHORS: &[&str] = &[
+    "top-left",
+    "top-right",
+    "bottom-left",
+    "bottom-right",
+    "bottom",
+];
+
 /// Parse a Lua-side anchor keyword. Hyphenated form matches the
-/// `layout.anchor` convention used elsewhere in the bridge.
-/// Unknown values default to `TopLeft` so a typo paints somewhere
-/// visible instead of being silently dropped.
-fn anchor_from_str(s: &str) -> Anchor {
-    match s {
-        "top-right" | "topright" => Anchor::TopRight,
-        "bottom-left" | "bottomleft" => Anchor::BottomLeft,
-        "bottom-right" | "bottomright" => Anchor::BottomRight,
-        "bottom" => Anchor::Bottom,
-        _ => Anchor::TopLeft,
+/// `layout.anchor` convention used elsewhere in the bridge. Anything
+/// else is an error.
+fn anchor_from_str(what: &str, s: &mlua::String) -> mlua::Result<Anchor> {
+    match &*s.as_bytes() {
+        b"top-left" | b"topleft" => Ok(Anchor::TopLeft),
+        b"top-right" | b"topright" => Ok(Anchor::TopRight),
+        b"bottom-left" | b"bottomleft" => Ok(Anchor::BottomLeft),
+        b"bottom-right" | b"bottomright" => Ok(Anchor::BottomRight),
+        b"bottom" => Ok(Anchor::Bottom),
+        _ => Err(args::unknown_value(
+            &format!("{what}: anchor"),
+            &s.to_string_lossy(),
+            ANCHORS,
+        )),
     }
 }
 
@@ -1091,19 +1114,24 @@ fn point(
         Option<mlua::Table>,
     ),
 ) -> mlua::Result<()> {
+    let at = args::point("point", lon, lat)?;
     let glyph_str = glyph.to_str()?;
     let glyph_char = glyph_str.chars().next().unwrap_or(' ');
-    let alt = opts_alt(opts.as_ref())?.unwrap_or(0.0);
+    let alt = opts_alt("point", opts.as_ref())?.unwrap_or(0.0);
     let mut p = cell.borrow_mut();
     let color = resolve_color_value(&p, color_arg.as_ref());
-    p.point(LonLat { lon, lat }, alt, glyph_char, color);
+    p.point(at, alt, glyph_char, color);
     Ok(())
 }
 
-/// `opts.alt`: meters above the ground, used by the 3D view.
-fn opts_alt(opts: Option<&mlua::Table>) -> mlua::Result<Option<f32>> {
+/// `opts.alt`: meters above the ground, used by the 3D view. `alt` is
+/// the only option `what` takes.
+fn opts_alt(what: &str, opts: Option<&mlua::Table>) -> mlua::Result<Option<f32>> {
     match opts {
-        Some(o) => Ok(o.get::<Option<f64>>("alt")?.map(|a| a as f32)),
+        Some(o) => {
+            check_keys(o, what, &["alt"])?;
+            Ok(o.get::<Option<f64>>("alt")?.map(|a| a as f32))
+        }
         None => Ok(None),
     }
 }
@@ -1125,12 +1153,16 @@ fn text_anchored(
         Option<mlua::Table>,
     ),
 ) -> mlua::Result<()> {
-    let anchor_str = anchor.to_str()?;
-    let anchor = anchor_from_str(&anchor_str);
+    let anchor = anchor_from_str("text_anchored", &anchor)?;
+    check_opts(opts.as_ref(), "text_anchored", &["front"])?;
+    let front = match &opts {
+        Some(o) => o.get::<Option<bool>>("front")?.unwrap_or(false),
+        None => false,
+    };
     let text_str = text.to_str()?;
     let mut p = cell.borrow_mut();
     let color = resolve_color_value(&p, color_arg.as_ref());
-    if opts.is_some_and(|o| o.get("front").unwrap_or(false)) {
+    if front {
         p.text_anchored_front(anchor, rows_in, &text_str, color);
     } else {
         p.text_anchored(anchor, rows_in, &text_str, color);
@@ -1152,11 +1184,12 @@ fn label(
         Option<mlua::Table>,
     ),
 ) -> mlua::Result<()> {
+    let at = args::point("label", lon, lat)?;
     let text_str = text.to_str()?;
-    let alt = opts_alt(opts.as_ref())?.unwrap_or(0.0);
+    let alt = opts_alt("label", opts.as_ref())?.unwrap_or(0.0);
     let mut p = cell.borrow_mut();
     let color = resolve_color_value(&p, color_arg.as_ref());
-    p.label(LonLat { lon, lat }, alt, &text_str, color);
+    p.label(at, alt, &text_str, color);
     Ok(())
 }
 
@@ -1175,7 +1208,11 @@ fn text_at(
     ),
 ) -> mlua::Result<()> {
     let text_str = text.to_str()?;
-    let reverse = opts.is_some_and(|o| o.get("reverse").unwrap_or(false));
+    check_opts(opts.as_ref(), "text_at", &["reverse"])?;
+    let reverse = match &opts {
+        Some(o) => o.get::<Option<bool>>("reverse")?.unwrap_or(false),
+        None => false,
+    };
     let mut p = cell.borrow_mut();
     let color = resolve_color_value(&p, color_arg.as_ref());
     p.text_at_cell(col, row, &text_str, color, reverse);
@@ -1199,14 +1236,12 @@ fn polyline(
         Option<mlua::Table>,
     ),
 ) -> mlua::Result<()> {
-    let base = opts_alt(opts.as_ref())?;
+    let base = opts_alt("polyline", opts.as_ref())?;
     let mut coords: Vec<LonLat> = Vec::new();
     let mut alts: Vec<Option<f32>> = Vec::new();
     for pair_res in coords_table.sequence_values::<mlua::Table>() {
         let pair = pair_res?;
-        let lon: f64 = pair.get(1)?;
-        let lat: f64 = pair.get(2)?;
-        coords.push(LonLat { lon, lat });
+        coords.push(lonlat_from_pair("polyline", &pair)?);
         alts.push(pair.get::<Option<f64>>(3)?.map(|a| a as f32));
     }
     if coords.len() < 2 {
@@ -1245,13 +1280,13 @@ fn arc(
         Option<mlua::Table>,
     ),
 ) -> mlua::Result<()> {
-    let a = lonlat_from_pair(&a_table)?;
-    let b = lonlat_from_pair(&b_table)?;
+    let a = lonlat_from_pair("arc", &a_table)?;
+    let b = lonlat_from_pair("arc", &b_table)?;
     let coords = ttymap_engine::geo::great_circle_samples(a, b);
     if coords.len() < 2 {
         return Ok(());
     }
-    let base = opts_alt(opts.as_ref())?;
+    let base = opts_alt("arc", opts.as_ref())?;
     let alt_a = a_table.get::<Option<f64>>(3)?.map(|a| a as f32);
     let alt_b = b_table.get::<Option<f64>>(3)?.map(|a| a as f32);
     let alts = if base.is_some() || alt_a.is_some() || alt_b.is_some() {
@@ -1269,11 +1304,8 @@ fn arc(
     Ok(())
 }
 
-fn lonlat_from_pair(pair: &mlua::Table) -> mlua::Result<LonLat> {
-    Ok(LonLat {
-        lon: pair.get(1)?,
-        lat: pair.get(2)?,
-    })
+fn lonlat_from_pair(what: &str, pair: &mlua::Table) -> mlua::Result<LonLat> {
+    args::point(what, pair.get(1)?, pair.get(2)?)
 }
 
 #[cfg(test)]
@@ -1625,6 +1657,58 @@ mod tests {
         assert_eq!(api.into_front().len(), 1);
         let drawn: Vec<&str> = (0..4).map(|y| buf[(0, y)].symbol()).collect();
         assert_eq!(drawn, ["a", "b", "c", " "]);
+    }
+
+    #[test]
+    fn unknown_anchors_and_draw_options_are_errors() {
+        let (mut buf, area, frame, theme) = fixture(40, 10);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let lua = Lua::new();
+        let cell = std::cell::RefCell::new(&mut api);
+        lua.scope(|scope| {
+            let map_table = make_map_table(&lua, scope, &cell)?;
+            lua.globals().set("map", map_table)?;
+            for (code, expected) in [
+                (
+                    r#"map:text_anchored("top-centre", 0, "a")"#,
+                    r#"text_anchored: anchor: unknown "top-centre" (expected "top-left", "top-right", "bottom-left", "bottom-right", "bottom")"#,
+                ),
+                (
+                    r#"map:anchored_rows("middle")"#,
+                    r#"anchored_rows: anchor: unknown "middle""#,
+                ),
+                (
+                    r#"map:text_anchored("top-left", 0, "a", nil, { bg = true })"#,
+                    r#"text_anchored: unknown field "bg" (front)"#,
+                ),
+                (
+                    r#"map:point(0, 0, "x", nil, { altitude = 3 })"#,
+                    r#"point: unknown field "altitude" (alt)"#,
+                ),
+                (
+                    r#"map:text_at(0, 0, "x", nil, { invert = true })"#,
+                    r#"text_at: unknown field "invert" (reverse)"#,
+                ),
+                (
+                    r#"map:project(0, 0, { hide = true })"#,
+                    r#"project: unknown field "hide" (alt, occlude)"#,
+                ),
+                (
+                    r#"map:polyline({ { 0, 0 }, { 1, 95 } })"#,
+                    "polyline: lat must be within -90..90, got 95",
+                ),
+                (
+                    r#"map:elevation(35.6, 139.7)"#,
+                    "elevation: lat must be within -90..90, got 139.7 (lon comes first)",
+                ),
+            ] {
+                let err = lua.load(code).exec().expect_err(code).to_string();
+                assert!(err.contains(expected), "{code}: {err}");
+            }
+            Ok(())
+        })
+        .expect("scope");
     }
 
     #[test]

@@ -298,6 +298,7 @@ impl CtlHandlers {
         if self.methods.borrow().contains_key(&name) {
             return Err(err("a method by that name is already registered"));
         }
+        super::args::check_keys(&spec, &format!("ctl.handle({name:?})"), &["doc", "params"])?;
         let doc = spec
             .get::<Option<String>>("doc")?
             .ok_or_else(|| err("spec.doc must be a string"))?;

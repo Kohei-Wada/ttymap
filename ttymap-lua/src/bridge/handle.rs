@@ -87,20 +87,23 @@ impl LuaBridgeHandle {
         A: mlua::IntoLuaMulti,
         R: mlua::FromLuaMulti,
     {
-        let result: mlua::Result<Option<R>> = (|| {
-            let module = self.module()?;
-            let f: Option<mlua::Function> = module.get(method).ok();
-            match (f, &self.charge) {
-                (Some(f), Some(charge)) => Ok(Some(charge.run(|| f.call(args))?)),
-                (Some(f), None) => Ok(Some(f.call(args)?)),
-                (None, _) => Ok(None),
-            }
-        })();
-        match result {
-            Ok(Some(r)) => CallOutcome::Ok(r),
-            Ok(None) => CallOutcome::Missing,
+        let f = match self.module().map(|m| m.get::<mlua::Function>(method).ok()) {
+            Ok(Some(f)) => f,
+            Ok(None) => return CallOutcome::Missing,
             Err(e) => {
                 log::warn!("lua[{}]: {}() failed: {}", self.log_tag, method, e);
+                return CallOutcome::Errored;
+            }
+        };
+        let result = match &self.charge {
+            Some(charge) => charge.run(|| f.call(args)),
+            None => f.call(args),
+        };
+        match result {
+            Ok(r) => CallOutcome::Ok(r),
+            Err(e) => {
+                let what = format!("lua[{}]: {}()", self.log_tag, method);
+                crate::fault::report(&self.lua, &f, &what, &e);
                 CallOutcome::Errored
             }
         }

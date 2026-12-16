@@ -28,11 +28,8 @@ impl UserData for HostJson {
         methods.add_method(
             "parse",
             |lua, _this, source: String| match serde_json::from_str::<serde_json::Value>(&source) {
-                Ok(v) => json_to_lua(lua, &v).map(Some),
-                Err(e) => {
-                    log::warn!("lua-host: json:parse failed: {}", e);
-                    Ok(None)
-                }
+                Ok(v) => Ok((json_to_lua(lua, &v)?, None)),
+                Err(e) => Ok((mlua::Value::Nil, Some(format!("json: {e}")))),
             },
         );
 

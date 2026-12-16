@@ -27,13 +27,15 @@ impl Level {
         }
     }
 
-    /// Permissive parse — anything we don't recognise becomes
-    /// [`Level::Info`] so a typo still surfaces.
-    pub fn parse(s: &str) -> Self {
+    /// What [`Self::parse`] reads.
+    pub const NAMES: &'static [&'static str] = &["info", "warn", "error"];
+
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
-            "warn" => Self::Warn,
-            "error" => Self::Error,
-            _ => Self::Info,
+            "info" => Some(Self::Info),
+            "warn" => Some(Self::Warn),
+            "error" => Some(Self::Error),
+            _ => None,
         }
     }
 }

@@ -293,7 +293,7 @@ Declare plugins that live outside ttymap in your `init.lua`. This needs
 require("ttymap.pack").setup({
     {
         "ttymap/ttymap-hello",
-        version = "v1.0.0",      -- tag, branch or full commit; default: remote HEAD
+        version = "v1.1.1",      -- tag, branch or full commit; default: remote HEAD
         plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
         config  = function()     -- optional; runs before the plugins load
             require("ttymap.hello").greeting = "hi"

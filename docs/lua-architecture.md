@@ -138,8 +138,8 @@ on the bus: `on_tick` subscribes to `TickRegistry` (`tick.rs`), which
 - **`EventBus`** (`ttymap-shared/src/event/`) — pub/sub registry keyed
   by event name. Every `ttymap.on_event(name, fn)` call lands as a
   subscriber under that name; `EventBus::publish(Event::*)` runs the
-  bucket. Errors from one callback are logged + swallowed so a single
-  broken plugin can't freeze the host. The bus is shared with non-Lua
+  bucket. Errors from one callback are logged, shown once and
+  swallowed so a single broken plugin can't freeze the host. The bus is shared with non-Lua
   subscribers.
 - **`TickRegistry`** (`tick.rs`) — the `on_tick` subscribers, run once
   per frame with `(map, dt)`; it times each one for `tick_stats()`,
@@ -161,11 +161,11 @@ userdatas:
 
 | Namespace        | Methods                                                                                        |
 |------------------|------------------------------------------------------------------------------------------------|
-| `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests; `json = true` hands back the decoded body instead of the text: parsed on the worker thread, its tables built at most 2 ms per `try_take`, so a large feed never stalls a frame, and malformed JSON comes back as `err` `"json: …"`), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body (`fetch_cached` serves a stale disk copy instead when it has one); each outcome is delivered once. `job:cancel()` discards it |
-| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:fly(target, opts?)` / `:follow{...}` (see [Who drives the camera](#who-drives-the-camera)), `:add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `:add_marks{...}` keeps points and labels drawn every frame until removed (see [Marks](#marks)), `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer, e.g. `"water"`, `"building"`) |
-| `ttymap.json`    | `:parse(s)` → table or nil, `:stringify(value)` → string                                       |
+| `ttymap.http`    | `:fetch(url [, opts])` (opts: `method` / `headers` / `form` for POST + auth'd requests; `json = true` hands back the decoded body instead of the text: parsed on the worker thread, its tables built at most 2 ms per `try_take`, so a large feed never stalls a frame, and malformed JSON comes back as `err` `"json: …"`), `:fetch_cached(url, ttl_secs)`, `:url_encode(s)`. Both fetches return a `Job`: `local body, err = job:try_take()` is `nil, nil` while in flight, `body, nil` on success, `nil, err` on network error / non-2xx / non-UTF-8 body; each outcome is delivered once. When the request fails and `fetch_cached` has a disk copy, it serves that and says so with a third value: `body, nil, { stale = true, age = seconds, err = "…" }`. `job:cancel()` discards it |
+| `ttymap.map`     | `:camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [Camera](#camera)), `:set_camera{...}` changes any of those fields at once, `:jump(lon, lat)`, `:fly(target, opts?)` / `:follow{...}` (see [Who drives the camera](#who-drives-the-camera)), `:add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `:add_marks{...}` keeps points and labels drawn every frame until removed (see [Marks](#marks)), `:set_labels_visible(bool)` (all map labels), `:set_layer_visible(name, bool)` (every feature of one tile layer the map draws, e.g. `"water"`, `"building"`; another name is an error) |
+| `ttymap.json`    | `:parse(s)` → value, or `nil, err`; `:stringify(value)` → string                               |
 | `ttymap.process` | `:spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
-| `ttymap.sgp4`    | `:parse_tle`, `:parse_tles`, `:propagate`, `:propagate_batch`                                  |
+| `ttymap.sgp4`    | `:parse_tle(text)` → handle, or `nil, err`; `:parse_tles(text)` → handles, and `err` when none parse; `:propagate`, `:propagate_batch` |
 | `ttymap.tile`    | `:attribution()`                                                                               |
 | `ttymap.keymap`  | `.set(name, keys)`, `.del(name)`, `.list()` → `{ { id, keys, label, builtin }, … }`: every built-in action, then every plugin key (`keys` empty when unbound) |
 | `ttymap.log`     | `:info(msg)`, `:warn(msg)`, `:error(msg)` — forward to host log at target `lua`                |
@@ -176,6 +176,24 @@ Four plain values sit beside them: `ttymap.version`, `ttymap.data_dir`
 layer) and `ttymap.runtime_path` (the resolved runtime layers, highest
 priority first). Both directories are `nil` when none could be resolved. On macOS
 `config_dir` is not where `init.lua` is.
+
+### Mistakes are errors
+
+- A spec or opts table with a field the function does not read is an
+  error that names the fields it reads, so `hint = "H"` or
+  `{ durations = 1 }` fails where it is written instead of doing nothing.
+  So is a value outside a fixed set: a palette `submit_mode`, a
+  `text_anchored` anchor, a `notify` level, a window `place`, a
+  `set_layer_visible` layer.
+- A latitude outside -90..90 is an error wherever a point goes in
+  (`set_camera`, `fly`, `follower:set`, `jump`, models, marks, and the
+  per-frame `point`, `label`, `polyline`, `arc`, `project`,
+  `elevation`). That catches most `lat, lon` pairs passed as `lon, lat`.
+- An error raised in a callback (`on_tick`, a palette or key `invoke`,
+  an `on_event` subscriber, a window or palette spec's functions, the
+  `fly` / `follow` callbacks) goes to the log each time and shows once
+  per callback as an error notification naming the file and line, e.g.
+  `plugin/foo.lua:12: boom`.
 
 ### Activation surfaces
 
@@ -233,8 +251,8 @@ it subscribes with `ttymap.api.frame.on_tick`.
 | `notify`          | `ttymap.notify(...)` or any host notify call           | `{ message, level }` |
 
 Subscribers under different names are independent. One broken
-subscriber doesn't stop the others — errors are logged and the
-dispatch loop continues.
+subscriber doesn't stop the others — errors are logged, shown once
+and the dispatch loop continues.
 
 ### Imperative primitives (`ttymap.api`)
 

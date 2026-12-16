@@ -32,7 +32,9 @@
 //!                                            try_take after cancel).
 //! ttymap.http   :fetch_cached(url, ttl) -> Job  disk-cached GET; on HTTP
 //!                                            error falls back to the
-//!                                            stale on-disk copy if any
+//!                                            stale on-disk copy if any,
+//!                                            and try_take's third value
+//!                                            says so
 //! ttymap.http   :url_encode(s) -> string    RFC 3986 query encoding
 //! ttymap.map    :jump(lon, lat)             recentre the map (fire-and-forget)
 //! ttymap.map    :camera() -> table          latest {lon, lat, zoom, heading,
@@ -44,7 +46,7 @@
 //! ttymap.map    :follow([opts]) -> Follower  hold the camera, set each tick:
 //!                                            :set(table), :stop(), :active();
 //!                                            opts: on_cancel
-//! ttymap.json   :parse(s) -> value|nil      JSON → Lua tables (errors → nil)
+//! ttymap.json   :parse(s) -> value | nil, err  JSON → Lua tables
 //! ttymap.json   :stringify(value) -> string Lua → JSON (mixed-key tables /
 //!                                            function / userdata → error;
 //!                                            NaN / Infinity → null;
@@ -129,6 +131,7 @@
 //! plugin will read later (Lua's module cache makes the require
 //! return the same table on the plugin side).
 
+pub(crate) mod args;
 pub mod ctl;
 pub mod http;
 pub mod json;
@@ -190,6 +193,7 @@ pub fn install(
     // `ops`; the App drains and dispatches per iteration alongside
     // every other source. Plugin trust model is nvim-style (anything
     // the user could do, a plugin can also do).
+    crate::fault::install(lua, ops.clone());
     let plugins = std::rc::Rc::clone(ticks.plugins());
     let objects = std::rc::Rc::new(std::cell::RefCell::new(crate::objects::Objects::default()));
     let view = Arc::new(Mutex::new(ViewMirror {
@@ -294,10 +298,13 @@ pub fn install(
     ttymap.set(
         "notify",
         lua.create_function(move |_, (msg, opts): (String, Option<Table>)| {
-            let level = opts
-                .and_then(|t| t.get::<String>("level").ok())
-                .map(|s| Level::parse(&s))
-                .unwrap_or(Level::Info);
+            args::check_opts(opts.as_ref(), "ttymap.notify", &["level"])?;
+            let level = match opts.map(|t| t.get::<Option<String>>("level")).transpose()? {
+                None | Some(None) => Level::Info,
+                Some(Some(name)) => Level::parse(&name).ok_or_else(|| {
+                    args::unknown_value("ttymap.notify: level", &name, Level::NAMES)
+                })?,
+            };
             ops_for_notify.borrow_mut().push(Op::Publish(Event::Notify {
                 message: msg,
                 level,

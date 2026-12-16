@@ -17,6 +17,7 @@ use std::rc::Rc;
 
 use mlua::{Lua, Table};
 
+use super::args::check_keys;
 use crate::bridge::event_handle::EventHandle;
 use crate::bridge::registrar_handle::{RegistryRemoveHandle, allocate_handle_id};
 use crate::plugin_stats::{Charge, Part, PluginStats};
@@ -59,7 +60,7 @@ fn lua_callback_factory(
             }
         };
         if let Err(e) = charge.run(|| f.call::<mlua::Value>(())) {
-            log::warn!("lua: {} callback failed: {}", tag, e);
+            crate::fault::report(&lua, &f, &format!("{tag} callback"), &e);
         }
         None
     })
@@ -125,6 +126,7 @@ fn install_register_palette_command(
         "register_palette_command",
         lua.create_function(
             move |lua, spec: Table| -> mlua::Result<RegistryRemoveHandle> {
+                check_keys(&spec, WHAT, &["label", "invoke", "id", "key"])?;
                 let label: String = spec.get("label").map_err(|_| {
                     mlua::Error::external(format!("{WHAT}: spec.label is required"))
                 })?;
@@ -189,6 +191,7 @@ fn install_register_keybind(
                         "{WHAT} takes a spec {{ id, key, invoke }}, not (key, fn)"
                     )));
                 };
+                check_keys(&spec, WHAT, &["id", "key", "invoke", "label"])?;
                 let Some(id) = spec_id(&spec, &registry, WHAT)? else {
                     return Err(mlua::Error::external(format!(
                         "{WHAT}: spec.id is required"
@@ -279,7 +282,12 @@ fn install_on_event(
                         };
                     if let Err(e) = charge.run(|| call_lua_with_event(&f, &lua_for_closure, event))
                     {
-                        log::warn!("lua: {} subscriber failed: {}", interned, e);
+                        crate::fault::report(
+                            &lua_for_closure,
+                            &f,
+                            &format!("{interned} subscriber"),
+                            &e,
+                        );
                     }
                 });
 

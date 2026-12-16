@@ -24,7 +24,8 @@
 //!   through. On HTTP error, falls back to the stale on-disk copy
 //!   if one exists — critical for upstreams (e.g. CelesTrak's
 //!   `gp.php`) that 403 a same-IP repeat fetch within their own
-//!   refresh window.
+//!   refresh window — and says so: `try_take` then returns a third
+//!   value, `{ stale = true, age = seconds, err = "…" }`.
 //! - `:url_encode(s)` — percent-encode a query string per RFC 3986.
 //!
 //! `LuaJob` is the matching one-shot fetch handle. It stays alive
@@ -105,6 +106,11 @@ fn parse_request_spec(opts: Option<mlua::Table>) -> mlua::Result<RequestSpec> {
     let Some(opts) = opts else {
         return Ok(RequestSpec::default());
     };
+    super::args::check_keys(
+        &opts,
+        "ttymap.http:fetch",
+        &["method", "headers", "form", "json"],
+    )?;
     let method = opts
         .get::<Option<String>>("method")?
         .unwrap_or_else(|| "GET".to_string());
@@ -166,9 +172,39 @@ impl UserData for HostHttp {
 /// so the only cost of a cancelled fetch is the worker thread
 /// finishing its current iteration silently.
 pub struct LuaJob {
-    rx: mpsc::Receiver<Result<Body, String>>,
+    rx: mpsc::Receiver<(Result<Body, String>, Option<Stale>)>,
     cancelled: Arc<AtomicBool>,
-    decoding: Option<LuaDecoder>,
+    decoding: Option<(LuaDecoder, Option<Stale>)>,
+}
+
+/// A cached copy `fetch_cached` served because the request failed.
+#[derive(Clone, Debug, PartialEq)]
+struct Stale {
+    /// Seconds since the copy was written.
+    age: f64,
+    /// Why the request failed.
+    err: String,
+}
+
+impl Stale {
+    fn to_lua(&self, lua: &mlua::Lua) -> mlua::Result<mlua::Value> {
+        let t = lua.create_table()?;
+        t.set("stale", true)?;
+        t.set("age", self.age)?;
+        t.set("err", self.err.as_str())?;
+        Ok(mlua::Value::Table(t))
+    }
+}
+
+/// The cached copy at `p` and its age in seconds.
+fn stale_copy(p: &std::path::Path) -> Option<(String, f64)> {
+    let body = std::fs::read_to_string(p).ok()?;
+    let age = std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .map_or(0.0, |d| d.as_secs_f64());
+    Some((body, age))
 }
 
 impl LuaJob {
@@ -192,9 +228,9 @@ impl LuaJob {
         let path = cache_ttl.and_then(|_| http_cache_path(cache_root.as_deref(), &url));
         thread::spawn(move || {
             let json = spec.json;
-            let send = |outcome: Result<String, String>| {
+            let send = |outcome: Result<String, String>, stale: Option<Stale>| {
                 if !cancelled_for_worker.load(Ordering::Relaxed) {
-                    let _ = tx.send(outcome.and_then(|body| decode(json, body)));
+                    let _ = tx.send((outcome.and_then(|body| decode(json, body)), stale));
                 }
             };
             // Fresh cache hit → return immediately, skip the network.
@@ -205,7 +241,7 @@ impl LuaJob {
                 && age.as_secs() < ttl
                 && let Ok(body) = std::fs::read_to_string(p)
             {
-                send(Ok(body));
+                send(Ok(body), None);
                 return;
             }
 
@@ -225,21 +261,22 @@ impl LuaJob {
                             }
                             let _ = std::fs::write(p, &body);
                         }
-                        send(Ok(body));
+                        send(Ok(body), None);
                     }
                     Err(e) => {
                         log::warn!("lua-host: http:fetch {}: not utf-8: {}", url, e);
-                        send(Err(format!("parse: not utf-8: {e}")));
+                        send(Err(format!("parse: not utf-8: {e}")), None);
                     }
                 },
                 Err(e) => {
                     log::warn!("lua-host: http:fetch {}: {}", url, e);
-                    match path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
-                        Some(body) => {
+                    match path.as_ref().and_then(|p| stale_copy(p)) {
+                        Some((body, age)) => {
                             log::info!("lua-host: http:fetch {}: using stale cache", url);
-                            send(Ok(body));
+                            let err = e.to_string();
+                            send(Ok(body), Some(Stale { age, err }));
                         }
-                        None => send(Err(e.to_string())),
+                        None => send(Err(e.to_string()), None),
                     }
                 }
             }
@@ -259,25 +296,30 @@ impl UserData for LuaJob {
             // raced and managed to send before the cancel landed —
             // `cancel()` should look the same to the caller
             // regardless of timing.
+            let nil = mlua::Value::Nil;
             if this.cancelled.load(Ordering::Relaxed) {
-                return Ok((mlua::Value::Nil, None));
+                return Ok((nil.clone(), None, nil));
             }
             if this.decoding.is_none() {
                 match this.rx.try_recv() {
-                    Ok(Ok(Body::Text(body))) => {
-                        return Ok((mlua::Value::String(lua.create_string(body)?), None));
+                    Ok((Ok(Body::Text(body)), stale)) => {
+                        let stale = stale.map_or(Ok(nil), |s| s.to_lua(lua))?;
+                        return Ok((mlua::Value::String(lua.create_string(body)?), None, stale));
                     }
-                    Ok(Ok(Body::Json(value))) => this.decoding = Some(LuaDecoder::new(value)),
-                    Ok(Err(err)) => return Ok((mlua::Value::Nil, Some(err))),
-                    Err(_) => return Ok((mlua::Value::Nil, None)),
+                    Ok((Ok(Body::Json(value)), stale)) => {
+                        this.decoding = Some((LuaDecoder::new(value), stale))
+                    }
+                    Ok((Err(err), _)) => return Ok((nil.clone(), Some(err), nil)),
+                    Err(_) => return Ok((nil.clone(), None, nil)),
                 }
             }
-            let decoder = this.decoding.as_mut().expect("set above");
-            let done = decoder.step(lua, Instant::now() + DECODE_SLICE)?;
-            if done.is_some() {
-                this.decoding = None;
-            }
-            Ok((done.unwrap_or(mlua::Value::Nil), None))
+            let (decoder, stale) = this.decoding.as_mut().expect("set above");
+            let Some(done) = decoder.step(lua, Instant::now() + DECODE_SLICE)? else {
+                return Ok((nil.clone(), None, nil));
+            };
+            let stale = stale.as_ref().map_or(Ok(nil), |s| s.to_lua(lua))?;
+            this.decoding = None;
+            Ok((done, None, stale))
         });
         // Idempotent — calling cancel twice (or after the worker
         // has already produced a body) is a harmless no-op.
@@ -311,7 +353,9 @@ mod tests {
     use super::*;
     use mlua::ObjectLike;
 
-    fn make_job() -> (mpsc::Sender<Result<Body, String>>, LuaJob) {
+    type Outcome = (Result<Body, String>, Option<Stale>);
+
+    fn make_job() -> (mpsc::Sender<Outcome>, LuaJob) {
         let (tx, rx) = mpsc::channel();
         let job = LuaJob {
             rx,
@@ -378,7 +422,7 @@ mod tests {
         assert!(result.is_none(), "try_take should be nil before send");
 
         // Send a value and the next try_take returns it.
-        tx.send(Ok(Body::Text("hi".to_string()))).unwrap();
+        tx.send((Ok(Body::Text("hi".to_string())), None)).unwrap();
         let result: Option<String> = lua
             .load("return select(1, ...):try_take()")
             .call(ud)
@@ -391,7 +435,7 @@ mod tests {
         let (tx, job) = make_job();
         let lua = mlua::Lua::new();
         let ud = lua.create_userdata(job).expect("create_userdata");
-        tx.send(Err("http 429".to_string())).unwrap();
+        tx.send((Err("http 429".to_string()), None)).unwrap();
         drop(tx);
         let (body, err): (Option<String>, Option<String>) = lua
             .load("return select(1, ...):try_take()")
@@ -425,8 +469,48 @@ mod tests {
             .rx
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("worker must report an outcome");
-        let err = outcome.expect_err("closed port must fail");
+        let err = outcome.0.expect_err("closed port must fail");
         assert!(err.starts_with("network:"), "{err}");
+    }
+
+    #[test]
+    fn fetch_cached_says_when_it_serves_a_stale_copy() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .expect("bind")
+            .port();
+        let url = format!("http://127.0.0.1:{port}/");
+        let cache = std::env::temp_dir().join(format!("ttymap-http-stale-{port}"));
+        let _ = std::fs::remove_dir_all(&cache);
+        let path = http_cache_path(Some(&cache), &url).expect("path");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "old").unwrap();
+        let job = LuaJob::spawn(
+            &HttpClient::new("test"),
+            url,
+            RequestSpec::default(),
+            Some(0),
+            Some(cache.clone()),
+        );
+        let lua = mlua::Lua::new();
+        let ud = lua.create_userdata(job).expect("create_userdata");
+        let started = Instant::now();
+        let (body, err, stale): (Option<String>, Option<String>, Option<mlua::Table>) = loop {
+            let out: (Option<String>, Option<String>, Option<mlua::Table>) =
+                ud.call_method("try_take", ()).expect("try_take");
+            if out.0.is_some() || out.1.is_some() {
+                break out;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "no outcome");
+            thread::sleep(Duration::from_millis(1));
+        };
+        let _ = std::fs::remove_dir_all(&cache);
+        assert_eq!(body.as_deref(), Some("old"));
+        assert_eq!(err, None);
+        let stale = stale.expect("stale");
+        assert!(stale.get::<bool>("stale").unwrap());
+        assert!(stale.get::<f64>("age").unwrap() >= 0.0);
+        assert!(stale.get::<String>("err").unwrap().starts_with("network:"));
     }
 
     #[test]
@@ -458,7 +542,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("worker must report an outcome");
         let _ = std::fs::remove_dir_all(&cache);
-        assert_eq!(outcome, Err("http 429".to_string()));
+        assert_eq!(outcome, (Err("http 429".to_string()), None));
     }
 
     #[test]
@@ -473,7 +557,7 @@ mod tests {
 
         // Worker sends, then caller cancels — a tight race
         // collapsed onto a single thread for determinism.
-        tx.send(Ok(Body::Text("late".to_string()))).unwrap();
+        tx.send((Ok(Body::Text("late".to_string())), None)).unwrap();
         lua.load("select(1, ...):cancel()")
             .call::<()>(ud.clone())
             .expect("cancel");
@@ -656,7 +740,7 @@ mod tests {
         let ud = lua.create_userdata(job).expect("create_userdata");
         let big: serde_json::Value =
             serde_json::from_str(&format!("[{}]", vec!["[1,2,3]"; 200_000].join(","))).unwrap();
-        tx.send(Ok(Body::Json(big))).unwrap();
+        tx.send((Ok(Body::Json(big)), None)).unwrap();
         let (first, _): (mlua::Value, Option<String>) =
             ud.call_method("try_take", ()).expect("try_take");
         assert!(first.is_nil(), "200k rows must not finish in one slice");
