@@ -45,6 +45,15 @@ pub struct ColorPalette {
     /// The haze the 3D view's far ground fades into, and the sky just
     /// above its horizon.
     pub sky: Color,
+    /// The 3D view's ground, behind all it draws.
+    pub ground: Color,
+    /// The 3D view's building faces, behind their dots.
+    pub building_face: Color,
+    /// The 3D view's building edges and dots.
+    pub building_edge: Color,
+    /// `ground`, `building_face`, `building_edge` and `sky` without
+    /// 24-bit colors, picked by hand.
+    pub xterm_3d: Xterm3d,
     /// The 3D view's sky at each time of day.
     pub sky_morning: SkyColors,
     pub sky_noon: SkyColors,
@@ -96,6 +105,33 @@ pub enum Color {
 }
 
 pub use Color::Indexed;
+
+impl ColorPalette {
+    /// The colors the 3D view draws with: its ground as the background,
+    /// its building edges as `building`, its haze as `sky`, each picked by
+    /// hand where the terminal has no 24-bit colors.
+    pub(crate) fn in_3d(&self, truecolor: bool) -> ColorPalette {
+        let x = if truecolor {
+            Xterm3d {
+                ground: self.ground,
+                face: self.building_face,
+                edge: self.building_edge,
+                haze: self.sky,
+            }
+        } else {
+            self.xterm_3d
+        };
+        ColorPalette {
+            background: x.ground,
+            ground: x.ground,
+            building_face: x.face,
+            building: x.edge,
+            building_edge: x.edge,
+            sky: x.haze,
+            ..*self
+        }
+    }
+}
 
 impl Color {
     /// The terminal's own color; where a color is needed, none.
@@ -349,6 +385,15 @@ const LIGHT_SKY_NIGHT: SkyColors = SkyColors {
     horizon: Color::Rgb([0xc8, 0xc8, 0xd2]),
 };
 
+/// The 3D view's colors without 24-bit colors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Xterm3d {
+    pub ground: Color,
+    pub face: Color,
+    pub edge: Color,
+    pub haze: Color,
+}
+
 /// One time of day's sky, from the top of the screen down to the
 /// horizon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,10 +434,19 @@ pub const DARK: ColorPalette = ColorPalette {
     terrain_snow: Indexed(231),     // #fff
     terrain_ridge: Indexed(250),    // #bcbcbc
     sky: Indexed(60),               // #5f5f87
-    sky_morning: SKY_MORNING,       // high #1c3a66
-    sky_noon: SKY_NOON,             // high #143a72
-    sky_evening: SKY_EVENING,       // high #09193c
-    sky_night: SKY_NIGHT,           // high #070f1c
+    ground: Indexed(16),
+    building_face: Indexed(16),
+    building_edge: Indexed(103),
+    xterm_3d: Xterm3d {
+        ground: Indexed(16),
+        face: Indexed(16),
+        edge: Indexed(103),
+        haze: Indexed(60),
+    },
+    sky_morning: SKY_MORNING, // high #1c3a66
+    sky_noon: SKY_NOON,       // high #143a72
+    sky_evening: SKY_EVENING, // high #09193c
+    sky_night: SKY_NIGHT,     // high #070f1c
     sky_xterm: [Indexed(24), Indexed(25), Indexed(60), Indexed(17)],
     aeroway: Indexed(255),              // #f0ede9
     road_motorway: Indexed(222),        // #fc8
@@ -450,7 +504,18 @@ pub const BRIGHT: ColorPalette = ColorPalette {
     terrain_rock: Indexed(102),     // #878787
     terrain_snow: Indexed(67),      // #5f87af
     terrain_ridge: Indexed(242),    // #6c6c6c
-    sky: Indexed(153),              // #afd7ff
+    sky: Color::Rgb([0x98, 0xa4, 0xb4]),
+    // Cream ground and faces, as on a paper map, so buildings stand as
+    // masses.
+    ground: Color::Rgb([0xfa, 0xf6, 0xec]),
+    building_face: Color::Rgb([0xeb, 0xe4, 0xd4]),
+    building_edge: Indexed(245), // #8a8a8a
+    xterm_3d: Xterm3d {
+        ground: Indexed(231),
+        face: Indexed(254),
+        edge: Indexed(245),
+        haze: Indexed(103),
+    },
     sky_morning: LIGHT_SKY_MORNING, // high #b4d0ec
     sky_noon: LIGHT_SKY_NOON,       // high #9cc4ec
     sky_evening: LIGHT_SKY_EVENING, // high #c8bce0
@@ -507,6 +572,23 @@ mod tests {
 
     fn contrast(a: u8, b: u8) -> f32 {
         super::contrast(Indexed(a), Indexed(b))
+    }
+
+    #[test]
+    fn the_3d_view_without_24_bit_colors_takes_the_picks_by_hand() {
+        for p in [DARK, BRIGHT] {
+            let x = p.in_3d(false);
+            let used = [x.background, x.ground, x.building_face, x.building, x.sky];
+            assert!(used.iter().all(|c| matches!(c, Indexed(_))), "{used:?}");
+        }
+        assert_eq!([DARK.in_3d(true), DARK.in_3d(false)], [DARK; 2]);
+        let b = BRIGHT.in_3d(true);
+        assert_eq!(
+            [b.background, b.building_face],
+            [BRIGHT.ground, BRIGHT.building_face]
+        );
+        // The flat map's buildings and background stay as they were.
+        assert_eq!(BRIGHT.building, Indexed(249));
     }
 
     #[test]

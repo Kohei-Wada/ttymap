@@ -76,6 +76,7 @@ pub(super) fn place(
     cols: usize,
     rows: usize,
     bg: Color,
+    face: Color,
 ) -> Vec<FrameLabel> {
     let mut placed = Vec::new();
     let mut seen = HashSet::new();
@@ -106,6 +107,8 @@ pub(super) fn place(
             if w == 0 {
                 continue;
             }
+            // On a building's face, the face stays behind the text.
+            let bg = if cells[i].bg == face { face } else { bg };
             cells[i] = MapCell {
                 ch,
                 fg: l.label.color,
@@ -195,6 +198,33 @@ mod tests {
     }
 
     #[test]
+    fn a_label_on_a_face_keeps_the_face_behind_it() {
+        let (ground, face) = (Indexed(231), Indexed(254));
+        let mut cells = blank();
+        for (i, c) in cells.iter_mut().enumerate() {
+            c.bg = if i % COLS < 10 { face } else { ground };
+        }
+        place(
+            &[at(&label("Shinjuku"), 10, 5)],
+            &tokyo(),
+            &mut cells,
+            COLS,
+            ROWS,
+            ground,
+            face,
+        );
+        let row = &cells[5 * COLS..6 * COLS];
+        let on: Vec<_> = (0..COLS).filter(|&x| row[x].ch != '\u{2800}').collect();
+        assert!(
+            on.iter().any(|&x| x < 10) && on.iter().any(|&x| x >= 10),
+            "{on:?}"
+        );
+        for x in on {
+            assert_eq!(row[x].bg, if x < 10 { face } else { ground }, "{x}");
+        }
+    }
+
+    #[test]
     fn a_wide_label_at_the_right_edge_is_not_placed() {
         let wide = label("新宿駅");
         let mut cells = blank();
@@ -204,6 +234,7 @@ mod tests {
             &mut cells,
             COLS,
             ROWS,
+            Indexed(0),
             Indexed(0),
         );
         assert_eq!(text(&cells), "");
@@ -219,6 +250,7 @@ mod tests {
             &mut cells,
             COLS,
             ROWS,
+            Indexed(0),
             Indexed(0),
         );
         let row = &cells[5 * COLS..6 * COLS];
@@ -237,6 +269,7 @@ mod tests {
             COLS,
             ROWS,
             Indexed(0),
+            Indexed(0),
         );
         assert_eq!(text(&cells), "Shinjuku");
     }
@@ -252,6 +285,7 @@ mod tests {
             COLS,
             ROWS,
             Indexed(0),
+            Indexed(0),
         );
         assert_eq!(text(&cells), "Shinjuku");
     }
@@ -266,6 +300,7 @@ mod tests {
             &mut cells,
             COLS,
             ROWS,
+            Indexed(0),
             Indexed(0),
         );
         assert_eq!(text(&cells), "");
@@ -283,6 +318,7 @@ mod tests {
             &mut cells,
             COLS,
             ROWS,
+            Indexed(0),
             Indexed(0),
         );
         let got: Vec<_> = placed

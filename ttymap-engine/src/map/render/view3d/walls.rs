@@ -421,7 +421,7 @@ mod tests {
                 &[],
                 &mut tints,
             );
-            pack::cells(&l.dots(), Indexed(0), None)
+            pack::cells(&l.dots(), Indexed(0), Indexed(0), None)
                 .iter()
                 .filter(|c| c.fg != Indexed(1) && c.fg != Indexed(0))
                 .count()

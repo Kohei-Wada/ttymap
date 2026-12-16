@@ -7,9 +7,10 @@ use crate::map::render::braille::BRAILLE_MAP;
 use crate::map::render::frame::MapCell;
 use crate::theme::Color;
 
-/// Lines, and the faces' dither under them, as braille cells; with a
-/// `sky`, on its colors where nothing stands in front of it.
-pub(super) fn cells(dots: &Dots, bg: Color, sky: Option<&Paint>) -> Vec<MapCell> {
+/// Lines, and the faces' dither under them, as braille cells, on `face`
+/// where buildings fill half the cell; with a `sky`, on its colors where
+/// nothing stands in front of it.
+pub(super) fn cells(dots: &Dots, ground: Color, face: Color, sky: Option<&Paint>) -> Vec<MapCell> {
     let (cols, rows) = (dots.w / 2, dots.h / 4);
     let mut out = Vec::with_capacity(cols * rows);
     for row in 0..rows {
@@ -49,6 +50,7 @@ pub(super) fn cells(dots: &Dots, bg: Color, sky: Option<&Paint>) -> Vec<MapCell>
                 Some(c) => c,
                 None => common(&faces).unwrap_or(Color::NONE),
             };
+            let bg = if built >= 4 { face } else { ground };
             let mut cell = MapCell {
                 ch: char::from_u32(0x2800 + (bits | fill | marked) as u32).unwrap_or(' '),
                 fg,
