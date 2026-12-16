@@ -703,7 +703,7 @@ fn an_old_config_function_shows_the_new_lines() {
     assert_eq!(vm.record(), "tps");
     assert!(
         vm.notes().contains(
-            r#"r: config failed: tps.config is gone: drop config and write { "Kohei-Wada/ttymap", opts = { tps = { default = "fighter" } } }"#
+            r#"r: config failed: tps.config is gone: set opts.tps; drop config and write { "Kohei-Wada/ttymap", opts = { tps = { default = "fighter" } } }"#
         ),
         "{}",
         vm.notes()

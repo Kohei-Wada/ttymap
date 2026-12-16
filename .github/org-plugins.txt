@@ -10,4 +10,6 @@
 # plugin that does not work with this build at any pushed commit is
 # commented out with the reason.
 ttymap/ttymap-hello 80e07a4a1a5bc6201808ffabc60a37202146406b
-ttymap/ttymap-geo-quiz 7f5b27006e7ffc5fd217e4dcc844a8d5b017ed59
+# Needs ttymap.cities, which moved into geo_quiz; pin the commit that keeps its
+# own list once it is pushed.
+# ttymap/ttymap-geo-quiz 7f5b27006e7ffc5fd217e4dcc844a8d5b017ed59

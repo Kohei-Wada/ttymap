@@ -66,27 +66,39 @@ A repository mirrors the runtime layout and may hold several plugins:
 ```
 my-plugins/
   lua/plugin/hello.lua      loaded as require "plugin.hello"
-  lua/hello/config.lua      optional: config the user can set
 ```
 
-`lua/plugin/<name>.lua` is the same file a user plugin would be: its top
-level calls `register_*`. Settings belong in a lib under `lua/<name>/`,
-which the user's `config` function changes before the plugin loads.
-`ttymap.*` is the core's: a plugin's lib there could be hidden by one the
-core adds later.
+A plugin with options returns a table with `setup(opts)`, and does its
+`register_*` calls there, not at the top of the file: `ttymap.pack` calls
+`setup` once, with the user's
+[`opts`](configuration.md#plugins-from-git-repositories) or `{}`, so the
+plugin starts with them. Requiring the file starts nothing. `ttymap.options`
+checks the names:
 
 ```lua
--- lua/hello/config.lua
-return { greeting = "hello" }
-
 -- lua/plugin/hello.lua
-local settings = require "hello.config"
+local options = require "ttymap.options"
 
-ttymap.register_palette_command({
-    label = "Say hello",
-    invoke = function() ttymap.notify(settings.greeting) end,
-})
+local M = {}
+
+function M.setup(opts)
+    local settings = options.merge({ greeting = "hello" }, opts)
+    ttymap.register_palette_command({
+        label = "Say hello",
+        invoke = function() ttymap.notify(settings.greeting) end,
+    })
+end
+
+return M
 ```
+
+A plugin without options may stay a file whose top level registers;
+ttymap loads it as before. Loaded from `~/.config/ttymap/lua/plugin/`
+instead, a plugin with `setup` is started by the user:
+`require("plugin.hello").setup({ greeting = "hi" })`. A plugin's other
+modules go in `lua/plugin/<name>/` beside its `init.lua`. `ttymap.*` is
+the core's: a plugin's lib there could be hidden by one the core adds
+later.
 
 Plugin and lib names are shared by everything that is loaded, so pick ones
 that are unlikely to collide. Tag releases, so users can pin them.
@@ -801,7 +813,7 @@ any plugin or `init.lua`. Their files carry their own comments.
 | `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string; `.width(s)` / `.wrap(s, cols, max_lines)` — display width (CJK as two columns) and wrapping |
 | `ttymap.geo`            | `.distance(a, b)` (metres) / `.bearing(a, b)` (degrees `0..360`, nil where the points coincide) / `.compass(deg)` (`"NE"`) / `.destination(p, bearing, metres)` (the point that far along the great circle, `{ lon =, lat = }`) / `.wrap_lon(lon)` (into `-180..180`) — great-circle math over points `{ lon =, lat = }` |
 | `ttymap.window`         | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`, added to the host's `ttymap.window`: the lib returns that table |
-| `ttymap.cities`         | array of `{lon, lat, name, country}`, cities around the world |
+| `ttymap.options`        | `.merge(defaults, opts)` → a new table: `opts` over `defaults`; a name `defaults` lacks is an error that lists the names it has (give an option without a default value `false`). A table option replaces the default whole |
 | `ttymap.pack`           | `.setup(list)` — the plugin manager ([configuration.md](configuration.md#plugins-from-git-repositories)) |
 | `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
 | `ttymap.nominatim`      | `.url(query, view?)` (10 results, ranked toward `view`, a `camera()` table) / `.viewbox(view)` / `.reverse_url(lon, lat)` / `.parse(payload, query?)` (places whose name contains `query` first, unless one is named it exactly; second result: whether any hit has a name, in any language, containing `query`) — Nominatim geocoding client |
