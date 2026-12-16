@@ -73,7 +73,8 @@ fn a_world_result_zooms_in_to_fit_its_extent() {
         local z = arrive("Tokyo", 35.68, 139.76, tokyo)
         assert(z > 7 and z < 9, z)
         local fit = z
-        -- A closer view stays when the place fits.
+        -- A closer view over the place stays when the place fits.
+        camera.lon, camera.lat = 139.76, 35.68
         near(arrive("Tokyo", 35.68, 139.76, tokyo, 8.6), 8.6)
         -- One it does not fit in zooms out to fit it.
         near(arrive("Tokyo", 35.68, 139.76, tokyo, 14), fit)
@@ -96,6 +97,7 @@ fn a_small_place_or_one_without_extent_lands_at_street_level() {
     run(r#"
         near(arrive("新宿駅", 35.69, 139.70, { "35.6890", "35.6891", "139.7000", "139.7001" }), 16)
         near(arrive("Somewhere", 1, 2, nil), 16)
+        camera.lon, camera.lat = 2, 1
         near(arrive("Somewhere", 1, 2, nil, 18), 18)
         "#);
 }
@@ -105,8 +107,27 @@ fn a_mountain_lands_wide_enough_to_see_its_shape() {
     run(r#"
         local fuji = { "35.3627884", "35.3628884", "138.7307177", "138.7308177" }
         near(arrive("富士山", 35.3628, 138.7308, fuji, 0.3, 18, "natural"), 10)
+        camera.lon, camera.lat = 138.73, 35.36
         near(arrive("富士山", 35.3628, 138.7308, fuji, 14, 18, "natural"), 14)
+        camera.lon, camera.lat = 0, 0
         local tower = { "35.6581782", "35.6589495", "139.7449463", "139.7459337" }
         near(arrive("東京タワー", 35.6586, 139.7454, tower, 0.3, 30, "man_made"), 16)
+        "#);
+}
+
+#[test]
+fn a_closer_view_stays_only_when_the_place_is_in_or_next_to_it() {
+    run(r#"
+        camera.lon, camera.lat = 139.7006, 35.6896  -- Shinjuku
+        local fuji = { "35.3627884", "35.3628884", "138.7307177", "138.7308177" }
+        near(arrive("富士山", 35.3628, 138.7308, fuji, 15, 18, "natural"), 10)
+        near(arrive("富士山", 35.3628, 138.7308, fuji, 18, 18, "natural"), 10)
+        local haneda = { "35.5267", "35.5683", "139.7495", "139.8232" }
+        local z = arrive("羽田空港", 35.5494, 139.7798, haneda, 18, 30)
+        assert(z > 11 and z < 13, z)
+        near(arrive("大阪駅", 34.7025, 135.4959, nil, 18, 30), 16)
+        -- On screen at z18: 新宿駅 a few cells from the centre.
+        near(arrive("新宿駅", 35.6898, 139.7008, nil, 18, 30), 18)
+        near(arrive("新宿駅", 35.6898, 139.7008, nil, 15, 30), 16)
         "#);
 }

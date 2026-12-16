@@ -109,9 +109,20 @@ local MIN_ZOOM = { country = 4, state = 6 }
 -- street level, or even 12, 富士山 fills the screen with bare rock.
 local MAX_ZOOM = { natural = 10 }
 
--- The zoom to arrive at `c` with, from `zoom`: close enough to see the
--- place whole, and no farther out than now unless it would not fit.
-local function arrival_zoom(c, zoom, cols, rows)
+-- Whether `c` is in the view of `cam` on a map `cols` x `rows` cells,
+-- or within half a screen of its edges.
+local function beside(c, cam, cols, rows)
+    local dots = 256 * 2 ^ cam.zoom
+    local dx = ((c.lon - cam.lon + 180) % 360 - 180) / 360 * dots / 2
+    local dy = (merc_y(c.lat) - merc_y(cam.lat)) * dots / 4
+    return math.abs(dx) <= cols and math.abs(dy) <= rows
+end
+
+-- The zoom to arrive at `c` with from the camera `cam`: close enough to
+-- see the place whole. A closer view stays only when the place is
+-- beside it and would fit; elsewhere, the old zoom says nothing about it.
+local function arrival_zoom(c, cam, cols, rows)
+    local zoom = beside(c, cam, cols, rows) and cam.zoom or 0
     local most = MAX_ZOOM[c.kind] or STREET_ZOOM
     if not c.box then return math.max(zoom, most) end
     local least = MIN_ZOOM[c.kind] or 0
@@ -125,7 +136,7 @@ local function arrive(c)
     local handle
     handle = ttymap.api.frame.on_tick(function(map)
         handle:remove()
-        local zoom = arrival_zoom(c, ttymap.map:camera().zoom, map:area_width(), map:area_height())
+        local zoom = arrival_zoom(c, ttymap.map:camera(), map:area_width(), map:area_height())
         anim.fly_to{ lon = c.lon, lat = c.lat, zoom = zoom }
     end)
 end
