@@ -24,6 +24,25 @@ local function span_within(center, half, lo, hi)
     return a, b
 end
 
+-- Nominatim's `boundingbox` (south, north, west, east, as strings) as
+-- `{ west, south, east, north }`, or nil.
+local function box(b)
+    if type(b) ~= "table" then return nil end
+    local s, n, w, e = tonumber(b[1]), tonumber(b[2]), tonumber(b[3]), tonumber(b[4])
+    if s and n and w and e then return { w, s, e, n } end
+end
+
+-- What the world search zooms by: "natural" for a natural feature (a
+-- peak is a point), else "country" or "state" from `place_rank` (their
+-- boxes take in far islands: Tokyo's reaches 20° N), else nil.
+local function kind(item)
+    if item.class == "natural" then return "natural" end
+    local rank = tonumber(item.place_rank)
+    if not rank then return nil end
+    if rank <= 4 then return "country" end
+    if rank <= 9 then return "state" end
+end
+
 --- The box Nominatim should prefer for a camera `{ lon, lat, zoom }`:
 --- `lon1, lat1, lon2, lat2`, or nil when the view shows most of the
 --- world. About a 256-pixel view, at least MIN_SPAN degrees wide; a box
@@ -124,6 +143,8 @@ function M.parse(payload, query)
                     lon = lon,
                     lat = lat,
                     place = fold(type(item.name) == "string" and item.name or ""),
+                    box = box(item.boundingbox),
+                    kind = kind(item),
                 })
             end
         end

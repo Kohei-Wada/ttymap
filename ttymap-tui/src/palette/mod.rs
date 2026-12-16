@@ -41,6 +41,9 @@ pub struct PaletteComponent {
     /// once we forward the query via `provider.filter`. The `Instant`
     /// records the most recent keystroke.
     pub(super) pending_since: Option<Instant>,
+    /// The row last passed to [`PaletteProvider::select`]; `None` after
+    /// the list was rebuilt, so the row is told again.
+    told: Option<Option<usize>>,
 }
 
 impl PaletteComponent {
@@ -51,6 +54,7 @@ impl PaletteComponent {
             selected: 0,
             provider,
             pending_since: None,
+            told: None,
         }
     }
 
@@ -60,6 +64,14 @@ impl PaletteComponent {
 
     fn items_len(&self) -> usize {
         self.provider.items().len()
+    }
+
+    fn tell_selection(&mut self) {
+        let now = (self.selected < self.items_len()).then_some(self.selected);
+        if self.told != Some(now) {
+            self.told = Some(now);
+            self.provider.select(now);
+        }
     }
 
     /// Whether the palette is showing a "..." loading indicator —
@@ -73,6 +85,7 @@ impl PaletteComponent {
     fn refilter(&mut self) {
         self.provider.filter(&self.query);
         self.pending_since = None;
+        self.told = None;
         let n = self.items_len();
         if self.selected >= n {
             self.selected = n.saturating_sub(1);
@@ -114,6 +127,7 @@ impl PaletteComponent {
                 self.query.clear();
                 self.selected = 0;
                 self.provider = next;
+                self.told = None;
                 self.provider.filter("");
             }
         }
@@ -183,6 +197,7 @@ impl Component for PaletteComponent {
             }
             _ => {}
         }
+        self.tell_selection();
     }
 
     fn render(&self, win: &mut RenderWindow) {
@@ -200,6 +215,11 @@ impl Component for PaletteComponent {
             self.refilter();
         }
         self.provider.poll();
+        let n = self.items_len();
+        if self.selected >= n {
+            self.selected = n.saturating_sub(1);
+        }
+        self.tell_selection();
     }
 }
 
@@ -296,6 +316,46 @@ mod tests {
         fn execute(&mut self, _idx: usize, _ctx: &Context) -> PaletteAction {
             PaletteAction::Run(vec![UserCommand::ToggleWindows])
         }
+    }
+
+    /// Wraps [`FakeProvider`], recording every `select` call.
+    struct Selects(FakeProvider, Rc<std::cell::RefCell<Vec<Option<usize>>>>);
+
+    impl PaletteProvider for Selects {
+        fn prompt(&self) -> &str {
+            self.0.prompt()
+        }
+        fn filter(&mut self, query: &str) {
+            self.0.filter(query)
+        }
+        fn items(&self) -> &[PaletteItem] {
+            self.0.items()
+        }
+        fn execute(&mut self, idx: usize, ctx: &Context) -> PaletteAction {
+            self.0.execute(idx, ctx)
+        }
+        fn select(&mut self, idx: Option<usize>) {
+            self.1.borrow_mut().push(idx);
+        }
+    }
+
+    #[test]
+    fn provider_hears_each_change_of_row() {
+        let told = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut p = PaletteComponent::with_provider(Box::new(Selects(
+            FakeProvider::new(&["alpha", "beta", "gamma"]),
+            told.clone(),
+        )));
+        let mut ops = WindowOps::default();
+        p.poll(&mut Window::new(&mut ops, &CTX, CardId::next()));
+        dispatch(&mut p, KeyCode::Down, NONE);
+        dispatch(&mut p, KeyCode::Char('a'), NONE);
+        dispatch(&mut p, KeyCode::Char('z'), NONE);
+        dispatch(&mut p, KeyCode::Backspace, NONE);
+        assert_eq!(
+            *told.borrow(),
+            vec![Some(0), Some(1), Some(1), None, Some(0)]
+        );
     }
 
     fn palette_with(labels: &[&str]) -> PaletteComponent {

@@ -166,6 +166,12 @@ impl PaletteProvider for LuaPaletteProvider {
         }
     }
 
+    fn select(&mut self, idx: Option<usize>) {
+        let _ = self
+            .handle
+            .try_call::<_, ()>("select", idx.map(|i| (i + 1) as i64));
+    }
+
     fn submit_mode(&self) -> SubmitMode {
         self.submit_mode
     }

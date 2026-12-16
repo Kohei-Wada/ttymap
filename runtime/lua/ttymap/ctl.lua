@@ -42,7 +42,7 @@ local function fly(params, duration, reply, found)
         duration = params.duration or duration,
         on_done = function()
             local cam = ttymap.map:camera()
-            cam.found = found
+            cam.found = found and { name = found.name, lon = found.lon, lat = found.lat }
             reply(cam)
         end,
         on_cancel = function() reply(nil, "flight interrupted") end,

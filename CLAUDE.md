@@ -204,7 +204,7 @@ ttymap-app/                   (composition root + binary; ratatui + crossterm sh
                               Init → Ready → Shutdown round-trip
   tests/startup_lua.rs        `-c <LUA>` startup chunk end to end
 
-runtime/                      bundled Lua libs + init.lua + the 12 shipped plugins
+runtime/                      bundled Lua libs + init.lua + the 13 shipped plugins
                               (workspace root, shared by ttymap-lua and
                               ttymap-cli's snap path)
 

@@ -39,7 +39,7 @@ The flat map turned to NW 335° with the satellite tracker:
 - **Map core** — MVT decoding, Mercator projection, Braille rendering at 2×4 sub-pixels per cell, ANSI 256-color (24-bit for `#rrggbb` colors where the terminal draws them), per-feature spatial indexing (R-tree). The original `mapscii`-style terminal viewer is here as one component.
 - **Vim-style navigation** — `hjkl` pan, `b`/`w` fast pan, `C-u`/`C-d` half-screen pan, `a`/`z` zoom, `gg` world view, `0` reset, mouse drag + scroll.
 - **Turn and tilt** — `<`/`>` turn the map, flat or 3D, and `n` turns it back to north up. `3` tilts it into a 3D view with buildings at their heights and terrain out to the horizon; `(`/`)` tilt it. A right drag (Ctrl + left drag) turns, and in 3D also tilts.
-- **Command palette** — `:` for actions, `/` for Nominatim location search.
+- **Command palette** — `:` for actions, `/` to find a place among the names on screen, as Vim searches the text, and `s` to search the world (Nominatim).
 - **Floating windows** — plugin windows sit over the map at the left, right or center, where [`init.lua`](docs/configuration.md#windows) says; `\` hides them.
 - **Lua plugin runtime** — every in-tree feature is a Lua script under `runtime/lua/plugin/` or `plugins/lua/plugin/`; user plugins go in `~/.config/ttymap/lua/plugin/` (Neovim-style stem-dedup).
 - **Plugin manager** — declare plugins from git repositories in `init.lua`; they are fetched in the background and pinned by a lockfile. See [docs/configuration.md](docs/configuration.md#plugins-from-git-repositories).
@@ -74,7 +74,8 @@ Prebuilt binaries, packaging, platform support and troubleshooting: [docs/instal
 | `gg` / `0` | World view / back to the start position |
 | `<` `>` / `n` | Turn the map / back to north up |
 | `3` | 3D view; `(` `)` tilt |
-| `:` / `/` | Command palette / location search |
+| `:` | Command palette |
+| `/` / `s` | Find a place on screen / search the world |
 | `?` | Help with every key |
 | `q` | Quit |
 
