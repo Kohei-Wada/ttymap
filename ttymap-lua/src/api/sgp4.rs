@@ -5,7 +5,7 @@
 //! ```text
 //! ttymap.sgp4 :parse_tle(text)            -> handle | nil, err
 //! ttymap.sgp4 :parse_tles(text)           -> array of handles [, err]
-//! ttymap.sgp4 :propagate(handle [, t])    -> { lon, lat, alt_km, vel_kms } | nil
+//! ttymap.sgp4 :propagate(handle [, t])    -> { lon, lat, alt, speed } | nil
 //! ttymap.sgp4 :propagate_batch(handles [, t]) -> array (false on per-item fail)
 //! ```
 //!
@@ -17,11 +17,12 @@
 //! satellite count.
 //!
 //! Output coordinates are WGS-84 geodetic (lon/lat in degrees,
-//! altitude in km above ellipsoid). The TEME → geodetic step uses
+//! altitude in metres above the ellipsoid, speed in metres per second). The TEME → geodetic step uses
 //! `sgp4::iau_epoch_to_sidereal_time` for GMST and a closed-form
 //! Bowring conversion — accurate to a few meters at LEO, well under
 //! a Braille pixel at any reasonable zoom.
 
+use super::ns::Methods;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -38,9 +39,9 @@ const SECS_PER_JULIAN_YEAR: f64 = 365.25 * 86400.0;
 
 pub struct HostSgp4;
 
-impl UserData for HostSgp4 {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        // `ttymap.sgp4:parse_tle(text)` — accepts either 3-line
+impl HostSgp4 {
+    pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
+        // `ttymap.sgp4.parse_tle(text)` — accepts either 3-line
         // format (object name + 2 element lines, CelesTrak default)
         // or bare 2-line format. Returns nil and the reason on parse
         // failure, so a flaky upstream doesn't crash a plugin.
@@ -51,7 +52,7 @@ impl UserData for HostSgp4 {
             }
         });
 
-        // `ttymap.sgp4:parse_tles(text)` — multi-TLE block as
+        // `ttymap.sgp4.parse_tles(text)` — multi-TLE block as
         // returned by CelesTrak group endpoints (`FORMAT=tle`,
         // 3-line). Falls back to `FORMAT=2le` when the input has no
         // name lines. Returns a 1-indexed array of handles; an
@@ -68,9 +69,9 @@ impl UserData for HostSgp4 {
             Ok((table, err))
         });
 
-        // `ttymap.sgp4:propagate(handle [, unix_time])` — propagate
+        // `ttymap.sgp4.propagate(handle [, unix_time])` — propagate
         // to wall-clock now (or `unix_time` if provided) and return
-        // `{lon, lat, alt_km, vel_kms}`. Nil on propagate error so
+        // `{lon, lat, alt, speed}` (metres, m/s). Nil on propagate error so
         // a degraded TLE just stops moving rather than crashing.
         methods.add_method(
             "propagate",
@@ -83,7 +84,7 @@ impl UserData for HostSgp4 {
             },
         );
 
-        // `ttymap.sgp4:propagate_batch(handles [, unix_time])` — same
+        // `ttymap.sgp4.propagate_batch(handles [, unix_time])` — same
         // as propagate but over a 1-indexed array of handles. The
         // returned array has the same length; failed entries are
         // `false` (not nil — keeps the array contiguous so `ipairs`
@@ -201,8 +202,8 @@ impl LuaTle {
 struct Position {
     lon_deg: f64,
     lat_deg: f64,
-    alt_km: f64,
-    vel_kms: f64,
+    alt_m: f64,
+    speed_ms: f64,
 }
 
 fn propagate_one(tle: &LuaTle, unix_time: f64) -> Option<Position> {
@@ -249,8 +250,8 @@ fn teme_to_geodetic(pred: &sgp4::Prediction, gmst: f64) -> Position {
     Position {
         lon_deg: lon.to_degrees(),
         lat_deg: lat.to_degrees(),
-        alt_km: alt,
-        vel_kms,
+        alt_m: alt * 1000.0,
+        speed_ms: vel_kms * 1000.0,
     }
 }
 
@@ -258,8 +259,8 @@ fn position_to_lua(lua: &Lua, p: &Position) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     t.set("lon", p.lon_deg)?;
     t.set("lat", p.lat_deg)?;
-    t.set("alt_km", p.alt_km)?;
-    t.set("vel_kms", p.vel_kms)?;
+    t.set("alt", p.alt_m)?;
+    t.set("speed", p.speed_ms)?;
     Ok(t)
 }
 
@@ -311,15 +312,15 @@ mod tests {
         // ISS is ~400 km up. Allow generous slack for SGP4 error +
         // ellipsoid vs spherical altitude conversion.
         assert!(
-            (350.0..500.0).contains(&pos.alt_km),
-            "altitude {} km out of LEO band",
-            pos.alt_km
+            (350_000.0..500_000.0).contains(&pos.alt_m),
+            "altitude {} m out of LEO band",
+            pos.alt_m
         );
         // ISS orbital speed is ~7.66 km/s.
         assert!(
-            (7.0..8.0).contains(&pos.vel_kms),
-            "velocity {} km/s out of expected band",
-            pos.vel_kms
+            (7000.0..8000.0).contains(&pos.speed_ms),
+            "speed {} m/s out of expected band",
+            pos.speed_ms
         );
         // lat/lon must be in valid ranges.
         assert!((-90.0..=90.0).contains(&pos.lat_deg));

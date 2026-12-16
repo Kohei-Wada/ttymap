@@ -6,7 +6,7 @@
 //! `log::warn!("lua[{tag}]: ...")` convention used elsewhere in the
 //! bridge — same target shape, just opened up to scripts.
 
-use mlua::UserData;
+use super::ns::Methods;
 
 pub(super) struct HostLog {
     target: String,
@@ -18,8 +18,8 @@ impl HostLog {
     }
 }
 
-impl UserData for HostLog {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+impl HostLog {
+    pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
         methods.add_method("info", |_, this, msg: String| {
             log::info!(target: &this.target, "{}", msg);
             Ok(())

@@ -1,5 +1,5 @@
-//! The objects Lua placed with `ttymap.map:add_model` and
-//! `ttymap.map:add_marks`, kept here so the App sends the engine only
+//! The objects Lua placed with `ttymap.map.add_model` and
+//! `ttymap.map.add_marks`, kept here so the App sends the engine only
 //! what changed since its last draw, and all of them again when the
 //! engine restarts or the theme changes. The flat map draws the marks
 //! from here every frame.

@@ -5,14 +5,14 @@
 //! caring that the implementation is scripted:
 //!
 //! - [`card_component::LuaCardComponent`] — `Component` impl,
-//!   pushed by `ttymap.api.window.open`
+//!   pushed by `ttymap.window.open`
 //! - [`palette_provider::LuaPaletteProvider`] — `PaletteProvider` impl
 //! - [`handle::LuaBridgeHandle`] — shared dispatch plumbing reused by both
 //! - [`event_handle::EventHandle`] — disposable for one bus subscription
-//!   (`ttymap.on_event` / `ttymap.api.frame.on_tick`)
+//!   (`ttymap.on_event` / `ttymap.on_tick`)
 //! - [`ops_close_handle::OpsCloseHandle`] — `:close()` for one
-//!   compositor stack entry (`ttymap.api.window.open` /
-//!   `ttymap.api.palette.open`)
+//!   compositor stack entry (`ttymap.window.open` /
+//!   `ttymap.palette.open`)
 //! - [`registrar_handle::RegistryRemoveHandle`] — `:remove()` for one
 //!   registrar entry (`register_palette_command` / `register_keybind`)
 

@@ -152,7 +152,7 @@ The parent owns the only `MapState`. On a `MapAction` the parent
 updates it and ships the resulting `Viewport` to the engine inside
 `EngineCommand::Draw { viewport, overlays, objects }`; the engine renders
 exactly that viewport and holds no camera state. Lua's same-tick
-`ttymap.map:camera()` getter reads the parent's `MapState` directly,
+`ttymap.map.camera()` getter reads the parent's `MapState` directly,
 never round-tripping IPC. The engine still owns the heavy async data
 state (tile cache + fetch / decode pipeline) — the parent holds the
 camera, the engine holds the tiles.
@@ -170,7 +170,7 @@ thread), skipping the spawn overhead.
 | parent (UI) | engine-reader | child stdout → `AppEvent::FrameReady` etc. |
 | parent (UI) | input | block on `crossterm::event::read()` |
 | parent (UI) | frame-timer | per-iteration wake source |
-| parent (UI) | Lua `ttymap.http:fetch` | one short-lived OS thread per request (Nominatim / Wikipedia / geoip / ADS-B / TLE / USGS), which also decodes the JSON for `json = true` — Lua side polls `job:try_take()` → `body, err` |
+| parent (UI) | Lua `ttymap.http.fetch` | one short-lived OS thread per request (Nominatim / Wikipedia / geoip / ADS-B / TLE / USGS), which also decodes the JSON for `json = true` — Lua side polls `job:try_take()` → `body, err` |
 | parent (UI) | control accept / connection | `--listen` socket: accept, one thread per client |
 | parent (UI) | Lua `ttymap.process` | one per spawned program |
 | child (engine) | main | stdin → `EngineCommand` dispatch |

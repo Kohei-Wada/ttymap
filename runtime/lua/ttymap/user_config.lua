@@ -61,7 +61,7 @@ end
 -- Log `err`, which stopped the file at `path`, and notify it. The
 -- bundled init.lua reports its errors here too.
 function M.report(path, err)
-    ttymap.log:warn("init.lua: " .. path .. " failed: " .. tostring(err))
+    ttymap.log.warn("init.lua: " .. path .. " failed: " .. tostring(err))
     ttymap.notify(brief(err), { level = "error" })
 end
 

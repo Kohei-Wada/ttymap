@@ -8,8 +8,6 @@
 local opensky = require("plugin.aircraft.opensky")
 local display = require("plugin.aircraft.display")
 local window  = require("ttymap.window")
-local anim    = require("ttymap.animation")
-
 local ICAO, LON, LAT = opensky.ICAO, opensky.LON, opensky.LAT
 
 local state = {
@@ -55,7 +53,7 @@ local function fly_to_selected()
     local a = state.aircraft[state.selected]
     if a then
         state.selected_icao = a[ICAO]
-        anim.fly_to{ lon = a[LON], lat = a[LAT] }
+        ttymap.map.fly{ lon = a[LON], lat = a[LAT] }
     end
 end
 
@@ -84,7 +82,7 @@ local function show_markers()
     if markers then
         markers:set(items)
     else
-        markers = ttymap.map:add_marks(items)
+        markers = ttymap.map.add_marks(items)
     end
 end
 
@@ -93,7 +91,7 @@ end
 -- while the panel is open — when the panel closes the on_tick handle
 -- is `:remove()`d so this callback is gone from the bus iteration
 -- entirely (no per-frame fetch / paint cost when aircraft is hidden).
-local function on_tick(map)
+local function on_tick(frame)
     -- Advance the OpenSky OAuth token (no-op when unconfigured).
     opensky.poll_auth()
     -- Drain any in-flight fetch.
@@ -108,7 +106,7 @@ local function on_tick(map)
             end
         elseif payload then
             state.failing = false
-            local cam = map:camera()
+            local cam = frame:camera()
             state.aircraft = opensky.limit_to_center(
                 opensky.parse(payload), cam.lon, cam.lat
             )
@@ -143,7 +141,7 @@ local function on_tick(map)
     local now = os.time()
     if not state.job and (now - state.last_fetch_sec) >= opensky.interval_sec() then
         state.last_fetch_sec = now
-        local cam = map:camera()
+        local cam = frame:camera()
         state.job = opensky.fetch_states(cam.lon, cam.lat)
     end
     -- Hover-select: when the mouse moves onto (within ~2 cells of) a
@@ -152,12 +150,12 @@ local function on_tick(map)
     -- parked; leaves the selection untouched when the cursor is over
     -- empty space. Markers are matched where they are drawn, so in 3D
     -- a plane at altitude is found up in the sky.
-    local ccol, crow = map:cursor_cell()
+    local ccol, crow = frame:cursor_cell()
     if ccol and (ccol ~= state.cur_col or crow ~= state.cur_row) then
         state.cur_col, state.cur_row = ccol, crow
         local best, best_d = nil, 3   -- chebyshev distance < 3 ⇒ within 2 cells
         for i, a in ipairs(state.aircraft) do
-            local acol, arow = map:project(a[LON], a[LAT], marker_opts(a))
+            local acol, arow = frame:project(a[LON], a[LAT], marker_opts(a))
             if acol then
                 local d = math.max(math.abs(acol - ccol), math.abs(arow - crow))
                 if d < best_d then best, best_d = i, d end
@@ -174,7 +172,7 @@ local function on_tick(map)
     end
     local a = state.aircraft[state.selected]
     if a then
-        map:point(a[LON], a[LAT], display.marker_for(a), "accent_alt", marker_opts(a))
+        frame:point(a[LON], a[LAT], display.marker_for(a), "accent_alt", marker_opts(a))
     end
 end
 
@@ -199,9 +197,9 @@ end
 
 local function open()
     if w then return end
-    tick_handle = ttymap.api.frame.on_tick(on_tick)
+    tick_handle = ttymap.on_tick(on_tick)
     show_markers()
-    w = ttymap.api.window.open({
+    w = ttymap.window.open({
         name = "aircraft",
         place = "right",
         keys = {

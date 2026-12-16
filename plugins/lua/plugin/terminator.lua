@@ -89,16 +89,16 @@ local function recompute()
     cache.moon   = { lon_anti, -lat_sub }
 end
 
-local function on_tick(map)
+local function on_tick(frame)
     local now_ts = os.time()
     if now_ts ~= cache.last_ts then
         cache.last_ts = now_ts
         recompute()
     end
 
-    map:polyline(cache.coords, "muted")
-    map:point(cache.sun[1],  cache.sun[2],  "☀", "accent_alt")
-    map:point(cache.moon[1], cache.moon[2], "☾", "muted")
+    frame:polyline(cache.coords, "muted")
+    frame:point(cache.sun[1],  cache.sun[2],  "☀", "accent_alt")
+    frame:point(cache.moon[1], cache.moon[2], "☾", "muted")
 end
 
 local function toggle()
@@ -106,7 +106,7 @@ local function toggle()
         handle:remove()
         handle = nil
     else
-        handle = ttymap.api.frame.on_tick(on_tick)
+        handle = ttymap.on_tick(on_tick)
     end
 end
 

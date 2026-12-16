@@ -1,4 +1,4 @@
-//! `ttymap.api.frame.on_tick(fn) -> EventHandle` and
+//! `ttymap.on_tick(fn) -> EventHandle` and
 //! `ttymap.on_event(name, fn) -> EventHandle` — Lua-facing handle to
 //! one subscription, whose only method is `:remove()`.
 //!
@@ -30,7 +30,7 @@ use std::rc::Rc;
 
 use mlua::UserData;
 
-/// Lua-facing handle returned by `ttymap.api.frame.on_tick(...)` and
+/// Lua-facing handle returned by `ttymap.on_tick(...)` and
 /// `ttymap.on_event(name, fn)`. Holds a one-shot remove closure that
 /// targets the right registry (bus or tick).
 pub struct EventHandle {

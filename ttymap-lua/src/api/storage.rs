@@ -1,6 +1,6 @@
 //! `ttymap.storage` — per-namespace persistent KV for Lua plugins.
 //!
-//! Plugins call `ttymap.storage:open("<namespace>")` once and keep
+//! Plugins call `ttymap.storage.open("<namespace>")` once and keep
 //! the returned `Store` userdata. The `Store` exposes:
 //!
 //! - `:get(key, default) -> value`
@@ -8,7 +8,7 @@
 //! - `:delete(key)`
 //!
 //! Values are JSON-encoded via [`super::json::lua_to_json`] (so the
-//! type rules are exactly the same as `ttymap.json:stringify` —
+//! type rules are exactly the same as `ttymap.json.stringify` —
 //! nil / boolean / integer / number / string / table-of-those, no
 //! function / userdata / mixed-key tables) and written under
 //! `$XDG_DATA_HOME/ttymap/storage/<namespace>/<key>.json`. Writes
@@ -27,6 +27,7 @@
 //! whitespace, control chars all rejected) without needing
 //! per-platform filename sanitisation.
 
+use super::ns::Methods;
 use std::path::PathBuf;
 
 use mlua::{UserData, Value};
@@ -60,8 +61,8 @@ impl HostStorage {
     }
 }
 
-impl UserData for HostStorage {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+impl HostStorage {
+    pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
         methods.add_method("open", |_, this, namespace: String| {
             validate_segment(&namespace, "namespace")?;
             Ok(Store {
@@ -71,7 +72,7 @@ impl UserData for HostStorage {
     }
 }
 
-/// Per-namespace store handed back from `ttymap.storage:open(name)`.
+/// Per-namespace store handed back from `ttymap.storage.open(name)`.
 /// Holds the resolved on-disk dir for the namespace; each call
 /// joins the validated key onto it.
 pub struct Store {
@@ -189,7 +190,13 @@ mod tests {
         lua.globals()
             .set(
                 "storage",
-                lua.create_userdata(HostStorage::with_root(root)).unwrap(),
+                crate::api::ns::Namespace::build(
+                    lua,
+                    "storage",
+                    HostStorage::with_root(root),
+                    HostStorage::add_methods,
+                )
+                .unwrap(),
             )
             .unwrap();
     }
@@ -202,7 +209,7 @@ mod tests {
 
         lua.load(
             r#"
-            local store = storage:open("rt-plugin")
+            local store = storage.open("rt-plugin")
             store:set("bookmarks", {
                 { name = "Tokyo Tower", lon = 139.7454, lat = 35.6586, zoom = 15 },
             })
@@ -224,7 +231,7 @@ mod tests {
 
         lua.load(
             r#"
-            local store = storage:open("nope")
+            local store = storage.open("nope")
             local out = store:get("never-set", { fallback = true })
             assert(out.fallback == true, "default returned")
             "#,
@@ -241,8 +248,8 @@ mod tests {
 
         lua.load(
             r#"
-            local a = storage:open("alice")
-            local b = storage:open("bob")
+            local a = storage.open("alice")
+            local b = storage.open("bob")
             a:set("k", "alice value")
             b:set("k", "bob value")
             assert(a:get("k", "?") == "alice value", "alice owns alice")
@@ -266,7 +273,7 @@ mod tests {
 
         lua.load(
             r#"
-            local store = storage:open("plugin")
+            local store = storage.open("plugin")
             local out = store:get("k", { fallback = true })
             assert(out.fallback == true, "corrupt → default")
             "#,
@@ -283,7 +290,7 @@ mod tests {
 
         lua.load(
             r#"
-            local store = storage:open("plugin")
+            local store = storage.open("plugin")
             store:set("k", 42)
             store:delete("k")
             store:delete("k")  -- second time must not error
@@ -303,7 +310,7 @@ mod tests {
 
         // Path-traversal attempt — must error.
         let err = lua
-            .load(r#"return storage:open(".."):get("k", nil)"#)
+            .load(r#"return storage.open(".."):get("k", nil)"#)
             .exec()
             .unwrap_err();
         assert!(
@@ -312,12 +319,12 @@ mod tests {
         );
 
         // Empty namespace — must error.
-        let err = lua.load(r#"return storage:open("")"#).exec().unwrap_err();
+        let err = lua.load(r#"return storage.open("")"#).exec().unwrap_err();
         assert!(err.to_string().contains("must be non-empty"), "got: {err}");
 
         // Slash in key — must error.
         let err = lua
-            .load(r#"local s = storage:open("ok"); s:set("a/b", 1)"#)
+            .load(r#"local s = storage.open("ok"); s:set("a/b", 1)"#)
             .exec()
             .unwrap_err();
         assert!(err.to_string().contains("key must match"), "got: {err}");
@@ -337,7 +344,7 @@ mod tests {
         let err = lua
             .load(
                 r#"
-                local store = storage:open("plugin")
+                local store = storage.open("plugin")
                 store:set("k", { fn = function() end })
                 "#,
             )
@@ -357,7 +364,7 @@ mod tests {
 
         lua.load(
             r#"
-            local store = storage:open("plugin")
+            local store = storage.open("plugin")
             store:set("k", { ok = true })
             "#,
         )

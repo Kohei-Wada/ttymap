@@ -301,7 +301,7 @@ view = {
 }
 ttymap.map = {
     camera = function() return cam end,
-    follow = function(_, opts)
+    follow = function(opts)
         follow_opts = opts
         return {
             set = function(_, t) for k, v in pairs(t) do cam[k] = v end end,
@@ -309,14 +309,14 @@ ttymap.map = {
             stop = function() end,
         }
     end,
-    add_model = function(_, spec)
+    add_model = function(spec)
         model = spec
         return { set = function(_, t) for k, v in pairs(t) do spec[k] = v end end, remove = function() end }
     end,
-    set_camera = function(_, t) last_set = t end,
+    set_camera = function(t) last_set = t end,
 }
 local on_tick
-ttymap.api.frame.on_tick = function(fn)
+ttymap.on_tick = function(fn)
     on_tick = fn
     return { remove = function() on_tick = nil end }
 end

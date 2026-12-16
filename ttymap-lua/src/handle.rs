@@ -87,14 +87,14 @@ impl LuaHandle {
     }
 
     /// The tick's cost and each plugin's, as the control socket's
-    /// `stats` answers: what `ttymap.api.frame.tick_stats{ plugins = true }`
+    /// `stats` answers: what `ttymap.frame.tick_stats{ plugins = true }`
     /// returns.
     pub fn stats(&self) -> serde_json::Value {
         self.ticks.stats_json()
     }
 
     /// Mirror the latest [`MapFrame`] into the shared cell that
-    /// `ttymap.api.frame.to_ansi()` reads from. App calls this on
+    /// `ttymap.frame.to_ansi()` reads from. App calls this on
     /// every `AppEvent::FrameReady` so Lua callers querying
     /// `to_ansi()` see the fresh frame.
     pub fn set_current_frame(&self, frame: Arc<MapFrame>) {
@@ -104,7 +104,7 @@ impl LuaHandle {
     }
 
     /// Set the tile provider's attribution string the
-    /// `ttymap.tile:attribution()` Lua surface returns. Called by
+    /// `ttymap.tile.attribution()` Lua surface returns. Called by
     /// the binary once at startup, after the tile cache spins up
     /// (the engine config — which determines the active backend's
     /// attribution — comes from the Lua bootstrap, so the cell is
@@ -113,7 +113,7 @@ impl LuaHandle {
         self.shared.set_attribution(attribution);
     }
 
-    /// Mirror the focused window for `ttymap.api.window.focused()`, which the
+    /// Mirror the focused window for `ttymap.window.focused()`, which the
     /// palette leaves as it was, and whether the windows are hidden.
     pub fn sync_focus(&self, compositor: &Compositor) {
         self.shared
@@ -202,7 +202,7 @@ impl LuaHandle {
         }
     }
 
-    /// Refresh the view mirror `ttymap.map:camera()` reads from.
+    /// Refresh the view mirror `ttymap.map.camera()` reads from.
     /// Called by `App::request_map_redraw` on every redraw request.
     pub fn sync_view(&self, view: ViewMirror) {
         if let Some(handles) = &self.host_handles
@@ -238,7 +238,7 @@ mod tests {
         }
     }
 
-    /// What `ttymap.api.window.focused()` gives after each step.
+    /// What `ttymap.window.focused()` gives after each step.
     struct Focus(LuaHandle, mlua::Lua);
 
     impl Focus {
@@ -265,7 +265,7 @@ mod tests {
             self.1
                 .load(
                     r#"
-                    local f = ttymap.api.window.focused()
+                    local f = ttymap.window.focused()
                     local out = f.name
                     for _, k in ipairs(f.keys) do out = out .. "|" .. k.key .. "=" .. k.label end
                     return out

@@ -103,12 +103,14 @@ local function tick_speed(lat, lon)
     end
     local dt = now - state.speed_anchor_sec
     if dt <= 0 then return end
-    local d = geo.haversine_m(state.speed_anchor_lat, state.speed_anchor_lon, lat, lon)
+    local from = { lon = state.speed_anchor_lon, lat = state.speed_anchor_lat }
+    local to = { lon = lon, lat = lat }
+    local d = geo.distance(from, to)
     state.speed_mps = d / dt
     -- Bearing only meaningful when there's a real displacement.
     if d >= 1 then
-        state.bearing = geo.bearing_label(
-            state.speed_anchor_lat, state.speed_anchor_lon, lat, lon)
+        local deg = geo.bearing(from, to)
+        state.bearing = deg and geo.compass(deg)
     else
         state.bearing = nil
     end
@@ -120,7 +122,7 @@ end
 -- Moving-average Lua tick cost from the previous frames. Over budget,
 -- name the slowest subscriber so the culprit is visible without logs.
 local function tick_cost_line()
-    local stats = ttymap.api.frame.tick_stats()
+    local stats = ttymap.frame.tick_stats()
     local total = stats.total.avg_ms
     if total <= stats.budget_ms then
         return string.format(" lua: %.1f ms ", total), "body"
@@ -144,27 +146,27 @@ local function refresh(lat, lon)
     if (now - state.last_fetch_sec) < INTERVAL_SEC then return end
     state.last_fetch_sec = now
     state.last_query = query
-    state.job = ttymap.http:fetch(nominatim.reverse_url(lat, lon))
+    state.job = ttymap.http.fetch(nominatim.reverse_url(lon, lat))
 end
 
-ttymap.api.frame.on_tick(function(map)
-    if not map:show_ui() then return end
+ttymap.on_tick(function(frame)
+    if not frame:show_ui() then return end
 
     -- Drain the in-flight reverse-geocode job, if any.
     if state.job then
         local body, err = state.job:try_take()
         if err then
-            ttymap.log:warn("info: reverse geocode failed: " .. err)
+            ttymap.log.warn("info: reverse geocode failed: " .. err)
             state.job = nil
             state.last_query = nil
         elseif body then
-            local payload = ttymap.json:parse(body)
+            local payload = ttymap.json.parse(body)
             state.place_name = format_place(payload)
             state.job = nil
         end
     end
 
-    local cam = map:camera()
+    local cam = frame:camera()
     local lon, lat = cam.lon, cam.lat
     local zoom = cam.zoom
 
@@ -178,19 +180,19 @@ ttymap.api.frame.on_tick(function(map)
     --   rows 6-7   environment (solar time / place name)
     --   row  9     relation  (distance from user's home)
     --   row  11    cost      (Lua tick time, slowest plugin when over budget)
-    map:text_anchored("top-right", 0,
+    frame:text_anchored("top-right", 0,
         string.format(" center: %.3f, %.3f ", lat, lon), "body")
 
-    local clon, clat = map:cursor()
+    local clon, clat = frame:cursor()
     local cursor_line
     if clon and clat then
         cursor_line = string.format(" cursor: %.3f, %.3f ", clat, clon)
     else
         cursor_line = " cursor: unknown "
     end
-    map:text_anchored("top-right", 1, cursor_line, "body")
+    frame:text_anchored("top-right", 1, cursor_line, "body")
 
-    map:text_anchored("top-right", 2,
+    frame:text_anchored("top-right", 2,
         string.format(" zoom: %.1f ", zoom), "body")
 
     local speed_line
@@ -200,27 +202,27 @@ ttymap.api.frame.on_tick(function(map)
     else
         speed_line = string.format(" speed: %s ", format_speed(state.speed_mps))
     end
-    map:text_anchored("top-right", 4, speed_line, "body")
+    frame:text_anchored("top-right", 4, speed_line, "body")
 
-    map:text_anchored("top-right", 6,
+    frame:text_anchored("top-right", 6,
         string.format(" solar: %s ", solar_time(lon)), "body")
 
     local place = state.place_name or "unknown"
-    map:text_anchored("top-right", 7,
+    frame:text_anchored("top-right", 7,
         " place: " .. place .. " ", "body")
 
     -- "from here" — distance from the user's IP-located home to the
     -- current centre. `loc.cached()` returns nil until the initial
     -- geoip lookup lands, in which case we show "unknown".
-    local hlat, hlon = loc.cached()
+    local here = loc.cached()
     local from_here_line
-    if hlat and hlon then
-        local d = geo.haversine_m(hlat, hlon, lat, lon)
+    if here then
+        local d = geo.distance(here, { lon = lon, lat = lat })
         from_here_line = " from here: " .. fmt.distance(d) .. " "
     else
         from_here_line = " from here: unknown "
     end
-    map:text_anchored("top-right", 9, from_here_line, "body")
+    frame:text_anchored("top-right", 9, from_here_line, "body")
 
-    map:text_anchored("top-right", 11, tick_cost_line())
+    frame:text_anchored("top-right", 11, tick_cost_line())
 end)

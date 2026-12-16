@@ -1,4 +1,6 @@
--- ttymap.window — boilerplate helpers for plugins with a window.
+-- ttymap.window — boilerplate helpers for plugins with a window, added
+-- to the host's `ttymap.window` (`open`, `focused`): requiring this
+-- returns that same table.
 --
 -- Bundled plugins (aircraft, quake, wiki, satellite, …) repeat the
 -- same three patterns:
@@ -21,7 +23,7 @@
 -- helpers normalise *key recognition* and *index arithmetic* without
 -- imposing a lifecycle.
 
-local M = {}
+local M = ttymap.window
 
 --- True for "scroll up one row" or "select previous item": Up arrow
 --- (no Ctrl) or C-p.

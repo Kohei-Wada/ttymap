@@ -17,38 +17,41 @@ local function deg2rad(d)
     return d * math.pi / 180
 end
 
---- Great-circle distance in metres between two (lat, lon) points.
-function M.haversine_m(lat1, lon1, lat2, lon2)
-    local rlat1 = deg2rad(lat1)
-    local rlat2 = deg2rad(lat2)
-    local dlat = rlat2 - rlat1
-    local dlon = lon2 - lon1
-    if dlon > 180 then dlon = dlon - 360
-    elseif dlon < -180 then dlon = dlon + 360 end
-    dlon = deg2rad(dlon)
-    local a = math.sin(dlat / 2) ^ 2
-        + math.cos(rlat1) * math.cos(rlat2) * math.sin(dlon / 2) ^ 2
-    return 2 * M.EARTH_RADIUS_M * math.asin(math.min(1, math.sqrt(a)))
+-- The short way round from lon1 to lon2, in radians.
+local function dlon(lon1, lon2)
+    local d = lon2 - lon1
+    if d > 180 then d = d - 360
+    elseif d < -180 then d = d + 360 end
+    return deg2rad(d)
 end
 
---- Initial great-circle bearing from (lat1, lon1) toward (lat2, lon2),
---- quantised to one of 8 compass labels (N, NE, E, SE, S, SW, W, NW).
---- Returns nil when the two points are effectively coincident — i.e.
---- there is no meaningful direction.
-function M.bearing_label(lat1, lon1, lat2, lon2)
-    local rlat1 = deg2rad(lat1)
-    local rlat2 = deg2rad(lat2)
-    local dlon = lon2 - lon1
-    if dlon > 180 then dlon = dlon - 360
-    elseif dlon < -180 then dlon = dlon + 360 end
-    dlon = deg2rad(dlon)
-    local y = math.sin(dlon) * math.cos(rlat2)
+--- Great-circle distance in metres between two points `{lon=, lat=}`.
+function M.distance(a, b)
+    local rlat1 = deg2rad(a.lat)
+    local rlat2 = deg2rad(b.lat)
+    local dlat = rlat2 - rlat1
+    local h = math.sin(dlat / 2) ^ 2
+        + math.cos(rlat1) * math.cos(rlat2) * math.sin(dlon(a.lon, b.lon) / 2) ^ 2
+    return 2 * M.EARTH_RADIUS_M * math.asin(math.min(1, math.sqrt(h)))
+end
+
+--- Initial great-circle bearing from `a` toward `b` (`{lon=, lat=}`),
+--- in degrees clockwise from north, `0..360`. Nil when the two points
+--- coincide, where there is no direction.
+function M.bearing(a, b)
+    local rlat1 = deg2rad(a.lat)
+    local rlat2 = deg2rad(b.lat)
+    local d = dlon(a.lon, b.lon)
+    local y = math.sin(d) * math.cos(rlat2)
     local x = math.cos(rlat1) * math.sin(rlat2)
-        - math.sin(rlat1) * math.cos(rlat2) * math.cos(dlon)
+        - math.sin(rlat1) * math.cos(rlat2) * math.cos(d)
     if math.abs(x) < 1e-12 and math.abs(y) < 1e-12 then return nil end
-    local deg = (math.atan(y, x) * 180 / math.pi + 360) % 360
-    local idx = math.floor((deg + 22.5) / 45) % 8
-    return COMPASS[idx + 1]
+    return (math.atan(y, x) * 180 / math.pi + 360) % 360
+end
+
+--- The nearest of the 8 compass points (N, NE, … NW) to `deg`.
+function M.compass(deg)
+    return COMPASS[math.floor((deg % 360 + 22.5) / 45) % 8 + 1]
 end
 
 return M

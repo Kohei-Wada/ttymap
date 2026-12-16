@@ -407,7 +407,52 @@ pub(crate) fn read_problems(lua: &Lua) -> (ColorOverrides, Vec<String>) {
     if let Some(notice) = source.ok().and_then(|s| TileSource::removed_notice(&s)) {
         problems.push(format!("ttymap.opt.tile.source: {notice}"));
     }
+    problems.extend(read_windows(lua));
     (colors, problems)
+}
+
+/// `ttymap.opt.windows` entries that name no place.
+fn read_windows(lua: &Lua) -> Vec<String> {
+    use ttymap_tui::compositor::Place;
+    let windows = lua
+        .globals()
+        .get::<Table>("ttymap")
+        .and_then(|t| t.get::<Table>("opt"))
+        .and_then(|t| t.get::<Value>("windows"));
+    let table = match windows {
+        Ok(Value::Table(t)) => t,
+        Ok(Value::Nil) | Err(_) => return Vec::new(),
+        Ok(other) => {
+            return vec![format!(
+                "ttymap.opt.windows: expected a table, got {}",
+                other.type_name()
+            )];
+        }
+    };
+    let mut problems: Vec<String> = table
+        .pairs::<Value, Value>()
+        .flatten()
+        .filter_map(|(name, place)| {
+            let name = match &name {
+                Value::String(s) => s.to_string_lossy(),
+                other => format!("[{}]", other.type_name()),
+            };
+            let ok =
+                matches!(&place, Value::String(s) if Place::parse(&s.to_string_lossy()).is_some());
+            let got = match &place {
+                Value::String(s) => format!("{:?}", s.to_string_lossy()),
+                other => other.type_name().to_string(),
+            };
+            (!ok).then(|| {
+                format!(
+                    "ttymap.opt.windows.{name}: unknown place {got} (expected {})",
+                    Place::NAMES.join(", ")
+                )
+            })
+        })
+        .collect();
+    problems.sort();
+    problems
 }
 
 /// Whether the terminal draws 24-bit colors: `$COLORTERM` is
@@ -769,6 +814,25 @@ mod tests {
                         .to_string()
                 ]
             )
+        );
+    }
+
+    #[test]
+    fn opt_windows_with_an_unknown_place_is_a_problem() {
+        let (_, problems) = read_opt_problems(
+            r#"ttymap.opt.windows = { wiki = "left", quake = "middle", aircraft = 3 }"#,
+        );
+        assert_eq!(
+            problems,
+            [
+                "ttymap.opt.windows.aircraft: unknown place integer (expected left, right, center)",
+                r#"ttymap.opt.windows.quake: unknown place "middle" (expected left, right, center)"#,
+            ]
+        );
+        let (_, problems) = read_opt_problems(r#"ttymap.opt.windows = "left""#);
+        assert_eq!(
+            problems,
+            ["ttymap.opt.windows: expected a table, got string"]
         );
     }
 

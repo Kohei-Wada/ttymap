@@ -16,7 +16,7 @@ Set Framerate 30
 Set TypingSpeed 80ms
 
 Hide
-Type `clear && ttymap --lat 35.56 --lon 138.755 --zoom 12.2 -c 'ttymap.map:set_camera{ mode = "3d", heading = 188, pitch = 78 }'`
+Type `clear && ttymap --lat 35.56 --lon 138.755 --zoom 12.2 -c 'ttymap.map.set_camera{ mode = "3d", heading = 188, pitch = 78 }'`
 Enter
 Sleep 6s
 Show

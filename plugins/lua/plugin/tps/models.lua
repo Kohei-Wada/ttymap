@@ -1,5 +1,5 @@
 -- tps.models — the plane as wireframe segments for
--- `ttymap.map:add_model`, in metres: x right, y ahead, z up.
+-- `ttymap.map.add_model`, in metres: x right, y ahead, z up.
 
 local M = {}
 

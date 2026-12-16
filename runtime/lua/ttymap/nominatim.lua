@@ -63,7 +63,7 @@ end
 --- optional) without leaving the rest of the world out.
 function M.url(query, view)
     local url = string.format("%s/search?q=%s&format=json&limit=%d&namedetails=1",
-        BASE_URL, ttymap.http:url_encode(query), LIMIT)
+        BASE_URL, ttymap.http.url_encode(query), LIMIT)
     local lon1, lat1, lon2, lat2 = M.viewbox(view)
     if lon1 then
         url = url .. string.format("&viewbox=%.4f,%.4f,%.4f,%.4f", lon1, lat1, lon2, lat2)
@@ -71,7 +71,7 @@ function M.url(query, view)
     return url
 end
 
-function M.reverse_url(lat, lon)
+function M.reverse_url(lon, lat)
     return string.format("%s/reverse?lat=%f&lon=%f&format=json&zoom=10",
         BASE_URL, lat, lon)
 end

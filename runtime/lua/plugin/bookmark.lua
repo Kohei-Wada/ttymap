@@ -7,13 +7,12 @@
 --
 -- On-disk shape: one storage key `"data"` under namespace
 -- `"bookmark"` holding `{ [name] = { lon, lat, zoom, mode, heading,
--- pitch, desc } }`: the fields of `ttymap.map:camera()` (pitch only
+-- pitch, desc } }`: the fields of `ttymap.map.camera()` (pitch only
 -- in 3D) plus a description. Bookmarks saved by 0.5.0 have
 -- no mode, heading or pitch; flying there keeps the current ones. A
 -- single key (rather than one file per bookmark) sidesteps the lack
 -- of a key-enumeration API on `Store`.
 
-local anim = require "ttymap.animation"
 local fmt = require "ttymap.fmt"
 local geo = require "ttymap.geo"
 local window = require "ttymap.window"
@@ -32,7 +31,7 @@ local mem = {}
 
 local function ensure_store()
     if store == nil and ttymap and ttymap.storage then
-        store = ttymap.storage:open(STORE_NS)
+        store = ttymap.storage.open(STORE_NS)
     end
     return store
 end
@@ -92,7 +91,7 @@ end
 -- Suggested name for a new bookmark
 ------------------------------------------------------------
 local function place_name(body)
-    local p = ttymap.json:parse(body)
+    local p = ttymap.json.parse(body)
     if type(p) ~= "table" then return nil end
     if p.name and p.name ~= "" and (p.place_rank or RANK_CITY) >= RANK_CITY then
         return p.name
@@ -114,7 +113,7 @@ end
 -- Typing a name
 ------------------------------------------------------------
 local function start_add()
-    local cam = ttymap.map:camera()
+    local cam = ttymap.map.camera()
     local place = {
         lon = cam.lon, lat = cam.lat, zoom = cam.zoom, mode = cam.mode, heading = cam.heading,
     }
@@ -123,7 +122,7 @@ local function start_add()
         text = string.format("%.3f, %.3f", cam.lat, cam.lon),
         fresh = true,
         place = place,
-        job = ttymap.http:fetch(string.format(
+        job = ttymap.http.fetch(string.format(
             "%s?lat=%f&lon=%f&format=json&zoom=%d", NOMINATIM_URL, cam.lat, cam.lon,
             math.max(10, math.min(18, math.floor(cam.zoom + 0.5))))),
     }
@@ -184,8 +183,8 @@ local function bookmark_item(name)
     local b = all[name]
     local note = "  d again to delete"
     if confirm ~= name then
-        local cam = ttymap.map:camera()
-        note = "  " .. fmt.distance(geo.haversine_m(cam.lat, cam.lon, b.lat, b.lon))
+        local cam = ttymap.map.camera()
+        note = "  " .. fmt.distance(geo.distance(cam, b))
     end
     local item = {
         { { text = name, style = "accent" }, { text = note, style = "muted" } },
@@ -239,7 +238,7 @@ local function handle_key(key)
         selected = window.cycle(selected, #names, 1)
     elseif key.code == "Enter" then
         local b = name and all[name]
-        if b then anim.fly_to(camera_of(b)) end
+        if b then ttymap.map.fly(camera_of(b)) end
     elseif char == "a" then
         start_add()
     elseif char == "r" then
@@ -260,8 +259,8 @@ local function toggle()
         return
     end
     reload()
-    tick = ttymap.api.frame.on_tick(on_tick)
-    w = ttymap.api.window.open({
+    tick = ttymap.on_tick(on_tick)
+    w = ttymap.window.open({
         name = "bookmarks",
         keys = {
             { key = "C-n/C-p", label = "select" },
@@ -291,7 +290,7 @@ function M.open(name)
     if not b then
         ttymap.notify(('No bookmark named "%s"'):format(name))
     else
-        ttymap.map:set_camera(camera_of(b))
+        ttymap.map.set_camera(camera_of(b))
     end
 end
 

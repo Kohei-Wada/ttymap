@@ -1234,7 +1234,10 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
     let south = f64::from(gap * on_ground.cos_p) / super::camera::tile_meters(&vp, 14);
     let center = crate::geo::tile2ll(c.x, c.y + south, 14);
     let raised = View3d {
-        alt: Some(40.0 + f64::from(gap * on_ground.sin_p)),
+        alt: Some(crate::map::Alt {
+            m: 40.0 + f64::from(gap * on_ground.sin_p),
+            sea: true,
+        }),
         ..view
     };
     let overlays = Overlays {
@@ -1300,7 +1303,10 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
     let view = View3d {
         heading: 135.0,
         pitch: 15.0,
-        alt: Some(2515.0),
+        alt: Some(crate::map::Alt {
+            m: 2515.0,
+            sea: true,
+        }),
     };
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);

@@ -24,7 +24,7 @@ local tick
 -- The box for `text` at `box_cols` columns, bottom row first.
 local box, box_cols
 
-local function now() return ttymap.api.frame.now() end
+local function now() return ttymap.now() end
 
 local function cols_for(width)
     return math.min(MAX_COLS, math.max(width - 2 * SIDE, MIN_COLS))
@@ -47,18 +47,18 @@ end
 
 local FRONT = { front = true }
 
-local function draw(map)
+local function draw(frame)
     if not text then return end
     if expires and now() >= expires then
         M.clear()
         return
     end
-    local width = map:area_width()
+    local width = frame:area_width()
     local cols = cols_for(width)
     if width < cols + 4 then return end
     if box_cols ~= cols then box, box_cols = build(cols), cols end
     for i, r in ipairs(box) do
-        map:text_anchored("bottom", i, r[1], r[2], FRONT)
+        frame:text_anchored("bottom", i, r[1], r[2], FRONT)
     end
 end
 
@@ -69,7 +69,7 @@ function M.show(s, seconds)
     end
     text, box_cols = s, nil
     expires = seconds and now() + seconds or nil
-    if not tick then tick = ttymap.api.frame.on_tick(draw) end
+    if not tick then tick = ttymap.on_tick(draw) end
 end
 
 function M.clear()

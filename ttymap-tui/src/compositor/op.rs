@@ -11,7 +11,7 @@
 //!   [`Window`](super::window::Window) handle into a stack-local
 //!   `WindowOps`; the compositor drains it the moment the hook returns.
 //! - **Lua callbacks** (handle `:close()`, `api.window.open`,
-//!   `ttymap.map:jump`, …) enqueue into the shared [`OpsBuffer`];
+//!   `ttymap.map.jump`, …) enqueue into the shared [`OpsBuffer`];
 //!   `App::apply_lua_ops` drains it once per loop iteration.
 //!
 //! Both paths converge in `App::apply_ops`, which dispatches by
@@ -49,8 +49,8 @@ pub enum Op {
     /// Emitted by `OpsCloseHandle::show`.
     Show(CardId),
     /// Dispatch a [`UserCommand`] through `App::dispatch`.
-    /// Emitted by Lua-facing host methods (`ttymap.map:jump` /
-    /// `:zoom` / `:fly_to`, `ttymap.api.frame.export`, …) — the
+    /// Emitted by Lua-facing host methods (`ttymap.map.jump` /
+    /// `:zoom` / `:fly_to`, `ttymap.frame.export`, …) — the
     /// canonical command vocabulary every other emitter (keymap,
     /// mouse, palette) already speaks.
     Command(UserCommand),

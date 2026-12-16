@@ -5,8 +5,6 @@
 -- the map, as Vim shows a match, and Enter flies there. The world
 -- search is `plugin.search`.
 
-local anim = require("ttymap.animation")
-
 local WORLD_ID = "search"
 
 local state = {
@@ -72,20 +70,20 @@ local function close()
     state.labels, state.found, state.selected = {}, {}, nil
 end
 
-local function on_tick(map)
-    state.labels = map:labels()
-    state.center = map:camera()
+local function on_tick(frame)
+    state.labels = frame:labels()
+    state.center = frame:camera()
     match()
     local l = state.selected and state.found[state.selected]
     if not l then return end
-    map:text_at(l.col, l.row, l.text, "highlight", { reverse = true })
+    frame:text_at(l.col, l.row, l.text, "highlight", { reverse = true })
 end
 
 local function open()
     close()
     state.query = ""
-    tick = ttymap.api.frame.on_tick(on_tick)
-    ttymap.api.palette.open({
+    tick = ttymap.on_tick(on_tick)
+    ttymap.palette.open({
         prompt = "/",
 
         filter = function(query)
@@ -112,7 +110,7 @@ local function open()
         execute = function(idx)
             local l = state.found[idx]
             close()
-            if l then anim.fly_to{ lon = l.lon, lat = l.lat } end
+            if l then ttymap.map.fly{ lon = l.lon, lat = l.lat } end
         end,
 
         cancel = close,

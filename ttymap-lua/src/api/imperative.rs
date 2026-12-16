@@ -1,38 +1,33 @@
-//! `ttymap.api` — the (nvim-style) imperative primitives a plugin
-//! calls from inside its callbacks (palette `invoke`, `register_keybind`
-//! callback, `on_tick`).
+//! The imperative primitives a plugin calls from inside its callbacks
+//! (palette `invoke`, `register_keybind` callback, `on_tick`):
 //!
-//! Sub-tables installed here:
-//!
-//! - `ttymap.api.window.open(spec) -> OpsCloseHandle` — push a focused
+//! - `ttymap.window.open(spec) -> OpsCloseHandle` — push a focused
 //!   [`LuaCardComponent`](crate::bridge::card_component::LuaCardComponent)
 //!   onto the compositor stack.
-//! - `ttymap.api.window.focused() -> table` — name and keys of the
+//! - `ttymap.window.focused() -> table` — name and keys of the
 //!   focused window.
-//! - `ttymap.api.palette.open(spec) -> OpsCloseHandle` — push a
+//! - `ttymap.palette.open(spec) -> OpsCloseHandle` — push a
 //!   palette provider (a `PaletteComponent` wrapping a
 //!   [`LuaPaletteProvider`](crate::bridge::palette_provider::LuaPaletteProvider))
 //!   onto the stack. Returning `{ switch = sub_spec }` from the
 //!   provider's `execute` swaps the provider in place (sub-mode
 //!   transition, no stacking).
-//! - `ttymap.api.frame.to_ansi() -> string|nil` — return the latest
+//! - `ttymap.frame.to_ansi() -> string|nil` — return the latest
 //!   `MapFrame` rendered as an ANSI string. Producers (today
 //!   `export.lua`) decide where / how to persist it.
-//! - `ttymap.api.frame.on_tick(fn [, opts])` — subscribe a per-frame
+//! - `ttymap.on_tick(fn [, opts])` — subscribe a per-frame
 //!   callback; `opts.before_map` also fires it before the first map
-//!   frame, over a `map` with no frame (screen-space text only).
-//! - `ttymap.api.frame.tick_stats([opts]) -> table` — per-subscriber and
+//!   frame, over a `frame` with no map (screen-space text only).
+//! - `ttymap.frame.tick_stats([opts]) -> table` — per-subscriber and
 //!   whole-fan-out tick cost; with `opts.plugins`, each plugin's cost
 //!   per frame too.
-//! - `ttymap.api.frame.now() -> number` — monotonic seconds, for
+//! - `ttymap.now() -> number` — monotonic seconds, for
 //!   timing that must not depend on the tick rate.
-//! - `ttymap.api.ctl.handle(method, spec, fn(params, reply))` — answer the
+//! - `ttymap.ctl.handle(method, spec, fn(params, reply))` — answer the
 //!   control socket's requests for `method` (see [`super::ctl`]).
 //!
-//! The activation surfaces (`register_palette_command` /
-//! `register_keybind` / `on_event`) live in [`super::register`] —
-//! they sit at `ttymap.X`, not under `ttymap.api`, because they're
-//! *script-load-time* declarations, not runtime imperative calls.
+//! `ttymap.api`, where these lived before, raises an error naming the
+//! new place for one release.
 
 use mlua::{Function, Lua, Table};
 
@@ -50,7 +45,7 @@ use ttymap_tui::compositor::op::{Op, OpsBuffer};
 use ttymap_tui::compositor::{CardId, Component};
 use ttymap_tui::palette::PaletteComponent;
 
-/// Build the `ttymap.api` sub-table and attach it. Called from
+/// Attach these to `ttymap`. Called from
 /// [`super::install`] after activation surfaces are registered.
 pub(super) fn install(
     lua: &Lua,
@@ -60,25 +55,63 @@ pub(super) fn install(
     ticks: Rc<TickRegistry>,
     ctl: Rc<super::ctl::CtlHandlers>,
 ) -> mlua::Result<()> {
-    let api = lua.create_table()?;
+    use super::ns::Namespace;
     let plugins = Rc::clone(ticks.plugins());
-    api.set(
+    let guarded = |name: &str, t: Table| Namespace::of(t, &format!("ttymap.{name}")).guard(lua);
+    ttymap.set(
         "ctl",
-        super::ctl::build_ctl_table(lua, ctl, plugins.clone())?,
+        guarded(
+            "ctl",
+            super::ctl::build_ctl_table(lua, ctl, plugins.clone())?,
+        )?,
     )?;
-
-    api.set(
+    ttymap.set(
         "window",
-        build_window_table(lua, ops.clone(), shared.clone(), plugins.clone())?,
+        guarded(
+            "window",
+            build_window_table(lua, ops.clone(), shared.clone(), plugins.clone())?,
+        )?,
     )?;
-    api.set(
+    ttymap.set(
         "palette",
-        build_palette_table(lua, ops.clone(), shared.clone(), plugins)?,
+        guarded(
+            "palette",
+            build_palette_table(lua, ops.clone(), shared.clone(), plugins)?,
+        )?,
     )?;
-    api.set("frame", build_frame_table(lua, ops, shared, ticks)?)?;
-
-    ttymap.set("api", api)?;
+    let frame = build_frame_table(lua, ops, shared, ticks)?;
+    for key in ["on_tick", "now"] {
+        ttymap.set(key, frame.get::<Function>(key)?)?;
+        frame.set(key, mlua::Value::Nil)?;
+    }
+    ttymap.set("frame", guarded("frame", frame)?)?;
+    ttymap.set("api", moved_api(lua)?)?;
     Ok(())
+}
+
+/// `ttymap.api` for one release: every name under it raises an error
+/// that names where it went.
+fn moved_api(lua: &Lua) -> mlua::Result<Table> {
+    lua.load(
+        r#"
+local moved = {
+    frame = { on_tick = "ttymap.on_tick", now = "ttymap.now",
+              to_ansi = "ttymap.frame.to_ansi", tick_stats = "ttymap.frame.tick_stats" },
+}
+local function gone(path, to)
+    error(path .. " is now " .. to .. " (see docs/migrating.md)", 3)
+end
+return setmetatable({}, { __index = function(_, ns)
+    return setmetatable({}, { __index = function(_, key)
+        local path = "ttymap.api." .. tostring(ns) .. "." .. tostring(key)
+        local to = moved[ns] and moved[ns][key] or ("ttymap." .. tostring(ns) .. "." .. tostring(key))
+        gone(path, to)
+    end })
+end })
+"#,
+    )
+    .set_name("=ttymap.api")
+    .eval()
 }
 
 fn build_window_table(

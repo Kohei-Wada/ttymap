@@ -1,7 +1,7 @@
 -- help — keybinding cheatsheet shown as a centred popup.
 --
 -- Starts with the keys of the window that had focus when it opened
--- (`ttymap.api.window.focused()`). The rest is built at render time from
+-- (`ttymap.window.focused()`). The rest is built at render time from
 -- `ttymap.keymap.list()`, so registration order doesn't matter.
 
 local window = require "ttymap.window"
@@ -101,8 +101,8 @@ end
 
 local function open()
     if w then return end
-    focused = ttymap.api.window.focused()
-    w = ttymap.api.window.open({
+    focused = ttymap.window.focused()
+    w = ttymap.window.open({
         name = "help",
         place = "center",
         keys = {

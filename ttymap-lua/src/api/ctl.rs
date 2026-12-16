@@ -1,6 +1,6 @@
-//! `ttymap.api.ctl` — the control socket's (`--listen`) method table.
+//! `ttymap.ctl` — the control socket's (`--listen`) method table.
 //!
-//! `ttymap.api.ctl.handle(method, { doc = "...", params = { lon = "number?" } }, fn(params, reply))`
+//! `ttymap.ctl.handle(method, { doc = "...", params = { lon = "number?" } }, fn(params, reply))`
 //! adds a method; a name already in the table, built in or not, is an
 //! error. A param's type is `number`, `integer`, `string`, `boolean`,
 //! `any` or a choice of strings (`"2d"|"3d"`), and a trailing `?` makes

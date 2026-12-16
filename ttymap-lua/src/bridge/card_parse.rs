@@ -41,11 +41,11 @@ pub(super) fn parse_keys(spec: &Table) -> Vec<(String, String)> {
 
 /// Convert one Lua-returned line value into a vec of `(text, kind)`
 /// spans. Bare string → single Body span. Table → array of
-/// `{text, style}` records. Unknown style keywords fall back to
-/// Body. Anything else stringifies to a single Body span so a buggy
-/// plugin still renders.
-pub(super) fn parse_line_value(value: mlua::Value) -> Vec<(String, StyleKind)> {
-    match value {
+/// `{text, style}` records; an unknown style is an error. Anything
+/// else stringifies to a single Body span so a buggy plugin still
+/// renders.
+pub(super) fn parse_line_value(value: mlua::Value) -> mlua::Result<Vec<(String, StyleKind)>> {
+    Ok(match value {
         mlua::Value::String(s) => {
             let text = s.to_str().map(|c| c.to_string()).unwrap_or_default();
             vec![(text, StyleKind::Body)]
@@ -56,7 +56,7 @@ pub(super) fn parse_line_value(value: mlua::Value) -> Vec<(String, StyleKind)> {
                 if let mlua::Value::Table(span_t) = pair {
                     let text: String = span_t.get("text").unwrap_or_default();
                     let style: Option<String> = span_t.get("style").ok();
-                    spans.push((text, style_from_str(style.as_deref())));
+                    spans.push((text, style_from_str(style.as_deref())?));
                 } else if let mlua::Value::String(s) = pair {
                     let text = s.to_str().map(|c| c.to_string()).unwrap_or_default();
                     spans.push((text, StyleKind::Body));
@@ -68,7 +68,7 @@ pub(super) fn parse_line_value(value: mlua::Value) -> Vec<(String, StyleKind)> {
             spans
         }
         other => vec![(format!("{:?}", other), StyleKind::Body)],
-    }
+    })
 }
 
 /// Parse one `items()[i]` value into a `Vec<Vec<Span>>` (a list of
@@ -80,10 +80,10 @@ pub(super) fn parse_line_value(value: mlua::Value) -> Vec<(String, StyleKind)> {
 ///   1-line item, mostly so simple plugins can write
 ///   `{{text=..., style=...}}` for a 1-line entry instead of
 ///   `{{{text=..., style=...}}}`.
-pub(super) fn parse_item_value(value: mlua::Value) -> Vec<Vec<(String, StyleKind)>> {
+pub(super) fn parse_item_value(value: mlua::Value) -> mlua::Result<Vec<Vec<(String, StyleKind)>>> {
     let mlua::Value::Table(t) = value else {
         // Stringify whatever this is into a 1-line, 1-span fallback.
-        return vec![parse_line_value(value)];
+        return Ok(vec![parse_line_value(value)?]);
     };
     // Inspect the first sequence entry to disambiguate Vec<Line>
     // (item is array-of-lines) from Line (item is array-of-spans):
@@ -114,35 +114,25 @@ pub(super) fn parse_item_value(value: mlua::Value) -> Vec<Vec<(String, StyleKind
             .collect()
     } else {
         // 1-line item.
-        vec![parse_line_value(mlua::Value::Table(t))]
+        Ok(vec![parse_line_value(mlua::Value::Table(t))?])
     }
 }
 
-/// Map a Lua-side style keyword to a [`StyleKind`]. Unknown values
-/// fall back to `Body` so a typo paints in the default colour rather
-/// than breaking the plugin; the first use of each logs a warning.
-pub(super) fn style_from_str(name: Option<&str>) -> StyleKind {
-    name.and_then(style_kind).unwrap_or(StyleKind::Body)
+/// Map a Lua-side style keyword to a [`StyleKind`]; `None` is `Body`,
+/// an unknown name an error.
+pub(super) fn style_from_str(name: Option<&str>) -> mlua::Result<StyleKind> {
+    match name {
+        None => Ok(StyleKind::Body),
+        Some(name) => StyleKind::from_name(name).ok_or_else(|| unknown_color("window line", name)),
+    }
 }
 
-/// [`StyleKind::from_name`], warning once per unknown name. Shared by
-/// window lines and map drawing so both accept the same keywords.
-pub(crate) fn style_kind(name: &str) -> Option<StyleKind> {
-    let kind = StyleKind::from_name(name);
-    if kind.is_none() {
-        warn_unknown_color(name);
-    }
-    kind
-}
-
-/// Log once per name that `name` is not a color.
-pub(crate) fn warn_unknown_color(name: &str) {
-    static WARNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
-    if !warned.iter().any(|w| w == name) {
-        log::warn!("lua: unknown color {name:?}, using the default");
-        warned.push(name.to_string());
-    }
+/// The error for a color name that is neither a style keyword nor a
+/// `ttymap.opt.colors` name.
+pub(crate) fn unknown_color(what: &str, name: &str) -> mlua::Error {
+    mlua::Error::runtime(format!(
+        "{what}: unknown color {name:?} (see the names in docs/configuration.md#colors)"
+    ))
 }
 
 /// What the Lua `handle_key` handler asked the host to do.
@@ -206,9 +196,15 @@ mod tests {
 
     #[test]
     fn window_lines_take_the_map_color_names() {
-        assert_eq!(style_from_str(Some("accent_alt")), StyleKind::AccentAlt);
-        assert_eq!(style_from_str(Some("road")), StyleKind::Road);
-        assert_eq!(style_from_str(Some("no_such_color")), StyleKind::Body);
-        assert_eq!(style_from_str(None), StyleKind::Body);
+        assert_eq!(
+            style_from_str(Some("accent_alt")).unwrap(),
+            StyleKind::AccentAlt
+        );
+        assert_eq!(style_from_str(Some("road")).unwrap(), StyleKind::Road);
+        assert_eq!(style_from_str(None).unwrap(), StyleKind::Body);
+        let err = style_from_str(Some("no_such_color"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(r#"unknown color "no_such_color""#), "{err}");
     }
 }

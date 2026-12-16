@@ -33,7 +33,7 @@ function M.path(p)
 end
 
 local function quote(s)
-    return ttymap.json:stringify(s)
+    return ttymap.json.stringify(s)
 end
 
 -- One sorted line per package, so diffs stay readable.
@@ -65,7 +65,7 @@ local function valid_entry(id, p)
 end
 
 function M.parse(text)
-    local ok, doc = pcall(function() return ttymap.json:parse(text) end)
+    local ok, doc = pcall(function() return ttymap.json.parse(text) end)
     if not ok or type(doc) ~= "table" then return nil, "not valid JSON" end
     if doc.version ~= 1 then return nil, "unknown lockfile version" end
     if type(doc.packages) ~= "table" then return nil, "no packages" end

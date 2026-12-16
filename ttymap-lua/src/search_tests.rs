@@ -2,18 +2,18 @@
 
 const PRELUDE: &str = r##"
 flown = nil
-package.loaded["ttymap.animation"] = { fly_to = function(cam) flown = cam end }
+ttymap.map.fly = function(cam) flown = cam end
 
 spec, on_ticks = nil, {}
-ttymap.api.frame.on_tick = function(fn)
+ttymap.on_tick = function(fn)
     on_ticks[fn] = true
     return { remove = function() on_ticks[fn] = nil end }
 end
-ttymap.api.palette.open = function(s) spec = s end
+ttymap.palette.open = function(s) spec = s end
 ttymap.register_palette_command = function(s) open = s.invoke end
 
 camera = { lon = 0, lat = 0, zoom = 0.3 }
-ttymap.map = { camera = function() return camera end }
+ttymap.map = { camera = function() return camera end, fly = ttymap.map.fly }
 local map = {
     area_width = function() return 160 end,
     area_height = function() return 46 end,
@@ -22,7 +22,7 @@ function tick() for fn in pairs(on_ticks) do fn(map) end end
 
 body = nil
 ttymap.http = {
-    url_encode = function(_, s) return s end,
+    url_encode = function(s) return s end,
     fetch = function() return { try_take = function() return body end } end,
 }
 
@@ -31,7 +31,7 @@ require "plugin.search"
 -- `boundingbox` is south, north, west, east, as Nominatim sends it.
 function arrive(name, lat, lon, bbox, from, rank, class)
     camera.zoom = from or 0.3
-    body = ttymap.json:stringify({
+    body = ttymap.json.stringify({
         { display_name = name, name = name, lat = tostring(lat), lon = tostring(lon), boundingbox = bbox,
           place_rank = rank, class = class },
     })

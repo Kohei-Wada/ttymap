@@ -19,6 +19,7 @@
 //! outcome. Dropping the job does neither: garbage collection timing
 //! should not decide whether a program is killed.
 
+use super::ns::Methods;
 use std::io::Read;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,8 +46,8 @@ struct Outcome {
     stderr: String,
 }
 
-impl UserData for HostProcess {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+impl HostProcess {
+    pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
         methods.add_method("spawn", |_, _this, (argv, opts): (Table, Option<Table>)| {
             Ok(ProcessJob::start(parse_command(&argv, opts.as_ref())?))
         });
@@ -55,7 +56,7 @@ impl UserData for HostProcess {
 
 fn bad_argument(what: &str, got: &Value) -> mlua::Error {
     mlua::Error::external(format!(
-        "ttymap.process:spawn: {what}, got {}",
+        "ttymap.process.spawn: {what}, got {}",
         got.type_name()
     ))
 }
@@ -70,13 +71,13 @@ fn parse_command(argv: &Table, opts: Option<&Table>) -> mlua::Result<Command> {
     }
     let Some((program, args)) = words.split_first() else {
         return Err(mlua::Error::external(
-            "ttymap.process:spawn: argv must not be empty",
+            "ttymap.process.spawn: argv must not be empty",
         ));
     };
     let mut command = Command::new(program);
     command.args(args);
 
-    super::args::check_opts(opts, "ttymap.process:spawn", &["cwd", "env"])?;
+    super::args::check_opts(opts, "ttymap.process.spawn", &["cwd", "env"])?;
     let Some(opts) = opts else {
         return Ok(command);
     };
@@ -269,7 +270,13 @@ mod tests {
 
     fn new_lua() -> Lua {
         let lua = Lua::new();
-        let process = lua.create_userdata(HostProcess).expect("userdata");
+        let process = crate::api::ns::Namespace::build(
+            &lua,
+            "process",
+            HostProcess,
+            HostProcess::add_methods,
+        )
+        .expect("namespace");
         lua.globals().set("process", process).expect("set process");
         lua.load(
             r#"
@@ -305,7 +312,7 @@ mod tests {
 
     /// Spawn with `args` (a Lua argument list) and poll for the outcome.
     fn run(lua: &Lua, args: &str) -> (Option<Table>, Option<String>) {
-        lua.load(format!("job = process:spawn({args})"))
+        lua.load(format!("job = process.spawn({args})"))
             .exec()
             .expect("spawn");
         let mut outcome = (None, None);
@@ -429,7 +436,7 @@ mod tests {
             r#"{ "git" }, { env = { A = 1 } }"#,
             r#"{ "git" }, { cwd = 1 }"#,
         ] {
-            let result = lua.load(format!("process:spawn({args})")).exec();
+            let result = lua.load(format!("process.spawn({args})")).exec();
             assert!(result.is_err(), "spawn({args}) did not throw");
         }
     }
@@ -437,7 +444,7 @@ mod tests {
     #[test]
     fn cancel_hides_the_outcome() {
         let lua = new_lua();
-        lua.load(r#"job = process:spawn(sh("sleep 5"))"#)
+        lua.load(r#"job = process.spawn(sh("sleep 5"))"#)
             .exec()
             .unwrap();
         let start = Instant::now();
@@ -456,7 +463,7 @@ mod tests {
         let lua = new_lua();
         lua.globals().set("dir", dir.to_str().unwrap()).unwrap();
         lua.globals().set("script", script).unwrap();
-        lua.load(r#"job = process:spawn({ "sh", "-c", script, "sh", dir })"#)
+        lua.load(r#"job = process.spawn({ "sh", "-c", script, "sh", dir })"#)
             .exec()
             .unwrap();
         let ready = dir.join("ready");
@@ -508,7 +515,7 @@ mod tests {
         let lua = new_lua();
         lua.globals().set("dir", dir.to_str().unwrap()).unwrap();
         lua.load(
-            r#"job = process:spawn({ "sh", "-c",
+            r#"job = process.spawn({ "sh", "-c",
                 'echo $$ > "$1/tmp"; mv "$1/tmp" "$1/pid"; sleep 5', "sh", dir })"#,
         )
         .exec()

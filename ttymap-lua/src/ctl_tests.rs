@@ -1,5 +1,5 @@
 //! The `camera` and `goto` control methods (`ttymap.ctl`), registered
-//! through the real `ttymap.api.ctl.handle`, which checks their specs;
+//! through the real `ttymap.ctl.handle`, which checks their specs;
 //! the host checks params against them before a handler runs.
 //! `ttymap ctl` (ttymap-cli/src/ctl.rs) calls them by these names with
 //! these params and reads `found` from the reply. The stub map's
@@ -16,7 +16,7 @@ ttymap.map = {
         for k, v in pairs(cam) do c[k] = v end
         return c
     end,
-    fly = function(_, target, opts)
+    fly = function(target, opts)
         sent[#sent + 1] = { target = target, opts = opts }
         flight = { target = target, opts = opts }
     end,
@@ -27,28 +27,28 @@ function interrupt()
     f.opts.on_cancel()
 end
 local subs = {}
-ttymap.api.frame.on_tick = function(fn)
+ttymap.on_tick = function(fn)
     local h = { fn = fn }
     function h:remove() h.removed = true end
     subs[#subs + 1] = h
     return h
 end
 clock = 0
-ttymap.api.frame.now = function() return clock end
+ttymap.now = function() return clock end
 
 fetched = nil
 body = nil
 ttymap.http = {
-    url_encode = function(_, s) return s end,
-    fetch = function(_, url)
+    url_encode = function(s) return s end,
+    fetch = function(url)
         fetched = url
         return { try_take = function() return body end }
     end,
 }
 
 handlers = {}
-local handle = ttymap.api.ctl.handle
-ttymap.api.ctl.handle = function(method, spec, fn)
+local handle = ttymap.ctl.handle
+ttymap.ctl.handle = function(method, spec, fn)
     handle(method, spec, fn)
     handlers[method] = fn
 end
@@ -228,7 +228,7 @@ fn the_search_box_stays_on_the_map_at_the_antimeridian_and_the_poles() {
 /// Answer each fetch by the start of its URL, in `answers`.
 const BY_URL: &str = r##"
 answers, asked = {}, {}
-ttymap.http.fetch = function(_, url)
+ttymap.http.fetch = function(url)
     asked[#asked + 1] = url
     return { try_take = function()
         for prefix, a in pairs(answers) do
@@ -359,7 +359,7 @@ fn goto_takes_a_place_named_like_the_query_over_one_ranked_above_it() {
         assert(out.replied and out.err == nil, tostring(out.err))
         assert(out.result.found.name:find("^小田急 新宿駅"), out.result.found.name)
         local names = {}
-        for i, c in ipairs(require("ttymap.nominatim").parse(ttymap.json:parse(body), "新宿駅")) do
+        for i, c in ipairs(require("ttymap.nominatim").parse(ttymap.json.parse(body), "新宿駅")) do
             names[i] = c.name:match("^[^,]*")
         end
         assert(table.concat(names, "|") == "小田急 新宿駅;地下1階|新宿駅東口駅前広場|新宿区役所|タリーズコーヒー",
@@ -373,9 +373,9 @@ fn search_order_stays_when_no_name_contains_the_query() {
     run_with_payloads(
         r#"
         local parse = require("ttymap.nominatim").parse
-        local first = parse(ttymap.json:parse(shinjuku_station_from_tokyo), "Shinjuku Station")[1]
+        local first = parse(ttymap.json.parse(shinjuku_station_from_tokyo), "Shinjuku Station")[1]
         assert(first.name:find("JR新宿駅", 1, true), first.name)
-        first = parse(ttymap.json:parse(paris_texas), "Paris, Texas")[1]
+        first = parse(ttymap.json.parse(paris_texas), "Paris, Texas")[1]
         assert(first.name:find("^Paris, Lamar County"), first.name)
         "#,
     );
@@ -386,9 +386,9 @@ fn search_order_stays_when_a_name_is_the_query() {
     run_with_payloads(
         r#"
         local parse = require("ttymap.nominatim").parse
-        local first = parse(ttymap.json:parse(london_from_tokyo), "London")[1]
+        local first = parse(ttymap.json.parse(london_from_tokyo), "London")[1]
         assert(first.name:find("^Greater London"), first.name)
-        first = parse(ttymap.json:parse(shinjuku_station_from_london), "shinjuku station")[1]
+        first = parse(ttymap.json.parse(shinjuku_station_from_london), "shinjuku station")[1]
         assert(first.name:find("^新宿, 四谷角筈線"), first.name)
         "#,
     );
@@ -481,7 +481,7 @@ fn world_results_show_how_far_and_which_way_they_are() {
         r#"
         cam.lon, cam.lat, cam.zoom = -74.0060, 40.7128, 6
         local spec
-        ttymap.api.palette.open = function(s) spec = s end
+        ttymap.palette.open = function(s) spec = s end
         ttymap.register_palette_command = function(s) open = s.invoke end
         require "plugin.search"
         answers[NOMINATIM] = { london_ny }
@@ -499,7 +499,7 @@ fn world_results_show_how_far_and_which_way_they_are() {
 fn a_photon_hit_carries_its_extent_and_kind() {
     run(r#"
         local ps = require("ttymap.place_search")
-        local hits = ps.parse_photon(ttymap.json:parse([=[{"features":[
+        local hits = ps.parse_photon(ttymap.json.parse([=[{"features":[
             {"geometry":{"coordinates":[139.70,35.69]},"properties":{"name":"新宿駅東口駅前広場","type":"locality","extent":[139.7014,35.6912,139.7016,35.6909]}},
             {"geometry":{"coordinates":[139.69,35.68]},"properties":{"name":"新宿駅","type":"house"}},
             {"geometry":{"coordinates":[139.76,35.68]},"properties":{"name":"東京都","type":"state","extent":[138.9,35.9,139.9,35.5]}}
@@ -508,11 +508,11 @@ fn a_photon_hit_carries_its_extent_and_kind() {
         local b = hits[1].box
         assert(b[1] == 139.7014 and b[2] == 35.6909 and b[3] == 139.7016 and b[4] == 35.6912)
         assert(hits[2].box == nil and hits[2].kind == nil)
-        local tokyo = ps.parse_photon(ttymap.json:parse([=[{"features":[
+        local tokyo = ps.parse_photon(ttymap.json.parse([=[{"features":[
             {"geometry":{"coordinates":[139.76,35.68]},"properties":{"name":"東京都","type":"state","extent":[138.9,35.9,139.9,35.5]}}
         ]}]=]), "東京")[1]
         assert(tokyo.kind == "state" and tokyo.box[2] == 35.5)
-        local fuji = ps.parse_photon(ttymap.json:parse([=[{"features":[
+        local fuji = ps.parse_photon(ttymap.json.parse([=[{"features":[
             {"geometry":{"coordinates":[138.73,35.36]},"properties":{"name":"富士山","osm_key":"natural","osm_value":"volcano","type":"other"}}
         ]}]=]), "富士山")[1]
         assert(fuji.kind == "natural" and fuji.box == nil)

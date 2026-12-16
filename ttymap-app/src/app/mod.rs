@@ -67,7 +67,7 @@ pub struct App {
     /// The sole camera. `dispatch` mutates it synchronously and
     /// ships the resulting `Viewport` to the engine inside each
     /// `EngineCommand::Draw`; the engine keeps no camera state of its
-    /// own. Lua's same-tick getter (`ttymap.map:camera()`) reads
+    /// own. Lua's same-tick getter (`ttymap.map.camera()`) reads
     /// it directly and never blocks on IPC.
     map_state: MapState,
     /// Pure IPC transport to the `ttymap engine-worker` subprocess.
@@ -552,7 +552,7 @@ impl App {
     fn request_map_redraw(&mut self) {
         // Refresh the Lua-side view mirror in the same beat as
         // queueing the next render task — Lua plugins read
-        // `ttymap.map:camera()` from this mirror and expect it to
+        // `ttymap.map.camera()` from this mirror and expect it to
         // reflect the view about to be drawn.
         let viewport = self.map_state.viewport();
         self.lua.sync_view(ViewMirror {
@@ -671,11 +671,71 @@ mod tests {
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap()
     }
 
+    /// The plugins of the checkouts under `$TTYMAP_ORG_PLUGINS` (CI's
+    /// `org-plugins` job clones them at the commits in
+    /// `.github/org-plugins.txt`): each loads beside the bundled libs,
+    /// draws, and runs each palette command it registers, with no error.
+    #[test]
+    #[ignore = "needs TTYMAP_ORG_PLUGINS, set by CI's org-plugins job"]
+    fn org_plugins_load_and_run_without_errors() {
+        let root = std::env::var("TTYMAP_ORG_PLUGINS").expect("TTYMAP_ORG_PLUGINS");
+        let mut checked = Vec::new();
+        for repo in std::fs::read_dir(&root).expect("read TTYMAP_ORG_PLUGINS") {
+            let repo = repo.unwrap().path();
+            let lua = repo.join("lua");
+            for entry in std::fs::read_dir(lua.join("plugin")).expect("lua/plugin") {
+                let path = entry.unwrap().path();
+                let name = match path.extension() {
+                    Some(ext) if ext == "lua" => path.file_stem(),
+                    None => path.file_name(),
+                    _ => continue,
+                };
+                let name = name.unwrap().to_string_lossy().into_owned();
+                let lua_dir = lua.to_string_lossy();
+                let code = format!(
+                    r#"package.path = [==[{lua_dir}/?.lua;{lua_dir}/?/init.lua;]==] .. package.path
+                    notes, invokes = {{}}, {{}}
+                    ttymap.on_event("notify", function(e)
+                        if e.level == "error" then notes[#notes + 1] = e.message end
+                    end)
+                    local register = ttymap.register_palette_command
+                    ttymap.register_palette_command = function(spec)
+                        invokes[#invokes + 1] = spec.invoke
+                        return register(spec)
+                    end
+                    require "plugin.{name}"
+                    ttymap.register_palette_command = register"#
+                );
+                let (tx, _rx) = std::sync::mpsc::channel();
+                let mut app = app_with_libs(&code, EngineHandle::detached(tx));
+                let mut terminal = terminal();
+                for _ in 0..3 {
+                    app.paint(&mut terminal).unwrap();
+                }
+                app.lua
+                    .ctl_eval("for _, invoke in ipairs(invokes) do invoke() end")
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
+                for _ in 0..3 {
+                    app.apply_lua_ops();
+                    app.paint(&mut terminal).unwrap();
+                }
+                let notes = app
+                    .lua
+                    .ctl_eval("return table.concat(notes, '\\n')")
+                    .unwrap();
+                assert_eq!(notes, "", "{name}");
+                checked.push(name);
+            }
+        }
+        assert!(!checked.is_empty(), "no plugins under {root}");
+        eprintln!("checked: {}", checked.join(", "));
+    }
+
     #[test]
     fn a_key_after_a_paint_is_not_undone_by_a_tick_camera_move() {
-        let drift = r#"ttymap.api.frame.on_tick(function()
-            local cam = ttymap.map:camera()
-            ttymap.map:jump(cam.lon + 1, cam.lat)
+        let drift = r#"ttymap.on_tick(function()
+            local cam = ttymap.map.camera()
+            ttymap.map.set_camera{ lon = cam.lon + 1, lat = cam.lat }
         end)"#;
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut app = app_with(drift, EngineHandle::detached(tx));
@@ -696,10 +756,10 @@ mod tests {
 
     #[test]
     fn a_tick_camera_move_keeps_the_overlays_drawn_in_that_tick() {
-        let drift = r#"ttymap.api.frame.on_tick(function(map)
+        let drift = r#"ttymap.on_tick(function(map)
             map:polyline({ { 0, 0 }, { 10, 10 } }, "muted")
-            local cam = ttymap.map:camera()
-            ttymap.map:jump(cam.lon + 1, cam.lat)
+            local cam = ttymap.map.camera()
+            ttymap.map.set_camera{ lon = cam.lon + 1, lat = cam.lat }
         end)"#;
         let (tx, _rx) = std::sync::mpsc::channel();
         let (engine, commands) = EngineHandle::capturing(tx);
@@ -733,17 +793,17 @@ mod tests {
         use ttymap_engine::map::render::objects::ObjectOp;
 
         let follow = r#"local plane
-        ttymap.api.frame.on_tick(function()
-            local cam = ttymap.map:camera()
+        ttymap.on_tick(function()
+            local cam = ttymap.map.camera()
             local lon = cam.lon + 1
             if plane then
                 plane:set{ lon = lon }
             else
-                plane = ttymap.map:add_model{
+                plane = ttymap.map.add_model{
                     lon = lon, lat = 0, segments = { { 0, 0, 0, 1, 0, 0 } },
                 }
             end
-            ttymap.map:jump(lon, cam.lat)
+            ttymap.map.set_camera{ lon = lon, lat = cam.lat }
         end)"#;
         let (tx, _rx) = std::sync::mpsc::channel();
         let (engine, commands) = EngineHandle::capturing(tx);
@@ -796,10 +856,10 @@ mod tests {
 
         let plugin = r#"local set
         local frames = 0
-        ttymap.api.frame.on_tick(function()
+        ttymap.on_tick(function()
             frames = frames + 1
             if not set then
-                set = ttymap.map:add_marks{ { lon = 1, lat = 2, glyph = "x" } }
+                set = ttymap.map.add_marks{ { lon = 1, lat = 2, glyph = "x" } }
             elseif frames == 3 then
                 set:set{ { lon = 3, lat = 4, glyph = "y" }, { lon = 5, lat = 6, glyph = "z" } }
             end
@@ -835,7 +895,7 @@ mod tests {
     fn two_set_cameras_in_one_tick_keep_both_axes() {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut app = app_with(
-            "ttymap.map:set_camera{ lon = 10 } ttymap.map:set_camera{ lat = 20 }",
+            "ttymap.map.set_camera{ lon = 10 } ttymap.map.set_camera{ lat = 20 }",
             EngineHandle::detached(tx),
         );
         app.apply_lua_ops();
@@ -848,8 +908,8 @@ mod tests {
         use ttymap_engine::map::Driver;
         let code = r#"
             log = {}
-            f = ttymap.map:follow({ on_cancel = function() log[#log + 1] = "follower" end })
-            require("ttymap.animation").fly_to({ lon = 50, lat = 10 }, {
+            f = ttymap.map.follow({ on_cancel = function() log[#log + 1] = "follower" end })
+            ttymap.map.fly({ lon = 50, lat = 10 }, {
                 on_cancel = function() log[#log + 1] = "flight" end,
             })"#;
         let (tx, _rx) = std::sync::mpsc::channel();
@@ -870,7 +930,7 @@ mod tests {
         use ttymap_engine::map::{Driver, MapAction};
         let code = r#"
             function start()
-                f = ttymap.map:follow({ release = { zoom = 16 } })
+                f = ttymap.map.follow({ release = { zoom = 16 } })
                 f:set({ heading = 10, zoom = 17 })
             end"#;
         let (tx, _rx) = std::sync::mpsc::channel();
@@ -892,7 +952,7 @@ mod tests {
 
         follow(&mut app);
         app.lua
-            .ctl_eval(r#"require("ttymap.animation").fly_to({ lon = 5, lat = 5, zoom = 6 }, { duration = 1 })"#)
+            .ctl_eval(r#"ttymap.map.fly({ lon = 5, lat = 5, zoom = 6 }, { duration = 1 })"#)
             .unwrap();
         app.apply_lua_ops();
         app.advance_camera(2.0);
@@ -904,11 +964,11 @@ mod tests {
         use ttymap_engine::map::{Driver, MapAction};
         let fly = r#"
             log = {}
-            require("ttymap.animation").fly_to({ lon = 50, lat = 10 }, {
+            ttymap.map.fly({ lon = 50, lat = 10 }, {
                 duration = 1,
                 on_done = function() log[#log + 1] = "done" end,
                 on_cancel = function()
-                    log[#log + 1] = "cancel at " .. math.floor(ttymap.map:camera().lon)
+                    log[#log + 1] = "cancel at " .. math.floor(ttymap.map.camera().lon)
                 end,
             })"#;
         let (tx, _rx) = std::sync::mpsc::channel();
@@ -933,11 +993,11 @@ mod tests {
         use ttymap_engine::map::{Driver, MapAction};
         let follower = r#"
             function start()
-                local f = ttymap.map:follow({
+                local f = ttymap.map.follow({
                     on_cancel = function() ttymap.notify("yielded") end,
                 })
-                handle = ttymap.api.frame.on_tick(function(_map, dt)
-                    local cam = ttymap.map:camera()
+                handle = ttymap.on_tick(function(_map, dt)
+                    local cam = ttymap.map.camera()
                     f:set({ lon = cam.lon + 9 * dt, lat = cam.lat })
                 end)
                 ttymap.notify("following")

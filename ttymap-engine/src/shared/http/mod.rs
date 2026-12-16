@@ -128,7 +128,7 @@ impl HttpClient {
     /// (any other value is a GET); `headers` are extra request headers
     /// (e.g. `Authorization`); a non-empty `form` is sent as an
     /// `application/x-www-form-urlencoded` body. Backs the Lua
-    /// `ttymap.http:fetch(url, opts)` surface so plugins can do auth'd /
+    /// `ttymap.http.fetch(url, opts)` surface so plugins can do auth'd /
     /// token-exchange requests (OAuth2 client-credentials, …) without
     /// any endpoint-specific Rust.
     pub fn request_bytes(

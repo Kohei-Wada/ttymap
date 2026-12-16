@@ -95,8 +95,8 @@ camera looks down at least that much), more when the nose is down; it
 does not roll with the plane, and the plane is not drawn. The 3D view
 does not draw runways yet, so the demo lands on the bare ground.
 
-The camera follows with `ttymap.map:follow` and the plane is a model from
-`ttymap.map:add_model`; `set_camera`'s `alt` and `distance` put the
+The camera follows with `ttymap.map.follow` and the plane is a model from
+`ttymap.map.add_model`; `set_camera`'s `alt` and `distance` put the
 camera at the plane's height (see
 [Camera](lua-architecture.md#camera)).
 

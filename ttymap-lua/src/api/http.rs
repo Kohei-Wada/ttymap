@@ -13,7 +13,7 @@
 //!   - `form` — `{ k = v }` sent as `x-www-form-urlencoded` (OAuth2
 //!     client-credentials token exchange, …)
 //!   - `json = true` — `try_take` returns the body decoded as JSON
-//!     (same value rules as `ttymap.json:parse`) instead of the text.
+//!     (same value rules as `ttymap.json.parse`) instead of the text.
 //!     The text is parsed on the worker thread, and the tables are
 //!     built a slice of each `try_take` call at a time, so a large
 //!     feed never stalls one frame. Malformed JSON or a `null`
@@ -39,6 +39,7 @@
 //! worker drops its result, and any already-buffered outcome becomes
 //! unreachable from `try_take`.
 
+use super::ns::Methods;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -108,7 +109,7 @@ fn parse_request_spec(opts: Option<mlua::Table>) -> mlua::Result<RequestSpec> {
     };
     super::args::check_keys(
         &opts,
-        "ttymap.http:fetch",
+        "ttymap.http.fetch",
         &["method", "headers", "form", "json"],
     )?;
     let method = opts
@@ -119,7 +120,7 @@ fn parse_request_spec(opts: Option<mlua::Table>) -> mlua::Result<RequestSpec> {
     // falling through to a GET.
     if !method.eq_ignore_ascii_case("GET") && !method.eq_ignore_ascii_case("POST") {
         return Err(mlua::Error::external(format!(
-            "ttymap.http:fetch: unsupported method {method:?} (expected \"GET\" or \"POST\")"
+            "ttymap.http.fetch: unsupported method {method:?} (expected \"GET\" or \"POST\")"
         )));
     }
     Ok(RequestSpec {
@@ -130,8 +131,8 @@ fn parse_request_spec(opts: Option<mlua::Table>) -> mlua::Result<RequestSpec> {
     })
 }
 
-impl UserData for HostHttp {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+impl HostHttp {
+    pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
         methods.add_method(
             "fetch",
             |_, this, (url, opts): (String, Option<mlua::Table>)| {
@@ -597,22 +598,27 @@ mod tests {
         format!("http://127.0.0.1:{port}/")
     }
 
-    /// `ttymap.http:fetch(url, { json = true })` polled until it
+    /// `ttymap.http.fetch(url, { json = true })` polled until it
     /// reports.
     fn fetch_json(lua: &mlua::Lua, url: &str) -> (mlua::Value, Option<String>) {
         let http = HttpClient::new("test");
         lua.globals()
             .set(
                 "http",
-                lua.create_userdata(HostHttp {
-                    http,
-                    cache_root: None,
-                })
+                crate::api::ns::Namespace::build(
+                    lua,
+                    "http",
+                    HostHttp {
+                        http,
+                        cache_root: None,
+                    },
+                    HostHttp::add_methods,
+                )
                 .unwrap(),
             )
             .unwrap();
         let job: mlua::AnyUserData = lua
-            .load("return http:fetch(..., { json = true })")
+            .load("return http.fetch(..., { json = true })")
             .call(url)
             .expect("fetch");
         let started = Instant::now();

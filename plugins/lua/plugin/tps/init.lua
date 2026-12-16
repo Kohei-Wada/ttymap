@@ -77,7 +77,7 @@ local function stop(reason, yielded)
     s.tick:remove()
     if s.model then s.model:remove() end
     if s.follower:active() then s.follower:stop() end
-    if not yielded then ttymap.map:set_camera(RELEASE) end
+    if not yielded then ttymap.map.set_camera(RELEASE) end
     ttymap.notify("Flight: " .. (reason or "off"))
 end
 
@@ -87,26 +87,26 @@ local function pose(s)
     return { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = p.pitch, roll = p.bank }
 end
 
-local function shape_for(map, plane, eye_m)
-    local eye = map:eye()
+local function shape_for(frame, plane, eye_m)
+    local eye = frame:eye()
     if not eye then return "near" end
-    local f = map:area_width() / (2 * math.tan(math.rad(eye.fov / 2)))
+    local f = frame:area_width() / (2 * math.tan(math.rad(eye.fov / 2)))
     return plane.span * f / eye_m * 2 < FAR_DOTS and "far" or "near"
 end
 
-local function place(s, map, p)
+local function place(s, frame, p)
     if s.cockpit then
         if s.model then s.model:remove(); s.model = nil end
         return
     end
-    local want = shape_for(map, s.kind, s.kind.chase[s.chase])
+    local want = shape_for(frame, s.kind, s.kind.chase[s.chase])
     if s.model and want ~= s.shape then
         s.model:remove()
         s.model = nil
     end
     if not s.model then
         s.shape = want
-        s.model = ttymap.map:add_model({
+        s.model = ttymap.map.add_model({
             segments = s.kind[want], color = "accent_alt", sea = true,
             lon = p.lon, lat = p.lat, alt = p.alt,
             heading = p.heading, pitch = p.pitch, roll = p.roll,
@@ -127,7 +127,7 @@ local function cockpit(s, p)
     local lon, lat = flight.move(p.lon, p.lat, p.heading, nose[1] + AHEAD * math.cos(math.rad(look)))
     s.cam_heading = p.heading
     s.follower:set({
-        lon = lon, lat = lat, alt = p.alt + nose[2] - AHEAD * math.sin(math.rad(look)),
+        lon = lon, lat = lat, alt = p.alt + nose[2] - AHEAD * math.sin(math.rad(look)), sea = true,
         heading = p.heading, pitch = 90 - look,
         distance = AHEAD,
         mode = "3d",
@@ -137,11 +137,11 @@ end
 -- Metres above the plane's origin for the chase camera to aim at, nearest
 -- 0 that keeps the turned plane `MARGIN` cells inside the map's top and
 -- bottom (half way between when it cannot), `dist` m from the camera.
-local function aim(map, s, p, dist)
-    local eye = map:eye()
+local function aim(frame, s, p, dist)
+    local eye = frame:eye()
     if not eye then return 0 end
-    local f = map:area_width() / math.tan(math.rad(eye.fov / 2))
-    local rows = 4 * map:area_height()
+    local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
+    local rows = 4 * frame:area_height()
     local below = rows * (1 - PIVOT_ROW) - 4 * MARGIN
     local above = rows * PIVOT_ROW - 4 * MARGIN
     local sl, cl = math.sin(math.rad(LOOK_DOWN)), math.cos(math.rad(LOOK_DOWN))
@@ -165,7 +165,7 @@ local function aim(map, s, p, dist)
     return math.max(lo, math.min(0, hi))
 end
 
-local function chase(s, map, p, dt)
+local function chase(s, frame, p, dt)
     if s.cockpit then return cockpit(s, p) end
     if not s.cam_heading then s.cam_heading = p.heading end
     local k = 1 - math.exp(-math.min(dt, 0.2) / SWING)
@@ -173,14 +173,14 @@ local function chase(s, map, p, dt)
     s.cam_heading = (s.cam_heading + d * k) % 360
     local dist = s.kind.chase[s.chase]
     s.follower:set({
-        lon = p.lon, lat = p.lat, alt = p.alt + aim(map, s, p, dist),
+        lon = p.lon, lat = p.lat, alt = p.alt + aim(frame, s, p, dist), sea = true,
         heading = s.cam_heading, pitch = 90 - LOOK_DOWN,
         distance = dist,
         mode = "3d",
     })
 end
 
-local function hud(s, map, p, ground)
+local function hud(s, frame, p, ground)
     local line
     local view = s.cockpit and "cockpit" or string.format("cam %d m", s.kind.chase[s.chase])
     if s.demo then
@@ -190,17 +190,17 @@ local function hud(s, map, p, ground)
         line = string.format("%3.0f km/h  alt %4.0f m%s  hdg %03.0f  %s",
             s.plane.speed * 3.6, p.alt, agl, p.heading, view)
     end
-    map:text_anchored("bottom-left", 1, line, "accent")
+    frame:text_anchored("bottom-left", 1, line, "accent")
 end
 
-local function tick(map, dt)
+local function tick(frame, dt)
     local s = state
     if not s then return end
-    local cam = map:camera()
+    local cam = frame:camera()
     if not s.demo and not s.plane then
         -- Wait for the 3D frame to know the ground here, a few seconds at most.
         s.wait = s.wait + dt
-        local ground = cam.mode == "3d" and map:elevation(s.lon, s.lat)
+        local ground = cam.mode == "3d" and frame:elevation(s.lon, s.lat)
         if not ground and s.wait < 3 then
             s.follower:set({ lon = s.lon, lat = s.lat, mode = "3d" })
             return
@@ -218,12 +218,12 @@ local function tick(map, dt)
     else
         if s.settle > 0 then
             -- Read where the last ground was read: a change there is finer terrain, not a slope.
-            local finer = map:elevation(s.lon, s.lat)
+            local finer = frame:elevation(s.lon, s.lat)
             if finer then s.plane.alt = s.plane.alt + finer - s.ground end
             s.settle = s.settle - dt
         end
         s.lon, s.lat = s.plane.lon, s.plane.lat
-        local ground = map:elevation(s.lon, s.lat)
+        local ground = frame:elevation(s.lon, s.lat)
         if ground then s.ground = ground end
         if flight.step(s.plane, dt, s.ground) and not s.warned then
             s.warned = true
@@ -233,9 +233,9 @@ local function tick(map, dt)
         end
     end
     local p = pose(s)
-    place(s, map, p)
-    chase(s, map, p, dt)
-    hud(s, map, p, not s.demo and s.ground or nil)
+    place(s, frame, p)
+    chase(s, frame, p, dt)
+    hud(s, frame, p, not s.demo and s.ground or nil)
 end
 
 local function bind(id, key, label, fn)
@@ -290,17 +290,17 @@ end
 -- Fly the plane named `kind`, or replay the approach with `demo`.
 local function start(kind, demo)
     if state then stop() end
-    local cam = ttymap.map:camera()
+    local cam = ttymap.map.camera()
     local s = {
         kind = PLANES[kind], demo = demo, t = 0, wait = 0, chase = 2, cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
     }
-    s.follower = ttymap.map:follow({
+    s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,
         release = RELEASE,
     })
     state = s
-    s.tick = ttymap.api.frame.on_tick(tick)
+    s.tick = ttymap.on_tick(tick)
     controls(s)
     if demo then
         ttymap.notify("Flight: Haneda 34L approach (zoom keys move the camera, f stop)")

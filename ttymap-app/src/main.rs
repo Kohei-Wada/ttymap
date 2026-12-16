@@ -184,7 +184,7 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     // installs the API, and runs the init.lua chain (which `require`s
     // every bundled plugin). The tile cache spins up next; its
     // attribution string is fed back into the Lua-side shared cell
-    // via `set_attribution` so `ttymap.tile:attribution()` returns
+    // via `set_attribution` so `ttymap.tile.attribution()` returns
     // the live value.
     let (lua_subsystem, mut config, keymap) =
         match ttymap_lua::build_subsystem(defaults, cli.startup.as_deref()) {

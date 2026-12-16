@@ -178,7 +178,7 @@ Stack presence collapses both into one fact: the component object
 **exists** while it is visible, is **dropped** the instant it
 closes. There is no second flag to forget.
 
-Plugin map paint runs through `ttymap.api.frame.on_tick(fn)` (Lua),
+Plugin map paint runs through `ttymap.on_tick(fn)` (Lua),
 which fires only while the plugin is "open" by the plugin's own
 convention (typically: a captured `w` window-handle ref that's nil
 when closed). Stack presence and map paint stay in step because the
@@ -243,7 +243,7 @@ The main thread's job is to **display** them. It should not peek
 inside `cells` or recompute anything. This lets the render thread
 stay CPU-heavy without blocking input. The main thread keeps only the
 latest frame it was handed, in an `Arc` it shares with Lua's
-`ttymap.api.frame.to_ansi()`; each frame replaces the last, and paints
+`ttymap.frame.to_ansi()`; each frame replaces the last, and paints
 are paced apart from frame arrivals.
 
 The one legitimate exception is **per-frame Lua plugin work**:

@@ -8,19 +8,18 @@
 -- Endpoint comes from `ttymap.here.endpoint` (defaults to ipapi.co;
 -- override in init.lua via `require("ttymap.here").endpoint = "..."`).
 
-local anim = require "ttymap.animation"
 local loc  = require "ttymap.location"
 
 ttymap.register_palette_command({
     label = "Jump to here (current location)",
     invoke = function()
-        loc.get(function(lat, lon)
+        loc.get(function(here)
             -- nil on error — location lib already surfaced the warn
             -- via ttymap.notify, so we just drop it here.
-            if not lat then return end
-            anim.fly_to{ lon = lon, lat = lat }
+            if not here then return end
+            ttymap.map.fly{ lon = here.lon, lat = here.lat }
             ttymap.notify(string.format(
-                "Flew to %.4f, %.4f", lat, lon
+                "Flew to %.4f, %.4f", here.lat, here.lon
             ))
         end)
     end,

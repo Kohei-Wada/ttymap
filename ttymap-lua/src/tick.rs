@@ -25,7 +25,7 @@
 //! Every callback runs on the main thread, so one slow plugin stalls
 //! input and paint for everyone. `dispatch` times each subscriber,
 //! keeps per-subscriber [`TickStat`]s (exposed to Lua as
-//! `ttymap.api.frame.tick_stats()`), and warns — at most once per
+//! `ttymap.frame.tick_stats()`), and warns — at most once per
 //! [`WARN_INTERVAL`] per subscriber — when one exceeds
 //! [`TICK_BUDGET`]. Nothing is killed or disabled: a runaway callback
 //! can't be preempted without cooperative yield points, so this is
@@ -169,7 +169,7 @@ fn callback_label(f: &mlua::Function) -> String {
 /// Lua-only registry of per-frame `tick` callbacks.
 ///
 /// Held by [`crate::LuaHandle`] (which calls [`Self::dispatch`]
-/// once per draw) and by the `ttymap.api.frame.on_tick` install
+/// once per draw) and by the `ttymap.on_tick` install
 /// site (which calls [`Self::subscribe`]). The Lua-facing handle returned to plugins
 /// targets [`Self::remove`].
 #[derive(Default)]

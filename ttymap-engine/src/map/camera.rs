@@ -17,9 +17,25 @@ use crate::geo;
 pub struct View3d {
     pub heading: f64,
     pub pitch: f64,
-    /// Metres above the sea of the point the camera circles; `None`
-    /// circles the ground at the map center.
-    pub alt: Option<f64>,
+    /// How high the point the camera circles stands; `None` circles
+    /// the ground at the map center.
+    pub alt: Option<Alt>,
+}
+
+/// A height of the point the 3D camera circles.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Alt {
+    /// Metres above the ground under the map center, or above the sea
+    /// with `sea`.
+    pub m: f64,
+    pub sea: bool,
+}
+
+impl Alt {
+    /// Metres above the sea, over ground that stands `ground` m high.
+    pub fn above_sea(self, ground: f64) -> f64 {
+        if self.sea { self.m } else { ground + self.m }
+    }
 }
 
 impl View3d {
