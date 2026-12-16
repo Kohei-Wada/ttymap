@@ -1,7 +1,8 @@
 -- find — `/` finds a place among the names the map shows, as Vim's `/`
 -- searches the text on screen: no network, flat or 3D. The candidates
 -- are the frame's `map:labels()`, read each frame while the palette is
--- open, filtered as you type; the selected name is shown reversed on
+-- open, filtered as you type by name only, each in its map color beside
+-- what it is; the selected name is shown reversed on
 -- the map, as Vim shows a match, and Enter flies there. The world
 -- search is `plugin.search`.
 
@@ -10,7 +11,7 @@ local geo = require("ttymap.geo")
 local WORLD_ID = "search"
 
 local state = {
-    labels = {},     -- the frame's names: { text, lon, lat, col, row }
+    labels = {},     -- the frame's names: { text, lon, lat, col, row, kind, color }
     center = nil,    -- the frame's camera, for the hints
     query = "",
     found = {},      -- the names that match, best first
@@ -94,7 +95,9 @@ local function open()
 
         items = function()
             local out = {}
-            for i, l in ipairs(state.found) do out[i] = { label = l.text, hint = hint(l) } end
+            for i, l in ipairs(state.found) do
+                out[i] = { label = l.text, hint = hint(l), color = l.color, kind = l.kind }
+            end
             if #out == 0 and state.query ~= "" then
                 local key = world_key()
                 out[1] = {

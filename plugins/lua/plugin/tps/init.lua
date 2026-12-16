@@ -7,7 +7,9 @@
 -- approach demo" replays an approach into Haneda RWY 34L instead. While
 -- one runs, the map's own keys fly the plane (see `controls`) and `f`
 -- stops it. Keys the flight does not take, such as `0`, `n` or `3`, move
--- the map, which hands the camera back and stops the flight.
+-- the map, which hands the camera back and stops the flight. The wheel
+-- moves the camera as the zoom keys do, and a drag or the map's turn and
+-- pitch keys look around the plane.
 
 local flight = require("plugin.tps.flight")
 local models = require("plugin.tps.models")
@@ -26,6 +28,18 @@ local FAR_DOTS = 14
 
 -- Cells the chase camera keeps between the plane and the map's edges.
 local MARGIN = 3
+-- Seconds without a wheel notch that end a swipe; a swipe steps the camera once.
+local WHEEL_GAP = 0.25
+-- Seconds after the last drag before the look swings back behind the plane.
+local LOOK_HOLD = 2
+-- The map's turn and pitch keys swing the look round the plane and up or
+-- down: `rate` degrees a second while held, LOOK_STEP degrees a press,
+-- over the first LOOK_TAP seconds of a hold or eased over LOOK_EASE where
+-- no releases come.
+local LOOK_STEP, LOOK_TAP, LOOK_EASE = 5, 0.2, 0.1
+local LOOK = { turn = { rate = 90 }, tilt = { rate = 50 } }
+-- The map's pitch range: the chase camera looks 12 to 80 degrees down.
+local function clamp_tilt(t) return math.max(LOOK_DOWN - 80, math.min(LOOK_DOWN - 12, t)) end
 
 local function corners(segments)
     local pts = {}
@@ -122,13 +136,15 @@ local AHEAD = 200
 local function cockpit(s, frame, p)
     local eye = frame:eye()
     if not eye then return end
-    local look = math.max(eye.min_look_down, eye.min_look_down - p.pitch)
+    local look = math.max(eye.min_look_down, eye.min_look_down - p.pitch - s.tilt)
+    local heading = p.heading + s.turn
     local nose = s.kind.nose
-    local lon, lat = flight.move(p.lon, p.lat, p.heading, nose[1] + AHEAD * math.cos(math.rad(look)))
+    local lon, lat = flight.move(p.lon, p.lat, p.heading, nose[1])
+    lon, lat = flight.move(lon, lat, heading, AHEAD * math.cos(math.rad(look)))
     s.cam_heading = p.heading
     s.follower:set({
         lon = lon, lat = lat, alt = p.alt + nose[2] - AHEAD * math.sin(math.rad(look)), sea = true,
-        heading = p.heading, pitch = 90 - look,
+        heading = heading, pitch = 90 - look,
         distance = AHEAD,
         mode = "3d",
     })
@@ -137,17 +153,17 @@ end
 -- Metres above the plane's origin for the chase camera to aim at, nearest
 -- 0 that keeps the turned plane `MARGIN` cells inside the map's top and
 -- bottom (half way between when it cannot), `dist` m from the camera.
-local function aim(frame, s, p, dist)
+local function aim(frame, s, p, dist, heading, look_down)
     local eye = frame:eye()
     if not eye then return 0 end
     local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
     local rows = 4 * frame:area_height()
     local below = rows * (1 - eye.row) - 4 * MARGIN
     local above = rows * eye.row - 4 * MARGIN
-    local sl, cl = math.sin(math.rad(LOOK_DOWN)), math.cos(math.rad(LOOK_DOWN))
+    local sl, cl = math.sin(math.rad(look_down)), math.cos(math.rad(look_down))
     local sr, cr = math.sin(math.rad(p.roll)), math.cos(math.rad(p.roll))
     local sp, cp = math.sin(math.rad(p.pitch)), math.cos(math.rad(p.pitch))
-    local d = math.rad(p.heading - s.cam_heading)
+    local d = math.rad(p.heading - heading)
     local sd, cd = math.sin(d), math.cos(d)
     local lo, hi = -math.huge, math.huge
     for _, c in ipairs(s.kind.corners) do
@@ -172,9 +188,11 @@ local function chase(s, frame, p, dt)
     local d = (p.heading - s.cam_heading + 180) % 360 - 180
     s.cam_heading = (s.cam_heading + d * k) % 360
     local dist = s.kind.chase[s.chase]
+    local heading = (s.cam_heading + s.turn) % 360
+    local look_down = LOOK_DOWN - s.tilt
     s.follower:set({
-        lon = p.lon, lat = p.lat, alt = p.alt + aim(frame, s, p, dist), sea = true,
-        heading = s.cam_heading, pitch = 90 - LOOK_DOWN,
+        lon = p.lon, lat = p.lat, alt = p.alt + aim(frame, s, p, dist, heading, look_down), sea = true,
+        heading = heading, pitch = 90 - look_down,
         distance = dist,
         mode = "3d",
     })
@@ -191,6 +209,57 @@ local function hud(s, frame, p, ground)
             s.plane.speed * 3.6, p.alt, agl, p.heading, view)
     end
     frame:text_anchored("bottom-left", 1, line, "accent")
+end
+
+-- A look key of `axis` and `sign` (+1 right, up) went down where releases come.
+local function look_down(l, sign)
+    if l.down[sign] then return end
+    l.down[sign] = true
+    l.sign, l.age = sign, 0
+end
+
+-- The other key takes over if it is down; a tap finishes its step.
+local function look_up(l, sign)
+    if not l.down[sign] then return end
+    l.down[sign] = nil
+    if l.down[-sign] then l.sign, l.age = -sign, LOOK_TAP end
+end
+
+-- Degrees `l` moves the look in `dt` seconds.
+local function looked(l, rate, dt)
+    local by = 0
+    if l.sign ~= 0 then
+        local before = l.age
+        l.age = l.age + dt
+        local slow = math.max(0, math.min(l.age, LOOK_TAP) - before)
+        local fast = next(l.down) and math.max(0, l.age - math.max(before, LOOK_TAP)) or 0
+        by = l.sign * (slow * LOOK_STEP / LOOK_TAP + fast * rate)
+        if l.age >= LOOK_TAP and not next(l.down) then l.sign = 0 end
+    end
+    if l.queued ~= 0 then
+        local q = l.queued * (1 - math.exp(-math.min(dt, 0.2) / LOOK_EASE))
+        if math.abs(l.queued - q) < 0.05 then q = l.queued end
+        l.queued = l.queued - q
+        by = by + q
+    end
+    return by
+end
+
+local function look(s, dt)
+    local looking = false
+    for axis, spec in pairs(LOOK) do
+        local l = s.look[axis]
+        local by = looked(l, spec.rate, dt)
+        if by ~= 0 or next(l.down) then
+            looking = true
+            if axis == "turn" then
+                s.turn = (s.turn + by + 180) % 360 - 180
+            else
+                s.tilt = clamp_tilt(s.tilt + by)
+            end
+        end
+    end
+    if looking then s.dragged = s.clock end
 end
 
 local function tick(frame, dt)
@@ -231,6 +300,12 @@ local function tick(frame, dt)
         elseif s.plane.alt > s.ground + 3 * flight.CLEARANCE then
             s.warned = false
         end
+    end
+    s.clock = s.clock + dt
+    look(s, dt)
+    if s.clock - s.dragged > LOOK_HOLD then
+        local k = math.exp(-math.min(dt, 0.2) / SWING)
+        s.turn, s.tilt = s.turn * k, s.tilt * k
     end
     local p = pose(s)
     place(s, frame, p)
@@ -286,16 +361,42 @@ local function controls(s)
     local function steer(id, label, actions, what, sign)
         take(id, label, actions, press(what, sign), let_go(what, sign))
     end
+    local function look_key(id, label, actions, axis, sign)
+        local l = s.look[axis]
+        take(id, label, actions, function()
+            if ttymap.keymap.releases() then
+                look_down(l, sign)
+            else
+                l.queued = l.queued + sign * LOOK_STEP
+            end
+        end, function() look_up(l, sign) end)
+    end
+    look_key("tps_look_left", "Flight: look left", { "rotate_left" }, "turn", -1)
+    look_key("tps_look_right", "Flight: look right", { "rotate_right" }, "turn", 1)
+    look_key("tps_look_up", "Flight: look up", { "pitch_up" }, "tilt", 1)
+    look_key("tps_look_down", "Flight: look down", { "pitch_down" }, "tilt", -1)
     if not s.demo then
-        steer("tps_left", "Flight: turn left", { "pan_left", "rotate_left" }, "turn", -1)
-        steer("tps_right", "Flight: turn right", { "pan_right", "rotate_right" }, "turn", 1)
-        steer("tps_climb", "Flight: nose up", { "pitch_up" }, "climb", 1)
-        steer("tps_descend", "Flight: nose down", { "pitch_down" }, "climb", -1)
+        steer("tps_left", "Flight: turn left", { "pan_left" }, "turn", -1)
+        steer("tps_right", "Flight: turn right", { "pan_right" }, "turn", 1)
+        bind("tps_climb", { "K" }, "Flight: nose up", press("climb", 1), let_go("climb", 1))
+        bind("tps_descend", { "J" }, "Flight: nose down", press("climb", -1), let_go("climb", -1))
         take("tps_faster", "Flight: speed up", { "pan_up" }, press("throttle", 1))
         take("tps_slower", "Flight: slow down", { "pan_down" }, press("throttle", -1))
     end
     take("tps_closer", "Flight: camera closer, then cockpit", { "zoom_in" }, function() step_camera(s, -1) end)
     take("tps_farther", "Flight: camera farther", { "zoom_out" }, function() step_camera(s, 1) end)
+end
+
+-- The wheel steps the camera ladder once a swipe; a drag looks around.
+local function mouse(s, m)
+    if m.wheel then
+        if s.clock - s.wheeled > WHEEL_GAP then step_camera(s, -m.wheel) end
+        s.wheeled = s.clock
+        return
+    end
+    s.dragged = s.clock
+    s.turn = (s.turn + m.turn + 180) % 360 - 180
+    s.tilt = clamp_tilt(s.tilt + m.tilt)
 end
 
 -- Fly the plane named `kind`, or replay the approach with `demo`.
@@ -305,18 +406,22 @@ local function start(kind, demo)
     local s = {
         kind = PLANES[kind], demo = demo, t = 0, wait = 0, chase = 2, cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
+        clock = 0, turn = 0, tilt = 0, dragged = -math.huge, wheeled = -math.huge,
+        look = {},
     }
     s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,
+        on_mouse = function(m) mouse(s, m) end,
         release = RELEASE,
     })
+    for axis in pairs(LOOK) do s.look[axis] = { sign = 0, age = 0, down = {}, queued = 0 } end
     state = s
     s.tick = ttymap.on_tick(tick)
     controls(s)
     if demo then
-        ttymap.notify("Flight: Haneda 34L approach (zoom keys move the camera, f stop)")
+        ttymap.notify("Flight: Haneda 34L approach (zoom keys move the camera, < > ( ) look, f stop)")
     else
-        ttymap.notify("Flight: the map's keys fly the plane (? lists them), f stop")
+        ttymap.notify("Flight: the map's keys fly and look around, K J nose (? lists them), f stop")
     end
 end
 

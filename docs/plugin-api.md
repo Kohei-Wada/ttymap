@@ -350,11 +350,21 @@ the far terrain (see
 The names the map wrote into the frame, flat or 3D:
 
 ```lua
-for _, l in ipairs(frame:labels()) do  -- { text, lon, lat, col, row }
+for _, l in ipairs(frame:labels()) do  -- { text, lon, lat, col, row, kind, color }
     -- l.text in ttymap.opt.render.language, l.lon / l.lat the place it names,
     -- l.col / l.row the absolute cell its first character is in
 end
 ```
+
+`kind` says what the name is, in a word, as the tiles tell it: a
+place's class (`"country"`, `"city"`, `"town"`, `"village"`,
+`"hamlet"`, `"suburb"`, `"quarter"`, `"neighbourhood"`, `"island"`),
+a body of water's (`"lake"`, `"sea"`, …, else `"water"`),
+`"station"`, `"airport"`, a shop's or other point's class with `_`
+as a space (`"fast food"`, `"park"`), `"road"`, `"railway"` or
+`"address"`. `color` is the color it is drawn in, your
+[`ttymap.opt.colors`](configuration.md#colors) included: an xterm-256
+index, or `"#rrggbb"` for a 24-bit one. A palette row takes both.
 
 In the order the engine placed them. Names it left out because they
 would overlap another are not in the list; names a window covers are.
@@ -482,7 +492,17 @@ user. `follow{ release = { ... } }`, a `set_camera` table, is where the
 camera goes when something else ends the follower, before that move: a
 move with its own zoom keeps it, `n` or `3` end at the release's (`tps`
 comes back to zoom 16 this way). `follower:stop()` lets go without `on_cancel`; `follower:active()`
-is false after either. Smoothing is the plugin's: it knows how its
+is false after either.
+
+`follow{ on_mouse = fn }` takes the mouse while the follower holds the
+camera: a drag (either button) and the wheel go to `fn` instead of moving
+the map, so they do not end it. `fn` gets `{ wheel = 1 }` (toward the map)
+or `{ wheel = -1 }` for each notch, and `{ turn =, tilt = }` for each step
+of a drag, in degrees as a right drag turns the 3D map: add `turn` to the
+heading and `tilt` to the pitch to follow the hand. A trackpad sends many
+notches in one swipe. Moving and clicking still only move the cursor
+(`frame:cursor()`). Without `on_mouse` a drag or the wheel ends the
+follower as above. Smoothing is the plugin's: it knows how its
 target moves (`tps` swings its heading toward the plane's a little
 each tick).
 
@@ -597,7 +617,14 @@ tick as the camera shows in the same frame.
   user is on changes, with its index, or nil once no row is left (to
   mark the candidate on the map, say); `submit_mode` controls when `filter`
   fires — `"on_each_key"` (default), `{ kind = "debounced", ms = N }`,
-  or `"on_enter"` (filter only on Enter+empty).
+  or `"on_enter"` (filter only on Enter+empty). `items()` returns the
+  rows, `{ label, hint, color, kind }` each: `hint` is shown in brackets
+  on the right; `color` colors the label, a name map drawing takes, an
+  xterm-256 index or `"#rrggbb"` (what `frame:labels()` gives), made
+  lighter or darker in its own hue where it is too close to the
+  palette's background (WCAG 4.5:1) or, a gray, to the grey `kind`;
+  `kind`, a short word for what the row is, is shown in grey beside the
+  label when the row has room for it after the label and the hint.
 
 A window's `handle_key(key)` gets `key.name`, the key in the notation of
 `ttymap.keymap.set` (`"j"`, `"C-n"`, `"Down"`, `"F5"`; nil for other keys

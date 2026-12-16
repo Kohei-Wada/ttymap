@@ -53,7 +53,7 @@ use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::camera::engine_pitch;
 use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
 use ttymap_engine::map::render::overlay::UserMark;
-use ttymap_engine::map::{Alt, CameraChange, Ended, FlyTo, MapAction, View3d};
+use ttymap_engine::map::{Alt, CameraChange, Ended, FlyTo, FollowMouse, MapAction, View3d};
 use ttymap_engine::theme::{Color, Indexed};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
@@ -244,6 +244,7 @@ static NEXT_DRIVER: AtomicU64 = AtomicU64::new(1);
 struct Entry {
     on_done: Option<RegistryKey>,
     on_cancel: Option<RegistryKey>,
+    on_mouse: Option<RegistryKey>,
     /// False once the flight or follower ended.
     live: Option<Rc<Cell<bool>>>,
     charge: Option<Charge>,
@@ -264,6 +265,50 @@ impl Drivers {
         let id = NEXT_DRIVER.fetch_add(1, Ordering::Relaxed);
         self.entries.borrow_mut().insert(id, entry);
         id
+    }
+
+    /// Hand `mouse` to the follower `id` if it takes the mouse. Returns
+    /// whether it did.
+    pub fn mouse(&self, id: u64, mouse: FollowMouse) -> bool {
+        let lua = self
+            .lua
+            .borrow()
+            .as_ref()
+            .and_then(mlua::WeakLua::try_upgrade);
+        let Some(lua) = lua else { return false };
+        let (f, charge) = {
+            let entries = self.entries.borrow();
+            let Some(entry) = entries.get(&id) else {
+                return false;
+            };
+            let Some(f) = entry
+                .on_mouse
+                .as_ref()
+                .and_then(|key| lua.registry_value::<Function>(key).ok())
+            else {
+                return false;
+            };
+            (f, entry.charge.clone())
+        };
+        let run = || {
+            let t = lua.create_table()?;
+            match mouse {
+                FollowMouse::Wheel(n) => t.set("wheel", n)?,
+                FollowMouse::Drag { turn, tilt } => {
+                    t.set("turn", turn)?;
+                    t.set("tilt", tilt)?;
+                }
+            }
+            f.call::<()>(t)
+        };
+        let result = match &charge {
+            Some(charge) => charge.run(run),
+            None => run(),
+        };
+        if let Err(e) = result {
+            crate::fault::report(&lua, &f, "follower mouse", &e);
+        }
+        true
     }
 
     /// Mark the flights and followers in `ended` ended and run their
@@ -432,6 +477,7 @@ impl HostMap {
                 let entry = Entry {
                     on_done: callback(lua, opts.as_ref(), "on_done")?,
                     on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
+                    on_mouse: None,
                     live: None,
                     charge: Some(this.plugins.charge(lua, Part::Camera)),
                 };
@@ -457,7 +503,11 @@ impl HostMap {
         // the camera; then the camera takes `release` (a `set_camera`
         // table) before that move, `on_cancel` runs and `:set` does nothing.
         methods.add_method("follow", |lua, this, opts: Option<Table>| {
-            check_opts(opts.as_ref(), "follow", &["on_cancel", "release"])?;
+            check_opts(
+                opts.as_ref(),
+                "follow",
+                &["on_cancel", "on_mouse", "release"],
+            )?;
             let release = opts
                 .as_ref()
                 .map(|o| o.get::<Option<Table>>("release"))
@@ -467,6 +517,7 @@ impl HostMap {
                 .transpose()?;
             let entry = Entry {
                 on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
+                on_mouse: callback(lua, opts.as_ref(), "on_mouse")?,
                 charge: Some(this.plugins.charge(lua, Part::Camera)),
                 ..Entry::default()
             };
@@ -712,7 +763,7 @@ fn object_color(
         mlua::Value::Integer(n) => Ok(ObjectColor::Index((*n).clamp(0, 255) as u8)),
         mlua::Value::String(s) => {
             let name = s.to_str()?;
-            if crate::map_api::named_color(dark, &name).is_some() {
+            if dark.named_color(&name).is_some() {
                 Ok(ObjectColor::Name(name.as_ref().into()))
             } else {
                 Err(crate::bridge::card_parse::unknown_color(what, &name))
@@ -972,21 +1023,29 @@ where
         scope
             .create_function(|_, _: mlua::Table| Ok(cell.borrow().credits().map(str::to_string)))?,
     )?;
-    // `map:labels() -> { {text, lon, lat, col, row}, ... }` — the place
-    // and station names the frame shows, in 2D and 3D, at absolute cells.
+    // `map:labels() -> { {text, lon, lat, col, row, kind, color}, ... }` —
+    // the names the frame shows, in 2D and 3D, at absolute cells.
     table.set(
         "labels",
         scope.create_function(|lua, _: mlua::Table| {
             let p = cell.borrow();
-            let out = lua.create_table()?;
-            for (l, col, row) in p.labels() {
-                let t = lua.create_table()?;
-                t.set("text", l.text.as_str())?;
-                t.set("lon", l.ll.lon)?;
-                t.set("lat", l.ll.lat)?;
-                t.set("col", col)?;
-                t.set("row", row)?;
-                out.push(t)?;
+            let labels = p.labels();
+            let out = lua.create_table_with_capacity(labels.size_hint().0, 0)?;
+            for (i, (l, col, row)) in labels.enumerate() {
+                let t = lua.create_table_with_capacity(0, 7)?;
+                t.raw_set("text", l.text.as_str())?;
+                t.raw_set("lon", l.ll.lon)?;
+                t.raw_set("lat", l.ll.lat)?;
+                t.raw_set("col", col)?;
+                t.raw_set("row", row)?;
+                t.raw_set("kind", l.kind.as_str())?;
+                match l.color {
+                    Indexed(i) => t.raw_set("color", i)?,
+                    Color::Rgb([r, g, b]) => {
+                        t.raw_set("color", format!("#{r:02x}{g:02x}{b:02x}"))?
+                    }
+                }
+                out.raw_set(i + 1, t)?;
             }
             Ok(out)
         })?,
