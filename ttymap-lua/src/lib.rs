@@ -2,8 +2,8 @@
 //!
 //! Owns the shared [`mlua::Lua`] state. The bridge surface (Component
 //! adapter, MapApi, widget descriptors, etc.) lives in the submodules
-//! below — see `docs/lua-architecture.md` for the full per-namespace
-//! tour.
+//! below — see `docs/lua-architecture.md` for how it works and
+//! `docs/plugin-api.md` for what a plugin can call.
 //!
 //! Defaults that are deliberate and not provisional:
 //! - **Lua 5.4** via the `vendored` mlua feature: portable, no
@@ -276,6 +276,9 @@ mod bookmark_tests;
 
 #[cfg(test)]
 mod caption_tests;
+
+#[cfg(test)]
+mod meta_tests;
 
 #[cfg(test)]
 mod chrome_tests;

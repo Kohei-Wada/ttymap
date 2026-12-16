@@ -19,8 +19,6 @@
 local place_search = require("ttymap.place_search")
 local geo = require("ttymap.geo")
 
-local DIRS = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
-
 local function merc(lat)
     return math.log(math.tan(math.pi / 4 + math.rad(math.max(-85, math.min(85, lat))) / 2))
 end
@@ -29,8 +27,8 @@ end
 -- shows them.
 local function hint(from, c)
     local d = geo.distance(from, c)
-    local dx = math.rad((c.lon - from.lon + 180) % 360 - 180)
-    local dir = DIRS[math.floor((math.deg(math.atan(dx, merc(c.lat) - merc(from.lat))) + 22.5) % 360 / 45) + 1]
+    local dx = math.rad(geo.wrap_lon(c.lon - from.lon))
+    local dir = geo.compass(math.deg(math.atan(dx, merc(c.lat) - merc(from.lat))))
     if d < 1000 then return string.format("%d m %s", math.floor(d / 10 + 0.5) * 10, dir) end
     if d < 100000 then return string.format("%.1f km %s", d / 1000, dir) end
     return string.format("%d km %s", math.floor(d / 1000 + 0.5), dir)
@@ -112,7 +110,7 @@ local MAX_ZOOM = { natural = 10 }
 -- or within half a screen of its edges.
 local function beside(c, cam, cols, rows)
     local dots = 256 * 2 ^ cam.zoom
-    local dx = ((c.lon - cam.lon + 180) % 360 - 180) / 360 * dots / 2
+    local dx = geo.wrap_lon(c.lon - cam.lon) / 360 * dots / 2
     local dy = (merc_y(c.lat) - merc_y(cam.lat)) * dots / 4
     return math.abs(dx) <= cols and math.abs(dy) <= rows
 end

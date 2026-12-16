@@ -5,17 +5,20 @@
 -- time, so this plugin is a pure Lua file with no Rust glue. If the
 -- provider returns nil/empty (custom backends without OSM data),
 -- nothing is painted. Data the frame draws besides the tiles (the 3D
--- terrain) adds its credit from `map:credits()`.
+-- terrain) adds its credit from `frame:credits()`, and plugins add theirs
+-- through `ttymap.attribution`.
+
+local added = require("ttymap.attribution")
 
 ttymap.on_tick(function(frame)
     if not frame:show_ui() then return end
 
-    local text = ttymap.tile.attribution()
-    local credits = frame:credits()
-    if credits then
-        text = text and #text > 0 and (text .. " · " .. credits) or credits
+    local parts = {}
+    for _, credit in ipairs({ ttymap.tile.attribution() or "", frame:credits() or "", table.unpack(added.list()) }) do
+        if credit ~= "" then parts[#parts + 1] = credit end
     end
-    if text and #text > 0 then
+    local text = table.concat(parts, " · ")
+    if #text > 0 then
         frame:text_anchored("bottom-left", 0, text, "muted")
     end
 end)

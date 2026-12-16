@@ -37,25 +37,44 @@ impl KeyBinding {
     /// The notation [`parse_key_binding`] reads (`"h"`, `"Left"`,
     /// `"C-d"`), for the help, the palette and `ttymap.keymap.list()`.
     pub fn display(&self) -> String {
-        let key = match self.code {
-            KeyCode::Char(c) => c.to_string(),
-            KeyCode::Left => "Left".to_string(),
-            KeyCode::Right => "Right".to_string(),
-            KeyCode::Up => "Up".to_string(),
-            KeyCode::Down => "Down".to_string(),
-            KeyCode::Enter => "Enter".to_string(),
-            KeyCode::Esc => "Esc".to_string(),
-            KeyCode::Tab => "Tab".to_string(),
-            KeyCode::Backspace => "Backspace".to_string(),
-            _ => "?".to_string(),
-        };
-
+        let key = key_name(self.code).unwrap_or_else(|| "?".to_string());
         if self.modifiers.contains(KeyModifiers::CONTROL) {
             format!("C-{}", key)
         } else {
             key
         }
     }
+
+    /// The notation for a key event, as a window's `handle_key` gets it
+    /// in `key.name`; `None` for a key the notation has no name for, or
+    /// with Alt held.
+    pub fn name_of(code: KeyCode, modifiers: KeyModifiers) -> Option<String> {
+        if modifiers.contains(KeyModifiers::ALT) {
+            return None;
+        }
+        let key = key_name(code)?;
+        Some(if modifiers.contains(KeyModifiers::CONTROL) {
+            format!("C-{key}")
+        } else {
+            key
+        })
+    }
+}
+
+fn key_name(code: KeyCode) -> Option<String> {
+    Some(match code {
+        KeyCode::Char(c) => c.to_string(),
+        KeyCode::Left => "Left".to_string(),
+        KeyCode::Right => "Right".to_string(),
+        KeyCode::Up => "Up".to_string(),
+        KeyCode::Down => "Down".to_string(),
+        KeyCode::Enter => "Enter".to_string(),
+        KeyCode::Esc => "Esc".to_string(),
+        KeyCode::Tab => "Tab".to_string(),
+        KeyCode::Backspace => "Backspace".to_string(),
+        KeyCode::F(n @ 1..=12) => format!("F{n}"),
+        _ => return None,
+    })
 }
 
 pub struct KeyMap {
@@ -178,7 +197,11 @@ fn parse_key_code(s: &str) -> Option<KeyCode> {
         "Tab" => Some(KeyCode::Tab),
         "Backspace" => Some(KeyCode::Backspace),
         s if s.len() == 1 => Some(KeyCode::Char(s.chars().next().unwrap())),
-        _ => None,
+        s => s
+            .strip_prefix('F')
+            .and_then(|n| n.parse().ok())
+            .filter(|n| (1..=12).contains(n))
+            .map(KeyCode::F),
     }
 }
 
@@ -229,6 +252,9 @@ mod tests {
         );
         assert_eq!(parse_key_binding("Enter").unwrap().code, KeyCode::Enter);
         assert_eq!(parse_key_binding("Esc").unwrap().code, KeyCode::Esc);
+        assert_eq!(parse_key_binding("F12").unwrap().code, KeyCode::F(12));
+        assert_eq!(parse_key_binding("C-F1").unwrap().display(), "C-F1");
+        assert!(parse_key_binding("F13").is_none() && parse_key_binding("F0").is_none());
         assert_eq!(parse_key_binding("Tab").unwrap().code, KeyCode::Tab);
     }
 

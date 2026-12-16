@@ -26,8 +26,6 @@ local FAR_DOTS = 14
 
 -- Cells the chase camera keeps between the plane and the map's edges.
 local MARGIN = 3
--- The 3D camera puts the point it circles this far down the map.
-local PIVOT_ROW = 0.75
 
 local function corners(segments)
     local pts = {}
@@ -116,13 +114,15 @@ local function place(s, frame, p)
     end
 end
 
--- The 3D camera looks at a point it circles, at least 12° down. In the
--- cockpit that point lies `AHEAD` m along the heading, low enough that
--- the eye stands at the nose.
-local AHEAD, MIN_LOOK_DOWN = 200, 12
+-- The 3D camera looks down at a point it circles. In the cockpit that
+-- point lies `AHEAD` m along the heading, low enough that the eye stands
+-- at the nose.
+local AHEAD = 200
 
-local function cockpit(s, p)
-    local look = math.max(MIN_LOOK_DOWN, MIN_LOOK_DOWN - p.pitch)
+local function cockpit(s, frame, p)
+    local eye = frame:eye()
+    if not eye then return end
+    local look = math.max(eye.min_look_down, eye.min_look_down - p.pitch)
     local nose = s.kind.nose
     local lon, lat = flight.move(p.lon, p.lat, p.heading, nose[1] + AHEAD * math.cos(math.rad(look)))
     s.cam_heading = p.heading
@@ -142,8 +142,8 @@ local function aim(frame, s, p, dist)
     if not eye then return 0 end
     local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
     local rows = 4 * frame:area_height()
-    local below = rows * (1 - PIVOT_ROW) - 4 * MARGIN
-    local above = rows * PIVOT_ROW - 4 * MARGIN
+    local below = rows * (1 - eye.row) - 4 * MARGIN
+    local above = rows * eye.row - 4 * MARGIN
     local sl, cl = math.sin(math.rad(LOOK_DOWN)), math.cos(math.rad(LOOK_DOWN))
     local sr, cr = math.sin(math.rad(p.roll)), math.cos(math.rad(p.roll))
     local sp, cp = math.sin(math.rad(p.pitch)), math.cos(math.rad(p.pitch))
@@ -166,7 +166,7 @@ local function aim(frame, s, p, dist)
 end
 
 local function chase(s, frame, p, dt)
-    if s.cockpit then return cockpit(s, p) end
+    if s.cockpit then return cockpit(s, frame, p) end
     if not s.cam_heading then s.cam_heading = p.heading end
     local k = 1 - math.exp(-math.min(dt, 0.2) / SWING)
     local d = (p.heading - s.cam_heading + 180) % 360 - 180

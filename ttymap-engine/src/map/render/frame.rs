@@ -57,6 +57,9 @@ pub struct MapFrame {
     /// How many tiles (map and elevation) the frame was drawn without
     /// because they had not loaded yet.
     pub missing: u32,
+    /// Milliseconds the engine took to draw it.
+    #[serde(default)]
+    pub render_ms: f32,
 }
 
 impl MapFrame {
@@ -75,6 +78,7 @@ impl MapFrame {
             credits: None,
             labels: Vec::new(),
             missing: 0,
+            render_ms: 0.0,
         }
     }
 

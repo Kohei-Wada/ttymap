@@ -5,6 +5,8 @@
 -- Source: https://nominatim.openstreetmap.org — a free public endpoint
 -- that asks callers to stay under 1 request a second.
 
+local geo = require("ttymap.geo")
+
 local M = {}
 
 local BASE_URL = "https://nominatim.openstreetmap.org"
@@ -53,7 +55,7 @@ function M.viewbox(view)
     end
     local span = math.max(MIN_SPAN, 360 / 2 ^ view.zoom)
     if span >= WORLD_SPAN then return nil end
-    local lon = (view.lon + 180) % 360 - 180
+    local lon = geo.wrap_lon(view.lon)
     local lon1, lon2 = span_within(lon, span / 2, -180, 180)
     local lat1, lat2 = span_within(view.lat, span / 2, -90, 90)
     return lon1, lat1, lon2, lat2

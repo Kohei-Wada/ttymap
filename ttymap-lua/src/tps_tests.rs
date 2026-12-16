@@ -411,6 +411,8 @@ fn zooming_steps_the_chase_camera_and_in_past_the_nearest_enters_the_cockpit() {
         for _ = 1, 4 do press("a") end
         tick()
         assert(cam.distance == 60 and cam.pitch == 75)
+        view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
+        view.area_height = function() return 50 end
         press("+"); tick()
         assert(cam.pitch == 78, "cockpit looks 12 degrees down")
         press("+"); tick()
@@ -518,7 +520,7 @@ fn the_fighter_camera_goes_no_farther_than_500_m() {
 fn the_chase_camera_aims_lower_to_keep_a_banked_plane_on_screen() {
     run_plugin(
         r#"
-        view.eye = function() return { fov = 45 } end
+        view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
         commands["Toggle fighter flight"]()
         for _ = 1, 20 do tick() end

@@ -57,6 +57,7 @@ use ttymap_engine::map::{Alt, CameraChange, Ended, FlyTo, MapAction, View3d};
 use ttymap_engine::theme::{Color, Indexed};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
+use unicode_width::UnicodeWidthStr;
 
 // ── ttymap.map (persistent userdata) ────────────────────────────────
 
@@ -243,7 +244,7 @@ static NEXT_DRIVER: AtomicU64 = AtomicU64::new(1);
 struct Entry {
     on_done: Option<RegistryKey>,
     on_cancel: Option<RegistryKey>,
-    /// A follower's: false once it ended.
+    /// False once the flight or follower ended.
     live: Option<Rc<Cell<bool>>>,
     charge: Option<Charge>,
 }
@@ -307,13 +308,54 @@ fn callback(lua: &Lua, opts: Option<&Table>, name: &str) -> mlua::Result<Option<
         .transpose()
 }
 
-/// A `ttymap.map.follow()` handle.
-struct Follower {
+/// A flight or follower Lua started, as its handle sees it.
+struct Driver {
     id: u64,
     live: Rc<Cell<bool>>,
     ops: OpsBuffer,
     drivers: Rc<Drivers>,
 }
+
+impl Driver {
+    fn start(lua: &Lua, this: &HostMap, mut entry: Entry) -> Self {
+        let live = Rc::new(Cell::new(true));
+        entry.live = Some(live.clone());
+        Self {
+            id: this.drivers.add(lua, entry),
+            live,
+            ops: this.ops.clone(),
+            drivers: this.drivers.clone(),
+        }
+    }
+
+    /// Hand the camera back; `on_cancel` doesn't run.
+    fn stop(&self) {
+        if self.live.replace(false) {
+            self.drivers.entries.borrow_mut().remove(&self.id);
+            self.ops
+                .borrow_mut()
+                .push(Op::Command(UserCommand::Map(MapAction::Release(self.id))));
+        }
+    }
+}
+
+/// A `ttymap.map.fly()` handle.
+struct Flight(Driver);
+
+impl UserData for Flight {
+    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+        // `flight:stop()` — stop where the camera is; `on_cancel` doesn't run.
+        methods.add_method("stop", |_, this, ()| {
+            this.0.stop();
+            Ok(())
+        });
+        // `flight:active()` — false once it arrived, was stopped or cancelled.
+        methods.add_method("active", |_, this, ()| Ok(this.0.live.get()));
+    }
+}
+
+/// A `ttymap.map.follow()` handle.
+struct Follower(Driver);
 
 impl UserData for Follower {
     fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
@@ -321,6 +363,7 @@ impl UserData for Follower {
         // set the camera at once, as `set_camera` does, and hold the
         // axes given. Does nothing once the follower ended.
         methods.add_method("set", |_, this, t: Table| {
+            let this = &this.0;
             if !this.live.get() {
                 return Ok(());
             }
@@ -336,16 +379,11 @@ impl UserData for Follower {
         });
         // `follower:stop()` — hand the camera back; `on_cancel` doesn't run.
         methods.add_method("stop", |_, this, ()| {
-            if this.live.replace(false) {
-                this.drivers.entries.borrow_mut().remove(&this.id);
-                this.ops
-                    .borrow_mut()
-                    .push(Op::Command(UserCommand::Map(MapAction::Release(this.id))));
-            }
+            this.0.stop();
             Ok(())
         });
         // `follower:active()` — false once stopped or cancelled.
-        methods.add_method("active", |_, this, ()| Ok(this.live.get()));
+        methods.add_method("active", |_, this, ()| Ok(this.0.live.get()));
     }
 }
 
@@ -374,12 +412,13 @@ impl HostMap {
             Ok(())
         });
 
-        // `ttymap.map.fly(target, { duration=, on_done=, on_cancel= })`
+        // `ttymap.map.fly(target, { duration=, on_done=, on_cancel= }) -> flight`
         // — fly to `target`, shaped like `set_camera`'s table plus
         // `turn` (degrees clockwise, any amount), along a path that
         // zooms out on the way. See `MapState::process_action` for what
         // cancels it. `on_done` runs once it arrives, `on_cancel` if it
-        // doesn't, both after the camera moved there.
+        // doesn't, both after the camera moved there. `flight:stop()`
+        // stops it where it is without `on_cancel`.
         methods.add_method(
             "fly",
             |lua, this, (target, opts): (Table, Option<Table>)| {
@@ -396,18 +435,18 @@ impl HostMap {
                     live: None,
                     charge: Some(this.plugins.charge(lua, Part::Camera)),
                 };
-                let id = this.drivers.add(lua, entry);
+                let flight = Driver::start(lua, this, entry);
                 this.ops
                     .borrow_mut()
                     .push(Op::Command(UserCommand::Map(MapAction::Fly {
-                        id,
+                        id: flight.id,
                         to: FlyTo {
                             change,
                             turn,
                             duration,
                         },
                     })));
-                Ok(())
+                Ok(Flight(flight))
             },
         );
 
@@ -426,27 +465,20 @@ impl HostMap {
                 .flatten()
                 .map(|t| camera_change(&t, "follow: release", false).map(|(c, _)| Box::new(c)))
                 .transpose()?;
-            let live = Rc::new(Cell::new(true));
             let entry = Entry {
                 on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
-                live: Some(live.clone()),
                 charge: Some(this.plugins.charge(lua, Part::Camera)),
                 ..Entry::default()
             };
-            let id = this.drivers.add(lua, entry);
+            let follower = Driver::start(lua, this, entry);
             this.ops
                 .borrow_mut()
                 .push(Op::Command(UserCommand::Map(MapAction::Follow {
-                    id,
+                    id: follower.id,
                     change: CameraChange::default(),
                     release,
                 })));
-            Ok(Follower {
-                id,
-                live,
-                ops: this.ops.clone(),
-                drivers: this.drivers.clone(),
-            })
+            Ok(Follower(follower))
         });
 
         // `ttymap.map.add_model{ segments =, lon =, lat =, ... }` -> handle
@@ -1027,8 +1059,10 @@ where
             Ok(cell.borrow().elevation(at))
         })?,
     )?;
-    // `map:eye() -> {lon, lat, alt, fov} | nil` — where the 3D frame's
-    // camera stands and how wide it sees; nil on the flat map.
+    // `map:eye() -> {lon, lat, alt, fov, row, min_look_down} | nil` — where
+    // the 3D frame's camera stands, how wide it sees, how far down the map
+    // (0 top, 1 bottom) the point it circles lies, and the least angle it
+    // looks down; nil on the flat map.
     table.set(
         "eye",
         scope.create_function(|lua, _: mlua::Table| {
@@ -1040,6 +1074,8 @@ where
             t.set("lat", eye.at.lat)?;
             t.set("alt", eye.alt)?;
             t.set("fov", eye.fov)?;
+            t.set("row", eye.row)?;
+            t.set("min_look_down", ttymap_engine::map::camera::MIN_PITCH)?;
             Ok(Some(t))
         })?,
     )?;
@@ -1155,7 +1191,9 @@ fn opts_alt(what: &str, opts: Option<&mlua::Table>) -> mlua::Result<Option<f32>>
 // Anchor is a hyphenated keyword ("top-left" / "top-right" /
 // "bottom-left" / "bottom-right") or "bottom";
 // `rows_in` offsets toward the interior. `opts.front = true` paints it
-// after all windows.
+// after all windows; `opts.width` fills the line with the background to
+// that many columns, on the side away from the corner, so the rows of a
+// panel end in one straight edge.
 fn text_anchored(
     cell: &RefCell<&mut MapApi<'_>>,
     (_self, anchor, rows_in, text, color_arg, opts): (
@@ -1168,12 +1206,16 @@ fn text_anchored(
     ),
 ) -> mlua::Result<()> {
     let anchor = anchor_from_str("text_anchored", &anchor)?;
-    check_opts(opts.as_ref(), "text_anchored", &["front"])?;
+    check_opts(opts.as_ref(), "text_anchored", &["front", "width"])?;
     let front = match &opts {
         Some(o) => o.get::<Option<bool>>("front")?.unwrap_or(false),
         None => false,
     };
-    let text_str = text.to_str()?;
+    let width = match &opts {
+        Some(o) => o.get::<Option<u16>>("width")?,
+        None => None,
+    };
+    let text_str = padded(anchor, &text.to_str()?, width.unwrap_or(0));
     let mut p = cell.borrow_mut();
     let color = resolve_color_value("text_anchored", &p, color_arg.as_ref())?;
     if front {
@@ -1182,6 +1224,18 @@ fn text_anchored(
         p.text_anchored(anchor, rows_in, &text_str, color);
     }
     Ok(())
+}
+
+/// `text` with spaces on the side away from `anchor` up to `width`
+/// display columns; centred text gets them on both sides.
+fn padded(anchor: Anchor, text: &str, width: u16) -> String {
+    let short = usize::from(width).saturating_sub(text.width());
+    let (left, right) = match anchor {
+        Anchor::TopLeft | Anchor::BottomLeft => (0, short),
+        Anchor::TopRight | Anchor::BottomRight => (short, 0),
+        Anchor::Bottom => (short / 2, short - short / 2),
+    };
+    format!("{}{text}{}", " ".repeat(left), " ".repeat(right))
 }
 
 // `map:label(lon, lat, text, color?, opts?)` — paints `text` starting one
@@ -1544,15 +1598,16 @@ mod tests {
                        local c, r = map:project(cam.lon, cam.lat)
                        local oc, orow = map:project(cam.lon, cam.lat, { occlude = true })
                        return { map:elevation(cam.lon, cam.lat), eye.lon, eye.lat,
-                                eye.alt, eye.fov, c, r, oc, orow }"#,
+                                eye.alt, eye.fov, c, r, oc, orow, eye.row, eye.min_look_down }"#,
                 )
                 .eval::<mlua::Table>()
-                .map(|t| (1..=9).map(|i| t.get(i).ok().flatten()).collect())
+                .map(|t| (1..=11).map(|i| t.get(i).ok().flatten()).collect())
             })
             .expect("scope")
         };
         let flat = run(&frame, &mut buf);
         assert_eq!(flat[..5], [None; 5], "2D: {flat:?}");
+        assert_eq!(flat[9..], [None; 2], "2D: {flat:?}");
         assert!(flat[5].is_some() && flat[5..7] == flat[7..9]);
 
         frame.view3d = Some(View3d {
@@ -1573,6 +1628,12 @@ mod tests {
         assert!(alt > 0.0);
         assert_eq!(fov.map(f64::round), Some(45.0));
         assert!(got[5].is_some() && got[5..7] == got[7..9], "{got:?}");
+        let row = got[9].unwrap();
+        assert!(
+            row > 0.5 && row < 0.75,
+            "the center drops as the camera tilts: {row}"
+        );
+        assert_eq!(got[10], Some(12.0));
     }
 
     /// A plugin's ordinary calls over a 3D frame reach the engine, with
@@ -1694,7 +1755,7 @@ mod tests {
                 ),
                 (
                     r#"map:text_anchored("top-left", 0, "a", nil, { bg = true })"#,
-                    r#"text_anchored: unknown field "bg" (front)"#,
+                    r#"text_anchored: unknown field "bg" (front, width)"#,
                 ),
                 (
                     r#"map:point(0, 0, "x", nil, { altitude = 3 })"#,
@@ -1748,6 +1809,35 @@ mod tests {
         assert_eq!(buf[(18, 9)].symbol(), "a");
         assert_eq!(buf[(16, 8)].symbol(), "伊");
         assert_eq!(buf[(15, 8)].symbol(), " ");
+    }
+
+    #[test]
+    fn text_anchored_fills_to_a_width_away_from_its_corner() {
+        let (mut buf, area, frame, theme) = fixture(40, 10);
+        for x in 0..40 {
+            buf[(x, 0)].set_symbol("⣿");
+        }
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let lua = Lua::new();
+        let cell = std::cell::RefCell::new(&mut api);
+        lua.scope(|scope| {
+            let map_table = make_map_table(&lua, scope, &cell)?;
+            lua.globals().set("map", map_table)?;
+            lua.load(
+                r#"
+                map:text_anchored("top-left", 0, "ab", nil, { width = 5 })
+                map:text_anchored("top-right", 0, "xy", nil, { width = 4 })
+                map:text_anchored("top-left", 1, "longer than five", nil, { width = 5 })
+                assert(map:anchored_width("top-left", 0) == 5)
+                "#,
+            )
+            .exec()
+        })
+        .expect("scope");
+        let row: String = (0..40).map(|x| buf[(x, 0)].symbol().to_string()).collect();
+        assert_eq!(row, format!("ab   {}  xy", "⣿".repeat(31)));
+        assert_eq!(buf[(15, 1)].symbol(), "e", "a longer line is not cut");
     }
 
     #[test]

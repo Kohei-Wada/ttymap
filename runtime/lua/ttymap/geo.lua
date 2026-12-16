@@ -49,6 +49,23 @@ function M.bearing(a, b)
     return (math.atan(y, x) * 180 / math.pi + 360) % 360
 end
 
+--- `lon` brought into `-180..180`.
+function M.wrap_lon(lon)
+    return (lon + 180) % 360 - 180
+end
+
+--- The point `metres` from `p` (`{lon=, lat=}`) along the great circle
+--- that leaves it at `bearing` degrees clockwise from north.
+function M.destination(p, bearing, metres)
+    local d = metres / M.EARTH_RADIUS_M
+    local b = deg2rad(bearing)
+    local lat1, lon1 = deg2rad(p.lat), deg2rad(p.lon)
+    local lat2 = math.asin(math.sin(lat1) * math.cos(d) + math.cos(lat1) * math.sin(d) * math.cos(b))
+    local lon2 = lon1 + math.atan(math.sin(b) * math.sin(d) * math.cos(lat1),
+        math.cos(d) - math.sin(lat1) * math.sin(lat2))
+    return { lon = M.wrap_lon(math.deg(lon2)), lat = math.deg(lat2) }
+end
+
 --- The nearest of the 8 compass points (N, NE, … NW) to `deg`.
 function M.compass(deg)
     return COMPASS[math.floor((deg % 360 + 22.5) / 45) % 8 + 1]

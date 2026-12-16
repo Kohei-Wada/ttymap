@@ -176,6 +176,9 @@ pub struct Eye {
     pub alt: f64,
     /// Degrees the frame spans across.
     pub fov: f64,
+    /// Where the point the camera circles lies down the map, as a
+    /// fraction of its height from the top.
+    pub row: f64,
 }
 
 /// Maps a 3D frame's screen, in braille dots, to the ground and back.
@@ -260,6 +263,7 @@ impl Lens {
             at: geo::tile2ll(x.rem_euclid(grid), y, self.at.z),
             alt: f64::from(self.relief.pivot + cam.dist * cam.sin_p),
             fov: 2.0 * f64::from(cam.w / 2.0 / cam.f).atan().to_degrees(),
+            row: f64::from(cam.cy / cam.h),
         }
     }
 

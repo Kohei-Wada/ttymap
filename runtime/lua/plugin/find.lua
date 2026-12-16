@@ -5,6 +5,8 @@
 -- the map, as Vim shows a match, and Enter flies there. The world
 -- search is `plugin.search`.
 
+local geo = require("ttymap.geo")
+
 local WORLD_ID = "search"
 
 local state = {
@@ -33,8 +35,7 @@ local function hint(l)
     local dx = (l.lon - c.lon) * 111320 * math.cos(math.rad(c.lat))
     local dy = (l.lat - c.lat) * 110540
     local d = math.sqrt(dx * dx + dy * dy)
-    local dirs = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
-    local dir = dirs[math.floor((math.deg(math.atan(dx, dy)) + 22.5) % 360 / 45) + 1]
+    local dir = geo.compass(math.deg(math.atan(dx, dy)))
     if d < 1000 then return string.format("%d m %s", math.floor(d / 10 + 0.5) * 10, dir) end
     return string.format("%.1f km %s", d / 1000, dir)
 end

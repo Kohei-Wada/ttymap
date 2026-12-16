@@ -52,7 +52,8 @@ const BUILT_IN: &[Spec] = &[
     ),
     (
         "stats",
-        "Lua time per frame: the tick, each on_tick subscriber, and each plugin with what it drew.",
+        "Lua time per frame: the tick, each on_tick subscriber, and each plugin with what it drew; \
+         and the frames drawn in the last second with the engine's time for them.",
         &[],
     ),
     (

@@ -8,6 +8,7 @@
 //! takes it) is answered once its handler has replied and the view has
 //! settled, as `wait` would answer, with the handler's other fields.
 
+use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -53,6 +54,9 @@ pub(super) struct Pending {
     waits: Vec<Wait>,
     screens: Vec<(Format, Sender<ControlReply>)>,
     last_frame: Instant,
+    /// When each frame of the last second arrived and how many
+    /// milliseconds the engine took to draw it.
+    recent: VecDeque<(Instant, f32)>,
 }
 
 impl Default for Pending {
@@ -62,13 +66,35 @@ impl Default for Pending {
             waits: Vec::new(),
             screens: Vec::new(),
             last_frame: Instant::now(),
+            recent: VecDeque::new(),
         }
     }
 }
 
 impl Pending {
-    pub(super) fn frame_arrived(&mut self) {
+    pub(super) fn frame_arrived(&mut self, render_ms: f32) {
         self.last_frame = Instant::now();
+        self.recent.push_back((self.last_frame, render_ms));
+        self.forget_frames_before(self.last_frame);
+    }
+
+    fn forget_frames_before(&mut self, now: Instant) {
+        while self
+            .recent
+            .front()
+            .is_some_and(|(t, _)| now.duration_since(*t) > Duration::from_secs(1))
+        {
+            self.recent.pop_front();
+        }
+    }
+
+    /// Frames drawn in the last second and the engine's time for them.
+    fn frames(&mut self) -> Value {
+        self.forget_frames_before(Instant::now());
+        let ms: Vec<f32> = self.recent.iter().map(|(_, ms)| *ms).collect();
+        let avg = ms.iter().fold(0.0, |a, b| a + b) / ms.len().max(1) as f32;
+        let max = ms.iter().copied().fold(0.0, f32::max);
+        json!({ "fps": ms.len(), "render_avg_ms": avg, "render_max_ms": max })
     }
 
     /// Answer the `screen` requests with what was just painted.
@@ -155,7 +181,11 @@ impl App {
         let answer = match method.as_str() {
             "methods" => Ok(self.lua.ctl_methods()),
             "state" => Ok(self.control_state()),
-            "stats" => Ok(self.lua.stats()),
+            "stats" => {
+                let mut stats = self.lua.stats();
+                stats["frames"] = self.control.frames();
+                Ok(stats)
+            }
             "command" => serde_json::from_value::<UserCommand>(params)
                 .map(|cmd| {
                     self.dispatch(cmd);
@@ -302,6 +332,24 @@ mod tests {
     use crate::engine_handle::EngineHandle;
     use ttymap_engine::theme::Indexed;
 
+    #[test]
+    fn frames_counts_the_last_second_and_its_render_time() {
+        let mut pending = Pending::default();
+        assert_eq!(
+            pending.frames(),
+            json!({ "fps": 0, "render_avg_ms": 0.0, "render_max_ms": 0.0 })
+        );
+        pending
+            .recent
+            .push_back((Instant::now() - Duration::from_secs(2), 50.0));
+        pending.frame_arrived(2.0);
+        pending.frame_arrived(4.0);
+        assert_eq!(
+            pending.frames(),
+            json!({ "fps": 2, "render_avg_ms": 3.0, "render_max_ms": 4.0 })
+        );
+    }
+
     const HANDLERS: &str = r#"
         local ctl = ttymap.ctl
         ctl.handle("echo", { doc = "Echo x.", params = { x = "number?" } },
@@ -411,11 +459,14 @@ mod tests {
                 .iter()
                 .any(|m| m["name"] == "stats")
         );
+        app.control.frame_arrived(2.5);
         let stats = ask(&mut app, "stats", Value::Null)
             .try_recv()
             .unwrap()
             .unwrap();
         assert_eq!(stats["budget_ms"], json!(16.0));
+        assert_eq!(stats["frames"]["fps"], json!(1), "{stats}");
+        assert_eq!(stats["frames"]["render_max_ms"], json!(2.5));
         let plugins = stats["plugins"].as_array().unwrap();
         let handlers = plugins.iter().find(|p| p["name"] == "-c").unwrap();
         assert_eq!(handlers["parts"]["ctl"]["calls"], json!(3));
@@ -558,7 +609,7 @@ mod tests {
             ..(**app.map_frame.as_ref().unwrap()).clone()
         };
         app.map_frame = Some(Arc::new(frame));
-        app.control.frame_arrived();
+        app.control.frame_arrived(0.0);
         let loading = ask(&mut app, "wait", json!({}));
         let quiet = ask(&mut app, "wait", json!({ "quiet_ms": 0 }));
         let late = ask(&mut app, "wait", json!({ "timeout_ms": 0 }));
@@ -642,7 +693,7 @@ mod tests {
     fn wait_and_state_see_a_flight() {
         let mut app = app();
         app.lua
-            .ctl_eval("ttymap.map.fly({ lon = 20 }, { duration = 1 })")
+            .ctl_eval("local _ = ttymap.map.fly({ lon = 20 }, { duration = 1 })")
             .unwrap();
         app.apply_lua_ops();
         let wait = ask(&mut app, "wait", json!({ "quiet_ms": 0 }));

@@ -378,7 +378,7 @@ impl App {
     /// update the App-visible cache used by `render_into`.
     fn accept_frame(&mut self, frame: MapFrame, draw: u64) {
         self.paint_pacer.frame_arrived(draw);
-        self.control.frame_arrived();
+        self.control.frame_arrived(frame.render_ms);
         let frame = Arc::new(frame);
         self.lua.set_current_frame(frame.clone());
         self.map_frame = Some(frame);
@@ -952,7 +952,9 @@ mod tests {
 
         follow(&mut app);
         app.lua
-            .ctl_eval(r#"ttymap.map.fly({ lon = 5, lat = 5, zoom = 6 }, { duration = 1 })"#)
+            .ctl_eval(
+                r#"local _ = ttymap.map.fly({ lon = 5, lat = 5, zoom = 6 }, { duration = 1 })"#,
+            )
             .unwrap();
         app.apply_lua_ops();
         app.advance_camera(2.0);

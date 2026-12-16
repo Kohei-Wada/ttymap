@@ -11,6 +11,8 @@
 -- xterm-256 index, set from init.lua with
 -- `require("plugin.compass").needle = 196`.
 
+local geo = require("ttymap.geo")
+
 local M = { needle = "label_city" }
 
 local W, H = 13, 6 -- the dial in cells, drawn on a W*2 x H*4 dot grid
@@ -18,7 +20,6 @@ local ROW = 1      -- rows up from the bottom: the scale bar has the last row
 local MIN_ROWS = 20 -- info's 12 rows, the dial and its label, the scale bar
 
 local DOT_BITS = { { 0x01, 0x08 }, { 0x02, 0x10 }, { 0x04, 0x20 }, { 0x40, 0x80 } }
-local NAMES = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
 
 local function grid()
     local g = {}
@@ -86,7 +87,7 @@ end
 
 local function label(heading)
     local deg = math.floor(heading % 360 + 0.5) % 360
-    local name = NAMES[math.floor(deg / 45 + 0.5) % 8 + 1]
+    local name = geo.compass(deg)
     local s = string.format("%-2s %3d°", name, deg)
     local pad = (W - utf8.len(s)) // 2
     return string.rep(" ", pad) .. s .. string.rep(" ", W - pad - utf8.len(s))

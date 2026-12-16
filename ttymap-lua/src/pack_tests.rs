@@ -385,6 +385,9 @@ fn spec_rejects_bad_declarations() {
         r#"{ "o/r", plugins = "a" }"#,
         r#"{ "o/r", plugins = { 1 } }"#,
         r#"{ "o/r", config = "x" }"#,
+        r#"{ "o/r", dir = 1 }"#,
+        r#"{ "o/r", dir = "" }"#,
+        r#"{ "o/r", dir = "/x", version = "v1" }"#,
         r#"{ "o/r", root = 1 }"#,
         r#"{ "o/r", root = "" }"#,
         r#"{ "o/r", root = "/a" }"#,
@@ -899,6 +902,35 @@ fn package_with_root_loads_from_it() {
     );
     vm.exec(r#"require("ttymap.pack").setup({ { "o/r", root = "sub", plugins = { "demo" } } })"#);
     assert!(vm.commands().contains("Demo"), "{}", vm.commands());
+}
+
+#[test]
+fn a_package_from_a_dir_loads_in_place_without_git() {
+    let vm = PackVm::new("setup-dir");
+    let dir = vm.root.join("src/r");
+    let plugin = dir.join("sub/lua/plugin/demo.lua");
+    write_file(&plugin, &recorder("first"));
+    let declare = format!(
+        r#"require("ttymap.pack").setup({{ {{ "o/r", dir = "{}/", root = "sub", plugins = {{ "demo" }} }} }})"#,
+        path_str(&dir)
+    );
+    vm.exec(&declare);
+    for _ in 0..3 {
+        vm.tick();
+    }
+    assert_eq!(vm.record(), "first");
+    let (spawns, dir_shown, state): (usize, String, String) = vm.eval(
+        r#"local p = require("ttymap.pack").list().packages[1]
+           return #spawns, p.dir, p.plugins[1].state"#,
+    );
+    assert_eq!((spawns, state.as_str()), (0, "loaded"), "{}", vm.notes());
+    assert_eq!(dir_shown, path_str(&dir));
+    assert!(!vm.root.join("config/pack-lock.json").exists());
+
+    write_file(&plugin, &recorder("edited"));
+    let next = vm.restart();
+    next.exec(&declare);
+    assert_eq!(next.record(), "edited");
 }
 
 #[test]

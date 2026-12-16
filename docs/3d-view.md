@@ -79,7 +79,7 @@ boundary.
   through the 3D camera with no change to the plugin: on the ground (the
   terrain when it is drawn), or `alt` meters above it when the call passes
   `{ alt = … }` (see
-  [lua-architecture.md](lua-architecture.md)). They are drawn in front of
+  [plugin-api.md](plugin-api.md#drawing-each-frame)). They are drawn in front of
   buildings and labels, and dropped behind the camera, past the far end of
   the ground or off screen. `text_anchored` draws as on the flat map. A
   plugin can tell from `frame:camera().mode == "3d"`. The scale bar shows
@@ -87,10 +87,10 @@ boundary.
   it changes with depth). Windows and notifications are unchanged.
 - **Kept marks**: `ttymap.map.add_marks` keeps points and labels that
   every frame draws, sent to the engine only when they change
-  ([lua-architecture.md](lua-architecture.md#marks)).
+  ([plugin-api.md](plugin-api.md#marks)).
 - **Models**: `ttymap.map.add_model` places a wireframe once, which every
   3D frame draws until it is removed, hidden behind nearer terrain and
-  buildings ([lua-architecture.md](lua-architecture.md#models)).
+  buildings ([plugin-api.md](plugin-api.md#models)).
 - **Screen and ground**: `frame:project(lon, lat, { alt = … })` gives the
   cell a point at `alt` draws at, and `frame:cursor()` /
   `frame:unproject(col, row)` the ground under a cell, with the camera and

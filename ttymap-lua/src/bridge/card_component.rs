@@ -465,6 +465,10 @@ impl LuaCardComponent {
             // "Char"`. Other key codes leave it unset / nil.
             table.set("char", c.to_string())?;
         }
+        table.set(
+            "name",
+            ttymap_tui::input::keymap::KeyBinding::name_of(event.code, event.modifiers),
+        )?;
         table.set("ctrl", event.modifiers.contains(KeyModifiers::CONTROL))?;
         table.set("shift", event.modifiers.contains(KeyModifiers::SHIFT))?;
         table.set("alt", event.modifiers.contains(KeyModifiers::ALT))?;
@@ -939,6 +943,38 @@ mod tests {
         );
         assert_eq!(c.dispatch_key(key(KeyCode::Esc)), KeyAction::Close);
         assert_eq!(c.dispatch_key(key(KeyCode::Char('x'))), KeyAction::Consume);
+    }
+
+    #[test]
+    fn a_key_carries_its_name_in_the_binding_notation() {
+        let c = make(
+            r#"return {
+                name = "names",
+                handle_key = function(k)
+                    if k.name == "C-n" or k.name == "F12" or k.name == "Down" or k.name == "X" then
+                        return { close = true }
+                    end
+                    return { ignore = true }
+                end,
+            }"#,
+            "names",
+        );
+        let with = |code, m| KeyEvent::new(code, m);
+        assert_eq!(
+            c.dispatch_key(with(KeyCode::Char('n'), KeyModifiers::CONTROL)),
+            KeyAction::Close
+        );
+        assert_eq!(c.dispatch_key(key(KeyCode::F(12))), KeyAction::Close);
+        assert_eq!(c.dispatch_key(key(KeyCode::Down)), KeyAction::Close);
+        assert_eq!(
+            c.dispatch_key(with(KeyCode::Char('X'), KeyModifiers::SHIFT)),
+            KeyAction::Close
+        );
+        assert_eq!(c.dispatch_key(key(KeyCode::Char('n'))), KeyAction::Ignore);
+        assert_eq!(
+            c.dispatch_key(with(KeyCode::Char('n'), KeyModifiers::ALT)),
+            KeyAction::Ignore
+        );
     }
 
     #[test]
