@@ -9,6 +9,7 @@ use super::look::{CORNER_GAP, Colors, look};
 use super::record::{self, Out};
 use super::scene::Building;
 use super::terrain::{self, TileGround};
+use super::walls::{self, Wall};
 use super::{Bands, Painter};
 use crate::theme::Color;
 use crate::theme::palette::mix;
@@ -24,6 +25,9 @@ const MID_TOP: f32 = 35.0;
 const MID_BUILDING_FOG: f32 = 0.4;
 const MID_FADE: f32 = 0.5;
 const MID_BUILDINGS: usize = 400;
+/// Screen rows a floor of a near low building spans over which its roof
+/// edge turns louder.
+const ROOF: (f32, f32) = (4.0, 10.0);
 
 /// A building corner projected at its top and its base.
 pub(super) struct Corner {
@@ -89,6 +93,7 @@ impl<O: Out> Painter<O> {
     ) {
         self.rec.set_slot(record::BUILDINGS);
         self.edges = record::EDGES;
+        self.marks = !walls::inside(cam, bands);
         for i in self.mine(bands.scenes.len()) {
             let (scene, place) = &bands.scenes[i];
             let lift = bands.lift(i);
@@ -207,6 +212,21 @@ impl<O: Out> Painter<O> {
         }
         let id = self.next_id;
         self.next_id += 1;
+        // A low building near the eye: dots on its walls, a louder roof edge.
+        let high = walls::high(cam, b_top);
+        let near_low =
+            self.marks && mid.is_none() && (b.top <= MID_TOP || !self.heights) && high > 0.0;
+        let roof = near_low
+            .then(|| {
+                let rows = self.walls[..n]
+                    .iter()
+                    .flatten()
+                    .map(|c| walls::floor_rows(cam, c.ground, b_base))
+                    .fold(0.0, f32::max);
+                walls::keep(rows * high, ROOF)
+            })
+            .filter(|&k| k > 0.0)
+            .map(|k| colors.roof[walls::level(k)]);
 
         // Walls, each a vertical plane; only those facing the camera.
         let eye_y = -cam.dist * cam.cos_p;
@@ -254,6 +274,23 @@ impl<O: Out> Painter<O> {
                     }
                     self.rec
                         .fill(&self.rings[..1], Some(plane), color, dens, id);
+                    let shown = |c: &Corner| [c.top.0, c.base.0].map(|x| x >= 0.0 && x <= cam.w);
+                    let on_screen = cut || [p, q].iter().any(|c| shown(c).contains(&true));
+                    if near_low && !v.cut && on_screen {
+                        let wall = Wall {
+                            p: p.ground,
+                            q: q.ground,
+                            foot: [p.base_z, q.base_z],
+                            anchor: v.p,
+                            lit: v.light > 0.0,
+                            ground: lz,
+                            base: b_base,
+                            top: b_top,
+                            shop: b.base <= 0.0,
+                            high,
+                        };
+                        walls::draw(&mut self.rec, self.edges, cam, &wall, colors);
+                    }
                 }
                 if let Some(color) = look.edge {
                     let line =
@@ -269,6 +306,7 @@ impl<O: Out> Painter<O> {
                         if let Some((a, b)) =
                             line(top.0, top.1, p.top, q.top, p.top_depth, q.top_depth)
                         {
+                            let color = roof.unwrap_or(color);
                             self.rec.edge(self.edges, Edge { a, b, color, id });
                         }
                         if faces && look.base && !self.foot.is_empty() {
