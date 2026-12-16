@@ -1537,8 +1537,9 @@ fn plugin_replaced_by_an_earlier_file_warns() {
     );
     assert_eq!(vm.record(), "user");
     vm.tick();
+    // package.searchpath joins the module's parts with the platform's separator.
     assert_eq!(
-        vm.notes(),
+        vm.notes().replace('\\', "/"),
         format!(
             "r: plugin demo is replaced by another file: {}",
             path_str(&user.join("plugin/demo.lua"))
