@@ -47,6 +47,10 @@ deny = [
     { name = "openssl", deny-multiple-versions = true },
     { name = "openssl-sys", deny-multiple-versions = true },
     { name = "rustls", deny-multiple-versions = true },
+    # Layers: only these crates may use the terminal or Lua directly.
+    { name = "crossterm", wrappers = ["ratatui-crossterm", "ttymap-tui", "ttymap-cli", "ttymap-app"] },
+    { name = "ratatui", wrappers = ["ttymap-tui", "ttymap-lua", "ttymap-app"] },
+    { name = "mlua", wrappers = ["ttymap-lua"] },
 ]
 
 [sources]
