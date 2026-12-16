@@ -233,7 +233,8 @@ fn host_map_set_camera_takes_the_pivot_height_from_the_ground_or_the_sea_and_dis
         CameraChange {
             alt: Some(Some(Alt {
                 m: 1200.0,
-                sea: false
+                sea: false,
+                eye: false,
             })),
             distance: Some(150.0),
             ..CameraChange::default()
@@ -247,11 +248,39 @@ fn host_map_set_camera_takes_the_pivot_height_from_the_ground_or_the_sea_and_dis
         CameraChange {
             alt: Some(Some(Alt {
                 m: 1200.0,
-                sea: true
+                sea: true,
+                eye: false,
             })),
             ..CameraChange::default()
         }
     );
+    lua.load("ttymap.map.set_camera{ alt = 2, sea = true, eye = true, pitch = 150 }")
+        .exec()
+        .expect("exec");
+    assert_eq!(
+        drain_camera_change(&ops),
+        CameraChange {
+            alt: Some(Some(Alt {
+                m: 2.0,
+                sea: true,
+                eye: true,
+            })),
+            pitch: Some(-60.0),
+            ..CameraChange::default()
+        }
+    );
+    for bad in [
+        "{ eye = true }",
+        "{ alt = false, eye = true }",
+        "{ alt = 1, eye = 1 }",
+    ] {
+        let err = lua
+            .load(format!("ttymap.map.set_camera{bad}"))
+            .exec()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("eye"), "{bad}: {err}");
+    }
     for bad in [
         "{ sea = true }",
         "{ alt = false, sea = true }",
@@ -1070,7 +1099,7 @@ fn add_marks_set_and_remove_reach_the_objects() {
         .map(|m| (m.at.lon, m.alt, m.text.as_str(), m.color, m.skip))
         .collect();
     let dark = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
-    let accent = crate::map_api::named_color(&dark, "accent").unwrap();
+    let accent = dark.named_color("accent").unwrap();
     assert_eq!(
         got,
         [
@@ -1544,6 +1573,49 @@ fn json_and_sgp4_parse_say_why_they_fail() {
         .expect("parse_tles");
     assert_eq!(n, 0);
     assert!(err.expect("err").starts_with("sgp4: "));
+}
+
+#[test]
+fn frame_labels_say_what_each_name_is_and_its_color() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ttymap_engine::geo::LonLat;
+    use ttymap_engine::map::render::frame::{FrameLabel, MapFrame};
+    use ttymap_engine::map::render::overlay::Overlays;
+    use ttymap_engine::theme::Color;
+
+    let (lua, _handles, ticks, _bus, _registry, _ops) = install_with_ticks();
+    lua.load(
+        r#"
+        got = {}
+        ttymap.on_tick(function(map)
+            for _, l in ipairs(map:labels()) do got[#got + 1] = l.kind .. " " .. tostring(l.color) end
+        end)
+        "#,
+    )
+    .exec()
+    .expect("tick");
+    let label = |text: &str, kind: &str, color| FrameLabel {
+        text: text.into(),
+        col: 0,
+        row: 0,
+        ll: LonLat { lon: 0.0, lat: 0.0 },
+        kind: kind.into(),
+        color,
+    };
+    let area = Rect::new(0, 0, 40, 10);
+    let mut buf = Buffer::empty(area);
+    let mut frame = MapFrame::new(Vec::new(), 40, 10);
+    frame.labels = vec![
+        label("Tokyo", "city", Indexed(214)),
+        label("Biwa", "lake", Color::Rgb([0x90, 0xda, 0xee])),
+    ];
+    let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
+    let mut sink = Overlays::default();
+    let mut api = crate::MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+    ticks.dispatch(&mut api);
+    let got: Vec<String> = lua.load("got").eval().unwrap();
+    assert_eq!(got, ["city 214", "lake #90daee"]);
 }
 
 /// Press `c` the way the App does: through the registry's key lookup

@@ -50,6 +50,7 @@ impl PaletteProvider for ThemeProvider {
             self.items.push(PaletteItem {
                 label: name.to_string(),
                 hint,
+                ..Default::default()
             });
         }
     }

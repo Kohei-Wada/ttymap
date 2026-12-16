@@ -28,8 +28,9 @@ use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::{FrameLabel, MapFrame};
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use ttymap_engine::map::render::view3d::{Eye, Lens};
-use ttymap_engine::theme::{Color as PaletteColor, ColorOverrides};
+use ttymap_engine::theme::Color as PaletteColor;
 use ttymap_tui::compositor::window::cover;
+use ttymap_tui::theme::ui::palette_color;
 use ttymap_tui::theme::{StyleKind, UiTheme};
 
 use crate::plugin_stats::Drawn;
@@ -295,13 +296,13 @@ impl<'a> MapApi<'a> {
 
     /// The foreground of a style keyword as drawn on the map.
     pub fn style_color(&self, kind: StyleKind) -> PaletteColor {
-        style_color(self.theme, kind)
+        self.theme.style_color(kind)
     }
 
     /// The color a style keyword or `ttymap.opt.colors` name stands for
     /// in the active theme.
     pub fn named_color(&self, name: &str) -> Option<PaletteColor> {
-        named_color(self.theme, name)
+        self.theme.named_color(name)
     }
 
     // ── Drawing primitives ──────────────────────────────────────────
@@ -642,40 +643,6 @@ fn draw_anchored(
     buf.set_stringn(x, row, text, width.into(), style);
 }
 
-/// The foreground of a style keyword as drawn on the map. Accent
-/// stays the palette accent even in themes whose window text is
-/// quiet, so markers keep their colour.
-fn style_color(theme: &UiTheme, kind: StyleKind) -> PaletteColor {
-    match kind {
-        StyleKind::Accent => palette_color(theme.accent),
-        StyleKind::Road => theme.palette.road_motorway,
-        StyleKind::Muted | StyleKind::MutedFg => palette_color(theme.muted_color),
-        other => other
-            .resolve(theme)
-            .fg
-            .map_or_else(|| palette_color(theme.fg), palette_color),
-    }
-}
-
-/// The color a style keyword, else a `ttymap.opt.colors` name, stands
-/// for in `theme`.
-pub(crate) fn named_color(theme: &UiTheme, name: &str) -> Option<PaletteColor> {
-    match StyleKind::from_name(name) {
-        Some(kind) => Some(style_color(theme, kind)),
-        None => ColorOverrides::get(&theme.palette, name),
-    }
-}
-
-/// A ratatui color as a palette color; the theme only makes indexed
-/// and 24-bit ones.
-fn palette_color(color: Color) -> PaletteColor {
-    match color {
-        Color::Indexed(index) => PaletteColor::Indexed(index),
-        Color::Rgb(r, g, b) => PaletteColor::Rgb([r, g, b]),
-        _ => PaletteColor::Indexed(7),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -709,6 +676,8 @@ mod tests {
                 lon: 139.7,
                 lat: 35.69,
             },
+            kind: "station".into(),
+            color: PaletteColor::Indexed(214),
         }];
         let theme = UiTheme::from_palette(&DARK);
         let mut sink = Overlays::default();

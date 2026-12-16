@@ -15,8 +15,13 @@ use super::view3d::View3dRenderer;
 use crate::geo::ScreenTurn;
 use crate::map::Viewport;
 use crate::map::styler::Styler;
+use crate::map::terrain::bare;
 use crate::map::tile::decode::TileLayer;
 use crate::map::tile::{Feature, TileCache, TileKey, maritime};
+
+/// z14 tiles whose tallest buildings are kept: the 3×3 around each of
+/// the at most 40 near and 24 mid tiles.
+const TALLS: usize = 256;
 
 pub struct RenderPipeline {
     tile_cache: TileCache,
@@ -26,6 +31,9 @@ pub struct RenderPipeline {
     objects: Objects,
     /// The tile generation the 3D scenes were built from; `None` while flat.
     scenes_from: Option<u64>,
+    /// The tallest building over each grid cell of recent z14 tiles,
+    /// which lower the ground under them (`terrain::bare`).
+    talls: lru::LruCache<TileKey, Arc<[f32]>>,
     /// What the last frame needed and did not have.
     gaps: Gaps,
 }
@@ -82,6 +90,7 @@ impl RenderPipeline {
             view3d: View3dRenderer::new(),
             objects: Objects::default(),
             scenes_from: None,
+            talls: lru::LruCache::new(std::num::NonZeroUsize::new(TALLS).expect("nonzero")),
             gaps: Gaps::default(),
         }
     }
@@ -129,6 +138,7 @@ impl RenderPipeline {
             let generation = self.tile_cache.generation();
             if self.scenes_from != Some(generation) {
                 self.view3d.forget();
+                self.talls.clear();
                 self.scenes_from = Some(generation);
             }
             let started = std::time::Instant::now();
@@ -137,10 +147,30 @@ impl RenderPipeline {
             let terrain = cache.borrow().has_dem();
             let missing = std::cell::RefCell::new(HashSet::new());
             let mut flat = HashSet::new();
+            let talls = &mut self.talls;
             let mut grid = |key: &TileKey| {
                 let mut cache = cache.borrow_mut();
-                let g =
-                    crate::map::terrain::grid::grid(key, cache.dem_mut()?, (center.x, center.y), z);
+                let tall = (key.z == bare::ZOOM).then(|| {
+                    bare::Tall::new(key, |k| {
+                        if let Some(t) = talls.get(k) {
+                            return Some(t.clone());
+                        }
+                        let t: Arc<[f32]> = bare::tallest(cache.want_tile(k)?).into();
+                        talls.put(k.clone(), t.clone());
+                        Some(t)
+                    })
+                });
+                let mut g = crate::map::terrain::grid::grid(
+                    key,
+                    cache.dem_mut()?,
+                    (center.x, center.y),
+                    z,
+                    tall.as_ref().and_then(Option::as_ref),
+                );
+                if let (Some(g), Some(None)) = (&mut g, &tall) {
+                    g.provisional = true;
+                    flat.insert(key.clone());
+                }
                 if g.is_none() {
                     flat.insert(key.clone());
                 }

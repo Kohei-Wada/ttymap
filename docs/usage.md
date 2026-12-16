@@ -48,13 +48,13 @@ Keys from the bundled plugins (see [plugins.md](plugins.md)):
 | Keys | What it does |
 | --- | --- |
 | `:` | Command palette |
-| `/` | Find a place among the names on screen, flat or 3D, without the network; the selected name is shown reversed on the map, Enter flies there |
-| `s` | Search the world (Nominatim) |
+| `/` | Find a place among the names on screen, flat or 3D, without the network; each name is listed in its map color with what it is (`Tokyo  city`), the selected name is shown reversed on the map, Enter flies there |
+| `s` | Search the world (Nominatim), each hit with what it is where the service says so |
 | `?` | Help: the keys of the focused window, then those of plugins and the map |
 | `m` | Bookmarks |
 | `c` | Crosshair at the map center |
 | `i` | Wikipedia articles nearby (`wiki` ⬇) |
-| `f` | Fly a plane over the 3D map (`tps` ⬇) with the map keys above: `<` `>` turn, `(` `)` nose up / down, `k` / `j` speed, `a` / `z` camera; see [plugins.md](plugins.md#flight-tps) |
+| `f` | Fly a plane over the 3D map (`tps` ⬇) with the map keys above: `h` `l` turn, `K` `J` nose up / down, `k` / `j` speed, `<` `>` `(` `)` look around, `a` / `z` camera; see [plugins.md](plugins.md#flight-tps) |
 
 ## Headless snapshot
 

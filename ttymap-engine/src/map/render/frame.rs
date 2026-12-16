@@ -27,6 +27,10 @@ pub struct FrameLabel {
     pub row: u16,
     /// Where on the ground it names.
     pub ll: LonLat,
+    /// What it names, in a word: `city`, `station`, `lake`, …
+    pub kind: String,
+    /// The color it is drawn in.
+    pub color: Color,
 }
 
 /// A complete rendered map frame (row-major grid of cells). `center`,

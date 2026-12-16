@@ -115,6 +115,29 @@ fn frame_by(
     objects: &Objects,
     others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
 ) -> MapFrame {
+    let view = View3d {
+        heading,
+        pitch,
+        alt: None,
+    };
+    frame_view(
+        r, fixture, zoom, view, styler, ground, overlays, objects, others,
+    )
+}
+
+/// [`frame_by`] from any `view`.
+#[allow(clippy::too_many_arguments)]
+fn frame_view(
+    r: &mut View3dRenderer,
+    fixture: &Fixture,
+    zoom: f64,
+    view: View3d,
+    styler: Styler,
+    ground: Option<&dyn Fn(f64, f64) -> f32>,
+    overlays: &Overlays,
+    objects: &Objects,
+    others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
+) -> MapFrame {
     let bytes = std::fs::read(fixture.path).expect("fixture");
     let tile = decode::decode(&bytes);
     let (width, height) = (COLS * 2, ROWS * 4);
@@ -126,11 +149,6 @@ fn frame_by(
         height,
         heading: 0.0,
         view3d: None,
-    };
-    let view = View3d {
-        heading,
-        pitch,
-        alt: None,
     };
     let frame = r.draw(
         &vp,
@@ -1288,6 +1306,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         alt: Some(crate::map::Alt {
             m: 40.0 + f64::from(gap * on_ground.sin_p),
             sea: true,
+            eye: false,
         }),
         ..view
     };
@@ -1357,6 +1376,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
         alt: Some(crate::map::Alt {
             m: 2515.0,
             sea: true,
+            eye: false,
         }),
     };
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
@@ -1397,4 +1417,520 @@ fn a_lit_slope_rising_ahead_of_a_low_camera_is_not_blank() {
 fn a_gentle_lit_slope_stays_blank_close_by() {
     let f = up_a_lit_slope(0.2);
     assert_eq!(drawn(&f, ROWS / 2..ROWS), 0);
+}
+
+/// A frame from an eye `high` metres over the ground at `at`, on
+/// `ground` as [`frame_on`] takes it.
+fn eye_at(
+    fixture: &Fixture,
+    at: LonLat,
+    (heading, pitch, high): (f64, f64, f64),
+    ground: Option<&dyn Fn(f64, f64) -> f32>,
+    others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
+    overlays: &Overlays,
+) -> MapFrame {
+    let view = View3d {
+        heading,
+        pitch,
+        alt: Some(crate::map::Alt {
+            m: high,
+            sea: false,
+            eye: true,
+        }),
+    };
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let at = Fixture {
+        name: fixture.name,
+        path: fixture.path,
+        key: fixture.key.clone(),
+        center: at,
+    };
+    frame_view(
+        &mut View3dRenderer::new(),
+        &at,
+        15.5,
+        view,
+        styler,
+        ground,
+        overlays,
+        &Objects::default(),
+        others,
+    )
+}
+
+fn eye_lens(f: &MapFrame) -> super::Lens {
+    super::Lens::new(
+        f.center,
+        f.zoom,
+        f.view3d.expect("3d"),
+        f.relief.clone().expect("relief"),
+    )
+}
+
+/// A valley running north and south through the bare fixture's center,
+/// its floor 100 m up and 80 m wide, its sides rising to 900 m about a
+/// third of a tile east and west.
+fn valley(x: f64, _: f64) -> f32 {
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
+    let off = ((x - c.x).abs() - 0.016).max(0.0);
+    100.0 + (800.0 * (off / 0.3).min(1.0)) as f32
+}
+
+/// Where to stand `away` metres out from the middle of the south-most
+/// wall of a Shinjuku building at least `tall` metres high, and the
+/// heading that faces the wall; with a negative `away`, inside it.
+fn by_a_wall(tall: f32, away: f64) -> (LonLat, f64) {
+    let (at, heading, _) = wall_of(tall, away);
+    (at, heading)
+}
+
+/// [`by_a_wall`], with the wall's ends.
+fn wall_of(tall: f32, away: f64) -> (LonLat, f64, [LonLat; 2]) {
+    let bytes = std::fs::read(SHINJUKU.path).expect("fixture");
+    let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+    let renderer = Renderer::new(styler, "en".to_string(), 200, 120);
+    let scene = super::scene::Scene::new(&decode::decode(&bytes), &renderer);
+    let c = crate::geo::ll2tile(SHINJUKU.center.lon, SHINJUKU.center.lat, 14);
+    let (cx, cy) = (
+        c.x - f64::from(SHINJUKU.key.x),
+        c.y - f64::from(SHINJUKU.key.y),
+    );
+    let b = scene
+        .buildings
+        .iter()
+        .filter(|b| b.top >= tall && b.rings[0].iter().all(|v| !v.cut))
+        .min_by(|a, b| {
+            let d = |b: &&super::scene::Building| {
+                (f64::from(b.bounds.x) - cx).hypot(f64::from(b.bounds.y) - cy)
+            };
+            d(a).total_cmp(&d(b))
+        })
+        .expect("a tall building");
+    let ring = &b.rings[0];
+    let (i, _) = ring
+        .iter()
+        .zip(ring.iter().cycle().skip(1))
+        .enumerate()
+        .filter(|(_, (p, q))| (p.p[0] - q.p[0]).hypot(p.p[1] - q.p[1]) > 4e-3)
+        .max_by(|(_, (a, b)), (_, (c, d))| (a.p[1] + b.p[1]).total_cmp(&(c.p[1] + d.p[1])))
+        .expect("a long wall");
+    let (p, q) = (ring[i].p, ring[(i + 1) % ring.len()].p);
+    let mid = [f64::from(p[0] + q[0]) / 2.0, f64::from(p[1] + q[1]) / 2.0];
+    let (bx, by) = (f64::from(b.bounds.x), f64::from(b.bounds.y));
+    let out = [mid[0] - bx, mid[1] - by];
+    let len = out[0].hypot(out[1]);
+    let m = 40_075_016.686 * SHINJUKU.center.lat.to_radians().cos() / 16384.0;
+    let k = away / m / len;
+    let (x, y) = (mid[0] + out[0] * k, mid[1] + out[1] * k);
+    let at = crate::geo::tile2ll(
+        f64::from(SHINJUKU.key.x) + x,
+        f64::from(SHINJUKU.key.y) + y,
+        14,
+    );
+    let heading = (-out[0]).atan2(out[1]).to_degrees().rem_euclid(360.0);
+    let end = |e: [f32; 2]| {
+        crate::geo::tile2ll(
+            f64::from(SHINJUKU.key.x) + f64::from(e[0]),
+            f64::from(SHINJUKU.key.y) + f64::from(e[1]),
+            14,
+        )
+    };
+    (at, heading, [end(p), end(q)])
+}
+
+fn drawn_cells(f: &MapFrame) -> usize {
+    f.cells
+        .iter()
+        .filter(|c| c.ch != '\u{2800}' && c.ch != ' ')
+        .count()
+}
+
+#[test]
+fn an_eye_on_the_street_looking_level() {
+    let f = eye_at(
+        &SHINJUKU,
+        SHINJUKU.center,
+        (0.0, 0.0, 2.0),
+        None,
+        None,
+        &Overlays::default(),
+    );
+    compare("eye-shinjuku-0-level-2m", &f.to_ansi());
+}
+
+#[test]
+fn an_eye_on_the_street_looking_up() {
+    let f = eye_at(
+        &SHINJUKU,
+        SHINJUKU.center,
+        (0.0, -30.0, 2.0),
+        None,
+        None,
+        &Overlays::default(),
+    );
+    compare("eye-shinjuku-0-up30-2m", &f.to_ansi());
+}
+
+#[test]
+fn an_eye_by_a_wall() {
+    let (at, heading) = by_a_wall(30.0, 12.0);
+    let f = eye_at(
+        &SHINJUKU,
+        at,
+        (heading + 20.0, -10.0, 1.5),
+        None,
+        None,
+        &Overlays::default(),
+    );
+    assert!(drawn_cells(&f) > COLS * ROWS / 4, "{}", drawn_cells(&f));
+    compare("eye-shinjuku-wall-1.5m", &f.to_ansi());
+}
+
+#[test]
+fn an_eye_in_a_valley_looking_up_the_mountain() {
+    let f = eye_at(
+        &BARE,
+        BARE.center,
+        (15.0, -20.0, 2.0),
+        Some(&valley),
+        Some(&countryside),
+        &Overlays::default(),
+    );
+    compare("eye-valley-15-up20-2m", &f.to_ansi());
+}
+
+#[test]
+fn eye_views_draw_without_panicking() {
+    let bytes = std::fs::read(SHINJUKU.path).expect("fixture");
+    let tile = decode::decode(&bytes);
+    let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+    let mut view3d = View3dRenderer::new();
+    let mut flat = |_: &TileKey| Some(Grid::from_fn(|_| 40.0));
+    let mut steep = |key: &TileKey| {
+        let s = (14.0 - f64::from(key.z)).exp2();
+        let (x, y) = (f64::from(key.x) * s, f64::from(key.y) * s);
+        let peak = cone(&SHINJUKU, 900.0, 0.5, 0.0);
+        Some(Grid::from_fn(|[u, v]| {
+            peak(x + f64::from(u) * s, y + f64::from(v) * s)
+        }))
+    };
+    for (cols, rows) in [(1, 1), (3, 2), (12, 4), (30, 10), (250, 35)] {
+        let (width, height) = crate::map::render::canvas_size(cols, rows);
+        let renderer = Renderer::new(styler.clone(), "en".to_string(), width, height);
+        let vp = Viewport {
+            center: SHINJUKU.center,
+            zoom: 15.0,
+            width,
+            height,
+            heading: 0.0,
+            view3d: None,
+        };
+        for pitch in [-60.0, -30.0, 0.0, 12.0, 45.0, 90.0] {
+            for high in [0.0, 1.5, 300.0, 5000.0] {
+                for terrain in 0..3 {
+                    let view = View3d {
+                        heading: 137.0,
+                        pitch,
+                        alt: Some(crate::map::Alt {
+                            m: high,
+                            sea: false,
+                            eye: true,
+                        }),
+                    };
+                    let grids: Option<super::GridSource<'_>> = match terrain {
+                        1 => Some(&mut flat),
+                        2 => Some(&mut steep),
+                        _ => None,
+                    };
+                    let what = format!("{cols}x{rows} pitch {pitch} high {high} terrain {terrain}");
+                    let frame = view3d.draw(
+                        &vp,
+                        view,
+                        &renderer,
+                        &Default::default(),
+                        &Default::default(),
+                        |key, _, f| {
+                            if *key == SHINJUKU.key {
+                                f(&tile);
+                            }
+                        },
+                        grids,
+                    );
+                    assert_eq!(
+                        (frame.cols as usize, frame.rows as usize),
+                        (width / 2, height / 4),
+                        "{what}"
+                    );
+                    let lens = eye_lens(&frame);
+                    let eye = lens.eye();
+                    assert!(eye.alt.is_finite() && eye.at.lon.is_finite(), "{what}");
+                    for (x, y) in [(0.0, 0.0), (width as f32 / 2.0, height as f32 - 1.0)] {
+                        if let Some(ll) = lens.ground(x, y) {
+                            assert!(ll.lon.is_finite() && ll.lat.is_finite(), "{what}");
+                        }
+                    }
+                    if let Some((x, y)) = lens.screen(SHINJUKU.center, 0.0) {
+                        assert!(x.is_finite() && y.is_finite(), "{what}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_eye_report_puts_the_eye_where_it_was_set() {
+    for ground in [None, Some(&valley as &dyn Fn(f64, f64) -> f32)] {
+        for (pitch, high) in [(-60.0, 1.5), (0.0, 2.0), (45.0, 120.0), (90.0, 30.0)] {
+            let f = eye_at(
+                &BARE,
+                BARE.center,
+                (30.0, pitch, high),
+                ground,
+                None,
+                &Overlays::default(),
+            );
+            let lens = eye_lens(&f);
+            let base = lens.elevation(BARE.center).map_or(0.0, f64::from);
+            assert!(ground.is_none() || base > 99.0, "{base}");
+            let eye = lens.eye();
+            assert!(
+                (eye.at.lon - BARE.center.lon).abs() < 1e-6,
+                "{pitch} {high}"
+            );
+            assert!(
+                (eye.at.lat - BARE.center.lat).abs() < 1e-6,
+                "{pitch} {high}"
+            );
+            assert!(
+                (eye.alt - (base + high)).abs() < 0.01,
+                "{} {pitch} {high}",
+                eye.alt
+            );
+            assert_eq!(eye.min_look_down, crate::map::camera::MIN_EYE_PITCH);
+            assert_eq!(eye.row, 0.5);
+        }
+    }
+}
+
+/// A mark `north` and `east` metres from the bare fixture's center,
+/// `alt` metres up.
+fn mark_off(north: f64, east: f64, alt: f32) -> (LonLat, Overlays) {
+    let m = 111_320.0;
+    let at = LonLat {
+        lon: BARE.center.lon + east / (m * BARE.center.lat.to_radians().cos()),
+        lat: BARE.center.lat + north / m,
+    };
+    let overlays = Overlays {
+        lines: Vec::new(),
+        marks: vec![UserMark {
+            at,
+            alt,
+            text: "X".to_string(),
+            color: Indexed(201),
+            skip: 0,
+        }],
+    };
+    (at, overlays)
+}
+
+#[test]
+fn the_lens_finds_marks_an_eye_sees() {
+    let mut seen = 0;
+    for ground in [None, Some(&valley as &dyn Fn(f64, f64) -> f32)] {
+        for (pitch, high) in [(0.0, 2.0), (-30.0, 2.0), (45.0, 60.0), (90.0, 200.0)] {
+            for (north, east, alt) in [
+                (40.0, 5.0, 0.0),
+                (120.0, -30.0, 0.0),
+                (30.0, 10.0, 150.0),
+                (15.0, 0.0, 0.0),
+                (-40.0, 0.0, 0.0),
+            ] {
+                let (at, overlays) = mark_off(north, east, alt);
+                let f = eye_at(
+                    &BARE,
+                    BARE.center,
+                    (0.0, pitch, high),
+                    ground,
+                    None,
+                    &overlays,
+                );
+                let drawn = f
+                    .cells
+                    .iter()
+                    .position(|c| c.ch == 'X' && c.fg == Indexed(201))
+                    .map(|i| (i % COLS, i / COLS));
+                let lens = eye_lens(&f);
+                let found = lens
+                    .screen(at, alt)
+                    .map(|(x, y)| ((x / 2.0) as usize, (y / 4.0) as usize));
+                let what = format!("{pitch} {high} mark {north} {east} {alt}");
+                assert_eq!(found, drawn, "{what}");
+                if north < 0.0 && pitch < 90.0 {
+                    assert_eq!(drawn, None, "behind the eye: {what}");
+                }
+                seen += usize::from(drawn.is_some());
+                if alt == 0.0
+                    && ground.is_none()
+                    && let Some((col, row)) = found
+                {
+                    let (x, y) = (col as f32 * 2.0 + 1.0, row as f32 * 4.0 + 2.0);
+                    let ll = lens.ground(x, y).expect("ground under a mark");
+                    let back = lens.screen(ll, 0.0).expect("on screen");
+                    assert_eq!(
+                        ((back.0 / 2.0) as usize, (back.1 / 4.0) as usize),
+                        (col, row),
+                        "{what}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(seen > 10, "{seen}");
+}
+
+#[test]
+fn an_eye_inside_a_building_sees_no_noise() {
+    let (at, heading) = by_a_wall(30.0, -6.0);
+    for pitch in [0.0, -45.0] {
+        let f = eye_at(
+            &SHINJUKU,
+            at,
+            (heading, pitch, 2.0),
+            None,
+            None,
+            &Overlays::default(),
+        );
+        assert!(
+            drawn_cells(&f) < COLS * ROWS / 2,
+            "{pitch}: {}",
+            drawn_cells(&f)
+        );
+    }
+}
+
+/// A tile of the bare fixture with a block 120 m square and 20 m high
+/// 140 m north and 40 m west of the center, and, `podium` metres up, a
+/// part 40 m square floating 240 m north and 60 m east.
+fn blocks(key: &TileKey, podium: f64) -> decode::DecodedTile {
+    use std::collections::HashMap;
+
+    use crate::map::tile::PropertyValue;
+    use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+
+    const EXTENT: f64 = 4096.0;
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
+    let m = 40_075_016.686 * BARE.center.lat.to_radians().cos() / 16384.0;
+    let s = (f64::from(key.z) - 14.0).exp2();
+    let local = |dx: f64, dy: f64| TilePoint {
+        x: (((c.x + dx / m) * s - f64::from(key.x)) * EXTENT) as i32,
+        y: (((c.y + dy / m) * s - f64::from(key.y)) * EXTENT) as i32,
+    };
+    let mut features = Vec::new();
+    for (east, north, half, base) in [(-40.0, 140.0, 60.0, 0.0), (60.0, 240.0, 20.0, podium)] {
+        let ring: Vec<TilePoint> = [
+            (-1.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, -1.0),
+        ]
+        .map(|(dx, dy)| local(dx * half + east, dy * half - north))
+        .to_vec();
+        let xs: Vec<f64> = ring.iter().map(|p| f64::from(p.x)).collect();
+        let ys: Vec<f64> = ring.iter().map(|p| f64::from(p.y)).collect();
+        let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+        p.insert(Arc::from("$type"), PropertyValue::String("Polygon".into()));
+        p.insert(
+            Arc::from("render_height"),
+            PropertyValue::Number(base + 20.0),
+        );
+        p.insert(Arc::from("render_min_height"), PropertyValue::Number(base));
+        features.push(Feature {
+            layer_name: Arc::from("building"),
+            properties: Arc::new(p),
+            points: Arc::new(vec![ring]),
+            min_x: xs.iter().copied().fold(f64::MAX, f64::min),
+            max_x: xs.iter().copied().fold(f64::MIN, f64::max),
+            min_y: ys.iter().copied().fold(f64::MAX, f64::min),
+            max_y: ys.iter().copied().fold(f64::MIN, f64::max),
+        });
+    }
+    let mut tile = decode::DecodedTile::empty();
+    if features
+        .iter()
+        .any(|f| f.max_x >= 0.0 && f.max_y >= 0.0 && f.min_x <= EXTENT && f.min_y <= EXTENT)
+    {
+        tile.layers.insert(
+            "building".to_string(),
+            TileLayer {
+                extent: EXTENT as u32,
+                tree: rstar::RTree::bulk_load(features),
+            },
+        );
+    }
+    tile
+}
+
+/// Whether anything other than the terrain's dots is drawn within a row
+/// and three columns of `(col, row)`.
+fn drawn_near(f: &MapFrame, col: usize, row: usize) -> bool {
+    let dots = f.cells[(ROWS - 1) * COLS + col].fg;
+    let cols = col.saturating_sub(3)..=(col + 3).min(COLS - 1);
+    (row.saturating_sub(1)..=(row + 1).min(ROWS - 1)).any(|r| {
+        cols.clone().any(|k| {
+            let c = &f.cells[r * COLS + k];
+            c.ch != '\u{2800}' && c.ch != ' ' && c.fg != dots
+        })
+    })
+}
+
+#[test]
+fn walls_reach_down_to_the_ground_on_a_slope() {
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
+    let m = 40_075_016.686 * BARE.center.lat.to_radians().cos() / 16384.0;
+    let at = |east: f64, north: f64| LonLat {
+        lon: BARE.center.lon + east / (111_320.0 * BARE.center.lat.to_radians().cos()),
+        lat: BARE.center.lat + north / 111_320.0,
+    };
+    for tilt in [-0.08, 0.08] {
+        // Rising east (or west) across the block, level north and south.
+        let ramp = move |x: f64, _: f64| 300.0 + (tilt * (x - c.x) * m) as f32;
+        let others = |key: &TileKey| blocks(key, 30.0);
+        let f = eye_at(
+            &BARE,
+            BARE.center,
+            (0.0, 0.0, 1.5),
+            Some(&ramp),
+            Some(&others),
+            &Overlays::default(),
+        );
+        let lens = eye_lens(&f);
+        for east in [-30.0, 15.0] {
+            let (x, y) = lens
+                .screen(at(east, 80.0), 0.0)
+                .expect("the foot of the wall");
+            let (col, row) = ((x / 2.0) as usize, (y / 4.0) as usize);
+            assert!(
+                drawn_near(&f, col, row),
+                "tilt {tilt} east {east}: no foot at row {row}"
+            );
+        }
+        // The part on a podium stays up: none of its colors below it.
+        let face = at(60.0, 220.0);
+        let row_of = |alt: f32| {
+            lens.screen(face, alt)
+                .map_or(0, |(_, y)| (y / 4.0) as usize)
+        };
+        let col = (lens.screen(face, 30.0).expect("the part").0 / 2.0) as usize;
+        let cell = |r: usize| &f.cells[r * COLS + col];
+        let colors: Vec<Color> = (row_of(50.0)..=row_of(30.0))
+            .map(cell)
+            .filter(|c| c.ch != '\u{2800}' && c.ch != ' ')
+            .map(|c| c.fg)
+            .collect();
+        assert!(!colors.is_empty(), "tilt {tilt}: no part");
+        let below = (row_of(30.0) + 2..=row_of(0.0)).find(|&r| colors.contains(&cell(r).fg));
+        assert_eq!(below, None, "tilt {tilt}: the part reaches down");
+    }
 }

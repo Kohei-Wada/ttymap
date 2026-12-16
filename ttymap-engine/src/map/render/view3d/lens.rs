@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::camera::{Anchor, Camera, NEAR, tile_meters, tile_zoom};
+use super::camera::{Anchor, Camera, tile_meters, tile_zoom};
 use super::marks::Ground;
 use super::terrain::TileGround;
 use crate::geo::{self, LonLat};
@@ -179,6 +179,9 @@ pub struct Eye {
     /// Where the point the camera circles lies down the map, as a
     /// fraction of its height from the top.
     pub row: f64,
+    /// Degrees below level it can look down to at least: negative for
+    /// an eye, which looks up.
+    pub min_look_down: f64,
 }
 
 /// Maps a 3D frame's screen, in braille dots, to the ground and back.
@@ -208,14 +211,30 @@ impl Lens {
             heading: view.heading,
             view3d: Some(view),
         };
-        let mut cam = Camera::new(&vp, view, width, height, tile_zoom(zoom, width));
-        cam.stand_over(relief.rise);
-        let z = tile_zoom(cam.ground_zoom(zoom), width);
-        let stood = cam.dist;
-        cam.raise(relief.lift);
-        let farther = cam.dist / stood;
+        let eye = view.alt.is_some_and(|a| a.eye);
+        let (mut cam, z, farther) = if eye {
+            let cam = Camera::eye(view, width, height, relief.rise);
+            let z = tile_zoom(super::eye_zoom(&vp, &cam, view), width);
+            (cam, z, 1.0)
+        } else {
+            let mut cam = Camera::new(&vp, view, width, height, tile_zoom(zoom, width));
+            cam.stand_over(relief.rise);
+            let z = tile_zoom(cam.ground_zoom(zoom), width);
+            let stood = cam.dist;
+            cam.raise(relief.lift);
+            let farther = cam.dist / stood;
+            (cam, z, farther)
+        };
         cam.near_end = relief.near_end;
-        let c = geo::ll2tile(center.lon, center.lat, z);
+        let mut c = geo::ll2tile(center.lon, center.lat, z);
+        let tile_m = tile_meters(&vp, z);
+        if eye {
+            let [east, north] = cam.ahead();
+            (c.x, c.y) = (
+                c.x + f64::from(east) / tile_m,
+                c.y - f64::from(north) / tile_m,
+            );
+        }
         let mut far_zooms: Vec<u32> = relief
             .far_grids
             .iter()
@@ -237,7 +256,7 @@ impl Lens {
                 cx: c.x,
                 cy: c.y,
                 z,
-                tile_m: tile_meters(&vp, z),
+                tile_m,
             },
             relief,
             far_zooms,
@@ -261,9 +280,14 @@ impl Lens {
         let grid = f64::from(geo::tile_grid_size(self.at.z));
         Eye {
             at: geo::tile2ll(x.rem_euclid(grid), y, self.at.z),
-            alt: f64::from(self.relief.pivot + cam.dist * cam.sin_p),
+            alt: f64::from(self.relief.pivot + cam.eye_z()),
             fov: 2.0 * f64::from(cam.w / 2.0 / cam.f).atan().to_degrees(),
             row: f64::from(cam.cy / cam.h),
+            min_look_down: if cam.eye {
+                crate::map::camera::MIN_EYE_PITCH
+            } else {
+                crate::map::camera::MIN_PITCH
+            },
         }
     }
 
@@ -301,7 +325,7 @@ impl Lens {
         let cam = &self.cam;
         let up = alt + self.relief.height(&self.at, east, north);
         let [x, y] = cam.turn(east, north);
-        let (back, eye) = (-cam.dist * cam.cos_p, cam.dist * cam.sin_p);
+        let (back, eye) = (-cam.dist * cam.cos_p, cam.eye_z());
         (1..SIGHT_STEPS).any(|i| {
             let s = i as f32 / SIGHT_STEPS as f32;
             let [e, n] = cam.unturn([x * s, back + (y - back) * s]);
@@ -370,7 +394,7 @@ impl Lens {
             [
                 kx * d,
                 a * cam.sin_p + back * cam.cos_p,
-                a * cam.cos_p - back * cam.sin_p,
+                a * cam.cos_p - back * cam.sin_p + cam.zp,
             ]
         };
         let above = |d: f32| {
@@ -378,7 +402,7 @@ impl Lens {
             let [east, north] = cam.unturn([p[0], p[1]]);
             p[2] - self.relief.height(&self.at, east, north)
         };
-        let (near, far) = (cam.dist * NEAR, cam.dist * cam.near_end);
+        let (near, far) = (cam.near(), cam.dist * cam.near_end);
         let reach = cam.reach(self.relief.pivot);
         if near >= far || above(near) <= 0.0 {
             return None;
@@ -396,7 +420,7 @@ impl Lens {
                 // skip to where it comes down to the highest ground.
                 let top = self.top?;
                 let rise = ky * cam.cos_p - cam.sin_p;
-                let base = cam.dist * cam.sin_p;
+                let base = cam.eye_z();
                 let from = if base + rise * far <= top {
                     far
                 } else if rise < 0.0 {

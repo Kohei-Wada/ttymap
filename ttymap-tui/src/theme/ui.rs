@@ -6,8 +6,8 @@
 use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, BorderType, Borders};
 
-use super::ColorPalette;
-use ttymap_engine::theme::Color as PaletteColor;
+use super::{ColorPalette, StyleKind};
+use ttymap_engine::theme::{Color as PaletteColor, ColorOverrides};
 
 /// Computed UI theme from a [`ColorPalette`].
 pub struct UiTheme {
@@ -57,6 +57,40 @@ impl UiTheme {
     /// The one row a folded window shows.
     pub fn title_row(&self, title: &str) -> Block<'static> {
         self.panel(title, false).borders(Borders::TOP)
+    }
+
+    /// The foreground of a style keyword as drawn on the map. Accent
+    /// stays the palette accent even in themes whose window text is
+    /// quiet, so markers keep their colour.
+    pub fn style_color(&self, kind: StyleKind) -> PaletteColor {
+        match kind {
+            StyleKind::Accent => palette_color(self.accent),
+            StyleKind::Road => self.palette.road_motorway,
+            StyleKind::Muted | StyleKind::MutedFg => palette_color(self.muted_color),
+            other => other
+                .resolve(self)
+                .fg
+                .map_or_else(|| palette_color(self.fg), palette_color),
+        }
+    }
+
+    /// The color a style keyword, else a `ttymap.opt.colors` name,
+    /// stands for.
+    pub fn named_color(&self, name: &str) -> Option<PaletteColor> {
+        match StyleKind::from_name(name) {
+            Some(kind) => Some(self.style_color(kind)),
+            None => ColorOverrides::get(&self.palette, name),
+        }
+    }
+}
+
+/// A ratatui color as a palette color; the theme only makes indexed
+/// and 24-bit ones.
+pub fn palette_color(color: Color) -> PaletteColor {
+    match color {
+        Color::Indexed(index) => PaletteColor::Indexed(index),
+        Color::Rgb(r, g, b) => PaletteColor::Rgb([r, g, b]),
+        _ => PaletteColor::Indexed(7),
     }
 }
 

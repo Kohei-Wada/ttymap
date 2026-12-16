@@ -143,6 +143,7 @@ fn camera_change(
     let mut change = CameraChange::default();
     let mut turn = None;
     let mut sea = false;
+    let mut eye = false;
     for pair in t.pairs::<String, mlua::Value>() {
         let (key, value) = pair?;
         let number = || -> mlua::Result<f64> {
@@ -177,8 +178,20 @@ fn camera_change(
                     _ => Some(Alt {
                         m: number()?,
                         sea: false,
+                        eye: false,
                     }),
                 })
+            }
+            "eye" if !takes_turn => {
+                eye = match value {
+                    mlua::Value::Boolean(b) => b,
+                    other => {
+                        return Err(mlua::Error::runtime(format!(
+                            "{method}: eye must be a boolean, got {}",
+                            other.type_name()
+                        )));
+                    }
+                }
             }
             "sea" if !takes_turn => {
                 sea = match value {
@@ -215,7 +228,7 @@ fn camera_change(
                 let more = if takes_turn {
                     ", turn"
                 } else {
-                    ", alt, sea, distance"
+                    ", alt, sea, eye, distance"
                 };
                 return Err(mlua::Error::runtime(format!(
                     "{method}: unknown field {key:?} (lon, lat, zoom, heading, pitch, mode{more})"
@@ -223,12 +236,18 @@ fn camera_change(
             }
         }
     }
-    if sea {
+    for (flag, name) in [(sea, "sea"), (eye, "eye")] {
+        if !flag {
+            continue;
+        }
         match &mut change.alt {
-            Some(Some(alt)) => alt.sea = true,
+            Some(Some(alt)) => {
+                alt.sea |= sea;
+                alt.eye |= eye;
+            }
             _ => {
                 return Err(mlua::Error::runtime(format!(
-                    "{method}: sea goes with a number alt"
+                    "{method}: {name} goes with a number alt"
                 )));
             }
         }
@@ -763,7 +782,7 @@ fn object_color(
         mlua::Value::Integer(n) => Ok(ObjectColor::Index((*n).clamp(0, 255) as u8)),
         mlua::Value::String(s) => {
             let name = s.to_str()?;
-            if crate::map_api::named_color(dark, &name).is_some() {
+            if dark.named_color(&name).is_some() {
                 Ok(ObjectColor::Name(name.as_ref().into()))
             } else {
                 Err(crate::bridge::card_parse::unknown_color(what, &name))
@@ -1023,21 +1042,29 @@ where
         scope
             .create_function(|_, _: mlua::Table| Ok(cell.borrow().credits().map(str::to_string)))?,
     )?;
-    // `map:labels() -> { {text, lon, lat, col, row}, ... }` — the place
-    // and station names the frame shows, in 2D and 3D, at absolute cells.
+    // `map:labels() -> { {text, lon, lat, col, row, kind, color}, ... }` —
+    // the names the frame shows, in 2D and 3D, at absolute cells.
     table.set(
         "labels",
         scope.create_function(|lua, _: mlua::Table| {
             let p = cell.borrow();
-            let out = lua.create_table()?;
-            for (l, col, row) in p.labels() {
-                let t = lua.create_table()?;
-                t.set("text", l.text.as_str())?;
-                t.set("lon", l.ll.lon)?;
-                t.set("lat", l.ll.lat)?;
-                t.set("col", col)?;
-                t.set("row", row)?;
-                out.push(t)?;
+            let labels = p.labels();
+            let out = lua.create_table_with_capacity(labels.size_hint().0, 0)?;
+            for (i, (l, col, row)) in labels.enumerate() {
+                let t = lua.create_table_with_capacity(0, 7)?;
+                t.raw_set("text", l.text.as_str())?;
+                t.raw_set("lon", l.ll.lon)?;
+                t.raw_set("lat", l.ll.lat)?;
+                t.raw_set("col", col)?;
+                t.raw_set("row", row)?;
+                t.raw_set("kind", l.kind.as_str())?;
+                match l.color {
+                    Indexed(i) => t.raw_set("color", i)?,
+                    Color::Rgb([r, g, b]) => {
+                        t.raw_set("color", format!("#{r:02x}{g:02x}{b:02x}"))?
+                    }
+                }
+                out.raw_set(i + 1, t)?;
             }
             Ok(out)
         })?,
@@ -1126,7 +1153,7 @@ where
             t.set("alt", eye.alt)?;
             t.set("fov", eye.fov)?;
             t.set("row", eye.row)?;
-            t.set("min_look_down", ttymap_engine::map::camera::MIN_PITCH)?;
+            t.set("min_look_down", eye.min_look_down)?;
             Ok(Some(t))
         })?,
     )?;

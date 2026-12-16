@@ -22,13 +22,17 @@ pub struct View3d {
     pub alt: Option<Alt>,
 }
 
-/// A height of the point the 3D camera circles.
+/// A height of the point the 3D camera circles, or with `eye` of the
+/// camera itself, standing over the map center.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Alt {
     /// Metres above the ground under the map center, or above the sea
     /// with `sea`.
     pub m: f64,
     pub sea: bool,
+    /// The camera stands here and looks along its heading and pitch.
+    #[serde(default)]
+    pub eye: bool,
 }
 
 impl Alt {
@@ -59,6 +63,19 @@ pub fn engine_pitch(pitch: f64) -> f64 {
 /// The range of 3D pitch, in degrees (engine convention).
 pub const MIN_PITCH: f64 = 12.0;
 pub const MAX_PITCH: f64 = 80.0;
+/// The range of an eye camera's pitch: from 60 degrees above level to
+/// straight down.
+pub const MIN_EYE_PITCH: f64 = -60.0;
+pub const MAX_EYE_PITCH: f64 = 90.0;
+
+/// The pitch range of a view standing at `alt`.
+fn pitch_range(alt: Option<Alt>) -> (f64, f64) {
+    if alt.is_some_and(|a| a.eye) {
+        (MIN_EYE_PITCH, MAX_EYE_PITCH)
+    } else {
+        (MIN_PITCH, MAX_PITCH)
+    }
+}
 
 const TOP_DOWN: View3d = View3d {
     heading: 0.0,
@@ -154,21 +171,30 @@ impl Orbit {
         if self.steering() {
             self.leave(None);
         } else {
-            self.enter(None, None);
+            self.enter(None, None, None);
         }
         true
     }
 
-    fn enter(&mut self, heading: Option<f64>, pitch: Option<f64>) {
+    fn enter(&mut self, heading: Option<f64>, pitch: Option<f64>, alt: Option<Option<Alt>>) {
         self.on = true;
         self.leaving = false;
-        if let Some(p) = pitch {
-            self.kept_pitch = p.clamp(MIN_PITCH, MAX_PITCH);
+        let alt = alt.unwrap_or(self.target.alt);
+        let (lo, hi) = pitch_range(alt);
+        let pitch = match pitch {
+            Some(p) => {
+                self.kept_pitch = p.clamp(MIN_PITCH, MAX_PITCH);
+                p.clamp(lo, hi)
+            }
+            None => self.kept_pitch,
+        };
+        if alt.is_some_and(|a| a.eye) {
+            self.now.alt = alt;
         }
         self.target = View3d {
             heading: heading.map_or(self.target.heading, |h| near_heading(self.now.heading, h)),
-            pitch: self.kept_pitch,
-            alt: self.target.alt,
+            pitch,
+            alt,
         };
     }
 
@@ -177,7 +203,10 @@ impl Orbit {
     /// to give up the direction the user chose.
     fn leave(&mut self, heading: Option<f64>) {
         self.leaving = true;
-        self.now.alt = None;
+        // An eye eases down where it stands; the orbit could not tilt that far.
+        if !self.now.alt.is_some_and(|a| a.eye) {
+            self.now.alt = None;
+        }
         self.target = View3d {
             heading: heading.map_or(self.target.heading, |h| near_heading(self.now.heading, h)),
             pitch: 90.0,
@@ -195,8 +224,9 @@ impl Orbit {
         let before = self.target;
         self.target.heading += heading;
         if self.on {
-            self.target.pitch = (self.target.pitch + pitch).clamp(MIN_PITCH, MAX_PITCH);
-            self.kept_pitch = self.target.pitch;
+            let (lo, hi) = pitch_range(self.target.alt);
+            self.target.pitch = (self.target.pitch + pitch).clamp(lo, hi);
+            self.kept_pitch = self.target.pitch.clamp(MIN_PITCH, MAX_PITCH);
         }
         self.target != before
     }
@@ -217,7 +247,7 @@ impl Orbit {
         let want = change.view3d.unwrap_or(self.steering());
         match (self.steering(), want) {
             (false, true) => {
-                self.enter(change.heading, change.pitch);
+                self.enter(change.heading, change.pitch, change.alt);
                 true
             }
             (true, false) => {
@@ -233,11 +263,15 @@ impl Orbit {
                 if steering && let Some(alt) = change.alt {
                     self.now.alt = alt;
                     self.target.alt = alt;
+                    let (lo, hi) = pitch_range(alt);
+                    self.now.pitch = self.now.pitch.clamp(lo, hi);
+                    self.target.pitch = self.target.pitch.clamp(lo, hi);
                 }
                 if steering && let Some(p) = change.pitch {
-                    self.now.pitch = p.clamp(MIN_PITCH, MAX_PITCH);
+                    let (lo, hi) = pitch_range(self.target.alt);
+                    self.now.pitch = p.clamp(lo, hi);
                     self.target.pitch = self.now.pitch;
-                    self.kept_pitch = self.now.pitch;
+                    self.kept_pitch = self.now.pitch.clamp(MIN_PITCH, MAX_PITCH);
                 }
                 (self.now, self.target) != before
             }

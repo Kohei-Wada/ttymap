@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use self::buildings::{Corner, MidBuilding, mid_buildings};
+use self::buildings::{Corner, Footing, MidBuilding, mid_buildings};
 use self::camera::{Anchor, CORNERS, Camera, Placement, SKYLINE_M, sight, tile_meters};
 use self::cover::{Cover, Patch};
 use self::fog::{Bend, Far, Fog};
@@ -107,6 +107,7 @@ struct Bands {
     /// The near tiles with a scene, and the grid under each on terrain.
     scenes: Vec<(Arc<Scene>, Placement)>,
     grids: Vec<Option<Arc<Grid>>>,
+    footings: Vec<Option<Arc<Footing>>>,
     /// The ground of every near tile on terrain.
     ground: Vec<NearGround>,
     far: Vec<FarTile>,
@@ -225,7 +226,11 @@ impl Frame<'_> {
         l.terrain = self.shading.is_some();
         l.haze = Some(self.palette.sky);
         if self.shading.is_none() {
-            let end = cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4);
+            let end = if cam.eye {
+                cam.ground_end()
+            } else {
+                cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4)
+            };
             l.sky = (end.max(0.0) as usize).min(cam.h as usize);
         }
     }
@@ -295,6 +300,11 @@ struct Painter<O = Recorder> {
     /// Where the edges of the buildings being drawn go.
     edges: usize,
     clipped: Vec<[f32; 2]>,
+    /// A wall cut at the near plane, on screen.
+    cuts: Vec<(f32, f32, f32)>,
+    /// A wall's foot along the ground, on the turned ground.
+    foot: Vec<[f32; 3]>,
+    stops: Vec<f32>,
     rings: Vec<Vec<(f32, f32)>>,
     walls: Vec<Vec<Corner>>,
     /// Ground outlines, drawn once every ground face is down.
@@ -318,6 +328,9 @@ impl<O> Painter<O> {
             next_id: self.next_id,
             edges: self.edges,
             clipped: self.clipped,
+            cuts: self.cuts,
+            foot: self.foot,
+            stops: self.stops,
             rings: self.rings,
             walls: self.walls,
             shores: self.shores,
@@ -358,6 +371,7 @@ pub struct View3dRenderer {
     grids: LruCache<TileKey, Arc<Grid>>,
     grid_bytes: usize,
     covers: LruCache<TileKey, Arc<Cover>>,
+    footings: LruCache<TileKey, Arc<Footing>>,
     /// Water and roads of the far ground, by the low-zoom tile they
     /// come from.
     far_covers: LruCache<TileKey, Arc<FarCover>>,
@@ -392,6 +406,7 @@ impl View3dRenderer {
             grids: LruCache::unbounded(),
             grid_bytes: 0,
             covers: LruCache::new(kept),
+            footings: LruCache::new(kept),
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             pivot: 0.0,
             sky: SkyLook::OFF,
@@ -412,6 +427,7 @@ impl View3dRenderer {
     pub fn forget(&mut self) {
         self.scenes.clear();
         self.covers.clear();
+        self.footings.clear();
         self.far_covers.clear();
     }
 
@@ -425,6 +441,9 @@ impl View3dRenderer {
             return Some(g.clone());
         }
         let g = Arc::new(source(key)?);
+        if g.provisional {
+            return Some(g);
+        }
         self.grid_bytes += g.bytes();
         self.grids.put(key.clone(), g.clone());
         while self.grid_bytes > KEPT_GRID_BYTES {
@@ -456,6 +475,9 @@ impl View3dRenderer {
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
         let (width, height) = (renderer.width(), renderer.height());
+        if let Some(alt) = view.alt.filter(|a| a.eye) {
+            return self.draw_eye(vp, view, alt, renderer, overlays, objects, tile, terrain);
+        }
         let mut z = tile_zoom(vp.zoom, width);
         let mut cam = Camera::new(vp, view, width, height, z);
         let mut zoom = vp.zoom;
@@ -483,7 +505,85 @@ impl View3dRenderer {
         };
         let (bands, relief) =
             self.gather(at, view.alt, &mut cam, renderer, &mut tile, &mut terrain);
+        self.finish(
+            vp, view, cam, at, zoom, bands, relief, renderer, overlays, objects,
+        )
+    }
 
+    /// Draw from an eye standing `alt` over the map center.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_eye(
+        &mut self,
+        vp: &Viewport,
+        view: View3d,
+        alt: Alt,
+        renderer: &Renderer,
+        overlays: &Overlays,
+        objects: &Objects,
+        mut tile: impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
+        mut terrain: Option<GridSource<'_>>,
+    ) -> MapFrame {
+        let (width, height) = (renderer.width(), renderer.height());
+        let near = Camera::eye(view, width, height, 0.0);
+        let z = tile_zoom(eye_zoom(vp, &near, view), width);
+        let ground = match terrain.as_mut() {
+            Some(source) => {
+                let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+                let grid = geo::tile_grid_size(z);
+                let (tx, ty) = (c.x.floor(), c.y.floor());
+                if (0.0..f64::from(grid)).contains(&ty) {
+                    let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
+                    if let Some(g) = self.grid(&key, source) {
+                        self.pivot = g.at([(c.x - tx) as f32, (c.y - ty) as f32]);
+                    }
+                }
+                self.pivot
+            }
+            None => 0.0,
+        };
+        let high = if alt.sea {
+            alt.m as f32 - ground
+        } else {
+            alt.m as f32
+        };
+        let mut cam = Camera::eye(view, width, height, high);
+        let zoom = eye_zoom(vp, &cam, view);
+        let z = tile_zoom(zoom, width);
+        let center = geo::ll2tile(vp.center.lon, vp.center.lat, z);
+        let at = Anchor {
+            cx: center.x,
+            cy: center.y,
+            z,
+            tile_m: tile_meters(vp, z),
+        };
+        let [east, north] = cam.ahead();
+        let (cx, cy) = at.tile(east, north);
+        let at = Anchor { cx, cy, ..at };
+        let (bands, mut relief) =
+            self.gather(at, None, &mut cam, renderer, &mut tile, &mut terrain);
+        relief.rise = cam.eye_z();
+        self.finish(
+            vp, view, cam, at, zoom, bands, relief, renderer, overlays, objects,
+        )
+    }
+
+    /// Draw the frame `gather` gathered.
+    #[allow(clippy::too_many_arguments)]
+    fn finish(
+        &mut self,
+        vp: &Viewport,
+        view: View3d,
+        mut cam: Camera,
+        at: Anchor,
+        zoom: f64,
+        bands: Bands,
+        relief: Relief,
+        renderer: &Renderer,
+        overlays: &Overlays,
+        objects: &Objects,
+    ) -> MapFrame {
+        let (width, height) = (renderer.width(), renderer.height());
+        let z = at.z;
         let palette = renderer.styler().palette();
         let colors = Colors::new(palette);
         let now = sky::now();
@@ -706,19 +806,24 @@ impl View3dRenderer {
             pivot = alt.map_or(self.pivot, |a| a.above_sea(f64::from(self.pivot)) as f32);
             let ground = self.pivot - pivot;
             (cam.zlo, cam.zhi) = (ground - RELIEF_REACH, ground + RELIEF_REACH);
-            lift = cam.climb(|[east, north]| {
-                let (x, y) = at.tile(east, north);
-                let (tx, ty) = (x.floor(), y.floor());
-                (0.0..f64::from(grid)).contains(&ty).then_some(())?;
-                let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
-                let g = self.grid(&key, source)?;
-                Some(g.at([(x - tx) as f32, (y - ty) as f32]) - pivot)
-            });
-            log::debug!("camera climbs {lift:.0} m");
+            if cam.eye {
+                // An eye stands where it was put.
+            } else {
+                lift = cam.climb(|[east, north]| {
+                    let (x, y) = at.tile(east, north);
+                    let (tx, ty) = (x.floor(), y.floor());
+                    (0.0..f64::from(grid)).contains(&ty).then_some(())?;
+                    let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
+                    let g = self.grid(&key, source)?;
+                    Some(g.at([(x - tx) as f32, (y - ty) as f32]) - pivot)
+                });
+                log::debug!("camera climbs {lift:.0} m");
+            }
         }
 
         let mut scenes = Vec::new();
         let mut grids = Vec::new();
+        let mut footings = Vec::new();
         let mut ground = Vec::new();
         let tiles = sight(
             cam,
@@ -791,8 +896,17 @@ impl View3dRenderer {
                 });
             }
             if let Some(scene) = scene {
+                let footing = g.as_ref().map(|g| match self.footings.get(&key) {
+                    Some(f) if f.reads(&scene, g) => f.clone(),
+                    _ => {
+                        let f = Arc::new(Footing::new(scene.clone(), g.clone()));
+                        self.footings.put(key.clone(), f.clone());
+                        f
+                    }
+                });
                 scenes.push((scene, place));
                 grids.push(g);
+                footings.push(footing);
             }
         }
         // The ground past the near tiles drops with the earth's curve.
@@ -829,6 +943,7 @@ impl View3dRenderer {
         let bands = Bands {
             scenes,
             grids,
+            footings,
             ground,
             far,
             mid,
@@ -882,10 +997,17 @@ impl View3dRenderer {
     }
 }
 
+/// The zoom an eye camera draws at: that of the camera circling the
+/// ground whose range it draws.
+fn eye_zoom(vp: &Viewport, cam: &Camera, view: View3d) -> f64 {
+    let pitch = view.pitch.max(crate::map::camera::MIN_PITCH);
+    crate::map::camera::zoom_for_distance(vp.center.lat, f64::from(cam.dist), cam.w as usize, pitch)
+}
+
 /// Metres the eye stands over the sea, the ground it turns around
 /// `pivot` metres up.
 fn eye_height(cam: &Camera, pivot: f32) -> f32 {
-    pivot.max(0.0) + cam.dist * cam.sin_p
+    pivot.max(0.0) + cam.eye_z()
 }
 
 /// How the terrain is shaded in a frame, and the fog past the near
@@ -1038,5 +1160,23 @@ mod tests {
             r.grid_bytes,
             r.grids.iter().map(|(_, g)| g.bytes()).sum::<usize>()
         );
+    }
+
+    #[test]
+    fn a_provisional_grid_is_drawn_and_read_again() {
+        let mut r = View3dRenderer::new();
+        let built = std::cell::Cell::new(0);
+        let mut source = |_: &TileKey| {
+            built.set(built.get() + 1);
+            let mut g = Grid::from_fn(|_| 0.0);
+            g.provisional = built.get() == 1;
+            Some(g)
+        };
+        let mut source: GridSource<'_> = &mut source;
+        let key = TileKey::new(14, 0, 0);
+        for _ in 0..3 {
+            assert!(r.grid(&key, &mut source).is_some());
+        }
+        assert_eq!(built.get(), 2);
     }
 }
