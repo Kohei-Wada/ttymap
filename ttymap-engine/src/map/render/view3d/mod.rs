@@ -407,6 +407,9 @@ impl View3dRenderer {
             return Some(g.clone());
         }
         let g = Arc::new(source(key)?);
+        if g.provisional {
+            return Some(g);
+        }
         self.grid_bytes += g.bytes();
         self.grids.put(key.clone(), g.clone());
         while self.grid_bytes > KEPT_GRID_BYTES {
@@ -997,5 +1000,23 @@ mod tests {
             r.grid_bytes,
             r.grids.iter().map(|(_, g)| g.bytes()).sum::<usize>()
         );
+    }
+
+    #[test]
+    fn a_provisional_grid_is_drawn_and_read_again() {
+        let mut r = View3dRenderer::new();
+        let built = std::cell::Cell::new(0);
+        let mut source = |_: &TileKey| {
+            built.set(built.get() + 1);
+            let mut g = Grid::from_fn(|_| 0.0);
+            g.provisional = built.get() == 1;
+            Some(g)
+        };
+        let mut source: GridSource<'_> = &mut source;
+        let key = TileKey::new(14, 0, 0);
+        for _ in 0..3 {
+            assert!(r.grid(&key, &mut source).is_some());
+        }
+        assert_eq!(built.get(), 2);
     }
 }
