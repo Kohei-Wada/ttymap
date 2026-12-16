@@ -88,10 +88,10 @@ mod tests {
     use super::super::{CardId, Component, Context, Op, Place};
     use super::*;
     use crate::theme::{DARK, ThemeId};
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::widgets::Paragraph;
+    use ttymap_shared::key::{KeyCode, KeyEvent, KeyModifiers};
 
     const CTX: Context = Context {
         theme_id: ThemeId::Dark,

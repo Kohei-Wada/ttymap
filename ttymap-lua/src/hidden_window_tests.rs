@@ -1,6 +1,6 @@
 //! What a plugin's command does while its window is open but hidden.
 
-use crossterm::event::KeyEvent;
+use ttymap_shared::key::KeyEvent;
 use ttymap_tui::compositor::op::Op;
 use ttymap_tui::compositor::window::{RenderWindow, Window};
 use ttymap_tui::compositor::{Component, Compositor};
