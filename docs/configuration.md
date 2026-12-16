@@ -232,13 +232,15 @@ The option is read at startup. The flat map is the same either way.
 
 ## Sky
 
-In the `dark` style the 3D view paints a sky over the ground, colored by
-the sun's height at the map's center: blue by day, dark at night, and
-around sunset and sunrise purple with an orange band on the horizon. It
-darkens toward the top of the screen. The sun's height is worked out from
+The 3D view paints a sky over the ground, colored by the sun's height at
+the map's center. In the `dark` style it is blue by day, dark at night,
+and around sunset and sunrise purple with an orange band on the horizon,
+darkening toward the top of the screen. The `bright` style has a pale
+sky of its own, as on a paper map, so its dark lines read on it: pale
+blue by day with a cream horizon in the morning, peach to lilac in the
+evening, a cool gray-blue at night. The sun's height is worked out from
 the place and the clock, with no network. While the map stands still, the
-sky is drawn again when a minute turns and its colors have changed. The
-`bright` style draws no sky.
+sky is drawn again when a minute turns and its colors have changed.
 
 To hold the sky at one time of day, or to draw none:
 
@@ -269,10 +271,14 @@ ttymap.opt.colors = {
 }
 ```
 
-and the same for `sky_morning`, `sky_noon` and `sky_night`. Without
+and the same for `sky_morning`, `sky_noon` and `sky_night`. Those are the
+`dark` style's; each style keeps its own, as with the other colors, and
+`ttymap.opt.colors` lays yours over the style in use. The `bright`
+style's evening is `#c8bce0`, `#e6cfe0`, `#f6d0bc` and `#f8c49c`. Without
 24-bit colors the sky is one fixed xterm color for each look instead of
-a gradient: 24 in the morning, 25 at noon, 60 in the evening and 17 at
-night, whatever the colors above.
+a gradient, whatever the colors above: in the `dark` style 24 in the
+morning, 25 at noon, 60 in the evening and 17 at night; in the `bright`
+style 195, 153, 224 and 146.
 
 Where the ground meets the sky, a cell gets a block element in the
 ground's color on the sky: `▁` to `▇` on slopes, quadrants such as `▙`

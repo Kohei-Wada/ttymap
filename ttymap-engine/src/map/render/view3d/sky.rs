@@ -1,14 +1,14 @@
 //! The sky over the 3D view's ground, painted as the cells' background:
 //! morning, noon, evening or night by the sun's height and whether it
-//! rises or sets at the map's center, blended between them. Over a light
-//! background there is none. See docs/3d-view.md.
+//! rises or sets at the map's center, blended between them. See
+//! docs/3d-view.md.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::camera::Camera;
 use crate::config::{Sky, SkyTime};
-use crate::theme::palette::{contrast, mix};
-use crate::theme::{Color, ColorPalette, Indexed, SkyColors};
+use crate::theme::palette::mix;
+use crate::theme::{Color, ColorPalette, SkyColors};
 
 /// How the 3D view draws its sky: the time it is drawn for, and what the
 /// terminal draws.
@@ -136,17 +136,18 @@ fn color(c: &SkyColors, up: f64) -> Color {
 /// Without 24-bit colors, one xterm color for the whole sky, picked by
 /// hand for each time of day: the nearest to a blend can be anything,
 /// a magenta at dusk among them.
-fn flat(el: f64, setting: f64) -> Color {
+fn flat(p: &ColorPalette, el: f64, setting: f64) -> Color {
     let mid = |(a, b): (f64, f64)| (a + b) / 2.0;
-    Indexed(if el < mid(DUSK) {
-        17 // #00005f
+    let [morning, noon, evening, night] = p.sky_xterm;
+    if el < mid(DUSK) {
+        night
     } else if el >= mid(DAY) {
-        25 // #005faf
+        noon
     } else if setting >= 0.0 {
-        60 // #5f5f87
+        evening
     } else {
-        24 // #005f87
-    })
+        morning
+    }
 }
 
 /// What the sky looks like at `lon`, `lat` at `now`, to tell whether it
@@ -164,7 +165,7 @@ pub(super) fn key(
         let c = colors(palette, el, setting);
         [color(&c, 0.0), color(&c, 1.0)]
     } else {
-        [flat(el, setting); 2]
+        [flat(palette, el, setting); 2]
     })
 }
 
@@ -176,8 +177,7 @@ pub(super) struct Paint {
 }
 
 impl Paint {
-    /// `None` without a sky: none asked for, a light background, or no
-    /// sky on screen. The horizon lies `dip` degrees under the eye's
+    /// `None` without a sky: none asked for, or no sky on screen. The horizon lies `dip` degrees under the eye's
     /// level, where the earth curves away.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
@@ -189,9 +189,6 @@ impl Paint {
         lat: f64,
         now: f64,
     ) -> Option<Self> {
-        if contrast(palette.background, Indexed(16)) > 0.5 {
-            return None;
-        }
         let (el, setting) = look.sun(lon, lat, now)?;
         // Degrees over the horizon a dot row `y` looks, the horizon
         // `dip` under the eye.
@@ -208,7 +205,7 @@ impl Paint {
                 if look.truecolor {
                     color(&c, (over(r as f32 * 4.0 + 2.0) / span).clamp(0.0, 1.0))
                 } else {
-                    flat(el, setting)
+                    flat(palette, el, setting)
                 }
             })
             .collect();
@@ -241,7 +238,7 @@ impl Paint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::DARK;
+    use crate::theme::{DARK, Indexed};
 
     /// 2026-12-16 03:00 UTC, noon in Tokyo.
     const NOON: f64 = 1_797_390_000.0;
@@ -315,9 +312,10 @@ mod tests {
     }
 
     #[test]
-    fn no_sky_over_a_light_background_or_off_screen() {
+    fn a_sky_over_any_background_but_not_off_screen() {
         use crate::geo::LonLat;
         use crate::map::{View3d, Viewport};
+        use crate::theme::BRIGHT;
         let vp = Viewport {
             center: LonLat {
                 lon: 139.7,
@@ -348,13 +346,52 @@ mod tests {
         assert_eq!(low.rows.len(), 30);
         assert_eq!(low.bg(0, 8, DARK.background), DARK.sky_noon.high, "the top");
         assert_eq!(low.bg(0, 0, DARK.background), DARK.background, "no sky dot");
-        assert!(paint(&crate::theme::BRIGHT, 12.0).is_none(), "bright");
+        let bright = paint(&BRIGHT, 12.0).expect("a light sky");
+        assert_eq!(bright.bg(0, 8, BRIGHT.background), BRIGHT.sky_noon.high);
+        // A light background of the user's own, on the dark style.
+        let light = ColorPalette {
+            background: Color::Rgb([0xf4, 0xf0, 0xe8]),
+            ..DARK
+        };
+        assert!(paint(&light, 12.0).is_some(), "a light background");
         assert!(paint(&DARK, 60.0).is_none(), "looking down");
         let none = SkyLook {
             when: Sky::Off,
             ..look
         };
         assert!(Paint::new(&none, &DARK, &cam(12.0), 0.0, 139.7, 35.7, NOON).is_none());
+    }
+
+    #[test]
+    fn the_bright_style_has_a_light_sky_of_its_own() {
+        use crate::theme::BRIGHT;
+        use crate::theme::palette::contrast;
+        for look in [
+            BRIGHT.sky_morning,
+            BRIGHT.sky_noon,
+            BRIGHT.sky_evening,
+            BRIGHT.sky_night,
+        ] {
+            for c in [look.high, look.low, look.glow, look.horizon] {
+                assert!(contrast(c, BRIGHT.fg) > 0.5, "light: {c:?}");
+            }
+        }
+        for c in BRIGHT.sky_xterm {
+            assert!(matches!(c, Indexed(_)), "{c:?}");
+            assert!(contrast(c, BRIGHT.fg) > 0.5, "light: {c:?}");
+            assert!(!DARK.sky_xterm.contains(&c), "{c:?}");
+        }
+        // Without 24 bits, the bright style's own four, never a blend.
+        let look = SkyLook {
+            when: Sky::Clock,
+            truecolor: false,
+            blocks: true,
+        };
+        for m in 0..24 * 60 {
+            let t = NOON + f64::from(m) * 60.0;
+            let [c, _] = key(&look, &BRIGHT, 139.7, 35.7, t).unwrap();
+            assert!(BRIGHT.sky_xterm.contains(&c), "minute {m}: {c:?}");
+        }
     }
 
     #[test]
@@ -428,7 +465,7 @@ mod tests {
         }
         // In Tromsø in December the sun stays under the horizon: night,
         // and twilight around noon, never the noon sky; in June never night.
-        let tromso = |t: f64| flat(sun(18.96, 69.65, t).0, sun(18.96, 69.65, t).1);
+        let tromso = |t: f64| flat(&DARK, sun(18.96, 69.65, t).0, sun(18.96, 69.65, t).1);
         let hours =
             |days: f64| (0..24).map(move |h| NOON + days * 86_400.0 + f64::from(h) * 3600.0);
         assert!(hours(0.0).all(|t| tromso(t) != Indexed(25)));

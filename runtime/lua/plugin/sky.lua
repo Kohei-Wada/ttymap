@@ -14,7 +14,6 @@ local CHOICES = {
 
 -- Why the sky would not show now, or nil.
 local function hidden()
-    if ttymap.opt.render.style == "bright" then return "the bright style draws no sky" end
     if ttymap.map.camera().mode ~= "3d" then return "the sky shows in the 3D view" end
 end
 

@@ -45,11 +45,14 @@ pub struct ColorPalette {
     /// The haze the 3D view's far ground fades into, and the sky just
     /// above its horizon.
     pub sky: Color,
-    /// The 3D view's sky over a dark background, at each time of day.
+    /// The 3D view's sky at each time of day.
     pub sky_morning: SkyColors,
     pub sky_noon: SkyColors,
     pub sky_evening: SkyColors,
     pub sky_night: SkyColors,
+    /// The sky without 24-bit colors, one xterm color picked by hand for
+    /// each time of day: morning, noon, evening, night.
+    pub sky_xterm: [Color; 4],
     pub aeroway: Color,
     // roads
     pub road_motorway: Color,
@@ -293,8 +296,7 @@ pub fn xterm_rgb(index: u8) -> [i32; 3] {
     }
 }
 
-// The sky, in 24 bits so it can shade smoothly; the bright style has
-// the same, though it draws none.
+// The sky, in 24 bits so it can shade smoothly.
 const SKY_MORNING: SkyColors = SkyColors {
     high: Color::Rgb([0x1c, 0x3a, 0x66]),
     low: Color::Rgb([0x4a, 0x73, 0x98]),
@@ -320,6 +322,33 @@ const SKY_NIGHT: SkyColors = SkyColors {
     horizon: Color::Rgb([0x5a, 0x4a, 0x44]),
 };
 
+// The bright style's sky, pale as on a paper map, so its dark lines
+// stand out on it.
+const LIGHT_SKY_MORNING: SkyColors = SkyColors {
+    high: Color::Rgb([0xb4, 0xd0, 0xec]),
+    low: Color::Rgb([0xdc, 0xe8, 0xf2]),
+    glow: Color::Rgb([0xf2, 0xe8, 0xd6]),
+    horizon: Color::Rgb([0xf6, 0xdc, 0xb4]),
+};
+const LIGHT_SKY_NOON: SkyColors = SkyColors {
+    high: Color::Rgb([0x9c, 0xc4, 0xec]),
+    low: Color::Rgb([0xd4, 0xe8, 0xf8]),
+    glow: Color::Rgb([0xd4, 0xe8, 0xf8]),
+    horizon: Color::Rgb([0xd4, 0xe8, 0xf8]),
+};
+const LIGHT_SKY_EVENING: SkyColors = SkyColors {
+    high: Color::Rgb([0xc8, 0xbc, 0xe0]),
+    low: Color::Rgb([0xe6, 0xcf, 0xe0]),
+    glow: Color::Rgb([0xf6, 0xd0, 0xbc]),
+    horizon: Color::Rgb([0xf8, 0xc4, 0x9c]),
+};
+const LIGHT_SKY_NIGHT: SkyColors = SkyColors {
+    high: Color::Rgb([0x9c, 0xa9, 0xc2]),
+    low: Color::Rgb([0xb6, 0xc0, 0xd2]),
+    glow: Color::Rgb([0xbe, 0xc6, 0xd4]),
+    horizon: Color::Rgb([0xc8, 0xc8, 0xd2]),
+};
+
 /// One time of day's sky, from the top of the screen down to the
 /// horizon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -340,30 +369,31 @@ pub const DARK: ColorPalette = ColorPalette {
     accent_alt: Indexed(14), // Cyan
     focus: Indexed(81),      // light blue (#5fd7ff)
     quiet_text: true,
-    fg: Indexed(231),                   // White
-    muted: Indexed(242),                // DarkGray
-    water: Indexed(69),                 // #5f87ff
-    waterway: Indexed(153),             // #a0c8f0
-    waterway_deep: Indexed(153),        // same as waterway in dark
-    landuse_park: Indexed(107),         // #7b5
-    landuse_wood: Indexed(71),          // #6a4
-    landuse_cemetery: Indexed(254),     // #e0e4dd
-    landuse_hospital: Indexed(175),     // #d9b
-    landuse_school: Indexed(255),       // #f0e8f8
-    landuse_overlay: Indexed(188),      // #d8e8c8
-    building: Indexed(103),             // #99b
-    building_tall: Indexed(67),         // #5f87af
-    terrain_low: Indexed(65),           // #5f875f
-    terrain_mid: Indexed(137),          // #af875f
-    terrain_high: Indexed(95),          // #875f5f
-    terrain_rock: Indexed(145),         // #afafaf
-    terrain_snow: Indexed(231),         // #fff
-    terrain_ridge: Indexed(250),        // #bcbcbc
-    sky: Indexed(60),                   // #5f5f87
-    sky_morning: SKY_MORNING,           // high #1c3a66
-    sky_noon: SKY_NOON,                 // high #143a72
-    sky_evening: SKY_EVENING,           // high #09193c
-    sky_night: SKY_NIGHT,               // high #070f1c
+    fg: Indexed(231),               // White
+    muted: Indexed(242),            // DarkGray
+    water: Indexed(69),             // #5f87ff
+    waterway: Indexed(153),         // #a0c8f0
+    waterway_deep: Indexed(153),    // same as waterway in dark
+    landuse_park: Indexed(107),     // #7b5
+    landuse_wood: Indexed(71),      // #6a4
+    landuse_cemetery: Indexed(254), // #e0e4dd
+    landuse_hospital: Indexed(175), // #d9b
+    landuse_school: Indexed(255),   // #f0e8f8
+    landuse_overlay: Indexed(188),  // #d8e8c8
+    building: Indexed(103),         // #99b
+    building_tall: Indexed(67),     // #5f87af
+    terrain_low: Indexed(65),       // #5f875f
+    terrain_mid: Indexed(137),      // #af875f
+    terrain_high: Indexed(95),      // #875f5f
+    terrain_rock: Indexed(145),     // #afafaf
+    terrain_snow: Indexed(231),     // #fff
+    terrain_ridge: Indexed(250),    // #bcbcbc
+    sky: Indexed(60),               // #5f5f87
+    sky_morning: SKY_MORNING,       // high #1c3a66
+    sky_noon: SKY_NOON,             // high #143a72
+    sky_evening: SKY_EVENING,       // high #09193c
+    sky_night: SKY_NIGHT,           // high #070f1c
+    sky_xterm: [Indexed(24), Indexed(25), Indexed(60), Indexed(17)],
     aeroway: Indexed(255),              // #f0ede9
     road_motorway: Indexed(222),        // #fc8
     road_trunk_primary: Indexed(229),   // #fea
@@ -401,30 +431,31 @@ pub const BRIGHT: ColorPalette = ColorPalette {
     accent_alt: Indexed(160), // dark red (#d70000) — pops against accent blue
     focus: Indexed(25),       // same as accent
     quiet_text: false,
-    fg: Indexed(16),                    // black
-    muted: Indexed(245),                // mid gray
-    water: Indexed(69),                 // #5f87ff (same as dark)
-    waterway: Indexed(74),              // steel blue (#5fafd7)
-    waterway_deep: Indexed(25),         // dark blue (#005faf)
-    landuse_park: Indexed(71),          // green (#5faf5f)
-    landuse_wood: Indexed(28),          // dark green (#008700)
-    landuse_cemetery: Indexed(249),     // light gray (#b2b2b2)
-    landuse_hospital: Indexed(217),     // light pink (#ffafaf)
-    landuse_school: Indexed(183),       // light lavender (#d7afff)
-    landuse_overlay: Indexed(151),      // sage (#afd7af)
-    building: Indexed(249),             // light gray (#b2b2b2)
-    building_tall: Indexed(25),         // dark blue (#005faf)
-    terrain_low: Indexed(65),           // #5f875f
-    terrain_mid: Indexed(94),           // #875f00
-    terrain_high: Indexed(95),          // #875f5f
-    terrain_rock: Indexed(102),         // #878787
-    terrain_snow: Indexed(67),          // #5f87af
-    terrain_ridge: Indexed(242),        // #6c6c6c
-    sky: Indexed(153),                  // #afd7ff
-    sky_morning: SKY_MORNING,           // high #1c3a66
-    sky_noon: SKY_NOON,                 // high #143a72
-    sky_evening: SKY_EVENING,           // high #09193c
-    sky_night: SKY_NIGHT,               // high #070f1c
+    fg: Indexed(16),                // black
+    muted: Indexed(245),            // mid gray
+    water: Indexed(69),             // #5f87ff (same as dark)
+    waterway: Indexed(74),          // steel blue (#5fafd7)
+    waterway_deep: Indexed(25),     // dark blue (#005faf)
+    landuse_park: Indexed(71),      // green (#5faf5f)
+    landuse_wood: Indexed(28),      // dark green (#008700)
+    landuse_cemetery: Indexed(249), // light gray (#b2b2b2)
+    landuse_hospital: Indexed(217), // light pink (#ffafaf)
+    landuse_school: Indexed(183),   // light lavender (#d7afff)
+    landuse_overlay: Indexed(151),  // sage (#afd7af)
+    building: Indexed(249),         // light gray (#b2b2b2)
+    building_tall: Indexed(25),     // dark blue (#005faf)
+    terrain_low: Indexed(65),       // #5f875f
+    terrain_mid: Indexed(94),       // #875f00
+    terrain_high: Indexed(95),      // #875f5f
+    terrain_rock: Indexed(102),     // #878787
+    terrain_snow: Indexed(67),      // #5f87af
+    terrain_ridge: Indexed(242),    // #6c6c6c
+    sky: Indexed(153),              // #afd7ff
+    sky_morning: LIGHT_SKY_MORNING, // high #b4d0ec
+    sky_noon: LIGHT_SKY_NOON,       // high #9cc4ec
+    sky_evening: LIGHT_SKY_EVENING, // high #c8bce0
+    sky_night: LIGHT_SKY_NIGHT,     // high #9ca9c2
+    sky_xterm: [Indexed(195), Indexed(153), Indexed(224), Indexed(146)],
     aeroway: Indexed(250),              // silver (#bcbcbc)
     road_motorway: Indexed(166),        // dark orange (#d75f00)
     road_trunk_primary: Indexed(166), // dark orange — matches motorway in bright (was 130 brown, never visible)

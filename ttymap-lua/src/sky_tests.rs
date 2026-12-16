@@ -116,10 +116,9 @@ fn where_no_sky_shows_a_notice_says_so() {
         ttymap.opt.render.style = "bright"
         open()
         spec.execute(5)
-        eq(notes[2], "Sky: night; the bright style draws no sky")
         open()
         spec.execute(6)
-        eq(#notes, 2)
+        eq(#notes, 1)
         "#);
 }
 

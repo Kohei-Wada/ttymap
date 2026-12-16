@@ -176,8 +176,8 @@ roads, rails, water and parks use the names they use on the flat map
 
 ## Sky
 
-Over a dark background the 3D view paints a sky above the ground, as
-the cells' background color (#642; on by default,
+The 3D view paints a sky above the ground, as the cells' background
+color (#642; on by default,
 `ttymap.opt.render.sky`, see [configuration.md](configuration.md#sky)).
 
 - **The sun**: its height and bearing come from the map's center and the
@@ -203,10 +203,26 @@ the cells' background color (#642; on by default,
   The horizon is where the ground ends: under the eye's level by the
   eye's height over that distance and by the earth curving away, about
   1.3° seen from 2000 m. Without 24-bit colors the sky is one xterm
-  color, fixed for each look (24 morning, 25 noon, 60 evening, 17
-  night) and switched halfway through each blend: a gradient in the
-  cube's few dark blues broke into two stripes, and the xterm color
-  nearest a blend turned the dusk into a magenta (#5f005f).
+  color, fixed for each look (`dark`: 24 morning, 25 noon, 60 evening,
+  17 night; `bright`: 195, 153, 224, 146) and switched halfway through
+  each blend: a gradient in the cube's few dark blues broke into two
+  stripes, and the xterm color nearest a blend turned the dusk into a
+  magenta (#5f005f).
+- **The bright style** has light looks of its own,
+  pale as on a paper map: noon pale blue, morning pale blue over a cream
+  horizon, evening lilac over peach, night a cool gray-blue darker than
+  the others. Over any background the palette's looks are drawn, so a
+  user's own light or dark `background` gets the style's sky. Of three
+  sets tried (these, a deeper and a near-white one), the deeper one told
+  the four apart best but dropped a motorway to 1.0:1 and a model's red
+  to 1.4 high in the night sky; the near-white one barely read as a sky
+  at noon. The bright style's lines are weak on white already (motorway
+  3.8, streets 3.5, building edges 2.1), and a light sky costs most high
+  up rather than at the horizon, where the dark style's band costs it:
+  the model's red (`accent_alt`) holds 3.0 or more by day (3.0 at the
+  top at noon and in the evening, 3.4–4.3 near the horizon) and 2.3 at
+  the night's top; a motorway 2.1–3.1 by day and 1.6–2.3 at night; black
+  text 8.9 or more.
 - **Which dots are sky**: those with no line, plugin drawing or building
   face on them and no ground behind (terrain), or above where flat ground
   ends. The haze color over the end of flat ground counts as sky.
@@ -229,8 +245,8 @@ the cells' background color (#642; on by default,
   terminal that takes block elements from a font with gaps between them.
 - **Spike** (#642, three rounds): flat, gradient and dark skies, with the
   haze matching the sky or not, over the dark and bright styles and next
-  to today's look. The bright style kept its look: a sky under its dark
-  lines lost too much contrast. The first gradient reached the light
+  to today's look. The bright style first kept its look: the dark
+  style's sky under its dark lines lost too much contrast. The first gradient reached the light
   blue and orange of a real sky and dropped roads and white text to
   1.1–1.5:1 against it near the horizon. By day the shipped colors keep
   them at 6.3:1 or more (WCAG, 24 bits: motorway 6.3, white text 8.7,
@@ -659,10 +675,11 @@ views with one API (#494); the policy (what counts as a hit) stays in Lua.
   `ttymap-engine/tests/fixtures/`), so a change in the look shows up in
   review. Regenerate with `UPDATE_GOLDEN=1`.
 - The `sky-*` golden frames draw the sky at a fixed moment: over the
-  synthetic hills at sunset in 24 bits with block elements, and over
-  Tokyo by day in 256 colors without them. Unit tests cover the sun, the
-  times, the colors and the one xterm color, when a minute changes the
-  sky, no sky over a light background or below the horizon, and the
+  synthetic hills at sunset in 24 bits with block elements in both
+  styles, and over Tokyo by day in 256 colors without them. Unit tests
+  cover the sun, the times, the colors and the one xterm color (the
+  bright style's own four), when a minute changes the sky, a sky over a
+  light background and none below the horizon, and the
   skyline's blocks (eighths, quadrants, roads and models keeping their
   dots).
 - `ttymap snap --3d HEADING,PITCH` draws a 3D still for checks by hand and
