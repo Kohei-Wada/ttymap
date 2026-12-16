@@ -5,9 +5,8 @@
 
 use super::Bands;
 use super::camera::Camera;
-use super::layers::Edge;
 use super::look::{Colors, MARKS};
-use super::record::Out;
+use super::record::{Edge, Out};
 use crate::theme::Color;
 
 /// Metres from the ground to the first floor, and between floors above.

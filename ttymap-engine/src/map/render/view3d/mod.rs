@@ -20,6 +20,8 @@ mod pool;
 mod record;
 mod roads;
 mod scene;
+#[cfg(test)]
+mod seam_tests;
 mod sky;
 pub use self::sky::SkyLook;
 mod terrain;

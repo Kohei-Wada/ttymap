@@ -4,9 +4,8 @@
 use super::camera::{CORNERS, Camera, Placement, clip};
 use super::cover::Patch;
 use super::fog::Fog;
-use super::layers::{self, Segment};
 use super::look::Colors;
-use super::record::{self, Out};
+use super::record::{self, Out, Segment};
 use super::scene::{Bounds, Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
@@ -297,7 +296,7 @@ impl<O: Out> Painter<O> {
             }
             None => {
                 let slot = near.map_or(record::FAR_TILE_ROADS, |c| record::FAR_ROADS + c);
-                (slot, fog, layers::ROAD_FADE)
+                (slot, fog, record::ROAD_FADE)
             }
         };
         self.rec.road(slot, road, fog, fade);

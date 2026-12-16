@@ -94,9 +94,6 @@ impl Colors {
     }
 }
 
-/// Ordered-dither rank of each dot in a braille cell, out of 8.
-pub(super) const BAYER: [[u8; 2]; 4] = [[0, 4], [6, 2], [1, 5], [7, 3]];
-
 /// Least screen distance between two drawn corners.
 pub(super) const CORNER_GAP: f32 = 6.0;
 
