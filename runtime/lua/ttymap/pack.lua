@@ -255,7 +255,7 @@ local function setup(list)
 end
 
 -- setup(list) — see the top of this file. Never throws; does nothing
--- where the plugin API is absent (`ttymap snap`).
+-- where the plugin API is absent.
 function M.setup(list)
     if not ttymap.register_palette_command then return end
     if started then

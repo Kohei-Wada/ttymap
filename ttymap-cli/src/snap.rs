@@ -104,7 +104,7 @@ pub struct SnapArgs {
 
 pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::error::Error>> {
     // snap is headless and doesn't activate plugins, so we use the
-    // config-only init.lua entry (no API install, no plugin requires).
+    // config-only init.lua entry (no bundled plugin requires).
     // `Config` carries every init.lua-tunable knob (cache / render);
     // plugins would just slow snap down.
     let view3d = args.view3d.as_deref().map(parse_view3d).transpose()?;

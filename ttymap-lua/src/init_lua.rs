@@ -44,7 +44,7 @@ use ttymap_engine::theme::{Color, ColorOverrides, Indexed};
 use ttymap_tui::input::keymap::parse_key_binding;
 
 /// Snapshot config from the user init.lua only — no system init.lua,
-/// no API surface, no plugin requires. Used by the `snap` subcommand
+/// no bundled plugin requires. Used by the `snap` subcommand
 /// which is headless. Reuses the same `ttymap.user_config` Lua lib
 /// the bundled `runtime/init.lua` calls in production, so user
 /// config path resolution lives in exactly one place (Lua).
@@ -54,11 +54,10 @@ use ttymap_tui::input::keymap::parse_key_binding;
 ///
 /// The second value is what to tell the user, one line each.
 pub fn read_init_lua_config_only(defaults: Config) -> (Config, Vec<String>) {
-    let lua = crate::new_lua();
-    let _keymap_state = match install_ttymap_global(&lua, &defaults) {
-        Ok(s) => s,
+    let lua = match config_only_lua(&defaults) {
+        Ok(lua) => lua,
         Err(e) => {
-            log::warn!("init.lua: install_ttymap_global failed: {}", e);
+            log::warn!("init.lua: installing the ttymap global failed: {}", e);
             return (defaults, Vec::new());
         }
     };
@@ -76,6 +75,23 @@ pub fn read_init_lua_config_only(defaults: Config) -> (Config, Vec<String>) {
     let (colors, problems) = read_problems(&lua);
     config.engine.render.colors = colors;
     (config, problems)
+}
+
+/// A VM with the `ttymap` global the app gives init.lua, so a plugin
+/// the user requires still loads; what it registers goes nowhere.
+fn config_only_lua(defaults: &Config) -> mlua::Result<Lua> {
+    let lua = crate::new_lua();
+    install_ttymap_global(&lua, defaults)?;
+    crate::api::install(
+        &lua,
+        std::sync::Arc::new(crate::LuaHostShared::new()),
+        ttymap_tui::compositor::op::new_ops_buffer(),
+        Rc::default(),
+        Rc::default(),
+        crate::new_lua_registry(),
+        defaults.dirs.as_ref(),
+    )?;
+    Ok(lua)
 }
 
 /// Load and execute the bundled `<layer>/init.lua` (system tier) in
@@ -819,6 +835,23 @@ mod tests {
         lua.load(r#"ttymap.opt.windows.wiki = "right""#)
             .exec()
             .expect("opt.windows starts as a table");
+    }
+
+    #[test]
+    fn config_only_keeps_opts_set_after_requiring_a_plugin() {
+        crate::runtimepath::ensure_runtime_path_for_tests();
+        let defaults = Config::default();
+        let lua = config_only_lua(&defaults).expect("config-only lua");
+        lua.load(
+            r#"
+            require("plugin.compass").needle = 196
+            ttymap.opt.render.style = "bright"
+            "#,
+        )
+        .exec()
+        .expect("init.lua runs");
+        let cfg = read_back(&lua, &defaults).expect("read_back");
+        assert_eq!(cfg.engine.render.style, "bright");
     }
 
     #[test]
