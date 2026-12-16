@@ -10,10 +10,10 @@ decisions and trade-offs see [design.md](design.md).
 The canonical source-tree layout and layering rule live in
 [../CLAUDE.md → Workspace layout / Source tree](../CLAUDE.md). In short:
 
-- The workspace has seven crates in a linear dependency chain (#351):
+- The workspace has seven crates in a dependency chain (#351):
   `ttymap-engine` (headless render pipeline, ratatui- and
-  crossterm-free) → `ttymap-shared` (`UserCommand`, `EventBus`) →
-  `ttymap-config` → `ttymap-tui` (UI primitives) → `ttymap-lua`
+  crossterm-free) → `ttymap-shared` (`UserCommand`, `EventBus`) and
+  `ttymap-config` side by side → `ttymap-tui` (UI primitives) → `ttymap-lua`
   (plugin runtime) → `ttymap-cli` (`snap`, `ctl`, `engine-worker`) →
   `ttymap-app` (composition root; produces the `ttymap` executable).
 - Layering is enforced at the **crate** level: Cargo rejects

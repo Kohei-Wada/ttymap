@@ -15,7 +15,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use super::window::{RenderWindow, cover};
-use super::{Compositor, Context, Placement, layout};
+use super::{Compositor, Placement, layout};
 use crate::theme::UiTheme;
 
 /// Draw the open windows over `map_area`, then the palette.
@@ -29,7 +29,6 @@ pub fn paint(
     top_right_rows: u16,
     side_width: u16,
     theme: &UiTheme,
-    ctx: &Context,
 ) {
     if !compositor.windows_hidden {
         let screen = layout::Screen {
@@ -37,7 +36,7 @@ pub fn paint(
             top_right_rows,
             side_width,
         };
-        paint_windows(compositor, f, &screen, theme, ctx);
+        paint_windows(compositor, f, &screen, theme);
     }
 
     // At most one palette is open (`SwitchProvider` swaps in place).
@@ -49,18 +48,12 @@ pub fn paint(
         .find(|(_, (_, c))| c.placement() == Placement::Floating)
     {
         let focused = idx == compositor.focused_idx;
-        let mut win = RenderWindow::new(f, map_area, theme, ctx).focused(focused);
+        let mut win = RenderWindow::new(f, map_area, theme).focused(focused);
         c.render(&mut win);
     }
 }
 
-fn paint_windows(
-    compositor: &Compositor,
-    f: &mut Frame,
-    screen: &layout::Screen,
-    theme: &UiTheme,
-    ctx: &Context,
-) {
+fn paint_windows(compositor: &Compositor, f: &mut Frame, screen: &layout::Screen, theme: &UiTheme) {
     let cards: Vec<layout::Card> = compositor
         .stack
         .iter()
@@ -84,7 +77,7 @@ fn paint_windows(
             f.render_widget(theme.title_row(component.name()), placed.rect);
         } else {
             let focused = placed.idx == compositor.focused_idx;
-            let mut win = RenderWindow::new(f, placed.rect, theme, ctx).focused(focused);
+            let mut win = RenderWindow::new(f, placed.rect, theme).focused(focused);
             component.render(&mut win);
         }
     }
@@ -92,7 +85,7 @@ fn paint_windows(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CardId, Component, Op, Place};
+    use super::super::{CardId, Component, Context, Op, Place};
     use super::*;
     use crate::theme::{DARK, ThemeId};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -170,7 +163,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         let theme = UiTheme::from_palette(&DARK);
         terminal
-            .draw(|f| paint(c, f, f.area(), 0, 40, &theme, &CTX))
+            .draw(|f| paint(c, f, f.area(), 0, 40, &theme))
             .unwrap();
         let buf = terminal.backend().buffer().clone();
         (0..h)
@@ -220,7 +213,7 @@ mod tests {
                 // The window starts at column 2, the second half of あ.
                 f.buffer_mut()
                     .set_string(1, 1, "あい", ratatui::style::Style::default());
-                paint(&c, f, f.area(), 0, 40, &theme, &CTX);
+                paint(&c, f, f.area(), 0, 40, &theme);
             })
             .unwrap();
         assert_eq!(terminal.backend().buffer()[(2, 1)].symbol(), "╭");

@@ -52,7 +52,7 @@ plugin runtime + CLI + composition root):
   cadence, window width, …), plus `KeybindingOverrides` — the
   `name → keys` override map `ttymap.keymap.set/del` populates.
   Mutated by Lua's `ttymap.opt.*` / `ttymap.keymap.*` at startup.
-  Depends on `ttymap-engine` (for engine `Config`) + `ttymap-shared`.
+  Depends only on `ttymap-engine` (for engine `Config`).
 - `ttymap-tui/` — UI primitives: `compositor` (focus stack + Op +
   Component trait + ActivationIndex / PaletteIndex traits),
   `palette` (`:`-triggered picker + providers), `theme` (ratatui
@@ -85,11 +85,10 @@ time:
 ```
 ttymap-engine
   ↑
-  └── ttymap-shared
-        ↑
-        └── ttymap-config
-              ↑
-              └── ttymap-tui
+  ├── ttymap-shared
+  └── ttymap-config
+        ↑ (both)
+        └── ttymap-tui
                     ↑
                     └── ttymap-lua
                           ↑
@@ -98,7 +97,8 @@ ttymap-engine
                                 └── ttymap-app
 ```
 
-Linear chain — every crate also depends transitively on all crates
+A chain apart from `ttymap-shared` and `ttymap-config`, which sit side
+by side — every crate from `ttymap-tui` up also depends transitively on all crates
 below, but the strict downward edges are what Cargo enforces. Cli /
 app reach into engine / shared / config directly (rather than only
 through their immediate parent) where it makes sense.

@@ -186,7 +186,7 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     // attribution string is fed back into the Lua-side shared cell
     // via `set_attribution` so `ttymap.tile:attribution()` returns
     // the live value.
-    let (lua_subsystem, mut config, _keymap_overrides, keymap) =
+    let (lua_subsystem, mut config, keymap) =
         match ttymap_lua::build_subsystem(defaults, cli.startup.as_deref()) {
             Ok(built) => built,
             Err(e) => {
