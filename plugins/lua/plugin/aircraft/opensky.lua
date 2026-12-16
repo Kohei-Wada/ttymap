@@ -10,7 +10,8 @@
 -- its own: a refresh brings thousands. Index it with the constants
 -- below (Lua arrays are 1-indexed; OpenSky's docs are 0-indexed).
 
-local cfg = require("ttymap.aircraft")
+-- The plugin's options; see `setup` in aircraft/init.lua.
+local cfg = {}
 
 local M = {
     ICAO      = 1,   -- icao24 hex id (stable key)
@@ -25,12 +26,14 @@ local M = {
 }
 local ICAO, LON, LAT = M.ICAO, M.LON, M.LAT
 
+function M.configure(options) cfg = options end
+
 local BASE_URL       = "https://opensky-network.org/api/states/all"
 local TOKEN_URL      =
     "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token"
 local BBOX_HALF_DEG  = 5.0   -- half-side of the bbox sent per fetch
 
--- OAuth2 client-credentials state (see ttymap.aircraft). Anonymous
+-- OAuth2 client-credentials state. Anonymous
 -- when credentials are unset; otherwise we hold a Bearer token and
 -- refresh it ~1 min before its `expires_in` (≈30 min) lapses.
 local auth = {
@@ -42,7 +45,7 @@ local auth = {
 
 -- Refresh cadence. OpenSky's state resolution is 5 s authenticated /
 -- 10 s anonymous, so polling faster just re-fetches identical data.
--- Authenticated → 5 s, anonymous → 12 s; `ttymap.aircraft.interval_sec`
+-- Authenticated → 5 s, anonymous → 12 s; the `interval_sec` option
 -- overrides. (At ~2 credits/call, 5 s burns ~24/min, so the 4000/day
 -- authed budget lasts ~2.5 h of continuous viewing.)
 function M.interval_sec()
@@ -72,10 +75,9 @@ function M.url(lon, lat)
     )
 end
 
--- True when OAuth2 credentials are configured (read lazily so a
--- value set in init.lua after this module loads still counts).
+-- True when OAuth2 credentials are configured.
 local function configured()
-    return cfg.client_id ~= nil and cfg.client_secret ~= nil
+    return cfg.client_id and cfg.client_secret and true or false
 end
 
 -- Advance the token state machine. Call once per tick. No-op when
@@ -135,7 +137,7 @@ function M.fetch_states(lon, lat)
     return ttymap.http.fetch(M.url(lon, lat), opts)
 end
 
--- Build the display list: cap to the nearest `ttymap.aircraft.max_count`
+-- Build the display list: cap to the nearest `max_count`
 -- aircraft to the map centre `(lon, lat)` (equirectangular ranking,
 -- longitude scaled by cos(lat)), then sort by icao24 so the row order
 -- is *stable* across refreshes — the same plane keeps its row instead

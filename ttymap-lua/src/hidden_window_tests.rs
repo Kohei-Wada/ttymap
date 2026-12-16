@@ -73,7 +73,9 @@ impl Host {
 
 fn press_while_hidden(plugin: &str, open: &str, press: &str) -> (Host, &'static str) {
     let mut host = Host::new();
-    host.run(&format!("require {plugin:?}"));
+    host.run(&format!(
+        "local m = require {plugin:?}; if type(m) == 'table' and m.setup then m.setup() end"
+    ));
     host.run(open);
     let (name, count) = host.windows();
     assert_eq!(count, 1, "{plugin} opened its window");

@@ -361,6 +361,10 @@ fn spec_rejects_bad_declarations() {
         r#"{ "o/r", plugins = "a" }"#,
         r#"{ "o/r", plugins = { 1 } }"#,
         r#"{ "o/r", config = "x" }"#,
+        r#"{ "o/r", opts = 1 }"#,
+        r#"{ "o/r", plugins = { "a", "b" }, opts = { a = 1 } }"#,
+        r#"{ "o/r", plugins = { "a", "b" }, opts = { c = {} } }"#,
+        r#"{ "Kohei-Wada/ttymap", plugins = { "wiki" }, opts = { greeting = "hi" } }"#,
         r#"{ "o/r", dir = 1 }"#,
         r#"{ "o/r", dir = "" }"#,
         r#"{ "o/r", dir = "/x", version = "v1" }"#,
@@ -454,6 +458,25 @@ fn spec_knows_the_ttymap_repository() {
 }
 
 #[test]
+fn spec_keys_opts_by_name_where_the_repository_has_several_plugins() {
+    let vm = PackVm::new("spec-keyed");
+    for (entry, keyed) in [
+        (r#"{ "o/r" }"#, false),
+        (r#"{ "o/r", plugins = { "a" }, opts = { b = 1 } }"#, false),
+        (
+            r#"{ "o/r", plugins = { "a", "b" }, opts = { b = {} } }"#,
+            true,
+        ),
+        (r#"{ "Kohei-Wada/ttymap", plugins = { "wiki" } }"#, true),
+    ] {
+        let got: bool = vm.eval(&format!(
+            r#"return assert(require("ttymap.pack.spec").parse({entry})).keyed"#
+        ));
+        assert_eq!(got, keyed, "{entry}");
+    }
+}
+
+#[test]
 fn spec_gives_other_repositories_no_defaults() {
     let vm = PackVm::new("spec-forks");
     for entry in [r#""kohei-wada/TTYMAP""#, r#""me/ttymap""#] {
@@ -470,7 +493,7 @@ fn spec_copies_the_default_plugin_list() {
         r#"
         local p = assert(require("ttymap.pack.spec").parse("Kohei-Wada/ttymap"))
         p.plugins[#p.plugins + 1] = "extra"
-        return #require("ttymap.pack.defaults").plugins
+        return #require("ttymap.pack.defaults")[1].plugins
         "#,
     );
     assert_eq!(names, 8);
@@ -640,6 +663,51 @@ fn load_user_config(name: &str, files: &[(&str, &str)]) -> String {
 fn a_user_init_lua_that_loads_notifies_nothing() {
     let init = "local fmt = require 'ttymap.fmt'\nassert(fmt.width)\n";
     assert_eq!(load_user_config("init-ok", &[("init.lua", init)]), "");
+}
+
+#[test]
+fn an_old_settings_module_shows_the_new_lines() {
+    let init = "require('ttymap.aircraft').client_id = 'me'\n";
+    let notes = load_user_config("init-old-aircraft", &[("init.lua", init)]);
+    assert!(
+        notes.contains("init.lua:1: ttymap.aircraft is gone"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains(r#"opts = { aircraft = { client_id = "...", client_secret = "..." } }"#),
+        "{notes}"
+    );
+}
+
+#[test]
+fn an_old_config_function_shows_the_new_lines() {
+    let vm = PackVm::new("old-tps-config");
+    vm.fake_checkout(
+        ID,
+        &[
+            ("lua/plugin/tps.lua", &with_setup("tps")),
+            (
+                "lua/tps/config.lua",
+                &std::fs::read_to_string(
+                    crate::test_support::fetched_plugins().join("tps/config.lua"),
+                )
+                .unwrap(),
+            ),
+        ],
+    );
+    vm.exec(
+        r#"require("ttymap.pack").setup({ { "o/r", plugins = { "tps" }, config = function()
+            require("tps.config").default = "fighter"
+        end } })"#,
+    );
+    assert_eq!(vm.record(), "tps");
+    assert!(
+        vm.notes().contains(
+            r#"r: config failed: tps.config is gone: drop config and write { "Kohei-Wada/ttymap", opts = { tps = { default = "fighter" } } }"#
+        ),
+        "{}",
+        vm.notes()
+    );
 }
 
 #[test]
@@ -937,31 +1005,124 @@ fn commands_run_on_every_declared_package() {
     assert_eq!(vm.record(), "restore:r,missing update:r,missing");
 }
 
+/// A plugin file that leaves `name` in `record` when it loads, and
+/// `name` and the opts' `word` when its `setup` is called.
+fn with_setup(name: &str) -> String {
+    format!(
+        r#"record[#record + 1] = {name:?}
+        return {{ setup = function(opts)
+            record[#record + 1] = {name:?} .. " setup " .. tostring(opts.word)
+        end }}"#
+    )
+}
+
 #[test]
-fn config_runs_before_plugins() {
-    let vm = PackVm::new("setup-order");
+fn setup_gets_the_opts_once_the_plugin_is_required() {
+    let vm = PackVm::new("setup-opts");
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &with_setup("demo"))]);
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            { "o/r", plugins = { "demo" }, opts = { word = "hi" } },
+        })"#,
+    );
+    assert_eq!(vm.record(), "demo demo setup hi");
+}
+
+#[test]
+fn setup_without_opts_gets_an_empty_table() {
+    let vm = PackVm::new("setup-no-opts");
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &with_setup("demo"))]);
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "demo" } } })"#);
+    assert_eq!(vm.record(), "demo demo setup nil");
+}
+
+#[test]
+fn opts_of_several_plugins_are_keyed_by_name() {
+    let vm = PackVm::new("setup-keyed");
     vm.fake_checkout(
         ID,
         &[
-            ("lua/plugin/demo.lua", &recorder("plugin")),
-            ("lua/ttymap/demo_lib.lua", r#"return { word = "lib" }"#),
+            ("lua/plugin/one.lua", &with_setup("one")),
+            ("lua/plugin/two.lua", &with_setup("two")),
+            ("lua/plugin/plain.lua", &recorder("plain")),
         ],
     );
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            { "o/r", plugins = { "one", "two", "plain" }, opts = { two = { word = "hi" } } },
+        })"#,
+    );
+    assert_eq!(vm.record(), "one two plain one setup nil two setup hi");
+}
+
+#[test]
+fn opts_for_an_unknown_plugin_name_the_known_ones() {
+    let vm = PackVm::new("setup-keyed-unknown");
+    vm.fake_checkout(ID, &[("lua/plugin/one.lua", &with_setup("one"))]);
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            { "o/r", plugins = { "one", "two" }, opts = { three = { word = "hi" } } },
+        })"#,
+    );
+    assert_eq!(vm.record(), "");
+    assert!(
+        vm.notes()
+            .contains("entry 1: opts: no plugin three here; the plugins: one, two"),
+        "{}",
+        vm.notes()
+    );
+}
+
+#[test]
+fn setup_error_fails_that_plugin_only() {
+    let vm = PackVm::new("setup-error");
+    vm.fake_checkout(
+        ID,
+        &[
+            (
+                "lua/plugin/bad.lua",
+                r#"return { setup = function() error("no option x", 0) end }"#,
+            ),
+            ("lua/plugin/good.lua", &with_setup("good")),
+        ],
+    );
+    vm.exec(r#"require("ttymap.pack").setup({ { "o/r", plugins = { "bad", "good" } } })"#);
+    assert_eq!(vm.record(), "good good setup nil");
+    assert!(
+        vm.notes()
+            .contains("r: plugin bad setup failed: no option x"),
+        "{}",
+        vm.notes()
+    );
+    let states: String = vm.eval(
+        r#"local out = {}
+        for _, p in ipairs(require("ttymap.pack").list().packages[1].plugins) do
+            out[#out + 1] = p.name .. "=" .. p.state
+        end
+        return table.concat(out, " ")"#,
+    );
+    assert_eq!(states, "bad=failed good=loaded");
+}
+
+#[test]
+fn config_runs_after_the_plugins_in_place_of_setup() {
+    let vm = PackVm::new("setup-config");
+    vm.fake_checkout(ID, &[("lua/plugin/demo.lua", &with_setup("demo"))]);
     vm.exec(
         r#"require("ttymap.pack").setup({ {
             "o/r",
             plugins = { "demo" },
-            config = function()
-                record[#record + 1] = "config"
-                record[#record + 1] = require("ttymap.demo_lib").word
+            opts = { word = "hi" },
+            config = function(opts)
+                record[#record + 1] = "config " .. opts.word
             end,
         } })"#,
     );
-    assert_eq!(vm.record(), "config lib plugin");
+    assert_eq!(vm.record(), "demo config hi");
 }
 
 #[test]
-fn config_error_skips_that_package_only() {
+fn config_error_fails_that_package_only() {
     let vm = PackVm::new("setup-config-error");
     vm.fake_checkout(ID, &[("lua/plugin/one.lua", &recorder("one"))]);
     vm.fake_checkout(
@@ -974,7 +1135,7 @@ fn config_error_skips_that_package_only() {
             { "o/other", plugins = { "two" } },
         })"#,
     );
-    assert_eq!(vm.record(), "two");
+    assert_eq!(vm.record(), "one two");
     assert!(vm.notes().contains("r: config failed"), "{}", vm.notes());
 }
 
@@ -1592,13 +1753,13 @@ impl PackVm {
             r#"
             ttymap.version = {version:?}
             ttymap.runtime_path = {{}}
-            local defaults = require("ttymap.pack.defaults")
+            local defaults = require("ttymap.pack.defaults")[1]
             defaults.id = require("ttymap.pack.spec").parse(own_url).id
             defaults.source = own_url
             defaults.plugins = {{ "demo", "other" }}
             "#
         ));
-        self.eval(r#"return require("ttymap.pack.defaults").id"#)
+        self.eval(r#"return require("ttymap.pack.defaults")[1].id"#)
     }
 
     /// The same directories, started as ttymap `version`.
@@ -1979,7 +2140,7 @@ fn other_directories_are_not_checkouts() {
 }
 
 #[test]
-fn config_runs_first_in_a_checkout() {
+fn config_runs_after_the_plugins_in_a_checkout() {
     let vm = PackVm::new("d-checkout-config");
     let up = bundled_upstream(&vm);
     vm.pose_as(&up, "1.0.0");
@@ -1990,7 +2151,28 @@ fn config_runs_first_in_a_checkout() {
             record[#record + 1] = "config"
         end } }"#,
     );
-    assert_eq!(vm.record(), "config demo-checkout");
+    assert_eq!(vm.record(), "demo-checkout config");
+}
+
+#[test]
+fn opts_alone_keep_the_default_plugins_and_version() {
+    let vm = PackVm::new("d-opts-only");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "1.0.0");
+    vm.in_checkout();
+    write_file(
+        &vm.root.join("co/plugins/lua/plugin/demo.lua"),
+        &with_setup("demo"),
+    );
+    let id = vm.declare(&up, r#"{ { url, opts = { demo = { word = "hi" } } } }"#);
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "demo other-checkout demo setup hi");
+    let (version, follows): (String, bool) = vm.eval(&format!(
+        r#"local p = require("ttymap.pack").list().packages[1]
+        assert(p.id == {id:?})
+        return p.version, require("ttymap.pack.spec").parse({{ url, opts = {{}} }}).follows"#
+    ));
+    assert_eq!((version.as_str(), follows), ("v1.0.0", true));
 }
 
 #[test]
