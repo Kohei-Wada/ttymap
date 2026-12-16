@@ -390,7 +390,7 @@ mod tests {
             );
             assert!(r.edges().is_empty(), "{width}: {} edges", r.edges().len());
             assert!(
-                pack::cells(&r.layers.dots(), Indexed(0))
+                pack::cells(&r.layers.dots(), Indexed(0), None)
                     .iter()
                     .all(|c| c.ch == BLANK),
                 "{width}"
@@ -409,7 +409,7 @@ mod tests {
                 }
             }
             assert!(
-                pack::cells(&r.layers.dots(), Indexed(0))
+                pack::cells(&r.layers.dots(), Indexed(0), None)
                     .iter()
                     .any(|c| c.ch != BLANK),
                 "{width}"
@@ -429,7 +429,7 @@ mod tests {
             }
         };
         let drawn = |l: &Layers| {
-            pack::cells(&l.dots(), Indexed(0))
+            pack::cells(&l.dots(), Indexed(0), None)
                 .iter()
                 .filter(|c| c.ch != BLANK && c.fg == Indexed(3))
                 .count()

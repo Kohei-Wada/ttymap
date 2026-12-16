@@ -304,6 +304,16 @@ fn send_frame(
     true
 }
 
+/// Time left until the clock's next minute.
+fn until_next_minute() -> std::time::Duration {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    std::time::Duration::from_secs(60 - now.as_secs() % 60).saturating_sub(
+        std::time::Duration::from_nanos(u64::from(now.subsec_nanos())),
+    ) + std::time::Duration::from_millis(50)
+}
+
 fn run_loop(
     task_rx: cb::Receiver<RenderTask>,
     wake_rx: cb::Receiver<()>,
@@ -326,7 +336,12 @@ fn run_loop(
         // Park until something happens. Either a task (Draw / Resize
         // / SetStyler / Shutdown) arrives on `task_rx`, or the
         // decoder pings `wake_rx` because at least one tile is now
-        // in the cache.
+        // in the cache, or a minute turns while a 3D view's sky
+        // follows the clock.
+        let minute = match &last_viewport {
+            Some(vp) if pipeline.sky_follows_clock(vp) => cb::after(until_next_minute()),
+            _ => cb::never(),
+        };
         cb::select! {
             recv(task_rx) -> task => {
                 // The select! arm pops one message; `drain_tasks`
@@ -370,6 +385,14 @@ fn run_loop(
                             return;
                         }
                     }
+                }
+            }
+            recv(minute) -> _ => {
+                if let Some(ref viewport) = last_viewport
+                    && pipeline.sky_moved(viewport)
+                    && !send_frame(&mut frame_sink, pipeline.render(viewport, &last_overlays), last_draw)
+                {
+                    return;
                 }
             }
             recv(wake_rx) -> _ => {

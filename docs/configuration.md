@@ -74,7 +74,7 @@ Top-level namespaces:
 | Namespace | What it controls |
 |---|---|
 | `ttymap.opt.map` | initial lat/lon/zoom + zoom envelope |
-| `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain), [24-bit colors](#colors) |
+| `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain), [3D sky](#sky), [24-bit colors](#colors) |
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | memory and disk cache sizes, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
@@ -185,6 +185,11 @@ another name or number: `require("plugin.compass").needle = 196`.
 | `terrain_snow` | 3D terrain dots from 3500 m up |
 | `terrain_ridge` | outlines of big ridges in the 3D view |
 | `sky` | the haze far ground fades into and the sky just above the horizon in the 3D view |
+| `sky_day` | the [3D view's sky](#sky) by day, high up |
+| `sky_day_low` | the 3D view's sky by day, near the horizon |
+| `sky_twilight` | the 3D view's sky over the horizon at sunset and sunrise |
+| `sky_sunset` | the band right on the horizon at sunset and sunrise |
+| `sky_night` | the 3D view's sky at night |
 | `road_motorway` | motorways and their tunnels |
 | `road_main` | trunk and other main roads, their tunnels |
 | `road_street` | streets |
@@ -225,6 +230,47 @@ ttymap.opt.render.terrain = false
 ```
 
 The option is read at startup. The flat map is the same either way.
+
+## Sky
+
+In the `dark` style the 3D view paints a sky over the ground, colored by
+the sun's height at the map's center: blue by day, dark at night, and
+around sunset and sunrise purple with an orange band on the horizon. It
+darkens toward the top of the screen. The sun's height is worked out from
+the place and the clock, with no network. While the map stands still, the
+sky is drawn again when a minute turns and its colors have changed. The
+`bright` style draws no sky.
+
+To hold the sky at one time of day, or to draw none:
+
+```lua
+ttymap.opt.render.sky = "18:30" -- mean solar time at the map's center: "12:00" is noon anywhere
+ttymap.opt.render.sky = false
+```
+
+`true`, the default, follows the clock. `ttymap snap --time` draws a still
+for a given moment ([usage.md](usage.md#headless-snapshot)).
+
+The colors are `sky_day`, `sky_day_low`, `sky_twilight`, `sky_sunset` and
+`sky_night` in [`ttymap.opt.colors`](#colors); ttymap blends them by the
+sun's height. Without 24-bit colors the sky is one color at a time instead
+of a gradient: the nearest xterm color that is not a gray, with the
+default colors 24 by day, 60 around sunset and sunrise, and 17 at night.
+
+Where the ground meets the sky, a cell gets a block element in the
+ground's color on the sky: `▁` to `▇` on slopes, quadrants such as `▙`
+at walls, so the skyline is smooth to an eighth of a cell. Roads, shores,
+models and plugin lines on the skyline keep their braille dots, and labels
+stand in front of it. Terminals that draw block elements themselves, as
+ghostty does, show them without gaps. If yours takes them from a font and
+shows gaps or seams, turn them off; the skyline then keeps its braille
+dots, on the sky:
+
+```lua
+ttymap.opt.render.blocks = false
+```
+
+The options are read at startup.
 
 ## Windows
 

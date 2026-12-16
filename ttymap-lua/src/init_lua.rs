@@ -39,6 +39,7 @@ use mlua::{Function, Lua, Table, Value};
 
 use ttymap_config::Config;
 use ttymap_config::KeybindingOverrides;
+use ttymap_engine::config::{RenderConfig, Sky};
 use ttymap_engine::map::tile::TileSource;
 use ttymap_engine::theme::{Color, ColorOverrides, Indexed};
 use ttymap_tui::input::keymap::parse_key_binding;
@@ -72,8 +73,7 @@ pub fn read_init_lua_config_only(defaults: Config) -> (Config, Vec<String>) {
         log::warn!("init.lua: read_back failed: {}", e);
         defaults
     });
-    let (colors, problems) = read_problems(&lua);
-    config.engine.render.colors = colors;
+    let problems = read_problems(&lua, &mut config.engine.render);
     (config, problems)
 }
 
@@ -240,6 +240,12 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     render.set("style", d.engine.render.style.clone())?;
     render.set("language", d.engine.render.language.clone())?;
     render.set("terrain", d.engine.render.terrain)?;
+    match d.engine.render.sky {
+        Sky::Off => render.set("sky", false)?,
+        Sky::SolarTime(m) => render.set("sky", format!("{:02}:{:02}", m / 60, m % 60))?,
+        Sky::Clock | Sky::At(_) => render.set("sky", true)?,
+    }
+    render.set("blocks", d.engine.render.blocks)?;
     opt.set("render", render)?;
 
     let cache = lua.create_table()?;
@@ -351,6 +357,9 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
         if let Ok(v) = t.get::<bool>("terrain") {
             cfg.engine.render.terrain = v;
         }
+        if let Ok(v) = t.get::<bool>("blocks") {
+            cfg.engine.render.blocks = v;
+        }
     }
     if let Ok(t) = opt.get::<Table>("cache") {
         if let Ok(v) = t.get::<bool>("tiles") {
@@ -389,15 +398,29 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
     Ok(cfg)
 }
 
-/// What to tell the user about `ttymap.opt`, one line each: bad
-/// colors and a removed tile source.
-pub(crate) fn read_problems(lua: &Lua) -> (ColorOverrides, Vec<String>) {
+/// Read what `ttymap.opt` says of colors and the sky into `render`, and
+/// what to tell the user about it, one line each: bad colors, a bad
+/// sky and a removed tile source.
+pub(crate) fn read_problems(lua: &Lua, render: &mut RenderConfig) -> Vec<String> {
     let colorterm = std::env::var("COLORTERM").ok();
     let auto = draws_truecolor(
         colorterm.as_deref(),
         std::env::var_os("WT_SESSION").is_some(),
     );
     let (colors, mut problems) = read_colors(lua, auto);
+    render.colors = colors;
+    render.truecolor = read_truecolor(lua, auto).0;
+    let sky = lua
+        .globals()
+        .get::<Table>("ttymap")
+        .and_then(|t| t.get::<Table>("opt"))
+        .and_then(|t| t.get::<Table>("render"))
+        .and_then(|t| t.get::<Value>("sky"))
+        .unwrap_or(Value::Nil);
+    match read_sky(&sky) {
+        Ok(sky) => render.sky = sky,
+        Err(problem) => problems.push(problem),
+    }
     let source = lua
         .globals()
         .get::<Table>("ttymap")
@@ -408,7 +431,7 @@ pub(crate) fn read_problems(lua: &Lua) -> (ColorOverrides, Vec<String>) {
         problems.push(format!("ttymap.opt.tile.source: {notice}"));
     }
     problems.extend(read_windows(lua));
-    (colors, problems)
+    problems
 }
 
 /// `ttymap.opt.windows` entries that name no place.
@@ -473,22 +496,8 @@ pub(crate) fn read_colors(lua: &Lua, auto: bool) -> (ColorOverrides, Vec<String>
         .globals()
         .get::<Table>("ttymap")
         .and_then(|t| t.get::<Table>("opt"));
-    let truecolor = match opt
-        .as_ref()
-        .ok()
-        .and_then(|t| t.get::<Table>("render").ok())
-        .and_then(|t| t.get::<Value>("truecolor").ok())
-    {
-        Some(Value::Boolean(b)) => b,
-        Some(Value::Nil) | None => auto,
-        Some(other) => {
-            problems.push(format!(
-                "ttymap.opt.render.truecolor: expected true, false or nil, got {}",
-                other.type_name()
-            ));
-            auto
-        }
-    };
+    let (truecolor, problem) = read_truecolor(lua, auto);
+    problems.extend(problem);
     let value = opt
         .and_then(|t| t.get::<Value>("colors"))
         .unwrap_or(Value::Nil);
@@ -517,6 +526,49 @@ pub(crate) fn read_colors(lua: &Lua, auto: bool) -> (ColorOverrides, Vec<String>
     }
     problems.sort();
     (colors, problems)
+}
+
+/// Whether the terminal draws 24-bit colors: `ttymap.opt.render.truecolor`,
+/// else `auto`; and what is wrong with that option.
+fn read_truecolor(lua: &Lua, auto: bool) -> (bool, Option<String>) {
+    let value = lua
+        .globals()
+        .get::<Table>("ttymap")
+        .and_then(|t| t.get::<Table>("opt"))
+        .and_then(|t| t.get::<Table>("render"))
+        .and_then(|t| t.get::<Value>("truecolor"));
+    match value {
+        Ok(Value::Boolean(b)) => (b, None),
+        Ok(Value::Nil) | Err(_) => (auto, None),
+        Ok(other) => (
+            auto,
+            Some(format!(
+                "ttymap.opt.render.truecolor: expected true, false or nil, got {}",
+                other.type_name()
+            )),
+        ),
+    }
+}
+
+/// `ttymap.opt.render.sky`: `true` (or nil) follows the clock, `"HH:MM"`
+/// holds that solar time, `false` draws none.
+fn read_sky(value: &Value) -> Result<Sky, String> {
+    let time = |s: &str| {
+        let (h, m) = s.split_once(':')?;
+        let (h, m) = (h.parse::<u16>().ok()?, m.parse::<u16>().ok()?);
+        (h < 24 && m < 60 && s.len() <= 5).then_some(h * 60 + m)
+    };
+    match value {
+        Value::Nil | Value::Boolean(true) => Ok(Sky::Clock),
+        Value::Boolean(false) => Ok(Sky::Off),
+        Value::String(s) if time(&s.to_string_lossy()).is_some() => {
+            Ok(Sky::SolarTime(time(&s.to_string_lossy()).unwrap_or(0)))
+        }
+        other => Err(format!(
+            "ttymap.opt.render.sky: expected true, false or a time like \"18:30\", got {}",
+            show(other)
+        )),
+    }
 }
 
 /// An xterm color index, or `"#rrggbb"` / `"#rgb"`: 24-bit with
@@ -735,11 +787,18 @@ mod tests {
     }
 
     fn read_opt_problems(source: &str) -> (ColorOverrides, Vec<String>) {
+        let (render, problems) = read_render(source);
+        (render.colors, problems)
+    }
+
+    fn read_render(source: &str) -> (RenderConfig, Vec<String>) {
         crate::runtimepath::ensure_runtime_path_for_tests();
         let lua = crate::new_lua();
         install_ttymap_global(&lua, &Config::default()).expect("install ttymap");
         lua.load(source).exec().expect("exec");
-        read_problems(&lua)
+        let mut render = RenderConfig::default();
+        let problems = read_problems(&lua, &mut render);
+        (render, problems)
     }
 
     fn overrides(entries: &[(&str, u8)]) -> ColorOverrides {
@@ -748,6 +807,43 @@ mod tests {
             assert!(colors.set(name, Indexed(*color)));
         }
         colors
+    }
+
+    #[test]
+    fn opt_render_sky_follows_the_clock_holds_a_time_or_is_off() {
+        for (source, sky) in [
+            ("", Sky::Clock),
+            ("ttymap.opt.render.sky = true", Sky::Clock),
+            ("ttymap.opt.render.sky = false", Sky::Off),
+            (
+                r#"ttymap.opt.render.sky = "18:30""#,
+                Sky::SolarTime(18 * 60 + 30),
+            ),
+            (
+                r#"ttymap.opt.render.sky = "5:07""#,
+                Sky::SolarTime(5 * 60 + 7),
+            ),
+        ] {
+            let (render, problems) = read_render(source);
+            assert_eq!((render.sky, problems), (sky, vec![]), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_bad_sky_is_named_and_the_clock_kept() {
+        for source in [
+            r#"ttymap.opt.render.sky = "25:00""#,
+            r#"ttymap.opt.render.sky = "dusk""#,
+            "ttymap.opt.render.sky = 18",
+        ] {
+            let (render, problems) = read_render(source);
+            assert_eq!(render.sky, Sky::Clock, "{source}");
+            assert_eq!(problems.len(), 1, "{source}");
+            assert!(
+                problems[0].starts_with("ttymap.opt.render.sky: expected"),
+                "{problems:?}"
+            );
+        }
     }
 
     #[test]

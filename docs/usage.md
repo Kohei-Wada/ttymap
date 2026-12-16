@@ -63,7 +63,7 @@ ttymap snap --lat 35.68 --lon 139.76 --zoom 12               # → stdout
 ttymap snap --lat 35.68 --lon 139.76 --zoom 12 -o tokyo.ans  # → file
 ```
 
-`--heading DEG` turns the flat map to face DEG degrees clockwise from north; `--3d HEADING,PITCH` draws in 3D. `snap` emits raw xterm-256 ANSI (24-bit for `"#rrggbb"` [colors](configuration.md#colors) where the terminal draws them); `cat` the file in any compatible terminal or pipe to `less -R`.
+`--heading DEG` turns the flat map to face DEG degrees clockwise from north; `--3d HEADING,PITCH` draws in 3D. `--time 2026-12-16T16:40+09:00` (or `Z` for UTC) draws the 3D view's [sky](configuration.md#sky) for that moment, so a still can be drawn again the same; `--time 16:40` takes that solar time at the map's center, today. `snap` emits raw xterm-256 ANSI (24-bit for `"#rrggbb"` [colors](configuration.md#colors) where the terminal draws them); `cat` the file in any compatible terminal or pipe to `less -R`.
 
 `snap` waits until the tiles in view have loaded or `--timeout-ms` (default 10000) runs out. It always writes the frame it drew, but exits 1 when that frame is incomplete: a map tile in view, or with `--3d` and terrain on an elevation tile, had not loaded because its fetch failed after retries or the timeout ran out. stderr then lists the missing tiles and the last fetch error. A tile the source does not have (HTTP 404) is drawn empty and does not count. Tiles in the disk cache need no network, so `snap` of a cached view succeeds offline.
 

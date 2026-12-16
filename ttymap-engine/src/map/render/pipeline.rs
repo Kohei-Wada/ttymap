@@ -86,6 +86,21 @@ impl RenderPipeline {
         }
     }
 
+    /// How the 3D view draws its sky from the next frame on.
+    pub fn set_sky(&mut self, sky: crate::map::render::view3d::SkyLook) {
+        self.view3d.sky = sky;
+    }
+
+    /// Whether `vp` shows a sky that follows the clock.
+    pub fn sky_follows_clock(&self, vp: &Viewport) -> bool {
+        vp.view3d.is_some() && self.view3d.sky.when == crate::config::Sky::Clock
+    }
+
+    /// Whether the clock has changed the sky over `vp` since it was drawn.
+    pub fn sky_moved(&self, vp: &Viewport) -> bool {
+        self.sky_follows_clock(vp) && self.view3d.sky_moved(vp, self.renderer.styler().palette())
+    }
+
     pub fn apply_objects(&mut self, ops: Vec<ObjectOp>) {
         self.objects.apply(ops);
     }

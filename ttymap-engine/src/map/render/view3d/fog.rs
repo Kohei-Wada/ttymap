@@ -3,7 +3,7 @@
 
 /// Earth's radius in metres, bent by refraction (k = 0.13) as the eye
 /// sees it, for the drop of far terrain below the horizon.
-const EARTH_R: f32 = 6_371_000.0 / (1.0 - 0.13);
+pub(super) const EARTH_R: f32 = 6_371_000.0 / (1.0 - 0.13);
 /// Share of braille cells that keep their dots on far terrain where it
 /// starts and at the horizon.
 const FAR_DOTS: (f32, f32) = (0.8, 0.25);

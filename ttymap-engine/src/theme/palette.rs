@@ -45,6 +45,14 @@ pub struct ColorPalette {
     /// The haze the 3D view's far ground fades into, and the sky just
     /// above its horizon.
     pub sky: Color,
+    /// The 3D view's sky over a dark background: by day high up and
+    /// near the horizon, at sunset and sunrise over the horizon and the
+    /// band right on it, and at night.
+    pub sky_day: Color,
+    pub sky_day_low: Color,
+    pub sky_twilight: Color,
+    pub sky_sunset: Color,
+    pub sky_night: Color,
     pub aeroway: Color,
     // roads
     pub road_motorway: Color,
@@ -178,6 +186,14 @@ pub fn xterm_rgb(index: u8) -> [i32; 3] {
     }
 }
 
+// The sky, in 24 bits so it can shade smoothly; the bright style has
+// the same, though it draws none.
+const SKY_DAY: Color = Color::Rgb([0x0c, 0x2a, 0x6a]);
+const SKY_DAY_LOW: Color = Color::Rgb([0x1e, 0x4a, 0x8c]);
+const SKY_TWILIGHT: Color = Color::Rgb([0x5a, 0x3a, 0x6a]);
+const SKY_SUNSET: Color = Color::Rgb([0xc5, 0x66, 0x31]);
+const SKY_NIGHT: Color = Color::Rgb([0x05, 0x07, 0x0d]);
+
 pub const DARK: ColorPalette = ColorPalette {
     background: Indexed(16), // #000
     accent: Indexed(226),    // Yellow (#ff0)
@@ -204,6 +220,11 @@ pub const DARK: ColorPalette = ColorPalette {
     terrain_snow: Indexed(231),         // #fff
     terrain_ridge: Indexed(250),        // #bcbcbc
     sky: Indexed(60),                   // #5f5f87
+    sky_day: SKY_DAY,                   // #0c2a6a
+    sky_day_low: SKY_DAY_LOW,           // #1e4a8c
+    sky_twilight: SKY_TWILIGHT,         // #5a3a6a
+    sky_sunset: SKY_SUNSET,             // #c56631
+    sky_night: SKY_NIGHT,               // #05070d
     aeroway: Indexed(255),              // #f0ede9
     road_motorway: Indexed(222),        // #fc8
     road_trunk_primary: Indexed(229),   // #fea
@@ -261,6 +282,11 @@ pub const BRIGHT: ColorPalette = ColorPalette {
     terrain_snow: Indexed(67),          // #5f87af
     terrain_ridge: Indexed(242),        // #6c6c6c
     sky: Indexed(153),                  // #afd7ff
+    sky_day: SKY_DAY,                   // #0c2a6a
+    sky_day_low: SKY_DAY_LOW,           // #1e4a8c
+    sky_twilight: SKY_TWILIGHT,         // #5a3a6a
+    sky_sunset: SKY_SUNSET,             // #c56631
+    sky_night: SKY_NIGHT,               // #05070d
     aeroway: Indexed(250),              // silver (#bcbcbc)
     road_motorway: Indexed(166),        // dark orange (#d75f00)
     road_trunk_primary: Indexed(166), // dark orange — matches motorway in bright (was 130 brown, never visible)

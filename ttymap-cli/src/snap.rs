@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use clap::Args;
 
 use ttymap_config::{self as config, AppDirs};
+use ttymap_engine::config::Sky;
 use ttymap_engine::map::camera::{MAX_PITCH, MIN_PITCH, engine_pitch};
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::{Gaps, RenderPipeline};
@@ -96,6 +97,12 @@ pub struct SnapArgs {
     #[arg(long = "3d", value_name = "HEADING,PITCH", allow_hyphen_values = true)]
     pub view3d: Option<String>,
 
+    /// Draw the 3D view's sky for this time: `2026-12-16T16:40+09:00`
+    /// (or `Z` for UTC), or `16:40`, solar time at the map's center
+    /// today. Defaults to the config's, the clock unless set.
+    #[arg(long, value_name = "TIME", value_parser = parse_time)]
+    pub time: Option<Sky>,
+
     /// Give up after this many milliseconds if tiles never finish
     /// loading.
     #[arg(long, default_value_t = 10_000)]
@@ -138,6 +145,11 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     if let Some(lang) = args.language {
         config.engine.render.language = lang;
     }
+    if let Some(time) = args.time
+        && config.engine.render.sky != Sky::Off
+    {
+        config.engine.render.sky = time;
+    }
 
     // If --cols/--rows weren't given, default to the current
     // terminal size. Falls back to 80×24 when stdout isn't a TTY
@@ -168,6 +180,7 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
         width,
         height,
     );
+    pipeline.set_sky(config.engine.render.sky_look());
 
     let map = MapState::new(
         MapStateOptions {
@@ -246,6 +259,60 @@ fn parse_heading(s: &str) -> Result<f64, String> {
         .ok()
         .filter(|a| a.is_finite())
         .ok_or_else(|| "--heading wants degrees".to_string())
+}
+
+/// `--time`: `YYYY-MM-DDTHH:MM[:SS]` with `Z` or `+HH:MM` / `-HH:MM`, or
+/// `HH:MM`, solar time at the map's center today.
+fn parse_time(spec: &str) -> Result<Sky, String> {
+    let wants = || format!("--time wants 2026-12-16T16:40+09:00 or 16:40, got {spec:?}");
+    let num = |s: &str| s.parse::<i64>().ok();
+    let clock = |s: &str| -> Option<i64> {
+        let mut parts = s.split(':');
+        let (h, m) = (num(parts.next()?)?, num(parts.next()?)?);
+        let sec = parts.next().map_or(Some(0), num)?;
+        ((0..24).contains(&h)
+            && (0..60).contains(&m)
+            && (0..60).contains(&sec)
+            && parts.next().is_none())
+        .then_some(h * 3600 + m * 60 + sec)
+    };
+    let Some((date, rest)) = spec.split_once('T') else {
+        return clock(spec)
+            .filter(|t| t % 60 == 0 && spec.len() <= 5)
+            .map(|t| Sky::SolarTime((t / 60) as u16))
+            .ok_or_else(wants);
+    };
+    let mut ymd = date.split('-').map(num);
+    let (Some(Some(y)), Some(Some(mo)), Some(Some(d)), None) =
+        (ymd.next(), ymd.next(), ymd.next(), ymd.next())
+    else {
+        return Err(wants());
+    };
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return Err(wants());
+    }
+    let (time, offset) = if let Some(time) = rest.strip_suffix('Z') {
+        (time, 0)
+    } else {
+        let at = rest.rfind(['+', '-']).ok_or_else(wants)?;
+        let sign = if rest[at..].starts_with('-') { -1 } else { 1 };
+        (
+            &rest[..at],
+            sign * clock(&rest[at + 1..]).ok_or_else(wants)?,
+        )
+    };
+    let time = clock(time).ok_or_else(wants)?;
+    Ok(Sky::At(days_from_civil(y, mo, d) * 86_400 + time - offset))
+}
+
+/// Days from 1970-01-01 to the proleptic Gregorian date `y-m-d`.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 fn parse_view3d(spec: &str) -> Result<View3d, String> {
@@ -359,6 +426,26 @@ mod tests {
                 "--3d wants HEADING,PITCH",
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn time_takes_an_offset_or_a_solar_time() {
+        // 2026-12-16 07:40 UTC.
+        let t = Sky::At(1_797_406_800);
+        assert_eq!(parse_time("2026-12-16T16:40+09:00"), Ok(t));
+        assert_eq!(parse_time("2026-12-16T07:40Z"), Ok(t));
+        assert_eq!(parse_time("2026-12-16T07:40:00Z"), Ok(t));
+        assert_eq!(parse_time("2026-12-15T21:40-10:00"), Ok(t));
+        assert_eq!(parse_time("16:40"), Ok(Sky::SolarTime(16 * 60 + 40)));
+        for bad in [
+            "16:40:30",
+            "24:00",
+            "2026-13-01T00:00Z",
+            "2026-12-16T16:40",
+            "dusk",
+        ] {
+            assert!(parse_time(bad).is_err(), "{bad}");
         }
     }
 }

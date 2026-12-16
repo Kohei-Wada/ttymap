@@ -138,13 +138,14 @@ pub fn build(
     let colors = config.render.colors.clone();
     let styler = Arc::new(Styler::with_colors(theme_id, &colors, schema));
 
-    let pipeline = RenderPipeline::new(
+    let mut pipeline = RenderPipeline::new(
         tile_cache,
         styler,
         config.render.language.clone(),
         width,
         height,
     );
+    pipeline.set_sky(config.render.sky_look());
     let render_handle = RenderHandle::spawn(pipeline, wake_rx, frame_sink, on_panic);
     let render_client = render_handle.client();
 
