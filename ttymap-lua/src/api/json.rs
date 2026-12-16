@@ -1,10 +1,11 @@
 //! `ttymap.json` — JSON parsing surface for Lua plugins.
 //!
 //! Two methods on a single userdata:
-//! - `ttymap.json:parse(s) -> value | nil` — JSON text → Lua value.
-//!   Objects become string-keyed tables, arrays become 1-indexed
-//!   tables, `null` becomes `nil`. Parse errors are swallowed
-//!   (warning logged) so a flaky upstream doesn't take a plugin down.
+//! - `ttymap.json:parse(s) -> value | nil, err` — JSON text → Lua
+//!   value. Objects become string-keyed tables, arrays become 1-indexed
+//!   tables, `null` becomes `nil`. Invalid JSON returns `nil` and
+//!   `"json: <why>"` rather than raising, so a flaky upstream doesn't
+//!   take a plugin down.
 //! - `ttymap.json:stringify(value) -> string` — Lua value → JSON
 //!   text. Type-strict: function / userdata / thread are rejected
 //!   with an error so a silent drop can't corrupt persisted state.

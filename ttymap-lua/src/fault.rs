@@ -3,7 +3,8 @@
 //! line, so a broken plugin is seen without `--log`.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use mlua::{Function, Lua};
 use ttymap_shared::event::{Event, Level};
@@ -11,8 +12,9 @@ use ttymap_tui::compositor::op::{Op, OpsBuffer};
 
 struct Faults {
     ops: OpsBuffer,
-    /// The callbacks already shown, by their Lua address.
-    shown: RefCell<HashSet<usize>>,
+    /// The callbacks already shown, by their Lua address; held, so a
+    /// collected one's address is not taken by a new callback.
+    shown: RefCell<HashMap<usize, Function>>,
 }
 
 /// Show callback errors raised in `lua` through `ops`.
@@ -30,7 +32,8 @@ pub(crate) fn report(lua: &Lua, f: &Function, what: &str, err: &mlua::Error) {
     let Some(faults) = lua.app_data_ref::<Faults>() else {
         return;
     };
-    if faults.shown.borrow_mut().insert(f.to_pointer() as usize) {
+    if let Entry::Vacant(e) = faults.shown.borrow_mut().entry(f.to_pointer() as usize) {
+        e.insert(f.clone());
         faults.ops.borrow_mut().push(Op::Publish(Event::Notify {
             message: brief(err),
             level: Level::Error,
