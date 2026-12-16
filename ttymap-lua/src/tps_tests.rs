@@ -956,7 +956,9 @@ fn a_broken_aircraft_module_is_left_out_with_a_warning() {
 /// The ```lua block of docs/plugins.md whose text contains `marker`.
 fn doc_block(marker: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/plugins.md");
-    let text = std::fs::read_to_string(path).expect("docs/plugins.md");
+    let text = std::fs::read_to_string(path)
+        .expect("docs/plugins.md")
+        .replace("\r\n", "\n");
     text.split("```lua\n")
         .skip(1)
         .map(|b| b.split("```").next().unwrap())
