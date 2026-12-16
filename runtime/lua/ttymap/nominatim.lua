@@ -32,10 +32,12 @@ local function box(b)
     if s and n and w and e then return { w, s, e, n } end
 end
 
--- "country" or "state" from Nominatim's `place_rank`, else nil: their
--- boxes take in far islands (Tokyo's reaches 20° N).
-local function kind(rank)
-    rank = tonumber(rank)
+-- What the world search zooms by: "natural" for a natural feature (a
+-- peak is a point), else "country" or "state" from `place_rank` (their
+-- boxes take in far islands: Tokyo's reaches 20° N), else nil.
+local function kind(item)
+    if item.class == "natural" then return "natural" end
+    local rank = tonumber(item.place_rank)
     if not rank then return nil end
     if rank <= 4 then return "country" end
     if rank <= 9 then return "state" end
@@ -112,7 +114,7 @@ function M.parse(payload, query)
                     lat = lat,
                     place = fold(type(item.name) == "string" and item.name or ""),
                     box = box(item.boundingbox),
-                    kind = kind(item.place_rank),
+                    kind = kind(item),
                 })
             end
         end

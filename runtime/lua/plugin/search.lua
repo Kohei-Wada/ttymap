@@ -96,13 +96,17 @@ end
 
 -- The closest a country or state zooms out: its box takes in far islands.
 local MIN_ZOOM = { country = 4, state = 6 }
+-- The closest a natural feature zooms in: a peak is a point, and at
+-- street level, or even 12, 富士山 fills the screen with bare rock.
+local MAX_ZOOM = { natural = 10 }
 
 -- The zoom to arrive at `c` with, from `zoom`: close enough to see the
 -- place whole, and no farther out than now unless it would not fit.
 local function arrival_zoom(c, zoom, cols, rows)
-    if not c.box then return math.max(zoom, STREET_ZOOM) end
+    local most = MAX_ZOOM[c.kind] or STREET_ZOOM
+    if not c.box then return math.max(zoom, most) end
     local least = MIN_ZOOM[c.kind] or 0
-    local fit = math.max(math.min(fit_zoom(c.box, cols, rows, 0.8), STREET_ZOOM), least)
+    local fit = math.max(math.min(fit_zoom(c.box, cols, rows, 0.8), most), least)
     if zoom > math.max(fit_zoom(c.box, cols, rows, 1), least) then return fit end
     return math.max(zoom, fit)
 end

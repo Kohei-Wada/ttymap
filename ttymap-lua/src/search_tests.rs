@@ -29,11 +29,11 @@ ttymap.http = {
 require "plugin.search"
 
 -- `boundingbox` is south, north, west, east, as Nominatim sends it.
-function arrive(name, lat, lon, bbox, from, rank)
+function arrive(name, lat, lon, bbox, from, rank, class)
     camera.zoom = from or 0.3
     body = ttymap.json:stringify({
         { display_name = name, name = name, lat = tostring(lat), lon = tostring(lon), boundingbox = bbox,
-          place_rank = rank },
+          place_rank = rank, class = class },
     })
     flown = nil
     open()
@@ -97,5 +97,16 @@ fn a_small_place_or_one_without_extent_lands_at_street_level() {
         near(arrive("新宿駅", 35.69, 139.70, { "35.6890", "35.6891", "139.7000", "139.7001" }), 16)
         near(arrive("Somewhere", 1, 2, nil), 16)
         near(arrive("Somewhere", 1, 2, nil, 18), 18)
+        "#);
+}
+
+#[test]
+fn a_mountain_lands_wide_enough_to_see_its_shape() {
+    run(r#"
+        local fuji = { "35.3627884", "35.3628884", "138.7307177", "138.7308177" }
+        near(arrive("富士山", 35.3628, 138.7308, fuji, 0.3, 18, "natural"), 10)
+        near(arrive("富士山", 35.3628, 138.7308, fuji, 14, 18, "natural"), 14)
+        local tower = { "35.6581782", "35.6589495", "139.7449463", "139.7459337" }
+        near(arrive("東京タワー", 35.6586, 139.7454, tower, 0.3, 30, "man_made"), 16)
         "#);
 }
