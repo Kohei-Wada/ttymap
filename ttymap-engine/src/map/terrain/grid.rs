@@ -88,7 +88,9 @@ impl Grid {
         l
     }
 
-    /// Bilinear height at a point in tile units.
+    /// Height at a point in tile units, on the triangles the terrain is
+    /// drawn with: each cell split from its north-east to its south-west
+    /// corner.
     pub(crate) fn at(&self, p: [f32; 2]) -> f32 {
         let n = N as f32;
         let u = (p[0] * n).clamp(0.0, n);
@@ -98,9 +100,14 @@ impl Grid {
         let (fu, fv) = (u - i as f32, v - j as f32);
         let w = N + 1;
         let h = |i: usize, j: usize| self.h[j * w + i];
-        let top = h(i, j) + (h(i + 1, j) - h(i, j)) * fu;
-        let bot = h(i, j + 1) + (h(i + 1, j + 1) - h(i, j + 1)) * fu;
-        top + (bot - top) * fv
+        let (ne, sw) = (h(i + 1, j), h(i, j + 1));
+        if fu + fv <= 1.0 {
+            let nw = h(i, j);
+            nw + (ne - nw) * fu + (sw - nw) * fv
+        } else {
+            let se = h(i + 1, j + 1);
+            se + (sw - se) * (1.0 - fu) + (ne - se) * (1.0 - fv)
+        }
     }
 }
 
@@ -255,11 +262,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn grid_is_bilinear_between_its_corners() {
+    fn grid_is_the_drawn_triangles_between_its_corners() {
         let g = Grid::from_fn(|[u, v]| 1000.0 * u + 10.0 * v);
         assert_eq!(g.at([0.0, 0.0]), 0.0);
         assert!((g.at([0.5, 0.25]) - 502.5).abs() < 1e-3);
         assert_eq!((g.lo, g.hi), (0.0, 1010.0));
+        // Only the first cell's south-east corner up: its middle lies on
+        // the diagonal between two corners at 0.
+        let n = N as f32;
+        let g = Grid::from_fn(|[u, v]| {
+            if u * n == 1.0 && v * n == 1.0 {
+                100.0
+            } else {
+                0.0
+            }
+        });
+        assert_eq!(g.at([0.5 / n, 0.5 / n]), 0.0);
+        assert!((g.at([0.75 / n, 0.75 / n]) - 50.0).abs() < 1e-3);
     }
 
     /// A z14 tile at Ukishima, Kawasaki, and the DEM tiles under it:

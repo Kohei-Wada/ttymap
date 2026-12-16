@@ -540,8 +540,8 @@ pub(super) fn on_tile(a: [f32; 2], b: [f32; 2]) -> Option<([f32; 2], [f32; 2])> 
 }
 
 /// The segment from `a` to `b` (tile units) of a tile placed at `place`,
-/// cut into pieces that follow its ground: each piece's ends on the
-/// turned ground.
+/// cut where its ground folds, so each piece lies on it: each piece's
+/// ends on the turned ground.
 pub(super) fn pieces<'a>(
     cam: &'a Camera,
     place: Placement,
@@ -556,15 +556,19 @@ pub(super) fn pieces<'a>(
             [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
         )
     };
-    let k = steps(a, b);
-    (0..k).map(move |s| (at(s as f32 / k as f32), at((s + 1) as f32 / k as f32)))
+    let mut stops = Vec::new();
+    grid_stops(a, b, &mut stops);
+    let mut from = at(0.0);
+    stops.into_iter().map(move |t| {
+        let to = at(t);
+        (std::mem::replace(&mut from, to), to)
+    })
 }
 
 /// Where along the segment from `a` to `b`, from 0 to 1, the ground
-/// under it is read so it follows the ground: the ends of
-/// [`pieces`], every crossing of a cell's edge or of the diagonal that
-/// splits it, and three between each two of those, in order, leaving
-/// out 0.
+/// under it is read so it follows the ground: [`steps`] even steps, and
+/// every crossing of a cell's edge or of the diagonal that splits it, in
+/// order, leaving out 0.
 pub(super) fn grid_stops(a: [f32; 2], b: [f32; 2], out: &mut Vec<f32>) {
     out.clear();
     let k = steps(a, b);
@@ -582,14 +586,6 @@ pub(super) fn grid_stops(a: [f32; 2], b: [f32; 2], out: &mut Vec<f32>) {
             out.push((line - p) / (q - p));
             line += 1.0;
         }
-    }
-    out.sort_unstable_by(f32::total_cmp);
-    // Quartered, so the bilinear ground sags little between two reads.
-    let mut last = 0.0;
-    for i in 0..out.len() {
-        let t = out[i];
-        out.extend([1.0, 2.0, 3.0].map(|q| last + (t - last) * q / 4.0));
-        last = t;
     }
     out.sort_unstable_by(f32::total_cmp);
 }
