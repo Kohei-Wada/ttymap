@@ -53,7 +53,7 @@ use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::camera::engine_pitch;
 use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
 use ttymap_engine::map::render::overlay::UserMark;
-use ttymap_engine::map::{Alt, CameraChange, Ended, FlyTo, MapAction, View3d};
+use ttymap_engine::map::{Alt, CameraChange, Ended, FlyTo, FollowMouse, MapAction, View3d};
 use ttymap_engine::theme::{Color, Indexed};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
@@ -244,6 +244,7 @@ static NEXT_DRIVER: AtomicU64 = AtomicU64::new(1);
 struct Entry {
     on_done: Option<RegistryKey>,
     on_cancel: Option<RegistryKey>,
+    on_mouse: Option<RegistryKey>,
     /// False once the flight or follower ended.
     live: Option<Rc<Cell<bool>>>,
     charge: Option<Charge>,
@@ -264,6 +265,50 @@ impl Drivers {
         let id = NEXT_DRIVER.fetch_add(1, Ordering::Relaxed);
         self.entries.borrow_mut().insert(id, entry);
         id
+    }
+
+    /// Hand `mouse` to the follower `id` if it takes the mouse. Returns
+    /// whether it did.
+    pub fn mouse(&self, id: u64, mouse: FollowMouse) -> bool {
+        let lua = self
+            .lua
+            .borrow()
+            .as_ref()
+            .and_then(mlua::WeakLua::try_upgrade);
+        let Some(lua) = lua else { return false };
+        let (f, charge) = {
+            let entries = self.entries.borrow();
+            let Some(entry) = entries.get(&id) else {
+                return false;
+            };
+            let Some(f) = entry
+                .on_mouse
+                .as_ref()
+                .and_then(|key| lua.registry_value::<Function>(key).ok())
+            else {
+                return false;
+            };
+            (f, entry.charge.clone())
+        };
+        let run = || {
+            let t = lua.create_table()?;
+            match mouse {
+                FollowMouse::Wheel(n) => t.set("wheel", n)?,
+                FollowMouse::Drag { turn, tilt } => {
+                    t.set("turn", turn)?;
+                    t.set("tilt", tilt)?;
+                }
+            }
+            f.call::<()>(t)
+        };
+        let result = match &charge {
+            Some(charge) => charge.run(run),
+            None => run(),
+        };
+        if let Err(e) = result {
+            crate::fault::report(&lua, &f, "follower mouse", &e);
+        }
+        true
     }
 
     /// Mark the flights and followers in `ended` ended and run their
@@ -432,6 +477,7 @@ impl HostMap {
                 let entry = Entry {
                     on_done: callback(lua, opts.as_ref(), "on_done")?,
                     on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
+                    on_mouse: None,
                     live: None,
                     charge: Some(this.plugins.charge(lua, Part::Camera)),
                 };
@@ -457,7 +503,11 @@ impl HostMap {
         // the camera; then the camera takes `release` (a `set_camera`
         // table) before that move, `on_cancel` runs and `:set` does nothing.
         methods.add_method("follow", |lua, this, opts: Option<Table>| {
-            check_opts(opts.as_ref(), "follow", &["on_cancel", "release"])?;
+            check_opts(
+                opts.as_ref(),
+                "follow",
+                &["on_cancel", "on_mouse", "release"],
+            )?;
             let release = opts
                 .as_ref()
                 .map(|o| o.get::<Option<Table>>("release"))
@@ -467,6 +517,7 @@ impl HostMap {
                 .transpose()?;
             let entry = Entry {
                 on_cancel: callback(lua, opts.as_ref(), "on_cancel")?,
+                on_mouse: callback(lua, opts.as_ref(), "on_mouse")?,
                 charge: Some(this.plugins.charge(lua, Part::Camera)),
                 ..Entry::default()
             };

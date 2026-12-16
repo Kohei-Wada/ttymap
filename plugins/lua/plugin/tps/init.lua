@@ -7,7 +7,8 @@
 -- approach demo" replays an approach into Haneda RWY 34L instead. While
 -- one runs, the map's own keys fly the plane (see `controls`) and `f`
 -- stops it. Keys the flight does not take, such as `0`, `n` or `3`, move
--- the map, which hands the camera back and stops the flight.
+-- the map, which hands the camera back and stops the flight. The wheel
+-- moves the camera as the zoom keys do, and a drag looks around the plane.
 
 local flight = require("plugin.tps.flight")
 local models = require("plugin.tps.models")
@@ -26,6 +27,10 @@ local FAR_DOTS = 14
 
 -- Cells the chase camera keeps between the plane and the map's edges.
 local MARGIN = 3
+-- Seconds without a wheel notch that end a swipe; a swipe steps the camera once.
+local WHEEL_GAP = 0.25
+-- Seconds after the last drag before the look swings back behind the plane.
+local LOOK_HOLD = 2
 
 local function corners(segments)
     local pts = {}
@@ -122,13 +127,15 @@ local AHEAD = 200
 local function cockpit(s, frame, p)
     local eye = frame:eye()
     if not eye then return end
-    local look = math.max(eye.min_look_down, eye.min_look_down - p.pitch)
+    local look = math.max(eye.min_look_down, eye.min_look_down - p.pitch - s.tilt)
+    local heading = p.heading + s.turn
     local nose = s.kind.nose
-    local lon, lat = flight.move(p.lon, p.lat, p.heading, nose[1] + AHEAD * math.cos(math.rad(look)))
+    local lon, lat = flight.move(p.lon, p.lat, p.heading, nose[1])
+    lon, lat = flight.move(lon, lat, heading, AHEAD * math.cos(math.rad(look)))
     s.cam_heading = p.heading
     s.follower:set({
         lon = lon, lat = lat, alt = p.alt + nose[2] - AHEAD * math.sin(math.rad(look)), sea = true,
-        heading = p.heading, pitch = 90 - look,
+        heading = heading, pitch = 90 - look,
         distance = AHEAD,
         mode = "3d",
     })
@@ -137,17 +144,17 @@ end
 -- Metres above the plane's origin for the chase camera to aim at, nearest
 -- 0 that keeps the turned plane `MARGIN` cells inside the map's top and
 -- bottom (half way between when it cannot), `dist` m from the camera.
-local function aim(frame, s, p, dist)
+local function aim(frame, s, p, dist, heading, look_down)
     local eye = frame:eye()
     if not eye then return 0 end
     local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
     local rows = 4 * frame:area_height()
     local below = rows * (1 - eye.row) - 4 * MARGIN
     local above = rows * eye.row - 4 * MARGIN
-    local sl, cl = math.sin(math.rad(LOOK_DOWN)), math.cos(math.rad(LOOK_DOWN))
+    local sl, cl = math.sin(math.rad(look_down)), math.cos(math.rad(look_down))
     local sr, cr = math.sin(math.rad(p.roll)), math.cos(math.rad(p.roll))
     local sp, cp = math.sin(math.rad(p.pitch)), math.cos(math.rad(p.pitch))
-    local d = math.rad(p.heading - s.cam_heading)
+    local d = math.rad(p.heading - heading)
     local sd, cd = math.sin(d), math.cos(d)
     local lo, hi = -math.huge, math.huge
     for _, c in ipairs(s.kind.corners) do
@@ -172,9 +179,11 @@ local function chase(s, frame, p, dt)
     local d = (p.heading - s.cam_heading + 180) % 360 - 180
     s.cam_heading = (s.cam_heading + d * k) % 360
     local dist = s.kind.chase[s.chase]
+    local heading = (s.cam_heading + s.turn) % 360
+    local look_down = LOOK_DOWN - s.tilt
     s.follower:set({
-        lon = p.lon, lat = p.lat, alt = p.alt + aim(frame, s, p, dist), sea = true,
-        heading = s.cam_heading, pitch = 90 - LOOK_DOWN,
+        lon = p.lon, lat = p.lat, alt = p.alt + aim(frame, s, p, dist, heading, look_down), sea = true,
+        heading = heading, pitch = 90 - look_down,
         distance = dist,
         mode = "3d",
     })
@@ -231,6 +240,11 @@ local function tick(frame, dt)
         elseif s.plane.alt > s.ground + 3 * flight.CLEARANCE then
             s.warned = false
         end
+    end
+    s.clock = s.clock + dt
+    if s.clock - s.dragged > LOOK_HOLD then
+        local k = math.exp(-math.min(dt, 0.2) / SWING)
+        s.turn, s.tilt = s.turn * k, s.tilt * k
     end
     local p = pose(s)
     place(s, frame, p)
@@ -298,6 +312,19 @@ local function controls(s)
     take("tps_farther", "Flight: camera farther", { "zoom_out" }, function() step_camera(s, 1) end)
 end
 
+-- The wheel steps the camera ladder once a swipe; a drag looks around.
+local function mouse(s, m)
+    if m.wheel then
+        if s.clock - s.wheeled > WHEEL_GAP then step_camera(s, -m.wheel) end
+        s.wheeled = s.clock
+        return
+    end
+    s.dragged = s.clock
+    s.turn = (s.turn + m.turn + 180) % 360 - 180
+    -- The map's pitch range: the chase camera looks 12 to 80 degrees down.
+    s.tilt = math.max(LOOK_DOWN - 80, math.min(LOOK_DOWN - 12, s.tilt + m.tilt))
+end
+
 -- Fly the plane named `kind`, or replay the approach with `demo`.
 local function start(kind, demo)
     if state then stop() end
@@ -305,9 +332,11 @@ local function start(kind, demo)
     local s = {
         kind = PLANES[kind], demo = demo, t = 0, wait = 0, chase = 2, cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
+        clock = 0, turn = 0, tilt = 0, dragged = -math.huge, wheeled = -math.huge,
     }
     s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,
+        on_mouse = function(m) mouse(s, m) end,
         release = RELEASE,
     })
     state = s

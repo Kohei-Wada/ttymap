@@ -508,6 +508,35 @@ fn the_follower_releases_to_zoom_16_and_f_comes_back_to_it() {
 }
 
 #[test]
+fn the_wheel_steps_the_camera_once_a_swipe_and_a_drag_looks_around() {
+    run_plugin(
+        r#"
+        commands["Toggle flight"]()
+        tick()
+        local mouse = follow_opts.on_mouse
+        for _ = 1, 30 do mouse({ wheel = -1 }) end
+        tick()
+        assert(cam.distance == 250, "one swipe, one step: " .. cam.distance)
+        for _ = 1, 3 do tick() end
+        mouse({ wheel = 1 }); tick()
+        assert(cam.distance == 120, cam.distance)
+        local behind = cam.heading
+        mouse({ turn = -40, tilt = 2 }); mouse({ turn = -50, tilt = -12 })
+        tick()
+        local off = (cam.heading - behind + 180) % 360 - 180
+        assert(math.abs(off + 90) < 1, "looks 90 degrees left: " .. off)
+        assert(math.abs(cam.pitch - 65) < 1e-9, cam.pitch)
+        for _ = 1, 15 do tick() end
+        off = (cam.heading - behind + 180) % 360 - 180
+        assert(math.abs(off + 90) < 1, "holds the look a while: " .. off)
+        for _ = 1, 40 do tick() end
+        off = (cam.heading - behind + 180) % 360 - 180
+        assert(math.abs(off) < 1 and math.abs(cam.pitch - 75) < 1, "back behind: " .. off)
+        "#,
+    );
+}
+
+#[test]
 fn the_fighter_camera_goes_no_farther_than_500_m() {
     run_plugin(
         r#"

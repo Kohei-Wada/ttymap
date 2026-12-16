@@ -1476,7 +1476,7 @@ fn unknown_fields_and_values_are_errors() {
         ),
         (
             r#"ttymap.map.follow({ on_done = function() end })"#,
-            r#"follow: unknown field "on_done" (on_cancel, release)"#,
+            r#"follow: unknown field "on_done" (on_cancel, on_mouse, release)"#,
         ),
         (
             r#"ttymap.map.set_camera({ lat = 200 })"#,
