@@ -334,9 +334,10 @@ ttymap.on_tick = function(fn)
 end
 clock = 0
 ttymap.now = function() return clock end
-function tick()
-    clock = clock + 0.1
-    if on_tick then on_tick(view, 0.1) end
+function tick(dt)
+    dt = dt or 0.1
+    clock = clock + dt
+    if on_tick then on_tick(view, dt) end
 end
 function press(key) bound[key].invoke() end
 function release(key) if bound[key] and bound[key].on_release then bound[key].on_release() end end
@@ -963,6 +964,74 @@ fn a_broken_aircraft_module_is_left_out_with_a_warning() {
     );
 }
 
+#[test]
+fn another_plugin_sees_each_step_with_the_time_the_aircraft_moved_by() {
+    run_plugin(
+        r#"
+        local seen = {}
+        local h = tps.on_step(function(f, frame) seen[#seen + 1] = f; assert(frame == view) end)
+        assert(tps.current() == nil)
+        choose("Fighter")
+        tick(0.1)
+        assert(#seen == 1 and seen[1].speed == 0, "0 on the first step")
+        for _, dt in ipairs({ 0.016, 0.02, 0.033 }) do
+            local before = seen[#seen]
+            tick(dt)
+            local f = seen[#seen]
+            assert(f.dt == dt, f.dt)
+            assert(f.lon == model.lon and f.lat == model.lat and f.alt == model.alt, "the pose drawn this frame")
+            assert(f.heading == model.heading and f.pitch == model.pitch and f.roll == model.roll)
+            near(f.speed, 250, 1)
+            local north, east = offset(f, before.lon, before.lat)
+            near(math.sqrt(north * north + east * east), 250 * dt, 0.5)
+        end
+        local f = tps.current()
+        assert(f == seen[#seen] and f.id == "fighter" and f.name == "Fighter")
+        near(f.span, 11, 1e-9)
+        h:remove(); h:remove()
+        tick()
+        assert(#seen == 4, "removed")
+        "#,
+    );
+}
+
+#[test]
+fn another_plugin_is_told_when_a_flight_starts_switches_and_ends() {
+    run_plugin(
+        r#"
+        local told = {}
+        tps.on_change(function(f) told[#told + 1] = f and f.id or "end" end)
+        choose("Airliner")
+        assert(#told == 0, "not before it flies")
+        tick(); tick()
+        choose("Fighter"); tick()
+        press("f")
+        assert(tps.current() == nil)
+        choose("Drone"); tick()
+        near(tps.current().span, 2 * (0.45 + 0.22) * 1.5, 1e-9)
+        follow_opts.on_cancel()
+        assert(table.concat(told, " ") == "airliner fighter end drone end", table.concat(told, " "))
+        "#,
+    );
+}
+
+#[test]
+fn a_watcher_that_fails_is_dropped_and_the_flight_flies_on() {
+    run_plugin(
+        r#"
+        local said
+        ttymap.notify = function(msg) said = msg end
+        local n = 0
+        tps.on_step(function() n = n + 1; error("boom") end)
+        press("f"); tick(); tick()
+        assert(n == 1 and said:find("boom", 1, true), tostring(said))
+        assert(tps.current() and flight_keys() > 0, "still flying")
+        local ok = pcall(tps.on_step, "nope")
+        assert(not ok)
+        "#,
+    );
+}
+
 /// The ```lua block of docs/plugins.md whose text contains `marker`.
 fn doc_block(marker: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/plugins.md");
@@ -996,6 +1065,25 @@ fn the_glider_in_the_docs_flies_with_the_settings_there() {
         near(offset(model, lon, lat), 25, 0.1)
         choose("Airliner"); tick()
         assert(model.color == "#ff8800", model.color)
+        "##
+    ));
+}
+
+#[test]
+fn the_shadow_in_the_docs_follows_the_aircraft_and_goes_when_it_stops() {
+    let shadow = doc_block("plugin/shadow.lua");
+    run_plugin(&format!(
+        r##"
+        local marks
+        ttymap.map.add_marks = function(list)
+            marks = list
+            return {{ set = function(_, l) marks = l end }}
+        end
+        load([==[{shadow}]==])()
+        press("f"); tick(); tick()
+        assert(#marks == 1 and marks[1].lon == model.lon and marks[1].lat == model.lat)
+        press("f")
+        assert(#marks == 0)
         "##
     ));
 }
