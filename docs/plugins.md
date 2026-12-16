@@ -42,7 +42,9 @@ climb or descend. `f` again stops it, whichever aircraft flies.
 which turns, climbs and speeds up faster (see below), the
 [drone](#drone), and [your own](#your-own-aircraft). Enter flies the one chosen. In flight,
 choosing another switches to it where the aircraft is, as high and on
-the same heading, a plane as fast; choosing the one flying stops it. A
+the same heading, a plane as fast; choosing the one flying stops it. The demo does not
+switch: while it runs, or when it is chosen in flight, choosing stops
+the flight. A
 plane switched in above its ceiling sinks to it. The last row, *Haneda
 approach demo*, replays a four-minute approach into Haneda RWY 34L
 instead: a base leg over Tokyo Bay, a left turn onto a 12 km final, a 3°

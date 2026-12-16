@@ -38,7 +38,7 @@ Split by intent, not by domain. Each file's `//!` header says more.
 | `map_api.rs` | `MapApi`, the per-frame draw surface (no mlua) |
 | `objects.rs` | models and mark sets, sent to the engine as diffs |
 | `plugin_stats.rs` | Lua time and draw counts per plugin |
-| `api/` | the `ttymap` global, one file per namespace (`api/map.rs` is `ttymap.map`); `mod.rs` assembles it and adds `notify` / `on_event`; `register.rs` is `register_*` / `on_event`; `imperative.rs` is `window`, `palette`, `frame`, `ctl`, `on_tick`, `now` and the `ttymap.api` shim; `ns.rs` makes a namespace refuse a colon call |
+| `api/` | the `ttymap` global, one file per namespace (`api/map.rs` is `ttymap.map`); `mod.rs` assembles it and adds `notify`; `register.rs` is `register_*` / `on_event`; `imperative.rs` is `window`, `palette`, `frame`, `ctl`, `on_tick`, `now` and the `ttymap.api` shim; `ns.rs` makes a namespace refuse a colon call |
 | `bridge/` | Lua specs as Rust traits: `LuaCardComponent` (a window), `LuaPaletteProvider`, and the handles returned to Lua (`OpsCloseHandle`, `RegistryRemoveHandle`, `EventHandle`) |
 | `*_tests.rs` | plugins and libs driven with stubs (`test_support.rs`) |
 

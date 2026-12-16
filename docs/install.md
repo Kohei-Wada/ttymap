@@ -70,7 +70,7 @@ That writes `$DESTDIR$PREFIX/bin/ttymap` and `$DESTDIR$PREFIX/share/ttymap/`; th
 
 ## Platform support
 
-CI runs on Linux, macOS, and Windows for every push (see [`.github/workflows/ci.yml`](https://github.com/Kohei-Wada/ttymap/blob/main/.github/workflows/ci.yml)). Linux is the primary daily-driver target; macOS and Windows are smoke-tested but get less interactive testing.
+CI runs on Linux, macOS, and Windows for every push to `main` and every pull request (see [`.github/workflows/ci.yml`](https://github.com/Kohei-Wada/ttymap/blob/main/.github/workflows/ci.yml)). Linux is the primary daily-driver target; macOS and Windows are smoke-tested but get less interactive testing.
 
 ## Troubleshooting
 
