@@ -1571,6 +1571,27 @@ fn an_eye_on_the_street_looking_up() {
     compare("eye-shinjuku-0-up30-2m", &f.to_ansi());
 }
 
+/// A street of low houses west of the Shinjuku towers.
+const LOW_STREET: LonLat = LonLat {
+    lon: 139.686830,
+    lat: 35.688078,
+};
+
+#[test]
+fn an_eye_on_a_street_of_low_houses() {
+    for (name, high) in [("2m", 2.0), ("10m", 10.0)] {
+        let f = eye_at(
+            &SHINJUKU,
+            LOW_STREET,
+            (342.0, 0.0, high),
+            None,
+            None,
+            &Overlays::default(),
+        );
+        compare(&format!("eye-shinjuku-low-street-{name}"), &f.to_ansi());
+    }
+}
+
 #[test]
 fn an_eye_by_a_wall() {
     let (at, heading) = by_a_wall(30.0, 12.0);
