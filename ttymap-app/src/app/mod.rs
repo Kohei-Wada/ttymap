@@ -77,6 +77,9 @@ pub struct App {
     map: EngineHandle,
     running: bool,
     theme_id: ThemeId,
+    /// The sky a plugin set for the session, sent again to a restarted
+    /// engine.
+    sky: Option<ttymap_engine::config::Sky>,
     /// The user's own colors, kept across theme switches.
     colors: ColorOverrides,
     ui_theme: UiTheme,
@@ -173,6 +176,7 @@ impl App {
             map,
             running: true,
             theme_id,
+            sky: None,
             colors,
             ui_theme,
             lua,
@@ -559,6 +563,11 @@ impl App {
                 self.map.set_layer_visible(&layer, visible);
                 self.request_map_redraw();
             }
+            UserCommand::SetSky(sky) => {
+                self.sky = Some(sky);
+                self.map.set_sky(sky);
+                self.request_map_redraw();
+            }
             UserCommand::RestartEngine => self.restart_engine(),
         }
     }
@@ -577,6 +586,9 @@ impl App {
             Ok(()) => {
                 self.map_state.resize_canvas(width, height);
                 self.lua.resend_objects();
+                if let Some(sky) = self.sky {
+                    self.map.set_sky(sky);
+                }
                 self.request_map_redraw();
                 self.pending_events.push(Event::Notify {
                     message: "Engine restarted".into(),

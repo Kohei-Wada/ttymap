@@ -3,11 +3,12 @@
 
 use std::sync::Arc;
 
-use super::View3dRenderer;
 use super::camera::{Camera, tile_zoom};
 use super::look::Colors;
 use super::roads::way_end;
 use super::scene::Way;
+use super::{SkyLook, View3dRenderer};
+use crate::config::Sky;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
 use crate::map::render::objects::{Model, ObjectOp, Objects, Pose};
@@ -1106,6 +1107,56 @@ fn terrain_across_the_hills() {
 #[test]
 fn terrain_under_a_city() {
     check_terrain(&SHINJUKU, 15.5, 0.0, 20.0);
+}
+
+/// 2026-12-16 07:40 UTC: the sun setting in Japan.
+const SUNSET: i64 = 1_797_406_800;
+
+/// A frame of `fixture` drawn with the sky `look`, on `highlands` among
+/// `countryside` tiles with `terrain`, compared with `sky-<name>`.
+fn check_sky(name: &str, fixture: &Fixture, view: (f64, f64, f64), terrain: bool, look: SkyLook) {
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let ground = highlands(fixture);
+    let mut r = View3dRenderer::new();
+    r.sky = look;
+    let got = frame_by(
+        &mut r,
+        fixture,
+        view,
+        styler,
+        terrain.then_some(&ground as &dyn Fn(f64, f64) -> f32),
+        &Overlays::default(),
+        &Objects::default(),
+        terrain.then_some(&countryside as &dyn Fn(&TileKey) -> decode::DecodedTile),
+    )
+    .to_ansi();
+    compare(&format!("sky-{name}"), &got);
+}
+
+#[test]
+fn sky_over_the_hills_at_sunset_in_24_bit() {
+    let look = SkyLook {
+        when: Sky::At(SUNSET),
+        blocks: true,
+        truecolor: true,
+    };
+    check_sky("terrain-sunset-24bit", &BARE, (13.0, 0.0, 12.0), true, look);
+}
+
+#[test]
+fn sky_over_the_city_by_day_in_256_colors_without_blocks() {
+    let look = SkyLook {
+        when: Sky::At(SUNSET - 5 * 3600),
+        blocks: false,
+        truecolor: false,
+    };
+    check_sky(
+        "tokyo-day-256-braille",
+        &TOKYO,
+        (15.5, 250.0, 12.0),
+        false,
+        look,
+    );
 }
 
 /// The camera of a frame of `BARE` at `zoom` and `pitch` heading north,

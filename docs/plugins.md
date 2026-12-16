@@ -20,6 +20,7 @@
 | `quake` ⬇ | USGS magnitude-2.5+ earthquakes from the past 24 hours; colored markers + a list window, auto-jumps to the highest-magnitude event. |
 | `satellite` ⬇ | Multi-sat tracker (ISS, Hubble, …) with TLE fetch from CelesTrak and SGP4 propagation (the host's `ttymap.sgp4`). |
 | `scalebar` | Bottom-right scale ruler on the last row that adapts to current zoom; in 3D it is the scale at the screen's center. |
+| `sky` | `:` palette → *Sky*: hold the 3D view's [sky](configuration.md#sky) at morning, noon, evening or night, follow the time again, or turn it off, for the session. Moving through the list shows each on the map; Escape puts the old one back. No key by default. |
 | `search` | `s` → search the world: forward geocoding via Nominatim, submitted with Enter. Enter on a result flies there and zooms in to show the place whole (street level when it has no extent, zoom 10 for a natural feature such as a mountain; a country no farther out than zoom 4 and a state than 6, as their extents take in far islands), never farther out than the view was when the place is in it or within half a screen of it, unless the place would not fit; elsewhere, at the zoom that fits the place. Each result shows its distance and direction from the view's centre, and among places named alike the near ones come first. Its id stays `search`, so a key bound to it with `ttymap.keymap.set` still opens it. |
 | `terminator` ⬇ | Day/night boundary as a polyline; ☀ subsolar / ☾ antisolar markers; updates from the wall clock. |
 | `tps` ⬇ | `f` → fly an aircraft over the 3D map, a wireframe airliner by default, with the camera chasing it from behind and above; `:` palette → *Fly* lists the aircraft (airliner, fighter, a drone to look at towns, your own) and a replayed approach into Haneda RWY 34L. See [Flight](#flight-tps). |
@@ -58,7 +59,7 @@ the flight's own:
 | `h` / `l`, `Left` / `Right` | pan left / right | Turn left / right; each press banks more, up to the plane's most (below) |
 | `K` / `J` | | Nose up / down: climb / descend; each press pitches more, up to the plane's most |
 | `<` / `>` | turn | Look left / right: swing the camera round the plane, the way they turn the map |
-| `(` / `)` | pitch up / down | Look up / down, from 80° down at the plane up to level with it |
+| `(` / `)` | pitch up / down | Look up / down, from 80° down at the plane up to 5° above level |
 | `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 40–1400 m/s (about 5000 km/h): 10 m/s a press up to 250 m/s, 50 m/s a press above |
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the plane's chase distances |
 | `f` | | Stop |
@@ -108,7 +109,7 @@ seconds after the last drag it swings back behind the plane.
 The chase camera stands behind and above the plane, looking 15° down at
 it, and swings behind it half a second after a turn. Looking up past 12°
 down, which the map's own camera does not go past, it stands as an eye
-(`eye = true`), up to level with the plane, never lower than 2 m over
+(`eye = true`), up to 5° above level with the plane, never lower than 2 m over
 the ground. In a steep bank,
 climb or dive it aims lower or higher than the plane, as little as keeps
 the whole plane a few rows inside the map; at the start distance it

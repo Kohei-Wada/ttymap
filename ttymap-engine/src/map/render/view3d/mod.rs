@@ -20,6 +20,8 @@ mod pool;
 mod record;
 mod roads;
 mod scene;
+mod sky;
+pub use self::sky::SkyLook;
 mod terrain;
 mod walls;
 
@@ -201,6 +203,7 @@ struct Frame<'a> {
     palette: &'a ColorPalette,
     /// `None` on flat ground.
     shading: Option<&'a Shading>,
+    sky: Option<&'a sky::Paint>,
 }
 
 impl Frame<'_> {
@@ -221,6 +224,8 @@ impl Frame<'_> {
     fn reset(&self, l: &mut Layers, rows: std::ops::Range<usize>) {
         let cam = self.cam;
         l.reset_strip(cam.w as usize, cam.h as usize, rows);
+        l.terrain = self.shading.is_some();
+        l.haze = Some(self.palette.sky);
         if self.shading.is_none() {
             let end = if cam.eye {
                 cam.ground_end()
@@ -377,6 +382,9 @@ pub struct View3dRenderer {
     /// Elevation the camera turns around, kept while the grids near the
     /// center are on their way.
     pivot: f32,
+    pub(crate) sky: SkyLook,
+    /// What the sky of the last frame looked like.
+    drawn_sky: Option<[Color; 2]>,
 }
 
 impl Default for View3dRenderer {
@@ -405,7 +413,17 @@ impl View3dRenderer {
             footings: LruCache::new(kept),
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             pivot: 0.0,
+            sky: SkyLook::OFF,
+            drawn_sky: None,
         }
+    }
+
+    /// Whether the clock has moved the sky on since the last frame, at
+    /// `vp` in `palette`.
+    pub(crate) fn sky_moved(&self, vp: &Viewport, palette: &ColorPalette) -> bool {
+        let (lon, lat) = (vp.center.lon, vp.center.lat);
+        self.drawn_sky.is_some()
+            && sky::key(&self.sky, palette, lon, lat, sky::now()) != self.drawn_sky
     }
 
     /// Drop the extracted scenes, which carry theme colors and leave out
@@ -572,6 +590,22 @@ impl View3dRenderer {
         let z = at.z;
         let palette = renderer.styler().palette();
         let colors = Colors::new(palette);
+        let now = sky::now();
+        let (lon, lat) = (vp.center.lon, vp.center.lat);
+        // The ground ends `reach` away, under the eye's level by its
+        // height over that far and by the earth curving away.
+        let dip = if bands.terrain {
+            let reach = cam.reach(bands.pivot);
+            f64::from(eye_height(&cam, bands.pivot) / reach + reach / (2.0 * fog::EARTH_R))
+                .to_degrees()
+        } else {
+            0.0
+        };
+        let paint = sky::Paint::new(&self.sky, palette, &cam, dip, lon, lat, now);
+        self.drawn_sky = paint
+            .is_some()
+            .then(|| sky::key(&self.sky, palette, lon, lat, now))
+            .flatten();
         let shading = shading(&mut cam, &bands, palette);
         let frame = Frame {
             cam: &cam,
@@ -580,6 +614,7 @@ impl View3dRenderer {
             colors: &colors,
             palette,
             shading: shading.as_ref(),
+            sky: paint.as_ref(),
         };
         let heights = z == geo::MAX_TILE_ZOOM;
         let ground = MarkGround {
@@ -675,7 +710,7 @@ impl View3dRenderer {
         let d = &mut p.rec;
         record::play(&[&d.later], EDGES..SLOTS, 0, d.l, &patches, &mut tints);
         over(d.l);
-        let cells = pack::cells(&d.l.dots(), colors.bg);
+        let cells = pack::cells(&d.l.dots(), colors.bg, f.sky);
         let (p, d) = p.to(());
         self.painters[0] = p.to(d.later).0;
         cells
@@ -745,7 +780,7 @@ impl View3dRenderer {
             f.beyond(l, &tops);
             record::play(&recs, WAYS..SLOTS, k, l, &patches, &mut tints);
             over(l);
-            s.cells = pack::cells(&s.layers.dots(), f.colors.bg);
+            s.cells = pack::cells(&s.layers.dots(), f.colors.bg, f.sky);
         });
         let mut cells = Vec::with_capacity(w / 2 * (h / 4));
         for s in &self.strips {
@@ -973,6 +1008,12 @@ fn eye_zoom(vp: &Viewport, cam: &Camera, view: View3d) -> f64 {
     crate::map::camera::zoom_for_distance(vp.center.lat, f64::from(cam.dist), cam.w as usize, pitch)
 }
 
+/// Metres the eye stands over the sea, the ground it turns around
+/// `pivot` metres up.
+fn eye_height(cam: &Camera, pivot: f32) -> f32 {
+    pivot.max(0.0) + cam.eye_z()
+}
+
 /// How the terrain is shaded in a frame, and the fog past the near
 /// tiles: the far terrain's span, the fog and the sea's horizon, if any
 /// far terrain is drawn. `None` on flat ground.
@@ -993,7 +1034,7 @@ fn shading(cam: &mut Camera, bands: &Bands, palette: &ColorPalette) -> Option<Sh
         seam: 1.0 / seam,
         horizon: 1.0 / reach,
     });
-    let eye = pivot.max(0.0) + cam.eye_z();
+    let eye = eye_height(cam, pivot);
     let horizon = fog::horizon(eye);
     let haze = far.map(|f| {
         (

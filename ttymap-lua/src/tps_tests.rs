@@ -849,7 +849,7 @@ fn the_look_keys_look_in_the_cockpit_and_the_demo() {
 }
 
 #[test]
-fn the_pitch_keys_look_down_and_up_to_level_and_back() {
+fn the_pitch_keys_look_down_and_up_past_level_and_back() {
     run_look(
         r#"
         releases = true
@@ -859,8 +859,8 @@ fn the_pitch_keys_look_down_and_up_to_level_and_back() {
         near(cam.pitch, 70, 1e-6)
         press("("); ticks(10)
         assert(last_follow.eye, "an eye past the map's range")
-        near(last_follow.alt, model.alt, 1e-6)
-        near(cam.pitch, 90, 1e-6)
+        assert(last_follow.alt < model.alt, "below the plane, looking up at it")
+        near(cam.pitch, 95, 1e-6)
         release("(")
         press(")")
         ticks(30)
