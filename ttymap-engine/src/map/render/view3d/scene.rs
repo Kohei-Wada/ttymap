@@ -5,7 +5,7 @@ use crate::map::render::renderer::Renderer;
 use crate::map::styler::StyleType;
 use crate::map::tile::PropertyValue;
 use crate::map::tile::decode::{DecodedTile, Feature, TilePoint};
-use crate::map::tile::property::{extract_label, extract_sort};
+use crate::map::tile::property::{extract_kind, extract_label, extract_sort};
 use crate::theme::Color;
 use crate::theme::palette::mix;
 
@@ -126,6 +126,7 @@ pub(super) struct Label {
     pub(super) text: String,
     pub(super) p: [f32; 2],
     pub(super) color: Color,
+    pub(super) kind: String,
     pub(super) sort: (u8, i64),
     pub(super) min_zoom: f64,
 }
@@ -284,6 +285,7 @@ impl Scene {
                 p: [p.x as f32 * scale, p.y as f32 * scale],
                 // Lifted toward the text color to stand out of the dots.
                 color: mix(rule.color, renderer.styler().palette().fg, 0.5),
+                kind: extract_kind(&f.layer_name, &f.properties),
                 sort: (rule.label_priority, extract_sort(&f.properties)),
                 min_zoom: rule.min_zoom.unwrap_or(0.0),
             });

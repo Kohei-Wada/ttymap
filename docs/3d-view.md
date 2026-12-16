@@ -174,6 +174,47 @@ shipped:
   Expressway, the Tama, the Aqua-Line, Hakone, Kobe, Shinjuku) the highest
   ground under a road dropped or stayed within a few metres, and mountains
   kept their peaks. Far tiles keep the one read.
+- **Bare ground.** Outside the US and parts of Europe the DEM under a
+  city is SRTM, a surface model that sees buildings: a cluster of towers is
+  a hill, and roads climb over it with the buildings drawn on top of their
+  own height. Against GSI's bare-ground DEM (`dem5a`), each grid corner of a
+  z14 tile was 3–11 m too high on average across eight cities (Shinjuku
+  7.2, Marunouchi 10.7, Umeda 9.8) and up to 49 m at towers. On z14 tiles,
+  the only ones with building heights (`map/terrain/bare.rs`):
+  - *Ground* is a morphological opening of the corners (the highest of the
+    lowest points of 13×13-cell squares, about 800 m at 35°), read 13
+    cells past the tile so neighbours agree on their edges.
+  - *How far down*: a corner is lowered to that ground by at most half the
+    tallest building within three cells, smoothed over its 3×3 corners and
+    never below the opening. A hill with houses on it keeps its height
+    (Nagasaki, Kobe, Kamakura: their error dropped or held); a tower block
+    lets the bump under it go.
+  - *Only on SRTM*: its heights are whole metres; 3DEP, lidar and EU-DEM
+    are not, and they are bare earth or smooth already. The share is the
+    fraction of whole-metre pixels over 17×17 cells, from none under 30% to
+    all at 60%. San Francisco, New York, London and Paris are read bit for
+    bit as before (without the check, Nob Hill lost 38 m), Lisbon by under
+    a metre.
+  - Ground with no building within reach is read as before, bit for bit.
+  - The tallest building per cell is read from the tile's `building` layer
+    (outer rings' boxes, `render_height`, `hide_3d` skipped) and kept for
+    256 tiles; a grid needs the 3×3 tiles around it. While they load it is
+    drawn as read and not kept, then replaced: waiting on the disk for
+    them stalled frames up to 34 ms while moving, and holding the grid
+    back left holes in the far ground.
+  - Measured (eight cities: Shinjuku, Asakusa, Marunouchi, Umeda, Nagoya,
+    Minato Mirai, Tenjin, Sapporo): mean absolute error 7.1 → 3.2 m, the worst
+    corner 49 → 27 m; the drone's ground at Shinjuku's west exit 56 → 40 m
+    (GSI 39.5), at Asakusa's Nakamise 10.8 → 4.6 m (3.8). Hills (Kobe,
+    Nagasaki, Atami, Onomichi, Kamakura, Hakone, the Arakawa dike): mean
+    absolute error 6.0 → 5.3 m; single corners on a ridge or a dike drop up
+    to 11 m (Nagasaki 9.5, its worst corner −18 → −26 m; Atami 11.5; the
+    dike 9.8).
+  - Not on far tiles (z13 and coarser carry no heights): there the city
+    stays 7–11 m high, so where the near or mid tiles meet them the ground
+    steps by about that. Cost: a z14 grid takes 1.2 ms instead of 0.3 ms
+    once, plus 0.2 ms per new tile for its buildings; flying through
+    Shinjuku at 500x140 the frames took the same time.
 - Slopes turned away from a north-west light get sparse dots, colored by
   elevation from `terrain_low` up to `terrain_snow` at 3500 m. Lit snow gets dots
   too, fewer the more it faces the light: all of them where it is lit as little
@@ -416,7 +457,7 @@ requires them:
   (`roads.rs`), buildings (`buildings.rs`), labels (`labels.rs`) and
   plugin marks (`marks.rs`); `mod.rs` gathers the tiles band by band and
   runs the stages. A tile's elevation grid is read from the DEM in
-  `map/terrain/grid.rs`. Each tile's
+  `map/terrain/grid.rs`, lowered under buildings in `map/terrain/bare.rs`. Each tile's
   geometry is extracted once into a scene; a frame projects the scenes
   through a perspective camera into a depth-tested face layer and a line
   layer, both at braille-dot resolution, ground first, then buildings far to
@@ -498,7 +539,9 @@ views with one API (#494); the policy (what counts as a hit) stays in Lua.
   ground and back at several headings, pitches and zooms, on flat ground
   and over a ridge; a golden frame's marks found where they are drawn,
   flat and on terrain), and the terrain (Terrarium
-  decoding, the grid, the pivot, the quiet factor, the colors; far tiles by
+  decoding, the grid, the bare ground under towers but not under a hill with
+  houses or on bare-earth or building-free ground, neighbours' edges, the
+  pivot, the quiet factor, the colors; far tiles by
   distance, the horizon, the earth's curve, the fade and the far outline; the
   sea's horizon from the camera's height, the fog, the far ground's water
   read from coarser tiles, its dots and the horizon line; the far roads'

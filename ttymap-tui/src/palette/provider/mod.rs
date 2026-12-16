@@ -17,9 +17,23 @@ use crate::compositor::Context;
 use crate::palette::action::PaletteAction;
 
 /// One row in the palette list.
+#[derive(Default)]
 pub struct PaletteItem {
     pub label: String,
     pub hint: String,
+    /// The label's color; the window text's when `None`.
+    pub color: Option<ItemColor>,
+    /// A short word for what the row is, in grey beside the label when
+    /// the row has room for it.
+    pub kind: String,
+}
+
+/// A row label's color: a style keyword or `ttymap.opt.colors` name,
+/// resolved in the theme on screen, or a color as it is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ItemColor {
+    Name(String),
+    Value(ttymap_engine::theme::Color),
 }
 
 /// When the palette should call [`PaletteProvider::filter`].

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use super::bare::{self, Tall};
 use super::dem::{DemTile, TILE};
 use super::source::{DemCache, Lookup};
 use crate::map::tile::TileKey;
@@ -29,6 +30,10 @@ pub(crate) struct Grid {
     pub(crate) h: Vec<f32>,
     pub(crate) lo: f32,
     pub(crate) hi: f32,
+    /// Read without the buildings around it, which are on their way:
+    /// drawn, not kept.
+    #[serde(skip)]
+    pub(crate) provisional: bool,
     /// The cells' lighting and the cell size it was worked out for.
     #[serde(skip)]
     lit: Mutex<Option<(f32, Arc<[u8]>)>>,
@@ -42,6 +47,7 @@ impl Grid {
             h,
             lo,
             hi,
+            provisional: false,
             lit: Mutex::default(),
         }
     }
@@ -101,9 +107,17 @@ impl Grid {
 /// The grid for one tile, or `None` while a DEM tile it needs is on its
 /// way. `center` (tile units at zoom `cz`) orders the fetches by distance,
 /// so near terrain comes before the coarser far terrain. Tiles at `cz`
-/// carry roads and buildings and are also read [`FINER`].
-pub(crate) fn grid(key: &TileKey, dem: &mut DemCache, center: (f64, f64), cz: u32) -> Option<Grid> {
-    grid_from(key, &mut |k, d| dem.lookup(k, d), center, cz)
+/// carry roads and buildings and are also read [`FINER`]. `tall`, the
+/// buildings around a z14 tile, lowers its ground under them
+/// ([`bare`]).
+pub(crate) fn grid(
+    key: &TileKey,
+    dem: &mut DemCache,
+    center: (f64, f64),
+    cz: u32,
+    tall: Option<&Tall>,
+) -> Option<Grid> {
+    grid_from(key, &mut |k, d| dem.lookup(k, d), center, cz, tall)
 }
 
 /// [`grid`] reading DEM tiles from `dem` (a key and its squared distance
@@ -113,17 +127,24 @@ fn grid_from(
     dem: &mut impl FnMut(&TileKey, f64) -> Lookup,
     center: (f64, f64),
     cz: u32,
+    tall: Option<&Tall>,
 ) -> Option<Grid> {
     let shift = (TILE / N).trailing_zeros();
     let coarse = key.z.saturating_sub(shift).min(15);
-    let mut h = corners(key, dem, center, cz, coarse);
+    let tall = tall.filter(|t| t.any());
+    let pad = if tall.is_some() { bare::PAD } else { 0 };
+    let mut read = corners(key, dem, center, cz, coarse, pad);
     if key.z >= cz && coarse < 15 {
-        let fine = corners(key, dem, center, cz, (coarse + FINER).min(15));
-        h = h
-            .zip(fine)
-            .map(|(h, fine)| h.iter().zip(fine).map(|(&a, b)| a.min(b)).collect());
+        let fine = corners(key, dem, center, cz, (coarse + FINER).min(15), pad);
+        read = read.zip(fine).map(|((h, _), (fine, whole))| {
+            (h.iter().zip(fine).map(|(&a, b)| a.min(b)).collect(), whole)
+        });
     }
-    h.map(Grid::new)
+    let (h, whole) = read?;
+    Some(Grid::new(match tall {
+        Some(t) => bare::lower(&h, &whole, t),
+        None => h,
+    }))
 }
 
 /// Lighting, 0 dark to 255 lit, of a cell `[east, south]` metres long
@@ -138,16 +159,19 @@ pub(crate) fn light([nw, ne, sw, se]: [f32; 4], [east, south]: [f32; 2]) -> u8 {
     (l.clamp(0.0, 1.0) * 255.0) as u8
 }
 
-/// Elevations at a tile's grid corners read from the DEM at zoom `zd`:
-/// at one pixel a cell, between the pixels around each corner; finer,
-/// the mean of the cell around it. `None` while a DEM tile is on its way.
+/// Elevations at a tile's grid corners, and `pad` more around it, read
+/// from the DEM at zoom `zd`: at one pixel a cell, between the pixels
+/// around each corner; finer, the mean of the cell around it. With them
+/// the share of the pixels read that are whole metres. `None` while a
+/// DEM tile is on its way.
 fn corners(
     key: &TileKey,
     dem: &mut impl FnMut(&TileKey, f64) -> Lookup,
     center: (f64, f64),
     cz: u32,
     zd: u32,
-) -> Option<Vec<f32>> {
+    pad: usize,
+) -> Option<(Vec<f32>, Vec<f32>)> {
     let shift = (TILE / N).trailing_zeros();
     let sub = 1i64 << (zd + shift - key.z.min(zd + shift));
     // A DEM tile across, in tiles at `cz`.
@@ -176,41 +200,54 @@ fn corners(
             t.heights[(gy % TILE as i64) as usize * TILE + (gx % TILE as i64) as usize]
         })
     };
-    let w = N + 1;
+    let whole = |h: f32| if h.fract() == 0.0 { 1.0 } else { 0.0 };
+    let w = N + 1 + 2 * pad;
+    let pad = pad as i64;
     let mut h = Vec::with_capacity(w * w);
-    for j in 0..w {
-        for i in 0..w {
-            let height = if sub == 1 {
+    let mut wholes = Vec::with_capacity(w * w);
+    for j in -pad..w as i64 - pad {
+        for i in -pad..w as i64 - pad {
+            let (height, share) = if sub == 1 {
                 let px = TILE as f64 / f64::from(1u32 << (key.z - zd));
                 let gx = (f64::from(key.x) + i as f64 / N as f64) * px - 0.5;
                 let gy = (f64::from(key.y) + j as f64 / N as f64) * px - 0.5;
                 let (x0, y0) = (gx.floor(), gy.floor());
                 let (fx, fy) = ((gx - x0) as f32, (gy - y0) as f32);
                 let (x0, y0) = (x0 as i64, y0 as i64);
+                let p = [
+                    pixel(x0, y0),
+                    pixel(x0 + 1, y0),
+                    pixel(x0, y0 + 1),
+                    pixel(x0 + 1, y0 + 1),
+                ];
                 // The sea floor is drawn as the sea.
-                let mut at = |x, y| pixel(x, y).max(0.0);
-                let a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * fx;
-                let b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * fx;
-                a + (b - a) * fy
+                let [a00, a10, a01, a11] = p.map(|v| v.max(0.0));
+                let a = a00 + (a10 - a00) * fx;
+                let b = a01 + (a11 - a01) * fx;
+                (a + (b - a) * fy, p.map(whole).iter().sum::<f32>() / 4.0)
             } else {
                 // The corner lies between pixels: the cell around it is
                 // `sub` whole pixels across.
-                let x0 = (i64::from(key.x) * N as i64 + i as i64) * sub - sub / 2;
-                let y0 = (i64::from(key.y) * N as i64 + j as i64) * sub - sub / 2;
-                let mut sum = 0.0;
+                let x0 = (i64::from(key.x) * N as i64 + i) * sub - sub / 2;
+                let y0 = (i64::from(key.y) * N as i64 + j) * sub - sub / 2;
+                let (mut sum, mut wholes) = (0.0, 0.0);
                 for y in y0..y0 + sub {
                     for x in x0..x0 + sub {
-                        sum += pixel(x, y);
+                        let v = pixel(x, y);
+                        sum += v;
+                        wholes += whole(v);
                     }
                 }
+                let n = (sub * sub) as f32;
                 // Averaged before the sea floor is cut away, so a shore's
                 // ringing cancels.
-                (sum / (sub * sub) as f32).max(0.0)
+                ((sum / n).max(0.0), wholes / n)
             };
             h.push(height);
+            wholes.push(share);
         }
     }
-    (!pending).then_some(h)
+    (!pending).then_some((h, wholes))
 }
 
 #[cfg(test)]
@@ -265,7 +302,7 @@ mod tests {
             _ => Lookup::Missing,
         };
         let cz = if near { z } else { z + 1 };
-        grid_from(&TileKey::new(z, x, y), &mut dem, (0.0, 0.0), cz).expect("all in")
+        grid_from(&TileKey::new(z, x, y), &mut dem, (0.0, 0.0), cz, None).expect("all in")
     }
 
     /// Highest ground along a road across the tile through the ringing.
@@ -328,7 +365,8 @@ mod tests {
             (13, 7276, 3230) => Lookup::Ready(fine.clone()),
             _ => Lookup::Missing,
         };
-        let near = grid_from(&TileKey::new(z, x, y), &mut dem, (0.0, 0.0), z).expect("all in");
+        let near =
+            grid_from(&TileKey::new(z, x, y), &mut dem, (0.0, 0.0), z, None).expect("all in");
         assert!(near.hi > 550.0, "{}", near.hi);
         for k in 0..=32 {
             let p = [k as f32 / 32.0, 0.5];
@@ -341,8 +379,143 @@ mod tests {
         let land = dem_tile(|_, _| 100.0);
         for z in 0..=2 {
             let mut dem = |_: &TileKey, _: f64| Lookup::Ready(land.clone());
-            let g = grid_from(&TileKey::new(z, 0, 0), &mut dem, (0.0, 0.0), z).expect("all in");
+            let g =
+                grid_from(&TileKey::new(z, 0, 0), &mut dem, (0.0, 0.0), z, None).expect("all in");
             assert_eq!((g.lo, g.hi), (100.0, 100.0), "z{z}");
         }
+    }
+
+    /// The world `f` gives heights for, at each DEM pixel's centre in
+    /// z14 tile units, read through any DEM tile.
+    fn world(f: impl Fn(f64, f64) -> f32 + Copy) -> impl FnMut(&TileKey, f64) -> Lookup {
+        move |k: &TileKey, _| {
+            let unit = TILE as f64 * (f64::from(k.z) - 14.0).exp2();
+            Lookup::Ready(dem_tile(|x, y| {
+                f(
+                    (f64::from(k.x) * TILE as f64 + x as f64 + 0.5) / unit,
+                    (f64::from(k.y) * TILE as f64 + y as f64 + 0.5) / unit,
+                )
+            }))
+        }
+    }
+
+    /// Buildings `top(x, y)` metres tall over the cells of the tiles
+    /// around `key`, in z14 tile units.
+    fn tall(key: &TileKey, top: impl Fn(f64, f64) -> f32) -> Tall {
+        Tall::new(key, |k| {
+            Some(
+                (0..N * N)
+                    .map(|c| {
+                        let x = f64::from(k.x) + ((c % N) as f64 + 0.5) / N as f64;
+                        let y = f64::from(k.y) + ((c / N) as f64 + 0.5) / N as f64;
+                        top(x, y)
+                    })
+                    .collect(),
+            )
+        })
+        .expect("all in")
+    }
+
+    const SHINJUKU: (i32, i32) = (14549, 6451);
+
+    /// Within `r` tiles of the tile's middle.
+    fn within(x: f64, y: f64, r: f64) -> bool {
+        let (cx, cy) = (f64::from(SHINJUKU.0) + 0.5, f64::from(SHINJUKU.1) + 0.5);
+        (x - cx).abs() < r && (y - cy).abs() < r
+    }
+
+    fn shinjuku(
+        dem: impl Fn(f64, f64) -> f32 + Copy,
+        top: impl Fn(f64, f64) -> f32,
+    ) -> (Grid, Grid) {
+        let key = TileKey::new(14, SHINJUKU.0, SHINJUKU.1);
+        let read =
+            |t: Option<&Tall>| grid_from(&key, &mut world(dem), (0.0, 0.0), 14, t).expect("all in");
+        (read(None), read(Some(&tall(&key, top))))
+    }
+
+    #[test]
+    fn a_cluster_of_towers_is_taken_down_to_the_ground_around_it() {
+        // SRTM: whole metres, 40 m with a block of towers 300 m across
+        // standing 30 m up, as in Shinjuku.
+        let (raw, low) = shinjuku(
+            |x, y| if within(x, y, 0.07) { 70.0 } else { 40.0 },
+            |x, y| if within(x, y, 0.07) { 200.0 } else { 10.0 },
+        );
+        assert!(raw.at([0.5, 0.5]) > 65.0, "{}", raw.at([0.5, 0.5]));
+        assert!(
+            (low.at([0.5, 0.5]) - 40.0).abs() < 2.0,
+            "{}",
+            low.at([0.5, 0.5])
+        );
+        assert!(low.h.iter().all(|&h| h > 38.0), "{}", low.lo);
+    }
+
+    #[test]
+    fn a_hill_with_houses_on_it_keeps_its_height() {
+        // A hill 100 m high and 600 m across, houses 8 m tall all over.
+        let hill = |x: f64, y: f64| {
+            let (cx, cy) = (f64::from(SHINJUKU.0) + 0.5, f64::from(SHINJUKU.1) + 0.5);
+            let r2 = ((x - cx).powi(2) + (y - cy).powi(2)) / 0.12f64.powi(2);
+            (100.0 * (-r2).exp()).round() as f32
+        };
+        let (raw, low) = shinjuku(hill, |_, _| 8.0);
+        let drop = raw
+            .h
+            .iter()
+            .zip(&low.h)
+            .map(|(a, b)| a - b)
+            .fold(0.0, f32::max);
+        assert!(raw.hi > 95.0, "{}", raw.hi);
+        assert!(drop <= 4.0 + 1e-3, "{drop}");
+    }
+
+    #[test]
+    fn ground_without_buildings_or_from_bare_earth_stays_as_read() {
+        let towers = |x: f64, y: f64| if within(x, y, 0.07) { 70.0 } else { 40.0 };
+        let (raw, low) = shinjuku(towers, |_, _| 0.0);
+        assert_eq!(raw.h, low.h);
+        // 3DEP and lidar give fractions of metres: a bare-earth source.
+        let (raw, low) = shinjuku(|x, y| towers(x, y) + 0.25, |_, _| 200.0);
+        assert_eq!(raw.h, low.h);
+    }
+
+    #[test]
+    fn neighbours_agree_on_their_edge() {
+        let dem = |x: f64, y: f64| {
+            (40.0 + 30.0 * ((x * 17.0).sin() * (y * 11.0).cos()).max(0.0)).round() as f32
+        };
+        let top = |x: f64, y: f64| (60.0 * (x * 23.0).sin().abs() * (y * 29.0).cos().abs()) as f32;
+        let read = |x, y| {
+            let key = TileKey::new(14, x, y);
+            grid_from(
+                &key,
+                &mut world(dem),
+                (0.0, 0.0),
+                14,
+                Some(&tall(&key, top)),
+            )
+            .expect("all in")
+        };
+        let (x, y) = SHINJUKU;
+        let (a, east, south) = (read(x, y), read(x + 1, y), read(x, y + 1));
+        let w = N + 1;
+        for k in 0..w {
+            assert_eq!(a.h[k * w + N], east.h[k * w], "east {k}");
+            assert_eq!(a.h[N * w + k], south.h[k], "south {k}");
+        }
+        let raw = read_raw(x, y, dem);
+        assert!(raw.h.iter().zip(&a.h).any(|(r, l)| r - l > 1.0));
+    }
+
+    fn read_raw(x: i32, y: i32, dem: impl Fn(f64, f64) -> f32 + Copy) -> Grid {
+        grid_from(
+            &TileKey::new(14, x, y),
+            &mut world(dem),
+            (0.0, 0.0),
+            14,
+            None,
+        )
+        .expect("all in")
     }
 }

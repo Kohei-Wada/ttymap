@@ -49,6 +49,16 @@ pub enum Ended {
     Cancelled,
 }
 
+/// A mouse move a follower that takes the mouse gets instead of the map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FollowMouse {
+    /// Wheel notches, `+1` toward the map (zoom in).
+    Wheel(i8),
+    /// Degrees a drag turns the heading and tilts the pitch (Lua's,
+    /// toward the horizon), as the secondary drag turns the 3D map.
+    Drag { turn: f64, tilt: f64 },
+}
+
 /// The parts of the camera a move touches.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Axes {
@@ -259,22 +269,16 @@ impl MapState {
                 dy,
                 secondary: true,
             } if self.orbit.steering() => {
-                // The view follows the hand: drag right swings the scene
-                // right, drag up lays it down toward the horizon.
-                let (cols, rows) = (self.width as f64 / 2.0, self.height as f64 / 4.0);
-                self.orbit.turn(
-                    -f64::from(*dx) * TURN_PER_WIDTH / cols,
-                    f64::from(*dy) * TILT_PER_HEIGHT / rows,
-                )
+                let (turn, tilt) = self.drag_degrees(*dx, *dy);
+                self.orbit.turn(turn, -tilt)
             }
             MapAction::Drag {
                 dx,
                 secondary: true,
                 ..
             } if self.orbit.view().is_none() => {
-                let cols = self.width as f64 / 2.0;
-                self.orbit
-                    .turn(-f64::from(*dx) * TURN_PER_WIDTH / cols, 0.0)
+                let (turn, _) = self.drag_degrees(*dx, 0);
+                self.orbit.turn(turn, 0.0)
             }
             MapAction::SetCamera(change) => self.set(change),
             _ => {
@@ -336,6 +340,34 @@ impl MapState {
             }
         }
         self.set(change) || released
+    }
+
+    /// Degrees a drag of `dx`, `dy` cells turns the heading and tilts
+    /// the pitch toward the horizon. The view follows the hand: drag right
+    /// swings the scene right, drag up lays it down toward the horizon.
+    fn drag_degrees(&self, dx: i16, dy: i16) -> (f64, f64) {
+        let (cols, rows) = (self.width as f64 / 2.0, self.height as f64 / 4.0);
+        (
+            -f64::from(dx) * TURN_PER_WIDTH / cols,
+            -f64::from(dy) * TILT_PER_HEIGHT / rows,
+        )
+    }
+
+    /// The follower holding the camera and what the mouse `action` is to
+    /// it, when `action` is a drag or the wheel.
+    pub fn follower_mouse(&self, action: &MapAction) -> Option<(u64, FollowMouse)> {
+        let Owner::Follow(id, ..) = self.owner else {
+            return None;
+        };
+        let mouse = match *action {
+            MapAction::ZoomAt { dir, .. } => FollowMouse::Wheel(dir),
+            MapAction::Drag { dx, dy, .. } => {
+                let (turn, tilt) = self.drag_degrees(dx, dy);
+                FollowMouse::Drag { turn, tilt }
+            }
+            _ => return None,
+        };
+        Some((id, mouse))
     }
 
     fn owner_id(&self) -> Option<u64> {
@@ -1365,6 +1397,33 @@ mod tests {
         assert!(!map.easing());
         map.process_action(&fly(4, to_lon(20.0)));
         assert_eq!(map.take_ended(), [(3, Ended::Cancelled)]);
+    }
+
+    #[test]
+    fn a_follower_is_told_the_wheel_and_drags_as_the_3d_map_turns() {
+        let mut map = default_core();
+        assert_eq!(map.follower_mouse(&MapAction::ZoomBy(1)), None);
+        assert_eq!(map.follower_mouse(&turn(2, -1)), None, "no follower");
+        map.process_action(&follow(4, to_lon(14.0)));
+        let wheel = |dir| MapAction::ZoomAt {
+            anchor_dx: 3.0,
+            anchor_dy: 1.0,
+            dir,
+        };
+        assert_eq!(
+            map.follower_mouse(&wheel(-1)),
+            Some((4, FollowMouse::Wheel(-1)))
+        );
+        // 80x23 cells, as the secondary drag turns the 3D map: right turns
+        // the heading left, up tilts toward the horizon.
+        let drag = FollowMouse::Drag {
+            turn: -9.0,
+            tilt: 90.0 / 23.0,
+        };
+        assert_eq!(map.follower_mouse(&turn(2, -1)), Some((4, drag)));
+        assert_eq!(map.follower_mouse(&pan(2, -1)), Some((4, drag)));
+        assert_eq!(map.follower_mouse(&MapAction::PanUp), None);
+        assert!(map.take_ended().is_empty());
     }
 
     #[test]

@@ -59,6 +59,8 @@ function M.parse_photon(payload, query)
                 kind = p.osm_key == "natural" and "natural"
                     or (p.type == "country" or p.type == "state") and p.type or nil,
             }
+            local c = out[#out]
+            c.type, c.color = nominatim.place_type(p.osm_key, p.osm_value, p.type)
         end
     end
     return out

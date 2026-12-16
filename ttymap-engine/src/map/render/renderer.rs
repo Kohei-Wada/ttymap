@@ -26,7 +26,7 @@ use super::view::VisibleTile;
 use crate::geo::{LonLat, ScreenTurn};
 use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
 use crate::map::tile::decode::Feature;
-use crate::map::tile::property::{extract_label, extract_sort};
+use crate::map::tile::property::{extract_kind, extract_label, extract_sort};
 
 /// Pre-collected tile data ready for rendering, borrowing the features
 /// from the tiles they belong to.
@@ -516,6 +516,8 @@ impl Renderer {
             col: (sx / 2.0) as u16,
             row: (sy / 4.0) as u16,
             ll: crate::geo::normalize(ll),
+            kind: extract_kind(&feature.layer_name, &feature.properties),
+            color: resolved.color,
         })
     }
 

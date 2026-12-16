@@ -122,6 +122,116 @@ impl Color {
             Self::Rgb(rgb) => rgb.map(i32::from),
         }
     }
+
+    /// This color as text on `bg`, made lighter or darker in its own
+    /// hue until it stands out from `bg` by WCAG's 4.5:1 and, when it
+    /// is a gray, from the gray `muted` text beside it by 1.6:1. An
+    /// xterm color stays one, a gray a gray, a hue within 20°.
+    pub fn readable_on(self, bg: Color, muted: Color) -> Color {
+        const ON_BG: f64 = 4.5;
+        const FROM_MUTED: f64 = 1.6;
+        let (bg_l, muted_l) = (luminance(bg.rgb()), luminance(muted.rgb()));
+        let rgb = self.rgb();
+        let gray = is_gray(rgb);
+        let fits = |c: Color| {
+            let l = luminance(c.rgb());
+            ratio(l, bg_l) >= ON_BG && (!gray || ratio(l, muted_l) >= FROM_MUTED)
+        };
+        if fits(self) {
+            return self;
+        }
+        let (h, s, l) = hsl(rgb);
+        // Snapping to the nearest xterm color can drop the hue, so only
+        // the xterm colors of the same kind and hue are candidates.
+        let alike: Vec<u8> = (16..=255)
+            .filter(|&i| {
+                let near = xterm_rgb(i);
+                is_gray(near) == gray && (gray || hue_apart(hsl(near).0, h) <= 20.0)
+            })
+            .collect();
+        let step = if bg_l < 0.5 { 0.02 } else { -0.02 };
+        let mut light = l;
+        loop {
+            light = (light + step).clamp(0.0, 1.0);
+            let rgb = from_hsl(h, s, light);
+            let c = match self {
+                Self::Indexed(_) => Indexed(
+                    *alike
+                        .iter()
+                        .min_by_key(|&&i| {
+                            let near = xterm_rgb(i);
+                            (0..3).map(|k| (rgb[k] - near[k]).pow(2)).sum::<i32>()
+                        })
+                        .unwrap_or(&nearest(rgb)),
+                ),
+                Self::Rgb(_) => Self::Rgb(rgb.map(|c| c as u8)),
+            };
+            if fits(c) || light <= 0.0 || light >= 1.0 {
+                return c;
+            }
+        }
+    }
+}
+
+fn is_gray(rgb: [i32; 3]) -> bool {
+    rgb.iter().max().unwrap() - rgb.iter().min().unwrap() < 40
+}
+
+fn hue_apart(a: f64, b: f64) -> f64 {
+    let d = (a - b).abs();
+    d.min(360.0 - d)
+}
+
+/// WCAG relative luminance of an sRGB color.
+fn luminance(rgb: [i32; 3]) -> f64 {
+    let lin = |c: i32| {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+}
+
+/// WCAG contrast ratio of two luminances.
+fn ratio(a: f64, b: f64) -> f64 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn hsl(rgb: [i32; 3]) -> (f64, f64, f64) {
+    let [r, g, b] = rgb.map(|c| f64::from(c) / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d == 0.0 {
+        return (0.0, 0.0, l);
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h * 60.0, s, l)
+}
+
+fn from_hsl(h: f64, s: f64, l: f64) -> [i32; 3] {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    [r, g, b].map(|v| ((v + m) * 255.0).round().clamp(0.0, 255.0) as i32)
 }
 
 /// `a` blended `t` of the way toward `b`: 24-bit if either is, else the
@@ -475,5 +585,73 @@ mod tests {
             p.admin_level_2 != Indexed(231),
             "admin borders should differ from white bg"
         );
+    }
+
+    #[test]
+    fn a_label_too_dark_or_light_for_the_palette_is_lifted_in_its_own_hue() {
+        let fits = |p: &ColorPalette, c: Color| {
+            let l = luminance(c.rgb());
+            ratio(l, luminance(p.background.rgb())) >= 4.5
+        };
+        for p in [&DARK, &BRIGHT] {
+            let labels = [
+                p.accent,
+                p.place_city,
+                p.place_town,
+                p.place_village,
+                p.place_other,
+                p.marine_label,
+                p.water_label,
+                p.poi_label_1,
+                p.poi_label_2,
+                p.poi_label_3,
+                p.poi_label_4,
+                p.rail_station_label,
+                p.airport_label,
+                p.road_label,
+                p.housenum_label,
+            ];
+            for c in labels {
+                let got = c.readable_on(p.background, p.muted);
+                assert!(fits(p, got), "{c:?} -> {got:?}");
+                assert!(matches!(got, Indexed(_)));
+                let gray = is_gray(c.rgb());
+                assert_eq!(is_gray(got.rgb()), gray, "{c:?} -> {got:?}");
+                if !gray {
+                    let apart = hue_apart(hsl(got.rgb()).0, hsl(c.rgb()).0);
+                    assert!(apart <= 20.0, "{c:?} -> {got:?}");
+                }
+                if fits(p, c) && !gray {
+                    assert_eq!(got, c, "a readable color stays");
+                }
+            }
+        }
+        // City red and island brown keep their color.
+        assert_eq!(
+            DARK.place_city.readable_on(DARK.background, DARK.muted),
+            DARK.place_city
+        );
+        assert_eq!(
+            DARK.place_other.readable_on(DARK.background, DARK.muted),
+            DARK.place_other
+        );
+        // The dark station gray is lifted clear of the gray beside it.
+        let station = DARK
+            .rail_station_label
+            .readable_on(DARK.background, DARK.muted);
+        let (l, muted) = (luminance(station.rgb()), luminance(DARK.muted.rgb()));
+        assert!(ratio(l, muted) >= 1.6 && l > muted, "{station:?}");
+        // A dark brown gets lighter, still brown.
+        let road = DARK.road_label.readable_on(DARK.background, DARK.muted);
+        let (h0, _, l0) = hsl(DARK.road_label.rgb());
+        let (h1, _, l1) = hsl(road.rgb());
+        assert!(l1 > l0 && (h1 - h0).abs() < 20.0, "{road:?}");
+        // On white a light gray gets darker; a 24-bit color stays 24-bit.
+        let num = BRIGHT
+            .housenum_label
+            .readable_on(BRIGHT.background, BRIGHT.muted);
+        assert!(luminance(num.rgb()) < luminance(BRIGHT.housenum_label.rgb()));
+        let rgb = Color::Rgb([0x30, 0x30, 0x60]).readable_on(DARK.background, DARK.muted);
+        assert!(matches!(rgb, Color::Rgb(_)) && fits(&DARK, rgb), "{rgb:?}");
     }
 }
