@@ -149,9 +149,14 @@ end
 -- most, turning its attitude no faster than a press does; RELEASE m more
 -- each side must be clear before the pilot's steering takes over again.
 local LOOK_T, LOOK_MIN, LOOK_MAX, SEGMENTS, SUB = 3, 150, 3000, 6, 3
+-- It also looks as far as it flies turning TURN degrees, or climbing
+-- CLIMB m at its steepest.
+local TURN, CLIMB = 90, 150
 local WALL_GAP, RELEASE = 8, 10
 local BANKS = { 0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1, -1 }
-local CLIMBS = { 0, 0.34, 0.67, 1 }
+-- Dodging, a plane may climb up to twice as steep as it is let to, STEEP at most.
+local CLIMBS = { 0, 0.34, 0.67, 1, 1.5, 2 }
+local STEEP = 60
 -- Seconds to a wall under which the dodge turns up to URGENT times as fast.
 local SOON, URGENT = 1.5, 3
 
@@ -166,7 +171,9 @@ local function meets(p, frame, bank, pitch, width)
     local plane = p.plane
     local tau, rate = plane.attitude_tau, plane.turn_rate / math.tan(math.rad(plane.max_bank))
     local sb, sp = plane.bank_step / tau, plane.pitch_step / tau
-    local reach = math.max(LOOK_MIN, math.min(LOOK_MAX, p.speed * LOOK_T))
+    local reach = math.max(p.speed * LOOK_T, p.speed * TURN / plane.turn_rate,
+        CLIMB / math.tan(math.rad(math.min(STEEP, 2 * plane.max_pitch))))
+    reach = math.max(LOOK_MIN, math.min(LOOK_MAX, reach))
     local h = reach / p.speed / (SEGMENTS * SUB)
     local x, y, z, hdg = 0, 0, p.alt, p.heading
     local b, q = p.bank, p.pitch
@@ -187,8 +194,8 @@ local function meets(p, frame, bank, pitch, width)
         local len = math.sqrt(dx * dx + dy * dy)
         local lon = p.lon + math.deg(x0 / (R * k))
         local lat = p.lat + math.deg(y0 / R)
-        local d = frame:wall(lon, lat, math.min(z0, z) - M.CLEARANCE, math.deg(math.atan(dx, dy)), len, { width = width })
-        if d then return gone + d end
+        local d, top = frame:wall(lon, lat, math.min(z0, z) - M.CLEARANCE, math.deg(math.atan(dx, dy)), len, { width = width })
+        if d then return gone + d, top end
         gone = gone + len
     end
 end
@@ -197,10 +204,16 @@ end
 -- steering would fly it into, `span` m across, over `dt` seconds.
 local function avoid(p, dt, frame, span)
     local plane = p.plane
-    local width = span + 2 * WALL_GAP
     local dodging = p.aim_bank ~= nil
     local want_b, want_q, soon = p.bank_in, p.pitch_in, math.huge
-    local hit = meets(p, frame, want_b, want_q, width + (dodging and 2 * RELEASE or 0))
+    local function free(w)
+        return frame:wall(p.lon, p.lat, p.alt - M.CLEARANCE, p.heading, 1, { width = w }) ~= 0
+    end
+    -- Beside a wall closer than the gap, look past it with what room is left.
+    local width = span + 2 * WALL_GAP
+    if not free(width) then width = free(span) and span or 0 end
+    local release = dodging and free(width + 2 * RELEASE) and 2 * RELEASE or 0
+    local hit, top = meets(p, frame, want_b, want_q, width + release)
     if hit then
         soon = hit / p.speed
         local best, far = nil, -1
@@ -208,7 +221,7 @@ local function avoid(p, dt, frame, span)
         for _, fb in ipairs(BANKS) do
             for _, fq in ipairs(CLIMBS) do
                 local b = math.max(-plane.max_bank, math.min(plane.max_bank, p.bank_in + fb * plane.max_bank))
-                local q = math.max(p.pitch_in, fq * plane.max_pitch)
+                local q = math.max(p.pitch_in, math.min(STEEP, fq * plane.max_pitch))
                 local cost = math.abs(b - p.bank_in) / plane.max_bank + (q - p.pitch_in) / plane.max_pitch
                 if p.side and (b - p.bank_in) * p.side < 0 then cost = cost + 0.3 end
                 tried[#tried + 1] = { b = b, q = q, cost = cost }
@@ -218,9 +231,14 @@ local function avoid(p, dt, frame, span)
         for _, c in ipairs(tried) do
             if c.b ~= p.bank_in or c.q ~= p.pitch_in then
                 local d = meets(p, frame, c.b, c.q, width)
-                if not d then best = c; break end
+                if not d then best, far = c, nil; break end
                 if d > far + 1 then best, far = c, d end
             end
+        end
+        if best and far then
+            -- Nothing clears: climb as steeply as tops the first roof met.
+            local need = math.deg(math.atan(top + M.CLEARANCE - p.alt, math.max(hit, 1)))
+            best = { b = best.b, q = math.max(best.q, math.min(STEEP, need)) }
         end
         if best then
             want_b, want_q = best.b, best.q
@@ -254,7 +272,17 @@ local function start(handling, at, old)
     return p
 end
 
+-- Seconds over which a roof the plane has come too low over lifts it.
+local LIFT_TAU = 0.15
+
 local function step(p, dt, ground_at, frame, span)
+    if not p.placed and frame and frame.wall then
+        -- Start over a building it stands in or could not fly round.
+        p.placed = true
+        local roof = frame:roof(p.lon, p.lat)
+        local d, top = frame:wall(p.lon, p.lat, p.alt - M.CLEARANCE, p.heading, p.speed * SOON, { width = span + 2 * WALL_GAP })
+        p.alt = math.max(p.alt, (roof or 0) + M.CLEARANCE, d and top + M.CLEARANCE or 0)
+    end
     if frame and frame.wall and p.speed > 0 then avoid(p, math.min(dt, MAX_DT), frame, span) end
     if p.settle > 0 then
         -- Read where the last ground was read: a change there is finer terrain, not a slope.
@@ -271,7 +299,7 @@ local function step(p, dt, ground_at, frame, span)
     end
     local roof = frame and frame.roof and frame:roof(p.lon, p.lat)
     if roof and p.alt < roof + M.CLEARANCE then
-        p.alt = roof + M.CLEARANCE
+        p.alt = p.alt + (roof + M.CLEARANCE - p.alt) * math.min(1, dt / LIFT_TAU)
         p.pitch = math.max(p.pitch, 0)
         p.pitch_in, p.pitch_age = M.PULL_UP, 0
         if not p.warned then

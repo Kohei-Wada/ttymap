@@ -1224,11 +1224,11 @@ fn a_plane_passing_beside_a_tower_flies_on_as_it_was() {
 fn a_plane_climbs_over_a_block_too_wide_to_go_round() {
     run_tower(
         r#"
-        local away = tower(2000, 0, 1500, 1600)
+        local away = tower(1900, 0, 1700, 1600)
         press("f")
         for _ = 1, 400 do
             tick()
-            assert(away() > 1500 or model.alt > 1600, "inside at " .. model.alt)
+            assert(away() > 1700 or model.alt > 1600, "inside at " .. model.alt)
         end
         assert(model.alt > 1600, model.alt)
         "#,
