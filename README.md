@@ -67,7 +67,20 @@ Prebuilt binaries, packaging, platform support and troubleshooting: [docs/instal
 
 ## Keys
 
-`?` in ttymap lists every key. The keys, CLI flags, headless `ttymap snap` and external control: [docs/usage.md](docs/usage.md).
+| Keys | What it does |
+| --- | --- |
+| `h` `j` `k` `l` / `b` `w` / `C-u` `C-d` | Pan / fast pan / half-screen pan |
+| `a` / `z` | Zoom in / out |
+| `gg` / `0` | World view / back to the start position |
+| `<` `>` / `n` | Turn the map / back to north up |
+| `3` | 3D view; `(` `)` tilt |
+| `f` | Fly over the 3D map |
+| `:` | Command palette |
+| `/` / `s` | Find a place on screen / search the world |
+| `?` | Help with every key |
+| `q` | Quit |
+
+Every key, CLI flags, headless `ttymap snap` and external control: [docs/usage.md](docs/usage.md).
 
 ## Documentation
 
