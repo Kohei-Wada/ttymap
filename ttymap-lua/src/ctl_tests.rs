@@ -512,5 +512,9 @@ fn a_photon_hit_carries_its_extent_and_kind() {
             {"geometry":{"coordinates":[139.76,35.68]},"properties":{"name":"東京都","type":"state","extent":[138.9,35.9,139.9,35.5]}}
         ]}]=]), "東京")[1]
         assert(tokyo.kind == "state" and tokyo.box[2] == 35.5)
+        local fuji = ps.parse_photon(ttymap.json:parse([=[{"features":[
+            {"geometry":{"coordinates":[138.73,35.36]},"properties":{"name":"富士山","osm_key":"natural","osm_value":"volcano","type":"other"}}
+        ]}]=]), "富士山")[1]
+        assert(fuji.kind == "natural" and fuji.box == nil)
         "#);
 }

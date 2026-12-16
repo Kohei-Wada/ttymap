@@ -31,7 +31,8 @@ local function box(x)
 end
 
 --- Photon's hits whose name contains `query`, as candidates, with the
---- `box` and `kind` ("country", "state") the world search zooms by.
+--- `box` and `kind` ("natural", "country", "state") the world search
+--- zooms by.
 function M.parse_photon(payload, query)
     local out = {}
     if type(payload) ~= "table" or type(payload.features) ~= "table" then return out end
@@ -55,7 +56,8 @@ function M.parse_photon(payload, query)
                 lat = tonumber(xy[2]),
                 fit = nominatim.fold(p.name) == q and 2 or 1,
                 box = box(p.extent),
-                kind = (p.type == "country" or p.type == "state") and p.type or nil,
+                kind = p.osm_key == "natural" and "natural"
+                    or (p.type == "country" or p.type == "state") and p.type or nil,
             }
         end
     end
