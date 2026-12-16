@@ -92,10 +92,10 @@ boundary.
   centres (tens of metres between a building's corners in Shinjuku),
   the walls on the low side hung over the roads. Each wall reads the
   ground where it crosses a cell of the grid or the diagonal that
-  splits it, and three times between, so its foot stays within a few
-  centimetres of the ground the roads stand on (measured from 2 m in
-  Shinjuku, Asakusa, Shibuya, Nagasaki, Hong Kong and San Francisco:
-  under half a dot). The ground under a tile's buildings is read once
+  splits it, as the near roads do, and between those the ground is the
+  flat triangle the terrain is drawn with, so walls and roads lie on
+  the drawn ground (`Grid::at` reads those triangles, not a bilinear
+  surface that sagged up to 25 m from them on steep cells). The ground under a tile's buildings is read once
   per tile and grid, and a building follows it only where that shows,
   half a dot or more. A part that starts higher, a tower on its podium
   or a skywalk, stays up.
