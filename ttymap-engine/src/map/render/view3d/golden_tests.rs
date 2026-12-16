@@ -1112,10 +1112,18 @@ fn terrain_under_a_city() {
 /// 2026-12-16 07:40 UTC: the sun setting in Japan.
 const SUNSET: i64 = 1_797_406_800;
 
-/// A frame of `fixture` drawn with the sky `look`, on `highlands` among
-/// `countryside` tiles with `terrain`, compared with `sky-<name>`.
-fn check_sky(name: &str, fixture: &Fixture, view: (f64, f64, f64), terrain: bool, look: SkyLook) {
-    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+/// A frame of `fixture` drawn in `theme` with the sky `look`, on
+/// `highlands` among `countryside` tiles with `terrain`, compared with
+/// `sky-<name>`.
+fn check_sky(
+    name: &str,
+    theme: ThemeId,
+    fixture: &Fixture,
+    view: (f64, f64, f64),
+    terrain: bool,
+    look: SkyLook,
+) {
+    let styler = Styler::new(theme, Schema::OpenMapTiles);
     let ground = highlands(fixture);
     let mut r = View3dRenderer::new();
     r.sky = look;
@@ -1140,7 +1148,31 @@ fn sky_over_the_hills_at_sunset_in_24_bit() {
         blocks: true,
         truecolor: true,
     };
-    check_sky("terrain-sunset-24bit", &BARE, (13.0, 0.0, 12.0), true, look);
+    check_sky(
+        "terrain-sunset-24bit",
+        ThemeId::Dark,
+        &BARE,
+        (13.0, 0.0, 12.0),
+        true,
+        look,
+    );
+}
+
+#[test]
+fn a_light_sky_over_the_hills_at_sunset_in_the_bright_style() {
+    let look = SkyLook {
+        when: Sky::At(SUNSET),
+        blocks: true,
+        truecolor: true,
+    };
+    check_sky(
+        "terrain-sunset-bright-24bit",
+        ThemeId::Bright,
+        &BARE,
+        (13.0, 0.0, 12.0),
+        true,
+        look,
+    );
 }
 
 #[test]
@@ -1152,6 +1184,7 @@ fn sky_over_the_city_by_day_in_256_colors_without_blocks() {
     };
     check_sky(
         "tokyo-day-256-braille",
+        ThemeId::Dark,
         &TOKYO,
         (15.5, 250.0, 12.0),
         false,
