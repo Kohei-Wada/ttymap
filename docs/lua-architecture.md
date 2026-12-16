@@ -134,8 +134,8 @@ section comments give the order:
 3. `require` the shipped plugins, each through `ttymap.user_config.try`,
    so one that fails is left out and the rest still load;
 4. `require("ttymap.user_config").load()`: the user's `init.lua`;
-5. `require("ttymap.pack").add_defaults()`: the fetched plugins, unless
-   the user declared ttymap's repository.
+5. `require("ttymap.pack").add_defaults()`: the fetched plugins of each
+   default repository the user did not declare.
 
 Then Rust runs the `ttymap -c <LUA>` chunk, if any, and only then reads
 `ttymap.opt` back. Unlike the files above, an error in it ends ttymap.
@@ -173,7 +173,7 @@ exists.
 | Module | Job |
 |---|---|
 | `ttymap.pack` | `setup(list)`, `add_defaults()`, loading, the two palette commands, `list()`, `run(kind)` |
-| `ttymap.pack.defaults` | ttymap's own repository and the plugins it offers |
+| `ttymap.pack.defaults` | the default repositories and the plugins each offers |
 | `ttymap.pack.spec` | one declaration → a normalized package (pure) |
 | `ttymap.pack.lock` | reads and writes `pack-lock.json` and `following.json` |
 | `ttymap.pack.runner` | the git steps: a coroutine polled from `on_tick` |
@@ -187,13 +187,19 @@ exists.
   replace a bundled or user file. A plugin name that is already loaded is
   reported and skipped.
 - `root` names the directory inside the repository that holds `lua/`.
+- A package's plugins are required in order; then its `config(opts)` runs,
+  or else each plugin module that returned a table with `setup` gets
+  `setup(opts)`. An error in one fails that plugin, or with `config` the
+  package, and the rest go on.
+- A declaration of a default repository starts from its default entry:
+  the fields it gives replace those, the rest stay.
 - Nothing is updated behind the user's back, except ttymap's own plugins
   (below): a checkout that differs from
   the lockfile or the declaration loads as it is, with a notification.
 - Files a user edited in a checkout are never overwritten; the operation
   fails for that package instead.
 - `list()` tells what is installed: `{ packages, problems }`, a fresh copy
-  each call. A package has `id`, `bundled` (true for ttymap's own),
+  each call. A package has `id`, `bundled` (true for a default repository),
   `source` (without credentials), `version`,
   `commit`, `checkout`, `plugins` (`name` and `state`: `loaded`, `failed`
   or `waiting`), and a `state`: `waiting`, `working`, `differs` (from the
@@ -215,7 +221,10 @@ package **follows** ttymap:
   in the user's `pack-lock.json`.
 - When the record does not match the running version, the new code is
   fetched *before* anything loads: old plugins against a new API are worse
-  than plugins that appear a second late. If that fails, the old code loads.
+  than plugins that appear a second late. If that fails, or takes more than
+  10 seconds, the old code loads, with one info notice and the state
+  `differs`; a fetch failure is then only logged. A fetch that lands after
+  the old code loaded asks for a restart.
 - In a checkout of ttymap (a runtime layer named `runtime` with the plugins
   in a sibling `plugins/lua/plugin/`) it loads from there: no fetch, no
   record, not touched by the palette commands. The sibling ranks right

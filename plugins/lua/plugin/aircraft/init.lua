@@ -1,13 +1,14 @@
 -- aircraft (Lua port) — live ADS-B markers + side panel.
 --
 -- Top-level orchestrator: state, lifecycle (open/close/toggle),
--- per-frame `on_tick` driving fetch + paint, palette command. The
+-- per-frame `on_tick` driving fetch + paint, palette command, options. The
 -- OpenSky REST client lives in `aircraft.opensky`; the formatting +
 -- marker helpers live in `aircraft.display`.
 
 local opensky = require("plugin.aircraft.opensky")
 local display = require("plugin.aircraft.display")
 local window  = require("ttymap.window")
+local options = require("ttymap.options")
 local ICAO, LON, LAT = opensky.ICAO, opensky.LON, opensky.LAT
 
 local state = {
@@ -247,7 +248,24 @@ local function toggle()
     end
 end
 
-ttymap.register_palette_command({
-    label  = "Toggle aircraft",
-    invoke = toggle,
-})
+-- docs/plugins.md lists them. OpenSky's anonymous access is capped at
+-- 400 credits a day, an API client's at 4000.
+local DEFAULTS = {
+    client_id     = false,
+    client_secret = false,
+    max_count     = false,
+    interval_sec  = false,
+    bbox_half_deg = 5,
+}
+
+local M = {}
+
+function M.setup(opts)
+    opensky.configure(options.merge(DEFAULTS, opts))
+    ttymap.register_palette_command({
+        label  = "Toggle aircraft",
+        invoke = toggle,
+    })
+end
+
+return M

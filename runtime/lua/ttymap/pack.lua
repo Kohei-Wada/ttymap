@@ -9,15 +9,20 @@
 --           version = "v1.0.0",      -- tag, branch or commit (default: remote HEAD)
 --           dir = "/home/me/src/repo", -- or load your own copy in place, unfetched
 --           plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
---           config  = function() end -- optional; runs before the plugins load
+--           opts = { greeting = "hi" }, -- handed to each plugin's setup
 --       },
 --   })
+--
+-- A plugin module that returns a table with `setup` gets it called once,
+-- with its `opts` or `{}`. With several plugins in the repository, `opts`
+-- is keyed by plugin name. `config = function(opts) end` replaces those
+-- calls: it runs once the plugins are required, and starts them itself.
 --
 -- The palette gets `Restore plugins` (match the lockfile) and
 -- `Update plugins` (resolve every version again).
 --
--- ttymap's own plugins come this way too: `add_defaults` declares
--- ttymap's repository at the running version, unless init.lua does.
+-- ttymap's own plugins come this way too: `add_defaults` declares the
+-- repositories in `ttymap.pack.defaults` that init.lua did not.
 --
 -- There is no sandbox: a plugin runs with the user's permissions.
 
@@ -90,6 +95,7 @@ end
 -- A ttymap checkout that holds the plugins of following package `p`:
 -- its runtime layer and the plugins' lua directory, or nil.
 local function find_checkout(p)
+    if not p.root then return nil end
     for _, dir in ipairs(ttymap.runtime_path or {}) do
         local layer = dir:gsub("[/\\]+$", "")
         local parent = layer == "runtime" and "." or layer:match("^(.*)[/\\]runtime$")
@@ -113,7 +119,13 @@ local function unexpected(p, file)
         and file:find("^[/\\]", #data + 1) ~= nil
 end
 
--- Run a package's `config` and plugins. Never throws.
+local function opts_for(p, name)
+    if p.keyed then return p.opts and p.opts[name] or {} end
+    return p.opts or {}
+end
+
+-- Require a package's plugins, then run its `config` or their `setup`.
+-- Never throws.
 local function load_package(p)
     p.loaded = true
     if p.layer then
@@ -123,15 +135,7 @@ local function load_package(p)
         package.path = package.path .. ";" .. patterns(p.lua)
     end
 
-    if p.config then
-        local ok, err = pcall(p.config)
-        if not ok then
-            warn(p.name .. ": config failed", tostring(err))
-            p.load_error = runner.clean("config failed: " .. tostring(err))
-            for _, name in ipairs(p.plugins) do p.plugin_states[name] = "failed" end
-            return
-        end
-    end
+    local setups = {}
     for _, name in ipairs(p.plugins) do
         local module = "plugin." .. name
         p.plugin_states[name] = "loaded"
@@ -140,25 +144,60 @@ local function load_package(p)
             if file and unexpected(p, file) then
                 warn(p.name .. ": plugin " .. name .. " is replaced by another file", file)
             end
-            local ok, err = pcall(require, module)
+            local ok, result = pcall(require, module)
             if not ok then
                 p.plugin_states[name] = "failed"
-                warn(p.name .. ": plugin " .. name .. " failed", tostring(err))
+                warn(p.name .. ": plugin " .. name .. " failed", tostring(result))
+            elseif type(result) == "table" and type(result.setup) == "function" then
+                setups[#setups + 1] = { name = name, setup = result.setup }
             end
         elseif not p.bundled then
             warn(p.name .. ": plugin " .. name .. " is already loaded")
         end
     end
-end
 
--- A following package whose update failed runs its old code after all.
-local function load_old_code(p)
-    if p.follows and not p.loaded and runner.head(p.dir) then
-        load_package(p)
+    if p.config then
+        local ok, err = pcall(p.config, p.opts or {})
+        if not ok then
+            warn(p.name .. ": config failed", tostring(err))
+            p.load_error = runner.clean("config failed: " .. tostring(err))
+            for _, name in ipairs(p.plugins) do p.plugin_states[name] = "failed" end
+        end
+        return
+    end
+    for _, s in ipairs(setups) do
+        local ok, err = pcall(s.setup, opts_for(p, s.name))
+        if not ok then
+            p.plugin_states[s.name] = "failed"
+            warn(p.name .. ": plugin " .. s.name .. " setup failed", tostring(err))
+        end
     end
 end
 
-hooks = { load = load_package, failed = load_old_code, notify = notify }
+-- A following package that is not fetched yet runs the copy from before.
+local function fall_back(p)
+    if not p.fallback or not runner.head(p.dir) then return end
+    local why = ("using %s until %s can be fetched"):format(p.fallback, p.version)
+    if not p.loaded then
+        load_package(p)
+        notify(p.name .. ": " .. why)
+    end
+    p.state, p.message = "differs", why
+end
+
+-- Seconds a following package waits for its fetch before it falls back.
+local GRACE_S = 10
+
+local function fall_back_later(p)
+    local deadline, subscription
+    subscription = ttymap.on_tick(function()
+        deadline = deadline or ttymap.now() + GRACE_S
+        if not p.loaded and ttymap.now() >= deadline then fall_back(p) end
+        if p.loaded then subscription:remove() end
+    end)
+end
+
+hooks = { load = load_package, failed = fall_back, notify = notify }
 
 -- The entries of `list` in order, or nil when it is not a list. A
 -- declaration passed on its own would otherwise lose its `version`.
@@ -216,6 +255,11 @@ local function manage(p)
         p.state = "waiting"
         missing[#missing + 1] = p
         wait_for_first_tick()
+        if head and p.follows then
+            local before = lockfile[p.id]
+            p.fallback = before and before.version or head:sub(1, 12)
+            fall_back_later(p)
+        end
     elseif head then
         if lockfile and not at_lock then
             p.state = "differs"
@@ -277,12 +321,16 @@ function M.setup(list)
     end
 end
 
--- Declare ttymap's own plugins, unless the user already did. The bundled
+-- Declare the default repositories the user did not. The bundled
 -- init.lua calls this last. Never throws.
 function M.add_defaults()
-    if not ttymap.register_palette_command or declared[defaults.id] then return end
-    local ok, err = pcall(function() add(assert(spec.parse(defaults.source))) end)
-    if not ok then warn("pack: loading ttymap's plugins failed", tostring(err)) end
+    if not ttymap.register_palette_command then return end
+    for _, d in ipairs(defaults) do
+        if not declared[d.id] then
+            local ok, err = pcall(function() add(assert(spec.parse(d.source))) end)
+            if not ok then warn("pack: loading " .. d.source .. " failed", tostring(err)) end
+        end
+    end
 end
 
 -- run("update" | "restore") — what the palette commands do.
@@ -316,20 +364,20 @@ local function describe(p)
 end
 
 -- list() -> { packages, problems } as they are now, for display. The
--- packages are in load order with ttymap's own last:
+-- packages are in load order with the default ones last:
 --
 --   { id, bundled, source, version?, dir?, commit?, checkout, state, message?,
 --     plugins = { { name, state }, ... } }
 --
--- `bundled` marks ttymap's own. A package's state is "waiting", "working",
+-- `bundled` marks a default one. A package's state is "waiting", "working",
 -- "failed", "differs" (from the lockfile) or "ok"; a plugin's "loaded",
 -- "failed" or "waiting".
 function M.list()
-    local out, own = {}, nil
+    local out, own = {}, {}
     for _, p in ipairs(listed) do
-        if p.bundled then own = p else out[#out + 1] = describe(p) end
+        if p.bundled then own[#own + 1] = p else out[#out + 1] = describe(p) end
     end
-    if own then out[#out + 1] = describe(own) end
+    for _, p in ipairs(own) do out[#out + 1] = describe(p) end
     return { packages = out, problems = table.move(problems, 1, #problems, 1, {}) }
 end
 

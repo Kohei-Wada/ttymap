@@ -113,7 +113,7 @@ fn a_failing_shipped_plugin_leaves_out_only_itself() {
 fn default_list_matches_the_plugins_directory() {
     crate::runtimepath::ensure_runtime_path_for_tests();
     let listed: Vec<String> = crate::new_lua()
-        .load(r#"return require("ttymap.pack.defaults").plugins"#)
+        .load(r#"return require("ttymap.pack.defaults")[1].plugins"#)
         .eval()
         .expect("defaults");
     let mut present: Vec<String> = std::fs::read_dir(fetched_plugins().join("plugin"))
