@@ -22,11 +22,11 @@ ttymap.register_palette_command = function(s) assert(s.key == "/"); open = s.inv
 require "plugin.find"
 
 labels = {
-    { text = "新宿", lon = 139.7006, lat = 35.6900, col = 40, row = 10 },
+    { text = "新宿", lon = 139.7006, lat = 35.6900, col = 40, row = 10, kind = "station", color = 214 },
     { text = "西新宿一丁目", lon = 139.6950, lat = 35.6920, col = 10, row = 8 },
     { text = "新宿駅9", lon = 139.7010, lat = 35.6890, col = 50, row = 12 },
     { text = "Shinjuku Expressway Bus Terminal", lon = 139.7000, lat = 35.6880, col = 30, row = 20 },
-    { text = "Okubo", lon = 139.6990, lat = 35.7010, col = 30, row = 2 },
+    { text = "Okubo", lon = 139.6990, lat = 35.7010, col = 30, row = 2, kind = "suburb", color = "#aabbcc" },
 }
 marks = {}
 map = {
@@ -134,4 +134,21 @@ fn esc_stops_reading_the_frame() {
         open()
         eq(ticks, 1)
         "#);
+}
+
+#[test]
+fn each_name_keeps_its_map_color_and_kind_and_the_kind_is_not_searched() {
+    run(r##"
+        open()
+        tick()
+        type_("新宿")
+        local first = spec.items()[1]
+        eq(first.color, 214)
+        eq(first.kind, "station")
+        type_("Okubo")
+        eq(spec.items()[1].color, "#aabbcc")
+        eq(spec.items()[1].kind, "suburb")
+        type_("station")
+        eq(rows(), "no match in view; s searches the world")
+        "##);
 }

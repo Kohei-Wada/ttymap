@@ -13,12 +13,15 @@ use std::time::Duration;
 
 use mlua::{Lua, Table};
 
+use super::card_parse::unknown_color;
 use super::handle::{CallOutcome, LuaBridgeHandle};
 use crate::api::args::{check_keys, unknown_value};
 use crate::plugin_stats::Charge;
+use ttymap_engine::theme::{Color, ColorOverrides, Indexed};
 use ttymap_tui::compositor::Context;
 use ttymap_tui::palette::PaletteAction;
-use ttymap_tui::palette::provider::{PaletteItem, PaletteProvider, SubmitMode};
+use ttymap_tui::palette::provider::{ItemColor, PaletteItem, PaletteProvider, SubmitMode};
+use ttymap_tui::theme::StyleKind;
 
 /// Boxed PaletteProvider that dispatches to a Lua module.
 pub struct LuaPaletteProvider {
@@ -81,21 +84,51 @@ impl LuaPaletteProvider {
     /// Re-pull `items()` from Lua and cache them. Called after
     /// `filter` and every frame, since both can change the result list.
     fn refresh_items(&mut self) {
-        match self.handle.try_call::<_, Vec<Table>>("items", ()) {
-            CallOutcome::Ok(raw) => {
-                self.items = raw
-                    .into_iter()
-                    .map(|t| PaletteItem {
+        let read = |raw: Vec<Table>| {
+            raw.into_iter()
+                .map(|t| {
+                    Ok(PaletteItem {
                         label: t.get("label").unwrap_or_default(),
                         hint: t.get("hint").unwrap_or_default(),
+                        color: item_color(&t.get("color")?)?,
+                        kind: t.get("kind").unwrap_or_default(),
                     })
-                    .collect();
-            }
+                })
+                .collect::<mlua::Result<_>>()
+        };
+        match self.handle.try_call_then("items", (), read) {
+            CallOutcome::Ok(items) => self.items = items,
             // Missing items() means the palette never produces rows
             // (rare but legal); error already logged.
             CallOutcome::Missing | CallOutcome::Errored => self.items.clear(),
         }
     }
+}
+
+/// A row's `color`: an xterm-256 index, `"#rrggbb"`, or a name map
+/// drawing takes.
+fn item_color(value: &mlua::Value) -> mlua::Result<Option<ItemColor>> {
+    const WHAT: &str = "palette item color";
+    Ok(Some(match value {
+        mlua::Value::Nil => return Ok(None),
+        mlua::Value::Integer(n) => ItemColor::Value(Indexed((*n).clamp(0, 255) as u8)),
+        mlua::Value::String(s) => {
+            let s = s.to_str()?;
+            if s.starts_with('#') {
+                ItemColor::Value(Color::from_hex(&s).ok_or_else(|| unknown_color(WHAT, &s))?)
+            } else if StyleKind::from_name(&s).is_some() || ColorOverrides::has(&s) {
+                ItemColor::Name(s.to_string())
+            } else {
+                return Err(unknown_color(WHAT, &s));
+            }
+        }
+        other => {
+            return Err(mlua::Error::runtime(format!(
+                "{WHAT}: color must be a name, \"#rrggbb\" or an xterm-256 index, got {}",
+                other.type_name()
+            )));
+        }
+    }))
 }
 
 /// The fields `palette.open` reads.
@@ -297,6 +330,47 @@ mod tests {
         .expect("install ttymap");
         let spec: Table = lua.load(script).eval().expect("eval spec");
         LuaPaletteProvider::from_spec(lua, spec, "lua-test").expect("from_spec")
+    }
+
+    #[test]
+    fn an_item_takes_a_color_and_a_kind() {
+        let mut p = build_provider(
+            r##"return { items = function() return {
+                { label = "a", color = 214, kind = "station" },
+                { label = "b", color = "#90daee" },
+                { label = "c", color = "label_city" },
+                { label = "d" },
+            } end }"##,
+        );
+        p.filter("");
+        let got: Vec<_> = p
+            .items()
+            .iter()
+            .map(|i| (i.color.clone(), i.kind.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some(ItemColor::Value(Indexed(214))), "station"),
+                (Some(ItemColor::Value(Color::Rgb([0x90, 0xda, 0xee]))), ""),
+                (Some(ItemColor::Name("label_city".into())), ""),
+                (None, ""),
+            ]
+        );
+        for bad in [r#""blue""#, r##""#zz""##, "{}"] {
+            assert!(
+                item_color(
+                    &build_provider("return {}")
+                        .handle
+                        .lua()
+                        .load(bad)
+                        .eval()
+                        .unwrap()
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

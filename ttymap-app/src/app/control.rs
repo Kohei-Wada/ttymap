@@ -642,6 +642,8 @@ mod tests {
                 lon: 139.76712345678,
                 lat: 35.68,
             },
+            kind: "city".into(),
+            color: Indexed(15),
         };
         // "Ginza" was painted over: its cells hold the map's dots.
         frame.labels = vec![label("Tokyo", 30, 10), label("Ginza", 40, 12)];

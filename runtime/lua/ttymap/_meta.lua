@@ -145,6 +145,8 @@ function Model:remove() end
 ---@field lat number
 ---@field col integer
 ---@field row integer
+---@field kind string What it names, in a word: "city", "station", "lake", …
+---@field color integer|string The color it is drawn in: an xterm-256 index, or "#rrggbb".
 
 --- The frame on screen, handed to `ttymap.on_tick` callbacks.
 ---@class ttymap.Frame
@@ -240,11 +242,17 @@ function Frame:labels() end
 ---@field handle_key? fun(key: ttymap.Key): table?
 ---@field keys? { key: string, label: string }[]
 
+---@class ttymap.PaletteItem
+---@field label string
+---@field hint? string
+---@field color? ttymap.Color|string The label's color; also "#rrggbb".
+---@field kind? string A short word for what the row is, in grey beside the label.
+
 ---@class ttymap.PaletteSpec
 ---@field prompt? string
 ---@field submit_mode? "on_each_key"|"on_enter"|{ kind: "debounced", ms: integer }
 ---@field filter? fun(query: string)
----@field items? fun(): table
+---@field items? fun(): ttymap.PaletteItem[]
 ---@field execute? fun(index: integer): table?
 ---@field cancel? fun(): table?
 ---@field is_loading? fun(): boolean

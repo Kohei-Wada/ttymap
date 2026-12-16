@@ -165,6 +165,7 @@ impl PaletteProvider for CommandProvider {
             .map(|&i| PaletteItem {
                 label: self.all[i].label.clone(),
                 hint: self.all[i].hint.clone(),
+                ..Default::default()
             })
             .collect();
     }
