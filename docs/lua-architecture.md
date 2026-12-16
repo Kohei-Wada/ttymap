@@ -23,7 +23,7 @@ A script joins host loops by calling some combination of:
   script stack
 - `register_palette_command({ label, invoke [, id, key] })` — palette row,
   bound to `key` too when it has one
-- `register_keybind({ id, key, invoke [, label] })` — top-level key with no
+- `register_keybind({ id, key, invoke [, label, on_release] })` — top-level key with no
   palette row
 
 At least one of those is required at script load. Everything dynamic

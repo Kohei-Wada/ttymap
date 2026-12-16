@@ -128,10 +128,12 @@ pub fn init() -> io::Result<AppTerminal> {
 }
 
 /// Turns off what `main` turns on after `init`: the kitty keyboard
-/// flags, pushed on the alternate screen, and mouse reporting. Each on
-/// its own, as the legacy Windows console refuses the first.
+/// flags, pushed on the alternate screen, focus reports and mouse
+/// reporting. Each on its own, as the legacy Windows console refuses the
+/// first.
 fn reset_input(out: &mut impl Write) {
     let _ = crossterm::execute!(out, crossterm::event::PopKeyboardEnhancementFlags);
+    let _ = crossterm::execute!(out, crossterm::event::DisableFocusChange);
     let _ = crossterm::execute!(out, crossterm::event::DisableMouseCapture);
 }
 
@@ -184,12 +186,12 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn reset_input_turns_off_kitty_flags_and_mouse_reporting() {
+    fn reset_input_turns_off_kitty_flags_focus_and_mouse_reporting() {
         let mut out = Vec::new();
         reset_input(&mut out);
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "\x1b[<1u\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l"
+            "\x1b[<1u\x1b[?1004l\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l"
         );
     }
 

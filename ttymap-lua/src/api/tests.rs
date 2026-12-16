@@ -1460,7 +1460,7 @@ fn unknown_fields_and_values_are_errors() {
         ),
         (
             r#"ttymap.register_keybind({ id = "x", key = "H", invoke = function() end, callback = 1 })"#,
-            r#"ttymap.register_keybind: unknown field "callback" (id, key, invoke, label)"#,
+            r#"ttymap.register_keybind: unknown field "callback" (id, key, invoke, on_release, label)"#,
         ),
         (
             r#"ttymap.notify("hi", { level = "warning" })"#,
@@ -1587,4 +1587,108 @@ fn frame_labels_say_what_each_name_is_and_its_color() {
     ticks.dispatch(&mut api);
     let got: Vec<String> = lua.load("got").eval().unwrap();
     assert_eq!(got, ["city 214", "lake #90daee"]);
+}
+
+/// Press `c` the way the App does: through the registry's key lookup
+/// while `held` knows the key being pressed.
+fn press_key(registry: &crate::registrar::LuaRegistryHandle, held: &crate::HeldKeys, c: char) {
+    use ttymap_tui::compositor::ActivationIndex;
+    let index = crate::LuaActivationIndex::new(registry.clone());
+    let code = crossterm::event::KeyCode::Char(c);
+    let spawn = index
+        .find_spawn(code, crossterm::event::KeyModifiers::NONE)
+        .expect("bound");
+    let ctx = ttymap_tui::compositor::Context {
+        theme_id: ttymap_tui::theme::ThemeId::Dark,
+        cursor: None,
+    };
+    held.pressing(code, || spawn(&ctx));
+}
+
+const HOLD_KEYS: &str = r#"
+log = {}
+local function bind(c)
+    return ttymap.register_keybind({
+        id = "hold_" .. c, key = c,
+        invoke = function() log[#log + 1] = c end,
+        on_release = function() log[#log + 1] = c .. " up" end,
+    })
+end
+k_handle, l_handle = bind("k"), bind("l")
+"#;
+
+fn log(lua: &mlua::Lua) -> String {
+    lua.load("return table.concat(log, ',')").eval().unwrap()
+}
+
+#[test]
+fn on_release_comes_once_per_release_once_releases_are_known() {
+    let (lua, _handles, _ticks, _bus, registry, _ops) = install_with_ticks();
+    let held = crate::HeldKeys::new(registry.clone());
+    lua.load(HOLD_KEYS).exec().unwrap();
+    let k = crossterm::event::KeyCode::Char('k');
+
+    assert!(
+        !lua.load("return ttymap.keymap.releases()")
+            .eval::<bool>()
+            .unwrap()
+    );
+    press_key(&registry, &held, 'k');
+    held.release(k);
+    assert_eq!(log(&lua), "k", "no on_release before the terminal sent one");
+
+    held.saw_release();
+    assert!(
+        lua.load("return ttymap.keymap.releases()")
+            .eval::<bool>()
+            .unwrap()
+    );
+    for _ in 0..3 {
+        press_key(&registry, &held, 'k');
+    }
+    held.release(k);
+    held.release(k);
+    assert_eq!(log(&lua), "k,k,k,k,k up");
+}
+
+#[test]
+fn a_key_let_go_leaves_the_other_held() {
+    let (lua, _handles, _ticks, _bus, registry, _ops) = install_with_ticks();
+    let held = crate::HeldKeys::new(registry.clone());
+    held.saw_release();
+    lua.load(HOLD_KEYS).exec().unwrap();
+    press_key(&registry, &held, 'k');
+    press_key(&registry, &held, 'l');
+    held.release(crossterm::event::KeyCode::Char('l'));
+    assert_eq!(log(&lua), "k,l,l up");
+    held.release(crossterm::event::KeyCode::Char('k'));
+    assert_eq!(log(&lua), "k,l,l up,k up");
+}
+
+#[test]
+fn a_held_key_is_let_go_when_its_keybind_goes_or_focus_is_lost() {
+    let (lua, _handles, _ticks, _bus, registry, _ops) = install_with_ticks();
+    let held = crate::HeldKeys::new(registry.clone());
+    held.saw_release();
+    lua.load(HOLD_KEYS).exec().unwrap();
+    press_key(&registry, &held, 'k');
+    press_key(&registry, &held, 'l');
+    lua.load("k_handle:remove()").exec().unwrap();
+    held.release_removed();
+    assert_eq!(log(&lua), "k,l,k up");
+    held.release_all();
+    held.release_all();
+    held.release(crossterm::event::KeyCode::Char('l'));
+    assert_eq!(log(&lua), "k,l,k up,l up");
+}
+
+#[test]
+fn on_release_must_be_a_function() {
+    let (lua, _handles, _ticks, _bus, _registry, _ops) = install_with_ticks();
+    let err = lua
+        .load(r#"ttymap.register_keybind({ id = "x", key = "x", invoke = function() end, on_release = 1 })"#)
+        .exec()
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("spec.on_release must be a function"), "{err}");
 }

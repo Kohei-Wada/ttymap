@@ -18,6 +18,8 @@
 //!   `crossterm::event::MouseEvent`s — drag, scroll, click — into
 //!   `UserCommand`s using the current viewport for screen → world
 //!   projection.
+//! - [`release`] tells which keys are held from the kitty keyboard
+//!   protocol's press, repeat and release events.
 //!
 //! The subsystem doesn't own state across frames; it's a pure
 //! translation layer that the binary pulls from. The data flow:
@@ -37,6 +39,7 @@
 
 pub mod keymap;
 pub mod mouse;
+pub mod release;
 pub mod thread;
 
 pub use keymap::KeyMap;
