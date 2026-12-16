@@ -74,6 +74,9 @@ pub enum MapAction {
     Follow {
         id: u64,
         change: CameraChange,
+        /// Set at once when something else ends the follower, before
+        /// that move, which can override it. Replaces the one before.
+        release: Option<Box<CameraChange>>,
     },
     /// Follower `id` lets go of the camera.
     Release(u64),
@@ -82,7 +85,8 @@ pub enum MapAction {
 /// What [`MapAction::SetCamera`] changes; `None` keeps the current value.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CameraChange {
-    pub center: Option<LonLat>,
+    pub lon: Option<f64>,
+    pub lat: Option<f64>,
     /// Clamped to the map's zoom range.
     pub zoom: Option<f64>,
     /// Degrees clockwise from north, on the flat map as in 3D.
@@ -97,6 +101,16 @@ pub struct CameraChange {
     /// Metres from the 3D camera to the point it circles: sets the zoom,
     /// past the map's zoom range up to [`super::camera::MAX_DISTANCE_ZOOM`]. 3D only.
     pub distance: Option<f64>,
+}
+
+impl CameraChange {
+    /// The centre it moves to from `from`, if it moves it.
+    pub fn center(&self, from: LonLat) -> Option<LonLat> {
+        (self.lon.is_some() || self.lat.is_some()).then(|| LonLat {
+            lon: self.lon.unwrap_or(from.lon),
+            lat: self.lat.unwrap_or(from.lat),
+        })
+    }
 }
 
 impl MapAction {

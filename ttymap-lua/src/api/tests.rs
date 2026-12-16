@@ -187,18 +187,14 @@ fn host_map_camera_reads_the_mirrored_view() {
 
 #[test]
 fn host_map_set_camera_pushes_one_set_camera() {
-    let (lua, handles, ops) = install_for_test();
-    handles.view.lock().unwrap().viewport.center = LonLat { lon: 1.0, lat: 2.0 };
+    let (lua, _handles, ops) = install_for_test();
     lua.load("ttymap.map:set_camera{ lat = 35.68, zoom = 12, pitch = 0, mode = '3d' }")
         .exec()
         .expect("exec");
     assert_eq!(
         drain_camera_change(&ops),
         CameraChange {
-            center: Some(LonLat {
-                lon: 1.0,
-                lat: 35.68
-            }),
+            lat: Some(35.68),
             zoom: Some(12.0),
             heading: None,
             pitch: Some(90.0),
@@ -278,7 +274,6 @@ fn drain_map_actions(ops: &ttymap_tui::compositor::op::OpsBuffer) -> Vec<MapActi
 fn host_map_fly_pushes_one_fly_and_runs_its_callbacks_once() {
     use ttymap_engine::map::{Ended, FlyTo};
     let (lua, handles, ops) = install_for_test();
-    handles.view.lock().unwrap().viewport.center = LonLat { lon: 1.0, lat: 2.0 };
     lua.load(
         r#"log = {}
         local function note(s) return function() log[#log + 1] = s end end
@@ -304,10 +299,7 @@ fn host_map_fly_pushes_one_fly_and_runs_its_callbacks_once() {
             id: ids[0],
             to: FlyTo {
                 change: CameraChange {
-                    center: Some(LonLat {
-                        lon: 1.0,
-                        lat: 35.68
-                    }),
+                    lat: Some(35.68),
                     pitch: Some(90.0),
                     view3d: Some(true),
                     ..CameraChange::default()
@@ -354,20 +346,48 @@ fn host_map_follower_sets_until_it_ends() {
     let (lua, handles, ops) = install_for_test();
     lua.load(
         r#"cancelled = 0
-        f = ttymap.map:follow({ on_cancel = function() cancelled = cancelled + 1 end })
+        f = ttymap.map:follow({
+            on_cancel = function() cancelled = cancelled + 1 end,
+            release = { zoom = 16, alt = false },
+        })
         f:set({ lon = 3, zoom = 7 })"#,
     )
     .exec()
     .expect("exec");
     let actions = drain_map_actions(&ops);
-    let MapAction::Follow { id, change } = &actions[0] else {
-        panic!("expected Follow, got {actions:?}");
+    let [
+        MapAction::Follow {
+            id,
+            change: taken,
+            release,
+        },
+        MapAction::Follow {
+            id: set,
+            change,
+            release: None,
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("expected two Follows, got {actions:?}");
     };
+    assert_eq!(
+        (id, taken),
+        (set, &CameraChange::default()),
+        "takes the camera at once"
+    );
+    assert_eq!(
+        release,
+        &Some(Box::new(CameraChange {
+            zoom: Some(16.0),
+            alt: Some(None),
+            ..CameraChange::default()
+        }))
+    );
     let id = *id;
     assert_eq!(
         change,
         &CameraChange {
-            center: Some(LonLat { lon: 3.0, lat: 0.0 }),
+            lon: Some(3.0),
             zoom: Some(7.0),
             ..CameraChange::default()
         }
@@ -384,8 +404,13 @@ fn host_map_follower_sets_until_it_ends() {
         .exec()
         .expect("exec");
     let actions = drain_map_actions(&ops);
-    let [MapAction::Follow { id, .. }, MapAction::Release(released)] = actions.as_slice() else {
-        panic!("expected Follow then one Release, got {actions:?}");
+    let [
+        MapAction::Follow { id, .. },
+        MapAction::Follow { .. },
+        MapAction::Release(released),
+    ] = actions.as_slice()
+    else {
+        panic!("expected Follows then one Release, got {actions:?}");
     };
     assert_eq!(id, released);
     assert!(!lua.load("return g:active()").eval::<bool>().unwrap());

@@ -301,7 +301,8 @@ view = {
 }
 ttymap.map = {
     camera = function() return cam end,
-    follow = function()
+    follow = function(_, opts)
+        follow_opts = opts
         return {
             set = function(_, t) for k, v in pairs(t) do cam[k] = v end end,
             active = function() return true end,
@@ -312,7 +313,7 @@ ttymap.map = {
         model = spec
         return { set = function(_, t) for k, v in pairs(t) do spec[k] = v end end, remove = function() end }
     end,
-    set_camera = function() end,
+    set_camera = function(_, t) last_set = t end,
 }
 local on_tick
 ttymap.api.frame.on_tick = function(fn)
@@ -477,6 +478,26 @@ fn the_palette_switches_the_plane_in_flight_and_stops_the_one_flying() {
         assert(model.segments == airliner and cam.distance == 120)
         commands["Toggle flight"]()
         assert(flight_keys() == 0)
+        "#,
+    );
+}
+
+#[test]
+fn the_follower_releases_to_zoom_16_and_f_comes_back_to_it() {
+    run_plugin(
+        r#"
+        press("f")
+        tick()
+        local release = follow_opts.release
+        assert(release.alt == false and release.zoom == 16, tostring(release.zoom))
+        last_set = nil
+        follow_opts.on_cancel()
+        assert(flight_keys() == 0, "stopped")
+        assert(last_set == nil, "the release, set before the other move, is enough")
+        press("f")
+        tick()
+        press("f")
+        assert(last_set.alt == false and last_set.zoom == 16, tostring(last_set.zoom))
         "#,
     );
 }
