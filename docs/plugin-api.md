@@ -597,7 +597,11 @@ unknown field or a non-number is an error.
 
 Models draw only in 3D, hidden behind nearer terrain and buildings and
 under plugin lines and marks. One a few dots across draws as one dot
-where it stands. Changes ride the next redraw, throttled like overlays
+where it stands. The map's labels keep clear of the cells a model shows
+on, as of each other: one in the way is left out, and comes back once it
+has been clear for a few seconds, so a rocking wing does not make it
+blink. A model hidden behind a building or ridge holds no labels back.
+Plugin marks and per-frame labels are drawn over models as before. Changes ride the next redraw, throttled like overlays
 (`ttymap.opt.runtime.overlay_redraw_ms`); a camera move redraws at once
 and carries every change made before it, so a model moved in the same
 tick as the camera shows in the same frame.

@@ -26,8 +26,10 @@ mod terrain;
 mod walls;
 
 use crate::theme::Color;
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Instant;
 
 use lru::LruCache;
 
@@ -385,6 +387,8 @@ pub struct View3dRenderer {
     pub(crate) sky: SkyLook,
     /// What the sky of the last frame looked like.
     drawn_sky: Option<[Color; 2]>,
+    /// Labels a model kept off, and when one was last near them.
+    held: HashMap<String, Instant>,
     #[cfg(test)]
     drawn: Option<(Camera, Anchor)>,
 }
@@ -417,6 +421,7 @@ impl View3dRenderer {
             pivot: 0.0,
             sky: SkyLook::OFF,
             drawn_sky: None,
+            held: HashMap::new(),
             #[cfg(test)]
             drawn: None,
         }
@@ -575,7 +580,20 @@ impl View3dRenderer {
         if renderer.labels_visible() {
             let z = |i: usize, p: [f32; 2]| bands.lift(i).map_or(0.0, |g| g.lift(p));
             let labels = labels::project(&cam, &bands.scenes, zoom, &z);
-            placed = labels::place(&labels, &at, &mut cells, cols, rows, colors.bg, colors.face);
+            let dots = self.strips.iter().flat_map(|s| s.layers.model_dots());
+            let models = labels::Models::new(cols, rows, width, dots.copied());
+            placed = labels::place(
+                &labels,
+                &at,
+                &mut cells,
+                cols,
+                rows,
+                colors.bg,
+                colors.face,
+                &models,
+                &mut self.held,
+                Instant::now(),
+            );
         }
         for mark in objects.marks().chain(&overlays.marks) {
             ground.mark(mark, &mut cells, cols, colors.bg);
