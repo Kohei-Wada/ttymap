@@ -132,23 +132,24 @@ impl TileGround<'_> {
 /// Where the camera turns: the elevation around the map center (tile
 /// units), averaged over about a tile so that a pan does not bob the
 /// view over every bump, but no lower than the ground at the center, so
-/// that the camera does not face the inside of a summit there. `grid`
-/// hands out the grid of a tile, if in. `None` until a grid near the
-/// center is in.
+/// that the camera does not face the inside of a summit there; an
+/// `eye` stands on the ground right under it. `grid` hands out the grid
+/// of a tile, if in. `None` until a grid near the center is in.
 pub(super) fn pivot(
     center: (f64, f64),
+    eye: bool,
     mut grid: impl FnMut(i32, i32) -> Option<Arc<Grid>>,
 ) -> Option<f32> {
     const SAMPLES: i32 = 4;
-    const REACH: f64 = 0.75;
     const SIGMA: f64 = 0.4;
+    let reach = if eye { 0.0 } else { 0.75 };
     let (mut sum, mut weight) = (0.0, 0.0);
     let mut floor = f32::MIN;
     let mut grids: HashMap<(i32, i32), Option<Arc<Grid>>> = HashMap::new();
     for j in -SAMPLES..=SAMPLES {
         for i in -SAMPLES..=SAMPLES {
-            let dx = REACH * f64::from(i) / f64::from(SAMPLES);
-            let dy = REACH * f64::from(j) / f64::from(SAMPLES);
+            let dx = reach * f64::from(i) / f64::from(SAMPLES);
+            let dy = reach * f64::from(j) / f64::from(SAMPLES);
             let (x, y) = (center.0 + dx, center.1 + dy);
             let (tx, ty) = (x.floor() as i32, y.floor() as i32);
             let g = grids.entry((tx, ty)).or_insert_with(|| grid(tx, ty));
@@ -640,9 +641,9 @@ mod tests {
     #[test]
     fn pivot_averages_around_the_center_and_waits_for_grids() {
         let flat = Arc::new(Grid::from_fn(|_| 500.0));
-        let p = pivot((3.5, 3.5), |_, _| Some(flat.clone())).expect("pivot");
+        let p = pivot((3.5, 3.5), false, |_, _| Some(flat.clone())).expect("pivot");
         assert!((p - 500.0).abs() < 1e-3, "{p}");
-        assert_eq!(pivot((3.5, 3.5), |_, _| None), None);
+        assert_eq!(pivot((3.5, 3.5), false, |_, _| None), None);
         // A pit under the very center barely moves it, nor does a
         // spike beside the center.
         let pit = Arc::new(Grid::from_fn(|[u, v]| {
@@ -652,7 +653,7 @@ mod tests {
                 500.0
             }
         }));
-        let p = pivot((3.5, 3.5), |_, _| Some(pit.clone())).expect("pivot");
+        let p = pivot((3.5, 3.5), false, |_, _| Some(pit.clone())).expect("pivot");
         assert!(p > 200.0, "{p}");
         let spike = Arc::new(Grid::from_fn(|[u, v]| {
             if (u - 0.7).abs() < 0.04 && (v - 0.5).abs() < 0.04 {
@@ -661,7 +662,7 @@ mod tests {
                 500.0
             }
         }));
-        let p = pivot((3.5, 3.5), |_, _| Some(spike.clone())).expect("pivot");
+        let p = pivot((3.5, 3.5), false, |_, _| Some(spike.clone())).expect("pivot");
         assert!(p < 800.0, "{p}");
     }
 
@@ -674,7 +675,7 @@ mod tests {
                 500.0
             }
         }));
-        let p = pivot((3.5, 3.5), |_, _| Some(spike.clone())).expect("pivot");
+        let p = pivot((3.5, 3.5), false, |_, _| Some(spike.clone())).expect("pivot");
         assert!((p - 3000.0).abs() < 1e-3, "{p}");
     }
 
@@ -684,7 +685,7 @@ mod tests {
         let peak = Arc::new(Grid::from_fn(|[u, v]| {
             500.0 + 3000.0 * (1.0 - (u - 0.5).hypot(v - 0.5) / 0.2).max(0.0)
         }));
-        let at = |cx: f64| pivot((cx, 3.5), |_, _| Some(peak.clone())).expect("pivot");
+        let at = |cx: f64| pivot((cx, 3.5), false, |_, _| Some(peak.clone())).expect("pivot");
         let pivots: Vec<f32> = (0..=200).map(|i| at(2.5 + f64::from(i) / 200.0)).collect();
         let top = pivots.iter().copied().fold(f32::MIN, f32::max);
         assert!((top - 3500.0).abs() < 1.0, "{top}");
@@ -696,7 +697,7 @@ mod tests {
     #[test]
     fn pivot_moves_smoothly_across_a_slope() {
         let slope = |x: i32| Arc::new(Grid::from_fn(move |[u, _]| 1000.0 * (x as f32 + u)));
-        let at = |cx: f64| pivot((cx, 0.5), |x, _| Some(slope(x))).expect("pivot");
+        let at = |cx: f64| pivot((cx, 0.5), false, |x, _| Some(slope(x))).expect("pivot");
         let (a, b) = (at(2.50), at(2.55));
         assert!((b - a - 50.0).abs() < 5.0, "{a} {b}");
     }
