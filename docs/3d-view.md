@@ -90,8 +90,15 @@ boundary.
   middle plus its height. Before, the whole building stood on the
   ground at its middle, so on a slope, and on the DEM's bumps in city
   centres (tens of metres between a building's corners in Shinjuku),
-  the walls on the low side hung over the roads. A part that starts
-  higher, a tower on its podium or a skywalk, stays up.
+  the walls on the low side hung over the roads. Each wall reads the
+  ground where it crosses a cell of the grid or the diagonal that
+  splits it, and three times between, so its foot stays within a few
+  centimetres of the ground the roads stand on (measured from 2 m in
+  Shinjuku, Asakusa, Shibuya, Nagasaki, Hong Kong and San Francisco:
+  under half a dot). The ground under a tile's buildings is read once
+  per tile and grid, and a building follows it only where that shows,
+  half a dot or more. A part that starts higher, a tower on its podium
+  or a skywalk, stays up.
 - **Tall towers**: at the default pitch and zoom 15, with the center 1 km
   south of the Tokyo Skytree (634 m) and heading north, the whole tower fits on
   a 200x60 screen.

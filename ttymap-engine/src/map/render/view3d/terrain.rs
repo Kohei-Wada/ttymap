@@ -559,6 +559,40 @@ pub(super) fn pieces<'a>(
     (0..k).map(move |s| (at(s as f32 / k as f32), at((s + 1) as f32 / k as f32)))
 }
 
+/// Where along the segment from `a` to `b`, from 0 to 1, the ground
+/// under it is read so it follows the ground: the ends of
+/// [`pieces`], every crossing of a cell's edge or of the diagonal that
+/// splits it, and three between each two of those, in order, leaving
+/// out 0.
+pub(super) fn grid_stops(a: [f32; 2], b: [f32; 2], out: &mut Vec<f32>) {
+    out.clear();
+    let k = steps(a, b);
+    out.extend((1..=k).map(|s| s as f32 / k as f32));
+    let n = N as f32;
+    let lines = [
+        (a[0] * n, b[0] * n),
+        (a[1] * n, b[1] * n),
+        ((a[0] + a[1]) * n, (b[0] + b[1]) * n),
+    ];
+    for (p, q) in lines {
+        let (lo, hi) = (p.min(q), p.max(q));
+        let mut line = lo.floor() + 1.0;
+        while line < hi {
+            out.push((line - p) / (q - p));
+            line += 1.0;
+        }
+    }
+    out.sort_unstable_by(f32::total_cmp);
+    // Quartered, so the bilinear ground sags little between two reads.
+    let mut last = 0.0;
+    for i in 0..out.len() {
+        let t = out[i];
+        out.extend([1.0, 2.0, 3.0].map(|q| last + (t - last) * q / 4.0));
+        last = t;
+    }
+    out.sort_unstable_by(f32::total_cmp);
+}
+
 /// How many pieces [`pieces`] cuts the segment from `a` to `b` into.
 pub(super) fn steps(a: [f32; 2], b: [f32; 2]) -> usize {
     ((b[0] - a[0]).hypot(b[1] - a[1]) * N as f32)
@@ -571,6 +605,19 @@ mod tests {
     use super::*;
     use crate::theme::Indexed;
     use crate::theme::{BRIGHT, DARK};
+
+    #[test]
+    fn a_wall_reads_the_ground_where_it_crosses_a_cell_or_its_diagonal() {
+        let n = N as f32;
+        let (a, b) = ([0.2 / n, 0.5 / n], [1.6 / n, 0.5 / n]);
+        let mut stops = Vec::new();
+        grid_stops(a, b, &mut stops);
+        let at = |u: f32| (u - 0.2) / 1.4;
+        for t in [at(0.5), at(1.0), at(1.5), 1.0] {
+            assert!(stops.iter().any(|s| (s - t).abs() < 1e-5), "{t}: {stops:?}");
+        }
+        assert!(stops.is_sorted() && stops[0] > 0.0);
+    }
 
     #[test]
     fn on_tile_keeps_the_part_of_a_segment_on_the_tile() {

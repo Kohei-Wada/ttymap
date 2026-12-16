@@ -317,11 +317,10 @@ impl<O: Out> Painter<O> {
                 self.foot.clear();
                 if faces && let Some(Foot { ground: g, .. }) = follow {
                     let (a, b) = (v.p, ring[(i + 1) % len].p);
-                    let k = terrain::steps(a, b);
-                    if k > 1 {
+                    terrain::grid_stops(a, b, &mut self.stops);
+                    if self.stops.len() > 1 {
                         self.foot.push(at(p, p.base_z));
-                        self.foot.extend((1..=k).map(|s| {
-                            let t = s as f32 / k as f32;
+                        self.foot.extend(self.stops.iter().map(|&t| {
                             let [x, y, z] = g.point(
                                 cam,
                                 place,

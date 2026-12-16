@@ -299,6 +299,7 @@ struct Painter<O = Recorder> {
     cuts: Vec<(f32, f32, f32)>,
     /// A wall's foot along the ground, on the turned ground.
     foot: Vec<[f32; 3]>,
+    stops: Vec<f32>,
     rings: Vec<Vec<(f32, f32)>>,
     walls: Vec<Vec<Corner>>,
     /// Ground outlines, drawn once every ground face is down.
@@ -324,6 +325,7 @@ impl<O> Painter<O> {
             clipped: self.clipped,
             cuts: self.cuts,
             foot: self.foot,
+            stops: self.stops,
             rings: self.rings,
             walls: self.walls,
             shores: self.shores,
