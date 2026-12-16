@@ -423,7 +423,7 @@ the one-frame delay polylines always have. On a turned flat map,
 points, labels and lines go where the ground turned to; label text
 stays upright. `text_anchored` draws as on the flat map, upright in
 its corner, and `text_at` at its cell. Colors are `"body"`, `"accent"` (the default),
-`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`), any [`ttymap.opt.colors`](configuration.md#colors) name (`"water"`, `"label_city"`, …) or an xterm-256 index; window lines take the same names except the `ttymap.opt.colors` ones. An unknown name falls back to the default and logs a warning once. **All drawing for non-window plugins
+`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`), any [`ttymap.opt.colors`](configuration.md#colors) name (`"water"`, `"label_city"`, …) or an xterm-256 index; window lines take the same names except the `ttymap.opt.colors` ones. An unknown name is an error. **All drawing for non-window plugins
 happens here.**
 
 Screen positions and the ground, flat or 3D, turned or not; cells are
