@@ -156,6 +156,7 @@ fn frame_view(
         &renderer,
         overlays,
         objects,
+        0.0,
         |key, _, f| {
             if *key == fixture.key {
                 f(&tile);
@@ -550,6 +551,7 @@ fn small_canvases_draw_without_panicking() {
                         &renderer,
                         &Default::default(),
                         &Default::default(),
+                        0.0,
                         |key, _, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
@@ -780,6 +782,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
         &renderer,
         &Overlays::default(),
         &Default::default(),
+        0.0,
         |key, _, f| f(&road(key)),
         terrain.then_some(&mut flat as super::GridSource<'_>),
     )
@@ -918,6 +921,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                 &renderer,
                 &Default::default(),
                 &Default::default(),
+                0.0,
                 |_, _, _| {},
                 Some(&mut grid),
             );
@@ -1295,6 +1299,7 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
         &renderer,
         &Overlays::default(),
         &Objects::default(),
+        0.0,
         |key, _, f| {
             if *key == TOKYO.key {
                 f(&tile);
@@ -1305,7 +1310,6 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
     let palette = renderer.styler().palette().in_3d(true);
     let (lon, lat) = (TOKYO.center.lon, TOKYO.center.lat);
     let [horizon, _] = super::sky::key(&r.sky, &palette, lon, lat, 0.0).expect("a sky");
-    assert!(r.drawn_sky.is_some());
     // The sky turns the horizon's color where it meets the horizon, and
     // would keep it under the horizon.
     let rows: Vec<_> = f
@@ -1432,6 +1436,7 @@ fn countryside_from(center: LonLat, zoom: f64, view: View3d, overlays: &Overlays
         &renderer,
         overlays,
         &Default::default(),
+        0.0,
         |key, _, f| f(&countryside(key)),
         Some(&mut flat as super::GridSource<'_>),
     )
@@ -1568,6 +1573,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
         &renderer,
         &Overlays::default(),
         &Default::default(),
+        0.0,
         |_, _, _| {},
         Some(&mut grids as super::GridSource<'_>),
     )
@@ -1844,6 +1850,7 @@ fn eye_views_draw_without_panicking() {
                         &renderer,
                         &Default::default(),
                         &Default::default(),
+                        0.0,
                         |key, _, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
@@ -2206,4 +2213,58 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
         }
     }
     assert!(seen > 400 && climbed > 0, "{seen} {climbed}");
+}
+
+/// The sky that follows the clock is the sky of the time the frame is
+/// drawn for.
+#[test]
+fn the_clocks_sky_is_the_sky_of_the_draws_time() {
+    let bytes = std::fs::read(TOKYO.path).expect("fixture");
+    let tile = decode::decode(&bytes);
+    let (width, height) = (COLS * 2, ROWS * 4);
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
+    let vp = Viewport {
+        center: TOKYO.center,
+        zoom: 15.5,
+        width,
+        height,
+        heading: 0.0,
+        view3d: None,
+    };
+    let view = View3d {
+        heading: 0.0,
+        pitch: 12.0,
+        alt: None,
+    };
+    let draw = |when: Sky, time: f64| {
+        let mut r = View3dRenderer::new();
+        r.sky = SkyLook {
+            when,
+            blocks: true,
+            truecolor: true,
+        };
+        let mut no_grid = |_: &TileKey| None;
+        r.draw(
+            &vp,
+            view,
+            &renderer,
+            &Overlays::default(),
+            &Objects::default(),
+            time,
+            |key, _, f| {
+                if *key == TOKYO.key {
+                    f(&tile);
+                }
+            },
+            Some(&mut no_grid),
+        )
+        .to_ansi()
+    };
+    let sunset = SUNSET as f64;
+    assert_eq!(draw(Sky::Clock, sunset), draw(Sky::At(SUNSET), 0.0));
+    assert_ne!(
+        draw(Sky::Clock, sunset),
+        draw(Sky::Clock, sunset + 6.0 * 3600.0)
+    );
 }

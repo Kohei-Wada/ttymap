@@ -33,7 +33,6 @@ use crate::theme::Color;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::Instant;
 
 use lru::LruCache;
 
@@ -391,10 +390,8 @@ pub struct View3dRenderer {
     /// center are on their way.
     pivot: f32,
     pub(crate) sky: SkyLook,
-    /// What the sky of the last frame looked like.
-    drawn_sky: Option<[Color; 2]>,
     /// Labels a model kept off, and when one was last near them.
-    held: HashMap<String, Instant>,
+    held: HashMap<String, f64>,
     /// Models' shades in 256 colors by color, kept across frames.
     shades: HashMap<Color, [Color; marks::SHADES]>,
     #[cfg(test)]
@@ -428,20 +425,11 @@ impl View3dRenderer {
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             pivot: 0.0,
             sky: SkyLook::OFF,
-            drawn_sky: None,
             held: HashMap::new(),
             shades: HashMap::new(),
             #[cfg(test)]
             drawn: None,
         }
-    }
-
-    /// Whether the clock has moved the sky on since the last frame, at
-    /// `vp` in `palette`.
-    pub(crate) fn sky_moved(&self, vp: &Viewport, palette: &ColorPalette) -> bool {
-        let (lon, lat) = (vp.center.lon, vp.center.lat);
-        self.drawn_sky.is_some()
-            && sky::key(&self.sky, palette, lon, lat, sky::now()) != self.drawn_sky
     }
 
     /// Drop the extracted scenes, which carry theme colors and leave out
@@ -480,7 +468,8 @@ impl View3dRenderer {
     /// `tile` hands the decoded tile for a key to its callback, or
     /// requests the tile and returns without calling it; its flag says
     /// whether the tile is wanted now, else it may come later without
-    /// holding up the frame. With `terrain`,
+    /// holding up the frame. `time` is the unix seconds the frame is
+    /// drawn for. With `terrain`,
     /// the ground stands at its elevation; without, it is flat. Plugin
     /// `overlays` are drawn in front of the map, over the `objects`'
     /// marks, and the `objects`' models behind nearer terrain and
@@ -493,6 +482,7 @@ impl View3dRenderer {
         renderer: &Renderer,
         overlays: &Overlays,
         objects: &Objects,
+        time: f64,
         mut tile: impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
@@ -515,7 +505,7 @@ impl View3dRenderer {
             self.gather(at, view.alt, &mut cam, renderer, &mut tile, &mut terrain);
         relief.rise = rise;
         self.finish(
-            vp, view, cam, at, zoom, bands, relief, renderer, overlays, objects,
+            vp, view, cam, at, zoom, bands, relief, renderer, overlays, objects, time,
         )
     }
 
@@ -533,12 +523,12 @@ impl View3dRenderer {
         renderer: &Renderer,
         overlays: &Overlays,
         objects: &Objects,
+        time: f64,
     ) -> MapFrame {
         let (width, height) = (renderer.width(), renderer.height());
         let z = at.z;
         let palette = &renderer.styler().palette().in_3d(self.sky.truecolor);
         let colors = Colors::new(palette);
-        let now = sky::now();
         let (lon, lat) = (vp.center.lon, vp.center.lat);
         // The ground ends `reach` away, under the eye's level by its
         // height over that far and by the earth curving away.
@@ -549,11 +539,7 @@ impl View3dRenderer {
         } else {
             0.0
         };
-        let paint = sky::Paint::new(&self.sky, palette, &cam, dip, lon, lat, now);
-        self.drawn_sky = paint
-            .is_some()
-            .then(|| sky::key(&self.sky, palette, lon, lat, now))
-            .flatten();
+        let paint = sky::Paint::new(&self.sky, palette, &cam, dip, lon, lat, time);
         let shading = shading(&mut cam, &bands, palette);
         let frame = Frame {
             cam: &cam,
@@ -625,7 +611,7 @@ impl View3dRenderer {
                 colors.face,
                 &models,
                 &mut self.held,
-                Instant::now(),
+                time,
             );
         }
         for mark in objects.marks().chain(&overlays.marks) {

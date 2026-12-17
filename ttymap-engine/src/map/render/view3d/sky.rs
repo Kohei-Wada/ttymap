@@ -3,8 +3,6 @@
 //! rises or sets at the map's center, blended between them. See
 //! docs/3d-renderer.md.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use super::camera::Camera;
 use crate::config::{Sky, SkyTime};
 use crate::theme::palette::mix;
@@ -29,8 +27,8 @@ impl SkyLook {
         truecolor: false,
     };
 
-    /// Unix seconds the sky is drawn for at `lon`, `now` being the clock,
-    /// or `None` for no sky or one look held. The clock is taken to the
+    /// Unix seconds the sky is drawn for at `lon`, `now` being the time
+    /// the frame is drawn for, or `None` for no sky or one look held. The clock is taken to the
     /// minute.
     pub(crate) fn time(&self, lon: f64, now: f64) -> Option<f64> {
         const DAY: f64 = 86_400.0;
@@ -62,13 +60,6 @@ impl SkyLook {
             _ => self.time(lon, now).map(|t| sun(lon, lat, t)),
         }
     }
-}
-
-/// Seconds since the epoch on the clock.
-pub(crate) fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// Where the sun stands at `lon`, `lat` and unix time `t`: its
@@ -150,9 +141,9 @@ fn flat(p: &ColorPalette, el: f64, setting: f64) -> Color {
     }
 }
 
-/// What the sky looks like at `lon`, `lat` at `now`, to tell whether it
-/// has changed: its colors on the horizon and at the top, `None` without
-/// a sky.
+/// What the sky looks like at `lon`, `lat` at `now`: its colors on the
+/// horizon and at the top, `None` without a sky.
+#[cfg(test)]
 pub(super) fn key(
     look: &SkyLook,
     palette: &ColorPalette,
