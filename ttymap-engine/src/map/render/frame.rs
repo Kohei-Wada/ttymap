@@ -68,6 +68,9 @@ pub struct MapFrame {
     /// Milliseconds the engine took to draw it.
     #[serde(default)]
     pub render_ms: f32,
+    /// The inset the overlays asked for, drawn at the frame's time.
+    #[serde(default)]
+    pub inset: Option<Box<MapFrame>>,
 }
 
 impl MapFrame {
@@ -88,6 +91,7 @@ impl MapFrame {
             places: Vec::new(),
             missing: 0,
             render_ms: 0.0,
+            inset: None,
         }
     }
 

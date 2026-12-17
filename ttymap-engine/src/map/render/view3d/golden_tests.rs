@@ -278,7 +278,11 @@ fn plugin_marks() -> Overlays {
             alts: vec![0.0, 150.0],
         },
     ];
-    Overlays { lines, marks }
+    Overlays {
+        lines,
+        marks,
+        inset: None,
+    }
 }
 
 #[test]
@@ -950,6 +954,7 @@ fn plugin_marks_stand_on_the_terrain() {
         100.0 + 150.0 * (1.0 - (x - t.x).hypot(y - t.y) / 0.3).max(0.0) as f32
     };
     let overlays = Overlays {
+        inset: None,
         lines: Vec::new(),
         marks: vec![UserMark {
             at,
@@ -989,6 +994,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
         for ground in [None, Some(&peak as &dyn Fn(f64, f64) -> f32)] {
             for (n, &(at, alt)) in spots.iter().enumerate() {
                 let overlays = Overlays {
+                    inset: None,
                     lines: Vec::new(),
                     marks: vec![UserMark {
                         at,
@@ -1498,6 +1504,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         ..view
     };
     let overlays = Overlays {
+        inset: None,
         lines: Vec::new(),
         marks: vec![UserMark {
             at: BARE.center,
@@ -1930,6 +1937,7 @@ fn mark_off(north: f64, east: f64, alt: f32) -> (LonLat, Overlays) {
         lat: BARE.center.lat + north / m,
     };
     let overlays = Overlays {
+        inset: None,
         lines: Vec::new(),
         marks: vec![UserMark {
             at,

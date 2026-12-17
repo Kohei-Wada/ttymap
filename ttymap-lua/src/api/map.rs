@@ -1105,6 +1105,33 @@ where
         "area_width",
         scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().area_width()))?,
     )?;
+    // `map:inset{ lon, lat, zoom, heading, cols, rows }` — a small flat
+    // map of the coast, rivers and large roads, drawn with the next frame.
+    table.set(
+        "inset",
+        scope.create_function(|_, (_, spec): (mlua::Table, mlua::Table)| {
+            let inset = ttymap_engine::map::render::overlay::Inset {
+                center: LonLat {
+                    lon: spec.get("lon")?,
+                    lat: spec.get("lat")?,
+                },
+                zoom: spec.get("zoom")?,
+                heading: spec.get::<Option<f64>>("heading")?.unwrap_or(0.0),
+                cols: spec.get("cols")?,
+                rows: spec.get("rows")?,
+            };
+            cell.borrow_mut().set_inset(inset);
+            Ok(())
+        })?,
+    )?;
+    // `map:draw_inset(col, row) -> bool` — paint this frame's inset
+    // with its top left at that cell.
+    table.set(
+        "draw_inset",
+        scope.create_function(|_, (_, col, row): (mlua::Table, u16, u16)| {
+            Ok(cell.borrow_mut().draw_inset(col, row))
+        })?,
+    )?;
     table.set(
         "area_height",
         scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().area_height()))?,
