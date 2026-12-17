@@ -25,7 +25,9 @@
 //!   if one exists — critical for upstreams (e.g. CelesTrak's
 //!   `gp.php`) that 403 a same-IP repeat fetch within their own
 //!   refresh window — and says so: `try_take` then returns a third
-//!   value, `{ stale = true, age = seconds, err = "…" }`.
+//!   value, `{ stale = true, age = seconds, err = "…" }`. With
+//!   `{ cache_only = true }` it answers from a fresh copy or fails with
+//!   `"not cached"`, never asking the network.
 //! - `:url_encode(s)` — percent-encode a query string per RFC 3986.
 //!
 //! `LuaJob` is the matching one-shot fetch handle. It stays alive
@@ -68,6 +70,7 @@ struct RequestSpec {
     headers: Vec<(String, String)>,
     form: Vec<(String, String)>,
     json: bool,
+    cache_only: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -128,6 +131,7 @@ fn parse_request_spec(opts: Option<mlua::Table>) -> mlua::Result<RequestSpec> {
         headers: table_to_pairs(opts.get::<Option<mlua::Table>>("headers")?),
         form: table_to_pairs(opts.get::<Option<mlua::Table>>("form")?),
         json: opts.get::<Option<bool>>("json")?.unwrap_or(false),
+        cache_only: false,
     })
 }
 
@@ -146,15 +150,32 @@ impl HostHttp {
                 ))
             },
         );
-        methods.add_method("fetch_cached", |_, this, (url, ttl_secs): (String, u64)| {
-            Ok(LuaJob::spawn(
-                &this.http,
-                url,
-                RequestSpec::default(),
-                Some(ttl_secs),
-                this.cache_root.clone(),
-            ))
-        });
+        methods.add_method(
+            "fetch_cached",
+            |_, this, (url, ttl_secs, opts): (String, u64, Option<mlua::Table>)| {
+                let cache_only = match opts {
+                    Some(opts) => {
+                        super::args::check_keys(
+                            &opts,
+                            "ttymap.http.fetch_cached",
+                            &["cache_only"],
+                        )?;
+                        opts.get::<Option<bool>>("cache_only")?.unwrap_or(false)
+                    }
+                    None => false,
+                };
+                Ok(LuaJob::spawn(
+                    &this.http,
+                    url,
+                    RequestSpec {
+                        cache_only,
+                        ..RequestSpec::default()
+                    },
+                    Some(ttl_secs),
+                    this.cache_root.clone(),
+                ))
+            },
+        );
         methods.add_method("url_encode", |_, _this, s: String| {
             Ok(ttymap_engine::shared::http::url::urlencoded(&s))
         });
@@ -243,6 +264,10 @@ impl LuaJob {
                 && let Ok(body) = std::fs::read_to_string(p)
             {
                 send(Ok(body), None);
+                return;
+            }
+            if spec.cache_only {
+                send(Err("not cached".to_string()), None);
                 return;
             }
 
@@ -450,6 +475,38 @@ mod tests {
             .call(ud)
             .expect("call");
         assert!(body.is_none() && err.is_none());
+    }
+
+    #[test]
+    fn fetch_cached_cache_only_never_asks_the_network() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .expect("bind")
+            .port();
+        let url = format!("http://127.0.0.1:{port}/");
+        let cache = std::env::temp_dir().join(format!("ttymap-http-cache-only-{port}"));
+        let _ = std::fs::remove_dir_all(&cache);
+        let http = HttpClient::new("test");
+        let spec = || RequestSpec {
+            cache_only: true,
+            ..RequestSpec::default()
+        };
+        let take = |job: LuaJob| {
+            job.rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("worker must report an outcome")
+                .0
+        };
+        let miss = LuaJob::spawn(&http, url.clone(), spec(), Some(60), Some(cache.clone()));
+        assert_eq!(take(miss), Err("not cached".to_string()));
+
+        let path = http_cache_path(Some(&cache), &url).expect("path");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "tle").unwrap();
+        let hit = LuaJob::spawn(&http, url, spec(), Some(60), Some(cache.clone()));
+        let hit = take(hit);
+        let _ = std::fs::remove_dir_all(&cache);
+        assert_eq!(hit, Ok(Body::Text("tle".to_string())));
     }
 
     #[test]
