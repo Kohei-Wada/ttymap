@@ -39,7 +39,7 @@ use lru::LruCache;
 use self::buildings::{Corner, Footing, MidBuilding, mid_buildings};
 use self::camera::{Anchor, CORNERS, Camera, Placement, SKYLINE_M, sight};
 use self::cover::{Cover, Patch};
-use self::fog::{Bend, Far, Fog};
+use self::fog::{Far, Fog};
 use self::layers::{Haze, Layers, Outlines, Tints, ground_tops, silhouettes};
 use self::look::Colors;
 use self::marks::Ground as MarkGround;
@@ -49,7 +49,7 @@ use self::record::{
 };
 use self::roads::way_end;
 use self::scene::{Scene, Shape, Way};
-use self::terrain::TileGround;
+use self::terrain::{FarMesh, TileGround};
 use super::frame::{MapCell, MapFrame};
 use super::objects::Objects;
 use super::overlay::Overlays;
@@ -98,6 +98,8 @@ struct NearGround {
 struct FarTile {
     place: Placement,
     grid: Arc<Grid>,
+    /// Cells across and down its mesh.
+    cells: [usize; 2],
     cover: Option<(Arc<FarCover>, TileKey, TileKey)>,
 }
 
@@ -105,6 +107,8 @@ struct FarTile {
 struct MidTile {
     place: Placement,
     grid: Arc<Grid>,
+    /// Cells across and down the mesh of the far tile it is.
+    cells: [usize; 2],
     scene: Arc<Scene>,
 }
 
@@ -121,8 +125,6 @@ struct Bands {
     /// Whether the ground stands at its elevation.
     terrain: bool,
     pivot: f32,
-    /// How the ground past the near tiles drops with the earth's curve.
-    curve: Bend,
 }
 
 impl Bands {
@@ -131,16 +133,23 @@ impl Bands {
         self.terrain.then(|| TileGround {
             grid: self.grids[i].as_deref(),
             pivot: self.pivot,
-            bend: None,
+            far: None,
         })
     }
 
-    /// The ground of a mid or far tile.
-    fn band<'a>(&self, grid: &'a Grid) -> TileGround<'a> {
+    /// The ground of a mid or far tile placed at `place`, as its mesh
+    /// of `cells` draws it.
+    fn band<'a>(
+        &self,
+        cam: &'a Camera,
+        grid: &'a Grid,
+        place: Placement,
+        cells: [usize; 2],
+    ) -> TileGround<'a> {
         TileGround {
             grid: Some(grid),
             pivot: self.pivot,
-            bend: Some(self.curve),
+            far: Some(FarMesh::new(cam, place, cells)),
         }
     }
 
@@ -831,12 +840,17 @@ impl View3dRenderer {
         }
         let mut relief = Relief::new(renderer.width(), renderer.height(), cam.near_end, pivot);
         relief.lift = lift;
+        // The ground past the near tiles drops with the earth's curve.
+        let curve = cam.bend();
         let mut far = Vec::new();
+        let mut far_cells = Vec::new();
         if let Some(source) = terrain.as_mut() {
             let mut asked = Vec::new();
             for (key, place, _) in &tiles {
                 if let Some(g) = self.grid(key, source) {
-                    relief.add_far(key, &g);
+                    let cells = terrain::cells(cam, *place, &g, pivot, curve);
+                    relief.add_far(key, &g, cells);
+                    far_cells.push((key.clone(), cells));
                     let on = cover::cover_key(key);
                     if !asked.contains(&on) && asked.len() < FAR_COVERS {
                         asked.push(on.clone());
@@ -849,6 +863,7 @@ impl View3dRenderer {
                     far.push(FarTile {
                         place: *place,
                         grid: g,
+                        cells,
                         cover: cover.map(|c| (c, key.clone(), on)),
                     });
                 }
@@ -892,12 +907,13 @@ impl View3dRenderer {
                 footings.push(footing);
             }
         }
-        // The ground past the near tiles drops with the earth's curve.
-        let curve = cam.bend();
         let mut mid = Vec::new();
         if let Some(source) = terrain.as_mut() {
             for (key, place) in mids {
                 let Some(g) = self.grid(&key, source) else {
+                    continue;
+                };
+                let Some(&(_, cells)) = far_cells.iter().find(|(k, _)| *k == key) else {
                     continue;
                 };
                 // Its ground and what stands on it, as the grid has it now,
@@ -917,6 +933,7 @@ impl View3dRenderer {
                     mid.push(MidTile {
                         place,
                         grid: g,
+                        cells,
                         scene,
                     });
                 }
@@ -932,7 +949,6 @@ impl View3dRenderer {
             mid,
             terrain: terrain.is_some(),
             pivot,
-            curve,
         };
         (bands, relief)
     }
@@ -1078,7 +1094,7 @@ impl<O: Out> Painter<O> {
             let tile = TileGround {
                 grid: t.grid.as_deref(),
                 pivot,
-                bend: None,
+                far: None,
             };
             terrain::mesh(cam, t.place, tile, i as u32, &mut self.rec, &mut pts);
         }
@@ -1089,7 +1105,7 @@ impl<O: Out> Painter<O> {
             terrain::mesh(
                 cam,
                 t.place,
-                bands.band(&t.grid),
+                bands.band(cam, &t.grid, t.place, t.cells),
                 cover,
                 &mut self.rec,
                 &mut pts,

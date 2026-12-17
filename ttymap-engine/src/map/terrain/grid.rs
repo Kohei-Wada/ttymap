@@ -89,25 +89,46 @@ impl Grid {
     }
 
     /// Height at a point in tile units, on the triangles the terrain is
-    /// drawn with: each cell split from its north-east to its south-west
-    /// corner.
+    /// drawn with up close.
     pub(crate) fn at(&self, p: [f32; 2]) -> f32 {
-        let n = N as f32;
-        let u = (p[0] * n).clamp(0.0, n);
-        let v = (p[1] * n).clamp(0.0, n);
-        let i = (u as usize).min(N - 1);
-        let j = (v as usize).min(N - 1);
-        let (fu, fv) = (u - i as f32, v - j as f32);
-        let w = N + 1;
-        let h = |i: usize, j: usize| self.h[j * w + i];
-        let (ne, sw) = (h(i + 1, j), h(i, j + 1));
-        if fu + fv <= 1.0 {
-            let nw = h(i, j);
-            nw + (ne - nw) * fu + (sw - nw) * fv
-        } else {
-            let se = h(i + 1, j + 1);
-            se + (sw - se) * (1.0 - fu) + (ne - se) * (1.0 - fv)
-        }
+        self.on([N, N], p)
+    }
+
+    /// Height at a point in tile units on a mesh of `cells` across and
+    /// down, as [`on_mesh`] cuts it.
+    pub(crate) fn on(&self, cells: [usize; 2], p: [f32; 2]) -> f32 {
+        on_mesh(cells, p, |k, _| self.h[k])
+    }
+}
+
+/// The value at `p` (tile units) on the triangles of a tile meshed with
+/// `cells` across and down, each a power of two up to `N`, the corners
+/// those of the grid: each cell split from its north-east to its
+/// south-west corner, as the terrain is drawn. `corner` gives the value
+/// at the grid corner `k`, which lies at `uv` on the tile.
+pub(crate) fn on_mesh(
+    [cu, cv]: [usize; 2],
+    p: [f32; 2],
+    corner: impl Fn(usize, [f32; 2]) -> f32,
+) -> f32 {
+    let (nu, nv) = (cu as f32, cv as f32);
+    let u = (p[0] * nu).clamp(0.0, nu);
+    let v = (p[1] * nv).clamp(0.0, nv);
+    let i = (u as usize).min(cu - 1);
+    let j = (v as usize).min(cv - 1);
+    let (fu, fv) = (u - i as f32, v - j as f32);
+    let (su, sv) = (N / cu, N / cv);
+    let h = |i: usize, j: usize| {
+        let uv = [(i * su) as f32 / N as f32, (j * sv) as f32 / N as f32];
+        corner(j * sv * (N + 1) + i * su, uv)
+    };
+    let (ne, sw) = (h(i + 1, j), h(i, j + 1));
+    if fu + fv <= 1.0 {
+        let nw = h(i, j);
+        nw + (ne - nw) * fu + (sw - nw) * fv
+    } else {
+        let se = h(i + 1, j + 1);
+        se + (sw - se) * (1.0 - fu) + (ne - se) * (1.0 - fv)
     }
 }
 

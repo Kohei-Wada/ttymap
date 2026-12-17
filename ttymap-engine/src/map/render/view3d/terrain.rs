@@ -13,7 +13,7 @@ use super::camera::{CORNERS, Camera, Dot, Placement, clip};
 use super::cover::UNKNOWN;
 use super::fog::Bend;
 use super::record::{NO_COVER, Out};
-use crate::map::terrain::grid::{Grid, N, light};
+use crate::map::terrain::grid::{Grid, N, light, on_mesh};
 use crate::theme::ColorPalette;
 use crate::theme::palette::mix;
 
@@ -81,51 +81,89 @@ fn smooth(x: f32, (lo, hi): (f32, f32)) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// The ground under one tile in one frame: its grid raised from the
-/// pivot, flat at the pivot while the grid is on its way, and past the
-/// near tiles (`bend`) dropped with the earth's curve.
+/// The ground under one tile in one frame, as it is drawn: its grid
+/// raised from the pivot, flat at the pivot while the grid is on its
+/// way, and past the near tiles (`far`) meshed coarser and dropped
+/// with the earth's curve.
 #[derive(Clone, Copy)]
 pub(super) struct TileGround<'a> {
     pub(super) grid: Option<&'a Grid>,
     pub(super) pivot: f32,
-    pub(super) bend: Option<Bend>,
+    pub(super) far: Option<FarMesh<'a>>,
+}
+
+/// How a tile past the near tiles is meshed: `cells` across and down,
+/// each corner dropped with the earth's curve where it lies on the
+/// turned ground.
+#[derive(Clone, Copy)]
+pub(super) struct FarMesh<'a> {
+    pub(super) cells: [usize; 2],
+    cam: &'a Camera,
+    place: Placement,
+    bend: Bend,
+}
+
+impl<'a> FarMesh<'a> {
+    pub(super) fn new(cam: &'a Camera, place: Placement, cells: [usize; 2]) -> Self {
+        FarMesh {
+            cells,
+            cam,
+            place,
+            bend: cam.bend(),
+        }
+    }
+
+    /// Metres the corner at `uv` (tile units) is drawn below a flat earth.
+    fn drop(&self, uv: [f32; 2]) -> f32 {
+        let [x, y] = self.place.ground(self.cam, uv);
+        self.bend.drop(x, y)
+    }
 }
 
 impl TileGround<'_> {
-    /// Height of the grid at `p` (tile units) above the pivot, in
-    /// metres, leaving out the earth's curve.
-    pub(super) fn lift(&self, p: [f32; 2]) -> f32 {
-        self.grid.map_or(0.0, |g| g.at(p) - self.pivot)
+    /// Cells across and down the tile is meshed with.
+    pub(super) fn cells(&self) -> [usize; 2] {
+        self.far.map_or([N, N], |f| f.cells)
     }
 
-    /// Height above the pivot of the ground at `p`, which lies at
-    /// `turned` on the camera's ground.
-    pub(super) fn z(&self, p: [f32; 2], turned: [f32; 2]) -> f32 {
-        self.curve(self.lift(p), turned)
+    /// Height above the pivot of the ground drawn at `p` (tile units),
+    /// leaving out the earth's curve.
+    pub(super) fn lift(&self, p: [f32; 2]) -> f32 {
+        self.grid
+            .map_or(0.0, |g| g.on(self.cells(), p) - self.pivot)
+    }
+
+    /// Height above the pivot of the ground drawn at `p`, on the
+    /// triangles the tile is meshed with, the earth's curve and all.
+    pub(super) fn z(&self, p: [f32; 2]) -> f32 {
+        match self.far {
+            Some(f) => on_mesh(f.cells, p, |k, uv| self.corner_at(k, uv, f)),
+            None => self.lift(p),
+        }
     }
 
     /// Where `p` on a tile placed at `place` lies on the turned ground,
     /// at its height.
     pub(super) fn point(&self, cam: &Camera, place: Placement, p: [f32; 2]) -> [f32; 3] {
         let [x, y] = place.ground(cam, p);
-        [x, y, self.z(p, [x, y])]
+        [x, y, self.z(p)]
     }
 
-    /// As [`TileGround::z`] at the grid's corner `k`.
-    fn corner(&self, k: usize, turned: [f32; 2]) -> f32 {
-        self.curve(self.grid.map_or(0.0, |g| g.h[k] - self.pivot), turned)
+    /// As [`TileGround::z`] at the grid's corner `k`, which lies at `uv`.
+    fn corner(&self, k: usize, uv: [f32; 2]) -> f32 {
+        match self.far {
+            Some(f) => self.corner_at(k, uv, f),
+            None => self.grid.map_or(0.0, |g| g.h[k] - self.pivot),
+        }
+    }
+
+    fn corner_at(&self, k: usize, uv: [f32; 2], f: FarMesh<'_>) -> f32 {
+        self.grid.map_or(0.0, |g| g.h[k] - self.pivot) - f.drop(uv)
     }
 
     /// Elevation in metres at the grid's corner `k`, for its color.
     fn metres(&self, k: usize) -> f32 {
         self.grid.map_or(self.pivot.max(0.0), |g| g.h[k])
-    }
-
-    fn curve(&self, z: f32, [x, y]: [f32; 2]) -> f32 {
-        match self.bend {
-            Some(b) => z - b.drop(x, y),
-            None => z,
-        }
     }
 }
 
@@ -265,10 +303,9 @@ pub(super) struct Corner {
 }
 
 /// Record one tile's ground for the layers' terrain buffers, `cover` the
-/// place of its patch of land cover in the frame's. Far
-/// terrain (with a `bend`) hangs a skirt from its edges, so the cracks
-/// toward coarser or finer neighbours stay shut; it is meshed with fewer
-/// cells the smaller it shows.
+/// place of its patch of land cover in the frame's. Far terrain hangs a
+/// skirt from its edges, so the cracks toward coarser or finer
+/// neighbours stay shut.
 pub(super) fn mesh(
     cam: &Camera,
     place: Placement,
@@ -277,22 +314,20 @@ pub(super) fn mesh(
     rec: &mut impl Out,
     pts: &mut Vec<Option<Dot>>,
 ) {
-    let cells = match (ground.grid, ground.bend) {
-        (Some(g), Some(bend)) => cells(cam, place, g, ground.pivot, bend),
-        _ => [N, N],
-    };
+    let cells = ground.cells();
     let mesh = Mesh::new(cells);
     pts.clear();
     for j in 0..=mesh.v {
         for i in 0..=mesh.u {
-            let [x, y] = place.ground(cam, mesh.uv(i, j));
-            pts.push(project(cam, [x, y, ground.corner(mesh.k(i, j), [x, y])]));
+            let uv = mesh.uv(i, j);
+            let [x, y] = place.ground(cam, uv);
+            pts.push(project(cam, [x, y, ground.corner(mesh.k(i, j), uv)]));
         }
     }
     let g = ground.grid;
     let cell = [place.scale / mesh.u as f32, place.scale / mesh.v as f32];
     let lit = g.filter(|_| cells == [N, N]).map(|g| g.lit(cell[0]));
-    let none = if ground.bend.is_some() { UNKNOWN } else { 0 };
+    let none = if ground.far.is_some() { UNKNOWN } else { 0 };
     let row = mesh.u + 1;
     for j in 0..mesh.v {
         for i in 0..mesh.u {
@@ -311,7 +346,7 @@ pub(super) fn mesh(
                     let corner = |i: usize, j: usize, k: usize| {
                         let uv = mesh.uv(i, j);
                         let [x, y] = place.ground(cam, uv);
-                        ([x, y, ground.corner(k, [x, y])], ground.metres(k), uv)
+                        ([x, y, ground.corner(k, uv)], ground.metres(k), uv)
                     };
                     let (ca, cb, cc, cd) = (
                         corner(i, j, k[0]),
@@ -330,7 +365,7 @@ pub(super) fn mesh(
                 (Some(g), None) => light(k.map(|k| g.h[k]), cell),
                 (None, None) => FLAT,
             };
-            let steep = ground.bend.is_none() && g.is_some_and(|g| steep(k.map(|k| g.h[k]), cell));
+            let steep = ground.far.is_none() && g.is_some_and(|g| steep(k.map(|k| g.h[k]), cell));
             let corner = |p, k: usize, i: usize, j: usize| Corner {
                 p,
                 metres: ground.metres(k),
@@ -346,7 +381,7 @@ pub(super) fn mesh(
             rec.tri([cb, cd, cc], shade, steep, cover, none);
         }
     }
-    if ground.bend.is_some() {
+    if ground.far.is_some() {
         skirt(cam, place, ground, rec, pts, mesh);
     }
 }
@@ -427,7 +462,13 @@ const CELL_DOTS: f32 = 4.0;
 /// Cells across and down that a far tile is meshed with: as few as keep
 /// each cell `CELL_DOTS` long on screen along the tile's edges and up
 /// its relief, a power of two up to `N`.
-fn cells(cam: &Camera, place: Placement, g: &Grid, pivot: f32, bend: Bend) -> [usize; 2] {
+pub(super) fn cells(
+    cam: &Camera,
+    place: Placement,
+    g: &Grid,
+    pivot: f32,
+    bend: Bend,
+) -> [usize; 2] {
     let mut p = [[(0.0, 0.0); 2]; 4];
     for (c, p) in CORNERS.into_iter().zip(&mut p) {
         let [x, y] = place.ground(cam, c);
@@ -469,7 +510,7 @@ fn skirt(
         let uv = mesh.uv(i, j);
         let [x, y] = place.ground(cam, uv);
         let k = mesh.k(i, j);
-        let p = project(cam, [x, y, ground.corner(k, [x, y]) - deep])?;
+        let p = project(cam, [x, y, ground.corner(k, uv) - deep])?;
         Some(Corner {
             p,
             metres: ground.metres(k),
@@ -558,7 +599,7 @@ pub(super) fn pieces<'a>(
         )
     };
     let mut stops = Vec::new();
-    if ground.bend.is_none() {
+    if ground.far.is_none() {
         grid_stops(a, b, &mut stops);
     } else {
         let k = steps(a, b);
