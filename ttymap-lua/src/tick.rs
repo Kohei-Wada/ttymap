@@ -531,7 +531,7 @@ mod tests {
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
 
         let a: i64 = lua.globals().get("a").expect("read a");
@@ -552,7 +552,7 @@ mod tests {
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         let t0 = Instant::now();
         for ms in [0, 50, 75, 1075] {
             ticks.set_now(t0 + Duration::from_millis(ms));
@@ -574,7 +574,7 @@ mod tests {
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         let t0 = Instant::now() + Duration::from_secs(1);
         ticks.set_now(t0);
         ticks.dispatch(&mut api);
@@ -601,7 +601,7 @@ mod tests {
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
 
         let good: i64 = lua.globals().get("good").unwrap();
@@ -618,7 +618,7 @@ mod tests {
 
         let (mut buf, area, _, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::without_frame(&mut buf, area, &theme, &mut sink, true);
+        let mut api = MapApi::without_frame(&mut buf.grid, area, &theme, &mut sink, true);
         ticks.dispatch_before_map(&mut api);
 
         let on_map: i64 = lua.globals().get("on_map").unwrap();
@@ -640,11 +640,11 @@ mod tests {
         let mut sink = Overlays::default();
         let t0 = Instant::now();
         {
-            let mut api = MapApi::without_frame(&mut buf, area, &theme, &mut sink, true);
+            let mut api = MapApi::without_frame(&mut buf.grid, area, &theme, &mut sink, true);
             ticks.set_now(t0);
             ticks.dispatch_before_map(&mut api);
         }
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         ticks.set_now(t0 + Duration::from_millis(500));
         ticks.dispatch(&mut api);
         let dts: Vec<f64> = lua.load("return dts").eval().unwrap();
@@ -659,7 +659,7 @@ mod tests {
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
 
         assert!(ticks.remove(id));
@@ -697,7 +697,7 @@ mod tests {
 
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
         ticks.dispatch(&mut api);
 

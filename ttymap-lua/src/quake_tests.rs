@@ -36,10 +36,16 @@ fn draw(vm: &Vm, center: LonLat) -> Buffer {
     for _ in 0..2 {
         let mut sink = Overlays::default();
         vm.ticks.dispatch(&mut MapApi::new(
-            &mut buf, area, &frame, &theme, None, &mut sink,
+            &mut buf.grid,
+            area,
+            &frame,
+            &theme,
+            None,
+            &mut sink,
         ));
     }
-    buf
+    buf.show();
+    buf.map
 }
 
 fn feature(lon: f64, lat: f64, mag: f64) -> String {

@@ -1,7 +1,7 @@
 //! The chrome — `scalebar`, `compass`, `minimap` and `turn_hint` —
 //! drawn over a real `MapApi`, flat and in 3D, at different map sizes.
 
-use ratatui::{buffer::Buffer, layout::Rect, style::Modifier};
+use ratatui::{layout::Rect, style::Modifier};
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::{MapCell, MapFrame};
@@ -52,7 +52,7 @@ fn dispatch(
     credits: Option<&str>,
 ) -> Shot {
     let area = Rect::new(0, 0, w, h);
-    let mut buf = Buffer::empty(area);
+    let mut buf = crate::test_support::Canvas::new(area);
     let blank = MapCell {
         ch: ' ',
         fg: Indexed(0),
@@ -81,8 +81,14 @@ fn dispatch(
     let theme = UiTheme::from_palette(&DARK);
     let mut sink = Overlays::default();
     ticks.dispatch(&mut MapApi::new(
-        &mut buf, area, &frame, &theme, None, &mut sink,
+        &mut buf.grid,
+        area,
+        &frame,
+        &theme,
+        None,
+        &mut sink,
     ));
+    buf.show();
     let color = |x, y| match buf[(x, y)].fg {
         ratatui::style::Color::Indexed(i) => i,
         _ => 0,
@@ -274,14 +280,19 @@ fn the_turn_hint_shows_once_on_the_first_3d_frame() {
     let area = Rect::new(0, 0, 80, 24);
     let theme = UiTheme::from_palette(&DARK);
     let hints = |view: View| {
-        let mut buf = Buffer::empty(area);
+        let mut buf = crate::test_support::Canvas::new(area);
         let frame = MapFrame {
             view3d: view.view3d,
             ..MapFrame::new(Vec::new(), 80, 24)
         };
         let mut sink = Overlays::default();
         ticks.dispatch(&mut MapApi::new(
-            &mut buf, area, &frame, &theme, None, &mut sink,
+            &mut buf.grid,
+            area,
+            &frame,
+            &theme,
+            None,
+            &mut sink,
         ));
         ops.borrow_mut().drain(..).count()
     };

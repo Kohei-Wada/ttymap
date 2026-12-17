@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use ratatui::{buffer::Buffer, layout::Rect};
+use ratatui::layout::Rect;
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::MapFrame;
@@ -56,7 +56,7 @@ impl Map {
     /// The screen's rows after one tick.
     fn draw(&self, w: u16, h: u16, view3d: Option<View3d>) -> Vec<String> {
         let area = Rect::new(0, 0, w, h);
-        let mut buf = Buffer::empty(area);
+        let mut buf = crate::test_support::Canvas::new(area);
         let frame = MapFrame {
             center: LonLat {
                 lon: 136.72,
@@ -68,15 +68,16 @@ impl Map {
         };
         let theme = UiTheme::from_palette(&DARK);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         self.ticks.dispatch(&mut api);
         let front = api.into_front();
-        draw_front(&front, &mut buf, area, &theme);
+        draw_front(&front, &mut buf.grid, area, &theme);
         (0..h)
             .map(|y| {
                 let mut row = String::new();
                 let mut x = 0;
                 while x < w {
+                    buf.show();
                     let s = buf[(x, y)].symbol();
                     row.push_str(s);
                     x += u16::try_from(unicode_width::UnicodeWidthStr::width(s).max(1)).unwrap();
