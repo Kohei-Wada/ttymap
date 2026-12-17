@@ -51,7 +51,7 @@ use crate::plugin_stats::{Charge, Drawn, Part, PluginStats};
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::camera::engine_pitch;
-use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
+use ttymap_engine::map::render::objects::{Model, Object, ObjectOp, Pose};
 use ttymap_engine::map::render::overlay::UserMark;
 use ttymap_engine::map::render::places::Recent;
 use ttymap_engine::map::{Alt, CameraChange, Ended, FlyTo, FollowMouse, MapAction, View3d};
@@ -101,7 +101,10 @@ fn charge_object(plugins: &PluginStats, lua: &Lua, op: &ObjectOp) {
         .current()
         .unwrap_or_else(|| plugins.caller(lua, None));
     let (models, marks) = match op {
-        ObjectOp::Marks { marks, .. } => (0, u32::try_from(marks.len()).unwrap_or(u32::MAX)),
+        ObjectOp::Put {
+            object: Object::Marks(marks),
+            ..
+        } => (0, u32::try_from(marks.len()).unwrap_or(u32::MAX)),
         _ => (1, 0),
     };
     plugins.drew(
@@ -572,13 +575,13 @@ impl HostMap {
                 lua,
                 &ObjectOp::Put {
                     id,
-                    model: Model {
+                    object: Object::Model(Model {
                         pose: model.pose,
                         segments: model.segments,
                         faces: model.faces,
                         scale: model.scale,
                         color: Color::NONE,
-                    },
+                    }),
                 },
             );
             lua.create_userdata(ModelHandle {
@@ -594,7 +597,8 @@ impl HostMap {
         methods.add_method("add_marks", |lua, this, t: Table| {
             let (marks, colors) = new_marks(lua, "add_marks", &t)?;
             let id = this.objects.borrow_mut().add_marks(marks.clone(), colors);
-            charge_object(&this.plugins, lua, &ObjectOp::Marks { id, marks });
+            let object = Object::Marks(marks);
+            charge_object(&this.plugins, lua, &ObjectOp::Put { id, object });
             lua.create_userdata(MarksHandle {
                 id,
                 objects: this.objects.clone(),
@@ -988,7 +992,8 @@ impl UserData for MarksHandle {
                 .borrow_mut()
                 .set_marks(this.id, marks.clone(), colors)
             {
-                charge_object(&this.plugins, lua, &ObjectOp::Marks { id: this.id, marks });
+                let (id, object) = (this.id, Object::Marks(marks));
+                charge_object(&this.plugins, lua, &ObjectOp::Put { id, object });
             }
             Ok(())
         });
@@ -1024,7 +1029,7 @@ impl UserData for ModelHandle {
                 }
             }
             this.objects.borrow_mut().set_pose(this.id, pose);
-            charge_object(&this.plugins, lua, &ObjectOp::Pose { id: this.id, pose });
+            charge_object(&this.plugins, lua, &ObjectOp::Move { id: this.id, pose });
             Ok(())
         });
 

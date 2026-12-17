@@ -639,11 +639,13 @@ impl App {
             mode_3d: self.map_state.mode_3d(),
         });
         let overlays = self.overlay.mark_sent();
-        let objects = self.lua.take_object_ops(&self.ui_theme);
+        for op in self.lua.take_object_ops(&self.ui_theme) {
+            self.map.send_object(op);
+        }
         let id = self.paint_pacer.frame_requested(Instant::now());
         self.drawn_for = unix_now();
         self.map
-            .request_redraw(id, self.drawn_for, mode, viewport, overlays, objects);
+            .request_redraw(id, self.drawn_for, mode, viewport, overlays);
         id
     }
 
@@ -706,6 +708,7 @@ fn engine_error_notify(msg: String) -> Event {
 mod tests {
     use super::*;
     use ttymap_engine::ipc::EngineCommand;
+    use ttymap_engine::map::render::objects::Object;
     use ttymap_engine::theme::Indexed;
 
     pub(super) fn app_with(plugin: &str, engine: EngineHandle) -> App {
@@ -887,9 +890,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_that_moves_an_object_and_the_camera_sends_both_in_one_draw() {
-        use ttymap_engine::map::render::objects::ObjectOp;
-
+    fn a_tick_that_moves_an_object_and_the_camera_sends_the_move_before_the_draw() {
         let follow = r#"local plane
         ttymap.on_tick(function()
             local cam = ttymap.map.camera()
@@ -907,16 +908,23 @@ mod tests {
         let (engine, commands) = EngineHandle::capturing(tx);
         let mut app = app_with(follow, engine);
         let mut terminal = terminal();
+        // Each Draw's camera, with the object commands sent before it.
         let draws = |commands: &std::sync::mpsc::Receiver<EngineCommand>| {
-            commands
-                .try_iter()
-                .filter_map(|c| match c {
-                    EngineCommand::Draw {
-                        viewport, objects, ..
-                    } => Some((viewport.center.lon, objects)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
+            let mut out = Vec::new();
+            let mut ops = Vec::new();
+            for c in commands.try_iter() {
+                match c {
+                    EngineCommand::Draw { viewport, .. } => {
+                        out.push((viewport.center.lon, std::mem::take(&mut ops)));
+                    }
+                    EngineCommand::Put { .. }
+                    | EngineCommand::Move { .. }
+                    | EngineCommand::Remove { .. } => ops.push(c),
+                    _ => {}
+                }
+            }
+            assert!(ops.is_empty(), "objects sent without a draw: {ops:?}");
+            out
         };
 
         app.paint(&mut terminal).unwrap();
@@ -925,7 +933,7 @@ mod tests {
             panic!("{first:?}");
         };
         assert!(
-            matches!(&ops[..], [ObjectOp::Put { model, .. }] if model.pose.at.lon == *lon),
+            matches!(&ops[..], [EngineCommand::Put { object: Object::Model(model), .. }] if model.pose.at.lon == *lon),
             "{ops:?}"
         );
         for paint in 1..4 {
@@ -935,15 +943,15 @@ mod tests {
                 panic!("paint {paint}: {got:?}");
             };
             assert!(
-                matches!(&ops[..], [ObjectOp::Pose { pose, .. }] if pose.at.lon == *lon),
-                "paint {paint}: the camera's draw carries the pose set with it: {ops:?}"
+                matches!(&ops[..], [EngineCommand::Move { pose, .. }] if pose.at.lon == *lon),
+                "paint {paint}: the camera's draw follows the move set with it: {ops:?}"
             );
         }
 
         app.dispatch(UserCommand::SetTheme(ThemeId::Bright));
         let got = draws(&commands);
         assert!(
-            matches!(&got[..], [(_, ops)] if matches!(&ops[..], [ObjectOp::Clear, ObjectOp::Put { .. }])),
+            matches!(&got[..], [(_, ops)] if matches!(&ops[..], [EngineCommand::Put { .. }])),
             "a theme change sends every object again: {got:?}"
         );
     }
@@ -980,8 +988,6 @@ mod tests {
 
     #[test]
     fn kept_marks_cross_to_the_engine_once_per_change() {
-        use ttymap_engine::map::render::objects::ObjectOp;
-
         let plugin = r#"local set
         local frames = 0
         ttymap.on_tick(function()
@@ -1001,11 +1007,13 @@ mod tests {
         for _ in 0..6 {
             app.paint(&mut terminal).unwrap();
             for c in commands.try_iter() {
-                if let EngineCommand::Draw { objects, .. } = c {
-                    sent.extend(objects.into_iter().map(|op| match op {
-                        ObjectOp::Marks { marks, .. } => marks.len(),
-                        op => panic!("{op:?}"),
-                    }));
+                match c {
+                    EngineCommand::Put {
+                        object: Object::Marks(marks),
+                        ..
+                    } => sent.push(marks.len()),
+                    EngineCommand::Draw { .. } => {}
+                    c => panic!("{c:?}"),
                 }
             }
         }
