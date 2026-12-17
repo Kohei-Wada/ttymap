@@ -255,8 +255,10 @@ function M.make(specs)
                         sat.display or "satellite", err
                     ), { level = "warn" })
                     sat.fetch_job = nil
-                    sat.retry_at = os.time() + 60
+                    sat.backoff = math.min((sat.backoff or 30) * 2, 3600)
+                    sat.retry_at = os.time() + sat.backoff
                 elseif body then
+                    sat.backoff = nil
                     if sat.kind == "group" then
                         sat.tles = ttymap.sgp4.parse_tles(body)
                     else

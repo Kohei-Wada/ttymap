@@ -17,7 +17,8 @@ local fmt = require "ttymap.fmt"
 local window = require "ttymap.window"
 local LANGUAGE = "en"
 local LIMIT = 50
-local RETRY_SEC = 30
+local BACKOFF_MIN_SEC = 60
+local BACKOFF_MAX_SEC = 3600
 
 local state = {
     articles = {},
@@ -27,6 +28,8 @@ local state = {
     job = nil,              -- in-flight ttymap.http.fetch handle
     pending_pages = nil,    -- titles + coords + dist between geosearch and extracts
     needs_refresh = false,  -- true on (re)open and on 'r'
+    retry_at = nil,         -- after a failed fetch, when to ask again
+    backoff = BACKOFF_MIN_SEC,
 }
 local w = nil            -- window handle while open; nil while closed
 local tick_handle = nil  -- on_tick subscription while open
@@ -113,6 +116,7 @@ end
 
 local function start_refresh()
     local cam = ttymap.map.camera()
+    state.retry_at = nil
     state.phase = "geosearching"
     state.job = ttymap.http.fetch(geosearch_url(cam.lat, cam.lon))
 end
@@ -125,10 +129,12 @@ local function step_state_machine()
         state.job = nil
         state.pending_pages = nil
         state.phase = "idle"
-        state.retry_at = os.time() + RETRY_SEC
+        state.retry_at = os.time() + state.backoff
+        state.backoff = math.min(state.backoff * 2, BACKOFF_MAX_SEC)
         return
     end
     if not body then return end
+    state.backoff = BACKOFF_MIN_SEC
 
     if state.phase == "geosearching" then
         local payload = ttymap.json.parse(body)
@@ -242,9 +248,7 @@ local function on_tick(frame)
         start_refresh()
     end
     step_state_machine()
-    -- Initial fetch on first tick after open.
-    if #state.articles == 0 and not state.job and state.phase == "idle"
-        and os.time() >= (state.retry_at or 0) then
+    if state.retry_at and not state.job and os.time() >= state.retry_at then
         start_refresh()
     end
     for i, a in ipairs(state.articles) do

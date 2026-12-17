@@ -306,6 +306,9 @@ mod meta_tests;
 mod require_tests;
 
 #[cfg(test)]
+mod retry_tests;
+
+#[cfg(test)]
 mod search_tests;
 
 #[cfg(test)]

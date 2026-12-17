@@ -67,8 +67,8 @@ Every request carries the User-Agent `ttymap/<version> (https://github.com/Kohei
 | GitHub release asset (sea borders for zooms 0–3) | once, the first time the world is in view | nothing else | none |
 | AWS Terrain Tiles (elevation) | in the 3D view | tile numbers | `ttymap.opt.render.terrain = false` |
 | GitHub (`git fetch` of the bundled plugins) | at start, after an install or update | what git sends | `plugins = {}` ([Choosing plugins](plugins-from-git.md#choosing-plugins)) |
-| ipapi.co (your place from your IP) | at start, then at most once a day; *Jump to here* | your IP address | none (`require("ttymap.here").endpoint` points it elsewhere after the first start) |
-| Nominatim (place name for the info window) | while the map moves, at most every 5 s | the map's center | `ttymap --no-ui` |
+| ipapi.co (your place from your IP) | *Jump to here*, *Geohash today*, or at start with `locate = true` ([info](configuration.md#options-reference)); at most once a day | your IP address | don't use them (`require("ttymap.here").endpoint` points it elsewhere) |
+| Nominatim (place name for the info window) | only with `place = true` ([info](configuration.md#options-reference)): while the map moves, at most every 5 s | the map's center | leave `place` off |
 | Nominatim, then Photon (search) | `s` and `ttymap ctl goto NAME` | your query and the area in view | don't search |
 | Nominatim (bookmark name) | when you add a bookmark | its place | don't add one |
 | OpenSky, USGS, CelesTrak, Wikipedia, geo.crox.net | only while that plugin's window is open or its command runs | the area in view (OpenSky, Wikipedia), satellite numbers (CelesTrak), a date (geo.crox.net, plain HTTP) | close it, or leave it out of `plugins` |

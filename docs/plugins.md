@@ -15,7 +15,7 @@ Most plugins ship with ttymap. Those marked ⬇ are fetched from this repository
 | `geohash` ⬇ | `:` palette → today's [xkcd #426](https://xkcd.com/426/) geohash in your graticule, or any date's in the map center's, from the DJIA opening at geo.crox.net; a marker, the graticule and your distance. |
 | `help` | `?` opens the keys of the focused window, then those of plugins and the map. |
 | `here` | `:` palette → find where you are from your IP address and fly there. |
-| `info` | Top right: the center, the cursor, the zoom, the pan speed and bearing, the solar time, the distance from where you are, and the place's name. |
+| `info` | Top right: the center, the cursor, the zoom, the pan speed and bearing, the solar time, and the distance from where you are once *Jump to here* found it. [Options](configuration.md#options-reference) add the place's name. |
 | `plugins` | `:` palette → a window with where the loaded plugins come from, their versions, and what failed to install; Enter opens a row, `u` updates, `R` restores. |
 | `quake` ⬇ | Earthquakes of magnitude 2.5 and more in the past 24 hours, from USGS: markers and a list; it jumps to the strongest. |
 | `satellite` ⬇ | Where the ISS, Hubble and other satellites are now, from CelesTrak's orbits. |
