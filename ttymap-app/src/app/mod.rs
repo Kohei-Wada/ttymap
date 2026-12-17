@@ -579,9 +579,7 @@ impl App {
     /// (`map_state`), so the view is preserved: after the child is
     /// respawned at the current size/theme we resize the mirror to
     /// match the fresh canvas and redraw, which ships the preserved
-    /// viewport. Label / layer-visibility toggles are engine-side
-    /// render settings the App doesn't mirror, so they reset to
-    /// default — acceptable for an explicit recovery action.
+    /// viewport. The handle hides the labels and layers hidden before.
     fn restart_engine(&mut self) {
         let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
         let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
