@@ -31,6 +31,8 @@ DATA_DIR      := $(XDG_DATA_HOME)/ttymap
 # behaves exactly as it did before these existed.
 PREFIX        ?= /usr/local
 DESTDIR       ?=
+# Cargo profile install-system builds; the AUR uses `dist`.
+PROFILE       ?= release
 SYS_BIN_DIR   := $(DESTDIR)$(PREFIX)/bin
 SYS_DATA_DIR  := $(DESTDIR)$(PREFIX)/share/ttymap
 
@@ -61,6 +63,7 @@ help:
 	@echo '  XDG_DATA_HOME    install root (default: $$HOME/.local/share)'
 	@echo '  PREFIX           packaging prefix (default: /usr/local)'
 	@echo '  DESTDIR          packaging staging root (default: empty)'
+	@echo '  PROFILE          cargo profile install-system builds (default: release)'
 
 install: install-bin install-runtime
 
@@ -93,8 +96,8 @@ install-runtime:
 install-system: install-system-bin install-system-runtime
 
 install-system-bin:
-	cargo build --release --locked
-	install -Dm755 target/release/ttymap $(SYS_BIN_DIR)/ttymap
+	cargo build --profile $(PROFILE) --locked
+	install -Dm755 target/$(PROFILE)/ttymap $(SYS_BIN_DIR)/ttymap
 
 install-system-runtime:
 	# Same tree as the per-user install, rooted at the packaging
