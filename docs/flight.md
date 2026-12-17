@@ -32,10 +32,10 @@ actions; `K` / `J` are the flight's own:
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the chase distances |
 | `f` | | Stop |
 
-The look keys move the camera 5° a tap, and two seconds after the last
-one it swings back behind the plane. The wheel steps the camera like the
-zoom keys, once a swipe. A drag with either button swings the camera
-round the plane, or looks around from the cockpit.
+A look key moves the camera 5° a tap; two seconds after the last it
+swings back behind the plane. The wheel steps the camera like the zoom
+keys, once a swipe; a drag swings it round the plane, or looks around
+from the cockpit.
 
 Keys that move the map (`b` / `w`, `C-u` / `C-d`, `gg`, `0`, `3`, `n`, a
 jump to a search result or bookmark) stop the flight, at zoom 16 unless
@@ -46,7 +46,6 @@ they bring their own. Opening `:`, `/`,
 
 | | Airliner | Fighter |
 | --- | --- | --- |
-| Size | 39 m long, 34 m span | 17.5 m long, 11 m span, twin fins |
 | Bank | 15° a press, up to 45° | 25° a press, up to 75° |
 | Turn at full bank | 20°/s | 45°/s |
 | Nose up / down | 5° a press, up to 20° | 10° a press, up to 40° |
@@ -57,25 +56,33 @@ they bring their own. Opening `:`, `/`,
 
 ## Things to know
 
-- A terminal sends key presses and repeats but no releases, so a held
-  key keeps the plane turning or climbing, and it levels out about a
-  second after the presses stop. Where the terminal sends releases, a
-  held look key turns the camera 90°/s (up and down 50°/s).
+- Without key releases, a held key keeps the plane turning or climbing
+  until about a second after the repeats stop. With releases, a held
+  look key turns the camera 90°/s (up and down 50°/s).
 - There is no stall and no crash: the plane never flies lower than 15 m
   over the ground (over the sea where the terrain is not loaded), and
   pulls up there.
 - A plane meeting a wall slides along it and turns with it, or, met head
   on, climbs its face; it keeps 2.5 m over roofs. This needs the
   buildings drawn: where they are not loaded yet, it flies through.
-- At the start distance the whole plane is always in view; closer in, in
-  a steep bank or dive, it may not be. The cockpit does not roll with
-  the plane, and the plane is not drawn.
-- The 3D view draws no runways, so the demo lands on the bare ground.
+- Closer than the start distance, a banked plane may leave the view. The
+  cockpit does not roll with the plane.
+
+## Dials
+
+While a flight runs, round dials bottom right take the place of the info
+window, the compass and the line bottom left: speed and height over the
+ground on log scales, the attitude (the horizon behind two short
+wings) and the compass turned to where the aircraft flies. Where four do
+not fit, the attitude goes first; below three, the line comes back.
+
+The camera's distance and the drone's speed and look show bottom left
+for a few seconds when they change.
 
 ## Drone
 
 The drone hovers 150 m over the place the map shows, facing where the
-camera faces, to look at a town down to street height. It goes where
+camera faces. It goes where
 its keys say, stops when they are let go, and slides along walls.
 
 | Keys | Map action | What it does |
@@ -90,10 +97,8 @@ its keys say, stops when they are let go, and slides along walls.
 | `Space` | | Stop |
 | `f` | | Stop flying |
 
-Where the terminal sends key releases, a tap moves it a little and a
-held key moves it at full speed. Elsewhere it moves while the terminal
-repeats the key, so after a tap it goes on for the terminal's repeat
-delay. The wheel steps the camera; a drag turns the drone and tilts its
+With key releases a tap moves it a little and a held key at full speed;
+without, it moves while the terminal repeats the key. The wheel steps the camera; a drag turns the drone and tilts its
 camera.
 
 ## Settings
@@ -108,7 +113,7 @@ require("ttymap.pack").setup({
         opts = {
             tps = {
                 default = "fighter",                 -- what `f` flies
-                colors = { airliner = "#ff8800" },   -- the airliner's color, as frame:point takes it
+                colors = { airliner = "#ff8800" },   -- as frame:point takes it
                 aircraft = {
                     "plugin.tps.aircraft.airliner",
                     "plugin.tps.aircraft.fighter",
@@ -126,5 +131,6 @@ require("ttymap.pack").setup({
 | `default` | `false` | The id of the aircraft `f` flies, the last part of its module's name; false: the one flown last, at first the airliner |
 | `aircraft` | the airliner, the fighter and the drone | Modules that each return an aircraft, in the order *Fly* lists them. A list given replaces this one |
 | `colors` | `{}` | Colors by aircraft id, over the aircraft's own |
+| `dials` | `true` | The [dials](#dials) while flying; false: the line bottom left |
 
 `"glider"` above is an aircraft of your own: [Your own aircraft](flight-api.md).

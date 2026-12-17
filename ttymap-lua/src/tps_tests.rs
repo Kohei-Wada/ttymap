@@ -261,6 +261,12 @@ fn the_approach_turns_onto_the_final_and_stops_on_the_runway() {
 /// The plugin against stub map and keymap: the keys it binds while a
 /// flight runs, and where the follower puts the camera.
 const PLUGIN: &str = r##"
+-- The parts of the chrome the flight held in this tick.
+held = {}
+package.loaded["ttymap.chrome"] = {
+    hold = function(part) held[part] = true end,
+    held = function() return false end,
+}
 map_keys = {
     { id = "pan_left", keys = { "h", "Left" }, builtin = true },
     { id = "pan_right", keys = { "l", "Right" }, builtin = true },
@@ -304,6 +310,8 @@ view = {
     eye = function() return nil end,
     area_width = function() return 200 end,
     text_anchored = function() end,
+    -- The line bottom left, as with `--no-ui`; the dials' tests turn the UI on.
+    show_ui = function() return false end,
 }
 ttymap.map = {
     camera = function() return cam end,
@@ -917,7 +925,7 @@ fn a_wrong_option_name_is_an_error_that_lists_the_options() {
     run_unstarted(
         r#"
         local ok, err = pcall(tps.setup, { defualt = "fighter" })
-        assert(not ok and err == "unknown option defualt; the options: aircraft, colors, default", err)
+        assert(not ok and err == "unknown option defualt; the options: aircraft, colors, default, dials", err)
         "#,
     );
 }
@@ -1427,6 +1435,257 @@ fn a_plane_flies_as_before_where_no_building_is_met() {
         for _ = 1, 100 do press("l"); press("K"); tick() end
         near(model.lon, free.lon, 1e-9); near(model.lat, free.lat, 1e-9)
         near(model.alt, free.alt, 1e-6); near(model.heading, free.heading, 1e-6)
+        "#,
+    );
+}
+
+/// A map `w` x `h` cells with the UI on, and `look(dt)`: one tick that
+/// keeps what it drew: `drawn` by `text_at`, `lines` by `text_anchored`.
+const UI: &str = r#"
+function ui(w, h)
+    view.show_ui = function() return true end
+    view.area_width = function() return w end
+    view.area_height = function() return h end
+    view.text_at = function(_, col, row, text, color)
+        drawn[#drawn + 1] = { col = col, row = row, text = text, color = color }
+    end
+    view.text_anchored = function(_, anchor, rows_in, text) lines[anchor .. rows_in] = text end
+    rows = h
+end
+function look(dt)
+    drawn, lines, held = {}, {}, {}
+    tick(dt)
+end
+-- The numbers under the dials, left to right.
+function labels()
+    local out = {}
+    for _, d in ipairs(drawn) do
+        if d.row == rows - 2 then out[#out + 1] = d.text end
+    end
+    return out
+end
+"#;
+
+fn run_ui(body: &str) {
+    run_plugin(&format!("{UI}\n{body}"));
+}
+
+#[test]
+fn the_dials_take_the_place_of_the_line_the_info_and_the_compass() {
+    run_ui(
+        r#"
+        ui(160, 45)
+        choose("Airliner")
+        for _ = 1, 40 do look(0.1) end
+        local l = labels()
+        assert(#l == 4, #l)
+        assert(l[1]:find("^ +%d+ km/h +$") and l[2]:find("^ +%d+ m high +$"), l[1] .. "|" .. l[2])
+        assert(l[3]:find("°") and l[4]:find("%u+ +%d+°"), l[3] .. "|" .. l[4])
+        local colors = {}
+        for _, d in ipairs(drawn) do
+            if d.row == 45 - 2 then colors[#colors + 1] = d.color end
+        end
+        assert(table.concat(colors, " ") == "body body muted muted", table.concat(colors, " "))
+        assert(held.info and held.compass)
+        assert(lines["bottom-left1"] == nil, "the camera's note is gone after a few seconds")
+        for _, d in ipairs(drawn) do
+            assert(d.row >= 45 - 8 and d.row <= 45 - 2, "above the scale bar: " .. d.row)
+            assert(d.col >= 0 and d.col + utf8.len(d.text) <= 160, d.col)
+        end
+        "#,
+    );
+}
+
+#[test]
+fn the_camera_shows_for_a_few_seconds_where_the_line_was() {
+    run_ui(
+        r#"
+        ui(160, 45)
+        choose("Airliner")
+        look(0.1)
+        assert(lines["bottom-left1"]:find("^cam %d+ m$"), lines["bottom-left1"])
+        for _ = 1, 31 do look(0.1) end
+        assert(lines["bottom-left1"] == nil)
+        press("a")
+        look(0.1)
+        assert(lines["bottom-left1"] and not lines["bottom-left1"]:find("km/h"), tostring(lines["bottom-left1"]))
+        "#,
+    );
+}
+
+#[test]
+fn the_drone_has_no_attitude_dial_and_notes_its_speed_and_look() {
+    run_ui(
+        r#"
+        ui(160, 45)
+        choose("Drone")
+        look(0.1)
+        assert(lines["bottom-left1"]:find("^town  look [-+]%d+  cam %d+ m$"), lines["bottom-left1"])
+        for _ = 1, 31 do look(0.1) end
+        assert(#labels() == 3, #labels())
+        assert(lines["bottom-left1"] == nil)
+        press("e")
+        look(0.1)
+        assert(lines["bottom-left1"]:find("^fast  look"), tostring(lines["bottom-left1"]))
+        "#,
+    );
+}
+
+#[test]
+fn an_aircraft_with_its_own_line_keeps_it_beside_the_dials() {
+    run_ui(
+        r#"
+        ui(160, 45)
+        choose("Haneda approach demo")
+        for _ = 1, 40 do look(0.1) end
+        assert(lines["bottom-left1"]:find("^Haneda 34L  alt"), tostring(lines["bottom-left1"]))
+        assert(#labels() == 4)
+        "#,
+    );
+}
+
+#[test]
+fn the_attitude_dial_gives_way_first_and_below_three_dials_the_line_comes_back() {
+    run_ui(
+        r#"
+        choose("Airliner")
+        for _, c in ipairs({ { 160, 45, 4 }, { 81, 30, 4 }, { 80, 30, 3 }, { 67, 30, 3 }, { 66, 30, 0 }, { 160, 19, 0 } }) do
+            ui(c[1], c[2])
+            look(0.1)
+            local l = labels()
+            assert(#l == c[3], c[1] .. "x" .. c[2] .. ": " .. #l)
+            if c[3] == 3 then assert(l[1]:find("km/h") and l[2]:find("high") and l[3]:find("%u+ +%d+°"), l[3]) end
+            if c[3] == 0 then
+                assert(lines["bottom-left1"]:find("km/h") and not held.info and not held.compass, c[1])
+            end
+        end
+        "#,
+    );
+}
+
+#[test]
+fn without_the_ui_or_the_dials_option_the_line_stays() {
+    run_ui(
+        r#"
+        ui(160, 45)
+        view.show_ui = function() return false end
+        choose("Airliner")
+        look(0.1)
+        assert(#drawn == 0 and lines["bottom-left1"]:find("km/h") and not held.compass)
+        "#,
+    );
+    run_plugin_with(
+        "{ dials = false }",
+        &format!(
+            "{UI}\n{}",
+            r#"
+            ui(160, 45)
+            choose("Airliner")
+            look(0.1)
+            assert(#drawn == 0 and lines["bottom-left1"]:find("km/h") and not held.compass)
+            "#
+        ),
+    );
+}
+
+#[test]
+fn the_numbers_change_four_times_a_second_and_the_needles_every_frame() {
+    run_ui(
+        r#"
+        ui(160, 45)
+        choose("Fighter")
+        look(0.1)
+        for _ = 1, 3 do press("l") end
+        local said, art, said_n, art_n = nil, nil, 0, 0
+        for _ = 1, 60 do
+            look(1 / 60)
+            local l = labels()[4]
+            local a = {}
+            for _, d in ipairs(drawn) do
+                if d.col >= 160 - 13 and d.row < 45 - 2 then a[#a + 1] = d.row .. ":" .. d.col .. d.text end
+            end
+            a = table.concat(a, "|")
+            if l ~= said then said, said_n = l, said_n + 1 end
+            if a ~= art then art, art_n = a, art_n + 1 end
+            assert(utf8.len(l) == 13)
+        end
+        assert(said_n <= 5, "numbers: " .. said_n)
+        assert(art_n > said_n, "needle: " .. art_n .. " numbers: " .. said_n)
+        "#,
+    );
+}
+
+#[test]
+fn the_attitude_dial_keeps_the_horizon_inside_and_the_aircraft_apart() {
+    run(r#"
+        local dial = require "ttymap.dial"
+        local function sky(pitch)
+            local d = dial.new()
+            d:ring()
+            d:horizon(0, pitch, "body", "water")
+            local n = 0
+            for _, row in ipairs(d:cells()) do
+                for _, c in ipairs(row) do if c[2] == "water" then n = n + 1 end end
+            end
+            return n
+        end
+        local level, climb, steep, dive = sky(0), sky(30), sky(80), sky(-80)
+        assert(level < climb and climb < steep, level .. " " .. climb .. " " .. steep)
+        assert(dive > 0 and steep < sky(1000) + 1, "held at the edge: " .. dive)
+        -- The horizon's line still shows in a 30 degree climb.
+        local d = dial.new()
+        d:horizon(0, 30, "line", "water")
+        local line = 0
+        for _, row in ipairs(d:cells()) do
+            for _, c in ipairs(row) do if c[2] == "line" then line = line + 1 end end
+        end
+        assert(line >= 3, line)
+        -- A solo colour shows alone in its cells.
+        d = dial.new()
+        d:horizon(90, 0, "body", "water")
+        d:dot(d.ox, d.oy, "accent", true)
+        local mid = d:cells()[4]
+        local c = math.floor(d.ox + 0.5) // 2 + 1 -- the dot at x 13, y 12
+        assert(mid[c][2] == "accent" and mid[c][1] == utf8.char(0x2800 + 0x08), mid[c][1])
+        "#);
+}
+
+#[test]
+fn a_needle_shows_alone_where_it_crosses_a_tick() {
+    run(r#"
+        local dial = require "ttymap.dial"
+        local plain, solo = dial.new(), dial.new()
+        -- Height at 70 m: the needle at -10 degrees beside the long tick of 100.
+        for _, d in ipairs({ plain, solo }) do d:tick(0, 3) end
+        plain:needle(-10, "red")
+        solo:needle(-10, "red", { solo = true })
+        local function bits(d)
+            local n = 0
+            for _, row in ipairs(d:cells()) do
+                for _, c in ipairs(row) do
+                    if c[2] == "red" then n = n + utf8.codepoint(c[1]) - 0x2800 end
+                end
+            end
+            return n
+        end
+        local needle = dial.new()
+        needle:needle(-10, "red")
+        assert(bits(solo) == bits(needle) and bits(plain) > bits(needle), bits(solo) .. " " .. bits(plain))
+        "#);
+}
+
+#[test]
+fn the_flight_compass_takes_the_compass_needle_color() {
+    run_ui(
+        r#"
+        require("ttymap.dial").compass_needle = "accent_alt"
+        ui(160, 45)
+        choose("Airliner")
+        look(0.1)
+        local found = false
+        for _, d in ipairs(drawn) do if d.color == "accent_alt" then found = true end end
+        require("ttymap.dial").compass_needle = nil
+        assert(found)
         "#,
     );
 }

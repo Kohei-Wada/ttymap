@@ -34,7 +34,17 @@ fn draw_after(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>, ini
     .exec()
     .expect("load chrome");
     lua.load(init).exec().expect("init");
+    dispatch(&ticks, w, h, view3d, credits)
+}
 
+/// One frame of the chrome on `ticks`, `w` x `h` cells.
+fn dispatch(
+    ticks: &crate::tick::TickRegistry,
+    w: u16,
+    h: u16,
+    view3d: Option<View3d>,
+    credits: Option<&str>,
+) -> Shot {
     let area = Rect::new(0, 0, w, h);
     let mut buf = Buffer::empty(area);
     let frame = MapFrame {
@@ -206,4 +216,66 @@ fn the_turn_hint_shows_once_on_the_first_3d_frame() {
     assert_eq!(hints(tilted(0.0)), 1);
     assert_eq!(hints(tilted(0.0)), 0);
     assert_eq!(ticks.len(), 0);
+}
+
+/// The compass's bottom-right corner, its text and which cells take the
+/// needle's colour, at a spread of headings.
+fn compass_corners() -> String {
+    let mut out = String::new();
+    for heading in [0.0, 7.3, 33.3, 90.0, 123.4, 181.0, 222.2, 271.7, 359.6] {
+        let shot = draw(80, 24, tilted(heading), None);
+        out.push_str(&format!("{heading}\n"));
+        for r in (1..8).rev() {
+            let row: Vec<char> = last(&shot, r).chars().collect();
+            let text: String = row[row.len() - 13..].iter().collect();
+            let fg = &shot.fg[23 - r];
+            let mask: String = fg[fg.len() - 13..]
+                .iter()
+                .map(|&c| {
+                    if c == DARK.place_city.indexed() {
+                        'n'
+                    } else {
+                        '.'
+                    }
+                })
+                .collect();
+            out.push_str(&format!("{text}|{mask}\n"));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_compass_is_drawn_as_before() {
+    let got = compass_corners();
+    assert_eq!(got, include_str!("testdata/compass_corners.txt"), "\n{got}");
+}
+
+#[test]
+fn a_held_compass_stays_away_and_comes_back_once_no_one_holds_it() {
+    let Vm { lua, ticks, .. } = Vm::new();
+    lua.load(
+        r#"
+        require "plugin.compass"
+        holding, boom = true, false
+        ttymap.on_tick(function()
+            if boom then error("the holder broke") end
+            if holding then require("ttymap.chrome").hold("compass") end
+        end)
+        "#,
+    )
+    .exec()
+    .expect("load");
+    let shown = || last(&dispatch(&ticks, 80, 24, None, None), 1).contains('°');
+    shown();
+    assert!(!shown() && !shown(), "held");
+    lua.load("holding = false").exec().unwrap();
+    shown();
+    assert!(shown(), "back the second frame without a hold");
+    lua.load("holding = true").exec().unwrap();
+    shown();
+    assert!(!shown());
+    lua.load("boom = true").exec().unwrap();
+    shown();
+    assert!(shown(), "back when the holder fails before it holds");
 }

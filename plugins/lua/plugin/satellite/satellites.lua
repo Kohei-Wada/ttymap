@@ -125,11 +125,12 @@ function M.make(specs)
     -- they capture the same `sats` upvalue.
 
     local function single_body(sat)
+        if sat.unknown and not sat.positions then return "(no data)" end
         return format_position(sat.positions)
     end
 
     local function group_body(sat)
-        if not sat.tles then return "(awaiting…)" end
+        if not sat.tles then return sat.unknown and "(no data)" or "(awaiting…)" end
         if not sat.positions then return "(propagating…)" end
         local count = 0
         for _, p in ipairs(sat.positions) do
@@ -255,6 +256,7 @@ function M.make(specs)
                         sat.display or "satellite", err
                     ), { level = "warn" })
                     sat.fetch_job = nil
+                    sat.unknown = err == "http 404"
                     sat.backoff = math.min((sat.backoff or 30) * 2, 3600)
                     sat.retry_at = os.time() + sat.backoff
                 elseif body then
