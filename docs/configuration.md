@@ -80,7 +80,7 @@ Top-level namespaces:
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
 | `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`, default 40), UI chrome visibility |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
-| `require("ttymap.<plugin>")` | per-plugin config holder libs (e.g. `ttymap.here.endpoint`) |
+| `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](#choosing-plugins) |
 | `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
 | `ttymap.keymap.del(name)` | unbind it |
 | `require "plugin.<name>"` | activate a user plugin |
@@ -95,8 +95,8 @@ and their default keys are in the tables in
 plugin key.
 
 Keys are written as one character (`"x"`, `"?"`), `"C-x"` (Ctrl), `"Left"`, `"Right"`, `"Up"`,
-`"Down"`, `"Enter"`, `"Esc"`, `"Tab"` or `"Backspace"`; anything else is
-an error.
+`"Down"`, `"Enter"`, `"Esc"`, `"Tab"`, `"Backspace"` or `"F1"` to `"F12"`, and
+`"C-"` goes before any of them; anything else is an error.
 
 ## Colors
 
@@ -307,7 +307,7 @@ The plugins marked ⬇ in [plugins.md](plugins.md) are not shipped with
 ttymap. It fetches them from its own repository, at the tag of the running version,
 on the first start after an install or update. This needs `git` and the
 network. Without it, or when the fetch takes more than 10 seconds, they
-load from the copy fetched for the version before, with one notification,
+load from the copy fetched for the version before, with a notification,
 until the new one can be fetched; one that lands later loads on the next
 start.
 

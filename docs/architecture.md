@@ -32,7 +32,7 @@ command tracked it). The real layering boundary is between crates.
 ## Layers
 
 Only `ttymap-tui`, `ttymap-cli` and `ttymap-app` use crossterm; ratatui
-only those and, for now, `ttymap-lua`; mlua only `ttymap-lua`. The bans
+only `ttymap-tui`, `ttymap-app` and, for now, `ttymap-lua`; mlua only `ttymap-lua`. The bans
 in `deny.toml` fail CI otherwise.
 
 Keys are `ttymap_shared::key`, ttymap's own names for them. The
@@ -151,7 +151,7 @@ pushes two instances, and toggling is the plugin's job. Why:
 | parent | `ttymap-engine-writer` | `EngineCommand` mpsc → child stdin |
 | parent | `ttymap-engine-reader` | child stdout → `AppEvent::FrameReady` etc. |
 | parent | `terminal-write` | writes each painted frame to the terminal in one write |
-| parent | input | blocks on `crossterm::event::read()` |
+| parent | input | polls `crossterm::event` with a timeout, then reads |
 | parent | frame timer | wakes the loop |
 | parent | control | `--listen`: accept, one thread per client |
 | parent | `ttymap.http` | one per request; also decodes JSON for `json = true` |
@@ -167,8 +167,9 @@ pushes two instances, and toggling is the plugin's job. Why:
 | child | earcut | polygon triangulation; replaced when it hangs (below) |
 
 The main thread never blocks on I/O. The render thread waits in a
-`crossbeam::select!` on its task channel and on a wake channel the
-decoder pings for each tile; there is no polling timeout.
+`crossbeam::select!` on its task channel, on a wake channel the
+decoder pings for each tile and, while the 3D sky follows the clock, on
+a once-a-minute timer; there is no polling timeout.
 
 ### Known: earcut polygon hang leaks a thread
 

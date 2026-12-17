@@ -55,8 +55,9 @@ Current examples:
 
 | UserCommand                          | Source                                | Why it is a UserCommand                    |
 | ----------------------------------- | ------------------------------------- | ----------------------------------------- |
-| `Map(MapAction::Pan…)`              | keymap, mouse drag                    | User intent → map state change            |
-| `Map(MapAction::Jump(LonLat))`      | search provider result, geoip plugin  | Plugin async → map state change           |
+| `Map(MapAction::Pan…)`              | keymap                                | User intent → map state change            |
+| `Map(MapAction::Drag{..})`          | mouse drag                            | User intent → map state change            |
+| `Map(MapAction::Fly{..})`           | search plugin, here plugin (geoip)    | Plugin async → map state change           |
 | `Quit`                              | keymap `q`, palette `:q`, Ctrl-C      | Same intent from 3 sources                |
 | `Resize(w, h)`                      | crossterm `Resize` event              | Cross-cutting: map state + render canvas  |
 | `SetTheme`                          | palette entry                         | Cross-cutting: UI theme + render styler   |
@@ -261,17 +262,16 @@ thread, not to redesign the boundary.
 ## Error boundary policy
 
 The engine has one explicit error boundary: **anything reachable
-from `ttymap-app` through `pub` items in `ttymap-engine` must
+from other crates through `pub` items in `ttymap-engine` must
 return `Result<_, EngineError>` instead of panicking**. Inside
 that boundary, hot paths keep `unwrap` / `expect`.
 
 The cut, in concrete terms:
 
-- **Public boundary** (`Result<_, EngineError>`): `map::build`,
-  `map::tile::build`, `shared::http::HttpClient::new` /
-  `with_timeout`, and any future public spawn / construction
-  helpers. The TUI binary is the sole external caller — it
-  funnels these to `log::error!` / stderr instead of crashing.
+- **Public boundary** (`Result<_, EngineError>`): `map::build` and
+  `map::tile::build`, and any future public spawn / construction
+  helpers. Their callers (the engine child's entry and `snap`)
+  funnel these to `log::error!` / stderr instead of crashing.
   `EngineError` is defined in `ttymap-engine/src/error.rs`
   (thiserror) and folds the existing `shared::http::FetchError`
   in as a `#[from]` variant so narrow callers (e.g. the Lua
@@ -282,10 +282,11 @@ The cut, in concrete terms:
   split. These are per-frame / per-tile invariants — surfacing
   them through `Result` would only add an error path on every
   draw with no real recovery for the caller.
-- **`catch_unwind` islands** (`render::thread::run_loop`,
-  `tile::decoder::spawn_decoder`) are intentional: a panic
-  inside one render frame or one tile decode is contained,
-  logged, and the worker keeps serving. These are *not* a
+- **`catch_unwind` islands** (`render::thread`,
+  `tile::decoder::spawn_decoder`) are intentional: a panic in
+  the render thread is reported through `on_panic` and ends
+  that thread; a panic in one tile decode is contained, logged,
+  and the decoder keeps serving. These are *not* a
   replacement for the public-boundary `Result` rule — they
   exist because we cannot afford to tear down the whole
   pipeline for one bad tile.

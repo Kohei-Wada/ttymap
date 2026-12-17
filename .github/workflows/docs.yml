@@ -1,0 +1,107 @@
+name: Docs
+
+# Checked on pull requests and on main; published only from a release tag, so the
+# site describes what is released. Paths don't filter tag pushes.
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+    paths:
+      - "docs/**"
+      - "site/**"
+      - "book.toml"
+      - "README.md"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "site/**"
+      - "book.toml"
+      - "README.md"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MDBOOK_VERSION: v0.5.4
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mdBook
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL "https://github.com/rust-lang/mdBook/releases/download/$MDBOOK_VERSION/mdbook-$MDBOOK_VERSION-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # site/build.sh reads the front page's sky color from its picture.
+      - name: Install Pillow
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q pillow==13.0.0
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Example on the front page
+        run: python3 site/check.py
+      # The front page's film is not in the repository: what site/film.sh makes, uploaded
+      # as the assets of the release named site-media, is put in the site when it exists.
+      - name: Fetch the film
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download site-media -R "$GITHUB_REPOSITORY" -p 'film*' -D "$RUNNER_TEMP/film" 2>/dev/null; then
+            echo "FILM_DIR=$RUNNER_TEMP/film" >> "$GITHUB_ENV"
+          fi
+      - run: site/build.sh
+      # Offline: files and #anchors, in the site and in the Markdown as GitHub shows it.
+      # 404.html links to the site root, which exists only once deployed.
+      - name: Check links
+        uses: lycheeverse/lychee-action@v2
+        with:
+          lycheeVersion: v0.24.2
+          args: >-
+            --offline --include-fragments --no-progress
+            --exclude-path target/site/docs/404.html
+            'target/site/**/*.html' 'docs/*.md' README.md
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/site
+
+  # Deploys a release tag, and only once Pages is set to build from GitHub Actions, so the
+  # workflow stays green until then.
+  pages:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      pages: read
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" -q .build_type 2>/dev/null || true)
+          echo "Pages build type: ${build_type:-not enabled}"
+          echo "enabled=$([ "$build_type" = workflow ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: [build, pages]
+    if: needs.pages.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
