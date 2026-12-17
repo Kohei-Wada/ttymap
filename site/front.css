@@ -23,9 +23,10 @@ h1{margin:0;color:var(--land)}h1 svg{display:block;width:min(560px,100%);height:
 .cmd button{background:none;border:0;color:var(--sea);padding:0 18px;font:inherit;font-size:15px;cursor:pointer}
 .go{background:var(--land);color:#08210c;font-weight:600;text-decoration:none;padding:12px 24px;border-radius:6px}
 .go:hover{background:#b2f7b8}
-.view{margin:0;position:relative;background:var(--ground)}
-.view img,.view video{display:block;width:100%;height:auto;max-height:calc(100vh + 80px);object-fit:cover;object-position:50% 0}
-#pause{position:absolute;right:20px;top:12px;background:#060d20cc;color:var(--ink);border:0;border-radius:6px;padding:6px 14px;font:inherit;font-size:15px;cursor:pointer}
+/* The film sits in main's column, on the sky running down into the ground. */
+.view{--gut:max(clamp(20px,5vw,72px),calc((100% - 1240px)/2 + clamp(20px,5vw,72px)));margin:0;position:relative;padding:0 var(--gut);background:linear-gradient(var(--evening),var(--ground))}
+.view img,.view video{display:block;width:100%;height:auto;max-height:70vh;object-fit:cover;object-position:50% 0;border-radius:4px}
+#pause{position:absolute;right:calc(var(--gut) + 12px);top:12px;background:#060d20cc;color:var(--ink);border:0;border-radius:6px;padding:6px 14px;font:inherit;font-size:15px;cursor:pointer}
 main{max-width:1240px;margin:0 auto;padding:0 clamp(20px,5vw,72px)}
 .note{font-size:clamp(20px,2.2vw,27px);font-weight:300;line-height:1.45;max-width:31em;margin:72px 0 104px}
 .close{margin:72px 0 104px}.close img{display:block;width:100%;max-width:640px;height:auto;image-rendering:pixelated}.close .note{margin:24px 0 0}
