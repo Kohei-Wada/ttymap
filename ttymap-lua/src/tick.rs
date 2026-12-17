@@ -318,7 +318,8 @@ impl TickRegistry {
     /// anything that moves over time scales by `dt`, not by calls.
     ///
     /// Errors are logged + swallowed per callback so a single broken
-    /// plugin can't freeze the loop.
+    /// plugin can't freeze the loop. Anchored text goes on last, over
+    /// every callback's marks.
     pub fn dispatch(&self, map: &mut MapApi<'_>) {
         self.dispatch_at(map, Instant::now(), false);
     }
@@ -365,6 +366,7 @@ impl TickRegistry {
                 log::warn!("lua: tick map table failed: {}", e);
             }
         }
+        cell.into_inner().draw_chrome();
 
         let elapsed = dispatch_start.elapsed();
         self.total.borrow_mut().record(elapsed);

@@ -303,6 +303,9 @@ mod info_tests;
 mod meta_tests;
 
 #[cfg(test)]
+mod quake_tests;
+
+#[cfg(test)]
 mod require_tests;
 
 #[cfg(test)]

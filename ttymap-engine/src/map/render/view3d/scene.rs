@@ -267,6 +267,7 @@ impl Scene {
             }
         }
         s.ground.sort_by_key(|g| g.what == Ground::Water);
+        s.buildings.shrink_to_fit();
         s.blocks = Arc::new(Blocks::new(&s.buildings, building_extent));
         s
     }
@@ -340,7 +341,8 @@ impl Scene {
                     continue;
                 }
                 current = Some(Building {
-                    rings: Vec::new(),
+                    // Few buildings have holes.
+                    rings: Vec::with_capacity(1),
                     bounds: Bounds {
                         x: (lo[0] + hi[0]) / 2.0,
                         y: (lo[1] + hi[1]) / 2.0,

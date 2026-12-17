@@ -47,8 +47,8 @@ pub enum Anchor {
     Bottom,
 }
 
-/// Text to draw after the windows.
-pub struct FrontText {
+/// Anchored text, drawn after the marks of the frame.
+pub struct AnchoredText {
     anchor: Anchor,
     rows_in: u16,
     text: String,
@@ -56,7 +56,7 @@ pub struct FrontText {
 }
 
 /// Draw what [`MapApi::text_anchored_front`] collected.
-pub fn draw_front(texts: &[FrontText], buf: &mut Buffer, map_area: Rect, theme: &UiTheme) {
+pub fn draw_front(texts: &[AnchoredText], buf: &mut Buffer, map_area: Rect, theme: &UiTheme) {
     for t in texts {
         let style = Style::default().fg(t.fg).bg(theme.bg);
         draw_anchored(buf, map_area, t.anchor, t.rows_in, &t.text, style);
@@ -116,7 +116,9 @@ pub struct MapApi<'a> {
     /// Per [`Anchor`], the width of the widest text drawn on each row
     /// in from that corner so far this frame.
     anchored: [Vec<u16>; 5],
-    front: Vec<FrontText>,
+    /// Anchored text to draw over the marks, under the windows.
+    chrome: Vec<AnchoredText>,
+    front: Vec<AnchoredText>,
 }
 
 impl<'a> MapApi<'a> {
@@ -167,6 +169,7 @@ impl<'a> MapApi<'a> {
             overlay_sink,
             marks: 0,
             anchored: Default::default(),
+            chrome: Vec::new(),
             front: Vec::new(),
         }
     }
@@ -198,6 +201,7 @@ impl<'a> MapApi<'a> {
             overlay_sink,
             marks: 0,
             anchored: Default::default(),
+            chrome: Vec::new(),
             front: Vec::new(),
         }
     }
@@ -512,17 +516,30 @@ impl<'a> MapApi<'a> {
     ///
     /// Used by chrome overlays (info bar in the top-right, scale bar
     /// in the bottom-left, attribution in the bottom-right) that
-    /// don't track world coordinates.
+    /// don't track world coordinates. Drawn by [`Self::draw_chrome`],
+    /// so over the marks of every plugin, whichever ticks first.
     pub fn text_anchored(&mut self, anchor: Anchor, rows_in: u16, text: &str, fg: Color) {
         self.note_anchored(anchor, rows_in, text);
-        let style = self.text_style(fg);
-        draw_anchored(self.buf, self.map_area, anchor, rows_in, text, style);
+        self.chrome.push(AnchoredText {
+            anchor,
+            rows_in,
+            text: text.to_string(),
+            fg,
+        });
+    }
+
+    /// Draw the [`Self::text_anchored`] text so far, in the order it came.
+    pub fn draw_chrome(&mut self) {
+        for t in std::mem::take(&mut self.chrome) {
+            let style = self.text_style(t.fg);
+            draw_anchored(self.buf, self.map_area, t.anchor, t.rows_in, &t.text, style);
+        }
     }
 
     /// Like [`Self::text_anchored`], but drawn after all windows.
     pub fn text_anchored_front(&mut self, anchor: Anchor, rows_in: u16, text: &str, fg: Color) {
         self.note_anchored(anchor, rows_in, text);
-        self.front.push(FrontText {
+        self.front.push(AnchoredText {
             anchor,
             rows_in,
             text: text.to_string(),
@@ -531,7 +548,7 @@ impl<'a> MapApi<'a> {
     }
 
     /// The text to draw after all windows.
-    pub fn into_front(self) -> Vec<FrontText> {
+    pub fn into_front(self) -> Vec<AnchoredText> {
         self.front
     }
 
@@ -808,6 +825,7 @@ mod tests {
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::TopRight, 0, "ABC", Color::Reset);
+        api.draw_chrome();
         let line = text_at_row(&buf, area, 0);
         assert!(
             line.ends_with("ABC"),
@@ -825,6 +843,7 @@ mod tests {
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::BottomLeft, 0, "XY", Color::Reset);
+        api.draw_chrome();
         let last_row = text_at_row(&buf, area, area.height - 1);
         assert!(
             last_row.starts_with("XY"),
@@ -850,6 +869,7 @@ mod tests {
             let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
             api.text_anchored(Anchor::BottomRight, 0, "XY", Color::Reset);
             api.text_at_cell(0, 0, "AB", Color::Reset, false);
+            api.draw_chrome();
             let want = if view3d.is_some() { ground } else { theme.bg };
             assert_eq!([buf[(19, 4)].bg, buf[(0, 0)].bg], [want; 2], "{view3d:?}");
         }
@@ -862,6 +882,7 @@ mod tests {
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         // Row 2 from the top-left corner should be the third row.
         api.text_anchored(Anchor::TopLeft, 2, "Q", Color::Reset);
+        api.draw_chrome();
         assert_eq!(buf[(area.x, area.y + 2)].symbol(), "Q");
     }
 
@@ -875,6 +896,7 @@ mod tests {
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::TopRight, 0, "千代田", Color::Reset);
+        api.draw_chrome();
         assert_eq!(buf[(14, 0)].symbol(), "千");
         assert_eq!(buf[(16, 0)].symbol(), "代");
         assert_eq!(buf[(18, 0)].symbol(), "田");
@@ -1129,6 +1151,7 @@ mod tests {
             let line = vec![center, LonLat { lon: 1.0, lat: 1.0 }];
             api.push_polyline_overlay(line, vec![0.0, 100.0], Indexed(42));
             api.text_anchored(Anchor::TopLeft, 0, "Q", Color::Reset);
+            api.draw_chrome();
         }
         let marks: Vec<_> = sink
             .marks
