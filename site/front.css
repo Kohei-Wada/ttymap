@@ -33,7 +33,7 @@ main{max-width:1240px;margin:0 auto;padding:0 clamp(20px,5vw,72px)}
 .close{margin:72px 0 104px}.close img{display:block;width:100%;max-width:640px;height:auto;image-rendering:pixelated}.close .note{margin:24px 0 0}
 section{display:grid;grid-template-columns:minmax(260px,4fr) 8fr;gap:clamp(28px,5vw,72px);align-items:center;margin:0 0 112px}
 section>*{min-width:0}
-.part{display:block;margin:0 0 128px}main>.part:first-child{margin:72px 0 0}
+.part{display:block;margin:0 0 128px}main>.part:first-child{margin-top:72px}
 .intro{max-width:40em;margin:0 0 32px}.intro p{color:var(--soft);margin:0 0 16px}
 .tag{margin:0 0 6px;color:var(--land);font-size:15px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
 .part h2{font-size:clamp(32px,3.4vw,42px)}
@@ -42,7 +42,6 @@ section>*{min-width:0}
 .cards{display:grid;grid-template-columns:1fr 1fr;gap:clamp(28px,4vw,56px);margin:56px 0 112px}
 .cards img{display:block;width:100%;height:auto;border-radius:4px;margin:0 0 20px;aspect-ratio:16/9;object-fit:cover}
 h3{font-size:22px;font-weight:600;margin:0 0 10px}h3 kbd{color:var(--land);margin-right:.35em}
-.cards .film{margin:0 0 20px}.cards .film img,.cards .film video{margin:0;aspect-ratio:16/9;object-fit:cover}
 .cards p{margin:0 0 12px;color:var(--soft)}
 h2{font-size:30px;font-weight:600;line-height:1.25;margin:0 0 14px}
 section p{margin:0 0 16px;color:var(--soft)}

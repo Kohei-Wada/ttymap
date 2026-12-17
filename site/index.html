@@ -43,8 +43,8 @@
 <main>
 <section class="part" aria-labelledby="flat">
 <div class="intro"><p class="tag">2D</p><h2 id="flat">The map, in text</h2><p>OpenStreetMap drawn in braille dots, from the whole world down to the names of streets. Move with <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> or the mouse, and search the world with <kbd>s</kbd>. A dark style and a bright one.</p><a href="docs/usage.html#keys">Moving around</a></div>
+<figure class="close"><img src="img/closeup-map.png" width="1280" height="1152" alt="Streets and blocks east of Kanda station in Tokyo, with the names Kajicho 2-chome, Kanda-eki-mae (Station) and Kanda Kanamono-dori, magnified with the grid of terminal cells drawn over them: the streets are braille dots, the names letters" loading="lazy"><figcaption class="note">That is a terminal. Up close, each cell holds one character: the map is braille, two by four dots a cell, and the names are letters.</figcaption></figure>
 </section>
-<figure class="close"><img src="img/closeup.png" width="1280" height="1152" alt="The airliner's wingtip, two place names and three dials magnified, with the grid of terminal cells drawn over them: the dots are braille characters, the wing's edge block characters"><figcaption class="note">That is a terminal. Up close, every dot is a text character in a cell, drawn live from OpenStreetMap while you fly.</figcaption></figure>
 <section class="part" aria-labelledby="tilt">
 <div class="intro"><p class="tag">3D</p><h2 id="tilt"><kbd>3</kbd> Tilt the map</h2><p>The flat map leans back into a landscape: terrain out to the horizon, buildings at their real heights, and a sky that follows the sun at the place you look at.</p><a href="docs/3d-view.html">The 3D view</a></div>
 <figure class="film" data-film="" data-name="film-3d" data-label="the 3D film">
@@ -53,13 +53,14 @@
 </figure>
 </section>
 <section class="part" aria-labelledby="anything">
-<div class="intro"><p class="tag">Do anything</p><h2 id="anything"><kbd>:</kbd> One palette, many plugins</h2><p>Every command is in the palette, and most of them come from plugins written in Lua: satellites, earthquakes, Wikipedia, and yours.</p><a href="docs/plugins.html">The plugins</a></div>
-<img class="wide" src="img/palette.png" width="960" height="544" alt="The command palette over a street map of Kyoto, listing the commands that turn satellites, earthquakes, Wikipedia and other plugins on and off, beside a list of Wikipedia articles nearby" loading="lazy">
-<div class="cards">
-<div><figure class="film" data-film="" data-name="film" data-label="the flight film">
+<div class="intro"><p class="tag">Do anything</p><h2 id="anything"><kbd>f</kbd> Fly: one plugin</h2><p>Flying is a plugin, written in Lua like most of ttymap: an airliner, a fighter or a drone over any place on Earth, from behind or from the cockpit.</p><a href="docs/flight.html">How to fly</a></div>
+<figure class="film" data-film="" data-name="film" data-label="the flight film">
 <img class="still" src="img/fly.png" width="1536" height="864" alt="The fighter from close behind, banking left over Tokyo Bay toward the city" loading="lazy">
 <button class="pause" hidden>Pause</button>
-</figure><h3><kbd>f</kbd> Fly</h3><p>A plugin too: an airliner, a fighter or a drone over any place on Earth, from behind or from the cockpit.</p><a href="docs/flight.html">How to fly</a></div>
+</figure>
+<figure class="close"><img src="img/closeup.png" width="1280" height="1152" alt="The airliner's wingtip, two place names and three dials magnified, with the grid of terminal cells drawn over them: the dots are braille characters, the wing's edge block characters"><figcaption class="note">In flight too, every cell is a character: the wing in blocks, the dials in braille dots, the names in letters.</figcaption></figure>
+<div class="cards">
+<div><img src="img/palette.png" width="960" height="544" alt="The command palette over a street map of Kyoto, listing the commands that turn satellites, earthquakes, Wikipedia and other plugins on and off, beside a list of Wikipedia articles nearby" loading="lazy"><h3><kbd>:</kbd> One palette</h3><p>Every command is in the palette, and most of them come from plugins: satellites, earthquakes, Wikipedia, and yours.</p><a href="docs/plugins.html">The plugins</a></div>
 <div><img src="img/live.png" width="960" height="544" alt="Live aircraft as arrows over South Korea and western Japan, with a list of callsigns, altitudes and speeds" loading="lazy"><h3>Live aircraft</h3><p>What is in the air right now, from the OpenSky network: arrows on the map, and their callsigns, altitudes and speeds in a list.</p><a href="docs/plugins.html">All the plugins</a></div>
 </div>
 <section class="code"><div><h2>Change it in Lua</h2><p>Nearly every feature is a Lua plugin, so yours can do what they do. This one drops a pin where you look.</p><a href="docs/plugin-api.html#a-first-plugin">Write a plugin</a></div>
