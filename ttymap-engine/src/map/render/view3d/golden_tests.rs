@@ -157,7 +157,7 @@ fn frame_view(
         overlays,
         objects,
         0.0,
-        |key, _, f| {
+        |key, f| {
             if *key == fixture.key {
                 f(&tile);
             } else if let Some(others) = others {
@@ -555,7 +555,7 @@ fn small_canvases_draw_without_panicking() {
                         &Default::default(),
                         &Default::default(),
                         0.0,
-                        |key, _, f| {
+                        |key, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
                             }
@@ -786,7 +786,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
         &Overlays::default(),
         &Default::default(),
         0.0,
-        |key, _, f| f(&road(key)),
+        |key, f| f(&road(key)),
         terrain.then_some(&mut flat as super::GridSource<'_>),
     )
 }
@@ -938,7 +938,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                 &Default::default(),
                 &Default::default(),
                 0.0,
-                |_, _, _| {},
+                |_, _| {},
                 Some(&mut grid),
             );
         }
@@ -1319,7 +1319,7 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
         &Overlays::default(),
         &Objects::default(),
         0.0,
-        |key, _, f| {
+        |key, f| {
             if *key == TOKYO.key {
                 f(&tile);
             }
@@ -1456,7 +1456,7 @@ fn countryside_from(center: LonLat, zoom: f64, view: View3d, overlays: &Overlays
         overlays,
         &Default::default(),
         0.0,
-        |key, _, f| f(&countryside(key)),
+        |key, f| f(&countryside(key)),
         Some(&mut flat as super::GridSource<'_>),
     )
 }
@@ -1594,7 +1594,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
         &Overlays::default(),
         &Default::default(),
         0.0,
-        |_, _, _| {},
+        |_, _| {},
         Some(&mut grids as super::GridSource<'_>),
     )
 }
@@ -1871,7 +1871,7 @@ fn eye_views_draw_without_panicking() {
                         &Default::default(),
                         &Default::default(),
                         0.0,
-                        |key, _, f| {
+                        |key, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
                             }
@@ -2272,7 +2272,7 @@ fn the_clocks_sky_is_the_sky_of_the_draws_time() {
             &Overlays::default(),
             &Objects::default(),
             time,
-            |key, _, f| {
+            |key, f| {
                 if *key == TOKYO.key {
                     f(&tile);
                 }
