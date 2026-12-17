@@ -382,8 +382,9 @@ mod tests {
         let total_ms = start.elapsed().as_secs_f64() * 1000.0;
         stats.end_frame();
         let report = stats.report();
-        let (b_report, a_report) = (&report[0], &report[1]);
-        assert_eq!((b_report.name.as_str(), a_report.name.as_str()), ("b", "a"));
+        let named = |n: &str| report.iter().find(|r| r.name == n).expect(n);
+        let (a_report, b_report) = (named("a"), named("b"));
+        assert!(report[0].mean_ms >= report[1].mean_ms, "slowest first");
         assert!(b_report.mean_ms >= 20.0);
         assert!(a_report.mean_ms >= 5.0);
         assert!(a_report.mean_ms + b_report.mean_ms <= total_ms);
