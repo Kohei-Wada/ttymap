@@ -42,7 +42,7 @@ The flat map turned to NW 335° with the satellite tracker:
 - **Command palette** — `:` for actions, `/` to find a place among the names on screen, as Vim searches the text, and `s` to search the world (Nominatim).
 - **Floating windows** — plugin windows sit over the map at the left, right or center, where [`init.lua`](docs/configuration.md#windows) says; `\` hides them.
 - **Lua plugin runtime** — every in-tree feature is a Lua script under `runtime/lua/plugin/` or `plugins/lua/plugin/`; user plugins go in `~/.config/ttymap/lua/plugin/` (Neovim-style stem-dedup).
-- **Plugin manager** — declare plugins from git repositories in `init.lua`; they are fetched in the background and pinned by a lockfile. See [docs/configuration.md](docs/configuration.md#plugins-from-git-repositories).
+- **Plugin manager** — declare plugins from git repositories in `init.lua`; they are fetched in the background and pinned by a lockfile. See [Plugins from git repositories](docs/plugins-from-git.md#plugins-from-git-repositories).
 - **Lua-based config** — `~/.config/ttymap/init.lua`, with conditional / computed values (the killer feature over TOML).
 - **Scriptable camera** — `ttymap.map.fly` glides the camera from Lua; plugins can chain flights with its `on_done` callback.
 - **Headless snapshot** — `ttymap snap …` writes the current view as ANSI text for dashboards / cron / pipes.
@@ -63,7 +63,7 @@ cd ttymap
 make install
 ```
 
-Prebuilt binaries, packaging, platform support and troubleshooting: [docs/install.md](docs/install.md).
+Prebuilt binaries, packaging, platform support and troubleshooting: [Install](docs/install.md).
 
 ## Keys
 
@@ -80,22 +80,22 @@ Prebuilt binaries, packaging, platform support and troubleshooting: [docs/instal
 | `?` | Help with every key |
 | `q` | Quit |
 
-Every key, CLI flags, headless `ttymap snap` and external control: [docs/usage.md](docs/usage.md).
+Every key, CLI flags, headless `ttymap snap` and external control: [Usage](docs/usage.md).
 
 ## Documentation
 
-- **[docs/install.md](docs/install.md)** — install options, packaging, platform support, troubleshooting.
-- **[docs/usage.md](docs/usage.md)** — CLI, keys, headless snapshot, proxy, external control socket.
-- **[docs/plugins.md](docs/plugins.md)** — the bundled plugins, and flying over the 3D map.
-- **[docs/configuration.md](docs/configuration.md)** — `init.lua` reference, runtime path resolution, file locations.
-- **[docs/migrating.md](docs/migrating.md)** — moving a plugin to v0.10.0, old and new lines side by side.
-- **[docs/plugin-api.md](docs/plugin-api.md)** — writing plugins: a first plugin, then every name the `ttymap` global and the shared libraries give, by what it does.
-- **[docs/lua-architecture.md](docs/lua-architecture.md)** — how the Lua subsystem works inside: the binding layer, loading, the plugin manager.
-- **[docs/architecture.md](docs/architecture.md)** — system layout, threads, message + render flow, focus model, concurrency.
-- **[docs/design.md](docs/design.md)** — load-bearing design decisions (UserCommand vs direct call, controller split, Drop-based cleanup).
-- **[docs/3d-view.md](docs/3d-view.md)** — the 3D view: moving the camera, what it draws, terrain credits.
-- **[docs/3d-renderer.md](docs/3d-renderer.md)** — how the 3D view is drawn: bands, terrain, fog, sky, screen to ground.
-- **[CONTRIBUTING.md](CONTRIBUTING.md)** — build, dev workflow, and a heads-up about breaking changes during this WIP phase. PRs and issues are very welcome.
+- **[Install](docs/install.md)** — install options, packaging, platform support, troubleshooting.
+- **[Usage](docs/usage.md)** — CLI, keys, headless snapshot, proxy, external control socket.
+- **[Bundled plugins](docs/plugins.md)** — the bundled plugins, and flying over the 3D map.
+- **[Configuration](docs/configuration.md)** — `init.lua` reference, runtime path resolution, file locations.
+- **[Migrating plugins to v0.10.0](docs/migrating.md)** — moving a plugin to v0.10.0, old and new lines side by side.
+- **[Writing plugins](docs/plugin-api.md)** — writing plugins: a first plugin, then every name the `ttymap` global and the shared libraries give, by what it does.
+- **[Lua subsystem](docs/lua-architecture.md)** — how the Lua subsystem works inside: the binding layer, loading, the plugin manager.
+- **[Architecture](docs/architecture.md)** — system layout, threads, message + render flow, focus model, concurrency.
+- **[Design philosophy](docs/design.md)** — load-bearing design decisions (UserCommand vs direct call, controller split, Drop-based cleanup).
+- **[3D view](docs/3d-view.md)** — the 3D view: moving the camera, what it draws, terrain credits.
+- **[3D renderer](docs/3d-renderer.md)** — how the 3D view is drawn: bands, terrain, fog, sky, screen to ground.
+- **[Contributing](CONTRIBUTING.md)** — build, dev workflow, and a heads-up about breaking changes during this WIP phase. PRs and issues are very welcome.
 
 ## Origin
 
@@ -117,7 +117,7 @@ Work and plugin candidates are tracked in [GitHub issues](https://github.com/Koh
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, served by [OpenFreeMap](https://openfreemap.org) (OpenMapTiles schema); the attribution is always shown on the map.
 
-Terrain in the 3D view comes from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen; USGS 3DEP, SRTM and GMTED2010, NOAA ETOPO1, Copernicus EU-DEM, Geoscience Australia, Kartverket and others). The full list of sources is in [docs/3d-view.md](docs/3d-view.md#terrain-data-and-attribution); while terrain is drawn, the attribution line credits it.
+Terrain in the 3D view comes from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen; USGS 3DEP, SRTM and GMTED2010, NOAA ETOPO1, Copernicus EU-DEM, Geoscience Australia, Kartverket and others). The full list of sources is in [Terrain data and attribution](docs/3d-view.md#terrain-data-and-attribution); while terrain is drawn, the attribution line credits it.
 
 OpenFreeMap tiles carry maritime boundaries only from z4. For the world view (z0–z3) ttymap draws a maritime overlay built from those same OSM lines by [`scripts/gen-maritime.py`](scripts/gen-maritime.py). It is not bundled: it is fetched on first use from the [`data-maritime-1`](https://github.com/Kohei-Wada/ttymap/releases/tag/data-maritime-1) release (about 90 KB, SHA-256 pinned) and cached next to the tile cache. Like all OSM data it is licensed under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/); the OpenStreetMap attribution on the map covers its display.
 

@@ -6,19 +6,30 @@
 
 - [Install](install.md)
 - [Usage](usage.md)
+- [Scripting](scripting.md)
 
 # 3D and flying
 
 - [3D view](3d-view.md)
-- [Bundled plugins and flight](plugins.md)
+- [Flight](flight.md)
+- [Bundled plugins](plugins.md)
 
 # Configuration
 
 - [Configuration](configuration.md)
+- [Plugins from git](plugins-from-git.md)
 
 # Writing plugins
 
 - [Writing plugins](plugin-api.md)
+  - [Keys, events and ticks](plugin-loops.md)
+  - [Drawing each frame](plugin-drawing.md)
+  - [The camera](plugin-camera.md)
+  - [Marks and models](plugin-marks.md)
+  - [Windows and palettes](plugin-windows.md)
+  - [Notifications, costs and the control socket](plugin-host.md)
+  - [Libraries and settings](plugin-libraries.md)
+  - [Your own aircraft](flight-api.md)
 
 # Internals
 

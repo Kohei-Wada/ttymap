@@ -1,0 +1,7 @@
+extends: existence
+message: "Name the page in the link text, not its file: [Configuration](configuration.md)."
+scope: raw
+level: error
+nonword: true
+tokens:
+  - '\[[^\]\n]*\.md(#[^\]\n]*)?\]\('

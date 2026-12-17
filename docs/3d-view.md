@@ -1,5 +1,7 @@
 # 3D view
 
+![Mt. Fuji at dusk in the 3D view, seen from Fujikawaguchiko across Lake Kawaguchi](img/3d-view.png)
+
 Press `3` and the map leans back into a landscape: buildings stand at
 their real heights, the ground at its elevation, and a sky lies over
 the horizon. It is drawn in braille dots, like the flat map.
@@ -23,7 +25,7 @@ The camera circles the map's center.
 - Over mountains the camera climbs to stay above the ground and to keep
   the center in sight, so the center can look smaller than its zoom.
 
-All keys are actions you can rebind ([usage.md](usage.md#keys)).
+All keys are actions you can rebind ([Keys](usage.md#keys)).
 
 ## What it draws
 
@@ -35,29 +37,29 @@ All keys are actions you can rebind ([usage.md](usage.md#keys)).
   still the 3D view shows tilted ground only.
 - **Terrain**: the ground at its elevation, slopes shaded by dots,
   mountains out to the horizon, and the main roads running into the
-  haze ([configuration.md](configuration.md#terrain)).
+  haze. In cities the dots thin out unless the mountains are big ([Terrain](configuration.md#terrain)).
 - **Sky**: colored by the sun at the map's center and the time of day
-  ([configuration.md](configuration.md#sky)).
+  ([Sky](configuration.md#sky)).
 - **Names** of places and stations at their spot, nearer ones first,
   never overlapping.
 - **Plugins** draw in 3D with no change: points, lines and labels on the
   ground or at a height, kept marks and wireframe models
-  ([plugin-api.md](plugin-api.md#drawing-each-frame)). The bundled
-  flight (`f`) flies a model over it ([plugins.md](plugins.md#flight-tps)).
+  ([Drawing each frame](plugin-drawing.md)). The bundled
+  flight (`f`) flies a model over it ([Flight](flight.md)).
 
 Colors come from the style and your `ttymap.opt.colors`
-([configuration.md](configuration.md#colors)).
+([Colors](configuration.md#colors)).
 
 ## Things to know
 
 - Tiles in view are fetched as you look and show when they arrive;
   nothing is fetched ahead. Elevation comes from AWS Terrain Tiles;
   `ttymap.opt.render.terrain = false` draws flat ground and fetches none
-  ([configuration.md](configuration.md#terrain)).
+  ([Terrain](configuration.md#terrain)).
 - The sky's gradient needs 24-bit colors; without them each time of day
   is one color. If your terminal draws the skyline's block elements with
   gaps, set `ttymap.opt.render.blocks = false`
-  ([configuration.md](configuration.md#sky)).
+  ([Sky](configuration.md#sky)).
 - In cities the elevation data counts buildings as ground. ttymap lowers
   the ground under towers, but only on the near tiles, so where they
   meet coarser ones the ground can step by about 10 m.
@@ -65,9 +67,9 @@ Colors come from the style and your `ttymap.opt.colors`
   ranges, and the dots would hide the slopes.
 - The 3D view draws at any terminal size.
 - `ttymap snap --3d HEADING,PITCH` writes a still of the 3D view, and
-  `--time` fixes the sky ([usage.md](usage.md#headless-snapshot)).
+  `--time` fixes the sky ([Headless snapshot](scripting.md#headless-snapshot)).
 
-How it is drawn: [3d-renderer.md](3d-renderer.md).
+How it is drawn: [3D renderer](3d-renderer.md).
 
 ## Terrain data and attribution
 

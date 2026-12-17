@@ -24,14 +24,14 @@ the roadmap — even if you don't plan to implement it yourself.
 - **Write a plugin** — fastest way to extend ttymap without touching
   Rust. Drop a `*.lua` into `~/.config/ttymap/lua/plugin/` to test
   without rebuilding. See
-  [docs/plugin-api.md](docs/plugin-api.md). Reference
+  [Writing plugins](docs/plugin-api.md). Reference
   plugins:
   - Simplest fetch+render: `plugins/lua/plugin/quake.lua`
   - Full panel + selection + modal: `plugins/lua/plugin/wiki/`
   - Debounced palette picker: `runtime/lua/plugin/search.lua`
 - **Add a feature to core** — open an issue first to sanity-check it
   isn't plugin material. Core stays lean (see the Roadmap section
-  in [README.md](README.md#roadmap)).
+  in [Roadmap](README.md#roadmap)).
 - **Fix a bug** — PRs welcome. Small fixes don't need a prior issue.
 
 ## Dev workflow

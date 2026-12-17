@@ -1,7 +1,7 @@
 # 3D renderer
 
 How the 3D view is drawn, and the reasons the code can't show. What it
-looks like to a user: [3d-view.md](3d-view.md).
+looks like to a user: [3D view](3d-view.md).
 
 ## Shape
 
