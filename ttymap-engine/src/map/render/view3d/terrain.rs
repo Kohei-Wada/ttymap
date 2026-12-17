@@ -441,7 +441,7 @@ fn cells(cam: &Camera, place: Placement, g: &Grid, pivot: f32, bend: Bend) -> [u
     }
     let len = |a: usize, b: usize| {
         let (pa, pb) = (p[a][0], p[b][0]);
-        (pa.0 - pb.0).hypot(pa.1 - pb.1)
+        ((pa.0 - pb.0).powi(2) + (pa.1 - pb.1).powi(2)).sqrt()
     };
     let relief = p
         .iter()
@@ -598,7 +598,7 @@ pub(super) fn grid_stops(a: [f32; 2], b: [f32; 2], out: &mut Vec<f32>) {
 
 /// How many pieces [`pieces`] cuts the segment from `a` to `b` into.
 pub(super) fn steps(a: [f32; 2], b: [f32; 2]) -> usize {
-    ((b[0] - a[0]).hypot(b[1] - a[1]) * N as f32)
+    (((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt() * N as f32)
         .ceil()
         .clamp(1.0, 64.0) as usize
 }
