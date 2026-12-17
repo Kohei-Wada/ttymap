@@ -105,7 +105,7 @@ impl MapHandle {
     /// carrying any per-frame overlays the caller collected (e.g.
     /// Lua-pushed polylines drained from `overlay_sink`). The
     /// viewport is computed by the App — the engine holds no camera
-    /// state of its own. `objects` changes the objects kept between draws.
+    /// state of its own.
     /// `time` is the unix seconds the frame is drawn for.
     pub fn request_draw(
         &self,
@@ -114,10 +114,14 @@ impl MapHandle {
         mode: render::pipeline::DrawMode,
         viewport: Viewport,
         overlays: render::overlay::Overlays,
-        objects: Vec<render::objects::ObjectOp>,
     ) {
         self.render_client
-            .request_draw(id, time, mode, viewport, overlays, objects);
+            .request_draw(id, time, mode, viewport, overlays);
+    }
+
+    /// Change the objects kept between draws; the next draw shows it.
+    pub fn apply_object(&self, op: render::objects::ObjectOp) {
+        self.render_client.apply_object(op);
     }
 }
 
