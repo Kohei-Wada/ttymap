@@ -292,14 +292,7 @@ ttymap.register_keybind = function(spec)
     end }
 end
 commands = {}
-ttymap.register_palette_command = function(spec)
-    commands[spec.label] = spec.invoke
-    local key = spec.key and ttymap.register_keybind(spec)
-    return { remove = function()
-        commands[spec.label] = nil
-        if key then key.remove() end
-    end }
-end
+ttymap.register_palette_command = function(spec) commands[spec.label] = spec.invoke end
 ttymap.palette = { open = function(spec) palette = spec end }
 -- Open `:` Fly and press Enter on the row labelled `name`.
 function choose(name)
@@ -932,7 +925,7 @@ fn a_wrong_option_name_is_an_error_that_lists_the_options() {
     run_unstarted(
         r#"
         local ok, err = pcall(tps.setup, { defualt = "fighter" })
-        assert(not ok and err == "unknown option defualt; the options: aircraft, colors, default, dials, minimap", err)
+        assert(not ok and err == "unknown option defualt; the options: aircraft, colors, default, dials", err)
         "#,
     );
 }
@@ -1737,62 +1730,26 @@ fn the_first_frame_shows_the_speed_and_height_it_starts_at() {
     );
 }
 
-/// `ui` with the inset calls kept: `asked` by `inset`, `pasted` by `draw_inset`.
-const MINIMAP: &str = r#"
-function minimap_ui(w, h)
-    ui(w, h)
-    view.inset = function(_, spec) asked = spec end
-    view.draw_inset = function(_, col, row) pasted = { col, row }; return true end
-end
-function shown()
-    asked, pasted = nil, nil
-    look(0.1)
-    return asked ~= nil and pasted ~= nil
-end
-"#;
-
 #[test]
-fn the_minimap_is_off_until_m_shows_it_and_m_hides_it_again() {
-    run_ui(&format!(
-        r#"{MINIMAP}
-        minimap_ui(200, 56)
-        assert(bound.M == nil, "M is the map's while nothing flies")
+fn the_minimap_follows_the_aircraft_and_the_camera_once_it_lands() {
+    run_ui(
+        r#"
+        ui(200, 56)
+        view.inset = function(_, spec) asked = spec end
+        view.draw_inset = function() return true end
+        local keep, minimap_tick = ttymap.on_tick, nil
+        ttymap.on_tick = function(fn) minimap_tick = fn end
+        require "plugin.minimap"
+        ttymap.on_tick = keep
         choose("Airliner")
-        assert(not shown(), "off when a flight starts")
-        press("M")
-        assert(shown())
-        assert(asked.zoom == 9 and asked.cols == 31 and asked.rows == 13)
-        assert(asked.lon == tps.current().lon and asked.heading == tps.current().heading, "heading up")
-        assert(pasted[1] == 1 and pasted[2] == 56 - 2 - 15 + 1, pasted[2])
-        local top, north = 56 - 2 - 15, nil
-        for _, d in ipairs(drawn) do
-            if d.text == "N" and d.col <= 32 then north = d end
-        end
-        assert(north and (north.col == 0 or north.col == 32 or north.row == top or north.row == top + 14),
-            "N on the frame")
-        press("M")
-        assert(not shown())
-        commands["Flight: show or hide the minimap"]()
-        assert(shown(), "the palette shows it too")
+        for _ = 1, 10 do look(0.1) end
+        local f = tps.current()
+        minimap_tick(view)
+        assert(asked.lon == f.lon and asked.lat == f.lat and asked.heading == f.heading, "the aircraft")
         choose("Airliner")
-        assert(bound.M == nil and commands["Flight: show or hide the minimap"] == nil)
-        choose("Airliner")
-        assert(not shown(), "off again on the next flight")
-        "#
-    ));
-}
-
-#[test]
-fn the_minimap_option_shows_it_from_the_start() {
-    run_plugin_with(
-        "{ minimap = true }",
-        &format!(
-            r#"{UI}
-            {MINIMAP}
-            minimap_ui(200, 56)
-            choose("Airliner")
-            assert(shown())
-            "#
-        ),
+        assert(tps.current() == nil)
+        minimap_tick(view)
+        assert(asked.lon == cam.lon and asked.lat == cam.lat and asked.heading == cam.heading, "the camera")
+        "#,
     );
 }
