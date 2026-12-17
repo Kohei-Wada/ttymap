@@ -169,6 +169,14 @@ pub(super) fn key(
     })
 }
 
+/// The canvas row of dots the horizon lies on, `dip` degrees under the
+/// eye's level.
+pub(super) fn horizon(cam: &Camera, dip: f64) -> f32 {
+    let pitch = f64::from(cam.sin_p.atan2(cam.cos_p));
+    let down = (dip.to_radians() - pitch).clamp(-1.5, 1.5);
+    cam.cy + cam.f * down.tan() as f32
+}
+
 /// The sky of one frame: a color for each row of cells, and how it meets
 /// the ground.
 pub(super) struct Paint {
