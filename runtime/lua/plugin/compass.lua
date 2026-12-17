@@ -21,6 +21,8 @@ local ROW = 1      -- rows up from the bottom: the scale bar has the last row
 local MIN_ROWS = 20 -- info's 12 rows, the dial and its label, the scale bar
 
 ttymap.on_tick(function(frame)
+    -- For the flight's compass dial.
+    dial.compass_needle = M.needle
     if chrome.held("compass") then return end
     if not frame:show_ui() then return end
     if frame:area_height() < MIN_ROWS or frame:area_width() < W then return end

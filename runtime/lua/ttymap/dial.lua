@@ -80,7 +80,8 @@ function Dial:tick(deg, len, color)
 end
 
 --- A needle from the centre towards `deg`; `opts.length` is its share of
---- the full length, `opts.tail` the colour of a short tail behind it.
+--- the full length, `opts.tail` the colour of a short tail behind it,
+--- `opts.solo` to show it alone in the cells it passes.
 function Dial:needle(deg, color, opts)
     opts = opts or {}
     local a = math.rad(deg)
@@ -88,7 +89,7 @@ function Dial:needle(deg, color, opts)
     local len = (math.min(self.rx, self.ry) - 3) * (opts.length or 1)
     for i = 0, 40 do
         local t = i / 40 * len
-        self:dot(self.ox + sx * t, self.oy + sy * t, color)
+        self:dot(self.ox + sx * t, self.oy + sy * t, color, opts.solo)
     end
     if opts.tail then
         for i = 1, 12 do

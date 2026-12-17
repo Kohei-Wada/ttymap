@@ -38,7 +38,7 @@ local function gauge(v, lo, hi)
         if t * 3 < hi then d:tick(SWEEP0 + SWEEP * log_frac(t * 3, lo, hi), 1) end
         t = t * 10
     end
-    d:needle(SWEEP0 + SWEEP * log_frac(v, lo, hi), NEEDLE)
+    d:needle(SWEEP0 + SWEEP * log_frac(v, lo, hi), NEEDLE, { solo = true })
     return d
 end
 
@@ -110,13 +110,14 @@ function M.draw(st, frame, a, craft, flight, view, dt)
         speed = function() return gauge(kmh, 10, 10000) end,
         height = function() return gauge(math.max(1, high), 1, 10000) end,
         attitude = function() return attitude(flight.roll, flight.pitch) end,
-        compass = function() return dial.compass(flight.heading, NEEDLE) end,
+        compass = function() return dial.compass(flight.heading, dial.compass_needle or NEEDLE) end,
     }
     local top = ah - 2 - H
     for i, name in ipairs(names) do
         local col = aw - (#names - i + 1) * (W + 1) + 1
         dial.draw_at(frame, col, top, dials[name]():cells())
-        frame:text_at(col, top + H, dial.centre(st.shown[name]), "muted")
+        local read = name == "speed" or name == "height"
+        frame:text_at(col, top + H, dial.centre(st.shown[name]), read and "body" or "muted")
     end
     local place = frame.place and frame:place(flight.lon, flight.lat)
     if place then frame:text_anchored("bottom-right", ROW + H + 1, " " .. place .. " ", "muted") end

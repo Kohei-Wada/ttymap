@@ -1460,7 +1460,7 @@ end
 function labels()
     local out = {}
     for _, d in ipairs(drawn) do
-        if d.row == rows - 2 and d.color == "muted" then out[#out + 1] = d.text end
+        if d.row == rows - 2 then out[#out + 1] = d.text end
     end
     return out
 end
@@ -1481,6 +1481,11 @@ fn the_dials_take_the_place_of_the_line_the_info_and_the_compass() {
         assert(#l == 4, #l)
         assert(l[1]:find("^ +%d+ km/h +$") and l[2]:find("^ +%d+ m high +$"), l[1] .. "|" .. l[2])
         assert(l[3]:find("°") and l[4]:find("%u+ +%d+°"), l[3] .. "|" .. l[4])
+        local colors = {}
+        for _, d in ipairs(drawn) do
+            if d.row == 45 - 2 then colors[#colors + 1] = d.color end
+        end
+        assert(table.concat(colors, " ") == "body body muted muted", table.concat(colors, " "))
         assert(held.info and held.compass)
         assert(lines["bottom-left1"] == nil, "the camera's note is gone after a few seconds")
         for _, d in ipairs(drawn) do
@@ -1643,4 +1648,44 @@ fn the_attitude_dial_keeps_the_horizon_inside_and_the_aircraft_apart() {
         local c = math.floor(d.ox + 0.5) // 2 + 1 -- the dot at x 13, y 12
         assert(mid[c][2] == "accent" and mid[c][1] == utf8.char(0x2800 + 0x08), mid[c][1])
         "#);
+}
+
+#[test]
+fn a_needle_shows_alone_where_it_crosses_a_tick() {
+    run(r#"
+        local dial = require "ttymap.dial"
+        local plain, solo = dial.new(), dial.new()
+        -- Height at 70 m: the needle at -10 degrees beside the long tick of 100.
+        for _, d in ipairs({ plain, solo }) do d:tick(0, 3) end
+        plain:needle(-10, "red")
+        solo:needle(-10, "red", { solo = true })
+        local function bits(d)
+            local n = 0
+            for _, row in ipairs(d:cells()) do
+                for _, c in ipairs(row) do
+                    if c[2] == "red" then n = n + utf8.codepoint(c[1]) - 0x2800 end
+                end
+            end
+            return n
+        end
+        local needle = dial.new()
+        needle:needle(-10, "red")
+        assert(bits(solo) == bits(needle) and bits(plain) > bits(needle), bits(solo) .. " " .. bits(plain))
+        "#);
+}
+
+#[test]
+fn the_flight_compass_takes_the_compass_needle_color() {
+    run_ui(
+        r#"
+        require("ttymap.dial").compass_needle = "accent_alt"
+        ui(160, 45)
+        choose("Airliner")
+        look(0.1)
+        local found = false
+        for _, d in ipairs(drawn) do if d.color == "accent_alt" then found = true end end
+        require("ttymap.dial").compass_needle = nil
+        assert(found)
+        "#,
+    );
 }

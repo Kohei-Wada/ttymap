@@ -74,8 +74,10 @@ While a flight runs, round dials bottom right take the place of the info
 window, the compass and the line bottom left: speed and height over the
 ground on log scales, the attitude (the horizon behind two short
 wings) and the compass turned to where the aircraft flies. Where four do
-not fit, the attitude goes first; below three, the line comes back. The camera's distance and the drone's speed and look show bottom
-left for a few seconds when they change.
+not fit, the attitude goes first; below three, the line comes back.
+
+The camera's distance and the drone's speed and look show bottom left
+for a few seconds when they change.
 
 ## Drone
 
