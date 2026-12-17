@@ -44,6 +44,34 @@ impl LabelBuffer {
         }
     }
 
+    /// Whether nothing holds any of the box `x0..x1` by `y0..y1` (dots).
+    pub fn free(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
+        self.tree
+            .locate_in_envelope_intersecting(AABB::from_corners([x0, y0], [x1, y1]))
+            .next()
+            .is_none()
+    }
+
+    /// Take the box `x0..x1` by `y0..y1` (dots) if nothing holds it yet.
+    pub fn claim(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
+        let entry = LabelEntry {
+            min_x: x0,
+            min_y: y0,
+            max_x: x1,
+            max_y: y1,
+        };
+        if self
+            .tree
+            .locate_in_envelope_intersecting(entry.envelope())
+            .next()
+            .is_some()
+        {
+            return false;
+        }
+        self.tree.insert(entry);
+        true
+    }
+
     fn has_space(&self, text: &str, x: f64, y: f64, margin: Option<f64>) -> bool {
         let area = Self::calculate_area(text, x, y, margin.unwrap_or(self.default_margin));
         let envelope = area.envelope();
@@ -61,6 +89,138 @@ impl LabelBuffer {
             max_y: y + margin / 2.0,
         }
     }
+}
+
+/// How street names are placed (spike switch `TTYMAP_ROAD_NAMES`):
+/// `old` at the line's first point, `level` only where the street runs
+/// level under the whole name, `follow` through the cells the street
+/// crosses, one character after another, at any slope.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum RoadNames {
+    Old,
+    Level,
+    Follow,
+}
+
+pub fn road_names() -> RoadNames {
+    static MODE: std::sync::OnceLock<RoadNames> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("TTYMAP_ROAD_NAMES").as_deref() {
+        Ok("old") => RoadNames::Old,
+        Ok("level") => RoadNames::Level,
+        _ => RoadNames::Follow,
+    })
+}
+
+/// Pieces of a name on screen: column, row, text.
+pub type Pieces = Vec<(usize, usize, String)>;
+
+/// What `follow` writes as one piece: a word of narrow characters, or
+/// one wide character.
+fn units(text: &str) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut Vec<(String, usize)>| {
+        if !word.is_empty() {
+            out.push((std::mem::take(word), 0));
+        }
+    };
+    for ch in text.chars() {
+        match unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0) {
+            0 => {}
+            _ if ch.is_whitespace() => flush(&mut word, &mut out),
+            2 => {
+                flush(&mut word, &mut out);
+                out.push((ch.to_string(), 2));
+            }
+            _ => word.push(ch),
+        }
+    }
+    flush(&mut word, &mut out);
+    for u in &mut out {
+        u.1 = unicode_width::UnicodeWidthStr::width(u.0.as_str());
+    }
+    out
+}
+
+/// The pieces (column, row, text) that write `text` along the densified
+/// line `d` from its `i`th point: each word, or each wide character, in
+/// the first cell the line reaches past the piece before, so a level
+/// street reads as a line of text and a steep one as a stair. `None`
+/// where it runs off the `cols` by `rows` screen or wanders.
+pub fn follow(d: &[[f64; 4]], i: usize, text: &str, cols: usize, rows: usize) -> Option<Pieces> {
+    let mut out: Vec<(usize, usize, String)> = Vec::new();
+    let mut j = i;
+    let mut last: Option<(usize, usize, usize)> = None;
+    for (unit, w) in units(text) {
+        // A space between words on one row.
+        let gap = usize::from(w != 2 || last.is_some_and(|l| l.2 != 2));
+        let start = j;
+        loop {
+            let [x, y, ..] = *d.get(j)?;
+            if x < 0.0 || y < 0.0 {
+                return None;
+            }
+            let (col, row) = ((x / 2.0) as usize, (y / 4.0) as usize);
+            if col + w > cols || row >= rows {
+                return None;
+            }
+            let free = match last {
+                None => true,
+                Some((_, lr, _)) if row < lr => return None,
+                Some((lc, lr, lw)) => row > lr || col >= lc + lw + gap,
+            };
+            if free {
+                out.push((col, row, unit));
+                last = Some((col, row, w));
+                break;
+            }
+            j += 1;
+            if j - start > 8 * w.max(2) {
+                return None;
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The points of a screen polyline (dots; `[x, y, ..]` with anything
+/// after carried along) at most one dot apart.
+pub fn densify(line: &[[f64; 4]]) -> Vec<[f64; 4]> {
+    let mut out = Vec::new();
+    for pair in line.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let n = ((b[0] - a[0]).abs().max((b[1] - a[1]).abs()).ceil() as usize).clamp(1, 4096);
+        for k in 0..n {
+            let t = k as f64 / n as f64;
+            out.push(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t));
+        }
+    }
+    out.extend(line.last().copied());
+    out
+}
+
+/// Whether the densified line `d` runs along axis `ax` (0 across, 1 down)
+/// for `half` dots both ways from its `i`th point, straying at most
+/// `stray` dots off it the other way.
+pub fn runs_along(d: &[[f64; 4]], i: usize, ax: usize, half: f64, stray: f64) -> bool {
+    let other = 1 - ax;
+    let limit = (half * 1.8) as usize + 2;
+    let side = |step: isize| {
+        let mut j = i as isize;
+        loop {
+            if (d[j as usize][ax] - d[i][ax]).abs() >= half {
+                return true;
+            }
+            j += step;
+            if j < 0 || j as usize >= d.len() || j.abs_diff(i as isize) > limit {
+                return false;
+            }
+            if (d[j as usize][other] - d[i][other]).abs() > stray {
+                return false;
+            }
+        }
+    };
+    side(-1) && side(1)
 }
 
 impl Default for LabelBuffer {

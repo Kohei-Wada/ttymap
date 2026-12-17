@@ -78,6 +78,8 @@ impl Way {
 pub(super) struct Line {
     pub(super) way: Way,
     pub(super) major: bool,
+    /// Metres from curb to curb, by class: the tiles carry no width.
+    pub(super) width: f32,
 }
 
 /// What a line of the `transportation` or `waterway` layer is drawn as,
@@ -102,7 +104,26 @@ pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
     let major = layer == "transportation"
         && matches!(class, "motorway" | "trunk" | "primary")
         && number(f, "ramp") != Some(1.0);
-    Some(Line { way, major })
+    let width = match class {
+        _ if layer != "transportation" => 0.0,
+        _ if number(f, "ramp") == Some(1.0) => 7.0,
+        "motorway" => 22.0,
+        "trunk" => 20.0,
+        "primary" => 16.0,
+        "secondary" => 12.0,
+        "tertiary" => 9.0,
+        "minor" => 6.0,
+        "service" | "track" => 4.0,
+        "path" => 2.0,
+        _ => 0.0,
+    };
+    // A road mapped as one line a direction is half as wide.
+    let width = if number(f, "oneway").is_some_and(|o| o != 0.0) {
+        width / 2.0
+    } else {
+        width
+    };
+    Some(Line { way, major, width })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -139,6 +160,8 @@ pub(super) struct Scene {
     pub(super) ways: Vec<Shape<Line>>,
     pub(super) buildings: Vec<Building>,
     pub(super) labels: Vec<Label>,
+    /// Street names and the lines they name.
+    pub(super) roads: Vec<(Label, Vec<Vec<[f32; 2]>>)>,
     /// The buildings as solid blocks, for a plugin's questions.
     pub(super) blocks: Arc<Blocks>,
 }
@@ -216,6 +239,7 @@ impl Scene {
             ways: Vec::new(),
             buildings: Vec::new(),
             labels: Vec::new(),
+            roads: Vec::new(),
             blocks: Arc::default(),
         };
         let mut building_extent = 4096;
@@ -262,6 +286,7 @@ impl Scene {
                     "place" | "water_name" | "aerodrome_label" | "poi" => {
                         s.add_label(f, renderer, scale)
                     }
+                    "transportation_name" if !polygon => s.add_road_name(f, renderer, scale),
                     _ => {}
                 }
             }
@@ -301,6 +326,30 @@ impl Scene {
                 min_zoom: rule.min_zoom.unwrap_or(0.0),
             });
         }
+    }
+
+    fn add_road_name(&mut self, f: &Feature, renderer: &Renderer, scale: f32) {
+        let Some(rule) = renderer
+            .styler()
+            .get_style_for(&f.layer_name, &f.properties)
+            .filter(|r| r.style_type == StyleType::Symbol)
+        else {
+            return;
+        };
+        let Some(text) = extract_label(&f.properties, renderer.language()) else {
+            return;
+        };
+        self.roads.push((
+            Label {
+                text,
+                p: [0.0, 0.0],
+                color: mix(rule.color, renderer.styler().palette().fg, 0.5),
+                kind: extract_kind(&f.layer_name, &f.properties),
+                sort: (rule.label_priority, extract_sort(&f.properties)),
+                min_zoom: rule.min_zoom.unwrap_or(0.0),
+            },
+            scaled(f, scale),
+        ));
     }
 
     fn add_building(&mut self, f: &Feature, extent: i32) {

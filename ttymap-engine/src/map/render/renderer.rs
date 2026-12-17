@@ -17,7 +17,7 @@ use log::{debug, trace};
 use super::canvas::{Canvas, clip_bounds};
 use super::frame::{FrameLabel, MapFrame};
 use super::geom::sutherland_hodgman_into;
-use super::label::LabelBuffer;
+use super::label::{LabelBuffer, RoadNames, densify, follow, road_names, runs_along};
 use super::overlay::{UserPolyline, project_polyline_continuous, split_antimeridian};
 use super::picture::Picture;
 use super::polygon::classify_polygon_groups;
@@ -27,6 +27,7 @@ use crate::geo::{LonLat, ScreenTurn};
 use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
 use crate::map::tile::decode::Feature;
 use crate::map::tile::property::{extract_kind, extract_label, extract_sort};
+use unicode_width::UnicodeWidthStr;
 
 /// Pre-collected tile data ready for rendering, borrowing the features
 /// from the tiles they belong to.
@@ -103,6 +104,8 @@ impl Deadline {
 pub struct Renderer {
     picture: Picture,
     labels: LabelBuffer,
+    /// Street names written this frame, and where they start.
+    named: Vec<(String, usize, usize)>,
     canvas: Canvas,
     styler: Arc<Styler>,
     language: String,
@@ -139,6 +142,7 @@ impl Renderer {
         Renderer {
             picture: Picture::default(),
             labels: LabelBuffer::new(),
+            named: Vec::new(),
             canvas: Canvas::new(width, height),
             styler,
             language,
@@ -336,13 +340,137 @@ impl Renderer {
     ) -> Vec<FrameLabel> {
         symbols.sort_by_key(|s| s.sort);
         let mut labels = Vec::new();
+        self.named.clear();
         for resolved in &symbols {
             if deadline.passed() {
                 break;
             }
-            labels.extend(self.collect_symbol(resolved, turn));
+            if resolved.feature.layer_name.as_ref() == "transportation_name"
+                && road_names() != RoadNames::Old
+            {
+                self.collect_road_name(resolved, turn, &mut labels);
+            } else {
+                labels.extend(self.collect_symbol(resolved, turn));
+            }
         }
         labels
+    }
+
+    /// A street's name written over it, again every so often along it:
+    /// along its cells at any slope, or with `RoadNames::Level` only
+    /// where it runs level under the whole name.
+    fn collect_road_name(
+        &mut self,
+        resolved: &ResolvedSymbol,
+        turn: Option<&ScreenTurn>,
+        out: &mut Vec<FrameLabel>,
+    ) {
+        let (feature, vis) = (resolved.feature, resolved.vis);
+        let scale = resolved.extent / vis.size;
+        let Some(label) = extract_label(&feature.properties, &self.language) else {
+            return;
+        };
+        let cells = label.width();
+        if cells == 0 {
+            return;
+        }
+        let (cols, rows) = (self.width / 2, self.height / 4);
+        let level = road_names() == RoadNames::Level;
+        for ring in feature.points.iter() {
+            let mut pts: Vec<[f64; 4]> = ring
+                .iter()
+                .map(|pt| {
+                    let sx = vis.pos_x + pt.x as f64 / scale;
+                    let sy = vis.pos_y + pt.y as f64 / scale;
+                    let (sx, sy) = ScreenTurn::apply_or_keep(turn, sx, sy);
+                    [sx, sy, pt.x as f64, pt.y as f64]
+                })
+                .collect();
+            let (Some(first), Some(last)) = (pts.first(), pts.last()) else {
+                continue;
+            };
+            let (dx, dy) = (last[0] - first[0], last[1] - first[1]);
+            // Read left to right, or down a steep street.
+            if (dx.abs() >= dy.abs() && dx < 0.0) || (dx.abs() < dy.abs() && dy < 0.0) {
+                pts.reverse();
+            }
+            let d = densify(&pts);
+            let mut i = 0;
+            while i < d.len() {
+                let placed = if level {
+                    let [x, y, ..] = d[i];
+                    let half = cells as f64;
+                    let left = (x - half).round();
+                    (left >= 0.0 && runs_along(&d, i, 0, half + 1.0, 3.0))
+                        .then(|| vec![((left / 2.0) as usize, (y / 4.0) as usize, label.clone())])
+                } else {
+                    follow(&d, i, &label, cols, rows)
+                };
+                // The other carriageway's name, or the same street's
+                // just written.
+                let near_same = |p: &Vec<(usize, usize, String)>,
+                                 named: &[(String, usize, usize)]| {
+                    let (c, r) = (p[0].0, p[0].1);
+                    named
+                        .iter()
+                        .any(|(t, nc, nr)| *t == label && nc.abs_diff(c) < 30 && nr.abs_diff(r) < 8)
+                };
+                let Some(placed) = placed.filter(|p| {
+                    p.iter().all(|(c, r, t)| c + t.width() <= cols && *r < rows)
+                        && !near_same(p, &self.named)
+                        && self.claim_cells(p)
+                }) else {
+                    i += 2;
+                    continue;
+                };
+                self.named.push((label.clone(), placed[0].0, placed[0].1));
+                for (c, r, t) in &placed {
+                    self.picture.text(t, c * 2, r * 4, resolved.color);
+                }
+                let [.., tx, ty] = d[i];
+                let ll = crate::geo::normalize(crate::geo::tile2ll(
+                    f64::from(vis.x) + tx / resolved.extent,
+                    f64::from(vis.y) + ty / resolved.extent,
+                    vis.z,
+                ));
+                // Each piece as written, so a stair's words are found where they stand.
+                for (c, r, t) in placed {
+                    out.push(FrameLabel {
+                        text: t,
+                        col: c as u16,
+                        row: r as u16,
+                        ll,
+                        kind: extract_kind(&feature.layer_name, &feature.properties),
+                        color: resolved.color,
+                    });
+                }
+                // Again farther along a long street.
+                i += (cells * 8).max(120);
+            }
+        }
+    }
+
+    /// Take every cell of `placed`, with a cell's gap around each, if
+    /// no label holds any of them yet.
+    fn claim_cells(&mut self, placed: &[(usize, usize, String)]) -> bool {
+        let boxes: Vec<_> = placed
+            .iter()
+            .map(|(c, r, t)| {
+                let w = t.width() as f64;
+                let (x, y) = (*c as f64 * 2.0, *r as f64 * 4.0);
+                (x - 2.0, y - 2.0, x + 2.0 * w + 2.0, y + 5.0)
+            })
+            .collect();
+        if boxes
+            .iter()
+            .any(|&(a, b, c, d)| !self.labels.free(a, b, c, d))
+        {
+            return false;
+        }
+        for (a, b, c, d) in boxes {
+            self.labels.claim(a, b, c, d);
+        }
+        true
     }
 
     /// Third pass: user overlays from Lua plugins. Painted on the same

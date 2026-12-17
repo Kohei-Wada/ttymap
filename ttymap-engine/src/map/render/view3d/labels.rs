@@ -6,15 +6,18 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::camera::{Anchor, Camera, Placement};
+use super::camera::{Anchor, Camera, Placement, clip};
 use super::scene::{Label, Scene};
 use crate::geo;
 use crate::map::render::frame::{FrameLabel, MapCell};
+use crate::map::render::label::{Pieces, RoadNames, densify, follow};
 
 /// Labels farther than this, in camera distances, crowd the horizon.
 const LABEL_FAR: f32 = 1.6;
+/// Street names farther than this, in camera distances, are left out.
+const ROAD_NAME_FAR: f32 = 1.0;
 /// Cells and rows a label keeps clear of a model. One a model kept off
 /// comes back once it has been clear by HELD_GAP for HOLD, so that a
 /// rocking wing does not make it blink.
@@ -69,6 +72,8 @@ pub(super) struct Projected<'a> {
     /// Screen position in dots.
     x: f32,
     y: f32,
+    /// A street name's words along its street: column, row, text.
+    pieces: Option<Pieces>,
 }
 
 /// Labels on screen, in the order they claim their place.
@@ -99,7 +104,18 @@ pub(super) fn project<'a>(
                     ],
                     x: sx,
                     y: sy,
+                    pieces: None,
                 });
+            }
+        }
+    }
+    for (si, (scene, place)) in scenes.iter().enumerate() {
+        for (label, rings) in &scene.roads {
+            if zoom < label.min_zoom || crate::map::render::label::road_names() == RoadNames::Old {
+                continue;
+            }
+            if let Some(p) = road_name(cam, *place, si, label, rings, lift) {
+                out.push(p);
             }
         }
     }
@@ -111,6 +127,82 @@ pub(super) fn project<'a>(
             .then(a.label.text.cmp(&b.label.text))
     });
     out
+}
+
+/// Where a street's name goes: on screen where its line runs level for
+/// the name's width, as near the camera as there is such a stretch.
+fn road_name<'a>(
+    cam: &Camera,
+    place: Placement,
+    si: usize,
+    label: &'a Label,
+    rings: &[Vec<[f32; 2]>],
+    lift: &dyn Fn(usize, [f32; 2]) -> f32,
+) -> Option<Projected<'a>> {
+    let far = cam.dist * cam.seen(ROAD_NAME_FAR);
+    let mut best: Option<(f64, [f64; 4], Pieces)> = None;
+    for ring in rings {
+        let mut pts: Vec<[f64; 4]> = Vec::new();
+        for pair in ring.windows(2) {
+            let ends = [pair[0], pair[1]].map(|p| {
+                let [x, y] = place.ground(cam, p);
+                [x, y, lift(si, p)]
+            });
+            if cam
+                .depth(ends[0][1], ends[0][2])
+                .min(cam.depth(ends[1][1], ends[1][2]))
+                > far
+            {
+                if pts.len() > 1 {
+                    break;
+                }
+                pts.clear();
+                continue;
+            }
+            let Some((a, b)) = clip(cam, ends[0], ends[1]) else {
+                continue;
+            };
+            let g = |p: [f32; 2]| [p[0] as f64, p[1] as f64];
+            let (ga, gb) = (g(pair[0]), g(pair[1]));
+            if pts.is_empty() {
+                pts.push([a.0 as f64, a.1 as f64, ga[0], ga[1]]);
+            }
+            pts.push([b.0 as f64, b.1 as f64, gb[0], gb[1]]);
+        }
+        if pts.len() < 2 {
+            continue;
+        }
+        let (dx, dy) = (
+            pts[pts.len() - 1][0] - pts[0][0],
+            pts[pts.len() - 1][1] - pts[0][1],
+        );
+        if (dx.abs() >= dy.abs() && dx < 0.0) || (dx.abs() < dy.abs() && dy < 0.0) {
+            pts.reverse();
+        }
+        let d = densify(&pts);
+        let (cols, rows) = (cam.w as usize / 2, cam.h as usize / 4);
+        for i in (0..d.len()).step_by(3) {
+            let [x, y, ..] = d[i];
+            if !cam.on_screen(x as f32, y as f32) || best.as_ref().is_some_and(|b| b.0 >= y) {
+                continue;
+            }
+            if let Some(p) = follow(&d, i, &label.text, cols, rows) {
+                best = Some((y, d[i], p));
+            }
+        }
+    }
+    let (_, [x, y, px, py], pieces) = best?;
+    Some(Projected {
+        label,
+        depth: -(y as f32),
+        ground: [
+            place.east + px as f32 * place.scale,
+            place.north - py as f32 * place.scale,
+        ],
+        x: x as f32,
+        y: y as f32,
+        pieces: Some(pieces),
+    })
 }
 
 /// Write labels into the cells, skipping any that would overlap an
@@ -140,6 +232,66 @@ pub(super) fn place(
     let mut taken: Vec<(usize, usize, usize)> = Vec::new();
     for l in labels {
         let text = l.label.text.as_str();
+        if let Some(pieces) = &l.pieces {
+            if seen.contains(text) {
+                continue;
+            }
+            let clash = pieces.iter().any(|(col, row, t)| {
+                let width = t.width();
+                let (a, b) = (col.saturating_sub(1), col + width + 1);
+                taken
+                    .iter()
+                    .any(|&(r, x0, x1)| r == *row && a < x1 && x0 < b)
+                    || models.near(*row, *col, col + width, MODEL_GAP)
+            });
+            // A street behind a building keeps its name off the face.
+            let hidden = pieces.iter().any(|(col, row, t)| {
+                let i = row * cols + col;
+                (i..(i + t.width()).min(cells.len())).any(|i| cells[i].bg == face)
+            });
+            if clash || hidden {
+                continue;
+            }
+            for (col, row, t) in pieces {
+                taken.push((*row, *col, col + t.width()));
+                let mut i = row * cols + col;
+                for ch in t.chars() {
+                    let w = ch.width().unwrap_or(0);
+                    if w == 0 || i + w > cells.len() {
+                        continue;
+                    }
+                    let bg = if cells[i].bg == face { face } else { bg };
+                    cells[i] = MapCell {
+                        ch,
+                        fg: l.label.color,
+                        bg,
+                    };
+                    if w == 2 {
+                        cells[i + 1] = MapCell {
+                            ch: ' ',
+                            fg: Color::NONE,
+                            bg,
+                        };
+                    }
+                    i += w;
+                }
+            }
+            seen.insert(text);
+            let (x, y) = at.tile(l.ground[0], l.ground[1]);
+            let grid = f64::from(geo::tile_grid_size(at.z));
+            let ll = geo::normalize(geo::tile2ll(x.rem_euclid(grid), y, at.z));
+            for (col, row, t) in pieces {
+                placed.push(FrameLabel {
+                    text: t.clone(),
+                    col: *col as u16,
+                    row: *row as u16,
+                    ll,
+                    kind: l.label.kind.clone(),
+                    color: l.label.color,
+                });
+            }
+            continue;
+        }
         let width: usize = text.chars().map(|c| c.width().unwrap_or(0)).sum();
         let row = (l.y / 4.0) as usize;
         let Some(col) = ((l.x / 2.0) as usize).checked_sub(width / 2) else {
@@ -233,6 +385,7 @@ mod tests {
             ground: [0.0, 0.0],
             x: col as f32 * 2.0 + 1.0,
             y: row as f32 * 4.0 + 2.0,
+            pieces: None,
         }
     }
 
