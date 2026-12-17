@@ -21,6 +21,7 @@ non-window plugins happens here.**
 | `labels` | [the names on the map](#names-on-the-map) |
 | `elevation`, `eye` | [the ground and the eye](#the-ground-and-the-eye) |
 | `roof`, `wall` | [buildings](#buildings) |
+| `place` | [the place's name](#the-places-name) |
 | `meters_per_cell` | the metres of ground one cell spans at the frame's center |
 | `credits` | credit for data the frame draws besides the map tiles, today the 3D terrain's elevation, or nil; the bundled `attribution` plugin appends it |
 | `anchored_width(anchor, rows_in)` | the width of the widest text drawn so far this frame on that row in from that corner, so other text there can yield to it |
@@ -199,3 +200,32 @@ nil where none are loaded at its start.
 Like the rest of `frame` they read the frame on screen, synchronously,
 so they lag the latest camera by the frames in flight; they cost
 nothing until called.
+
+## The place's name
+
+```lua
+local name = frame:place(lon, lat)  -- "Nishi-Shinjuku, Shinjuku", or nil
+local here = frame:place()          -- at the frame's center
+```
+
+The name of the place at a point, from the map tiles already loaded
+around the frame's center, flat or 3D, in `ttymap.opt.render.language`.
+It never asks a server. Points far from the center have only coarse
+tiles to go on, or none.
+
+Over wide water it is the water's name, such as `"Tokyo Bay"`. On land
+it is the nearest neighbourhood, quarter or hamlet, and the town or
+city it lies in. A numbered part of a quarter goes by the quarter's
+name.
+
+Each kind of name reaches so far, from 1 km for a neighbourhood to
+20 km for a city: a town 30 km away is never given, and nil where no
+name reaches. Of names alike in distance, one with a town border in
+between comes last. Still, the nearest name is a guess, and at a
+border it may name the neighbour.
+
+So that the name holds still in flight, a name is kept until another
+is clearly nearer, and a new answer is given once it has held for
+0.6 s. Each line of code that calls `place` keeps this memory for each
+point it follows: a point within 2 km of the one it asked about last.
+A call costs about 10 to 60 µs.

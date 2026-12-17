@@ -26,6 +26,7 @@ use crate::map::Viewport;
 use crate::map::render::frame::MapFrame;
 use crate::map::render::objects::ObjectOp;
 use crate::map::render::overlay::Overlays;
+use crate::map::render::places::SentPlaces;
 use crate::map::render::view3d::SentBlocks;
 use crate::theme::ThemeId;
 
@@ -92,7 +93,8 @@ pub enum EngineEvent {
     Ready { attribution: Option<String> },
     /// A completed frame, postcard-encoded: about 115 KB flat at 240×80;
     /// a 3D frame also carries its terrain grids, 2.4–4.7× a flat one,
-    /// and a near tile's buildings the first time (about 300 KB in Shinjuku).
+    /// and a near tile's buildings the first time (about 300 KB in Shinjuku);
+    /// any frame the names of a tile about its center the first time.
     /// With the id of the latest `Draw` the engine had drawn.
     FrameReady(MapFrame, u64),
     /// Protocol or runtime error from the child. Best-effort; the
@@ -264,10 +266,12 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
     let frame_tx = event_tx.clone();
     // A tile's buildings cross once; the parent keeps them (`KeptBlocks`).
     let mut sent = SentBlocks::default();
+    let mut sent_places = SentPlaces::default();
     let frame_sink = move |mut frame: MapFrame, draw| {
         if let Some(relief) = &mut frame.relief {
             Arc::make_mut(relief).strip_sent(&mut sent);
         }
+        sent_places.strip(&mut frame.places);
         frame_tx
             .send(Outbound::Event(EngineEvent::FrameReady(frame, draw)))
             .is_ok()

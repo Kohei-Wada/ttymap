@@ -120,7 +120,7 @@ function M.draw(st, frame, a, craft, flight, view, dt)
         frame:text_at(col, top + H, dial.centre(st.shown[name]), read and "body" or "muted")
     end
     local place = frame.place and frame:place(flight.lon, flight.lat)
-    if place then frame:text_anchored("bottom-right", ROW + H + 1, " " .. place .. " ", "muted") end
+    if place then frame:text_anchored("bottom-right", ROW + H + 1, " " .. place .. " ", "body") end
     local left = join(kept, note)
     local fits = aw - #names * (W + 1)
     if utf8.len(left) > fits then left = left:sub(1, utf8.offset(left, fits + 1) - 1) end
