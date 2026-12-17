@@ -45,7 +45,11 @@ fn build_tile_data<'a>(
             }
         })
         .collect();
-    vec![TileData { vis, layers }]
+    vec![TileData {
+        vis,
+        layers,
+        roads: None,
+    }]
 }
 
 fn bench_render_frame(c: &mut Criterion) {

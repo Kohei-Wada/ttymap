@@ -1800,6 +1800,7 @@ fn frame_labels_say_what_each_name_is_and_its_color() {
     .exec()
     .expect("tick");
     let label = |text: &str, kind: &str, color| FrameLabel {
+        street: None,
         text: text.into(),
         col: 0,
         row: 0,

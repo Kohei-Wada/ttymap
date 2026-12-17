@@ -753,6 +753,7 @@ mod tests {
         let mut buf = crate::test_support::Canvas::new(Rect::new(0, 0, 23, 8));
         let mut frame = MapFrame::new(Vec::new(), 20, 6);
         frame.labels = vec![FrameLabel {
+            street: None,
             text: "新宿".into(),
             col: 4,
             row: 1,
