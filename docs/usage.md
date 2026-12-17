@@ -50,7 +50,7 @@ Keys of the [bundled plugins](plugins.md), rebound by their id the same way:
 | `M` | `minimap` | Show or hide the 3D view's [minimap](3d-view.md#minimap) |
 | `c` | `center` | Crosshair at the map center |
 | `i` | `wiki` | Wikipedia articles nearby (⬇) |
-| `f` | `tps` | Fly over the 3D map (⬇): the map keys fly it, `<` `>` `(` `)` and a mouse drag look around, the wheel moves the camera; [Flight](flight.md) |
+| `f` | `tps` | Fly over the 3D map (⬇): the map keys fly it, `<` `>` `(` `)` and a mouse drag look around, `v` looks behind again, the wheel moves the camera; [Flight](flight.md) |
 | | `sky` | *Sky* in the `:` palette: hold the 3D view's [sky](configuration.md#sky) at a time of day, or turn it off |
 
 ## Headless snapshot

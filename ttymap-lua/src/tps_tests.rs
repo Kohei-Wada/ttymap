@@ -795,6 +795,75 @@ fn without_releases_each_look_press_is_a_step_eased_in() {
 }
 
 #[test]
+fn with_look_back_off_the_look_stays_where_it_was_left() {
+    run_plugin_with(
+        "{ look_back = false }",
+        &format!(
+            "{LOOK}\n{}",
+            r#"
+        press("f"); ticks(5)
+        for _ = 1, 6 do press("<") end
+        press("("); press("(")
+        ticks(10)
+        near(off(), -30, 1e-6)
+        local pitch = cam.pitch
+        ticks(30)
+        near(off(), -30, 1e-6)
+        near(cam.pitch, pitch, 1e-6)
+        "#
+        ),
+    );
+}
+
+#[test]
+fn the_palette_turns_look_back_off_and_on() {
+    run_look(
+        r#"
+        local said
+        ttymap.notify = function(msg) said = msg end
+        press("f"); ticks(5)
+        commands["Flight: look back"]()
+        assert(said == "Flight: look back off", said)
+        for _ = 1, 6 do press(">") end
+        ticks(30)
+        near(off(), 30, 1e-6)
+        commands["Flight: look back"]()
+        assert(said == "Flight: look back on", said)
+        ticks(40)
+        assert(math.abs(off()) < 1, "back behind: " .. off())
+        "#,
+    );
+}
+
+#[test]
+fn v_swings_the_look_behind_the_plane_at_once_on_or_off() {
+    run_look(
+        r#"
+        press("f"); ticks(5)
+        for _ = 1, 6 do press(">") end
+        ticks(10)
+        near(off(), 30, 1e-6)
+        assert(bound.v.id == "tps_look_back")
+        press("v")
+        ticks(15)
+        assert(math.abs(off()) < 3, "back before the hold ends: " .. off())
+        ticks(40)
+        commands["Flight: look back"]()
+        for _ = 1, 6 do press("<") end
+        ticks(10)
+        near(off(), -30, 1e-6)
+        press("v")
+        ticks(30)
+        assert(math.abs(off()) < 1 and math.abs(cam.pitch - 75) < 1, "back behind: " .. off())
+        local behind = off()
+        for _ = 1, 6 do press("<") end
+        ticks(40)
+        near(off(), behind - 30, 1e-6)
+        "#,
+    );
+}
+
+#[test]
 fn the_plane_turns_and_the_view_looks_with_their_keys_held_together() {
     run_look(
         r#"
@@ -925,7 +994,7 @@ fn a_wrong_option_name_is_an_error_that_lists_the_options() {
     run_unstarted(
         r#"
         local ok, err = pcall(tps.setup, { defualt = "fighter" })
-        assert(not ok and err == "unknown option defualt; the options: aircraft, colors, default, dials", err)
+        assert(not ok and err == "unknown option defualt; the options: aircraft, colors, default, dials, look_back", err)
         "#,
     );
 }
