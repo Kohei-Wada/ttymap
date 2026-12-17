@@ -398,11 +398,7 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
 /// what to tell the user about it, one line each: bad colors, a bad
 /// sky and a removed tile source.
 pub(crate) fn read_problems(lua: &Lua, render: &mut RenderConfig) -> Vec<String> {
-    let colorterm = std::env::var("COLORTERM").ok();
-    let auto = draws_truecolor(
-        colorterm.as_deref(),
-        std::env::var_os("WT_SESSION").is_some(),
-    );
+    let auto = env_truecolor();
     let (colors, mut problems) = read_colors(lua, auto);
     render.colors = colors;
     render.truecolor = read_truecolor(lua, auto).0;
@@ -522,6 +518,19 @@ pub(crate) fn read_colors(lua: &Lua, auto: bool) -> (ColorOverrides, Vec<String>
     }
     problems.sort();
     (colors, problems)
+}
+
+/// Whether the terminal draws 24-bit colors, as [`read_problems`] finds.
+pub(crate) fn truecolor(lua: &Lua) -> bool {
+    read_truecolor(lua, env_truecolor()).0
+}
+
+fn env_truecolor() -> bool {
+    let colorterm = std::env::var("COLORTERM").ok();
+    draws_truecolor(
+        colorterm.as_deref(),
+        std::env::var_os("WT_SESSION").is_some(),
+    )
 }
 
 /// Whether the terminal draws 24-bit colors: `ttymap.opt.render.truecolor`,

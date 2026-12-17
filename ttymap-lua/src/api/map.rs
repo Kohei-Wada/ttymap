@@ -29,9 +29,9 @@
 //! converted here.
 //!
 //! Color args: `point` / `label` / `polyline` / `text_anchored`
-//! accept either a theme-aware keyword (`"body"` | `"accent"` |
-//! `"accent_alt"` | `"muted"` | `"road"`, or any `ttymap.opt.colors` name)
-//! or a direct xterm-256 integer index (0..=255).
+//! accept a theme-aware keyword (`"body"` | `"accent"` |
+//! `"accent_alt"` | `"muted"` | `"road"`, or any `ttymap.opt.colors` name),
+//! a direct xterm-256 integer index (0..=255) or `"#rrggbb"`.
 
 use super::ns::Methods;
 use std::cell::{Cell, RefCell};
@@ -558,7 +558,7 @@ impl HostMap {
         // — a wireframe the 3D view draws in every frame until
         // `handle:remove()`; `handle:set{...}` moves it.
         methods.add_method("add_model", |lua, this, t: Table| {
-            let model = new_model(&t)?;
+            let model = new_model(lua, &t)?;
             let id = this.objects.borrow_mut().add(
                 model.pose,
                 model.segments.clone(),
@@ -591,7 +591,7 @@ impl HostMap {
         // -> handle — points and labels drawn in every frame, flat or
         // 3D, until `handle:remove()`; `handle:set{...}` replaces them.
         methods.add_method("add_marks", |lua, this, t: Table| {
-            let (marks, colors) = new_marks("add_marks", &t)?;
+            let (marks, colors) = new_marks(lua, "add_marks", &t)?;
             let id = this.objects.borrow_mut().add_marks(marks.clone(), colors);
             charge_object(&this.plugins, lua, &ObjectOp::Marks { id, marks });
             lua.create_userdata(MarksHandle {
@@ -729,7 +729,7 @@ fn pose_field(pose: &mut Pose, what: &str, key: &str, value: &mlua::Value) -> ml
     Ok(true)
 }
 
-fn new_model(t: &Table) -> mlua::Result<NewModel> {
+fn new_model(lua: &Lua, t: &Table) -> mlua::Result<NewModel> {
     const WHAT: &str = "add_model";
     let mut pose = Pose {
         at: LonLat { lon: 0.0, lat: 0.0 },
@@ -760,7 +760,7 @@ fn new_model(t: &Table) -> mlua::Result<NewModel> {
                     return Err(mlua::Error::runtime("add_model: scale must be positive"));
                 }
             }
-            "color" => color = object_color(WHAT, &value, &dark_theme())?,
+            "color" => color = object_color(lua, WHAT, &value, &dark_theme())?,
             _ => {
                 return Err(mlua::Error::runtime(format!(
                     "add_model: unknown field {key:?} (segments, faces, scale, color, {POSE_FIELDS})"
@@ -846,18 +846,21 @@ fn dark_theme() -> ttymap_tui::theme::UiTheme {
     ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK)
 }
 
-/// An xterm-256 index, or a name `point` and `polyline` take; `dark`
-/// tells the names.
+/// An xterm-256 index, `"#rrggbb"`, or a name `point` and `polyline`
+/// take; `dark` tells the names.
 fn object_color(
+    lua: &Lua,
     what: &str,
     value: &mlua::Value,
     dark: &ttymap_tui::theme::UiTheme,
 ) -> mlua::Result<ObjectColor> {
     match value {
-        mlua::Value::Integer(n) => Ok(ObjectColor::Index((*n).clamp(0, 255) as u8)),
+        mlua::Value::Integer(n) => Ok(ObjectColor::Value(Indexed((*n).clamp(0, 255) as u8))),
         mlua::Value::String(s) => {
             let name = s.to_str()?;
-            if dark.named_color(&name).is_some() {
+            if let Some(color) = hex_color(lua, what, &name)? {
+                Ok(ObjectColor::Value(color))
+            } else if dark.named_color(&name).is_some() {
                 Ok(ObjectColor::Name(name.as_ref().into()))
             } else {
                 Err(crate::bridge::card_parse::unknown_color(what, &name))
@@ -875,7 +878,11 @@ fn object_color(
 /// `{ { lon =, lat =, glyph =, label =, color =, alt = }, ... }`: a mark
 /// for each glyph, then each label beside it, colors left 0 and given
 /// apart.
-fn new_marks(what: &str, t: &Table) -> mlua::Result<(Arc<[UserMark]>, Vec<ObjectColor>)> {
+fn new_marks(
+    lua: &Lua,
+    what: &str,
+    t: &Table,
+) -> mlua::Result<(Arc<[UserMark]>, Vec<ObjectColor>)> {
     let mut dark = None;
     let mut names: Vec<(mlua::String, ObjectColor)> = Vec::new();
     let mut marks = Vec::with_capacity(t.raw_len());
@@ -916,13 +923,13 @@ fn new_marks(what: &str, t: &Table) -> mlua::Result<(Arc<[UserMark]>, Vec<Object
                                 Some((_, c)) => c.clone(),
                                 None => {
                                     let dark = dark.get_or_insert_with(dark_theme);
-                                    let c = object_color(what, &value, dark)?;
+                                    let c = object_color(lua, what, &value, dark)?;
                                     names.push((s.clone(), c.clone()));
                                     c
                                 }
                             }
                         }
-                        _ => object_color(what, &value, dark.get_or_insert_with(dark_theme))?,
+                        _ => object_color(lua, what, &value, dark.get_or_insert_with(dark_theme))?,
                     }
                 }
                 _ => {
@@ -974,7 +981,7 @@ impl UserData for MarksHandle {
         // `handle:set{ { lon =, lat =, ... }, ... }` — the marks drawn
         // from now on. Nothing once removed.
         methods.add_method("set", |lua, this, t: Table| {
-            let (marks, colors) = new_marks("set", &t)?;
+            let (marks, colors) = new_marks(lua, "set", &t)?;
             if this
                 .objects
                 .borrow_mut()
@@ -1042,21 +1049,30 @@ where
     'lua_scope: 'scope,
 {
     let table = lua.create_table()?;
-    table.set("point", scope.create_function(|_, args| point(cell, args))?)?;
-    table.set("label", scope.create_function(|_, args| label(cell, args))?)?;
+    table.set(
+        "point",
+        scope.create_function(|lua, args| point(lua, cell, args))?,
+    )?;
+    table.set(
+        "label",
+        scope.create_function(|lua, args| label(lua, cell, args))?,
+    )?;
     table.set(
         "text_at",
-        scope.create_function(|_, args| text_at(cell, args))?,
+        scope.create_function(|lua, args| text_at(lua, cell, args))?,
     )?;
     table.set(
         "text_anchored",
-        scope.create_function(|_, args| text_anchored(cell, args))?,
+        scope.create_function(|lua, args| text_anchored(lua, cell, args))?,
     )?;
     table.set(
         "polyline",
-        scope.create_function(|_, args| polyline(cell, args))?,
+        scope.create_function(|lua, args| polyline(lua, cell, args))?,
     )?;
-    table.set("arc", scope.create_function(|_, args| arc(cell, args))?)?;
+    table.set(
+        "arc",
+        scope.create_function(|lua, args| arc(lua, cell, args))?,
+    )?;
     table.set(
         "camera",
         scope.create_function(|lua, _: mlua::Table| {
@@ -1333,31 +1349,60 @@ fn anchor_from_str(what: &str, s: &mlua::String) -> mlua::Result<Anchor> {
 ///   Out-of-range values are clamped (negative → 0, >255 → 255).
 ///
 /// Anything else (table, function, …) falls back to accent.
-fn resolve_color_arg(what: &str, p: &MapApi<'_>, arg: Option<&mlua::Value>) -> mlua::Result<Color> {
+fn resolve_color_arg(
+    lua: &Lua,
+    what: &str,
+    p: &MapApi<'_>,
+    arg: Option<&mlua::Value>,
+) -> mlua::Result<Color> {
     match arg {
         Some(mlua::Value::Integer(n)) => Ok(Indexed((*n).clamp(0, 255) as u8)),
-        Some(mlua::Value::String(s)) => resolve_keyword(what, p, s),
+        Some(mlua::Value::String(s)) => resolve_keyword(lua, what, p, s),
         _ => Ok(p.accent_color()),
     }
 }
 
-/// A style keyword, else a `ttymap.opt.colors` name.
-fn resolve_keyword(what: &str, p: &MapApi<'_>, keyword: &mlua::String) -> mlua::Result<Color> {
+/// `"#rrggbb"`, a style keyword, else a `ttymap.opt.colors` name.
+fn resolve_keyword(
+    lua: &Lua,
+    what: &str,
+    p: &MapApi<'_>,
+    keyword: &mlua::String,
+) -> mlua::Result<Color> {
     let name = keyword.to_str()?;
+    if let Some(color) = hex_color(lua, what, &name)? {
+        return Ok(color);
+    }
     p.named_color(&name)
         .ok_or_else(|| crate::bridge::card_parse::unknown_color(what, &name))
+}
+
+/// `"#rrggbb"` or `"#rgb"` as a color, the nearest xterm one when the
+/// terminal does not draw 24-bit colors; `None` for what is not one.
+fn hex_color(lua: &Lua, what: &str, name: &str) -> mlua::Result<Option<Color>> {
+    if !name.starts_with('#') {
+        return Ok(None);
+    }
+    let color = Color::from_hex(name)
+        .ok_or_else(|| crate::bridge::card_parse::unknown_color(what, name))?;
+    Ok(Some(if crate::init_lua::truecolor(lua) {
+        color
+    } else {
+        Indexed(color.indexed())
+    }))
 }
 
 /// Thin wrapper around [`resolve_color_arg`] that returns a ratatui
 /// color for use by buffer-side primitives (`point`, `label`) that take
 /// one.
 fn resolve_color_value(
+    lua: &Lua,
     what: &str,
     p: &MapApi<'_>,
     arg: Option<&mlua::Value>,
 ) -> mlua::Result<ratatui::style::Color> {
     Ok(ttymap_tui::theme::ui::color(resolve_color_arg(
-        what, p, arg,
+        lua, what, p, arg,
     )?))
 }
 
@@ -1366,6 +1411,7 @@ fn resolve_color_value(
 // so the closure sees the map table itself as its first argument.
 // We discard it; the actual `MapApi` handle is the captured `cell`.
 fn point(
+    lua: &Lua,
     cell: &RefCell<&mut MapApi<'_>>,
     (_self, lon, lat, glyph, color_arg, opts): (
         mlua::Table,
@@ -1381,7 +1427,7 @@ fn point(
     let glyph_char = glyph_str.chars().next().unwrap_or(' ');
     let alt = opts_alt("point", opts.as_ref())?.unwrap_or(0.0);
     let mut p = cell.borrow_mut();
-    let color = resolve_color_value("point", &p, color_arg.as_ref())?;
+    let color = resolve_color_value(lua, "point", &p, color_arg.as_ref())?;
     p.point(at, alt, glyph_char, color);
     Ok(())
 }
@@ -1407,6 +1453,7 @@ fn opts_alt(what: &str, opts: Option<&mlua::Table>) -> mlua::Result<Option<f32>>
 // that many columns, on the side away from the corner, so the rows of a
 // panel end in one straight edge.
 fn text_anchored(
+    lua: &Lua,
     cell: &RefCell<&mut MapApi<'_>>,
     (_self, anchor, rows_in, text, color_arg, opts): (
         mlua::Table,
@@ -1429,7 +1476,7 @@ fn text_anchored(
     };
     let text_str = padded(anchor, &text.to_str()?, width.unwrap_or(0));
     let mut p = cell.borrow_mut();
-    let color = resolve_color_value("text_anchored", &p, color_arg.as_ref())?;
+    let color = resolve_color_value(lua, "text_anchored", &p, color_arg.as_ref())?;
     if front {
         p.text_anchored_front(anchor, rows_in, &text_str, color);
     } else {
@@ -1454,6 +1501,7 @@ fn padded(anchor: Anchor, text: &str, width: u16) -> String {
 // cell to the right of the projected point. Multi-cell text picks up
 // the same colour fallback as `point`; `opts.alt` as `point`.
 fn label(
+    lua: &Lua,
     cell: &RefCell<&mut MapApi<'_>>,
     (_self, lon, lat, text, color_arg, opts): (
         mlua::Table,
@@ -1468,7 +1516,7 @@ fn label(
     let text_str = text.to_str()?;
     let alt = opts_alt("label", opts.as_ref())?.unwrap_or(0.0);
     let mut p = cell.borrow_mut();
-    let color = resolve_color_value("label", &p, color_arg.as_ref())?;
+    let color = resolve_color_value(lua, "label", &p, color_arg.as_ref())?;
     p.label(at, alt, &text_str, color);
     Ok(())
 }
@@ -1477,6 +1525,7 @@ fn label(
 // map cell, cut at the map's edge, e.g. over a name
 // from `map:labels()`. `opts.reverse = true` swaps its colours.
 fn text_at(
+    lua: &Lua,
     cell: &RefCell<&mut MapApi<'_>>,
     (_self, col, row, text, color_arg, opts): (
         mlua::Table,
@@ -1494,7 +1543,7 @@ fn text_at(
         None => false,
     };
     let mut p = cell.borrow_mut();
-    let color = resolve_color_value("text_at", &p, color_arg.as_ref())?;
+    let color = resolve_color_value(lua, "text_at", &p, color_arg.as_ref())?;
     p.text_at_cell(col, row, &text_str, color, reverse);
     Ok(())
 }
@@ -1508,6 +1557,7 @@ fn text_at(
 // polyline is queued for the next frame's render task — there is a
 // 1-frame latency.
 fn polyline(
+    lua: &Lua,
     cell: &RefCell<&mut MapApi<'_>>,
     (_self, coords_table, color_arg, opts): (
         mlua::Table,
@@ -1533,7 +1583,7 @@ fn polyline(
         Vec::new()
     };
     let mut p = cell.borrow_mut();
-    let color = resolve_color_arg("polyline", &p, color_arg.as_ref())?;
+    let color = resolve_color_arg(lua, "polyline", &p, color_arg.as_ref())?;
     p.push_polyline_overlay(coords, alts, color);
     Ok(())
 }
@@ -1551,6 +1601,7 @@ fn polyline(
 // Altitude as `polyline`: `{lon, lat, alt}` ends or `opts.alt`; the
 // arc climbs evenly from one end's altitude to the other's.
 fn arc(
+    lua: &Lua,
     cell: &RefCell<&mut MapApi<'_>>,
     (_self, a_table, b_table, color_arg, opts): (
         mlua::Table,
@@ -1579,7 +1630,7 @@ fn arc(
         Vec::new()
     };
     let mut p = cell.borrow_mut();
-    let color = resolve_color_arg("arc", &p, color_arg.as_ref())?;
+    let color = resolve_color_arg(lua, "arc", &p, color_arg.as_ref())?;
     p.push_polyline_overlay(coords, alts, color);
     Ok(())
 }
@@ -2076,6 +2127,46 @@ mod tests {
         .to_string();
         assert!(err.contains(r#"polyline: unknown color "zzzz""#), "{err}");
         assert!(sink.lines.is_empty());
+    }
+
+    #[test]
+    fn drawing_takes_a_hex_color() {
+        let (mut buf, area, frame, theme) = fixture(40, 10);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        with_map(&mut api, |lua| {
+            lua.load(
+                r##"ttymap = { opt = { render = { truecolor = true } } }
+                map:polyline({{0,0},{1,1}}, "#ff8800")
+                ttymap.opt.render.truecolor = false
+                map:arc({0,0}, {1,1}, "#f80")"##,
+            )
+            .exec()
+        })
+        .expect("scope");
+        let orange = Color::Rgb([0xff, 0x88, 0]);
+        assert_eq!(sink.lines[0].color, orange);
+        assert_eq!(
+            sink.lines[1].color,
+            Indexed(orange.indexed()),
+            "in 256 colors"
+        );
+    }
+
+    #[test]
+    fn a_bad_hex_color_is_an_error() {
+        let (mut buf, area, frame, theme) = fixture(40, 10);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let err = with_map(&mut api, |lua| {
+            lua.load(r##"map:polyline({{0,0},{1,1}}, "#ff88")"##).exec()
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains(r##"polyline: unknown color "#ff88""##),
+            "{err}"
+        );
     }
 
     #[test]

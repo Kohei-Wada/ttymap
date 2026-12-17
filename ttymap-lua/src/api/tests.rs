@@ -1144,6 +1144,28 @@ fn add_model_set_and_remove_reach_the_objects() {
 }
 
 #[test]
+fn add_model_and_add_marks_take_a_hex_color() {
+    use ttymap_engine::map::render::objects::ObjectOp;
+
+    let (lua, handles, _ops) = install_for_test();
+    lua.load(
+        r##"ttymap.opt = { render = { truecolor = true } }
+        ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, color = "#ff8800" }
+        ttymap.opt.render.truecolor = false
+        ttymap.map.add_marks{ { lon = 0, lat = 0, glyph = "x", color = "#f80" } }"##,
+    )
+    .exec()
+    .expect("hex colors");
+    let ops = object_ops(&handles);
+    let orange = ttymap_engine::theme::Color::Rgb([0xff, 0x88, 0]);
+    let [ObjectOp::Put { model, .. }, ObjectOp::Marks { marks, .. }] = &ops[..] else {
+        panic!("{ops:?}");
+    };
+    assert_eq!(model.color, orange);
+    assert_eq!(marks[0].color, Indexed(orange.indexed()), "in 256 colors");
+}
+
+#[test]
 fn add_model_takes_faces() {
     use ttymap_engine::map::render::objects::ObjectOp;
 
@@ -1184,6 +1206,10 @@ fn add_model_and_set_reject_bad_fields() {
         (
             "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, size = 3 }",
             "unknown field \"size\"",
+        ),
+        (
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, color = '#ff88' }",
+            "unknown color \"#ff88\"",
         ),
         (
             "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, faces = 3 }",
