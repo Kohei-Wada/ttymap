@@ -200,6 +200,14 @@ function Frame:camera() end
 function Frame:area_width() end
 ---@return integer
 function Frame:area_height() end
+-- A small flat map of the coast, rivers and large roads, drawn with the next frame.
+---@param spec { lon: number, lat: number, zoom: number, heading?: number, cols: integer, rows: integer }
+function Frame:inset(spec) end
+-- Paint this frame's inset with its top left at a map cell; false when it has none.
+---@param col integer
+---@param row integer
+---@return boolean
+function Frame:draw_inset(col, row) end
 ---@return number
 function Frame:meters_per_cell() end
 ---@return boolean
