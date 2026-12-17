@@ -204,6 +204,16 @@ fn host_map_camera_reads_the_mirrored_view() {
     assert_eq!(read(), (139.7, 35.6, 9.25, 330.0, 55.0, "2d".into()));
     handles.view.lock().unwrap().mode_3d = true;
     assert_eq!(read(), (139.7, 35.6, 9.25, 330.0, 55.0, "3d".into()));
+    let driver = || -> String {
+        lua.load("return ttymap.map.camera().driver")
+            .eval()
+            .unwrap()
+    };
+    assert_eq!(driver(), "user");
+    handles.view.lock().unwrap().driver = ttymap_engine::map::Driver::Flight;
+    assert_eq!(driver(), "flight");
+    handles.view.lock().unwrap().driver = ttymap_engine::map::Driver::Follow;
+    assert_eq!(driver(), "follow");
     assert!(ops.borrow().is_empty());
 }
 
@@ -1082,14 +1092,18 @@ fn api_frame_tick_stats_lists_on_tick_subscribers() {
 }
 
 #[test]
-fn api_frame_now_is_a_monotonic_clock_in_seconds() {
-    let (lua, _handles, _ops) = install_for_test();
+fn api_frame_now_is_the_clock_the_loop_gives() {
+    let (lua, _handles, ticks, _bus, _registry, _ops) = install_with_ticks();
     let now = || -> f64 { lua.load("return ttymap.now()").eval().expect("now") };
+    let t0 = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    ticks.set_now(t0);
     let a = now();
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(now(), a, "the clock moves only when the loop moves it");
+    ticks.set_now(t0 + std::time::Duration::from_millis(1500));
     let b = now();
     assert!(a >= 0.0);
-    assert!(b - a >= 0.05, "{a} -> {b}");
+    assert!((b - a - 1.5).abs() < 1e-9, "{a} -> {b}");
 }
 
 fn object_ops(handles: &LuaHostHandles) -> Vec<ttymap_engine::map::render::objects::ObjectOp> {
@@ -1099,7 +1113,7 @@ fn object_ops(handles: &LuaHostHandles) -> Vec<ttymap_engine::map::render::objec
 
 #[test]
 fn add_model_set_and_remove_reach_the_objects() {
-    use ttymap_engine::map::render::objects::ObjectOp;
+    use ttymap_engine::map::render::objects::{Object, ObjectOp};
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
@@ -1112,7 +1126,13 @@ fn add_model_set_and_remove_reach_the_objects() {
     .exec()
     .expect("add_model");
     let ops = object_ops(&handles);
-    let [ObjectOp::Put { id, model }] = &ops[..] else {
+    let [
+        ObjectOp::Put {
+            id,
+            object: Object::Model(model),
+        },
+    ] = &ops[..]
+    else {
         panic!("{ops:?}");
     };
     assert_eq!(model.pose.at.lon, 138.7);
@@ -1128,7 +1148,7 @@ fn add_model_set_and_remove_reach_the_objects() {
         .exec()
         .expect("set");
     let ops = object_ops(&handles);
-    let [ObjectOp::Pose { id: posed, pose }] = &ops[..] else {
+    let [ObjectOp::Move { id: posed, pose }] = &ops[..] else {
         panic!("{ops:?}");
     };
     assert_eq!(posed, id);
@@ -1145,7 +1165,7 @@ fn add_model_set_and_remove_reach_the_objects() {
 
 #[test]
 fn add_model_and_add_marks_take_a_hex_color() {
-    use ttymap_engine::map::render::objects::ObjectOp;
+    use ttymap_engine::map::render::objects::{Object, ObjectOp};
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
@@ -1158,7 +1178,17 @@ fn add_model_and_add_marks_take_a_hex_color() {
     .expect("hex colors");
     let ops = object_ops(&handles);
     let orange = ttymap_engine::theme::Color::Rgb([0xff, 0x88, 0]);
-    let [ObjectOp::Put { model, .. }, ObjectOp::Marks { marks, .. }] = &ops[..] else {
+    let [
+        ObjectOp::Put {
+            object: Object::Model(model),
+            ..
+        },
+        ObjectOp::Put {
+            object: Object::Marks(marks),
+            ..
+        },
+    ] = &ops[..]
+    else {
         panic!("{ops:?}");
     };
     assert_eq!(model.color, orange);
@@ -1167,7 +1197,7 @@ fn add_model_and_add_marks_take_a_hex_color() {
 
 #[test]
 fn add_model_takes_faces() {
-    use ttymap_engine::map::render::objects::ObjectOp;
+    use ttymap_engine::map::render::objects::{Object, ObjectOp};
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
@@ -1179,7 +1209,13 @@ fn add_model_takes_faces() {
     .exec()
     .expect("add_model");
     let ops = object_ops(&handles);
-    let [ObjectOp::Put { model, .. }] = &ops[..] else {
+    let [
+        ObjectOp::Put {
+            object: Object::Model(model),
+            ..
+        },
+    ] = &ops[..]
+    else {
         panic!("{ops:?}");
     };
     assert_eq!(model.faces.len(), 2);
@@ -1249,12 +1285,12 @@ fn add_model_and_set_reject_bad_fields() {
 
 #[test]
 fn add_marks_set_and_remove_reach_the_objects() {
-    use ttymap_engine::map::render::objects::ObjectOp;
+    use ttymap_engine::map::render::objects::{Object, ObjectOp};
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
         r#"planes = ttymap.map.add_marks{
-            { lon = 8.6, lat = 50.0, glyph = "↗x", color = 9, alt = 3000 },
+            { lon = 8.6, lat = 50.0, glyph = "↗x", color = 9, alt = 3000, sea = true },
             { lon = 9.0, lat = 51.0, label = "LH400", color = "water" },
             { lon = 10, lat = 52, glyph = "◇", label = "ground" },
         }"#,
@@ -1262,22 +1298,35 @@ fn add_marks_set_and_remove_reach_the_objects() {
     .exec()
     .expect("add_marks");
     let ops = object_ops(&handles);
-    let [ObjectOp::Marks { id, marks }] = &ops[..] else {
+    let [
+        ObjectOp::Put {
+            id,
+            object: Object::Marks(marks),
+        },
+    ] = &ops[..]
+    else {
         panic!("{ops:?}");
     };
     let got: Vec<_> = marks
         .iter()
-        .map(|m| (m.at.lon, m.alt, m.text.as_str(), m.color, m.skip))
+        .map(|m| (m.at.lon, m.alt, m.sea, m.text.as_str(), m.color, m.skip))
         .collect();
     let dark = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
     let accent = dark.named_color("accent").unwrap();
     assert_eq!(
         got,
         [
-            (8.6, 3000.0, "↗", Indexed(9), 0),
-            (9.0, 0.0, "LH400", ttymap_engine::theme::DARK.water, 1),
-            (10.0, 0.0, "◇", accent, 0),
-            (10.0, 0.0, "ground", accent, 1),
+            (8.6, 3000.0, true, "↗", Indexed(9), 0),
+            (
+                9.0,
+                0.0,
+                false,
+                "LH400",
+                ttymap_engine::theme::DARK.water,
+                1
+            ),
+            (10.0, 0.0, false, "◇", accent, 0),
+            (10.0, 0.0, false, "ground", accent, 1),
         ],
         "a glyph keeps its first character; a label sits beside its point"
     );
@@ -1288,9 +1337,9 @@ fn add_marks_set_and_remove_reach_the_objects() {
         .expect("set");
     let ops = object_ops(&handles);
     let [
-        ObjectOp::Marks {
+        ObjectOp::Put {
             id: replaced,
-            marks,
+            object: Object::Marks(marks),
         },
     ] = &ops[..]
     else {
@@ -1334,6 +1383,10 @@ fn add_marks_and_set_reject_bad_marks() {
         (
             "ttymap.map.add_marks{ { lon = 0, lat = 0, glyph = 'x', color = {} } }",
             "color must be a name or an xterm-256 index",
+        ),
+        (
+            "ttymap.map.add_marks{ { lon = 0, lat = 0, glyph = 'x', sea = 1 } }",
+            "mark 1 sea must be a boolean, got integer",
         ),
         (
             "ttymap.map.add_marks{}:set{ { lon = 0, lat = 0 } }",
@@ -1435,10 +1488,14 @@ fn plugin_stats_charge_a_busy_plugin_and_not_an_idle_one() {
     use crate::plugin_stats::Part;
 
     let (lua, _handles, ticks, bus, registry, _ops) = install_with_ticks();
+    let start = std::time::Instant::now();
+    let wall = lua
+        .create_function(move |_, ()| Ok(start.elapsed().as_secs_f64()))
+        .unwrap();
+    lua.globals().set("wall", wall).unwrap();
     lua.load(
         r#"
-        local now = ttymap.now
-        local function spin(s) local t = now() while now() - t < s do end end
+        local function spin(s) local t = wall() while wall() - t < s do end end
         ttymap.on_tick(function(map)
             spin(0.002)
             map:polyline({ { 0, 0 }, { 1, 1 } })

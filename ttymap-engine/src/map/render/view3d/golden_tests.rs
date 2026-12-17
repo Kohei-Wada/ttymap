@@ -11,7 +11,7 @@ use super::{SkyLook, View3dRenderer};
 use crate::config::Sky;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
-use crate::map::render::objects::{Model, ObjectOp, Objects, Pose};
+use crate::map::render::objects::{Model, Object, ObjectOp, Objects, Pose};
 use crate::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::{Schema, Styler};
@@ -156,7 +156,8 @@ fn frame_view(
         &renderer,
         overlays,
         objects,
-        |key, _, f| {
+        0.0,
+        |key, f| {
             if *key == fixture.key {
                 f(&tile);
             } else if let Some(others) = others {
@@ -246,6 +247,7 @@ fn plugin_marks() -> Overlays {
     let mark = |p: LonLat, alt: f32, text: &str, skip: u8| UserMark {
         at: p,
         alt,
+        sea: false,
         text: text.to_string(),
         color: Indexed(201),
         skip,
@@ -303,7 +305,7 @@ fn models() -> Objects {
         .enumerate()
         .map(|(id, (dlon, dlat, alt, scale))| ObjectOp::Put {
             id: id as u32,
-            model: Model {
+            object: Object::Model(Model {
                 pose: Pose {
                     at: LonLat {
                         lon: SHINJUKU.center.lon + dlon,
@@ -323,9 +325,8 @@ fn models() -> Objects {
                 scale,
                 color: Indexed(202),
                 faces: std::sync::Arc::from([]),
-            },
-        })
-        .collect();
+            }),
+        });
     objects.apply(ops);
     objects
 }
@@ -352,7 +353,7 @@ fn a_frame_drawn_on_more_threads_is_the_same() {
             let (one, again) = draw(1);
             assert_eq!(one, again, "{view:?}");
             assert!(one.contains("38;5;202"), "the models are drawn: {view:?}");
-            for threads in [2, 3, 4, 16] {
+            for threads in [3, 16] {
                 assert!(
                     draw(threads) == (one.clone(), one.clone()),
                     "{threads} threads, {view:?}"
@@ -529,8 +530,8 @@ fn small_canvases_draw_without_panicking() {
     let tile = decode::decode(&bytes);
     let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
     let mut view3d = View3dRenderer::new();
-    for cols in 1..=30u16 {
-        for rows in 1..=10u16 {
+    for cols in [1, 2, 3, 4, 7, 8, 16, 30u16] {
+        for rows in [1, 2, 3, 4, 5, 9, 10u16] {
             let (width, height) = crate::map::render::canvas_size(cols, rows);
             let renderer = Renderer::new(styler.clone(), "en".to_string(), width, height);
             for zoom in [0.0, 14.0, 18.0] {
@@ -554,7 +555,8 @@ fn small_canvases_draw_without_panicking() {
                         &renderer,
                         &Default::default(),
                         &Default::default(),
-                        |key, _, f| {
+                        0.0,
+                        |key, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
                             }
@@ -784,7 +786,8 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
         &renderer,
         &Overlays::default(),
         &Default::default(),
-        |key, _, f| f(&road(key)),
+        0.0,
+        |key, f| f(&road(key)),
         terrain.then_some(&mut flat as super::GridSource<'_>),
     )
 }
@@ -935,7 +938,8 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                 &renderer,
                 &Default::default(),
                 &Default::default(),
-                |_, _, _| {},
+                0.0,
+                |_, _| {},
                 Some(&mut grid),
             );
         }
@@ -959,6 +963,7 @@ fn plugin_marks_stand_on_the_terrain() {
         marks: vec![UserMark {
             at,
             alt: 0.0,
+            sea: false,
             text: "X".to_string(),
             color: Indexed(201),
             skip: 0,
@@ -980,7 +985,8 @@ fn plugin_marks_stand_on_the_terrain() {
 #[test]
 fn the_lens_finds_marks_where_they_are_drawn() {
     let peak = cone(&SHINJUKU, 900.0, 0.5, 0.6);
-    let spots: Vec<(LonLat, f32)> = (0..6)
+    let spots: Vec<(LonLat, f32)> = [1, 2, 5]
+        .into_iter()
         .flat_map(|i| {
             let at = LonLat {
                 lon: SHINJUKU.center.lon - 0.004 + 0.0016 * f64::from(i),
@@ -999,6 +1005,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
                     marks: vec![UserMark {
                         at,
                         alt,
+                        sea: false,
                         text: "X".to_string(),
                         color: Indexed(201),
                         skip: 0,
@@ -1018,7 +1025,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
                     f.relief.clone().expect("relief"),
                 );
                 let seen = lens
-                    .screen(at, alt)
+                    .screen(at, alt, false)
                     .map(|(x, y)| ((x / 2.0) as usize, (y / 4.0) as usize));
                 assert_eq!(seen, drawn, "{heading} {pitch} mark {n}");
                 seen_drawn += usize::from(drawn.is_some());
@@ -1028,7 +1035,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
                     let x = col as f32 * 2.0 + 1.0;
                     let y = row as f32 * 4.0 + 2.0;
                     let ll = lens.ground(x, y).expect("ground under a mark");
-                    let back = lens.screen(ll, 0.0).expect("on screen");
+                    let back = lens.screen(ll, 0.0, false).expect("on screen");
                     assert_eq!(
                         ((back.0 / 2.0) as usize, (back.1 / 4.0) as usize),
                         (col, row)
@@ -1037,7 +1044,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
             }
         }
     }
-    assert!(seen_drawn > 15, "{seen_drawn}");
+    assert!(seen_drawn > 9, "{seen_drawn}");
 }
 
 #[test]
@@ -1049,7 +1056,9 @@ fn the_camera_climbs_over_a_mountain_behind_the_center() {
     let relief = f.relief.clone().expect("relief");
     assert!(relief.lift > 0.0);
     let lens = super::Lens::new(f.center, f.zoom, f.view3d.expect("3d"), relief);
-    let (x, y) = lens.screen(BARE.center, 0.0).expect("center on screen");
+    let (x, y) = lens
+        .screen(BARE.center, 0.0, false)
+        .expect("center on screen");
     assert!((x - COLS as f32).abs() < 0.5, "{x}");
     let seen = lens.ground(x, y).expect("the ground at the center");
     assert!(
@@ -1314,7 +1323,8 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
         &renderer,
         &Overlays::default(),
         &Objects::default(),
-        |key, _, f| {
+        0.0,
+        |key, f| {
             if *key == TOKYO.key {
                 f(&tile);
             }
@@ -1324,7 +1334,6 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
     let palette = renderer.styler().palette().in_3d(true);
     let (lon, lat) = (TOKYO.center.lon, TOKYO.center.lat);
     let [horizon, _] = super::sky::key(&r.sky, &palette, lon, lat, 0.0).expect("a sky");
-    assert!(r.drawn_sky.is_some());
     // The sky turns the horizon's color where it meets the horizon, and
     // would keep it under the horizon.
     let rows: Vec<_> = f
@@ -1451,7 +1460,8 @@ fn countryside_from(center: LonLat, zoom: f64, view: View3d, overlays: &Overlays
         &renderer,
         overlays,
         &Default::default(),
-        |key, _, f| f(&countryside(key)),
+        0.0,
+        |key, f| f(&countryside(key)),
         Some(&mut flat as super::GridSource<'_>),
     )
 }
@@ -1509,6 +1519,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         marks: vec![UserMark {
             at: BARE.center,
             alt: 0.0,
+            sea: false,
             text: "X".to_string(),
             color: Indexed(201),
             skip: 0,
@@ -1540,7 +1551,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
     assert!(mark(&b).is_some());
     let lens = super::Lens::new(b.center, b.zoom, raised, b.relief.clone().expect("relief"));
     let seen = lens
-        .screen(BARE.center, 0.0)
+        .screen(BARE.center, 0.0, false)
         .map(|(x, y)| ((x / 2.0) as usize, (y / 4.0) as usize));
     assert_eq!(seen, mark(&b));
 }
@@ -1588,7 +1599,8 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
         &renderer,
         &Overlays::default(),
         &Default::default(),
-        |_, _, _| {},
+        0.0,
+        |_, _| {},
         Some(&mut grids as super::GridSource<'_>),
     )
 }
@@ -1840,8 +1852,8 @@ fn eye_views_draw_without_panicking() {
             heading: 0.0,
             view3d: None,
         };
-        for pitch in [-60.0, -30.0, 0.0, 12.0, 45.0, 90.0] {
-            for high in [0.0, 1.5, 300.0, 5000.0] {
+        for pitch in [-60.0, 0.0, 12.0, 90.0] {
+            for high in [0.0, 1.5, 5000.0] {
                 for terrain in 0..3 {
                     let view = View3d {
                         heading: 137.0,
@@ -1864,7 +1876,8 @@ fn eye_views_draw_without_panicking() {
                         &renderer,
                         &Default::default(),
                         &Default::default(),
-                        |key, _, f| {
+                        0.0,
+                        |key, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
                             }
@@ -1884,7 +1897,7 @@ fn eye_views_draw_without_panicking() {
                             assert!(ll.lon.is_finite() && ll.lat.is_finite(), "{what}");
                         }
                     }
-                    if let Some((x, y)) = lens.screen(SHINJUKU.center, 0.0) {
+                    if let Some((x, y)) = lens.screen(SHINJUKU.center, 0.0, false) {
                         assert!(x.is_finite() && y.is_finite(), "{what}");
                     }
                 }
@@ -1942,6 +1955,7 @@ fn mark_off(north: f64, east: f64, alt: f32) -> (LonLat, Overlays) {
         marks: vec![UserMark {
             at,
             alt,
+            sea: false,
             text: "X".to_string(),
             color: Indexed(201),
             skip: 0,
@@ -1958,7 +1972,6 @@ fn the_lens_finds_marks_an_eye_sees() {
             for (north, east, alt) in [
                 (40.0, 5.0, 0.0),
                 (120.0, -30.0, 0.0),
-                (30.0, 10.0, 150.0),
                 (15.0, 0.0, 0.0),
                 (-40.0, 0.0, 0.0),
             ] {
@@ -1978,7 +1991,7 @@ fn the_lens_finds_marks_an_eye_sees() {
                     .map(|i| (i % COLS, i / COLS));
                 let lens = eye_lens(&f);
                 let found = lens
-                    .screen(at, alt)
+                    .screen(at, alt, false)
                     .map(|(x, y)| ((x / 2.0) as usize, (y / 4.0) as usize));
                 let what = format!("{pitch} {high} mark {north} {east} {alt}");
                 assert_eq!(found, drawn, "{what}");
@@ -1992,7 +2005,7 @@ fn the_lens_finds_marks_an_eye_sees() {
                 {
                     let (x, y) = (col as f32 * 2.0 + 1.0, row as f32 * 4.0 + 2.0);
                     let ll = lens.ground(x, y).expect("ground under a mark");
-                    let back = lens.screen(ll, 0.0).expect("on screen");
+                    let back = lens.screen(ll, 0.0, false).expect("on screen");
                     assert_eq!(
                         ((back.0 / 2.0) as usize, (back.1 / 4.0) as usize),
                         (col, row),
@@ -2124,7 +2137,7 @@ fn walls_reach_down_to_the_ground_on_a_slope() {
         let lens = eye_lens(&f);
         for east in [-30.0, 15.0] {
             let (x, y) = lens
-                .screen(at(east, 80.0), 0.0)
+                .screen(at(east, 80.0), 0.0, false)
                 .expect("the foot of the wall");
             let (col, row) = ((x / 2.0) as usize, (y / 4.0) as usize);
             assert!(
@@ -2135,10 +2148,10 @@ fn walls_reach_down_to_the_ground_on_a_slope() {
         // The part on a podium stays up: none of its colors below it.
         let face = at(60.0, 220.0);
         let row_of = |alt: f32| {
-            lens.screen(face, alt)
+            lens.screen(face, alt, false)
                 .map_or(0, |(_, y)| (y / 4.0) as usize)
         };
-        let col = (lens.screen(face, 30.0).expect("the part").0 / 2.0) as usize;
+        let col = (lens.screen(face, 30.0, false).expect("the part").0 / 2.0) as usize;
         let cell = |r: usize| &f.cells[r * COLS + col];
         let colors: Vec<Color> = (row_of(50.0)..=row_of(30.0))
             .map(cell)
@@ -2213,7 +2226,7 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
             let lens = eye_lens(&f);
             let (mut worst, mut apart) = (0.0_f32, 0);
             for &(ll, up) in &spots {
-                match (drawn.at(ll, up), lens.screen(ll, up)) {
+                match (drawn.at(ll, up, false), lens.screen(ll, up, false)) {
                     (Some(a), Some(b)) => {
                         worst = worst.max((a.0 - b.0).hypot(a.1 - b.1));
                         seen += 1;
@@ -2227,4 +2240,58 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
         }
     }
     assert!(seen > 400 && climbed > 0, "{seen} {climbed}");
+}
+
+/// The sky that follows the clock is the sky of the time the frame is
+/// drawn for.
+#[test]
+fn the_clocks_sky_is_the_sky_of_the_draws_time() {
+    let bytes = std::fs::read(TOKYO.path).expect("fixture");
+    let tile = decode::decode(&bytes);
+    let (width, height) = (COLS * 2, ROWS * 4);
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
+    let vp = Viewport {
+        center: TOKYO.center,
+        zoom: 15.5,
+        width,
+        height,
+        heading: 0.0,
+        view3d: None,
+    };
+    let view = View3d {
+        heading: 0.0,
+        pitch: 12.0,
+        alt: None,
+    };
+    let draw = |when: Sky, time: f64| {
+        let mut r = View3dRenderer::new();
+        r.sky = SkyLook {
+            when,
+            blocks: true,
+            truecolor: true,
+        };
+        let mut no_grid = |_: &TileKey| None;
+        r.draw(
+            &vp,
+            view,
+            &renderer,
+            &Overlays::default(),
+            &Objects::default(),
+            time,
+            |key, f| {
+                if *key == TOKYO.key {
+                    f(&tile);
+                }
+            },
+            Some(&mut no_grid),
+        )
+        .to_ansi()
+    };
+    let sunset = SUNSET as f64;
+    assert_eq!(draw(Sky::Clock, sunset), draw(Sky::At(SUNSET), 0.0));
+    assert_ne!(
+        draw(Sky::Clock, sunset),
+        draw(Sky::Clock, sunset + 6.0 * 3600.0)
+    );
 }

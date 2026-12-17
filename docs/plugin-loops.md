@@ -9,7 +9,8 @@ same way. Part of [Writing plugins](plugin-api.md).
   event by name. See [Events](#events) for the names. `:remove()` drops the subscriber from the bus.
 - `ttymap.on_tick(fn [, opts]) -> handle` — call `fn(frame, dt)` once
   per frame (see [Drawing each frame](plugin-drawing.md)), `dt` being
-  the seconds since the previous frame (0 on the first). Calls stack.
+  the seconds the [clock](#the-clock) moved since the previous frame (0
+  on the first). Calls stack.
   Frames come at most ~60 Hz (20 Hz when idle), not at the engine's
   render rate, and the rate varies: scale anything timed by `dt`.
   `:remove()` drops the subscriber. With `opts.before_map` it also runs
@@ -28,7 +29,7 @@ same way. Part of [Writing plugins](plugin-api.md).
   each repeat while the key is held. `:remove()` drops it; the next
   press of that key falls through to the keymap as if the plugin had
   never bound it. See [Holding a key](#holding-a-key) for `on_release`.
-- `ttymap.now() -> number` — a monotonic clock in seconds. Only
+- `ttymap.now() -> number` — the [clock](#the-clock) in seconds. Only
   differences mean anything. Use it for a deadline or for progress
   measured from a start time, so a timer started between frames still
   lasts its full length.
@@ -44,6 +45,20 @@ Removal is idempotent — calling `:remove()` on an
 already-dropped handle is a no-op. If the palette is open with an
 entry visible at the moment a plugin removes it, selecting that
 entry afterwards does nothing.
+
+## The clock
+
+`ttymap.now()` and `dt` read ttymap's own clock, not the wall clock. The
+loop moves it each time it wakes, so it stands still while a callback
+runs: waiting for `ttymap.now()` to pass a time inside one call never
+ends. It never goes back.
+
+In the app it keeps pace with the wall clock; a headless run or a fast
+replay may run it faster. Use it for anything
+timed in the map (animations, deadlines, how long a popup stays). Use
+`os.time()` and `os.date()` for the time of day (where the sun is, when
+an earthquake happened) and for pacing requests to a server, which run
+in real time.
 
 ## Holding a key
 

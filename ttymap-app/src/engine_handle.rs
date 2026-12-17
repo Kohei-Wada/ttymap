@@ -19,6 +19,7 @@
 //! no render thread); only the long-lived TUI takes the subprocess path. See #348 for the
 //! full multi-process design.
 
+use std::collections::BTreeSet;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,15 +28,19 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ttymap_engine::Config as EngineConfig;
-use ttymap_engine::ipc::{EngineCommand, EngineEvent, read_message, write_message};
+use ttymap_engine::ipc::{
+    EngineCommand, EngineEvent, PROTOCOL_VERSION, read_message, write_message,
+};
 use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::objects::ObjectOp;
 use ttymap_engine::map::render::overlay::Overlays;
+use ttymap_engine::map::render::pipeline::DrawMode;
 use ttymap_engine::map::render::places::KeptPlaces;
 use ttymap_engine::map::render::view3d::KeptBlocks;
 use ttymap_engine::theme::ThemeId;
 
 use crate::app::AppEvent;
+use crate::record::Recorder;
 
 /// How long [`EngineHandle::teardown`] waits for a cooperative exit
 /// before killing the child. A clean exit takes milliseconds.
@@ -110,6 +115,12 @@ pub struct EngineHandle {
     config: EngineConfig,
     cache_dir: Option<std::path::PathBuf>,
     event_tx: mpsc::Sender<AppEvent>,
+    /// What `set_labels_visible` and `set_layer_visible` hid, sent
+    /// again to a restarted engine.
+    labels_hidden: bool,
+    hidden_layers: BTreeSet<String>,
+    /// Where `--record` writes every command sent.
+    recorder: Option<Arc<Recorder>>,
 }
 
 impl EngineHandle {
@@ -123,7 +134,9 @@ impl EngineHandle {
         height: usize,
         theme: ThemeId,
         event_tx: mpsc::Sender<AppEvent>,
+        recorder: Option<Recorder>,
     ) -> Result<Self, EngineHandleError> {
+        let recorder = recorder.map(Arc::new);
         let conn = connect(
             config,
             cache_dir.clone(),
@@ -131,6 +144,7 @@ impl EngineHandle {
             height,
             theme,
             event_tx.clone(),
+            recorder.clone(),
         )?;
         Ok(Self {
             command_tx: Some(conn.command_tx),
@@ -142,6 +156,9 @@ impl EngineHandle {
             config: config.clone(),
             cache_dir,
             event_tx,
+            labels_hidden: false,
+            hidden_layers: BTreeSet::new(),
+            recorder,
         })
     }
 
@@ -158,6 +175,9 @@ impl EngineHandle {
             config: EngineConfig::default(),
             cache_dir: None,
             event_tx,
+            labels_hidden: false,
+            hidden_layers: BTreeSet::new(),
+            recorder: None,
         }
     }
 
@@ -175,8 +195,9 @@ impl EngineHandle {
     /// Recycle the engine subprocess: tear down the current child and
     /// its IPC threads, then spawn a fresh one at the supplied canvas
     /// size (`width` / `height` are Braille pixels, `theme` the active
-    /// theme). The App owns the camera `MapState`, so the caller
-    /// follows up with a redraw to repaint the preserved view. On
+    /// theme), with the labels and layers hidden as before. The App owns
+    /// the camera `MapState`, so the caller follows up with a redraw to
+    /// repaint the preserved view. On
     /// error the handle is left with no live child — `send` degrades
     /// to a logged no-op until the next successful (re)connect.
     pub fn restart(
@@ -193,6 +214,7 @@ impl EngineHandle {
             height,
             theme,
             self.event_tx.clone(),
+            self.recorder.clone(),
         )?;
         self.command_tx = Some(conn.command_tx);
         self.attribution = conn.attribution;
@@ -200,7 +222,21 @@ impl EngineHandle {
         self.writer = Some(conn.writer);
         self.reader = Some(conn.reader);
         self.shutting_down = Some(conn.shutting_down);
+        self.hide_again();
         Ok(())
+    }
+
+    /// Hide again what was hidden, for a new engine, which shows all.
+    fn hide_again(&self) {
+        if self.labels_hidden {
+            self.send(EngineCommand::SetLabelsVisible(false));
+        }
+        for layer in &self.hidden_layers {
+            self.send(EngineCommand::SetLayerVisible {
+                layer: layer.clone(),
+                visible: false,
+            });
+        }
     }
 
     /// Teardown of the live connection, bounded by [`KILL_DEADLINE`]:
@@ -246,7 +282,8 @@ impl EngineHandle {
         self.send(EngineCommand::SetTheme(theme));
     }
 
-    pub fn set_labels_visible(&self, visible: bool) {
+    pub fn set_labels_visible(&mut self, visible: bool) {
+        self.labels_hidden = !visible;
         self.send(EngineCommand::SetLabelsVisible(visible));
     }
 
@@ -254,7 +291,12 @@ impl EngineHandle {
         self.send(EngineCommand::SetSky(sky));
     }
 
-    pub fn set_layer_visible(&self, layer: &str, visible: bool) {
+    pub fn set_layer_visible(&mut self, layer: &str, visible: bool) {
+        if visible {
+            self.hidden_layers.remove(layer);
+        } else {
+            self.hidden_layers.insert(layer.to_string());
+        }
         self.send(EngineCommand::SetLayerVisible {
             layer: layer.to_string(),
             visible,
@@ -264,15 +306,26 @@ impl EngineHandle {
     pub fn request_redraw(
         &self,
         id: u64,
+        time: f64,
+        mode: DrawMode,
         viewport: Viewport,
         overlays: Overlays,
-        objects: Vec<ObjectOp>,
     ) {
         self.send(EngineCommand::Draw {
             id,
+            time,
+            mode,
             viewport,
             overlays,
-            objects,
+        });
+    }
+
+    /// Place, move or take away an object; the next draw shows it.
+    pub fn send_object(&self, op: ObjectOp) {
+        self.send(match op {
+            ObjectOp::Put { id, object } => EngineCommand::Put { id, object },
+            ObjectOp::Move { id, pose } => EngineCommand::Move { id, pose },
+            ObjectOp::Remove { id } => EngineCommand::Remove { id },
         });
     }
 
@@ -306,6 +359,7 @@ fn connect(
     height: usize,
     theme: ThemeId,
     event_tx: mpsc::Sender<AppEvent>,
+    recorder: Option<Arc<Recorder>>,
 ) -> Result<Connection, EngineHandleError> {
     let exe = std::env::current_exe().map_err(EngineHandleError::CurrentExe)?;
     let mut child = Command::new(exe)
@@ -336,18 +390,20 @@ fn connect(
     // (the worker only emits Ready / Error / FrameReady — and
     // FrameReady can't fire before render thread starts, which
     // is after Ready).
-    write_message(
-        &mut child_stdin,
-        &EngineCommand::Init {
-            config: config.clone(),
-            cache_dir,
-            width,
-            height,
-            theme,
-        },
-    )
-    .and_then(|()| child_stdin.flush())
-    .map_err(EngineHandleError::Handshake)?;
+    let init = EngineCommand::Init {
+        version: PROTOCOL_VERSION,
+        config: config.clone(),
+        cache_dir,
+        width,
+        height,
+        theme,
+    };
+    if let Some(recorder) = &recorder {
+        recorder.write(&init);
+    }
+    write_message(&mut child_stdin, &init)
+        .and_then(|()| child_stdin.flush())
+        .map_err(EngineHandleError::Handshake)?;
 
     let attribution = loop {
         let ev: EngineEvent = read_message(&mut child_stdout).map_err(|e| match e.kind() {
@@ -366,7 +422,7 @@ fn connect(
     let (command_tx, command_rx) = mpsc::channel::<EngineCommand>();
     let writer = thread::Builder::new()
         .name("ttymap-engine-writer".into())
-        .spawn(move || writer_loop(child_stdin, command_rx))
+        .spawn(move || writer_loop(child_stdin, command_rx, recorder))
         .map_err(|e| EngineHandleError::Spawn(io::Error::other(e.to_string())))?;
 
     let shutting_down = Arc::new(AtomicBool::new(false));
@@ -403,8 +459,15 @@ fn reap_within(child: &mut Child, timeout: Duration) {
     }
 }
 
-fn writer_loop(mut stdin: BufWriter<impl Write>, rx: mpsc::Receiver<EngineCommand>) {
+fn writer_loop(
+    mut stdin: BufWriter<impl Write>,
+    rx: mpsc::Receiver<EngineCommand>,
+    recorder: Option<Arc<Recorder>>,
+) {
     while let Ok(cmd) = rx.recv() {
+        if let Some(recorder) = &recorder {
+            recorder.write(&cmd);
+        }
         if write_message(&mut stdin, &cmd).is_err() {
             return;
         }
@@ -476,7 +539,7 @@ mod tests {
             command_tx: Some(command_tx),
             attribution: None,
             child: Some(child),
-            writer: Some(thread::spawn(move || writer_loop(stdin, command_rx))),
+            writer: Some(thread::spawn(move || writer_loop(stdin, command_rx, None))),
             reader: Some(thread::spawn(move || {
                 reader_loop(stdout, reader_tx, reader_flag)
             })),
@@ -484,6 +547,73 @@ mod tests {
             config: EngineConfig::default(),
             cache_dir: None,
             event_tx,
+            labels_hidden: false,
+            hidden_layers: BTreeSet::new(),
+            recorder: None,
+        }
+    }
+
+    #[test]
+    fn a_restarted_engine_is_told_again_what_was_hidden() {
+        let (tx, _rx) = mpsc::channel();
+        let (mut handle, commands) = EngineHandle::capturing(tx);
+        handle.hide_again();
+        assert_eq!(commands.try_iter().count(), 0, "nothing hidden");
+
+        handle.set_labels_visible(false);
+        handle.set_layer_visible("water", false);
+        handle.set_layer_visible("road", false);
+        handle.set_layer_visible("road", true);
+        commands.try_iter().for_each(drop);
+        handle.hide_again();
+        let sent: Vec<_> = commands
+            .try_iter()
+            .map(|c| match c {
+                EngineCommand::SetLabelsVisible(v) => format!("labels {v}"),
+                EngineCommand::SetLayerVisible { layer, visible } => format!("{layer} {visible}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(sent, ["labels false", "water false"]);
+
+        handle.set_labels_visible(true);
+        handle.set_layer_visible("water", true);
+        commands.try_iter().for_each(drop);
+        handle.hide_again();
+        assert_eq!(commands.try_iter().count(), 0, "all shown again");
+    }
+
+    #[test]
+    fn every_command_written_is_recorded_in_order() {
+        let path = std::env::temp_dir().join(format!("ttymap-writer-{}", std::process::id()));
+        let recorder = Arc::new(Recorder::create(&path).unwrap());
+        let (tx, rx) = mpsc::channel();
+        let sent = [
+            EngineCommand::SetLabelsVisible(false),
+            EngineCommand::Remove { id: 3 },
+            EngineCommand::Resize {
+                width: 8,
+                height: 12,
+            },
+        ];
+        for cmd in &sent {
+            tx.send(cmd.clone()).unwrap();
+        }
+        drop(tx);
+        let mut wire = Vec::new();
+        writer_loop(BufWriter::new(&mut wire), rx, Some(recorder));
+
+        let recorded = crate::record::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            format!("{:?}", recorded.iter().map(|(_, c)| c).collect::<Vec<_>>()),
+            format!("{:?}", sent.iter().collect::<Vec<_>>())
+        );
+        assert!(recorded.windows(2).all(|w| w[0].0 <= w[1].0));
+        let mut wire = io::Cursor::new(wire);
+        for cmd in &sent {
+            let got: EngineCommand = read_message(&mut wire).unwrap();
+            assert_eq!(format!("{got:?}"), format!("{cmd:?}"));
         }
     }
 

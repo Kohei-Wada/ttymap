@@ -34,7 +34,7 @@ pub use ttymap_tui::AppEvent;
 
 mod control;
 pub mod frame_timer;
-mod screen;
+pub(crate) mod screen;
 pub mod ui;
 
 use std::io;
@@ -64,6 +64,7 @@ use ttymap_tui::theme::{ThemeId, UiTheme};
 
 use crate::engine_handle::EngineHandle;
 use frame_timer::PaintPacer;
+use ttymap_engine::map::render::pipeline::DrawMode;
 
 pub struct App {
     /// The sole camera. `dispatch` mutates it synchronously and
@@ -93,6 +94,8 @@ pub struct App {
     cursor: Option<(u16, u16)>,
     overlay: OverlayThrottle,
     mouse: MouseAdapter,
+    /// The screen in cells, as the last resize gave it.
+    size: (u16, u16),
     show_ui: bool,
     /// Latest rendered map snapshot drained from the render thread.
     /// `None` until the first frame arrives. Updated by
@@ -114,6 +117,10 @@ pub struct App {
     paint_pacer: PaintPacer,
     /// When the easing camera last stepped; `None` while it rests.
     stepped_at: Option<Instant>,
+    /// The time the last `Draw` was sent for, unix seconds.
+    drawn_for: f64,
+    /// The id of the `Draw` the latest map frame answers.
+    frame_draw: u64,
     /// Control requests answered later: `wait` and `screen`.
     control: control::Pending,
 }
@@ -172,6 +179,8 @@ impl App {
 
         let colors = config.engine.render.colors;
         let ui_theme = UiTheme::from_palette(&colors.palette(theme_id));
+        let viewport = map_state.viewport();
+        let size = (viewport.width as u16 / 2, viewport.height as u16 / 4);
         App {
             map_state,
             map,
@@ -188,6 +197,7 @@ impl App {
             cursor: None,
             overlay: OverlayThrottle::new(Duration::from_millis(config.runtime.overlay_redraw_ms)),
             mouse: MouseAdapter::default(),
+            size,
             show_ui: config.runtime.show_ui,
             map_frame: None,
             pending_events: Vec::new(),
@@ -195,6 +205,8 @@ impl App {
             poll_timeout: Duration::from_millis(config.runtime.poll_timeout_ms),
             paint_pacer: PaintPacer::new(MIN_PAINT_INTERVAL, MAX_FRAME_WAIT),
             stepped_at: None,
+            drawn_for: 0.0,
+            frame_draw: 0,
             control: control::Pending::default(),
         }
     }
@@ -226,6 +238,7 @@ impl App {
         // blank waiting for input. Goes direct to the render path
         // rather than through `dispatch` — the engine has no state
         // change to apply, just needs a frame.
+        self.lua.set_now(Instant::now());
         self.apply_lua_ops();
         self.request_map_redraw();
         self.publish_pending();
@@ -294,6 +307,7 @@ impl App {
         // Paints are spaced from start to start, so a paint's own time
         // does not lower the frame rate.
         let started = Instant::now();
+        self.lua.set_now(started);
         self.settle_keys();
         self.poll_compositor();
 
@@ -322,7 +336,9 @@ impl App {
         // If plugin `on_tick` callbacks pushed polylines or moved
         // objects, throttle the redraw request to the configured
         // interval.
-        if self.overlay.should_redraw(self.lua.objects_unsent()) {
+        if self.overlay.should_redraw(self.lua.objects_unsent())
+            || self.sky_minute_turned(unix_now())
+        {
             self.request_map_redraw();
         }
         Ok(())
@@ -362,6 +378,7 @@ impl App {
     /// a one-line forward; the actual state mutation lives in the
     /// invoked method.
     fn handle_event(&mut self, event: AppEvent, event_tx: &std::sync::mpsc::Sender<AppEvent>) {
+        self.lua.set_now(Instant::now());
         match event {
             AppEvent::Command(msg) => self.dispatch(msg),
             AppEvent::FrameReady(frame, draw) => self.accept_frame(frame, draw),
@@ -404,6 +421,7 @@ impl App {
     /// update the App-visible cache used by `render_into`.
     fn accept_frame(&mut self, frame: MapFrame, draw: u64) {
         self.paint_pacer.frame_arrived(draw);
+        self.frame_draw = draw;
         self.control.frame_arrived(frame.render_ms);
         let frame = Arc::new(frame);
         self.lua.set_current_frame(frame.clone());
@@ -458,7 +476,7 @@ impl App {
                 let _ = event_tx.send(AppEvent::Command(UserCommand::Resize(cols, rows)));
             }
             CrosstermEvent::Mouse(mouse) => {
-                for msg in self.mouse.translate(mouse) {
+                for msg in self.mouse.translate(mouse, self.size) {
                     let _ = event_tx.send(AppEvent::Command(msg));
                 }
             }
@@ -579,15 +597,11 @@ impl App {
     /// (`map_state`), so the view is preserved: after the child is
     /// respawned at the current size/theme we resize the mirror to
     /// match the fresh canvas and redraw, which ships the preserved
-    /// viewport. Label / layer-visibility toggles are engine-side
-    /// render settings the App doesn't mirror, so they reset to
-    /// default — acceptable for an explicit recovery action.
+    /// viewport. The handle hides the labels and layers hidden before.
     fn restart_engine(&mut self) {
-        let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-        let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
+        let (width, height) = ttymap_engine::map::render::canvas_size(self.size.0, self.size.1);
         match self.map.restart(width, height, self.theme_id) {
             Ok(()) => {
-                self.map_state.resize_canvas(width, height);
                 self.lua.resend_objects();
                 if let Some(sky) = self.sky {
                     self.map.set_sky(sky);
@@ -609,6 +623,7 @@ impl App {
     }
 
     fn handle_resize(&mut self, cols: u16, rows: u16) {
+        self.size = (cols, rows);
         let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
         self.map_state.resize_canvas(width, height);
         self.map.send_resize(width, height);
@@ -616,6 +631,11 @@ impl App {
     }
 
     fn request_map_redraw(&mut self) {
+        self.send_draw(DrawMode::Hurry);
+    }
+
+    /// Send the camera's view to the engine; the id of the `Draw`.
+    fn send_draw(&mut self, mode: DrawMode) -> u64 {
         // Refresh the Lua-side view mirror in the same beat as
         // queueing the next render task — Lua plugins read
         // `ttymap.map.camera()` from this mirror and expect it to
@@ -624,11 +644,23 @@ impl App {
         self.lua.sync_view(ViewMirror {
             viewport,
             mode_3d: self.map_state.mode_3d(),
+            driver: self.map_state.driver(),
         });
         let overlays = self.overlay.mark_sent();
-        let objects = self.lua.take_object_ops(&self.ui_theme);
+        for op in self.lua.take_object_ops(&self.ui_theme) {
+            self.map.send_object(op);
+        }
         let id = self.paint_pacer.frame_requested(Instant::now());
-        self.map.request_redraw(id, viewport, overlays, objects);
+        self.drawn_for = unix_now();
+        self.map
+            .request_redraw(id, self.drawn_for, mode, viewport, overlays);
+        id
+    }
+
+    /// Whether a 3D view's sky, drawn to the minute, is a minute behind
+    /// the clock at `now`.
+    fn sky_minute_turned(&self, now: f64) -> bool {
+        self.map_state.mode_3d() && (now / 60.0).floor() != (self.drawn_for / 60.0).floor()
     }
 
     /// Build the [`Context`] snapshot read by component hooks.
@@ -659,9 +691,15 @@ impl App {
         };
         let completed = terminal.draw(|f| ui::draw(f, inputs))?;
         self.control
-            .answer_screens(completed.buffer, self.map_frame.as_deref());
+            .answer_screens(completed.buffer, self.map_frame.as_deref(), self.frame_draw);
         Ok(())
     }
+}
+
+fn unix_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// Build the error notify surfaced when the engine reports a runtime
@@ -678,6 +716,7 @@ fn engine_error_notify(msg: String) -> Event {
 mod tests {
     use super::*;
     use ttymap_engine::ipc::EngineCommand;
+    use ttymap_engine::map::render::objects::Object;
     use ttymap_engine::theme::Indexed;
 
     pub(super) fn app_with(plugin: &str, engine: EngineHandle) -> App {
@@ -859,9 +898,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_that_moves_an_object_and_the_camera_sends_both_in_one_draw() {
-        use ttymap_engine::map::render::objects::ObjectOp;
-
+    fn a_tick_that_moves_an_object_and_the_camera_sends_the_move_before_the_draw() {
         let follow = r#"local plane
         ttymap.on_tick(function()
             local cam = ttymap.map.camera()
@@ -879,16 +916,23 @@ mod tests {
         let (engine, commands) = EngineHandle::capturing(tx);
         let mut app = app_with(follow, engine);
         let mut terminal = terminal();
+        // Each Draw's camera, with the object commands sent before it.
         let draws = |commands: &std::sync::mpsc::Receiver<EngineCommand>| {
-            commands
-                .try_iter()
-                .filter_map(|c| match c {
-                    EngineCommand::Draw {
-                        viewport, objects, ..
-                    } => Some((viewport.center.lon, objects)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
+            let mut out = Vec::new();
+            let mut ops = Vec::new();
+            for c in commands.try_iter() {
+                match c {
+                    EngineCommand::Draw { viewport, .. } => {
+                        out.push((viewport.center.lon, std::mem::take(&mut ops)));
+                    }
+                    EngineCommand::Put { .. }
+                    | EngineCommand::Move { .. }
+                    | EngineCommand::Remove { .. } => ops.push(c),
+                    _ => {}
+                }
+            }
+            assert!(ops.is_empty(), "objects sent without a draw: {ops:?}");
+            out
         };
 
         app.paint(&mut terminal).unwrap();
@@ -897,7 +941,7 @@ mod tests {
             panic!("{first:?}");
         };
         assert!(
-            matches!(&ops[..], [ObjectOp::Put { model, .. }] if model.pose.at.lon == *lon),
+            matches!(&ops[..], [EngineCommand::Put { object: Object::Model(model), .. }] if model.pose.at.lon == *lon),
             "{ops:?}"
         );
         for paint in 1..4 {
@@ -907,23 +951,51 @@ mod tests {
                 panic!("paint {paint}: {got:?}");
             };
             assert!(
-                matches!(&ops[..], [ObjectOp::Pose { pose, .. }] if pose.at.lon == *lon),
-                "paint {paint}: the camera's draw carries the pose set with it: {ops:?}"
+                matches!(&ops[..], [EngineCommand::Move { pose, .. }] if pose.at.lon == *lon),
+                "paint {paint}: the camera's draw follows the move set with it: {ops:?}"
             );
         }
 
         app.dispatch(UserCommand::SetTheme(ThemeId::Bright));
         let got = draws(&commands);
         assert!(
-            matches!(&got[..], [(_, ops)] if matches!(&ops[..], [ObjectOp::Clear, ObjectOp::Put { .. }])),
+            matches!(&got[..], [(_, ops)] if matches!(&ops[..], [EngineCommand::Put { .. }])),
             "a theme change sends every object again: {got:?}"
         );
     }
 
     #[test]
-    fn kept_marks_cross_to_the_engine_once_per_change() {
-        use ttymap_engine::map::render::objects::ObjectOp;
+    fn a_3d_view_is_drawn_again_when_the_clocks_minute_turns() {
+        for (mode, again) in [("2d", 0), ("3d", 1)] {
+            let plugin = format!(r#"ttymap.map.set_camera{{ mode = "{mode}" }}"#);
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let (engine, commands) = EngineHandle::capturing(tx);
+            let mut app = app_with(&plugin, engine);
+            let mut terminal = terminal();
+            let draws = |commands: &std::sync::mpsc::Receiver<EngineCommand>| {
+                commands
+                    .try_iter()
+                    .filter_map(|c| match c {
+                        EngineCommand::Draw { time, .. } => Some(time),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            app.paint(&mut terminal).unwrap();
+            draws(&commands);
+            app.paint(&mut terminal).unwrap();
+            assert!(draws(&commands).is_empty(), "{mode}: nothing changed");
 
+            app.drawn_for -= 60.0;
+            app.paint(&mut terminal).unwrap();
+            let got = draws(&commands);
+            assert_eq!(got.len(), again, "{mode}: {got:?}");
+            assert!(got.iter().all(|&t| t == app.drawn_for));
+        }
+    }
+
+    #[test]
+    fn kept_marks_cross_to_the_engine_once_per_change() {
         let plugin = r#"local set
         local frames = 0
         ttymap.on_tick(function()
@@ -943,11 +1015,13 @@ mod tests {
         for _ in 0..6 {
             app.paint(&mut terminal).unwrap();
             for c in commands.try_iter() {
-                if let EngineCommand::Draw { objects, .. } = c {
-                    sent.extend(objects.into_iter().map(|op| match op {
-                        ObjectOp::Marks { marks, .. } => marks.len(),
-                        op => panic!("{op:?}"),
-                    }));
+                match c {
+                    EngineCommand::Put {
+                        object: Object::Marks(marks),
+                        ..
+                    } => sent.push(marks.len()),
+                    EngineCommand::Draw { .. } => {}
+                    c => panic!("{c:?}"),
                 }
             }
         }
@@ -1172,5 +1246,27 @@ mod tests {
             app.lua.ctl_eval("return log").unwrap(),
             serde_json::json!(["yielded"])
         );
+    }
+
+    #[test]
+    fn the_wheel_zooms_at_the_cursor_on_the_screen_of_the_last_resize() {
+        use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut app = app_with("", EngineHandle::detached(tx.clone()));
+        app.dispatch(UserCommand::Resize(100, 30));
+        let at = app.map_state.center();
+        let wheel = CrosstermEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 50,
+            row: 15,
+            modifiers: KeyModifiers::NONE,
+        });
+        app.handle_input(wheel, &tx);
+        while let Ok(event) = rx.try_recv() {
+            app.handle_event(event, &tx);
+        }
+        assert_eq!(app.cursor, Some((50, 15)));
+        assert_eq!(app.map_state.center(), at, "the middle of 100x30 stays put");
+        assert_eq!(app.size, (100, 30));
     }
 }

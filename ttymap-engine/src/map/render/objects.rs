@@ -1,7 +1,7 @@
 //! Objects Lua placed in the world once, kept by the engine and drawn
 //! in every 3D frame until removed: models, and sets of points and
-//! labels. The App sends only what changed, as [`ObjectOp`]s inside
-//! `RenderTask::Draw`.
+//! labels. The App sends only what changed, as [`ObjectOp`]s before the
+//! `Draw` that should show it.
 
 use crate::theme::Color;
 use std::collections::BTreeMap;
@@ -40,25 +40,26 @@ pub struct Model {
     pub color: Color,
 }
 
+/// What can be placed in the world.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Object {
+    Model(Model),
+    /// A set of points and labels.
+    Marks(Arc<[UserMark]>),
+}
+
 /// One change to the objects.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ObjectOp {
-    /// Drop every object.
-    Clear,
     /// Add an object, or replace the one with this id.
     Put {
         id: u32,
-        model: Model,
+        object: Object,
     },
-    /// Move an object.
-    Pose {
+    /// Move a model.
+    Move {
         id: u32,
         pose: Pose,
-    },
-    /// Add a set of marks, or replace the one with this id.
-    Marks {
-        id: u32,
-        marks: Arc<[UserMark]>,
     },
     Remove {
         id: u32,
@@ -73,23 +74,27 @@ pub struct Objects {
 }
 
 impl Objects {
-    pub fn apply(&mut self, ops: Vec<ObjectOp>) {
+    pub fn apply(&mut self, ops: impl IntoIterator<Item = ObjectOp>) {
         for op in ops {
             match op {
-                ObjectOp::Clear => {
-                    self.models.clear();
-                    self.marks.clear();
-                }
-                ObjectOp::Put { id, model } => {
+                ObjectOp::Put {
+                    id,
+                    object: Object::Model(model),
+                } => {
+                    self.marks.remove(&id);
                     self.models.insert(id, model);
                 }
-                ObjectOp::Pose { id, pose } => {
+                ObjectOp::Put {
+                    id,
+                    object: Object::Marks(marks),
+                } => {
+                    self.models.remove(&id);
+                    self.marks.insert(id, marks);
+                }
+                ObjectOp::Move { id, pose } => {
                     if let Some(m) = self.models.get_mut(&id) {
                         m.pose = pose;
                     }
-                }
-                ObjectOp::Marks { id, marks } => {
-                    self.marks.insert(id, marks);
                 }
                 ObjectOp::Remove { id } => {
                     self.models.remove(&id);
@@ -136,34 +141,31 @@ mod tests {
     }
 
     #[test]
-    fn put_pose_remove_and_clear() {
+    fn put_move_and_remove() {
         let mut objects = Objects::default();
         objects.apply(vec![
             ObjectOp::Put {
                 id: 1,
-                model: model(1.0),
+                object: Object::Model(model(1.0)),
             },
             ObjectOp::Put {
                 id: 2,
-                model: model(2.0),
+                object: Object::Model(model(2.0)),
             },
         ]);
         assert_eq!(lons(&objects), [1.0, 2.0]);
 
         let mut pose = model(5.0).pose;
         pose.heading = 90.0;
-        objects.apply(vec![ObjectOp::Pose { id: 2, pose }]);
+        objects.apply(vec![ObjectOp::Move { id: 2, pose }]);
         assert_eq!(lons(&objects), [1.0, 5.0]);
         assert_eq!(objects.models().nth(1).unwrap().pose.heading, 90.0);
 
         objects.apply(vec![
-            ObjectOp::Pose { id: 9, pose },
+            ObjectOp::Move { id: 9, pose },
             ObjectOp::Remove { id: 1 },
         ]);
-        assert_eq!(lons(&objects), [5.0], "posing an unknown id adds nothing");
-
-        objects.apply(vec![ObjectOp::Clear]);
-        assert_eq!(objects.models().len(), 0);
+        assert_eq!(lons(&objects), [5.0], "moving an unknown id adds nothing");
     }
 
     fn marks(texts: &[&str]) -> Arc<[UserMark]> {
@@ -172,6 +174,7 @@ mod tests {
             .map(|t| UserMark {
                 at: LonLat { lon: 0.0, lat: 0.0 },
                 alt: 0.0,
+                sea: false,
                 text: (*t).to_string(),
                 color: Indexed(1),
                 skip: 0,
@@ -184,27 +187,27 @@ mod tests {
     }
 
     #[test]
-    fn mark_sets_add_replace_remove_and_clear() {
+    fn mark_sets_add_replace_and_remove() {
         let mut objects = Objects::default();
         objects.apply(vec![
-            ObjectOp::Marks {
+            ObjectOp::Put {
                 id: 1,
-                marks: marks(&["a", "b"]),
+                object: Object::Marks(marks(&["a", "b"])),
             },
             ObjectOp::Put {
                 id: 2,
-                model: model(1.0),
+                object: Object::Model(model(1.0)),
             },
-            ObjectOp::Marks {
+            ObjectOp::Put {
                 id: 3,
-                marks: marks(&["c"]),
+                object: Object::Marks(marks(&["c"])),
             },
         ]);
         assert_eq!(texts(&objects), ["a", "b", "c"]);
 
-        objects.apply(vec![ObjectOp::Marks {
+        objects.apply(vec![ObjectOp::Put {
             id: 1,
-            marks: marks(&["d"]),
+            object: Object::Marks(marks(&["d"])),
         }]);
         assert_eq!(texts(&objects), ["d", "c"], "a set is replaced whole");
 
@@ -212,7 +215,11 @@ mod tests {
         assert_eq!(texts(&objects), ["d"]);
         assert_eq!(objects.models().len(), 1);
 
-        objects.apply(vec![ObjectOp::Clear]);
-        assert_eq!(texts(&objects), [] as [&str; 0]);
+        objects.apply(vec![ObjectOp::Put {
+            id: 2,
+            object: Object::Marks(marks(&["e"])),
+        }]);
+        assert_eq!(texts(&objects), ["d", "e"]);
+        assert_eq!(objects.models().len(), 0, "an id holds one object");
     }
 }

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
+use ttymap_engine::map::render::objects::{Model, Object, ObjectOp, Pose};
 use ttymap_engine::map::render::overlay::UserMark;
 use ttymap_engine::theme::{Color, Indexed};
 use ttymap_tui::theme::UiTheme;
@@ -80,7 +80,7 @@ pub struct Objects {
     stored: BTreeMap<u32, Stored>,
     mark_sets: BTreeMap<u32, MarkSet>,
     unsent: BTreeMap<u32, Unsent>,
-    /// Send every object again, after dropping what the engine has.
+    /// Send every object again.
     resend: bool,
 }
 
@@ -211,34 +211,37 @@ impl Objects {
         };
         let unsent = std::mem::take(&mut self.unsent);
         if std::mem::take(&mut self.resend) {
+            // A Put replaces what the engine has under its id; only the
+            // removals not sent yet leave anything else behind.
+            let removed = unsent
+                .into_iter()
+                .filter(|&(_, u)| u == Unsent::Remove)
+                .map(|(id, _)| ObjectOp::Remove { id });
             let models = self.stored.iter().map(|(&id, s)| ObjectOp::Put {
                 id,
-                model: model(s),
+                object: Object::Model(model(s)),
             });
-            let marks = self.mark_sets.iter_mut().map(|(&id, s)| ObjectOp::Marks {
+            let marks = self.mark_sets.iter_mut().map(|(&id, s)| ObjectOp::Put {
                 id,
-                marks: s.resolved(theme),
+                object: Object::Marks(s.resolved(theme)),
             });
-            return std::iter::once(ObjectOp::Clear)
-                .chain(models)
-                .chain(marks)
-                .collect();
+            return removed.chain(models).chain(marks).collect();
         }
         unsent
             .into_iter()
             .map(|(id, u)| match (u, self.mark_sets.get_mut(&id)) {
                 (Unsent::Remove, _) => ObjectOp::Remove { id },
-                (_, Some(set)) => ObjectOp::Marks {
+                (_, Some(set)) => ObjectOp::Put {
                     id,
-                    marks: set.resolved(theme),
+                    object: Object::Marks(set.resolved(theme)),
                 },
-                (Unsent::Pose, None) => ObjectOp::Pose {
+                (Unsent::Pose, None) => ObjectOp::Move {
                     id,
                     pose: self.stored[&id].pose,
                 },
                 (_, None) => ObjectOp::Put {
                     id,
-                    model: model(&self.stored[&id]),
+                    object: Object::Model(model(&self.stored[&id])),
                 },
             })
             .collect()
@@ -274,10 +277,15 @@ mod tests {
     fn kinds(ops: &[ObjectOp]) -> Vec<String> {
         ops.iter()
             .map(|op| match op {
-                ObjectOp::Clear => "clear".to_string(),
-                ObjectOp::Put { id, model } => format!("put {id} {}", model.pose.at.lon),
-                ObjectOp::Pose { id, pose } => format!("pose {id} {}", pose.at.lon),
-                ObjectOp::Marks { id, marks } => format!(
+                ObjectOp::Put {
+                    id,
+                    object: Object::Model(model),
+                } => format!("put {id} {}", model.pose.at.lon),
+                ObjectOp::Move { id, pose } => format!("move {id} {}", pose.at.lon),
+                ObjectOp::Put {
+                    id,
+                    object: Object::Marks(marks),
+                } => format!(
                     "marks {id} {}",
                     marks
                         .iter()
@@ -296,6 +304,7 @@ mod tests {
             .map(|t| UserMark {
                 at: LonLat { lon: 0.0, lat: 0.0 },
                 alt: 0.0,
+                sea: false,
                 text: (*t).to_string(),
                 color: Indexed(0),
                 skip: 0,
@@ -331,7 +340,7 @@ mod tests {
         objects.set_pose(model, pose(2.0));
         assert_eq!(
             kinds(&objects.take_ops(&theme)),
-            ["marks 1 d:5,e:5", "pose 2 2"]
+            ["marks 1 d:5,e:5", "move 2 2"]
         );
 
         objects.remove(set);
@@ -381,7 +390,6 @@ mod tests {
         assert_eq!(
             kinds(&objects.take_ops(&bright)),
             [
-                "clear".to_string(),
                 "put 2 1".to_string(),
                 format!(
                     "marks 1 a:{},b:3",
@@ -415,7 +423,7 @@ mod tests {
         objects.set_pose(b, pose(4.0));
         objects.remove(a);
         assert!(objects.has_unsent());
-        assert_eq!(kinds(&objects.take_ops(&theme)), ["remove 1", "pose 2 4"]);
+        assert_eq!(kinds(&objects.take_ops(&theme)), ["remove 1", "move 2 4"]);
         assert!(
             !objects.set_pose(a, pose(9.0)),
             "a removed object stays removed"
@@ -433,16 +441,18 @@ mod tests {
     }
 
     #[test]
-    fn resend_drops_and_sends_every_object() {
+    fn resend_sends_every_object_and_the_removals_not_sent() {
         let theme = UiTheme::from_palette(&ttymap_engine::theme::DARK);
         let mut objects = Objects::default();
-        add(&mut objects, 1.0);
+        let a = add(&mut objects, 1.0);
         add(&mut objects, 2.0);
+        add(&mut objects, 3.0);
         objects.take_ops(&theme);
+        objects.remove(a);
         objects.resend();
         assert_eq!(
             kinds(&objects.take_ops(&theme)),
-            ["clear", "put 1 1", "put 2 2"]
+            ["remove 1", "put 2 2", "put 3 3"]
         );
     }
 
@@ -457,7 +467,13 @@ mod tests {
             ObjectColor::Name("water".into()),
         );
         let color = |theme: &UiTheme, objects: &mut Objects| match &objects.take_ops(theme)[..] {
-            [.., ObjectOp::Put { model, .. }] => model.color,
+            [
+                ..,
+                ObjectOp::Put {
+                    object: Object::Model(model),
+                    ..
+                },
+            ] => model.color,
             ops => panic!("{ops:?}"),
         };
         let dark = UiTheme::from_palette(&ttymap_engine::theme::DARK);

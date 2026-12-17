@@ -1,8 +1,7 @@
 //! Engine-side configuration.
 //!
 //! Subset of the binary's settings that the rendering engine actually
-//! consumes: tile source and cache, initial viewport, render
-//! style/language. The
+//! consumes: tile source and cache, render style/language. The
 //! binary wraps this with its own runtime (poll timeout / window
 //! width / …) and plugin-disable list.
 //!
@@ -17,7 +16,6 @@ use crate::theme::ColorOverrides;
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub cache: CacheConfig,
-    pub map: MapConfig,
     pub render: RenderConfig,
     pub tile: TileConfig,
 }
@@ -31,32 +29,6 @@ impl Default for TileConfig {
     fn default() -> Self {
         Self {
             source: TileSource::DEFAULT,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct MapConfig {
-    /// Initial camera latitude. `None` = engine has no opinion;
-    /// the binary picks a fallback (see `ttymap-app` / `ttymap-cli`
-    /// for the resolution chain: CLI flag → init.lua → binary
-    /// default). If both this and `lon` reach engine as `None`,
-    /// the engine falls back to `(0.0, 0.0)`.
-    pub lat: Option<f64>,
-    pub lon: Option<f64>,
-    pub zoom: Option<f64>,
-    pub max_zoom: f64,
-    pub zoom_step: f64,
-}
-
-impl Default for MapConfig {
-    fn default() -> Self {
-        Self {
-            lat: None,
-            lon: None,
-            zoom: None,
-            max_zoom: 18.0,
-            zoom_step: 0.2,
         }
     }
 }

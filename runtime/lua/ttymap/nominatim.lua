@@ -107,10 +107,14 @@ function M.viewbox(view)
 end
 
 --- Forward search for `query`, ranked toward `view` (a camera table,
---- optional) without leaving the rest of the world out.
-function M.url(query, view)
+--- optional) without leaving the rest of the world out, named in
+--- `language` (a code like "en", optional).
+function M.url(query, view, language)
     local url = string.format("%s/search?q=%s&format=json&limit=%d&namedetails=1",
         BASE_URL, ttymap.http.url_encode(query), LIMIT)
+    if language then
+        url = url .. "&accept-language=" .. ttymap.http.url_encode(language)
+    end
     local lon1, lat1, lon2, lat2 = M.viewbox(view)
     if lon1 then
         url = url .. string.format("&viewbox=%.4f,%.4f,%.4f,%.4f", lon1, lat1, lon2, lat2)

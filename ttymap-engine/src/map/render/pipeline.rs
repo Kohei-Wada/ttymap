@@ -4,8 +4,10 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use rstar::AABB;
+use serde::{Deserialize, Serialize};
 
 use super::frame::MapFrame;
 use super::objects::{ObjectOp, Objects};
@@ -50,6 +52,21 @@ pub struct RenderPipeline {
     /// Draws the inset; made at the first one.
     inset: Option<Renderer>,
 }
+
+/// How a `Draw` treats the tiles that are not in yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DrawMode {
+    /// Draw at once with the tiles at hand, and again as more come in.
+    /// A pass that runs long is cut short, and a later `Draw` replaces
+    /// one not drawn yet.
+    Hurry,
+    /// Wait until every tile the view needs is in or has failed, for at
+    /// most `max_ms`, then draw it whole. Always drawn, in its turn.
+    Wait { max_ms: u32 },
+}
+
+/// The longest a waiting draw sleeps between looks at the tiles.
+const WAIT_STEP: Duration = Duration::from_millis(50);
 
 /// The tiles a frame was drawn without because they had not loaded.
 /// A tile the source does not have (HTTP 404) is not a gap: it is drawn
@@ -121,29 +138,20 @@ impl RenderPipeline {
         self.view3d.sky.when = when;
     }
 
-    /// Whether `vp` shows a sky that follows the clock.
-    pub fn sky_follows_clock(&self, vp: &Viewport) -> bool {
-        vp.view3d.is_some() && self.view3d.sky.when == crate::config::Sky::Clock
+    pub fn apply_object(&mut self, op: ObjectOp) {
+        self.objects.apply([op]);
     }
 
-    /// Whether the clock has changed the sky over `vp` since it was drawn.
-    pub fn sky_moved(&self, vp: &Viewport) -> bool {
-        self.sky_follows_clock(vp) && self.view3d.sky_moved(vp, self.renderer.styler().palette())
-    }
-
-    pub fn apply_objects(&mut self, ops: Vec<ObjectOp>) {
-        self.objects.apply(ops);
-    }
-
-    /// Process a `Viewport` into a `MapFrame`.
-    /// Returns `None` if no tiles are available yet.
+    /// Process a `Viewport` into a `MapFrame` drawn for `time`, unix
+    /// seconds. Returns `None` if no tiles are available yet.
     pub fn render(
         &mut self,
         vp: &Viewport,
         overlays: &crate::map::render::overlay::Overlays,
+        time: f64,
     ) -> Option<MapFrame> {
         let started = std::time::Instant::now();
-        let mut frame = self.draw(vp, overlays)?;
+        let mut frame = self.draw(vp, overlays, time)?;
         frame.places = self.places_around(vp);
         frame.inset = overlays
             .inset
@@ -157,6 +165,7 @@ impl RenderPipeline {
         &mut self,
         vp: &Viewport,
         overlays: &crate::map::render::overlay::Overlays,
+        time: f64,
     ) -> Option<MapFrame> {
         if let Some(view) = vp.view3d {
             let z = super::view3d::tile_zoom(vp.zoom, self.renderer.width());
@@ -208,22 +217,14 @@ impl RenderPipeline {
                 &self.renderer,
                 overlays,
                 &self.objects,
-                |key, now, f| {
-                    let mut cache = cache.borrow_mut();
-                    let t = if now {
-                        cache.load_tiles(std::slice::from_ref(key));
-                        cache.get_tile(key.z, key.x, key.y)
-                    } else {
-                        cache.want_tile(key)
-                    };
-                    match t {
-                        Some(t) => {
-                            missing.borrow_mut().remove(key);
-                            f(t)
-                        }
-                        None => {
-                            missing.borrow_mut().insert(key.clone());
-                        }
+                time,
+                |key, f| match cache.borrow_mut().want_tile(key) {
+                    Some(t) => {
+                        missing.borrow_mut().remove(key);
+                        f(t)
+                    }
+                    None => {
+                        missing.borrow_mut().insert(key.clone());
                     }
                 },
                 terrain.then_some(&mut grid as super::view3d::GridSource<'_>),
@@ -364,6 +365,47 @@ impl RenderPipeline {
             }
         }
         out.into_iter().map(|(_, p)| p).collect()
+    }
+
+    /// Draw `vp` once every tile it needs is in or has failed, or `max`
+    /// has passed, whole: no pass is cut short. `wait` blocks for at
+    /// most its argument, or until a tile may have come. True with the
+    /// frame if `max` ran out.
+    pub fn render_waiting(
+        &mut self,
+        vp: &Viewport,
+        overlays: &crate::map::render::overlay::Overlays,
+        time: f64,
+        max: Duration,
+        mut wait: impl FnMut(Duration),
+    ) -> (Option<MapFrame>, bool) {
+        let deadline = Instant::now() + max;
+        // Each draw asks for the tiles it and its inset lack; a tile that comes may
+        // show that more are needed.
+        self.render(vp, overlays, time);
+        let mut timed_out = false;
+        loop {
+            // Tiles that landed after the last look while the lanes went
+            // idle are still drawn, and may ask for more.
+            let idle = self.is_tile_fetch_idle();
+            if self.poll_tiles() {
+                self.render(vp, overlays, time);
+                continue;
+            }
+            if idle {
+                break;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                timed_out = true;
+                break;
+            }
+            wait(WAIT_STEP.min(deadline - now));
+        }
+        self.renderer.hurry = false;
+        let frame = self.render(vp, overlays, time);
+        self.renderer.hurry = true;
+        (frame, timed_out)
     }
 
     /// Poll for completed tile fetches. Returns true if new tiles arrived.
@@ -674,6 +716,35 @@ mod tests {
         }
     }
 
+    /// A lane that delivers each tile it is asked for a moment later:
+    /// the fixture for its key, an empty tile for the rest.
+    struct SlowLane {
+        tx: std::sync::Mutex<mpsc::Sender<(TileKey, decode::DecodedTile)>>,
+        busy: Arc<std::sync::atomic::AtomicUsize>,
+        fixture: (TileKey, Arc<Vec<u8>>),
+    }
+    impl TileFetchLane for SlowLane {
+        fn enqueue(&self, key: &TileKey, _: TilePriority) {
+            use std::sync::atomic::Ordering;
+            self.busy.fetch_add(1, Ordering::SeqCst);
+            let (tx, busy) = (self.tx.lock().unwrap().clone(), self.busy.clone());
+            let (key, fixture) = (key.clone(), self.fixture.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                let bytes: &[u8] = if key == fixture.0 { &fixture.1 } else { &[] };
+                let _ = tx.send((key, decode::decode(bytes)));
+                busy.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+        fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+        fn attribution(&self) -> &str {
+            "slow"
+        }
+        fn is_idle(&self) -> bool {
+            self.busy.load(std::sync::atomic::Ordering::SeqCst) == 0
+        }
+    }
+
     fn shinjuku(view3d: Option<View3d>) -> Viewport {
         Viewport {
             center: LonLat {
@@ -720,16 +791,16 @@ mod tests {
         };
 
         feed(&mut pipeline);
-        pipeline.render(&tilted, &Default::default());
+        pipeline.render(&tilted, &Default::default(), 0.0);
         assert!(pipeline.view3d.kept_scenes() > 0);
 
-        pipeline.render(&shinjuku(None), &Default::default());
+        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
         assert_eq!(pipeline.view3d.kept_scenes(), 0, "left 3D");
 
-        pipeline.render(&tilted, &Default::default());
+        pipeline.render(&tilted, &Default::default(), 0.0);
         assert!(pipeline.view3d.kept_scenes() > 0);
         assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-f")));
-        pipeline.render(&tilted, &Default::default());
+        pipeline.render(&tilted, &Default::default(), 0.0);
         assert_eq!(pipeline.view3d.kept_scenes(), 0, "new tile build");
     }
 
@@ -752,50 +823,73 @@ mod tests {
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
 
-            let frame = pipeline.render(&vp, &Default::default()).unwrap();
+            let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             assert!(pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
             assert!(pipeline.gaps().terrain.is_empty());
             assert_eq!(frame.missing, pipeline.gaps().count());
 
             tx.send((key.clone(), decode::decode(&bytes))).unwrap();
             pipeline.poll_tiles();
-            let frame = pipeline.render(&vp, &Default::default()).unwrap();
+            let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             assert!(!pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
             assert_eq!(frame.missing, pipeline.gaps().count());
         }
     }
 
-    /// A near tile read from disk while the frame is drawn is drawn,
-    /// so it is not a gap, though asking for it ahead found it pending.
-    #[test]
-    fn a_near_tile_read_from_disk_is_not_a_gap() {
-        let dir = std::env::temp_dir().join(format!("ttymap-near-gap-{}", std::process::id()));
-        let key = TileKey::new(14, 14549, 6451);
+    /// A pipeline whose disk cache holds the Shinjuku fixture, its
+    /// other tiles coming from `lane`, and the cache's directory.
+    fn shinjuku_on_disk(
+        name: &str,
+        lane: Box<dyn TileFetchLane>,
+        rx: mpsc::Receiver<(TileKey, decode::DecodedTile)>,
+    ) -> (RenderPipeline, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("ttymap-{name}-{}", std::process::id()));
         crate::map::tile::disk::write_disk(
             &dir,
-            &key,
+            &TileKey::new(14, 14549, 6451),
             include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf"),
         );
-        let (_tx, rx) = mpsc::channel();
         let cache = TileCache::new(
-            Box::new(NoopLane),
+            lane,
             rx,
-            64,
+            4096,
             usize::MAX,
             Some(DiskFastPath {
                 dir: TileDir::new(Some(dir.clone())),
             }),
         );
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        (
+            RenderPipeline::new(cache, styler, "en".into(), 200, 120),
+            dir,
+        )
+    }
+
+    /// A near tile on disk is read off the render thread: the frame is
+    /// drawn without it, and the next one, once it is in, with it.
+    #[test]
+    fn a_near_tile_on_disk_does_not_hold_up_the_frame() {
+        let key = TileKey::new(14, 14549, 6451);
+        let (_tx, rx) = mpsc::channel();
+        let (mut pipeline, dir) = shinjuku_on_disk("near-disk", Box::new(NoopLane), rx);
         let tilted = shinjuku(Some(View3d {
             heading: 30.0,
             pitch: 40.0,
             alt: None,
         }));
 
-        let frame = pipeline.render(&tilted, &Default::default()).unwrap();
+        let frame = pipeline.render(&tilted, &Default::default(), 0.0).unwrap();
+        assert!(pipeline.gaps().tiles.contains(&key));
+        assert_eq!(frame.missing, pipeline.gaps().count());
+        assert_eq!(pipeline.view3d.kept_scenes(), 0);
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !pipeline.poll_tiles() {
+            assert!(Instant::now() < deadline, "never read");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let _ = std::fs::remove_dir_all(&dir);
+        let frame = pipeline.render(&tilted, &Default::default(), 0.0).unwrap();
         assert!(pipeline.view3d.kept_scenes() > 0);
         assert!(
             !pipeline.gaps().tiles.contains(&key),
@@ -824,7 +918,7 @@ mod tests {
             pitch: 40.0,
             alt: None,
         }));
-        pipeline.render(&vp, &Default::default());
+        pipeline.render(&vp, &Default::default(), 0.0);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();
@@ -845,7 +939,7 @@ mod tests {
         let (mut sent, mut kept) = (SentBlocks::default(), KeptBlocks::default());
         let mut sizes = Vec::new();
         for _ in 0..2 {
-            let frame = pipeline.render(&vp, &Default::default()).unwrap();
+            let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             let mut relief = (**frame.relief.as_ref().unwrap()).clone();
             relief.strip_sent(&mut sent);
             let wire = postcard::to_allocvec(&relief).unwrap();
@@ -899,10 +993,10 @@ mod tests {
             let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
-            pipeline.render(&vp, &Default::default());
+            pipeline.render(&vp, &Default::default(), 0.0);
             tx.send((key.clone(), decode::decode(&bytes))).unwrap();
             pipeline.poll_tiles();
-            let frame = pipeline.render(&vp, &Default::default()).unwrap();
+            let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
 
             assert!(
                 frame.labels.len() > 3,
@@ -975,20 +1069,21 @@ mod tests {
             marks: vec![UserMark {
                 at: vp.center,
                 alt: 100.0,
+                sea: false,
                 text: "X".into(),
                 color: Indexed(201),
                 skip: 0,
             }],
         };
-        let a = pipeline.render(&vp, &plain).expect("frame").to_ansi();
-        let b = pipeline.render(&vp, &raised).expect("frame").to_ansi();
+        let a = pipeline.render(&vp, &plain, 0.0).expect("frame").to_ansi();
+        let b = pipeline.render(&vp, &raised, 0.0).expect("frame").to_ansi();
         assert!(a.contains("38;5;201m"));
         assert_eq!(a, b);
     }
 
     #[test]
     fn kept_objects_draw_in_3d_until_removed_and_not_on_the_flat_map() {
-        use crate::map::render::objects::{Model, ObjectOp, Pose};
+        use crate::map::render::objects::{Model, Object, ObjectOp, Pose};
 
         let bytes = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1009,7 +1104,7 @@ mod tests {
         }));
         let frame = |pipeline: &mut RenderPipeline, vp: &Viewport| {
             pipeline
-                .render(vp, &Default::default())
+                .render(vp, &Default::default(), 0.0)
                 .expect("frame")
                 .to_ansi()
         };
@@ -1023,38 +1118,38 @@ mod tests {
             pitch: 0.0,
             roll: 0.0,
         };
-        pipeline.apply_objects(vec![ObjectOp::Put {
+        pipeline.apply_object(ObjectOp::Put {
             id: 1,
-            model: Model {
+            object: Object::Model(Model {
                 pose,
                 segments: Arc::from([[-40.0, 0.0, 0.0, 40.0, 0.0, 0.0]]),
                 scale: 1.0,
                 color: Indexed(201),
                 faces: std::sync::Arc::from([]),
-            },
-        }]);
+            }),
+        });
         let one = frame(&mut pipeline, &tilted);
         assert!(one.contains("38;5;201m"));
         assert_eq!(frame(&mut pipeline, &shinjuku(None)), flat);
 
-        pipeline.apply_objects(vec![ObjectOp::Pose {
+        pipeline.apply_object(ObjectOp::Move {
             id: 1,
             pose: Pose {
                 heading: 120.0,
                 ..pose
             },
-        }]);
+        });
         let turned = frame(&mut pipeline, &tilted);
         assert!(turned.contains("38;5;201m"));
         assert_ne!(turned, one);
 
-        pipeline.apply_objects(vec![ObjectOp::Remove { id: 1 }]);
+        pipeline.apply_object(ObjectOp::Remove { id: 1 });
         assert_eq!(frame(&mut pipeline, &tilted), none);
     }
 
     #[test]
     fn kept_marks_draw_in_3d_under_the_frames_marks_until_removed() {
-        use crate::map::render::objects::ObjectOp;
+        use crate::map::render::objects::{Object, ObjectOp};
         use crate::map::render::overlay::{Overlays, UserMark};
 
         let bytes = std::fs::read(concat!(
@@ -1077,12 +1172,13 @@ mod tests {
         let mark = |text: &str, color| UserMark {
             at: tilted.center,
             alt: 0.0,
+            sea: false,
             text: text.into(),
             color,
             skip: 0,
         };
         let cell = |pipeline: &mut RenderPipeline, overlays: &Overlays| {
-            let f = pipeline.render(&tilted, overlays).expect("frame");
+            let f = pipeline.render(&tilted, overlays, 0.0).expect("frame");
             f.cells
                 .iter()
                 .find(|c| c.ch == 'K' || c.ch == 'F')
@@ -1090,10 +1186,10 @@ mod tests {
         };
         let none = Overlays::default();
         assert_eq!(cell(&mut pipeline, &none), None);
-        pipeline.apply_objects(vec![ObjectOp::Marks {
+        pipeline.apply_object(ObjectOp::Put {
             id: 1,
-            marks: Arc::from([mark("K", Indexed(201))]),
-        }]);
+            object: Object::Marks(Arc::from([mark("K", Indexed(201))])),
+        });
         assert_eq!(cell(&mut pipeline, &none), Some(('K', Indexed(201))));
         assert_eq!(
             cell(&mut pipeline, &none),
@@ -1109,7 +1205,7 @@ mod tests {
             Some(('F', Indexed(202))),
             "a mark drawn this frame covers a kept one"
         );
-        pipeline.apply_objects(vec![ObjectOp::Remove { id: 1 }]);
+        pipeline.apply_object(ObjectOp::Remove { id: 1 });
         assert_eq!(cell(&mut pipeline, &none), None);
     }
 
@@ -1135,7 +1231,9 @@ mod tests {
                 heading,
                 ..shinjuku(None)
             };
-            pipeline.render(&vp, &Default::default()).expect("frame")
+            pipeline
+                .render(&vp, &Default::default(), 0.0)
+                .expect("frame")
         };
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1178,11 +1276,13 @@ mod tests {
         let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        // Drawn whole: on a loaded machine a hurried pass runs out of time.
+        pipeline.renderer.hurry = false;
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();
         let flat = pipeline
-            .render(&shinjuku(None), &Default::default())
+            .render(&shinjuku(None), &Default::default(), 0.0)
             .expect("frame")
             .to_ansi();
         let path = concat!(
@@ -1200,12 +1300,12 @@ mod tests {
             pitch: 80.0,
             alt: None,
         }));
-        pipeline.render(&tilted, &Default::default());
+        pipeline.render(&tilted, &Default::default(), 0.0);
         tx.send((TileKey::new(12, 3637, 1612), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();
-        pipeline.render(&tilted, &Default::default());
-        let again = pipeline.render(&shinjuku(None), &Default::default());
+        pipeline.render(&tilted, &Default::default(), 0.0);
+        let again = pipeline.render(&shinjuku(None), &Default::default(), 0.0);
         assert!(again.expect("frame").to_ansi() == want);
     }
 
@@ -1242,7 +1342,7 @@ mod tests {
             ..Default::default()
         };
         let got = pipeline(200, 120)
-            .render(&shinjuku(None), &overlays)
+            .render(&shinjuku(None), &overlays, 0.0)
             .and_then(|f| f.inset)
             .expect("inset");
         assert_eq!((got.cols, got.rows), (40, 15));
@@ -1261,7 +1361,7 @@ mod tests {
                 heading: inset.heading,
                 view3d: None,
             };
-            p.render(&vp, &Overlays::default()).expect("frame")
+            p.render(&vp, &Overlays::default(), 0.0).expect("frame")
         };
         assert!(got.to_ansi() == flat(INSET_WITHOUT).to_ansi());
         assert!(
@@ -1272,5 +1372,127 @@ mod tests {
             got.cells.iter().any(|c| c.bg != Color::NONE),
             "water is shaded"
         );
+    }
+
+    #[test]
+    fn a_waiting_draw_has_every_tile_its_view_needs() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let key = TileKey::new(14, 14549, 6451);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            alt: None,
+        }));
+        for vp in [shinjuku(None), tilted] {
+            let (tx, rx) = mpsc::channel();
+            let lane = SlowLane {
+                tx: std::sync::Mutex::new(tx),
+                busy: Default::default(),
+                fixture: (key.clone(), Arc::new(bytes.clone())),
+            };
+            let cache = TileCache::new(Box::new(lane), rx, 4096, usize::MAX, None);
+            let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+            let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+
+            let hurried = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
+            assert!(hurried.missing > 0, "{:?}", vp.view3d);
+
+            let mut waits = 0;
+            let (frame, timed_out) = pipeline.render_waiting(
+                &vp,
+                &Default::default(),
+                0.0,
+                Duration::from_secs(20),
+                |d| {
+                    waits += 1;
+                    std::thread::sleep(d);
+                },
+            );
+            let frame = frame.unwrap();
+            assert!(!timed_out, "{:?}", vp.view3d);
+            assert!(waits > 0);
+            assert_eq!(frame.missing, 0, "{:?}: {:?}", vp.view3d, pipeline.gaps());
+            assert!(pipeline.renderer.hurry, "hurries again after");
+            assert_ne!(frame.to_ansi(), hurried.to_ansi());
+        }
+    }
+
+    #[test]
+    fn a_waiting_draw_has_the_tiles_it_reads_from_disk() {
+        let key = TileKey::new(14, 14549, 6451);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            alt: None,
+        }));
+        for vp in [shinjuku(None), tilted] {
+            let (tx, rx) = mpsc::channel();
+            // Fetched tiles come empty: the fixture is only on disk.
+            let lane = SlowLane {
+                tx: std::sync::Mutex::new(tx),
+                busy: Default::default(),
+                fixture: (TileKey::new(0, 0, 0), Arc::new(Vec::new())),
+            };
+            let (mut pipeline, dir) = shinjuku_on_disk("wait-disk", Box::new(lane), rx);
+            let (frame, timed_out) = pipeline.render_waiting(
+                &vp,
+                &Default::default(),
+                0.0,
+                Duration::from_secs(20),
+                std::thread::sleep,
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(!timed_out, "{:?}", vp.view3d);
+            assert_eq!(
+                frame.unwrap().missing,
+                0,
+                "{:?}: {:?}",
+                vp.view3d,
+                pipeline.gaps()
+            );
+            assert!(
+                !pipeline
+                    .tile_cache
+                    .peek_tile(&key)
+                    .unwrap()
+                    .layers
+                    .is_empty(),
+                "{:?}",
+                vp.view3d
+            );
+        }
+    }
+
+    #[test]
+    fn a_waiting_draw_gives_up_at_its_limit() {
+        /// A lane whose fetches never end.
+        struct StuckLane;
+        impl TileFetchLane for StuckLane {
+            fn enqueue(&self, _: &TileKey, _: TilePriority) {}
+            fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+            fn attribution(&self) -> &str {
+                "stuck"
+            }
+            fn is_idle(&self) -> bool {
+                false
+            }
+        }
+        let (_tx, rx) = mpsc::channel();
+        let cache = TileCache::new(Box::new(StuckLane), rx, 64, usize::MAX, None);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        let (frame, timed_out) = pipeline.render_waiting(
+            &shinjuku(None),
+            &Default::default(),
+            0.0,
+            Duration::from_millis(100),
+            std::thread::sleep,
+        );
+        assert!(timed_out);
+        assert!(frame.unwrap().missing > 0, "drawn all the same");
     }
 }

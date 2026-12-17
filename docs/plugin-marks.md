@@ -22,7 +22,7 @@ returns a handle: `handle:set{...}` replaces the whole set,
 `handle:remove()` drops it (idempotent; `set` on a removed handle does
 nothing).
 
-A plugin whose data changes now and then (aircraft refreshes
+A plugin whose data changes now and then (a feed that refreshes
 every few seconds) builds the set when it changes instead of calling
 `frame:point` every frame; in 3D the set crosses to the engine only when
 it changes.
@@ -43,6 +43,7 @@ planes:remove()
 | `label` | drawn as `frame:label` draws it: the cell right of the point onward |
 | `color` | a color as `frame:point` takes it, default `"accent"`; names follow the theme |
 | `alt` | metres above the ground, used by the 3D view; default 0 |
+| `sea` | `alt` is above the sea, as a model's; the 3D view then draws the mark past where the near ground ends, as far as the screen reaches, lowered by the earth's curve as the far ground is; default false |
 
 Each mark needs a `glyph`, a `label` or both. An unknown field or a
 non-number is an error.
@@ -79,7 +80,7 @@ plane:remove()
 | `scale` | metres per model unit, default 1 |
 | `color` | a color as `frame:point` takes it, default `"accent"`; names follow the theme |
 | `lon`, `lat` | required on `add_model`; where the origin stands |
-| `alt` | metres above the ground, or above the sea with `sea = true`; default 0 |
+| `alt` | metres above the ground, or above the sea with `sea = true`, then lowered past the near ground by the earth's curve as the far ground is; default 0 |
 | `heading`, `pitch`, `roll` | degrees: clockwise from north, nose up, right wing down; default 0 |
 
 `set` takes the pose fields (`lon`, `lat`, `alt`, `sea`, `heading`,

@@ -11,7 +11,7 @@ ttymap.opt.map.lon            = 139.7595
 ttymap.opt.map.zoom           = 10
 ttymap.opt.render.style       = "bright"   -- "dark" | "bright"
 ttymap.opt.render.language    = "ja"
-ttymap.opt.runtime.show_ui    = false      -- hide bundled info/scale/compass/attribution chrome
+ttymap.opt.runtime.show_ui    = false      -- hide bundled info/scale/compass/minimap/attribution chrome
 
 -- Per-plugin endpoint overrides live in their own Lua libs, not on
 -- `ttymap.opt.*`. e.g. point the bundled `here` plugin at a private
@@ -86,6 +86,7 @@ Top-level namespaces:
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](plugins-from-git.md#choosing-plugins) |
 | `require("plugin.info").setup(opts)` | the info window: `place = false` drops the name of the place at the center, read from the map tiles ([`frame:place`](plugin-drawing.md#the-places-name)); `locate = true` asks ipapi.co where you are at start |
+| `require("plugin.minimap").setup(opts)` | the 3D view's [minimap](3d-view.md#minimap): `shown = false` starts it hidden |
 | `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
 | `ttymap.keymap.del(name)` | unbind it |
 | `require "plugin.<name>"` | activate a user plugin |
@@ -194,6 +195,7 @@ flight's compass dial takes it too.
 | `label_poi` | names of shops, sights and the like |
 | `label_station` | names of stations |
 | `label_road` | names of roads |
+| `aircraft` | live aircraft of the `aircraft` plugin, their markers, names and 3D models |
 
 ## Terrain
 

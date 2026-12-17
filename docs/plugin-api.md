@@ -193,7 +193,7 @@ the costs `tick_stats` measures (`avg_ms`).
   into `nil`, so a `null` in an array leaves a hole: walk it with a
   numeric `for` up to the length you expect, not `ipairs`.
 - `os.time()` and `os.date()` work; for a deadline or an animation use
-  `ttymap.now()`, which does not jump when the wall clock does.
+  `ttymap.now()`, ttymap's own [clock](plugin-loops.md#the-clock).
 - A plugin key takes precedence over a built-in action on the same key:
   `key = "f"` hides the map's own `f` until the plugin's handle is
   removed.

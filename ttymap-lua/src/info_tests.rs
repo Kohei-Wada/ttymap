@@ -12,7 +12,7 @@ impl Info {
         let lua = crate::new_lua();
         lua.load(
             r#"
-            now, urls, ticks, rows = 100, {}, {}, {}
+            now, urls, ticks, rows, driver = 100, {}, {}, {}, "user"
             os.time = function() return now end
             function tick(frame)
                 for _, fn in ipairs(ticks) do fn(frame) end
@@ -26,6 +26,7 @@ impl Info {
                     return { remove = function() end }
                 end,
                 notify = function() end,
+                now = function() return now end,
                 frame = {
                     tick_stats = function()
                         return { total = { avg_ms = 0 }, budget_ms = 8, subscribers = {} }
@@ -36,6 +37,7 @@ impl Info {
                     return job('{}')
                 end },
                 json = { parse = function() return {} end },
+                map = { camera = function() return { driver = driver } end },
                 log = { warn = function() end },
             }
             center = { 13.4, 52.5 }
@@ -107,4 +109,18 @@ fn locate_asks_the_endpoint_init_lua_set() {
     );
     info.run("for s = 100, 160 do now = s; tick(map) end");
     assert_eq!(info.urls(), vec!["https://geoip.example/json".to_string()]);
+}
+
+#[test]
+fn a_flight_reads_idle_and_its_jump_is_not_a_speed() {
+    let info = Info::with("");
+    let speed = || -> String { info.lua.load("return rows[4]").eval().unwrap() };
+    info.run("tick(map); now = 101; center = { 13.41, 52.5 }; tick(map)");
+    assert_eq!(speed(), " speed: 678 m/s E ");
+    info.run(r#"driver = "flight"; now = 102; center = { 100, 30 }; tick(map)"#);
+    assert_eq!(speed(), " speed: idle ");
+    info.run(r#"driver = "user"; now = 103; center = { 135.77, 35.01 }; tick(map)"#);
+    assert_eq!(speed(), " speed: idle ");
+    info.run("now = 104; tick(map)");
+    assert_eq!(speed(), " speed: idle ");
 }

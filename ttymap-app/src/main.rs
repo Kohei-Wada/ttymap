@@ -8,6 +8,15 @@ use ttymap_shared::event::{Event, Level};
 use ttymap_tui::app_event::AppEvent;
 use ttymap_tui::input::thread::InputHandle;
 
+#[derive(clap::Subcommand)]
+enum Command {
+    #[command(flatten)]
+    Cli(Subcommand),
+
+    /// Draw a `--record` file's frames as PNGs or a video (headless).
+    Replay(Box<ttymap_app::replay::ReplayArgs>),
+}
+
 #[derive(Parser)]
 #[command(
     name = "ttymap",
@@ -21,7 +30,7 @@ use ttymap_tui::input::thread::InputHandle;
 )]
 struct Cli {
     #[command(subcommand)]
-    command: Option<Subcommand>,
+    command: Option<Command>,
 
     /// Initial latitude
     #[arg(long, allow_negative_numbers = true)]
@@ -51,6 +60,11 @@ struct Cli {
     /// Hide UI chrome: info readouts, scale bar, compass, attribution
     #[arg(long)]
     no_ui: bool,
+
+    /// Write every command sent to the map engine, with its time, to
+    /// FILE for `ttymap replay`. It holds every place the camera went.
+    #[arg(long, value_name = "FILE")]
+    record: Option<std::path::PathBuf>,
 
     /// Write debug logs to ~/.local/state/ttymap/ttymap.log. Optional
     /// level argument: `--log` alone is `debug`; `--log info` /
@@ -90,7 +104,7 @@ fn main() {
     // needs XDG paths only for the log file (cache_dir comes via the
     // parent's Init message). Dispatch early so a missing / unresolvable runtime
     // never blocks the worker from booting.
-    if matches!(cli.command, Some(Subcommand::EngineWorker)) {
+    if matches!(cli.command, Some(Command::Cli(Subcommand::EngineWorker))) {
         // stderr is the TUI's screen, so a failed init just leaves the worker unlogged.
         if let Some(level) = cli.log.as_deref() {
             let _ = ttymap_app::logging::init_worker(level, AppDirs::resolve().as_ref());
@@ -100,7 +114,7 @@ fn main() {
 
     // The control client needs neither the Lua runtime nor the XDG dirs.
     #[cfg(unix)]
-    if let Some(Subcommand::Ctl(args)) = cli.command {
+    if let Some(Command::Cli(Subcommand::Ctl(args))) = cli.command {
         if let Err(e) = ttymap_cli::ctl::run(args) {
             eprintln!("ttymap ctl: {e}");
             std::process::exit(1);
@@ -128,6 +142,15 @@ fn main() {
         eprintln!("ttymap: --log requested but logging init failed: {e}");
     }
 
+    // A replay takes everything it draws from the recording.
+    if let Some(Command::Replay(args)) = cli.command {
+        if let Err(e) = ttymap_app::replay::run(*args, dirs.map(|d| d.cache)) {
+            eprintln!("ttymap {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     // Resolve runtime path before any Lua state spins up. Both the
     // interactive app and the `snap` subcommand reach for it; doing
     // this once at the top means we fail fast with a single error
@@ -143,7 +166,7 @@ fn main() {
 
     // Subcommands run a single task and exit without booting the full
     // interactive app.
-    if let Some(cmd) = cli.command {
+    if let Some(Command::Cli(cmd)) = cli.command {
         if let Err(e) = cmd.run(dirs) {
             eprintln!("error: {e}");
             std::process::exit(1);
@@ -191,13 +214,13 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         };
 
     if let Some(v) = cli.lat {
-        config.engine.map.lat = Some(v);
+        config.map.lat = Some(v);
     }
     if let Some(v) = cli.lon {
-        config.engine.map.lon = Some(v);
+        config.map.lon = Some(v);
     }
     if let Some(v) = cli.zoom {
-        config.engine.map.zoom = Some(v);
+        config.map.zoom = Some(v);
     }
     if let Some(v) = cli.style {
         // Unknown values get normalised to "dark" by the styler's
@@ -214,8 +237,8 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
 
     log::info!(
         "starting ttymap: lat={:?}, lon={:?}",
-        config.engine.map.lat,
-        config.engine.map.lon
+        config.map.lat,
+        config.map.lon
     );
 
     let (event_tx, event_rx) = std::sync::mpsc::channel();
@@ -270,6 +293,14 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         .filter(|_| config.engine.cache.tiles)
         .map(|d| d.cache.clone());
     let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
+    let recorder = cli
+        .record
+        .as_deref()
+        .map(|path| {
+            ttymap_app::record::Recorder::create(path)
+                .map_err(|e| format!("--record {}: {e}", path.display()))
+        })
+        .transpose()?;
     let map = ttymap_app::engine_handle::EngineHandle::spawn(
         &config.engine,
         cache_dir,
@@ -277,23 +308,17 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         height,
         theme_id,
         event_tx.clone(),
+        recorder,
     )?;
 
-    // App owns its UI-side `MapState` mirror (see the field doc on
-    // `App::map_state`). Construct it with the same seed values the
-    // engine subprocess gets via `Init`, so the two sides start in
-    // lock-step.
-    // `unwrap_or(0.0)` mirrors the engine's neutral fallback for
-    // the unseeded case — `Config::default()` already fills in
-    // Berlin, so this only matters if a future code path leaves
-    // `lat/lon` as `None`.
+    // App owns the only camera (see the field doc on `App::map_state`).
     let map_state = ttymap_engine::map::state::MapState::new(
         ttymap_engine::map::state::MapStateOptions {
-            initial_lon: config.engine.map.lon.unwrap_or(0.0),
-            initial_lat: config.engine.map.lat.unwrap_or(0.0),
-            initial_zoom: config.engine.map.zoom,
-            zoom_step: config.engine.map.zoom_step,
-            max_zoom: config.engine.map.max_zoom,
+            initial_lon: config.map.lon.unwrap_or(0.0),
+            initial_lat: config.map.lat.unwrap_or(0.0),
+            initial_zoom: config.map.zoom,
+            zoom_step: config.map.zoom_step,
+            max_zoom: config.map.max_zoom,
         },
         width,
         height,

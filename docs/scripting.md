@@ -1,6 +1,7 @@
 # Scripting
 
-Draw a frame without a terminal with `ttymap snap`, or drive a running
+Draw a frame without a terminal with `ttymap snap`, make a film of a
+session with `ttymap --record` and `ttymap replay`, or drive a running
 ttymap from a script with `ttymap ctl`.
 
 ## Headless snapshot
@@ -34,6 +35,37 @@ source does not have (HTTP 404) is drawn empty and does not count. Tiles
 in the disk cache need no network, so `snap` of a cached view works
 offline.
 
+## Record and replay
+
+```bash
+ttymap --record flight.jsonl                     # use ttymap as usual, then quit
+ttymap replay flight.jsonl -o frames/            # frames/000000.png, 000001.png, …
+ttymap replay flight.jsonl -o flight.mp4         # a video, with ffmpeg
+```
+
+`--record FILE` writes every command ttymap sends its map engine, with
+its time, as JSON lines. **A recording holds every place the camera
+went**, so think before you share one. It does not hold the tile cache's
+path.
+
+`replay` draws the recording's map at a fixed rate of its time, as fast
+as the engine draws, often faster than the session took. Each frame
+waits for every tile it can get. A frame is a PNG as `ctl screen --png`
+draws it. Only the engine's map is in it. What ttymap draws over the
+map is not recorded: the windows, captions, the flight's dials, the
+minimap, and plugins' marks on the flat map.
+
+| Flag | What it does |
+| --- | --- |
+| `-o PATH` | A directory for numbered PNGs, or a `.mp4`, `.mkv`, `.mov` or `.webm` file made with ffmpeg |
+| `--fps N` | Frames per second of the recording's time (default 30) |
+| `--size COLSxROWS` | Frame size in cells (default: the recording's) |
+| `--timeout-ms MS` | How long one frame waits for its tiles (default 30000) |
+
+Like `snap`, `replay` exits 1 when a frame was drawn without a tile.
+A recording is read only by a ttymap of the same engine protocol
+version; another one is refused with both versions named.
+
 ## The control socket
 
 Unix only, and off unless asked for: `ttymap --listen` takes requests on
@@ -62,13 +94,13 @@ wait for each reply.
 | --- | --- |
 | `state` | The camera (`lon`, `lat`, `zoom`, `heading`, `pitch`, `mode`), who drives it (`driver`: `user`, `flight`, or `follow` for a plugin following something, such as the `tps` chase camera), the size in cells, whether the view is still moving (`easing`: a flight, or heading and pitch easing), drawn from the current camera (`drawn`), and how many tiles its frame is missing (`missing`). |
 | `stats` | Lua time per frame, in ms: `total` and each `on_tick` subscriber as in [`tick_stats()`](plugin-host.md#notifications-logs-and-costs), and `plugins`, each with its mean, p95 and max over its last 300 frames, the marks, lines and models it drew per frame and their bytes to the renderer, and its time by kind of callback (`parts`). `frames` is the map frames drawn in the last second (`fps`) and the engine's time to draw them (`render_avg_ms`, `render_max_ms`). |
-| `goto LON LAT` / `goto NAME...` | Fly there. A name or an address is looked up with Nominatim, and with Photon too when no Nominatim hit has a name, in any language, containing it; Photon's hits so named, or at that house number on that street, come first. Among places named alike, those near the view come first, nearest first, unless one far away is much better known (Mount Fuji, not a New York restaurant of that name); `found` in the output says which place it took, so check it. `--zoom`, `--heading`, `--pitch`, `--mode 2d\|3d` set the rest of the camera. |
+| `goto LON LAT` / `goto NAME...` | Fly there. A name or an address is looked up with Nominatim, and with Photon too when no Nominatim hit has a name, in any language, containing it; Photon's hits so named, or at that house number on that street, come first. Among places named alike, those near the view come first, nearest first, unless one far away is much better known (Mount Fuji, not a New York restaurant of that name). Names come in the [label language](configuration.md); `found` in the output says which place it took, so check it. `--zoom`, `--heading`, `--pitch`, `--mode 2d\|3d` set the rest of the camera. |
 | `view 2d\|3d` | Flat map or 3D view. |
 | `turn DEG` | Turn clockwise by `DEG`, any amount (`turn 360` makes a full turn, `turn -90` a quarter turn left). |
 | `pitch DEG` | Tilt the 3D camera (0 looks straight down). |
 | `zoom Z` | Zoom to `Z`. |
 | `wait` | Return once the camera rests (no flight or following plugin moves it) and its frame has every tile, or no new frame has come for `--quiet-ms` (default 2000; a tile that fails to load never comes). Gives up after `--timeout-ms` (default 30000). |
-| `screen` | The screen as text. `--json` adds `labels`: the place names the map drew that are still on screen, each with `text`, `col`, `row`, `lon`, `lat`. `--png -o PATH` writes a picture of the screen instead (8x16 pixels a cell; `-o -` for stdout) and prints the rest as JSON. |
+| `screen` | The screen as text, once the map has been drawn whole with every tile it can get in 30 s. `--json` adds `labels`: the place names the map drew that are still on screen, each with `text`, `col`, `row`, `lon`, `lat`. `--png -o PATH` writes a picture of the screen instead (8x16 pixels a cell; `-o -` for stdout) and prints the rest as JSON. |
 | `say TEXT...` | Show `TEXT` as a caption centred near the bottom of the map, flat or 3D, in place of the caption before. Long text wraps to two lines and ends in `...` past that. `--for S` takes it away after `S` seconds; without it, it stays until the next `say`. `say --clear` takes it away now. |
 | `send JSON` | Run a `UserCommand` (the `command` method below). |
 | `methods` | The methods the running app answers, each with its params and what it does; `--json` prints the reply as is. |

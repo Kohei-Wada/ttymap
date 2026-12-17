@@ -18,7 +18,7 @@ Cargo rejects anything else.
 | `ttymap-tui` | compositor, palette, ratatui theme adapter, input (keymap, mouse, input thread), `AppEvent`, overlay sink | engine, shared, config |
 | `ttymap-lua` | the Lua VM and the `ttymap` global; see [Lua subsystem](lua-architecture.md) | engine, shared, config, tui |
 | `ttymap-cli` | `snap`, `ctl` and the `engine-worker` subcommand | engine, shared, config, lua |
-| `ttymap-app` | `App` (state hub and event loop), `main.rs`, `EngineHandle`, control socket, logging. Builds the `ttymap` binary. | all |
+| `ttymap-app` | `App` (state hub and event loop), `main.rs`, `EngineHandle`, control socket, logging, `--record` and `replay` (it draws PNGs as `ctl screen` does). Builds the `ttymap` binary. | all |
 
 `runtime/` (bundled `init.lua`, libs and plugins) and `plugins/` (the
 plugins `ttymap.pack` fetches) sit at the workspace root, not in a crate.
@@ -53,16 +53,24 @@ The parent owns input, drawing, the Lua runtime, the compositor, and
 the only `MapState` (the camera). The child owns the tile cache, the
 fetch and decode pipeline and the render thread, and no camera: it draws
 the `Viewport` it is sent. On a `MapAction` the parent updates
-`MapState` and sends `EngineCommand::Draw { id, viewport, overlays,
-objects }`. Lua's `ttymap.map.camera()` reads the parent's copy, never
+`MapState` and sends `EngineCommand::Draw { id, time, mode, viewport,
+overlays }`. Lua's `ttymap.map.camera()` reads the parent's copy, never
 crossing the pipe.
 
+The engine keeps the objects Lua places between draws. Before a `Draw`,
+the parent sends a `Put`, `Move` or `Remove` for each one that changed.
+
 They talk over the child's stdin and stdout, postcard-framed
-(`ttymap-engine/src/ipc.rs`). The parent end is
+(`ttymap-engine/src/ipc.rs`). The first command, `Init`, carries the
+protocol version; an engine of another version answers with an error
+and exits. The start location stays in the parent. The parent end is
 `ttymap-app/src/engine_handle.rs`. `engine-worker` is dispatched before
 the Lua runtime path is resolved, so a missing runtime never stops the
-worker. `snap` is the exception: it drives the engine in its own process
-(`tile::build` + `RenderPipeline`, no render thread).
+worker.
+
+`snap` and `replay` drive the engine in their own process
+(`tile::build` + `RenderPipeline`, no render thread). `--record` writes
+each command as the parent's writer thread sends it.
 
 ## Message flow
 
@@ -105,6 +113,9 @@ mouse event
 
 Rendering is decoupled from fetching. The render thread builds a
 `MapFrame` from the current `Viewport`; the main thread shows it. A
+`Draw` hurries (draws with the tiles at hand, again as more arrive, a
+later `Draw` replacing one not drawn yet) or waits for every tile and
+then draws whole, for `ctl screen`, `snap` and `replay`. A
 frame carries the view it was drawn at, so overlays line up with a stale
 frame too.
 
@@ -168,9 +179,9 @@ pushes two instances, and toggling is the plugin's job. Why:
 | child | earcut | polygon triangulation; replaced when it hangs (below) |
 
 The main thread never blocks on I/O. The render thread waits in a
-`crossbeam::select!` on its task channel, on a wake channel the
-decoder pings for each tile and, while the 3D sky follows the clock, on
-a once-a-minute timer; there is no polling timeout.
+`crossbeam::select!` on its task channel and on a wake channel the
+decoder pings for each tile; there is no polling timeout. It reads no
+clock for what it draws: each `Draw` carries the time it is drawn for.
 
 ### Known: earcut polygon hang leaks a thread
 

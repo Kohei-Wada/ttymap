@@ -41,12 +41,11 @@ pub struct MouseAdapter {
 }
 
 impl MouseAdapter {
-    /// Translate a raw mouse event into zero or more `UserCommand`s.
-    /// Every event emits a leading `CursorMoved` for the overlay
-    /// readout; the `resolve` stage appends any additional message
-    /// (drag, scroll → zoom).
-    pub fn translate(&mut self, event: MouseEvent) -> Vec<UserCommand> {
-        let size = crossterm::terminal::size().unwrap_or((80, 24));
+    /// Translate a raw mouse event on a screen of `size` cells into zero
+    /// or more `UserCommand`s. Every event emits a leading `CursorMoved`
+    /// for the overlay readout; the `resolve` stage appends any
+    /// additional message (drag, scroll → zoom).
+    pub fn translate(&mut self, event: MouseEvent, size: (u16, u16)) -> Vec<UserCommand> {
         let mut msgs = vec![UserCommand::CursorMoved(event.column, event.row)];
         if let Some(msg) = self.resolve(event, size) {
             msgs.push(msg);

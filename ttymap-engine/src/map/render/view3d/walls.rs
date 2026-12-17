@@ -191,7 +191,7 @@ pub(super) fn draw<O: Out>(rec: &mut O, slot: usize, cam: &Camera, wall: &Wall, 
 /// Each dot `cam` sees on `wall`, where it stands and its color.
 fn dots(cam: &Camera, wall: &Wall, colors: &Colors, mut dot: impl FnMut([f32; 3], Color)) {
     let (p, q) = (wall.p, wall.q);
-    let len = (q[0] - p[0]).hypot(q[1] - p[1]);
+    let len = ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2)).sqrt();
     if len < 1.0
         || cam
             .depth(p[1], wall.ground)

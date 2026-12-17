@@ -62,6 +62,13 @@ impl Ground<'_> {
         self.relief.height(&self.at, east, north)
     }
 
+    /// Height above the pivot of a point `alt` metres above the sea,
+    /// lowered by the earth's curve as the far ground is.
+    pub(super) fn over_sea(&self, east: f32, north: f32, alt: f32) -> f32 {
+        let [x, y] = self.cam.turn(east, north);
+        alt - self.relief.pivot - self.cam.bend().drop(x, y)
+    }
+
     /// Screen dots of a point `up` meters above the ground at the center,
     /// or `None` behind the camera or past the far end.
     fn screen(&self, east: f32, north: f32, up: f32) -> Option<(f32, f32)> {
@@ -140,7 +147,7 @@ impl Ground<'_> {
         };
         let (east, north) = (east as f32, north as f32);
         let up = if p.sea {
-            p.alt - self.relief.pivot
+            self.over_sea(east, north, p.alt)
         } else {
             p.alt + self.height(east, north)
         };
@@ -282,18 +289,25 @@ impl Ground<'_> {
     }
 
     /// Screen dots of a point `alt` meters above the ground, or `None`
-    /// behind the camera, past the far end or off screen.
-    pub(super) fn at(&self, ll: LonLat, alt: f32) -> Option<(f32, f32)> {
+    /// behind the camera, past the far end or off screen. With `sea`,
+    /// `alt` meters above the sea, with no far end.
+    pub(super) fn at(&self, ll: LonLat, alt: f32, sea: bool) -> Option<(f32, f32)> {
         let [east, north] = self.at.place(ll, None)?;
         let (east, north) = (east as f32, north as f32);
-        let up = alt + self.height(east, north);
-        let (x, y) = self.screen(east, north, up)?;
+        let (x, y) = if sea {
+            let [tx, ty] = self.cam.turn(east, north);
+            let up = self.over_sea(east, north, alt);
+            let (x, y, _) = self.cam.project(tx, ty, up, f32::INFINITY)?;
+            (x, y)
+        } else {
+            self.screen(east, north, alt + self.height(east, north))?
+        };
         self.cam.on_screen(x, y).then_some((x, y))
     }
 
     /// Write a mark's text at its projected cell, cut at the right edge.
     pub(super) fn mark(&self, mark: &UserMark, cells: &mut [MapCell], cols: usize, bg: Color) {
-        let Some((x, y)) = self.at(mark.at, mark.alt) else {
+        let Some((x, y)) = self.at(mark.at, mark.alt, mark.sea) else {
             return;
         };
         let row = (y / 4.0) as usize;
@@ -352,6 +366,15 @@ mod tests {
         shades: &[(Color, [Color; SHADES])],
         f: impl FnOnce(&Ground) -> T,
     ) -> T {
+        with_view(35.0, truecolor, shades, f)
+    }
+
+    fn with_view<T>(
+        pitch: f64,
+        truecolor: bool,
+        shades: &[(Color, [Color; SHADES])],
+        f: impl FnOnce(&Ground) -> T,
+    ) -> T {
         let vp = Viewport {
             center: CENTER,
             zoom: 15.5,
@@ -366,7 +389,7 @@ mod tests {
             vp.zoom,
             View3d {
                 heading: 0.0,
-                pitch: 35.0,
+                pitch,
                 alt: None,
             },
             W,
@@ -410,6 +433,7 @@ mod tests {
         UserMark {
             at,
             alt,
+            sea: false,
             text: text.to_string(),
             color: Indexed(201),
             skip: 0,
@@ -535,6 +559,35 @@ mod tests {
         };
         assert_eq!(spot(side, 0.0), None);
         assert!(spot(north(200.0), 0.0).is_some());
+    }
+
+    #[test]
+    fn a_mark_over_the_sea_draws_past_the_near_ground() {
+        let drawn = |sea: bool| {
+            with_view(5.0, false, &[], |g| {
+                let at = north(f64::from(2.0 * g.cam.dist * g.cam.near_end));
+                let mut cells = blank();
+                let mut m = mark(at, 0.0, "X");
+                m.sea = sea;
+                g.mark(&m, &mut cells, COLS, Indexed(0));
+                cells.iter().any(|c| c.ch == 'X')
+            })
+        };
+        assert!(!drawn(false));
+        assert!(drawn(true));
+    }
+
+    #[test]
+    fn over_the_sea_far_off_is_lowered_by_the_earths_curve() {
+        with_view(5.0, false, &[], |g| {
+            let north_m = 20.0 * g.cam.dist * g.cam.near_end;
+            let (_, y) = g
+                .at(north(f64::from(north_m)), 0.0, true)
+                .expect("on screen");
+            let [tx, ty] = g.cam.turn(0.0, north_m);
+            let (_, flat, _) = g.cam.project(tx, ty, 0.0, f32::INFINITY).unwrap();
+            assert!(y > flat + 0.5, "{y} vs {flat}");
+        });
     }
 
     #[test]

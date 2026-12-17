@@ -103,6 +103,9 @@ also behind the camera and for the sky. `project` takes the same
 view draws the mark, on the terrain; past where the near ground ends it
 returns nils, as marks are not drawn there.
 
+With `{ sea = true }`, `alt` is above the sea and `project` answers as
+far as a [mark](plugin-marks.md#marks) with `sea` is drawn.
+
 Marks draw in front of
 everything, so `project` answers for a point a ridge hides too; with
 `{ occlude = true }` it returns nils where the terrain between the
@@ -246,4 +249,4 @@ engine draws it with the next frame, so ask every tick; a frame has one.
 
 `draw_inset(col, row)` paints the frame's inset with its top-left at
 that map cell, cut at the map's edge, and returns false when the frame
-has none. The flight's [minimap](flight.md#minimap) is one.
+has none. The 3D view's [minimap](3d-view.md#minimap) is one.

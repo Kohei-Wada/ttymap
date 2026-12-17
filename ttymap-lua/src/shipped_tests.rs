@@ -40,9 +40,10 @@ fn palette_of(registry: &LuaRegistryHandle) -> Vec<String> {
     palette
 }
 
-const SHIPPED_PALETTE: [&str; 20] = [
+const SHIPPED_PALETTE: [&str; 22] = [
     "Export frame as ANSI|",
     "Find a place in view|/",
+    "Flight: look back|",
     "Fly|",
     "Geo quiz · easy|",
     "Geo quiz · hard|",
@@ -57,6 +58,7 @@ const SHIPPED_PALETTE: [&str; 20] = [
     "Toggle bookmarks|m",
     "Toggle center marker|c",
     "Toggle help|?",
+    "Toggle minimap|M",
     "Toggle quakes|",
     "Toggle satellite|",
     "Toggle terminator|",
@@ -73,12 +75,12 @@ fn checkout_registers_the_same_surface() {
     assert_eq!(spawned, 0);
     // Only the plugins' own subscriptions and the chrome's frame count:
     // nothing waits for a tick to install.
-    assert_eq!(vm.ticks.len(), 7);
+    assert_eq!(vm.ticks.len(), 8);
     assert_eq!(palette_of(&vm.registry), SHIPPED_PALETTE);
     let registry = vm.registry.borrow();
-    // Seven keys and `sky`, which has none until a user binds one.
-    assert_eq!(registry.key_count(), 8);
-    for key in "/?cfims".chars() {
+    // Eight keys and `sky`, which has none until a user binds one.
+    assert_eq!(registry.key_count(), 9);
+    for key in "/?cfimsM".chars() {
         assert!(
             registry
                 .find_key(KeyCode::Char(key), KeyModifiers::NONE)

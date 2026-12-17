@@ -74,6 +74,7 @@ const NAMES: &[(&str, Get, Apply)] = &[
     }),
     ("label_station", |p| p.rail_station_label, |p, c| p.rail_station_label = c),
     ("label_road", |p| p.road_label, |p, c| p.road_label = c),
+    ("aircraft", |p| p.aircraft, |p, c| p.aircraft = c),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +231,7 @@ mod tests {
             }),
             ("label_station", ColorPalette { rail_station_label: N, ..d }),
             ("label_road", ColorPalette { road_label: N, ..d }),
+            ("aircraft", ColorPalette { aircraft: N, ..d }),
         ];
         for (name, expected) in cases {
             let mut colors = ColorOverrides::default();

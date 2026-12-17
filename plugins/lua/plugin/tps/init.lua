@@ -21,7 +21,6 @@ local options = require("ttymap.options")
 local plane = require("plugin.tps.plane")
 local approach = require("plugin.tps.approach")
 local dials = require("plugin.tps.dials")
-local minimap = require("plugin.tps.minimap")
 
 -- Degrees the camera looks down at the aircraft.
 local LOOK_DOWN = 15
@@ -101,8 +100,8 @@ local DEFAULTS = {
     colors = {},
     -- Round dials bottom right while flying; false: the line bottom left.
     dials = true,
-    -- The minimap bottom left when a flight starts; `M` shows or hides it.
-    minimap = false,
+    -- Swing the look back behind the aircraft LOOK_HOLD seconds after the last look; false: hold it.
+    look_back = true,
 }
 local config = DEFAULTS
 
@@ -173,6 +172,8 @@ local RELEASE = { alt = false, zoom = 16 }
 
 local state = nil
 local keys = {}
+-- Whether the look swings back by itself; *Flight: look back* turns it.
+local look_back = true
 
 -- Other plugins' functions, by handle: each step of the flight, and each
 -- start, switch and end.
@@ -406,7 +407,6 @@ end
 local function hud(s, frame, dt)
     local a = s.kind.aircraft
     local view = s.cockpit and (a.eye_name or "cockpit") or string.format("cam %d m", a.chase[s.chase])
-    if s.minimap and frame:show_ui() then minimap.draw(frame, s.flight) end
     if config.dials and frame:show_ui() and dials.draw(s.dials, frame, a, s.craft, s.flight, view, dt) then return end
     frame:text_anchored("bottom-left", 1, a.hud(s.craft) .. "  " .. view, "accent")
 end
@@ -459,7 +459,7 @@ local function look(s, dt)
             end
         end
     end
-    if looking then s.dragged = s.clock end
+    if looking then s.dragged, s.back = s.clock, false end
 end
 
 local function tick(frame, dt)
@@ -494,9 +494,10 @@ local function tick(frame, dt)
     end
     s.clock = s.clock + dt
     look(s, dt)
-    if s.clock - s.dragged > LOOK_HOLD then
+    if s.back or look_back and s.clock - s.dragged > LOOK_HOLD then
         local k = math.exp(-math.min(dt, 0.2) / SWING)
         s.turn, s.tilt = s.turn * k, s.tilt * k
+        if math.abs(s.turn) < 0.01 and math.abs(s.tilt) < 0.01 then s.turn, s.tilt, s.back = 0, 0, false end
     end
     local p = a.pose(s.craft)
     place(s, frame, p)
@@ -558,6 +559,12 @@ local function controls(s)
     look_key("tps_look_right", "Flight: look right", "rotate_right", "turn", 1)
     look_key("tps_look_up", "Flight: look up", "pitch_up", "tilt", 1)
     look_key("tps_look_down", "Flight: look down", "pitch_down", "tilt", -1)
+    if not s.kind.aircraft.look then
+        bind("tps_look_back", { "v" }, "Flight: look behind the aircraft", function()
+            for _, l in pairs(s.look) do l.queued = 0 end
+            s.back = true
+        end)
+    end
     for _, k in ipairs(s.kind.aircraft.keys) do
         local press = function() if s.craft then k.press(s.craft) end end
         local release = k.release and function() if s.craft then k.release(s.craft) end end
@@ -569,10 +576,6 @@ local function controls(s)
     end
     take("tps_closer", "Flight: camera closer, then cockpit", { "zoom_in" }, function() step_camera(s, -1) end)
     take("tps_farther", "Flight: camera farther", { "zoom_out" }, function() step_camera(s, 1) end)
-    keys[#keys + 1] = ttymap.register_palette_command({
-        id = "tps_minimap", key = "M", label = "Flight: show or hide the minimap",
-        invoke = function() s.minimap = not s.minimap end,
-    })
 end
 
 -- The wheel steps the camera ladder once a swipe; a drag looks around,
@@ -588,7 +591,7 @@ local function mouse(s, m)
         if s.craft then drag(s.craft, m.turn, m.tilt) end
         return
     end
-    s.dragged = s.clock
+    s.dragged, s.back = s.clock, false
     s.turn = (s.turn + m.turn + 180) % 360 - 180
     s.tilt = clamp_tilt(s.tilt + m.tilt)
 end
@@ -604,8 +607,8 @@ local function start(e)
     local s = {
         kind = e, wait = 0, chase = chase_start(e.aircraft), cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
-        clock = 0, turn = 0, tilt = 0, dragged = -math.huge, wheeled = -math.huge,
-        look = {}, dials = dials.new(), minimap = config.minimap,
+        clock = 0, turn = 0, tilt = 0, dragged = -math.huge, wheeled = -math.huge, back = false,
+        look = {}, dials = dials.new(),
     }
     s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,
@@ -669,6 +672,7 @@ function M.on_change(fn) return watch(watchers.change, fn) end
 
 function M.setup(opts)
     config = options.merge(DEFAULTS, opts)
+    look_back = config.look_back
 
     ttymap.register_keybind({
         id = "tps",
@@ -712,6 +716,14 @@ function M.setup(opts)
                     if rows[idx] then choose(rows[idx]) end
                 end,
             })
+        end,
+    })
+
+    ttymap.register_palette_command({
+        label = "Flight: look back",
+        invoke = function()
+            look_back = not look_back
+            ttymap.notify("Flight: look back " .. (look_back and "on" or "off"))
         end,
     })
 end

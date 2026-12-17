@@ -14,7 +14,7 @@ chosen. In flight, choosing another switches to it in place; choosing
 the one flying stops it.
 The last row, *Haneda approach demo*, replays a four-minute approach
 into Haneda RWY 34L and stops after the roll-out. In the demo
-only the look keys, the zoom keys, `M` and `f` apply.
+only the look keys, `v`, the zoom keys, `M` and `f` apply.
 
 ## Keys
 
@@ -28,13 +28,14 @@ actions; `K` / `J` are the flight's own:
 | `K` / `J` | | Nose up / down: climb / descend |
 | `<` / `>` | turn | Look left / right round the plane |
 | `(` / `)` | pitch up / down | Look up / down, from 80° down at the plane up to 5° above level |
+| `v` | | Look behind the plane |
 | `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 40–1400 m/s: 10 m/s a press up to 250 m/s, 50 m/s a press above |
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the chase distances |
-| `M` | | Show or hide the [minimap](#minimap) |
 | `f` | | Stop |
 
 A look key moves the camera 5° a tap; two seconds after the last it
-swings back behind the plane. The wheel steps the camera like the zoom
+swings back behind the plane, unless *Flight: look back* in `:` turned
+that off. The wheel steps the camera like the zoom
 keys, once a swipe; a drag swings it round the plane, or looks around
 from the cockpit.
 
@@ -71,18 +72,16 @@ they bring their own. Other keys leave it flying.
 ## Dials
 
 While a flight runs, round dials bottom right take the place of the info
-window, the compass and the line bottom left: speed and height over the
-ground on log scales, the attitude and the compass turned to where the aircraft flies. Where four do
-not fit, the attitude goes first; below three, the line comes back.
+window and the line bottom left: speed and height over the ground on
+log scales, the attitude and the compass turned to where the aircraft
+flies. Where four do not fit, the attitude goes first; below three, the
+line comes back.
 
 The camera's distance and the drone's speed and look show bottom left
 for a few seconds when they change.
 
-## Minimap
-
-`M` shows or hides a flat map of the coast, rivers and large roads
-bottom left, centred on the aircraft, heading up. Flights start
-without it unless the [`minimap` setting](#settings) is on.
+The [minimap](3d-view.md#minimap) bottom left centres on the
+aircraft, its heading up.
 
 ## Drone
 
@@ -137,6 +136,6 @@ require("ttymap.pack").setup({
 | `aircraft` | the airliner, the fighter and the drone | Aircraft modules, in *Fly*'s order; a list given replaces this one |
 | `colors` | `{}` | Colors by aircraft id, over the aircraft's own |
 | `dials` | `true` | The [dials](#dials) while flying; false: the line bottom left |
-| `minimap` | `false` | The [minimap](#minimap) as flights start |
+| `look_back` | `true` | The look swings back behind the plane; false: it stays until `v` |
 
 `"glider"` above is an aircraft of your own: [Your own aircraft](flight-api.md).

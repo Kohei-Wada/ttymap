@@ -47,15 +47,18 @@ Keys of the [bundled plugins](plugins.md), rebound by their id the same way:
 | `s` | `search` | Search the world (Nominatim) |
 | `?` | `help` | Help: the keys of the focused window, then those of plugins and the map |
 | `m` | `bookmark` | Bookmarks |
+| `M` | `minimap` | Show or hide the 3D view's [minimap](3d-view.md#minimap) |
 | `c` | `center` | Crosshair at the map center |
 | `i` | `wiki` | Wikipedia articles nearby (⬇) |
-| `f` | `tps` | Fly over the 3D map (⬇): the map keys fly it, `<` `>` `(` `)` and a mouse drag look around, the wheel moves the camera; [Flight](flight.md) |
+| `f` | `tps` | Fly over the 3D map (⬇): the map keys fly it, `<` `>` `(` `)` and a mouse drag look around, `v` looks behind again, the wheel moves the camera; [Flight](flight.md) |
 | | `sky` | *Sky* in the `:` palette: hold the 3D view's [sky](configuration.md#sky) at a time of day, or turn it off |
 
 ## Headless snapshot
 
 `ttymap snap` writes one frame as ANSI text, flat or 3D, without a
 terminal: [Scripting](scripting.md#headless-snapshot).
+`ttymap --record` and `ttymap replay` make a film of a session:
+[Record and replay](scripting.md#record-and-replay).
 
 ## Outside services
 
@@ -68,7 +71,7 @@ Every request carries the User-Agent `ttymap/<version> (https://github.com/Kohei
 | AWS Terrain Tiles (elevation) | in the 3D view | tile numbers | `ttymap.opt.render.terrain = false` |
 | GitHub (`git fetch` of the bundled plugins) | at start, after an install or update | what git sends | `plugins = {}` ([Choosing plugins](plugins-from-git.md#choosing-plugins)) |
 | ipapi.co (your place from your IP) | *Jump to here*, *Geohash today*, or at start with `locate = true` ([info](configuration.md#options-reference)); at most once a day | your IP address | don't use them (`require("ttymap.here").endpoint` points it elsewhere) |
-| Nominatim, then Photon (search) | `s` and `ttymap ctl goto NAME` | your query and the area in view | don't search |
+| Nominatim, then Photon (search) | `s` and `ttymap ctl goto NAME` | your query, the area in view and the label language | don't search |
 | Nominatim (bookmark name) | when you add a bookmark | its place | don't add one |
 | OpenSky, USGS, CelesTrak, Wikipedia, geo.crox.net | only while that plugin's window is open or its command runs | the area in view (OpenSky, Wikipedia), satellite numbers (CelesTrak), a date (geo.crox.net, plain HTTP) | close it, or leave it out of `plugins` |
 
