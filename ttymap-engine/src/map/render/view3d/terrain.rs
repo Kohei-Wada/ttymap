@@ -23,6 +23,8 @@ const RIDGE: f32 = 0.15;
 const RIDGE_MIN_LEN: usize = 16;
 /// Metres per ramp color.
 const RAMP_STEP: u16 = 100;
+/// Depth in metres where the sea floor's ramp ends.
+const DEEPEST: u16 = 11000;
 /// Where the ramp turns to snow; lit ground above it gets sparse dots too.
 pub(super) const SNOW: u16 = 3500;
 /// Lighting at which lit snow has lost all its dots.
@@ -167,10 +169,11 @@ pub(super) fn pivot(
     (weight > 0.0).then(|| ((sum / weight) as f32).max(floor))
 }
 
-/// The terrain's colors: one per `RAMP_STEP` metres from the sea up, and
-/// the ridge outline.
+/// The terrain's colors: one per `RAMP_STEP` metres from the sea up and
+/// down to the deepest sea floor, and the ridge outline.
 pub(super) struct Colors {
     ramp: Vec<Color>,
+    deep: Vec<Color>,
     pub(super) ridge: Color,
 }
 
@@ -197,23 +200,44 @@ impl Colors {
                 }
             })
             .collect();
+        let deeps = [
+            (0.0, p.waterway),
+            (200.0, p.water),
+            (2000.0, Color::Indexed(26)),
+            (6000.0, Color::Indexed(20)),
+        ];
+        let deep = (0..=DEEPEST / RAMP_STEP)
+            .map(|i| {
+                let m = f32::from(i * RAMP_STEP);
+                let k = deeps.iter().rposition(|s| s.0 <= m).unwrap_or(0);
+                match deeps.get(k + 1) {
+                    Some(&(m1, c1)) => mix(deeps[k].1, c1, (m - deeps[k].0) / (m1 - deeps[k].0)),
+                    None => deeps[k].1,
+                }
+            })
+            .collect();
         Colors {
             ramp,
+            deep,
             ridge: p.terrain_ridge,
         }
     }
 
-    pub(super) fn at(&self, metres: u16) -> Color {
-        self.ramp[usize::from(metres / RAMP_STEP).min(self.ramp.len() - 1)]
+    pub(super) fn at(&self, metres: i16) -> Color {
+        if metres < 0 {
+            let d = metres.unsigned_abs() / RAMP_STEP;
+            return self.deep[usize::from(d).min(self.deep.len() - 1)];
+        }
+        self.ramp[usize::from(metres.unsigned_abs() / RAMP_STEP).min(self.ramp.len() - 1)]
     }
 }
 
 /// Dither density of a dot by its lighting and elevation; lit snow gets
 /// dots only with `snow`.
-pub(super) fn dots(shade: u8, metres: u16, snow: bool) -> u8 {
+pub(super) fn dots(shade: u8, metres: i16, snow: bool) -> u8 {
     match DOTS.iter().find(|&&(below, _)| shade < below) {
         Some(&(_, d)) => d,
-        None if snow && metres >= SNOW => 1,
+        None if snow && metres >= SNOW as i16 => 1,
         None => 0,
     }
 }

@@ -240,6 +240,7 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     render.set("style", d.engine.render.style.clone())?;
     render.set("language", d.engine.render.language.clone())?;
     render.set("terrain", d.engine.render.terrain)?;
+    render.set("sea_floor", d.engine.render.sea_floor)?;
     render.set("sky", sky_value(lua, d.engine.render.sky)?)?;
     render.set("blocks", d.engine.render.blocks)?;
     opt.set("render", render)?;
@@ -352,6 +353,9 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
         }
         if let Ok(v) = t.get::<bool>("terrain") {
             cfg.engine.render.terrain = v;
+        }
+        if let Ok(v) = t.get::<bool>("sea_floor") {
+            cfg.engine.render.sea_floor = v;
         }
         if let Ok(v) = t.get::<bool>("blocks") {
             cfg.engine.render.blocks = v;

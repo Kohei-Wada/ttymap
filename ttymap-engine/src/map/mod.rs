@@ -152,6 +152,7 @@ pub fn build(
         height,
     );
     pipeline.set_sky(config.render.sky_look());
+    pipeline.set_sea_floor(config.render.sea_floor);
     let render_handle = RenderHandle::spawn(pipeline, wake_rx, frame_sink, on_panic);
     let render_client = render_handle.client();
 

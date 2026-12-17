@@ -18,7 +18,7 @@ impl<O: Out> Painter<O> {
         self.rec.set_slot(record::GROUND);
         for i in self.mine(bands.scenes.len()) {
             let (scene, place) = &bands.scenes[i];
-            self.scene_ground(cam, scene, *place, bands.lift(i), colors);
+            self.scene_ground(cam, scene, *place, bands.lift(i), bands.sea, colors);
         }
         self.rec.set_slot(record::SHORES);
         let mut shores = std::mem::take(&mut self.shores);
@@ -42,6 +42,7 @@ impl<O: Out> Painter<O> {
         scene: &Scene,
         place: Placement,
         lift: Option<TileGround<'_>>,
+        sea: bool,
         colors: &Colors,
     ) {
         for g in &scene.ground {
@@ -73,6 +74,11 @@ impl<O: Out> Painter<O> {
                         }
                     }
                 }
+            }
+            // The sea floor shows through: only the shore is drawn.
+            let see_through = std::env::var_os("TTYMAP_SEA_SURFACE").is_some();
+            if sea && lift.is_some() && !see_through {
+                continue;
             }
             // On terrain, water lies level at its shore's mean height.
             let z0 = lift.map_or(0.0, |lift| {
@@ -118,6 +124,7 @@ impl<O: Out> Painter<O> {
                 continue;
             }
             if let Some(plane) = cam.level(z0) {
+                let dens = if sea { dens | record::SPARSE } else { dens };
                 self.rec
                     .fill_on_terrain(&self.rings[..n], plane, color, dens);
             }

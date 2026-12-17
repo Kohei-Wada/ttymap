@@ -72,6 +72,9 @@ pub struct RenderConfig {
     /// Raise the 3D view's ground to real elevation (fetches AWS
     /// Terrain Tiles). Off draws the 3D view on flat ground.
     pub terrain: bool,
+    /// Draw the sea floor at its depth in the 3D view, with no sea
+    /// surface over it.
+    pub sea_floor: bool,
     /// The time the 3D view's sky is drawn for, or none.
     pub sky: Sky,
     /// Draw the skyline with block elements; off for a terminal that
@@ -142,6 +145,7 @@ impl Default for RenderConfig {
             language: "en".to_string(),
             colors: ColorOverrides::default(),
             terrain: true,
+            sea_floor: false,
             sky: Sky::Clock,
             blocks: true,
             truecolor: false,

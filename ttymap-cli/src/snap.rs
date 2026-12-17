@@ -181,6 +181,7 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
         height,
     );
     pipeline.set_sky(config.engine.render.sky_look());
+    pipeline.set_sea_floor(config.engine.render.sea_floor);
 
     let map = MapState::new(
         MapStateOptions {

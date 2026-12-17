@@ -121,6 +121,8 @@ struct Bands {
     mid: Vec<MidTile>,
     /// Whether the ground stands at its elevation.
     terrain: bool,
+    /// Whether the sea floor is drawn at its depth.
+    sea: bool,
     pivot: f32,
     /// How the ground past the near tiles drops with the earth's curve.
     curve: Bend,
@@ -291,7 +293,8 @@ impl Frame<'_> {
         // The near tiles' streets end short of the seam: the ground
         // between them would stay blank.
         let streets = self.cam.dist * way_end(self.cam, Way::Street);
-        l.far_ground(far.seam.max(1.0 / streets), fog, &haze);
+        let floor = self.shading.filter(|_| self.bands.sea).map(|s| &s.colors);
+        l.far_ground(far.seam.max(1.0 / streets), fog, &haze, floor);
         l.horizon(tops, horizon * fog::HORIZON_SHARE, fog, &haze);
     }
 }
@@ -391,6 +394,8 @@ pub struct View3dRenderer {
     /// center are on their way.
     pivot: f32,
     pub(crate) sky: SkyLook,
+    /// Draw the sea floor at its depth, with no sea surface.
+    pub(crate) sea: bool,
     /// What the sky of the last frame looked like.
     drawn_sky: Option<[Color; 2]>,
     /// Labels a model kept off, and when one was last near them.
@@ -428,6 +433,7 @@ impl View3dRenderer {
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             pivot: 0.0,
             sky: SkyLook::OFF,
+            sea: false,
             drawn_sky: None,
             held: HashMap::new(),
             shades: HashMap::new(),
@@ -941,6 +947,7 @@ impl View3dRenderer {
             far,
             mid,
             terrain: terrain.is_some(),
+            sea: self.sea,
             pivot,
             curve,
         };

@@ -12,7 +12,7 @@ use super::terrain::{self, Corner, Ridges};
 use crate::theme::palette::mix;
 use crate::theme::{Color, Indexed};
 
-use super::record::{Edge, STIPPLE, Segment};
+use super::record::{self, Edge, STIPPLE, Segment};
 
 /// Ordered-dither rank of each dot in a braille cell, out of 8.
 const BAYER: [[u8; 2]; 4] = [[0, 4], [6, 2], [1, 5], [7, 3]];
@@ -53,7 +53,7 @@ pub(super) struct Layers {
     /// Lighting of the terrain, 0 dark to 255 lit.
     shade: Vec<u8>,
     /// Elevation of the terrain in metres.
-    elev: Vec<u16>,
+    elev: Vec<i16>,
     /// Land cover under the terrain (`cover::PARK` and so on).
     cover: Vec<u8>,
     /// Whether the near terrain is steep there.
@@ -269,7 +269,7 @@ impl Layers {
                 self.shade[i] = shade;
                 self.steep[i] = steep;
                 let metres = wa * k[0].metres + wb * k[1].metres + wc * k[2].metres;
-                self.elev[i] = metres.clamp(0.0, 65535.0) as u16;
+                self.elev[i] = metres.clamp(-32768.0, 32767.0) as i16;
                 self.cover[i] = cover.map_or(none, |cover| {
                     // Perspective-correct: weigh by inverse depth.
                     let (pa, pb, pc) = (wa * a.2 / near, wb * b.2 / near, wc * c.2 / near);
@@ -319,6 +319,10 @@ impl Layers {
             if d > 0 {
                 self.face[i] = colors.at(self.elev[i]);
                 self.dens[i] = d;
+            } else if self.elev[i] < 0 && order < keep * LAND_DOTS {
+                // The sea floor is level for kilometres: its depth shows in color.
+                self.face[i] = colors.at(self.elev[i]);
+                self.dens[i] = 1;
             } else if self.steep[i] && order < keep * LAND_DOTS {
                 self.face[i] = colors.at(0);
                 self.dens[i] = 1;
@@ -330,7 +334,14 @@ impl Layers {
     /// dots of land or water, and fade everything there toward the sky's
     /// color: fewer braille cells keep their dots and their colors pale
     /// the thicker the fog. Slope dots already there keep their density.
-    pub(super) fn far_ground(&mut self, from: f32, fog: Fog, haze: &Haze) {
+    /// With `floor`, the sea's dots are the sea floor's, colored by depth.
+    pub(super) fn far_ground(
+        &mut self,
+        from: f32,
+        fog: Fog,
+        haze: &Haze,
+        floor: Option<&terrain::Colors>,
+    ) {
         let mut tints = Tints::new(haze.sky);
         for i in 0..self.ground.len() {
             let g = self.ground[i];
@@ -340,9 +351,10 @@ impl Layers {
             let t = fog.at(1.0 / g);
             let order = order(self.strip.start + i / self.w, i % self.w);
             if self.dens[i] == 0 {
-                let (color, share) = match self.cover[i] {
-                    cover::UNKNOWN => continue,
-                    cover::WATER => (haze.water, 1.0),
+                let (color, share) = match (self.cover[i], floor) {
+                    (cover::UNKNOWN, _) => continue,
+                    (cover::WATER, Some(f)) => (f.at(self.elev[i].min(-1)), LAND_DOTS),
+                    (cover::WATER, None) => (haze.water, 1.0),
                     _ => (haze.land, LAND_DOTS),
                 };
                 if order < Fog::keep(t) * share * 16.0 {
@@ -464,13 +476,15 @@ impl Layers {
         color: Color,
         dens: u8,
     ) {
+        let (sparse, dens) = (dens & record::SPARSE != 0, dens & !record::SPARSE);
         let [a, b, c] = plane;
         self.scan(rings, |l, r, x0, x1| {
             let mut near = a * (x0 as f32 + 0.5) + b * (r as f32 + 0.5) + c;
             let row = r * l.w - l.base;
             for i in row + x0..row + x1 {
                 let g = l.ground[i];
-                if g > 0.0 && near >= g * (1.0 - WATER_SLACK) {
+                let x = i + l.base - r * l.w;
+                if g > 0.0 && near >= g * (1.0 - WATER_SLACK) && (!sparse || stippled(r, x)) {
                     l.face[i] = color;
                     l.line[i] = Color::NONE;
                     l.dens[i] = dens;
@@ -945,7 +959,7 @@ pub(super) fn silhouettes(strips: &mut [&mut Layers], color: Color, o: &Outlines
             part.clear();
             strips[k].edge[local] = false;
             stack.push(start);
-            let (mut lo, mut hi) = (u16::MAX, 0);
+            let (mut lo, mut hi) = (i16::MAX, i16::MIN);
             while let Some(i) = stack.pop() {
                 part.push(i);
                 let l = &strips[at[i / w]];
@@ -968,7 +982,7 @@ pub(super) fn silhouettes(strips: &mut [&mut Layers], color: Color, o: &Outlines
                     }
                 }
             }
-            if part.len() >= p.min_len && f32::from(hi - lo) >= p.relief {
+            if part.len() >= p.min_len && f32::from(hi) - f32::from(lo) >= p.relief {
                 lit.extend_from_slice(&part);
             }
         }
@@ -1524,7 +1538,7 @@ mod tests {
         outline(&mut l, Indexed(9), None, Some((FAR, flat)));
         assert_eq!(outlined(&l), 0);
         for (i, e) in l.elev.iter_mut().enumerate() {
-            *e = (i % 40 * 20) as u16;
+            *e = (i % 40 * 20) as i16;
         }
         outline(&mut l, Indexed(9), None, Some((FAR, flat)));
         assert!(outlined(&l) >= 38, "a range rising 800 m along it");
@@ -1559,7 +1573,7 @@ mod tests {
     #[test]
     fn far_ground_gets_water_and_land_dots_thinning_with_the_fog() {
         let mut l = far_plain();
-        l.far_ground(FAR.seam, FOG, &HAZE);
+        l.far_ground(FAR.seam, FOG, &HAZE, None);
         let dots = |rows: std::ops::Range<usize>, cols: std::ops::Range<usize>| {
             rows.flat_map(|r| cols.clone().map(move |x| r * 40 + x))
                 .filter(|&i| l.dens[i] > 0)
@@ -1587,7 +1601,7 @@ mod tests {
     }
 
     /// Near terrain over 40x40 dots at `metres`, every dot lit `shade`.
-    fn lit_ground(metres: u16, shade: u8) -> Layers {
+    fn lit_ground(metres: i16, shade: u8) -> Layers {
         let mut l = far_ground(|_| 1.0);
         l.elev.fill(metres);
         l.shade.fill(shade);
@@ -1628,7 +1642,7 @@ mod tests {
     fn far_ground_without_its_water_yet_stays_blank() {
         let mut l = far_plain();
         l.cover.fill(cover::UNKNOWN);
-        l.far_ground(FAR.seam, FOG, &HAZE);
+        l.far_ground(FAR.seam, FOG, &HAZE, None);
         assert!(l.dens.iter().all(|&d| d == 0));
     }
 

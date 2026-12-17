@@ -109,6 +109,11 @@ impl RenderPipeline {
         self.view3d.sky = sky;
     }
 
+    /// Whether the 3D view draws the sea floor at its depth.
+    pub fn set_sea_floor(&mut self, on: bool) {
+        self.view3d.sea = on;
+    }
+
     /// The time the 3D view's sky is drawn for from the next frame on.
     pub fn set_sky_time(&mut self, when: crate::config::Sky) {
         self.view3d.sky.when = when;
@@ -163,6 +168,7 @@ impl RenderPipeline {
             let missing = std::cell::RefCell::new(HashSet::new());
             let mut flat = HashSet::new();
             let talls = &mut self.talls;
+            let sea = self.view3d.sea;
             let mut grid = |key: &TileKey| {
                 let mut cache = cache.borrow_mut();
                 let tall = (key.z == bare::ZOOM).then(|| {
@@ -181,6 +187,7 @@ impl RenderPipeline {
                     (center.x, center.y),
                     z,
                     tall.as_ref().and_then(Option::as_ref),
+                    sea,
                 );
                 if let (Some(g), Some(None)) = (&mut g, &tall) {
                     g.provisional = true;

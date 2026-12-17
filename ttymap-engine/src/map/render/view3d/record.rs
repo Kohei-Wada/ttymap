@@ -16,6 +16,8 @@ use crate::theme::Color;
 
 /// Face id of ground drawn as scattered dots.
 pub(super) const STIPPLE: u32 = u32::MAX;
+/// Spike: a water fill density with this bit is drawn on stippled cells only.
+pub(super) const SPARSE: u8 = 0x80;
 
 /// A screen-space line; `.2` of each end is its inverse depth.
 pub(super) struct Edge {

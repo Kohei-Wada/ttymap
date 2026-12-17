@@ -21,6 +21,11 @@ pub(crate) const N: usize = 32;
 /// clusters of tall buildings up as hills (the coarser ones blur them).
 /// The ground takes the lower of the two reads.
 const FINER: u32 = 2;
+/// How much steeper than it is the sea floor is lit, so that its gentle
+/// slopes show (spike: `TTYMAP_SEA_RELIEF` overrides it).
+const SEA_RELIEF: f32 = 4.0;
+/// The finest DEM zoom with sea depths.
+const DEEPEST: u32 = 10;
 /// Light from the north-west, 45 degrees up, fixed to the world.
 const LIGHT: [f32; 3] = [-0.5, 0.5, std::f32::consts::FRAC_1_SQRT_2];
 
@@ -123,28 +128,43 @@ pub(crate) fn grid(
     center: (f64, f64),
     cz: u32,
     tall: Option<&Tall>,
+    sea: bool,
 ) -> Option<Grid> {
-    grid_from(key, &mut |k, d| dem.lookup(k, d), center, cz, tall)
+    grid_from(key, &mut |k, d| dem.lookup(k, d), center, cz, tall, sea)
 }
 
 /// [`grid`] reading DEM tiles from `dem` (a key and its squared distance
-/// from the view, in tiles at its zoom, to order fetches).
+/// from the view, in tiles at its zoom, to order fetches). With `sea`
+/// the sea floor keeps its depth.
 fn grid_from(
     key: &TileKey,
     dem: &mut impl FnMut(&TileKey, f64) -> Lookup,
     center: (f64, f64),
     cz: u32,
     tall: Option<&Tall>,
+    sea: bool,
 ) -> Option<Grid> {
     let shift = (TILE / N).trailing_zeros();
     let coarse = key.z.saturating_sub(shift).min(15);
     let tall = tall.filter(|t| t.any());
     let pad = if tall.is_some() { bare::PAD } else { 0 };
-    let mut read = corners(key, dem, center, cz, coarse, pad);
+    let mut read = corners(key, dem, center, cz, coarse, pad, sea);
     if key.z >= cz && coarse < 15 {
-        let fine = corners(key, dem, center, cz, (coarse + FINER).min(15), pad);
+        let fine = corners(key, dem, center, cz, (coarse + FINER).min(15), pad, sea);
         read = read.zip(fine).map(|((h, _), (fine, whole))| {
             (h.iter().zip(fine).map(|(&a, b)| a.min(b)).collect(), whole)
+        });
+    }
+    // Terrarium has no depths past zoom 10: its finer tiles hold 0 at sea.
+    if sea && coarse > DEEPEST {
+        let deep = corners(key, dem, center, cz, DEEPEST, pad, sea);
+        read = read.zip(deep).map(|((h, whole), (deep, _))| {
+            let h = h
+                .iter()
+                .zip(deep)
+                .map(|(&a, d)| if a == 0.0 { d.min(0.0) } else { a })
+                .collect();
+            (h, whole)
         });
     }
     let (h, whole) = read?;
@@ -155,8 +175,21 @@ fn grid_from(
 }
 
 /// Lighting, 0 dark to 255 lit, of a cell `[east, south]` metres long
-/// whose corners stand `[nw, ne, sw, se]` metres high.
-pub(crate) fn light([nw, ne, sw, se]: [f32; 4], [east, south]: [f32; 2]) -> u8 {
+/// whose corners stand `[nw, ne, sw, se]` metres high. A cell wholly
+/// under the sea is lit as if `SEA_RELIEF` times as steep.
+pub(crate) fn light(h: [f32; 4], [east, south]: [f32; 2]) -> u8 {
+    static EX: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    let ex = *EX.get_or_init(|| {
+        std::env::var("TTYMAP_SEA_RELIEF")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(SEA_RELIEF)
+    });
+    let [nw, ne, sw, se] = if h.iter().all(|&m| m < 0.0) {
+        h.map(|m| m * ex)
+    } else {
+        h
+    };
     // East and south gradients over the cell; north is -y.
     let dx = (ne + se - nw - sw) / (2.0 * east);
     let dy = (sw + se - nw - ne) / (2.0 * south);
@@ -178,7 +211,9 @@ fn corners(
     cz: u32,
     zd: u32,
     pad: usize,
+    sea: bool,
 ) -> Option<(Vec<f32>, Vec<f32>)> {
+    let floor = if sea { f32::MIN } else { 0.0 };
     let shift = (TILE / N).trailing_zeros();
     let sub = 1i64 << (zd + shift - key.z.min(zd + shift));
     // A DEM tile across, in tiles at `cz`.
@@ -228,7 +263,7 @@ fn corners(
                     pixel(x0 + 1, y0 + 1),
                 ];
                 // The sea floor is drawn as the sea.
-                let [a00, a10, a01, a11] = p.map(|v| v.max(0.0));
+                let [a00, a10, a01, a11] = p.map(|v| v.max(floor));
                 let a = a00 + (a10 - a00) * fx;
                 let b = a01 + (a11 - a01) * fx;
                 (a + (b - a) * fy, p.map(whole).iter().sum::<f32>() / 4.0)
@@ -248,7 +283,7 @@ fn corners(
                 let n = (sub * sub) as f32;
                 // Averaged before the sea floor is cut away, so a shore's
                 // ringing cancels.
-                ((sum / n).max(0.0), wholes / n)
+                ((sum / n).max(floor), wholes / n)
             };
             h.push(height);
             wholes.push(share);
@@ -330,7 +365,15 @@ mod tests {
             _ => Lookup::Missing,
         };
         let cz = if near { z } else { z + 1 };
-        grid_from(&TileKey::new(z, x, y), &mut dem, (0.0, 0.0), cz, None).expect("all in")
+        grid_from(
+            &TileKey::new(z, x, y),
+            &mut dem,
+            (0.0, 0.0),
+            cz,
+            None,
+            false,
+        )
+        .expect("all in")
     }
 
     /// Highest ground along a road across the tile through the ringing.
@@ -393,8 +436,8 @@ mod tests {
             (13, 7276, 3230) => Lookup::Ready(fine.clone()),
             _ => Lookup::Missing,
         };
-        let near =
-            grid_from(&TileKey::new(z, x, y), &mut dem, (0.0, 0.0), z, None).expect("all in");
+        let near = grid_from(&TileKey::new(z, x, y), &mut dem, (0.0, 0.0), z, None, false)
+            .expect("all in");
         assert!(near.hi > 550.0, "{}", near.hi);
         for k in 0..=32 {
             let p = [k as f32 / 32.0, 0.5];
@@ -407,8 +450,8 @@ mod tests {
         let land = dem_tile(|_, _| 100.0);
         for z in 0..=2 {
             let mut dem = |_: &TileKey, _: f64| Lookup::Ready(land.clone());
-            let g =
-                grid_from(&TileKey::new(z, 0, 0), &mut dem, (0.0, 0.0), z, None).expect("all in");
+            let g = grid_from(&TileKey::new(z, 0, 0), &mut dem, (0.0, 0.0), z, None, false)
+                .expect("all in");
             assert_eq!((g.lo, g.hi), (100.0, 100.0), "z{z}");
         }
     }
@@ -457,8 +500,9 @@ mod tests {
         top: impl Fn(f64, f64) -> f32,
     ) -> (Grid, Grid) {
         let key = TileKey::new(14, SHINJUKU.0, SHINJUKU.1);
-        let read =
-            |t: Option<&Tall>| grid_from(&key, &mut world(dem), (0.0, 0.0), 14, t).expect("all in");
+        let read = |t: Option<&Tall>| {
+            grid_from(&key, &mut world(dem), (0.0, 0.0), 14, t, false).expect("all in")
+        };
         (read(None), read(Some(&tall(&key, top))))
     }
 
@@ -522,6 +566,7 @@ mod tests {
                 (0.0, 0.0),
                 14,
                 Some(&tall(&key, top)),
+                false,
             )
             .expect("all in")
         };
@@ -543,6 +588,7 @@ mod tests {
             (0.0, 0.0),
             14,
             None,
+            false,
         )
         .expect("all in")
     }
