@@ -1,7 +1,8 @@
 name: Docs
 
-# Checked on pull requests and on main; published only from a release tag, so the
-# site describes what is released. Paths don't filter tag pushes.
+# Checked on pull requests and on main; published from a release tag, so the site
+# describes what is released, or by hand from main: gh workflow run docs.yml --ref main.
+# Paths don't filter tag pushes.
 on:
   push:
     branches: [main]
@@ -71,10 +72,12 @@ jobs:
         with:
           path: target/site
 
-  # Deploys a release tag, and only once Pages is set to build from GitHub Actions, so the
-  # workflow stays green until then.
+  # Deploys a pushed release tag or a run dispatched on main, and only once Pages is set to
+  # build from GitHub Actions, so the workflow stays green until then.
   pages:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
       pages: read
