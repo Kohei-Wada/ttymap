@@ -247,7 +247,7 @@ local function place(s, frame, p)
     if not s.model then
         s.shape = want
         s.model = ttymap.map.add_model({
-            segments = s.kind.aircraft[want], color = s.kind.color, sea = true,
+            segments = s.kind.aircraft[want], faces = want == "shape" and s.kind.aircraft.faces or nil, color = s.kind.color, sea = true,
             lon = p.lon, lat = p.lat, alt = p.alt,
             heading = p.heading, pitch = p.pitch, roll = p.roll,
         })

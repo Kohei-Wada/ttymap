@@ -514,6 +514,7 @@ mod tests {
                     segments: std::sync::Arc::from([[0.0, -20.0, 2.0, 0.0, 19.0, 2.0]]),
                     scale: 2.0,
                     color: Indexed(9),
+                    faces: std::sync::Arc::from([]),
                 },
             },
             ObjectOp::Pose { id: 7, pose },

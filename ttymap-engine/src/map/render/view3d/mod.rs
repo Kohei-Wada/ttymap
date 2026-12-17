@@ -393,6 +393,8 @@ pub struct View3dRenderer {
     drawn_sky: Option<[Color; 2]>,
     /// Labels a model kept off, and when one was last near them.
     held: HashMap<String, Instant>,
+    /// Models' shades in 256 colors by color, kept across frames.
+    shades: HashMap<Color, [Color; marks::SHADES]>,
     #[cfg(test)]
     drawn: Option<(Camera, Anchor)>,
 }
@@ -426,6 +428,7 @@ impl View3dRenderer {
             sky: SkyLook::OFF,
             drawn_sky: None,
             held: HashMap::new(),
+            shades: HashMap::new(),
             #[cfg(test)]
             drawn: None,
         }
@@ -560,15 +563,34 @@ impl View3dRenderer {
             sky: paint.as_ref(),
         };
         let heights = z == geo::MAX_TILE_ZOOM;
+        let truecolor = self.sky.truecolor;
+        let shades: Vec<_> = objects
+            .models()
+            .filter(|m| !truecolor && !m.faces.is_empty())
+            .map(|m| {
+                let tones = self
+                    .shades
+                    .entry(m.color)
+                    .or_insert_with(|| marks::shades(m.color));
+                (m.color, *tones)
+            })
+            .collect();
         let ground = MarkGround {
             cam: &cam,
             relief: &relief,
             at,
+            truecolor,
+            shades: &shades,
         };
+        let sextants = self.sky.blocks;
         let over = |l: &mut Layers| {
-            for model in objects.models() {
-                ground.model(model, l);
+            l.sextants = sextants;
+            for faces in [true, false] {
+                for model in objects.models() {
+                    ground.model(model, l, faces);
+                }
             }
+            l.grow_shapes();
             for line in &overlays.lines {
                 ground.line(line, l);
             }
@@ -580,6 +602,10 @@ impl View3dRenderer {
             self.paint(&frame, over)
         };
         let (cols, rows) = (width / 2, height / 4);
+        if objects.models().any(|m| !m.faces.is_empty()) {
+            let dots = self.strips.iter().flat_map(|s| s.layers.shaped_dots());
+            pack::halo(&mut cells, cols, width, dots.copied(), colors.water);
+        }
         let mut placed = Vec::new();
         if renderer.labels_visible() {
             let z = |i: usize, p: [f32; 2]| bands.lift(i).map_or(0.0, |g| g.lift(p));

@@ -33,6 +33,9 @@ pub struct Model {
     /// Segments in the model's own frame (x right, y ahead, z up), each
     /// `[x1, y1, z1, x2, y2, z2]`, in metres once times `scale`.
     pub segments: Arc<[[f32; 6]]>,
+    /// Flat polygons in the same frame, each its corners in order: they
+    /// hide what is behind them, this model's own far lines included.
+    pub faces: Arc<[Vec<[f32; 3]>]>,
     pub scale: f32,
     pub color: Color,
 }
@@ -122,6 +125,7 @@ mod tests {
                 roll: 0.0,
             },
             segments: Arc::from([[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]]),
+            faces: Arc::from([]),
             scale: 1.0,
             color: Indexed(1),
         }

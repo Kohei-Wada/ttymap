@@ -21,6 +21,7 @@ pub(super) fn cells(dots: &Dots, ground: Color, face: Color, sky: Option<&Paint>
             let mut faces = [Color::NONE; 8];
             let (mut marked, mut marks) = (0u8, [Color::NONE; 8]);
             let (mut open, mut hard) = (0, false);
+            let (mut solid, mut solids) = (0u8, [Color::NONE; 8]);
             for y in 0..4 {
                 for x in 0..2 {
                     let i = (row * 4 + y) * dots.w + col * 2 + x;
@@ -28,6 +29,10 @@ pub(super) fn cells(dots: &Dots, ground: Color, face: Color, sky: Option<&Paint>
                     if sky.is_some() {
                         open += u32::from(dots.sky(i, row * 4 + y));
                         hard |= dots.hard[i];
+                    }
+                    if dots.mnear[i] > 0.0 {
+                        solid |= BRAILLE_MAP[y][x];
+                        solids[y * 2 + x] = dots.mface[i];
                     }
                     if dots.over[i] != Color::NONE {
                         marked |= BRAILLE_MAP[y][x];
@@ -60,7 +65,7 @@ pub(super) fn cells(dots: &Dots, ground: Color, face: Color, sky: Option<&Paint>
                 let r = (dots.row0 + row * 4) / 4;
                 cell.bg = sky.bg(r, open, bg);
                 if open == 8
-                    && bits | fill | marked == 0
+                    && bits | fill | marked | solid == 0
                     && let Some([up, down]) = sky.halves(r)
                 {
                     cell = MapCell {
@@ -71,15 +76,112 @@ pub(super) fn cells(dots: &Dots, ground: Color, face: Color, sky: Option<&Paint>
                 }
                 // Roads, shores, buildings' edges, models and plugin lines keep
                 // their dots.
-                if sky.blocks() && (1..8).contains(&open) && marked == 0 && !hard {
+                if sky.blocks() && (1..8).contains(&open) && marked | solid == 0 && !hard {
                     cell.ch = skyline(dots, row, col);
                     cell.fg = bg;
                 }
+            }
+            if solid != 0 {
+                model_cell(&mut cell, solid, &solids, marked, dots.sextants);
             }
             out.push(cell);
         }
     }
     out
+}
+
+/// Clear the map's braille in the cells around those a model's
+/// `dots` (canvas dots, `w` a row) are in, so the model stands apart;
+/// the `sea`'s own dots stay, or the ring would read as a shadow.
+pub(super) fn halo(
+    cells: &mut [MapCell],
+    cols: usize,
+    w: usize,
+    dots: impl Iterator<Item = usize>,
+    sea: Color,
+) {
+    let sea = sea.rgb();
+    let like_sea = |c: Color| {
+        let [r, g, b] = c.rgb();
+        (r - sea[0]).abs() + (g - sea[1]).abs() + (b - sea[2]).abs() < 60
+    };
+    let rows = cells.len() / cols.max(1);
+    let mut model = vec![false; cells.len()];
+    for i in dots {
+        let k = i / w / 4 * cols + i % w / 2;
+        if let Some(m) = model.get_mut(k) {
+            *m = true;
+        }
+    }
+    for r in 0..rows {
+        for c in 0..cols {
+            if model[r * cols + c] {
+                continue;
+            }
+            let near = (r.saturating_sub(1)..(r + 2).min(rows))
+                .any(|rr| (c.saturating_sub(1)..(c + 2).min(cols)).any(|cc| model[rr * cols + cc]));
+            let cell = &mut cells[r * cols + c];
+            if near && ('\u{2800}'..='\u{28ff}').contains(&cell.ch) && !like_sea(cell.fg) {
+                cell.ch = '\u{2800}';
+            }
+        }
+    }
+}
+
+/// A cell a model's faces touch: they hide the map in all of it. With
+/// `sextants`, a cell on the outline shows what the model covers in
+/// sextants of the fill on what is behind. Otherwise, and inside, the
+/// fill shows behind the model's edges where it covers half the cell or
+/// more, else as dots of its own.
+fn model_cell(cell: &mut MapCell, solid: u8, solids: &[Color; 8], marked: u8, sextants: bool) {
+    let fill = common(solids);
+    cell.ch = char::from_u32(0x2800 + u32::from(marked)).unwrap_or(' ');
+    let Some(fill) = fill else {
+        return;
+    };
+    if sextants && solid | marked != 0xff {
+        cell.ch = sextant(solid | marked);
+        cell.fg = fill;
+    } else if marked != 0 {
+        if solid.count_ones() >= 6 {
+            cell.bg = fill;
+        }
+    } else if solid == 0xff {
+        cell.bg = fill;
+    } else {
+        cell.ch = char::from_u32(0x2800 + u32::from(solid)).unwrap_or(' ');
+        cell.fg = fill;
+    }
+}
+
+/// The sextant closest to braille `dots`: each third of the cell is 4/3
+/// dot rows, on where the dots under it cover half of it, so that every
+/// dot row shows in some third.
+fn sextant(dots: u8) -> char {
+    const WEIGHT: [[f32; 4]; 3] = [
+        [1.0, 1.0 / 3.0, 0.0, 0.0],
+        [0.0, 2.0 / 3.0, 2.0 / 3.0, 0.0],
+        [0.0, 0.0, 1.0 / 3.0, 1.0],
+    ];
+    let mut m = 0u32;
+    for (r, w) in WEIGHT.iter().enumerate() {
+        for x in [0, 1] {
+            let c: f32 = (0..4)
+                .filter(|&y| dots & BRAILLE_MAP[y][x] != 0)
+                .map(|y| w[y])
+                .sum();
+            if c >= 2.0 / 3.0 {
+                m |= 1 << (r * 2 + x);
+            }
+        }
+    }
+    match m {
+        0 => ' ',
+        21 => '▌',
+        42 => '▐',
+        63 => '█',
+        m => char::from_u32(0x1FB00 + m - 1 - u32::from(m > 21) - u32::from(m > 42)).unwrap_or(' '),
+    }
 }
 
 /// Sky at the top of dot column `x` in cell row `row`, in dots from 0
@@ -154,4 +256,17 @@ fn common(colors: &[Color; 8]) -> Option<Color> {
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_dot_row_shows_in_a_sextant() {
+        assert!((1..=255u8).all(|d| sextant(d) != ' '));
+        assert_eq!(sextant(0xff), '█');
+        assert_eq!(sextant(0x47), '▌');
+        assert_eq!(sextant(0x09), '\u{1FB02}', "the top row: sextants 1 and 2");
+    }
 }

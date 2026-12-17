@@ -19,4 +19,24 @@ function M.box(out, x0, y0, z0, x1, y1, z1)
     for i = 1, 4 do M.seg(out, b[i], t[i]) end
 end
 
+-- A face for `add_model`'s `faces`: corners in order, filled as
+-- triangles from the first, so a corner that dents in goes first.
+function M.face(out, pts)
+    local f = {}
+    for _, p in ipairs(pts) do f[#f + 1] = p[1]; f[#f + 1] = p[2]; f[#f + 1] = p[3] end
+    out[#out + 1] = f
+end
+
+-- The faces between two rings of as many corners, and of a ring to a point.
+function M.band(out, a, b)
+    for i = 1, #a do
+        local j = i % #a + 1
+        M.face(out, { a[i], a[j], b[j], b[i] })
+    end
+end
+
+function M.cone(out, ring, tip)
+    for i = 1, #ring do M.face(out, { ring[i], ring[i % #ring + 1], tip }) end
+end
+
 return M

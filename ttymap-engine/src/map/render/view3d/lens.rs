@@ -471,6 +471,8 @@ impl Lens {
             cam: &self.cam,
             relief: &self.relief,
             at: self.at,
+            truecolor: false,
+            shades: &[],
         }
         .at(ll, alt)
     }

@@ -562,6 +562,7 @@ impl HostMap {
             let id = this.objects.borrow_mut().add(
                 model.pose,
                 model.segments.clone(),
+                model.faces.clone(),
                 model.scale,
                 model.color,
             );
@@ -573,6 +574,7 @@ impl HostMap {
                     model: Model {
                         pose: model.pose,
                         segments: model.segments,
+                        faces: model.faces,
                         scale: model.scale,
                         color: Color::NONE,
                     },
@@ -676,6 +678,7 @@ const POSE_FIELDS: &str = "lon, lat, alt, sea, heading, pitch, roll";
 struct NewModel {
     pose: Pose,
     segments: Arc<[[f32; 6]]>,
+    faces: Arc<[Vec<[f32; 3]>]>,
     scale: f32,
     color: ObjectColor,
 }
@@ -738,6 +741,7 @@ fn new_model(t: &Table) -> mlua::Result<NewModel> {
     };
     let (mut lon, mut lat) = (false, false);
     let mut segments = None;
+    let mut faces: Arc<[Vec<[f32; 3]>]> = Arc::from([]);
     let mut scale = 1.0;
     let mut color = ObjectColor::Name("accent".into());
     for pair in t.pairs::<String, mlua::Value>() {
@@ -749,6 +753,7 @@ fn new_model(t: &Table) -> mlua::Result<NewModel> {
         }
         match key.as_str() {
             "segments" => segments = Some(model_segments(&value)?),
+            "faces" => faces = model_faces(&value)?,
             "scale" => {
                 scale = finite(WHAT, &key, &value)? as f32;
                 if scale <= 0.0 {
@@ -758,7 +763,7 @@ fn new_model(t: &Table) -> mlua::Result<NewModel> {
             "color" => color = object_color(WHAT, &value, &dark_theme())?,
             _ => {
                 return Err(mlua::Error::runtime(format!(
-                    "add_model: unknown field {key:?} (segments, scale, color, {POSE_FIELDS})"
+                    "add_model: unknown field {key:?} (segments, faces, scale, color, {POSE_FIELDS})"
                 )));
             }
         }
@@ -771,9 +776,45 @@ fn new_model(t: &Table) -> mlua::Result<NewModel> {
     Ok(NewModel {
         pose,
         segments,
+        faces,
         scale,
         color,
     })
+}
+
+/// `{ {x1, y1, z1, x2, y2, z2, x3, y3, z3, ...}, ... }`: three corners
+/// or more each.
+fn model_faces(value: &mlua::Value) -> mlua::Result<Arc<[Vec<[f32; 3]>]>> {
+    const WANT: &str =
+        "add_model: faces must be a list of {x1, y1, z1, x2, y2, z2, x3, y3, z3, ...}";
+    let mlua::Value::Table(t) = value else {
+        return Err(mlua::Error::runtime(WANT));
+    };
+    let mut out = Vec::with_capacity(t.raw_len());
+    for (n, f) in t.sequence_values::<mlua::Table>().enumerate() {
+        let f = f.map_err(|_| mlua::Error::runtime(WANT))?;
+        let len = f.raw_len();
+        if len < 9 || len % 3 != 0 {
+            return Err(mlua::Error::runtime(format!(
+                "add_model: face {} needs three corners or more, x y z each",
+                n + 1
+            )));
+        }
+        let mut corners = Vec::with_capacity(len / 3);
+        for c in 0..len / 3 {
+            let mut v = [0.0f32; 3];
+            for (k, slot) in v.iter_mut().enumerate() {
+                *slot = finite(
+                    "add_model",
+                    &format!("face {} value {}", n + 1, c * 3 + k + 1),
+                    &f.raw_get(c * 3 + k + 1)?,
+                )? as f32;
+            }
+            corners.push(v);
+        }
+        out.push(corners);
+    }
+    Ok(out.into())
 }
 
 /// `{ {x1, y1, z1, x2, y2, z2}, ... }`.

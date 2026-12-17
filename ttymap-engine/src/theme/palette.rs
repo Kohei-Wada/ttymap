@@ -160,7 +160,7 @@ impl Color {
         }
     }
 
-    fn rgb(self) -> [i32; 3] {
+    pub(crate) fn rgb(self) -> [i32; 3] {
         match self {
             Self::Indexed(index) => xterm_rgb(index),
             Self::Rgb(rgb) => rgb.map(i32::from),
