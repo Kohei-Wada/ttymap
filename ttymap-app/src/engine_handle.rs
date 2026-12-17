@@ -27,7 +27,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ttymap_engine::Config as EngineConfig;
-use ttymap_engine::ipc::{EngineCommand, EngineEvent, read_message, write_message};
+use ttymap_engine::ipc::{
+    EngineCommand, EngineEvent, PROTOCOL_VERSION, read_message, write_message,
+};
 use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::objects::ObjectOp;
 use ttymap_engine::map::render::overlay::Overlays;
@@ -339,6 +341,7 @@ fn connect(
     write_message(
         &mut child_stdin,
         &EngineCommand::Init {
+            version: PROTOCOL_VERSION,
             config: config.clone(),
             cache_dir,
             width,

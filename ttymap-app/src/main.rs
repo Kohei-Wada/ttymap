@@ -191,13 +191,13 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         };
 
     if let Some(v) = cli.lat {
-        config.engine.map.lat = Some(v);
+        config.map.lat = Some(v);
     }
     if let Some(v) = cli.lon {
-        config.engine.map.lon = Some(v);
+        config.map.lon = Some(v);
     }
     if let Some(v) = cli.zoom {
-        config.engine.map.zoom = Some(v);
+        config.map.zoom = Some(v);
     }
     if let Some(v) = cli.style {
         // Unknown values get normalised to "dark" by the styler's
@@ -214,8 +214,8 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
 
     log::info!(
         "starting ttymap: lat={:?}, lon={:?}",
-        config.engine.map.lat,
-        config.engine.map.lon
+        config.map.lat,
+        config.map.lon
     );
 
     let (event_tx, event_rx) = std::sync::mpsc::channel();
@@ -279,21 +279,14 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         event_tx.clone(),
     )?;
 
-    // App owns its UI-side `MapState` mirror (see the field doc on
-    // `App::map_state`). Construct it with the same seed values the
-    // engine subprocess gets via `Init`, so the two sides start in
-    // lock-step.
-    // `unwrap_or(0.0)` mirrors the engine's neutral fallback for
-    // the unseeded case — `Config::default()` already fills in
-    // Berlin, so this only matters if a future code path leaves
-    // `lat/lon` as `None`.
+    // App owns the only camera (see the field doc on `App::map_state`).
     let map_state = ttymap_engine::map::state::MapState::new(
         ttymap_engine::map::state::MapStateOptions {
-            initial_lon: config.engine.map.lon.unwrap_or(0.0),
-            initial_lat: config.engine.map.lat.unwrap_or(0.0),
-            initial_zoom: config.engine.map.zoom,
-            zoom_step: config.engine.map.zoom_step,
-            max_zoom: config.engine.map.max_zoom,
+            initial_lon: config.map.lon.unwrap_or(0.0),
+            initial_lat: config.map.lat.unwrap_or(0.0),
+            initial_zoom: config.map.zoom,
+            zoom_step: config.map.zoom_step,
+            max_zoom: config.map.max_zoom,
         },
         width,
         height,

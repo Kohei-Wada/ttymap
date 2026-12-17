@@ -223,17 +223,17 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     // hasn't seeded a starting view leaves the field absent rather
     // than guessing — `ttymap.opt.lat` in init.lua is then `nil`,
     // and the user (or `ttymap.opt.lat = ...`) decides.
-    if let Some(lat) = d.engine.map.lat {
+    if let Some(lat) = d.map.lat {
         map.set("lat", lat)?;
     }
-    if let Some(lon) = d.engine.map.lon {
+    if let Some(lon) = d.map.lon {
         map.set("lon", lon)?;
     }
-    if let Some(z) = d.engine.map.zoom {
+    if let Some(z) = d.map.zoom {
         map.set("zoom", z)?;
     }
-    map.set("max_zoom", d.engine.map.max_zoom)?;
-    map.set("zoom_step", d.engine.map.zoom_step)?;
+    map.set("max_zoom", d.map.max_zoom)?;
+    map.set("zoom_step", d.map.zoom_step)?;
     opt.set("map", map)?;
 
     let render = lua.create_table()?;
@@ -328,19 +328,19 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
 
     if let Ok(t) = opt.get::<Table>("map") {
         if let Ok(v) = t.get::<f64>("lat") {
-            cfg.engine.map.lat = Some(v);
+            cfg.map.lat = Some(v);
         }
         if let Ok(v) = t.get::<f64>("lon") {
-            cfg.engine.map.lon = Some(v);
+            cfg.map.lon = Some(v);
         }
         if let Ok(v) = t.get::<Option<f64>>("zoom") {
-            cfg.engine.map.zoom = v;
+            cfg.map.zoom = v;
         }
         if let Ok(v) = t.get::<f64>("max_zoom") {
-            cfg.engine.map.max_zoom = v;
+            cfg.map.max_zoom = v;
         }
         if let Ok(v) = t.get::<f64>("zoom_step") {
-            cfg.engine.map.zoom_step = v;
+            cfg.map.zoom_step = v;
         }
     }
     if let Ok(t) = opt.get::<Table>("render") {
@@ -710,7 +710,7 @@ mod tests {
     #[test]
     fn opt_map_zoom_optional_can_be_set() {
         let (cfg, _) = run(r#"ttymap.opt.map.zoom = 10"#);
-        assert_eq!(cfg.engine.map.zoom, Some(10.0));
+        assert_eq!(cfg.map.zoom, Some(10.0));
     }
 
     #[test]

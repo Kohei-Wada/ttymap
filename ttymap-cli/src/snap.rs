@@ -127,13 +127,13 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     }
 
     if let Some(lat) = args.lat {
-        config.engine.map.lat = Some(lat);
+        config.map.lat = Some(lat);
     }
     if let Some(lon) = args.lon {
-        config.engine.map.lon = Some(lon);
+        config.map.lon = Some(lon);
     }
     if let Some(z) = args.zoom {
-        config.engine.map.zoom = Some(z);
+        config.map.zoom = Some(z);
     }
     if let Some(s) = args.style {
         config.engine.render.style = s;
@@ -184,11 +184,11 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
 
     let map = MapState::new(
         MapStateOptions {
-            initial_lon: config.engine.map.lon.unwrap_or(0.0),
-            initial_lat: config.engine.map.lat.unwrap_or(0.0),
-            initial_zoom: config.engine.map.zoom,
-            zoom_step: config.engine.map.zoom_step,
-            max_zoom: config.engine.map.max_zoom,
+            initial_lon: config.map.lon.unwrap_or(0.0),
+            initial_lat: config.map.lat.unwrap_or(0.0),
+            initial_zoom: config.map.zoom,
+            zoom_step: config.map.zoom_step,
+            max_zoom: config.map.max_zoom,
         },
         width,
         height,

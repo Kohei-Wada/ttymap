@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use ttymap_engine::Config;
 use ttymap_engine::geo::LonLat;
-use ttymap_engine::ipc::{EngineCommand, EngineEvent, read_message, write_message};
+use ttymap_engine::ipc::{
+    EngineCommand, EngineEvent, PROTOCOL_VERSION, read_message, write_message,
+};
 use ttymap_engine::map::Viewport;
 use ttymap_engine::theme::{Color, ThemeId};
 
@@ -45,6 +47,7 @@ fn engine_worker_init_ready_shutdown_round_trip() {
     write_message(
         &mut stdin,
         &EngineCommand::Init {
+            version: PROTOCOL_VERSION,
             config: workerless_config(),
             // `config.cache.tiles == false`, so a `None` cache_dir
             // is semantically correct — engine never touches disk.
@@ -157,6 +160,7 @@ fn engine_worker_draws_in_the_users_colors() {
     let mut config = workerless_config();
     config.render.colors.set("background", BACKGROUND);
     let init = EngineCommand::Init {
+        version: PROTOCOL_VERSION,
         config,
         cache_dir: None,
         width: 156,
@@ -198,6 +202,37 @@ fn engine_worker_draws_in_the_users_colors() {
     drop(stdin);
     drop(stdout);
     let _ = child.wait();
+}
+
+/// An app of another protocol version gets an error naming the
+/// mismatch, and the engine exits instead of guessing.
+#[test]
+fn engine_worker_refuses_another_protocol_version() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ttymap"))
+        .arg("engine-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn engine-worker");
+    let mut stdin = child.stdin.take().expect("child stdin");
+    let mut stdout = child.stdout.take().expect("child stdout");
+
+    let init = EngineCommand::Init {
+        version: PROTOCOL_VERSION + 1,
+        config: workerless_config(),
+        cache_dir: None,
+        width: 156,
+        height: 84,
+        theme: ThemeId::Dark,
+    };
+    write_message(&mut stdin, &init).expect("write Init");
+
+    match read_message(&mut stdout).expect("read EngineEvent") {
+        EngineEvent::Error(e) => assert!(e.contains("protocol mismatch"), "{e}"),
+        other => panic!("expected Error, got {other:?}"),
+    }
+    let status = child.wait().expect("wait");
+    assert_eq!(status.code(), Some(1));
 }
 
 /// EOF on stdin before any command is a clean exit (parent gone /
@@ -245,6 +280,7 @@ fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
     let mut stdout = child.stdout.take().expect("child stdout");
 
     let init = EngineCommand::Init {
+        version: PROTOCOL_VERSION,
         config: workerless_config(),
         cache_dir: None,
         width,
