@@ -85,15 +85,15 @@ const RENDER_BUDGET: Duration = Duration::from_millis(100);
 const DEADLINE_STRIDE: usize = 64;
 
 #[derive(Clone, Copy)]
-struct Deadline(Instant);
+struct Deadline(Option<Instant>);
 
 impl Deadline {
     fn after(budget: Duration) -> Self {
-        Self(Instant::now() + budget)
+        Self(Some(Instant::now() + budget))
     }
 
     fn passed(self) -> bool {
-        Instant::now() > self.0
+        self.0.is_some_and(|d| Instant::now() > d)
     }
 }
 
@@ -121,6 +121,8 @@ pub struct Renderer {
     /// Plugins flip entries through `RenderHandle::set_layer_visible`.
     /// Default: empty (every layer renders).
     hidden_layers: HashSet<String>,
+    /// Stop each pass at `RENDER_BUDGET`; off for a frame drawn whole.
+    pub(crate) hurry: bool,
 }
 
 /// A symbol feature that survived the first pass. Holds the resolved
@@ -147,6 +149,7 @@ impl Renderer {
             scratches: Scratches::default(),
             labels_visible: true,
             hidden_layers: HashSet::new(),
+            hurry: true,
         }
     }
 
@@ -240,7 +243,11 @@ impl Renderer {
             .sum();
         trace!("draw: tiles={}, features={}", tiles_found, total_features);
 
-        let deadline = Deadline::after(RENDER_BUDGET);
+        let deadline = if self.hurry {
+            Deadline::after(RENDER_BUDGET)
+        } else {
+            Deadline(None)
+        };
         let symbols = self.collect_features(tile_data, zoom, deadline, turn.as_ref());
         let labels = self.collect_symbols(symbols, deadline, turn.as_ref());
         self.collect_overlays(overlays, center, zoom, deadline, turn.as_ref());

@@ -107,6 +107,9 @@ mouse event
 
 Rendering is decoupled from fetching. The render thread builds a
 `MapFrame` from the current `Viewport`; the main thread shows it. A
+`Draw` hurries (draws with the tiles at hand, again as more arrive, a
+later `Draw` replacing one not drawn yet) or waits for every tile and
+then draws whole, for `ctl screen` and `snap`. A
 frame carries the view it was drawn at, so overlays line up with a stale
 frame too.
 

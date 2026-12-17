@@ -68,7 +68,7 @@ wait for each reply.
 | `pitch DEG` | Tilt the 3D camera (0 looks straight down). |
 | `zoom Z` | Zoom to `Z`. |
 | `wait` | Return once the camera rests (no flight or following plugin moves it) and its frame has every tile, or no new frame has come for `--quiet-ms` (default 2000; a tile that fails to load never comes). Gives up after `--timeout-ms` (default 30000). |
-| `screen` | The screen as text. `--json` adds `labels`: the place names the map drew that are still on screen, each with `text`, `col`, `row`, `lon`, `lat`. `--png -o PATH` writes a picture of the screen instead (8x16 pixels a cell; `-o -` for stdout) and prints the rest as JSON. |
+| `screen` | The screen as text, once the map has been drawn whole with every tile it can get in 30 s. `--json` adds `labels`: the place names the map drew that are still on screen, each with `text`, `col`, `row`, `lon`, `lat`. `--png -o PATH` writes a picture of the screen instead (8x16 pixels a cell; `-o -` for stdout) and prints the rest as JSON. |
 | `say TEXT...` | Show `TEXT` as a caption centred near the bottom of the map, flat or 3D, in place of the caption before. Long text wraps to two lines and ends in `...` past that. `--for S` takes it away after `S` seconds; without it, it stays until the next `say`. `say --clear` takes it away now. |
 | `send JSON` | Run a `UserCommand` (the `command` method below). |
 | `methods` | The methods the running app answers, each with its params and what it does; `--json` prints the reply as is. |
