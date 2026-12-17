@@ -100,10 +100,11 @@ start 120 34 --lat 36.2 --lon 129.8 --zoom 4.6 -c 'ttymap.opt.runtime.window_wid
 palette "Toggle aircraft"; keys Enter; sleep 25
 shot live
 
-# :: the palette over East Asia, with satellites and earthquakes on.
+# :: the palette over East Asia, with satellites and earthquakes on. The satellites come one
+# at a time.
 start 192 54 --lat 33 --lon 136 --zoom 3.9
 palette "Toggle satellite"; keys Enter; sleep 1
-palette "Toggle quakes"; keys Enter; sleep 8
+palette "Toggle quakes"; keys Enter; sleep 30
 camera '{"lon":136,"lat":33,"zoom":3.9,"heading":335,"wait":true}'
 sleep 3
 palette toggle; sleep 1
