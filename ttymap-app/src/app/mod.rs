@@ -43,8 +43,8 @@ use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event as CrosstermEvent, KeyEventKind};
 use log::{debug, info};
+use ttymap_shared::input::{Input, KeyKind};
 use ttymap_shared::key::{KeyCode, KeyEvent, KeyModifiers};
 
 use ttymap_config::Config;
@@ -57,8 +57,8 @@ use ttymap_shared::UserCommand;
 use ttymap_shared::event::{Event, EventBus, Level};
 use ttymap_tui::compositor::op::Op;
 use ttymap_tui::compositor::{BaseLayer, Compositor, Context};
-use ttymap_tui::input::release::{self, KeyRelease};
-use ttymap_tui::input::{self, KeyMap, MouseAdapter};
+use ttymap_tui::input::release;
+use ttymap_tui::input::{KeyMap, MouseAdapter};
 use ttymap_tui::overlay::OverlayThrottle;
 use ttymap_tui::theme::{ThemeId, UiTheme};
 
@@ -87,7 +87,6 @@ pub struct App {
     ui_theme: UiTheme,
     lua: LuaHandle,
     /// Which keys are down, and the plugin keys waiting for them to be let go.
-    keys_down: KeyRelease,
     held: HeldKeys,
     compositor: Compositor,
     window_width: u16,
@@ -190,7 +189,6 @@ impl App {
             colors,
             ui_theme,
             lua,
-            keys_down: KeyRelease::default(),
             held: HeldKeys::new(registry),
             compositor,
             window_width: config.runtime.window_width,
@@ -248,23 +246,10 @@ impl App {
             // event; drain any further buffered events non-blockingly
             // so a burst doesn't push the paint behind. An easing
             // camera needs no event; the pacer sets its pace.
-            // A release waiting to count wakes the loop when it does.
             if !self.map_state.easing() {
-                let event = match self.keys_down.deadline() {
-                    Some(at) => {
-                        match event_rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
-                            Ok(event) => Some(event),
-                            Err(RecvTimeoutError::Timeout) => None,
-                            Err(RecvTimeoutError::Disconnected) => break,
-                        }
-                    }
-                    None => match event_rx.recv() {
-                        Ok(event) => Some(event),
-                        Err(_) => break,
-                    },
-                };
-                if let Some(event) = event {
-                    self.handle_event(event, event_tx);
+                match event_rx.recv() {
+                    Ok(event) => self.handle_event(event, event_tx),
+                    Err(_) => break,
                 }
             }
             while let Ok(event) = event_rx.try_recv() {
@@ -436,31 +421,21 @@ impl App {
         self.pending_events.push(event);
     }
 
-    /// Translate a raw [`crossterm::event::Event`] into the right
-    /// downstream action. Key events route through the focus stack
-    /// directly ([`Self::handle_key_event`]); resize / mouse become
+    /// Route one [`Input`]. Keys go through the focus stack
+    /// ([`Self::handle_key_event`]); resize / mouse become
     /// [`UserCommand`]s pushed back on the App-level queue so the
     /// same handler path applies whether the trigger was the terminal
     /// or a Lua palette command. Ctrl-C is the single hard-coded
     /// host shortcut; everything else is keymap-defined.
-    fn handle_input(
-        &mut self,
-        event: CrosstermEvent,
-        event_tx: &std::sync::mpsc::Sender<AppEvent>,
-    ) {
-        match event {
-            CrosstermEvent::Key(raw) if raw.kind == KeyEventKind::Release => {
-                self.keys_down
-                    .release(input::key_event(&raw).code, Instant::now());
-                self.held.saw_release();
+    fn handle_input(&mut self, input: Input, event_tx: &std::sync::mpsc::Sender<AppEvent>) {
+        match input {
+            Input::Key(key, KeyKind::Release) => {
+                self.held.release(key.code);
                 self.settle_keys();
             }
-            CrosstermEvent::FocusLost => {
-                self.keys_down.clear();
-                self.held.release_all();
-            }
-            CrosstermEvent::Key(raw) => {
-                let key_event = input::key_event(&raw);
+            Input::ReportsReleases => self.held.saw_release(),
+            Input::FocusLost => self.held.release_all(),
+            Input::Key(key_event, KeyKind::Press | KeyKind::Repeat) => {
                 if key_event.modifiers.contains(KeyModifiers::CONTROL)
                     && key_event.code == KeyCode::Char('c')
                 {
@@ -468,26 +443,24 @@ impl App {
                     let _ = event_tx.send(AppEvent::Command(UserCommand::Quit));
                 } else {
                     debug!("key event: {:?}", key_event.code);
-                    self.handle_key_event(key_event, raw.kind);
+                    self.handle_key_event(key_event);
                 }
             }
-            CrosstermEvent::Resize(cols, rows) => {
+            Input::Resize { cols, rows } => {
                 info!("resize: {}x{}", cols, rows);
                 let _ = event_tx.send(AppEvent::Command(UserCommand::Resize(cols, rows)));
             }
-            CrosstermEvent::Mouse(mouse) => {
+            Input::Mouse(mouse) => {
                 for msg in self.mouse.translate(mouse, self.size) {
                     let _ = event_tx.send(AppEvent::Command(msg));
                 }
             }
-            _ => {}
         }
     }
 
     /// Deliver a key event to the compositor and apply any resulting
     /// ops. Called from [`Self::handle_input`] for non-Ctrl-C keys.
-    fn handle_key_event(&mut self, key: KeyEvent, kind: KeyEventKind) {
-        self.keys_down.press(key.code, kind);
+    fn handle_key_event(&mut self, key: KeyEvent) {
         self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
         let id = release::key_id(key.code);
@@ -500,12 +473,8 @@ impl App {
         }
     }
 
-    /// Tell plugin keys of the keys let go by now, and of those held on
-    /// plugin keys since removed.
+    /// Tell plugin keys of those held on plugin keys since removed.
     fn settle_keys(&mut self) {
-        for key in self.keys_down.take_released(Instant::now()) {
-            self.held.release(key);
-        }
         self.held.release_removed();
     }
 
@@ -1250,13 +1219,13 @@ mod tests {
 
     #[test]
     fn the_wheel_zooms_at_the_cursor_on_the_screen_of_the_last_resize() {
-        use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+        use ttymap_shared::input::{MouseEvent, MouseKind};
         let (tx, rx) = std::sync::mpsc::channel();
         let mut app = app_with("", EngineHandle::detached(tx.clone()));
         app.dispatch(UserCommand::Resize(100, 30));
         let at = app.map_state.center();
-        let wheel = CrosstermEvent::Mouse(MouseEvent {
-            kind: MouseEventKind::ScrollUp,
+        let wheel = Input::Mouse(MouseEvent {
+            kind: MouseKind::ScrollUp,
             column: 50,
             row: 15,
             modifiers: KeyModifiers::NONE,
