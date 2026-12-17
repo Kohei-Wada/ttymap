@@ -167,13 +167,14 @@ local SPARE, WALL_BELOW, ROOF_GAP, TURN_TAU = 2, 1.5, 2.5, 0.2
 
 local function angle(a) return (a + 180) % 360 - 180 end
 
--- Move `m` metres along `bearing` up to the first wall and on along it.
--- Returns the metres moved and the bearing along the last wall met.
-local function glide(p, frame, bearing, m, width)
+-- Move `p` (its `lon`, `lat`, a disc `width` m across at `alt` m above
+-- the sea) `m` metres along `bearing` up to the first wall and on along
+-- it. Returns the metres moved and the bearing along the last wall met.
+function M.glide(p, frame, alt, bearing, m, width)
     local gone, along, turns = 0, nil, 0
     while m >= 1e-3 and turns < 4 do
         turns = turns + 1
-        local d, _, facing = frame:wall(p.lon, p.lat, p.alt - WALL_BELOW, bearing, m, { width = width })
+        local d, _, facing = frame:wall(p.lon, p.lat, alt, bearing, m, { width = width })
         local off = d and math.rad(bearing - facing)
         if not d then
             p.lon, p.lat = M.move(p.lon, p.lat, bearing, m)
@@ -182,7 +183,7 @@ local function glide(p, frame, bearing, m, width)
         if d < 0.01 and math.cos(off) >= 0 then
             -- Touching a wall it leaves or runs along, which hides the next: step off it and look again.
             p.lon, p.lat = M.move(p.lon, p.lat, facing, 0.05)
-            d, _, facing = frame:wall(p.lon, p.lat, p.alt - WALL_BELOW, bearing, m, { width = width })
+            d, _, facing = frame:wall(p.lon, p.lat, alt, bearing, m, { width = width })
             off = d and math.rad(bearing - facing)
             if not d or d < 0.01 and math.cos(off) >= 0 then
                 p.lon, p.lat = M.move(p.lon, p.lat, bearing, m)
@@ -207,7 +208,7 @@ local function slide(p, dt, frame, body, lon0, lat0, alt0)
     local alt1 = p.alt
     p.lon, p.lat, p.alt = lon0, lat0, alt0
     local m, v = math.sqrt(dx * dx + dy * dy), alt1 - alt0
-    local gone, along = glide(p, frame, math.deg(math.atan(dx, dy)), m, body + 2 * SPARE)
+    local gone, along = M.glide(p, frame, alt0 - WALL_BELOW, math.deg(math.atan(dx, dy)), m, body + 2 * SPARE)
     local roof = frame:roof(p.lon, p.lat)
     if roof and roof + ROOF_GAP > math.max(alt0, alt1) + 1 then
         -- In a building's side after all (a wall the body already overlaps): stay out of it.

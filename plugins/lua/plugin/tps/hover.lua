@@ -14,6 +14,8 @@
 -- drone's drawing, camera and `speeds`: a list of
 -- `{ name, h = m/s, v = m/s, turn = deg/s }`, the one at `speed` first.
 
+local plane = require("plugin.tps.plane")
+
 local M = {}
 
 -- Metres over the ground it keeps between, and starts at.
@@ -216,24 +218,6 @@ end
 -- Metres it keeps from a wall: half its width and a little.
 local WALL_R = 1.5
 
--- Move `m` metres along `bearing`, up to the first wall in the way and
--- on along it.
-local function glide(c, frame, bearing, m)
-    for _ = 1, 2 do
-        if m < 1e-3 then return end
-        local d, _, facing = frame:wall(c.lon, c.lat, c.ground + c.agl, bearing, m, { width = 2 * WALL_R })
-        local off = d and math.rad(bearing - facing)
-        if not d or d < 0.01 and math.cos(off) >= 0 then
-            c.lon, c.lat = move(c.lon, c.lat, bearing, m)
-            return
-        end
-        local run = math.max(0, d - 0.01)
-        c.lon, c.lat = move(c.lon, c.lat, bearing, run)
-        m = (m - run) * math.abs(math.sin(off))
-        bearing = facing + (math.sin(off) >= 0 and 90 or -90)
-    end
-end
-
 local function step(c, dt, ground_at, frame)
     local ground = ground_at(c.lon, c.lat)
     if ground then c.ground = ease(c.ground, ground, dt, 0.3) end
@@ -254,7 +238,7 @@ local function step(c, dt, ground_at, frame)
     local fwd = (c.vel.fwd * step_dt + go.fwd) * sp.h
     local side = (c.vel.side * step_dt + go.side) * sp.h
     if frame and frame.wall then
-        glide(c, frame, c.heading + math.deg(math.atan(side, fwd)), math.sqrt(fwd * fwd + side * side))
+        plane.glide(c, frame, c.ground + c.agl, c.heading + math.deg(math.atan(side, fwd)), math.sqrt(fwd * fwd + side * side), 2 * WALL_R)
     else
         c.lon, c.lat = move(c.lon, c.lat, c.heading, fwd)
         c.lon, c.lat = move(c.lon, c.lat, c.heading + 90, side)
