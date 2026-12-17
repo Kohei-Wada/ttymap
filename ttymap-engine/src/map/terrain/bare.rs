@@ -1,7 +1,7 @@
 //! Bare ground under cities. Where the DEM is SRTM, a surface model,
 //! clusters of buildings stand up as hills; on z14 tiles, the only ones
 //! with building heights, those hills are taken down to the ground
-//! around them. See docs/3d-view.md (Terrain, "Bare ground").
+//! around them. See docs/3d-renderer.md (Terrain, "Bare ground").
 
 use super::grid::N;
 use crate::map::tile::TileKey;

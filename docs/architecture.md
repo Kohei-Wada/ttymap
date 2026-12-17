@@ -2,8 +2,8 @@
 
 The system-level reference: crates, processes, threads, message and
 render flow, focus. The Lua side: [lua-architecture.md](lua-architecture.md).
-The reasons behind the rules: [design.md](design.md). The 3D view:
-[3d-view.md](3d-view.md).
+The reasons behind the rules: [design.md](design.md). The 3D renderer:
+[3d-renderer.md](3d-renderer.md).
 
 ## Crates
 
@@ -111,7 +111,7 @@ frame too.
 Flat map: `Viewport` → visible tiles → R-tree query per layer → a
 `Picture` (shapes in paint order) → `Canvas` packs it into braille →
 `MapFrame` (cells of `ch`, `fg`, `bg`). In 3D, `render/view3d/` draws it
-instead ([3d-view.md](3d-view.md)).
+instead ([3d-renderer.md](3d-renderer.md)).
 
 ```text
 main thread: ui::draw(f, DrawInputs { .. }):

@@ -370,7 +370,7 @@ which also works over the
 sky where a plane at altitude may be drawn. They read the frame on
 screen, and cost a few microseconds a call in 3D, up to about 20 over
 the far terrain (see
-[3d-view.md](3d-view.md#screen-and-ground)).
+[3d-renderer.md](3d-renderer.md#screen-and-ground)).
 
 The names the map wrote into the frame, flat or 3D:
 

@@ -25,6 +25,7 @@
 - [Architecture](architecture.md)
 - [Design philosophy](design.md)
 - [Lua subsystem](lua-architecture.md)
+- [3D renderer](3d-renderer.md)
 
 # Migrating
 

@@ -93,7 +93,8 @@ Every key, CLI flags, headless `ttymap snap` and external control: [docs/usage.m
 - **[docs/lua-architecture.md](docs/lua-architecture.md)** — how the Lua subsystem works inside: the binding layer, loading, the plugin manager.
 - **[docs/architecture.md](docs/architecture.md)** — system layout, threads, message + render flow, focus model, concurrency.
 - **[docs/design.md](docs/design.md)** — load-bearing design decisions (UserCommand vs direct call, controller split, Drop-based cleanup).
-- **[docs/3d-view.md](docs/3d-view.md)** — how the 3D view works: camera and pitch convention, look, renderer design.
+- **[docs/3d-view.md](docs/3d-view.md)** — the 3D view: moving the camera, what it draws, terrain credits.
+- **[docs/3d-renderer.md](docs/3d-renderer.md)** — how the 3D view is drawn: bands, terrain, fog, sky, screen to ground.
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — build, dev workflow, and a heads-up about breaking changes during this WIP phase. PRs and issues are very welcome.
 
 ## Origin
