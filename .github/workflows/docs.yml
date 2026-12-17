@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "site/**"
       - "book.toml"
       - "README.md"
       - ".github/workflows/docs.yml"
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "site/**"
       - "book.toml"
       - "README.md"
       - ".github/workflows/docs.yml"
@@ -34,7 +36,18 @@ jobs:
           curl -sSfL "https://github.com/rust-lang/mdBook/releases/download/$MDBOOK_VERSION/mdbook-$MDBOOK_VERSION-x86_64-unknown-linux-gnu.tar.gz" \
             | tar -xz -C "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - run: mdbook build
+      - name: Example on the front page
+        run: python3 site/check.py
+      # The front page's film is not in the repository: the assets of the release named
+      # site-media, when there is one, are put in the site.
+      - name: Fetch the film
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download site-media -R "$GITHUB_REPOSITORY" -p 'film*.mp4' -D "$RUNNER_TEMP/film" 2>/dev/null; then
+            echo "FILM_DIR=$RUNNER_TEMP/film" >> "$GITHUB_ENV"
+          fi
+      - run: site/build.sh
       # Offline: files and #anchors, in the site and in the Markdown as GitHub shows it.
       # 404.html links to the site root, which exists only once deployed.
       - name: Check links
@@ -43,11 +56,11 @@ jobs:
           lycheeVersion: v0.24.2
           args: >-
             --offline --include-fragments --no-progress
-            --exclude-path target/book/404.html
-            'target/book/**/*.html' 'docs/*.md' README.md
+            --exclude-path target/site/docs/404.html
+            'target/site/**/*.html' 'docs/*.md' README.md
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: target/book
+          path: target/site
 
   # Deploys only once Pages is set to build from GitHub Actions, so main stays green until then.
   pages:

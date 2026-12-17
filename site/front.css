@@ -1,0 +1,43 @@
+/* The sky runs from the night's top color to the evening's, the top of the picture below it;
+   green and blue are the logo's. Code is colored as the docs' dark themes color it. */
+:root{--night:#070f1c;--evening:#09193c;--ground:#101010;--land:#8df096;--sea:#7f9cff;--ink:#e6ebf5;--soft:#aab4c8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 18px/1.6 "Open Sans",sans-serif}
+a{color:var(--sea);text-underline-offset:.2em}
+a:focus-visible,button:focus-visible{outline:2px solid var(--land);outline-offset:3px;border-radius:2px}
+code,pre,kbd{font-family:"Source Code Pro",monospace}
+.sky{background:linear-gradient(var(--night),var(--evening));padding:0 clamp(20px,5vw,72px) 56px}
+nav{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px 28px;padding:20px 0}
+nav a{color:var(--ink);text-decoration:none}nav a:hover{text-decoration:underline}
+.title{position:relative;padding-top:clamp(28px,6vh,72px)}
+h1{margin:0;color:var(--land)}h1 svg{display:block;width:min(560px,100%);height:auto}
+.planet{position:absolute;right:0;top:0;width:clamp(260px,29vw,400px);height:auto}
+.lead{font-size:clamp(22px,2.6vw,32px);font-weight:300;line-height:1.35;margin:28px 0 32px;max-width:26em}
+.start{display:flex;flex-wrap:wrap;align-items:end;gap:20px 32px}
+.install{max-width:100%}
+.tabs{display:flex;flex-wrap:wrap;gap:4px 20px;margin-bottom:8px}
+.tabs a{border-bottom:2px solid transparent;padding:2px 0;color:var(--soft);font-size:16px;text-decoration:none}
+.tabs a[aria-current=true]{color:var(--ink);border-color:var(--land)}
+.cmd{display:flex;background:#060d20;border-radius:6px;min-width:min(440px,100%)}
+.cmd code{flex:1;padding:13px 18px;font-size:16px;overflow-x:auto;white-space:nowrap}
+.cmd button{background:none;border:0;color:var(--sea);padding:0 18px;font:inherit;font-size:15px;cursor:pointer}
+.go{background:var(--land);color:#08210c;font-weight:600;text-decoration:none;padding:12px 24px;border-radius:6px}
+.go:hover{background:#b2f7b8}
+.view{margin:0;position:relative;background:var(--ground)}
+.view img,.view video{display:block;width:100%;height:auto;max-height:calc(100vh + 80px);object-fit:cover;object-position:50% 0}
+#pause{position:absolute;right:20px;top:12px;background:#060d20cc;color:var(--ink);border:0;border-radius:6px;padding:6px 14px;font:inherit;font-size:15px;cursor:pointer}
+main{max-width:1240px;margin:0 auto;padding:0 clamp(20px,5vw,72px)}
+.note{font-size:clamp(20px,2.2vw,27px);font-weight:300;line-height:1.45;max-width:31em;margin:72px 0 104px}
+section{display:grid;grid-template-columns:minmax(260px,4fr) 8fr;gap:clamp(28px,5vw,72px);align-items:center;margin:0 0 112px}
+section>*{min-width:0}
+h2{font-size:30px;font-weight:600;line-height:1.25;margin:0 0 14px}
+section p{margin:0 0 16px;color:var(--soft)}
+section img{width:100%;height:auto;display:block;border-radius:4px}
+kbd{display:inline-block;background:#1d2a52;color:var(--ink);border-radius:5px;padding:0 .4em;font-size:.86em;box-shadow:0 2px 0 #0b1534}
+h2 kbd{color:var(--land);margin-right:.35em;font-weight:500}
+pre{margin:0;background:#0a1228;color:#c5c8c6;border-radius:6px;padding:24px 28px;overflow-x:auto;font-size:15.5px;line-height:1.6}
+.hljs-keyword{color:#b294bb}.hljs-string{color:#b5bd68}.hljs-number,.hljs-built_in,.hljs-params{color:#de935f}.hljs-function{color:#81a2be}
+footer{border-top:1px solid #262c3a;padding:48px clamp(20px,5vw,72px) 64px;display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center;color:var(--soft);font-size:15px}
+footer p{margin:0;flex:1 1 300px}footer img{border-radius:14px}footer div{display:flex;flex-wrap:wrap;gap:12px 22px}
+@media (max-width:1000px){.planet{position:static;display:block;width:150px;margin:0 0 28px -8px}.title{padding-top:0}}
+@media (max-width:800px){section{grid-template-columns:1fr;margin-bottom:80px}nav{gap:8px 16px;font-size:15px}.view img,.view video{height:70vh}.note{margin:48px 0 72px}.tabs{gap:4px 14px}.tabs a{font-size:15px}}

@@ -1,7 +1,5 @@
 # ttymap
 
-<!-- video -->
-
 ttymap is a terminal map viewer. It draws OpenStreetMap vector tiles as
 Unicode braille, as a flat map or as a 3D view with buildings and terrain,
 and almost every feature is a Lua plugin.

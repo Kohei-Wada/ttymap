@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ttymap: the world in your terminal</title>
+<meta name="description" content="A map for the terminal. Pan the world, tilt it into 3D, fly over it, and script all of it in Lua.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ttymap: the world in your terminal">
+<meta property="og:description" content="A map for the terminal. Pan the world, tilt it into 3D, fly over it, and script all of it in Lua.">
+<meta property="og:url" content="https://kohei-wada.github.io/ttymap/">
+<meta property="og:image" content="https://kohei-wada.github.io/ttymap/img/view.png">
+<meta property="og:image:alt" content="An airliner drawn in text characters, seen from behind over Tokyo at dusk">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="docs/fonts/fonts.css">
+<link rel="stylesheet" href="front.css">
+</head>
+<body>
+<header class="sky">
+<nav><a href="docs/">Docs</a><a href="docs/plugin-api.html">Write a plugin</a><a href="https://github.com/Kohei-Wada/ttymap">GitHub</a></nav>
+<div class="title">
+<img class="planet" src="planet.svg" alt="The ttymap logo: Pangaea, drawn in dots" width="400" height="400">
+<h1><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 370 90" fill="currentColor" role="img" aria-label="ttymap"><circle cx="25" cy="5" r="4.3"/><circle cx="25" cy="15" r="4.3"/><circle cx="5" cy="25" r="4.3"/><circle cx="15" cy="25" r="4.3"/><circle cx="25" cy="25" r="4.3"/><circle cx="35" cy="25" r="4.3"/><circle cx="45" cy="25" r="4.3"/><circle cx="25" cy="35" r="4.3"/><circle cx="25" cy="45" r="4.3"/><circle cx="25" cy="55" r="4.3"/><circle cx="35" cy="65" r="4.3"/><circle cx="45" cy="65" r="4.3"/><circle cx="85" cy="5" r="4.3"/><circle cx="85" cy="15" r="4.3"/><circle cx="65" cy="25" r="4.3"/><circle cx="75" cy="25" r="4.3"/><circle cx="85" cy="25" r="4.3"/><circle cx="95" cy="25" r="4.3"/><circle cx="105" cy="25" r="4.3"/><circle cx="85" cy="35" r="4.3"/><circle cx="85" cy="45" r="4.3"/><circle cx="85" cy="55" r="4.3"/><circle cx="95" cy="65" r="4.3"/><circle cx="105" cy="65" r="4.3"/><circle cx="125" cy="25" r="4.3"/><circle cx="165" cy="25" r="4.3"/><circle cx="125" cy="35" r="4.3"/><circle cx="165" cy="35" r="4.3"/><circle cx="125" cy="45" r="4.3"/><circle cx="165" cy="45" r="4.3"/><circle cx="125" cy="55" r="4.3"/><circle cx="155" cy="55" r="4.3"/><circle cx="165" cy="55" r="4.3"/><circle cx="135" cy="65" r="4.3"/><circle cx="145" cy="65" r="4.3"/><circle cx="165" cy="65" r="4.3"/><circle cx="165" cy="75" r="4.3"/><circle cx="135" cy="85" r="4.3"/><circle cx="145" cy="85" r="4.3"/><circle cx="155" cy="85" r="4.3"/><circle cx="185" cy="25" r="4.3"/><circle cx="195" cy="25" r="4.3"/><circle cx="205" cy="25" r="4.3"/><circle cx="225" cy="25" r="4.3"/><circle cx="235" cy="25" r="4.3"/><circle cx="185" cy="35" r="4.3"/><circle cx="215" cy="35" r="4.3"/><circle cx="245" cy="35" r="4.3"/><circle cx="185" cy="45" r="4.3"/><circle cx="215" cy="45" r="4.3"/><circle cx="245" cy="45" r="4.3"/><circle cx="185" cy="55" r="4.3"/><circle cx="215" cy="55" r="4.3"/><circle cx="245" cy="55" r="4.3"/><circle cx="185" cy="65" r="4.3"/><circle cx="215" cy="65" r="4.3"/><circle cx="245" cy="65" r="4.3"/><circle cx="275" cy="25" r="4.3"/><circle cx="285" cy="25" r="4.3"/><circle cx="295" cy="25" r="4.3"/><circle cx="305" cy="35" r="4.3"/><circle cx="275" cy="45" r="4.3"/><circle cx="285" cy="45" r="4.3"/><circle cx="295" cy="45" r="4.3"/><circle cx="305" cy="45" r="4.3"/><circle cx="265" cy="55" r="4.3"/><circle cx="305" cy="55" r="4.3"/><circle cx="275" cy="65" r="4.3"/><circle cx="285" cy="65" r="4.3"/><circle cx="295" cy="65" r="4.3"/><circle cx="305" cy="65" r="4.3"/><circle cx="325" cy="25" r="4.3"/><circle cx="335" cy="25" r="4.3"/><circle cx="345" cy="25" r="4.3"/><circle cx="355" cy="25" r="4.3"/><circle cx="325" cy="35" r="4.3"/><circle cx="365" cy="35" r="4.3"/><circle cx="325" cy="45" r="4.3"/><circle cx="365" cy="45" r="4.3"/><circle cx="325" cy="55" r="4.3"/><circle cx="365" cy="55" r="4.3"/><circle cx="325" cy="65" r="4.3"/><circle cx="335" cy="65" r="4.3"/><circle cx="345" cy="65" r="4.3"/><circle cx="355" cy="65" r="4.3"/><circle cx="325" cy="75" r="4.3"/><circle cx="325" cy="85" r="4.3"/></svg></h1>
+<p class="lead">The world in your terminal. Pan it, tilt it into 3D, fly over it.</p>
+<div class="start">
+<div class="install">
+<div class="tabs" aria-label="How to install">
+<a href="docs/install.html#arch-linux-aur" data-c="yay -S ttymap" aria-current="true">Arch</a>
+<a href="docs/install.html#nix" data-c="nix profile install github:Kohei-Wada/ttymap">Nix</a>
+<a href="docs/install.html#prebuilt-binaries">macOS, Windows, other Linux</a>
+</div>
+<div class="cmd"><code id="cmd">yay -S ttymap</code><button id="copy" hidden>Copy</button></div>
+</div>
+<a class="go" href="docs/usage.html">Learn the keys</a>
+</div>
+</div>
+</header>
+<figure class="view" data-film="">
+<img id="still" src="img/view.png" width="1920" height="1088" alt="An airliner drawn in text characters, seen from behind over Tokyo at dusk">
+<button id="pause" hidden>Pause</button>
+</figure>
+<main>
+<p class="note">That is a terminal. Every dot above is a text character, drawn live from OpenStreetMap while you fly.</p>
+<section class="key"><div><h2><kbd>3</kbd> Tilt the map</h2><p>The flat map leans back into a landscape: terrain out to the horizon, buildings at their real heights, and a sky that follows the sun at the place you look at.</p><a href="docs/3d-view.html">The 3D view</a></div><img src="img/tilt.png" width="1536" height="864" alt="Mt. Fuji at dusk in the 3D view, seen from Fujikawaguchiko across Lake Kawaguchi" loading="lazy"></section>
+<section class="key"><div><h2><kbd>f</kbd> Take off</h2><p>Fly an airliner, a fighter or a drone over any place on Earth, from behind or from the cockpit.</p><a href="docs/plugins.html#flight-tps">How to fly</a></div><img src="img/fly.png" width="1536" height="864" alt="The fighter seen from behind, flying over Tokyo Bay toward the city" loading="lazy"></section>
+<section class="key"><div><h2>See who is really up there</h2><p>Aircraft in the air right now, from the OpenSky network, on the map or in 3D, each with its callsign, altitude and speed.</p><a href="docs/plugins.html">Live aircraft and the other plugins</a></div><img src="img/live.png" width="1536" height="864" alt="Live aircraft over Los Angeles International Airport in 3D, with a list of callsigns, altitudes and speeds" loading="lazy"></section>
+<section class="key"><div><h2><kbd>:</kbd> Do anything else</h2><p>One palette for every command: satellites, earthquakes, Wikipedia, and your own plugins. Move as in Vim with <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd>, and search the world with <kbd>s</kbd>.</p><a href="docs/usage.html#keys">All the keys</a></div><img src="img/palette.png" width="1536" height="864" alt="The command palette over a map of East Asia, listing the commands that turn satellites, earthquakes, Wikipedia and other plugins on and off, beside the satellite tracker" loading="lazy"></section>
+<section class="code"><div><h2>Change it in Lua</h2><p>Nearly every feature is a Lua plugin, so yours can do what they do. This one drops a pin where you look.</p><a href="docs/plugin-api.html#a-first-plugin">Write a plugin</a></div>
+<pre><code class="language-lua" id="lua"><span class="hljs-keyword">local</span> pins = {}
+<span class="hljs-keyword">local</span> marks = ttymap.map.add_marks({})
+
+ttymap.register_palette_command({
+    id = <span class="hljs-string">&quot;pin&quot;</span>, key = <span class="hljs-string">&quot;P&quot;</span>, label = <span class="hljs-string">&quot;Pin the map center&quot;</span>,
+    invoke = <span class="hljs-function"><span class="hljs-keyword">function</span><span class="hljs-params">()</span></span>
+        <span class="hljs-keyword">local</span> cam = ttymap.map.camera()
+        pins[#pins + <span class="hljs-number">1</span>] = { lon = cam.lon, lat = cam.lat, glyph = <span class="hljs-string">&quot;●&quot;</span>, label = <span class="hljs-string">&quot;pin &quot;</span> .. #pins + <span class="hljs-number">1</span> }
+        marks:set(pins)
+        ttymap.notify((<span class="hljs-string">&quot;pinned %.4f, %.4f&quot;</span>):<span class="hljs-built_in">format</span>(cam.lon, cam.lat))
+    <span class="hljs-keyword">end</span>,
+})
+
+ttymap.on_tick(<span class="hljs-function"><span class="hljs-keyword">function</span><span class="hljs-params">(frame)</span></span>
+    <span class="hljs-keyword">if</span> #pins &gt; <span class="hljs-number">0</span> <span class="hljs-keyword">then</span>
+        frame:text_anchored(<span class="hljs-string">&quot;top-left&quot;</span>, <span class="hljs-number">0</span>, #pins .. <span class="hljs-string">&quot; pins&quot;</span>, <span class="hljs-string">&quot;muted&quot;</span>)
+    <span class="hljs-keyword">end</span>
+<span class="hljs-keyword">end</span>)</code></pre></section>
+<section class="code"><div><h2>Let something else steer</h2><p>A script or an AI agent can drive a running map, and read back what is on the screen.</p><a href="docs/usage.html#external-control-unix-only-opt-in">Remote control</a></div>
+<pre><code>ttymap --listen
+
+ttymap ctl goto 139.745 35.659
+ttymap ctl turn 360
+ttymap ctl screen --png -o view.png</code></pre></section>
+</main>
+<footer><img src="logo.svg" alt="" width="72" height="72"><p>Map data from OpenStreetMap contributors, tiles by OpenFreeMap and OpenMapTiles, terrain by Mapzen, USGS and others. Places found with Nominatim and Photon, aircraft from the OpenSky Network.<br>ttymap is free software, MIT or Apache-2.0.</p><div><a href="docs/install.html">Install</a><a href="docs/configuration.html">Configure</a><a href="docs/architecture.html">How it works</a><a href="https://github.com/Kohei-Wada/ttymap">GitHub</a></div></footer>
+<script src="front.js"></script>
+</body>
+</html>

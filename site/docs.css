@@ -1,0 +1,9 @@
+/* The docs in the front page's colors: its sky and the logo's green in the dark theme, the logo's blue and a darker green in the light one. */
+html.navy{--bg:#10141f;--fg:#ccd3e0;--sidebar-bg:#0b1534;--sidebar-fg:#c3ccde;--sidebar-active:#8df096;--sidebar-spacer:#243f8f;--links:#8ea8ff;--icons:#8793ab;--icons-hover:#e6ebf5;--quote-bg:#16203c;--quote-border:#243f8f;--table-border-color:#222a3e;--table-header-bg:#18244a;--table-alternate-bg:#141a29;--theme-popup-bg:#0b1534;--theme-hover:#18244a;--sidebar-header-border-color:#8df096;--searchbar-bg:#e6ebf5;--searchresults-li-bg:#16203c}
+html.light{--sidebar-bg:#eef2fc;--sidebar-active:#1d7a33;--links:#2b4bb0;--sidebar-header-border-color:#1d7a33}
+html.navy pre>code.hljs{background:#0a1228}
+h1.menu-title{font-weight:600}
+h1.menu-title a{color:inherit;text-decoration:none}
+h1.menu-title::before{content:"";display:inline-block;width:30px;height:30px;margin-right:10px;vertical-align:-8px;border-radius:7px;background:url(../favicon.svg) center/cover}
+main h1,main h2{letter-spacing:-.01em}
+html.navy main h1,html.navy main h2,html.navy main h3{color:#eef2fa}

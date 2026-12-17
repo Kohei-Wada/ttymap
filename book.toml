@@ -5,10 +5,15 @@ language = "en"
 src = "docs"
 
 [build]
-build-dir = "target/book"
+build-dir = "target/site/docs"
 create-missing = false
 
 [output.html]
-site-url = "/ttymap/"
+site-url = "/ttymap/docs/"
 git-repository-url = "https://github.com/Kohei-Wada/ttymap"
 edit-url-template = "https://github.com/Kohei-Wada/ttymap/edit/main/{path}"
+theme = "site/theme"
+additional-css = ["site/docs.css"]
+additional-js = ["site/docs.js"]
+# Plain file names, so the front page can load the book's fonts.
+hash-files = false
