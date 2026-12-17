@@ -4,7 +4,6 @@ use crate::theme::Color;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use unicode_width::UnicodeWidthChar;
 
@@ -20,7 +19,7 @@ const LABEL_FAR: f32 = 1.6;
 /// rocking wing does not make it blink.
 const MODEL_GAP: (usize, usize) = (3, 1);
 const HELD_GAP: (usize, usize) = (6, 2);
-const HOLD: Duration = Duration::from_secs(3);
+const HOLD: f64 = 3.0;
 
 /// The cells models show on, which labels keep clear of.
 pub(super) struct Models {
@@ -116,7 +115,7 @@ pub(super) fn project<'a>(
 /// Write labels into the cells, skipping any that would overlap an
 /// earlier one or a model, run off the screen or repeat a name already
 /// shown. `held` has the labels a model kept off and when one was last
-/// near them, at `now`; with no model in sight they all come back.
+/// near them, at `now`, unix seconds; with no model in sight they all come back.
 /// Returns the ones written.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn place(
@@ -128,13 +127,13 @@ pub(super) fn place(
     bg: Color,
     face: Color,
     models: &Models,
-    held: &mut HashMap<String, Instant>,
-    now: Instant,
+    held: &mut HashMap<String, f64>,
+    now: f64,
 ) -> Vec<FrameLabel> {
     if models.on.is_empty() {
         held.clear();
     }
-    held.retain(|_, t| now.duration_since(*t) < HOLD);
+    held.retain(|_, t| now - *t < HOLD);
     let mut placed = Vec::new();
     let mut seen = HashSet::new();
     let mut taken: Vec<(usize, usize, usize)> = Vec::new();
@@ -283,7 +282,7 @@ mod tests {
             face,
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
-            Instant::now(),
+            0.0,
         );
         let row = &cells[5 * COLS..6 * COLS];
         let on: Vec<_> = (0..COLS).filter(|&x| row[x].ch != '\u{2800}').collect();
@@ -310,7 +309,7 @@ mod tests {
             Indexed(0),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
-            Instant::now(),
+            0.0,
         );
         assert_eq!(text(&cells), "");
     }
@@ -329,7 +328,7 @@ mod tests {
             Indexed(0),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
-            Instant::now(),
+            0.0,
         );
         let row = &cells[5 * COLS..6 * COLS];
         assert_eq!(text(row), "新 宿 駅 ");
@@ -350,7 +349,7 @@ mod tests {
             Indexed(0),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
-            Instant::now(),
+            0.0,
         );
         assert_eq!(text(&cells), "Shinjuku");
     }
@@ -369,7 +368,7 @@ mod tests {
             Indexed(0),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
-            Instant::now(),
+            0.0,
         );
         assert_eq!(text(&cells), "Shinjuku");
     }
@@ -388,7 +387,7 @@ mod tests {
             Indexed(0),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
-            Instant::now(),
+            0.0,
         );
         assert_eq!(text(&cells), "");
     }
@@ -409,7 +408,7 @@ mod tests {
             Indexed(0),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
-            Instant::now(),
+            0.0,
         );
         let got: Vec<_> = placed
             .iter()
@@ -442,8 +441,8 @@ mod tests {
     fn around(
         labels: &[Projected],
         models: &Models,
-        held: &mut HashMap<String, Instant>,
-        now: Instant,
+        held: &mut HashMap<String, f64>,
+        now: f64,
     ) -> String {
         let mut cells = blank();
         let at = tokyo();
@@ -465,7 +464,7 @@ mod tests {
     #[test]
     fn a_label_keeps_clear_of_a_model_by_a_gap() {
         let a = label("Ueno");
-        let now = Instant::now();
+        let now = 1000.0;
         let near = |m: &Models| around(&[at(&a, 20, 5)], m, &mut HashMap::new(), now);
         assert_eq!(near(&wing(5, 19, 21)), "");
         assert_eq!(near(&wing(6, 24, 30)), "", "within 3 cells and a row");
@@ -478,9 +477,9 @@ mod tests {
         let a = label("Ueno");
         let l = [at(&a, 20, 5)];
         let mut held = HashMap::new();
-        let now = Instant::now();
+        let now = 1000.0;
         assert_eq!(around(&l, &wing(5, 18, 22), &mut held, now), "");
-        let soon = now + HOLD / 2;
+        let soon = now + HOLD / 2.0;
         let clear = wing(8, 0, COLS);
         assert_eq!(
             around(&l, &clear, &mut held, soon),
@@ -492,7 +491,7 @@ mod tests {
             "",
             "near while held"
         );
-        assert_eq!(around(&l, &clear, &mut held, soon + HOLD / 2), "");
+        assert_eq!(around(&l, &clear, &mut held, soon + HOLD / 2.0), "");
         assert_eq!(around(&l, &clear, &mut held, soon + HOLD), "Ueno");
         assert_eq!(around(&l, &wing(5, 18, 22), &mut held, now), "");
         let none = Models::new(COLS, ROWS, COLS * 2, std::iter::empty());
@@ -507,7 +506,7 @@ mod tests {
     fn a_label_a_model_keeps_off_leaves_its_place_to_others() {
         let (a, b) = (label("Shinjuku"), label("Yoyogi"));
         let l = [at(&a, 20, 5), at(&b, 21, 6)];
-        let now = Instant::now();
+        let now = 1000.0;
         let none = Models::new(COLS, ROWS, COLS * 2, std::iter::empty());
         assert_eq!(around(&l, &none, &mut HashMap::new(), now), "Shinjuku");
         assert_eq!(

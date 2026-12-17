@@ -17,6 +17,7 @@ use ttymap_engine::ipc::{
     EngineCommand, EngineEvent, PROTOCOL_VERSION, read_message, write_message,
 };
 use ttymap_engine::map::Viewport;
+use ttymap_engine::map::render::pipeline::DrawMode;
 use ttymap_engine::theme::{Color, ThemeId};
 
 /// Hard deadline for the whole handshake. Generous — engine build
@@ -81,6 +82,8 @@ fn engine_worker_init_ready_shutdown_round_trip() {
         &mut stdin,
         &EngineCommand::Draw {
             id: 1,
+            time: 0.0,
+            mode: DrawMode::Hurry,
             viewport: Viewport {
                 center: LonLat {
                     lon: 13.404954,
@@ -183,6 +186,8 @@ fn engine_worker_draws_in_the_users_colors() {
         };
         let draw = EngineCommand::Draw {
             id: 1,
+            time: 0.0,
+            mode: DrawMode::Hurry,
             viewport,
             overlays: Default::default(),
             objects: Vec::new(),
@@ -290,6 +295,8 @@ fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
     write_message(&mut stdin, &init).expect("write Init");
     let draw = EngineCommand::Draw {
         id: 1,
+        time: 0.0,
+        mode: DrawMode::Hurry,
         viewport: Viewport {
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 4.0,

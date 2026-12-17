@@ -64,6 +64,7 @@ use ttymap_tui::theme::{ThemeId, UiTheme};
 
 use crate::engine_handle::EngineHandle;
 use frame_timer::PaintPacer;
+use ttymap_engine::map::render::pipeline::DrawMode;
 
 pub struct App {
     /// The sole camera. `dispatch` mutates it synchronously and
@@ -114,6 +115,10 @@ pub struct App {
     paint_pacer: PaintPacer,
     /// When the easing camera last stepped; `None` while it rests.
     stepped_at: Option<Instant>,
+    /// The time the last `Draw` was sent for, unix seconds.
+    drawn_for: f64,
+    /// The id of the `Draw` the latest map frame answers.
+    frame_draw: u64,
     /// Control requests answered later: `wait` and `screen`.
     control: control::Pending,
 }
@@ -195,6 +200,8 @@ impl App {
             poll_timeout: Duration::from_millis(config.runtime.poll_timeout_ms),
             paint_pacer: PaintPacer::new(MIN_PAINT_INTERVAL, MAX_FRAME_WAIT),
             stepped_at: None,
+            drawn_for: 0.0,
+            frame_draw: 0,
             control: control::Pending::default(),
         }
     }
@@ -322,7 +329,9 @@ impl App {
         // If plugin `on_tick` callbacks pushed polylines or moved
         // objects, throttle the redraw request to the configured
         // interval.
-        if self.overlay.should_redraw(self.lua.objects_unsent()) {
+        if self.overlay.should_redraw(self.lua.objects_unsent())
+            || self.sky_minute_turned(unix_now())
+        {
             self.request_map_redraw();
         }
         Ok(())
@@ -404,6 +413,7 @@ impl App {
     /// update the App-visible cache used by `render_into`.
     fn accept_frame(&mut self, frame: MapFrame, draw: u64) {
         self.paint_pacer.frame_arrived(draw);
+        self.frame_draw = draw;
         self.control.frame_arrived(frame.render_ms);
         let frame = Arc::new(frame);
         self.lua.set_current_frame(frame.clone());
@@ -614,6 +624,11 @@ impl App {
     }
 
     fn request_map_redraw(&mut self) {
+        self.send_draw(DrawMode::Hurry);
+    }
+
+    /// Send the camera's view to the engine; the id of the `Draw`.
+    fn send_draw(&mut self, mode: DrawMode) -> u64 {
         // Refresh the Lua-side view mirror in the same beat as
         // queueing the next render task — Lua plugins read
         // `ttymap.map.camera()` from this mirror and expect it to
@@ -626,7 +641,16 @@ impl App {
         let overlays = self.overlay.mark_sent();
         let objects = self.lua.take_object_ops(&self.ui_theme);
         let id = self.paint_pacer.frame_requested(Instant::now());
-        self.map.request_redraw(id, viewport, overlays, objects);
+        self.drawn_for = unix_now();
+        self.map
+            .request_redraw(id, self.drawn_for, mode, viewport, overlays, objects);
+        id
+    }
+
+    /// Whether a 3D view's sky, drawn to the minute, is a minute behind
+    /// the clock at `now`.
+    fn sky_minute_turned(&self, now: f64) -> bool {
+        self.map_state.mode_3d() && (now / 60.0).floor() != (self.drawn_for / 60.0).floor()
     }
 
     /// Build the [`Context`] snapshot read by component hooks.
@@ -657,9 +681,15 @@ impl App {
         };
         let completed = terminal.draw(|f| ui::draw(f, inputs))?;
         self.control
-            .answer_screens(completed.buffer, self.map_frame.as_deref());
+            .answer_screens(completed.buffer, self.map_frame.as_deref(), self.frame_draw);
         Ok(())
     }
+}
+
+fn unix_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// Build the error notify surfaced when the engine reports a runtime
@@ -916,6 +946,36 @@ mod tests {
             matches!(&got[..], [(_, ops)] if matches!(&ops[..], [ObjectOp::Clear, ObjectOp::Put { .. }])),
             "a theme change sends every object again: {got:?}"
         );
+    }
+
+    #[test]
+    fn a_3d_view_is_drawn_again_when_the_clocks_minute_turns() {
+        for (mode, again) in [("2d", 0), ("3d", 1)] {
+            let plugin = format!(r#"ttymap.map.set_camera{{ mode = "{mode}" }}"#);
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let (engine, commands) = EngineHandle::capturing(tx);
+            let mut app = app_with(&plugin, engine);
+            let mut terminal = terminal();
+            let draws = |commands: &std::sync::mpsc::Receiver<EngineCommand>| {
+                commands
+                    .try_iter()
+                    .filter_map(|c| match c {
+                        EngineCommand::Draw { time, .. } => Some(time),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            app.paint(&mut terminal).unwrap();
+            draws(&commands);
+            app.paint(&mut terminal).unwrap();
+            assert!(draws(&commands).is_empty(), "{mode}: nothing changed");
+
+            app.drawn_for -= 60.0;
+            app.paint(&mut terminal).unwrap();
+            let got = draws(&commands);
+            assert_eq!(got.len(), again, "{mode}: {got:?}");
+            assert!(got.iter().all(|&t| t == app.drawn_for));
+        }
     }
 
     #[test]

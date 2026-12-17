@@ -107,6 +107,9 @@ mouse event
 
 Rendering is decoupled from fetching. The render thread builds a
 `MapFrame` from the current `Viewport`; the main thread shows it. A
+`Draw` hurries (draws with the tiles at hand, again as more arrive, a
+later `Draw` replacing one not drawn yet) or waits for every tile and
+then draws whole, for `ctl screen` and `snap`. A
 frame carries the view it was drawn at, so overlays line up with a stale
 frame too.
 
@@ -170,9 +173,9 @@ pushes two instances, and toggling is the plugin's job. Why:
 | child | earcut | polygon triangulation; replaced when it hangs (below) |
 
 The main thread never blocks on I/O. The render thread waits in a
-`crossbeam::select!` on its task channel, on a wake channel the
-decoder pings for each tile and, while the 3D sky follows the clock, on
-a once-a-minute timer; there is no polling timeout.
+`crossbeam::select!` on its task channel and on a wake channel the
+decoder pings for each tile; there is no polling timeout. It reads no
+clock for what it draws: each `Draw` carries the time it is drawn for.
 
 ### Known: earcut polygon hang leaks a thread
 
