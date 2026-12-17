@@ -9,10 +9,27 @@ and almost every feature is a Lua plugin.
   with the other [bundled plugins](plugins.md).
 - [Configure it](configuration.md) in `init.lua`: options, keys, colors,
   which plugins load.
-- [Write your own plugins](plugin-api.md).
+- [Write your own plugins](plugin-api.md). Drive it from a script: [Scripting](scripting.md).
 - How it works inside: [architecture](architecture.md),
   [design decisions](design.md), [the Lua subsystem](lua-architecture.md).
 - [Moving a plugin to v0.10.0](migrating.md).
 
 The source, issues and releases are on
 [GitHub](https://github.com/Kohei-Wada/ttymap).
+
+## Map data
+
+Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright)
+contributors, served by [OpenFreeMap](https://openfreemap.org) in the
+OpenMapTiles schema; the attribution is always shown on the map. Terrain
+comes from AWS Terrain Tiles; its sources are listed in
+[Terrain data and attribution](3d-view.md#terrain-data-and-attribution).
+
+OpenFreeMap tiles carry maritime boundaries only from zoom 4. For the
+world view ttymap draws them from an overlay made of the same OSM lines
+by [`scripts/gen-maritime.py`](https://github.com/Kohei-Wada/ttymap/blob/main/scripts/gen-maritime.py),
+fetched once from the
+[`data-maritime-1`](https://github.com/Kohei-Wada/ttymap/releases/tag/data-maritime-1)
+release and cached. Like all OSM data it is under the
+[Open Database License 1.0](https://opendatacommons.org/licenses/odbl/);
+the OpenStreetMap attribution on the map covers it.
