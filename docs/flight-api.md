@@ -46,6 +46,7 @@ What the table holds:
 | `name` | Its row in *Fly* |
 | `color` | The model's color, `"accent_alt"` if nil |
 | `shape` | Its drawing, as `ttymap.map.add_model` takes `segments` |
+| `faces` | Optional: its surfaces, as `ttymap.map.add_model` takes `faces`; the `far` drawing stays lines |
 | `far`, `span` | Optional: a drawing of a few strokes for when it is under 14 dots across, and the metres it spans |
 | `chase` | Metres from the camera to it, stepped by the zoom keys and the wheel; `chase_start` is the step it starts at |
 | `eye` | `{ ahead, up }`: metres from its origin to the nearest step, the cockpit |

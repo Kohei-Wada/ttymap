@@ -55,7 +55,7 @@ refresh is one call and one message however many marks it holds.
 
 ## Models
 
-`ttymap.map.add_model{...}` places a wireframe in the world once; the
+`ttymap.map.add_model{...}` places a wireframe, or a solid, in the world once; the
 3D view draws it in every frame until it is removed, with nothing sent
 again per frame. It returns a handle: `handle:set{...}` moves it,
 `handle:remove()` drops it (idempotent; `set` on a removed handle does
@@ -75,6 +75,7 @@ plane:remove()
 | Field | Meaning |
 |-------|---------|
 | `segments` | required; `{ x1, y1, z1, x2, y2, z2 }` lines in the model's own frame: x right, y ahead, z up, origin where it stands |
+| `faces` | optional; flat polygons in the same frame, `{ x1, y1, z1, x2, y2, z2, x3, y3, z3, ... }`, three corners or more in order |
 | `scale` | metres per model unit, default 1 |
 | `color` | a color as `frame:point` takes it, default `"accent"`; names follow the theme |
 | `lon`, `lat` | required on `add_model`; where the origin stands |
@@ -82,13 +83,22 @@ plane:remove()
 | `heading`, `pitch`, `roll` | degrees: clockwise from north, nose up, right wing down; default 0 |
 
 `set` takes the pose fields (`lon`, `lat`, `alt`, `sea`, `heading`,
-`pitch`, `roll`); omitted ones keep their value. Segments, scale and
-color are fixed: remove the model and add another to change them. An
+`pitch`, `roll`); omitted ones keep their value. Segments, faces, scale
+and color are fixed: remove the model and add another to change them. An
 unknown field or a non-number is an error.
 
 Models draw only in 3D, hidden behind nearer terrain and buildings and
 under plugin lines and marks. One a few dots across draws as one dot
 where it stands.
+
+Faces hide what is behind them, every model's lines included. They are
+filled in the model's color, darker as they turn from a light high in
+the north-west, and the map is cleared in the cells around them, but for
+the sea's dots.
+
+With `ttymap.opt.render.blocks`, the cells on the outline show the shape
+in sextants, and lines beside the faces join it; without, the fill shows
+behind the edges. Lines the faces do not hide stay bright.
 
 The map's labels keep clear of the cells a model shows
 on, as of each other: one in the way is left out, and comes back once it
