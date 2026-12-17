@@ -19,6 +19,10 @@ ttymap.opt.render.language = "en"
 ttymap.opt.render.sky = "evening"
 -- Wide enough that no line of the satellite window wraps.
 ttymap.opt.runtime.window_width = 46
+-- Aircraft from around the airport only, the nearest ten: the list then names the ones in view.
+require("ttymap.pack").setup({
+    { "Kohei-Wada/ttymap", opts = { aircraft = { bbox_half_deg = 0.5, max_count = 10 } } },
+})
 LUA
 # The info window without the cursor, which is off the map, without the distance from the
 # machine taking the pictures, and without the solar time of the moment they are taken,
@@ -87,11 +91,12 @@ palette Fly; keys Enter; sleep 0.5; keys Down; sleep 0.3; keys Enter; sleep 10
 keys a; sleep 1; keys h; sleep 1
 shot fly moving
 
-# Live aircraft over Los Angeles International, its list beside them.
-# The traffic is what OpenSky has at the time: the busiest at the end of the afternoon there.
-start 192 54 --lat 33.935 --lon -118.47 --zoom 12.6
+# Live aircraft over Los Angeles International, looking east along the approach, its list
+# beside them. A smaller terminal, so that the list reads at the 640 px the page shows it at.
+# The traffic is what OpenSky has at the time: the busiest in the evening there.
+start 120 34 --lat 33.945 --lon -118.40 --zoom 13.5 -c 'ttymap.opt.runtime.window_width = 34'
 palette "Toggle aircraft"; keys Enter
-camera '{"lon":-118.47,"lat":33.935,"zoom":12.6,"mode":"3d","heading":85,"pitch":76,"wait":true}'
+camera '{"lon":-118.40,"lat":33.945,"zoom":13.5,"mode":"3d","heading":80,"pitch":76,"wait":true}'
 sleep 25
 shot live
 
