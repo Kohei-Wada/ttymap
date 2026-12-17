@@ -91,7 +91,7 @@ impl Grid {
     /// Height at a point in tile units, on the triangles the terrain is
     /// drawn with up close.
     pub(crate) fn at(&self, p: [f32; 2]) -> f32 {
-        self.on([N, N], p)
+        on_mesh([N, N], p, |k, _| self.h[k])
     }
 
     /// Height at a point in tile units on a mesh of `cells` across and
@@ -105,11 +105,12 @@ impl Grid {
 /// `cells` across and down, each a power of two up to `N`, the corners
 /// those of the grid: each cell split from its north-east to its
 /// south-west corner, as the terrain is drawn. `corner` gives the value
-/// at the grid corner `k`, which lies at `uv` on the tile.
+/// at the grid corner `k`, which is `[i, j]` corners across and down.
+#[inline]
 pub(crate) fn on_mesh(
     [cu, cv]: [usize; 2],
     p: [f32; 2],
-    corner: impl Fn(usize, [f32; 2]) -> f32,
+    corner: impl Fn(usize, [usize; 2]) -> f32,
 ) -> f32 {
     let (nu, nv) = (cu as f32, cv as f32);
     let u = (p[0] * nu).clamp(0.0, nu);
@@ -119,8 +120,8 @@ pub(crate) fn on_mesh(
     let (fu, fv) = (u - i as f32, v - j as f32);
     let (su, sv) = (N / cu, N / cv);
     let h = |i: usize, j: usize| {
-        let uv = [(i * su) as f32 / N as f32, (j * sv) as f32 / N as f32];
-        corner(j * sv * (N + 1) + i * su, uv)
+        let (i, j) = (i * su, j * sv);
+        corner(j * (N + 1) + i, [i, j])
     };
     let (ne, sw) = (h(i + 1, j), h(i, j + 1));
     if fu + fv <= 1.0 {

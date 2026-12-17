@@ -112,12 +112,6 @@ impl<'a> FarMesh<'a> {
             bend: cam.bend(),
         }
     }
-
-    /// Metres the corner at `uv` (tile units) is drawn below a flat earth.
-    fn drop(&self, uv: [f32; 2]) -> f32 {
-        let [x, y] = self.place.ground(self.cam, uv);
-        self.bend.drop(x, y)
-    }
 }
 
 impl TileGround<'_> {
@@ -129,15 +123,21 @@ impl TileGround<'_> {
     /// Height above the pivot of the ground drawn at `p` (tile units),
     /// leaving out the earth's curve.
     pub(super) fn lift(&self, p: [f32; 2]) -> f32 {
-        self.grid
-            .map_or(0.0, |g| g.on(self.cells(), p) - self.pivot)
+        let h = |g: &Grid| match self.far {
+            Some(f) => g.on(f.cells, p),
+            None => g.at(p),
+        };
+        self.grid.map_or(0.0, |g| h(g) - self.pivot)
     }
 
     /// Height above the pivot of the ground drawn at `p`, on the
     /// triangles the tile is meshed with, the earth's curve and all.
     pub(super) fn z(&self, p: [f32; 2]) -> f32 {
         match self.far {
-            Some(f) => on_mesh(f.cells, p, |k, uv| self.corner_at(k, uv, f)),
+            Some(f) => on_mesh(f.cells, p, |k, [i, j]| {
+                let uv = [i as f32 / N as f32, j as f32 / N as f32];
+                self.corner(k, f.place.ground(f.cam, uv))
+            }),
             None => self.lift(p),
         }
     }
@@ -149,16 +149,14 @@ impl TileGround<'_> {
         [x, y, self.z(p)]
     }
 
-    /// As [`TileGround::z`] at the grid's corner `k`, which lies at `uv`.
-    fn corner(&self, k: usize, uv: [f32; 2]) -> f32 {
+    /// As [`TileGround::z`] at the grid's corner `k`, which lies at
+    /// `turned` on the camera's ground.
+    fn corner(&self, k: usize, [x, y]: [f32; 2]) -> f32 {
+        let z = self.grid.map_or(0.0, |g| g.h[k] - self.pivot);
         match self.far {
-            Some(f) => self.corner_at(k, uv, f),
-            None => self.grid.map_or(0.0, |g| g.h[k] - self.pivot),
+            Some(f) => z - f.bend.drop(x, y),
+            None => z,
         }
-    }
-
-    fn corner_at(&self, k: usize, uv: [f32; 2], f: FarMesh<'_>) -> f32 {
-        self.grid.map_or(0.0, |g| g.h[k] - self.pivot) - f.drop(uv)
     }
 
     /// Elevation in metres at the grid's corner `k`, for its color.
@@ -319,9 +317,8 @@ pub(super) fn mesh(
     pts.clear();
     for j in 0..=mesh.v {
         for i in 0..=mesh.u {
-            let uv = mesh.uv(i, j);
-            let [x, y] = place.ground(cam, uv);
-            pts.push(project(cam, [x, y, ground.corner(mesh.k(i, j), uv)]));
+            let [x, y] = place.ground(cam, mesh.uv(i, j));
+            pts.push(project(cam, [x, y, ground.corner(mesh.k(i, j), [x, y])]));
         }
     }
     let g = ground.grid;
@@ -346,7 +343,7 @@ pub(super) fn mesh(
                     let corner = |i: usize, j: usize, k: usize| {
                         let uv = mesh.uv(i, j);
                         let [x, y] = place.ground(cam, uv);
-                        ([x, y, ground.corner(k, uv)], ground.metres(k), uv)
+                        ([x, y, ground.corner(k, [x, y])], ground.metres(k), uv)
                     };
                     let (ca, cb, cc, cd) = (
                         corner(i, j, k[0]),
@@ -510,7 +507,7 @@ fn skirt(
         let uv = mesh.uv(i, j);
         let [x, y] = place.ground(cam, uv);
         let k = mesh.k(i, j);
-        let p = project(cam, [x, y, ground.corner(k, uv) - deep])?;
+        let p = project(cam, [x, y, ground.corner(k, [x, y]) - deep])?;
         Some(Corner {
             p,
             metres: ground.metres(k),
