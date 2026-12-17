@@ -275,4 +275,21 @@ mod tests {
         );
         assert!(tr.event(E::FocusGained, t).is_empty());
     }
+
+    #[test]
+    fn a_symbol_repeated_under_its_unshifted_name_is_let_go() {
+        let t = Instant::now();
+        let mut tr = Translator::default();
+        let shifted = |kind| E::Key(K::new_with_kind(C::Char('.'), M::SHIFT, kind));
+        tr.event(key('>', Kind::Press), t);
+        tr.event(shifted(Kind::Repeat), t);
+        assert_eq!(
+            tr.event(shifted(Kind::Release), t),
+            [
+                Input::ReportsReleases,
+                k('>', KeyKind::Release),
+                k('.', KeyKind::Release)
+            ]
+        );
+    }
 }

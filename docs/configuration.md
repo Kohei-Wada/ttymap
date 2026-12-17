@@ -330,3 +330,4 @@ by adding a `require "plugin.<name>"` to your init.lua) or
 | `/tmp/ttymap-<date>-<time>.ans` | Frame exports (palette → "Export frame as ANSI") |
 | `~/.cache/ttymap/` | Disk tile cache |
 | `~/.local/state/ttymap/ttymap.log` | Log file (only when `--log` is passed; truncated at each start, never rotated; the engine worker appends to it too) |
+| `~/.local/state/ttymap/keys.log` | Every key and focus event the terminal sends and what ttymap makes of it, with its time in ms (only when `--key-log` is passed; truncated at each start) |

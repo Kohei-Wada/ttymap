@@ -73,6 +73,11 @@ struct Cli {
     #[arg(long, value_name = "LEVEL", num_args = 0..=1, default_missing_value = "debug")]
     log: Option<String>,
 
+    /// Write every terminal event and the inputs ttymap makes of it,
+    /// with its time, to ~/.local/state/ttymap/keys.log.
+    #[arg(long)]
+    key_log: bool,
+
     /// Take JSON requests (`ttymap ctl`), one per line, on a Unix socket
     /// (default: $TTYMAP_LISTEN, else $XDG_RUNTIME_DIR/ttymap.sock).
     /// Off unless given.
@@ -368,7 +373,14 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     .is_ok();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableFocusChange);
 
-    let _input = InputHandle::spawn(event_tx.clone(), app.poll_timeout());
+    let key_log = match cli.key_log.then_some(dirs.as_ref()).flatten() {
+        Some(d) => {
+            std::fs::create_dir_all(&d.state)?;
+            Some(std::fs::File::create(d.state.join("keys.log"))?)
+        }
+        None => None,
+    };
+    let _input = InputHandle::spawn(event_tx.clone(), app.poll_timeout(), key_log);
     let _frame_timer = FrameTimer::spawn(event_tx.clone(), app.poll_timeout());
 
     log::info!("event loop started");
