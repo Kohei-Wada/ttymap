@@ -43,7 +43,7 @@ check() {
   cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   # The IPC round-trip test spawns the built binary; no network.
-  cargo test --frozen --release
+  cargo test --frozen --profile dist
 }
 
 package() {
