@@ -47,6 +47,7 @@ Keys of the [bundled plugins](plugins.md), rebound by their id the same way:
 | `s` | `search` | Search the world (Nominatim) |
 | `?` | `help` | Help: the keys of the focused window, then those of plugins and the map |
 | `m` | `bookmark` | Bookmarks |
+| `M` | `minimap` | Show or hide the 3D view's [minimap](3d-view.md#minimap) |
 | `c` | `center` | Crosshair at the map center |
 | `i` | `wiki` | Wikipedia articles nearby (⬇) |
 | `f` | `tps` | Fly over the 3D map (⬇): the map keys fly it, `<` `>` `(` `)` and a mouse drag look around, the wheel moves the camera; [Flight](flight.md) |

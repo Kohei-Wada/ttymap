@@ -11,7 +11,7 @@ use super::{SkyLook, View3dRenderer};
 use crate::config::Sky;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
-use crate::map::render::objects::{Model, ObjectOp, Objects, Pose};
+use crate::map::render::objects::{Model, Object, ObjectOp, Objects, Pose};
 use crate::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::{Schema, Styler};
@@ -304,7 +304,7 @@ fn models() -> Objects {
         .enumerate()
         .map(|(id, (dlon, dlat, alt, scale))| ObjectOp::Put {
             id: id as u32,
-            model: Model {
+            object: Object::Model(Model {
                 pose: Pose {
                     at: LonLat {
                         lon: SHINJUKU.center.lon + dlon,
@@ -324,9 +324,8 @@ fn models() -> Objects {
                 scale,
                 color: Indexed(202),
                 faces: std::sync::Arc::from([]),
-            },
-        })
-        .collect();
+            }),
+        });
     objects.apply(ops);
     objects
 }

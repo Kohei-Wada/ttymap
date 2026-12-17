@@ -246,4 +246,4 @@ engine draws it with the next frame, so ask every tick; a frame has one.
 
 `draw_inset(col, row)` paints the frame's inset with its top-left at
 that map cell, cut at the map's edge, and returns false when the frame
-has none. The flight's [minimap](flight.md#minimap) is one.
+has none. The 3D view's [minimap](3d-view.md#minimap) is one.
