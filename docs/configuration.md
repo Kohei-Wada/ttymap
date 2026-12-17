@@ -233,7 +233,8 @@ for a given moment ([Headless snapshot](scripting.md#headless-snapshot)).
 
 The sky has four looks, morning, noon, evening and night, and runs from
 one into the next by the sun's height; while the sun climbs it is the
-morning, while it sinks the evening. Each look has four
+morning, while it sinks the evening. Over 10 km up it darkens toward
+the night's `sky_night` color, all of it by 100 km. Each look has four
 [colors](#colors), from high up to the horizon:
 
 ```lua

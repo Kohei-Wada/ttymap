@@ -546,7 +546,8 @@ impl View3dRenderer {
         } else {
             0.0
         };
-        let paint = sky::Paint::new(&self.sky, palette, &cam, dip, lon, lat, time);
+        let eye = f64::from(eye_height(&cam, bands.pivot));
+        let paint = sky::Paint::new(&self.sky, palette, &cam, dip, eye, lon, lat, time);
         let shading = shading(&mut cam, &bands, palette);
         let frame = Frame {
             cam: &cam,
