@@ -221,7 +221,7 @@ ttymap.http.fetch = function(url)
         end
     end }
 end
-NOMINATIM, PHOTON = "https://nominatim.openstreetmap.org/", "https://photon.komoot.io/"
+NOMINATIM, PHOTON, GSI = "https://nominatim.openstreetmap.org/", "https://photon.komoot.io/", "https://msearch.gsi.go.jp/"
 "##;
 
 // Trimmed from the answers of 2026-12-16.
@@ -348,13 +348,13 @@ fn the_world_search_lists_photon_first_then_nominatim_and_survives_photon_failin
 // Trimmed from the answers of 2026-12-17.
 const ADDRESSES: &str = r##"
 pennsylvania_world = [=[[
-{"lat":"25.7892497","lon":"-80.1345924","class":"place","type":"house","place_rank":30,"importance":7.75e-05,"name":"","display_name":"1600, Pennsylvania Avenue, Lincoln Road Mall, Miami Beach, Miami-Dade County, Florida, 33139, United States"},
-{"lat":"32.7595484","lon":"-96.7749223","class":"building","type":"school","place_rank":30,"importance":7.64e-05,"name":"","display_name":"1600, Pennsylvania Avenue, South Dallas-Fair Park PID, Dallas, Dallas County, Texas, 75215, United States"}
+{"osm_type":"node","osm_id":6030985808,"lat":"25.7892497","lon":"-80.1345924","class":"place","type":"house","place_rank":30,"importance":7.75e-05,"name":"","display_name":"1600, Pennsylvania Avenue, Lincoln Road Mall, Miami Beach, Miami-Dade County, Florida, 33139, United States"},
+{"osm_type":"way","osm_id":465306687,"lat":"32.7595484","lon":"-96.7749223","class":"building","type":"school","place_rank":30,"importance":7.64e-05,"name":"","display_name":"1600, Pennsylvania Avenue, South Dallas-Fair Park PID, Dallas, Dallas County, Texas, 75215, United States"}
 ]]=]
 pennsylvania_photon = [=[{"type":"FeatureCollection","features":[
 {"type":"Feature","geometry":{"type":"Point","coordinates":[-77.0365525,38.8976387]},"properties":{"osm_key":"office","osm_value":"government","type":"house","housenumber":"1600","name":"White House","street":"Pennsylvania Avenue Northwest","district":"Ward 2","city":"Washington","state":"DC","country":"United States"}},
-{"type":"Feature","geometry":{"type":"Point","coordinates":[-80.1345924,25.7892497]},"properties":{"osm_key":"place","osm_value":"house","type":"house","housenumber":"1600","street":"Pennsylvania Avenue","locality":"Española Way","city":"Miami Beach","state":"FL","country":"United States"}},
-{"type":"Feature","geometry":{"type":"Point","coordinates":[-96.7750149,32.7589914]},"properties":{"osm_key":"building","osm_value":"school","type":"house","housenumber":"1600","street":"Pennsylvania Avenue","locality":"South Dallas","city":"Dallas","state":"Texas","country":"United States"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[-80.1345924,25.7892497]},"properties":{"osm_type":"N","osm_id":6030985808,"osm_key":"place","osm_value":"house","type":"house","housenumber":"1600","street":"Pennsylvania Avenue","locality":"Española Way","city":"Miami Beach","state":"FL","country":"United States"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[-96.7750149,32.7589914]},"properties":{"osm_type":"W","osm_id":465306078,"osm_key":"building","osm_value":"school","type":"house","housenumber":"1600","street":"Pennsylvania Avenue","locality":"South Dallas","city":"Dallas","state":"Texas","country":"United States"}},
 {"type":"Feature","geometry":{"type":"Point","coordinates":[-75.1,40.0]},"properties":{"osm_key":"place","osm_value":"house","type":"house","housenumber":"1700","street":"Pennsylvania Avenue","city":"Philadelphia","country":"United States"}}
 ]}]=]
 marunouchi_photon = [=[{"type":"FeatureCollection","features":[
@@ -362,6 +362,14 @@ marunouchi_photon = [=[{"type":"FeatureCollection","features":[
 {"type":"Feature","geometry":{"type":"Point","coordinates":[133.0501845,35.4567761]},"properties":{"osm_key":"highway","osm_value":"trunk","type":"street","name":"国道9号","locality":"浜乃木一丁目","city":"松江市","state":"島根県","country":"日本"}},
 {"type":"Feature","geometry":{"type":"Point","coordinates":[139.7309983,35.6594756]},"properties":{"osm_key":"office","osm_value":"company","type":"house","housenumber":"1","name":"テレビ朝日;TV Asahi","street":"9","locality":"6","district":"港区","city":"港区","state":"東京都","country":"日本"}},
 {"type":"Feature","geometry":{"type":"Point","coordinates":[139.766706,35.6812546]},"properties":{"osm_key":"railway","osm_value":"station","type":"house","housenumber":"1","name":"東京","street":"9","locality":"丸の内一丁目","district":"千代田区","city":"千代田区","state":"東京都","country":"日本"}}
+]}]=]
+marunouchi_gsi = [=[[{"geometry":{"coordinates":[139.767242,35.681252],"type":"Point"},"type":"Feature","properties":{"addressCode":"","title":"東京都千代田区丸の内一丁目９番"}}]]=]
+umeda_gsi = [=[[{"geometry":{"coordinates":[135.496338,34.701881],"type":"Point"},"type":"Feature","properties":{"addressCode":"","title":"大阪府大阪市北区梅田三丁目１番"}}]]=]
+downing_world = [=[[
+{"osm_type":"relation","osm_id":1879842,"lat":"51.5034878","lon":"-0.1276965","class":"office","type":"government","place_rank":30,"importance":0.55,"name":"10 Downing Street","display_name":"10 Downing Street, 10, Downing Street, Westminster, Covent Garden, City of Westminster, Greater London, England, SW1A 2AA, United Kingdom"}
+]]=]
+downing_photon = [=[{"type":"FeatureCollection","features":[
+{"type":"Feature","geometry":{"type":"Point","coordinates":[-0.1276965,51.5034878]},"properties":{"osm_type":"R","osm_id":1879842,"osm_key":"office","osm_value":"government","type":"house","housenumber":"10","name":"10 Downing Street","street":"Downing Street","locality":"Westminster","district":"Covent Garden","city":"London","state":"England","country":"United Kingdom"}}
 ]}]=]
 "##;
 
@@ -382,13 +390,60 @@ fn an_address_takes_photons_hits_at_that_number_on_that_street_first() {
         assert(got == "White House, 1600, Pennsylvania Avenue Northwest, Washington, DC, United States"
             .. "|1600, Pennsylvania Avenue, Miami Beach, FL, United States"
             .. "|1600, Pennsylvania Avenue, Dallas, Texas, United States"
-            .. "|1600, Pennsylvania Avenue, Lincoln Road Mall, Miami Beach, Miami-Dade County, Florida, 33139, United States"
             .. "|1600, Pennsylvania Avenue, South Dallas-Fair Park PID, Dallas, Dallas County, Texas, 75215, United States", got)
         -- A Japanese address: the block number is Photon's street, so the ward must match too.
         answers[NOMINATIM] = { "[]" }
         answers[PHOTON] = { marunouchi_photon }
+        answers[GSI] = { marunouchi_gsi }
         got = names("東京都千代田区丸の内1-9-1")
-        assert(got == "東京, 丸の内一丁目9-1, 千代田区, 東京都, 日本", got)
+        assert(got == "東京, 丸の内一丁目9-1, 千代田区, 東京都, 日本|東京都千代田区丸の内一丁目９番", got)
+        "#
+    ));
+}
+
+#[test]
+fn an_address_both_services_give_is_listed_once_and_says_its_number_and_street_once() {
+    run(&format!(
+        "{BY_URL}\n{ADDRESSES}\n{}",
+        r#"
+        local ps = require("ttymap.place_search")
+        local function names(query)
+            local out = {}
+            for i, c in ipairs(ps.start(query):try_take()) do out[i] = c.name end
+            return table.concat(out, "|")
+        end
+        answers[NOMINATIM] = { downing_world }
+        answers[PHOTON] = { downing_photon }
+        local got = names("10 Downing Street, London")
+        assert(got == "10 Downing Street, London, England, United Kingdom", got)
+        answers[PHOTON] = { nil, "timed out" }
+        got = names("10 Downing Street, London")
+        assert(got == "10 Downing Street, Westminster, Covent Garden, City of Westminster, Greater London, England, SW1A 2AA, United Kingdom", got)
+        "#
+    ));
+}
+
+#[test]
+fn a_japanese_address_asks_gsi_too_with_full_width_digits_made_ascii() {
+    run(&format!(
+        "{BY_URL}\n{ADDRESSES}\n{}",
+        r#"
+        local ps = require("ttymap.place_search")
+        answers[NOMINATIM] = { "[]" }
+        answers[PHOTON] = { [=[{"features":[]}]=] }
+        answers[GSI] = { umeda_gsi }
+        local found = ps.start("大阪市北区梅田３－１－１"):try_take()
+        assert(#found == 1 and found[1].name == "大阪府大阪市北区梅田三丁目１番" and found[1].type == "address", found[1] and found[1].name)
+        near(found[1].lon, 135.496338)
+        assert(asked[1]:find("?q=大阪市北区梅田3-1-1&", 1, true), asked[1])
+        assert(asked[2] == "https://msearch.gsi.go.jp/address-search/AddressSearch?q=大阪市北区梅田3-1-1", asked[2])
+        answers[GSI] = { nil, "timed out" }
+        assert(#ps.start("大阪市北区梅田3-1-1"):try_take() == 0)
+        for _, query in ipairs({ "1600 Pennsylvania Avenue", "新宿駅" }) do
+            asked = {}
+            ps.start(query):try_take()
+            for _, url in ipairs(asked) do assert(not url:find(GSI, 1, true), url) end
+        end
         "#
     ));
 }

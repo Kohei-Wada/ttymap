@@ -72,6 +72,7 @@ Every request carries the User-Agent `ttymap/<version> (https://github.com/Kohei
 | GitHub (`git fetch` of the bundled plugins) | at start, after an install or update | what git sends | `plugins = {}` ([Choosing plugins](plugins-from-git.md#choosing-plugins)) |
 | ipapi.co (your place from your IP) | *Jump to here*, *Geohash today*, or at start with `locate = true` ([info](configuration.md#options-reference)); at most once a day | your IP address | don't use them (`require("ttymap.here").endpoint` points it elsewhere) |
 | Nominatim, then Photon (search) | `s` and `ttymap ctl goto NAME` | your query, the area in view and the label language | don't search |
+| GSI address search (国土地理院, search) | the same, when the query has kana or kanji and a digit | your query | don't search |
 | Nominatim (bookmark name) | when you add a bookmark | its place | don't add one |
 | OpenSky, USGS, CelesTrak, Wikipedia, geo.crox.net | only while that plugin's window is open or its command runs | the area in view (OpenSky, Wikipedia), satellite numbers (CelesTrak), a date (geo.crox.net, plain HTTP) | close it, or leave it out of `plugins` |
 
