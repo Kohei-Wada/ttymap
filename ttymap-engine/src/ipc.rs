@@ -33,7 +33,7 @@ use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -590,6 +590,7 @@ mod tests {
             marks: vec![UserMark {
                 at: LonLat { lon: 1.0, lat: 2.0 },
                 alt: 1000.0,
+                sea: false,
                 text: "x".to_string(),
                 color: Indexed(3),
                 skip: 0,
@@ -671,6 +672,7 @@ mod tests {
         let marks = Object::Marks(std::sync::Arc::from([UserMark {
             at: pose.at,
             alt: 3000.0,
+            sea: false,
             text: "↗".into(),
             color: Indexed(11),
             skip: 0,

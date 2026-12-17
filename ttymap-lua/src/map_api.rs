@@ -409,6 +409,7 @@ impl<'a> MapApi<'a> {
         self.overlay_sink.marks.push(UserMark {
             at,
             alt,
+            sea: false,
             text,
             color: palette_color(fg),
             skip,
@@ -606,18 +607,19 @@ impl<'a> MapApi<'a> {
 
     /// The map cell a point `alt` metres above the ground draws at, as `point` draws it there, or `None` when it falls
     /// outside the visible map area; in 3D also behind the camera and
-    /// past where the near ground ends. The flat map ignores `alt`.
+    /// past where the near ground ends, unless `sea` puts `alt` above
+    /// the sea as a mark with `sea` is drawn. The flat map ignores `alt`.
     /// Plugin-facing: lets a plugin hit-test the mouse cursor against
     /// its own markers in screen space (e.g. hover-to-select).
     /// With `occlude`, also `None` in 3D where terrain hides the point.
-    pub fn project(&self, ll: LonLat, alt: f32, occlude: bool) -> Option<(u16, u16)> {
+    pub fn project(&self, ll: LonLat, alt: f32, sea: bool, occlude: bool) -> Option<(u16, u16)> {
         let Some(lens) = &self.lens else {
             return self.local(self.cell_for(ll)?);
         };
-        if occlude && lens.hidden(ll, alt) {
+        if occlude && lens.hidden(ll, alt, sea) {
             return None;
         }
-        let (x, y) = lens.screen(ll, alt)?;
+        let (x, y) = lens.screen(ll, alt, sea)?;
         let (col, row) = ((x / 2.0) as u16, (y / 4.0) as u16);
         (col < self.map_area.width && row < self.map_area.height).then_some((col, row))
     }
@@ -1087,7 +1089,7 @@ mod tests {
                 for row in 0..area.height {
                     let ll = api.ground_at((col, row)).expect("on the map");
                     assert_eq!(
-                        api.project(ll, 0.0, false),
+                        api.project(ll, 0.0, false, false),
                         Some((col, row)),
                         "{heading} {col},{row}"
                     );
@@ -1098,7 +1100,7 @@ mod tests {
                 lon: frame.center.lon + 0.01 * s / frame.center.lat.to_radians().cos(),
                 lat: frame.center.lat + 0.01 * c,
             };
-            let (col, row) = api.project(ahead, 500.0, false).expect("on screen");
+            let (col, row) = api.project(ahead, 500.0, false, false).expect("on screen");
             assert!(
                 (i32::from(col) - 30).abs() <= 1 && row < 10,
                 "{heading}: {col},{row}"
@@ -1138,7 +1140,7 @@ mod tests {
                     };
                     ground += 1;
                     assert_eq!(
-                        api.project(ll, 0.0, false),
+                        api.project(ll, 0.0, false, false),
                         Some((col, row)),
                         "{heading} {col},{row}"
                     );
@@ -1148,11 +1150,20 @@ mod tests {
             if pitch < 20.0 {
                 assert_eq!(api.ground_at((50, 0)), None, "sky");
             }
-            let (col, row) = api.project(frame.center, 0.0, false).expect("center");
+            let (col, row) = api
+                .project(frame.center, 0.0, false, false)
+                .expect("center");
             assert_eq!(col, 50);
-            let (high_col, high_row) = api.project(frame.center, 300.0, false).expect("raised");
+            let (high_col, high_row) = api
+                .project(frame.center, 300.0, false, false)
+                .expect("raised");
             assert_eq!(high_col, col);
             assert!(high_row < row, "{heading}: {high_row} vs {row}");
+            assert_eq!(
+                api.project(frame.center, 300.0, true, false),
+                Some((high_col, high_row)),
+                "the sea under flat ground"
+            );
         }
     }
 
@@ -1168,7 +1179,11 @@ mod tests {
         let center = LonLat { lon: 0.0, lat: 0.0 };
         {
             let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((10, 2)), &mut sink);
-            assert_eq!(api.project(center, 0.0, false), None, "no relief, no lens");
+            assert_eq!(
+                api.project(center, 0.0, false, false),
+                None,
+                "no relief, no lens"
+            );
             assert_eq!(api.cursor(), None);
             assert_eq!(api.cursor_cell(), Some((10, 2)), "area at 0, 0");
             api.point(center, 0.0, 'X', Color::Indexed(9));

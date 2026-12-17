@@ -63,6 +63,8 @@ pub struct ColorPalette {
     /// each time of day: morning, noon, evening, night.
     pub sky_xterm: [Color; 4],
     pub aeroway: Color,
+    /// Live aircraft.
+    pub aircraft: Color,
     // roads
     pub road_motorway: Color,
     pub road_trunk_primary: Color,
@@ -451,6 +453,7 @@ pub const DARK: ColorPalette = ColorPalette {
     sky_night: SKY_NIGHT,     // high #070f1c
     sky_xterm: [Indexed(24), Indexed(25), Indexed(60), Indexed(17)],
     aeroway: Indexed(255),              // #f0ede9
+    aircraft: Indexed(213),             // #ff87ff
     road_motorway: Indexed(222),        // #fc8
     road_trunk_primary: Indexed(229),   // #fea
     road_street: Indexed(231),          // #fff
@@ -527,6 +530,7 @@ pub const BRIGHT: ColorPalette = ColorPalette {
     sky_night: LIGHT_SKY_NIGHT,     // high #9ca9c2
     sky_xterm: [Indexed(195), Indexed(153), Indexed(224), Indexed(146)],
     aeroway: Indexed(250),              // silver (#bcbcbc)
+    aircraft: Indexed(127),             // #af00af
     road_motorway: Indexed(166),        // dark orange (#d75f00)
     road_trunk_primary: Indexed(166), // dark orange — matches motorway in bright (was 130 brown, never visible)
     road_street: Indexed(245),        // mid gray (#8a8a8a)

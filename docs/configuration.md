@@ -195,6 +195,7 @@ flight's compass dial takes it too.
 | `label_poi` | names of shops, sights and the like |
 | `label_station` | names of stations |
 | `label_road` | names of roads |
+| `aircraft` | live aircraft of the `aircraft` plugin, their markers, names and 3D models |
 
 ## Terrain
 

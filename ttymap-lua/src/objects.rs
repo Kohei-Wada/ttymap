@@ -304,6 +304,7 @@ mod tests {
             .map(|t| UserMark {
                 at: LonLat { lon: 0.0, lat: 0.0 },
                 alt: 0.0,
+                sea: false,
                 text: (*t).to_string(),
                 color: Indexed(0),
                 skip: 0,
