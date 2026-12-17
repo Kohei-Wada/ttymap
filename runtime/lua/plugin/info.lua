@@ -8,7 +8,8 @@
 --
 -- Pan speed and bearing are derived from the haversine distance and
 -- initial bearing between the centre at the start of the current
--- 1 s window and the centre now. `os.time()` gives integer-second
+-- 1 s window and the centre now. A flight (a goto, a search hit) is a
+-- jump, not a pan: it reads idle and starts a new window once it lands. `os.time()` gives integer-second
 -- resolution which is plenty for a glance — the display is read at
 -- human cadence, not frame cadence.
 --
@@ -65,6 +66,12 @@ end
 -- stay put — fine for glanceable UI and avoids divide-by-zero on
 -- sub-second deltas.
 local function tick_speed(lat, lon)
+    if ttymap.map.camera().driver == "flight" then
+        state.speed_anchor_sec = nil
+        state.speed_mps = 0
+        state.bearing = nil
+        return
+    end
     local now = os.time()
     if state.speed_anchor_sec == nil then
         state.speed_anchor_lat = lat

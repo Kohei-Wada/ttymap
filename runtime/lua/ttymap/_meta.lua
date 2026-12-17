@@ -16,6 +16,7 @@
 ---@field heading number Degrees clockwise from north the top of the map faces, `0..360`.
 ---@field pitch number Degrees tilted away from straight down; `0` on the flat map.
 ---@field mode "2d"|"3d"
+---@field driver? "user"|"flight"|"follow" Who moves the camera; `ttymap.map.camera()` only.
 
 ---@class ttymap.CameraChange
 ---@field lon? number
