@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Takes the front page's pictures in site/img from a running ttymap: ./site/shots.sh [OUT_DIR]
+# Takes the front page's pictures in site/img, and the docs' in docs/img, from a running
+# ttymap: ./site/shots.sh [OUT_DIR [DOCS_DIR]]
 # Needs tmux, and the network for tiles. Builds the release binary first.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$root/site/img}
+docs=${2:-$root/docs/img}
 work=$(mktemp -d)
 trap 'tmux -L ttymap-shots kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
 mkdir -p "$out" "$work"/{config/ttymap,data,cache,state,run,runtime/lua/plugin,bare/lua/plugin}
@@ -93,3 +95,8 @@ camera '{"lon":136,"lat":33,"zoom":3.9,"heading":335,"wait":true}'
 sleep 3
 palette toggle; sleep 1
 shot palette
+
+# The docs show two of them at the top of the 3D view's page and the flight's.
+mkdir -p "$docs"
+cp "$out/tilt.png" "$docs/3d-view.png"
+cp "$out/fly.png" "$docs/flight.png"

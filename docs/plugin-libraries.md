@@ -1,0 +1,69 @@
+# Libraries and settings
+
+Part of [Writing plugins](plugin-api.md).
+
+## Libraries
+
+`require`-only Lua modules in `runtime/lua/ttymap/`, each useful from
+any plugin or `init.lua`. Their files carry their own comments.
+
+| Module                  | Surface                                                        |
+| ----------------------- | -------------------------------------------------------------- |
+| `ttymap.fmt`            | `.distance(meters)` — short human-readable distance string; `.width(s)` / `.wrap(s, cols, max_lines)` — display width (CJK as two columns) and wrapping |
+| `ttymap.geo`            | `.distance(a, b)` (metres) / `.bearing(a, b)` (degrees `0..360`, nil where the points coincide) / `.compass(deg)` (`"NE"`) / `.destination(p, bearing, metres)` (the point that far along the great circle, `{ lon =, lat = }`) / `.wrap_lon(lon)` (into `-180..180`) — great-circle math over points `{ lon =, lat = }` |
+| `ttymap.window`         | `.up_pressed` / `.down_pressed` / `.is_close_key` / `.cycle`, added to the host's `ttymap.window`: the lib returns that table |
+| `ttymap.options`        | `.merge(defaults, opts)` → a new table: `opts` over `defaults`; a name `defaults` lacks is an error that lists the names it has (give an option without a default value `false`). A table option replaces the default whole |
+| `ttymap.pack`           | `.setup(list)` — the plugin manager ([Plugins from git repositories](plugins-from-git.md#plugins-from-git-repositories)) |
+| `ttymap.location`       | `.get(cb)` / `.refresh(cb)` / `.cached()` — shared IP-geoip user-location cache |
+| `ttymap.nominatim`      | `.url(query, view?)` (10 results, ranked toward `view`, a `camera()` table) / `.viewbox(view)` / `.reverse_url(lon, lat)` / `.parse(payload, query?)` (places whose name contains `query` first, unless one is named it exactly; second result: whether any hit has a name, in any language, containing `query`) — Nominatim geocoding client |
+| `ttymap.place_search`   | `.start(query, view?)` → a job whose `try_take()` gives the candidates `{ name, lon, lat }`, or nil and an error: Nominatim, and Photon too when no Nominatim hit has a name containing `query`, its hits so named first; among hits named alike, those inside the view's box nearest first unless a far one is much better known (`.near_first`). `plugin.search` and `goto` use it |
+| `ttymap.ctl`            | `.setup()` — the control socket's `camera`, `goto` and `say` methods, added to the host's `ttymap.ctl`; `runtime/init.lua` calls it |
+| `ttymap.toast`          | `.setup(opts?)` — draws `notify` events; `runtime/init.lua` calls it |
+| `ttymap.attribution`    | `.add(text)` → a credit shown on the attribution line after the map's own until `credit:remove()`; `.list()` — see [Data credits](plugin-host.md#data-credits) |
+| `ttymap.caption`        | `.show(text, seconds?)` / `.clear()` — the caption box behind `ttymap ctl say` |
+
+`ttymap.location` resolves "where is the user, in lon/lat" once
+via IP geoip and serves the answer to every plugin that asks.
+Three layers: in-memory (this session), `ttymap.storage` (across
+sessions, TTL-bounded — default 24h), and an HTTP fetch against
+`require("ttymap.here").endpoint` (the canonical source, shared
+with the `here` plugin).
+
+Concurrent `loc.get` calls coalesce onto
+a single in-flight job; the cb fires sync on cache hit or once the
+shared response lands, with `{ lon =, lat =, source = }` (`source` is
+`"memory"`, `"storage"` or `"network"`).
+
+A failed fetch (network error,
+non-2xx status, or a response without lat/lon) fires `cb(nil)`
+plus a `ttymap.notify` warning, and the next `loc.get` retries. `loc.refresh(cb)` skips the TTL
+and always re-fetches; `loc.cached()` is a sync read that returns
+`{ lon =, lat = }`, or nil on miss / stale, and never starts a fetch.
+
+## Settings
+
+Every plugin and `init.lua` share one Lua state, so a setting can be a
+table: a plugin exports a config holder under `<runtime>/lua/ttymap/<name>.lua`,
+the plugin reads it via `require`, and `init.lua` mutates it via
+`require`:
+
+```lua
+-- runtime/lua/ttymap/here.lua  (config holder)
+return { endpoint = "https://ipapi.co/json/" }
+```
+
+```lua
+-- runtime/lua/ttymap/location.lua  (read by the `here` plugin, info, …)
+local here = require "ttymap.here"
+-- … on every lookup:
+_job = ttymap.http.fetch(here.endpoint)
+```
+
+```lua
+-- ~/.config/ttymap/init.lua  (user override)
+require("ttymap.here").endpoint = "https://my-geoip.example.com/json"
+```
+
+The user changes one line in `init.lua` instead of copying the plugin.
+A file of the same name in the user's runtime layer still replaces the
+whole plugin.

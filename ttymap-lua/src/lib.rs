@@ -282,6 +282,9 @@ mod chrome_tests;
 mod ctl_tests;
 
 #[cfg(test)]
+mod docs_tests;
+
+#[cfg(test)]
 mod find_tests;
 
 #[cfg(test)]
@@ -301,6 +304,9 @@ mod meta_tests;
 
 #[cfg(test)]
 mod require_tests;
+
+#[cfg(test)]
+mod retry_tests;
 
 #[cfg(test)]
 mod search_tests;

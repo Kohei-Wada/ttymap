@@ -127,7 +127,7 @@ modules are gone; each old name is an error that shows the new line.
 | `config = function() require("tps.config").default = "fighter" end` | `opts = { tps = { default = "fighter" } }` |
 | `table.insert(require("tps.config").aircraft, "glider")` | `opts = { tps = { aircraft = { "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone", "glider" } } }` |
 | `require "ttymap.cities"` | gone: geo_quiz keeps its own list, `plugin.geo_quiz.cities` |
-| `lua/hello/config.lua` and `require "hello.config"` in `lua/plugin/hello.lua` | `function M.setup(opts) ... end` in `lua/plugin/hello.lua`, which registers there ([plugin-api.md](plugin-api.md#in-a-git-repository)) |
+| `lua/hello/config.lua` and `require "hello.config"` in `lua/plugin/hello.lua` | `function M.setup(opts) ... end` in `lua/plugin/hello.lua`, which registers there ([Writing plugins](plugin-api.md#in-a-git-repository)) |
 
 `config` changed. It ran before the plugins were loaded; now it runs after,
 gets `opts`, and takes the place of their `setup`. **A `config` that only

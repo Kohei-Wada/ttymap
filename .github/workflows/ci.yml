@@ -95,6 +95,15 @@ jobs:
         with:
           command: check all
 
+  # Spelling over the whole repository; Markdown form and page length over
+  # the docs. The tools come from the flake's dev shell, pinned by flake.lock.
+  docs-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v32
+      - run: nix develop -c make docs-lint
+
   # Builds flake.nix and starts the result with a clean HOME: the runtime
   # and ttymap's own plugins must come from the store.
   nix:

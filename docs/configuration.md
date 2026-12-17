@@ -32,14 +32,18 @@ ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 
 Your `init.lua` runs after the plugins shipped with ttymap
 (`runtime/init.lua` lists them) and before the ones ttymap fetches.
-See [Choosing plugins](#choosing-plugins) for leaving some of those out.
+See [Choosing plugins](plugins-from-git.md#choosing-plugins) for leaving some of those out.
 
 Every option is optional; omitted values stay at their built-in
 defaults (see `runtime/init.lua` for the full schema with
-defaults). An error in `init.lua` (syntax, runtime exception, a
+defaults).
+
+An error in `init.lua` (syntax, runtime exception, a
 missing module) stops it there and shows as a notification with the
 file, line and message; it is logged too, and the app keeps booting
-with the defaults for whatever the file had not set yet. An error in
+with the defaults for whatever the file had not set yet.
+
+An error in
 a file of yours that replaces a bundled one (see
 [Runtime path resolution](#runtime-path-resolution)) shows the same
 way, naming that file; that one plugin is left out, and the other
@@ -80,7 +84,8 @@ Top-level namespaces:
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
 | `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`, default 40), UI chrome visibility |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
-| `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](#choosing-plugins) |
+| `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](plugins-from-git.md#choosing-plugins) |
+| `require("plugin.info").setup(opts)` | the info window: `place = true` adds the name of the place at the center, from Nominatim (off, as Nominatim discourages periodic requests from apps); `locate = true` asks ipapi.co where you are at start |
 | `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
 | `ttymap.keymap.del(name)` | unbind it |
 | `require "plugin.<name>"` | activate a user plugin |
@@ -90,9 +95,8 @@ Top-level namespaces:
 
 `ttymap.keymap.set(name, keys)` binds an action or a plugin key to one
 key or a list of them; `ttymap.keymap.del(name)` unbinds it. The names
-and their default keys are in the tables in
-[usage.md](usage.md#keys): an action name for a map key, an id for a
-plugin key.
+and their default keys are in [Keys](usage.md#keys): an action name for
+a map key, an id for a plugin key.
 
 Keys are written as one character (`"x"`, `"?"`), `"C-x"` (Ctrl), `"Left"`, `"Right"`, `"Up"`,
 `"Down"`, `"Enter"`, `"Esc"`, `"Tab"`, `"Backspace"` or `"F1"` to `"F12"`, and
@@ -137,7 +141,9 @@ the styles' own colors stay as they are.
 Your colors apply to both styles, `dark` and `bright`, to the 3D view and
 to `ttymap snap`. Your `background`, light or dark, also lies under the
 3D view's ground and buildings, unless you set `ground` or
-`building_face` too. A color you do not set stays the one of the style. An
+`building_face` too.
+
+A color you do not set stays the one of the style. An
 unknown name or a bad value is left out, and a notification names it.
 The 3D view draws no borders, tunnels, or names of shops and roads, so
 `border`, `label_poi` and `label_road` do not show there.
@@ -188,24 +194,12 @@ another name or number: `require("plugin.compass").needle = 196`.
 
 ## Terrain
 
-The 3D view raises the ground to its real elevation, so mountains and
-valleys stand up and roads, rivers and buildings follow them. Slopes
-turned away from the light get dots colored by elevation, and big ridges
-get an outline. In cities, unless the mountains are big, the dots thin
-out, so a city looks much like it does without terrain; low mountains in
-the countryside keep them. Past the roads and buildings, coarser terrain
-runs on toward the horizon, so far mountains (Fuji from Tokyo, the Alps
-beyond Zermatt) show as outlines with a few dots, and motorways, trunk and
-primary roads carry on across it, fading into the haze.
-
-The elevation comes from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/),
-fetched as the 3D view needs them and cached with the map tiles (inside
-`ttymap.opt.cache.disk_mb`). While terrain is drawn, the attribution line
-credits them; the full list of sources is in
-[3d-view.md](3d-view.md#terrain-data-and-attribution).
-
-To draw the 3D view on flat ground, with no far terrain, and fetch no
-elevation:
+The [3D view](3d-view.md) raises the ground to its real elevation,
+from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/),
+fetched as needed and cached with the map tiles (inside
+`ttymap.opt.cache.disk_mb`). Their sources:
+[Terrain data and attribution](3d-view.md#terrain-data-and-attribution).
+To draw flat ground, with no far terrain, and fetch no elevation:
 
 ```lua
 ttymap.opt.render.terrain = false
@@ -216,16 +210,8 @@ The option is read at startup. The flat map is the same either way.
 ## Sky
 
 The 3D view paints a sky over the ground, colored by the sun's height at
-the map's center. In the `dark` style it is blue by day, dark at night,
-and around sunset and sunrise purple with an orange band on the horizon,
-darkening toward the top of the screen. The `bright` style has a pale
-sky of its own, as on a paper map, so its dark lines read on it: pale
-blue by day with a cream horizon in the morning, peach to lilac in the
-evening, a cool gray-blue at night. The sun's height is worked out from
-the place and the clock, with no network. While the map stands still, the
-sky is drawn again when a minute turns and its colors have changed.
-
-To hold the sky at one time of day, or to draw none:
+the map's center, worked out from the place and the clock with no
+network. To hold the sky at one time of day, or to draw none:
 
 ```lua
 ttymap.opt.render.sky = "evening" -- or "morning", "noon", "night": that look, anywhere, in any season
@@ -238,7 +224,7 @@ palette changes it while ttymap runs, for that session only: moving
 through its list shows each sky, Enter keeps one, Escape goes back. To
 keep a choice, set the option above in your `init.lua`; to give the
 command a key, `ttymap.keymap.set("sky", "S")`. `ttymap snap --time` draws a still
-for a given moment ([usage.md](usage.md#headless-snapshot)).
+for a given moment ([Headless snapshot](scripting.md#headless-snapshot)).
 
 The sky has four looks, morning, noon, evening and night, and runs from
 one into the next by the sun's height; while the sun climbs it is the
@@ -257,20 +243,19 @@ ttymap.opt.colors = {
 and the same for `sky_morning`, `sky_noon` and `sky_night`. Those are the
 `dark` style's; each style keeps its own, as with the other colors, and
 `ttymap.opt.colors` lays yours over the style in use. The `bright`
-style's evening is `#c8bce0`, `#e6cfe0`, `#f6d0bc` and `#f8c49c`. Without
+style's evening is `#c8bce0`, `#e6cfe0`, `#f6d0bc` and `#f8c49c`.
+
+Without
 24-bit colors the sky is one fixed xterm color for each look instead of
 a gradient, whatever the colors above: in the `dark` style 24 in the
 morning, 25 at noon, 60 in the evening and 17 at night; in the `bright`
 style 195, 153, 224 and 146.
 
-Where the ground meets the sky, a cell gets a block element in the
-ground's color on the sky: `▁` to `▇` on slopes, quadrants such as `▙`
-at walls, so the skyline is smooth to an eighth of a cell. Roads, shores,
-buildings' edges, models and plugin lines on the skyline keep their braille
-dots, and labels stand in front of it. Terminals that draw block elements
-themselves, as ghostty does, show them without gaps. If yours takes them from a font and
-shows gaps or seams, turn them off; the skyline then keeps its braille
-dots, on the sky, and the sky, drawn in half blocks with 24-bit colors,
+Where the ground meets the sky, a cell gets a block element (`▁` to
+`▇`, quadrants such as `▙`), so the skyline is smooth to an eighth of a
+cell. Terminals that draw block elements themselves, as ghostty does,
+show them without gaps. If yours takes them from a font and shows gaps,
+turn them off; the skyline then keeps its braille dots, and the sky
 steps once a cell row:
 
 ```lua
@@ -303,119 +288,8 @@ windows. The key of a window that is open but hidden shows them too.
 
 ## Choosing plugins
 
-The plugins marked ⬇ in [plugins.md](plugins.md) are not shipped with
-ttymap. It fetches them from its own repository, at the tag of the running version,
-on the first start after an install or update. This needs `git` and the
-network. Without it, or when the fetch takes more than 10 seconds, they
-load from the copy fetched for the version before, with a notification,
-until the new one can be fetched; one that lands later loads on the next
-start.
-
-All of them load by default. To load only some, declare the repository:
-
-```lua
-require("ttymap.pack").setup({
-    { "Kohei-Wada/ttymap", plugins = { "wiki", "quake" } },
-})
-```
-
-A declaration of this repository changes only what it says; the rest
-stays the default. `plugins = {}` loads none of them and fetches nothing.
-`version` pins them to another tag, branch or commit, recorded in
-`pack-lock.json` like [any other plugin](#plugins-from-git-repositories);
-without it they follow ttymap and stay out of that file.
-
-`opts` sets their options, keyed by plugin name, as this repository holds
-several. Without `plugins`, all of them still load:
-
-```lua
-require("ttymap.pack").setup({
-    { "Kohei-Wada/ttymap", opts = { tps = { default = "drone" }, aircraft = { max_count = 50 } } },
-})
-```
-
-The options of each are in [plugins.md](plugins.md). `require "plugin.wiki"`
-in `init.lua` does not work, unless you have your own copy of that file: a
-`~/.config/ttymap/lua/plugin/wiki.lua` replaces the fetched `wiki`.
-
-If `ttymap plugins: checkout failed` comes up on every start, files in the
-fetched copy were edited, or ttymap was stopped in the middle of an update.
-Delete `~/.local/share/ttymap/pack/github.com/Kohei-Wada/ttymap` and it is
-fetched afresh. If `replaced by another file` comes up, an older install
-left its plugins in `~/.local/share/ttymap/lua/plugin/`; delete them.
-
-In a git checkout of ttymap that also holds its `runtime/`, they load
-from the checkout's `plugins/` directory instead, and nothing is fetched.
-
-## Plugins from git repositories
-
-Declare plugins that live outside ttymap in your `init.lua`. This needs
-`git`.
-
-```lua
-require("ttymap.pack").setup({
-    {
-        "ttymap/ttymap-hello",
-        version = "v2.0.0",      -- tag, branch or full commit; default: remote HEAD
-        plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
-        opts = { greeting = "hi" }, -- optional; the plugin's options
-    },
-})
-```
-
-Each plugin gets its `opts` when it starts, as with lazy.nvim. With more
-than one plugin in the repository, as far as ttymap knows (those you list,
-and the default ones of a [default repository](#choosing-plugins)), `opts`
-is keyed by plugin name, `opts = { wiki = { ... }, quake = { ... } }`, and
-a name that is not one of them is an error that lists them. With one, it
-is that plugin's own. A wrong option name is an error where the plugin
-checks them.
-
-`config = function(opts) ... end` starts the plugins yourself: it runs
-once they are loaded, gets `opts` as you wrote it, and ttymap then calls
-no plugin's `setup`:
-
-```lua
-config = function(opts)
-    require("plugin.hello").setup(opts)
-end
-```
-
-> ⚠️ **There is no sandbox.** Installing a plugin runs its author's code
-> with your permissions: it can read your files and run programs. Install
-> only code you trust, and pin a `version`.
-
-`root = "some/dir"` loads the plugins from that directory of the
-repository instead of its top. `owner/repo` means GitHub; a full URL or `git@host:path` works too, with
-your usual git credentials. ttymap never prompts for a password.
-
-`dir = "/path/to/checkout"` loads the package from that directory as it
-is, without git or the lockfile, so edits show on the next start: for
-working on a plugin ([plugin-api.md](plugin-api.md#in-a-git-repository)).
-It does not go with `version`.
-
-A plugin that is not installed yet is fetched in the background when
-ttymap starts, and works as soon as it arrives. Apart from
-[ttymap's own plugins](#choosing-plugins), which follow the running version,
-nothing else is fetched or changed without one of these palette (`:`) commands:
-
-| Command | What it does |
-|---|---|
-| **Restore plugins** | make every declared plugin match the lockfile |
-| **Update plugins** | look every `version` up again and rewrite the lockfile. A tag normally stays put; a branch moves |
-
-Code that is already loaded keeps running until you restart ttymap.
-
-**Plugins** opens a window with one row per source: ttymap itself, its
-fetched plugins (`ttymap extras`), your own (`init.lua`), and each package.
-Enter opens a row: its plugins, the installed commit, and the whole message
-when something failed. Each plugin row also shows its Lua time per frame.
-`u` and `R` do the same as the two commands.
-
-The exact commits are recorded in `pack-lock.json` next to your
-`init.lua`. Keep both in your dotfiles and another machine installs the
-same commits. When something fails, run `ttymap --log` to see what git
-said.
+Which of ttymap's own plugins load, and plugins from other
+repositories: [Plugins from git](plugins-from-git.md).
 
 ## Runtime path resolution
 

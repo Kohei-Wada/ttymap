@@ -1,16 +1,16 @@
 # Lua subsystem
 
 How the Lua side works inside. What a plugin can call:
-[plugin-api.md](plugin-api.md). What each bundled plugin does:
-[plugins.md](plugins.md). The crate's place in the system:
-[architecture.md](architecture.md).
+[Writing plugins](plugin-api.md). What each bundled plugin does:
+[Bundled plugins](plugins.md). The crate's place in the system:
+[Architecture](architecture.md).
 
-The plugin system is Lua only (`mlua`, Lua 5.4 vendored). The Rust side
-is the binding layer.
+Plugins are Lua only (`mlua`, Lua 5.4); Rust is the binding
+layer.
 
 ## Plugin model
 
-nvim-style. **A `.lua` file (or `<name>/init.lua` directory) under a
+Neovim-style. **A `.lua` file (or `<name>/init.lua` directory) under a
 `<runtime>/lua/plugin/` layer is a require-able plugin module**; there
 is no `register_plugin` ceremony. Activation is explicit: every plugin
 is `require`-d from an `init.lua` file or loaded by `ttymap.pack`.
@@ -23,30 +23,20 @@ and palettes are opened from inside callbacks with `ttymap.window.open` /
 
 ## Module layout (`ttymap-lua/src/`)
 
-Split by intent, not by domain. Each file's `//!` header says more.
+Split by intent, not by domain; each file's `//!` header says what it
+does. `lib.rs`'s `build_subsystem(defaults, startup)` is the one entry
+point: it creates the VM, installs the API and runs the bundled
+`init.lua`. `LuaHandle` (`handle.rs`) is what the App holds. The
+`ttymap` global is `api/`, one file per namespace (`api/map.rs` is
+`ttymap.map`); `bridge/` turns Lua specs into Rust traits
+(`LuaCardComponent`, `LuaPaletteProvider`). `map_api.rs` (the per-frame
+draw surface) uses no mlua. The `*_tests.rs` files drive plugins and
+libs with stubs (`test_support.rs`).
 
-| File | Job |
-|---|---|
-| `lib.rs` | `build_subsystem(defaults, startup)`: creates the VM, installs the API, runs the bundled `init.lua`. The one entry point |
-| `vm.rs` | the VM and its two `package.searchers` entries (below) |
-| `runtimepath.rs` | the runtime layers ([configuration.md](configuration.md#runtime-path-resolution)) |
-| `init_lua.rs` | `ttymap.opt` / `ttymap.keymap`, `run_system_init_lua` / `run_init_file`, reading `ttymap.opt` back; `read_init_lua_config_only` for `snap` |
-| `handle.rs` | `LuaHandle`, what the App holds: drains ops, runs the tick, mirrors the camera |
-| `host.rs` | `LuaHostShared` (attribution, built-in key rows, focused window, latest frame) and `LuaHostHandles` (the camera mirror) |
-| `registrar.rs` | `LuaRegistry`, the live table of keys and palette rows `register_*` pushes into |
-| `tick.rs` | `TickRegistry`, the `on_tick` subscribers, run once per frame with `(frame, dt)` |
-| `map_api.rs` | `MapApi`, the per-frame draw surface (no mlua) |
-| `objects.rs` | models and mark sets, sent to the engine as diffs |
-| `plugin_stats.rs` | Lua time and draw counts per plugin |
-| `api/` | the `ttymap` global, one file per namespace (`api/map.rs` is `ttymap.map`); `mod.rs` assembles it and adds `notify`; `register.rs` is `register_*` / `on_event`; `imperative.rs` is `window`, `palette`, `frame`, `ctl`, `on_tick`, `now` and the `ttymap.api` shim; `ns.rs` makes a namespace refuse a colon call |
-| `bridge/` | Lua specs as Rust traits: `LuaCardComponent` (a window), `LuaPaletteProvider`, and the handles returned to Lua (`OpsCloseHandle`, `RegistryRemoveHandle`, `EventHandle`) |
-| `*_tests.rs` | plugins and libs driven with stubs (`test_support.rs`) |
-
-`ttymap.on_event` subscribers attach to `EventBus`
-(`ttymap-shared/src/event/`), a main-thread bus shared with non-Lua
-subscribers. An error in one callback is logged, shown once and
-swallowed, so one broken plugin cannot stop the host. Per-frame
-callbacks are not on the bus: `on_tick` subscribes to `TickRegistry`.
+`ttymap.on_event` subscribers sit on `EventBus`
+(`ttymap-shared/src/event/`), shared with non-Lua subscribers; `on_tick`
+is not on it. An error in a callback is logged, shown once and
+swallowed, so one broken plugin cannot stop the host.
 
 `runtime/lua/ttymap/_meta.lua` declares the global for editors;
 `meta_tests.rs` checks it against the VM.
@@ -68,50 +58,42 @@ namespace shares, as `Op::Push`, `Op::Close`, `Op::Show`,
 `Op::Command(UserCommand)` or `Op::Publish(Event)`
 (`ttymap-tui/src/compositor/op.rs`):
 
-- `ttymap.map.set_camera{...}` → `Op::Command(UserCommand::Map(MapAction::SetCamera))`
-- `ttymap.window.open(spec)` / `ttymap.palette.open(spec)` → `Op::Push { id, component }`
-- `ttymap.notify(msg, opts)` → `Op::Publish(Event::Notify { ... })`
-
-`LuaHandle::drain_ops` hands the App the queued ops; `App::apply_ops`
+`ttymap.map.set_camera{...}` becomes an `Op::Command`,
+`ttymap.window.open(spec)` an `Op::Push`, `ttymap.notify` an
+`Op::Publish`. `LuaHandle::drain_ops` hands them to the App, which
 applies them through the compositor and `App::dispatch`.
 
-Per-frame overlays use another path. The overlay sink (`OverlayThrottle`
-in `ttymap-tui/src/overlay.rs`) is lent to each frame's `MapApi`;
-plugins push lines into it during `on_tick` (over a 3D frame, points and
-labels too), and the App drains it right after `ui::draw` into the next
-`EngineCommand::Draw`. The flat renderer paints them after the symbols,
-OR-merged into the braille cells; the 3D view draws lines and marks last
-(`view3d/marks.rs`). The render thread keeps the last overlays for
-redraws that bring none (a tile arriving, a theme change).
+Per-frame overlays take another path: the overlay sink
+(`ttymap-tui/src/overlay.rs`) is lent to each frame's `MapApi`, plugins
+push into it during `on_tick`, and the App drains it after `ui::draw`
+into the next `EngineCommand::Draw`. The flat map OR-merges them into
+the braille cells after the symbols; the 3D view draws them last. The
+render thread keeps the last overlays for redraws that bring none (a
+tile arriving, a theme change).
 
-Models (`ttymap.map.add_model`) and mark sets (`ttymap.map.add_marks`)
-are not resent. The Lua host keeps them (`objects.rs`) and each `Draw`
-carries only what changed (`objects`: put, pose, marks, remove). The
-engine keeps them in `render/objects.rs` and draws them into each 3D
-frame; on the flat map `LuaHandle::tick` draws the kept marks before
-the plugins' ticks. An engine restart or a theme change sends all of
-them again.
+Models and mark sets are not resent: the Lua host keeps them
+(`objects.rs`) and each `Draw` carries only what changed; the engine
+keeps them (`render/objects.rs`) for every 3D frame, and on the flat map
+`LuaHandle::tick` draws the marks before the plugins' ticks. An engine
+restart or a theme change sends them all again.
 
 ## Live host-state read-back
 
-`ttymap.map.camera()` reads a shared `Arc<Mutex<ViewMirror>>` (the
-viewport, and whether 3D is on and not easing out). The App refreshes
-it through `LuaHandle::sync_view` in `App::request_map_redraw`, so every
-view change is mirrored before the frame showing it is requested. The
-values are right in every callback, not only inside a window's.
+`ttymap.map.camera()` reads a shared `ViewMirror`, refreshed by
+`LuaHandle::sync_view` in `App::request_map_redraw`, so a view change is
+mirrored before its frame is requested and is right in every callback.
 
 ## Loading
 
 The runtime layers are listed in
-[configuration.md](configuration.md#runtime-path-resolution). Layer 2,
+[Configuration](configuration.md#runtime-path-resolution). Layer 2,
 `<workspace-root>/runtime`, is a path baked in at compile time; on a
 user's machine it does not exist and drops out.
 
 `vm.rs` puts each layer's `lua/` on `package.path` and adds two
-searchers: one replaces the standard file searcher so chunk names are
-short (`runtime/lua/plugin/help.lua`, which `plugin_stats.rs` reads to
-charge time to a plugin), and one at the end walks the layers for
-`<layer>/lua/<dot/path>.lua`. Plugins resolve like any other module:
+searchers: one replaces the file searcher so chunk names are short
+(`plugin_stats.rs` reads them to charge time to a plugin), one walks
+the layers for `<layer>/lua/<dot/path>.lua`. Plugins resolve like any other module:
 `require "plugin.<name>"` finds `<layer>/lua/plugin/<name>.lua` or
 `<name>/init.lua`, and `package.loaded` makes a second `require` a no-op.
 Rust loads no plugin by name.
@@ -141,12 +123,11 @@ Then Rust runs the `ttymap -c <LUA>` chunk, if any, and only then reads
 `ttymap.opt` back. Unlike the files above, an error in it ends ttymap.
 Map moves queued by any of them apply when the event loop starts.
 
-An error in any `init.lua` is logged and the host keeps booting. One in
-the user's `init.lua`, or in a user file loaded in place of a bundled
-one, also shows as a notification naming its file and line. Files are
-named from their root (`init.lua`, `lua/plugin/help.lua` in the config
-dir; `runtime/...` in another layer) so a long path cannot push the line
-out of Lua's 60-byte chunk name. The log has the full path.
+An error in any `init.lua` is logged and the host keeps booting; one in
+the user's files also shows as a notification naming file and line.
+Chunk names start at the layer's root (`lua/plugin/help.lua`) so a long
+path cannot push the line out of Lua's 60-byte chunk name; the log has
+the full path.
 
 A shipped plugin cannot be disabled from the user's `init.lua`: it has
 already registered. To replace the bundled set, point `$TTYMAP_RUNTIME`
@@ -165,18 +146,13 @@ API and the plugins that use it. A directory plugin's entry is
 ## Plugin manager (`ttymap.pack`)
 
 Plugins can also live in their own git repositories. The user declares
-them in `init.lua` (see [configuration.md](configuration.md#plugins-from-git-repositories))
+them in `init.lua` (see [Configuration](plugins-from-git.md#plugins-from-git-repositories))
 and the manager fetches, pins and loads them. It is Lua only, built on
 `ttymap.process` and `ttymap.data_dir`; the Rust side does not know it
-exists.
-
-| Module | Job |
-|---|---|
-| `ttymap.pack` | `setup(list)`, `add_defaults()`, loading, the two palette commands, `list()`, `run(kind)` |
-| `ttymap.pack.defaults` | the default repositories and the plugins each offers |
-| `ttymap.pack.spec` | one declaration → a normalized package (pure) |
-| `ttymap.pack.lock` | reads and writes `pack-lock.json` and `following.json` |
-| `ttymap.pack.runner` | the git steps: a coroutine polled from `on_tick` |
+exists. `ttymap.pack` holds `setup`, `add_defaults`, loading and the
+palette commands; `pack.defaults` the default repositories; `pack.spec`
+turns a declaration into a package (pure); `pack.lock` the lockfiles;
+`pack.runner` the git steps, a coroutine polled from `on_tick`.
 
 - A checkout lives at `<ttymap.data_dir>/pack/<id>`, with `id` the source
   without scheme, credentials and `.git` (`github.com/owner/repo`). It is
@@ -194,18 +170,17 @@ exists.
 - A declaration of a default repository starts from its default entry:
   the fields it gives replace those, the rest stay.
 - Nothing is updated behind the user's back, except ttymap's own plugins
-  (below): a checkout that differs from
-  the lockfile or the declaration loads as it is, with a notification.
+  (below): a checkout that differs from the lockfile or the declaration
+  loads as it is, with a notification.
 - Files a user edited in a checkout are never overwritten; the operation
   fails for that package instead.
-- `list()` tells what is installed: `{ packages, problems }`, a fresh copy
-  each call. A package has `id`, `bundled` (true for a default repository),
-  `source` (without credentials), `version`,
-  `commit`, `checkout`, `plugins` (`name` and `state`: `loaded`, `failed`
-  or `waiting`), and a `state`: `waiting`, `working`, `differs` (from the
-  lockfile), `ok`, or `failed` with a `message`. `problems` are the `setup`
-  entries that could not be read. `run("update")` and `run("restore")` do
-  what the palette commands do.
+- `list()` returns `{ packages, problems }`, a fresh copy each call. A
+  package has `id`, `bundled`, `source` (without credentials), `version`,
+  `commit`, `checkout`, `plugins` (`name`, `state`: `loaded`, `failed`,
+  `waiting`) and a `state` (`waiting`, `working`, `differs` from the
+  lockfile, `ok`, or `failed` with a `message`); `problems` are `setup`
+  entries that could not be read. `run("update")` and `run("restore")`
+  do what the palette commands do.
 - Notifications are one line each. git's own message goes to the log
   (`ttymap --log`).
 
@@ -233,4 +208,4 @@ package **follows** ttymap:
 A declaration with `dir` skips the checkout: its `lua/` is appended to
 `package.path` like a checkout's, it is not in the lockfile, and the
 palette commands leave it alone. Laying out a plugin repository:
-[plugin-api.md](plugin-api.md#in-a-git-repository).
+[Writing plugins](plugin-api.md#in-a-git-repository).

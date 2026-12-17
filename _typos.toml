@@ -1,0 +1,17 @@
+[default.extend-identifiers]
+PNGs = "PNGs"
+
+[default.extend-words]
+# Names: the ratatui crate, CelesTrak, USGS's NED, level of detail.
+ratatui = "ratatui"
+Trak = "Trak"
+NED = "NED"
+LOD = "LOD"
+unparseable = "unparseable"
+# "N d ago" in a comment, a Tokyo code in a test.
+Nd = "Nd"
+tyo = "tyo"
+# Misspelled on purpose: tests of the errors they cause.
+defualt = "defualt"
+thre = "thre"
+DELTE = "DELTE"

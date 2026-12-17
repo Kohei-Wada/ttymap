@@ -1,9 +1,9 @@
 # Architecture
 
 The system-level reference: crates, processes, threads, message and
-render flow, focus. The Lua side: [lua-architecture.md](lua-architecture.md).
-The reasons behind the rules: [design.md](design.md). The 3D view:
-[3d-view.md](3d-view.md).
+render flow, focus. The Lua side: [Lua subsystem](lua-architecture.md).
+The reasons behind the rules: [Design philosophy](design.md). The 3D renderer:
+[3D renderer](3d-renderer.md).
 
 ## Crates
 
@@ -16,7 +16,7 @@ Cargo rejects anything else.
 | `ttymap-shared` | `UserCommand`, `EventBus` / `Event`, and keys (`key`) | engine |
 | `ttymap-config` | `Config` / `RuntimeConfig` (engine config plus app knobs), `KeybindingOverrides`, XDG dirs | engine |
 | `ttymap-tui` | compositor, palette, ratatui theme adapter, input (keymap, mouse, input thread), `AppEvent`, overlay sink | engine, shared, config |
-| `ttymap-lua` | the Lua VM and the `ttymap` global; see [lua-architecture.md](lua-architecture.md) | engine, shared, config, tui |
+| `ttymap-lua` | the Lua VM and the `ttymap` global; see [Lua subsystem](lua-architecture.md) | engine, shared, config, tui |
 | `ttymap-cli` | `snap`, `ctl` and the `engine-worker` subcommand | engine, shared, config, lua |
 | `ttymap-app` | `App` (state hub and event loop), `main.rs`, `EngineHandle`, control socket, logging. Builds the `ttymap` binary. | all |
 
@@ -44,7 +44,7 @@ host see only those.
 
 `ttymap` is one binary with two roles (#348):
 
-```
+```text
 ttymap                  ← UI parent (default role)
 ttymap engine-worker    ← engine child (clap subcommand)
 ```
@@ -66,7 +66,7 @@ worker. `snap` is the exception: it drives the engine in its own process
 
 ## Message flow
 
-```
+```text
 raw event
   ↓ keyboard / mouse / Lua callback / tile arrival / frame timer / control socket
   ↓ 0..N AppEvent (Command / FrameReady / Input / Wake / Bus / EngineDied / EngineError / Control)
@@ -82,7 +82,7 @@ App::dispatch(UserCommand)        one match arm per variant (ttymap-app/src/app/
 
 Keys and the mouse take different paths to `UserCommand`:
 
-```
+```text
 key event
   ↓ Compositor::handle_key(event, ctx) -> Vec<Op>:
     [reserved]  Tab / Shift-Tab   → UserCommand::CycleFocus(…)
@@ -111,9 +111,9 @@ frame too.
 Flat map: `Viewport` → visible tiles → R-tree query per layer → a
 `Picture` (shapes in paint order) → `Canvas` packs it into braille →
 `MapFrame` (cells of `ch`, `fg`, `bg`). In 3D, `render/view3d/` draws it
-instead ([3d-view.md](3d-view.md)).
+instead ([3D renderer](3d-renderer.md)).
 
-```
+```text
 main thread: ui::draw(f, DrawInputs { .. }):
   1. the latest MapFrame is painted into the map area
   2. LuaHandle::tick → TickRegistry::dispatch: every on_tick callback
@@ -141,7 +141,7 @@ windows (`\`) sends keys to the map.
 
 There is no framework-side dedup: pressing an activation key twice
 pushes two instances, and toggling is the plugin's job. Why:
-[design.md](design.md#why-no-framework-side-dedup).
+[Design philosophy](design.md#why-no-framework-side-dedup).
 
 ## Threads
 

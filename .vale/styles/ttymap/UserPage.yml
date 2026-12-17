@@ -1,0 +1,6 @@
+extends: occurrence
+message: "Over 1200 words, the limit for a user page: cut it or split it. Raising the limit is not the fix (CONTRIBUTING.md#docs)."
+scope: raw
+level: error
+max: 1200
+token: '[^\s]+'

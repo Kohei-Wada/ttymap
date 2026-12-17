@@ -1,0 +1,6 @@
+extends: occurrence
+message: "Over 1500 words, the limit for an internals page: cut it or split it. Raising the limit is not the fix (CONTRIBUTING.md#docs)."
+scope: raw
+level: error
+max: 1500
+token: '[^\s]+'
