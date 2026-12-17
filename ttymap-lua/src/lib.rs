@@ -375,7 +375,7 @@ mod tests {
             "#,
         )
         .expect("build");
-        assert_eq!(config.engine.map.zoom, Some(7.0));
+        assert_eq!(config.map.zoom, Some(7.0));
         assert_eq!(keymap.keys_for(&UserCommand::Quit), ["Q"]);
     }
 

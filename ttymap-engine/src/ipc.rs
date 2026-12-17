@@ -26,9 +26,14 @@ use crate::map::Viewport;
 use crate::map::render::frame::MapFrame;
 use crate::map::render::objects::ObjectOp;
 use crate::map::render::overlay::Overlays;
+use crate::map::render::pipeline::DrawMode;
 use crate::map::render::places::SentPlaces;
 use crate::map::render::view3d::SentBlocks;
 use crate::theme::ThemeId;
+
+/// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
+/// any change to either; an engine of another version refuses to start.
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -38,6 +43,10 @@ pub enum EngineCommand {
     /// One-shot boot. Builds the tile cache + render pipeline + render
     /// thread inside the child. Reply: [`EngineEvent::Ready`].
     ///
+    /// `version` is the sender's [`PROTOCOL_VERSION`]. It and this
+    /// variant stay first, so an engine reads it even when the rest of
+    /// the message has changed shape.
+    ///
     /// `cache_dir` carries the parent-resolved tile-cache root (e.g.
     /// `~/.cache/ttymap/`); engine itself never resolves XDG paths
     /// (#362). `None` disables on-disk tile caching regardless of
@@ -45,6 +54,7 @@ pub enum EngineCommand {
     /// `config.cache.tiles && AppDirs.cache` so the user-facing knob
     /// still gates the directory's use.
     Init {
+        version: u32,
         config: Config,
         cache_dir: Option<PathBuf>,
         width: usize,
@@ -71,9 +81,14 @@ pub enum EngineCommand {
     /// App after each `ui::draw`. The App owns the camera; the engine
     /// renders exactly the viewport it is handed. `objects` is what
     /// changed in the objects the engine keeps between draws. `id`
-    /// comes back with the frame drawn for it.
+    /// comes back with the frame drawn for it. `time` is the unix
+    /// seconds it is drawn for: the sky's, and how long labels stay
+    /// hidden; the engine reads no clock for what it draws. `mode`
+    /// says whether it waits for the tiles.
     Draw {
         id: u64,
+        time: f64,
+        mode: DrawMode,
         viewport: Viewport,
         overlays: Overlays,
         objects: Vec<ObjectOp>,
@@ -138,6 +153,11 @@ pub fn write_message<W: Write, T: Serialize>(w: &mut W, msg: &T) -> io::Result<(
 /// `UnexpectedEof` kind when the peer closes the pipe — callers
 /// should treat that as a graceful shutdown signal.
 pub fn read_message<T: DeserializeOwned, R: Read>(r: &mut R) -> io::Result<T> {
+    let buf = read_frame(r)?;
+    postcard::from_bytes(&buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+fn read_frame<R: Read>(r: &mut R) -> io::Result<Vec<u8>> {
     let mut len_bytes = [0u8; 4];
     r.read_exact(&mut len_bytes)?;
     let len = u32::from_le_bytes(len_bytes);
@@ -149,7 +169,27 @@ pub fn read_message<T: DeserializeOwned, R: Read>(r: &mut R) -> io::Result<T> {
     }
     let mut buf = vec![0u8; len as usize];
     r.read_exact(&mut buf)?;
-    postcard::from_bytes(&buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    Ok(buf)
+}
+
+/// The protocol version an `Init` frame carries, read without decoding
+/// the rest. `None` when the frame is not an `Init`.
+fn init_version(frame: &[u8]) -> Option<u32> {
+    match postcard::take_from_bytes::<(u32, u32)>(frame) {
+        Ok(((0, version), _)) => Some(version),
+        _ => None,
+    }
+}
+
+/// Why an engine refuses the first message, if it does.
+fn refuse_init(frame: &[u8]) -> Option<String> {
+    match init_version(frame) {
+        Some(PROTOCOL_VERSION) | None => None,
+        Some(v) => Some(format!(
+            "engine protocol mismatch: the app speaks version {v}, this engine \
+             version {PROTOCOL_VERSION}; restart ttymap"
+        )),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -241,12 +281,26 @@ fn writer_loop(rx: mpsc::Receiver<Outbound>) {
 fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i32 {
     // Init handshake. First message must be Init (or Shutdown for a
     // bare-bones spawn-and-exit smoke test).
-    let cmd: EngineCommand = match read_message(reader) {
-        Ok(c) => c,
+    let frame = match read_frame(reader) {
+        Ok(f) => f,
         Err(_) => return 0, // EOF before any command — clean exit
+    };
+    if let Some(msg) = refuse_init(&frame) {
+        let _ = event_tx.send(Outbound::Event(EngineEvent::Error(msg)));
+        return 1;
+    }
+    let cmd: EngineCommand = match postcard::from_bytes(&frame) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = event_tx.send(Outbound::Event(EngineEvent::Error(format!(
+                "cannot read the first command: {e}"
+            ))));
+            return 1;
+        }
     };
     let (config, cache_dir, width, height, theme) = match cmd {
         EngineCommand::Init {
+            version: _,
             config,
             cache_dir,
             width,
@@ -335,11 +389,13 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
             }
             EngineCommand::Draw {
                 id,
+                time,
+                mode,
                 viewport,
                 overlays,
                 objects,
             } => {
-                map.request_draw(id, viewport, overlays, objects);
+                map.request_draw(id, time, mode, viewport, overlays, objects);
             }
             EngineCommand::Shutdown => break,
         }
@@ -374,6 +430,7 @@ mod tests {
     #[test]
     fn command_init_round_trips() {
         let cmd = EngineCommand::Init {
+            version: PROTOCOL_VERSION,
             config: Config::default(),
             cache_dir: Some(PathBuf::from("/tmp/ttymap-test-cache")),
             width: 480,
@@ -382,16 +439,18 @@ mod tests {
         };
         roundtrip(&cmd, |decoded| match decoded {
             EngineCommand::Init {
+                version,
                 width,
                 height,
                 theme,
                 config,
                 cache_dir,
             } => {
+                assert_eq!(version, PROTOCOL_VERSION);
                 assert_eq!(width, 480);
                 assert_eq!(height, 320);
                 assert_eq!(theme, ThemeId::Dark);
-                assert_eq!(config.map.lat, Config::default().map.lat);
+                assert_eq!(config.cache.disk_mb, Config::default().cache.disk_mb);
                 assert_eq!(
                     cache_dir.as_deref(),
                     Some(std::path::Path::new("/tmp/ttymap-test-cache"))
@@ -399,6 +458,51 @@ mod tests {
             }
             _ => panic!("expected Init"),
         });
+    }
+
+    fn init_frame(version: u32) -> Vec<u8> {
+        postcard::to_stdvec(&EngineCommand::Init {
+            version,
+            config: Config::default(),
+            cache_dir: None,
+            width: 2,
+            height: 4,
+            theme: ThemeId::Dark,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn an_init_of_this_version_is_taken() {
+        assert_eq!(
+            init_version(&init_frame(PROTOCOL_VERSION)),
+            Some(PROTOCOL_VERSION)
+        );
+        assert_eq!(refuse_init(&init_frame(PROTOCOL_VERSION)), None);
+    }
+
+    #[test]
+    fn an_init_of_another_version_is_refused_by_name() {
+        let msg = refuse_init(&init_frame(PROTOCOL_VERSION + 1)).expect("refused");
+        assert!(msg.contains("protocol mismatch"), "{msg}");
+        assert!(
+            msg.contains(&format!("version {}", PROTOCOL_VERSION + 1)),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn the_version_is_read_when_the_rest_of_init_changed_shape() {
+        let mut frame = postcard::to_stdvec(&(0u32, PROTOCOL_VERSION + 1)).unwrap();
+        frame.extend_from_slice(&[0xff; 7]);
+        assert_eq!(init_version(&frame), Some(PROTOCOL_VERSION + 1));
+        assert!(refuse_init(&frame).is_some());
+    }
+
+    #[test]
+    fn a_first_command_that_is_not_init_has_no_version() {
+        let frame = postcard::to_stdvec(&EngineCommand::Shutdown).unwrap();
+        assert_eq!(init_version(&frame), None);
     }
 
     #[test]
@@ -537,6 +641,8 @@ mod tests {
         ];
         let cmd = EngineCommand::Draw {
             id: 9,
+            time: 1_800_000_000.5,
+            mode: DrawMode::Wait { max_ms: 30_000 },
             viewport,
             overlays,
             objects: objects.clone(),
@@ -544,11 +650,15 @@ mod tests {
         roundtrip(&cmd, |d| match d {
             EngineCommand::Draw {
                 id,
+                time,
+                mode,
                 viewport,
                 overlays,
                 objects: got,
             } => {
                 assert_eq!(id, 9);
+                assert_eq!(time, 1_800_000_000.5);
+                assert_eq!(mode, DrawMode::Wait { max_ms: 30_000 });
                 assert_eq!(got, objects);
                 assert_eq!(viewport.zoom, 6.5);
                 assert_eq!(viewport.center.lon, 13.4);
