@@ -981,7 +981,8 @@ fn another_plugin_sees_each_step_with_the_time_the_aircraft_moved_by() {
         assert(tps.current() == nil)
         choose("Fighter")
         tick(0.1)
-        assert(#seen == 1 and seen[1].speed == 0, "0 on the first step")
+        assert(#seen == 1)
+        near(seen[1].speed, 250, 1)
         for _, dt in ipairs({ 0.016, 0.02, 0.033 }) do
             local before = seen[#seen]
             tick(dt)
@@ -1708,6 +1709,23 @@ fn the_flight_compass_takes_the_compass_needle_color() {
         for _, d in ipairs(drawn) do if d.color == "accent_alt" then found = true end end
         require("ttymap.dial").compass_needle = nil
         assert(found)
+        "#,
+    );
+}
+
+#[test]
+fn the_first_frame_shows_the_speed_and_height_it_starts_at() {
+    run_ui(
+        r#"
+        for _, case in ipairs({ { "Airliner", 288, 500 }, { "Fighter", 900, 500 }, { "Drone", 0, 150 } }) do
+            ui(160, 45)
+            choose(case[1])
+            look(1 / 60)
+            local l = labels()
+            assert(l[1]:find("^ +" .. case[2] .. " km/h +$"), case[1] .. ": " .. l[1])
+            assert(l[2]:find("^ +" .. case[3] .. " m high +$"), case[1] .. ": " .. l[2])
+            choose(case[1])
+        end
         "#,
     );
 }
