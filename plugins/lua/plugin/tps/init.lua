@@ -246,11 +246,12 @@ local function place(s, frame, p)
     end
     if not s.model then
         s.shape = want
-        s.model = ttymap.map.add_model({
+        local ok, model = pcall(ttymap.map.add_model, {
             segments = s.kind.aircraft[want], faces = want == "shape" and s.kind.aircraft.faces or nil, color = s.kind.color, sea = true,
             lon = p.lon, lat = p.lat, alt = p.alt,
             heading = p.heading, pitch = p.pitch, roll = p.roll,
         })
+        s.model = ok and model or error((config.colors[s.kind.id] and "opts.tps.colors." .. s.kind.id .. ": " or "") .. tostring(model):gsub("^runtime error: ", ""), 0)
     else
         s.model:set({ lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = p.pitch, roll = p.roll })
     end

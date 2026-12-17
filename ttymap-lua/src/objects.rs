@@ -16,7 +16,7 @@ use ttymap_tui::theme::UiTheme;
 /// against the theme when sent.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ObjectColor {
-    Index(u8),
+    Value(Color),
     Name(std::rc::Rc<str>),
 }
 
@@ -58,7 +58,7 @@ impl MarkSet {
 
 fn color(color: &ObjectColor, theme: &UiTheme) -> Color {
     match color {
-        ObjectColor::Index(i) => Indexed(*i),
+        ObjectColor::Value(c) => *c,
         ObjectColor::Name(n) => theme
             .named_color(n)
             .unwrap_or_else(|| theme.named_color("accent").unwrap_or(Indexed(7))),
@@ -267,7 +267,7 @@ mod tests {
             Arc::from([[0.0; 6]]),
             Arc::from([]),
             1.0,
-            ObjectColor::Index(3),
+            ObjectColor::Value(Indexed(3)),
         )
     }
 
@@ -301,7 +301,13 @@ mod tests {
                 skip: 0,
             })
             .collect();
-        (marks, texts.iter().map(|_| ObjectColor::Index(5)).collect())
+        (
+            marks,
+            texts
+                .iter()
+                .map(|_| ObjectColor::Value(Indexed(5)))
+                .collect(),
+        )
     }
 
     #[test]
@@ -349,7 +355,10 @@ mod tests {
         let (m, _) = marks(&["a", "b"]);
         objects.add_marks(
             m,
-            vec![ObjectColor::Name("water".into()), ObjectColor::Index(3)],
+            vec![
+                ObjectColor::Name("water".into()),
+                ObjectColor::Value(Indexed(3)),
+            ],
         );
         add(&mut objects, 1.0);
         let dark = UiTheme::from_palette(&ttymap_engine::theme::DARK);
