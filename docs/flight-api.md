@@ -50,6 +50,7 @@ What the table holds:
 | `far`, `span` | Optional: a drawing of a few strokes for when it is under 14 dots across, and the metres it spans |
 | `chase` | Metres from the camera to it, stepped by the zoom keys and the wheel; `chase_start` is the step it starts at |
 | `eye` | `{ ahead, up }`: metres from its origin to the nearest step, the cockpit |
+| `body` | For `plugin.tps.plane`: metres across its fuselage, kept 2 m off walls; 4 if nil |
 | `handling` | For `plugin.tps.plane`: the most it banks and pitches and how much a press adds, the degrees a second it turns at full bank, the seconds its attitude and speed take to follow, the speed it starts at, its speeds in m/s (`speed_step` a press up to `cruise`, `fast_step` above), and its ceiling in metres above the sea |
 
 `plane.aircraft` fills in how a plane moves, and `plugin.tps.hover`'s
@@ -60,7 +61,7 @@ What the table holds:
 | --- | --- |
 | `start(at, old)` | Returns its state, `craft`, starting at `at` = `{ lon, lat, heading, ground }` (`ground`: metres above the sea), with `alt` too when switched to in flight; `old` is the state of the aircraft switched from |
 | `keys` | A list of `{ id, label, map = { actions } or key = { keys }, press = fn(craft), release = fn(craft) }`: keys bound while it flies, `map` taking the keys of those [map actions](configuration.md#keys). The map's turn and pitch actions look around unless it takes them |
-| `step(craft, dt, ground_at)` | Moves it `dt` seconds on; `ground_at(lon, lat)` gives the ground's height there, or nil. A string returned is notified; `craft.ended`, a reason, ends the flight |
+| `step(craft, dt, ground_at, frame)` | Moves it `dt` seconds on; `ground_at(lon, lat)` gives the ground's height there, or nil, and `frame` is the tick's [frame](plugin-drawing.md), for its buildings. A string returned is notified; `craft.ended`, a reason, ends the flight |
 | `pose(craft)` | `{ lon, lat, alt, heading, pitch, roll }`, `alt` in metres above the sea |
 | `hud(craft)` | The line shown bottom left |
 | `hint` | Optional: notified when it starts |

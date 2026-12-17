@@ -1242,3 +1242,191 @@ fn e_steps_the_drone_speed_and_space_stops_it() {
         "#,
     );
 }
+
+const TOWER: &str = r#"
+-- A round tower `r` m across `north`, `east` m from the start, its roof
+-- `top` m above the sea, answering as frame:roof and frame:wall do.
+function tower(north, east, r, top)
+    local lat0 = cam.lat + math.deg(north / 6378137)
+    local lon0 = cam.lon + math.deg(east / (6378137 * math.cos(math.rad(cam.lat))))
+    local function from(lon, lat)
+        return math.rad(lon - lon0) * 6378137 * math.cos(math.rad(lat0)), math.rad(lat - lat0) * 6378137
+    end
+    view.roof = function(_, lon, lat)
+        local x, y = from(lon, lat)
+        return x * x + y * y < r * r and top or false
+    end
+    view.wall = function(_, lon, lat, alt, heading, dist, opts)
+        if top <= alt then return false end
+        local reach = r + (opts and opts.width or 0) / 2
+        local x, y = from(lon, lat)
+        local ux, uy = math.sin(math.rad(heading)), math.cos(math.rad(heading))
+        local b, c = x * ux + y * uy, x * x + y * y - reach * reach
+        if c <= 0 then return 0, top, math.deg(math.atan(x, y)) % 360 end
+        if b > 0 or b * b < c then return false end
+        local t = -b - math.sqrt(b * b - c)
+        if t > dist then return false end
+        return t, top, math.deg(math.atan(x + ux * t, y + uy * t)) % 360
+    end
+    return function()
+        local x, y = from(model.lon, model.lat)
+        return math.sqrt(x * x + y * y)
+    end
+end
+function ticks(n) for _ = 1, n do tick() end end
+"#;
+
+fn run_tower(body: &str) {
+    run_plugin(&format!("{DRONE}\n{TOWER}\n{body}"));
+}
+
+#[test]
+fn a_plane_passing_beside_a_tower_flies_on_as_it_was() {
+    run_tower(
+        r#"
+        tower(1500, 100, 20, 1800)
+        press("f")
+        for _ = 1, 300 do tick(); assert(model.roll == 0 and model.pitch == 0, model.roll) end
+        "#,
+    );
+}
+
+#[test]
+fn the_pilot_turning_clear_of_a_tower_keeps_the_turn() {
+    run_tower(
+        r#"
+        tower(1500, 0, 40, 1800)
+        press("f"); tick()
+        for _ = 1, 60 do press("h"); tick() end
+        assert(model.heading > 180 and model.heading < 350, "turned left: " .. model.heading)
+        "#,
+    );
+}
+
+#[test]
+fn the_drone_stops_at_a_wall_and_slides_along_it() {
+    run_drone(&format!(
+        "{TOWER}\n{}",
+        r#"
+        releases = true
+        local away = tower(60, 5, 30, 2000)
+        choose("Drone"); tick()
+        local from = at()
+        press("e"); press("k")
+        for _ = 1, 100 do tick(); assert(away() >= 30 + 1.4, away()) end
+        local north, east = moved(from)
+        assert(north > 25, "went as far as the wall: " .. north)
+        assert(math.abs(east) > 10, "slid round it: " .. east)
+        "#
+    ));
+}
+
+#[test]
+fn the_drone_stands_on_a_roof_and_starts_out_of_a_building() {
+    run_drone(&format!(
+        "{TOWER}\n{}",
+        r#"
+        releases = true
+        tower(0, 0, 100, 1300)
+        choose("Drone"); tick()
+        near(model.alt, 1301.5, 1e-6)
+        tower(0, 0, 100, 1050)
+        press("J"); ticks(1000); release("J"); ticks(3)
+        near(model.alt, 1051.5, 1e-6)
+        "#
+    ));
+}
+
+#[test]
+fn the_chase_camera_comes_in_short_of_a_tower_behind_and_goes_back_out() {
+    run_tower(
+        r#"
+        tower(-70, 0, 20, 1800)
+        press("f"); tick(); tick()
+        assert(last_follow.distance < 80, last_follow.distance)
+        ticks(100)
+        near(last_follow.distance, 120, 1)
+        "#,
+    );
+}
+
+#[test]
+fn a_plane_meeting_a_wall_slides_along_it_and_turns_with_it() {
+    run_tower(
+        r#"
+        local away = tower(1500, 30, 40, 1800)
+        press("f"); tick()
+        for _ = 1, 300 do tick(); assert(away() >= 40 + 2 + 2, "in the wall at " .. away()) end
+        local h = (model.heading + 180) % 360 - 180
+        assert(math.abs(h) > 10, "turned along it: " .. model.heading)
+        assert(model.alt < 1800, "went round, not over: " .. model.alt)
+        "#,
+    );
+}
+
+#[test]
+fn a_plane_meeting_a_wall_head_on_climbs_its_face_at_its_own_speed() {
+    run_tower(
+        r#"
+        local away = tower(1500, 0, 300, 1700)
+        press("f"); tick()
+        local last = at()
+        for _ = 1, 300 do
+            tick()
+            assert(away() >= 300 + 2 + 2 or model.alt >= 1700 + 2.5 - 1e-6, "inside at " .. away() .. " " .. model.alt)
+            local north, east = moved(last)
+            local up = model.alt - last.alt
+            assert(math.sqrt(north * north + east * east + up * up) <= 80 * 0.1 + 0.5, "jumped " .. up)
+            last = at()
+        end
+        assert(model.alt > 1510, "climbed its face: " .. model.alt)
+        assert(math.abs((model.heading + 180) % 360 - 180) > 30, "turned along it: " .. model.heading)
+        "#,
+    );
+}
+
+#[test]
+fn a_plane_keeps_over_a_roof_it_dives_at() {
+    run_tower(
+        r#"
+        tower(0, 0, 3000, 1450)
+        press("f"); tick()
+        local lowest = math.huge
+        for _ = 1, 300 do
+            press("J"); tick()
+            lowest = math.min(lowest, model.alt)
+        end
+        near(lowest, 1452.5, 1e-6)
+        "#,
+    );
+}
+
+#[test]
+fn a_plane_started_in_a_building_starts_over_it() {
+    run_tower(
+        r#"
+        tower(0, 0, 100, 1600)
+        press("f"); tick()
+        near(model.alt, 1602.5, 1e-6)
+        "#,
+    );
+}
+
+#[test]
+fn a_plane_flies_as_before_where_no_building_is_met() {
+    run_tower(
+        r#"
+        local start = { lon = cam.lon, lat = cam.lat, heading = cam.heading }
+        press("f"); tick()
+        for _ = 1, 100 do press("l"); press("K"); tick() end
+        local free = at()
+        press("f"); tick()
+        cam.lon, cam.lat, cam.heading = start.lon, start.lat, start.heading
+        tower(-3000, -3000, 20, 1800)
+        press("f"); tick()
+        for _ = 1, 100 do press("l"); press("K"); tick() end
+        near(model.lon, free.lon, 1e-9); near(model.lat, free.lat, 1e-9)
+        near(model.alt, free.alt, 1e-6); near(model.heading, free.heading, 1e-6)
+        "#,
+    );
+}

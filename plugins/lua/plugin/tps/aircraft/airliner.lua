@@ -87,7 +87,7 @@ end
 return plane.aircraft({
     name = "Airliner",
     color = "accent_alt",
-    shape = shape(), faces = faces(), far = far(), span = 39,
+    shape = shape(), faces = faces(), far = far(), span = 39, body = 4,
     chase = { 60, 120, 250, 500, 1000 }, chase_start = 2,
     eye = { 19, 2 },
     handling = {
