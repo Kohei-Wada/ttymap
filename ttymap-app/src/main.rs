@@ -12,16 +12,11 @@ use ttymap_tui::input::thread::InputHandle;
 #[command(
     name = "ttymap",
     about = "The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua.",
-    long_about = "ttymap is a terminal-native scriptable globe written in Rust.\n\
-        It renders Mapbox Vector Tiles (MVT/protobuf) as Unicode Braille characters\n\
-        with ANSI 256-color (24-bit where the terminal draws it) in your terminal, on top of a Lua plugin runtime\n\
-        for live data overlays, animated camera tours, and custom map UIs.\n\n\
-        Inspired by and based on mapscii (https://github.com/rastapasta/mapscii).\n\n\
-        Config file:    ~/.config/ttymap/init.lua\n\
-        User plugins:   ~/.config/ttymap/lua/plugin/  (activate via `require \"plugin.<name>\"` in init.lua)\n\
-        Bundled runtime: ~/.local/share/ttymap/lua/\n\
-        Log file:       ~/.local/state/ttymap/ttymap.log\n\
-        Tile cache:     ~/.cache/ttymap/  (capped by ttymap.opt.cache.disk_mb, default 512 MiB)",
+    long_about = "The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua.\n\n\
+        Keys: h j k l or a mouse drag pan, a and z zoom, 3 tilts into 3D, f flies,\n\
+        : opens every command, ? lists every key, q quits.\n\n\
+        Settings and your plugins: init.lua in ttymap's config directory, ~/.config/ttymap/ on Linux.\n\
+        Docs: https://kohei-wada.github.io/ttymap/",
     version
 )]
 struct Cli {
