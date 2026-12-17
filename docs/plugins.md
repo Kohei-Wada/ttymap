@@ -8,7 +8,7 @@ Most plugins ship with ttymap. Those marked ⬇ are fetched from this repository
 | `attribution` | The map data's credits, always on. |
 | `bookmark` | `m` opens the list of saved places: `Enter` flies there, `a` adds the current view, `r` renames, `d` `d` deletes. `require("plugin.bookmark").open("home")` goes there from Lua. Kept across sessions. |
 | `center` | Crosshair at the map center — handy when fast-panning. |
-| `compass` | Bottom-right dial above the scale bar: the needle points north and turns with the camera, a tick marks where the camera faces, and a line names the heading. Hidden on maps under 20 rows. The needle's color is `require("plugin.compass").needle`. |
+| `compass` | On the flat map, a bottom-right dial above the scale bar: the needle points north and turns with the camera, a tick marks where the camera faces, and a line names the heading. Hidden on maps under 20 rows. The needle's color is `require("plugin.compass").needle`. |
 | `export` | `:` palette → save the frame as ANSI to a file, to `cat` or share. |
 | `find` | `/` → find a place among the names on screen, as Vim's `/` does, without the network, flat or 3D. Each name is listed in its map color with what it is; the selected one is shown reversed on the map; Enter flies there. |
 | `geo_quiz` ⬇ | Find a city before time runs out: about 30 s to bring the map's center as close as you can, Enter to answer, then a view of your guess and the city. The score is the total km off, lower is better. Easy mode shows the country. |
@@ -16,6 +16,7 @@ Most plugins ship with ttymap. Those marked ⬇ are fetched from this repository
 | `help` | `?` opens the keys of the focused window, then those of plugins and the map. |
 | `here` | `:` palette → find where you are from your IP address and fly there. |
 | `info` | Top right: the center, the cursor, the zoom, the pan speed and bearing, the solar time, the name of the place from the map tiles, and the distance from where you are once *Jump to here* found it. |
+| `minimap` | In 3D, a small flat map bottom left around the camera or the flying aircraft, heading up; `M` shows and hides it: [Minimap](3d-view.md#minimap). |
 | `plugins` | `:` palette → a window with where the loaded plugins come from, their versions, and what failed to install; Enter opens a row, `u` updates, `R` restores. |
 | `quake` ⬇ | Earthquakes of magnitude 2.5 and more in the past 24 hours, from USGS: markers and a list; it jumps to the strongest. |
 | `satellite` ⬇ | Where the ISS, Hubble and other satellites are now, from CelesTrak's orbits. |
