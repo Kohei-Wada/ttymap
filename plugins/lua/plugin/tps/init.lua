@@ -207,7 +207,7 @@ end
 -- What other plugins see of the aircraft at pose `p`, `dt` seconds after the last.
 local function report(s, p, dt)
     local e = s.kind
-    local before = s.flight
+    local before = s.flight or s.started
     return {
         id = e.id, name = e.aircraft.name, span = e.span,
         lon = p.lon, lat = p.lat, alt = p.alt,
@@ -479,6 +479,8 @@ local function tick(frame, dt)
         end
         s.craft = a.start(at, s.old)
         s.from, s.old = nil, nil
+        -- So the first step's speed is measured too.
+        s.started = a.pose(s.craft)
     end
     local notice = a.step(s.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end, frame)
     if notice then ttymap.notify("Flight: " .. notice) end
