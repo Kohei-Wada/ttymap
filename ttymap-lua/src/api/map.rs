@@ -1735,11 +1735,13 @@ mod tests {
     fn with_map<R>(api: &mut MapApi, f: impl FnOnce(&Lua) -> mlua::Result<R>) -> mlua::Result<R> {
         let lua = Lua::new();
         let cell = std::cell::RefCell::new(api);
-        lua.scope(|scope| {
+        let out = lua.scope(|scope| {
             lua.globals()
                 .set("map", make_map_table(&lua, scope, &cell)?)?;
             f(&lua)
-        })
+        });
+        cell.into_inner().draw_chrome();
+        out
     }
 
     /// `map:polyline({{0,0},{1,1}}, "accent")` pushes one entry into the

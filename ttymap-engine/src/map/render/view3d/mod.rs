@@ -677,6 +677,7 @@ impl View3dRenderer {
             later,
         });
         (p.part, p.heights, p.next_id) = ((0, 1), heights, 1);
+        p.marks = !walls::inside(cam, bands);
         if bands.terrain {
             p.mesh_terrain(cam, bands);
         }
@@ -713,11 +714,13 @@ impl View3dRenderer {
         let (w, h) = (f.cam.w as usize, f.cam.h as usize);
         // More shares than threads, so those that take longer are shared out.
         let shares = self.threads * 2;
+        let marks = !walls::inside(f.cam, f.bands);
         self.painters.resize_with(shares, Painter::default);
         for (k, p) in self.painters.iter_mut().enumerate() {
             p.rec.reset(w, h, STRIP_ROWS * 4);
             p.part = (k, shares);
             p.heights = heights;
+            p.marks = marks;
             // Apart from the other painters' buildings.
             p.next_id = (k as u32) << 24 | 1;
         }

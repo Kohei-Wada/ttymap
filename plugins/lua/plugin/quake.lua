@@ -174,7 +174,9 @@ local function on_tick(frame)
         state.last_fetch_sec = now
         state.job = ttymap.http.fetch(URL)
     end
-    for i, q in ipairs(state.quakes) do
+    -- Smallest first, so the largest in a cell is drawn last.
+    for i = #state.quakes, 1, -1 do
+        local q = state.quakes[i]
         local color
         if i == state.selected and w then
             color = "accent_alt"

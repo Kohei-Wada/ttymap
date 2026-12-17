@@ -78,12 +78,17 @@ impl Wall<'_> {
 pub(super) fn inside(cam: &Camera, bands: &Bands) -> bool {
     let eye = [0.0, -cam.dist * cam.cos_p];
     let z = cam.eye_z();
+    let [east, north] = cam.unturn(eye);
     bands.scenes.iter().enumerate().any(|(i, (scene, place))| {
         let lift = bands.lift(i);
+        // The eye in the tile's units, as the buildings' bounds are.
+        let (x, y) = (
+            (east - place.east) / place.scale,
+            (place.north - north) / place.scale,
+        );
         scene.buildings.iter().any(|b| {
-            let [x, y] = place.ground(cam, [b.bounds.x, b.bounds.y]);
-            let r = b.bounds.r * place.scale;
-            if (x - eye[0]).powi(2) + (y - eye[1]).powi(2) > r * r {
+            let r = b.bounds.r;
+            if (b.bounds.x - x).powi(2) + (b.bounds.y - y).powi(2) > r * r {
                 return false;
             }
             let lz = lift.map_or(0.0, |g| g.lift([b.bounds.x, b.bounds.y]));
