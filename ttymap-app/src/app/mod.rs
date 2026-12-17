@@ -233,6 +233,7 @@ impl App {
         // blank waiting for input. Goes direct to the render path
         // rather than through `dispatch` — the engine has no state
         // change to apply, just needs a frame.
+        self.lua.set_now(Instant::now());
         self.apply_lua_ops();
         self.request_map_redraw();
         self.publish_pending();
@@ -301,6 +302,7 @@ impl App {
         // Paints are spaced from start to start, so a paint's own time
         // does not lower the frame rate.
         let started = Instant::now();
+        self.lua.set_now(started);
         self.settle_keys();
         self.poll_compositor();
 
@@ -371,6 +373,7 @@ impl App {
     /// a one-line forward; the actual state mutation lives in the
     /// invoked method.
     fn handle_event(&mut self, event: AppEvent, event_tx: &std::sync::mpsc::Sender<AppEvent>) {
+        self.lua.set_now(Instant::now());
         match event {
             AppEvent::Command(msg) => self.dispatch(msg),
             AppEvent::FrameReady(frame, draw) => self.accept_frame(frame, draw),

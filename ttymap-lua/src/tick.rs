@@ -11,6 +11,13 @@
 //! `dispatch` is called once per draw from `app::ui::draw` after
 //! composing the map frame.
 //!
+//! # Clock
+//!
+//! `dt` and `ttymap.now()` read the core's clock, which only moves when
+//! the loop passes it a time ([`TickRegistry::set_now`]). Nothing here
+//! reads the system clock for them, so tests and a headless or fast
+//! replay decide what time it is.
+//!
 //! # Identity, removal, reentrancy
 //!
 //! Each `subscribe` call returns a monotonic `u64`. The Lua surface
@@ -166,6 +173,22 @@ fn callback_label(f: &mlua::Function) -> String {
     }
 }
 
+/// The core's clock: the time the loop last passed in, never going back.
+struct Clock {
+    epoch: Instant,
+    now: Cell<Instant>,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        let now = Instant::now();
+        Self {
+            epoch: now,
+            now: Cell::new(now),
+        }
+    }
+}
+
 /// Lua-only registry of per-frame `tick` callbacks.
 ///
 /// Held by [`crate::LuaHandle`] (which calls [`Self::dispatch`]
@@ -178,6 +201,7 @@ pub struct TickRegistry {
     next_id: AtomicU64,
     total: RefCell<TickStat>,
     total_warner: RefCell<BudgetWarner>,
+    clock: Clock,
     last_dispatch: Cell<Option<Instant>>,
     /// Kept apart so the first map frame still gets `dt` 0.
     last_before_map: Cell<Option<Instant>>,
@@ -209,6 +233,23 @@ impl TickRegistry {
             warner: BudgetWarner::default(),
         });
         id
+    }
+
+    /// Move the core's clock to `now`; an earlier time is ignored.
+    pub fn set_now(&self, now: Instant) {
+        if now > self.clock.now.get() {
+            self.clock.now.set(now);
+        }
+    }
+
+    /// The core's clock in seconds, as `ttymap.now()` gives it. Its zero
+    /// is when the registry was made; only differences mean anything.
+    pub fn now_secs(&self) -> f64 {
+        self.clock
+            .now
+            .get()
+            .duration_since(self.clock.epoch)
+            .as_secs_f64()
     }
 
     /// What each plugin cost, charged by every kind of callback.
@@ -313,24 +354,25 @@ impl TickRegistry {
     }
 
     /// Fire every registered callback against a live `MapApi`, as
-    /// `fn(map, dt)` where `dt` is the seconds since the previous
-    /// dispatch (0 on the first). The loop runs at 20–60 Hz, so
+    /// `fn(map, dt)` where `dt` is the seconds the core's clock moved
+    /// since the previous dispatch (0 on the first). The loop runs at 20–60 Hz, so
     /// anything that moves over time scales by `dt`, not by calls.
     ///
     /// Errors are logged + swallowed per callback so a single broken
     /// plugin can't freeze the loop. Anchored text goes on last, over
     /// every callback's marks.
     pub fn dispatch(&self, map: &mut MapApi<'_>) {
-        self.dispatch_at(map, Instant::now(), false);
+        self.dispatch_at(map, false);
     }
 
     /// [`Self::dispatch`] to only the subscribers that asked to fire
     /// before the first map frame, over a `map` with no frame.
     pub fn dispatch_before_map(&self, map: &mut MapApi<'_>) {
-        self.dispatch_at(map, Instant::now(), true);
+        self.dispatch_at(map, true);
     }
 
-    fn dispatch_at(&self, map: &mut MapApi<'_>, now: Instant, before_map: bool) {
+    fn dispatch_at(&self, map: &mut MapApi<'_>, before_map: bool) {
+        let now = self.clock.now.get();
         let last = if before_map {
             &self.last_before_map
         } else {
@@ -513,10 +555,35 @@ mod tests {
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
         let t0 = Instant::now();
         for ms in [0, 50, 75, 1075] {
-            ticks.dispatch_at(&mut api, t0 + Duration::from_millis(ms), false);
+            ticks.set_now(t0 + Duration::from_millis(ms));
+            ticks.dispatch(&mut api);
         }
         let dts: Vec<f64> = lua.load("return dts").eval().unwrap();
         assert_eq!(dts, vec![0.0, 0.05, 0.025, 1.0]);
+    }
+
+    #[test]
+    fn dt_is_zero_while_the_clock_stands_still() {
+        let lua = mlua::Lua::new();
+        lua.load("dts = {}; function f(_map, dt) dts[#dts + 1] = dt end")
+            .exec()
+            .unwrap();
+        let f: mlua::Function = lua.globals().get("f").unwrap();
+        let ticks = TickRegistry::default();
+        ticks.subscribe(lua.clone(), lua.create_registry_value(f).unwrap());
+
+        let (mut buf, area, frame, theme) = fixture(20, 5);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let t0 = Instant::now() + Duration::from_secs(1);
+        ticks.set_now(t0);
+        ticks.dispatch(&mut api);
+        std::thread::sleep(Duration::from_millis(20));
+        ticks.dispatch(&mut api);
+        ticks.set_now(t0 - Duration::from_millis(10));
+        ticks.dispatch(&mut api);
+        let dts: Vec<f64> = lua.load("return dts").eval().unwrap();
+        assert_eq!(dts, vec![0.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -574,10 +641,12 @@ mod tests {
         let t0 = Instant::now();
         {
             let mut api = MapApi::without_frame(&mut buf, area, &theme, &mut sink, true);
-            ticks.dispatch_at(&mut api, t0, true);
+            ticks.set_now(t0);
+            ticks.dispatch_before_map(&mut api);
         }
         let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
-        ticks.dispatch_at(&mut api, t0 + Duration::from_millis(500), false);
+        ticks.set_now(t0 + Duration::from_millis(500));
+        ticks.dispatch(&mut api);
         let dts: Vec<f64> = lua.load("return dts").eval().unwrap();
         assert_eq!(dts, vec![0.0]);
     }

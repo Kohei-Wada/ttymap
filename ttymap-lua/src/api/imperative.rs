@@ -262,12 +262,10 @@ fn build_frame_table(
         })?,
     )?;
 
-    // `now()` reads a monotonic clock in seconds. Its zero is when
-    // the API was installed; only differences mean anything.
-    let epoch = std::time::Instant::now();
+    let ticks_for_now = Rc::clone(&ticks);
     frame_api.set(
         "now",
-        lua.create_function(move |_, _: ()| Ok(epoch.elapsed().as_secs_f64()))?,
+        lua.create_function(move |_, _: ()| Ok(ticks_for_now.now_secs()))?,
     )?;
 
     // `on_tick(fn)` is the only per-frame subscription (`on_event`
