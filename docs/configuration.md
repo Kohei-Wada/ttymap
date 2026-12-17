@@ -81,7 +81,7 @@ Top-level namespaces:
 | `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`, default 40), UI chrome visibility |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](#choosing-plugins) |
-| `require("plugin.info").setup(opts)` | the info window: `place = false` stops asking Nominatim for the place name at the map's center; `locate = true` asks ipapi.co where you are at start, for the "from here" line, which otherwise waits for *Jump to here* |
+| `require("plugin.info").setup(opts)` | the info window: `place = true` adds a line with the place name at the map's center, from Nominatim (off by default, as Nominatim discourages periodic requests from apps); `locate = true` asks ipapi.co where you are at start, for the "from here" line, which otherwise waits for *Jump to here* |
 | `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
 | `ttymap.keymap.del(name)` | unbind it |
 | `require "plugin.<name>"` | activate a user plugin |

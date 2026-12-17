@@ -5,11 +5,11 @@
 -- The home is looked up only with `setup{ locate = true }`; otherwise the
 -- line shows one that `here` or another plugin already looked up.
 --
--- The reverse-geocode lookup hits Nominatim's free `/reverse`
--- endpoint with a 5 s throttle (the upstream asks callers to stay
--- under 1 req/s; 5 s is comfortably under), and only when the centre
--- has moved since the last answer. Throttle is plugin-side because
--- the rest of the painted readout updates every frame.
+-- The place line is off unless `setup{ place = true }`: Nominatim's
+-- usage policy discourages periodic requests from apps. When on, it
+-- asks `/reverse` at most every 5 s, only when the centre moved since
+-- the last answer or failure, and after a failure waits 1 min, doubling
+-- up to 1 h.
 --
 -- Pan speed and bearing are derived from the haversine distance and
 -- initial bearing between the centre at the start of the current
@@ -28,15 +28,22 @@ local nominatim = require "ttymap.nominatim"
 local options = require "ttymap.options"
 
 local INTERVAL_SEC = 5
+local BACKOFF_MIN_SEC = 60
+local BACKOFF_MAX_SEC = 3600
+local CACHE_MAX = 100
 
-local DEFAULTS = { place = true, locate = false }
+local DEFAULTS = { place = false, locate = false }
 local opts = DEFAULTS
 
 local state = {
     place_name = nil,
     job = nil,
-    last_query = nil,        -- "lat,lon" of the in-flight or last answered fetch
+    last_query = nil,        -- "lat,lon" of the in-flight or last answered or failed fetch
     last_fetch_sec = 0,
+    retry_at = 0,
+    backoff = BACKOFF_MIN_SEC,
+    places = {},             -- "lat,lon" → place name
+    place_count = 0,
     -- Pan-speed / bearing bookkeeping. We anchor at one position per
     -- integer second; when the second rolls over, we recompute both
     -- off the same anchor pair (so the bearing reflects exactly the
@@ -144,8 +151,13 @@ local function refresh(lat, lon)
     if state.job then return end
     local query = string.format("%.4f,%.4f", lat, lon)
     if query == state.last_query then return end
+    if state.places[query] then
+        state.last_query = query
+        state.place_name = state.places[query]
+        return
+    end
     local now = os.time()
-    if (now - state.last_fetch_sec) < INTERVAL_SEC then return end
+    if now < state.retry_at or (now - state.last_fetch_sec) < INTERVAL_SEC then return end
     state.last_fetch_sec = now
     state.last_query = query
     state.job = ttymap.http.fetch(nominatim.reverse_url(lon, lat))
@@ -166,11 +178,20 @@ ttymap.on_tick(function(frame)
         if err then
             ttymap.log.warn("info: reverse geocode failed: " .. err)
             state.job = nil
-            state.last_query = nil
+            state.retry_at = os.time() + state.backoff
+            state.backoff = math.min(state.backoff * 2, BACKOFF_MAX_SEC)
         elseif body then
             local payload = ttymap.json.parse(body)
             state.place_name = format_place(payload)
             state.job = nil
+            state.backoff = BACKOFF_MIN_SEC
+            if state.place_name then
+                if state.place_count >= CACHE_MAX then
+                    state.places, state.place_count = {}, 0
+                end
+                state.places[state.last_query] = state.place_name
+                state.place_count = state.place_count + 1
+            end
         end
     end
 
