@@ -18,9 +18,26 @@ local M = {}
 
 local PHOTON_URL = "https://photon.komoot.io/api/"
 local LIMIT = 10
+-- Photon refuses any other language.
+local PHOTON_LANGUAGES = { de = true, en = true, fr = true }
 
-function M.photon_url(query)
-    return string.format("%s?q=%s&limit=%d", PHOTON_URL, ttymap.http.url_encode(query), LIMIT)
+--- The map's label language (`ttymap.opt.render.language`), or nil when
+--- it is unset or "local".
+function M.language()
+    local render = type(ttymap.opt) == "table" and ttymap.opt.render
+    local language = type(render) == "table" and render.language
+    if type(language) ~= "string" or language == "" or language == "local" then return nil end
+    return language
+end
+
+--- Photon's search for `query`, named in `language` when Photon has it.
+function M.photon_url(query, language)
+    local url = string.format("%s?q=%s&limit=%d", PHOTON_URL, ttymap.http.url_encode(query), LIMIT)
+    local base = language and language:match("^%a+")
+    if base and PHOTON_LANGUAGES[base:lower()] then
+        url = url .. "&lang=" .. base:lower()
+    end
+    return url
 end
 
 -- Photon's `extent` (west, north, east, south) as `{ west, south,
@@ -175,10 +192,12 @@ local function finish(found, view)
 end
 
 --- Start a search for `query`, ranked toward `view` (a camera table,
---- optional). The job's `try_take()` returns the candidates once both
---- answers it needs are in, or nil and an error; after that, nil.
+--- optional), named in the map's language. The job's `try_take()`
+--- returns the candidates once both answers it needs are in, or nil and
+--- an error; after that, nil.
 function M.start(query, view)
-    local job = ttymap.http.fetch(nominatim.url(query, view))
+    local language = M.language()
+    local job = ttymap.http.fetch(nominatim.url(query, view, language))
     local found, photon, done
     local function deliver(out)
         done = true
@@ -196,7 +215,7 @@ function M.start(query, view)
                 local fits
                 found, fits = nominatim.parse(payload, query)
                 if fits then return deliver(finish(found, view)) end
-                photon = ttymap.http.fetch(M.photon_url(query))
+                photon = ttymap.http.fetch(M.photon_url(query, language))
             end
             local body, err = photon:try_take()
             if err then return deliver(finish(found, view)) end
