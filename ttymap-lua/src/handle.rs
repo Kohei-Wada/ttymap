@@ -70,6 +70,12 @@ impl LuaHandle {
         std::mem::take(&mut *self.ops.borrow_mut())
     }
 
+    /// Move the core's clock, which `on_tick`'s `dt` and `ttymap.now()`
+    /// read, to `now`.
+    pub fn set_now(&self, now: std::time::Instant) {
+        self.ticks.set_now(now);
+    }
+
     /// Fire the per-frame `tick` hook against a live [`MapApi`].
     /// Called by `ui::draw` once per frame after composing the map.
     /// Kept marks draw first, under what plugins draw this frame.

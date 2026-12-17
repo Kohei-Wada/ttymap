@@ -25,11 +25,10 @@
 
 local M = {}
 
--- Wall-clock seconds. `os.time()` ticks even while the host idles,
--- which is what we need for "expire after N seconds even if the
--- user does nothing" — process CPU time (`os.clock`) does not.
+-- Whole seconds of the core clock, which runs while the user does
+-- nothing.
 local function now_s()
-    return os.time()
+    return math.floor(ttymap.now())
 end
 
 local dwidth = require("ttymap.fmt").width
@@ -44,7 +43,7 @@ local MAX_SHOWN = 3
 -- baked constants.
 --
 -- Options:
---   ttl_secs       (number, default 4)  — popup lifetime in wall
+--   ttl_secs       (number, default 4)  — popup lifetime in
 --                                          seconds (1 s resolution
 --                                          is fine).
 --   ring_cap       (number, default 32) — max in-flight entries;
