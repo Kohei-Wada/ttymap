@@ -5,7 +5,8 @@
 //! (ghostty through herdr: a pair about every 41 ms, up to 22 ms apart),
 //! so a release counts only once the same key has not come again within
 //! [`SETTLE`]. A terminal that sends real repeat events is trusted from
-//! its first one: its releases count at once.
+//! its first one: its releases count at once. A repeat under a name no
+//! key down has (`.` with Shift after `>`) is of the key pressed last.
 
 use std::time::{Duration, Instant};
 
@@ -47,10 +48,25 @@ fn maybe_shifted(code: KeyCode) -> bool {
 
 #[derive(Default)]
 pub struct KeyRelease {
-    /// Keys down, each with when its release came if one is waiting.
-    down: Vec<(KeyCode, Option<Instant>)>,
+    down: Vec<Down>,
+    /// The key pressed last, the one a terminal repeats.
+    last: Option<KeyCode>,
     seen_release: bool,
     trusted: bool,
+}
+
+/// A key down, with the other names its repeats came under, and when its
+/// release came if one is waiting.
+struct Down {
+    key: KeyCode,
+    also: Vec<KeyCode>,
+    waiting: Option<Instant>,
+}
+
+impl Down {
+    fn is(&self, id: KeyCode) -> bool {
+        self.key == id || self.also.contains(&id)
+    }
 }
 
 impl KeyRelease {
@@ -63,9 +79,24 @@ impl KeyRelease {
             return;
         }
         let id = key_id(code);
-        match self.down.iter_mut().find(|(k, _)| *k == id) {
-            Some((_, waiting)) => *waiting = None,
-            None => self.down.push((id, None)),
+        let last = self.last;
+        if let Some(d) = self.down.iter_mut().find(|d| d.is(id)) {
+            d.waiting = None;
+            self.last = Some(d.key);
+        } else if let Some(d) = self
+            .down
+            .iter_mut()
+            .find(|d| kind == KeyKind::Repeat && Some(d.key) == last)
+        {
+            d.also.push(id);
+            d.waiting = None;
+        } else {
+            self.down.push(Down {
+                key: id,
+                also: Vec::new(),
+                waiting: None,
+            });
+            self.last = Some(id);
         }
     }
 
@@ -75,13 +106,13 @@ impl KeyRelease {
     pub fn release(&mut self, code: KeyCode, now: Instant) {
         self.seen_release = true;
         let id = key_id(code);
-        if let Some((_, waiting)) = self.down.iter_mut().find(|(k, _)| *k == id) {
-            waiting.get_or_insert(now);
+        if let Some(d) = self.down.iter_mut().find(|d| d.is(id)) {
+            d.waiting.get_or_insert(now);
             return;
         }
-        for (k, waiting) in &mut self.down {
-            if maybe_shifted(*k) {
-                waiting.get_or_insert(now);
+        for d in &mut self.down {
+            if maybe_shifted(d.key) {
+                d.waiting.get_or_insert(now);
             }
         }
     }
@@ -100,17 +131,19 @@ impl KeyRelease {
         let settle = self.settle();
         self.down
             .iter()
-            .filter_map(|(_, w)| w.map(|t| t + settle))
+            .filter_map(|d| d.waiting.map(|t| t + settle))
             .min()
     }
 
-    /// Keys let go by `now`, as [`key_id`]s, no longer down.
+    /// Keys let go by `now`, as [`key_id`]s under each name they came
+    /// as, no longer down.
     pub fn take_released(&mut self, now: Instant) -> Vec<KeyCode> {
         let settle = self.settle();
         let mut out = Vec::new();
-        self.down.retain(|(k, w)| match w {
-            Some(t) if *t + settle <= now => {
-                out.push(*k);
+        self.down.retain(|d| match d.waiting {
+            Some(t) if t + settle <= now => {
+                out.push(d.key);
+                out.extend(&d.also);
                 false
             }
             _ => true,
@@ -232,5 +265,27 @@ mod tests {
         r.release(ch('j'), t);
         assert!(r.seen_release());
         assert_eq!(r.deadline(), None);
+    }
+
+    #[test]
+    fn a_repeat_under_another_name_is_let_go_with_the_key_it_repeats() {
+        let t = Instant::now();
+        let mut r = KeyRelease::default();
+        r.press(ch('>'), PRESS);
+        r.press(ch('.'), KeyKind::Repeat);
+        r.release(ch('.'), t);
+        assert_eq!(r.take_released(t), vec![ch('>'), ch('.')]);
+        assert_eq!(r.deadline(), None);
+    }
+
+    #[test]
+    fn every_name_a_key_repeated_under_is_let_go() {
+        let t = Instant::now();
+        let mut r = KeyRelease::default();
+        r.press(ch('>'), PRESS);
+        r.press(ch('.'), KeyKind::Repeat);
+        r.press(ch(','), KeyKind::Repeat);
+        r.release(ch(','), t);
+        assert_eq!(r.take_released(t), vec![ch('>'), ch('.'), ch(',')]);
     }
 }

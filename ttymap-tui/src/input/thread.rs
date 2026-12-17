@@ -19,6 +19,8 @@
 //! same idle wake cadence as the previous main-loop polling, just
 //! relocated.
 
+use std::fs::File;
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -49,11 +51,17 @@ impl InputHandle {
     /// each terminal event arrives wrapped as [`AppEvent::Input`].
     /// `poll_timeout` is the upper bound on shutdown latency — the
     /// loop calls [`event::poll`] with this interval, so a flagged
-    /// quit is observed within one timeout.
-    pub fn spawn(event_tx: mpsc::Sender<AppEvent>, poll_timeout: Duration) -> Self {
+    /// quit is observed within one timeout. `key_log` gets a line for
+    /// every terminal event and every input made of it.
+    pub fn spawn(
+        event_tx: mpsc::Sender<AppEvent>,
+        poll_timeout: Duration,
+        key_log: Option<File>,
+    ) -> Self {
         let should_quit = Arc::new(AtomicBool::new(false));
         let should_quit_clone = should_quit.clone();
-        let thread = thread::spawn(move || run_loop(event_tx, poll_timeout, should_quit_clone));
+        let thread =
+            thread::spawn(move || run_loop(event_tx, poll_timeout, should_quit_clone, key_log));
         Self {
             should_quit,
             thread: Some(thread),
@@ -81,7 +89,15 @@ fn run_loop(
     event_tx: mpsc::Sender<AppEvent>,
     poll_timeout: Duration,
     should_quit: Arc<AtomicBool>,
+    mut key_log: Option<File>,
 ) {
+    let start = Instant::now();
+    let mut log = |at: Instant, what: &dyn std::fmt::Debug| {
+        if let Some(f) = &mut key_log {
+            let ms = at.duration_since(start).as_secs_f64() * 1e3;
+            let _ = writeln!(f, "{ms:10.1} {what:?}");
+        }
+    };
     let mut translator = Translator::default();
     let send = |inputs: Vec<_>| {
         inputs
@@ -96,7 +112,11 @@ fn run_loop(
         match event::poll(wait) {
             Ok(true) => match event::read() {
                 Ok(ev) => {
-                    if !send(translator.event(ev, Instant::now())) {
+                    let now = Instant::now();
+                    log(now, &ev);
+                    let inputs = translator.event(ev, now);
+                    log(now, &inputs);
+                    if !send(inputs) {
                         // Receiver dropped — App is tearing down.
                         return;
                     }
@@ -115,7 +135,12 @@ fn run_loop(
                 thread::sleep(poll_timeout);
             }
         }
-        if !send(translator.settle(Instant::now())) {
+        let now = Instant::now();
+        let released = translator.settle(now);
+        if !released.is_empty() {
+            log(now, &released);
+        }
+        if !send(released) {
             return;
         }
     }
