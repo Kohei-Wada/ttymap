@@ -137,3 +137,26 @@ fn each_name_keeps_its_map_color_and_kind_and_the_kind_is_not_searched() {
         eq(rows(), "no match in view; s searches the world")
         "##);
 }
+
+#[test]
+fn a_house_number_names_the_street_it_is_likely_on_and_matches_it() {
+    run(r#"
+        labels = {
+            { text = "1600", lon = -77.0366, lat = 38.8977, col = 10, row = 5, kind = "address", street = "Pennsylvania Avenue Northwest" },
+            { text = "1600", lon = -77.0390, lat = 38.9000, col = 20, row = 2, kind = "address", street = "H Street Northwest" },
+            { text = "16", lon = -77.0370, lat = 38.8980, col = 30, row = 4, kind = "address" },
+        }
+        map.camera = function() return { lon = -77.0366, lat = 38.8977, zoom = 17 } end
+        open()
+        tick()
+        type_("1600")
+        eq(rows(), "1600 · near Pennsylvania Avenue Northwest|1600 · near H Street Northwest")
+        type_("1600 penn")
+        eq(rows(), "1600 · near Pennsylvania Avenue Northwest")
+        spec.select(1)
+        tick()
+        eq(table.concat(marks[1], " ", 1, 4), "10 5 1600 highlight")
+        type_("h street")
+        eq(rows(), "1600 · near H Street Northwest")
+        "#);
+}

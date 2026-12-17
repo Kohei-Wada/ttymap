@@ -15,6 +15,7 @@ pub mod places;
 mod polygon;
 mod project;
 pub mod renderer;
+mod street;
 pub mod thread;
 pub mod view;
 pub mod view3d;

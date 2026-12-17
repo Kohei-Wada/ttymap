@@ -11,7 +11,7 @@ local geo = require("ttymap.geo")
 local WORLD_ID = "search"
 
 local state = {
-    labels = {},     -- the frame's names: { text, lon, lat, col, row, kind, color }
+    labels = {},     -- the frame's names: { text, lon, lat, col, row, kind, color, street }
     center = nil,    -- the frame's camera, for the hints
     query = "",
     found = {},      -- the names that match, best first
@@ -21,6 +21,12 @@ local tick = nil
 
 local function fold(s)
     return (s:gsub("[A-Z]", function(c) return string.char(c:byte() + 32) end))
+end
+
+-- A house number with the street it is likely on (#758): "1600 · near Pennsylvania Avenue".
+local function title(l)
+    if l.street then return l.text .. " · near " .. l.street end
+    return l.text
 end
 
 local function world_key()
@@ -47,6 +53,7 @@ local function match()
     for _, l in ipairs(state.labels) do
         local name = fold(l.text)
         local at = name:find(q, 1, true)
+            or l.street and fold(l.text .. " " .. l.street):find(q, 1, true)
         local dx, dy = l.lon - state.center.lon, l.lat - state.center.lat
         if at then
             table.insert(found, { l = l, first = at == 1, d = dx * dx + dy * dy })
@@ -96,7 +103,7 @@ local function open()
         items = function()
             local out = {}
             for i, l in ipairs(state.found) do
-                out[i] = { label = l.text, hint = hint(l), color = l.color, kind = l.kind }
+                out[i] = { label = title(l), hint = hint(l), color = l.color, kind = l.kind }
             end
             if #out == 0 and state.query ~= "" then
                 local key = world_key()

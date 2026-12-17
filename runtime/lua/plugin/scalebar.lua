@@ -1,6 +1,6 @@
 -- scalebar — bottom-right always-on chrome showing a distance scale
 -- on the map's last row. In 3D it is the scale of the ground at the
--- camera's pivot, the screen's center.
+-- camera's pivot, the screen's center; none where an eye sees sky there.
 --
 -- Picks a nice round distance whose width is closest to ~1/5 of the
 -- screen, then renders a Unicode bar of that many cells with a metric
@@ -43,6 +43,7 @@ ttymap.on_tick(function(frame)
     if width == 0 then return end
 
     local mpc = frame:meters_per_cell()
+    if not mpc then return end
     local target_cells = math.max(width / 5, 4)
     local target_meters = target_cells * mpc
     local distance = pick_distance(target_meters)

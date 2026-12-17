@@ -22,7 +22,7 @@ non-window plugins happens here.**
 | `elevation`, `eye` | [the ground and the eye](#the-ground-and-the-eye) |
 | `roof`, `wall` | [buildings](#buildings) |
 | `place` | [the place's name](#the-places-name) |
-| `meters_per_cell` | the metres of ground one cell spans at the frame's center |
+| `meters_per_cell` | the metres of ground one cell spans at the frame's center, nil where a camera put at its eye sees sky there |
 | `inset`, `draw_inset` | [a small flat map](#a-small-flat-map) |
 | `credits` | credit for data the frame draws besides the map tiles, today the 3D terrain's elevation, or nil; the bundled `attribution` plugin appends it |
 | `anchored_width(anchor, rows_in)` | the width of the widest text drawn so far this frame on that row in from that corner, so other text there can yield to it |
@@ -48,7 +48,10 @@ end
 `frame:meters_per_cell()` is the metres of ground one cell spans
 across the screen at the frame's center, for this frame: on the flat map
 the scale everywhere at that latitude, in 3D the scale at the camera's
-pivot (the ground farther away is smaller, nearer larger). The bundled
+pivot (the ground farther away is smaller, nearer larger).
+
+For a camera put with `eye = true` it is the scale of the ground at the
+screen's center, and nil where the center shows sky. The bundled
 `scalebar` draws its bar from it in both modes; the policy of what to
 show stays in Lua.
 
@@ -146,7 +149,7 @@ screen (how: [3D renderer](3d-renderer.md#screen-and-ground)).
 The names the map wrote into the frame, flat or 3D:
 
 ```lua
-for _, l in ipairs(frame:labels()) do  -- { text, lon, lat, col, row, kind, color }
+for _, l in ipairs(frame:labels()) do  -- { text, lon, lat, col, row, kind, color, street }
     -- l.text in ttymap.opt.render.language, l.lon / l.lat the place it names,
     -- l.col / l.row the map cell its first character is in
 end
@@ -161,6 +164,12 @@ as a space (`"fast food"`, `"park"`), `"road"`, `"railway"` or
 `"address"`. `color` is the color it is drawn in, your
 [`ttymap.opt.colors`](configuration.md#colors) included: an xterm-256
 index, or `"#rrggbb"` for a 24-bit one. A palette row takes both.
+
+`street`, on a flat map's `"address"` only, is the nearest named road
+in the same tile, within about 1/32 of the tile: a guess at the street
+the house number is on, as the tiles carry only the number. It is nil
+when no named road is that near, and in Japan, where an address names
+its town and block rather than a street.
 
 In the order the engine placed them. Names it left out because they
 would overlap another are not in the list; names a window covers are.

@@ -150,6 +150,7 @@ function Model:remove() end
 ---@field row integer
 ---@field kind string What it names, in a word: "city", "station", "lake", …
 ---@field color integer|string The color it is drawn in: an xterm-256 index, or "#rrggbb".
+---@field street? string For a house number on a flat map, the nearest named road in its tile: a guess at its street.
 
 --- The frame on screen, handed to `ttymap.on_tick` callbacks.
 ---@class ttymap.Frame
@@ -210,7 +211,8 @@ function Frame:inset(spec) end
 ---@param row integer
 ---@return boolean
 function Frame:draw_inset(col, row) end
----@return number
+--- Nil where a camera put with `eye = true` has sky at the screen's center.
+---@return number?
 function Frame:meters_per_cell() end
 ---@return boolean
 function Frame:show_ui() end

@@ -200,6 +200,7 @@ pub(super) fn place(
             ll: geo::normalize(geo::tile2ll(x.rem_euclid(grid), y, at.z)),
             kind: l.label.kind.clone(),
             color: l.label.color,
+            street: None,
         });
     }
     placed

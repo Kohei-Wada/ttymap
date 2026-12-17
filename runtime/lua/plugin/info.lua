@@ -147,8 +147,17 @@ ttymap.on_tick(function(frame)
     end
     frame:text_anchored("top-right", 1, cursor_line, "body")
 
-    frame:text_anchored("top-right", 2,
-        string.format(" zoom: %.1f ", zoom), "body")
+    -- An eye put off the ground draws no zoom of its own: show the flat
+    -- map's zoom of the scale it sees at the center, none over the sky.
+    local eye = frame:eye()
+    if eye and eye.min_look_down < 0 then
+        local mpc = frame:meters_per_cell()
+        zoom = mpc and math.log(math.pi * geo.EARTH_RADIUS_M * math.cos(math.rad(lat)) / (64 * mpc), 2)
+    end
+    if zoom then
+        frame:text_anchored("top-right", 2,
+            string.format(" zoom: %.1f ", zoom), "body")
+    end
 
     local speed_line
     if state.bearing then
