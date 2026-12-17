@@ -843,14 +843,12 @@ impl View3dRenderer {
         // The ground past the near tiles drops with the earth's curve.
         let curve = cam.bend();
         let mut far = Vec::new();
-        let mut far_cells = Vec::new();
         if let Some(source) = terrain.as_mut() {
             let mut asked = Vec::new();
             for (key, place, _) in &tiles {
                 if let Some(g) = self.grid(key, source) {
                     let cells = terrain::cells(cam, *place, &g, pivot, curve);
                     relief.add_far(key, &g, cells);
-                    far_cells.push((key.clone(), cells));
                     let on = cover::cover_key(key);
                     if !asked.contains(&on) && asked.len() < FAR_COVERS {
                         asked.push(on.clone());
@@ -913,9 +911,8 @@ impl View3dRenderer {
                 let Some(g) = self.grid(&key, source) else {
                     continue;
                 };
-                let Some(&(_, cells)) = far_cells.iter().find(|(k, _)| *k == key) else {
-                    continue;
-                };
+                // Meshed as the far tile it also is.
+                let cells = terrain::cells(cam, place, &g, pivot, curve);
                 // Its ground and what stands on it, as the grid has it now,
                 // so tiles only the relief allowed for may be in sight cost nothing.
                 let drop = CORNERS
