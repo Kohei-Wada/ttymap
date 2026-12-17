@@ -25,13 +25,24 @@ h1{margin:0;color:var(--land)}h1 svg{display:block;width:min(560px,100%);height:
 .go:hover{background:#b2f7b8}
 /* The header's content and the film sit in main's column: --gut is its side padding, the background spans the width. */
 .view{margin:0;position:relative;padding:0 var(--gut);background:linear-gradient(var(--evening),var(--ground))}
+.view .pause{right:calc(var(--gut) + 12px)}
 .view img,.view video{display:block;width:100%;height:auto;max-height:70vh;object-fit:cover;object-position:50% 0;border-radius:4px}
-#pause{position:absolute;right:calc(var(--gut) + 12px);top:12px;background:#060d20cc;color:var(--ink);border:0;border-radius:6px;padding:6px 14px;font:inherit;font-size:15px;cursor:pointer}
+.pause{position:absolute;right:12px;top:12px;background:#060d20cc;color:var(--ink);border:0;border-radius:6px;padding:6px 14px;font:inherit;font-size:15px;cursor:pointer}
 main{max-width:1240px;margin:0 auto;padding:0 clamp(20px,5vw,72px)}
 .note{font-size:clamp(20px,2.2vw,27px);font-weight:300;line-height:1.45;max-width:31em;margin:72px 0 104px}
 .close{margin:72px 0 104px}.close img{display:block;width:100%;max-width:640px;height:auto;image-rendering:pixelated}.close .note{margin:24px 0 0}
 section{display:grid;grid-template-columns:minmax(260px,4fr) 8fr;gap:clamp(28px,5vw,72px);align-items:center;margin:0 0 112px}
 section>*{min-width:0}
+.part{display:block;margin:0 0 128px}main>.part:first-child{margin-top:72px}
+.intro{max-width:40em;margin:0 0 32px}.intro p{color:var(--soft);margin:0 0 16px}
+.tag{margin:0 0 6px;color:var(--land);font-size:15px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.part h2{font-size:clamp(32px,3.4vw,42px)}
+.film{position:relative;margin:0}.film img,.film video{display:block;width:100%;height:auto;border-radius:4px}
+.wide{display:block;width:100%;height:auto;border-radius:4px}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:clamp(28px,4vw,56px);margin:56px 0 112px}
+.cards img{display:block;width:100%;height:auto;border-radius:4px;margin:0 0 20px;aspect-ratio:16/9;object-fit:cover}
+h3{font-size:22px;font-weight:600;margin:0 0 10px}h3 kbd{color:var(--land);margin-right:.35em}
+.cards p{margin:0 0 12px;color:var(--soft)}
 h2{font-size:30px;font-weight:600;line-height:1.25;margin:0 0 14px}
 section p{margin:0 0 16px;color:var(--soft)}
 section img{width:100%;height:auto;display:block;border-radius:4px}
@@ -42,4 +53,4 @@ pre{margin:0;background:#0a1228;color:#c5c8c6;border-radius:6px;padding:24px 28p
 footer{border-top:1px solid #262c3a;padding:48px clamp(20px,5vw,72px) 64px;display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center;color:var(--soft);font-size:15px}
 footer p{margin:0;flex:1 1 300px}footer img{border-radius:14px}footer div{display:flex;flex-wrap:wrap;gap:12px 22px}
 @media (max-width:1000px){.planet{position:static;display:block;width:150px;margin:0 0 28px -8px}.title{padding-top:0}.lead{max-width:26em}}
-@media (max-width:800px){section{grid-template-columns:1fr;margin-bottom:80px}nav{gap:8px 16px;font-size:15px}.view img,.view video{height:70vh}.close{margin:48px 0 72px}.tabs{gap:4px 14px}.tabs a{font-size:15px}}
+@media (max-width:800px){section{grid-template-columns:1fr;margin-bottom:80px}.part{margin-bottom:96px}.cards{grid-template-columns:1fr;margin:40px 0 80px}nav{gap:8px 16px;font-size:15px}.view img,.view video{height:70vh}.close{margin:48px 0 72px}.tabs{gap:4px 14px}.tabs a{font-size:15px}}
