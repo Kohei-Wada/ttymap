@@ -704,10 +704,12 @@ and with Alt), besides `code`, `char`, `ctrl`, `shift` and `alt`.
 `"Insert"`, `"F1"` to `"F12"`, or `"Other"` for any other key:
 
 ```lua
-handle_key = function(key)
-    if key.name == "C-n" or key.name == "Down" then select(1) end
-    if key.name == "q" or key.name == "Esc" then return { close = true } end
-end,
+local spec = {
+    handle_key = function(key)
+        if key.name == "C-n" or key.name == "Down" then select(1) end
+        if key.name == "q" or key.name == "Esc" then return { close = true } end
+    end,
+}
 ```
 
 It returns nothing to keep the key, `{ close = true }` to close the
@@ -832,12 +834,16 @@ the plugin reads it via `require`, and `init.lua` mutates it via
 ```lua
 -- runtime/lua/ttymap/here.lua  (config holder)
 return { endpoint = "https://ipapi.co/json/" }
+```
 
+```lua
 -- runtime/lua/ttymap/location.lua  (read by the `here` plugin, info, …)
 local here = require "ttymap.here"
 -- … on every lookup:
 _job = ttymap.http.fetch(here.endpoint)
+```
 
+```lua
 -- ~/.config/ttymap/init.lua  (user override)
 require("ttymap.here").endpoint = "https://my-geoip.example.com/json"
 ```

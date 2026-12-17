@@ -36,7 +36,7 @@ SYS_DATA_DIR  := $(DESTDIR)$(PREFIX)/share/ttymap
 
 .PHONY: help install install-bin install-runtime \
         install-system install-system-bin install-system-runtime \
-        uninstall clean
+        uninstall clean docs docs-lint
 
 # `make` with no target lists what's available. Mirrors the "first
 # target is the default" make convention while making the default
@@ -50,6 +50,8 @@ help:
 	@echo '  install-runtime  place runtime only (lua/ + init.lua under ~/.local/share/ttymap/)'
 	@echo '  uninstall        remove binary and runtime'
 	@echo '  clean            cargo clean'
+	@echo '  docs             every docs check: lint, Lua examples, site build, links (in `nix develop`)'
+	@echo '  docs-lint        spelling, Markdown form, page and paragraph length (in `nix develop`)'
 	@echo '  help             show this message'
 	@echo ''
 	@echo 'Packaging (not for interactive use):'
@@ -110,3 +112,17 @@ uninstall:
 
 clean:
 	cargo clean
+
+DOCS := docs README.md CONTRIBUTING.md CLAUDE.md
+
+docs-lint:
+	typos
+	rumdl check $(DOCS) .github
+	vale $(DOCS)
+
+docs: docs-lint
+	python3 site/check.py
+	cargo test -q -p ttymap-lua --lib docs_tests
+	site/build.sh
+	lychee --offline --include-fragments --no-progress \
+		--exclude-path target/site/docs/404.html 'target/site/**/*.html' 'docs/*.md' README.md

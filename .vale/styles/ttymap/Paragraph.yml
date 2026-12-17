@@ -1,0 +1,6 @@
+extends: occurrence
+message: "Paragraph over 80 words: cut it or split it."
+scope: paragraph
+level: error
+max: 80
+token: '[^\s]+'

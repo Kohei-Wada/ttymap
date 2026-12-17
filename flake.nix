@@ -50,6 +50,19 @@
         };
       });
 
+      # The docs checks (`make docs`), at the versions flake.lock pins.
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          packages = with pkgs; [
+            typos
+            rumdl
+            vale
+            mdbook
+            lychee
+          ];
+        };
+      });
+
       apps = forAllSystems (pkgs: {
         default = {
           type = "app";

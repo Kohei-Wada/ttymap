@@ -50,6 +50,14 @@ Docs are part of done. When you change a key, flag, option or module,
 grep `README.md`, `CLAUDE.md` and `docs/` for it in the same PR. Each
 fact lives in one file; other files link to it.
 
+## Docs
+
+- A user page says what a thing does, how to use it, its options and the one gotcha; a reference page lists every name, each entry short; an internals page says only what the code can't.
+- Describe what the code does, not how it came to be: no history, measurements or tried-and-dropped ideas (git and the pull requests keep them). Reread as someone who saw neither.
+- Say a thing once and link to it; don't repeat the reference in a guide.
+- Each page has a word limit in `.vale.ini`. Over it, cut or split the page; never raise the limit.
+- `nix develop -c make docs` runs every docs check.
+
 ## License
 
 By contributing, you agree your contributions will be dual-licensed

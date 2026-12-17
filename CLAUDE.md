@@ -36,6 +36,11 @@ All flags and `ctl` commands: [docs/usage.md](docs/usage.md).
 Each fact has one home among these. Change it there and link to it;
 do not copy it into another file.
 
+## Writing docs
+
+Follow [CONTRIBUTING.md](CONTRIBUTING.md#docs): no history or measurements in the docs,
+and a page over its word limit is cut or split, never given a higher limit.
+
 ## Rules the code does not show
 
 - `ttymap-engine` does not depend on ratatui, crossterm or mlua. Which
