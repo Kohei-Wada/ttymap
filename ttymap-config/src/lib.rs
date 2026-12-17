@@ -3,10 +3,10 @@
 //! and `ttymap.keymap.set`).
 //!
 //! Split with the engine: [`ttymap_engine::Config`] owns the
-//! map/render/cache subset the rendering engine actually consumes;
-//! this struct wraps it with binary-only knobs (runtime,
-//! keybinding overrides). Engine-side fields are reached via
-//! `config.engine.<sub>.<field>`.
+//! render/cache/tile subset the rendering engine actually consumes;
+//! this struct wraps it with the camera's settings ([`MapConfig`]) and
+//! binary-only knobs (runtime, keybinding overrides). Engine-side
+//! fields are reached via `config.engine.<sub>.<field>`.
 //!
 //! The actual loader lives in
 //! [`crate::lua::build_subsystem`] (and the snap-only
@@ -20,7 +20,7 @@ pub mod dirs;
 use std::collections::HashMap;
 
 pub use dirs::AppDirs;
-pub use ttymap_engine::config::{CacheConfig, MapConfig, RenderConfig};
+pub use ttymap_engine::config::{CacheConfig, RenderConfig};
 
 /// Raw keybinding overrides built up from `ttymap.keymap.set(...)` /
 /// `ttymap.keymap.del(...)` calls in `init.lua`. Keys are
@@ -37,10 +37,11 @@ pub use ttymap_engine::config::{CacheConfig, MapConfig, RenderConfig};
 /// doesn't have to depend on this crate.
 pub type KeybindingOverrides = HashMap<String, Vec<String>>;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Config {
     /// Engine-side settings consumed by the map / render pipeline.
     pub engine: ttymap_engine::Config,
+    pub map: MapConfig,
     pub runtime: RuntimeConfig,
     /// Resolved XDG directories for the `ttymap` brand. `None` only
     /// in pathological environments where `directories::ProjectDirs`
@@ -53,21 +54,27 @@ pub struct Config {
     pub dirs: Option<AppDirs>,
 }
 
-impl Default for Config {
+/// The camera's settings. The parent owns the camera (`MapState`), so
+/// none of this goes to the engine.
+#[derive(Clone, Debug)]
+pub struct MapConfig {
+    /// Start latitude and longitude: `--lat/--lon`, `--here` or
+    /// `ttymap.opt.map.{lat,lon}`, else Berlin.
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub zoom: Option<f64>,
+    pub max_zoom: f64,
+    pub zoom_step: f64,
+}
+
+impl Default for MapConfig {
     fn default() -> Self {
-        // Initial viewport is binary policy, not engine concern —
-        // `ttymap_engine::MapConfig::default()` ships `lat/lon: None`.
-        // We seed Berlin here so both `ttymap-app` and `ttymap-cli`
-        // (snap) inherit it via `Config::default()` without having
-        // to repeat the constant. Users override via `--lat/--lon`,
-        // `--here`, or `ttymap.opt.{lat,lon}` in init.lua.
-        let mut engine = ttymap_engine::Config::default();
-        engine.map.lat = Some(52.51298);
-        engine.map.lon = Some(13.42012);
         Self {
-            engine,
-            runtime: RuntimeConfig::default(),
-            dirs: None,
+            lat: Some(52.51298),
+            lon: Some(13.42012),
+            zoom: None,
+            max_zoom: 18.0,
+            zoom_step: 0.2,
         }
     }
 }
@@ -113,7 +120,7 @@ mod tests {
     #[test]
     fn default_config_matches_expected_seeds() {
         let cfg = Config::default();
-        assert_eq!(cfg.engine.map.max_zoom, 18.0);
+        assert_eq!(cfg.map.max_zoom, 18.0);
         assert_eq!(cfg.engine.render.style, "dark");
         assert_eq!(cfg.engine.cache.memory_tiles, 512);
         assert_eq!(cfg.runtime.poll_timeout_ms, 50);
@@ -123,14 +130,9 @@ mod tests {
     }
 
     #[test]
-    fn default_seeds_berlin_viewport_at_config_layer() {
-        // Engine itself has no viewport opinion; the Berlin seed
-        // lives in this crate's `Config::default` so both
-        // `ttymap-app` and `ttymap-cli` (snap) inherit it.
+    fn default_seeds_berlin_viewport() {
         let cfg = Config::default();
-        assert_eq!(cfg.engine.map.lat, Some(52.51298));
-        assert_eq!(cfg.engine.map.lon, Some(13.42012));
-        assert_eq!(ttymap_engine::Config::default().map.lat, None);
-        assert_eq!(ttymap_engine::Config::default().map.lon, None);
+        assert_eq!(cfg.map.lat, Some(52.51298));
+        assert_eq!(cfg.map.lon, Some(13.42012));
     }
 }
