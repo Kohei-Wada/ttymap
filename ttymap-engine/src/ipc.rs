@@ -564,6 +564,7 @@ mod tests {
     #[test]
     fn command_draw_round_trips() {
         let overlays = Overlays {
+            inset: None,
             lines: vec![UserPolyline {
                 coords: vec![
                     LonLat { lon: 0.0, lat: 0.0 },

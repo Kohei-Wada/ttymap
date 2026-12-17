@@ -635,6 +635,7 @@ impl View3dRenderer {
             places: Vec::new(),
             missing: 0,
             render_ms: 0.0,
+            inset: None,
         }
     }
 

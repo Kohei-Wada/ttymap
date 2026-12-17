@@ -23,6 +23,7 @@ non-window plugins happens here.**
 | `roof`, `wall` | [buildings](#buildings) |
 | `place` | [the place's name](#the-places-name) |
 | `meters_per_cell` | the metres of ground one cell spans at the frame's center |
+| `inset`, `draw_inset` | [a small flat map](#a-small-flat-map) |
 | `credits` | credit for data the frame draws besides the map tiles, today the 3D terrain's elevation, or nil; the bundled `attribution` plugin appends it |
 | `anchored_width(anchor, rows_in)` | the width of the widest text drawn so far this frame on that row in from that corner, so other text there can yield to it |
 | `anchored_rows(anchor)` | the rows in from that corner down to the farthest text there so far; windows on the right start below the `top-right` rows |
@@ -230,3 +231,19 @@ is clearly nearer, and a new answer is given once it has held for
 0.6 s. Each line of code that calls `place` keeps this memory for each
 point it follows: a point within 2 km of the one it asked about last.
 A call costs about 10 to 60 µs.
+
+## A small flat map
+
+```lua
+frame:inset({ lon = lon, lat = lat, zoom = 9, heading = 30, cols = 31, rows = 13 })
+frame:draw_inset(1, 2)  -- true once a frame brings it
+```
+
+`inset` asks for a flat map `cols` by `rows` cells of the coast, rivers
+and large roads, without names and with its water shaded. It is centred
+on `lon, lat`, its top facing `heading` (0, north, by default). The
+engine draws it with the next frame, so ask every tick; a frame has one.
+
+`draw_inset(col, row)` paints the frame's inset with its top-left at
+that map cell, cut at the map's edge, and returns false when the frame
+has none. The flight's [minimap](flight.md#minimap) is one.

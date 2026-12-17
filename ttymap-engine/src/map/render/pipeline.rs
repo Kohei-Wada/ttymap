@@ -26,6 +26,10 @@ const TALLS: usize = 256;
 /// Tiles whose names are kept: each frame names the 3×3 around the
 /// center at every second zoom down from its own.
 const PLACES: usize = 256;
+/// What an inset draws: the coast, the rivers and, at an inset's zoom,
+/// only the large roads; no railways.
+const INSET_LAYERS: &[&str] = &["water", "waterway", "transportation"];
+const INSET_WITHOUT: &[&str] = &["rail", "transit"];
 
 pub struct RenderPipeline {
     tile_cache: TileCache,
@@ -43,6 +47,8 @@ pub struct RenderPipeline {
     /// The names of recent tiles, and the tile generation they are from.
     places: lru::LruCache<TileKey, Arc<Places>>,
     places_from: u64,
+    /// Draws the inset; made at the first one.
+    inset: Option<Renderer>,
 }
 
 /// The tiles a frame was drawn without because they had not loaded.
@@ -101,6 +107,7 @@ impl RenderPipeline {
             gaps: Gaps::default(),
             places: lru::LruCache::new(std::num::NonZeroUsize::new(PLACES).expect("nonzero")),
             places_from: 0,
+            inset: None,
         }
     }
 
@@ -129,6 +136,10 @@ impl RenderPipeline {
         let started = std::time::Instant::now();
         let mut frame = self.draw(vp, overlays, time)?;
         frame.places = self.places_around(vp);
+        frame.inset = overlays
+            .inset
+            .and_then(|inset| self.draw_inset(&inset))
+            .map(Box::new);
         frame.render_ms = started.elapsed().as_secs_f32() * 1000.0;
         Some(frame)
     }
@@ -250,6 +261,58 @@ impl RenderPipeline {
                 f.missing = self.gaps.count();
                 f
             })
+    }
+
+    /// A small flat map of [`INSET_LAYERS`], without names, its water
+    /// as shade. Asks for its tiles, and draws without those not in yet.
+    fn draw_inset(&mut self, inset: &crate::map::render::overlay::Inset) -> Option<MapFrame> {
+        let (w, h) = (usize::from(inset.cols) * 2, usize::from(inset.rows) * 4);
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let mut renderer = self.inset.take().unwrap_or_else(|| {
+            let mut r = Renderer::new(
+                self.renderer.styler_arc(),
+                self.renderer.language().to_string(),
+                w,
+                h,
+            );
+            r.set_labels_visible(false);
+            r.set_only_layers(INSET_LAYERS, INSET_WITHOUT);
+            r.set_shade_fills(true);
+            r
+        });
+        if (renderer.width(), renderer.height()) != (w, h) {
+            renderer.set_size(w, h);
+        }
+        renderer.set_styler(self.renderer.styler_arc());
+        let turn = ScreenTurn::new(inset.heading, w as f64, h as f64);
+        let visible = visible_tiles(
+            inset.center.lon,
+            inset.center.lat,
+            inset.zoom,
+            w,
+            h,
+            turn.as_ref(),
+        );
+        self.load_visible(&visible);
+        let tile_data = Self::collect_tile_data(
+            &self.tile_cache,
+            &renderer,
+            &visible,
+            inset.zoom,
+            turn.as_ref(),
+        );
+        let frame = renderer
+            .draw(&tile_data, inset.zoom, inset.center, &[], turn)
+            .map(|mut f| {
+                f.center = inset.center;
+                f.zoom = inset.zoom;
+                f.heading = inset.heading;
+                f
+            });
+        self.inset = Some(renderer);
+        frame
     }
 
     /// The names of the loaded tiles about the center: the 3×3 at the
@@ -895,10 +958,12 @@ mod tests {
             alts,
         };
         let plain = Overlays {
+            inset: None,
             lines: vec![line(Vec::new())],
             marks: Vec::new(),
         };
         let raised = Overlays {
+            inset: None,
             lines: vec![line(vec![0.0, 3000.0])],
             marks: vec![UserMark {
                 at: vp.center,
@@ -1137,5 +1202,70 @@ mod tests {
         pipeline.render(&tilted, &Default::default(), 0.0);
         let again = pipeline.render(&shinjuku(None), &Default::default(), 0.0);
         assert!(again.expect("frame").to_ansi() == want);
+    }
+
+    /// The inset is the flat map drawn at its center, zoom and heading,
+    /// with its few layers, its water shaded and no railways.
+    #[test]
+    fn the_inset_is_the_flat_map_of_its_layers() {
+        use crate::map::render::overlay::{Inset, Overlays};
+        use crate::theme::Color;
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let pipeline = |w: usize, h: usize| {
+            let (tx, rx) = mpsc::channel();
+            let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+            let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+            let mut p = RenderPipeline::new(cache, styler, "en".into(), w, h);
+            tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+                .unwrap();
+            p.poll_tiles();
+            p
+        };
+        let inset = Inset {
+            center: shinjuku(None).center,
+            zoom: 14.5,
+            heading: 30.0,
+            cols: 40,
+            rows: 15,
+        };
+        let overlays = Overlays {
+            inset: Some(inset),
+            ..Default::default()
+        };
+        let got = pipeline(200, 120)
+            .render(&shinjuku(None), &overlays)
+            .and_then(|f| f.inset)
+            .expect("inset");
+        assert_eq!((got.cols, got.rows), (40, 15));
+        assert_eq!((got.zoom, got.heading), (14.5, 30.0));
+
+        let flat = |without: &'static [&'static str]| {
+            let mut p = pipeline(80, 60);
+            p.renderer.set_labels_visible(false);
+            p.renderer.set_only_layers(INSET_LAYERS, without);
+            p.renderer.set_shade_fills(true);
+            let vp = Viewport {
+                center: inset.center,
+                zoom: inset.zoom,
+                width: 80,
+                height: 60,
+                heading: inset.heading,
+                view3d: None,
+            };
+            p.render(&vp, &Overlays::default()).expect("frame")
+        };
+        assert!(got.to_ansi() == flat(INSET_WITHOUT).to_ansi());
+        assert!(
+            got.to_ansi() != flat(&[]).to_ansi(),
+            "the railways are left out"
+        );
+        assert!(
+            got.cells.iter().any(|c| c.bg != Color::NONE),
+            "water is shaded"
+        );
     }
 }

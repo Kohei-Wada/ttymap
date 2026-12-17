@@ -55,11 +55,25 @@ pub struct UserMark {
 pub struct Overlays {
     pub lines: Vec<UserPolyline>,
     pub marks: Vec<UserMark>,
+    /// A small flat map to draw beside the frame.
+    #[serde(default)]
+    pub inset: Option<Inset>,
+}
+
+/// A small flat map of the coast, rivers and large roads, `cols` by
+/// `rows` cells, centred on `center`, turned so its top faces `heading`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Inset {
+    pub center: LonLat,
+    pub zoom: f64,
+    pub heading: f64,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 impl Overlays {
     pub fn is_empty(&self) -> bool {
-        self.lines.is_empty() && self.marks.is_empty()
+        self.lines.is_empty() && self.marks.is_empty() && self.inset.is_none()
     }
 }
 

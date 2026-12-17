@@ -10,11 +10,11 @@ airliner. `f` again stops it.
 
 *Fly* in the `:` palette lists the aircraft: the airliner, the fighter,
 the [drone](#drone) and [your own](flight-api.md). Enter flies the one
-chosen. In flight, choosing another switches to it where the aircraft
-is, as high and on the same heading; choosing the one flying stops it.
+chosen. In flight, choosing another switches to it in place; choosing
+the one flying stops it.
 The last row, *Haneda approach demo*, replays a four-minute approach
-into Haneda RWY 34L and stops by itself after the roll-out. In the demo
-only the look keys, the zoom keys and `f` apply.
+into Haneda RWY 34L and stops after the roll-out. In the demo
+only the look keys, the zoom keys, `M` and `f` apply.
 
 ## Keys
 
@@ -30,6 +30,7 @@ actions; `K` / `J` are the flight's own:
 | `(` / `)` | pitch up / down | Look up / down, from 80° down at the plane up to 5° above level |
 | `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 40–1400 m/s: 10 m/s a press up to 250 m/s, 50 m/s a press above |
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the chase distances |
+| `M` | | Show or hide the [minimap](#minimap) |
 | `f` | | Stop |
 
 A look key moves the camera 5° a tap; two seconds after the last it
@@ -39,8 +40,7 @@ from the cockpit.
 
 Keys that move the map (`b` / `w`, `C-u` / `C-d`, `gg`, `0`, `3`, `n`, a
 jump to a search result or bookmark) stop the flight, at zoom 16 unless
-they bring their own. Opening `:`, `/`,
-`s`, `?`, `m` or `\` leaves it flying; `q` quits.
+they bring their own. Other keys leave it flying.
 
 ## Airliner and fighter
 
@@ -63,8 +63,8 @@ they bring their own. Opening `:`, `/`,
   over the ground (over the sea where the terrain is not loaded), and
   pulls up there.
 - A plane meeting a wall slides along it and turns with it, or, met head
-  on, climbs its face; it keeps 2.5 m over roofs. This needs the
-  buildings drawn: where they are not loaded yet, it flies through.
+  on, climbs its face; it keeps 2.5 m over roofs. Where the buildings
+  are not loaded yet, it flies through.
 - Closer than the start distance, a banked plane may leave the view. The
   cockpit does not roll with the plane.
 
@@ -72,12 +72,17 @@ they bring their own. Opening `:`, `/`,
 
 While a flight runs, round dials bottom right take the place of the info
 window, the compass and the line bottom left: speed and height over the
-ground on log scales, the attitude (the horizon behind two short
-wings) and the compass turned to where the aircraft flies. Where four do
+ground on log scales, the attitude and the compass turned to where the aircraft flies. Where four do
 not fit, the attitude goes first; below three, the line comes back.
 
 The camera's distance and the drone's speed and look show bottom left
 for a few seconds when they change.
+
+## Minimap
+
+`M` shows or hides a flat map of the coast, rivers and large roads
+bottom left, centred on the aircraft, heading up. Flights start
+without it unless the [`minimap` setting](#settings) is on.
 
 ## Drone
 
@@ -128,9 +133,10 @@ require("ttymap.pack").setup({
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `default` | `false` | The id of the aircraft `f` flies, the last part of its module's name; false: the one flown last, at first the airliner |
-| `aircraft` | the airliner, the fighter and the drone | Modules that each return an aircraft, in the order *Fly* lists them. A list given replaces this one |
+| `default` | `false` | The id of the aircraft `f` flies, the last part of its module's name |
+| `aircraft` | the airliner, the fighter and the drone | Aircraft modules, in *Fly*'s order; a list given replaces this one |
 | `colors` | `{}` | Colors by aircraft id, over the aircraft's own |
 | `dials` | `true` | The [dials](#dials) while flying; false: the line bottom left |
+| `minimap` | `false` | The [minimap](#minimap) as flights start |
 
 `"glider"` above is an aircraft of your own: [Your own aircraft](flight-api.md).
