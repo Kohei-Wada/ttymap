@@ -22,7 +22,7 @@ non-window plugins happens here.**
 | `elevation`, `eye` | [the ground and the eye](#the-ground-and-the-eye) |
 | `roof`, `wall` | [buildings](#buildings) |
 | `place` | [the place's name](#the-places-name) |
-| `meters_per_cell` | the metres of ground one cell spans at the frame's center |
+| `meters_per_cell` | the metres of ground one cell spans at the frame's center, nil where a camera put at its eye sees sky there |
 | `inset`, `draw_inset` | [a small flat map](#a-small-flat-map) |
 | `credits` | credit for data the frame draws besides the map tiles, today the 3D terrain's elevation, or nil; the bundled `attribution` plugin appends it |
 | `anchored_width(anchor, rows_in)` | the width of the widest text drawn so far this frame on that row in from that corner, so other text there can yield to it |
@@ -48,7 +48,10 @@ end
 `frame:meters_per_cell()` is the metres of ground one cell spans
 across the screen at the frame's center, for this frame: on the flat map
 the scale everywhere at that latitude, in 3D the scale at the camera's
-pivot (the ground farther away is smaller, nearer larger). The bundled
+pivot (the ground farther away is smaller, nearer larger).
+
+For a camera put with `eye = true` it is the scale of the ground at the
+screen's center, and nil where the center shows sky. The bundled
 `scalebar` draws its bar from it in both modes; the policy of what to
 show stays in Lua.
 
