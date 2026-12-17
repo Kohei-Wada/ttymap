@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::KeyEventKind;
+use ttymap_shared::input::KeyKind;
 use ttymap_shared::key::KeyCode;
 
 /// How long a release waits for the same key to come again.
@@ -55,8 +55,8 @@ pub struct KeyRelease {
 
 impl KeyRelease {
     /// A press or a repeat of `code`.
-    pub fn press(&mut self, code: KeyCode, kind: KeyEventKind) {
-        if kind == KeyEventKind::Repeat {
+    pub fn press(&mut self, code: KeyCode, kind: KeyKind) {
+        if kind == KeyKind::Repeat {
             self.trusted = true;
         }
         if !reports_release(code) {
@@ -128,7 +128,7 @@ impl KeyRelease {
 mod tests {
     use super::*;
 
-    const PRESS: KeyEventKind = KeyEventKind::Press;
+    const PRESS: KeyKind = KeyKind::Press;
     const MS: Duration = Duration::from_millis(1);
 
     fn ch(c: char) -> KeyCode {
@@ -178,7 +178,7 @@ mod tests {
         let t = Instant::now();
         let mut r = KeyRelease::default();
         r.press(ch('k'), PRESS);
-        r.press(ch('k'), KeyEventKind::Repeat);
+        r.press(ch('k'), KeyKind::Repeat);
         r.release(ch('k'), t);
         assert_eq!(r.take_released(t), vec![ch('k')]);
     }
