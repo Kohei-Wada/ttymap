@@ -1449,11 +1449,14 @@ function ui(w, h)
     view.text_at = function(_, col, row, text, color)
         drawn[#drawn + 1] = { col = col, row = row, text = text, color = color }
     end
-    view.text_anchored = function(_, anchor, rows_in, text) lines[anchor .. rows_in] = text end
+    view.text_anchored = function(_, anchor, rows_in, text, color)
+        lines[anchor .. rows_in] = text
+        line_colors[anchor .. rows_in] = color
+    end
     rows = h
 end
 function look(dt)
-    drawn, lines, held = {}, {}, {}
+    drawn, lines, line_colors, held = {}, {}, {}, {}
     tick(dt)
 end
 -- The numbers under the dials, left to right.
@@ -1492,6 +1495,25 @@ fn the_dials_take_the_place_of_the_line_the_info_and_the_compass() {
             assert(d.row >= 45 - 8 and d.row <= 45 - 2, "above the scale bar: " .. d.row)
             assert(d.col >= 0 and d.col + utf8.len(d.text) <= 160, d.col)
         end
+        "#,
+    );
+}
+
+#[test]
+fn the_place_shows_above_the_dials_in_the_numbers_color_on_their_ground() {
+    run_ui(
+        r#"
+        ui(160, 45)
+        view.place = function() return "Nishi-Shinjuku, Shinjuku" end
+        choose("Airliner")
+        look(0.1)
+        local at
+        for k, v in pairs(lines) do
+            if v:find("Nishi") then at = k end
+        end
+        assert(at and at:find("^bottom%-right"), tostring(at))
+        assert(lines[at] == " Nishi-Shinjuku, Shinjuku ", lines[at])
+        assert(line_colors[at] == "body", tostring(line_colors[at]))
         "#,
     );
 }
