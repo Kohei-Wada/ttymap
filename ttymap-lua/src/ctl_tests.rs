@@ -525,6 +525,36 @@ fn search_order_stays_when_a_name_is_the_query() {
     );
 }
 
+// Nominatim's answers in English on 2026-12-18, trimmed: Napoli from
+// the world view, Roma from a view of Rome.
+const LOCAL_NAMES: &str = r##"
+napoli_en = [=[[
+{"name":"Naples","display_name":"Naples, Campania, Italy","lat":"40.8358846","lon":"14.2487679","namedetails":{"name":"Napoli","name:en":"Naples"}},
+{"name":"Naples","display_name":"Naples, Collier County, Florida, United States","lat":"26.1421976","lon":"-81.7942944","namedetails":{"name":"Naples","name:en":"Naples"}},
+{"name":"Town of Napoli","display_name":"Town of Napoli, Cattaraugus County, New York, United States","lat":"42.1997840","lon":"-78.8919810","namedetails":{"name":"Town of Napoli","name:en":"Town of Napoli"}}
+]]=]
+roma_en = [=[[
+{"name":"Rome","display_name":"Rome, Roma Capitale, Lazio, Italy","lat":"41.8933203","lon":"12.4829321","namedetails":{"name":"Roma","name:en":"Rome"}},
+{"name":"Roma Capitale","display_name":"Roma Capitale, Lazio, Italy","lat":"41.8520413","lon":"12.6312117","namedetails":{"name":"Roma Capitale"}}
+]]=]
+"##;
+
+#[test]
+fn a_query_in_the_local_name_keeps_the_place_so_named_when_names_come_translated() {
+    run(&format!(
+        "{LOCAL_NAMES}\n{}",
+        r#"
+        local parse = require("ttymap.nominatim").parse
+        local first = parse(ttymap.json.parse(napoli_en), "Napoli")[1]
+        assert(first.name == "Naples, Campania, Italy", first.name)
+        first = parse(ttymap.json.parse(roma_en), "Roma")[1]
+        assert(first.name == "Rome, Roma Capitale, Lazio, Italy", first.name)
+        first = parse(ttymap.json.parse(napoli_en), "Town of")[1]
+        assert(first.name:find("^Town of Napoli"), first.name)
+        "#
+    ));
+}
+
 // Nominatim's answers from New York at zoom 6, with ttymap's view box, on
 // 2026-12-16, trimmed.
 const NEW_YORK: &str = r##"
