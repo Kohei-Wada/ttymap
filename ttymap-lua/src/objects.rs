@@ -24,6 +24,7 @@ pub(crate) enum ObjectColor {
 struct Stored {
     pose: Pose,
     segments: Arc<[[f32; 6]]>,
+    faces: Arc<[Vec<[f32; 3]>]>,
     scale: f32,
     color: ObjectColor,
 }
@@ -88,6 +89,7 @@ impl Objects {
         &mut self,
         pose: Pose,
         segments: Arc<[[f32; 6]]>,
+        faces: Arc<[Vec<[f32; 3]>]>,
         scale: f32,
         color: ObjectColor,
     ) -> u32 {
@@ -98,6 +100,7 @@ impl Objects {
             Stored {
                 pose,
                 segments,
+                faces,
                 scale,
                 color,
             },
@@ -202,6 +205,7 @@ impl Objects {
         let model = |s: &Stored| Model {
             pose: s.pose,
             segments: s.segments.clone(),
+            faces: s.faces.clone(),
             scale: s.scale,
             color: color(&s.color, theme),
         };
@@ -258,7 +262,13 @@ mod tests {
     }
 
     fn add(objects: &mut Objects, lon: f64) -> u32 {
-        objects.add(pose(lon), Arc::from([[0.0; 6]]), 1.0, ObjectColor::Index(3))
+        objects.add(
+            pose(lon),
+            Arc::from([[0.0; 6]]),
+            Arc::from([]),
+            1.0,
+            ObjectColor::Index(3),
+        )
     }
 
     fn kinds(ops: &[ObjectOp]) -> Vec<String> {
@@ -433,6 +443,7 @@ mod tests {
         objects.add(
             pose(0.0),
             Arc::from([[0.0; 6]]),
+            Arc::from([]),
             1.0,
             ObjectColor::Name("water".into()),
         );

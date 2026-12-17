@@ -62,6 +62,17 @@ pub(super) struct Layers {
     edge: Vec<bool>,
     /// Canvas dots a model shows on.
     models: Vec<usize>,
+    /// Inverse depth of the nearest model face, 0 where there is none.
+    mnear: Vec<f32>,
+    /// That face's fill.
+    mface: Vec<Color>,
+    /// Canvas dots a model with faces shows on, its lines' included.
+    shaped: Vec<usize>,
+    /// Dots of the lines of models with faces that no face covers.
+    loose: Vec<bool>,
+    /// Whether models' outlines are drawn in sextants: their lines beside
+    /// their faces then join the faces.
+    pub(super) sextants: bool,
 }
 
 /// Colors of the far ground and the sky, from the palette.
@@ -83,6 +94,9 @@ const SKY_DOTS: (usize, f32) = (4, 0.5);
 /// How far, in inverse depth, terrain may stand in front of what is
 /// drawn on it before it hides it.
 const SLACK: f32 = 0.006;
+/// How far, in inverse depth, a model's face may stand in front of
+/// its own edges before it hides them.
+const MODEL_SLACK: f32 = 0.01;
 /// The same for water, which lies level on sloping shores.
 const WATER_SLACK: f32 = 0.01;
 /// Order in which braille cells drop the terrain's dots as it quiets.
@@ -148,7 +162,12 @@ impl Layers {
         self.base = strip.start * w;
         self.rows.resize_with(strip.len(), Vec::new);
         self.strip = strip;
-        for buf in [&mut self.face, &mut self.line, &mut self.over] {
+        for buf in [
+            &mut self.face,
+            &mut self.line,
+            &mut self.over,
+            &mut self.mface,
+        ] {
             buf.clear();
             buf.resize(n, Color::NONE);
         }
@@ -175,6 +194,11 @@ impl Layers {
         self.steep.resize(n, false);
         self.edge.resize(n, false);
         self.models.clear();
+        self.mnear.clear();
+        self.mnear.resize(n, 0.0);
+        self.shaped.clear();
+        self.loose.clear();
+        self.loose.resize(n, false);
     }
 
     /// The canvas rows this strip holds.
@@ -662,26 +686,120 @@ impl Layers {
         self.over = over;
     }
 
-    /// A model's line, hidden behind nearer terrain and faces.
-    pub(super) fn model_line(&mut self, a: Dot, b: Dot, color: Color) {
+    /// A model's segment, hidden behind nearer terrain and models' faces.
+    /// `faced` for a model with faces.
+    pub(super) fn model_line(&mut self, a: Dot, b: Dot, color: Color, faced: bool) {
         let mut over = std::mem::take(&mut self.over);
         let mut models = std::mem::take(&mut self.models);
+        let mut shaped = std::mem::take(&mut self.shaped);
+        let mut loose = std::mem::take(&mut self.loose);
         let w = self.w;
         self.walk((a.0, a.1), (b.0, b.1), |i, t| {
             let near = dot_depth(w, a, b, i, t);
             let k = i - self.base;
-            if near >= self.ground[k].max(self.near[k]) * (1.0 - SLACK) {
+            if near >= self.ground[k].max(self.near[k]) * (1.0 - SLACK)
+                && near * (1.0 + MODEL_SLACK) >= self.mnear[k]
+            {
                 over[k] = color;
                 models.push(i);
+                if faced {
+                    shaped.push(i);
+                    loose[k] |= self.mnear[k] == 0.0;
+                }
             }
         });
         self.over = over;
         self.models = models;
+        self.shaped = shaped;
+        self.loose = loose;
+    }
+
+    /// With sextants, make the lines of models with faces that run
+    /// beside the faces part of them, and so on along those lines: in the
+    /// fill of the face they touch, not as bright dots outside the shape.
+    pub(super) fn grow_shapes(&mut self) {
+        if !self.sextants {
+            return;
+        }
+        let (w, rows) = (self.w, self.strip.len());
+        let mut todo: Vec<usize> = (0..self.mnear.len())
+            .filter(|&k| self.mnear[k] > 0.0)
+            .collect();
+        while let Some(k) = todo.pop() {
+            let (r, c) = (k / w, k % w);
+            for rr in r.saturating_sub(1)..(r + 2).min(rows) {
+                for cc in c.saturating_sub(1)..(c + 2).min(w) {
+                    let n = rr * w + cc;
+                    if self.loose[n] {
+                        self.loose[n] = false;
+                        self.mnear[n] = f32::MIN_POSITIVE;
+                        self.mface[n] = self.mface[k];
+                        self.over[n] = Color::NONE;
+                        todo.push(n);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A triangle of a model's face, hidden behind nearer terrain and
+    /// models' faces.
+    pub(super) fn model_face(&mut self, k: [Dot; 3], fill: Color) {
+        let [a, b, c] = k;
+        let x0 = a.0.min(b.0).min(c.0);
+        let x1 = a.0.max(b.0).max(c.0);
+        let y0 = a.1.min(b.1).min(c.1);
+        let y1 = a.1.max(b.1).max(c.1);
+        if x1 < 0.0 || y1 < 0.0 || x0 >= self.w as f32 || y0 >= self.h as f32 {
+            return;
+        }
+        let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+        if area.abs() < 1e-6 {
+            return;
+        }
+        let inv = 1.0 / area;
+        let c0 = ceil(x0 - 0.5).max(0) as usize;
+        let c1 = floor(x1 - 0.5).min(self.w as isize - 1);
+        let r0 = ceil(y0 - 0.5).max(self.strip.start as isize) as usize;
+        let r1 = floor(y1 - 0.5).min(self.strip.end as isize - 1);
+        if c1 < c0 as isize || r1 < r0 as isize {
+            return;
+        }
+        for r in r0..r1 as usize + 1 {
+            let py = r as f32 + 0.5;
+            let row = (r - self.strip.start) * self.w;
+            for col in c0..c1 as usize + 1 {
+                let px = col as f32 + 0.5;
+                let wa = ((b.0 - px) * (c.1 - py) - (b.1 - py) * (c.0 - px)) * inv;
+                let wb = ((c.0 - px) * (a.1 - py) - (c.1 - py) * (a.0 - px)) * inv;
+                let wc = 1.0 - wa - wb;
+                if wa < -1e-4 || wb < -1e-4 || wc < -1e-4 {
+                    continue;
+                }
+                let near = wa * a.2 + wb * b.2 + wc * c.2;
+                let i = row + col;
+                if near <= self.mnear[i] || near < self.ground[i].max(self.near[i]) * (1.0 - SLACK)
+                {
+                    continue;
+                }
+                if self.mnear[i] == 0.0 {
+                    self.models.push(i + self.base);
+                    self.shaped.push(i + self.base);
+                }
+                self.mnear[i] = near;
+                self.mface[i] = fill;
+            }
+        }
     }
 
     /// Canvas dots a model shows on, in front of what is behind it.
     pub(super) fn model_dots(&self) -> &[usize] {
         &self.models
+    }
+
+    /// Canvas dots a model with faces shows on.
+    pub(super) fn shaped_dots(&self) -> &[usize] {
+        &self.shaped
     }
 
     /// What the buffers drew, for `pack` to turn into cells: the strip's
@@ -697,6 +815,9 @@ impl Layers {
             id: &self.id,
             near: &self.near,
             ground: &self.ground,
+            mnear: &self.mnear,
+            mface: &self.mface,
+            sextants: self.sextants,
             hard: &self.hard,
             ridge: &self.ridge,
             terrain: self.terrain,
@@ -890,6 +1011,12 @@ pub(super) struct Dots<'a> {
     pub(super) id: &'a [u32],
     near: &'a [f32],
     ground: &'a [f32],
+    /// Inverse depth of the nearest model face, 0 where there is none.
+    pub(super) mnear: &'a [f32],
+    /// That face's fill.
+    pub(super) mface: &'a [Color],
+    /// Whether models' outlines are drawn in sextants.
+    pub(super) sextants: bool,
     /// Roads, shores and buildings' edges, which a skyline glyph must not
     /// cover.
     pub(super) hard: &'a [bool],
@@ -1112,10 +1239,106 @@ mod tests {
     fn a_model_behind_a_nearer_face_shows_on_no_dots() {
         let mut l = layers(40, 20);
         l.fill(&rect(0.0, 0.0, 20.0, 20.0), flat(1.0), Indexed(250), 8, 7);
-        l.model_line((5.0, 10.5, 0.5), (35.0, 10.5, 0.5), Indexed(14));
+        l.model_line((5.0, 10.5, 0.5), (35.0, 10.5, 0.5), Indexed(14), false);
         let shown: Vec<_> = l.model_dots().iter().map(|i| i % 40).collect();
         assert!(shown.iter().all(|&x| x >= 20), "{shown:?}");
         assert!(shown.contains(&30));
+    }
+
+    /// A model's face over dots 4 to 20 across and 4 to 12 down, in
+    /// color 30.
+    fn model_square(l: &mut Layers) {
+        let (a, b) = ((4.0, 4.0, 0.5), (20.0, 12.0, 0.5));
+        l.model_face([a, (20.0, 4.0, 0.5), b], Indexed(30));
+        l.model_face([a, b, (4.0, 12.0, 0.5)], Indexed(30));
+    }
+
+    #[test]
+    fn a_models_face_hides_the_lines_behind_it() {
+        let mut l = layers(40, 16);
+        model_square(&mut l);
+        l.model_line((0.0, 8.5, 0.25), (39.0, 8.5, 0.25), Indexed(14), true);
+        assert_eq!(l.over[8 * 40 + 10], Color::NONE);
+        assert_eq!(l.over[8 * 40 + 30], Indexed(14));
+    }
+
+    #[test]
+    fn with_sextants_lines_beside_faces_join_them_and_lines_apart_stay() {
+        for sextants in [true, false] {
+            let mut l = layers(40, 16);
+            l.sextants = sextants;
+            model_square(&mut l);
+            // Down the face's right edge, a dot outside it, and on from
+            // there to x 30.
+            l.model_line((20.5, 4.5, 0.5), (20.5, 11.5, 0.5), Indexed(14), true);
+            l.model_line((20.5, 6.5, 0.5), (30.5, 6.5, 0.5), Indexed(14), true);
+            l.model_line((30.5, 14.5, 0.5), (38.5, 14.5, 0.5), Indexed(14), true);
+            l.grow_shapes();
+            let at = |x: usize, y: usize| (l.over[y * 40 + x], l.mface[y * 40 + x]);
+            if sextants {
+                assert_eq!(at(20, 8), (Color::NONE, Indexed(30)));
+                assert_eq!(at(30, 6), (Color::NONE, Indexed(30)));
+            } else {
+                assert_eq!(at(20, 8), (Indexed(14), Color::NONE));
+            }
+            assert_eq!(at(34, 14), (Indexed(14), Color::NONE), "apart");
+        }
+    }
+
+    #[test]
+    fn with_sextants_a_models_outline_is_sextants_of_its_fill() {
+        let sextant =
+            |c: &MapCell| ('\u{1FB00}'..='\u{1FB3B}').contains(&c.ch) || "▌▐█".contains(c.ch);
+        for sextants in [true, false] {
+            let mut l = layers(40, 16);
+            l.sextants = sextants;
+            l.model_face(
+                [(4.0, 2.0, 0.5), (36.0, 2.0, 0.5), (4.0, 14.0, 0.5)],
+                Indexed(30),
+            );
+            let cells = pack::cells(&l.dots(), Indexed(0), Indexed(0), None);
+            let blocks = cells.iter().filter(|c| sextant(c)).count();
+            let dots = cells
+                .iter()
+                .filter(|c| c.fg == Indexed(30) && ('\u{2801}'..='\u{28ff}').contains(&c.ch))
+                .count();
+            if sextants {
+                assert!(blocks > 3 && dots == 0, "{blocks} {dots}");
+                assert!(
+                    cells
+                        .iter()
+                        .filter(|c| sextant(c))
+                        .all(|c| c.fg == Indexed(30))
+                );
+            } else {
+                assert!(blocks == 0 && dots > 3, "{blocks} {dots}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_models_outline_on_the_sky_keeps_the_skys_color_behind() {
+        let cells = under_sky(
+            20,
+            |l| {
+                l.sextants = true;
+                l.model_face(
+                    [(4.0, 2.0, 0.5), (36.0, 2.0, 0.5), (4.0, 14.0, 0.5)],
+                    Indexed(30),
+                );
+            },
+            true,
+        );
+        let outline: Vec<_> = cells
+            .iter()
+            .filter(|c| ('\u{1FB00}'..='\u{1FB3B}').contains(&c.ch))
+            .collect();
+        assert!(!outline.is_empty());
+        assert!(
+            outline
+                .iter()
+                .all(|c| c.fg == Indexed(30) && c.bg == Indexed(24))
+        );
     }
 
     #[test]

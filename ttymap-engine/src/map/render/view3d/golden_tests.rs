@@ -318,6 +318,7 @@ fn models() -> Objects {
                 ]),
                 scale,
                 color: Indexed(202),
+                faces: std::sync::Arc::from([]),
             },
         })
         .collect();
@@ -2125,6 +2126,8 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
                 cam: &cam,
                 relief: &relief,
                 at,
+                truecolor: false,
+                shades: &[],
             };
             let lens = eye_lens(&f);
             let (mut worst, mut apart) = (0.0_f32, 0);

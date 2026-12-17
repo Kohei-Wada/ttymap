@@ -3,7 +3,8 @@
 -- its own, looking where it faces.
 
 local hover = require("plugin.tps.hover")
-local seg = require("plugin.tps.wire").seg
+local wire = require("plugin.tps.wire")
+local seg = wire.seg
 
 -- 1.35 m across the rotors, about a toy's size scaled up so it shows.
 local function shape()
@@ -26,10 +27,26 @@ local function shape()
     return s
 end
 
+local function faces()
+    local f = {}
+    local k, a, r, b = 1.5, 0.45, 0.22, 0.12
+    local function at(x, y, z) return { x * k, y * k, z * k } end
+    wire.face(f, { at(-b, -b, 0), at(b, -b, 0), at(b, b, 0), at(-b, b, 0) })
+    for _, c in ipairs({ { a, a }, { -a, a }, { a, -a }, { -a, -a } }) do
+        local hex = {}
+        for i = 0, 5 do
+            local t = i * math.pi / 3
+            hex[#hex + 1] = at(c[1] + r * math.cos(t), c[2] + r * math.sin(t), 0.05)
+        end
+        wire.face(f, hex)
+    end
+    return f
+end
+
 return hover.aircraft({
     name = "Drone",
     color = "accent_alt",
-    shape = shape(),
+    shape = shape(), faces = faces(),
     chase = { 12, 30, 60, 120 }, chase_start = 1,
     eye = { 0, 0 }, eye_name = "own camera",
     speeds = {

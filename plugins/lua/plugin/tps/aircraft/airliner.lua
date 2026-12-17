@@ -3,7 +3,7 @@
 
 local plane = require("plugin.tps.plane")
 local wire = require("plugin.tps.wire")
-local seg, ring, box = wire.seg, wire.ring, wire.box
+local seg, ring, box, face = wire.seg, wire.ring, wire.box, wire.face
 
 -- 39 m long, 34 m wingspan, fin 11.5 m tall. Origin at the wing root, on
 -- the belly.
@@ -40,6 +40,38 @@ local function shape()
     return s
 end
 
+local function faces()
+    local f = {}
+    local r = 2.0
+    local function oct(y)
+        local pts = {}
+        for i = 0, 7 do
+            local a = i * math.pi / 4
+            pts[#pts + 1] = { r * math.cos(a), y, r + r * math.sin(a) }
+        end
+        return pts
+    end
+    local rings = {}
+    for _, y in ipairs({ -14, -6, 2, 10, 15 }) do rings[#rings + 1] = oct(y) end
+    for i = 1, #rings - 1 do wire.band(f, rings[i], rings[i + 1]) end
+    wire.cone(f, rings[#rings], { 0, 19, r - 0.3 })
+    wire.cone(f, rings[1], { 0, -20, r + 1.2 })
+    for _, side in ipairs({ -1, 1 }) do
+        face(f, { { side * 1.8, 4, 0.9 }, { side * 17, -6, 2.3 },
+                  { side * 17, -8, 2.3 }, { side * 1.8, -3, 0.9 } })
+        local x0, x1 = side * 5.2, side * 6.8
+        local b = { { x0, 1, -0.6 }, { x1, 1, -0.6 }, { x1, 5, -0.6 }, { x0, 5, -0.6 } }
+        local t = { { x0, 1, 0.8 }, { x1, 1, 0.8 }, { x1, 5, 0.8 }, { x0, 5, 0.8 } }
+        face(f, b)
+        face(f, t)
+        wire.band(f, b, t)
+        face(f, { { side * 1, -14, r + 0.8 }, { side * 6.2, -18, r + 1.2 },
+                  { side * 6.2, -19.5, r + 1.2 }, { side * 1, -18, r + 0.8 } })
+    end
+    face(f, { { 0, -12, 2 * r }, { 0, -18.5, 11.5 }, { 0, -20.5, 11.5 }, { 0, -19, 2 * r } })
+    return f
+end
+
 -- In five strokes, for when it is a few dots across and the full one
 -- would be a blob.
 local function far()
@@ -55,7 +87,7 @@ end
 return plane.aircraft({
     name = "Airliner",
     color = "accent_alt",
-    shape = shape(), far = far(), span = 39,
+    shape = shape(), faces = faces(), far = far(), span = 39,
     chase = { 60, 120, 250, 500, 1000 }, chase_start = 2,
     eye = { 19, 2 },
     handling = {

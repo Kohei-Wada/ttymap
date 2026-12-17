@@ -4,7 +4,7 @@
 
 local plane = require("plugin.tps.plane")
 local wire = require("plugin.tps.wire")
-local seg, ring = wire.seg, wire.ring
+local seg, ring, face = wire.seg, wire.ring, wire.face
 
 -- 17.5 m long, 11 m wingspan, twin fins canted out, 4.4 m tall. Origin
 -- at the wing root, on the belly.
@@ -42,6 +42,33 @@ local function shape()
     return s
 end
 
+local function faces()
+    local f = {}
+    local st = { { 5, 0.6, 0.4, 1.4 }, { 1, 1.6, 0.1, 1.6 }, { -6, 1.5, 0.1, 1.5 }, { -8.5, 1.1, 0.3, 1.2 } }
+    local rings = {}
+    for _, t in ipairs(st) do
+        local y, w, z0, z1 = t[1], t[2], t[3], t[4]
+        local zm = (z0 + z1) / 2
+        rings[#rings + 1] = { { -w, y, zm }, { 0, y, z1 }, { w, y, zm }, { 0, y, z0 } }
+    end
+    for i = 1, #rings - 1 do wire.band(f, rings[i], rings[i + 1]) end
+    wire.cone(f, rings[1], { 0, 8.5, 0.9 })
+    face(f, rings[#rings])
+    local top, front, back = { 0, 2.8, 2.2 }, { 0, 4.8, 1.4 }, { 0, 0.5, 1.5 }
+    for _, side in ipairs({ -1, 1 }) do
+        local mid = { side * 0.5, 2.8, 1.6 }
+        face(f, { front, mid, top })
+        face(f, { top, mid, back })
+        face(f, { { side * 1.6, 2.5, 0.7 }, { side * 5.5, -2.5, 0.7 }, { side * 5.5, -4.2, 0.7 },
+                  { side * 1.6, -5.0, 0.7 }, { side * 1.0, 5.0, 0.9 } })
+        face(f, { { side * 1.4, -5.6, 0.7 }, { side * 4.0, -7.8, 0.7 },
+                  { side * 4.0, -9.0, 0.7 }, { side * 1.4, -8.8, 0.7 } })
+        face(f, { { side * 1.2, -3.5, 1.4 }, { side * 2.6, -6.5, 4.4 },
+                  { side * 2.6, -8.6, 4.4 }, { side * 1.2, -8.0, 1.4 } })
+    end
+    return f
+end
+
 -- In a few strokes, fins drawn taller than they are so the V still shows
 -- when it is a few dots across.
 local function far()
@@ -56,7 +83,7 @@ end
 return plane.aircraft({
     name = "Fighter",
     color = "accent_alt",
-    shape = shape(), far = far(), span = 17.5,
+    shape = shape(), faces = faces(), far = far(), span = 17.5,
     chase = { 30, 60, 120, 250, 500 }, chase_start = 2,
     eye = { 8, 1.5 },
     handling = {

@@ -101,7 +101,7 @@ pub(super) fn png(buffer: &Buffer) -> Result<Vec<u8>, png::EncodingError> {
 }
 
 /// The rectangles, in pixels of the cell, of the block elements the 3D
-/// sky's skyline uses: lower eighths, halves and quadrants.
+/// view uses: lower eighths, halves, quadrants and sextants.
 fn block(ch: char) -> Option<Vec<(usize, usize, usize, usize)>> {
     let (w, h) = (CELL_W, CELL_H);
     let q = |bits: u8| {
@@ -136,6 +136,18 @@ fn block(ch: char) -> Option<Vec<(usize, usize, usize, usize)>> {
         '▜' => q(11),
         '▙' => q(13),
         '▟' => q(14),
+        '\u{1FB00}'..='\u{1FB3B}' => {
+            let n = u32::from(ch) - 0x1FB00 + 1;
+            let n = n + u32::from(n >= 21) + u32::from(n >= 41);
+            let rows = [0, h * 5 / 16, h * 11 / 16, h];
+            (0..6)
+                .filter(|k| n & (1 << k) != 0)
+                .map(|k| {
+                    let (x, r) = (k % 2, k / 2);
+                    (x * w / 2, rows[r], (x + 1) * w / 2, rows[r + 1])
+                })
+                .collect()
+        }
         _ => return None,
     })
 }
@@ -207,6 +219,18 @@ mod tests {
         assert!((0..8).all(|x| (10..16).all(|y| red(x, y)) && (0..10).all(|y| !red(x, y))));
         // All but the top right quadrant.
         assert!(red(9, 2) && !red(13, 2) && red(13, 12) && red(9, 12));
+    }
+
+    #[test]
+    fn sextants_fill_their_thirds_of_the_cell() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 1, 1));
+        // Sextants 1 and 6: the top left and bottom right thirds.
+        buffer[(0, 0)]
+            .set_char('\u{1FB1F}')
+            .set_fg(Color::Indexed(196));
+        let (_, pixels) = decode(&png(&buffer).unwrap());
+        let red = |x: usize, y: usize| pixels[(y * 8 + x) * 3..][..3] == [255, 0, 0];
+        assert!(red(1, 1) && red(6, 14) && !red(6, 1) && !red(1, 14) && !red(1, 7));
     }
 
     #[test]

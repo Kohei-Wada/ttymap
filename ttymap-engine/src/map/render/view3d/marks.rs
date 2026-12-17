@@ -5,13 +5,14 @@
 use crate::theme::Color;
 use unicode_width::UnicodeWidthChar;
 
-use super::camera::{Anchor, Camera, clip};
+use super::camera::{Anchor, Camera, Dot, clip, cross_near};
 use super::layers::Layers;
 use super::lens::Relief;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapCell;
 use crate::map::render::objects::Model;
 use crate::map::render::overlay::{UserMark, UserPolyline};
+use crate::theme::palette::mix;
 
 /// Ground length of the pieces a line is cut into, in camera distances,
 /// so it can follow ground that is not flat.
@@ -21,6 +22,28 @@ const MAX_PIECES: usize = 64;
 const SIDE_SLACK: f32 = 1.05;
 /// Below this size on screen, in dots, a model shows as one dot.
 const MODEL_MIN_DOTS: f32 = 3.0;
+/// Where the light on a model's faces comes from, east, north and up:
+/// high in the north-west, as on the buildings' walls.
+const LIGHT: [f32; 3] = [-0.82 * 0.6, 0.57 * 0.6, 1.0];
+/// How much of a model's color a face keeps, turned from the light and
+/// facing it.
+const SHADE: (f32, f32) = (0.35, 0.7);
+/// Steps between them in 256 colors.
+pub(super) const SHADES: usize = 5;
+
+/// A model color's shades in 256 colors, from turned from the light to
+/// facing it. Each takes a search of the palette, so the 3D view keeps
+/// them.
+pub(super) fn shades(color: Color) -> [Color; SHADES] {
+    let (lo, hi) = SHADE;
+    std::array::from_fn(|i| {
+        mix(
+            Color::Indexed(16),
+            color,
+            lo + (hi - lo) * i as f32 / (SHADES - 1) as f32,
+        )
+    })
+}
 
 /// Where world coordinates land around the map center.
 pub(super) struct Ground<'a> {
@@ -28,6 +51,10 @@ pub(super) struct Ground<'a> {
     /// The terrain marks stand on.
     pub(super) relief: &'a Relief,
     pub(super) at: Anchor,
+    /// Whether colors may be 24-bit, for the shades of models' faces.
+    pub(super) truecolor: bool,
+    /// The models' colors' shades in 256 colors, as [`shades`] makes them.
+    pub(super) shades: &'a [(Color, [Color; SHADES])],
 }
 
 impl Ground<'_> {
@@ -102,9 +129,11 @@ impl Ground<'_> {
         }
     }
 
-    /// Draw a model's segments, turned and placed. A model too small to
-    /// show its shape draws as one dot where it stands.
-    pub(super) fn model(&self, m: &Model, layers: &mut Layers) {
+    /// Draw a model turned and placed: its faces, or with `faces` false
+    /// its segments, so that every model's faces can hide every model's
+    /// lines. A model too small to show its shape draws as one dot
+    /// where it stands.
+    pub(super) fn model(&self, m: &Model, layers: &mut Layers, faces: bool) {
         let p = &m.pose;
         let Some([east, north]) = self.at.place(p.at, None) else {
             return;
@@ -147,13 +176,108 @@ impl Ground<'_> {
         }
         if (span.1 - span.0).max(span.3 - span.2) < MODEL_MIN_DOTS {
             let o = world(0.0, 0.0, 0.0);
-            if let Some((a, _)) = clip(self.cam, o, o) {
-                layers.model_line(a, a, m.color);
+            if !faces && let Some((a, _)) = clip(self.cam, o, o) {
+                layers.model_line(a, a, m.color, false);
+            }
+            return;
+        }
+        if faces {
+            let mut ring = Vec::new();
+            for face in m.faces.iter() {
+                ring.clear();
+                ring.extend(face.iter().map(|c| world(c[0], c[1], c[2])));
+                self.face(&ring, self.fill(m, &ring), layers);
             }
             return;
         }
         for (a, b) in lines {
-            layers.model_line(a, b, m.color);
+            layers.model_line(a, b, m.color, !m.faces.is_empty());
+        }
+    }
+
+    /// The fill of a model's face with corners `ring` on the turned
+    /// ground: darker the more it turns from the light. In 24-bit colors
+    /// it darkens smoothly, so that a rolling aircraft's faces do not
+    /// jump from one step to the next.
+    fn fill(&self, m: &Model, ring: &[[f32; 3]]) -> Color {
+        let lit = self.light(ring);
+        if self.truecolor {
+            return mix(
+                Color::Rgb([0, 0, 0]),
+                m.color,
+                SHADE.0 + (SHADE.1 - SHADE.0) * lit,
+            );
+        }
+        let made;
+        let tones = match self.shades.iter().find(|(c, _)| *c == m.color) {
+            Some((_, t)) => t,
+            None => {
+                made = shades(m.color);
+                &made
+            }
+        };
+        tones[(lit * (SHADES - 1) as f32).round() as usize]
+    }
+
+    /// How much the side of a face the camera sees faces the light, 0
+    /// to 1.
+    fn light(&self, ring: &[[f32; 3]]) -> f32 {
+        if ring.len() < 3 {
+            return 0.0;
+        }
+        let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        // Newell's normal, good for a ring a little out of plane.
+        let mut n = [0.0f32; 3];
+        for (i, a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+            n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+            n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+        }
+        let len = dot(n, n).sqrt();
+        if len == 0.0 {
+            return 0.0;
+        }
+        let k = 1.0 / ring.len() as f32;
+        let mid = ring.iter().fold([0.0; 3], |m, c| {
+            [m[0] + c[0] * k, m[1] + c[1] * k, m[2] + c[2] * k]
+        });
+        let cam = self.cam;
+        let eye = [0.0, -cam.dist * cam.cos_p, cam.zp + cam.dist * cam.sin_p];
+        let toward = if dot(n, sub(eye, mid)) < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let [le, ln, lu] = LIGHT;
+        let [lx, ly] = cam.turn(le, ln);
+        let l = [lx, ly, lu];
+        (toward * dot(n, l) / len / dot(l, l).sqrt()).max(0.0)
+    }
+
+    /// A face with corners `ring` on the turned ground, cut at the near
+    /// plane and filled as triangles from its first corner.
+    fn face(&self, ring: &[[f32; 3]], fill: Color, layers: &mut Layers) {
+        let cam = self.cam;
+        let near = cam.near();
+        let mut dots: Vec<Dot> = Vec::with_capacity(ring.len() + 2);
+        let mut put = |p: [f32; 3], d: f32| {
+            let (x, y) = cam.screen(p[0], p[1], p[2], d);
+            dots.push((x, y, 1.0 / d));
+        };
+        for (i, &a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            let (da, db) = (cam.depth(a[1], a[2]), cam.depth(b[1], b[2]));
+            if da >= near {
+                put(a, da);
+            }
+            if (da < near) != (db < near) {
+                put(cross_near(a, b, da, db, near), near);
+            }
+        }
+        for k in 1..dots.len().saturating_sub(1) {
+            layers.model_face([dots[0], dots[k], dots[k + 1]], fill);
         }
     }
 
@@ -220,6 +344,14 @@ mod tests {
     const DEG_PER_M: f64 = 1.0 / 111_000.0;
 
     fn with_ground<T>(f: impl FnOnce(&Ground) -> T) -> T {
+        with_colors(false, &[], f)
+    }
+
+    fn with_colors<T>(
+        truecolor: bool,
+        shades: &[(Color, [Color; SHADES])],
+        f: impl FnOnce(&Ground) -> T,
+    ) -> T {
         let vp = Viewport {
             center: CENTER,
             zoom: 15.5,
@@ -251,6 +383,8 @@ mod tests {
                 z,
                 tile_m: tile_meters(vp.center.lat, z),
             },
+            truecolor,
+            shades,
         })
     }
 
@@ -323,6 +457,7 @@ mod tests {
                 [-10.0, 10.0, 0.0, 0.0, 20.0, 0.0],
                 [10.0, 10.0, 0.0, 0.0, 20.0, 0.0],
             ]),
+            faces: std::sync::Arc::from([]),
             scale,
             color: Indexed(201),
         }
@@ -332,7 +467,10 @@ mod tests {
     fn model_dots(m: &Model) -> Vec<(usize, usize)> {
         let mut layers = Layers::default();
         layers.reset(W, H);
-        with_ground(|g| g.model(m, &mut layers));
+        with_ground(|g| {
+            g.model(m, &mut layers, true);
+            g.model(m, &mut layers, false);
+        });
         let cells = pack::cells(&layers.dots(), Indexed(0), Indexed(0), None);
         let mut out: Vec<_> = cells
             .iter()

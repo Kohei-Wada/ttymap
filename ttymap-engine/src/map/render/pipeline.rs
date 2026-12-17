@@ -911,6 +911,7 @@ mod tests {
                 segments: Arc::from([[-40.0, 0.0, 0.0, 40.0, 0.0, 0.0]]),
                 scale: 1.0,
                 color: Indexed(201),
+                faces: std::sync::Arc::from([]),
             },
         }]);
         let one = frame(&mut pipeline, &tilted);
