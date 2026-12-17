@@ -8,7 +8,10 @@ out=${1:-$root/site/img}
 docs=${2:-$root/docs/img}
 work=$(mktemp -d)
 trap 'tmux -L ttymap-shots kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
-mkdir -p "$out" "$work"/{config/ttymap,data,cache,state,run,runtime/lua/plugin,bare/lua/plugin}
+# One cache for every run, so that a plugin's disk-cached data (the satellites' orbits from
+# CelesTrak, which blocks an address that asks too often) is fetched once, not each run.
+cache=${SHOTS_CACHE:-$root/target/shots-cache}
+mkdir -p "$out" "$cache" "$work"/{config/ttymap,data,state,run,runtime/lua/plugin,bare/lua/plugin}
 
 cargo build --release --manifest-path "$root/Cargo.toml" -q
 bin=$root/target/release/ttymap
@@ -44,7 +47,7 @@ start() { # COLS ROWS ARGS...
   if tmux -L ttymap-shots kill-server 2>/dev/null; then sleep 1; fi
   rm -f "$sock"
   tmux -L ttymap-shots -f /dev/null new-session -d -x "$cols" -y "$rows" \
-    env XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache" \
+    env XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$cache" \
     XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/run" TTYMAP_RUNTIME="$runtime" \
     TERM=xterm-256color COLORTERM=truecolor "$bin" --listen "$sock" "$@"
   for _ in $(seq 60); do [ -S "$sock" ] && return; sleep 0.5; done
