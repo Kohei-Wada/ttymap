@@ -59,6 +59,7 @@
             vale
             mdbook
             lychee
+            (python3.withPackages (p: [ p.pillow ]))
           ];
         };
       });
