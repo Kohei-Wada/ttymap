@@ -1,0 +1,6 @@
+extends: occurrence
+message: "Over 500 words, the limit for the README: cut it or split it. Raising the limit is not the fix (CONTRIBUTING.md#docs)."
+scope: raw
+level: error
+max: 500
+token: '[^\s]+'
