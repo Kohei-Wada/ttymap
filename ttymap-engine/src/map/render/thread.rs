@@ -22,10 +22,12 @@ use crate::map::Viewport;
 use crate::map::styler::Styler;
 
 pub enum RenderTask {
-    /// Apply `objects` to the kept objects, then draw `viewport`.
+    /// Apply `objects` to the kept objects, then draw `viewport` for
+    /// `time`, unix seconds.
     Draw {
         /// Handed back with the frame drawn for it.
         id: u64,
+        time: f64,
         viewport: Viewport,
         overlays: crate::map::render::overlay::Overlays,
         objects: Vec<ObjectOp>,
@@ -74,6 +76,7 @@ impl RenderClient {
     pub fn request_draw(
         &self,
         id: u64,
+        time: f64,
         viewport: Viewport,
         overlays: crate::map::render::overlay::Overlays,
         objects: Vec<ObjectOp>,
@@ -81,6 +84,7 @@ impl RenderClient {
         self.send(
             RenderTask::Draw {
                 id,
+                time,
                 viewport,
                 overlays,
                 objects,
@@ -228,6 +232,7 @@ enum TaskOutcome {
     Continue,
     Draw {
         id: u64,
+        time: f64,
         viewport: Viewport,
         overlays: crate::map::render::overlay::Overlays,
     },
@@ -240,6 +245,7 @@ fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
         // still leaves its changes.
         RenderTask::Draw {
             id,
+            time,
             viewport,
             overlays,
             objects,
@@ -247,6 +253,7 @@ fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
             pipeline.apply_objects(objects);
             TaskOutcome::Draw {
                 id,
+                time,
                 viewport,
                 overlays,
             }
@@ -276,22 +283,28 @@ fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
 }
 
 /// Apply `first` followed by anything else already buffered on
-/// `task_rx`. Returns the latest `Draw` id, viewport and overlays (older
-/// ones are stale) or `Err(())` if a `Shutdown` was seen.
+/// `task_rx`. Returns the latest `Draw` (older ones are stale) or
+/// `Err(())` if a `Shutdown` was seen.
 fn drain_tasks(
     first: RenderTask,
     task_rx: &cb::Receiver<RenderTask>,
     pipeline: &mut RenderPipeline,
-) -> Result<Option<(u64, Viewport, crate::map::render::overlay::Overlays)>, ()> {
-    let mut latest_draw: Option<(u64, Viewport, crate::map::render::overlay::Overlays)> = None;
+) -> Result<Option<LatestDraw>, ()> {
+    let mut latest_draw = None;
     for task in std::iter::once(first).chain(task_rx.try_iter()) {
         match apply_task(task, pipeline) {
             TaskOutcome::Draw {
                 id,
+                time,
                 viewport,
                 overlays,
             } => {
-                latest_draw = Some((id, viewport, overlays));
+                latest_draw = Some(LatestDraw {
+                    id,
+                    time,
+                    viewport,
+                    overlays,
+                });
             }
             TaskOutcome::Continue => {}
             TaskOutcome::Shutdown => return Err(()),
@@ -316,14 +329,11 @@ fn send_frame(
     true
 }
 
-/// Time left until the clock's next minute.
-fn until_next_minute() -> std::time::Duration {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    std::time::Duration::from_secs(60 - now.as_secs() % 60).saturating_sub(
-        std::time::Duration::from_nanos(u64::from(now.subsec_nanos())),
-    ) + std::time::Duration::from_millis(50)
+struct LatestDraw {
+    id: u64,
+    time: f64,
+    viewport: Viewport,
+    overlays: crate::map::render::overlay::Overlays,
 }
 
 fn run_loop(
@@ -335,6 +345,7 @@ fn run_loop(
 ) {
     let mut last_viewport: Option<Viewport> = None;
     let mut last_draw = 0;
+    let mut last_time = 0.0;
     // Redraws without a new `Draw` (tile arrival, theme change) keep
     // the plugin overlays, so marks don't blink while tiles stream in.
     let mut last_overlays = crate::map::render::overlay::Overlays::default();
@@ -348,12 +359,7 @@ fn run_loop(
         // Park until something happens. Either a task (Draw / Resize
         // / SetStyler / Shutdown) arrives on `task_rx`, or the
         // decoder pings `wake_rx` because at least one tile is now
-        // in the cache, or a minute turns while a 3D view's sky
-        // follows the clock.
-        let minute = match &last_viewport {
-            Some(vp) if pipeline.sky_follows_clock(vp) => cb::after(until_next_minute()),
-            _ => cb::never(),
-        };
+        // in the cache.
         cb::select! {
             recv(task_rx) -> task => {
                 // The select! arm pops one message; `drain_tasks`
@@ -371,10 +377,11 @@ fn run_loop(
                     Ok(d) => d,
                 };
                 match latest_draw {
-                    Some((id, viewport, overlays)) => {
+                    Some(LatestDraw { id, time, viewport, overlays }) => {
                         last_draw = id;
+                        last_time = time;
                         trace!("render: drawing (zoom={:.1}, overlays={})", viewport.zoom, overlays.lines.len() + overlays.marks.len());
-                        if !send_frame(&mut frame_sink, pipeline.render(&viewport, &overlays), last_draw) {
+                        if !send_frame(&mut frame_sink, pipeline.render(&viewport, &overlays, time), last_draw) {
                             return;
                         }
                         last_viewport = Some(viewport);
@@ -392,19 +399,11 @@ fn run_loop(
                         // (e.g. theme change should refresh the
                         // visible frame).
                         if let Some(ref vp) = last_viewport
-                            && !send_frame(&mut frame_sink, pipeline.render(vp, &last_overlays), last_draw)
+                            && !send_frame(&mut frame_sink, pipeline.render(vp, &last_overlays, last_time), last_draw)
                         {
                             return;
                         }
                     }
-                }
-            }
-            recv(minute) -> _ => {
-                if let Some(ref viewport) = last_viewport
-                    && pipeline.sky_moved(viewport)
-                    && !send_frame(&mut frame_sink, pipeline.render(viewport, &last_overlays), last_draw)
-                {
-                    return;
                 }
             }
             recv(wake_rx) -> _ => {
@@ -413,7 +412,7 @@ fn run_loop(
                 while wake_rx.try_recv().is_ok() {}
                 if let Some(ref viewport) = last_viewport
                     && pipeline.poll_tiles()
-                    && !send_frame(&mut frame_sink, pipeline.render(viewport, &last_overlays), last_draw)
+                    && !send_frame(&mut frame_sink, pipeline.render(viewport, &last_overlays, last_time), last_draw)
                 {
                     return;
                 }

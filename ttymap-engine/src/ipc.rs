@@ -32,7 +32,7 @@ use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -80,9 +80,12 @@ pub enum EngineCommand {
     /// App after each `ui::draw`. The App owns the camera; the engine
     /// renders exactly the viewport it is handed. `objects` is what
     /// changed in the objects the engine keeps between draws. `id`
-    /// comes back with the frame drawn for it.
+    /// comes back with the frame drawn for it. `time` is the unix
+    /// seconds it is drawn for: the sky's, and how long labels stay
+    /// hidden; the engine reads no clock for what it draws.
     Draw {
         id: u64,
+        time: f64,
         viewport: Viewport,
         overlays: Overlays,
         objects: Vec<ObjectOp>,
@@ -383,11 +386,12 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
             }
             EngineCommand::Draw {
                 id,
+                time,
                 viewport,
                 overlays,
                 objects,
             } => {
-                map.request_draw(id, viewport, overlays, objects);
+                map.request_draw(id, time, viewport, overlays, objects);
             }
             EngineCommand::Shutdown => break,
         }
@@ -633,6 +637,7 @@ mod tests {
         ];
         let cmd = EngineCommand::Draw {
             id: 9,
+            time: 1_800_000_000.5,
             viewport,
             overlays,
             objects: objects.clone(),
@@ -640,11 +645,13 @@ mod tests {
         roundtrip(&cmd, |d| match d {
             EngineCommand::Draw {
                 id,
+                time,
                 viewport,
                 overlays,
                 objects: got,
             } => {
                 assert_eq!(id, 9);
+                assert_eq!(time, 1_800_000_000.5);
                 assert_eq!(got, objects);
                 assert_eq!(viewport.zoom, 6.5);
                 assert_eq!(viewport.center.lon, 13.4);

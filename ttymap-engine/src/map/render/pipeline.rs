@@ -121,29 +121,20 @@ impl RenderPipeline {
         self.view3d.sky.when = when;
     }
 
-    /// Whether `vp` shows a sky that follows the clock.
-    pub fn sky_follows_clock(&self, vp: &Viewport) -> bool {
-        vp.view3d.is_some() && self.view3d.sky.when == crate::config::Sky::Clock
-    }
-
-    /// Whether the clock has changed the sky over `vp` since it was drawn.
-    pub fn sky_moved(&self, vp: &Viewport) -> bool {
-        self.sky_follows_clock(vp) && self.view3d.sky_moved(vp, self.renderer.styler().palette())
-    }
-
     pub fn apply_objects(&mut self, ops: Vec<ObjectOp>) {
         self.objects.apply(ops);
     }
 
-    /// Process a `Viewport` into a `MapFrame`.
-    /// Returns `None` if no tiles are available yet.
+    /// Process a `Viewport` into a `MapFrame` drawn for `time`, unix
+    /// seconds. Returns `None` if no tiles are available yet.
     pub fn render(
         &mut self,
         vp: &Viewport,
         overlays: &crate::map::render::overlay::Overlays,
+        time: f64,
     ) -> Option<MapFrame> {
         let started = std::time::Instant::now();
-        let mut frame = self.draw(vp, overlays)?;
+        let mut frame = self.draw(vp, overlays, time)?;
         frame.places = self.places_around(vp);
         frame.inset = overlays
             .inset
@@ -157,6 +148,7 @@ impl RenderPipeline {
         &mut self,
         vp: &Viewport,
         overlays: &crate::map::render::overlay::Overlays,
+        time: f64,
     ) -> Option<MapFrame> {
         if let Some(view) = vp.view3d {
             let z = super::view3d::tile_zoom(vp.zoom, self.renderer.width());
@@ -208,6 +200,7 @@ impl RenderPipeline {
                 &self.renderer,
                 overlays,
                 &self.objects,
+                time,
                 |key, now, f| {
                     let mut cache = cache.borrow_mut();
                     let t = if now {
@@ -720,16 +713,16 @@ mod tests {
         };
 
         feed(&mut pipeline);
-        pipeline.render(&tilted, &Default::default());
+        pipeline.render(&tilted, &Default::default(), 0.0);
         assert!(pipeline.view3d.kept_scenes() > 0);
 
-        pipeline.render(&shinjuku(None), &Default::default());
+        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
         assert_eq!(pipeline.view3d.kept_scenes(), 0, "left 3D");
 
-        pipeline.render(&tilted, &Default::default());
+        pipeline.render(&tilted, &Default::default(), 0.0);
         assert!(pipeline.view3d.kept_scenes() > 0);
         assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-f")));
-        pipeline.render(&tilted, &Default::default());
+        pipeline.render(&tilted, &Default::default(), 0.0);
         assert_eq!(pipeline.view3d.kept_scenes(), 0, "new tile build");
     }
 
@@ -752,14 +745,14 @@ mod tests {
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
 
-            let frame = pipeline.render(&vp, &Default::default()).unwrap();
+            let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             assert!(pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
             assert!(pipeline.gaps().terrain.is_empty());
             assert_eq!(frame.missing, pipeline.gaps().count());
 
             tx.send((key.clone(), decode::decode(&bytes))).unwrap();
             pipeline.poll_tiles();
-            let frame = pipeline.render(&vp, &Default::default()).unwrap();
+            let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             assert!(!pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
             assert_eq!(frame.missing, pipeline.gaps().count());
         }
@@ -794,7 +787,7 @@ mod tests {
             alt: None,
         }));
 
-        let frame = pipeline.render(&tilted, &Default::default()).unwrap();
+        let frame = pipeline.render(&tilted, &Default::default(), 0.0).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(pipeline.view3d.kept_scenes() > 0);
         assert!(
@@ -824,7 +817,7 @@ mod tests {
             pitch: 40.0,
             alt: None,
         }));
-        pipeline.render(&vp, &Default::default());
+        pipeline.render(&vp, &Default::default(), 0.0);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();
@@ -845,7 +838,7 @@ mod tests {
         let (mut sent, mut kept) = (SentBlocks::default(), KeptBlocks::default());
         let mut sizes = Vec::new();
         for _ in 0..2 {
-            let frame = pipeline.render(&vp, &Default::default()).unwrap();
+            let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             let mut relief = (**frame.relief.as_ref().unwrap()).clone();
             relief.strip_sent(&mut sent);
             let wire = postcard::to_allocvec(&relief).unwrap();
@@ -899,10 +892,10 @@ mod tests {
             let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
-            pipeline.render(&vp, &Default::default());
+            pipeline.render(&vp, &Default::default(), 0.0);
             tx.send((key.clone(), decode::decode(&bytes))).unwrap();
             pipeline.poll_tiles();
-            let frame = pipeline.render(&vp, &Default::default()).unwrap();
+            let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
 
             assert!(
                 frame.labels.len() > 3,
@@ -980,8 +973,8 @@ mod tests {
                 skip: 0,
             }],
         };
-        let a = pipeline.render(&vp, &plain).expect("frame").to_ansi();
-        let b = pipeline.render(&vp, &raised).expect("frame").to_ansi();
+        let a = pipeline.render(&vp, &plain, 0.0).expect("frame").to_ansi();
+        let b = pipeline.render(&vp, &raised, 0.0).expect("frame").to_ansi();
         assert!(a.contains("38;5;201m"));
         assert_eq!(a, b);
     }
@@ -1009,7 +1002,7 @@ mod tests {
         }));
         let frame = |pipeline: &mut RenderPipeline, vp: &Viewport| {
             pipeline
-                .render(vp, &Default::default())
+                .render(vp, &Default::default(), 0.0)
                 .expect("frame")
                 .to_ansi()
         };
@@ -1082,7 +1075,7 @@ mod tests {
             skip: 0,
         };
         let cell = |pipeline: &mut RenderPipeline, overlays: &Overlays| {
-            let f = pipeline.render(&tilted, overlays).expect("frame");
+            let f = pipeline.render(&tilted, overlays, 0.0).expect("frame");
             f.cells
                 .iter()
                 .find(|c| c.ch == 'K' || c.ch == 'F')
@@ -1135,7 +1128,9 @@ mod tests {
                 heading,
                 ..shinjuku(None)
             };
-            pipeline.render(&vp, &Default::default()).expect("frame")
+            pipeline
+                .render(&vp, &Default::default(), 0.0)
+                .expect("frame")
         };
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1182,7 +1177,7 @@ mod tests {
             .unwrap();
         pipeline.poll_tiles();
         let flat = pipeline
-            .render(&shinjuku(None), &Default::default())
+            .render(&shinjuku(None), &Default::default(), 0.0)
             .expect("frame")
             .to_ansi();
         let path = concat!(
@@ -1200,12 +1195,12 @@ mod tests {
             pitch: 80.0,
             alt: None,
         }));
-        pipeline.render(&tilted, &Default::default());
+        pipeline.render(&tilted, &Default::default(), 0.0);
         tx.send((TileKey::new(12, 3637, 1612), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();
-        pipeline.render(&tilted, &Default::default());
-        let again = pipeline.render(&shinjuku(None), &Default::default());
+        pipeline.render(&tilted, &Default::default(), 0.0);
+        let again = pipeline.render(&shinjuku(None), &Default::default(), 0.0);
         assert!(again.expect("frame").to_ansi() == want);
     }
 
@@ -1242,7 +1237,7 @@ mod tests {
             ..Default::default()
         };
         let got = pipeline(200, 120)
-            .render(&shinjuku(None), &overlays)
+            .render(&shinjuku(None), &overlays, 0.0)
             .and_then(|f| f.inset)
             .expect("inset");
         assert_eq!((got.cols, got.rows), (40, 15));
@@ -1261,7 +1256,7 @@ mod tests {
                 heading: inset.heading,
                 view3d: None,
             };
-            p.render(&vp, &Overlays::default()).expect("frame")
+            p.render(&vp, &Overlays::default(), 0.0).expect("frame")
         };
         assert!(got.to_ansi() == flat(INSET_WITHOUT).to_ansi());
         assert!(

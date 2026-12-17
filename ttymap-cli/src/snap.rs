@@ -356,10 +356,13 @@ fn wait_for_stable_frame(
     timeout: Duration,
 ) -> io::Result<(MapFrame, bool)> {
     let deadline = Instant::now() + timeout;
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
 
     // First render: probably empty (no tiles yet) but kicks off the
     // tile fetches by calling `tile_cache::set_view` internally.
-    let mut last_frame = pipeline.render(viewport, &Default::default());
+    let mut last_frame = pipeline.render(viewport, &Default::default(), time);
     let mut timed_out = false;
 
     loop {
@@ -369,7 +372,7 @@ fn wait_for_stable_frame(
         }
 
         if pipeline.poll_tiles()
-            && let Some(f) = pipeline.render(viewport, &Default::default())
+            && let Some(f) = pipeline.render(viewport, &Default::default(), time)
         {
             last_frame = Some(f);
         }
@@ -379,7 +382,7 @@ fn wait_for_stable_frame(
             // and the idle check. A redraw may ask for more tiles, so
             // only an idle check after a quiet poll finalises.
             if pipeline.poll_tiles() {
-                if let Some(f) = pipeline.render(viewport, &Default::default()) {
+                if let Some(f) = pipeline.render(viewport, &Default::default(), time) {
                     last_frame = Some(f);
                 }
                 continue;

@@ -296,12 +296,14 @@ impl EngineHandle {
     pub fn request_redraw(
         &self,
         id: u64,
+        time: f64,
         viewport: Viewport,
         overlays: Overlays,
         objects: Vec<ObjectOp>,
     ) {
         self.send(EngineCommand::Draw {
             id,
+            time,
             viewport,
             overlays,
             objects,
