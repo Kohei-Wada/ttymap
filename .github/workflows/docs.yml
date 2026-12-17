@@ -1,8 +1,11 @@
 name: Docs
 
+# Checked on pull requests and on main; published only from a release tag, so the
+# site describes what is released. Paths don't filter tag pushes.
 on:
   push:
     branches: [main]
+    tags: ["v*.*.*"]
     paths:
       - "docs/**"
       - "site/**"
@@ -68,9 +71,10 @@ jobs:
         with:
           path: target/site
 
-  # Deploys only once Pages is set to build from GitHub Actions, so main stays green until then.
+  # Deploys a release tag, and only once Pages is set to build from GitHub Actions, so the
+  # workflow stays green until then.
   pages:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       pages: read
