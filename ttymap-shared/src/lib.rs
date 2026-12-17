@@ -11,6 +11,8 @@
 //! - [`event::EventBus`] / [`event::Event`] — Lua-agnostic pub/sub
 //!   primitive at the integration point between Rust core and Lua
 //!   plugin runtime.
+//! - [`input::Input`] — keys, mouse, resize and focus as the core takes
+//!   them from the terminal.
 //!
 //! The runtime `Config` shape (wraps `ttymap_engine::Config` with
 //! binary-side knobs) plus the user-facing `KeybindingOverrides`
@@ -25,6 +27,7 @@
 
 pub mod command;
 pub mod event;
+pub mod input;
 pub mod key;
 
 pub use command::UserCommand;

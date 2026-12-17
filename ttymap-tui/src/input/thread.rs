@@ -1,5 +1,7 @@
 //! Background thread that reads terminal events and forwards them as
-//! [`AppEvent::Input`] onto the App's unified event queue.
+//! [`AppEvent::Input`] onto the App's unified event queue, in ttymap's
+//! [`Input`](ttymap_shared::input::Input) types. It also sends a key's
+//! release once it counts, waking for it if no event comes.
 //!
 //! `crossterm::event::read()` blocks indefinitely; running it on the
 //! main thread (the prior design) meant the loop had to use
@@ -21,12 +23,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event;
 use log::warn;
 
 use crate::app_event::AppEvent;
+use crate::input::Translator;
 
 /// Owns the input-reader thread and its shutdown flag.
 ///
@@ -79,11 +82,21 @@ fn run_loop(
     poll_timeout: Duration,
     should_quit: Arc<AtomicBool>,
 ) {
+    let mut translator = Translator::default();
+    let send = |inputs: Vec<_>| {
+        inputs
+            .into_iter()
+            .all(|input| event_tx.send(AppEvent::Input(input)).is_ok())
+    };
     while !should_quit.load(Ordering::Relaxed) {
-        match event::poll(poll_timeout) {
+        let wait = translator.deadline().map_or(poll_timeout, |at| {
+            at.saturating_duration_since(Instant::now())
+                .min(poll_timeout)
+        });
+        match event::poll(wait) {
             Ok(true) => match event::read() {
                 Ok(ev) => {
-                    if event_tx.send(AppEvent::Input(ev)).is_err() {
+                    if !send(translator.event(ev, Instant::now())) {
                         // Receiver dropped — App is tearing down.
                         return;
                     }
@@ -101,6 +114,9 @@ fn run_loop(
                 // Brief sleep so a persistent error doesn't burn CPU.
                 thread::sleep(poll_timeout);
             }
+        }
+        if !send(translator.settle(Instant::now())) {
+            return;
         }
     }
 }
