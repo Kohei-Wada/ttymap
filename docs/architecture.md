@@ -12,7 +12,7 @@ Cargo rejects anything else.
 
 | Crate | What it holds | Depends on |
 |---|---|---|
-| `ttymap-engine` | Tiles (fetch, decode, cache), styler, flat and 3D renderer, `MapState` and the camera, `MapFrame`, color data, IPC types, HTTP client. **No ratatui, crossterm or mlua.** | nothing |
+| `ttymap-engine` | Tiles (fetch, decode, cache), styler, flat and 3D renderer, `MapState` and the camera, `MapFrame` (as ANSI or a PNG), color data, IPC types, HTTP client. **No ratatui, crossterm or mlua.** | nothing |
 | `ttymap-shared` | `UserCommand`, `EventBus` / `Event`, and keys (`key`) | engine |
 | `ttymap-config` | `Config` / `RuntimeConfig` (engine config plus app knobs), `KeybindingOverrides`, XDG dirs | engine |
 | `ttymap-tui` | compositor, palette, ratatui theme adapter, input (keymap, mouse, input thread), `AppEvent`, overlay sink | engine, shared, config |

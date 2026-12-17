@@ -2675,7 +2675,6 @@ dependencies = [
  "ttymap-shared",
  "ttymap-tui",
  "unicode-width 0.2.3",
- "unifont",
 ]
 
 [[package]]
@@ -2721,6 +2720,7 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "unicode-width 0.2.3",
+ "unifont",
  "ureq",
 ]
 

@@ -40,7 +40,6 @@ ratatui = "0.30"
 unicode-width = "0.2"
 base64 = "0.22"
 png = "0.18"
-unifont = "1"
 clap = { version = "4", features = ["derive", "env"] }
 log = { version = "0.4", features = ["std"] }
 jiff = "1"

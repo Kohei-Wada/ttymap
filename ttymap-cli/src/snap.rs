@@ -5,7 +5,8 @@
 //! mpsc channels. A simple fetch-aware loop drives `pipeline.render`
 //! and `pipeline.poll_tiles` until all visible tiles have arrived (or
 //! the timeout hits), then serialises the final frame through
-//! [`MapFrame::to_ansi`] and writes to stdout or a file.
+//! [`MapFrame::to_ansi`] or, with `--png`, [`MapFrame::to_png`], and
+//! writes to stdout or a file.
 //!
 //! Exit status: the frame is always written, but snap fails (exit 1,
 //! the missing tiles and the last fetch error on stderr) when it was
@@ -78,9 +79,18 @@ pub struct SnapArgs {
     #[arg(long)]
     pub language: Option<String>,
 
-    /// Write the ANSI output to this file instead of stdout.
+    /// Write the output to this file instead of stdout.
     #[arg(long, short)]
     pub output: Option<PathBuf>,
+
+    /// Draw a PNG instead of ANSI text, 8x16 pixels a cell.
+    #[arg(long)]
+    pub png: bool,
+
+    /// With `--png`, draw each pixel N x N.
+    #[arg(long, value_name = "N", default_value_t = 1, requires = "png",
+          value_parser = clap::value_parser!(u8).range(1..=16))]
+    pub scale: u8,
 
     /// Turn the flat map to face DEG degrees clockwise from north.
     #[arg(
@@ -199,11 +209,15 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     viewport.heading = view3d.map_or(args.heading.unwrap_or(0.0), |v| v.heading);
     let timeout = Duration::from_millis(args.timeout_ms);
     let (frame, timed_out) = wait_for_stable_frame(&mut pipeline, &viewport, timeout)?;
-    let ansi = frame.to_ansi();
+    let bytes = if args.png {
+        frame.to_png(usize::from(args.scale))?
+    } else {
+        frame.to_ansi().into_bytes()
+    };
 
     match args.output {
-        Some(path) => fs::write(&path, ansi)?,
-        None => io::stdout().write_all(ansi.as_bytes())?,
+        Some(path) => fs::write(&path, bytes)?,
+        None => io::stdout().write_all(&bytes)?,
     }
     let gaps = pipeline.gaps();
     if gaps.is_empty() {
