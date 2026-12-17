@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the site in target/site: the front page at its root, the book under docs/.
 # FILM_DIR, if set, holds what site/film.sh makes, to play on the front page:
-# film (the top), film-2d and film-3d, each .mp4, -small.mp4, .jpg and .txt.
+# film-2d (the top), film-3d and film (the flight), each .mp4, -small.mp4, .jpg and .txt.
 # The header's sky runs from #09193c into the top row of the picture shown
 # below it, read here; set SKY_EVENING to choose that color instead.
 set -euo pipefail
