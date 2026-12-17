@@ -64,6 +64,9 @@ they bring their own. Opening `:`, `/`,
 - There is no stall and no crash: the plane never flies lower than 15 m
   over the ground (over the sea where the terrain is not loaded), and
   pulls up there.
+- A plane meeting a wall slides along it and turns with it, or, met head
+  on, climbs its face; it keeps 2.5 m over roofs. This needs the
+  buildings drawn: where they are not loaded yet, it flies through.
 - At the start distance the whole plane is always in view; closer in, in
   a steep bank or dive, it may not be. The cockpit does not roll with
   the plane, and the plane is not drawn.
@@ -73,7 +76,7 @@ they bring their own. Opening `:`, `/`,
 
 The drone hovers 150 m over the place the map shows, facing where the
 camera faces, to look at a town down to street height. It goes where
-its keys say, stops when they are let go, and flies through buildings.
+its keys say, stops when they are let go, and slides along walls.
 
 | Keys | Map action | What it does |
 | --- | --- | --- |

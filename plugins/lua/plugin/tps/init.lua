@@ -49,6 +49,10 @@ local LOOK = { turn = { rate = 90 }, tilt = { rate = 50 } }
 -- ground at least, and keeps the aircraft on the row where the map's
 -- camera has it, ROW of the way down.
 local LOOK_UP, ORBIT, EYE_CLEAR, ROW = 5, 12, 2, 0.75
+-- Seconds the chase camera takes to come in front of a building behind
+-- the aircraft and to stand back again once it is passed, and the least
+-- share of its distance it keeps.
+local PULL_IN, PULL_OUT, MIN_PULL = 0.25, 0.5, 0.1
 local function clamp_tilt(t) return math.max(LOOK_DOWN - 80, math.min(LOOK_DOWN + LOOK_UP, t)) end
 
 local move = plane.move
@@ -311,6 +315,14 @@ local function aim(frame, s, p, dist, heading, look_down, row)
     return math.max(lo, math.min(0, hi))
 end
 
+-- Metres of the `run` wanted back along `bearing` from `lon, lat` at `alt`
+-- that an eye can stand clear of the buildings, ROOM m short of a wall.
+local ROOM = 2
+local function room(frame, lon, lat, alt, bearing, run)
+    local d = frame.wall and frame:wall(lon, lat, alt, bearing, run, { width = 2 * ROOM })
+    return d and math.max(0, d - ROOM) or run
+end
+
 -- An aircraft that aims its own camera: its eye at the nearest step, else
 -- standing back along where it looks, kept over the ground.
 local function look_along(s, frame, p)
@@ -322,6 +334,8 @@ local function look_along(s, frame, p)
         alt = alt + a.eye[2]
     else
         local back = a.chase[s.chase]
+        local run = back * math.sin(math.rad(pitch))
+        if run > 0 then back = back * room(frame, p.lon, p.lat, alt, heading + 180, run) / run end
         lon, lat = move(p.lon, p.lat, heading, -back * math.sin(math.rad(pitch)))
         local under = frame:elevation(lon, lat) or frame:elevation(p.lon, p.lat) or 0
         alt = math.max(alt + back * math.cos(math.rad(pitch)), under + 1)
@@ -343,6 +357,12 @@ local function chase(s, frame, p, dt)
     local eye = frame:eye()
     local row = eye and (eye.min_look_down < 0 and ROW or eye.row)
     local alt = p.alt + aim(frame, s, p, dist, heading, look_down, row)
+    local run = dist * math.cos(math.rad(look_down))
+    local pull = math.max(MIN_PULL, room(frame, p.lon, p.lat, math.min(alt, p.alt), heading + 180, run) / run)
+    -- In over PULL_IN seconds to keep out of a wall, back out over PULL_OUT.
+    local tau = s.pull and pull < s.pull and PULL_IN or PULL_OUT
+    s.pull = s.pull and s.pull + (1 - math.exp(-math.min(dt, 0.2) / tau)) * (pull - s.pull) or pull
+    dist = dist * s.pull
     if look_down >= ORBIT then
         s.follower:set({
             lon = p.lon, lat = p.lat, alt = alt, sea = true,
@@ -357,6 +377,8 @@ local function chase(s, frame, p, dt)
     local back = dist * math.cos(math.rad(look_down))
     local lon, lat = move(p.lon, p.lat, heading, -back)
     local under = frame:elevation(lon, lat) or frame:elevation(p.lon, p.lat) or 0
+    local roof = frame.roof and frame:roof(lon, lat)
+    if roof then under = math.max(under, roof) end
     local eye_alt = math.max(alt + dist * math.sin(math.rad(look_down)), under + EYE_CLEAR)
     local down = math.deg(math.atan(eye_alt - alt, back))
     local up = 0
@@ -449,7 +471,7 @@ local function tick(frame, dt)
         s.craft = a.start(at, s.old)
         s.from, s.old = nil, nil
     end
-    local notice = a.step(s.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end)
+    local notice = a.step(s.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end, frame)
     if notice then ttymap.notify("Flight: " .. notice) end
     if s.craft.ended then
         stop(s.craft.ended)

@@ -157,7 +157,89 @@ local function start(handling, at, old)
     return p
 end
 
-local function step(p, dt, ground_at)
+-- Buildings. The body, `body` m across, keeps SPARE m more each side off
+-- walls (a building is one when its roof stands over WALL_BELOW m under
+-- the belly) and the belly ROOF_GAP m over roofs. Only the part of the
+-- motion into a wall or roof is taken away: the plane slides along it,
+-- turning along a wall in about TURN_TAU seconds; met head on, unless
+-- diving, it climbs the wall's face at its own speed.
+local SPARE, WALL_BELOW, ROOF_GAP, TURN_TAU = 2, 1.5, 2.5, 0.2
+
+local function angle(a) return (a + 180) % 360 - 180 end
+
+-- Move `p` (its `lon`, `lat`, a disc `width` m across at `alt` m above
+-- the sea) `m` metres along `bearing` up to the first wall and on along
+-- it. Returns the metres moved and the bearing along the last wall met.
+function M.glide(p, frame, alt, bearing, m, width)
+    local gone, along, turns = 0, nil, 0
+    while m >= 1e-3 and turns < 4 do
+        turns = turns + 1
+        local d, _, facing = frame:wall(p.lon, p.lat, alt, bearing, m, { width = width })
+        local off = d and math.rad(bearing - facing)
+        if not d then
+            p.lon, p.lat = M.move(p.lon, p.lat, bearing, m)
+            return gone + m, along
+        end
+        if d < 0.01 and math.cos(off) >= 0 then
+            -- Touching a wall it leaves or runs along, which hides the next: step off it and look again.
+            p.lon, p.lat = M.move(p.lon, p.lat, facing, 0.05)
+            d, _, facing = frame:wall(p.lon, p.lat, alt, bearing, m, { width = width })
+            off = d and math.rad(bearing - facing)
+            if not d or d < 0.01 and math.cos(off) >= 0 then
+                p.lon, p.lat = M.move(p.lon, p.lat, bearing, m)
+                return gone + m, along
+            end
+        end
+        local run = math.max(0, d - 0.01)
+        p.lon, p.lat = M.move(p.lon, p.lat, bearing, run)
+        gone = gone + run
+        m = (m - run) * math.abs(math.sin(off))
+        bearing = facing + (math.sin(off) >= 0 and 90 or -90)
+        along = bearing
+    end
+    return gone, along
+end
+
+-- Redo the horizontal part of a step from `lon0, lat0, alt0` along the
+-- buildings, then keep the plane over the roof under it.
+local function slide(p, dt, frame, body, lon0, lat0, alt0)
+    local dx = math.rad(p.lon - lon0) * R * math.cos(math.rad(lat0))
+    local dy = math.rad(p.lat - lat0) * R
+    local alt1 = p.alt
+    p.lon, p.lat, p.alt = lon0, lat0, alt0
+    local m, v = math.sqrt(dx * dx + dy * dy), alt1 - alt0
+    local gone, along = M.glide(p, frame, alt0 - WALL_BELOW, math.deg(math.atan(dx, dy)), m, body + 2 * SPARE)
+    local roof = frame:roof(p.lon, p.lat)
+    if roof and roof + ROOF_GAP > math.max(alt0, alt1) + 1 then
+        -- In a building's side after all (a wall the body already overlaps): stay out of it.
+        p.lon, p.lat, gone, along = lon0, lat0, 0, along or p.heading
+    end
+    p.alt = alt1
+    local k = 1 - math.exp(-math.min(dt, MAX_DT) / TURN_TAU)
+    if along then
+        if v >= 0 then
+            v = math.sqrt(math.max(v * v, m * m + v * v - gone * gone))
+            p.alt = alt0 + v
+        end
+        p.heading = (p.heading + angle(along - p.heading) * k) % 360
+        local up = math.deg(math.atan(v, math.max(1e-3, gone)))
+        if up > p.pitch then p.pitch = p.pitch + (up - p.pitch) * k end
+    end
+    roof = frame:roof(p.lon, p.lat)
+    if roof and p.alt < roof + ROOF_GAP then
+        p.alt = roof + ROOF_GAP
+        p.pitch_in = math.max(p.pitch_in, 0)
+        if p.pitch < 0 then p.pitch = p.pitch * (1 - k) end
+    end
+end
+
+local function step(p, dt, ground_at, frame, body)
+    local walls = frame and frame.wall and frame.roof
+    if walls and not p.placed then
+        -- Start over a building it would start in.
+        p.placed = true
+        p.alt = math.max(p.alt, (frame:roof(p.lon, p.lat) or 0) + ROOF_GAP)
+    end
     if p.settle > 0 then
         -- Read where the last ground was read: a change there is finer terrain, not a slope.
         local finer = ground_at(p.ground_lon, p.ground_lat)
@@ -167,7 +249,10 @@ local function step(p, dt, ground_at)
     p.ground_lon, p.ground_lat = p.lon, p.lat
     local ground = ground_at(p.lon, p.lat)
     if ground then p.ground = ground end
-    if M.step(p, dt, p.ground) and not p.warned then
+    local lon0, lat0, alt0 = p.lon, p.lat, p.alt
+    local pushed = M.step(p, dt, p.ground)
+    if walls then slide(p, dt, frame, body, lon0, lat0, alt0) end
+    if pushed and not p.warned then
         p.warned = true
         return "terrain, pull up"
     elseif p.alt > p.ground + 3 * M.CLEARANCE then
@@ -216,7 +301,8 @@ function M.aircraft(spec)
     local handling = spec.handling
     spec.start = spec.start or function(at, old) return start(handling, at, old) end
     spec.keys = spec.keys or M.KEYS
-    spec.step = spec.step or step
+    local body = spec.body or 4
+    spec.step = spec.step or function(p, dt, ground_at, frame) return step(p, dt, ground_at, frame, body) end
     spec.pose = spec.pose or pose
     spec.hud = spec.hud or hud
     spec.hint = spec.hint or "the map's keys fly and look around, K J nose (? lists them), f stop"

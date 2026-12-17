@@ -14,6 +14,8 @@
 -- drone's drawing, camera and `speeds`: a list of
 -- `{ name, h = m/s, v = m/s, turn = deg/s }`, the one at `speed` first.
 
+local plane = require("plugin.tps.plane")
+
 local M = {}
 
 -- Metres over the ground it keeps between, and starts at.
@@ -213,7 +215,10 @@ local function start(spec, at)
     return c
 end
 
-local function step(c, dt, ground_at)
+-- Metres it keeps from a wall: half its width and a little.
+local WALL_R = 1.5
+
+local function step(c, dt, ground_at, frame)
     local ground = ground_at(c.lon, c.lat)
     if ground then c.ground = ease(c.ground, ground, dt, 0.3) end
     local t = ttymap.now()
@@ -230,9 +235,18 @@ local function step(c, dt, ground_at)
     local go = {}
     for _, axis in ipairs(HELD) do go[axis] = drive(c.held[axis], step_dt) end
     c.heading = (c.heading + (c.vel.turn * step_dt + go.turn) * sp.turn) % 360
-    c.lon, c.lat = move(c.lon, c.lat, c.heading, (c.vel.fwd * step_dt + go.fwd) * sp.h)
-    c.lon, c.lat = move(c.lon, c.lat, c.heading + 90, (c.vel.side * step_dt + go.side) * sp.h)
-    c.agl = clamp(c.agl + (c.vel.up * step_dt + go.up) * sp.v, M.MIN_AGL, M.MAX_AGL)
+    local fwd = (c.vel.fwd * step_dt + go.fwd) * sp.h
+    local side = (c.vel.side * step_dt + go.side) * sp.h
+    if frame and frame.wall then
+        plane.glide(c, frame, c.ground + c.agl, c.heading + math.deg(math.atan(side, fwd)), math.sqrt(fwd * fwd + side * side), 2 * WALL_R)
+    else
+        c.lon, c.lat = move(c.lon, c.lat, c.heading, fwd)
+        c.lon, c.lat = move(c.lon, c.lat, c.heading + 90, side)
+    end
+    -- A roof is ground to stand on; one over it lifts it out.
+    local roof = frame and frame.roof and frame:roof(c.lon, c.lat)
+    local low = roof and roof - c.ground + M.MIN_AGL or M.MIN_AGL
+    c.agl = clamp(c.agl + (c.vel.up * step_dt + go.up) * sp.v, low, math.max(low, M.MAX_AGL))
     c.pitch = clamp(c.pitch + go.tilt * TILT_RATE, PITCH_MIN, PITCH_MAX)
 end
 
