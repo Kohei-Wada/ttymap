@@ -14,8 +14,8 @@ Most plugins ship with ttymap. Those marked ⬇ are fetched from this repository
 | `geo_quiz` ⬇ | "Find this city before time runs out" — a target pops up, you have ~30 s to pan / zoom so the map center lands as close as possible. Submit with Enter; the camera flies out to a view that frames both your guess and the real city with ◎ markers + a connecting line. Score is cumulative km error (golf-style, lower is better). Easy mode shows the country, hard mode doesn't. |
 | `geohash` ⬇ | `:` palette → today's [xkcd #426](https://xkcd.com/426/) geohash in your geoip graticule, or any date in the map-center graticule. MD5 of date + DJIA opening (keyless, from geo.crox.net, cached), 30W rule included; ◎ marker, graticule outline, a window with distance from you. |
 | `help` | `?` opens the keys of the focused window, then those of plugins and the map. |
-| `here` | `:` palette → IP-geolocate then animate the camera home. |
-| `info` | Top-right readouts: center / cursor / zoom / pan speed + bearing / solar time / distance from your geoip home / reverse-geocoded place name. |
+| `here` | `:` palette → IP-geolocate (ipapi.co, or `require("ttymap.here").endpoint`) then animate the camera home. The answer is kept a day, for `info` and `geohash` too. |
+| `info` | Top-right readouts: center / cursor / zoom / pan speed + bearing / solar time / reverse-geocoded place name (Nominatim, while the map moves, at most every 5 s) / distance from your geoip home, once `here` looked it up. `require("plugin.info").setup({ place = false })` drops the place line and its requests; `locate = true` looks your home up at start. |
 | `plugins` | `:` palette → a window with where the loaded plugins come from, their versions, and what failed to install; Enter opens a row, `u` updates, `R` restores. |
 | `quake` ⬇ | USGS magnitude-2.5+ earthquakes from the past 24 hours; colored markers + a list window, auto-jumps to the highest-magnitude event. |
 | `satellite` ⬇ | Multi-sat tracker (ISS, Hubble, …) with TLE fetch from CelesTrak and SGP4 propagation (the host's `ttymap.sgp4`). |

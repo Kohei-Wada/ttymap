@@ -72,7 +72,7 @@ fn checkout_registers_the_same_surface() {
     let spawned: usize = vm.lua.globals().get("spawned").unwrap();
     assert_eq!(spawned, 0);
     // Only the plugins' own subscriptions: nothing waits for a tick to install.
-    assert_eq!(vm.ticks.len(), 7);
+    assert_eq!(vm.ticks.len(), 6);
     assert_eq!(palette_of(&vm.registry), SHIPPED_PALETTE);
     let registry = vm.registry.borrow();
     // Seven keys and `sky`, which has none until a user binds one.

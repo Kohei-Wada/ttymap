@@ -1,4 +1,4 @@
-//! When the info plugin asks Nominatim for the place name.
+//! What the info plugin asks Nominatim and the geoip service, and when.
 
 struct Info {
     lua: mlua::Lua,
@@ -6,28 +6,37 @@ struct Info {
 
 impl Info {
     fn new() -> Self {
+        Self::with("")
+    }
+
+    /// `init` runs after the plugin loads, as the user's init.lua does.
+    fn with(init: &str) -> Self {
         crate::runtimepath::ensure_runtime_path_for_tests();
         let lua = crate::new_lua();
         lua.load(
             r#"
-            now, fetches, tick = 100, 0, nil
+            now, fetches, urls, ticks = 100, 0, {}, {}
             os.time = function() return now end
-            package.loaded["ttymap.location"] = {
-                get = function() end,
-                cached = function() end,
-            }
+            function tick(frame)
+                for _, fn in ipairs(ticks) do fn(frame) end
+            end
             local function job(body)
                 return { try_take = function() return body end }
             end
             ttymap = {
-                on_tick = function(fn) tick = fn end,
+                on_tick = function(fn)
+                    ticks[#ticks + 1] = fn
+                    return { remove = function() end }
+                end,
+                notify = function() end,
                 frame = {
                     tick_stats = function()
                         return { total = { avg_ms = 0 }, budget_ms = 8, subscribers = {} }
                     end,
                 },
-                http = { fetch = function()
-                    fetches = fetches + 1
+                http = { fetch = function(url)
+                    urls[#urls + 1] = url
+                    if url:find("nominatim", 1, true) then fetches = fetches + 1 end
                     return job('{"address":{"city":"Berlin","country":"DE"}}')
                 end },
                 json = { parse = function()
@@ -50,6 +59,7 @@ impl Info {
         )
         .exec()
         .expect("load info");
+        lua.load(init).exec().expect(init);
         Self { lua }
     }
 
@@ -60,6 +70,41 @@ impl Info {
     fn fetches(&self) -> i64 {
         self.lua.globals().get("fetches").unwrap()
     }
+
+    fn urls(&self) -> Vec<String> {
+        self.lua.globals().get("urls").unwrap()
+    }
+}
+
+#[test]
+fn a_fresh_start_asks_only_for_the_place() {
+    let info = Info::new();
+    info.run("for s = 100, 160 do now = s; tick(map) end");
+    let urls = info.urls();
+    assert_eq!(urls.len(), 1, "{urls:?}");
+    assert!(
+        urls[0].starts_with("https://nominatim.openstreetmap.org/reverse"),
+        "{urls:?}"
+    );
+}
+
+#[test]
+fn place_false_asks_nothing() {
+    let info = Info::with(r#"require("plugin.info").setup({ place = false })"#);
+    info.run("for s = 100, 160 do now = s; center = { s / 100, 50 }; tick(map) end");
+    assert_eq!(info.urls(), Vec::<String>::new());
+}
+
+#[test]
+fn locate_asks_the_endpoint_init_lua_set() {
+    let info = Info::with(
+        r#"
+        require("plugin.info").setup({ locate = true, place = false })
+        require("ttymap.here").endpoint = "https://geoip.example/json"
+        "#,
+    );
+    info.run("for s = 100, 160 do now = s; tick(map) end");
+    assert_eq!(info.urls(), vec!["https://geoip.example/json".to_string()]);
 }
 
 #[test]
