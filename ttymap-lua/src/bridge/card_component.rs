@@ -375,7 +375,7 @@ impl LuaCardComponent {
         self.scroll_offset.set(offset);
 
         let paragraph = Paragraph::new(lines).style(body).scroll((offset, 0));
-        win.frame().render_widget(paragraph, inner);
+        win.render_widget(paragraph, inner);
         win.scrollbar(outer, total_lines, offset, inner.height);
     }
 
@@ -442,7 +442,7 @@ impl LuaCardComponent {
         let list = List::new(list_items)
             .style(body)
             .highlight_style(highlight_style);
-        win.frame().render_stateful_widget(list, inner, &mut state);
+        win.render_stateful_widget(list, inner, &mut state);
         let offset = page.first + state.offset();
         self.list_offset.set(offset);
 
@@ -1029,7 +1029,14 @@ mod tests {
         terminal
             .draw(|f| {
                 let area = f.area();
-                ttymap_tui::compositor::render::paint(compositor, f, area, 0, 40, &theme)
+                ttymap_tui::compositor::render::paint(
+                    compositor,
+                    f.buffer_mut(),
+                    area,
+                    0,
+                    40,
+                    &theme,
+                )
             })
             .unwrap();
         let buf = terminal.backend().buffer();
@@ -1212,7 +1219,14 @@ mod tests {
                 terminal
                     .draw(|f| {
                         let area = f.area();
-                        ttymap_tui::compositor::render::paint(&compositor, f, area, 0, 40, &theme)
+                        ttymap_tui::compositor::render::paint(
+                            &compositor,
+                            f.buffer_mut(),
+                            area,
+                            0,
+                            40,
+                            &theme,
+                        )
                     })
                     .unwrap();
                 let buf = terminal.backend().buffer();

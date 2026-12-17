@@ -76,7 +76,7 @@ pub fn render_panel(widget: &PaletteComponent, win: &mut RenderWindow) {
         body,
     )))
     .style(body);
-    win.frame().render_widget(input_text, chunks[0]);
+    win.render_widget(input_text, chunks[0]);
 
     // What the label column holds beside the "> " the table keeps for
     // the selected row and the gap before the hint.
@@ -153,8 +153,7 @@ pub fn render_panel(widget: &PaletteComponent, win: &mut RenderWindow) {
     .row_highlight_style(selected)
     .column_spacing(1);
 
-    win.frame()
-        .render_stateful_widget(table, chunks[2], &mut state);
+    win.render_stateful_widget(table, chunks[2], &mut state);
 
     // Match the rail to the table chunk (not the full popup) so it
     // doesn't bleed alongside the prompt/blank rows above. The helper
@@ -218,7 +217,7 @@ mod tests {
         terminal
             .draw(|f| {
                 let area = f.area();
-                render_panel(&p, &mut RenderWindow::new(f, area, &theme));
+                render_panel(&p, &mut RenderWindow::new(f.buffer_mut(), area, &theme));
             })
             .unwrap();
         let buf = terminal.backend().buffer().clone();

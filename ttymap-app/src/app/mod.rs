@@ -60,6 +60,7 @@ use ttymap_tui::compositor::{BaseLayer, Compositor, Context};
 use ttymap_tui::input::release;
 use ttymap_tui::input::{KeyMap, MouseAdapter};
 use ttymap_tui::overlay::OverlayThrottle;
+use ttymap_tui::screen::Screen;
 use ttymap_tui::theme::{ThemeId, UiTheme};
 
 use crate::engine_handle::EngineHandle;
@@ -92,8 +93,10 @@ pub struct App {
     window_width: u16,
     cursor: Option<(u16, u16)>,
     overlay: OverlayThrottle,
-    /// What Lua draws over the map each frame.
-    over: ttymap_tui::grid::Grid,
+    /// The screen composed last, kept from frame to frame for its memory.
+    screen: Screen,
+    /// What the windows paint into.
+    scratch: ratatui::buffer::Buffer,
     mouse: MouseAdapter,
     /// The screen in cells, as the last resize gave it.
     size: (u16, u16),
@@ -196,7 +199,8 @@ impl App {
             window_width: config.runtime.window_width,
             cursor: None,
             overlay: OverlayThrottle::new(Duration::from_millis(config.runtime.overlay_redraw_ms)),
-            over: ttymap_tui::grid::Grid::new(Default::default()),
+            screen: Screen::new(Default::default()),
+            scratch: ratatui::buffer::Buffer::empty(Default::default()),
             mouse: MouseAdapter::default(),
             size,
             show_ui: config.runtime.show_ui,
@@ -310,7 +314,7 @@ impl App {
         // out here.
         self.publish_pending();
 
-        // Render a frame. Inside `ui::draw`, the per-frame Lua
+        // Render a frame. Inside `ui::compose`, the per-frame Lua
         // `tick` event fires against the live MapApi.
         self.render_into(terminal)?;
         self.paint_pacer.painted(started);
@@ -643,28 +647,32 @@ impl App {
         }
     }
 
-    /// Single per-iteration draw. The `tick` bus event fires from
-    /// inside `ui::draw` against the live `MapApi` (see `ui::draw`).
+    /// Single per-iteration draw: compose the screen, then present it.
+    /// The `tick` bus event fires from inside `ui::compose` against the
+    /// live `MapApi`.
     fn render_into<B: ratatui::backend::Backend>(
         &mut self,
         terminal: &mut ratatui::Terminal<B>,
     ) -> Result<(), B::Error> {
         self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
+        let (cols, rows) = self.size;
         let inputs = ui::DrawInputs {
-            map_frame: self.map_frame.as_deref(),
+            map_frame: self.map_frame.as_ref(),
+            drawn: self.frame_draw,
+            area: ratatui::layout::Rect::new(0, 0, cols, rows),
             compositor: &self.compositor,
             lua: &self.lua,
             theme: &self.ui_theme,
             ctx: &ctx,
             overlay_sink: self.overlay.frame_sink(),
-            over: &mut self.over,
+            scratch: &mut self.scratch,
             window_width: self.window_width,
             show_ui: self.show_ui,
         };
-        let completed = terminal.draw(|f| ui::draw(f, inputs))?;
-        self.control
-            .answer_screens(completed.buffer, self.map_frame.as_deref(), self.frame_draw);
+        ui::compose(&mut self.screen, inputs);
+        terminal.draw(|f| self.screen.present(f.buffer_mut()))?;
+        self.control.answer_screens(&self.screen);
         Ok(())
     }
 }

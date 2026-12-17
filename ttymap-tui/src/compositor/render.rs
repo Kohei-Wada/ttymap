@@ -2,7 +2,7 @@
 //! compositor module.
 //!
 //! Walks the focus stack and paints each visible component into a
-//! ratatui `Frame`. Lives in a separate module from
+//! ratatui `Buffer`. Lives in a separate module from
 //! [`super::Compositor`] (state + event dispatch, no ratatui) so the
 //! "core" half stays ratatui-free at the import-graph level: the
 //! struct definition, [`Component`] trait surface, [`Op`] vocabulary,
@@ -11,7 +11,7 @@
 //!
 //! Phase 2 of GitHub issue #212 (compositor split).
 
-use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use super::window::{RenderWindow, cover};
@@ -24,7 +24,7 @@ use crate::theme::UiTheme;
 /// its top right corner; `side_width` the width of the two columns.
 pub fn paint(
     compositor: &Compositor,
-    f: &mut Frame,
+    buf: &mut Buffer,
     map_area: Rect,
     top_right_rows: u16,
     side_width: u16,
@@ -36,7 +36,7 @@ pub fn paint(
             top_right_rows,
             side_width,
         };
-        paint_windows(compositor, f, &screen, theme);
+        paint_windows(compositor, buf, &screen, theme);
     }
 
     // At most one palette is open (`SwitchProvider` swaps in place).
@@ -48,12 +48,17 @@ pub fn paint(
         .find(|(_, (_, c))| c.placement() == Placement::Floating)
     {
         let focused = idx == compositor.focused_idx;
-        let mut win = RenderWindow::new(f, map_area, theme).focused(focused);
+        let mut win = RenderWindow::new(buf, map_area, theme).focused(focused);
         c.render(&mut win);
     }
 }
 
-fn paint_windows(compositor: &Compositor, f: &mut Frame, screen: &layout::Screen, theme: &UiTheme) {
+fn paint_windows(
+    compositor: &Compositor,
+    buf: &mut Buffer,
+    screen: &layout::Screen,
+    theme: &UiTheme,
+) {
     let cards: Vec<layout::Card> = compositor
         .stack
         .iter()
@@ -73,11 +78,11 @@ fn paint_windows(compositor: &Compositor, f: &mut Frame, screen: &layout::Screen
     for placed in layout::arrange(screen, &cards, Some(compositor.focused_idx)) {
         let component = &compositor.stack[placed.idx].1;
         if placed.folded {
-            cover(f.buffer_mut(), placed.rect);
-            f.render_widget(theme.title_row(component.name()), placed.rect);
+            cover(buf, placed.rect);
+            ratatui::widgets::Widget::render(theme.title_row(component.name()), placed.rect, buf);
         } else {
             let focused = placed.idx == compositor.focused_idx;
-            let mut win = RenderWindow::new(f, placed.rect, theme).focused(focused);
+            let mut win = RenderWindow::new(buf, placed.rect, theme).focused(focused);
             component.render(&mut win);
         }
     }
@@ -112,7 +117,7 @@ mod tests {
         fn render(&self, win: &mut RenderWindow) {
             let inner = win.panel(win.area(), self.name);
             let text = vec![ratatui::text::Line::from(self.name); inner.height.into()];
-            win.frame().render_widget(Paragraph::new(text), inner);
+            win.render_widget(Paragraph::new(text), inner);
         }
         fn name(&self) -> &'static str {
             self.name
@@ -163,7 +168,10 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         let theme = UiTheme::from_palette(&DARK);
         terminal
-            .draw(|f| paint(c, f, f.area(), 0, 40, &theme))
+            .draw(|f| {
+                let area = f.area();
+                paint(c, f.buffer_mut(), area, 0, 40, &theme)
+            })
             .unwrap();
         let buf = terminal.backend().buffer().clone();
         (0..h)
@@ -213,7 +221,8 @@ mod tests {
                 // The window starts at column 2, the second half of あ.
                 f.buffer_mut()
                     .set_string(1, 1, "あい", ratatui::style::Style::default());
-                paint(&c, f, f.area(), 0, 40, &theme);
+                let area = f.area();
+                paint(&c, f.buffer_mut(), area, 0, 40, &theme);
             })
             .unwrap();
         assert_eq!(terminal.backend().buffer()[(2, 1)].symbol(), "╭");

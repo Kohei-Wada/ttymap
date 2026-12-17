@@ -31,6 +31,7 @@ pub mod grid;
 pub mod input;
 pub mod overlay;
 pub mod palette;
+pub mod screen;
 pub mod theme;
 
 pub use app_event::AppEvent;

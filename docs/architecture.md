@@ -128,20 +128,20 @@ Flat map: `Viewport` → visible tiles → R-tree query per layer → a
 instead ([3D renderer](3d-renderer.md)).
 
 ```text
-main thread: ui::draw(f, DrawInputs { .. }):
-  1. the latest MapFrame is painted into the map area
-  2. LuaHandle::tick → TickRegistry::dispatch: every on_tick callback
-     runs once with a MapApi, drawing into a Grid (grid.rs: cells over
-     the map, None where the map shows) and queueing
+main thread: ui::compose(&mut Screen, DrawInputs { .. }), then
+Screen::present into the terminal's buffer. Screen (screen.rs) is the
+latest MapFrame and a Grid (grid.rs) of the cells over it:
+  1. LuaHandle::tick → TickRegistry::dispatch: every on_tick callback
+     runs once with a MapApi, drawing into the Grid and queueing
      overlays (lines; over a 3D frame also points and labels, which the
      engine projects); text they anchor without `front` goes on after
-     the last of them, over their marks; the Grid is laid on the map
-  3. the compositor draws the windows over the map, unless hidden
+     the last of them, over their marks
+  2. the compositor draws the windows, unless hidden
      (compositor/layout.rs places them; a column that does not fit
      folds all but the one focused last to its title), then the
-     palette
-  4. text anchored with `front = true`, in a Grid over the windows
-  5. the drained overlay sink goes out with the next EngineCommand::Draw
+     palette, into a buffer whose drawn cells join the Grid
+  3. text anchored with `front = true`, over the windows
+  4. the drained overlay sink goes out with the next EngineCommand::Draw
 ```
 
 ## Focus

@@ -110,7 +110,7 @@ pub struct MapApi<'a> {
     show_ui: bool,
     /// Polylines pushed by Lua plugins / components this frame, and
     /// over a 3D frame their points and labels too. Drained by `App`
-    /// after `ui::draw` returns and bundled into the next
+    /// after `ui::compose` returns and bundled into the next
     /// `RenderTask::Draw`.
     overlay_sink: &'a mut Overlays,
     /// Points and labels drawn this frame.
