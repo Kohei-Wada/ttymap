@@ -94,6 +94,8 @@ pub struct App {
     cursor: Option<(u16, u16)>,
     overlay: OverlayThrottle,
     mouse: MouseAdapter,
+    /// The screen in cells, as the last resize gave it.
+    size: (u16, u16),
     show_ui: bool,
     /// Latest rendered map snapshot drained from the render thread.
     /// `None` until the first frame arrives. Updated by
@@ -177,6 +179,8 @@ impl App {
 
         let colors = config.engine.render.colors;
         let ui_theme = UiTheme::from_palette(&colors.palette(theme_id));
+        let viewport = map_state.viewport();
+        let size = (viewport.width as u16 / 2, viewport.height as u16 / 4);
         App {
             map_state,
             map,
@@ -193,6 +197,7 @@ impl App {
             cursor: None,
             overlay: OverlayThrottle::new(Duration::from_millis(config.runtime.overlay_redraw_ms)),
             mouse: MouseAdapter::default(),
+            size,
             show_ui: config.runtime.show_ui,
             map_frame: None,
             pending_events: Vec::new(),
@@ -471,7 +476,7 @@ impl App {
                 let _ = event_tx.send(AppEvent::Command(UserCommand::Resize(cols, rows)));
             }
             CrosstermEvent::Mouse(mouse) => {
-                for msg in self.mouse.translate(mouse) {
+                for msg in self.mouse.translate(mouse, self.size) {
                     let _ = event_tx.send(AppEvent::Command(msg));
                 }
             }
@@ -594,11 +599,9 @@ impl App {
     /// match the fresh canvas and redraw, which ships the preserved
     /// viewport. The handle hides the labels and layers hidden before.
     fn restart_engine(&mut self) {
-        let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-        let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
+        let (width, height) = ttymap_engine::map::render::canvas_size(self.size.0, self.size.1);
         match self.map.restart(width, height, self.theme_id) {
             Ok(()) => {
-                self.map_state.resize_canvas(width, height);
                 self.lua.resend_objects();
                 if let Some(sky) = self.sky {
                     self.map.set_sky(sky);
@@ -620,6 +623,7 @@ impl App {
     }
 
     fn handle_resize(&mut self, cols: u16, rows: u16) {
+        self.size = (cols, rows);
         let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
         self.map_state.resize_canvas(width, height);
         self.map.send_resize(width, height);
@@ -1242,5 +1246,27 @@ mod tests {
             app.lua.ctl_eval("return log").unwrap(),
             serde_json::json!(["yielded"])
         );
+    }
+
+    #[test]
+    fn the_wheel_zooms_at_the_cursor_on_the_screen_of_the_last_resize() {
+        use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut app = app_with("", EngineHandle::detached(tx.clone()));
+        app.dispatch(UserCommand::Resize(100, 30));
+        let at = app.map_state.center();
+        let wheel = CrosstermEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 50,
+            row: 15,
+            modifiers: KeyModifiers::NONE,
+        });
+        app.handle_input(wheel, &tx);
+        while let Ok(event) = rx.try_recv() {
+            app.handle_event(event, &tx);
+        }
+        assert_eq!(app.cursor, Some((50, 15)));
+        assert_eq!(app.map_state.center(), at, "the middle of 100x30 stays put");
+        assert_eq!(app.size, (100, 30));
     }
 }
