@@ -1,6 +1,7 @@
 # Scripting
 
-Draw a frame without a terminal with `ttymap snap`, or drive a running
+Draw a frame without a terminal with `ttymap snap`, make a film of a
+session with `ttymap --record` and `ttymap replay`, or drive a running
 ttymap from a script with `ttymap ctl`.
 
 ## Headless snapshot
@@ -33,6 +34,37 @@ A tile the
 source does not have (HTTP 404) is drawn empty and does not count. Tiles
 in the disk cache need no network, so `snap` of a cached view works
 offline.
+
+## Record and replay
+
+```bash
+ttymap --record flight.jsonl                     # use ttymap as usual, then quit
+ttymap replay flight.jsonl -o frames/            # frames/000000.png, 000001.png, …
+ttymap replay flight.jsonl -o flight.mp4         # a video, with ffmpeg
+```
+
+`--record FILE` writes every command ttymap sends its map engine, with
+its time, as JSON lines. **A recording holds every place the camera
+went**, so think before you share one. It does not hold the tile cache's
+path.
+
+`replay` draws the recording's map at a fixed rate of its time, as fast
+as the engine draws, often faster than the session took. Each frame
+waits for every tile it can get. A frame is a PNG as `ctl screen --png`
+draws it. Only the engine's map is in it. What ttymap draws over the
+map is not recorded: the windows, captions, the flight's dials, the
+minimap, and plugins' marks on the flat map.
+
+| Flag | What it does |
+| --- | --- |
+| `-o PATH` | A directory for numbered PNGs, or a `.mp4`, `.mkv`, `.mov` or `.webm` file made with ffmpeg |
+| `--fps N` | Frames per second of the recording's time (default 30) |
+| `--size COLSxROWS` | Frame size in cells (default: the recording's) |
+| `--timeout-ms MS` | How long one frame waits for its tiles (default 30000) |
+
+Like `snap`, `replay` exits 1 when a frame was drawn without a tile.
+A recording is read only by a ttymap of the same engine protocol
+version; another one is refused with both versions named.
 
 ## The control socket
 
