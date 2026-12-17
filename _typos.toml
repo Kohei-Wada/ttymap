@@ -8,6 +8,8 @@ Trak = "Trak"
 NED = "NED"
 LOD = "LOD"
 unparseable = "unparseable"
+# Spanish "street", in a map label of a golden frame.
+Calle = "Calle"
 # "N d ago" in a comment, a Tokyo code in a test.
 Nd = "Nd"
 tyo = "tyo"
