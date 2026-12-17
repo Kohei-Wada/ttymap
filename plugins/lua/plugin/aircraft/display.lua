@@ -27,8 +27,13 @@ end
 -- highlights the selected row natively (List + ListState), so this
 -- helper just paints the title in `accent` and leaves selection to
 -- the host. Secondary info (altitude, ground state) renders muted.
+-- The callsign without its padding; "" when it has none.
+function M.callsign(a)
+    return ((a[CALLSIGN] or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
 function M.fmt(a)
-    local cs = (a[CALLSIGN] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local cs = M.callsign(a)
     if cs == "" then cs = "(no callsign)" end
     local alt, velocity, vrate = a[ALT], a[VELOCITY], a[VRATE]
     local secondary
@@ -54,19 +59,12 @@ function M.fmt(a)
     }
 end
 
-function M.marker_for(a)
+-- The marker of a plane heading `heading` degrees, nil when unknown.
+function M.marker_for(a, heading)
     if a[ON_GROUND] == true then return "◇" end
-    local heading = a[HEADING]
+    heading = heading or a[HEADING]
     if type(heading) == "number" then return heading_arrow(heading) end
     return "◆"
-end
-
--- Where a plane's marker stands: its altitude above the ground, which
--- only the 3D view draws.
-function M.marker_alt(a)
-    local alt = a[ALT]
-    if a[ON_GROUND] ~= true and type(alt) == "number" then return alt end
-    return 0
 end
 
 return M

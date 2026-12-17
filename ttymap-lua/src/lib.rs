@@ -270,6 +270,9 @@ pub fn build_subsystem(
 }
 
 #[cfg(test)]
+mod aircraft_tests;
+
+#[cfg(test)]
 mod bookmark_tests;
 
 #[cfg(test)]

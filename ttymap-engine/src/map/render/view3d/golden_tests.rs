@@ -247,6 +247,7 @@ fn plugin_marks() -> Overlays {
     let mark = |p: LonLat, alt: f32, text: &str, skip: u8| UserMark {
         at: p,
         alt,
+        sea: false,
         text: text.to_string(),
         color: Indexed(201),
         skip,
@@ -962,6 +963,7 @@ fn plugin_marks_stand_on_the_terrain() {
         marks: vec![UserMark {
             at,
             alt: 0.0,
+            sea: false,
             text: "X".to_string(),
             color: Indexed(201),
             skip: 0,
@@ -1003,6 +1005,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
                     marks: vec![UserMark {
                         at,
                         alt,
+                        sea: false,
                         text: "X".to_string(),
                         color: Indexed(201),
                         skip: 0,
@@ -1022,7 +1025,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
                     f.relief.clone().expect("relief"),
                 );
                 let seen = lens
-                    .screen(at, alt)
+                    .screen(at, alt, false)
                     .map(|(x, y)| ((x / 2.0) as usize, (y / 4.0) as usize));
                 assert_eq!(seen, drawn, "{heading} {pitch} mark {n}");
                 seen_drawn += usize::from(drawn.is_some());
@@ -1032,7 +1035,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
                     let x = col as f32 * 2.0 + 1.0;
                     let y = row as f32 * 4.0 + 2.0;
                     let ll = lens.ground(x, y).expect("ground under a mark");
-                    let back = lens.screen(ll, 0.0).expect("on screen");
+                    let back = lens.screen(ll, 0.0, false).expect("on screen");
                     assert_eq!(
                         ((back.0 / 2.0) as usize, (back.1 / 4.0) as usize),
                         (col, row)
@@ -1053,7 +1056,9 @@ fn the_camera_climbs_over_a_mountain_behind_the_center() {
     let relief = f.relief.clone().expect("relief");
     assert!(relief.lift > 0.0);
     let lens = super::Lens::new(f.center, f.zoom, f.view3d.expect("3d"), relief);
-    let (x, y) = lens.screen(BARE.center, 0.0).expect("center on screen");
+    let (x, y) = lens
+        .screen(BARE.center, 0.0, false)
+        .expect("center on screen");
     assert!((x - COLS as f32).abs() < 0.5, "{x}");
     let seen = lens.ground(x, y).expect("the ground at the center");
     assert!(
@@ -1514,6 +1519,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         marks: vec![UserMark {
             at: BARE.center,
             alt: 0.0,
+            sea: false,
             text: "X".to_string(),
             color: Indexed(201),
             skip: 0,
@@ -1545,7 +1551,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
     assert!(mark(&b).is_some());
     let lens = super::Lens::new(b.center, b.zoom, raised, b.relief.clone().expect("relief"));
     let seen = lens
-        .screen(BARE.center, 0.0)
+        .screen(BARE.center, 0.0, false)
         .map(|(x, y)| ((x / 2.0) as usize, (y / 4.0) as usize));
     assert_eq!(seen, mark(&b));
 }
@@ -1891,7 +1897,7 @@ fn eye_views_draw_without_panicking() {
                             assert!(ll.lon.is_finite() && ll.lat.is_finite(), "{what}");
                         }
                     }
-                    if let Some((x, y)) = lens.screen(SHINJUKU.center, 0.0) {
+                    if let Some((x, y)) = lens.screen(SHINJUKU.center, 0.0, false) {
                         assert!(x.is_finite() && y.is_finite(), "{what}");
                     }
                 }
@@ -1949,6 +1955,7 @@ fn mark_off(north: f64, east: f64, alt: f32) -> (LonLat, Overlays) {
         marks: vec![UserMark {
             at,
             alt,
+            sea: false,
             text: "X".to_string(),
             color: Indexed(201),
             skip: 0,
@@ -1984,7 +1991,7 @@ fn the_lens_finds_marks_an_eye_sees() {
                     .map(|i| (i % COLS, i / COLS));
                 let lens = eye_lens(&f);
                 let found = lens
-                    .screen(at, alt)
+                    .screen(at, alt, false)
                     .map(|(x, y)| ((x / 2.0) as usize, (y / 4.0) as usize));
                 let what = format!("{pitch} {high} mark {north} {east} {alt}");
                 assert_eq!(found, drawn, "{what}");
@@ -1998,7 +2005,7 @@ fn the_lens_finds_marks_an_eye_sees() {
                 {
                     let (x, y) = (col as f32 * 2.0 + 1.0, row as f32 * 4.0 + 2.0);
                     let ll = lens.ground(x, y).expect("ground under a mark");
-                    let back = lens.screen(ll, 0.0).expect("on screen");
+                    let back = lens.screen(ll, 0.0, false).expect("on screen");
                     assert_eq!(
                         ((back.0 / 2.0) as usize, (back.1 / 4.0) as usize),
                         (col, row),
@@ -2130,7 +2137,7 @@ fn walls_reach_down_to_the_ground_on_a_slope() {
         let lens = eye_lens(&f);
         for east in [-30.0, 15.0] {
             let (x, y) = lens
-                .screen(at(east, 80.0), 0.0)
+                .screen(at(east, 80.0), 0.0, false)
                 .expect("the foot of the wall");
             let (col, row) = ((x / 2.0) as usize, (y / 4.0) as usize);
             assert!(
@@ -2141,10 +2148,10 @@ fn walls_reach_down_to_the_ground_on_a_slope() {
         // The part on a podium stays up: none of its colors below it.
         let face = at(60.0, 220.0);
         let row_of = |alt: f32| {
-            lens.screen(face, alt)
+            lens.screen(face, alt, false)
                 .map_or(0, |(_, y)| (y / 4.0) as usize)
         };
-        let col = (lens.screen(face, 30.0).expect("the part").0 / 2.0) as usize;
+        let col = (lens.screen(face, 30.0, false).expect("the part").0 / 2.0) as usize;
         let cell = |r: usize| &f.cells[r * COLS + col];
         let colors: Vec<Color> = (row_of(50.0)..=row_of(30.0))
             .map(cell)
@@ -2219,7 +2226,7 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
             let lens = eye_lens(&f);
             let (mut worst, mut apart) = (0.0_f32, 0);
             for &(ll, up) in &spots {
-                match (drawn.at(ll, up), lens.screen(ll, up)) {
+                match (drawn.at(ll, up, false), lens.screen(ll, up, false)) {
                     (Some(a), Some(b)) => {
                         worst = worst.max((a.0 - b.0).hypot(a.1 - b.1));
                         seen += 1;

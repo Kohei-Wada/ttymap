@@ -41,8 +41,11 @@ pub struct UserPolyline {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserMark {
     pub at: LonLat,
-    /// Meters above the ground.
+    /// Meters above the ground, or above the sea with `sea`.
     pub alt: f32,
+    /// `alt` is above the sea, and the 3D view draws the mark past
+    /// where the near ground ends, as far as the screen reaches.
+    pub sea: bool,
     pub text: String,
     pub color: Color,
     /// Cells right of the point the text starts at: 0 for a point's

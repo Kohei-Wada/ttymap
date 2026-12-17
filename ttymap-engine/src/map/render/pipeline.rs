@@ -1055,6 +1055,7 @@ mod tests {
             marks: vec![UserMark {
                 at: vp.center,
                 alt: 100.0,
+                sea: false,
                 text: "X".into(),
                 color: Indexed(201),
                 skip: 0,
@@ -1157,6 +1158,7 @@ mod tests {
         let mark = |text: &str, color| UserMark {
             at: tilted.center,
             alt: 0.0,
+            sea: false,
             text: text.into(),
             color,
             skip: 0,
