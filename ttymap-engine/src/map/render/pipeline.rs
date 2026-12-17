@@ -1237,7 +1237,7 @@ mod tests {
             ..Default::default()
         };
         let got = pipeline(200, 120)
-            .render(&shinjuku(None), &overlays)
+            .render(&shinjuku(None), &overlays, 0.0)
             .and_then(|f| f.inset)
             .expect("inset");
         assert_eq!((got.cols, got.rows), (40, 15));
@@ -1256,7 +1256,7 @@ mod tests {
                 heading: inset.heading,
                 view3d: None,
             };
-            p.render(&vp, &Overlays::default()).expect("frame")
+            p.render(&vp, &Overlays::default(), 0.0).expect("frame")
         };
         assert!(got.to_ansi() == flat(INSET_WITHOUT).to_ansi());
         assert!(
