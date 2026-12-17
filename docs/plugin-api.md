@@ -63,7 +63,7 @@ A plugin may also return a table for other Lua to call:
 
 A repository mirrors the runtime layout and may hold several plugins:
 
-```
+```text
 my-plugins/
   lua/plugin/hello.lua      loaded as require "plugin.hello"
 ```

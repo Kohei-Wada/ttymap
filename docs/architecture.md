@@ -44,7 +44,7 @@ host see only those.
 
 `ttymap` is one binary with two roles (#348):
 
-```
+```text
 ttymap                  ← UI parent (default role)
 ttymap engine-worker    ← engine child (clap subcommand)
 ```
@@ -66,7 +66,7 @@ worker. `snap` is the exception: it drives the engine in its own process
 
 ## Message flow
 
-```
+```text
 raw event
   ↓ keyboard / mouse / Lua callback / tile arrival / frame timer / control socket
   ↓ 0..N AppEvent (Command / FrameReady / Input / Wake / Bus / EngineDied / EngineError / Control)
@@ -82,7 +82,7 @@ App::dispatch(UserCommand)        one match arm per variant (ttymap-app/src/app/
 
 Keys and the mouse take different paths to `UserCommand`:
 
-```
+```text
 key event
   ↓ Compositor::handle_key(event, ctx) -> Vec<Op>:
     [reserved]  Tab / Shift-Tab   → UserCommand::CycleFocus(…)
@@ -113,7 +113,7 @@ Flat map: `Viewport` → visible tiles → R-tree query per layer → a
 `MapFrame` (cells of `ch`, `fg`, `bg`). In 3D, `render/view3d/` draws it
 instead ([3d-view.md](3d-view.md)).
 
-```
+```text
 main thread: ui::draw(f, DrawInputs { .. }):
   1. the latest MapFrame is painted into the map area
   2. LuaHandle::tick → TickRegistry::dispatch: every on_tick callback

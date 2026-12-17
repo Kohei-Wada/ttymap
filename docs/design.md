@@ -101,7 +101,7 @@ Current examples:
 Naively wrapping "frame arrived" as `UserCommand::FrameArrived(frame)` is
 tempting — everything goes through the same pipeline, right? It breaks:
 
-```
+```text
 frame arrives → UserCommand::FrameArrived
              → dispatch → map_frame = Some(f)
              → request_map_redraw → render thread renders a frame
@@ -133,7 +133,7 @@ cross-cutting helpers it delegates to), split the router + helpers
 into per-feature modules attached to `App` via `impl App { … }`
 blocks (file names illustrative):
 
-```
+```text
 app/
   mod.rs          # App struct + top-level run/dispatch
   msg.rs          # UserCommand enum definition

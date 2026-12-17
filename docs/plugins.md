@@ -286,8 +286,6 @@ tps.on_change(function(f)
 end)
 ```
 
-
-
 ## Aircraft settings
 
 OpenSky lets anonymous users spend 400 credits a day; a query around the

@@ -136,7 +136,7 @@ done
 
 One JSON object per line, both ways. A request has a `method`, optional `params`, and an `id` that comes back in its reply:
 
-```
+```text
 → {"id":1,"method":"state","params":{}}
 ← {"id":1,"result":{"cols":160,"driver":"user","drawn":true,"easing":false,"heading":0.0,"lat":35.68,"lon":139.76,"missing":0,"mode":"2d","pitch":0.0,"rows":48,"zoom":12.0}}
 → {"id":2,"method":"nope"}
@@ -149,7 +149,7 @@ The built-in methods are `state`, `stats`, `wait` (`quiet_ms`, `timeout_ms`), `s
 
 `command` runs a `UserCommand`, shaped like the internal enum (`ttymap-shared/src/command.rs`, `type` and `args`); that shape may still change between releases:
 
-```
+```text
 → {"id":3,"method":"command","params":{"type":"Map","args":"PanLeft"}}
 → {"id":4,"method":"command","params":{"type":"Map","args":{"ZoomBy":1}}}
 → {"id":5,"method":"command","params":{"type":"SetTheme","args":"Bright"}}
