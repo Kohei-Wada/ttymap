@@ -81,6 +81,7 @@ fn engine_worker_init_ready_shutdown_round_trip() {
         &mut stdin,
         &EngineCommand::Draw {
             id: 1,
+            time: 0.0,
             viewport: Viewport {
                 center: LonLat {
                     lon: 13.404954,
@@ -183,6 +184,7 @@ fn engine_worker_draws_in_the_users_colors() {
         };
         let draw = EngineCommand::Draw {
             id: 1,
+            time: 0.0,
             viewport,
             overlays: Default::default(),
             objects: Vec::new(),
@@ -290,6 +292,7 @@ fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
     write_message(&mut stdin, &init).expect("write Init");
     let draw = EngineCommand::Draw {
         id: 1,
+        time: 0.0,
         viewport: Viewport {
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 4.0,
