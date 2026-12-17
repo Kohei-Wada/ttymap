@@ -210,7 +210,8 @@ function Frame:inset(spec) end
 ---@param row integer
 ---@return boolean
 function Frame:draw_inset(col, row) end
----@return number
+--- Nil where a camera put with `eye = true` has sky at the screen's center.
+---@return number?
 function Frame:meters_per_cell() end
 ---@return boolean
 function Frame:show_ui() end
