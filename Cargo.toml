@@ -12,3 +12,10 @@ repository = "https://github.com/Kohei-Wada/ttymap"
 
 [profile.release]
 strip = "symbols"
+
+# The published builds (release archives, AUR): about 3x the build time
+# of `release` for a faster 3D view.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

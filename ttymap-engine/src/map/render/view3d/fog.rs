@@ -31,8 +31,8 @@ pub(super) struct Bend {
 impl Bend {
     /// Metres the ground at a turned point lies below a flat earth.
     pub(super) fn drop(&self, x: f32, y: f32) -> f32 {
-        let d = x.hypot(y + self.back).max(self.from);
-        (d * d - self.from * self.from) / (2.0 * EARTH_R)
+        let d2 = (x * x + (y + self.back) * (y + self.back)).max(self.from * self.from);
+        (d2 - self.from * self.from) / (2.0 * EARTH_R)
     }
 }
 
