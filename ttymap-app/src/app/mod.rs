@@ -656,11 +656,13 @@ impl App {
     ) -> Result<(), B::Error> {
         self.lua.sync_focus(&self.compositor);
         let ctx = self.context();
-        let (cols, rows) = self.size;
+        // The terminal's area, not `self.size`: before the first resize they can differ.
+        terminal.autoresize()?;
+        let area = terminal.get_frame().area();
         let inputs = ui::DrawInputs {
             map_frame: self.map_frame.as_ref(),
             drawn: self.frame_draw,
-            area: ratatui::layout::Rect::new(0, 0, cols, rows),
+            area,
             compositor: &self.compositor,
             lua: &self.lua,
             theme: &self.ui_theme,
@@ -819,6 +821,23 @@ mod tests {
         }
         assert!(!checked.is_empty(), "no plugins under {root}");
         eprintln!("checked: {}", checked.join(", "));
+    }
+
+    /// Before the first resize the terminal can differ from the size the
+    /// App starts with (0x0 under `script` with no tty); a paint fits it.
+    #[test]
+    fn a_paint_fits_the_terminal_before_any_resize() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = app_with("", EngineHandle::detached(tx));
+        for (cols, rows) in [(0, 0), (40, 10)] {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
+            app.paint(&mut terminal).unwrap();
+            assert_eq!(
+                app.screen.area(),
+                ratatui::layout::Rect::new(0, 0, cols, rows)
+            );
+        }
     }
 
     #[test]
