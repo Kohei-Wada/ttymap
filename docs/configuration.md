@@ -86,7 +86,7 @@ Top-level namespaces:
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](plugins-from-git.md#choosing-plugins) |
 | `require("plugin.info").setup(opts)` | the info window: `place = false` drops the name of the place at the center, read from the map tiles ([`frame:place`](plugin-drawing.md#the-places-name)); `locate = true` asks ipapi.co where you are at start |
-| `require("plugin.minimap").setup(opts)` | the 3D view's [minimap](3d-view.md#minimap): `minimap = false` starts it hidden |
+| `require("plugin.minimap").setup(opts)` | the 3D view's [minimap](3d-view.md#minimap): `shown = false` starts it hidden |
 | `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
 | `ttymap.keymap.del(name)` | unbind it |
 | `require "plugin.<name>"` | activate a user plugin |

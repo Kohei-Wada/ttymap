@@ -1,7 +1,7 @@
 //! The chrome — `scalebar`, `compass`, `minimap` and `turn_hint` —
 //! drawn over a real `MapApi`, flat and in 3D, at different map sizes.
 
-use ratatui::{buffer::Buffer, layout::Rect};
+use ratatui::{buffer::Buffer, layout::Rect, style::Modifier};
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::{MapCell, MapFrame};
@@ -17,6 +17,8 @@ struct Shot {
     rows: Vec<String>,
     /// The xterm colour of each cell.
     fg: Vec<Vec<u8>>,
+    /// Whether each cell is drawn with its colours swapped.
+    reversed: Vec<Vec<bool>>,
     /// The inset asked for with the next frame.
     inset: Option<Inset>,
 }
@@ -91,6 +93,13 @@ fn dispatch(
             .collect(),
         fg: (0..h)
             .map(|y| (0..w).map(|x| color(x, y)).collect())
+            .collect(),
+        reversed: (0..h)
+            .map(|y| {
+                (0..w)
+                    .map(|x| buf[(x, y)].modifier.contains(Modifier::REVERSED))
+                    .collect()
+            })
             .collect(),
         inset: sink.inset,
     }
@@ -418,11 +427,15 @@ fn m_shows_and_hides_the_minimap() {
     assert!(!shown());
     vm.exec("minimap_command.invoke()");
     assert!(shown());
+
+    dispatch(&vm.ticks, 80, 24, flat(0.0), None);
+    vm.exec("minimap_command.invoke()");
+    assert!(shown(), "M does nothing on the flat map");
 }
 
 #[test]
 fn the_minimap_option_starts_it_hidden() {
-    let vm = with_minimap("minimap.setup({ minimap = false })");
+    let vm = with_minimap("minimap.setup({ shown = false })");
     assert!(
         dispatch(&vm.ticks, 80, 24, tilted(0.0), None)
             .inset
@@ -437,8 +450,8 @@ fn the_minimap_option_starts_it_hidden() {
     vm.exec(
         r#"
         minimap.setup({})
-        local ok, err = pcall(minimap.setup, { shown = false })
-        assert(not ok and err == "unknown option shown; the options: minimap", err)
+        local ok, err = pcall(minimap.setup, { minimap = false })
+        assert(not ok and err == "unknown option minimap; the options: shown", err)
         "#,
     );
     assert!(
@@ -458,6 +471,7 @@ fn the_minimap_follows_the_camera_s_eye_when_nothing_flies() {
     assert!(lat < 52.5 - 1e-4, "the eye, south of the pivot: {lat}");
     assert_eq!(inset.heading, 30.0, "the camera's heading up");
     assert_eq!(shot.rows[TOP + 7].chars().nth(16), Some('●'));
+    assert!(shot.reversed[TOP + 7][16], "inverted, as the aircraft's");
 }
 
 #[test]
@@ -476,6 +490,7 @@ fn the_minimap_follows_the_aircraft_while_one_flies() {
         (139.7, 35.6, 200.0)
     );
     assert_eq!(shot.rows[TOP + 7].chars().nth(16), Some('▲'));
+    assert!(shot.reversed[TOP + 7][16]);
     vm.exec(r#"package.loaded["plugin.tps"].current = function() return nil end"#);
     let inset = dispatch(&vm.ticks, 80, 24, tilted(30.0), None)
         .inset

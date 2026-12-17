@@ -3,7 +3,7 @@
 -- flies an aircraft, the aircraft is at its centre and its heading up;
 -- otherwise the camera's eye and the camera's heading. Never in 2D.
 --
--- `M` (or the palette) shows and hides it; `setup{ minimap = false }`
+-- `M` (or the palette) shows and hides it in 3D; `setup{ shown = false }`
 -- starts it hidden.
 
 local options = require "ttymap.options"
@@ -13,8 +13,10 @@ local M = {}
 -- Cells inside the frame, and the map's zoom.
 local COLS, ROWS, ZOOM = 31, 13, 9
 
-local DEFAULTS = { minimap = true }
-local shown = DEFAULTS.minimap
+local DEFAULTS = { shown = true }
+local shown = DEFAULTS.shown
+-- The last frame was 3D.
+local in_3d = false
 
 -- The cell on the box's edge `deg` clockwise from its top, seen from its centre.
 local function edge(c0, r0, w, h, deg)
@@ -32,17 +34,17 @@ local function flight()
 end
 
 ttymap.on_tick(function(frame)
-    if not shown or not frame:show_ui() then return end
     local cam = frame:camera()
-    if cam.mode ~= "3d" then return end
+    in_3d = cam.mode == "3d"
+    if not in_3d or not shown or not frame:show_ui() then return end
     local w, h = COLS + 2, ROWS + 2
     local ah = frame:area_height()
     if frame:area_width() < w + 2 or ah < h + 6 then return end
 
-    local at, mark, look = flight(), "▲", { reverse = true }
+    local at, mark = flight(), "▲"
     if at == nil then
         local eye = frame:eye() or cam
-        at, mark, look = { lon = eye.lon, lat = eye.lat, heading = cam.heading }, "●", nil
+        at, mark = { lon = eye.lon, lat = eye.lat, heading = cam.heading }, "●"
     end
     frame:inset({ lon = at.lon, lat = at.lat, zoom = ZOOM, heading = at.heading, cols = COLS, rows = ROWS })
     -- Above the line bottom left and the attribution under it.
@@ -54,18 +56,18 @@ ttymap.on_tick(function(frame)
         frame:text_at(w - 1, r, "│", "muted")
     end
     frame:text_at(0, r0 + h - 1, "╰" .. string.rep("─", w - 2) .. "╯", "muted")
-    frame:text_at(math.floor(w / 2), r0 + math.floor(h / 2), mark, "accent", look)
+    frame:text_at(math.floor(w / 2), r0 + math.floor(h / 2), mark, "accent", { reverse = true })
     local nc, nr = edge(0, r0, w, h, -at.heading)
     frame:text_at(nc, nr, "N", "body")
 end)
 
 ttymap.register_palette_command({
     id = "minimap", key = "M", label = "Toggle minimap",
-    invoke = function() shown = not shown end,
+    invoke = function() if in_3d then shown = not shown end end,
 })
 
 function M.setup(o)
-    shown = options.merge(DEFAULTS, o).minimap
+    shown = options.merge(DEFAULTS, o).shown
 end
 
 return M

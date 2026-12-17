@@ -59,7 +59,7 @@ A small flat map sits bottom left: water, rivers and large roads,
 without names, the camera's heading up and an N on its frame. The
 camera's eye (●) is at its centre, or, while one [flies](flight.md),
 the aircraft (▲). It stands in for the flat map's compass. `M`, or
-*Toggle minimap* in the `:` palette, shows and hides it; an
+*Toggle minimap* in the `:` palette, shows and hides it, in 3D only; an
 [option](configuration.md#options-reference) starts it hidden. It needs
 a map 35 columns wide and 21 rows tall.
 
