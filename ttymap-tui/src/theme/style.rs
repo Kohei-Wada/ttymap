@@ -119,7 +119,7 @@ mod tests {
         assert_eq!(
             StyleKind::Link.resolve(&theme),
             white
-                .bg(Color::Indexed(16))
+                .bg(crate::theme::ui::color(crate::theme::DARK.background))
                 .add_modifier(Modifier::UNDERLINED)
         );
     }

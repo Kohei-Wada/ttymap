@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn borders_are_gray_and_the_focused_one_stands_out() {
-        for (palette, focused, unfocused) in [(&DARK, 81, 242), (&BRIGHT, 25, 245)] {
+        for (palette, focused, unfocused) in [(&DARK, 81, 244), (&BRIGHT, 25, 245)] {
             assert_eq!(border(palette, true), ("╭".into(), Color::Indexed(focused)));
             assert_eq!(
                 border(palette, false),

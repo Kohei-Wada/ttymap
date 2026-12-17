@@ -77,8 +77,16 @@ fn a_fresh_start_asks_nothing_and_names_the_place_from_the_tiles() {
     assert_eq!(place, " place: Mitte, Berlin ");
     info.run("for s = 100, 160 do now = s; center = { s / 100, 50 }; tick(map) end");
     assert_eq!(info.urls(), Vec::<String>::new());
-    let place: String = info.lua.load("return rows[7]").eval().unwrap();
-    assert_eq!(place, " place: unknown ");
+}
+
+#[test]
+fn no_name_draws_no_place_line_and_leaves_the_rows_below_in_place() {
+    let info = Info::with("");
+    info.run("center = { 0, 0 }; rows = {}; tick(map)");
+    let place: Option<String> = info.lua.load("return rows[7]").eval().unwrap();
+    assert_eq!(place, None);
+    let here: String = info.lua.load("return rows[9]").eval().unwrap();
+    assert_eq!(here, " from here: unknown ");
 }
 
 #[test]

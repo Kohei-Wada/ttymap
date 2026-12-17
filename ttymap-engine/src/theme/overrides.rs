@@ -77,7 +77,11 @@ const NAMES: &[(&str, Get, Apply)] = &[
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ColorOverrides(BTreeMap<String, Color>);
+pub struct ColorOverrides {
+    colors: BTreeMap<String, Color>,
+    /// The terminal draws no 24-bit colors.
+    xterm: bool,
+}
 
 impl ColorOverrides {
     /// Whether `name` is one of the public names.
@@ -104,16 +108,25 @@ impl ColorOverrides {
             } else {
                 color
             };
-            self.0.insert(name.to_string(), color);
+            self.colors.insert(name.to_string(), color);
         }
         known
+    }
+
+    /// Draw the styles' 24-bit colors as the nearest xterm colors.
+    pub fn without_truecolor(mut self) -> Self {
+        self.xterm = true;
+        self
     }
 
     /// The colors of `theme`, with these in place of its own.
     pub fn palette(&self, theme: ThemeId) -> ColorPalette {
         let mut palette = *theme.palette();
+        if self.xterm {
+            palette.background = Indexed(palette.background.indexed());
+        }
         for (name, _, apply) in NAMES {
-            if let Some(color) = self.0.get(*name) {
+            if let Some(color) = self.colors.get(*name) {
                 apply(&mut palette, *color);
             }
         }
@@ -132,6 +145,21 @@ mod tests {
     fn no_colors_keep_the_styles() {
         let colors = ColorOverrides::default();
         assert_eq!(colors.palette(ThemeId::Dark), DARK);
+        assert_eq!(colors.palette(ThemeId::Bright), BRIGHT);
+    }
+
+    #[test]
+    fn without_truecolor_the_dark_background_is_the_nearest_xterm_color() {
+        let colors = ColorOverrides::default().without_truecolor();
+        let dark = colors.palette(ThemeId::Dark);
+        assert_eq!(dark.background, Indexed(234));
+        assert_eq!(
+            ColorPalette {
+                background: DARK.background,
+                ..dark
+            },
+            DARK
+        );
         assert_eq!(colors.palette(ThemeId::Bright), BRIGHT);
     }
 

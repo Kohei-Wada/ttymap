@@ -135,8 +135,10 @@ Over `ssh`, `$COLORTERM` usually does not reach ttymap, so it draws the
 The 3D view's shading (the terrain's colors between its heights, the
 haze far ground fades into, buildings toward the background) blends
 24-bit colors in 24 bits, so a theme given in `"#rrggbb"` shades
-smoothly instead of in the steps of the 256 colors. Number colors and
-the styles' own colors stay as they are.
+smoothly instead of in the steps of the 256 colors. Number colors stay
+as they are. The `dark` style's own background and ground (`#151a2c`),
+building faces (`#1f2540`) and building edges (`#b8bce0`) are 24-bit
+colors; without 24-bit colors they are 234, 236 and 146.
 
 Your colors apply to both styles, `dark` and `bright`, to the 3D view and
 to `ttymap snap`. Your `background`, light or dark, also lies under the

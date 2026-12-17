@@ -517,6 +517,11 @@ pub(crate) fn read_colors(lua: &Lua, auto: bool) -> (ColorOverrides, Vec<String>
         )),
     }
     problems.sort();
+    let colors = if truecolor {
+        colors
+    } else {
+        colors.without_truecolor()
+    };
     (colors, problems)
 }
 
@@ -827,7 +832,7 @@ mod tests {
         for (name, color) in entries {
             assert!(colors.set(name, Indexed(*color)));
         }
-        colors
+        colors.without_truecolor()
     }
 
     #[test]
@@ -917,6 +922,11 @@ mod tests {
             let mut expected = ColorOverrides::default();
             expected.set("water", water);
             expected.set("park", Indexed(2));
+            let expected = if water == rgb {
+                expected
+            } else {
+                expected.without_truecolor()
+            };
             assert_eq!(
                 (colors, problems),
                 (expected, vec![]),
@@ -960,7 +970,8 @@ mod tests {
     #[test]
     fn opt_colors_unset_is_not_a_problem() {
         for source in ["", "ttymap.opt.colors = {}", "ttymap.opt.colors = nil"] {
-            assert_eq!(colors(source), Default::default(), "{source}");
+            let none = ColorOverrides::default().without_truecolor();
+            assert_eq!(colors(source), (none, vec![]), "{source}");
         }
     }
 
@@ -1006,7 +1017,7 @@ mod tests {
         assert_eq!(
             colors("ttymap.opt.colors = 'red'"),
             (
-                ColorOverrides::default(),
+                ColorOverrides::default().without_truecolor(),
                 vec!["ttymap.opt.colors: expected a table, got string".to_string()]
             )
         );

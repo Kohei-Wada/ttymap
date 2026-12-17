@@ -409,13 +409,13 @@ pub struct SkyColors {
 }
 
 pub const DARK: ColorPalette = ColorPalette {
-    background: Indexed(16), // #000
+    background: NAVY,
     accent: Indexed(226),    // Yellow (#ff0)
     accent_alt: Indexed(14), // Cyan
     focus: Indexed(81),      // light blue (#5fd7ff)
     quiet_text: true,
     fg: Indexed(231),               // White
-    muted: Indexed(242),            // DarkGray
+    muted: Indexed(244),            // #808080
     water: Indexed(69),             // #5f87ff
     waterway: Indexed(153),         // #a0c8f0
     waterway_deep: Indexed(153),    // same as waterway in dark
@@ -434,13 +434,15 @@ pub const DARK: ColorPalette = ColorPalette {
     terrain_snow: Indexed(231),     // #fff
     terrain_ridge: Indexed(250),    // #bcbcbc
     sky: Indexed(60),               // #5f5f87
-    ground: Indexed(16),
-    building_face: Indexed(16),
-    building_edge: Indexed(103),
+    // Navy ground and lighter faces with pale edges, so buildings read
+    // as volumes.
+    ground: NAVY,
+    building_face: Color::Rgb([0x1f, 0x25, 0x40]),
+    building_edge: LAVENDER,
     xterm_3d: Xterm3d {
-        ground: Indexed(16),
-        face: Indexed(16),
-        edge: Indexed(103),
+        ground: Indexed(234),
+        face: Indexed(236),
+        edge: Indexed(146),
         haze: Indexed(60),
     },
     sky_morning: SKY_MORNING, // high #1c3a66
@@ -472,11 +474,14 @@ pub const DARK: ColorPalette = ColorPalette {
     poi_label_2: Indexed(226),          // #ee0
     poi_label_3: Indexed(184),          // #cc0
     poi_label_4: Indexed(142),          // #aa0
-    rail_station_label: Indexed(241),   // #666
-    airport_label: Indexed(241),        // #666
+    rail_station_label: Indexed(243),   // #767676
+    airport_label: Indexed(243),        // #767676
     road_label: Indexed(95),            // #765
     housenum_label: Indexed(103),       // #88a
 };
+
+const NAVY: Color = Color::Rgb([0x15, 0x1a, 0x2c]);
+const LAVENDER: Color = Color::Rgb([0xb8, 0xbc, 0xe0]);
 
 /// Bright theme — white background, dark foreground colors.
 pub const BRIGHT: ColorPalette = ColorPalette {
@@ -581,14 +586,18 @@ mod tests {
             let used = [x.background, x.ground, x.building_face, x.building, x.sky];
             assert!(used.iter().all(|c| matches!(c, Indexed(_))), "{used:?}");
         }
-        assert_eq!([DARK.in_3d(true), DARK.in_3d(false)], [DARK; 2]);
-        let b = BRIGHT.in_3d(true);
+        for p in [DARK, BRIGHT] {
+            let x = p.in_3d(true);
+            assert_eq!(
+                [x.background, x.building_face, x.building],
+                [p.ground, p.building_face, p.building_edge]
+            );
+        }
+        // The flat map's buildings stay as they were.
         assert_eq!(
-            [b.background, b.building_face],
-            [BRIGHT.ground, BRIGHT.building_face]
+            [DARK.building, BRIGHT.building],
+            [Indexed(103), Indexed(249)]
         );
-        // The flat map's buildings and background stay as they were.
-        assert_eq!(BRIGHT.building, Indexed(249));
     }
 
     #[test]
@@ -694,7 +703,7 @@ mod tests {
     #[test]
     fn dark_palette_matches_hex() {
         let p = &DARK;
-        assert_eq!(p.background, c("#000"));
+        assert_eq!(Some(p.background), Color::from_hex("#151a2c"));
         assert_eq!(p.water, c("#5f87ff"));
         assert_eq!(p.waterway, c("#a0c8f0"));
         assert_eq!(p.landuse_park, c("#7b5"));
@@ -725,7 +734,7 @@ mod tests {
         assert_eq!(p.poi_label_1, c("#ff0"));
         assert_eq!(p.poi_label_3, c("#cc0"));
         assert_eq!(p.poi_label_4, c("#aa0"));
-        assert_eq!(p.rail_station_label, c("#666"));
+        assert_eq!(p.rail_station_label, c("#777"));
         assert_eq!(p.road_label, c("#765"));
         assert_eq!(p.housenum_label, c("#88a"));
     }
@@ -793,13 +802,14 @@ mod tests {
                 }
             }
         }
-        // City red and island brown keep their color.
+        // On black, city red and island brown keep their color.
+        let black = Indexed(16);
         assert_eq!(
-            DARK.place_city.readable_on(DARK.background, DARK.muted),
+            DARK.place_city.readable_on(black, DARK.muted),
             DARK.place_city
         );
         assert_eq!(
-            DARK.place_other.readable_on(DARK.background, DARK.muted),
+            DARK.place_other.readable_on(black, DARK.muted),
             DARK.place_other
         );
         // The dark station gray is lifted clear of the gray beside it.
