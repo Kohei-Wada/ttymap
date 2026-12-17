@@ -1,8 +1,8 @@
 //! Plugin-facing map API — the surface plugins use to interact with
 //! the map during rendering.
 //!
-//! `MapApi` wraps the ratatui buffer, the frame's flat projection or
-//! 3D lens, and the theme. Three kinds of call:
+//! `MapApi` wraps the grid Lua draws into (the cells over the map), the
+//! frame's flat projection or 3D lens, and the theme. Three kinds of call:
 //!
 //! - **World-space** (`point`, `label`, `push_polyline_overlay`, ...) —
 //!   input is a `LonLat`; projection + clipping handled internally.
@@ -17,7 +17,6 @@
 //! primitives (polygon fill, rotated marker, ...) reuses the same
 //! gate.
 
-use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -30,7 +29,7 @@ use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use ttymap_engine::map::render::places::{Recent, SharedPlaces, place_at};
 use ttymap_engine::map::render::view3d::{Eye, Lens, Wall};
 use ttymap_engine::theme::Color as PaletteColor;
-use ttymap_tui::compositor::window::cover;
+use ttymap_tui::grid::Grid;
 use ttymap_tui::theme::ui::palette_color;
 use ttymap_tui::theme::{StyleKind, UiTheme};
 
@@ -56,10 +55,10 @@ pub struct AnchoredText {
 }
 
 /// Draw what [`MapApi::text_anchored_front`] collected.
-pub fn draw_front(texts: &[AnchoredText], buf: &mut Buffer, map_area: Rect, theme: &UiTheme) {
+pub fn draw_front(texts: &[AnchoredText], grid: &mut Grid, map_area: Rect, theme: &UiTheme) {
     for t in texts {
         let style = Style::default().fg(t.fg).bg(theme.bg);
-        draw_anchored(buf, map_area, t.anchor, t.rows_in, &t.text, style);
+        draw_anchored(grid, map_area, t.anchor, t.rows_in, &t.text, style);
     }
 }
 
@@ -72,7 +71,8 @@ pub struct Drawing {
 }
 
 pub struct MapApi<'a> {
-    buf: &'a mut Buffer,
+    /// The cells this frame draws over the map.
+    grid: &'a mut Grid,
     map_area: Rect,
     /// The flat map's projection; `None` over a 3D frame.
     proj: Option<MapProjection>,
@@ -125,19 +125,19 @@ pub struct MapApi<'a> {
 
 impl<'a> MapApi<'a> {
     pub fn new(
-        buf: &'a mut Buffer,
+        grid: &'a mut Grid,
         map_area: Rect,
         frame: &'a MapFrame,
         theme: &'a UiTheme,
         cursor: Option<(u16, u16)>,
         overlay_sink: &'a mut Overlays,
     ) -> Self {
-        Self::new_with_ui(buf, map_area, frame, theme, cursor, overlay_sink, true)
+        Self::new_with_ui(grid, map_area, frame, theme, cursor, overlay_sink, true)
     }
 
     /// Build a per-frame map API with explicit always-on chrome visibility.
     pub fn new_with_ui(
-        buf: &'a mut Buffer,
+        grid: &'a mut Grid,
         map_area: Rect,
         frame: &'a MapFrame,
         theme: &'a UiTheme,
@@ -154,7 +154,7 @@ impl<'a> MapApi<'a> {
             .zip(frame.relief.clone())
             .map(|(view, relief)| Lens::new(frame.center, frame.zoom, view, relief));
         Self {
-            buf,
+            grid,
             map_area,
             proj,
             lens,
@@ -180,14 +180,14 @@ impl<'a> MapApi<'a> {
     /// An API over a screen with no map frame yet. World positions map
     /// to no cell; screen-space text still draws.
     pub fn without_frame(
-        buf: &'a mut Buffer,
+        grid: &'a mut Grid,
         map_area: Rect,
         theme: &'a UiTheme,
         overlay_sink: &'a mut Overlays,
         show_ui: bool,
     ) -> Self {
         Self {
-            buf,
+            grid,
             map_area,
             proj: None,
             lens: None,
@@ -223,11 +223,13 @@ impl<'a> MapApi<'a> {
         };
         let a = self.map_area;
         let area = Rect::new(a.x + col, a.y + row, inset.cols, inset.rows).intersection(a);
+        let mut cells = ratatui::buffer::Buffer::empty(area);
         ratatui::widgets::Widget::render(
             ttymap_tui::frame_widget::MapFrameWidget(inset),
             area,
-            self.buf,
+            &mut cells,
         );
+        self.grid.put_buffer(&cells);
         true
     }
 
@@ -354,9 +356,8 @@ impl<'a> MapApi<'a> {
     }
 
     fn glyph_at(&mut self, x: u16, y: u16, glyph: char, fg: Color) {
-        self.buf[(x, y)]
-            .set_char(glyph)
-            .set_style(Style::default().fg(fg).bg(self.theme.bg));
+        let style = Style::default().fg(fg).bg(self.theme.bg);
+        self.grid.set_char(x, y, glyph, style);
     }
 
     /// Draw a kept mark over the flat map.
@@ -456,7 +457,7 @@ impl<'a> MapApi<'a> {
         if reversed {
             let w = u16::try_from(text.width()).unwrap_or(u16::MAX);
             let cells = Rect::new(col, row, w, 1).intersection(a);
-            self.buf
+            self.grid
                 .set_style(cells, Style::default().add_modifier(Modifier::REVERSED));
         }
     }
@@ -493,7 +494,7 @@ impl<'a> MapApi<'a> {
             budget -= w;
             end = i + ch.len_utf8();
         }
-        self.buf
+        self.grid
             .set_stringn(label_start, y, &text[..end], max_cells, style);
     }
 
@@ -558,7 +559,14 @@ impl<'a> MapApi<'a> {
     pub fn draw_chrome(&mut self) {
         for t in std::mem::take(&mut self.chrome) {
             let style = self.text_style(t.fg);
-            draw_anchored(self.buf, self.map_area, t.anchor, t.rows_in, &t.text, style);
+            draw_anchored(
+                self.grid,
+                self.map_area,
+                t.anchor,
+                t.rows_in,
+                &t.text,
+                style,
+            );
         }
     }
 
@@ -673,7 +681,7 @@ impl<'a> MapApi<'a> {
     /// Project a world coordinate into terminal-cell space and clip
     /// against [`Self::map_area`]. Returns `None` when the point
     /// falls outside the visible map area; otherwise returns the
-    /// absolute (`x`, `y`) cell to write to in the ratatui buffer.
+    /// absolute (`x`, `y`) cell to write to in the grid.
     fn cell_for(&self, ll: LonLat) -> Option<(u16, u16)> {
         let (col, row) = self.proj.as_ref()?.ll_to_cell(ll)?;
         if col >= self.map_area.width || row >= self.map_area.height {
@@ -684,7 +692,7 @@ impl<'a> MapApi<'a> {
 }
 
 fn draw_anchored(
-    buf: &mut Buffer,
+    grid: &mut Grid,
     map_area: Rect,
     anchor: Anchor,
     rows_in: u16,
@@ -710,13 +718,13 @@ fn draw_anchored(
         Anchor::TopRight | Anchor::BottomRight => map_area.right() - width,
         Anchor::Bottom => map_area.x + (map_area.width - width) / 2,
     };
-    let rect = Rect::new(x, row, width, 1).intersection(buf.area);
-    let grounds: Vec<_> = rect.columns().map(|c| buf[(c.x, row)].bg).collect();
-    cover(buf, rect);
-    buf.set_stringn(x, row, text, width.into(), style);
+    let rect = Rect::new(x, row, width, 1).intersection(grid.area());
+    let grounds: Vec<_> = rect.columns().map(|c| grid.bg(c.x, row)).collect();
+    grid.cover(rect);
+    grid.set_stringn(x, row, text, width.into(), style);
     if style.bg.is_none() {
         for (c, bg) in rect.columns().zip(grounds) {
-            buf[(c.x, row)].set_bg(bg);
+            grid.set_bg(c.x, row, bg);
         }
     }
 }
@@ -725,6 +733,7 @@ fn draw_anchored(
 mod tests {
     use super::*;
     use crate::test_support::fixture;
+    use ratatui::buffer::Buffer;
     use ttymap_engine::map::View3d;
     use ttymap_engine::map::render::frame::MapFrame;
     use ttymap_engine::theme::Indexed;
@@ -734,7 +743,7 @@ mod tests {
     #[test]
     fn labels_are_at_map_cells() {
         let area = Rect::new(3, 2, 20, 6);
-        let mut buf = Buffer::empty(Rect::new(0, 0, 23, 8));
+        let mut buf = crate::test_support::Canvas::new(Rect::new(0, 0, 23, 8));
         let mut frame = MapFrame::new(Vec::new(), 20, 6);
         frame.labels = vec![FrameLabel {
             text: "新宿".into(),
@@ -749,7 +758,7 @@ mod tests {
         }];
         let theme = UiTheme::from_palette(&DARK);
         let mut sink = Overlays::default();
-        let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         let got: Vec<_> = api
             .labels()
             .iter()
@@ -761,14 +770,15 @@ mod tests {
     #[test]
     fn text_at_counts_from_the_map_area() {
         let area = Rect::new(3, 2, 10, 4);
-        let mut buf = Buffer::empty(Rect::new(0, 0, 13, 6));
+        let mut buf = crate::test_support::Canvas::new(Rect::new(0, 0, 13, 6));
         let frame = MapFrame::new(Vec::new(), 10, 4);
         let theme = UiTheme::from_palette(&DARK);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         api.text_at_cell(0, 0, "AB", Color::Indexed(9), false);
         api.text_at_cell(10, 0, "C", Color::Indexed(9), false);
         drop(api);
+        buf.show();
         assert_eq!(buf[(3, 2)].symbol(), "A");
         assert_eq!(buf[(4, 2)].symbol(), "B");
         assert!(
@@ -782,7 +792,7 @@ mod tests {
         let (mut buf, area, frame, _) = fixture(4, 2);
         let theme = UiTheme::from_palette(&ttymap_tui::theme::BRIGHT);
         let mut sink = Overlays::default();
-        let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         let p = &ttymap_tui::theme::BRIGHT;
         for (kind, expected) in [
             (StyleKind::Accent, p.accent),
@@ -801,7 +811,7 @@ mod tests {
     fn label_writes_chars_starting_after_marker() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         api.label(LonLat { lon: 0.0, lat: 0.0 }, 0.0, "AB", Color::Reset);
         // Marker cell stays untouched; label writes the next two cells.
         // We don't know the exact projected column without re-running
@@ -810,6 +820,7 @@ mod tests {
         let row = area.height / 2;
         let written: usize = (0..area.width)
             .filter(|&x| {
+                buf.show();
                 let cell = &buf[(x, row)];
                 let s = cell.symbol();
                 s == "A" || s == "B"
@@ -822,7 +833,7 @@ mod tests {
     fn label_off_map_is_noop() {
         let (mut buf, area, frame, theme) = fixture(10, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         // Far-off coordinate that won't project into the canvas.
         api.label(
             LonLat {
@@ -835,6 +846,7 @@ mod tests {
         );
         for x in 0..area.width {
             for y in 0..area.height {
+                buf.show();
                 assert_eq!(buf[(x, y)].symbol(), " ");
             }
         }
@@ -850,9 +862,10 @@ mod tests {
     fn text_anchored_top_right_writes_at_right_edge() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::TopRight, 0, "ABC", Color::Reset);
         api.draw_chrome();
+        buf.show();
         let line = text_at_row(&buf, area, 0);
         assert!(
             line.ends_with("ABC"),
@@ -868,9 +881,10 @@ mod tests {
     fn text_anchored_bottom_left_writes_at_left_edge_last_row() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::BottomLeft, 0, "XY", Color::Reset);
         api.draw_chrome();
+        buf.show();
         let last_row = text_at_row(&buf, area, area.height - 1);
         assert!(
             last_row.starts_with("XY"),
@@ -893,11 +907,12 @@ mod tests {
             buf.set_style(area, Style::default().bg(ground));
             frame.view3d = view3d;
             let mut sink = Overlays::default();
-            let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+            let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
             api.text_anchored(Anchor::BottomRight, 0, "XY", Color::Reset);
             api.text_at_cell(0, 0, "AB", Color::Reset, false);
             api.draw_chrome();
             let want = if view3d.is_some() { ground } else { theme.bg };
+            buf.show();
             assert_eq!([buf[(19, 4)].bg, buf[(0, 0)].bg], [want; 2], "{view3d:?}");
         }
     }
@@ -906,10 +921,11 @@ mod tests {
     fn text_anchored_rows_in_offsets_from_corner() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         // Row 2 from the top-left corner should be the third row.
         api.text_anchored(Anchor::TopLeft, 2, "Q", Color::Reset);
         api.draw_chrome();
+        buf.show();
         assert_eq!(buf[(area.x, area.y + 2)].symbol(), "Q");
     }
 
@@ -921,9 +937,10 @@ mod tests {
         // chars().count() arithmetic would produce).
         let (mut buf, area, frame, theme) = fixture(20, 1);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::TopRight, 0, "千代田", Color::Reset);
         api.draw_chrome();
+        buf.show();
         assert_eq!(buf[(14, 0)].symbol(), "千");
         assert_eq!(buf[(16, 0)].symbol(), "代");
         assert_eq!(buf[(18, 0)].symbol(), "田");
@@ -933,11 +950,12 @@ mod tests {
     fn text_anchored_too_deep_is_noop() {
         let (mut buf, area, frame, theme) = fixture(20, 3);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         // rows_in == height should be rejected (no row to land on).
         api.text_anchored(Anchor::TopLeft, 3, "Q", Color::Reset);
         for x in 0..area.width {
             for y in 0..area.height {
+                buf.show();
                 assert_eq!(buf[(x, y)].symbol(), " ");
             }
         }
@@ -947,7 +965,7 @@ mod tests {
     fn anchored_rows_counts_drawn_text() {
         let (mut buf, area, frame, theme) = fixture(20, 15);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::TopLeft, 3, "x", Color::Reset);
         api.text_anchored(Anchor::TopRight, 5, "", Color::Reset);
         api.text_anchored(Anchor::TopRight, 15, "below the map", Color::Reset);
@@ -963,7 +981,7 @@ mod tests {
     fn anchored_width_counts_one_row() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         api.text_anchored(Anchor::BottomLeft, 1, "above the last row", Color::Reset);
         api.text_anchored(Anchor::BottomRight, 0, "right", Color::Reset);
         assert_eq!(api.anchored_width(Anchor::BottomLeft, 0), 0);
@@ -985,7 +1003,7 @@ mod tests {
         frame.zoom = 12.5;
         let flat = ttymap_engine::map::camera::meters_per_cell(52.5, 12.5, None);
         let mut sink = Overlays::default();
-        let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         assert_eq!(api.meters_per_cell(), flat);
         let view = View3d {
             heading: 40.0,
@@ -993,7 +1011,7 @@ mod tests {
             alt: None,
         };
         frame.view3d = Some(view);
-        let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         let tilted = ttymap_engine::map::camera::meters_per_cell(52.5, 12.5, Some(view));
         assert_eq!(api.meters_per_cell(), tilted);
         assert!(tilted > flat);
@@ -1004,16 +1022,18 @@ mod tests {
         let (mut buf, _, frame, theme) = fixture(20, 6);
         let area = Rect::new(2, 1, 10, 3);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         api.text_anchored_front(Anchor::BottomRight, 0, "wider than the map", Color::Reset);
         api.text_anchored_front(Anchor::BottomRight, 3, "past the top", Color::Reset);
         api.text_anchored_front(Anchor::TopRight, 1, "東京東京東京", Color::Reset);
         let front = api.into_front();
+        buf.show();
         assert!(
             (0..6).all(|y| text_at_row(&buf, buf.area, y).trim().is_empty()),
             "nothing is drawn yet"
         );
-        draw_front(&front, &mut buf, area, &theme);
+        draw_front(&front, &mut buf.grid, area, &theme);
+        buf.show();
         assert_eq!(text_at_row(&buf, buf.area, 3).trim_end(), "  wider than");
         assert_eq!(buf[(12, 3)].symbol(), " ");
         assert_eq!(text_at_row(&buf, buf.area, 1).trim(), "");
@@ -1026,10 +1046,11 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(10, 1);
         buf.set_string(0, 0, "あいうえお", Style::default());
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         api.text_anchored_front(Anchor::TopRight, 0, "abc", Color::Reset);
         let front = api.into_front();
-        draw_front(&front, &mut buf, area, &theme);
+        draw_front(&front, &mut buf.grid, area, &theme);
+        buf.show();
         assert_eq!(buf[(4, 0)].symbol(), "う");
         assert_eq!(buf[(6, 0)].symbol(), " ", "half of え is gone");
         assert_eq!(buf[(7, 0)].symbol(), "a");
@@ -1040,7 +1061,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
         {
-            let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+            let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
             api.push_polyline_overlay(
                 vec![LonLat { lon: 0.0, lat: 0.0 }, LonLat { lon: 1.0, lat: 1.0 }],
                 Vec::new(),
@@ -1057,12 +1078,13 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
         {
-            let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+            let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
             let center = LonLat { lon: 0.0, lat: 0.0 };
             api.point(center, 1000.0, 'X', Color::Reset);
             api.label(center, 1000.0, "AB", Color::Reset);
         }
         assert!(sink.marks.is_empty());
+        buf.show();
         let drawn: String = (0..area.height)
             .map(|y| text_at_row(&buf, area, y))
             .collect();
@@ -1074,7 +1096,7 @@ mod tests {
     #[test]
     fn project_and_cursor_follow_a_turned_map() {
         let (_, area, mut frame, theme) = fixture(60, 20);
-        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 25));
+        let mut buf = crate::test_support::Canvas::new(Rect::new(0, 0, 70, 25));
         let area = Rect::new(5, 3, area.width, area.height);
         frame.center = LonLat {
             lon: 139.76,
@@ -1084,7 +1106,7 @@ mod tests {
         for heading in [0.0, 30.0, 90.0, 200.0] {
             frame.heading = heading;
             let mut sink = Overlays::default();
-            let api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+            let api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
             for col in 0..area.width {
                 for row in 0..area.height {
                     let ll = api.ground_at((col, row)).expect("on the map");
@@ -1113,7 +1135,7 @@ mod tests {
     #[test]
     fn project_and_cursor_follow_the_3d_camera() {
         let (_, area, mut frame, theme) = fixture(100, 30);
-        let mut buf = Buffer::empty(Rect::new(0, 0, 110, 35));
+        let mut buf = crate::test_support::Canvas::new(Rect::new(0, 0, 110, 35));
         let area = Rect::new(4, 2, area.width, area.height);
         frame.center = LonLat {
             lon: 139.76,
@@ -1130,7 +1152,7 @@ mod tests {
                 alt: None,
             });
             let mut sink = Overlays::default();
-            let api = MapApi::new(&mut buf, area, &frame, &theme, Some((3, 2)), &mut sink);
+            let api = MapApi::new(&mut buf.grid, area, &frame, &theme, Some((3, 2)), &mut sink);
             assert_eq!(api.cursor_cell(), None, "left of the map");
             let mut ground = 0;
             for col in 0..area.width {
@@ -1178,7 +1200,14 @@ mod tests {
         let mut sink = Overlays::default();
         let center = LonLat { lon: 0.0, lat: 0.0 };
         {
-            let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((10, 2)), &mut sink);
+            let mut api = MapApi::new(
+                &mut buf.grid,
+                area,
+                &frame,
+                &theme,
+                Some((10, 2)),
+                &mut sink,
+            );
             assert_eq!(
                 api.project(center, 0.0, false, false),
                 None,
@@ -1203,6 +1232,7 @@ mod tests {
             [("X", 0.0, Indexed(9), 0), ("AB", 250.0, Indexed(10), 1)]
         );
         assert_eq!(sink.lines[0].alts, [0.0, 100.0]);
+        buf.show();
         let drawn: String = (0..area.height)
             .map(|y| text_at_row(&buf, area, y))
             .collect();

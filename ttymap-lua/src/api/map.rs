@@ -1780,7 +1780,6 @@ mod tests {
     use crate::MapApi;
     use crate::test_support::fixture;
     use mlua::Lua;
-    use ratatui::buffer::Buffer;
     use ratatui::style::Modifier;
     use ttymap_engine::map::render::frame::MapFrame;
     use ttymap_engine::map::render::overlay::Overlays;
@@ -1805,7 +1804,7 @@ mod tests {
     fn polyline_pushes_to_sink() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(r#"map:polyline({{0,0},{1,1}}, "accent")"#).exec()
         })
@@ -1821,7 +1820,7 @@ mod tests {
     fn polyline_with_single_point_is_dropped() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| lua.load(r#"map:polyline({{0,0}})"#).exec()).expect("scope");
         assert!(sink.lines.is_empty());
     }
@@ -1833,7 +1832,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let road_idx = DARK.road_motorway;
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(r#"map:polyline({{0,0},{1,1}}, "road")"#).exec()
         })
@@ -1851,7 +1850,7 @@ mod tests {
     fn arc_short_lowers_to_single_polyline() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(r#"map:arc({0, 0}, {10, 5}, "accent")"#).exec()
         })
@@ -1867,7 +1866,7 @@ mod tests {
     fn arc_across_antimeridian_stays_one_polyline() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(r#"map:arc({139.69, 35.69}, {-157.86, 21.31}, "accent")"#)
                 .exec()
@@ -1883,7 +1882,7 @@ mod tests {
     fn project_maps_center_onscreen_and_far_point_off() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         let (c1, r1, c2, _r2): (Option<u16>, Option<u16>, Option<u16>, Option<u16>) =
             with_map(&mut api, |lua| {
                 lua.load(
@@ -1917,7 +1916,14 @@ mod tests {
             ttymap_engine::map::render::view3d::Relief::new(80, 40, 3.0, 0.0),
         ));
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, Some((22, 6)), &mut sink);
+        let mut api = MapApi::new(
+            &mut buf.grid,
+            area,
+            &frame,
+            &theme,
+            Some((22, 6)),
+            &mut sink,
+        );
         let got: Vec<Option<f64>> = with_map(&mut api, |lua| {
             lua.load(
                 r#"local lon, lat = map:cursor()
@@ -1951,7 +1957,7 @@ mod tests {
             lat: 35.3606,
         };
         frame.zoom = 14.0;
-        let run = |frame: &MapFrame, buf: &mut Buffer| -> Vec<Option<f64>> {
+        let run = |frame: &MapFrame, buf: &mut ttymap_tui::grid::Grid| -> Vec<Option<f64>> {
             let mut sink = Overlays::default();
             let mut api = MapApi::new(buf, area, frame, &theme, None, &mut sink);
             with_map(&mut api, |lua| {
@@ -1971,7 +1977,7 @@ mod tests {
             })
             .expect("scope")
         };
-        let flat = run(&frame, &mut buf);
+        let flat = run(&frame, &mut buf.grid);
         assert_eq!(flat[..5], [None; 5], "2D: {flat:?}");
         assert_eq!(flat[9..11], [None; 2], "2D: {flat:?}");
         assert_eq!(flat[11..], [Some(1.0); 2], "2D has no buildings: {flat:?}");
@@ -1985,7 +1991,7 @@ mod tests {
         frame.relief = Some(std::sync::Arc::new(
             ttymap_engine::map::render::view3d::Relief::new(80, 40, 3.0, 0.0),
         ));
-        let got = run(&frame, &mut buf);
+        let got = run(&frame, &mut buf.grid);
         assert_eq!(got[0], None, "no terrain in yet");
         assert_eq!(got[11..], [Some(1.0); 2], "no buildings in yet: {got:?}");
         let (lon, lat, alt, fov) = (got[1].unwrap(), got[2].unwrap(), got[3].unwrap(), got[4]);
@@ -2015,7 +2021,7 @@ mod tests {
             alt: None,
         });
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(
                 r#"
@@ -2046,6 +2052,7 @@ mod tests {
         let arc = &sink.lines[2].alts;
         assert_eq!((arc[0], *arc.last().unwrap()), (0.0, 900.0));
         assert!(arc.windows(2).all(|w| w[0] <= w[1]));
+        buf.show();
         assert_eq!(buf[(0, 0)].symbol(), "h", "screen text still draws");
     }
 
@@ -2053,7 +2060,7 @@ mod tests {
     fn body_is_the_text_color_and_accent_keeps_the_map_yellow() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(
                 r#"map:polyline({{0,0},{1,1}}, "body"); map:polyline({{0,0},{1,1}}, "accent")"#,
@@ -2072,7 +2079,7 @@ mod tests {
     fn text_anchored_front_option() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(
                 r#"
@@ -2086,6 +2093,7 @@ mod tests {
         })
         .expect("scope");
         assert_eq!(api.into_front().len(), 1);
+        buf.show();
         let drawn: Vec<&str> = (0..4).map(|y| buf[(0, y)].symbol()).collect();
         assert_eq!(drawn, ["a", "b", "c", " "]);
     }
@@ -2094,7 +2102,7 @@ mod tests {
     fn unknown_anchors_and_draw_options_are_errors() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             for (code, expected) in [
                 (
@@ -2177,7 +2185,7 @@ mod tests {
             lat: 35.6896,
         };
         let mut sink = Overlays::default();
-        let run = |frame: &MapFrame, buf: &mut Buffer, sink: &mut Overlays| {
+        let run = |frame: &MapFrame, buf: &mut ttymap_tui::grid::Grid, sink: &mut Overlays| {
             let mut api = MapApi::new(buf, area, frame, &theme, None, sink);
             with_map(&mut api, |lua| {
                 lua.load(r#"return { map:place(), map:place(139.6917, 35.6896), map:place(0, 0) }"#)
@@ -2186,14 +2194,14 @@ mod tests {
             })
             .expect("scope")
         };
-        let none: Vec<Option<String>> = run(&frame, &mut buf, &mut sink);
+        let none: Vec<Option<String>> = run(&frame, &mut buf.grid, &mut sink);
         assert_eq!(none, [None, None, None]);
         frame.places = vec![SharedPlaces::new(Arc::new(Places::new(
             &TileKey::new(14, 14549, 6451),
             &tile,
             "en",
         )))];
-        let named: Vec<Option<String>> = run(&frame, &mut buf, &mut sink);
+        let named: Vec<Option<String>> = run(&frame, &mut buf.grid, &mut sink);
         let shinjuku = Some("Nishi-Shinjuku, Shinjuku".to_string());
         assert_eq!(named, [shinjuku.clone(), shinjuku, None]);
     }
@@ -2202,7 +2210,7 @@ mod tests {
     fn text_anchored_bottom_centres_by_display_width() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(
                 r#"
@@ -2214,6 +2222,7 @@ mod tests {
             .exec()
         })
         .expect("scope");
+        buf.show();
         assert_eq!(buf[(18, 9)].symbol(), "a");
         assert_eq!(buf[(16, 8)].symbol(), "伊");
         assert_eq!(buf[(15, 8)].symbol(), " ");
@@ -2226,7 +2235,7 @@ mod tests {
             buf[(x, 0)].set_symbol("⣿");
         }
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(
                 r#"
@@ -2239,6 +2248,7 @@ mod tests {
             .exec()
         })
         .expect("scope");
+        buf.show();
         let row: String = (0..40).map(|x| buf[(x, 0)].symbol().to_string()).collect();
         assert_eq!(row, format!("ab   {}  xy", "⣿".repeat(31)));
         assert_eq!(buf[(15, 1)].symbol(), "e", "a longer line is not cut");
@@ -2248,7 +2258,7 @@ mod tests {
     fn text_at_reverses_a_wide_name_at_its_cell_within_the_map() {
         let (mut buf, area, frame, theme) = fixture(10, 3);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(
                 r#"
@@ -2260,6 +2270,7 @@ mod tests {
             .exec()
         })
         .expect("scope");
+        buf.show();
         let reversed = |x: u16, y: u16| buf[(x, y)].modifier.contains(Modifier::REVERSED);
         assert_eq!(buf[(2, 1)].symbol(), "新");
         assert_eq!(buf[(6, 1)].symbol(), "駅");
@@ -2275,7 +2286,8 @@ mod tests {
     fn show_ui_accessor_reflects_host_setting() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new_with_ui(&mut buf, area, &frame, &theme, None, &mut sink, false);
+        let mut api =
+            MapApi::new_with_ui(&mut buf.grid, area, &frame, &theme, None, &mut sink, false);
         let result: bool = with_map(&mut api, |lua| {
             lua.load(r#"return map:show_ui()"#).eval::<bool>()
         })
@@ -2289,7 +2301,7 @@ mod tests {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let road_idx = DARK.road_motorway;
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(r#"map:arc({0, 0}, {10, 5}, "road")"#).exec()
         })
@@ -2304,7 +2316,7 @@ mod tests {
     fn polyline_unknown_color_is_an_error() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         let err = with_map(&mut api, |lua| {
             lua.load(r#"map:polyline({{0,0},{1,1}}, "zzzz")"#).exec()
         })
@@ -2318,7 +2330,7 @@ mod tests {
     fn drawing_takes_a_hex_color() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(
                 r##"ttymap = { opt = { render = { truecolor = true } } }
@@ -2342,7 +2354,7 @@ mod tests {
     fn a_bad_hex_color_is_an_error() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         let err = with_map(&mut api, |lua| {
             lua.load(r##"map:polyline({{0,0},{1,1}}, "#ff88")"##).exec()
         })
@@ -2358,7 +2370,7 @@ mod tests {
     fn polyline_takes_a_color_name_from_the_palette() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(
                 r#"map:polyline({{0,0},{1,1}}, "water"); map:polyline({{0,0},{1,1}}, "muted")"#,
@@ -2376,7 +2388,7 @@ mod tests {
     fn polyline_accepts_integer_xterm_index() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(r#"map:polyline({{0,0},{1,1}}, 222)"#).exec()
         })
@@ -2394,7 +2406,7 @@ mod tests {
     fn polyline_clamps_out_of_range_integer_color() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(r#"map:polyline({{0,0},{1,1}}, -50); map:polyline({{0,0},{1,1}}, 500)"#)
                 .exec()
@@ -2419,7 +2431,7 @@ mod tests {
     fn point_accepts_integer_xterm_index() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(r#"map:point(0, 0, "x", 196)"#).exec()
         })
@@ -2427,6 +2439,7 @@ mod tests {
         let mut found = false;
         for x in 0..area.width {
             for y in 0..area.height {
+                buf.show();
                 let cell = &buf[(x, y)];
                 if cell.symbol() == "x" {
                     assert_eq!(
@@ -2447,7 +2460,7 @@ mod tests {
     fn label_accepts_integer_xterm_index() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
             lua.load(r#"map:label(0, 0, "hi", 214)"#).exec()
         })
@@ -2455,6 +2468,7 @@ mod tests {
         let mut found = false;
         for x in 0..area.width {
             for y in 0..area.height {
+                buf.show();
                 let cell = &buf[(x, y)];
                 if cell.symbol() == "h" || cell.symbol() == "i" {
                     assert_eq!(

@@ -27,6 +27,7 @@ pub mod app_event;
 pub mod backend;
 pub mod compositor;
 pub mod frame_widget;
+pub mod grid;
 pub mod input;
 pub mod overlay;
 pub mod palette;

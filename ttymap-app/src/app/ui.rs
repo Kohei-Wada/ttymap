@@ -13,6 +13,7 @@ use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_lua::map_api::{Anchor, draw_front};
 use ttymap_lua::{LuaHandle, MapApi};
 use ttymap_tui::compositor::{Compositor, Context};
+use ttymap_tui::grid::Grid;
 use ttymap_tui::theme::UiTheme;
 
 /// Per-frame inputs collected by [`App::render_into`]. Bundled
@@ -48,6 +49,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         show_ui,
     } = inputs;
     let map_area = f.area();
+    let mut over = Grid::new(map_area);
 
     let api = if let Some(map_frame) = map_frame {
         f.render_widget(
@@ -58,7 +60,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         // Lua per-frame overlays. Bundled chrome reads `show_ui`;
         // user/plugin map overlays still paint when it is off.
         let mut api = MapApi::new_with_ui(
-            f.buffer_mut(),
+            &mut over,
             map_area,
             map_frame,
             theme,
@@ -73,12 +75,13 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         api
     } else {
         // Notifications must show while the map is still loading.
-        let mut api = MapApi::without_frame(f.buffer_mut(), map_area, theme, overlay_sink, show_ui);
+        let mut api = MapApi::without_frame(&mut over, map_area, theme, overlay_sink, show_ui);
         lua.tick_before_map(&mut api);
         api
     };
     let top_right_rows = api.anchored_rows(Anchor::TopRight);
     let front = api.into_front();
+    over.draw(f.buffer_mut());
 
     ttymap_tui::compositor::render::paint(
         compositor,
@@ -88,7 +91,9 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         window_width,
         theme,
     );
-    draw_front(&front, f.buffer_mut(), map_area, theme);
+    let mut over = Grid::new(map_area);
+    draw_front(&front, &mut over, map_area, theme);
+    over.draw(f.buffer_mut());
 }
 
 #[cfg(test)]

@@ -52,6 +52,26 @@ pivot (the ground farther away is smaller, nearer larger). The bundled
 `scalebar` draws its bar from it in both modes; the policy of what to
 show stays in Lua.
 
+## What drawing promises
+
+Text drawn on `frame`, and points and labels on the flat map, are
+cells of the map area's text grid: a character with its color and
+background. ttymap keeps them and lays them over the map after the last
+`on_tick` callback, under the windows, or over them with
+`{ front = true }`.
+
+Drawing does not write to the terminal at once, and `frame` has no call
+that reads a cell back. Lines, and points and labels in 3D, go into the
+map itself, in the next frame ([below](#points-labels-and-lines-on-the-ground)).
+
+- Positions are whole cells, counted from the map area's top left.
+- A wide character, such as a kanji, takes two cells; text is cut at
+  the map's right edge between characters.
+- Text on the flat map has the background color behind it; over a 3D
+  frame it keeps the ground drawn under it.
+- Colors are names or numbers, below. A name means the same on any
+  screen; an xterm-256 number is a terminal's.
+
 ## Points, labels and lines on the ground
 
 The world-space calls take an optional trailing `opts` table whose
