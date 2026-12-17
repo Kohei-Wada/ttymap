@@ -53,9 +53,12 @@ The parent owns input, drawing, the Lua runtime, the compositor, and
 the only `MapState` (the camera). The child owns the tile cache, the
 fetch and decode pipeline and the render thread, and no camera: it draws
 the `Viewport` it is sent. On a `MapAction` the parent updates
-`MapState` and sends `EngineCommand::Draw { id, viewport, overlays,
-objects }`. Lua's `ttymap.map.camera()` reads the parent's copy, never
+`MapState` and sends `EngineCommand::Draw { id, time, mode, viewport,
+overlays }`. Lua's `ttymap.map.camera()` reads the parent's copy, never
 crossing the pipe.
+
+The engine keeps the objects Lua places between draws. Before a `Draw`,
+the parent sends a `Put`, `Move` or `Remove` for each one that changed.
 
 They talk over the child's stdin and stdout, postcard-framed
 (`ttymap-engine/src/ipc.rs`). The first command, `Init`, carries the

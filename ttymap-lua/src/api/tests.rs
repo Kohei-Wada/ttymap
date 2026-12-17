@@ -1099,7 +1099,7 @@ fn object_ops(handles: &LuaHostHandles) -> Vec<ttymap_engine::map::render::objec
 
 #[test]
 fn add_model_set_and_remove_reach_the_objects() {
-    use ttymap_engine::map::render::objects::ObjectOp;
+    use ttymap_engine::map::render::objects::{Object, ObjectOp};
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
@@ -1112,7 +1112,13 @@ fn add_model_set_and_remove_reach_the_objects() {
     .exec()
     .expect("add_model");
     let ops = object_ops(&handles);
-    let [ObjectOp::Put { id, model }] = &ops[..] else {
+    let [
+        ObjectOp::Put {
+            id,
+            object: Object::Model(model),
+        },
+    ] = &ops[..]
+    else {
         panic!("{ops:?}");
     };
     assert_eq!(model.pose.at.lon, 138.7);
@@ -1128,7 +1134,7 @@ fn add_model_set_and_remove_reach_the_objects() {
         .exec()
         .expect("set");
     let ops = object_ops(&handles);
-    let [ObjectOp::Pose { id: posed, pose }] = &ops[..] else {
+    let [ObjectOp::Move { id: posed, pose }] = &ops[..] else {
         panic!("{ops:?}");
     };
     assert_eq!(posed, id);
@@ -1145,7 +1151,7 @@ fn add_model_set_and_remove_reach_the_objects() {
 
 #[test]
 fn add_model_and_add_marks_take_a_hex_color() {
-    use ttymap_engine::map::render::objects::ObjectOp;
+    use ttymap_engine::map::render::objects::{Object, ObjectOp};
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
@@ -1158,7 +1164,17 @@ fn add_model_and_add_marks_take_a_hex_color() {
     .expect("hex colors");
     let ops = object_ops(&handles);
     let orange = ttymap_engine::theme::Color::Rgb([0xff, 0x88, 0]);
-    let [ObjectOp::Put { model, .. }, ObjectOp::Marks { marks, .. }] = &ops[..] else {
+    let [
+        ObjectOp::Put {
+            object: Object::Model(model),
+            ..
+        },
+        ObjectOp::Put {
+            object: Object::Marks(marks),
+            ..
+        },
+    ] = &ops[..]
+    else {
         panic!("{ops:?}");
     };
     assert_eq!(model.color, orange);
@@ -1167,7 +1183,7 @@ fn add_model_and_add_marks_take_a_hex_color() {
 
 #[test]
 fn add_model_takes_faces() {
-    use ttymap_engine::map::render::objects::ObjectOp;
+    use ttymap_engine::map::render::objects::{Object, ObjectOp};
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
@@ -1179,7 +1195,13 @@ fn add_model_takes_faces() {
     .exec()
     .expect("add_model");
     let ops = object_ops(&handles);
-    let [ObjectOp::Put { model, .. }] = &ops[..] else {
+    let [
+        ObjectOp::Put {
+            object: Object::Model(model),
+            ..
+        },
+    ] = &ops[..]
+    else {
         panic!("{ops:?}");
     };
     assert_eq!(model.faces.len(), 2);
@@ -1249,7 +1271,7 @@ fn add_model_and_set_reject_bad_fields() {
 
 #[test]
 fn add_marks_set_and_remove_reach_the_objects() {
-    use ttymap_engine::map::render::objects::ObjectOp;
+    use ttymap_engine::map::render::objects::{Object, ObjectOp};
 
     let (lua, handles, _ops) = install_for_test();
     lua.load(
@@ -1262,7 +1284,13 @@ fn add_marks_set_and_remove_reach_the_objects() {
     .exec()
     .expect("add_marks");
     let ops = object_ops(&handles);
-    let [ObjectOp::Marks { id, marks }] = &ops[..] else {
+    let [
+        ObjectOp::Put {
+            id,
+            object: Object::Marks(marks),
+        },
+    ] = &ops[..]
+    else {
         panic!("{ops:?}");
     };
     let got: Vec<_> = marks
@@ -1288,9 +1316,9 @@ fn add_marks_set_and_remove_reach_the_objects() {
         .expect("set");
     let ops = object_ops(&handles);
     let [
-        ObjectOp::Marks {
+        ObjectOp::Put {
             id: replaced,
-            marks,
+            object: Object::Marks(marks),
         },
     ] = &ops[..]
     else {
