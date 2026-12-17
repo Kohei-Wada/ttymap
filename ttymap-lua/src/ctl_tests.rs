@@ -302,6 +302,54 @@ fn the_world_search_lists_photon_first_then_nominatim_and_survives_photon_failin
     );
 }
 
+// Trimmed from the answers of 2026-12-17.
+const ADDRESSES: &str = r##"
+pennsylvania_world = [=[[
+{"lat":"25.7892497","lon":"-80.1345924","class":"place","type":"house","place_rank":30,"importance":7.75e-05,"name":"","display_name":"1600, Pennsylvania Avenue, Lincoln Road Mall, Miami Beach, Miami-Dade County, Florida, 33139, United States"},
+{"lat":"32.7595484","lon":"-96.7749223","class":"building","type":"school","place_rank":30,"importance":7.64e-05,"name":"","display_name":"1600, Pennsylvania Avenue, South Dallas-Fair Park PID, Dallas, Dallas County, Texas, 75215, United States"}
+]]=]
+pennsylvania_photon = [=[{"type":"FeatureCollection","features":[
+{"type":"Feature","geometry":{"type":"Point","coordinates":[-77.0365525,38.8976387]},"properties":{"osm_key":"office","osm_value":"government","type":"house","housenumber":"1600","name":"White House","street":"Pennsylvania Avenue Northwest","district":"Ward 2","city":"Washington","state":"DC","country":"United States"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[-80.1345924,25.7892497]},"properties":{"osm_key":"place","osm_value":"house","type":"house","housenumber":"1600","street":"Pennsylvania Avenue","locality":"Española Way","city":"Miami Beach","state":"FL","country":"United States"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[-96.7750149,32.7589914]},"properties":{"osm_key":"building","osm_value":"school","type":"house","housenumber":"1600","street":"Pennsylvania Avenue","locality":"South Dallas","city":"Dallas","state":"Texas","country":"United States"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[-75.1,40.0]},"properties":{"osm_key":"place","osm_value":"house","type":"house","housenumber":"1700","street":"Pennsylvania Avenue","city":"Philadelphia","country":"United States"}}
+]}]=]
+marunouchi_photon = [=[{"type":"FeatureCollection","features":[
+{"type":"Feature","geometry":{"type":"Point","coordinates":[139.766626,35.6841271]},"properties":{"osm_key":"amenity","osm_value":"cafe","type":"house","housenumber":"1","name":"Coffee machine","street":"東京都千代田区丸の内1-6","locality":"丸の内一丁目","district":"千代田区","city":"東京都","country":"日本"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[133.0501845,35.4567761]},"properties":{"osm_key":"highway","osm_value":"trunk","type":"street","name":"国道9号","locality":"浜乃木一丁目","city":"松江市","state":"島根県","country":"日本"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[139.7309983,35.6594756]},"properties":{"osm_key":"office","osm_value":"company","type":"house","housenumber":"1","name":"テレビ朝日;TV Asahi","street":"9","locality":"6","district":"港区","city":"港区","state":"東京都","country":"日本"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[139.766706,35.6812546]},"properties":{"osm_key":"railway","osm_value":"station","type":"house","housenumber":"1","name":"東京","street":"9","locality":"丸の内一丁目","district":"千代田区","city":"千代田区","state":"東京都","country":"日本"}}
+]}]=]
+"##;
+
+#[test]
+fn an_address_takes_photons_hits_at_that_number_on_that_street_first() {
+    run(&format!(
+        "{BY_URL}\n{ADDRESSES}\n{}",
+        r#"
+        local ps = require("ttymap.place_search")
+        local function names(query)
+            local out = {}
+            for i, c in ipairs(ps.start(query):try_take()) do out[i] = c.name end
+            return table.concat(out, "|")
+        end
+        answers[NOMINATIM] = { pennsylvania_world }
+        answers[PHOTON] = { pennsylvania_photon }
+        local got = names("1600 Pennsylvania Avenue")
+        assert(got == "White House, 1600, Pennsylvania Avenue Northwest, Washington, DC, United States"
+            .. "|1600, Pennsylvania Avenue, Miami Beach, FL, United States"
+            .. "|1600, Pennsylvania Avenue, Dallas, Texas, United States"
+            .. "|1600, Pennsylvania Avenue, Lincoln Road Mall, Miami Beach, Miami-Dade County, Florida, 33139, United States"
+            .. "|1600, Pennsylvania Avenue, South Dallas-Fair Park PID, Dallas, Dallas County, Texas, 75215, United States", got)
+        -- A Japanese address: the block number is Photon's street, so the ward must match too.
+        answers[NOMINATIM] = { "[]" }
+        answers[PHOTON] = { marunouchi_photon }
+        got = names("東京都千代田区丸の内1-9-1")
+        assert(got == "東京, 丸の内一丁目9-1, 千代田区, 東京都, 日本", got)
+        "#
+    ));
+}
+
 // Trimmed from Nominatim's answers on 2026-12-15 (limit=10, view box as `url` builds it).
 const PAYLOADS: &str = r##"
 shinjuku_eki_from_tokyo = [=[[

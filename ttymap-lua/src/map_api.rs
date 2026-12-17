@@ -98,6 +98,8 @@ pub struct MapApi<'a> {
     frame_labels: &'a [FrameLabel],
     /// The names of places in the tiles about the frame's center.
     frame_places: &'a [SharedPlaces],
+    /// The inset drawn with the frame.
+    frame_inset: Option<&'a MapFrame>,
     /// Latest mouse cursor in absolute terminal cells. Surfaced
     /// here (in addition to `Context.cursor`) so per-frame Lua
     /// `on_tick` callbacks can reach it without the plugin stashing
@@ -164,6 +166,7 @@ impl<'a> MapApi<'a> {
             frame_credits: frame.credits.clone(),
             frame_labels: &frame.labels,
             frame_places: &frame.places,
+            frame_inset: frame.inset.as_deref(),
             cursor,
             show_ui,
             overlay_sink,
@@ -196,6 +199,7 @@ impl<'a> MapApi<'a> {
             frame_credits: None,
             frame_labels: &[],
             frame_places: &[],
+            frame_inset: None,
             cursor: None,
             show_ui,
             overlay_sink,
@@ -204,6 +208,27 @@ impl<'a> MapApi<'a> {
             chrome: Vec::new(),
             front: Vec::new(),
         }
+    }
+
+    /// Ask the engine for `inset` with the next frame.
+    pub fn set_inset(&mut self, inset: ttymap_engine::map::render::overlay::Inset) {
+        self.overlay_sink.inset = Some(inset);
+    }
+
+    /// Paint the frame's inset with its top left at map cell
+    /// `col, row`; false when the frame has none.
+    pub fn draw_inset(&mut self, col: u16, row: u16) -> bool {
+        let Some(inset) = self.frame_inset else {
+            return false;
+        };
+        let a = self.map_area;
+        let area = Rect::new(a.x + col, a.y + row, inset.cols, inset.rows).intersection(a);
+        ratatui::widgets::Widget::render(
+            ttymap_tui::frame_widget::MapFrameWidget(inset),
+            area,
+            self.buf,
+        );
+        true
     }
 
     /// Centre coordinate of the rendered map snapshot — what the

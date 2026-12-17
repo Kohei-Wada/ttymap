@@ -21,6 +21,7 @@ local options = require("ttymap.options")
 local plane = require("plugin.tps.plane")
 local approach = require("plugin.tps.approach")
 local dials = require("plugin.tps.dials")
+local minimap = require("plugin.tps.minimap")
 
 -- Degrees the camera looks down at the aircraft.
 local LOOK_DOWN = 15
@@ -100,6 +101,8 @@ local DEFAULTS = {
     colors = {},
     -- Round dials bottom right while flying; false: the line bottom left.
     dials = true,
+    -- The minimap bottom left when a flight starts; `M` shows or hides it.
+    minimap = false,
 }
 local config = DEFAULTS
 
@@ -403,6 +406,7 @@ end
 local function hud(s, frame, dt)
     local a = s.kind.aircraft
     local view = s.cockpit and (a.eye_name or "cockpit") or string.format("cam %d m", a.chase[s.chase])
+    if s.minimap and frame:show_ui() then minimap.draw(frame, s.flight) end
     if config.dials and frame:show_ui() and dials.draw(s.dials, frame, a, s.craft, s.flight, view, dt) then return end
     frame:text_anchored("bottom-left", 1, a.hud(s.craft) .. "  " .. view, "accent")
 end
@@ -565,6 +569,10 @@ local function controls(s)
     end
     take("tps_closer", "Flight: camera closer, then cockpit", { "zoom_in" }, function() step_camera(s, -1) end)
     take("tps_farther", "Flight: camera farther", { "zoom_out" }, function() step_camera(s, 1) end)
+    keys[#keys + 1] = ttymap.register_palette_command({
+        id = "tps_minimap", key = "M", label = "Flight: show or hide the minimap",
+        invoke = function() s.minimap = not s.minimap end,
+    })
 end
 
 -- The wheel steps the camera ladder once a swipe; a drag looks around,
@@ -597,7 +605,7 @@ local function start(e)
         kind = e, wait = 0, chase = chase_start(e.aircraft), cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
         clock = 0, turn = 0, tilt = 0, dragged = -math.huge, wheeled = -math.huge,
-        look = {}, dials = dials.new(),
+        look = {}, dials = dials.new(), minimap = config.minimap,
     }
     s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,

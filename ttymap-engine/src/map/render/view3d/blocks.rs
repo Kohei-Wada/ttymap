@@ -88,10 +88,11 @@ fn unit(a: V) -> V {
 
 impl Blocks {
     pub(super) fn new(buildings: &[Building], extent: i32) -> Self {
+        let rings = || buildings.iter().flat_map(|b| &b.rings);
         let mut b = Blocks {
             extent,
-            points: Vec::new(),
-            rings: Vec::new(),
+            points: Vec::with_capacity(rings().map(Vec::len).sum()),
+            rings: Vec::with_capacity(rings().count()),
             buildings: Vec::with_capacity(buildings.len()),
             id: 0,
             index: OnceLock::new(),
