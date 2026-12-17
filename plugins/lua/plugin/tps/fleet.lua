@@ -6,6 +6,7 @@
 -- speed until told otherwise. Nothing here keeps them off buildings.
 
 local plane = require("plugin.tps.plane")
+local hover = require("plugin.tps.hover")
 
 local M = {}
 
@@ -37,11 +38,18 @@ local function look(f, p)
     return seen
 end
 
+-- Where a plane or a drone is, as a plane's fields.
+local function at(a)
+    local p = a.kind.aircraft.pose(a.craft)
+    return { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = p.pitch, bank = p.roll,
+        ground = a.craft.ground or 0, speed = a.craft.moves and a.craft.speed or a.speed or 0 }
+end
+
 local function read(a)
-    local p = a.craft
+    local p = at(a)
     local out = {
         id = a.id, label = a.label, aircraft = a.kind.id,
-        lon = p.lon, lat = p.lat, alt = r1(p.alt), over_ground = r1(p.alt - (p.ground or 0)),
+        lon = p.lon, lat = p.lat, alt = r1(p.alt), over_ground = r1(p.alt - p.ground),
         heading = r1(p.heading), pitch = r1(p.pitch), bank = r1(p.bank), speed = r1(p.speed),
         hits = { ground = a.hits.ground, building = a.hits.building }, inside = a.inside or nil,
         hold = next(a.hold) and a.hold or nil,
@@ -68,7 +76,35 @@ end
 
 -- The stick, each frame: raw turn and climb while held, else the
 -- autopilot's hold, as a pilot's hand would.
+-- A drone's stick: each axis -1..1 of its speed, as a key held that far.
+local function axis(c, name, v)
+    local h = c.held[name]
+    if v == 0 then
+        if h.held then h.sign, h.held = 0, false end
+        return
+    end
+    h.sign, h.held, h.age = clamp(v, -1, 1), true, 1
+end
+
+local function steer_drone(a)
+    local c, s, now = a.craft, a.stick, ttymap.now()
+    for _, name in ipairs({ "fwd", "side", "up", "turn" }) do
+        local v = 0
+        if s[name] and now < s[name .. "_until"] then
+            v = s[name]
+        elseif name == "turn" and a.hold.heading then
+            v = clamp(norm(a.hold.heading - c.heading) / 20, -1, 1)
+        elseif name == "up" and a.hold.alt then
+            v = clamp((a.hold.alt - c.ground - c.agl) / 10, -1, 1)
+        elseif name == "fwd" and a.hold.speed then
+            v = a.hold.speed / c.speeds[c.speed].h
+        end
+        axis(c, name, v)
+    end
+end
+
 local function steer(a, dt)
+    if not a.craft.moves then return steer_drone(a) end
     local p, h, s = a.craft, a.plane, a.stick
     local now = ttymap.now()
     if s.turn and now < s.turn_until then
@@ -91,13 +127,23 @@ local function tick(frame, dt)
     for _, a in ipairs(list) do
         if a.start_over then
             local g = frame:elevation(a.craft.lon, a.craft.lat) or 0
-            a.craft.alt, a.craft.ground, a.start_over = g + a.start_over, g, nil
+            if a.craft.moves then
+                if not a.start_sea then a.craft.alt = g + a.start_over end
+            else
+                a.craft.agl = clamp(a.start_over - (a.start_sea and g or 0), hover.MIN_AGL, hover.MAX_AGL)
+            end
+            a.craft.ground, a.start_over = g, nil
         end
         steer(a, dt)
         local k = a.kind.aircraft
+        local before = at(a)
         k.step(a.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end)
-        local p = a.craft
-        local low = p.alt - (p.ground or 0) <= plane.CLEARANCE + 0.5
+        local p = at(a)
+        if dt > 0 and not a.craft.moves then a.speed = math.sqrt(
+            (math.rad(p.lat - before.lat) * 6378137) ^ 2
+            + (math.rad(p.lon - before.lon) * 6378137 * math.cos(math.rad(p.lat))) ^ 2) / dt end
+        local floor = a.craft.moves and plane.CLEARANCE or hover.MIN_AGL
+        local low = p.alt - p.ground <= floor + 0.5
         if low and not a.low then a.hits.ground = a.hits.ground + 1 end
         a.low = low
         local ok, roof = pcall(function() return frame:roof(p.lon, p.lat) end)
@@ -105,8 +151,7 @@ local function tick(frame, dt)
         if inside and not a.inside then a.hits.building = a.hits.building + 1 end
         a.inside = inside
         a.seen = look(frame, p)
-        local pose = k.pose(p)
-        a.model:set(pose)
+        a.model:set(k.pose(a.craft))
         local g = frame:elevation(p.lon, p.lat) or 0
         frame:label(p.lon, p.lat, a.label, a.color, { alt = p.alt - g + 12 })
     end
@@ -114,17 +159,26 @@ end
 
 local function add(find, o)
     local e = find(o.aircraft or "fighter")
-    if not e or not e.aircraft.handling then error("no plane " .. tostring(o.aircraft) .. ": fighter or airliner", 0) end
+    if not e or not (e.aircraft.handling or e.aircraft.speeds) then
+        error("no aircraft " .. tostring(o.aircraft) .. ": fighter, airliner or drone", 0)
+    end
     local cam = ttymap.map.camera()
     local lon, lat = o.lon or cam.lon, o.lat or cam.lat
     count = count + 1
     local id = o.id or ("ai" .. count)
     if by_id[id] then error("id " .. id .. " is taken", 0) end
-    local p = plane.new(e.aircraft.handling, lon, lat, o.alt or 300, o.heading or cam.heading or 0, o.speed)
-    p.ground, p.settle, p.ground_lon, p.ground_lat = 0, 0, lon, lat
+    local p
+    if e.aircraft.handling then
+        p = plane.new(e.aircraft.handling, lon, lat, o.alt or 300, o.heading or cam.heading or 0, o.speed)
+        p.ground, p.settle, p.ground_lon, p.ground_lat = 0, 0, lon, lat
+    else
+        p = e.aircraft.start({ lon = lon, lat = lat, heading = o.heading or cam.heading or 0, ground = 0 })
+        p.speed = #p.speeds
+    end
     local a = {
         id = id, label = o.label or id, color = o.color or e.color, kind = e, plane = e.aircraft.handling,
-        craft = p, stick = {}, hold = {}, hits = { ground = 0, building = 0 }, start_over = not o.alt and 300 or nil,
+        craft = p, stick = {}, hold = {}, hits = { ground = 0, building = 0 },
+        start_over = o.alt or (p.moves and 300 or 100), start_sea = o.alt ~= nil,
     }
     local pose = e.aircraft.pose(p)
     a.model = ttymap.map.add_model({
@@ -159,7 +213,7 @@ function M.setup(find, cur)
         params = {},
     }, call(function() return state() end))
     ttymap.ctl.handle("aircraft_add", {
-        doc = "Add a plane: aircraft fighter or airliner, label, color (a 256-color index), lon, lat, alt (m above "
+        doc = "Add a plane: aircraft fighter, airliner or drone, label, color (a 256-color index), lon, lat, alt (m above "
             .. "sea), heading, speed (m/s); where the map is centred, 300 m over the ground by default. Answers its id.",
         params = { id = "string?", aircraft = "string?", label = "string?", color = "integer?", lon = "number?",
             lat = "number?", alt = "number?", heading = "number?", speed = "number?" },
@@ -176,22 +230,27 @@ function M.setup(find, cur)
     end))
     ttymap.ctl.handle("stick", {
         doc = "Move the stick of one plane. turn (-1 left .. 1 right) and climb (-1 down .. 1 up) hold that "
-            .. "much bank and pitch for seconds (default 2), then it levels out. heading, alt (m above sea) "
+            .. "much bank and pitch for seconds (default 2), then it levels out; a drone takes fwd, side, up "
+            .. "and turn, each -1..1 of its speed, and stops after. heading, alt (m above sea) "
             .. "and speed (m/s) are held by an autopilot until changed; a raw turn or climb overrides it "
             .. "while held; off = true lets go of all holds. Answers the plane as aircraft does.",
-        params = { id = "string", turn = "number?", climb = "number?", seconds = "number?", heading = "number?",
+        params = { id = "string", turn = "number?", climb = "number?", fwd = "number?", side = "number?",
+            up = "number?", seconds = "number?", heading = "number?",
             alt = "number?", speed = "number?", off = "boolean?", label = "string?" },
     }, call(function(p)
         local a = one(p.id)
         local now, secs = ttymap.now(), p.seconds or 2
         if p.off then a.hold = {} end
-        if p.turn then a.stick.turn, a.stick.turn_until = clamp(p.turn, -1, 1), now + secs end
-        if p.climb then a.stick.climb, a.stick.climb_until = clamp(p.climb, -1, 1), now + secs end
+        for _, name in ipairs({ "turn", "climb", "fwd", "side", "up" }) do
+            if p[name] then a.stick[name], a.stick[name .. "_until"] = clamp(p[name], -1, 1), now + secs end
+        end
         if p.heading then a.hold.heading = p.heading % 360 end
         if p.alt then a.hold.alt = p.alt end
-        if p.speed then
+        if p.speed and a.plane then
             a.hold.speed = clamp(p.speed, a.plane.min_speed, a.plane.max_speed)
             a.craft.target_speed = a.hold.speed
+        elseif p.speed then
+            a.hold.speed = clamp(p.speed, 0, a.craft.speeds[a.craft.speed].h)
         end
         if p.label then a.label = p.label end
         return read(a)
