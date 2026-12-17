@@ -36,15 +36,21 @@ jobs:
           curl -sSfL "https://github.com/rust-lang/mdBook/releases/download/$MDBOOK_VERSION/mdbook-$MDBOOK_VERSION-x86_64-unknown-linux-gnu.tar.gz" \
             | tar -xz -C "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # site/build.sh reads the front page's sky color from its picture.
+      - name: Install Pillow
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q pillow==13.0.0
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
       - name: Example on the front page
         run: python3 site/check.py
-      # The front page's film is not in the repository: the assets of the release named
-      # site-media, when there is one, are put in the site.
+      # The front page's film is not in the repository: what site/film.sh makes, uploaded
+      # as the assets of the release named site-media, is put in the site when it exists.
       - name: Fetch the film
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release download site-media -R "$GITHUB_REPOSITORY" -p 'film*.mp4' -D "$RUNNER_TEMP/film" 2>/dev/null; then
+          if gh release download site-media -R "$GITHUB_REPOSITORY" -p 'film*' -D "$RUNNER_TEMP/film" 2>/dev/null; then
             echo "FILM_DIR=$RUNNER_TEMP/film" >> "$GITHUB_ENV"
           fi
       - run: site/build.sh

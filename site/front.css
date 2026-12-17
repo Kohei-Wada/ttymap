@@ -1,6 +1,6 @@
-/* The sky runs from the night's top color to the evening's, the top of the picture below it;
+/* The sky runs from the night into the top row of the picture below it, which site/build.sh sets as --evening;
    green and blue are the logo's. Code is colored as the docs' dark themes color it. */
-:root{--night:#070f1c;--evening:#09193c;--ground:#101010;--land:#8df096;--sea:#7f9cff;--ink:#e6ebf5;--soft:#aab4c8}
+:root{--night:#09193c;--evening:#09193c;--ground:#101010;--land:#8df096;--sea:#7f9cff;--ink:#e6ebf5;--soft:#aab4c8}
 *{box-sizing:border-box}
 body{margin:0;background:var(--ground);color:var(--ink);font:400 18px/1.6 "Open Sans",sans-serif}
 a{color:var(--sea);text-underline-offset:.2em}
