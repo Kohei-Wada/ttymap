@@ -276,6 +276,49 @@ fn a_name_in_another_language_keeps_photon_out() {
 }
 
 #[test]
+fn the_search_urls_ask_for_the_language_given() {
+    run(r#"
+        local ps = require("ttymap.place_search")
+        local url = require("ttymap.nominatim").url("Kyoto", nil, "en")
+        assert(url == "https://nominatim.openstreetmap.org/search?q=Kyoto&format=json&limit=10&namedetails=1&accept-language=en", url)
+        url = ps.photon_url("Kyoto", "de")
+        assert(url == "https://photon.komoot.io/api/?q=Kyoto&limit=10&lang=de", url)
+        url = ps.photon_url("Kyoto", "en-GB")
+        assert(url == "https://photon.komoot.io/api/?q=Kyoto&limit=10&lang=en", url)
+        for _, lang in ipairs({ "ja", "zh-Hant" }) do
+            url = ps.photon_url("Kyoto", lang)
+            assert(url == "https://photon.komoot.io/api/?q=Kyoto&limit=10", lang .. ": " .. url)
+        end
+        "#);
+}
+
+#[test]
+fn a_search_asks_both_services_in_the_maps_language_and_without_one_names_none() {
+    run_world(
+        r#"
+        local ps = require("ttymap.place_search")
+        answers[NOMINATIM] = { shinjuku_eki_world }
+        answers[PHOTON] = { shinjuku_eki_photon }
+        local function search(language)
+            ttymap.opt = { render = { language = language } }
+            asked = {}
+            assert(#ps.start("新宿駅"):try_take() == 4)
+            return asked
+        end
+        local function ends(s, tail) return s:sub(-#tail) == tail end
+        local got = search("fr")
+        assert(ends(got[1], "&accept-language=fr") and ends(got[2], "&lang=fr"), table.concat(got, " "))
+        got = search("ja")
+        assert(ends(got[1], "&accept-language=ja") and ends(got[2], "&limit=10"), table.concat(got, " "))
+        for _, language in pairs({ "local", "", false }) do
+            got = search(language or nil)
+            assert(ends(got[1], "&namedetails=1") and ends(got[2], "&limit=10"), table.concat(got, " "))
+        end
+        "#,
+    );
+}
+
+#[test]
 fn the_world_search_lists_photon_first_then_nominatim_and_survives_photon_failing() {
     run_world(
         r#"
