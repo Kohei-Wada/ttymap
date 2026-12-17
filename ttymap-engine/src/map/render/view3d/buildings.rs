@@ -116,7 +116,7 @@ fn uneven(cam: &Camera, place: Placement, b: &Building, lz: f32, stray: f32) -> 
     let Bounds { x, y, r } = b.bounds;
     let c = place.ground(cam, [x, y]);
     let e = place.ground(cam, [x + r, y]);
-    let reach = (e[0] - c[0]).hypot(e[1] - c[1]);
+    let reach = ((e[0] - c[0]).powi(2) + (e[1] - c[1]).powi(2)).sqrt();
     let depth = (cam.depth(c[1], lz) - reach).max(cam.near());
     stray * cam.f / depth >= 0.5
 }

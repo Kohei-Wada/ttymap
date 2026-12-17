@@ -158,6 +158,11 @@ fn a_satellite_celestrak_does_not_know_reads_no_data_and_backs_off() {
 /// function `answer(age)` (`nil` while in flight). Globals: `asked`
 /// (times), `most` (most requests in flight at once) and `rows()`.
 fn satellites(cached: bool, answer: &str, seconds: f64, dt: f64) -> mlua::Lua {
+    satellites_at(cached, answer, seconds, dt, 1.0)
+}
+
+/// [`satellites`] with `ttymap.now()` running `speed` times the real clock.
+fn satellites_at(cached: bool, answer: &str, seconds: f64, dt: f64, speed: f64) -> mlua::Lua {
     crate::runtimepath::ensure_runtime_path_for_tests();
     let lua = crate::new_lua();
     prepend_package_path(&lua, &fetched_plugins());
@@ -167,7 +172,7 @@ fn satellites(cached: bool, answer: &str, seconds: f64, dt: f64) -> mlua::Lua {
         answer = {answer}
         os.time = function() return math.floor(now) end
         ttymap = {{
-            now = function() return now end,
+            now = function() return now * {speed} end,
             on_tick = function(fn)
                 ticks[#ticks + 1] = fn
                 return {{ remove = function() end }}
@@ -245,6 +250,22 @@ fn satellites_are_asked_one_at_a_time_with_a_pause() {
         assert!(pair[1] - pair[0] >= 1.5, "{asked:?}");
     }
     assert!(!rows(&lua).contains('('), "{}", rows(&lua));
+}
+
+#[test]
+fn a_fast_clock_does_not_shorten_the_pause_between_requests() {
+    let lua = satellites_at(
+        false,
+        "function(age) if age >= 0.5 then return 'tle' end end",
+        10.0,
+        0.0625,
+        10.0,
+    );
+    let asked: Vec<f64> = lua.globals().get("asked").unwrap();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    for pair in asked.windows(2) {
+        assert!(pair[1] - pair[0] >= 1.5, "{asked:?}");
+    }
 }
 
 #[test]

@@ -1,8 +1,8 @@
-//! Mouse adapter — translates raw crossterm `MouseEvent`s into a
+//! Mouse adapter — translates [`MouseEvent`]s into a
 //! sequence of `UserCommand`s for the main loop to dispatch.
 //!
-//! *Adapter* (not a router): wraps a device API
-//! (`crossterm::MouseEvent`) and produces a different shape
+//! *Adapter* (not a router): wraps a device's events
+//! ([`MouseEvent`]) and produces a different shape
 //! (`UserCommand`), in the GoF sense. It does not decide where the
 //! output goes — every message flows straight to `App::dispatch`.
 //! Hit-testing against individual surfaces (click inside palette
@@ -30,7 +30,8 @@
 //! `secondary` for a right or Ctrl + left drag (whether that pans or
 //! turns is `MapState`'s call); scroll emits `Map(ZoomAt { ... })`.
 
-use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ttymap_shared::input::{MouseButton, MouseEvent, MouseKind};
+use ttymap_shared::key::KeyModifiers;
 
 use ttymap_engine::map::MapAction;
 use ttymap_shared::UserCommand;
@@ -41,12 +42,11 @@ pub struct MouseAdapter {
 }
 
 impl MouseAdapter {
-    /// Translate a raw mouse event into zero or more `UserCommand`s.
-    /// Every event emits a leading `CursorMoved` for the overlay
-    /// readout; the `resolve` stage appends any additional message
-    /// (drag, scroll → zoom).
-    pub fn translate(&mut self, event: MouseEvent) -> Vec<UserCommand> {
-        let size = crossterm::terminal::size().unwrap_or((80, 24));
+    /// Translate a raw mouse event on a screen of `size` cells into zero
+    /// or more `UserCommand`s. Every event emits a leading `CursorMoved`
+    /// for the overlay readout; the `resolve` stage appends any
+    /// additional message (drag, scroll → zoom).
+    pub fn translate(&mut self, event: MouseEvent, size: (u16, u16)) -> Vec<UserCommand> {
         let mut msgs = vec![UserCommand::CursorMoved(event.column, event.row)];
         if let Some(msg) = self.resolve(event, size) {
             msgs.push(msg);
@@ -60,12 +60,12 @@ impl MouseAdapter {
         let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
 
         match event.kind {
-            MouseEventKind::Moved => None,
-            MouseEventKind::Down(MouseButton::Left | MouseButton::Right) => {
+            MouseKind::Moved => None,
+            MouseKind::Down(MouseButton::Left | MouseButton::Right) => {
                 self.drag_from = Some((event.column, event.row));
                 None
             }
-            MouseEventKind::Drag(button @ (MouseButton::Left | MouseButton::Right)) => {
+            MouseKind::Drag(button @ (MouseButton::Left | MouseButton::Right)) => {
                 let (prev_x, prev_y) = self.drag_from?;
                 let dx = event.column as i16 - prev_x as i16;
                 let dy = event.row as i16 - prev_y as i16;
@@ -79,16 +79,16 @@ impl MouseAdapter {
                     secondary: button == MouseButton::Right || ctrl,
                 }))
             }
-            MouseEventKind::Up(MouseButton::Left | MouseButton::Right) => {
+            MouseKind::Up(MouseButton::Left | MouseButton::Right) => {
                 self.drag_from = None;
                 None
             }
-            MouseEventKind::ScrollUp => Some(UserCommand::Map(MapAction::ZoomAt {
+            MouseKind::ScrollUp => Some(UserCommand::Map(MapAction::ZoomAt {
                 anchor_dx,
                 anchor_dy,
                 dir: 1,
             })),
-            MouseEventKind::ScrollDown => Some(UserCommand::Map(MapAction::ZoomAt {
+            MouseKind::ScrollDown => Some(UserCommand::Map(MapAction::ZoomAt {
                 anchor_dx,
                 anchor_dy,
                 dir: -1,
@@ -104,7 +104,7 @@ mod tests {
 
     const SIZE: (u16, u16) = (200, 60);
 
-    fn ev(kind: MouseEventKind, column: u16, row: u16, modifiers: KeyModifiers) -> MouseEvent {
+    fn ev(kind: MouseKind, column: u16, row: u16, modifiers: KeyModifiers) -> MouseEvent {
         MouseEvent {
             kind,
             column,
@@ -117,10 +117,10 @@ mod tests {
     fn drag(button: MouseButton, modifiers: KeyModifiers) -> Vec<MapAction> {
         let mut mouse = MouseAdapter::default();
         [
-            ev(MouseEventKind::Down(button), 100, 30, modifiers),
-            ev(MouseEventKind::Drag(button), 110, 27, modifiers),
-            ev(MouseEventKind::Drag(button), 120, 24, modifiers),
-            ev(MouseEventKind::Up(button), 120, 24, modifiers),
+            ev(MouseKind::Down(button), 100, 30, modifiers),
+            ev(MouseKind::Drag(button), 110, 27, modifiers),
+            ev(MouseKind::Drag(button), 120, 24, modifiers),
+            ev(MouseKind::Up(button), 120, 24, modifiers),
         ]
         .into_iter()
         .filter_map(|e| mouse.resolve(e, SIZE))

@@ -86,7 +86,7 @@ fn band_segments(
     let half = width / 2.0 / place.scale;
     let normal = |a: [f32; 2], b: [f32; 2]| {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let l = dx.hypot(dy).max(1e-9);
+        let l = (dx * dx + dy * dy).sqrt().max(1e-9);
         [-dy / l, dx / l]
     };
     // Mitred offsets at each vertex, capped at twice the half width.
@@ -97,7 +97,7 @@ fn band_segments(
             match (prev, next) {
                 (Some(p), Some(q)) => {
                     let m = [p[0] + q[0], p[1] + q[1]];
-                    let l = m[0].hypot(m[1]);
+                    let l = (m[0] * m[0] + m[1] * m[1]).sqrt();
                     if l < 1e-6 {
                         return [q[0] * half, q[1] * half];
                     }

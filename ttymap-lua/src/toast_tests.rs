@@ -77,3 +77,32 @@ fn ttl_secs_sets_how_long_a_popup_stays() {
     assert!(shown(NOTIFY));
     assert!(!shown(r#"require("ttymap.toast").setup({ ttl_secs = 0 })"#));
 }
+
+#[test]
+fn a_popup_goes_when_the_clock_passes_its_ttl() {
+    let vm = Vm::new();
+    vm.exec(r#"require("ttymap.toast").setup({ ttl_secs = 4 })"#);
+    let t0 = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    vm.ticks.set_now(t0);
+    vm.bus.publish(Event::Notify {
+        message: "hello".to_string(),
+        level: Level::Info,
+    });
+    let shown_at = |secs: u64| {
+        vm.ticks.set_now(t0 + std::time::Duration::from_secs(secs));
+        let (mut buf, area, frame, theme) = fixture(40, 18);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        vm.ticks.dispatch(&mut api);
+        let front = api.into_front();
+        crate::map_api::draw_front(&front, &mut buf, area, &theme);
+        (0..18).any(|y| {
+            (0..40)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+                .contains("hello")
+        })
+    };
+    assert!(shown_at(3));
+    assert!(!shown_at(5));
+}

@@ -36,14 +36,14 @@ build() {
   cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  cargo build --frozen --release
+  cargo build --frozen --profile dist
 }
 
 check() {
   cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   # The IPC round-trip test spawns the built binary; no network.
-  cargo test --frozen --release
+  cargo test --frozen --profile dist
 }
 
 package() {
@@ -52,7 +52,7 @@ package() {
   # never touches the live filesystem and never needs root. Its
   # cargo build is a cache hit on build()'s output (same
   # CARGO_TARGET_DIR), so nothing is fetched or recompiled here.
-  make install-system DESTDIR="$pkgdir" PREFIX=/usr
+  make install-system DESTDIR="$pkgdir" PREFIX=/usr PROFILE=dist
 
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"

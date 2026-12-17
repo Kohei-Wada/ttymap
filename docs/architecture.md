@@ -13,7 +13,7 @@ Cargo rejects anything else.
 | Crate | What it holds | Depends on |
 |---|---|---|
 | `ttymap-engine` | Tiles (fetch, decode, cache), styler, flat and 3D renderer, `MapState` and the camera, `MapFrame`, color data, IPC types, HTTP client. **No ratatui, crossterm or mlua.** | nothing |
-| `ttymap-shared` | `UserCommand`, `EventBus` / `Event`, and keys (`key`) | engine |
+| `ttymap-shared` | `UserCommand`, `EventBus` / `Event`, keys (`key`) and `Input` (`input`) | engine |
 | `ttymap-config` | `Config` / `RuntimeConfig` (engine config plus app knobs), `KeybindingOverrides`, XDG dirs | engine |
 | `ttymap-tui` | compositor, palette, ratatui theme adapter, input (keymap, mouse, input thread), `AppEvent`, overlay sink | engine, shared, config |
 | `ttymap-lua` | the Lua VM and the `ttymap` global; see [Lua subsystem](lua-architecture.md) | engine, shared, config, tui |
@@ -35,10 +35,13 @@ Only `ttymap-tui`, `ttymap-cli` and `ttymap-app` use crossterm; ratatui
 only `ttymap-tui`, `ttymap-app` and, for now, `ttymap-lua`; mlua only `ttymap-lua`. The bans
 in `deny.toml` fail CI otherwise.
 
-Keys are `ttymap_shared::key`, ttymap's own names for them. The
-terminal's key events become them in `ttymap_tui::input::key_event`, the
-one place crossterm keys appear; the compositor, the keymap and the Lua
-host see only those.
+Input is `ttymap_shared::input::Input` (keys pressed, repeated and let
+go, mouse, resize, focus lost), with keys in `ttymap_shared::key`,
+ttymap's own names for them. The input thread turns the terminal's
+events into them (`ttymap_tui::input::Translator`), the one place
+crossterm's events appear, and decides there when a key counts as let
+go. The App, the compositor, the keymap and the Lua host see only
+those.
 
 ## Processes
 
@@ -163,7 +166,7 @@ pushes two instances, and toggling is the plugin's job. Why:
 | parent | `ttymap-engine-writer` | `EngineCommand` mpsc → child stdin |
 | parent | `ttymap-engine-reader` | child stdout → `AppEvent::FrameReady` etc. |
 | parent | `terminal-write` | writes each painted frame to the terminal in one write |
-| parent | input | polls `crossterm::event` with a timeout, then reads |
+| parent | input | polls `crossterm::event` with a timeout, then reads; sends `Input`, and a key's release once it counts |
 | parent | frame timer | wakes the loop |
 | parent | control | `--listen`: accept, one thread per client |
 | parent | `ttymap.http` | one per request; also decodes JSON for `json = true` |

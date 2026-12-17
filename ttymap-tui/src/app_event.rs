@@ -12,9 +12,10 @@
 //!   directly without the channel.
 //! - [`AppEvent::FrameReady`] — the render thread hands back a
 //!   completed [`MapFrame`] for the App to display next paint cycle.
-//! - [`AppEvent::Input`] — a raw terminal event (keyboard / mouse /
-//!   resize / paste) read by the input thread. The main loop matches
-//!   on it and dispatches the appropriate downstream `UserCommand`s.
+//! - [`AppEvent::Input`] — a key, mouse, resize or focus event in
+//!   ttymap's own [`Input`] type, from the input thread. The main loop
+//!   matches on it and dispatches the appropriate downstream
+//!   `UserCommand`s.
 //! - [`AppEvent::Wake`] — periodic wake-up from the frame timer
 //!   thread. Replaces the old `recv_timeout` polling: the main loop
 //!   now blocks on `recv()` and the timer guarantees per-iteration
@@ -37,6 +38,7 @@ use ttymap_engine::map::render::frame::MapFrame;
 
 use ttymap_shared::UserCommand;
 use ttymap_shared::event::Event as BusEvent;
+use ttymap_shared::input::Input;
 
 /// Unified event payload drained from the App-level `mpsc` channel.
 ///
@@ -52,12 +54,9 @@ pub enum AppEvent {
     /// last one wins, matching the prior dedicated-channel behaviour.
     /// Carries the id of the latest `Draw` the engine had drawn.
     FrameReady(MapFrame, u64),
-    /// Raw terminal event (key / mouse / resize / paste) read off
-    /// the input thread. The main loop classifies and dispatches it
-    /// — same downstream code path as the previous inline
-    /// `crossterm::event::poll` block, just sourced through the
-    /// unified queue.
-    Input(crossterm::event::Event),
+    /// A key, mouse, resize or focus event from the input thread,
+    /// already in ttymap's types and with key releases settled.
+    Input(Input),
     /// Periodic wake-up from the frame timer thread. The main loop's
     /// only response is to fall through into the per-iteration
     /// draw + overlay-redraw rate-check, so per-frame work still

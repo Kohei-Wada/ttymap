@@ -177,9 +177,9 @@ pub(crate) type GridSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Grid>;
 const STRIP_ROWS: usize = 4;
 
 /// Threads a 3D frame is drawn on: `TTYMAP_3D_THREADS`, else half the
-/// cores from 2 up to 4, leaving the rest to the app, the tiles and the
-/// terminal. More than 4 drew no faster on a 16-thread laptop and cost
-/// much more power.
+/// cores from 2 up to 8, leaving the rest to the app, the tiles and the
+/// terminal. On 32 cores, 8 drew a frame in about two thirds the time of 4
+/// for 8% more CPU.
 fn threads() -> usize {
     static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *THREADS.get_or_init(|| {
@@ -190,7 +190,7 @@ fn threads() -> usize {
             .unwrap_or(if cores == 1 {
                 1
             } else {
-                (cores / 2).clamp(2, 4)
+                (cores / 2).clamp(2, 8)
             })
             .max(1)
     })
@@ -475,10 +475,8 @@ impl View3dRenderer {
     }
 
     /// `tile` hands the decoded tile for a key to its callback, or
-    /// requests the tile and returns without calling it; its flag says
-    /// whether the tile is wanted now, else it may come later without
-    /// holding up the frame. `time` is the unix seconds the frame is
-    /// drawn for. With `terrain`,
+    /// requests the tile and returns without calling it. `time` is the
+    /// unix seconds the frame is drawn for. With `terrain`,
     /// the ground stands at its elevation; without, it is flat. Plugin
     /// `overlays` are drawn in front of the map, over the `objects`'
     /// marks, and the `objects`' models behind nearer terrain and
@@ -492,7 +490,7 @@ impl View3dRenderer {
         overlays: &Overlays,
         objects: &Objects,
         time: f64,
-        mut tile: impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
+        mut tile: impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
         let (width, height) = (renderer.width(), renderer.height());
@@ -788,7 +786,7 @@ impl View3dRenderer {
         alt: Option<Alt>,
         cam: &mut Camera,
         renderer: &Renderer,
-        tile: &mut impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
+        tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
         terrain: &mut Option<GridSource<'_>>,
     ) -> (Bands, Relief) {
         let z = at.z;
@@ -830,12 +828,11 @@ impl View3dRenderer {
             cam.haze = cam.haze.min(cam.near_end);
         }
         let (near, tiles, mids) = (tiles.near, tiles.far, tiles.mid);
-        // Ask for the near tiles together, so they load in parallel
-        // while the far ground is built; each is waited for below.
+        // Ask for the near tiles before the far ground's, so they load first.
         for (tx, ty, _) in &near {
             let key = TileKey::new(z, tx.rem_euclid(grid), *ty);
             if !self.scenes.contains(&key) {
-                tile(&key, false, &mut |_| {});
+                tile(&key, &mut |_| {});
             }
         }
         let mut relief = Relief::new(renderer.width(), renderer.height(), cam.near_end, pivot);
@@ -874,7 +871,7 @@ impl View3dRenderer {
             if let Some(g) = &g {
                 relief.add(&key, g);
             }
-            let scene = self.scene(&key, true, renderer, tile);
+            let scene = self.scene(&key, renderer, tile);
             if terrain.is_some() {
                 let cover = scene.as_ref().map(|s| match self.covers.get(&key) {
                     Some(c) => c.clone(),
@@ -926,7 +923,7 @@ impl View3dRenderer {
                 if !place.shows(cam, lo, g.hi - pivot + SKYLINE_M) {
                     continue;
                 }
-                if let Some(scene) = self.scene(&key, false, renderer, tile) {
+                if let Some(scene) = self.scene(&key, renderer, tile) {
                     mid.push(MidTile {
                         place,
                         grid: g,
@@ -950,20 +947,18 @@ impl View3dRenderer {
         (bands, relief)
     }
 
-    /// The scene of tile `key`, built once and kept; `now` as `draw`'s
-    /// `tile` takes it.
+    /// The scene of tile `key`, built once and kept.
     fn scene(
         &mut self,
         key: &TileKey,
-        now: bool,
         renderer: &Renderer,
-        tile: &mut impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
+        tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
     ) -> Option<Arc<Scene>> {
         if let Some(s) = self.scenes.get(key) {
             return Some(s.clone());
         }
         let mut built = None;
-        tile(key, now, &mut |t| built = Some(Scene::new(t, renderer)));
+        tile(key, &mut |t| built = Some(Scene::new(t, renderer)));
         let s = Arc::new(built?);
         self.scenes.put(key.clone(), s.clone());
         Some(s)
@@ -975,13 +970,13 @@ impl View3dRenderer {
         &mut self,
         key: &TileKey,
         renderer: &Renderer,
-        tile: &mut impl FnMut(&TileKey, bool, &mut dyn FnMut(&DecodedTile)),
+        tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
     ) -> Option<Arc<FarCover>> {
         if let Some(c) = self.far_covers.get(key) {
             return Some(c.clone());
         }
         let mut built = None;
-        tile(key, false, &mut |t| {
+        tile(key, &mut |t| {
             built = Some(Arc::new(FarCover {
                 water: Cover::water(t, renderer),
                 roads: scene::major_roads(t, renderer),

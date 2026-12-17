@@ -254,7 +254,7 @@ function M.make(specs)
                 sat.fetch_job = ttymap.http.fetch_cached(url_of(sat), TTL_S, { cache_only = true })
             end
         end
-        if asking or ttymap.now() < next_at then return end
+        if asking or os.time() < next_at then return end
         for _, sat in ipairs(sats) do
             if sat.visible and not sat.tles and not sat.fetch_job and sat.cache_checked
                 and os.time() >= (sat.retry_at or 0) then
@@ -272,7 +272,9 @@ function M.make(specs)
                 local asked = sat.cache_checked
                 if (body or err) and asked then
                     asking = false
-                    next_at = ttymap.now() + PAUSE_S
+                    -- Real time, so a fast clock never shortens the gap; one
+                    -- second more as os.time() counts whole seconds.
+                    next_at = os.time() + PAUSE_S + 1
                 end
                 if err and not asked then
                     sat.fetch_job = nil
@@ -288,7 +290,7 @@ function M.make(specs)
                     -- CelesTrak asks for a pause of 15 minutes after a 500 or 503.
                     if err:match("^http 50") then sat.backoff = math.max(sat.backoff, 900) end
                     sat.retry_at = os.time() + sat.backoff
-                    if not sat.unknown then next_at = ttymap.now() + sat.backoff end
+                    if not sat.unknown then next_at = os.time() + sat.backoff end
                 elseif body then
                     sat.backoff = nil
                     if sat.kind == "group" then

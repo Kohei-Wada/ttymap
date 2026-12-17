@@ -218,22 +218,13 @@ impl RenderPipeline {
                 overlays,
                 &self.objects,
                 time,
-                |key, now, f| {
-                    let mut cache = cache.borrow_mut();
-                    let t = if now {
-                        cache.load_tiles(std::slice::from_ref(key));
-                        cache.get_tile(key.z, key.x, key.y)
-                    } else {
-                        cache.want_tile(key)
-                    };
-                    match t {
-                        Some(t) => {
-                            missing.borrow_mut().remove(key);
-                            f(t)
-                        }
-                        None => {
-                            missing.borrow_mut().insert(key.clone());
-                        }
+                |key, f| match cache.borrow_mut().want_tile(key) {
+                    Some(t) => {
+                        missing.borrow_mut().remove(key);
+                        f(t)
+                    }
+                    None => {
+                        missing.borrow_mut().insert(key.clone());
                     }
                 },
                 terrain.then_some(&mut grid as super::view3d::GridSource<'_>),
@@ -845,29 +836,42 @@ mod tests {
         }
     }
 
-    /// A near tile read from disk while the frame is drawn is drawn,
-    /// so it is not a gap, though asking for it ahead found it pending.
-    #[test]
-    fn a_near_tile_read_from_disk_is_not_a_gap() {
-        let dir = std::env::temp_dir().join(format!("ttymap-near-gap-{}", std::process::id()));
-        let key = TileKey::new(14, 14549, 6451);
+    /// A pipeline whose disk cache holds the Shinjuku fixture, its
+    /// other tiles coming from `lane`, and the cache's directory.
+    fn shinjuku_on_disk(
+        name: &str,
+        lane: Box<dyn TileFetchLane>,
+        rx: mpsc::Receiver<(TileKey, decode::DecodedTile)>,
+    ) -> (RenderPipeline, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("ttymap-{name}-{}", std::process::id()));
         crate::map::tile::disk::write_disk(
             &dir,
-            &key,
+            &TileKey::new(14, 14549, 6451),
             include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf"),
         );
-        let (_tx, rx) = mpsc::channel();
         let cache = TileCache::new(
-            Box::new(NoopLane),
+            lane,
             rx,
-            64,
+            4096,
             usize::MAX,
             Some(DiskFastPath {
                 dir: TileDir::new(Some(dir.clone())),
             }),
         );
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        (
+            RenderPipeline::new(cache, styler, "en".into(), 200, 120),
+            dir,
+        )
+    }
+
+    /// A near tile on disk is read off the render thread: the frame is
+    /// drawn without it, and the next one, once it is in, with it.
+    #[test]
+    fn a_near_tile_on_disk_does_not_hold_up_the_frame() {
+        let key = TileKey::new(14, 14549, 6451);
+        let (_tx, rx) = mpsc::channel();
+        let (mut pipeline, dir) = shinjuku_on_disk("near-disk", Box::new(NoopLane), rx);
         let tilted = shinjuku(Some(View3d {
             heading: 30.0,
             pitch: 40.0,
@@ -875,7 +879,17 @@ mod tests {
         }));
 
         let frame = pipeline.render(&tilted, &Default::default(), 0.0).unwrap();
+        assert!(pipeline.gaps().tiles.contains(&key));
+        assert_eq!(frame.missing, pipeline.gaps().count());
+        assert_eq!(pipeline.view3d.kept_scenes(), 0);
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !pipeline.poll_tiles() {
+            assert!(Instant::now() < deadline, "never read");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let _ = std::fs::remove_dir_all(&dir);
+        let frame = pipeline.render(&tilted, &Default::default(), 0.0).unwrap();
         assert!(pipeline.view3d.kept_scenes() > 0);
         assert!(
             !pipeline.gaps().tiles.contains(&key),
@@ -1404,6 +1418,52 @@ mod tests {
             assert_eq!(frame.missing, 0, "{:?}: {:?}", vp.view3d, pipeline.gaps());
             assert!(pipeline.renderer.hurry, "hurries again after");
             assert_ne!(frame.to_ansi(), hurried.to_ansi());
+        }
+    }
+
+    #[test]
+    fn a_waiting_draw_has_the_tiles_it_reads_from_disk() {
+        let key = TileKey::new(14, 14549, 6451);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            alt: None,
+        }));
+        for vp in [shinjuku(None), tilted] {
+            let (tx, rx) = mpsc::channel();
+            // Fetched tiles come empty: the fixture is only on disk.
+            let lane = SlowLane {
+                tx: std::sync::Mutex::new(tx),
+                busy: Default::default(),
+                fixture: (TileKey::new(0, 0, 0), Arc::new(Vec::new())),
+            };
+            let (mut pipeline, dir) = shinjuku_on_disk("wait-disk", Box::new(lane), rx);
+            let (frame, timed_out) = pipeline.render_waiting(
+                &vp,
+                &Default::default(),
+                0.0,
+                Duration::from_secs(20),
+                std::thread::sleep,
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(!timed_out, "{:?}", vp.view3d);
+            assert_eq!(
+                frame.unwrap().missing,
+                0,
+                "{:?}: {:?}",
+                vp.view3d,
+                pipeline.gaps()
+            );
+            assert!(
+                !pipeline
+                    .tile_cache
+                    .peek_tile(&key)
+                    .unwrap()
+                    .layers
+                    .is_empty(),
+                "{:?}",
+                vp.view3d
+            );
         }
     }
 
