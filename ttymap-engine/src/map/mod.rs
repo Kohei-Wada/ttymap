@@ -111,12 +111,13 @@ impl MapHandle {
         &self,
         id: u64,
         time: f64,
+        mode: render::pipeline::DrawMode,
         viewport: Viewport,
         overlays: render::overlay::Overlays,
         objects: Vec<render::objects::ObjectOp>,
     ) {
         self.render_client
-            .request_draw(id, time, viewport, overlays, objects);
+            .request_draw(id, time, mode, viewport, overlays, objects);
     }
 }
 

@@ -34,6 +34,7 @@ use ttymap_engine::ipc::{
 use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::objects::ObjectOp;
 use ttymap_engine::map::render::overlay::Overlays;
+use ttymap_engine::map::render::pipeline::DrawMode;
 use ttymap_engine::map::render::places::KeptPlaces;
 use ttymap_engine::map::render::view3d::KeptBlocks;
 use ttymap_engine::theme::ThemeId;
@@ -297,6 +298,7 @@ impl EngineHandle {
         &self,
         id: u64,
         time: f64,
+        mode: DrawMode,
         viewport: Viewport,
         overlays: Overlays,
         objects: Vec<ObjectOp>,
@@ -304,6 +306,7 @@ impl EngineHandle {
         self.send(EngineCommand::Draw {
             id,
             time,
+            mode,
             viewport,
             overlays,
             objects,

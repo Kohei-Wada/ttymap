@@ -1,11 +1,11 @@
 //! `ttymap snap` — headless single-frame renderer.
 //!
 //! Builds the same render pipeline the interactive app uses but runs
-//! it **synchronously** on the main thread: no render thread, no
-//! mpsc channels. A simple fetch-aware loop drives `pipeline.render`
-//! and `pipeline.poll_tiles` until all visible tiles have arrived (or
-//! the timeout hits), then serialises the final frame through
-//! [`MapFrame::to_ansi`] and writes to stdout or a file.
+//! it **synchronously** on the main thread: no render thread. It draws
+//! as a waiting `Draw` does ([`RenderPipeline::render_waiting`]): once
+//! all visible tiles have arrived (or the timeout hits), whole, then
+//! serialises the frame through [`to_ansi`](ttymap_engine::map::render::frame::MapFrame::to_ansi) and writes to
+//! stdout or a file.
 //!
 //! Exit status: the frame is always written, but snap fails (exit 1,
 //! the missing tiles and the last fetch error on stderr) when it was
@@ -20,26 +20,19 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use clap::Args;
 
 use ttymap_config::{self as config, AppDirs};
 use ttymap_engine::config::{Sky, SkyTime};
 use ttymap_engine::map::camera::{MAX_PITCH, MIN_PITCH, engine_pitch};
-use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::{Gaps, RenderPipeline};
 use ttymap_engine::map::styler::Styler;
 use ttymap_engine::map::tile::TileKey;
 use ttymap_engine::map::tile::TileSource;
-use ttymap_engine::map::{MapState, MapStateOptions, View3d, Viewport};
+use ttymap_engine::map::{MapState, MapStateOptions, View3d};
 use ttymap_engine::theme::ThemeId;
-
-/// Polling step between tile checks. Short enough to feel responsive,
-/// long enough to avoid busy-waiting the CPU while HTTP fetches run
-/// on the tile-worker threads.
-const POLL_STEP: Duration = Duration::from_millis(50);
 
 #[derive(Args)]
 pub struct SnapArgs {
@@ -165,7 +158,7 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     // parallel — they run independently of us, so we can drive the
     // pipeline synchronously and just poll for completed tiles.
     let cache_dir = config.dirs.as_ref().map(|d| d.cache.clone());
-    let (tile_cache, _wake_rx) =
+    let (tile_cache, wake_rx) =
         ttymap_engine::map::tile::build(&config.engine, cache_dir.as_deref())?;
     let theme_id = ThemeId::from_name(&config.engine.render.style);
     let styler = Arc::new(Styler::with_colors(
@@ -198,7 +191,20 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     viewport.view3d = view3d;
     viewport.heading = view3d.map_or(args.heading.unwrap_or(0.0), |v| v.heading);
     let timeout = Duration::from_millis(args.timeout_ms);
-    let (frame, timed_out) = wait_for_stable_frame(&mut pipeline, &viewport, timeout)?;
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let wait = |d| {
+        let _ = wake_rx.recv_timeout(d);
+    };
+    let (frame, timed_out) =
+        pipeline.render_waiting(&viewport, &Default::default(), time, timeout, wait);
+    let frame = frame.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("no tiles loaded within {timeout:?}; check network or raise --timeout-ms"),
+        )
+    })?;
     let ansi = frame.to_ansi();
 
     match args.output {
@@ -338,69 +344,6 @@ fn parse_view3d(spec: &str) -> Result<View3d, String> {
         // The interactive app's tilt range.
         pitch: engine_pitch(angle(pitch)?).clamp(MIN_PITCH, MAX_PITCH),
         alt: None,
-    })
-}
-
-/// Drive the pipeline until all visible tiles have been fetched and
-/// drawn, or `timeout` elapses. True with the frame if it did.
-///
-/// The first `pipeline.render` call queues up tile fetches as a side
-/// effect of `tile_cache::set_view`; subsequent iterations poll for
-/// completed tiles and redraw when any arrive. We stop as soon as
-/// `pipeline.is_tile_fetch_idle()` reports the backend has drained
-/// both its queue and its in-flight set — at that point no further
-/// tile arrivals are possible without another request.
-fn wait_for_stable_frame(
-    pipeline: &mut RenderPipeline,
-    viewport: &Viewport,
-    timeout: Duration,
-) -> io::Result<(MapFrame, bool)> {
-    let deadline = Instant::now() + timeout;
-    let time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-
-    // First render: probably empty (no tiles yet) but kicks off the
-    // tile fetches by calling `tile_cache::set_view` internally.
-    let mut last_frame = pipeline.render(viewport, &Default::default(), time);
-    let mut timed_out = false;
-
-    loop {
-        if Instant::now() >= deadline {
-            timed_out = true;
-            break;
-        }
-
-        if pipeline.poll_tiles()
-            && let Some(f) = pipeline.render(viewport, &Default::default(), time)
-        {
-            last_frame = Some(f);
-        }
-
-        if pipeline.is_tile_fetch_idle() {
-            // Drain any tiles that landed between our last poll_tiles
-            // and the idle check. A redraw may ask for more tiles, so
-            // only an idle check after a quiet poll finalises.
-            if pipeline.poll_tiles() {
-                if let Some(f) = pipeline.render(viewport, &Default::default(), time) {
-                    last_frame = Some(f);
-                }
-                continue;
-            }
-            break;
-        }
-
-        thread::sleep(POLL_STEP);
-    }
-
-    last_frame.map(|f| (f, timed_out)).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::TimedOut,
-            format!(
-                "no tiles loaded within {:?}; check network or raise --timeout-ms",
-                timeout
-            ),
-        )
     })
 }
 

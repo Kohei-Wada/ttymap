@@ -4,8 +4,10 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use rstar::AABB;
+use serde::{Deserialize, Serialize};
 
 use super::frame::MapFrame;
 use super::objects::{ObjectOp, Objects};
@@ -50,6 +52,21 @@ pub struct RenderPipeline {
     /// Draws the inset; made at the first one.
     inset: Option<Renderer>,
 }
+
+/// How a `Draw` treats the tiles that are not in yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DrawMode {
+    /// Draw at once with the tiles at hand, and again as more come in.
+    /// A pass that runs long is cut short, and a later `Draw` replaces
+    /// one not drawn yet.
+    Hurry,
+    /// Wait until every tile the view needs is in or has failed, for at
+    /// most `max_ms`, then draw it whole. Always drawn, in its turn.
+    Wait { max_ms: u32 },
+}
+
+/// The longest a waiting draw sleeps between looks at the tiles.
+const WAIT_STEP: Duration = Duration::from_millis(50);
 
 /// The tiles a frame was drawn without because they had not loaded.
 /// A tile the source does not have (HTTP 404) is not a gap: it is drawn
@@ -359,6 +376,47 @@ impl RenderPipeline {
         out.into_iter().map(|(_, p)| p).collect()
     }
 
+    /// Draw `vp` once every tile it needs is in or has failed, or `max`
+    /// has passed, whole: no pass is cut short. `wait` blocks for at
+    /// most its argument, or until a tile may have come. True with the
+    /// frame if `max` ran out.
+    pub fn render_waiting(
+        &mut self,
+        vp: &Viewport,
+        overlays: &crate::map::render::overlay::Overlays,
+        time: f64,
+        max: Duration,
+        mut wait: impl FnMut(Duration),
+    ) -> (Option<MapFrame>, bool) {
+        let deadline = Instant::now() + max;
+        // Each draw asks for the tiles it and its inset lack; a tile that comes may
+        // show that more are needed.
+        self.render(vp, overlays, time);
+        let mut timed_out = false;
+        loop {
+            // Tiles that landed after the last look while the lanes went
+            // idle are still drawn, and may ask for more.
+            let idle = self.is_tile_fetch_idle();
+            if self.poll_tiles() {
+                self.render(vp, overlays, time);
+                continue;
+            }
+            if idle {
+                break;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                timed_out = true;
+                break;
+            }
+            wait(WAIT_STEP.min(deadline - now));
+        }
+        self.renderer.hurry = false;
+        let frame = self.render(vp, overlays, time);
+        self.renderer.hurry = true;
+        (frame, timed_out)
+    }
+
     /// Poll for completed tile fetches. Returns true if new tiles arrived.
     pub fn poll_tiles(&mut self) -> bool {
         self.tile_cache.poll_completed()
@@ -664,6 +722,35 @@ mod tests {
         }
         fn is_idle(&self) -> bool {
             true
+        }
+    }
+
+    /// A lane that delivers each tile it is asked for a moment later:
+    /// the fixture for its key, an empty tile for the rest.
+    struct SlowLane {
+        tx: std::sync::Mutex<mpsc::Sender<(TileKey, decode::DecodedTile)>>,
+        busy: Arc<std::sync::atomic::AtomicUsize>,
+        fixture: (TileKey, Arc<Vec<u8>>),
+    }
+    impl TileFetchLane for SlowLane {
+        fn enqueue(&self, key: &TileKey, _: TilePriority) {
+            use std::sync::atomic::Ordering;
+            self.busy.fetch_add(1, Ordering::SeqCst);
+            let (tx, busy) = (self.tx.lock().unwrap().clone(), self.busy.clone());
+            let (key, fixture) = (key.clone(), self.fixture.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                let bytes: &[u8] = if key == fixture.0 { &fixture.1 } else { &[] };
+                let _ = tx.send((key, decode::decode(bytes)));
+                busy.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+        fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+        fn attribution(&self) -> &str {
+            "slow"
+        }
+        fn is_idle(&self) -> bool {
+            self.busy.load(std::sync::atomic::Ordering::SeqCst) == 0
         }
     }
 
@@ -1267,5 +1354,81 @@ mod tests {
             got.cells.iter().any(|c| c.bg != Color::NONE),
             "water is shaded"
         );
+    }
+
+    #[test]
+    fn a_waiting_draw_has_every_tile_its_view_needs() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let key = TileKey::new(14, 14549, 6451);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            alt: None,
+        }));
+        for vp in [shinjuku(None), tilted] {
+            let (tx, rx) = mpsc::channel();
+            let lane = SlowLane {
+                tx: std::sync::Mutex::new(tx),
+                busy: Default::default(),
+                fixture: (key.clone(), Arc::new(bytes.clone())),
+            };
+            let cache = TileCache::new(Box::new(lane), rx, 4096, usize::MAX, None);
+            let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+            let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+
+            let hurried = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
+            assert!(hurried.missing > 0, "{:?}", vp.view3d);
+
+            let mut waits = 0;
+            let (frame, timed_out) = pipeline.render_waiting(
+                &vp,
+                &Default::default(),
+                0.0,
+                Duration::from_secs(20),
+                |d| {
+                    waits += 1;
+                    std::thread::sleep(d);
+                },
+            );
+            let frame = frame.unwrap();
+            assert!(!timed_out, "{:?}", vp.view3d);
+            assert!(waits > 0);
+            assert_eq!(frame.missing, 0, "{:?}: {:?}", vp.view3d, pipeline.gaps());
+            assert!(pipeline.renderer.hurry, "hurries again after");
+            assert_ne!(frame.to_ansi(), hurried.to_ansi());
+        }
+    }
+
+    #[test]
+    fn a_waiting_draw_gives_up_at_its_limit() {
+        /// A lane whose fetches never end.
+        struct StuckLane;
+        impl TileFetchLane for StuckLane {
+            fn enqueue(&self, _: &TileKey, _: TilePriority) {}
+            fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+            fn attribution(&self) -> &str {
+                "stuck"
+            }
+            fn is_idle(&self) -> bool {
+                false
+            }
+        }
+        let (_tx, rx) = mpsc::channel();
+        let cache = TileCache::new(Box::new(StuckLane), rx, 64, usize::MAX, None);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        let (frame, timed_out) = pipeline.render_waiting(
+            &shinjuku(None),
+            &Default::default(),
+            0.0,
+            Duration::from_millis(100),
+            std::thread::sleep,
+        );
+        assert!(timed_out);
+        assert!(frame.unwrap().missing > 0, "drawn all the same");
     }
 }

@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use ttymap_engine::map::Driver;
 use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_engine::map::render::pipeline::DrawMode;
 use ttymap_shared::UserCommand;
 use ttymap_tui::app_event::{ControlReply, ControlRequest};
 
@@ -52,7 +53,8 @@ enum Format {
 pub(super) struct Pending {
     settles: Vec<Settle>,
     waits: Vec<Wait>,
-    screens: Vec<(Format, Sender<ControlReply>)>,
+    /// `screen` requests, each with the `Draw` its answer waits for.
+    screens: Vec<(Format, u64, Sender<ControlReply>)>,
     last_frame: Instant,
     /// When each frame of the last second arrived and how many
     /// milliseconds the engine took to draw it.
@@ -97,9 +99,14 @@ impl Pending {
         json!({ "fps": ms.len(), "render_avg_ms": avg, "render_max_ms": max })
     }
 
-    /// Answer the `screen` requests with what was just painted.
-    pub(super) fn answer_screens(&mut self, buffer: &Buffer, frame: Option<&MapFrame>) {
-        for (format, reply) in self.screens.drain(..) {
+    /// Answer the `screen` requests whose `Draw` the map frame just
+    /// painted (`drawn`) answers.
+    pub(super) fn answer_screens(&mut self, buffer: &Buffer, frame: Option<&MapFrame>, drawn: u64) {
+        let (ready, waiting) = std::mem::take(&mut self.screens)
+            .into_iter()
+            .partition(|(_, draw, _)| *draw <= drawn);
+        self.screens = waiting;
+        for (format, _, reply) in ready {
             let area = buffer.area;
             let mut out = json!({
                 "cols": area.width,
@@ -211,7 +218,11 @@ impl App {
                     Some("png") => Format::Png,
                     _ => Format::Text,
                 };
-                self.control.screens.push((format, reply));
+                // The map in the answer has every tile it can get.
+                let draw = self.send_draw(DrawMode::Wait {
+                    max_ms: WAIT_TIMEOUT_MS as u32,
+                });
+                self.control.screens.push((format, draw, reply));
                 return;
             }
             _ => match self.lua.ctl_call(&method, &params, reply) {
@@ -330,6 +341,7 @@ mod tests {
     use super::super::tests::{app_with, terminal};
     use super::*;
     use crate::engine_handle::EngineHandle;
+    use ttymap_engine::ipc::EngineCommand;
     use ttymap_engine::theme::Indexed;
 
     #[test]
@@ -624,8 +636,10 @@ mod tests {
         );
     }
 
-    fn labelled_app() -> App {
-        let mut app = app();
+    fn labelled_app() -> (App, Receiver<EngineCommand>) {
+        let (tx, _rx) = mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with(HANDLERS, engine);
         let mut frame = (**app.map_frame.as_ref().unwrap()).clone();
         for (i, ch) in "Tokyo".chars().enumerate() {
             frame.cells[10 * 80 + 30 + i] = MapCell {
@@ -648,13 +662,36 @@ mod tests {
         // "Ginza" was painted over: its cells hold the map's dots.
         frame.labels = vec![label("Tokyo", 30, 10), label("Ginza", 40, 12)];
         app.map_frame = Some(Arc::new(frame));
-        app
+        (app, commands)
+    }
+
+    /// The frame of the waiting `Draw` a `screen` sent comes back.
+    fn draw_the_screens_view(app: &mut App, commands: &Receiver<EngineCommand>) {
+        let draw = commands
+            .try_iter()
+            .find_map(|c| match c {
+                EngineCommand::Draw {
+                    id,
+                    mode: DrawMode::Wait { .. },
+                    ..
+                } => Some(id),
+                _ => None,
+            })
+            .expect("a waiting Draw");
+        let frame = (**app.map_frame.as_ref().unwrap()).clone();
+        app.accept_frame(frame, draw);
     }
 
     #[test]
     fn screen_lists_the_names_still_on_screen_with_the_text() {
-        let mut app = labelled_app();
+        let (mut app, commands) = labelled_app();
         let answer = ask(&mut app, "screen", json!({}));
+        app.paint(&mut terminal()).unwrap();
+        assert!(
+            answer.try_recv().is_err(),
+            "answered once the frame of its Draw is painted"
+        );
+        draw_the_screens_view(&mut app, &commands);
         assert!(answer.try_recv().is_err(), "answered at the next paint");
         app.paint(&mut terminal()).unwrap();
         let screen = answer.try_recv().unwrap().unwrap();
@@ -673,8 +710,9 @@ mod tests {
 
     #[test]
     fn screen_png_is_a_decodable_picture_of_the_whole_screen() {
-        let mut app = labelled_app();
+        let (mut app, commands) = labelled_app();
         let answer = ask(&mut app, "screen", json!({ "format": "png" }));
+        draw_the_screens_view(&mut app, &commands);
         app.paint(&mut terminal()).unwrap();
         let screen = answer.try_recv().unwrap().unwrap();
         assert_eq!(
