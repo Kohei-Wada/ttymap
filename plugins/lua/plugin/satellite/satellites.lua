@@ -30,6 +30,11 @@
 local window = require "ttymap.window"
 local M = {}
 
+local PAUSE_S = 1
+-- CelesTrak updates GP data every 2 hours and asks that it be
+-- downloaded once per update.
+local TTL_S = 7200
+
 local function single_url(norad_id)
     return string.format(
         "https://celestrak.org/NORAD/elements/gp.php?CATNR=%d&FORMAT=tle",
@@ -124,13 +129,19 @@ function M.make(specs)
     -- Helpers shared by render / paint / loop. Inlined as locals so
     -- they capture the same `sats` upvalue.
 
+    local function waiting(sat)
+        if sat.unknown then return "(no data)" end
+        if sat.retry_at and not sat.fetch_job then return "(failed, retrying)" end
+        return "(awaiting…)"
+    end
+
     local function single_body(sat)
-        if sat.unknown and not sat.positions then return "(no data)" end
+        if not sat.positions then return waiting(sat) end
         return format_position(sat.positions)
     end
 
     local function group_body(sat)
-        if not sat.tles then return sat.unknown and "(no data)" or "(awaiting…)" end
+        if not sat.tles then return waiting(sat) end
         if not sat.positions then return "(propagating…)" end
         local count = 0
         for _, p in ipairs(sat.positions) do
@@ -228,29 +239,45 @@ function M.make(specs)
         end
     end
 
+    local function url_of(sat)
+        return sat.kind == "group" and group_url(sat.group) or single_url(sat.norad_id)
+    end
+
+    -- Every satellite is looked up in the disk cache at once; those
+    -- missing are asked of CelesTrak one at a time, so it never sees
+    -- a burst.
+    local asking, next_at = false, 0
+
+    local function ask_next()
+        for _, sat in ipairs(sats) do
+            if sat.visible and not sat.tles and not sat.fetch_job and not sat.cache_checked then
+                sat.fetch_job = ttymap.http.fetch_cached(url_of(sat), TTL_S, { cache_only = true })
+            end
+        end
+        if asking or ttymap.now() < next_at then return end
+        for _, sat in ipairs(sats) do
+            if sat.visible and not sat.tles and not sat.fetch_job and sat.cache_checked
+                and os.time() >= (sat.retry_at or 0) then
+                sat.fetch_job = ttymap.http.fetch_cached(url_of(sat), TTL_S)
+                asking = true
+                return
+            end
+        end
+    end
+
     local function step(_map)
         for _, sat in ipairs(sats) do
-            -- TLE fetch: kick off once, only for visible sats.
-            -- An invisible entry that the user toggles on later
-            -- starts its fetch the next loop tick.
-            if sat.visible and not sat.tles and not sat.fetch_job
-                and os.time() >= (sat.retry_at or 0) then
-                local url = sat.kind == "group"
-                    and group_url(sat.group)
-                    or single_url(sat.norad_id)
-                -- Disk-cached fetch with a 1h freshness window.
-                -- CelesTrak's gp.php refreshes every ~2h and 403s
-                -- a same-IP repeat fetch within that window — so
-                -- a normal `fetch` would strand us on "awaiting"
-                -- on every restart inside a single CelesTrak
-                -- bucket. `fetch_cached` reads the prior body
-                -- from disk first, falls back to it on HTTP
-                -- error, and only round-trips when stale.
-                sat.fetch_job = ttymap.http.fetch_cached(url, 3600)
-            end
             if sat.fetch_job then
                 local body, err = sat.fetch_job:try_take()
-                if err then
+                local asked = sat.cache_checked
+                if (body or err) and asked then
+                    asking = false
+                    next_at = ttymap.now() + PAUSE_S
+                end
+                if err and not asked then
+                    sat.fetch_job = nil
+                    sat.cache_checked = true
+                elseif err then
                     ttymap.notify(string.format(
                         "satellite: TLE fetch failed for %s (%s)",
                         sat.display or "satellite", err
@@ -258,7 +285,10 @@ function M.make(specs)
                     sat.fetch_job = nil
                     sat.unknown = err == "http 404"
                     sat.backoff = math.min((sat.backoff or 30) * 2, 3600)
+                    -- CelesTrak asks for a pause of 15 minutes after a 500 or 503.
+                    if err:match("^http 50") then sat.backoff = math.max(sat.backoff, 900) end
                     sat.retry_at = os.time() + sat.backoff
+                    if not sat.unknown then next_at = ttymap.now() + sat.backoff end
                 elseif body then
                     sat.backoff = nil
                     if sat.kind == "group" then
@@ -300,6 +330,8 @@ function M.make(specs)
                 end
             end
         end
+
+        ask_next()
 
         -- Auto-recentre on the first usable position after the panel
         -- opens, so the marker is immediately visible without forcing

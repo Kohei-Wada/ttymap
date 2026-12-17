@@ -34,7 +34,8 @@
 //!                                            error falls back to the
 //!                                            stale on-disk copy if any,
 //!                                            and try_take's third value
-//!                                            says so
+//!                                            says so; { cache_only = true }
+//!                                            never asks the network
 //! ttymap.http.url_encode(s) -> string    RFC 3986 query encoding
 //! ttymap.map.camera() -> table          latest {lon, lat, zoom, heading,
 //!                                            pitch, mode}, refreshed per redraw
