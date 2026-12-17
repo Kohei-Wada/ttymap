@@ -19,9 +19,10 @@ ttymap.opt.render.language = "en"
 ttymap.opt.render.sky = "evening"
 -- Wide enough that no line of the satellite window wraps.
 ttymap.opt.runtime.window_width = 46
--- Aircraft from around the airport only, the nearest ten: the list then names the ones in view.
+-- Aircraft from a box about the size of the live picture's view, so that the list names
+-- the ones in it.
 require("ttymap.pack").setup({
-    { "Kohei-Wada/ttymap", opts = { aircraft = { bbox_half_deg = 0.5, max_count = 10 } } },
+    { "Kohei-Wada/ttymap", opts = { aircraft = { bbox_half_deg = 7 } } },
 })
 LUA
 # The info window without the cursor, which is off the map, without the distance from the
@@ -91,13 +92,12 @@ palette Fly; keys Enter; sleep 0.5; keys Down; sleep 0.3; keys Enter; sleep 10
 keys a; sleep 1; keys h; sleep 1
 shot fly moving
 
-# Live aircraft over Los Angeles International, looking east along the approach, its list
-# beside them. A smaller terminal, so that the list reads at the 640 px the page shows it at.
-# The traffic is what OpenSky has at the time: the busiest in the evening there.
-start 120 34 --lat 33.945 --lon -118.40 --zoom 13.5 -c 'ttymap.opt.runtime.window_width = 34'
-palette "Toggle aircraft"; keys Enter
-camera '{"lon":-118.40,"lat":33.945,"zoom":13.5,"mode":"3d","heading":80,"pitch":76,"wait":true}'
-sleep 25
+# Live aircraft over Korea and western Japan on the flat map, at a zoom that draws no roads
+# yet, so that the arrows read as traffic. A smaller terminal, so that they and the list read
+# at the 640 px the page shows it at. The traffic is what OpenSky has at the time: the busiest
+# in the daytime there.
+start 120 34 --lat 36.2 --lon 129.8 --zoom 4.6 -c 'ttymap.opt.runtime.window_width = 34'
+palette "Toggle aircraft"; keys Enter; sleep 25
 shot live
 
 # :: the palette over East Asia, with satellites and earthquakes on.
