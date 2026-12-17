@@ -12,6 +12,7 @@ use ttymap_config::AppDirs;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_shared::event::EventBus;
 use ttymap_tui::compositor::op::{OpsBuffer, new_ops_buffer};
+use ttymap_tui::grid::Grid;
 use ttymap_tui::theme::{DARK, UiTheme};
 
 use crate::host::{LuaHostHandles, LuaHostShared};
@@ -103,19 +104,48 @@ pub(crate) fn run(prelude: &str, body: &str) -> Vm {
     vm
 }
 
+/// The map's cells and the grid a frame draws over them.
+pub(crate) struct Canvas {
+    pub map: Buffer,
+    pub grid: Grid,
+}
+
+impl Canvas {
+    pub fn new(area: Rect) -> Self {
+        Self {
+            map: Buffer::empty(area),
+            grid: Grid::new(area),
+        }
+    }
+
+    /// Lay what was drawn over the map, and start a new grid.
+    pub fn show(&mut self) {
+        self.grid.draw(&mut self.map);
+        self.grid = Grid::new(self.map.area);
+    }
+}
+
+impl std::ops::Deref for Canvas {
+    type Target = Buffer;
+    fn deref(&self) -> &Buffer {
+        &self.map
+    }
+}
+
+impl std::ops::DerefMut for Canvas {
+    fn deref_mut(&mut self) -> &mut Buffer {
+        &mut self.map
+    }
+}
+
 /// A blank `w`×`h` map at zoom 1.
-pub(crate) fn fixture(w: u16, h: u16) -> (Buffer, Rect, MapFrame, UiTheme) {
+pub(crate) fn fixture(w: u16, h: u16) -> (Canvas, Rect, MapFrame, UiTheme) {
     let area = Rect::new(0, 0, w, h);
     let frame = MapFrame {
         zoom: 1.0,
         ..MapFrame::new(Vec::new(), w, h)
     };
-    (
-        Buffer::empty(area),
-        area,
-        frame,
-        UiTheme::from_palette(&DARK),
-    )
+    (Canvas::new(area), area, frame, UiTheme::from_palette(&DARK))
 }
 
 /// Per-user directories under `root`.

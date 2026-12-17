@@ -76,9 +76,9 @@ The ground is split by depth so each piece is drawn once.
   the view went black.
 - The pivot is the ground averaged over about a tile, so a pan glides
   over bumps; the eye climbs to clear a ridge (`Relief.lift`).
-- Building walls that start on the ground reach down to the drawn
-  terrain along each wall, read on the same triangles as the roads
-  (`Grid::at`): a bilinear surface sagged up to 25 m from them.
+- Whatever stands on the ground reads the triangles drawn
+  (`TileGround`): a far tile's coarser mesh too, whose cells `Relief`
+  carries for the `Lens`.
 
 ## Fog, roads and the horizon
 

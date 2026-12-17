@@ -153,15 +153,14 @@ local function fit(item, q)
 end
 
 -- An exact name means Nominatim already found the place: London, Ontario must not pass Greater London.
-local function name_first(found, query)
-    local q = fold(query)
-    if q == "" then return found end
+-- Names in any language: in English, Napoli is named Naples and must not fall behind Town of Napoli (#740).
+local function name_first(found)
     for _, c in ipairs(found) do
-        if c.place == q then return found end
+        if c.fit == 2 then return found end
     end
     local hits, rest = {}, {}
     for _, c in ipairs(found) do
-        table.insert(c.place:find(q, 1, true) and hits or rest, c)
+        table.insert(c.fit > 0 and hits or rest, c)
     end
     for _, c in ipairs(rest) do table.insert(hits, c) end
     return hits
@@ -169,8 +168,8 @@ end
 
 --- Candidates `{ name, lon, lat, type, color }` from a search payload
 --- (`type` and `color` from `place_type`, nil when unknown); with `query`,
---- those whose place name contains it come first unless one is named it
---- exactly, each with how well its names fit `query` (`fit`: 2 one is
+--- those with a name, in any language, containing it come first unless
+--- one is named it exactly, each with how well its names fit `query` (`fit`: 2 one is
 --- it, 1 one contains it, else 0) and Nominatim's `importance`. Also
 --- returns whether any hit has a name, in any language (`namedetails`),
 --- containing `query`.
@@ -194,7 +193,6 @@ function M.parse(payload, query)
                     name = item.display_name,
                     lon = lon,
                     lat = lat,
-                    place = fold(type(item.name) == "string" and item.name or ""),
                     box = box(item.boundingbox),
                     kind = kind(item),
                 })
@@ -203,8 +201,7 @@ function M.parse(payload, query)
             end
         end
     end
-    if query then out = name_first(out, query) end
-    for _, c in ipairs(out) do c.place = nil end
+    if q and q ~= "" then out = name_first(out) end
     return out, fits
 end
 

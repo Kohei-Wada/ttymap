@@ -1402,7 +1402,6 @@ fn add_marks_and_set_reject_bad_marks() {
 
 #[test]
 fn kept_marks_draw_on_the_flat_map_only() {
-    use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ttymap_engine::geo::LonLat;
     use ttymap_engine::map::render::frame::MapFrame;
@@ -1426,11 +1425,12 @@ fn kept_marks_draw_on_the_flat_map_only() {
             view3d,
             ..MapFrame::new(Vec::new(), 20, 10)
         };
-        let mut buf = Buffer::empty(area);
+        let mut buf = crate::test_support::Canvas::new(area);
         let mut sink = Overlays::default();
-        let mut map = crate::MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut map = crate::MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         handles.objects.borrow_mut().draw_flat(&mut map);
         assert!(sink.is_empty(), "kept marks never go in the sink");
+        buf.show();
         buf
     };
     let buf = draw(None);
@@ -1468,7 +1468,7 @@ fn dispatch_frames(ticks: &crate::tick::TickRegistry, n: usize) {
     let (mut buf, area, frame, theme) = crate::test_support::fixture(40, 10);
     for _ in 0..n {
         let mut sink = Overlays::default();
-        let mut api = crate::MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = crate::MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         ticks.dispatch(&mut api);
     }
 }
@@ -1782,7 +1782,6 @@ fn json_and_sgp4_parse_say_why_they_fail() {
 
 #[test]
 fn frame_labels_say_what_each_name_is_and_its_color() {
-    use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ttymap_engine::geo::LonLat;
     use ttymap_engine::map::render::frame::{FrameLabel, MapFrame};
@@ -1810,7 +1809,7 @@ fn frame_labels_say_what_each_name_is_and_its_color() {
         color,
     };
     let area = Rect::new(0, 0, 40, 10);
-    let mut buf = Buffer::empty(area);
+    let mut buf = crate::test_support::Canvas::new(area);
     let mut frame = MapFrame::new(Vec::new(), 40, 10);
     frame.labels = vec![
         label("Tokyo", "city", Indexed(214)),
@@ -1818,7 +1817,7 @@ fn frame_labels_say_what_each_name_is_and_its_color() {
     ];
     let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
     let mut sink = Overlays::default();
-    let mut api = crate::MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+    let mut api = crate::MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
     ticks.dispatch(&mut api);
     let got: Vec<String> = lua.load("got").eval().unwrap();
     assert_eq!(got, ["city 214", "lake #90daee"]);
