@@ -3,7 +3,7 @@ name = "ttymap-app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Terminal-native scriptable globe — Mapbox Vector Tiles rendered as Unicode Braille, with a Lua plugin runtime for live data overlays and camera tours."
+description = "The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua."
 license.workspace = true
 repository.workspace = true
 homepage = "https://github.com/Kohei-Wada/ttymap"
@@ -29,12 +29,12 @@ name = "ttymap"
 path = "src/main.rs"
 
 [dependencies]
-ttymap-engine = { path = "../ttymap-engine", version = "0.10.0" }
-ttymap-shared = { path = "../ttymap-shared", version = "0.10.0" }
-ttymap-config = { path = "../ttymap-config", version = "0.10.0" }
-ttymap-tui = { path = "../ttymap-tui", version = "0.10.0" }
-ttymap-lua = { path = "../ttymap-lua", version = "0.10.0" }
-ttymap-cli = { path = "../ttymap-cli", version = "0.10.0" }
+ttymap-engine = { path = "../ttymap-engine", version = "0.11.0" }
+ttymap-shared = { path = "../ttymap-shared", version = "0.11.0" }
+ttymap-config = { path = "../ttymap-config", version = "0.11.0" }
+ttymap-tui = { path = "../ttymap-tui", version = "0.11.0" }
+ttymap-lua = { path = "../ttymap-lua", version = "0.11.0" }
+ttymap-cli = { path = "../ttymap-cli", version = "0.11.0" }
 crossterm = "0.29"
 ratatui = "0.30"
 unicode-width = "0.2"

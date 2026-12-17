@@ -1,5 +1,5 @@
 {
-  description = "Scriptable globe for the terminal";
+  description = "The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua.";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -39,7 +39,7 @@
           '';
 
           meta = {
-            description = "Scriptable globe for the terminal";
+            description = "The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua.";
             homepage = "https://github.com/Kohei-Wada/ttymap";
             license = with pkgs.lib.licenses; [
               mit
@@ -70,7 +70,7 @@
         default = {
           type = "app";
           program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/ttymap";
-          meta.description = "Scriptable globe for the terminal";
+          meta.description = "The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua.";
         };
       });
     };

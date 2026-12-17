@@ -10,7 +10,7 @@
 pkgname=ttymap
 pkgver=0.10.0
 pkgrel=1
-pkgdesc='Scriptable globe for the terminal — Mapbox Vector Tiles rendered as Unicode Braille'
+pkgdesc='The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua.'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Kohei-Wada/ttymap'
 license=('MIT' 'Apache-2.0')
