@@ -28,15 +28,14 @@ actions; `K` / `J` are the flight's own:
 | `K` / `J` | | Nose up / down: climb / descend |
 | `<` / `>` | turn | Look left / right round the plane |
 | `(` / `)` | pitch up / down | Look up / down, from 80° down at the plane up to 5° above level |
-| `v` | | Look behind the plane again |
+| `v` | | Look behind the plane |
 | `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 40–1400 m/s: 10 m/s a press up to 250 m/s, 50 m/s a press above |
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the chase distances |
 | `f` | | Stop |
 
 A look key moves the camera 5° a tap; two seconds after the last it
-swings back behind the plane. *Flight: look back* in the `:` palette
-turns that swing off and on; off, the look stays where you left it
-until `v`. The wheel steps the camera like the zoom
+swings back behind the plane, unless *Flight: look back* in `:` turned
+that off. The wheel steps the camera like the zoom
 keys, once a swipe; a drag swings it round the plane, or looks around
 from the cockpit.
 
@@ -137,6 +136,6 @@ require("ttymap.pack").setup({
 | `aircraft` | the airliner, the fighter and the drone | Aircraft modules, in *Fly*'s order; a list given replaces this one |
 | `colors` | `{}` | Colors by aircraft id, over the aircraft's own |
 | `dials` | `true` | The [dials](#dials) while flying; false: the line bottom left |
-| `look_back` | `true` | Swing the look back behind the plane two seconds after the last look; false: it stays until `v` (*Flight: look back* turns it in flight) |
+| `look_back` | `true` | The look swings back behind the plane; false: it stays until `v` |
 
 `"glider"` above is an aircraft of your own: [Your own aircraft](flight-api.md).
