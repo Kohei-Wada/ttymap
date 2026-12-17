@@ -40,6 +40,7 @@ use ttymap_engine::map::render::view3d::KeptBlocks;
 use ttymap_engine::theme::ThemeId;
 
 use crate::app::AppEvent;
+use crate::record::Recorder;
 
 /// How long [`EngineHandle::teardown`] waits for a cooperative exit
 /// before killing the child. A clean exit takes milliseconds.
@@ -118,6 +119,8 @@ pub struct EngineHandle {
     /// again to a restarted engine.
     labels_hidden: bool,
     hidden_layers: BTreeSet<String>,
+    /// Where `--record` writes every command sent.
+    recorder: Option<Arc<Recorder>>,
 }
 
 impl EngineHandle {
@@ -131,7 +134,9 @@ impl EngineHandle {
         height: usize,
         theme: ThemeId,
         event_tx: mpsc::Sender<AppEvent>,
+        recorder: Option<Recorder>,
     ) -> Result<Self, EngineHandleError> {
+        let recorder = recorder.map(Arc::new);
         let conn = connect(
             config,
             cache_dir.clone(),
@@ -139,6 +144,7 @@ impl EngineHandle {
             height,
             theme,
             event_tx.clone(),
+            recorder.clone(),
         )?;
         Ok(Self {
             command_tx: Some(conn.command_tx),
@@ -152,6 +158,7 @@ impl EngineHandle {
             event_tx,
             labels_hidden: false,
             hidden_layers: BTreeSet::new(),
+            recorder,
         })
     }
 
@@ -170,6 +177,7 @@ impl EngineHandle {
             event_tx,
             labels_hidden: false,
             hidden_layers: BTreeSet::new(),
+            recorder: None,
         }
     }
 
@@ -206,6 +214,7 @@ impl EngineHandle {
             height,
             theme,
             self.event_tx.clone(),
+            self.recorder.clone(),
         )?;
         self.command_tx = Some(conn.command_tx);
         self.attribution = conn.attribution;
@@ -350,6 +359,7 @@ fn connect(
     height: usize,
     theme: ThemeId,
     event_tx: mpsc::Sender<AppEvent>,
+    recorder: Option<Arc<Recorder>>,
 ) -> Result<Connection, EngineHandleError> {
     let exe = std::env::current_exe().map_err(EngineHandleError::CurrentExe)?;
     let mut child = Command::new(exe)
@@ -380,19 +390,20 @@ fn connect(
     // (the worker only emits Ready / Error / FrameReady — and
     // FrameReady can't fire before render thread starts, which
     // is after Ready).
-    write_message(
-        &mut child_stdin,
-        &EngineCommand::Init {
-            version: PROTOCOL_VERSION,
-            config: config.clone(),
-            cache_dir,
-            width,
-            height,
-            theme,
-        },
-    )
-    .and_then(|()| child_stdin.flush())
-    .map_err(EngineHandleError::Handshake)?;
+    let init = EngineCommand::Init {
+        version: PROTOCOL_VERSION,
+        config: config.clone(),
+        cache_dir,
+        width,
+        height,
+        theme,
+    };
+    if let Some(recorder) = &recorder {
+        recorder.write(&init);
+    }
+    write_message(&mut child_stdin, &init)
+        .and_then(|()| child_stdin.flush())
+        .map_err(EngineHandleError::Handshake)?;
 
     let attribution = loop {
         let ev: EngineEvent = read_message(&mut child_stdout).map_err(|e| match e.kind() {
@@ -411,7 +422,7 @@ fn connect(
     let (command_tx, command_rx) = mpsc::channel::<EngineCommand>();
     let writer = thread::Builder::new()
         .name("ttymap-engine-writer".into())
-        .spawn(move || writer_loop(child_stdin, command_rx))
+        .spawn(move || writer_loop(child_stdin, command_rx, recorder))
         .map_err(|e| EngineHandleError::Spawn(io::Error::other(e.to_string())))?;
 
     let shutting_down = Arc::new(AtomicBool::new(false));
@@ -448,8 +459,15 @@ fn reap_within(child: &mut Child, timeout: Duration) {
     }
 }
 
-fn writer_loop(mut stdin: BufWriter<impl Write>, rx: mpsc::Receiver<EngineCommand>) {
+fn writer_loop(
+    mut stdin: BufWriter<impl Write>,
+    rx: mpsc::Receiver<EngineCommand>,
+    recorder: Option<Arc<Recorder>>,
+) {
     while let Ok(cmd) = rx.recv() {
+        if let Some(recorder) = &recorder {
+            recorder.write(&cmd);
+        }
         if write_message(&mut stdin, &cmd).is_err() {
             return;
         }
@@ -521,7 +539,7 @@ mod tests {
             command_tx: Some(command_tx),
             attribution: None,
             child: Some(child),
-            writer: Some(thread::spawn(move || writer_loop(stdin, command_rx))),
+            writer: Some(thread::spawn(move || writer_loop(stdin, command_rx, None))),
             reader: Some(thread::spawn(move || {
                 reader_loop(stdout, reader_tx, reader_flag)
             })),
@@ -531,6 +549,7 @@ mod tests {
             event_tx,
             labels_hidden: false,
             hidden_layers: BTreeSet::new(),
+            recorder: None,
         }
     }
 
@@ -562,6 +581,40 @@ mod tests {
         commands.try_iter().for_each(drop);
         handle.hide_again();
         assert_eq!(commands.try_iter().count(), 0, "all shown again");
+    }
+
+    #[test]
+    fn every_command_written_is_recorded_in_order() {
+        let path = std::env::temp_dir().join(format!("ttymap-writer-{}", std::process::id()));
+        let recorder = Arc::new(Recorder::create(&path).unwrap());
+        let (tx, rx) = mpsc::channel();
+        let sent = [
+            EngineCommand::SetLabelsVisible(false),
+            EngineCommand::Remove { id: 3 },
+            EngineCommand::Resize {
+                width: 8,
+                height: 12,
+            },
+        ];
+        for cmd in &sent {
+            tx.send(cmd.clone()).unwrap();
+        }
+        drop(tx);
+        let mut wire = Vec::new();
+        writer_loop(BufWriter::new(&mut wire), rx, Some(recorder));
+
+        let recorded = crate::record::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            format!("{:?}", recorded.iter().map(|(_, c)| c).collect::<Vec<_>>()),
+            format!("{:?}", sent.iter().collect::<Vec<_>>())
+        );
+        assert!(recorded.windows(2).all(|w| w[0].0 <= w[1].0));
+        let mut wire = io::Cursor::new(wire);
+        for cmd in &sent {
+            let got: EngineCommand = read_message(&mut wire).unwrap();
+            assert_eq!(format!("{got:?}"), format!("{cmd:?}"));
+        }
     }
 
     #[test]

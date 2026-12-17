@@ -34,7 +34,7 @@ pub use ttymap_tui::AppEvent;
 
 mod control;
 pub mod frame_timer;
-mod screen;
+pub(crate) mod screen;
 pub mod ui;
 
 use std::io;

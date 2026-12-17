@@ -38,7 +38,7 @@ pub(super) fn text(buffer: &Buffer) -> String {
 }
 
 /// The screen as an RGB PNG of `CELL_W` x `CELL_H` pixels a cell.
-pub(super) fn png(buffer: &Buffer) -> Result<Vec<u8>, png::EncodingError> {
+pub(crate) fn png(buffer: &Buffer) -> Result<Vec<u8>, png::EncodingError> {
     let area = buffer.area;
     let (cols, rows) = (usize::from(area.width), usize::from(area.height));
     let (w, h) = (cols * CELL_W, rows * CELL_H);

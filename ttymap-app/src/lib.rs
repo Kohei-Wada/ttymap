@@ -35,3 +35,9 @@ pub mod terminal;
 
 /// File-based logging to XDG state directory.
 pub mod logging;
+
+/// `--record`: the engine commands of a session, with their times.
+pub mod record;
+
+/// `ttymap replay`: a recording's frames as PNGs or a video.
+pub mod replay;
