@@ -70,6 +70,7 @@ function M.aircraft(base)
         if c.t >= M.DURATION then c.ended = "landed" end
     end
     a.pose = function(c) return M.at(c.t) end
+    a.note = nil
     a.hud = function(c)
         local p = M.at(c.t)
         return string.format("Haneda 34L  alt %4.0f m  hdg %03.0f", p.alt, p.heading)
