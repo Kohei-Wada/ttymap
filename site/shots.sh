@@ -79,6 +79,21 @@ camera '{"lon":139.765,"lat":35.625,"zoom":14,"mode":"3d","heading":330,"pitch":
 keys f; sleep 12
 keys a; sleep 2
 shot view moving
+# The close-up: 40 by 18 cells of it, the wingtip, two names and the dials, magnified four
+# times with the cell grid drawn over it.
+python3 - "$out/view.png" "$out/closeup.png" <<'PY'
+import sys
+from PIL import Image, ImageDraw
+x, y, cols, rows, k = 1592, 768, 40, 18, 4
+im = Image.open(sys.argv[1]).convert("RGB").crop((x, y, x + cols * 8, y + rows * 16))
+im = im.resize((im.width * k, im.height * k), Image.NEAREST)
+d = ImageDraw.Draw(im)
+for c in range(1, cols):
+    d.line([(c * 8 * k, 0), (c * 8 * k, im.height)], fill=(70, 82, 120))
+for r in range(1, rows):
+    d.line([(0, r * 16 * k), (im.width, r * 16 * k)], fill=(70, 82, 120))
+im.save(sys.argv[2], optimize=True)
+PY
 runtime=$work/runtime
 
 # 3: Mt. Fuji from Fujikawaguchiko.
@@ -103,13 +118,9 @@ start 120 34 --lat 36.2 --lon 129.8 --zoom 4.6 -c 'ttymap.opt.runtime.window_wid
 palette "Toggle aircraft"; keys Enter; sleep 25
 shot live
 
-# :: the palette over East Asia, with satellites and earthquakes on. The satellites come one
-# at a time.
-start 192 54 --lat 33 --lon 136 --zoom 3.9
-palette "Toggle satellite"; keys Enter; sleep 1
-palette "Toggle quakes"; keys Enter; sleep 30
-camera '{"lon":136,"lat":33,"zoom":3.9,"heading":335,"wait":true}'
-sleep 3
+# :: the palette over Kyoto, with the Wikipedia articles around it on: one query, no satellites.
+start 120 34 --lat 35.0116 --lon 135.768 --zoom 14 -c 'ttymap.opt.runtime.window_width = 34'
+palette "Toggle wiki"; keys Enter; sleep 12
 palette toggle; sleep 1
 shot palette
 
