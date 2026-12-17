@@ -104,6 +104,37 @@ fn the_scale_bar_has_the_last_row_flat_and_in_3d() {
 }
 
 #[test]
+fn marks_drawn_after_the_chrome_stay_under_it() {
+    let shot = draw_after(
+        80,
+        24,
+        None,
+        None,
+        r#"
+        require "plugin.info"
+        ttymap.on_tick(function(frame)
+            for row = 0, 23 do
+                for col = 0, 79 do
+                    local lon, lat = frame:unproject(col, row)
+                    frame:point(lon, lat, "·")
+                end
+            end
+        end)
+        "#,
+    );
+    assert!(
+        shot.rows[0].ends_with(" center: 52.500, 13.400 "),
+        "{}",
+        shot.rows[0]
+    );
+    assert!(
+        last(&shot, 0).trim_end().ends_with("┤ 200m"),
+        "{}",
+        last(&shot, 0)
+    );
+}
+
+#[test]
 fn the_scale_bar_yields_to_the_attribution() {
     let long = "x".repeat(60);
     let shot = draw(80, 24, None, Some(&long));
