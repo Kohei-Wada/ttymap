@@ -87,10 +87,14 @@ pub fn extract_label(props: &HashMap<Arc<str>, PropertyValue>, language: &str) -
         .map(|s| s.to_string())
 }
 
-/// Whether `language`, a code like `en` or `zh-Hant`, is written in
-/// Latin letters: all but those written otherwise.
+/// Whether `language`, a code like `en`, `zh-Hant` or `ja-Latn`, is
+/// written in Latin letters: all but those written otherwise.
 fn latin_language(language: &str) -> bool {
-    let base = language.split(['-', '_']).next().unwrap_or_default();
+    let mut parts = language.split(['-', '_']);
+    let base = parts.next().unwrap_or_default();
+    if parts.any(|p| p.eq_ignore_ascii_case("latn")) {
+        return true;
+    }
     !matches!(
         base,
         "am" | "ar"
@@ -213,6 +217,10 @@ mod tests {
             ("name:latin", "Zurich"),
         ]);
         assert_eq!(extract_label(&accented, "en").as_deref(), Some("Zürich"));
+        assert_eq!(
+            extract_label(&ido, "ja-Latn").as_deref(),
+            Some("Kiyomasa no Ido")
+        );
         let colon_first = props(&[("name:de", "Tokio"), ("name_de", "Tokyo")]);
         assert_eq!(extract_label(&colon_first, "de").as_deref(), Some("Tokio"));
     }
