@@ -64,6 +64,7 @@ use ttymap_tui::theme::{ThemeId, UiTheme};
 
 use crate::engine_handle::EngineHandle;
 use frame_timer::PaintPacer;
+use ttymap_engine::map::render::pipeline::DrawMode;
 
 pub struct App {
     /// The sole camera. `dispatch` mutates it synchronously and
@@ -116,6 +117,8 @@ pub struct App {
     stepped_at: Option<Instant>,
     /// The time the last `Draw` was sent for, unix seconds.
     drawn_for: f64,
+    /// The id of the `Draw` the latest map frame answers.
+    frame_draw: u64,
     /// Control requests answered later: `wait` and `screen`.
     control: control::Pending,
 }
@@ -198,6 +201,7 @@ impl App {
             paint_pacer: PaintPacer::new(MIN_PAINT_INTERVAL, MAX_FRAME_WAIT),
             stepped_at: None,
             drawn_for: 0.0,
+            frame_draw: 0,
             control: control::Pending::default(),
         }
     }
@@ -409,6 +413,7 @@ impl App {
     /// update the App-visible cache used by `render_into`.
     fn accept_frame(&mut self, frame: MapFrame, draw: u64) {
         self.paint_pacer.frame_arrived(draw);
+        self.frame_draw = draw;
         self.control.frame_arrived(frame.render_ms);
         let frame = Arc::new(frame);
         self.lua.set_current_frame(frame.clone());
@@ -621,6 +626,11 @@ impl App {
     }
 
     fn request_map_redraw(&mut self) {
+        self.send_draw(DrawMode::Hurry);
+    }
+
+    /// Send the camera's view to the engine; the id of the `Draw`.
+    fn send_draw(&mut self, mode: DrawMode) -> u64 {
         // Refresh the Lua-side view mirror in the same beat as
         // queueing the next render task — Lua plugins read
         // `ttymap.map.camera()` from this mirror and expect it to
@@ -635,7 +645,8 @@ impl App {
         let id = self.paint_pacer.frame_requested(Instant::now());
         self.drawn_for = unix_now();
         self.map
-            .request_redraw(id, self.drawn_for, viewport, overlays, objects);
+            .request_redraw(id, self.drawn_for, mode, viewport, overlays, objects);
+        id
     }
 
     /// Whether a 3D view's sky, drawn to the minute, is a minute behind
@@ -672,7 +683,7 @@ impl App {
         };
         let completed = terminal.draw(|f| ui::draw(f, inputs))?;
         self.control
-            .answer_screens(completed.buffer, self.map_frame.as_deref());
+            .answer_screens(completed.buffer, self.map_frame.as_deref(), self.frame_draw);
         Ok(())
     }
 }

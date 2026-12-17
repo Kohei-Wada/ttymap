@@ -26,13 +26,14 @@ use crate::map::Viewport;
 use crate::map::render::frame::MapFrame;
 use crate::map::render::objects::ObjectOp;
 use crate::map::render::overlay::Overlays;
+use crate::map::render::pipeline::DrawMode;
 use crate::map::render::places::SentPlaces;
 use crate::map::render::view3d::SentBlocks;
 use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -82,10 +83,12 @@ pub enum EngineCommand {
     /// changed in the objects the engine keeps between draws. `id`
     /// comes back with the frame drawn for it. `time` is the unix
     /// seconds it is drawn for: the sky's, and how long labels stay
-    /// hidden; the engine reads no clock for what it draws.
+    /// hidden; the engine reads no clock for what it draws. `mode`
+    /// says whether it waits for the tiles.
     Draw {
         id: u64,
         time: f64,
+        mode: DrawMode,
         viewport: Viewport,
         overlays: Overlays,
         objects: Vec<ObjectOp>,
@@ -387,11 +390,12 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
             EngineCommand::Draw {
                 id,
                 time,
+                mode,
                 viewport,
                 overlays,
                 objects,
             } => {
-                map.request_draw(id, time, viewport, overlays, objects);
+                map.request_draw(id, time, mode, viewport, overlays, objects);
             }
             EngineCommand::Shutdown => break,
         }
@@ -638,6 +642,7 @@ mod tests {
         let cmd = EngineCommand::Draw {
             id: 9,
             time: 1_800_000_000.5,
+            mode: DrawMode::Wait { max_ms: 30_000 },
             viewport,
             overlays,
             objects: objects.clone(),
@@ -646,12 +651,14 @@ mod tests {
             EngineCommand::Draw {
                 id,
                 time,
+                mode,
                 viewport,
                 overlays,
                 objects: got,
             } => {
                 assert_eq!(id, 9);
                 assert_eq!(time, 1_800_000_000.5);
+                assert_eq!(mode, DrawMode::Wait { max_ms: 30_000 });
                 assert_eq!(got, objects);
                 assert_eq!(viewport.zoom, 6.5);
                 assert_eq!(viewport.center.lon, 13.4);
