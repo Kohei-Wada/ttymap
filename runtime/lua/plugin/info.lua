@@ -155,9 +155,9 @@ ttymap.on_tick(function(frame)
     frame:text_anchored("top-right", 6,
         string.format(" solar: %s ", solar_time(lon)), "body")
 
-    if opts.place then
-        frame:text_anchored("top-right", 7,
-            " place: " .. (frame:place(lon, lat) or "unknown") .. " ", "body")
+    local place = opts.place and frame:place(lon, lat)
+    if place then
+        frame:text_anchored("top-right", 7, " place: " .. place .. " ", "body")
     end
 
     -- "from here" — distance from the user's IP-located home to the
