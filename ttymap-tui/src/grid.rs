@@ -11,14 +11,29 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use unicode_segmentation::UnicodeSegmentation;
 
+const UNDRAWN_SYMBOL: &str = "\u{FFFF}";
+
 /// A cell no drawing has touched, in [`Grid::paint`]'s buffer; its
 /// colours tell which ones a drawing set.
 const UNDRAWN: Cell = {
-    let mut cell = Cell::new("\u{FFFF}");
+    let mut cell = Cell::new(UNDRAWN_SYMBOL);
     cell.fg = Color::Rgb(1, 2, 3);
     cell.bg = Color::Rgb(3, 2, 1);
     cell
 };
+
+/// `*cell == UNDRAWN`, field by field: comparing whole cells is most of a
+/// frame's cost of painting into a [`Grid`].
+#[allow(deprecated)]
+fn undrawn(cell: &Cell) -> bool {
+    cell.bg == UNDRAWN.bg
+        && cell.fg == UNDRAWN.fg
+        && cell.underline_color == UNDRAWN.underline_color
+        && cell.modifier == UNDRAWN.modifier
+        && cell.diff_option == UNDRAWN.diff_option
+        && cell.skip == UNDRAWN.skip
+        && cell.symbol() == UNDRAWN_SYMBOL
+}
 
 /// What was drawn in one cell.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -255,52 +270,54 @@ impl Grid {
         }
         draw(scratch);
         let a = self.area;
-        for y in a.top()..a.bottom() {
-            let mut after_drawn = true;
-            for x in a.left()..a.right() {
-                let cell = &mut scratch[(x, y)];
-                if *cell == UNDRAWN {
-                    after_drawn = false;
-                    continue;
-                }
-                let over = if cell.symbol() == UNDRAWN.symbol() {
-                    // Only restyled: what it did not set shows through.
-                    let mut style = Style::new().add_modifier(cell.modifier);
-                    style.fg = (cell.fg != UNDRAWN.fg).then_some(cell.fg);
-                    style.bg = (cell.bg != UNDRAWN.bg).then_some(cell.bg);
-                    Over {
-                        style,
-                        ..Over::default()
-                    }
-                } else {
-                    Over {
-                        symbol: Some(cell.symbol().into()),
-                        style: Style::new()
-                            .fg(cell.fg)
-                            .bg(cell.bg)
-                            .add_modifier(cell.modifier)
-                            .remove_modifier(Modifier::all() - cell.modifier),
-                        cut_wide: false,
-                    }
-                };
-                *cell = UNDRAWN;
-                if over.symbol.is_none() {
-                    self.put(x, y, over);
-                    continue;
-                }
-                if !after_drawn {
-                    self.put(
-                        x - 1,
-                        y,
-                        Over {
-                            cut_wide: true,
-                            ..Over::default()
-                        },
-                    );
-                }
+        let width = usize::from(a.width);
+        let mut after_drawn = true;
+        for (i, cell) in scratch.content.iter_mut().enumerate() {
+            let (x, y) = (a.x + (i % width) as u16, a.y + (i / width) as u16);
+            if x == a.x {
                 after_drawn = true;
-                self.put(x, y, over);
             }
+            if undrawn(cell) {
+                after_drawn = false;
+                continue;
+            }
+            let over = if cell.symbol() == UNDRAWN_SYMBOL {
+                // Only restyled: what it did not set shows through.
+                let mut style = Style::new().add_modifier(cell.modifier);
+                style.fg = (cell.fg != UNDRAWN.fg).then_some(cell.fg);
+                style.bg = (cell.bg != UNDRAWN.bg).then_some(cell.bg);
+                Over {
+                    style,
+                    ..Over::default()
+                }
+            } else {
+                Over {
+                    symbol: Some(cell.symbol().into()),
+                    style: Style::new()
+                        .fg(cell.fg)
+                        .bg(cell.bg)
+                        .add_modifier(cell.modifier)
+                        .remove_modifier(Modifier::all() - cell.modifier),
+                    cut_wide: false,
+                }
+            };
+            *cell = UNDRAWN;
+            if over.symbol.is_none() {
+                self.put(x, y, over);
+                continue;
+            }
+            if !after_drawn {
+                self.put(
+                    x - 1,
+                    y,
+                    Over {
+                        cut_wide: true,
+                        ..Over::default()
+                    },
+                );
+            }
+            after_drawn = true;
+            self.put(x, y, over);
         }
     }
 
