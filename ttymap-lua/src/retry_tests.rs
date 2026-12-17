@@ -75,11 +75,15 @@ fn satellite_failures_back_off_from_a_minute_doubling_to_an_hour() {
                 ticks[#ticks + 1] = fn
                 return { remove = function() end }
             end,
+            now = function() return now end,
             notify = function() end,
             window = { open = function() return { close = function() end } end },
             map = { fly = function() end },
             http = {
-                fetch_cached = function()
+                fetch_cached = function(_, _, opts)
+                    if opts and opts.cache_only then
+                        return { try_take = function() return nil, "not cached" end }
+                    end
                     fetches = fetches + 1
                     return { try_take = function() return nil, "HTTP 403" end }
                 end,
@@ -116,11 +120,15 @@ fn a_satellite_celestrak_does_not_know_reads_no_data_and_backs_off() {
                 ticks[#ticks + 1] = fn
                 return { remove = function() end }
             end,
+            now = function() return now end,
             notify = function() end,
             window = { open = function(spec) items = spec.items return { close = function() end } end },
             map = { fly = function() end },
             http = {
-                fetch_cached = function()
+                fetch_cached = function(_, _, opts)
+                    if opts and opts.cache_only then
+                        return { try_take = function() return nil, "not cached" end }
+                    end
                     fetches = fetches + 1
                     return { try_take = function() return nil, "http 404" end }
                 end,
@@ -143,4 +151,128 @@ fn a_satellite_celestrak_does_not_know_reads_no_data_and_backs_off() {
     let row: String = lua.globals().get("row").unwrap();
     assert!(row.ends_with("(no data)"), "{row}");
     assert_eq!(lua.globals().get::<i64>("fetches").unwrap(), 8);
+}
+
+/// Three satellites open for `seconds`, a frame every `dt` seconds,
+/// all in the disk cache if `cached`, each request answered by the Lua
+/// function `answer(age)` (`nil` while in flight). Globals: `asked`
+/// (times), `most` (most requests in flight at once) and `rows()`.
+fn satellites(cached: bool, answer: &str, seconds: f64, dt: f64) -> mlua::Lua {
+    crate::runtimepath::ensure_runtime_path_for_tests();
+    let lua = crate::new_lua();
+    prepend_package_path(&lua, &fetched_plugins());
+    lua.load(format!(
+        r#"
+        now, asked, flying, most, ticks, cached = 100, {{}}, 0, 0, {{}}, {cached}
+        answer = {answer}
+        os.time = function() return math.floor(now) end
+        ttymap = {{
+            now = function() return now end,
+            on_tick = function(fn)
+                ticks[#ticks + 1] = fn
+                return {{ remove = function() end }}
+            end,
+            notify = function() end,
+            window = {{ open = function(spec) items = spec.items return {{ close = function() end }} end }},
+            map = {{ fly = function() end }},
+            sgp4 = {{
+                parse_tle = function() return {{}} end,
+                propagate = function() return {{ lon = 1, lat = 2, alt = 400000 }} end,
+            }},
+            http = {{
+                fetch_cached = function(_, _, opts)
+                    if opts and opts.cache_only then
+                        return {{ try_take = function()
+                            if cached then return 'tle' end
+                            return nil, "not cached"
+                        end }}
+                    end
+                    local at = now
+                    asked[#asked + 1] = at
+                    flying = flying + 1
+                    most = math.max(most, flying)
+                    return {{ try_take = function()
+                        local body, err = answer(now - at)
+                        if body or err then flying = flying - 1 end
+                        return body, err
+                    end }}
+                end,
+            }},
+        }}
+        frame = {{
+            point = function() end,
+            label = function() end,
+            camera = function() return {{ zoom = 3 }} end,
+        }}
+        require("plugin.satellite.satellites").make({{
+            {{ display = "A", norad_id = 1 }},
+            {{ display = "B", norad_id = 2 }},
+            {{ display = "C", norad_id = 3 }},
+        }}).open()
+        local stop = now + {seconds}
+        while now < stop do
+            for _, fn in ipairs(ticks) do fn(frame) end
+            now = now + {dt}
+        end
+        function rows()
+            local out = {{}}
+            for _, item in ipairs(items()) do out[#out + 1] = item[1] end
+            return table.concat(out, "\n")
+        end
+        "#
+    ))
+    .exec()
+    .expect("run satellite");
+    lua
+}
+
+fn rows(lua: &mlua::Lua) -> String {
+    lua.load("rows()").eval().unwrap()
+}
+
+#[test]
+fn satellites_are_asked_one_at_a_time_with_a_pause() {
+    let lua = satellites(
+        false,
+        "function(age) if age >= 0.5 then return 'tle' end end",
+        10.0,
+        0.0625,
+    );
+    assert_eq!(lua.globals().get::<i64>("most").unwrap(), 1);
+    let asked: Vec<f64> = lua.globals().get("asked").unwrap();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    for pair in asked.windows(2) {
+        assert!(pair[1] - pair[0] >= 1.5, "{asked:?}");
+    }
+    assert!(!rows(&lua).contains('('), "{}", rows(&lua));
+}
+
+#[test]
+fn satellites_in_the_cache_are_shown_at_once() {
+    let lua = satellites(true, "function() return 'tle' end", 0.125, 0.0625);
+    assert_eq!(
+        lua.globals().get::<Vec<f64>>("asked").unwrap(),
+        Vec::<f64>::new()
+    );
+    assert!(!rows(&lua).contains('('), "{}", rows(&lua));
+}
+
+#[test]
+fn a_server_error_stops_every_request_for_a_quarter_hour() {
+    let lua = satellites(false, "function() return nil, 'http 500' end", 899.0, 1.0);
+    assert_eq!(lua.globals().get::<Vec<f64>>("asked").unwrap(), vec![101.0]);
+    let rows = rows(&lua);
+    assert!(
+        rows.lines().next().unwrap().ends_with("(failed, retrying)"),
+        "{rows}"
+    );
+    assert!(
+        rows.lines().nth(1).unwrap().ends_with("(awaiting…)"),
+        "{rows}"
+    );
+    let lua = satellites(false, "function() return nil, 'http 500' end", 903.0, 1.0);
+    assert_eq!(
+        lua.globals().get::<Vec<f64>>("asked").unwrap(),
+        vec![101.0, 1002.0]
+    );
 }

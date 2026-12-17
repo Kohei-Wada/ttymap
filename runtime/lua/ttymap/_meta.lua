@@ -329,8 +329,9 @@ ttymap.http = {}
 function ttymap.http.fetch(url, opts) end
 ---@param url string
 ---@param ttl_secs number
+---@param opts? { cache_only?: boolean }
 ---@return ttymap.Job
-function ttymap.http.fetch_cached(url, ttl_secs) end
+function ttymap.http.fetch_cached(url, ttl_secs, opts) end
 ---@param s string
 ---@return string
 function ttymap.http.url_encode(s) end
