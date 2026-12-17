@@ -18,7 +18,7 @@ Cargo rejects anything else.
 | `ttymap-tui` | compositor, palette, ratatui theme adapter, input (keymap, mouse, input thread), `AppEvent`, overlay sink | engine, shared, config |
 | `ttymap-lua` | the Lua VM and the `ttymap` global; see [Lua subsystem](lua-architecture.md) | engine, shared, config, tui |
 | `ttymap-cli` | `snap`, `ctl` and the `engine-worker` subcommand | engine, shared, config, lua |
-| `ttymap-app` | `App` (state hub and event loop), `main.rs`, `EngineHandle`, control socket, logging. Builds the `ttymap` binary. | all |
+| `ttymap-app` | `App` (state hub and event loop), `main.rs`, `EngineHandle`, control socket, logging, `--record` and `replay` (it draws PNGs as `ctl screen` does). Builds the `ttymap` binary. | all |
 
 `runtime/` (bundled `init.lua`, libs and plugins) and `plugins/` (the
 plugins `ttymap.pack` fetches) sit at the workspace root, not in a crate.
@@ -66,8 +66,11 @@ protocol version; an engine of another version answers with an error
 and exits. The start location stays in the parent. The parent end is
 `ttymap-app/src/engine_handle.rs`. `engine-worker` is dispatched before
 the Lua runtime path is resolved, so a missing runtime never stops the
-worker. `snap` is the exception: it drives the engine in its own process
-(`tile::build` + `RenderPipeline`, no render thread).
+worker.
+
+`snap` and `replay` drive the engine in their own process
+(`tile::build` + `RenderPipeline`, no render thread). `--record` writes
+each command as the parent's writer thread sends it.
 
 ## Message flow
 
@@ -112,7 +115,7 @@ Rendering is decoupled from fetching. The render thread builds a
 `MapFrame` from the current `Viewport`; the main thread shows it. A
 `Draw` hurries (draws with the tiles at hand, again as more arrive, a
 later `Draw` replacing one not drawn yet) or waits for every tile and
-then draws whole, for `ctl screen` and `snap`. A
+then draws whole, for `ctl screen`, `snap` and `replay`. A
 frame carries the view it was drawn at, so overlays line up with a stale
 frame too.
 

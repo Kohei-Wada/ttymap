@@ -57,6 +57,8 @@ Keys of the [bundled plugins](plugins.md), rebound by their id the same way:
 
 `ttymap snap` writes one frame as ANSI text, flat or 3D, without a
 terminal: [Scripting](scripting.md#headless-snapshot).
+`ttymap --record` and `ttymap replay` make a film of a session:
+[Record and replay](scripting.md#record-and-replay).
 
 ## Outside services
 

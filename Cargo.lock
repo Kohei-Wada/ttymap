@@ -2667,6 +2667,7 @@ dependencies = [
  "log",
  "png",
  "ratatui",
+ "serde",
  "serde_json",
  "ttymap-cli",
  "ttymap-config",
