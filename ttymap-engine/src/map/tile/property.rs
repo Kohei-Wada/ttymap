@@ -58,26 +58,89 @@ pub fn extract_kind(layer: &str, props: &HashMap<Arc<str>, PropertyValue>) -> St
 }
 
 /// Pick a display label from a feature's properties using the requested
-/// language (falling back to `name_en`, then `name`, then the house
-/// number). OpenMapTiles spells most languages `name:ja` but keeps
-/// `name_en` / `name_de` from its older schema, so both are tried.
+/// language. OpenMapTiles spells most languages `name:ja` but keeps
+/// `name_en` / `name_de` from its older schema, so both are tried. It
+/// fills those two with `name` where it has nothing better, so for a
+/// language written in Latin letters they count only when they are, and
+/// `name:latin` and `name_int` come before `name`. Last, the house number.
 pub fn extract_label(props: &HashMap<Arc<str>, PropertyValue>, language: &str) -> Option<String> {
-    let lang_key = format!("name_{}", language);
-    let lang_key_colon = format!("name:{}", language);
-    for key in &[
-        lang_key.as_str(),
-        lang_key_colon.as_str(),
-        "name_en",
-        "name",
-        "housenumber",
-    ] {
-        if let Some(PropertyValue::String(s)) = props.get(*key)
-            && !s.is_empty()
-        {
-            return Some(s.to_string());
-        }
-    }
-    None
+    let get = |key: &str| match props.get(key) {
+        Some(PropertyValue::String(s)) if !s.is_empty() => Some(s),
+        _ => None,
+    };
+    let lang_key = format!("name_{language}");
+    let lang_key_colon = format!("name:{language}");
+    let found = if latin_language(language) {
+        get(&lang_key_colon)
+            .or_else(|| get(&lang_key).filter(|s| is_latin(s)))
+            .or_else(|| get("name_en").filter(|s| is_latin(s)))
+            .or_else(|| get("name:latin"))
+            .or_else(|| get("name_int"))
+    } else {
+        get(&lang_key)
+            .or_else(|| get(&lang_key_colon))
+            .or_else(|| get("name_en"))
+    };
+    found
+        .or_else(|| get("name"))
+        .or_else(|| get("housenumber"))
+        .map(|s| s.to_string())
+}
+
+/// Whether `language`, a code like `en` or `zh-Hant`, is written in
+/// Latin letters: all but those written otherwise.
+fn latin_language(language: &str) -> bool {
+    let base = language.split(['-', '_']).next().unwrap_or_default();
+    !matches!(
+        base,
+        "am" | "ar"
+            | "be"
+            | "bg"
+            | "bn"
+            | "bo"
+            | "dv"
+            | "el"
+            | "fa"
+            | "gu"
+            | "he"
+            | "hi"
+            | "hy"
+            | "ja"
+            | "ka"
+            | "kk"
+            | "km"
+            | "kn"
+            | "ko"
+            | "ky"
+            | "lo"
+            | "mk"
+            | "ml"
+            | "mn"
+            | "mr"
+            | "my"
+            | "ne"
+            | "pa"
+            | "ps"
+            | "ru"
+            | "si"
+            | "sr"
+            | "ta"
+            | "te"
+            | "tg"
+            | "th"
+            | "ug"
+            | "uk"
+            | "ur"
+            | "yi"
+            | "zh"
+    )
+}
+
+/// Whether every letter in `s` is a Latin one.
+fn is_latin(s: &str) -> bool {
+    s.chars().filter(|c| c.is_alphabetic()).all(|c| {
+        matches!(c as u32, 0x41..=0x5A | 0x61..=0x7A | 0xAA | 0xBA | 0xC0..=0x24F | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xAB30..=0xAB6F | 0xFF21..=0xFF3A | 0xFF41..=0xFF5A)
+    })
 }
 
 /// Sort key used to order labels (smaller = drawn first, so higher
@@ -117,6 +180,62 @@ mod tests {
         ]);
         assert_eq!(extract_label(&omt, "ja").as_deref(), Some("東京駅"));
         assert_eq!(extract_label(&omt, "de").as_deref(), Some("Tokyo"));
+    }
+
+    #[test]
+    fn a_latin_language_skips_a_name_en_that_is_not_latin() {
+        let ido = props(&[
+            ("name", "清正井"),
+            ("name_en", "清正井"),
+            ("name:latin", "Kiyomasa no Ido"),
+            ("name_int", "Kiyomasa no Ido"),
+        ]);
+        assert_eq!(
+            extract_label(&ido, "en").as_deref(),
+            Some("Kiyomasa no Ido")
+        );
+        assert_eq!(
+            extract_label(&ido, "fr").as_deref(),
+            Some("Kiyomasa no Ido")
+        );
+        assert_eq!(extract_label(&ido, "ja").as_deref(), Some("清正井"));
+        let int_only = props(&[
+            ("name", "清正井"),
+            ("name_en", "清正井"),
+            ("name_int", "Kiyomasa"),
+        ]);
+        assert_eq!(extract_label(&int_only, "en").as_deref(), Some("Kiyomasa"));
+        let none = props(&[("name", "清正井"), ("name_en", "清正井")]);
+        assert_eq!(extract_label(&none, "en").as_deref(), Some("清正井"));
+        let accented = props(&[
+            ("name", "Zürich"),
+            ("name_en", "Zürich"),
+            ("name:latin", "Zurich"),
+        ]);
+        assert_eq!(extract_label(&accented, "en").as_deref(), Some("Zürich"));
+        let colon_first = props(&[("name:de", "Tokio"), ("name_de", "Tokyo")]);
+        assert_eq!(extract_label(&colon_first, "de").as_deref(), Some("Tokio"));
+    }
+
+    #[test]
+    fn a_tiles_japanese_names_go_by_their_latin_form_in_english() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let tile = crate::map::tile::decode::decode(&bytes);
+        let named = |name: &str| {
+            tile.layers["water_name"]
+                .tree
+                .iter()
+                .find(|f| matches!(f.properties.get("name"), Some(PropertyValue::String(s)) if &**s == name))
+                .map(|f| f.properties.clone())
+                .expect(name)
+        };
+        let pond = named("東池");
+        assert_eq!(extract_label(&pond, "en").as_deref(), Some("Higashi-ike"));
+        assert_eq!(extract_label(&pond, "ja").as_deref(), Some("東池"));
     }
 
     #[test]
