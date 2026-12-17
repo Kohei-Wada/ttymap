@@ -242,6 +242,10 @@ function Frame:roof(lon, lat) end
 ---@return number? top
 ---@return number? facing
 function Frame:wall(lon, lat, alt, heading, distance, opts) end
+---@param lon? number
+---@param lat? number
+---@return string?
+function Frame:place(lon, lat) end
 ---@return ttymap.Eye?
 function Frame:eye() end
 ---@return ttymap.Label[]
@@ -325,8 +329,9 @@ ttymap.http = {}
 function ttymap.http.fetch(url, opts) end
 ---@param url string
 ---@param ttl_secs number
+---@param opts? { cache_only?: boolean }
 ---@return ttymap.Job
-function ttymap.http.fetch_cached(url, ttl_secs) end
+function ttymap.http.fetch_cached(url, ttl_secs, opts) end
 ---@param s string
 ---@return string
 function ttymap.http.url_encode(s) end

@@ -11,6 +11,7 @@ pub mod overlay;
 pub mod panic_silence;
 mod picture;
 pub mod pipeline;
+pub mod places;
 mod polygon;
 mod project;
 pub mod renderer;

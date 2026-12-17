@@ -27,6 +27,7 @@ use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::{FrameLabel, MapFrame};
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
+use ttymap_engine::map::render::places::{Recent, SharedPlaces, place_at};
 use ttymap_engine::map::render::view3d::{Eye, Lens, Wall};
 use ttymap_engine::theme::Color as PaletteColor;
 use ttymap_tui::compositor::window::cover;
@@ -94,6 +95,8 @@ pub struct MapApi<'a> {
     frame_credits: Option<String>,
     /// The names the engine wrote into the frame.
     frame_labels: &'a [FrameLabel],
+    /// The names of places in the tiles about the frame's center.
+    frame_places: &'a [SharedPlaces],
     /// Latest mouse cursor in absolute terminal cells. Surfaced
     /// here (in addition to `Context.cursor`) so per-frame Lua
     /// `on_tick` callbacks can reach it without the plugin stashing
@@ -157,6 +160,7 @@ impl<'a> MapApi<'a> {
             frame_view3d: frame.view3d,
             frame_credits: frame.credits.clone(),
             frame_labels: &frame.labels,
+            frame_places: &frame.places,
             cursor,
             show_ui,
             overlay_sink,
@@ -187,6 +191,7 @@ impl<'a> MapApi<'a> {
             frame_view3d: None,
             frame_credits: None,
             frame_labels: &[],
+            frame_places: &[],
             cursor: None,
             show_ui,
             overlay_sink,
@@ -575,6 +580,12 @@ impl<'a> MapApi<'a> {
     /// at `ll`; `None` on the flat map and where the frame has none.
     pub fn elevation(&self, ll: LonLat) -> Option<f32> {
         self.lens.as_ref()?.elevation(ll)
+    }
+
+    /// The name of the place at `ll` from the frame's tiles; see
+    /// [`place_at`].
+    pub fn place(&self, ll: LonLat, recent: &mut Recent, now: f64) -> Option<String> {
+        place_at(self.frame_places, ll, recent, now)
     }
 
     /// The roof of the building the 3D frame drew over `ll`, in metres

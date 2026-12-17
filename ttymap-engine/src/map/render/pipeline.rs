@@ -9,6 +9,7 @@ use rstar::AABB;
 
 use super::frame::MapFrame;
 use super::objects::{ObjectOp, Objects};
+use super::places::{Places, SharedPlaces};
 use super::renderer::{LayerData, Renderer, TileData};
 use super::view::{VisibleTile, misses, visible_tiles};
 use super::view3d::View3dRenderer;
@@ -22,6 +23,9 @@ use crate::map::tile::{Feature, TileCache, TileKey, maritime};
 /// z14 tiles whose tallest buildings are kept: the 3×3 around each of
 /// the at most 40 near and 24 mid tiles.
 const TALLS: usize = 256;
+/// Tiles whose names are kept: each frame names the 3×3 around the
+/// center at every second zoom down from its own.
+const PLACES: usize = 256;
 
 pub struct RenderPipeline {
     tile_cache: TileCache,
@@ -36,6 +40,9 @@ pub struct RenderPipeline {
     talls: lru::LruCache<TileKey, Arc<[f32]>>,
     /// What the last frame needed and did not have.
     gaps: Gaps,
+    /// The names of recent tiles, and the tile generation they are from.
+    places: lru::LruCache<TileKey, Arc<Places>>,
+    places_from: u64,
 }
 
 /// The tiles a frame was drawn without because they had not loaded.
@@ -92,6 +99,8 @@ impl RenderPipeline {
             scenes_from: None,
             talls: lru::LruCache::new(std::num::NonZeroUsize::new(TALLS).expect("nonzero")),
             gaps: Gaps::default(),
+            places: lru::LruCache::new(std::num::NonZeroUsize::new(PLACES).expect("nonzero")),
+            places_from: 0,
         }
     }
 
@@ -128,6 +137,7 @@ impl RenderPipeline {
     ) -> Option<MapFrame> {
         let started = std::time::Instant::now();
         let mut frame = self.draw(vp, overlays)?;
+        frame.places = self.places_around(vp);
         frame.render_ms = started.elapsed().as_secs_f32() * 1000.0;
         Some(frame)
     }
@@ -247,6 +257,50 @@ impl RenderPipeline {
                 f.missing = self.gaps.count();
                 f
             })
+    }
+
+    /// The names of the loaded tiles about the center: the 3×3 at the
+    /// frame's tile zoom and at every second zoom below. Never fetches.
+    fn places_around(&mut self, vp: &Viewport) -> Vec<SharedPlaces> {
+        let generation = self.tile_cache.generation();
+        if generation != self.places_from {
+            self.places.clear();
+            self.places_from = generation;
+        }
+        let top = match vp.view3d {
+            Some(_) => super::view3d::tile_zoom(vp.zoom, self.renderer.width()),
+            None => crate::geo::base_zoom(vp.zoom),
+        };
+        let mut out = Vec::new();
+        for z in (0..=top).rev().step_by(2) {
+            let c = crate::geo::ll2tile(vp.center.lon, vp.center.lat, z);
+            let size = crate::geo::tile_grid_size(z);
+            let (cx, cy) = (c.x.floor() as i32, c.y.floor() as i32);
+            for y in cy - 1..=cy + 1 {
+                if !(0..size).contains(&y) {
+                    continue;
+                }
+                for x in cx - 1..=cx + 1 {
+                    let key = TileKey::new(z, x.rem_euclid(size), y);
+                    if out.iter().any(|(k, _)| *k == key) {
+                        continue;
+                    }
+                    let places = match self.places.get(&key) {
+                        Some(p) => p.clone(),
+                        None => {
+                            let Some(tile) = self.tile_cache.peek_tile(&key) else {
+                                continue;
+                            };
+                            let p = Arc::new(Places::new(&key, tile, self.renderer.language()));
+                            self.places.put(key.clone(), p.clone());
+                            p
+                        }
+                    };
+                    out.push((key, SharedPlaces::new(places)));
+                }
+            }
+        }
+        out.into_iter().map(|(_, p)| p).collect()
     }
 
     /// Poll for completed tile fetches. Returns true if new tiles arrived.

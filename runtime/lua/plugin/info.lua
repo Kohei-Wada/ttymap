@@ -1,15 +1,10 @@
 -- info (Lua port) — top-right always-on chrome showing centre /
 -- cursor / zoom / pan speed + bearing / solar time / distance from
--- the user's IP-located home / reverse-geocoded place name.
+-- the user's IP-located home / the name of the place at the centre,
+-- from the map's own tiles (`setup{ place = false }` drops it).
 --
 -- The home is looked up only with `setup{ locate = true }`; otherwise the
 -- line shows one that `here` or another plugin already looked up.
---
--- The place line is off unless `setup{ place = true }`: Nominatim's
--- usage policy discourages periodic requests from apps. When on, it
--- asks `/reverse` at most every 5 s, only when the centre moved since
--- the last answer or failure, and after a failure waits 1 min, doubling
--- up to 1 h.
 --
 -- Pan speed and bearing are derived from the haversine distance and
 -- initial bearing between the centre at the start of the current
@@ -21,29 +16,16 @@
 -- solar time — no time zones, no DST, just where the sun is in the
 -- sky at this longitude.
 
+local chrome = require "ttymap.chrome"
 local fmt = require "ttymap.fmt"
 local geo = require "ttymap.geo"
 local loc = require "ttymap.location"
-local nominatim = require "ttymap.nominatim"
 local options = require "ttymap.options"
 
-local INTERVAL_SEC = 5
-local BACKOFF_MIN_SEC = 60
-local BACKOFF_MAX_SEC = 3600
-local CACHE_MAX = 100
-
-local DEFAULTS = { place = false, locate = false }
+local DEFAULTS = { place = true, locate = false }
 local opts = DEFAULTS
 
 local state = {
-    place_name = nil,
-    job = nil,
-    last_query = nil,        -- "lat,lon" of the in-flight or last answered or failed fetch
-    last_fetch_sec = 0,
-    retry_at = 0,
-    backoff = BACKOFF_MIN_SEC,
-    places = {},             -- "lat,lon" → place name
-    place_count = 0,
     -- Pan-speed / bearing bookkeeping. We anchor at one position per
     -- integer second; when the second rolls over, we recompute both
     -- off the same anchor pair (so the bearing reflects exactly the
@@ -55,26 +37,6 @@ local state = {
     bearing = nil,           -- compass label N/NE/.../NW, nil when idle
     located = false,
 }
-
-local function format_place(payload)
-    if not payload then return nil end
-    local addr = payload.address
-    local city
-    if addr then
-        city = addr.city or addr.town or addr.village
-    end
-    local country = addr and addr.country
-    if city and country then
-        return city .. ", " .. country
-    elseif country then
-        return country
-    elseif city then
-        return city
-    elseif payload.display_name then
-        return payload.display_name
-    end
-    return nil
-end
 
 local function format_speed(mps)
     if mps < 1 then return "idle" end
@@ -144,25 +106,6 @@ local function tick_cost_line()
         total, stats.budget_ms, worst.label, worst.avg_ms), "accent_alt"
 end
 
-local function refresh(lat, lon)
-    -- Always-running plugin; only kick a new fetch when the centre
-    -- moved, the throttle window has elapsed and no other request is
-    -- in flight.
-    if state.job then return end
-    local query = string.format("%.4f,%.4f", lat, lon)
-    if query == state.last_query then return end
-    if state.places[query] then
-        state.last_query = query
-        state.place_name = state.places[query]
-        return
-    end
-    local now = os.time()
-    if now < state.retry_at or (now - state.last_fetch_sec) < INTERVAL_SEC then return end
-    state.last_fetch_sec = now
-    state.last_query = query
-    state.job = ttymap.http.fetch(nominatim.reverse_url(lon, lat))
-end
-
 ttymap.on_tick(function(frame)
     if not frame:show_ui() then return end
 
@@ -172,35 +115,12 @@ ttymap.on_tick(function(frame)
         loc.get(function() end)
     end
 
-    -- Drain the in-flight reverse-geocode job, if any.
-    if state.job then
-        local body, err = state.job:try_take()
-        if err then
-            ttymap.log.warn("info: reverse geocode failed: " .. err)
-            state.job = nil
-            state.retry_at = os.time() + state.backoff
-            state.backoff = math.min(state.backoff * 2, BACKOFF_MAX_SEC)
-        elseif body then
-            local payload = ttymap.json.parse(body)
-            state.place_name = format_place(payload)
-            state.job = nil
-            state.backoff = BACKOFF_MIN_SEC
-            if state.place_name then
-                if state.place_count >= CACHE_MAX then
-                    state.places, state.place_count = {}, 0
-                end
-                state.places[state.last_query] = state.place_name
-                state.place_count = state.place_count + 1
-            end
-        end
-    end
-
     local cam = frame:camera()
     local lon, lat = cam.lon, cam.lat
     local zoom = cam.zoom
 
-    if opts.place then refresh(lat, lon) end
     tick_speed(lat, lon)
+    if chrome.held("info") then return end
 
     -- Layout grouped by topic, blank rows left as visual separators:
     --   rows 0-2   position  (center / cursor / zoom)
@@ -237,7 +157,7 @@ ttymap.on_tick(function(frame)
 
     if opts.place then
         frame:text_anchored("top-right", 7,
-            " place: " .. (state.place_name or "unknown") .. " ", "body")
+            " place: " .. (frame:place(lon, lat) or "unknown") .. " ", "body")
     end
 
     -- "from here" — distance from the user's IP-located home to the

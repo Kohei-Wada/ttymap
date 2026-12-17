@@ -1,0 +1,131 @@
+-- tps dials — while flying, round dials bottom right in place of the info
+-- window, the compass and the line bottom left: speed, height over the
+-- ground, attitude and the compass turned by the aircraft's heading.
+-- Needles move every frame, the numbers under them four times a second.
+-- Where the row does not fit, the attitude dial goes first; where three
+-- do not fit either, `draw` returns false and the flight draws its line.
+
+local chrome = require("ttymap.chrome")
+local dial = require("ttymap.dial")
+
+local M = {}
+
+local W, H = dial.WIDTH, dial.HEIGHT
+-- Rows up from the bottom, as the compass: the scale bar has the last row.
+local ROW = 1
+local MIN_ROWS = 20
+-- Cells kept free at the row's left for the line drawn there.
+local RESERVE = 26
+local SWEEP0, SWEEP = -135, 270
+-- Seconds between updates of the numbers, the needles' settling time and
+-- how long a changed note stays.
+local EVERY, SETTLE, NOTE_FOR = 0.25, 0.15, 3
+local NEEDLE, SIGN, SKY = "label_city", "accent", "water"
+
+local function log_frac(v, lo, hi)
+    v = math.max(lo, math.min(hi, v))
+    return (math.log(v) - math.log(lo)) / (math.log(hi) - math.log(lo))
+end
+
+-- A dial over 270 degrees on a log scale from `lo` to `hi`, a long tick
+-- at each power of ten and a short one at each 3 between.
+local function gauge(v, lo, hi)
+    local d = dial.new()
+    d:ring(SWEEP0, SWEEP0 + SWEEP)
+    local t = lo
+    while t <= hi do
+        d:tick(SWEEP0 + SWEEP * log_frac(t, lo, hi), 3)
+        if t * 3 < hi then d:tick(SWEEP0 + SWEEP * log_frac(t * 3, lo, hi), 1) end
+        t = t * 10
+    end
+    d:needle(SWEEP0 + SWEEP * log_frac(v, lo, hi), NEEDLE, { solo = true })
+    return d
+end
+
+local function attitude(roll, pitch)
+    local d = dial.new()
+    d:ring()
+    d:horizon(roll, pitch, "body", SKY)
+    -- The aircraft: two short wings and a dot, alone in their cells.
+    for _, x in ipairs({ -6, -5, -4, 4, 5, 6 }) do d:dot(d.ox + x, d.oy, SIGN, true) end
+    d:dot(d.ox, d.oy, SIGN, true)
+    return d
+end
+
+function M.new()
+    return { shown_at = -math.huge, note_at = -math.huge }
+end
+
+local function ease(st, key, v, dt)
+    if st[key] == nil or dt <= 0 then st[key] = st[key] or v else
+        st[key] = st[key] + (v - st[key]) * (1 - math.exp(-math.min(dt, 0.2) / SETTLE))
+    end
+    return st[key]
+end
+
+local function join(a, b)
+    if a == "" or not a then return b or "" end
+    if b == "" or not b then return a end
+    return a .. "  " .. b
+end
+
+-- The line bottom left: an aircraft with a `note` shows it and the
+-- camera for a few seconds after either changes; one without keeps its
+-- `hud` line, the camera after it as the note.
+local function line(st, a, craft, view, now)
+    local kept = a.note and "" or a.hud(craft)
+    local note = join(a.note and a.note(craft), view)
+    if note ~= st.note then st.note, st.note_at = note, now end
+    return kept, now - st.note_at < NOTE_FOR and note or ""
+end
+
+--- Draw the dials for `flight` (as `on_step` gives it) of aircraft `a`,
+--- the camera described by `view`; false where they do not fit.
+function M.draw(st, frame, a, craft, flight, view, dt)
+    local aw, ah = frame:area_width(), frame:area_height()
+    local now = ttymap.now()
+    local kept, note = line(st, a, craft, view, now)
+    local room = aw - math.max(RESERVE, utf8.len(kept) + 2)
+    local names = { "speed", "height", "attitude", "compass" }
+    if a.attitude == false or 4 * (W + 1) - 1 > room then table.remove(names, 3) end
+    if ah < MIN_ROWS or #names * (W + 1) - 1 > room then return false end
+    chrome.hold("info")
+    chrome.hold("compass")
+
+    local ground = frame:elevation(flight.lon, flight.lat)
+    if ground then st.ground = ground end
+    local kmh = ease(st, "kmh", flight.speed * 3.6, dt)
+    local high = ease(st, "high", flight.alt - (st.ground or 0), dt)
+    if now - st.shown_at >= EVERY then
+        st.shown_at = now
+        st.shown = {
+            speed = string.format("%5d km/h", math.floor(kmh + 0.5)),
+            height = string.format("%5d m high", math.floor(high + 0.5)),
+            attitude = string.format("%s%2d° %+3d°", flight.roll > 0.5 and "R" or flight.roll < -0.5 and "L" or " ",
+                math.floor(math.abs(flight.roll) + 0.5), math.floor(flight.pitch + 0.5)),
+            compass = dial.compass_label(flight.heading),
+        }
+    end
+    local dials = {
+        speed = function() return gauge(kmh, 10, 10000) end,
+        height = function() return gauge(math.max(1, high), 1, 10000) end,
+        attitude = function() return attitude(flight.roll, flight.pitch) end,
+        compass = function() return dial.compass(flight.heading, dial.compass_needle or NEEDLE) end,
+    }
+    local top = ah - 2 - H
+    for i, name in ipairs(names) do
+        local col = aw - (#names - i + 1) * (W + 1) + 1
+        dial.draw_at(frame, col, top, dials[name]():cells())
+        local read = name == "speed" or name == "height"
+        frame:text_at(col, top + H, dial.centre(st.shown[name]), read and "body" or "muted")
+    end
+    local place = frame.place and frame:place(flight.lon, flight.lat)
+    if place then frame:text_anchored("bottom-right", ROW + H + 1, " " .. place .. " ", "body") end
+    local left = join(kept, note)
+    local fits = aw - #names * (W + 1)
+    if utf8.len(left) > fits then left = left:sub(1, utf8.offset(left, fits + 1) - 1) end
+    if left ~= "" then frame:text_anchored("bottom-left", 1, left, "accent") end
+    return true
+end
+
+return M
