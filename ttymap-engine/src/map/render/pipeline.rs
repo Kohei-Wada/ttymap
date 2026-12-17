@@ -138,8 +138,8 @@ impl RenderPipeline {
         self.view3d.sky.when = when;
     }
 
-    pub fn apply_objects(&mut self, ops: Vec<ObjectOp>) {
-        self.objects.apply(ops);
+    pub fn apply_object(&mut self, op: ObjectOp) {
+        self.objects.apply([op]);
     }
 
     /// Process a `Viewport` into a `MapFrame` drawn for `time`, unix
@@ -1068,7 +1068,7 @@ mod tests {
 
     #[test]
     fn kept_objects_draw_in_3d_until_removed_and_not_on_the_flat_map() {
-        use crate::map::render::objects::{Model, ObjectOp, Pose};
+        use crate::map::render::objects::{Model, Object, ObjectOp, Pose};
 
         let bytes = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1103,38 +1103,38 @@ mod tests {
             pitch: 0.0,
             roll: 0.0,
         };
-        pipeline.apply_objects(vec![ObjectOp::Put {
+        pipeline.apply_object(ObjectOp::Put {
             id: 1,
-            model: Model {
+            object: Object::Model(Model {
                 pose,
                 segments: Arc::from([[-40.0, 0.0, 0.0, 40.0, 0.0, 0.0]]),
                 scale: 1.0,
                 color: Indexed(201),
                 faces: std::sync::Arc::from([]),
-            },
-        }]);
+            }),
+        });
         let one = frame(&mut pipeline, &tilted);
         assert!(one.contains("38;5;201m"));
         assert_eq!(frame(&mut pipeline, &shinjuku(None)), flat);
 
-        pipeline.apply_objects(vec![ObjectOp::Pose {
+        pipeline.apply_object(ObjectOp::Move {
             id: 1,
             pose: Pose {
                 heading: 120.0,
                 ..pose
             },
-        }]);
+        });
         let turned = frame(&mut pipeline, &tilted);
         assert!(turned.contains("38;5;201m"));
         assert_ne!(turned, one);
 
-        pipeline.apply_objects(vec![ObjectOp::Remove { id: 1 }]);
+        pipeline.apply_object(ObjectOp::Remove { id: 1 });
         assert_eq!(frame(&mut pipeline, &tilted), none);
     }
 
     #[test]
     fn kept_marks_draw_in_3d_under_the_frames_marks_until_removed() {
-        use crate::map::render::objects::ObjectOp;
+        use crate::map::render::objects::{Object, ObjectOp};
         use crate::map::render::overlay::{Overlays, UserMark};
 
         let bytes = std::fs::read(concat!(
@@ -1170,10 +1170,10 @@ mod tests {
         };
         let none = Overlays::default();
         assert_eq!(cell(&mut pipeline, &none), None);
-        pipeline.apply_objects(vec![ObjectOp::Marks {
+        pipeline.apply_object(ObjectOp::Put {
             id: 1,
-            marks: Arc::from([mark("K", Indexed(201))]),
-        }]);
+            object: Object::Marks(Arc::from([mark("K", Indexed(201))])),
+        });
         assert_eq!(cell(&mut pipeline, &none), Some(('K', Indexed(201))));
         assert_eq!(
             cell(&mut pipeline, &none),
@@ -1189,7 +1189,7 @@ mod tests {
             Some(('F', Indexed(202))),
             "a mark drawn this frame covers a kept one"
         );
-        pipeline.apply_objects(vec![ObjectOp::Remove { id: 1 }]);
+        pipeline.apply_object(ObjectOp::Remove { id: 1 });
         assert_eq!(cell(&mut pipeline, &none), None);
     }
 
