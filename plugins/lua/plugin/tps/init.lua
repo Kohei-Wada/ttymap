@@ -20,6 +20,7 @@
 local options = require("ttymap.options")
 local plane = require("plugin.tps.plane")
 local approach = require("plugin.tps.approach")
+local dials = require("plugin.tps.dials")
 
 -- Degrees the camera looks down at the aircraft.
 local LOOK_DOWN = 15
@@ -78,11 +79,15 @@ local REQUIRED = {
     name = "string", shape = "table", chase = "table", eye = "table",
     start = "function", keys = "table", step = "function", pose = "function", hud = "function",
 }
+local OPTIONAL = { note = "function", attitude = "boolean" }
 
 local function check(a)
     if type(a) ~= "table" then return "returns " .. type(a) .. ", not an aircraft table" end
     for field, kind in pairs(REQUIRED) do
         if type(a[field]) ~= kind then return "its " .. field .. " is not a " .. kind end
+    end
+    for field, kind in pairs(OPTIONAL) do
+        if a[field] ~= nil and type(a[field]) ~= kind then return "its " .. field .. " is not a " .. kind end
     end
     if a.far and type(a.span) ~= "number" then return "its far drawing needs a span" end
 end
@@ -93,6 +98,8 @@ local DEFAULTS = {
     aircraft = { "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone" },
     -- Colors by aircraft id over the aircraft's own.
     colors = {},
+    -- Round dials bottom right while flying; false: the line bottom left.
+    dials = true,
 }
 local config = DEFAULTS
 
@@ -393,9 +400,11 @@ local function chase(s, frame, p, dt)
     })
 end
 
-local function hud(s, frame)
-    local view = s.cockpit and (s.kind.aircraft.eye_name or "cockpit") or string.format("cam %d m", s.kind.aircraft.chase[s.chase])
-    frame:text_anchored("bottom-left", 1, s.kind.aircraft.hud(s.craft) .. "  " .. view, "accent")
+local function hud(s, frame, dt)
+    local a = s.kind.aircraft
+    local view = s.cockpit and (a.eye_name or "cockpit") or string.format("cam %d m", a.chase[s.chase])
+    if config.dials and frame:show_ui() and dials.draw(s.dials, frame, a, s.craft, s.flight, view, dt) then return end
+    frame:text_anchored("bottom-left", 1, a.hud(s.craft) .. "  " .. view, "accent")
 end
 
 -- A look key of `axis` and `sign` (+1 right, up) went down where releases come.
@@ -486,8 +495,8 @@ local function tick(frame, dt)
     local p = a.pose(s.craft)
     place(s, frame, p)
     chase(s, frame, p, dt)
-    hud(s, frame)
     s.flight = report(s, p, dt)
+    hud(s, frame, dt)
     if new then tell(watchers.change, s.flight) end
     tell(watchers.step, s.flight, frame)
 end
@@ -586,7 +595,7 @@ local function start(e)
         kind = e, wait = 0, chase = chase_start(e.aircraft), cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
         clock = 0, turn = 0, tilt = 0, dragged = -math.huge, wheeled = -math.huge,
-        look = {},
+        look = {}, dials = dials.new(),
     }
     s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,
