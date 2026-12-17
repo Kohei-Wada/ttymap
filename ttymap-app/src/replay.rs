@@ -136,7 +136,7 @@ fn replay(
         return Ok(summary);
     };
     let end = commands.last().map_or(start, |(t, _)| *t);
-    let frames = ((end - start) * f64::from(options.fps)).floor() as usize + 1;
+    let frames = (((end - start) * f64::from(options.fps)).floor() as usize).saturating_add(1);
     let size = options.size.map(|(c, r)| canvas_size(c, r));
 
     let mut engine: Option<Engine> = None;
