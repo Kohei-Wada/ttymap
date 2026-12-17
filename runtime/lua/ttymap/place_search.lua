@@ -6,7 +6,10 @@
 -- free, fair use) asked too, and its hits so named, or at the house
 -- number and street in the query, go first (#675): from the
 -- world view Nominatim gives 新宿駅 as Hefei, while Photon alone would
--- give the Eiffel Tower in Virginia (#567, #623).
+-- give the Eiffel Tower in Virginia (#567, #623). A Japanese query with
+-- a number is also sent to GSI's address search (国土地理院), which
+-- finds 大阪市北区梅田3-1-1 where neither of the others does (#721);
+-- its hits come after Photon's. A hit both services give is listed once.
 --
 --   local job = require("ttymap.place_search").start(query, ttymap.map.camera())
 --   local found, err = job:try_take()  -- nil, nil while it is still fetching
@@ -17,6 +20,7 @@ local geo = require("ttymap.geo")
 local M = {}
 
 local PHOTON_URL = "https://photon.komoot.io/api/"
+local GSI_URL = "https://msearch.gsi.go.jp/address-search/AddressSearch"
 local LIMIT = 10
 -- Photon refuses any other language.
 local PHOTON_LANGUAGES = { de = true, en = true, fr = true }
@@ -28,6 +32,39 @@ function M.language()
     local language = type(render) == "table" and render.language
     if type(language) ~= "string" or language == "" or language == "local" then return nil end
     return language
+end
+
+local function str(v)
+    return type(v) == "string" and v ~= "" and v or nil
+end
+
+--- `query` with full-width digits and dashes made ASCII: "１－９－１" is "1-9-1".
+function M.normalize(query)
+    return (query:gsub("\239\188([\144-\153])", function(b) return string.char(b:byte() - 96) end)
+        :gsub("\239\188\141", "-"):gsub("\226\136\146", "-"))
+end
+
+--- Whether `query` looks like a Japanese address: kana or kanji and a digit.
+function M.japanese_address(query)
+    return query:find("%d") ~= nil and query:find("[\227-\233][\128-\191][\128-\191]") ~= nil
+end
+
+function M.gsi_url(query)
+    return GSI_URL .. "?q=" .. ttymap.http.url_encode(query)
+end
+
+--- GSI's hits as candidates, named by their address.
+function M.parse_gsi(payload)
+    local out = {}
+    if type(payload) ~= "table" then return out end
+    for _, f in ipairs(payload) do
+        local p = type(f) == "table" and f.properties
+        local xy = type(f) == "table" and type(f.geometry) == "table" and f.geometry.coordinates
+        if type(p) == "table" and str(p.title) and type(xy) == "table" and tonumber(xy[1]) and tonumber(xy[2]) then
+            out[#out + 1] = { name = p.title, lon = tonumber(xy[1]), lat = tonumber(xy[2]), type = "address" }
+        end
+    end
+    return out
 end
 
 --- Photon's search for `query`, named in `language` when Photon has it.
@@ -46,10 +83,6 @@ local function box(x)
     if type(x) ~= "table" then return nil end
     local w, n, e, s = tonumber(x[1]), tonumber(x[2]), tonumber(x[3]), tonumber(x[4])
     if w and n and e and s then return { w, s, e, n } end
-end
-
-local function str(v)
-    return type(v) == "string" and v ~= "" and v or nil
 end
 
 -- Whether Photon's hit `p` is at an address in `q` (folded), split into
@@ -96,9 +129,11 @@ function M.parse_photon(payload, query)
                     if v and v ~= parts[#parts] then parts[#parts + 1] = v end
                 end
                 add(str(p.name))
+                local said = str(p.name) and nominatim.fold(p.name) or ""
                 if address and words[nominatim.fold(p.street)] then
                     add((str(p.locality) or "") .. p.street .. "-" .. p.housenumber)
-                elseif address then
+                elseif address and not (said:find(nominatim.fold(p.street), 1, true)
+                        and said:find(nominatim.fold(p.housenumber), 1, true)) then
                     add(p.housenumber)
                     add(p.street)
                 end
@@ -109,6 +144,7 @@ function M.parse_photon(payload, query)
                     lat = tonumber(xy[2]),
                     fit = named and (nominatim.fold(p.name) == q and 2 or 1) or 1,
                     box = box(p.extent),
+                    osm = nominatim.osm(p.osm_type, p.osm_id),
                     kind = p.osm_key == "natural" and "natural"
                         or (p.type == "country" or p.type == "state") and p.type or nil,
                 }
@@ -187,22 +223,20 @@ end
 
 local function finish(found, view)
     local out = M.near_first(found, view)
-    for _, c in ipairs(out) do c.fit, c.importance = nil, nil end
+    for _, c in ipairs(out) do c.fit, c.importance, c.osm = nil, nil, nil end
     return out
 end
 
 --- Start a search for `query`, ranked toward `view` (a camera table,
 --- optional), named in the map's language. The job's `try_take()`
---- returns the candidates once both answers it needs are in, or nil and
+--- returns the candidates once all the answers it needs are in, or nil and
 --- an error; after that, nil.
 function M.start(query, view)
+    query = M.normalize(query)
     local language = M.language()
     local job = ttymap.http.fetch(nominatim.url(query, view, language))
-    local found, photon, done
-    local function deliver(out)
-        done = true
-        return out
-    end
+    local gsi = M.japanese_address(query) and ttymap.http.fetch(M.gsi_url(query))
+    local found, photon, photon_hits, gsi_hits, done
     return {
         try_take = function()
             if done then return nil end
@@ -214,15 +248,29 @@ function M.start(query, view)
                 if not payload then return nil, "Nominatim response unparseable" end
                 local fits
                 found, fits = nominatim.parse(payload, query)
-                if fits then return deliver(finish(found, view)) end
-                photon = ttymap.http.fetch(M.photon_url(query, language))
+                if not fits then photon = ttymap.http.fetch(M.photon_url(query, language)) end
             end
-            local body, err = photon:try_take()
-            if err then return deliver(finish(found, view)) end
-            if not body then return nil end
-            local out = M.parse_photon(ttymap.json.parse(body), query)
-            for _, c in ipairs(found) do out[#out + 1] = c end
-            return deliver(finish(out, view))
+            if photon and not photon_hits then
+                local body, err = photon:try_take()
+                if not body and not err then return nil end
+                photon_hits = body and M.parse_photon(ttymap.json.parse(body), query) or {}
+            end
+            if gsi and not gsi_hits then
+                local body, err = gsi:try_take()
+                if not body and not err then return nil end
+                gsi_hits = body and M.parse_gsi(ttymap.json.parse(body)) or {}
+            end
+            local out, seen = {}, {}
+            for _, hits in ipairs({ photon_hits or {}, gsi_hits or {}, found }) do
+                for _, c in ipairs(hits) do
+                    if not (c.osm and seen[c.osm]) then
+                        if c.osm then seen[c.osm] = true end
+                        out[#out + 1] = c
+                    end
+                end
+            end
+            done = true
+            return finish(out, view)
         end,
     }
 end
