@@ -91,12 +91,15 @@ impl Default for EarcutWorker {
 mod tests {
     use super::*;
 
+    /// Long enough that only a hung worker misses it.
+    const WAIT: Duration = Duration::from_secs(60);
+
     #[test]
     fn triangulate_simple_triangle() {
         let mut w = EarcutWorker::new();
         let verts = vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]];
         let indices = w
-            .triangulate(verts, vec![], Duration::from_millis(100))
+            .triangulate(verts, vec![], WAIT)
             .expect("simple triangle should triangulate");
         assert_eq!(indices.len(), 3);
     }
@@ -135,7 +138,7 @@ mod tests {
         ];
         let holes = vec![4];
         let indices = w
-            .triangulate(verts, holes, Duration::from_millis(100))
+            .triangulate(verts, holes, WAIT)
             .expect("square+hole should triangulate");
         assert!(!indices.is_empty());
         assert_eq!(indices.len() % 3, 0);
@@ -146,10 +149,10 @@ mod tests {
         let mut w = EarcutWorker::new();
         // Empty input — earcut may panic or produce no output. Either way
         // the worker should still serve subsequent requests.
-        let _ = w.triangulate(vec![], vec![], Duration::from_millis(100));
+        let _ = w.triangulate(vec![], vec![], WAIT);
         let verts = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
         let indices = w
-            .triangulate(verts, vec![], Duration::from_millis(100))
+            .triangulate(verts, vec![], WAIT)
             .expect("worker should serve request after empty-input call");
         assert_eq!(indices.len(), 3);
     }

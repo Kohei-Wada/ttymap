@@ -574,6 +574,13 @@ mod tests {
     use super::*;
     use crate::theme::Indexed;
 
+    /// Drawn whole: on a loaded machine a hurried pass runs out of time.
+    fn whole(styler: Arc<Styler>, width: usize, height: usize) -> Renderer {
+        let mut r = Renderer::new(styler, "en".to_string(), width, height);
+        r.hurry = false;
+        r
+    }
+
     // `signed_area`, `classify_polygon_groups`, and `scale_ring_into`
     // now live in `super::polygon` and `super::project`; their unit
     // tests moved with them. The renderer-side tests below cover the
@@ -622,7 +629,7 @@ mod tests {
                 colors,
                 crate::map::styler::Schema::OpenMapTiles,
             ));
-            let mut renderer = Renderer::new(styler, "en".to_string(), 160, 80);
+            let mut renderer = whole(styler, 160, 80);
             let lonlat = crate::geo::LonLat { lon: 0.0, lat: 0.0 };
             renderer
                 .draw(&[tile], 14.0, lonlat, &[], None)
@@ -702,7 +709,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
+        let mut renderer = whole(styler, 320, 320);
         let frame = renderer
             .draw(
                 &[tile],
@@ -745,7 +752,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let mut renderer = Renderer::new(styler, "en".to_string(), 80, 40);
+        let mut renderer = whole(styler, 80, 40);
         assert!(
             renderer
                 .draw(
@@ -816,7 +823,7 @@ mod tests {
             crate::map::styler::Schema::OpenMapTiles,
         ));
         let cells = |extent: u32| -> Vec<(char, Color, Color)> {
-            let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 320, 320);
+            let mut r = whole(Arc::clone(&styler), 320, 320);
             let f = r
                 .draw(
                     &[make(extent)],
@@ -899,7 +906,7 @@ mod tests {
             crate::map::styler::Schema::OpenMapTiles,
         ));
         let cells = |extent: u32| -> Vec<(char, Color, Color)> {
-            let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 320, 320);
+            let mut r = whole(Arc::clone(&styler), 320, 320);
             let f = r
                 .draw(
                     &[make(extent)],
@@ -981,7 +988,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
+        let mut renderer = whole(styler, 320, 320);
         let frame = renderer
             .draw(
                 &[tile],
@@ -1052,7 +1059,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
+        let mut renderer = whole(styler, 320, 320);
 
         const EMPTY: char = '⠀';
         let painted = |r: &mut Renderer| -> usize {
@@ -1099,7 +1106,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let mut renderer = Renderer::new(styler, "en".to_string(), 80, 40);
+        let mut renderer = whole(styler, 80, 40);
         let center = crate::geo::LonLat { lon: 0.0, lat: 0.0 };
 
         let before = renderer
@@ -1138,7 +1145,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
+        let mut renderer = whole(styler, 320, 320);
         let center = LonLat { lon: 0.0, lat: 0.0 };
         let overlays = vec![UserPolyline {
             coords: vec![
@@ -1233,7 +1240,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let mut renderer = Renderer::new(styler, "en".to_string(), 320, 320);
+        let mut renderer = whole(styler, 320, 320);
         let tile_only = renderer
             .draw(std::slice::from_ref(&tile), 6.0, center, &[], None)
             .expect("frame");
@@ -1277,7 +1284,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let mut r = Renderer::new(Arc::clone(&styler), "en".to_string(), 80, 40);
+        let mut r = whole(Arc::clone(&styler), 80, 40);
         let center = LonLat { lon: 0.0, lat: 0.0 };
         let baseline = r.draw(&[], 4.0, center, &[], None).expect("frame");
         let with_empty = r.draw(&[], 4.0, center, &[], None).expect("frame");

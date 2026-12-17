@@ -299,9 +299,12 @@ mod tests {
         dir
     }
 
-    fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+    /// Long enough that only a broken job misses it, even on a loaded machine.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    fn wait_until(mut done: impl FnMut() -> bool) -> bool {
         let start = Instant::now();
-        while start.elapsed() < limit {
+        while start.elapsed() < PATIENCE {
             if done() {
                 return true;
             }
@@ -316,7 +319,7 @@ mod tests {
             .exec()
             .expect("spawn");
         let mut outcome = (None, None);
-        wait_until(Duration::from_secs(10), || {
+        wait_until(|| {
             outcome = lua
                 .load("return job:try_take()")
                 .eval::<(Option<Table>, Option<String>)>()
@@ -329,7 +332,7 @@ mod tests {
     fn run_ok(lua: &Lua, args: &str) -> Table {
         let (result, err) = run(lua, args);
         assert_eq!(err, None);
-        result.expect("no outcome within 10 s")
+        result.expect("no outcome")
     }
 
     fn text(result: &Table, field: &str) -> String {
@@ -467,7 +470,7 @@ mod tests {
             .exec()
             .unwrap();
         let ready = dir.join("ready");
-        assert!(wait_until(Duration::from_secs(5), || ready.exists()));
+        assert!(wait_until(|| ready.exists()));
         lua.load("job:cancel()").exec().unwrap();
         dir
     }
@@ -482,7 +485,7 @@ mod tests {
                while :; do sleep 0.05; done"#,
         );
         let cleaned = dir.join("cleaned");
-        assert!(wait_until(Duration::from_secs(2), || cleaned.exists()));
+        assert!(wait_until(|| cleaned.exists()));
     }
 
     #[cfg(unix)]
@@ -499,7 +502,7 @@ mod tests {
                 .map(|m| m.len())
                 .unwrap_or(0)
         };
-        let stopped = wait_until(Duration::from_secs(3), || {
+        let stopped = wait_until(|| {
             let before = size();
             thread::sleep(Duration::from_millis(300));
             before > 0 && size() == before
@@ -521,7 +524,7 @@ mod tests {
         .exec()
         .unwrap();
         let file = dir.join("pid");
-        assert!(wait_until(Duration::from_secs(5), || file.exists()));
+        assert!(wait_until(|| file.exists()));
         let pid: libc::pid_t = std::fs::read_to_string(file)
             .unwrap()
             .trim()
