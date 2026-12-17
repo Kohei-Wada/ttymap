@@ -12,3 +12,5 @@ repository = "https://github.com/Kohei-Wada/ttymap"
 
 [profile.release]
 strip = "symbols"
+lto = "fat"
+codegen-units = 1
