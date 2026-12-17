@@ -278,7 +278,11 @@ fn plugin_marks() -> Overlays {
             alts: vec![0.0, 150.0],
         },
     ];
-    Overlays { lines, marks }
+    Overlays {
+        lines,
+        marks,
+        inset: None,
+    }
 }
 
 #[test]
@@ -823,11 +827,24 @@ fn a_motorway_carries_on_past_the_near_tiles_without_a_break() {
         far_top < near_top,
         "far roads take over: {far_top} vs {near_top}"
     );
-    // One line all the way, where the near and the far ones meet too.
+    for (r, cols) in far.iter().enumerate() {
+        eprintln!("ROW {r}: {cols:?}");
+    }
+    // Near the camera a band of its width, narrowing up the screen
+    // without a gap, about the middle; one line where the far roads
+    // carry it on.
+    let span = |cols: &[usize]| cols[cols.len() - 1] - cols[0];
+    assert!(span(&far[ROWS - 1]) >= 3, "{:?}", far[ROWS - 1]);
     for (r, cols) in far.iter().enumerate().skip(far_top) {
-        let (lo, hi) = (cols[0], cols[cols.len() - 1]);
-        assert!(hi - lo <= 1, "row {r}: {cols:?}");
-        assert!(lo.abs_diff(COLS / 2) <= 2, "row {r}: {cols:?}");
+        assert_eq!(span(cols) + 1, cols.len(), "row {r}: {cols:?}");
+        assert!(cols[0] <= COLS / 2 + 2, "row {r}: {cols:?}");
+        assert!(cols[cols.len() - 1] + 2 >= COLS / 2, "row {r}: {cols:?}");
+        if r + 1 < ROWS {
+            assert!(span(cols) <= span(&far[r + 1]), "row {r}: {cols:?}");
+        }
+    }
+    for (r, cols) in far.iter().enumerate().take(near_top).skip(far_top) {
+        assert!(span(cols) <= 1, "row {r}: {cols:?}");
     }
     // Below the seam, it is drawn as before.
     assert_eq!(near[near_top + 1..], far[near_top + 1..]);
@@ -937,6 +954,7 @@ fn plugin_marks_stand_on_the_terrain() {
         100.0 + 150.0 * (1.0 - (x - t.x).hypot(y - t.y) / 0.3).max(0.0) as f32
     };
     let overlays = Overlays {
+        inset: None,
         lines: Vec::new(),
         marks: vec![UserMark {
             at,
@@ -976,6 +994,7 @@ fn the_lens_finds_marks_where_they_are_drawn() {
         for ground in [None, Some(&peak as &dyn Fn(f64, f64) -> f32)] {
             for (n, &(at, alt)) in spots.iter().enumerate() {
                 let overlays = Overlays {
+                    inset: None,
                     lines: Vec::new(),
                     marks: vec![UserMark {
                         at,
@@ -1485,6 +1504,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         ..view
     };
     let overlays = Overlays {
+        inset: None,
         lines: Vec::new(),
         marks: vec![UserMark {
             at: BARE.center,
@@ -1917,6 +1937,7 @@ fn mark_off(north: f64, east: f64, alt: f32) -> (LonLat, Overlays) {
         lat: BARE.center.lat + north / m,
     };
     let overlays = Overlays {
+        inset: None,
         lines: Vec::new(),
         marks: vec![UserMark {
             at,

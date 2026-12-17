@@ -8,7 +8,7 @@
 //! need to be flushed when the palette or style preset changes.
 
 use crate::theme::Color;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,7 @@ use super::view::VisibleTile;
 use crate::geo::{LonLat, ScreenTurn};
 use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
 use crate::map::tile::decode::Feature;
-use crate::map::tile::property::{extract_kind, extract_label, extract_sort};
+use crate::map::tile::property::{PropertyValue, extract_kind, extract_label, extract_sort};
 
 /// Pre-collected tile data ready for rendering, borrowing the features
 /// from the tiles they belong to.
@@ -121,6 +121,10 @@ pub struct Renderer {
     /// Plugins flip entries through `RenderHandle::set_layer_visible`.
     /// Default: empty (every layer renders).
     hidden_layers: HashSet<String>,
+    /// When set, the only source layers drawn.
+    only_layers: Option<&'static [&'static str]>,
+    /// Feature `class`es left out of every layer.
+    without_classes: &'static [&'static str],
 }
 
 /// A symbol feature that survived the first pass. Holds the resolved
@@ -147,6 +151,8 @@ impl Renderer {
             scratches: Scratches::default(),
             labels_visible: true,
             hidden_layers: HashSet::new(),
+            only_layers: None,
+            without_classes: &[],
         }
     }
 
@@ -201,6 +207,33 @@ impl Renderer {
 
     pub(crate) fn is_layer_hidden(&self, layer: &str) -> bool {
         self.hidden_layers.contains(layer)
+            || self.only_layers.is_some_and(|only| !only.contains(&layer))
+    }
+
+    /// Shade fills as a cell's background instead of dots.
+    pub(crate) fn set_shade_fills(&mut self, on: bool) {
+        self.canvas.set_shade_fills(on);
+    }
+
+    /// Draw only these source layers, and none of their features of
+    /// these `class`es.
+    pub(crate) fn set_only_layers(
+        &mut self,
+        layers: &'static [&'static str],
+        without_classes: &'static [&'static str],
+    ) {
+        self.only_layers = Some(layers);
+        self.without_classes = without_classes;
+    }
+
+    fn is_class_left_out(&self, props: &HashMap<Arc<str>, PropertyValue>) -> bool {
+        !self.without_classes.is_empty()
+            && matches!(props.get("class"),
+                Some(PropertyValue::String(c)) if self.without_classes.contains(&&**c))
+    }
+
+    pub(crate) fn styler_arc(&self) -> Arc<Styler> {
+        self.styler.clone()
     }
 
     pub fn width(&self) -> usize {
@@ -267,7 +300,7 @@ impl Renderer {
         for td in tile_data {
             let tile_size = td.vis.size;
             for layer in &td.layers {
-                if self.hidden_layers.contains(&layer.name) {
+                if self.is_layer_hidden(&layer.name) {
                     continue;
                 }
                 let extent = layer.extent as f64;
@@ -286,6 +319,9 @@ impl Renderer {
                     let Some(rule) = rule else {
                         continue;
                     };
+                    if self.is_class_left_out(&feature.properties) {
+                        continue;
+                    }
                     if let Some(min_zoom) = rule.min_zoom
                         && zoom < min_zoom
                     {

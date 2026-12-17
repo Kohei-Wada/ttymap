@@ -111,6 +111,11 @@ impl Canvas {
         self.buffer.to_map_frame()
     }
 
+    /// Shade fills as a cell's background instead of dots.
+    pub fn set_shade_fills(&mut self, on: bool) {
+        self.buffer.set_shade_fills(on);
+    }
+
     fn text(&mut self, text: &str, x: usize, y: usize, color: Color) {
         self.buffer.write_text(text, x, y, color);
     }
@@ -319,7 +324,7 @@ impl Canvas {
             let min_x = self.scratch_edge_pixels[start].0.max(0);
             let max_x = self.scratch_edge_pixels[i - 1].0.min(w - 1);
             for x in min_x..=max_x {
-                self.buffer.set_pixel(x as usize, y as usize, color);
+                self.buffer.set_fill_pixel(x as usize, y as usize, color);
             }
         }
     }

@@ -29,6 +29,10 @@ pub struct BrailleBuffer {
     char_color_buf: Vec<Color>,
     /// Optional global background color applied when no per-cell bg is set.
     global_bg: Option<Color>,
+    /// When set, fills go here instead of into the dots: per cell the
+    /// dots a fill covers and its color. A cell mostly covered takes
+    /// the fill as its background, dimmed; lines stay dots over it.
+    shade: Option<Vec<(u8, Color)>>,
 }
 
 impl BrailleBuffer {
@@ -45,6 +49,31 @@ impl BrailleBuffer {
             char_buf: vec![None; cell_count],
             char_color_buf: vec![Color::NONE; cell_count],
             global_bg: None,
+            shade: None,
+        }
+    }
+
+    /// Shade fills (see `shade`) instead of drawing them as dots.
+    pub fn set_shade_fills(&mut self, on: bool) {
+        if on == self.shade.is_some() {
+            return;
+        }
+        let cells = self.pixel_buf.len();
+        self.shade = on.then(|| vec![(0, Color::NONE); cells]);
+    }
+
+    /// A dot of a fill: shaded or, by default, a dot like any other.
+    pub fn set_fill_pixel(&mut self, x: usize, y: usize, color: Color) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let idx = self.cell_index(x, y);
+        match &mut self.shade {
+            Some(shade) => {
+                shade[idx].0 |= BRAILLE_MAP[y & 3][x & 1];
+                shade[idx].1 = color;
+            }
+            None => self.set_pixel(x, y, color),
         }
     }
 
@@ -61,6 +90,9 @@ impl BrailleBuffer {
         self.bg_buf.fill(Color::NONE);
         self.char_buf.fill(None);
         self.char_color_buf.fill(Color::NONE);
+        if let Some(shade) = &mut self.shade {
+            shade.fill((0, Color::NONE));
+        }
     }
 
     /// Set the global background color.
@@ -193,6 +225,26 @@ impl BrailleBuffer {
                         ch: ' ',
                         fg: Color::NONE,
                         bg: effective_bg,
+                    });
+                } else if let Some(&(bits, color)) = self.shade.as_ref().map(|s| &s[idx])
+                    && bits != 0
+                {
+                    let lines = self.pixel_buf[idx];
+                    let (dots, fg, bg) = if bits.count_ones() >= 4 {
+                        let bg =
+                            crate::theme::palette::mix(color, self.global_bg.unwrap_or(color), 0.6);
+                        (lines, fg, bg)
+                    } else {
+                        (
+                            lines | bits,
+                            if lines != 0 { fg } else { color },
+                            effective_bg,
+                        )
+                    };
+                    cells.push(MapCell {
+                        ch: char::from_u32(0x2800 + u32::from(dots)).unwrap_or('?'),
+                        fg,
+                        bg,
                     });
                 } else {
                     let codepoint = 0x2800u32 + self.pixel_buf[idx] as u32;
