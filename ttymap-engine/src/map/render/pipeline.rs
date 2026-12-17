@@ -1069,6 +1069,7 @@ mod tests {
             marks: vec![UserMark {
                 at: vp.center,
                 alt: 100.0,
+                sea: false,
                 text: "X".into(),
                 color: Indexed(201),
                 skip: 0,
@@ -1171,6 +1172,7 @@ mod tests {
         let mark = |text: &str, color| UserMark {
             at: tilted.center,
             alt: 0.0,
+            sea: false,
             text: text.into(),
             color,
             skip: 0,
@@ -1274,6 +1276,8 @@ mod tests {
         let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        // Drawn whole: on a loaded machine a hurried pass runs out of time.
+        pipeline.renderer.hurry = false;
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();

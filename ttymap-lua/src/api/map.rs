@@ -460,14 +460,23 @@ impl UserData for Follower {
 
 impl HostMap {
     pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
-        // `ttymap.map.camera()` -> `{lon, lat, zoom, heading, pitch, mode}`
+        // `ttymap.map.camera()` -> `{lon, lat, zoom, heading, pitch, mode, driver}`
         // — the latest camera, refreshed by the host on every redraw
         // request. `mode` turns "2d" as soon as 3D starts easing out,
         // while heading and pitch still follow the easing.
         methods.add_method("camera", |lua, this, _: ()| {
             let m = *this.view.lock().expect("view mutex poisoned");
             let vp = m.viewport;
-            camera_table(lua, vp.center, vp.zoom, vp.heading, vp.view3d, m.mode_3d)
+            let t = camera_table(lua, vp.center, vp.zoom, vp.heading, vp.view3d, m.mode_3d)?;
+            t.set(
+                "driver",
+                match m.driver {
+                    ttymap_engine::map::Driver::User => "user",
+                    ttymap_engine::map::Driver::Flight => "flight",
+                    ttymap_engine::map::Driver::Follow => "follow",
+                },
+            )?;
+            Ok(t)
         });
 
         // `ttymap.map.set_camera{lon=, lat=, zoom=, heading=, pitch=, mode=}`
@@ -880,7 +889,7 @@ fn object_color(
 
 // ── marks (`ttymap.map.add_marks`) ───────────────────────────────────
 
-/// `{ { lon =, lat =, glyph =, label =, color =, alt = }, ... }`: a mark
+/// `{ { lon =, lat =, glyph =, label =, color =, alt =, sea = }, ... }`: a mark
 /// for each glyph, then each label beside it, colors left 0 and given
 /// apart.
 fn new_marks(
@@ -899,7 +908,7 @@ fn new_marks(
                 "{what}: mark {n} is not a table"
             )));
         };
-        let (mut lon, mut lat, mut alt) = (None, None, 0.0);
+        let (mut lon, mut lat, mut alt, mut sea) = (None, None, 0.0, false);
         let (mut glyph, mut label) = (None, None);
         let mut color = ObjectColor::Name("accent".into());
         for pair in item.pairs::<mlua::String, mlua::Value>() {
@@ -919,6 +928,17 @@ fn new_marks(
                     lat = Some(args::lat(&format!("{what}: mark {n}"), v)?)
                 }
                 b"alt" => alt = finite(what, &format!("mark {n} alt"), &value)? as f32,
+                b"sea" => {
+                    sea = match value {
+                        mlua::Value::Boolean(b) => b,
+                        other => {
+                            return Err(mlua::Error::runtime(format!(
+                                "{what}: mark {n} sea must be a boolean, got {}",
+                                other.type_name()
+                            )));
+                        }
+                    }
+                }
                 b"glyph" => glyph = Some(text(&value)?.chars().next().unwrap_or(' ')),
                 b"label" => label = Some(text(&value)?),
                 b"color" => {
@@ -939,7 +959,7 @@ fn new_marks(
                 }
                 _ => {
                     return Err(mlua::Error::runtime(format!(
-                        "{what}: unknown field {:?} in mark {n} (lon, lat, glyph, label, color, alt)",
+                        "{what}: unknown field {:?} in mark {n} (lon, lat, glyph, label, color, alt, sea)",
                         key.to_string_lossy()
                     )));
                 }
@@ -964,6 +984,7 @@ fn new_marks(
             marks.push(UserMark {
                 at,
                 alt,
+                sea,
                 text,
                 color: Color::NONE,
                 skip,
@@ -1229,7 +1250,8 @@ where
     )?;
     // `map:project(lon, lat, opts?) -> col, row | nil, nil` — the map
     // cell a world coordinate draws at, `opts.alt`
-    // metres above the ground as `point` draws it (nil when off the
+    // metres above the ground as `point` draws it, above the sea with
+    // `opts.sea` as a mark with `sea` draws it (nil when off the
     // visible map area, or in 3D behind the camera; with `opts.occlude`
     // also where terrain hides it). For screen-space
     // hit-testing, e.g. matching `map:cursor_cell()` against plugin
@@ -1239,15 +1261,16 @@ where
         scope.create_function(
             |_, (_self, lon, lat, opts): (mlua::Table, f64, f64, Option<mlua::Table>)| {
                 let at = args::point("project", lon, lat)?;
-                check_opts(opts.as_ref(), "project", &["alt", "occlude"])?;
-                let (alt, occlude) = match &opts {
+                check_opts(opts.as_ref(), "project", &["alt", "sea", "occlude"])?;
+                let (alt, sea, occlude) = match &opts {
                     Some(o) => (
                         o.get::<Option<f64>>("alt")?.unwrap_or(0.0) as f32,
+                        o.get::<Option<bool>>("sea")?.unwrap_or(false),
                         o.get::<Option<bool>>("occlude")?.unwrap_or(false),
                     ),
-                    None => (0.0, false),
+                    None => (0.0, false, false),
                 };
-                match cell.borrow().project(at, alt, occlude) {
+                match cell.borrow().project(at, alt, sea, occlude) {
                     Some((c, r)) => Ok((Some(c), Some(r))),
                     None => Ok((None, None)),
                 }
@@ -2096,7 +2119,7 @@ mod tests {
                 ),
                 (
                     r#"map:project(0, 0, { hide = true })"#,
-                    r#"project: unknown field "hide" (alt, occlude)"#,
+                    r#"project: unknown field "hide" (alt, sea, occlude)"#,
                 ),
                 (
                     r#"map:polyline({ { 0, 0 }, { 1, 95 } })"#,

@@ -15,8 +15,8 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_engine::map::{Driver, Viewport};
 
 /// Shared, mostly-immutable runtime data that every Lua plugin can
 /// query via the `ttymap` global. Built once per Lua subsystem
@@ -109,6 +109,8 @@ pub struct ViewMirror {
     pub viewport: Viewport,
     /// 3D is on and not easing out: mode "3d" for Lua.
     pub mode_3d: bool,
+    /// Who moves the camera.
+    pub driver: Driver,
 }
 
 /// Shared state owned by the **shared Lua VM** (the single Lua state

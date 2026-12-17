@@ -7,9 +7,12 @@
 
 local opensky = require("plugin.aircraft.opensky")
 local display = require("plugin.aircraft.display")
+local motion  = require("plugin.aircraft.motion")
+local models  = require("plugin.aircraft.models")
 local window  = require("ttymap.window")
 local options = require("ttymap.options")
 local ICAO, LON, LAT = opensky.ICAO, opensky.LON, opensky.LAT
+local HEADING, ON_GROUND = opensky.HEADING, opensky.ON_GROUND
 
 local state = {
     aircraft       = {},  -- OpenSky state vectors (see aircraft.opensky)
@@ -27,7 +30,7 @@ local w = nil       -- window handle while open; nil while closed
 local tick_handle = nil  -- on_tick subscription while open; nil while closed
 local markers = nil -- kept marker set while open; nil while closed
 local mark_items = {} -- reused by every refresh: thousands of tables
-local alt_opts = { alt = 0 }
+local pose = {}
 
 -- Empty-state placeholder. Used by the bridge while `count()`
 -- below is 0 (= no fetch result yet).
@@ -58,28 +61,76 @@ local function fly_to_selected()
     end
 end
 
-local function marker_opts(a)
-    alt_opts.alt = display.marker_alt(a)
-    return alt_opts
-end
+-- Where each listed plane is drawn this frame, by list index: lon, lat
+-- and, in 3D, alt and whether it is above the sea.
+local drawn = {}
+local project_opts = { alt = 0, sea = false }
 
--- Every plane's marker, kept by the host and drawn in every frame
--- until the next refresh replaces them. `color` is left to its
--- default (accent) and `alt` unset at 0, so the host reads less.
-local function show_markers()
-    local items, n = mark_items, #state.aircraft
-    for i = 1, n do
-        local a = state.aircraft[i]
-        local item = items[i]
-        if not item then
-            item = {}
-            items[i] = item
-        end
-        local alt = display.marker_alt(a)
-        item.lon, item.lat, item.glyph = a[LON], a[LAT], display.marker_for(a)
-        item.alt = alt ~= 0 and alt or nil
+local COLOR = "aircraft"
+local R = 6378137
+
+-- Every plane's marker and callsign where it is now, kept by the host
+-- until the next frame replaces them; in 3D an airborne plane is a
+-- model with its callsign beside it.
+local function show_markers(frame)
+    local now = ttymap.now()
+    local view
+    if frame and frame:camera().mode == "3d" then
+        local eye = frame:eye()
+        if eye then view = models.view(eye, frame:area_width()) end
     end
-    for i = n + 1, #items do items[i] = nil end
+    local right = view and math.rad(frame:camera().heading + 90)
+    local items, n = mark_items, 0
+    local function item()
+        n = n + 1
+        local it = items[n]
+        if not it then
+            it = {}
+            items[n] = it
+        end
+        it.glyph, it.label, it.alt, it.sea = nil, nil, nil, nil
+        return it
+    end
+    for i = 1, #state.aircraft do
+        local a = state.aircraft[i]
+        local t = motion.tracks[a[ICAO]]
+        local lon, lat, alt, heading = a[LON], a[LAT], 0, nil
+        if t then lon, lat, alt, heading = motion.at(t, now) end
+        if type(a[HEADING]) ~= "number" then heading = nil end
+        local airborne = a[ON_GROUND] ~= true
+        local cs = airborne and display.callsign(a) or ""
+        local color = i == state.selected and "accent_alt" or COLOR
+        local d = drawn[i]
+        if not d then
+            d = {}
+            drawn[i] = d
+        end
+        d.lon, d.lat, d.alt, d.sea = lon, lat, 0, false
+        local kind, scale
+        if view and airborne then kind, scale = models.place(view, lon, lat, alt) end
+        if kind then
+            pose.lon, pose.lat, pose.alt, pose.heading = lon, lat, alt, heading or 0
+            pose.pitch = t and motion.pitch(t) or 0
+            models.show(a[ICAO] or i, pose, kind, scale, COLOR)
+            d.alt, d.sea = alt, true
+            if cs ~= "" then
+                -- Clear of the right wing as the camera sees it.
+                local off = models.span(scale) / 2
+                local it = item()
+                it.lat = lat + math.deg(off * math.cos(right) / R)
+                it.lon = lon + math.deg(off * math.sin(right) / (R * math.cos(math.rad(lat))))
+                it.label, it.alt, it.sea, it.color = cs, alt, true, color
+            end
+        elseif not (view and airborne) then
+            local it = item()
+            it.lon, it.lat, it.color = lon, lat, color
+            it.glyph = display.marker_for(a, heading)
+            if cs ~= "" then it.label = cs end
+        end
+    end
+    for k = n + 1, #items do items[k] = nil end
+    for k = #state.aircraft + 1, #drawn do drawn[k] = nil end
+    if view then models.sweep() else models.clear() end
     if markers then
         markers:set(items)
     else
@@ -111,7 +162,7 @@ local function on_tick(frame)
             state.aircraft = opensky.limit_to_center(
                 opensky.parse(payload), cam.lon, cam.lat
             )
-            show_markers()
+            motion.update(state.aircraft, ttymap.now(), payload.time)
             -- Re-pin the selection to the same physical plane (by
             -- icao) in the refreshed list, so the highlight doesn't
             -- jump to whatever now sits at the old index.
@@ -155,8 +206,9 @@ local function on_tick(frame)
     if ccol and (ccol ~= state.cur_col or crow ~= state.cur_row) then
         state.cur_col, state.cur_row = ccol, crow
         local best, best_d = nil, 3   -- chebyshev distance < 3 ⇒ within 2 cells
-        for i, a in ipairs(state.aircraft) do
-            local acol, arow = frame:project(a[LON], a[LAT], marker_opts(a))
+        for i, d in ipairs(drawn) do
+            project_opts.alt, project_opts.sea = d.alt, d.sea
+            local acol, arow = frame:project(d.lon, d.lat, project_opts)
             if acol then
                 local d = math.max(math.abs(acol - ccol), math.abs(arow - crow))
                 if d < best_d then best, best_d = i, d end
@@ -171,10 +223,7 @@ local function on_tick(frame)
             state.selected_icao = state.aircraft[best][ICAO]
         end
     end
-    local a = state.aircraft[state.selected]
-    if a then
-        frame:point(a[LON], a[LAT], display.marker_for(a), "accent_alt", marker_opts(a))
-    end
+    show_markers(frame)
 end
 
 local function close()
@@ -189,6 +238,7 @@ local function close()
             markers:remove()
             markers = nil
         end
+        models.clear()
         -- Reset the first-fetch flag so the next open re-shows the
         -- "N in view" popup. Without this, reopening would silently
         -- reuse stale state.
@@ -199,7 +249,6 @@ end
 local function open()
     if w then return end
     tick_handle = ttymap.on_tick(on_tick)
-    show_markers()
     w = ttymap.window.open({
         name = "aircraft",
         place = "right",

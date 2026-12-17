@@ -10,6 +10,7 @@ of the same shape. Part of [Writing plugins](plugin-api.md).
 | `heading` | degrees clockwise from north the top of the map faces, `0..360`: the flat map turns like the 3D camera, and both share one heading |
 | `pitch`   | degrees the 3D camera is tilted away from straight down: `0` looks straight down, larger looks toward the horizon (the web-map convention, as in MapLibre). In 3D it stays within `10..78`; `0` on the flat map |
 | `mode`    | `"2d"` or `"3d"`. The latest camera turns `"2d"` as soon as 3D starts easing out (heading and pitch follow the easing until it lands); the per-frame one says whether that frame was drawn in 3D |
+| `driver`  | who moves the camera: `"user"`, `"flight"` or `"follow"` ([Who drives the camera](#who-drives-the-camera)). `ttymap.map.camera()` only |
 
 `ttymap.map.camera()` is the latest camera, mirrored before each redraw
 is requested; the per-frame `frame:camera()` is the camera the frame on

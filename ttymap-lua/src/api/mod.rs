@@ -156,7 +156,7 @@ use mlua::{Lua, Table};
 
 use crate::host::{LuaHostHandles, LuaHostShared, ViewMirror};
 use ttymap_engine::geo::LonLat;
-use ttymap_engine::map::Viewport;
+use ttymap_engine::map::{Driver, Viewport};
 use ttymap_engine::shared::http::HttpClient;
 use ttymap_shared::event::{Event, Level};
 use ttymap_tui::compositor::op::Op;
@@ -205,6 +205,7 @@ pub fn install(
             view3d: None,
         },
         mode_3d: false,
+        driver: Driver::User,
     }));
 
     let drivers = std::rc::Rc::new(map::Drivers::default());

@@ -16,6 +16,7 @@
 ---@field heading number Degrees clockwise from north the top of the map faces, `0..360`.
 ---@field pitch number Degrees tilted away from straight down; `0` on the flat map.
 ---@field mode "2d"|"3d"
+---@field driver? "user"|"flight"|"follow" Who moves the camera; `ttymap.map.camera()` only.
 
 ---@class ttymap.CameraChange
 ---@field lon? number
@@ -99,6 +100,7 @@ function Follower:active() end
 ---@field label? string
 ---@field color? ttymap.Color
 ---@field alt? number Metres above the ground.
+---@field sea? boolean `alt` is above the sea; drawn past the near ground in 3D.
 
 ---@class ttymap.Marks
 local Marks = {}
@@ -223,7 +225,7 @@ function Frame:cursor() end
 function Frame:cursor_cell() end
 ---@param lon number
 ---@param lat number
----@param opts? { alt?: number, occlude?: boolean }
+---@param opts? { alt?: number, sea?: boolean, occlude?: boolean }
 ---@return integer? col
 ---@return integer? row
 function Frame:project(lon, lat, opts) end
