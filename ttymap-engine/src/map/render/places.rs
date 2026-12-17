@@ -692,8 +692,11 @@ mod tests {
         );
     }
 
-    /// A tile of one feature per layer: `(layer, type, class, name, rings)`.
-    fn tile(features: &[(&str, &str, &str, &str, Vec<Vec<[i32; 2]>>)]) -> DecodedTile {
+    /// One feature: `(layer, type, class, name, rings)`.
+    type Spec<'a> = (&'a str, &'a str, &'a str, &'a str, Vec<Vec<[i32; 2]>>);
+
+    /// A tile of one feature per layer.
+    fn tile(features: &[Spec]) -> DecodedTile {
         use crate::map::tile::decode::TileLayer;
         let mut t = DecodedTile::empty();
         for (layer, kind, class, name, rings) in features {

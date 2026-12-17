@@ -1041,15 +1041,18 @@ impl UserData for ModelHandle {
 /// call. The closures borrow `cell` for `'scope`; once the host's
 /// `Lua::scope` returns the closures are dropped and the borrow is
 /// released, so it's safe to take the ratatui buffer back out.
-/// The names `map:place` gave lately, by the line that asked, so they
-/// stay put.
+/// The names `map:place` gave lately, by the line that asked and the
+/// point it asked about last, so they stay put.
 struct PlaceMemory {
     start: std::time::Instant,
-    sites: HashMap<String, Recent>,
+    sites: HashMap<String, Vec<(LonLat, Recent)>>,
 }
 
-/// Lines asking `map:place` remembered at once.
+/// Lines asking `map:place` remembered at once, and points for each.
 const PLACE_SITES: usize = 32;
+/// Metres from the point a line asked about last within which a point
+/// is taken to be the same one moved.
+const PLACE_NEAR_M: f64 = 2_000.0;
 
 pub(crate) fn make_map_table<'scope, 'lua_scope>(
     lua: &Lua,
@@ -1285,8 +1288,23 @@ where
                 if memory.sites.len() >= PLACE_SITES && !memory.sites.contains_key(&site) {
                     memory.sites.clear();
                 }
-                let recent = memory.sites.entry(site).or_default();
-                Ok(api.place(at, recent, now))
+                // A line asking about many points keeps one memory for each.
+                let asked = memory.sites.entry(site).or_default();
+                let i = match asked.iter().position(|(last, _)| {
+                    let dx = (last.lon - at.lon) * at.lat.to_radians().cos();
+                    dx.hypot(last.lat - at.lat) * 111_320.0 < PLACE_NEAR_M
+                }) {
+                    Some(i) => i,
+                    None => {
+                        if asked.len() >= PLACE_SITES {
+                            asked.remove(0);
+                        }
+                        asked.push((at, Recent::default()));
+                        asked.len() - 1
+                    }
+                };
+                asked[i].0 = at;
+                Ok(api.place(at, &mut asked[i].1, now))
             },
         )?,
     )?;

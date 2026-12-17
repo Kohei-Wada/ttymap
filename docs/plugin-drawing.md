@@ -208,19 +208,24 @@ local name = frame:place(lon, lat)  -- "Nishi-Shinjuku, Shinjuku", or nil
 local here = frame:place()          -- at the frame's center
 ```
 
-The name of the place at a point, read from the map tiles already
-loaded around the frame's center, flat or 3D, in
-`ttymap.opt.render.language`; it never asks a server. Over water it
-is the water's name, such as `"Tokyo Bay"`. On land it is the nearest
-neighbourhood, quarter or hamlet and the town or city it lies in. A
-numbered part of a quarter goes by the quarter's name. Nil where no
-name reaches: each kind of name reaches so far, from 1 km for a
-neighbourhood to 20 km for a city, so a town 30 km away is never
-given. Of names alike in distance, one with a town border in between
-comes last.
+The name of the place at a point, from the map tiles already loaded
+around the frame's center, flat or 3D, in `ttymap.opt.render.language`.
+It never asks a server. Points far from the center have only coarse
+tiles to go on, or none.
 
-The nearest name is a guess, and at a border it may name the
-neighbour. A name given in the last 3 s is kept until another is
-clearly nearer, so the name holds still in flight. Points far from
-the center have only coarse tiles to go on, or none. A call costs
-about 10 to 40 µs.
+Over wide water it is the water's name, such as `"Tokyo Bay"`. On land
+it is the nearest neighbourhood, quarter or hamlet, and the town or
+city it lies in. A numbered part of a quarter goes by the quarter's
+name.
+
+Each kind of name reaches so far, from 1 km for a neighbourhood to
+20 km for a city: a town 30 km away is never given, and nil where no
+name reaches. Of names alike in distance, one with a town border in
+between comes last. Still, the nearest name is a guess, and at a
+border it may name the neighbour.
+
+So that the name holds still in flight, a name is kept until another
+is clearly nearer, and a new answer is given once it has held for
+0.6 s. Each line of code that calls `place` keeps this memory for each
+point it follows: a point within 2 km of the one it asked about last.
+A call costs about 10 to 60 µs.
