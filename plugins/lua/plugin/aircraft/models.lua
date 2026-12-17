@@ -2,7 +2,7 @@
 -- kept big enough to see however far it is, out to where the earth's
 -- curve hides it.
 
-local airliner = require("plugin.tps.aircraft.airliner")
+local airliner = require("plugin.aircraft.airliner")
 
 local M = {}
 

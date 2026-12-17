@@ -32,7 +32,7 @@ Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lu
 
 ## Aircraft in 3D
 
-In 3D, each aircraft in the air is the [flight](flight.md)'s airliner at
+In 3D, each aircraft in the air is a model airliner at
 its altitude, heading and climb, with its callsign beside it. One too far
 to show its shape draws in five strokes, made bigger so that it stays
 about five cells across.
