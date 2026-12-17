@@ -20,7 +20,7 @@ cargo run -- --listen                                    # control socket; drive
 cargo run -- snap --lat 35.68 --lon 139.76 --zoom 15 --3d 0,55   # one frame as ANSI; --3d HEADING,PITCH
 ```
 
-All flags and `ctl` commands: [docs/usage.md](docs/usage.md).
+Keys and flags: [docs/usage.md](docs/usage.md); `snap` and every `ctl` command: [docs/scripting.md](docs/scripting.md).
 
 ## Where to read
 
@@ -28,13 +28,19 @@ All flags and `ctl` commands: [docs/usage.md](docs/usage.md).
 |---|---|
 | anything | [docs/architecture.md](docs/architecture.md): crates, processes, threads, message and render flow |
 | how state changes, what goes through `UserCommand` | [docs/design.md](docs/design.md) |
-| the 3D view or terrain | [docs/3d-view.md](docs/3d-view.md) |
-| the Lua API | [docs/plugin-api.md](docs/plugin-api.md) (what a plugin can call) and [docs/lua-architecture.md](docs/lua-architecture.md) (how it works inside) |
+| the 3D view or terrain | [docs/3d-renderer.md](docs/3d-renderer.md) (how it is drawn) and [docs/3d-view.md](docs/3d-view.md) (what users see) |
+| the Lua API | [docs/plugin-api.md](docs/plugin-api.md) and its parts `docs/plugin-*.md` (what a plugin can call) and [docs/lua-architecture.md](docs/lua-architecture.md) (how it works inside) |
 | options, keys, colors | [docs/configuration.md](docs/configuration.md) |
-| a plugin's behavior | [docs/plugins.md](docs/plugins.md) |
+| a plugin's behavior | [docs/plugins.md](docs/plugins.md), the flight [docs/flight.md](docs/flight.md) |
+| loading plugins, `ttymap.pack` | [docs/plugins-from-git.md](docs/plugins-from-git.md) |
 
 Each fact has one home among these. Change it there and link to it;
 do not copy it into another file.
+
+## Writing docs
+
+Follow [CONTRIBUTING.md](CONTRIBUTING.md#docs): no history or measurements in the docs,
+and a page over its word limit is cut or split, never given a higher limit.
 
 ## Rules the code does not show
 
@@ -51,8 +57,10 @@ do not copy it into another file.
   fails if it does (`labels.rs` and `marks.rs` excepted).
 - "Plugin" is a Lua idea only. Rust loads no plugin by name; it reads
   `lua/plugin/<name>` out of chunk names only to charge Lua time to it.
-- A change to the `ttymap` global updates `docs/plugin-api.md` and
+- A change to the `ttymap` global updates its part of the plugin API docs
+  (`docs/plugin-api.md` or `docs/plugin-*.md`) and
   `runtime/lua/ttymap/_meta.lua`; `meta_tests.rs` checks `_meta.lua`
   against the VM.
-- `tps_tests.rs` runs the ```lua blocks in `docs/plugins.md` (the glider
-  and its settings). Edit them with the test in mind.
+- `tps_tests.rs` runs the ```lua blocks in `docs/flight.md` and
+  `docs/flight-api.md` (the glider, its settings and the shadow). Edit them
+  with the test in mind.

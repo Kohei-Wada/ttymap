@@ -50,6 +50,22 @@
         };
       });
 
+      # The package's toolchain and build inputs, and the docs checks (`make docs`),
+      # at the versions flake.lock pins.
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+          packages = with pkgs; [
+            typos
+            rumdl
+            vale
+            mdbook
+            lychee
+            (python3.withPackages (p: [ p.pillow ]))
+          ];
+        };
+      });
+
       apps = forAllSystems (pkgs: {
         default = {
           type = "app";

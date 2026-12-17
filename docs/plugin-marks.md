@@ -1,0 +1,102 @@
+# Marks and models
+
+Things the map keeps and draws in every frame, with no Lua work per
+frame. Part of [Writing plugins](plugin-api.md).
+
+## Labels, layers and the sky
+
+`ttymap.map.set_labels_visible(bool)` shows or hides every map label, and
+`ttymap.map.set_layer_visible(name, bool)` every feature of one tile layer.
+`ttymap.map.set_sky(value)` sets the 3D view's sky for the session and
+takes what [`ttymap.opt.render.sky`](configuration.md#sky) takes: `true`
+(follow the time), `false` (none), `"HH:MM"` (that solar time) or
+`"morning"`, `"noon"`, `"evening"`, `"night"` (that look, the same at any
+place and season); another value is an error. `ttymap.map.sky()` gives
+back the sky now in the same form, the option's until `set_sky` is called.
+
+## Marks
+
+`ttymap.map.add_marks{...}` keeps a set of points and labels that the
+host draws in every frame, flat and 3D, with no Lua work per frame. It
+returns a handle: `handle:set{...}` replaces the whole set,
+`handle:remove()` drops it (idempotent; `set` on a removed handle does
+nothing).
+
+A plugin whose data changes now and then (aircraft refreshes
+every few seconds) builds the set when it changes instead of calling
+`frame:point` every frame; in 3D the set crosses to the engine only when
+it changes.
+
+```lua
+local planes = ttymap.map.add_marks{
+  { lon = 8.57, lat = 50.03, glyph = "↗", color = "accent", alt = 3000 },
+  { lon = 8.68, lat = 50.11, glyph = "●", label = "Frankfurt" },
+}
+planes:set{ { lon = 8.60, lat = 50.05, glyph = "→" } }
+planes:remove()
+```
+
+| Field | Meaning |
+|-------|---------|
+| `lon`, `lat` | required; where the point stands |
+| `glyph` | drawn as `frame:point` draws it: the first character, on the point |
+| `label` | drawn as `frame:label` draws it: the cell right of the point onward |
+| `color` | a color as `frame:point` takes it, default `"accent"`; names follow the theme |
+| `alt` | metres above the ground, used by the 3D view; default 0 |
+
+Each mark needs a `glyph`, a `label` or both. An unknown field or a
+non-number is an error.
+
+Sets draw under whatever `frame:point` and `frame:label` draw in that frame,
+and in the order they were added, so a plugin can keep every marker in a
+set and draw a highlighted one on top per frame. A set is one handle,
+not a handle per mark, because the data it suits arrives in batches: a
+refresh is one call and one message however many marks it holds.
+
+## Models
+
+`ttymap.map.add_model{...}` places a wireframe in the world once; the
+3D view draws it in every frame until it is removed, with nothing sent
+again per frame. It returns a handle: `handle:set{...}` moves it,
+`handle:remove()` drops it (idempotent; `set` on a removed handle does
+nothing).
+
+```lua
+local plane = ttymap.map.add_model{
+  segments = { { 0, -20, 2, 0, 19, 2 }, { -17, -7, 2, 17, -7, 2 } },
+  scale = 1, color = "accent",
+  lon = 138.73, lat = 35.36, alt = 4500, sea = true,
+  heading = 90, pitch = 0, roll = 0,
+}
+plane:set{ lon = 138.74, heading = 95 }
+plane:remove()
+```
+
+| Field | Meaning |
+|-------|---------|
+| `segments` | required; `{ x1, y1, z1, x2, y2, z2 }` lines in the model's own frame: x right, y ahead, z up, origin where it stands |
+| `scale` | metres per model unit, default 1 |
+| `color` | a color as `frame:point` takes it, default `"accent"`; names follow the theme |
+| `lon`, `lat` | required on `add_model`; where the origin stands |
+| `alt` | metres above the ground, or above the sea with `sea = true`; default 0 |
+| `heading`, `pitch`, `roll` | degrees: clockwise from north, nose up, right wing down; default 0 |
+
+`set` takes the pose fields (`lon`, `lat`, `alt`, `sea`, `heading`,
+`pitch`, `roll`); omitted ones keep their value. Segments, scale and
+color are fixed: remove the model and add another to change them. An
+unknown field or a non-number is an error.
+
+Models draw only in 3D, hidden behind nearer terrain and buildings and
+under plugin lines and marks. One a few dots across draws as one dot
+where it stands.
+
+The map's labels keep clear of the cells a model shows
+on, as of each other: one in the way is left out, and comes back once it
+has been clear for a few seconds, so a rocking wing does not make it
+blink. A model hidden behind a building or ridge holds no labels back.
+Plugin marks and per-frame labels are drawn over models.
+
+Changes ride the next redraw, throttled like overlays
+(`ttymap.opt.runtime.overlay_redraw_ms`); a camera move redraws at once
+and carries every change made before it, so a model moved in the same
+tick as the camera shows in the same frame.

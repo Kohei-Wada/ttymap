@@ -1,7 +1,7 @@
 //! The sky over the 3D view's ground, painted as the cells' background:
 //! morning, noon, evening or night by the sun's height and whether it
 //! rises or sets at the map's center, blended between them. See
-//! docs/3d-view.md.
+//! docs/3d-renderer.md.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

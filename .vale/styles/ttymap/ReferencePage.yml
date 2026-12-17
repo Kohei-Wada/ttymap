@@ -1,0 +1,6 @@
+extends: occurrence
+message: "Over 2500 words, the limit for a reference page: cut it or split it. Raising the limit is not the fix (CONTRIBUTING.md#docs)."
+scope: raw
+level: error
+max: 2500
+token: '[^\s]+'
