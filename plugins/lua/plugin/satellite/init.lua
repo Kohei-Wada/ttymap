@@ -26,7 +26,6 @@ local s = require("plugin.satellite.satellites").make({
     -- the period; the marker visibly speeds up at perigee and dawdles
     -- at apogee, half a planet's worth of map travel per pass.
     { display = "Chandra",  norad_id = 25867, color = "accent_alt", key = "C" },
-    { display = "TESS",     norad_id = 43435, color = "accent",     key = "E" },
 
     -- MEO (~20,000 km, 12 h period). Slow drift across the map,
     -- a different rhythm to the LEO sats.
