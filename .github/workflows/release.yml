@@ -103,7 +103,7 @@ jobs:
           key: release-${{ matrix.target }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build --profile dist --locked --target ${{ matrix.target }}
 
       # The binary has no exe-relative runtime lookup, so the archive
       # ships `runtime/` next to it and docs/install.md tells users to
@@ -120,11 +120,11 @@ jobs:
           cp docs/install.md "dist/${name}/docs/"
           cd dist
           if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "../target/${{ matrix.target }}/release/ttymap.exe" "${name}/"
+            cp "../target/${{ matrix.target }}/dist/ttymap.exe" "${name}/"
             7z a -tzip "${name}.zip" "${name}" > /dev/null
             echo "archive=dist/${name}.zip" >> "$GITHUB_OUTPUT"
           else
-            cp "../target/${{ matrix.target }}/release/ttymap" "${name}/"
+            cp "../target/${{ matrix.target }}/dist/ttymap" "${name}/"
             tar -czf "${name}.tar.gz" "${name}"
             echo "archive=dist/${name}.tar.gz" >> "$GITHUB_OUTPUT"
           fi
