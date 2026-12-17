@@ -29,8 +29,9 @@ non-window plugins happens here.**
 
 `text_anchored`'s anchor is a corner (`"top-left"`, `"top-right"`,
 `"bottom-left"`, `"bottom-right"`) or `"bottom"`, centred on the bottom
-row. With `{ front = true }` it draws its text after all windows;
-everything else is under them. `{ width = cols }` fills the line with the
+row. It draws its text after every `on_tick` callback, over the marks
+of all plugins, and under the windows; with `{ front = true }`, after all
+windows. `{ width = cols }` fills the line with the
 background up to `cols` columns, on the side away from the corner, so the
 rows of a panel end in one straight edge instead of running into the map:
 
