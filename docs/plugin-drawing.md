@@ -77,7 +77,7 @@ stays upright. `text_anchored` draws as on the flat map, upright in
 its corner, and `text_at` at its cell.
 
 Colors are `"body"`, `"accent"` (the default),
-`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`), any [`ttymap.opt.colors`](configuration.md#colors) name (`"water"`, `"label_city"`, …) or an xterm-256 index; window lines take the same names except the `ttymap.opt.colors` ones. An unknown name is an error.
+`"accent_alt"`, `"muted"`, `"road"`, any window style (`"highlight"`, `"link"`, `"selected"`, `"muted_fg"`), any [`ttymap.opt.colors`](configuration.md#colors) name (`"water"`, `"label_city"`, …), an xterm-256 index or `"#rrggbb"`, drawn as `ttymap.opt.colors` draws it; window lines take the same names except the `ttymap.opt.colors` ones. An unknown name is an error.
 
 ## Screen and ground
 

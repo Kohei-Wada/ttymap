@@ -6,7 +6,7 @@
 -- docs/plugin-api.md. A test checks that every name here exists and that
 -- every name ttymap gives is here.
 
----@alias ttymap.Color string|integer A style keyword ("accent", "muted", …), a `ttymap.opt.colors` name, or an xterm-256 index.
+---@alias ttymap.Color string|integer A style keyword ("accent", "muted", …), a `ttymap.opt.colors` name, an xterm-256 index, or "#rrggbb".
 ---@alias ttymap.Anchor "top-left"|"top-right"|"bottom-left"|"bottom-right"|"bottom"
 
 ---@class ttymap.Camera
