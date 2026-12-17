@@ -415,7 +415,7 @@ pub const DARK: ColorPalette = ColorPalette {
     focus: Indexed(81),      // light blue (#5fd7ff)
     quiet_text: true,
     fg: Indexed(231),               // White
-    muted: Indexed(242),            // DarkGray
+    muted: Indexed(244),            // #808080
     water: Indexed(69),             // #5f87ff
     waterway: Indexed(153),         // #a0c8f0
     waterway_deep: Indexed(153),    // same as waterway in dark
@@ -474,8 +474,8 @@ pub const DARK: ColorPalette = ColorPalette {
     poi_label_2: Indexed(226),          // #ee0
     poi_label_3: Indexed(184),          // #cc0
     poi_label_4: Indexed(142),          // #aa0
-    rail_station_label: Indexed(241),   // #666
-    airport_label: Indexed(241),        // #666
+    rail_station_label: Indexed(243),   // #767676
+    airport_label: Indexed(243),        // #767676
     road_label: Indexed(95),            // #765
     housenum_label: Indexed(103),       // #88a
 };
@@ -734,7 +734,7 @@ mod tests {
         assert_eq!(p.poi_label_1, c("#ff0"));
         assert_eq!(p.poi_label_3, c("#cc0"));
         assert_eq!(p.poi_label_4, c("#aa0"));
-        assert_eq!(p.rail_station_label, c("#666"));
+        assert_eq!(p.rail_station_label, c("#777"));
         assert_eq!(p.road_label, c("#765"));
         assert_eq!(p.housenum_label, c("#88a"));
     }
