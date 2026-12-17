@@ -7,9 +7,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::blocks::{Blocks, FRAME_POINTS, KeptBlocks, SentBlocks, Shared};
-use super::camera::{Anchor, Camera};
+use super::camera::{Anchor, Camera, Placement};
 use super::marks::Ground;
-use super::terrain::TileGround;
+use super::terrain::{FarMesh, TileGround};
 use crate::geo::{self, LonLat};
 use crate::map::View3d;
 use crate::map::terrain::grid::{Grid, N};
@@ -47,13 +47,21 @@ pub struct Relief {
     /// `(x, y)`, sorted; empty on flat ground.
     pub(super) grids: Vec<((i32, i32), Arc<Grid>)>,
     /// Grids of the far terrain drawn past them, coarser with distance,
-    /// by `(z, wrapped x, y)`, sorted.
+    /// by `(z, wrapped x, y)`, sorted, each with the cells across and
+    /// down it was meshed with.
     #[serde(default)]
-    pub(super) far_grids: Vec<((u32, i32, i32), Metres)>,
+    pub(super) far_grids: Vec<((u32, i32, i32), FarGrid)>,
     /// The buildings of the near tiles with a scene, by wrapped `(x, y)`,
     /// sorted.
     #[serde(default)]
     pub(super) blocks: Vec<((i32, i32), Shared)>,
+}
+
+/// A far tile's grid and the cells across and down it was meshed with.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct FarGrid {
+    grid: Metres,
+    cells: [u8; 2],
 }
 
 /// A far tile's grid, sent in whole metres, two bytes each: half the
@@ -161,10 +169,14 @@ impl Relief {
         }
     }
 
-    pub(super) fn add_far(&mut self, key: &TileKey, grid: &Arc<Grid>) {
+    pub(super) fn add_far(&mut self, key: &TileKey, grid: &Arc<Grid>, [u, v]: [usize; 2]) {
         let k = (key.z, key.x, key.y);
         if let Err(i) = self.far_grids.binary_search_by(|(at, _)| at.cmp(&k)) {
-            self.far_grids.insert(i, (k, Metres(grid.clone())));
+            let far = FarGrid {
+                grid: Metres(grid.clone()),
+                cells: [u as u8, v as u8],
+            };
+            self.far_grids.insert(i, (k, far));
         }
     }
 
@@ -176,12 +188,14 @@ impl Relief {
         Some(&self.grids[i].1)
     }
 
-    fn far_grid(&self, z: u32, x: i32, y: i32) -> Option<&Grid> {
+    /// A far tile's grid and the cells across and down it was meshed with.
+    fn far_grid(&self, z: u32, x: i32, y: i32) -> Option<(&Grid, [usize; 2])> {
         let i = self
             .far_grids
             .binary_search_by(|(at, _)| at.cmp(&(z, x, y)))
             .ok()?;
-        Some(&self.far_grids[i].1.0)
+        let FarGrid { grid, cells } = &self.far_grids[i].1;
+        Some((&grid.0, cells.map(usize::from)))
     }
 
     /// Metres above the ground at the map center of the ground `east`
@@ -206,7 +220,7 @@ impl Relief {
         let ground = TileGround {
             grid: Some(self.grid((tx as i32).rem_euclid(size), ty as i32)?),
             pivot: self.pivot,
-            bend: None,
+            far: None,
         };
         Some(ground.lift([(x - tx) as f32, (y - ty) as f32]))
     }
@@ -273,7 +287,7 @@ impl Lens {
             .grids
             .iter()
             .map(|(_, g)| g.hi)
-            .chain(relief.far_grids.iter().map(|(_, g)| g.0.hi))
+            .chain(relief.far_grids.iter().map(|(_, g)| g.grid.0.hi))
             .reduce(f32::max)
             .map(|hi| hi - relief.pivot);
         Lens {
@@ -350,8 +364,8 @@ impl Lens {
             let s = f64::from(1u32 << (z - zt));
             let (x, y) = (t.x / s, t.y / s);
             let wrap = (x.floor() as i32).rem_euclid(geo::tile_grid_size(zt));
-            let g = self.relief.far_grid(zt, wrap, y.floor() as i32)?;
-            Some(g.at(at(x, y)))
+            let (g, cells) = self.relief.far_grid(zt, wrap, y.floor() as i32)?;
+            Some(g.on(cells, at(x, y)))
         })
     }
 
@@ -455,10 +469,10 @@ impl Lens {
     }
 
     /// Height above the pivot of the terrain drawn at `east`, `north`
-    /// (metres from the center; `turned` on the camera's ground) past
-    /// where the near ground ends: a near tile's, or a far tile's
-    /// dropped with the earth's curve. `None` where nothing is drawn.
-    fn far_height(&self, east: f32, north: f32, turned: [f32; 2]) -> Option<f32> {
+    /// (metres from the center) past where the near ground ends: a near
+    /// tile's, or a far tile's as its mesh draws it, dropped with the
+    /// earth's curve. `None` where nothing is drawn.
+    fn far_height(&self, east: f32, north: f32) -> Option<f32> {
         let (x, y) = self.at.tile(east, north);
         let size = geo::tile_grid_size(self.at.z);
         if !(x.is_finite() && (0.0..f64::from(size)).contains(&y)) {
@@ -466,22 +480,32 @@ impl Lens {
         }
         let (tx, ty) = (x.floor(), y.floor());
         let at = |tx: f64, ty: f64, x: f64, y: f64| [(x - tx) as f32, (y - ty) as f32];
-        let ground = |grid, bend| TileGround {
-            grid: Some(grid),
-            pivot: self.relief.pivot,
-            bend,
-        };
         if let Some(g) = self.relief.grid((tx as i32).rem_euclid(size), ty as i32) {
-            return Some(ground(g, None).lift(at(tx, ty, x, y)));
+            let ground = TileGround {
+                grid: Some(g),
+                pivot: self.relief.pivot,
+                far: None,
+            };
+            return Some(ground.lift(at(tx, ty, x, y)));
         }
-        let bend = Some(self.cam.bend());
+        let Anchor { cx, cy, tile_m, .. } = self.at;
         for &zt in &self.far_zooms {
             let s = f64::from(1u32 << (self.at.z - zt));
             let (x, y) = (x / s, y / s);
             let (tx, ty) = (x.floor(), y.floor());
             let wrap = (tx as i32).rem_euclid(geo::tile_grid_size(zt));
-            if let Some(g) = self.relief.far_grid(zt, wrap, ty as i32) {
-                return Some(ground(g, bend).z(at(tx, ty, x, y), turned));
+            if let Some((g, cells)) = self.relief.far_grid(zt, wrap, ty as i32) {
+                let place = Placement {
+                    east: ((tx * s - cx) * tile_m) as f32,
+                    north: ((cy - ty * s) * tile_m) as f32,
+                    scale: (s * tile_m) as f32,
+                };
+                let ground = TileGround {
+                    grid: Some(g),
+                    pivot: self.relief.pivot,
+                    far: Some(FarMesh::new(&self.cam, place, cells)),
+                };
+                return Some(ground.z(at(tx, ty, x, y)));
             }
         }
         None
@@ -538,7 +562,7 @@ impl Lens {
                 let past = |d: f32| {
                     let p = at(d);
                     let [east, north] = cam.unturn([p[0], p[1]]);
-                    self.far_height(east, north, [p[0], p[1]])
+                    self.far_height(east, north)
                         .map_or(f32::INFINITY, |h| p[2] - h)
                 };
                 // The ray's height is `rise * d + (its height at 0)`;
@@ -895,6 +919,20 @@ mod tests {
     /// A lens on terrain from `height`, with near and far tiles chosen
     /// as a frame draws them, out to the horizon.
     fn far_lens(heading: f64, pitch: f64, zoom: f64, height: &dyn Fn(f64, f64) -> f32) -> Lens {
+        far_tiles(heading, pitch, zoom, height).0
+    }
+
+    /// The far tiles drawn in a frame: where each lies, its mesh and its
+    /// grid.
+    type FarTiles = Vec<(Placement, [usize; 2], Arc<Grid>)>;
+
+    /// [`far_lens`], and the far tiles the frame meshed.
+    fn far_tiles(
+        heading: f64,
+        pitch: f64,
+        zoom: f64,
+        height: &dyn Fn(f64, f64) -> f32,
+    ) -> (Lens, FarTiles) {
         let view = View3d {
             heading,
             pitch,
@@ -917,7 +955,8 @@ mod tests {
             });
             r.add(&TileKey::new(z, tx.rem_euclid(grid), *ty), &Arc::new(g));
         }
-        for (key, _, _) in &tiles.far {
+        let mut far = Vec::new();
+        for (key, place, _) in &tiles.far {
             let s = f64::from(1u32 << (z - key.z));
             let g = Grid::from_fn(|[u, v]| {
                 height(
@@ -925,10 +964,44 @@ mod tests {
                     (f64::from(key.y) + f64::from(v)) * s,
                 )
             });
-            r.add_far(key, &Arc::new(g));
+            let g = Arc::new(g);
+            let cells = super::super::terrain::cells(&cam, *place, &g, 300.0, cam.bend());
+            r.add_far(key, &g, cells);
+            far.push((*place, cells, g));
         }
         assert!(!r.far_grids.is_empty());
-        Lens::new(CENTER, zoom, view, Arc::new(r))
+        (Lens::new(CENTER, zoom, view, Arc::new(r)), far)
+    }
+
+    #[test]
+    fn the_far_ground_is_read_as_the_frame_meshed_it() {
+        let zoom = 14.0;
+        let z = tile_zoom(zoom, W);
+        let (l, far) = far_tiles(30.0, 15.0, zoom, &range(z, 40.0, 25_000.0));
+        assert!(far.iter().any(|t| t.1 != [N, N]), "some far tile is coarse");
+        let mut read = 0;
+        for (place, cells, g) in &far {
+            let drawn = TileGround {
+                grid: Some(g),
+                pivot: 300.0,
+                far: Some(FarMesh::new(&l.cam, *place, *cells)),
+            };
+            for uv in [[0.3, 0.6], [0.71, 0.13], [0.5, 0.5]] {
+                let [x, y] = place.ground(&l.cam, uv);
+                let [east, north] = l.cam.unturn([x, y]);
+                let Some(h) = l.far_height(east, north) else {
+                    continue;
+                };
+                // Whole metres, as far grids cross the pipe.
+                assert!(
+                    (h - drawn.z(uv)).abs() <= 0.5,
+                    "{uv:?}: {h} {}",
+                    drawn.z(uv)
+                );
+                read += 1;
+            }
+        }
+        assert!(read > 100, "{read}");
     }
 
     /// Where a point on the ground found by `ground` shows on screen,
@@ -940,7 +1013,7 @@ mod tests {
         if l.cam.depth(y, near) <= l.cam.dist * l.cam.near_end {
             return l.screen(ll, 0.0, false);
         }
-        let z = l.far_height(east, north, [x, y])?;
+        let z = l.far_height(east, north)?;
         Some(l.cam.screen(x, y, z, l.cam.depth(y, z)))
     }
 

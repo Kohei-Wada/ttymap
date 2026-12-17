@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use ratatui::{buffer::Buffer, layout::Rect};
+use ratatui::layout::Rect;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_tui::theme::{DARK, UiTheme};
@@ -38,11 +38,11 @@ fn given() -> BTreeSet<String> {
     let Vm { lua, ticks, .. } = Vm::install(lua, Some(&app_dirs(&root)));
     let names: mlua::Table = lua.load(WALK).eval().expect("walk");
     let area = Rect::new(0, 0, 40, 10);
-    let mut buf = Buffer::empty(area);
+    let mut buf = crate::test_support::Canvas::new(area);
     let frame = MapFrame::new(Vec::new(), 40, 10);
     let theme = UiTheme::from_palette(&DARK);
     let mut sink = Overlays::default();
-    let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+    let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
     ticks.dispatch(&mut api);
     names
         .sequence_values::<String>()

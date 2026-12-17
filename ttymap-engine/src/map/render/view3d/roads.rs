@@ -114,8 +114,8 @@ fn band_segments(
         .map(|i| {
             let (a, b) = (line[i], line[i + 1]);
             let depth = |p: [f32; 2]| {
-                let [x, y] = place.ground(cam, p);
-                cam.depth(y, lift.map_or(0.0, |g| g.z(p, [x, y])))
+                let y = place.ground(cam, p)[1];
+                cam.depth(y, lift.map_or(0.0, |g| g.z(p)))
             };
             // The nearer end decides: a long straight block runs on from it.
             let d = depth(a).min(depth(b));
@@ -210,7 +210,7 @@ impl<O: Out> Painter<O> {
                 let Patch { off, scale, .. } = Patch::of(&c.water, key, on);
                 let tile = BandTile {
                     place: t.place,
-                    ground: bands.band(&t.grid),
+                    ground: bands.band(cam, &t.grid, t.place, t.cells),
                     off,
                     scale,
                 };
@@ -221,7 +221,7 @@ impl<O: Out> Painter<O> {
             let m = &bands.mid[i];
             let tile = BandTile {
                 place: m.place,
-                ground: bands.band(&m.grid),
+                ground: bands.band(cam, &m.grid, m.place, m.cells),
                 off: [0.0, 0.0],
                 scale: 1.0,
             };

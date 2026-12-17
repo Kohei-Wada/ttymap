@@ -461,10 +461,16 @@ mod tests {
         let (mut buf, area, frame, theme) = test_support::fixture(120, 80);
         let mut sink = ttymap_engine::map::render::overlay::Overlays::default();
         handle.tick(&mut MapApi::new(
-            &mut buf, area, &frame, &theme, None, &mut sink,
+            &mut buf.grid,
+            area,
+            &frame,
+            &theme,
+            None,
+            &mut sink,
         ));
         (0..area.height)
             .map(|y| {
+                buf.show();
                 let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
                 row.trim().to_string()
             })

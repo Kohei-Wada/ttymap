@@ -2756,6 +2756,7 @@ dependencies = [
 name = "ttymap-tui"
 version = "0.12.0"
 dependencies = [
+ "compact_str",
  "crossterm",
  "log",
  "ratatui",
@@ -2763,6 +2764,7 @@ dependencies = [
  "ttymap-config",
  "ttymap-engine",
  "ttymap-shared",
+ "unicode-segmentation",
  "unicode-width 0.2.3",
 ]
 

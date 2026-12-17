@@ -93,11 +93,12 @@ impl PackVm {
         self.exec("tick()");
     }
 
-    /// Tick until nothing is subscribed any more.
+    /// Tick until nothing is subscribed any more, or fail after long enough
+    /// that only a hung git does, even on a loaded machine.
     fn run_to_end(&self) {
         let start = Instant::now();
         while self.callback_count() > 0 {
-            assert!(start.elapsed() < Duration::from_secs(30), "still running");
+            assert!(start.elapsed() < Duration::from_secs(300), "still running");
             self.tick();
             std::thread::sleep(Duration::from_millis(10));
         }

@@ -19,10 +19,11 @@ fn notified(setup: &str, messages: &[&str]) -> Vec<String> {
     // Tall enough for the nine rows kept free under the popups.
     let (mut buf, area, frame, theme) = fixture(40, 18);
     let mut sink = Overlays::default();
-    let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+    let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
     vm.ticks.dispatch(&mut api);
     let front = api.into_front();
-    crate::map_api::draw_front(&front, &mut buf, area, &theme);
+    crate::map_api::draw_front(&front, &mut buf.grid, area, &theme);
+    buf.show();
     let wide = |x: u16, y: u16| {
         x > 0 && unicode_width::UnicodeWidthStr::width(buf[(x - 1, y)].symbol()) == 2
     };
@@ -92,10 +93,11 @@ fn a_popup_goes_when_the_clock_passes_its_ttl() {
         vm.ticks.set_now(t0 + std::time::Duration::from_secs(secs));
         let (mut buf, area, frame, theme) = fixture(40, 18);
         let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         vm.ticks.dispatch(&mut api);
         let front = api.into_front();
-        crate::map_api::draw_front(&front, &mut buf, area, &theme);
+        crate::map_api::draw_front(&front, &mut buf.grid, area, &theme);
+        buf.show();
         (0..18).any(|y| {
             (0..40)
                 .map(|x| buf[(x, y)].symbol())

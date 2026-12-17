@@ -96,6 +96,38 @@ const LEAST_SPAN: f64 = 1.0;
 const DUSK: (f64, f64) = (-12.0, -4.0);
 const DAY: (f64, f64) = (2.0, 20.0);
 
+/// Metres over the sea the sky starts to darken from, and those its top
+/// and the rest are black by: from a fighter's cruise up, the air thins.
+const THIN_AIR: f64 = 10_000.0;
+const SPACE_TOP: f64 = 50_000.0;
+const SPACE: f64 = 100_000.0;
+
+/// How far the sky's top and the rest have gone to space at `eye`
+/// metres over the sea, 0 to 1 by the log of the height.
+fn space(eye: f64) -> (f32, f32) {
+    let by = |end: f64| {
+        smooth(
+            0.0,
+            1.0,
+            (eye.max(1.0) / THIN_AIR).ln() / (end / THIN_AIR).ln(),
+        )
+    };
+    (by(SPACE_TOP), by(SPACE))
+}
+
+/// The sky `c` seen from `eye` metres over the sea: toward the night's
+/// top, the darkest sky the style has, as the air thins.
+fn thin(p: &ColorPalette, c: SkyColors, eye: f64) -> SkyColors {
+    let (top, rest) = space(eye);
+    let black = p.sky_night.high;
+    SkyColors {
+        high: mix(c.high, black, top),
+        low: mix(c.low, black, rest),
+        glow: mix(c.glow, black, rest),
+        horizon: mix(c.horizon, black, rest),
+    }
+}
+
 fn blend(a: SkyColors, b: SkyColors, t: f32) -> SkyColors {
     SkyColors {
         high: mix(a.high, b.high, t),
@@ -127,10 +159,10 @@ fn color(c: &SkyColors, up: f64) -> Color {
 /// Without 24-bit colors, one xterm color for the whole sky, picked by
 /// hand for each time of day: the nearest to a blend can be anything,
 /// a magenta at dusk among them.
-fn flat(p: &ColorPalette, el: f64, setting: f64) -> Color {
+fn flat(p: &ColorPalette, el: f64, setting: f64, eye: f64) -> Color {
     let mid = |(a, b): (f64, f64)| (a + b) / 2.0;
     let [morning, noon, evening, night] = p.sky_xterm;
-    if el < mid(DUSK) {
+    if el < mid(DUSK) || space(eye).1 >= 0.5 {
         night
     } else if el >= mid(DAY) {
         noon
@@ -156,7 +188,7 @@ pub(super) fn key(
         let c = colors(palette, el, setting);
         [color(&c, 0.0), color(&c, 1.0)]
     } else {
-        [flat(palette, el, setting); 2]
+        [flat(palette, el, setting, 0.0); 2]
     })
 }
 
@@ -180,13 +212,15 @@ pub(super) struct Paint {
 
 impl Paint {
     /// `None` without a sky: none asked for, or no sky on screen. The horizon lies `dip` degrees under the eye's
-    /// level, where the earth curves away.
+    /// level, where the earth curves away; the eye stands `eye` metres
+    /// over the sea.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         look: &SkyLook,
         palette: &ColorPalette,
         cam: &Camera,
         dip: f64,
+        eye: f64,
         lon: f64,
         lat: f64,
         now: f64,
@@ -201,7 +235,7 @@ impl Paint {
             return None;
         }
         let span = top.max(LEAST_SPAN);
-        let c = colors(palette, el, setting);
+        let c = thin(palette, colors(palette, el, setting), eye);
         let at = |y: f32| color(&c, (over(y) / span).clamp(0.0, 1.0));
         let n = cam.h as usize / 4;
         let rows = (0..n)
@@ -209,7 +243,7 @@ impl Paint {
                 if look.truecolor {
                     at(r as f32 * 4.0 + 2.0)
                 } else {
-                    flat(palette, el, setting)
+                    flat(palette, el, setting, eye)
                 }
             })
             .collect();
@@ -373,8 +407,9 @@ mod tests {
             truecolor: true,
             blocks: true,
         };
-        let paint =
-            |p: &ColorPalette, pitch| Paint::new(&look, p, &cam(pitch), 0.0, 139.7, 35.7, NOON);
+        let paint = |p: &ColorPalette, pitch| {
+            Paint::new(&look, p, &cam(pitch), 0.0, 0.0, 139.7, 35.7, NOON)
+        };
         let low = paint(&DARK, 12.0).expect("a sky over the horizon");
         assert_eq!(low.rows.len(), 30);
         assert_eq!(low.bg(0, 8, DARK.background), DARK.sky_noon.high, "the top");
@@ -392,7 +427,7 @@ mod tests {
             when: Sky::Off,
             ..look
         };
-        assert!(Paint::new(&none, &DARK, &cam(12.0), 0.0, 139.7, 35.7, NOON).is_none());
+        assert!(Paint::new(&none, &DARK, &cam(12.0), 0.0, 0.0, 139.7, 35.7, NOON).is_none());
     }
 
     #[test]
@@ -421,7 +456,8 @@ mod tests {
             truecolor: true,
             blocks: true,
         };
-        let paint = |look: &SkyLook| Paint::new(look, &DARK, &cam, 0.0, 139.7, 35.7, NOON).unwrap();
+        let paint =
+            |look: &SkyLook| Paint::new(look, &DARK, &cam, 0.0, 0.0, 139.7, 35.7, NOON).unwrap();
         let p = paint(&look);
         assert_eq!(p.halves.len(), p.rows.len());
         assert!((0..p.rows.len()).any(|r| p.halves(r).is_some_and(|[up, down]| up != down)));
@@ -542,7 +578,7 @@ mod tests {
         }
         // In Tromsø in December the sun stays under the horizon: night,
         // and twilight around noon, never the noon sky; in June never night.
-        let tromso = |t: f64| flat(&DARK, sun(18.96, 69.65, t).0, sun(18.96, 69.65, t).1);
+        let tromso = |t: f64| flat(&DARK, sun(18.96, 69.65, t).0, sun(18.96, 69.65, t).1, 0.0);
         let hours =
             |days: f64| (0..24).map(move |h| NOON + days * 86_400.0 + f64::from(h) * 3600.0);
         assert!(hours(0.0).all(|t| tromso(t) != Indexed(25)));
@@ -575,6 +611,42 @@ mod tests {
                 }
                 last = Some(now);
             }
+        }
+    }
+
+    #[test]
+    fn the_sky_holds_to_ten_km_and_is_black_from_a_hundred() {
+        use crate::theme::BRIGHT;
+        for p in [&DARK, &BRIGHT] {
+            for look in [p.sky_morning, p.sky_noon, p.sky_evening, p.sky_night] {
+                for eye in [-400.0, 0.0, 3000.0, THIN_AIR] {
+                    assert_eq!(thin(p, look, eye), look, "{eye}");
+                }
+                let high = thin(p, look, 15_000.0);
+                assert_ne!(high, look, "a fighter's ceiling");
+                for eye in [SPACE, 400_000.0, 4e7] {
+                    let night = p.sky_night.high;
+                    let all = SkyColors {
+                        high: night,
+                        low: night,
+                        glow: night,
+                        horizon: night,
+                    };
+                    assert_eq!(thin(p, look, eye), all, "{eye}");
+                }
+            }
+            for (el, setting) in [(40.0, 0.0), (-2.0, 1.0)] {
+                assert_ne!(flat(p, el, setting, 0.0), p.sky_xterm[3]);
+                assert_eq!(flat(p, el, setting, 10_000.0), flat(p, el, setting, 0.0));
+                assert_eq!(flat(p, el, setting, SPACE), p.sky_xterm[3]);
+            }
+        }
+        // The top goes first, and both only darken on the way up.
+        let mut last = (0.0, 0.0);
+        for km in 10..=100 {
+            let (top, rest) = space(f64::from(km) * 1000.0);
+            assert!(top >= rest && top >= last.0 && rest >= last.1, "{km} km");
+            last = (top, rest);
         }
     }
 }
