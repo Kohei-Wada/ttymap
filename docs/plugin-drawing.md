@@ -141,6 +141,7 @@ as a space (`"fast food"`, `"park"`), `"road"`, `"railway"` or
 `"address"`. `color` is the color it is drawn in, your
 [`ttymap.opt.colors`](configuration.md#colors) included: an xterm-256
 index, or `"#rrggbb"` for a 24-bit one. A palette row takes both.
+
 `street`, on a flat map's `"address"` only, is the nearest named road
 in the same tile, within about 1/32 of the tile: a guess at the street
 the house number is on, as the tiles carry only the number. It is nil
