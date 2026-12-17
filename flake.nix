@@ -56,6 +56,8 @@
         default = pkgs.mkShell {
           inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
           packages = with pkgs; [
+            clippy
+            rustfmt
             typos
             rumdl
             vale

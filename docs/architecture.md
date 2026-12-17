@@ -119,7 +119,8 @@ main thread: ui::draw(f, DrawInputs { .. }):
   2. LuaHandle::tick → TickRegistry::dispatch: every on_tick callback
      runs once with a MapApi, drawing into the buffer and queueing
      overlays (lines; over a 3D frame also points and labels, which the
-     engine projects)
+     engine projects); text they anchor without `front` goes on after
+     the last of them, over their marks
   3. the compositor draws the windows over the map, unless hidden
      (compositor/layout.rs places them; a column that does not fit
      folds all but the one focused last to its title), then the
