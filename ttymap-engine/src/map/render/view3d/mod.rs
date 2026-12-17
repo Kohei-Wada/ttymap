@@ -643,6 +643,7 @@ impl View3dRenderer {
             relief: Some(Arc::new(relief)),
             credits: None,
             labels: placed,
+            places: Vec::new(),
             missing: 0,
             render_ms: 0.0,
         }

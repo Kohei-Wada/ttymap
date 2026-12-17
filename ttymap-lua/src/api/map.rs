@@ -53,6 +53,7 @@ use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::camera::engine_pitch;
 use ttymap_engine::map::render::objects::{Model, ObjectOp, Pose};
 use ttymap_engine::map::render::overlay::UserMark;
+use ttymap_engine::map::render::places::Recent;
 use ttymap_engine::map::{Alt, CameraChange, Ended, FlyTo, FollowMouse, MapAction, View3d};
 use ttymap_engine::theme::{Color, Indexed};
 use ttymap_shared::UserCommand;
@@ -1040,6 +1041,16 @@ impl UserData for ModelHandle {
 /// call. The closures borrow `cell` for `'scope`; once the host's
 /// `Lua::scope` returns the closures are dropped and the borrow is
 /// released, so it's safe to take the ratatui buffer back out.
+/// The names `map:place` gave lately, by the line that asked, so they
+/// stay put.
+struct PlaceMemory {
+    start: std::time::Instant,
+    sites: HashMap<String, Recent>,
+}
+
+/// Lines asking `map:place` remembered at once.
+const PLACE_SITES: usize = 32;
+
 pub(crate) fn make_map_table<'scope, 'lua_scope>(
     lua: &Lua,
     scope: &'scope Scope<'scope, 'lua_scope>,
@@ -1227,6 +1238,57 @@ where
             let at = args::point("elevation", lon, lat)?;
             Ok(cell.borrow().elevation(at))
         })?,
+    )?;
+    // `map:place(lon?, lat?) -> name | nil` — the place at the point,
+    // the frame's center by default, from the tiles about the center.
+    table.set(
+        "place",
+        scope.create_function(
+            |lua, (_self, lon, lat): (mlua::Table, Option<f64>, Option<f64>)| {
+                let api = cell.borrow();
+                let at = match (lon, lat) {
+                    (Some(lon), Some(lat)) => args::point("place", lon, lat)?,
+                    (None, None) => api.center(),
+                    _ => {
+                        return Err(mlua::Error::runtime(
+                            "place: give both lon and lat, or neither",
+                        ));
+                    }
+                };
+                // Each line that asks keeps its own names, so two points
+                // asked each frame do not take turns.
+                let mut site = String::new();
+                for level in 0..4 {
+                    let found = lua.inspect_stack(level, |d| {
+                        d.current_line()
+                            .map(|line| format!("{}:{line}", d.source().source.unwrap_or_default()))
+                    });
+                    match found {
+                        Some(Some(s)) => {
+                            site = s;
+                            break;
+                        }
+                        Some(None) => {}
+                        None => break,
+                    }
+                }
+                if lua.app_data_ref::<PlaceMemory>().is_none() {
+                    lua.set_app_data(PlaceMemory {
+                        start: std::time::Instant::now(),
+                        sites: HashMap::new(),
+                    });
+                }
+                let mut memory = lua
+                    .app_data_mut::<PlaceMemory>()
+                    .ok_or_else(|| mlua::Error::runtime("place: no memory"))?;
+                let now = memory.start.elapsed().as_secs_f64();
+                if memory.sites.len() >= PLACE_SITES && !memory.sites.contains_key(&site) {
+                    memory.sites.clear();
+                }
+                let recent = memory.sites.entry(site).or_default();
+                Ok(api.place(at, recent, now))
+            },
+        )?,
     )?;
     // `map:roof(lon, lat) -> metres | false | nil` — the roof of the
     // building the 3D frame drew over the point; false over open ground,
@@ -2001,6 +2063,14 @@ mod tests {
                     "wall: alt, heading, distance and width must be finite",
                 ),
                 (
+                    r#"map:place(35.6, 139.7)"#,
+                    "place: lat must be within -90..90, got 139.7 (lon comes first)",
+                ),
+                (
+                    r#"map:place(139.7)"#,
+                    "place: give both lon and lat, or neither",
+                ),
+                (
                     r#"map:elevation(35.6, 139.7)"#,
                     "elevation: lat must be within -90..90, got 139.7 (lon comes first)",
                 ),
@@ -2011,6 +2081,46 @@ mod tests {
             Ok(())
         })
         .expect("scope");
+    }
+
+    /// `map:place` names a point, the frame's center by default, from
+    /// the tiles the frame carries, and nil where none reach.
+    #[test]
+    fn place_names_a_point_from_the_frames_tiles() {
+        use std::sync::Arc;
+        use ttymap_engine::map::render::places::{Places, SharedPlaces};
+        use ttymap_engine::map::tile::TileKey;
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../ttymap-engine/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let tile = ttymap_engine::map::tile::decode::decode(&bytes);
+        let (mut buf, area, mut frame, theme) = fixture(40, 10);
+        frame.center = LonLat {
+            lon: 139.6917,
+            lat: 35.6896,
+        };
+        let mut sink = Overlays::default();
+        let run = |frame: &MapFrame, buf: &mut Buffer, sink: &mut Overlays| {
+            let mut api = MapApi::new(buf, area, frame, &theme, None, sink);
+            with_map(&mut api, |lua| {
+                lua.load(r#"return { map:place(), map:place(139.6917, 35.6896), map:place(0, 0) }"#)
+                    .eval::<mlua::Table>()
+                    .map(|t| (1..=3).map(|i| t.get(i).ok().flatten()).collect())
+            })
+            .expect("scope")
+        };
+        let none: Vec<Option<String>> = run(&frame, &mut buf, &mut sink);
+        assert_eq!(none, [None, None, None]);
+        frame.places = vec![SharedPlaces::new(Arc::new(Places::new(
+            &TileKey::new(14, 14549, 6451),
+            &tile,
+            "en",
+        )))];
+        let named: Vec<Option<String>> = run(&frame, &mut buf, &mut sink);
+        let shinjuku = Some("Nishi-Shinjuku, Shinjuku".to_string());
+        assert_eq!(named, [shinjuku.clone(), shinjuku, None]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::geo::LonLat;
 use crate::map::View3d;
+use crate::map::render::places::SharedPlaces;
 use crate::map::render::view3d::Relief;
 use crate::theme::{Color, Indexed};
 
@@ -58,6 +59,9 @@ pub struct MapFrame {
     pub credits: Option<String>,
     /// The names written into `cells`, in the order they were placed.
     pub labels: Vec<FrameLabel>,
+    /// The names of the places in the tiles about its center.
+    #[serde(default)]
+    pub places: Vec<SharedPlaces>,
     /// How many tiles (map and elevation) the frame was drawn without
     /// because they had not loaded yet.
     pub missing: u32,
@@ -81,6 +85,7 @@ impl MapFrame {
             relief: None,
             credits: None,
             labels: Vec::new(),
+            places: Vec::new(),
             missing: 0,
             render_ms: 0.0,
         }

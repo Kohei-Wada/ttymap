@@ -1,21 +1,18 @@
-//! What the info plugin asks Nominatim and the geoip service, and when.
+//! What the info plugin asks the geoip service, and when, and where its
+//! place line comes from.
 
 struct Info {
     lua: mlua::Lua,
 }
 
 impl Info {
-    fn place_on() -> Self {
-        Self::with(r#"require("plugin.info").setup({ place = true })"#)
-    }
-
     /// `init` runs after the plugin loads, as the user's init.lua does.
     fn with(init: &str) -> Self {
         crate::runtimepath::ensure_runtime_path_for_tests();
         let lua = crate::new_lua();
         lua.load(
             r#"
-            now, fetches, urls, ticks, rows, fail = 100, 0, {}, {}, {}, false
+            now, urls, ticks, rows = 100, {}, {}, {}
             os.time = function() return now end
             function tick(frame)
                 for _, fn in ipairs(ticks) do fn(frame) end
@@ -36,13 +33,9 @@ impl Info {
                 },
                 http = { fetch = function(url)
                     urls[#urls + 1] = url
-                    if url:find("nominatim", 1, true) then fetches = fetches + 1 end
-                    if fail then return job(nil, "HTTP 629") end
-                    return job('{"address":{"city":"Berlin","country":"DE"}}')
+                    return job('{}')
                 end },
-                json = { parse = function()
-                    return { address = { city = "Berlin", country = "DE" } }
-                end },
+                json = { parse = function() return {} end },
                 log = { warn = function() end },
             }
             center = { 13.4, 52.5 }
@@ -53,6 +46,9 @@ impl Info {
                              heading = 0, pitch = 0, mode = "2d" }
                 end,
                 cursor = function() end,
+                place = function(_, lon, lat)
+                    if lon == 13.4 and lat == 52.5 then return "Mitte, Berlin" end
+                end,
                 text_anchored = function(_, _, row, text) rows[row] = text end,
             }
             require "plugin.info"
@@ -68,79 +64,29 @@ impl Info {
         self.lua.load(code).exec().expect(code);
     }
 
-    fn fetches(&self) -> i64 {
-        self.lua.globals().get("fetches").unwrap()
-    }
-
     fn urls(&self) -> Vec<String> {
         self.lua.globals().get("urls").unwrap()
     }
 }
 
 #[test]
-fn a_fresh_start_asks_nothing_and_shows_no_place() {
+fn a_fresh_start_asks_nothing_and_names_the_place_from_the_tiles() {
     let info = Info::with("");
+    info.run("tick(map)");
+    let place: String = info.lua.load("return rows[7]").eval().unwrap();
+    assert_eq!(place, " place: Mitte, Berlin ");
     info.run("for s = 100, 160 do now = s; center = { s / 100, 50 }; tick(map) end");
     assert_eq!(info.urls(), Vec::<String>::new());
+    let place: String = info.lua.load("return rows[7]").eval().unwrap();
+    assert_eq!(place, " place: unknown ");
+}
+
+#[test]
+fn place_false_drops_the_line() {
+    let info = Info::with(r#"require("plugin.info").setup({ place = false })"#);
+    info.run("tick(map)");
     let place: Option<String> = info.lua.load("return rows[7]").eval().unwrap();
     assert_eq!(place, None);
-}
-
-#[test]
-fn place_true_shows_the_place() {
-    let info = Info::place_on();
-    info.run("tick(map); tick(map)");
-    let place: String = info.lua.load("return rows[7]").eval().unwrap();
-    assert_eq!(place, " place: Berlin, DE ");
-    let urls = info.urls();
-    assert_eq!(urls.len(), 1, "{urls:?}");
-    assert!(
-        urls[0].starts_with("https://nominatim.openstreetmap.org/reverse"),
-        "{urls:?}"
-    );
-}
-
-#[test]
-fn an_idle_map_is_geocoded_once() {
-    let info = Info::place_on();
-    info.run("for s = 100, 700 do now = s; tick(map) end");
-    assert_eq!(info.fetches(), 1);
-}
-
-#[test]
-fn a_moved_map_is_geocoded_again_after_the_throttle() {
-    let info = Info::place_on();
-    info.run("tick(map); center = { 2.35, 48.85 }; now = 101; tick(map)");
-    assert_eq!(info.fetches(), 1, "throttled");
-    info.run("now = 105; tick(map)");
-    assert_eq!(info.fetches(), 2);
-}
-
-#[test]
-fn a_failure_is_not_asked_again_while_the_map_stands_still() {
-    let info = Info::place_on();
-    info.run("fail = true; for s = 100, 4000 do now = s; tick(map) end");
-    assert_eq!(info.fetches(), 1);
-}
-
-#[test]
-fn failures_back_off_from_a_minute_doubling_to_an_hour() {
-    let info = Info::place_on();
-    // Moving every second: asked at 100, 160, 280, 520, 1000, 1960, 3880, 7480, 11080.
-    info.run(
-        "fail = true; for s = 100, 11320 do now = s; center = { s / 1000, 50 }; tick(map) end",
-    );
-    assert_eq!(info.fetches(), 9);
-    info.run("fail = false; now = 14920; tick(map); center = { 1, 1 }; now = 14925; tick(map)");
-    assert_eq!(info.fetches(), 11, "an answer resets the wait");
-}
-
-#[test]
-fn a_place_asked_before_is_not_asked_again() {
-    let info = Info::place_on();
-    info.run("tick(map); center = { 2.35, 48.85 }; now = 105; tick(map)");
-    info.run("center = { 13.4, 52.5 }; now = 110; tick(map)");
-    assert_eq!(info.fetches(), 2);
 }
 
 #[test]
