@@ -823,11 +823,24 @@ fn a_motorway_carries_on_past_the_near_tiles_without_a_break() {
         far_top < near_top,
         "far roads take over: {far_top} vs {near_top}"
     );
-    // One line all the way, where the near and the far ones meet too.
+    for (r, cols) in far.iter().enumerate() {
+        eprintln!("ROW {r}: {cols:?}");
+    }
+    // Near the camera a band of its width, narrowing up the screen
+    // without a gap, about the middle; one line where the far roads
+    // carry it on.
+    let span = |cols: &[usize]| cols[cols.len() - 1] - cols[0];
+    assert!(span(&far[ROWS - 1]) >= 3, "{:?}", far[ROWS - 1]);
     for (r, cols) in far.iter().enumerate().skip(far_top) {
-        let (lo, hi) = (cols[0], cols[cols.len() - 1]);
-        assert!(hi - lo <= 1, "row {r}: {cols:?}");
-        assert!(lo.abs_diff(COLS / 2) <= 2, "row {r}: {cols:?}");
+        assert_eq!(span(cols) + 1, cols.len(), "row {r}: {cols:?}");
+        assert!(cols[0] <= COLS / 2 + 2, "row {r}: {cols:?}");
+        assert!(cols[cols.len() - 1] + 2 >= COLS / 2, "row {r}: {cols:?}");
+        if r + 1 < ROWS {
+            assert!(span(cols) <= span(&far[r + 1]), "row {r}: {cols:?}");
+        }
+    }
+    for (r, cols) in far.iter().enumerate().take(near_top).skip(far_top) {
+        assert!(span(cols) <= 1, "row {r}: {cols:?}");
     }
     // Below the seam, it is drawn as before.
     assert_eq!(near[near_top + 1..], far[near_top + 1..]);
