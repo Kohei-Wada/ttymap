@@ -1,9 +1,11 @@
 [global]
 # Line length: prose is wrapped as each writer likes.
 # Inline HTML and bare URLs: GitHub only embeds a video from a bare URL,
-# and the README folds the screenshots in <details>.
+# and the README centres its logo with <p>.
 disable = ["MD013", "MD033", "MD034"]
 
 [per-file-ignores]
 # mdBook's SUMMARY.md uses top-level headings as part titles.
 "docs/SUMMARY.md" = ["MD025"]
+# The README starts with the logo, above its title.
+"README.md" = ["MD041"]

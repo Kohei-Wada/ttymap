@@ -30,9 +30,16 @@ the roadmap — even if you don't plan to implement it yourself.
   - Full panel + selection + modal: `plugins/lua/plugin/wiki/`
   - Debounced palette picker: `runtime/lua/plugin/search.lua`
 - **Add a feature to core** — open an issue first to sanity-check it
-  isn't plugin material. Core stays lean (see the Roadmap section
-  in [Roadmap](README.md#roadmap)).
+  isn't plugin material. Core stays lean ([Principles](#principles)).
 - **Fix a bug** — PRs welcome. Small fixes don't need a prior issue.
+
+## Principles
+
+- **Core stays lean.** A map viewer and a plugin runtime, not a GIS: tile rendering, projection, navigation, the plugin host. Anything domain-specific is a Lua plugin.
+- **Plugin-first.** Every built-in feature is a Lua plugin, so the API is used by its own makers.
+- **Boring where it matters.** Stable formats (MVT, OSM), predictable use of resources, one binary and a runtime directory.
+
+Work and plugin ideas are tracked in [GitHub issues](https://github.com/Kohei-Wada/ttymap/issues).
 
 ## Dev workflow
 
@@ -60,6 +67,7 @@ fact lives in one file; other files link to it.
 
 ## License
 
-By contributing, you agree your contributions will be dual-licensed
-under Apache-2.0 and MIT, matching the rest of the project (see
-[LICENSE-APACHE](LICENSE-APACHE) / [LICENSE-MIT](LICENSE-MIT)).
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in the work by you, as defined in the Apache-2.0
+license, shall be dual-licensed under [Apache-2.0](LICENSE-APACHE) and
+[MIT](LICENSE-MIT), without any additional terms or conditions.
