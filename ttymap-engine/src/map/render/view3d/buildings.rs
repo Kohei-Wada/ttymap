@@ -175,7 +175,6 @@ impl<O: Out> Painter<O> {
     ) {
         self.rec.set_slot(record::BUILDINGS);
         self.edges = record::EDGES;
-        self.marks = !walls::inside(cam, bands);
         for i in self.mine(bands.scenes.len()) {
             let (scene, place) = &bands.scenes[i];
             let lift = bands.lift(i);
