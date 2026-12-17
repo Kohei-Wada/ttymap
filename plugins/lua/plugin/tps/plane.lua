@@ -304,7 +304,8 @@ function M.aircraft(spec)
     local body = spec.body or 4
     spec.step = spec.step or function(p, dt, ground_at, frame) return step(p, dt, ground_at, frame, body) end
     spec.pose = spec.pose or pose
-    spec.hud = spec.hud or hud
+    -- The dials show all its line says.
+    if not spec.hud then spec.hud, spec.note = hud, spec.note or function() end end
     spec.hint = spec.hint or "the map's keys fly and look around, K J nose (? lists them), f stop"
     return spec
 end

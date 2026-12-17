@@ -21,6 +21,7 @@
 -- solar time — no time zones, no DST, just where the sun is in the
 -- sky at this longitude.
 
+local chrome = require "ttymap.chrome"
 local fmt = require "ttymap.fmt"
 local geo = require "ttymap.geo"
 local loc = require "ttymap.location"
@@ -201,6 +202,7 @@ ttymap.on_tick(function(frame)
 
     if opts.place then refresh(lat, lon) end
     tick_speed(lat, lon)
+    if chrome.held("info") then return end
 
     -- Layout grouped by topic, blank rows left as visual separators:
     --   rows 0-2   position  (center / cursor / zoom)

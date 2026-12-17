@@ -260,8 +260,13 @@ local function hud(c)
         sp.name, sp.h * 3.6, c.agl, c.pitch - 90)
 end
 
+-- What the dials leave out: its speed and where it looks.
+local function note(c)
+    return string.format("%s  look %+.0f", c.speeds[c.speed].name, c.pitch - 90)
+end
+
 -- `spec` with what a drone does filled in: how it starts, its keys, how
--- it moves, its pose, where its camera looks and its HUD line.
+-- it moves, its pose, where its camera looks, its HUD line and note.
 function M.aircraft(spec)
     spec.start = spec.start or function(at) return start(spec, at) end
     spec.keys = spec.keys or M.KEYS
@@ -272,7 +277,9 @@ function M.aircraft(spec)
         c.heading = (c.heading + turn) % 360
         c.pitch = clamp(c.pitch + tilt, PITCH_MIN, PITCH_MAX)
     end
-    spec.hud = spec.hud or hud
+    if not spec.hud then spec.hud, spec.note = hud, spec.note or note end
+    -- Its pose neither banks nor pitches.
+    if spec.pose == pose and spec.attitude == nil then spec.attitude = false end
     spec.hint = spec.hint
         or "the map's keys move, turn and look, K J up and down, e speed, space stops (? lists them), f stop"
     return spec
