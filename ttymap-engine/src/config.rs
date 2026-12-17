@@ -146,7 +146,7 @@ impl Default for CacheConfig {
         Self {
             tiles: true,
             memory_tiles: 512,
-            memory_mb: 512,
+            memory_mb: 256,
             disk_mb: 512,
         }
     }
