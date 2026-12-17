@@ -1162,8 +1162,9 @@ where
         "area_height",
         scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().area_height()))?,
     )?;
-    // `map:meters_per_cell() -> number` — ground metres one terminal
-    // cell spans across the screen at the frame's center (the 3D pivot).
+    // `map:meters_per_cell() -> number?` — ground metres one terminal
+    // cell spans across the screen at the frame's center (the 3D pivot,
+    // or for an eye the ground it looks at), nil where that is sky.
     table.set(
         "meters_per_cell",
         scope.create_function(|_, _: mlua::Table| Ok(cell.borrow().meters_per_cell()))?,

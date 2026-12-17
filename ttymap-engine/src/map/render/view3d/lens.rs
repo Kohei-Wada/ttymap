@@ -307,6 +307,25 @@ impl Lens {
         f64::from(self.farther)
     }
 
+    /// Whether the camera was put at its eye (`eye = true`) rather than
+    /// circling a point.
+    pub fn placed(&self) -> bool {
+        self.cam.eye
+    }
+
+    /// For a camera put at its eye, the metres of ground one cell spans
+    /// across the screen's center, the ground taken flat at the pivot;
+    /// `None` where the center shows sky, the ray level, up or past
+    /// where the ground ends.
+    pub fn eye_meters_per_cell(&self) -> Option<f64> {
+        let cam = &self.cam;
+        if cam.sin_p <= 0.0 {
+            return None;
+        }
+        let depth = cam.eye_z() / cam.sin_p;
+        (depth <= cam.reach(self.relief.pivot)).then(|| f64::from(2.0 * depth / cam.f))
+    }
+
     /// Where the camera stands, after any climb over the ground.
     pub fn eye(&self) -> Eye {
         let cam = &self.cam;
@@ -730,6 +749,43 @@ mod tests {
         let got = 2.0 * m / f64::from(ex - x);
         let want = crate::map::camera::meters_per_cell(CENTER.lat, 15.0, Some(view)) * l.farther();
         assert!((got / want - 1.0).abs() < 1e-2, "{got} vs {want}");
+    }
+
+    #[test]
+    fn an_eye_put_high_takes_the_scale_of_the_ground_it_looks_at() {
+        let eye = |high: f32, pitch: f64| {
+            let mut relief = flat();
+            relief.rise = high;
+            let alt = crate::map::Alt {
+                m: f64::from(high),
+                sea: true,
+                eye: true,
+            };
+            let view = View3d {
+                heading: 30.0,
+                pitch,
+                alt: Some(alt),
+            };
+            Lens::new(CENTER, 12.0, view, Arc::new(relief))
+        };
+        let down = eye(400_000.0, 90.0);
+        assert!(down.placed() && !lens(30.0, 35.0, 15.0, flat()).placed());
+        let mpc = down.eye_meters_per_cell().expect("the ground below");
+        let (x, y) = down.screen(CENTER, 0.0, false).expect("center");
+        let m = 10_000.0;
+        let (s, c) = 30f64.to_radians().sin_cos();
+        let east = LonLat {
+            lon: CENTER.lon + m * c / (111_320.0 * CENTER.lat.to_radians().cos()),
+            lat: CENTER.lat - m * s / 111_320.0,
+        };
+        let (ex, ey) = down.screen(east, 0.0, false).expect("on screen");
+        let got = 2.0 * m / f64::from((ex - x).hypot(ey - y));
+        assert!((got / mpc - 1.0).abs() < 1e-2, "{got} vs {mpc}");
+        assert!(eye(400_000.0, 30.0).eye_meters_per_cell().is_some());
+        // Level, a little down past where the ground ends, and up.
+        for pitch in [0.0, 5.0, -20.0] {
+            assert_eq!(eye(400_000.0, pitch).eye_meters_per_cell(), None, "{pitch}");
+        }
     }
 
     #[test]

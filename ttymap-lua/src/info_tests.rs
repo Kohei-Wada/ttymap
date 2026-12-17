@@ -48,6 +48,8 @@ impl Info {
                              heading = 0, pitch = 0, mode = "2d" }
                 end,
                 cursor = function() end,
+                eye = function() return eye end,
+                meters_per_cell = function() return mpc end,
                 place = function(_, lon, lat)
                     if lon == 13.4 and lat == 52.5 then return "Mitte, Berlin" end
                 end,
@@ -123,4 +125,25 @@ fn a_flight_reads_idle_and_its_jump_is_not_a_speed() {
     assert_eq!(speed(), " speed: idle ");
     info.run("now = 104; tick(map)");
     assert_eq!(speed(), " speed: idle ");
+}
+
+#[test]
+fn an_eye_put_high_shows_the_zoom_of_the_ground_it_sees_and_none_over_the_sky() {
+    let info = Info::with("");
+    let zoom = || -> Option<String> { info.lua.load("return rows[2]").eval().unwrap() };
+    info.run("tick(map)");
+    assert_eq!(zoom().as_deref(), Some(" zoom: 10.0 "));
+    // An eye 400 km over Berlin looking down: the flat map at zoom 6.0
+    // has this scale there.
+    info.run(
+        "eye = { min_look_down = -60 }
+         mpc = math.pi * 6378137 * math.cos(math.rad(52.5)) / (64 * 2 ^ 6)
+         rows = {}; tick(map)",
+    );
+    assert_eq!(zoom().as_deref(), Some(" zoom: 6.0 "));
+    info.run("mpc = nil; rows = {}; tick(map)");
+    assert_eq!(zoom(), None);
+    // A camera circling a point keeps its own zoom.
+    info.run("eye = { min_look_down = 10 }; mpc = 1; rows = {}; tick(map)");
+    assert_eq!(zoom().as_deref(), Some(" zoom: 10.0 "));
 }

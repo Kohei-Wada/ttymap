@@ -282,13 +282,20 @@ impl<'a> MapApi<'a> {
     }
 
     /// Metres of ground one terminal cell spans across the screen at
-    /// the map center of the rendered snapshot, flat or 3D.
-    pub fn meters_per_cell(&self) -> f64 {
-        ttymap_engine::map::camera::meters_per_cell(
-            self.frame_center.lat,
-            self.frame_zoom,
-            self.frame_view3d,
-        ) * self.lens.as_ref().map_or(1.0, Lens::farther)
+    /// the map center of the rendered snapshot, flat or 3D; for a 3D
+    /// camera put at its eye, at the screen's center, `None` where that
+    /// shows sky.
+    pub fn meters_per_cell(&self) -> Option<f64> {
+        match &self.lens {
+            Some(lens) if lens.placed() => lens.eye_meters_per_cell(),
+            lens => Some(
+                ttymap_engine::map::camera::meters_per_cell(
+                    self.frame_center.lat,
+                    self.frame_zoom,
+                    self.frame_view3d,
+                ) * lens.as_ref().map_or(1.0, Lens::farther),
+            ),
+        }
     }
 
     /// Columns the widest text drawn so far this frame `rows_in` rows
@@ -1005,7 +1012,7 @@ mod tests {
         let flat = ttymap_engine::map::camera::meters_per_cell(52.5, 12.5, None);
         let mut sink = Overlays::default();
         let api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
-        assert_eq!(api.meters_per_cell(), flat);
+        assert_eq!(api.meters_per_cell(), Some(flat));
         let view = View3d {
             heading: 40.0,
             pitch: 20.0,
@@ -1014,7 +1021,7 @@ mod tests {
         frame.view3d = Some(view);
         let api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         let tilted = ttymap_engine::map::camera::meters_per_cell(52.5, 12.5, Some(view));
-        assert_eq!(api.meters_per_cell(), tilted);
+        assert_eq!(api.meters_per_cell(), Some(tilted));
         assert!(tilted > flat);
     }
 
