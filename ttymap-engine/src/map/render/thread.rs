@@ -22,8 +22,7 @@ use crate::map::Viewport;
 use crate::map::styler::Styler;
 
 pub enum RenderTask {
-    /// Apply `objects` to the kept objects, then draw `viewport` for
-    /// `time`, unix seconds.
+    /// Draw `viewport` for `time`, unix seconds.
     Draw {
         /// Handed back with the frame drawn for it.
         id: u64,
@@ -31,8 +30,9 @@ pub enum RenderTask {
         mode: DrawMode,
         viewport: Viewport,
         overlays: crate::map::render::overlay::Overlays,
-        objects: Vec<ObjectOp>,
     },
+    /// Change the kept objects; the next `Draw` shows it.
+    Object(ObjectOp),
     Resize {
         width: usize,
         height: usize,
@@ -81,7 +81,6 @@ impl RenderClient {
         mode: DrawMode,
         viewport: Viewport,
         overlays: crate::map::render::overlay::Overlays,
-        objects: Vec<ObjectOp>,
     ) {
         self.send(
             RenderTask::Draw {
@@ -90,10 +89,15 @@ impl RenderClient {
                 mode,
                 viewport,
                 overlays,
-                objects,
             },
             "draw",
         );
+    }
+
+    /// Change the kept objects. Caller must follow up with a
+    /// `request_draw` to see the change.
+    pub fn apply_object(&self, op: ObjectOp) {
+        self.send(RenderTask::Object(op), "object");
     }
 
     pub fn request_resize(&self, width: usize, height: usize) {
@@ -233,30 +237,32 @@ fn report_panic(body: impl FnOnce(), on_panic: impl FnOnce(String)) {
 /// renders immediately.
 enum TaskOutcome {
     Continue,
+    /// Nothing to draw until the next `Draw`.
+    Kept,
     Draw(LatestDraw),
     Shutdown,
 }
 
 fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
     match task {
-        // The objects apply now, so a draw dropped for a later one
-        // still leaves its changes.
         RenderTask::Draw {
             id,
             time,
             mode,
             viewport,
             overlays,
-            objects,
-        } => {
-            pipeline.apply_objects(objects);
-            TaskOutcome::Draw(LatestDraw {
-                id,
-                time,
-                mode,
-                viewport,
-                overlays,
-            })
+        } => TaskOutcome::Draw(LatestDraw {
+            id,
+            time,
+            mode,
+            viewport,
+            overlays,
+        }),
+        // Applied in order, so a draw dropped for a later one still
+        // leaves its changes; shown by the `Draw` that follows.
+        RenderTask::Object(op) => {
+            pipeline.apply_object(op);
+            TaskOutcome::Kept
         }
         RenderTask::Resize { width, height } => {
             pipeline.resize(width, height);
@@ -283,15 +289,17 @@ fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
 }
 
 /// Apply `first` followed by anything else already buffered on
-/// `task_rx`. Returns the latest `Draw` (older ones are stale) or
-/// `Err(())` if a `Shutdown` was seen. A waiting `Draw` is always drawn:
-/// the tasks after it stay queued.
+/// `task_rx`. Returns the latest `Draw` (older ones are stale) and
+/// whether a task other than an object change wants the last view drawn
+/// again, or `Err(())` if a `Shutdown` was seen. A waiting `Draw` is
+/// always drawn: the tasks after it stay queued.
 fn drain_tasks(
     first: RenderTask,
     task_rx: &cb::Receiver<RenderTask>,
     pipeline: &mut RenderPipeline,
-) -> Result<Option<LatestDraw>, ()> {
+) -> Result<(Option<LatestDraw>, bool), ()> {
     let mut latest_draw = None;
+    let mut again = false;
     for task in std::iter::once(first).chain(task_rx.try_iter()) {
         match apply_task(task, pipeline) {
             TaskOutcome::Draw(draw) => {
@@ -301,11 +309,12 @@ fn drain_tasks(
                     break;
                 }
             }
-            TaskOutcome::Continue => {}
+            TaskOutcome::Continue => again = true,
+            TaskOutcome::Kept => {}
             TaskOutcome::Shutdown => return Err(()),
         }
     }
-    Ok(latest_draw)
+    Ok((latest_draw, again))
 }
 
 /// Hand a completed `MapFrame` to the frame-sink callback the
@@ -368,7 +377,7 @@ fn run_loop(
                     Ok(t) => t,
                     Err(_) => break, // all senders dropped
                 };
-                let latest_draw = match drain_tasks(first, &task_rx, &mut pipeline) {
+                let (latest_draw, again) = match drain_tasks(first, &task_rx, &mut pipeline) {
                     Err(()) => break,
                     Ok(d) => d,
                 };
@@ -404,7 +413,8 @@ fn run_loop(
                         // re-render the previous one if we have one
                         // (e.g. theme change should refresh the
                         // visible frame).
-                        if let Some(ref vp) = last_viewport
+                        if again
+                            && let Some(ref vp) = last_viewport
                             && !send_frame(&mut frame_sink, pipeline.render(vp, &last_overlays, last_time), last_draw)
                         {
                             return;
@@ -537,7 +547,6 @@ mod tests {
                 view3d: None,
             },
             overlays: Default::default(),
-            objects: Vec::new(),
         };
         let wait = DrawMode::Wait { max_ms: 10 };
         let (tx, rx) = cb::unbounded();
@@ -547,6 +556,7 @@ mod tests {
         let mut drawn = |first| {
             drain_tasks(first, &rx, &mut pipeline)
                 .unwrap()
+                .0
                 .map(|d| (d.id, d.mode))
         };
         assert_eq!(drawn(draw(1, DrawMode::Hurry)), Some((2, wait)));

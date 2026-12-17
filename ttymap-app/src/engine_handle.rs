@@ -301,7 +301,6 @@ impl EngineHandle {
         mode: DrawMode,
         viewport: Viewport,
         overlays: Overlays,
-        objects: Vec<ObjectOp>,
     ) {
         self.send(EngineCommand::Draw {
             id,
@@ -309,7 +308,15 @@ impl EngineHandle {
             mode,
             viewport,
             overlays,
-            objects,
+        });
+    }
+
+    /// Place, move or take away an object; the next draw shows it.
+    pub fn send_object(&self, op: ObjectOp) {
+        self.send(match op {
+            ObjectOp::Put { id, object } => EngineCommand::Put { id, object },
+            ObjectOp::Move { id, pose } => EngineCommand::Move { id, pose },
+            ObjectOp::Remove { id } => EngineCommand::Remove { id },
         });
     }
 

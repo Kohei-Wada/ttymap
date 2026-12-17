@@ -96,7 +96,6 @@ fn engine_worker_init_ready_shutdown_round_trip() {
                 view3d: None,
             },
             overlays: Default::default(),
-            objects: Vec::new(),
         },
     )
     .expect("write Draw");
@@ -190,7 +189,6 @@ fn engine_worker_draws_in_the_users_colors() {
             mode: DrawMode::Hurry,
             viewport,
             overlays: Default::default(),
-            objects: Vec::new(),
         };
         write_message(&mut stdin, &draw).expect("write Draw");
         let frame = loop {
@@ -306,7 +304,6 @@ fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
             view3d: None,
         },
         overlays: Default::default(),
-        objects: Vec::new(),
     };
     write_message(&mut stdin, &draw).expect("write Draw");
 

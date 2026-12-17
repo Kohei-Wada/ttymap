@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::Config;
 use crate::map::Viewport;
 use crate::map::render::frame::MapFrame;
-use crate::map::render::objects::ObjectOp;
+use crate::map::render::objects::{Object, ObjectOp, Pose};
 use crate::map::render::overlay::Overlays;
 use crate::map::render::pipeline::DrawMode;
 use crate::map::render::places::SentPlaces;
@@ -33,7 +33,7 @@ use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -76,11 +76,17 @@ pub enum EngineCommand {
     /// are accepted silently so the API stays forward-compatible
     /// with schemas added later.
     SetLayerVisible { layer: String, visible: bool },
+    /// Place an object, or replace the one with this id. Like the moves
+    /// and removals, shown from the next [`EngineCommand::Draw`] on.
+    Put { id: u32, object: Object },
+    /// Move a model placed with `Put`.
+    Move { id: u32, pose: Pose },
+    /// Take an object away.
+    Remove { id: u32 },
     /// Render a fresh frame at the supplied viewport. `overlays` is
     /// the per-frame batch of Lua-pushed polylines drained by the
     /// App after each `ui::draw`. The App owns the camera; the engine
-    /// renders exactly the viewport it is handed. `objects` is what
-    /// changed in the objects the engine keeps between draws. `id`
+    /// renders exactly the viewport it is handed. `id`
     /// comes back with the frame drawn for it. `time` is the unix
     /// seconds it is drawn for: the sky's, and how long labels stay
     /// hidden; the engine reads no clock for what it draws. `mode`
@@ -91,7 +97,6 @@ pub enum EngineCommand {
         mode: DrawMode,
         viewport: Viewport,
         overlays: Overlays,
-        objects: Vec<ObjectOp>,
     },
     /// Cooperative shutdown. The child exits at once, abandoning any
     /// in-flight frame. EOF on stdin is treated the same way.
@@ -393,10 +398,12 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
                 mode,
                 viewport,
                 overlays,
-                objects,
             } => {
-                map.request_draw(id, time, mode, viewport, overlays, objects);
+                map.request_draw(id, time, mode, viewport, overlays);
             }
+            EngineCommand::Put { id, object } => map.apply_object(ObjectOp::Put { id, object }),
+            EngineCommand::Move { id, pose } => map.apply_object(ObjectOp::Move { id, pose }),
+            EngineCommand::Remove { id } => map.apply_object(ObjectOp::Remove { id }),
             EngineCommand::Shutdown => break,
         }
     }
@@ -411,7 +418,7 @@ mod tests {
     use super::*;
     use crate::geo::LonLat;
     use crate::map::View3d;
-    use crate::map::render::objects::{Model, Pose};
+    use crate::map::render::objects::Model;
     use crate::map::render::overlay::{UserMark, UserPolyline};
     use crate::theme::Indexed;
 
@@ -603,49 +610,12 @@ mod tests {
                 alt: None,
             }),
         };
-        let pose = Pose {
-            at: LonLat {
-                lon: 138.7,
-                lat: 35.4,
-            },
-            alt: 4000.0,
-            sea: true,
-            heading: 90.0,
-            pitch: 5.0,
-            roll: -20.0,
-        };
-        let objects = vec![
-            ObjectOp::Clear,
-            ObjectOp::Put {
-                id: 7,
-                model: Model {
-                    pose,
-                    segments: std::sync::Arc::from([[0.0, -20.0, 2.0, 0.0, 19.0, 2.0]]),
-                    scale: 2.0,
-                    color: Indexed(9),
-                    faces: std::sync::Arc::from([]),
-                },
-            },
-            ObjectOp::Pose { id: 7, pose },
-            ObjectOp::Marks {
-                id: 8,
-                marks: std::sync::Arc::from([UserMark {
-                    at: pose.at,
-                    alt: 3000.0,
-                    text: "↗".into(),
-                    color: Indexed(11),
-                    skip: 0,
-                }]),
-            },
-            ObjectOp::Remove { id: 7 },
-        ];
         let cmd = EngineCommand::Draw {
             id: 9,
             time: 1_800_000_000.5,
             mode: DrawMode::Wait { max_ms: 30_000 },
             viewport,
             overlays,
-            objects: objects.clone(),
         };
         roundtrip(&cmd, |d| match d {
             EngineCommand::Draw {
@@ -654,12 +624,10 @@ mod tests {
                 mode,
                 viewport,
                 overlays,
-                objects: got,
             } => {
                 assert_eq!(id, 9);
                 assert_eq!(time, 1_800_000_000.5);
                 assert_eq!(mode, DrawMode::Wait { max_ms: 30_000 });
-                assert_eq!(got, objects);
                 assert_eq!(viewport.zoom, 6.5);
                 assert_eq!(viewport.center.lon, 13.4);
                 assert_eq!(
@@ -677,6 +645,55 @@ mod tests {
                 assert_eq!(overlays.marks[0].text, "x");
             }
             _ => panic!("expected Draw"),
+        });
+    }
+
+    #[test]
+    fn object_commands_round_trip() {
+        let pose = Pose {
+            at: LonLat {
+                lon: 138.7,
+                lat: 35.4,
+            },
+            alt: 4000.0,
+            sea: true,
+            heading: 90.0,
+            pitch: 5.0,
+            roll: -20.0,
+        };
+        let model = Object::Model(Model {
+            pose,
+            segments: std::sync::Arc::from([[0.0, -20.0, 2.0, 0.0, 19.0, 2.0]]),
+            scale: 2.0,
+            color: Indexed(9),
+            faces: std::sync::Arc::from([]),
+        });
+        let marks = Object::Marks(std::sync::Arc::from([UserMark {
+            at: pose.at,
+            alt: 3000.0,
+            text: "↗".into(),
+            color: Indexed(11),
+            skip: 0,
+        }]));
+        for object in [model, marks] {
+            let cmd = EngineCommand::Put {
+                id: 7,
+                object: object.clone(),
+            };
+            roundtrip(&cmd, |d| match d {
+                EngineCommand::Put { id, object: got } => {
+                    assert_eq!(id, 7);
+                    assert_eq!(got, object);
+                }
+                _ => panic!("expected Put"),
+            });
+        }
+        roundtrip(&EngineCommand::Move { id: 7, pose }, |d| match d {
+            EngineCommand::Move { id, pose: got } => assert_eq!((id, got), (7, pose)),
+            _ => panic!("expected Move"),
+        });
+        roundtrip(&EngineCommand::Remove { id: 7 }, |d| {
+            assert!(matches!(d, EngineCommand::Remove { id: 7 }))
         });
     }
 
