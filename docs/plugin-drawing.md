@@ -103,6 +103,9 @@ also behind the camera and for the sky. `project` takes the same
 view draws the mark, on the terrain; past where the near ground ends it
 returns nils, as marks are not drawn there.
 
+With `{ sea = true }`, `alt` is above the sea and `project` answers as
+far as a [mark](plugin-marks.md#marks) with `sea` is drawn.
+
 Marks draw in front of
 everything, so `project` answers for a point a ridge hides too; with
 `{ occlude = true }` it returns nils where the terrain between the

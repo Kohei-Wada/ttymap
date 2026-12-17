@@ -16,6 +16,7 @@ local cfg = {}
 local M = {
     ICAO      = 1,   -- icao24 hex id (stable key)
     CALLSIGN  = 2,   -- space-padded
+    TIME_POS  = 4,   -- unix time of the position
     LON       = 6,
     LAT       = 7,
     ALT       = 8,   -- baro_altitude (m)
@@ -23,6 +24,7 @@ local M = {
     VELOCITY  = 10,  -- ground speed (m/s)
     HEADING   = 11,  -- true_track (deg)
     VRATE     = 12,  -- vertical_rate (m/s, +up)
+    GEO_ALT   = 14,  -- geo_altitude (m)
 }
 local ICAO, LON, LAT = M.ICAO, M.LON, M.LAT
 

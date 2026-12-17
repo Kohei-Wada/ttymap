@@ -411,14 +411,19 @@ impl Lens {
     }
 
     /// Whether terrain stands between the camera and a point `alt`
-    /// metres above the ground at `ll`, buildings left out.
-    pub fn hidden(&self, ll: LonLat, alt: f32) -> bool {
+    /// metres above the ground at `ll` (above the sea with `sea`),
+    /// buildings left out.
+    pub fn hidden(&self, ll: LonLat, alt: f32, sea: bool) -> bool {
         let Some([east, north]) = self.at.place(ll, None) else {
             return false;
         };
         let (east, north) = (east as f32, north as f32);
         let cam = &self.cam;
-        let up = alt + self.relief.height(&self.at, east, north);
+        let up = if sea {
+            self.marks().over_sea(east, north, alt)
+        } else {
+            alt + self.relief.height(&self.at, east, north)
+        };
         let [x, y] = cam.turn(east, north);
         let (back, eye) = (-cam.dist * cam.cos_p, cam.eye_z());
         (1..SIGHT_STEPS).any(|i| {
@@ -463,10 +468,15 @@ impl Lens {
         None
     }
 
-    /// Where a point `alt` metres above the ground lands, in dots, as
-    /// a plugin mark there is drawn; `None` behind the camera, past
-    /// where the near ground ends or off screen.
-    pub fn screen(&self, ll: LonLat, alt: f32) -> Option<(f32, f32)> {
+    /// Where a point `alt` metres above the ground (the sea with `sea`)
+    /// lands, in dots, as a plugin mark there is drawn; `None` behind the
+    /// camera, off screen or, without `sea`, past where the near ground
+    /// ends.
+    pub fn screen(&self, ll: LonLat, alt: f32, sea: bool) -> Option<(f32, f32)> {
+        self.marks().at(ll, alt, sea)
+    }
+
+    fn marks(&self) -> Ground<'_> {
         Ground {
             cam: &self.cam,
             relief: &self.relief,
@@ -474,7 +484,6 @@ impl Lens {
             truecolor: false,
             shades: &[],
         }
-        .at(ll, alt)
     }
 
     /// The ground seen at a screen point in dots: where the ray through
@@ -660,7 +669,7 @@ mod tests {
     #[test]
     fn the_pivot_is_the_center_and_the_sky_has_no_ground() {
         let l = lens(30.0, 35.0, 15.0, flat());
-        let (x, y) = l.screen(CENTER, 0.0).expect("center");
+        let (x, y) = l.screen(CENTER, 0.0, false).expect("center");
         assert!(close((x, y), (W as f32 / 2.0, l.cam.cy), 0.01));
         let ll = l.ground(x, y).expect("ground at the center");
         assert!((ll.lon - CENTER.lon).abs() < 1e-7 && (ll.lat - CENTER.lat).abs() < 1e-7);
@@ -683,7 +692,7 @@ mod tests {
         relief.lift = 400.0;
         let l = Lens::new(CENTER, 15.0, view, Arc::new(relief));
         assert!(l.farther() > 1.0);
-        let (x, y) = l.screen(CENTER, 0.0).expect("center");
+        let (x, y) = l.screen(CENTER, 0.0, false).expect("center");
         assert!(close((x, y), (W as f32 / 2.0, l.cam.cy), 0.01));
         // A cell is two dots; the frame turns 30° from north, so step
         // along its x axis on the ground.
@@ -693,7 +702,7 @@ mod tests {
             lon: CENTER.lon + m * c / (111_320.0 * CENTER.lat.to_radians().cos()),
             lat: CENTER.lat - m * s / 111_320.0,
         };
-        let (ex, _) = l.screen(east, 0.0).expect("on screen");
+        let (ex, _) = l.screen(east, 0.0, false).expect("on screen");
         let got = 2.0 * m / f64::from(ex - x);
         let want = crate::map::camera::meters_per_cell(CENTER.lat, 15.0, Some(view)) * l.farther();
         assert!((got / want - 1.0).abs() < 1e-2, "{got} vs {want}");
@@ -784,26 +793,29 @@ mod tests {
         let c = geo::ll2tile(CENTER.lon, CENTER.lat, z);
         let l = lens(90.0, 30.0, zoom, hilly(zoom));
         let behind = geo::tile2ll(c.x + 0.6, c.y, z);
-        assert!(l.screen(behind, 0.0).is_some(), "drawn as a mark");
-        assert!(l.hidden(behind, 0.0));
-        assert!(!l.hidden(behind, 3000.0), "high above the ridge");
-        assert!(!l.hidden(geo::tile2ll(c.x + 0.3, c.y, z), 0.0), "the crest");
-        assert!(!l.hidden(CENTER, 0.0));
+        assert!(l.screen(behind, 0.0, false).is_some(), "drawn as a mark");
+        assert!(l.hidden(behind, 0.0, false));
+        assert!(!l.hidden(behind, 3000.0, false), "high above the ridge");
+        assert!(
+            !l.hidden(geo::tile2ll(c.x + 0.3, c.y, z), 0.0, false),
+            "the crest"
+        );
+        assert!(!l.hidden(CENTER, 0.0, false));
         let plain = lens(90.0, 30.0, zoom, flat());
-        assert!(!plain.hidden(behind, 0.0));
+        assert!(!plain.hidden(behind, 0.0, false));
     }
 
     #[test]
     fn altitude_raises_and_terrain_lifts_a_point() {
         let l = lens(0.0, 35.0, 15.0, flat());
-        let (_, y0) = l.screen(CENTER, 0.0).unwrap();
-        let (_, y1) = l.screen(CENTER, 300.0).unwrap();
+        let (_, y0) = l.screen(CENTER, 0.0, false).unwrap();
+        let (_, y1) = l.screen(CENTER, 300.0, false).unwrap();
         assert!(y1 < y0 - 10.0);
         let behind = LonLat {
             lon: CENTER.lon,
             lat: CENTER.lat - 0.2,
         };
-        assert_eq!(l.screen(behind, 0.0), None);
+        assert_eq!(l.screen(behind, 0.0, false), None);
     }
 
     /// Mountains: a peak 2000 m high about `ahead` metres from the
@@ -870,7 +882,7 @@ mod tests {
         let [x, y] = l.cam.turn(east, north);
         let near = l.relief.height(&l.at, east, north);
         if l.cam.depth(y, near) <= l.cam.dist * l.cam.near_end {
-            return l.screen(ll, 0.0);
+            return l.screen(ll, 0.0, false);
         }
         let z = l.far_height(east, north, [x, y])?;
         Some(l.cam.screen(x, y, z, l.cam.depth(y, z)))
@@ -897,7 +909,7 @@ mod tests {
                             close(b, (x, y), 0.05),
                             "{heading} {pitch} {x},{y} → {ll:?} → {b:?}"
                         );
-                        let near = l.screen(ll, 0.0).is_some();
+                        let near = l.screen(ll, 0.0, false).is_some();
                         far += usize::from(!near);
                     }
                 }
@@ -1009,7 +1021,7 @@ mod tests {
         );
         let ll = l.ground(W as f32 / 2.0, l.cam.cy * 0.8).expect("ground");
         assert!((-180.0..180.0).contains(&ll.lon), "{ll:?}");
-        let back = l.screen(ll, 0.0).expect("on screen");
+        let back = l.screen(ll, 0.0, false).expect("on screen");
         assert!(close(back, (W as f32 / 2.0, l.cam.cy * 0.8), 0.05));
     }
 }
