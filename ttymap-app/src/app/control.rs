@@ -649,6 +649,7 @@ mod tests {
             };
         }
         let label = |text: &str, col, row| FrameLabel {
+            street: None,
             text: text.into(),
             col,
             row,

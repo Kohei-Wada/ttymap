@@ -617,6 +617,7 @@ impl RenderPipeline {
                 result.push(TileData {
                     vis: vis.clone(),
                     layers: Vec::new(),
+                    roads: None,
                 });
                 continue;
             };
@@ -663,6 +664,7 @@ impl RenderPipeline {
             result.push(TileData {
                 vis: vis.clone(),
                 layers,
+                roads: decoded.layers.get("transportation_name"),
             });
         }
 

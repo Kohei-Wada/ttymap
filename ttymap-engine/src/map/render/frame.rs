@@ -32,6 +32,9 @@ pub struct FrameLabel {
     pub kind: String,
     /// The color it is drawn in.
     pub color: Color,
+    /// For a house number, the nearest named road in its tile: a guess
+    /// at its street, as the tiles leave it out.
+    pub street: Option<String>,
 }
 
 /// A complete rendered map frame (row-major grid of cells). `center`,

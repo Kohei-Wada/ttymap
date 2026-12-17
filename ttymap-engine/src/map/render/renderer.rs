@@ -25,7 +25,7 @@ use super::project::scale_ring_into;
 use super::view::VisibleTile;
 use crate::geo::{LonLat, ScreenTurn};
 use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
-use crate::map::tile::decode::Feature;
+use crate::map::tile::decode::{Feature, TileLayer};
 use crate::map::tile::property::{PropertyValue, extract_kind, extract_label, extract_sort};
 
 /// Pre-collected tile data ready for rendering, borrowing the features
@@ -34,6 +34,9 @@ use crate::map::tile::property::{PropertyValue, extract_kind, extract_label, ext
 pub struct TileData<'a> {
     pub vis: VisibleTile,
     pub layers: Vec<LayerData<'a>>,
+    /// The tile's whole `transportation_name` layer, to guess a house
+    /// number's street from.
+    pub roads: Option<&'a TileLayer>,
 }
 
 /// One layer's worth of features plus the MVT `extent` reported by that
@@ -134,6 +137,7 @@ pub struct Renderer {
 /// the symbols Vec doesn't extend the styler borrow into the draw loop.
 struct ResolvedSymbol<'a> {
     vis: &'a VisibleTile,
+    roads: Option<&'a TileLayer>,
     feature: &'a Feature,
     color: Color,
     sort: (u8, i64),
@@ -347,6 +351,7 @@ impl Renderer {
                         if self.labels_visible {
                             symbols.push(ResolvedSymbol {
                                 vis: &td.vis,
+                                roads: td.roads,
                                 feature,
                                 color: rule.color,
                                 sort: (rule.label_priority, extract_sort(&feature.properties)),
@@ -554,13 +559,22 @@ impl Renderer {
             f64::from(vis.y) + f64::from(pt.y) / resolved.extent,
             vis.z,
         );
+        let ll = crate::geo::normalize(ll);
+        let street = resolved
+            .roads
+            .filter(|_| &*feature.layer_name == "housenumber" && !super::street::in_japan(ll))
+            .and_then(|roads| {
+                let at = [f64::from(pt.x), f64::from(pt.y)].map(|v| v / resolved.extent);
+                super::street::nearest(roads, at, &self.language)
+            });
         Some(FrameLabel {
             text: label,
             col: (sx / 2.0) as u16,
             row: (sy / 4.0) as u16,
-            ll: crate::geo::normalize(ll),
+            ll,
             kind: extract_kind(&feature.layer_name, &feature.properties),
             color: resolved.color,
+            street,
         })
     }
 
@@ -602,6 +616,7 @@ mod tests {
                 max_y: 0.0,
             };
             let tile = TileData {
+                roads: None,
                 vis: VisibleTile {
                     x: 0,
                     y: 0,
@@ -689,6 +704,7 @@ mod tests {
             max_y: 0.0,
         };
         let tile = TileData {
+            roads: None,
             vis,
             layers: vec![LayerData {
                 name: "water".to_string(),
@@ -791,6 +807,7 @@ mod tests {
                 max_y: 0.0,
             };
             TileData {
+                roads: None,
                 vis: VisibleTile {
                     x: 0,
                     y: 0,
@@ -877,6 +894,7 @@ mod tests {
                 max_y: 0.0,
             };
             TileData {
+                roads: None,
                 vis: VisibleTile {
                     x: 0,
                     y: 0,
@@ -966,6 +984,7 @@ mod tests {
             rules: None,
         };
         let tile = TileData {
+            roads: None,
             vis: VisibleTile {
                 x: 0,
                 y: 0,
@@ -1031,6 +1050,7 @@ mod tests {
             max_y: 0.0,
         };
         let tile = TileData {
+            roads: None,
             vis: VisibleTile {
                 x: 0,
                 y: 0,
@@ -1200,6 +1220,7 @@ mod tests {
             max_y: 0.0,
         };
         let tile = TileData {
+            roads: None,
             vis: VisibleTile {
                 x: 0,
                 y: 0,
@@ -1285,5 +1306,96 @@ mod tests {
             baseline.cells.iter().map(|c| c.ch).collect::<Vec<_>>(),
             with_empty.cells.iter().map(|c| c.ch).collect::<Vec<_>>(),
         );
+    }
+
+    /// A house number's label names the nearest road in its tile,
+    /// though the road is off the screen, but none farther than its reach.
+    #[test]
+    fn a_house_number_label_names_the_nearest_road_in_its_tile() {
+        use std::collections::HashMap;
+
+        use rstar::RTree;
+
+        use crate::map::render::view::VisibleTile;
+        use crate::map::tile::decode::TilePoint;
+
+        let feature = |layer: &str, props: &[(&str, &str)], points: Vec<(i32, i32)>| {
+            let props = props
+                .iter()
+                .map(|&(k, v)| (Arc::from(k), PropertyValue::String(Arc::from(v))))
+                .collect::<HashMap<_, _>>();
+            let xs = points.iter().map(|p| f64::from(p.0));
+            let ys = points.iter().map(|p| f64::from(p.1));
+            Feature {
+                layer_name: Arc::from(layer),
+                properties: Arc::new(props),
+                min_x: xs.clone().fold(f64::INFINITY, f64::min),
+                max_x: xs.fold(f64::NEG_INFINITY, f64::max),
+                min_y: ys.clone().fold(f64::INFINITY, f64::min),
+                max_y: ys.fold(f64::NEG_INFINITY, f64::max),
+                points: Arc::new(vec![
+                    points
+                        .into_iter()
+                        .map(|(x, y)| TilePoint { x, y })
+                        .collect(),
+                ]),
+            }
+        };
+        let number = feature(
+            "housenumber",
+            &[("housenumber", "1600")],
+            vec![(2048, 2048)],
+        );
+        let far = feature("housenumber", &[("housenumber", "77")], vec![(2048, 2600)]);
+        let roads = TileLayer {
+            extent: 4096,
+            tree: RTree::bulk_load(vec![
+                feature(
+                    "transportation_name",
+                    &[("class", "primary"), ("name", "Pennsylvania Avenue")],
+                    vec![(0, 2100), (4096, 2100)],
+                ),
+                feature(
+                    "transportation_name",
+                    &[("class", "minor"), ("name", "H Street")],
+                    vec![(0, 1900), (4096, 1900)],
+                ),
+            ]),
+        };
+        // Zoom 17 over the zoom 14 tile: 2048 dots across, the number at its middle.
+        let vis = VisibleTile {
+            x: 0,
+            y: 0,
+            z: 14,
+            pos_x: -704.0,
+            pos_y: -704.0,
+            size: 2048.0,
+        };
+        let layer = |name: &str, f| LayerData {
+            name: name.to_string(),
+            extent: 4096,
+            features: vec![f],
+            rules: None,
+        };
+        let tile = TileData {
+            vis,
+            layers: vec![layer("housenumber", &far), layer("housenumber", &number)],
+            roads: Some(&roads),
+        };
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::OpenMapTiles,
+        ));
+        let mut renderer = Renderer::new(styler, "en".to_string(), 640, 640);
+        let center = LonLat { lon: 0.0, lat: 0.0 };
+        let frame = renderer
+            .draw(&[tile], 17.0, center, &[], None)
+            .expect("frame");
+        let street = |text: &str| {
+            let l = frame.labels.iter().find(|l| l.text == text).expect(text);
+            l.street.clone()
+        };
+        assert_eq!(street("1600").as_deref(), Some("Pennsylvania Avenue"));
+        assert_eq!(street("77"), None);
     }
 }

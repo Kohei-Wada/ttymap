@@ -1200,7 +1200,7 @@ where
         scope
             .create_function(|_, _: mlua::Table| Ok(cell.borrow().credits().map(str::to_string)))?,
     )?;
-    // `map:labels() -> { {text, lon, lat, col, row, kind, color}, ... }` —
+    // `map:labels() -> { {text, lon, lat, col, row, kind, color, street?}, ... }` —
     // the names the frame shows, in 2D and 3D, at their map cells.
     table.set(
         "labels",
@@ -1209,13 +1209,14 @@ where
             let labels = p.labels();
             let out = lua.create_table_with_capacity(labels.len(), 0)?;
             for (i, l) in labels.iter().enumerate() {
-                let t = lua.create_table_with_capacity(0, 7)?;
+                let t = lua.create_table_with_capacity(0, 8)?;
                 t.raw_set("text", l.text.as_str())?;
                 t.raw_set("lon", l.ll.lon)?;
                 t.raw_set("lat", l.ll.lat)?;
                 t.raw_set("col", l.col)?;
                 t.raw_set("row", l.row)?;
                 t.raw_set("kind", l.kind.as_str())?;
+                t.raw_set("street", l.street.as_deref())?;
                 match l.color {
                     Indexed(i) => t.raw_set("color", i)?,
                     Color::Rgb([r, g, b]) => {
