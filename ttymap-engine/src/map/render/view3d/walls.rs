@@ -445,7 +445,12 @@ mod tests {
         use crate::theme::palette::{contrast, mix};
         let louder =
             |p: &crate::theme::ColorPalette| contrast(Colors::new(p).roof[MARKS - 1], p.building);
-        assert!(louder(&BRIGHT) < louder(&DARK));
+        let on_black = crate::theme::ColorPalette {
+            background: crate::theme::Indexed(16),
+            building: crate::theme::Indexed(103),
+            ..DARK
+        };
+        assert!(louder(&BRIGHT) < louder(&on_black));
         let half = contrast(mix(BRIGHT.building, BRIGHT.fg, 0.5), BRIGHT.building);
         assert!(louder(&BRIGHT) < half / 2.0, "{} {half}", louder(&BRIGHT));
     }

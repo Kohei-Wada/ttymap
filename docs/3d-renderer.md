@@ -7,10 +7,10 @@ looks like to a user: [3D view](3d-view.md).
 
 - Braille dots only, as on the flat map. Faces are outlines with an
   ordered dither by height class; colored faces (background colors) were
-  rejected. Background colors are for the sky and the skyline, and in
-  the `bright` style for the ground and building faces (a cell takes a
-  face's background when four of its eight dots are building), so
-  buildings stand as masses on cream as they do on black. Lit and dark
+  rejected. Background colors are for the sky and the skyline, and for
+  the ground and building faces (a cell takes a face's background when
+  four of its eight dots are building), so buildings stand as masses on
+  navy in the `dark` style and on cream in the `bright` one. Lit and dark
   walls in two shades were left out: each change of shade is one more
   background change to send.
 - No GPU or 3D library: each tile's geometry is extracted once into a

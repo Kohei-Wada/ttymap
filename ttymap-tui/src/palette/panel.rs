@@ -262,7 +262,8 @@ mod tests {
             rows.iter()
                 .any(|r| r.contains("Tokyo  city") && r.contains("[1.2 km NE]"))
         );
-        assert_eq!(tokyo, Some(ui::color(DARK.place_city)));
+        let city_red = DARK.place_city.readable_on(DARK.background, DARK.muted);
+        assert_eq!(tokyo, Some(ui::color(city_red)));
         let (_, city) = draw(items(), 120, "city");
         let grey = StyleKind::Muted.resolve(&UiTheme::from_palette(&DARK)).fg;
         assert_eq!(city, grey);

@@ -58,7 +58,8 @@ pub struct FrontText {
 /// Draw what [`MapApi::text_anchored_front`] collected.
 pub fn draw_front(texts: &[FrontText], buf: &mut Buffer, map_area: Rect, theme: &UiTheme) {
     for t in texts {
-        draw_anchored(buf, map_area, theme, t.anchor, t.rows_in, &t.text, t.fg);
+        let style = Style::default().fg(t.fg).bg(theme.bg);
+        draw_anchored(buf, map_area, t.anchor, t.rows_in, &t.text, style);
     }
 }
 
@@ -430,9 +431,20 @@ impl<'a> MapApi<'a> {
         }
     }
 
+    /// Text in `fg` on the background, or over a 3D frame on the
+    /// ground the frame drew under it.
+    fn text_style(&self, fg: Color) -> Style {
+        let style = Style::default().fg(fg);
+        if self.frame_view3d.is_some() {
+            style
+        } else {
+            style.bg(self.theme.bg)
+        }
+    }
+
     /// Write `text` from cell `label_start`, cut at the map's right edge.
     fn text_at(&mut self, label_start: u16, y: u16, text: &str, fg: Color) {
-        let style = Style::default().fg(fg).bg(self.theme.bg);
+        let style = self.text_style(fg);
         let right_edge = self.map_area.x + self.map_area.width;
         if label_start >= right_edge {
             return;
@@ -496,23 +508,15 @@ impl<'a> MapApi<'a> {
     /// area, offset `rows_in` rows from that corner toward the
     /// interior. Right-side anchors right-align; left-side anchors
     /// left-align. Truncated when the map area is too narrow.
-    /// Background uses the theme's `bg` so the overlay reads against
-    /// the rendered map.
+    /// Its ground is the one of [`Self::text_at`].
     ///
     /// Used by chrome overlays (info bar in the top-right, scale bar
     /// in the bottom-left, attribution in the bottom-right) that
     /// don't track world coordinates.
     pub fn text_anchored(&mut self, anchor: Anchor, rows_in: u16, text: &str, fg: Color) {
         self.note_anchored(anchor, rows_in, text);
-        draw_anchored(
-            self.buf,
-            self.map_area,
-            self.theme,
-            anchor,
-            rows_in,
-            text,
-            fg,
-        );
+        let style = self.text_style(fg);
+        draw_anchored(self.buf, self.map_area, anchor, rows_in, text, style);
     }
 
     /// Like [`Self::text_anchored`], but drawn after all windows.
@@ -638,11 +642,10 @@ impl<'a> MapApi<'a> {
 fn draw_anchored(
     buf: &mut Buffer,
     map_area: Rect,
-    theme: &UiTheme,
     anchor: Anchor,
     rows_in: u16,
     text: &str,
-    fg: Color,
+    style: Style,
 ) {
     if map_area.is_empty() || rows_in >= map_area.height {
         return;
@@ -663,9 +666,15 @@ fn draw_anchored(
         Anchor::TopRight | Anchor::BottomRight => map_area.right() - width,
         Anchor::Bottom => map_area.x + (map_area.width - width) / 2,
     };
-    cover(buf, Rect::new(x, row, width, 1));
-    let style = Style::default().fg(fg).bg(theme.bg);
+    let rect = Rect::new(x, row, width, 1).intersection(buf.area);
+    let grounds: Vec<_> = rect.columns().map(|c| buf[(c.x, row)].bg).collect();
+    cover(buf, rect);
     buf.set_stringn(x, row, text, width.into(), style);
+    if style.bg.is_none() {
+        for (c, bg) in rect.columns().zip(grounds) {
+            buf[(c.x, row)].set_bg(bg);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -821,6 +830,29 @@ mod tests {
             last_row.starts_with("XY"),
             "BottomLeft, rows_in=0 should hit the very bottom row, got {last_row:?}"
         );
+    }
+
+    #[test]
+    fn text_over_a_3d_frame_keeps_the_ground_drawn_under_it() {
+        let (mut buf, area, mut frame, theme) = fixture(20, 5);
+        let ground = Color::Indexed(60);
+        for view3d in [
+            Some(View3d {
+                heading: 0.0,
+                pitch: 20.0,
+                alt: None,
+            }),
+            None,
+        ] {
+            buf.set_style(area, Style::default().bg(ground));
+            frame.view3d = view3d;
+            let mut sink = Overlays::default();
+            let mut api = MapApi::new(&mut buf, area, &frame, &theme, None, &mut sink);
+            api.text_anchored(Anchor::BottomRight, 0, "XY", Color::Reset);
+            api.text_at_cell(0, 0, "AB", Color::Reset, false);
+            let want = if view3d.is_some() { ground } else { theme.bg };
+            assert_eq!([buf[(19, 4)].bg, buf[(0, 0)].bg], [want; 2], "{view3d:?}");
+        }
     }
 
     #[test]
