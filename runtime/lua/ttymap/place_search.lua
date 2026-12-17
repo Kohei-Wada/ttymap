@@ -3,7 +3,8 @@
 --
 -- Nominatim answers first. Only when none of its hits has a name, in any
 -- language, containing the query is Photon (https://photon.komoot.io,
--- free, fair use) asked too, and its hits so named go first: from the
+-- free, fair use) asked too, and its hits so named, or at the house
+-- number and street in the query, go first (#675): from the
 -- world view Nominatim gives 新宿駅 as Hefei, while Photon alone would
 -- give the Eiffel Tower in Virginia (#567, #623).
 --
@@ -30,37 +31,73 @@ local function box(x)
     if w and n and e and s then return { w, s, e, n } end
 end
 
---- Photon's hits whose name contains `query`, as candidates, with the
---- `box` and `kind` ("natural", "country", "state") the world search
---- zooms by.
+local function str(v)
+    return type(v) == "string" and v ~= "" and v or nil
+end
+
+-- Whether Photon's hit `p` is at an address in `q` (folded), split into
+-- `words`: its house number is one of them, and its street is in `q`,
+-- or `q` less its numbers is in its street ("Pennsylvania Avenue
+-- Northwest"). A Japanese block number comes as the street; a number
+-- says little alone, so then its ward or town must be in `q` too.
+local function at_address(p, q, words)
+    local number, street = str(p.housenumber), str(p.street)
+    if not number or not street or not words[nominatim.fold(number)] then return false end
+    street = nominatim.fold(street)
+    if words[street] then
+        for _, k in ipairs({ "locality", "district", "city" }) do
+            if str(p[k]) and q:find(nominatim.fold(p[k]), 1, true) then return true end
+        end
+        return false
+    end
+    local rest = {}
+    for w in q:gmatch("[^%s,]+") do
+        if not w:find("%d") then rest[#rest + 1] = w end
+    end
+    rest = table.concat(rest, " ")
+    return q:find(street, 1, true) ~= nil or (rest ~= "" and street:find(rest, 1, true) ~= nil)
+end
+
+--- Photon's hits whose name contains `query`, or that are at an
+--- address in it, as candidates, with the `box` and `kind` ("natural",
+--- "country", "state") the world search zooms by.
 function M.parse_photon(payload, query)
     local out = {}
     if type(payload) ~= "table" or type(payload.features) ~= "table" then return out end
     local q = nominatim.fold(query)
+    local words = {}
+    for w in q:gmatch("%w+") do words[w] = true end
     for _, f in ipairs(payload.features) do
         local p = type(f) == "table" and f.properties
         local xy = type(f) == "table" and type(f.geometry) == "table" and f.geometry.coordinates
-        if type(p) == "table" and type(p.name) == "string" and type(xy) == "table"
-            and tonumber(xy[1]) and tonumber(xy[2])
-            and nominatim.fold(p.name):find(q, 1, true) then
-            local parts = {}
-            for _, k in ipairs({ "name", "city", "state", "country" }) do
-                local v = p[k]
-                if type(v) == "string" and v ~= "" and v ~= parts[#parts] then
-                    parts[#parts + 1] = v
+        if type(p) == "table" and type(xy) == "table" and tonumber(xy[1]) and tonumber(xy[2]) then
+            local named = str(p.name) and nominatim.fold(p.name):find(q, 1, true)
+            local address = not named and at_address(p, q, words)
+            if named or address then
+                local parts = {}
+                local function add(v)
+                    if v and v ~= parts[#parts] then parts[#parts + 1] = v end
                 end
+                add(str(p.name))
+                if address and words[nominatim.fold(p.street)] then
+                    add((str(p.locality) or "") .. p.street .. "-" .. p.housenumber)
+                elseif address then
+                    add(p.housenumber)
+                    add(p.street)
+                end
+                for _, k in ipairs({ "city", "state", "country" }) do add(str(p[k])) end
+                out[#out + 1] = {
+                    name = table.concat(parts, ", "),
+                    lon = tonumber(xy[1]),
+                    lat = tonumber(xy[2]),
+                    fit = named and (nominatim.fold(p.name) == q and 2 or 1) or 1,
+                    box = box(p.extent),
+                    kind = p.osm_key == "natural" and "natural"
+                        or (p.type == "country" or p.type == "state") and p.type or nil,
+                }
+                local c = out[#out]
+                c.type, c.color = nominatim.place_type(p.osm_key, p.osm_value, p.type)
             end
-            out[#out + 1] = {
-                name = table.concat(parts, ", "),
-                lon = tonumber(xy[1]),
-                lat = tonumber(xy[2]),
-                fit = nominatim.fold(p.name) == q and 2 or 1,
-                box = box(p.extent),
-                kind = p.osm_key == "natural" and "natural"
-                    or (p.type == "country" or p.type == "state") and p.type or nil,
-            }
-            local c = out[#out]
-            c.type, c.color = nominatim.place_type(p.osm_key, p.osm_value, p.type)
         end
     end
     return out
