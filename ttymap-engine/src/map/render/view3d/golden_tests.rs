@@ -420,7 +420,7 @@ fn the_users_water_color_paints_the_water() {
 /// the color the 3D view makes of it.
 fn paints(name: &str, heading: f64, drawn: impl Fn(&Colors) -> Color) {
     let after = styler(ThemeId::Dark, name, 9);
-    let want = drawn(&Colors::new(after.palette()));
+    let want = drawn(&Colors::new(&after.palette().in_3d(false)));
     let before = frame(
         &TOKYO,
         heading,
@@ -460,11 +460,15 @@ fn the_users_building_tall_color_paints_the_towers() {
         35.0,
         Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
     );
+    // On faces of the ground's color a tower's dots take it as it is.
+    let mut colors = ColorOverrides::default();
+    colors.set("building_tall", Indexed(9));
+    colors.set("building_face", Indexed(234));
     let after = frame(
         &SHINJUKU,
         0.0,
         35.0,
-        styler(ThemeId::Dark, "building_tall", 9),
+        Styler::with_colors(ThemeId::Dark, &colors, Schema::OpenMapTiles),
     );
     assert!(colored(&before, Indexed(9)).is_empty());
     assert!(!colored(&after, Indexed(9)).is_empty());

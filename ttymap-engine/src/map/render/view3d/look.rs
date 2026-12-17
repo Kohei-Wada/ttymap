@@ -207,9 +207,21 @@ mod tests {
         }
     }
 
+    /// The dark style on a black ground, as these colors were picked for.
+    fn on_black() -> ColorPalette {
+        ColorPalette {
+            background: Indexed(16),
+            ground: Indexed(16),
+            building_face: Indexed(16),
+            building: Indexed(103),
+            building_edge: Indexed(103),
+            ..DARK
+        }
+    }
+
     #[test]
     fn height_classes_pick_their_colors() {
-        let dark = Colors::new(&DARK);
+        let dark = Colors::new(&on_black());
         let tall = look(&building(120.0), &dark, 1.0, 0.0, 10.0, 10.0, true);
         assert_eq!(tall.roof, (Indexed(110), 3));
         assert_eq!(tall.wall(0.9), (Indexed(67), 2));
@@ -226,7 +238,7 @@ mod tests {
     fn without_heights_every_building_is_low() {
         let l = look(
             &building(120.0),
-            &Colors::new(&DARK),
+            &Colors::new(&on_black()),
             2.0,
             0.0,
             3.0,
@@ -241,7 +253,7 @@ mod tests {
     fn tall_buildings_take_building_tall() {
         let p = ColorPalette {
             building_tall: Indexed(9),
-            ..DARK
+            ..on_black()
         };
         let tall = look(
             &building(120.0),
