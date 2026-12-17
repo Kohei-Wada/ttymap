@@ -19,6 +19,7 @@
 //! no render thread); only the long-lived TUI takes the subprocess path. See #348 for the
 //! full multi-process design.
 
+use std::collections::BTreeSet;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -110,6 +111,10 @@ pub struct EngineHandle {
     config: EngineConfig,
     cache_dir: Option<std::path::PathBuf>,
     event_tx: mpsc::Sender<AppEvent>,
+    /// What `set_labels_visible` and `set_layer_visible` hid, sent
+    /// again to a restarted engine.
+    labels_hidden: bool,
+    hidden_layers: BTreeSet<String>,
 }
 
 impl EngineHandle {
@@ -142,6 +147,8 @@ impl EngineHandle {
             config: config.clone(),
             cache_dir,
             event_tx,
+            labels_hidden: false,
+            hidden_layers: BTreeSet::new(),
         })
     }
 
@@ -158,6 +165,8 @@ impl EngineHandle {
             config: EngineConfig::default(),
             cache_dir: None,
             event_tx,
+            labels_hidden: false,
+            hidden_layers: BTreeSet::new(),
         }
     }
 
@@ -175,8 +184,9 @@ impl EngineHandle {
     /// Recycle the engine subprocess: tear down the current child and
     /// its IPC threads, then spawn a fresh one at the supplied canvas
     /// size (`width` / `height` are Braille pixels, `theme` the active
-    /// theme). The App owns the camera `MapState`, so the caller
-    /// follows up with a redraw to repaint the preserved view. On
+    /// theme), with the labels and layers hidden as before. The App owns
+    /// the camera `MapState`, so the caller follows up with a redraw to
+    /// repaint the preserved view. On
     /// error the handle is left with no live child — `send` degrades
     /// to a logged no-op until the next successful (re)connect.
     pub fn restart(
@@ -200,7 +210,21 @@ impl EngineHandle {
         self.writer = Some(conn.writer);
         self.reader = Some(conn.reader);
         self.shutting_down = Some(conn.shutting_down);
+        self.hide_again();
         Ok(())
+    }
+
+    /// Hide again what was hidden, for a new engine, which shows all.
+    fn hide_again(&self) {
+        if self.labels_hidden {
+            self.send(EngineCommand::SetLabelsVisible(false));
+        }
+        for layer in &self.hidden_layers {
+            self.send(EngineCommand::SetLayerVisible {
+                layer: layer.clone(),
+                visible: false,
+            });
+        }
     }
 
     /// Teardown of the live connection, bounded by [`KILL_DEADLINE`]:
@@ -246,7 +270,8 @@ impl EngineHandle {
         self.send(EngineCommand::SetTheme(theme));
     }
 
-    pub fn set_labels_visible(&self, visible: bool) {
+    pub fn set_labels_visible(&mut self, visible: bool) {
+        self.labels_hidden = !visible;
         self.send(EngineCommand::SetLabelsVisible(visible));
     }
 
@@ -254,7 +279,12 @@ impl EngineHandle {
         self.send(EngineCommand::SetSky(sky));
     }
 
-    pub fn set_layer_visible(&self, layer: &str, visible: bool) {
+    pub fn set_layer_visible(&mut self, layer: &str, visible: bool) {
+        if visible {
+            self.hidden_layers.remove(layer);
+        } else {
+            self.hidden_layers.insert(layer.to_string());
+        }
         self.send(EngineCommand::SetLayerVisible {
             layer: layer.to_string(),
             visible,
@@ -484,7 +514,39 @@ mod tests {
             config: EngineConfig::default(),
             cache_dir: None,
             event_tx,
+            labels_hidden: false,
+            hidden_layers: BTreeSet::new(),
         }
+    }
+
+    #[test]
+    fn a_restarted_engine_is_told_again_what_was_hidden() {
+        let (tx, _rx) = mpsc::channel();
+        let (mut handle, commands) = EngineHandle::capturing(tx);
+        handle.hide_again();
+        assert_eq!(commands.try_iter().count(), 0, "nothing hidden");
+
+        handle.set_labels_visible(false);
+        handle.set_layer_visible("water", false);
+        handle.set_layer_visible("road", false);
+        handle.set_layer_visible("road", true);
+        commands.try_iter().for_each(drop);
+        handle.hide_again();
+        let sent: Vec<_> = commands
+            .try_iter()
+            .map(|c| match c {
+                EngineCommand::SetLabelsVisible(v) => format!("labels {v}"),
+                EngineCommand::SetLayerVisible { layer, visible } => format!("{layer} {visible}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(sent, ["labels false", "water false"]);
+
+        handle.set_labels_visible(true);
+        handle.set_layer_visible("water", true);
+        commands.try_iter().for_each(drop);
+        handle.hide_again();
+        assert_eq!(commands.try_iter().count(), 0, "all shown again");
     }
 
     #[test]
