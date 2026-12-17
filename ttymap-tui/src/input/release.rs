@@ -55,17 +55,17 @@ pub struct KeyRelease {
     trusted: bool,
 }
 
-/// A key down, with the other name its repeats came under, and when its
+/// A key down, with the other names its repeats came under, and when its
 /// release came if one is waiting.
 struct Down {
     key: KeyCode,
-    also: Option<KeyCode>,
+    also: Vec<KeyCode>,
     waiting: Option<Instant>,
 }
 
 impl Down {
     fn is(&self, id: KeyCode) -> bool {
-        self.key == id || self.also == Some(id)
+        self.key == id || self.also.contains(&id)
     }
 }
 
@@ -88,12 +88,12 @@ impl KeyRelease {
             .iter_mut()
             .find(|d| kind == KeyKind::Repeat && Some(d.key) == last)
         {
-            d.also = Some(id);
+            d.also.push(id);
             d.waiting = None;
         } else {
             self.down.push(Down {
                 key: id,
-                also: None,
+                also: Vec::new(),
                 waiting: None,
             });
             self.last = Some(id);
@@ -143,7 +143,7 @@ impl KeyRelease {
         self.down.retain(|d| match d.waiting {
             Some(t) if t + settle <= now => {
                 out.push(d.key);
-                out.extend(d.also);
+                out.extend(&d.also);
                 false
             }
             _ => true,
@@ -276,5 +276,16 @@ mod tests {
         r.release(ch('.'), t);
         assert_eq!(r.take_released(t), vec![ch('>'), ch('.')]);
         assert_eq!(r.deadline(), None);
+    }
+
+    #[test]
+    fn every_name_a_key_repeated_under_is_let_go() {
+        let t = Instant::now();
+        let mut r = KeyRelease::default();
+        r.press(ch('>'), PRESS);
+        r.press(ch('.'), KeyKind::Repeat);
+        r.press(ch(','), KeyKind::Repeat);
+        r.release(ch(','), t);
+        assert_eq!(r.take_released(t), vec![ch('>'), ch('.'), ch(',')]);
     }
 }
