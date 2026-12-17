@@ -1,6 +1,6 @@
 # Flight
 
-![A fighter seen from behind over Tokyo Bay](img/flight.png)
+![A fighter banking left over Tokyo Bay](img/flight.png)
 
 `f` flies an aircraft over the [3D view](3d-view.md), with the camera
 chasing it from behind and above. It starts where the map is centred,

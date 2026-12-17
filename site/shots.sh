@@ -17,13 +17,17 @@ sock=$work/run/ttymap.sock
 cat > "$work/config/ttymap/init.lua" <<'LUA'
 ttymap.opt.render.language = "en"
 ttymap.opt.render.sky = "evening"
+-- Wide enough that no line of the satellite window wraps.
+ttymap.opt.runtime.window_width = 46
 LUA
-# The info window without the distance from the machine taking the pictures, and without the
-# solar time of the moment they are taken, which would not match the evening sky held above.
+# The info window without the cursor, which is off the map, without the distance from the
+# machine taking the pictures, and without the solar time of the moment they are taken,
+# which would not match the evening sky held above.
 sed -e '/-- "from here"/,/frame:text_anchored("top-right", 9, from_here_line, "body")/d' \
+  -e '/local clon, clat = frame:cursor()/,/frame:text_anchored("top-right", 1, cursor_line, "body")/d' \
   -e '/frame:text_anchored("top-right", 6,/,/solar_time(lon)), "body")/d' \
   "$root/runtime/lua/plugin/info.lua" > "$work/runtime/lua/plugin/info.lua"
-! grep -q 'from_here\|solar:' "$work/runtime/lua/plugin/info.lua" || { echo "shots.sh: info.lua changed; fix the sed" >&2; exit 1; }
+! grep -q 'from_here\|solar:\|cursor:' "$work/runtime/lua/plugin/info.lua" || { echo "shots.sh: info.lua changed; fix the sed" >&2; exit 1; }
 # The front page's view goes on without a seam into the page's sky: no info window over it.
 echo 'return' > "$work/bare/lua/plugin/info.lua"
 runtime=$work/runtime
@@ -59,11 +63,13 @@ palette() { keys :; sleep 0.5; keys -l "$1"; sleep 0.5; }
 camera() { ctl call camera "$1" > /dev/null; }
 palette() { keys :; sleep 0.5; keys -l "$1"; sleep 0.5; }
 
-# The front page's view: an airliner from behind over Tokyo, flying north-west from Shibaura.
+# The front page's view: an airliner from behind over Tokyo, flying north-west from Shibaura,
+# the camera one step closer so that the airliner fills the middle.
 runtime=$work/bare
 start 240 68 --lat 35.625 --lon 139.765 --zoom 14
 camera '{"lon":139.765,"lat":35.625,"zoom":14,"mode":"3d","heading":330,"pitch":70,"wait":true}'
 keys f; sleep 12
+keys a; sleep 2
 shot view moving
 runtime=$work/runtime
 
@@ -73,10 +79,12 @@ camera '{"lon":138.765,"lat":35.50,"zoom":13.6,"mode":"3d","heading":200,"pitch"
 sleep 6
 shot tilt
 
-# f: the fighter from behind, over Tokyo Bay toward the city.
+# f: the fighter over Tokyo Bay, close behind and banking left toward the city, so that its
+# shape reads at the 640 px the page shows it at.
 start 192 54 --lat 35.56 --lon 139.83 --zoom 13
-camera '{"lon":139.83,"lat":35.56,"zoom":13,"mode":"3d","heading":320,"pitch":70,"wait":true}'
+camera '{"lon":139.83,"lat":35.56,"zoom":13,"mode":"3d","heading":340,"pitch":70,"wait":true}'
 palette Fly; keys Enter; sleep 0.5; keys Down; sleep 0.3; keys Enter; sleep 10
+keys a; sleep 1; keys h; sleep 1
 shot fly moving
 
 # Live aircraft over Los Angeles International, its list beside them.
