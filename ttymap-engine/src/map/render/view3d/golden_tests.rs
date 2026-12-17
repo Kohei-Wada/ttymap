@@ -1262,6 +1262,62 @@ fn sky_over_the_city_by_day_in_256_colors_without_blocks() {
     );
 }
 
+#[test]
+fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
+    let mut r = View3dRenderer::new();
+    r.sky = SkyLook {
+        when: Sky::At(SUNSET),
+        blocks: true,
+        truecolor: true,
+    };
+    let bytes = std::fs::read(TOKYO.path).expect("fixture");
+    let tile = decode::decode(&bytes);
+    let (width, height) = (COLS * 2, ROWS * 4);
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
+    let vp = Viewport {
+        center: TOKYO.center,
+        zoom: 15.5,
+        width,
+        height,
+        heading: 0.0,
+        view3d: None,
+    };
+    let view = View3d {
+        heading: 0.0,
+        pitch: 12.0,
+        alt: None,
+    };
+    let mut no_grid = |_: &TileKey| None;
+    let f = r.draw(
+        &vp,
+        view,
+        &renderer,
+        &Overlays::default(),
+        &Objects::default(),
+        |key, _, f| {
+            if *key == TOKYO.key {
+                f(&tile);
+            }
+        },
+        Some(&mut no_grid),
+    );
+    let palette = renderer.styler().palette().in_3d(true);
+    let (lon, lat) = (TOKYO.center.lon, TOKYO.center.lat);
+    let [horizon, _] = super::sky::key(&r.sky, &palette, lon, lat, 0.0).expect("a sky");
+    assert!(r.drawn_sky.is_some());
+    // The sky turns the horizon's color where it meets the horizon, and
+    // would keep it under the horizon.
+    let rows: Vec<_> = f
+        .cells
+        .chunks(COLS)
+        .enumerate()
+        .filter(|(_, row)| row.iter().any(|c| c.bg == horizon))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(rows.len(), 1, "rows {rows:?}");
+}
+
 /// The camera of a frame of `BARE` at `zoom` and `pitch` heading north,
 /// and the cell row where level ground that many camera distances deep
 /// lies.

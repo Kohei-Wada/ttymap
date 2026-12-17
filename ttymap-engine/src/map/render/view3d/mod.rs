@@ -210,6 +210,8 @@ struct Frame<'a> {
     /// `None` on flat ground.
     shading: Option<&'a Shading>,
     sky: Option<&'a sky::Paint>,
+    /// Canvas row of the horizon, under which nothing is sky.
+    horizon: f32,
 }
 
 impl Frame<'_> {
@@ -232,14 +234,14 @@ impl Frame<'_> {
         l.reset_strip(cam.w as usize, cam.h as usize, rows);
         l.terrain = self.shading.is_some();
         l.haze = Some(self.palette.sky);
-        if self.shading.is_none() {
-            let end = if cam.eye {
-                cam.ground_end()
-            } else {
-                cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4)
-            };
-            l.sky = (end.max(0.0) as usize).min(cam.h as usize);
-        }
+        let end = if self.shading.is_some() {
+            self.horizon
+        } else if cam.eye {
+            cam.ground_end()
+        } else {
+            cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4)
+        };
+        l.sky = (end.max(0.0) as usize).min(cam.h as usize);
     }
 
     /// Shade the terrain `l` holds and mark its outlines.
@@ -561,6 +563,7 @@ impl View3dRenderer {
             palette,
             shading: shading.as_ref(),
             sky: paint.as_ref(),
+            horizon: sky::horizon(&cam, dip),
         };
         let heights = z == geo::MAX_TILE_ZOOM;
         let truecolor = self.sky.truecolor;

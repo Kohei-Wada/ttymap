@@ -821,7 +821,7 @@ impl Layers {
             hard: &self.hard,
             ridge: &self.ridge,
             terrain: self.terrain,
-            flat_sky: self.sky,
+            sky: self.sky,
             row0: self.strip.start,
             haze: self.haze,
         }
@@ -1023,8 +1023,8 @@ pub(super) struct Dots<'a> {
     /// The terrain's top edge in each column of dots, as a canvas row.
     pub(super) ridge: &'a [f32],
     terrain: bool,
-    /// Rows above the end of flat ground.
-    flat_sky: usize,
+    /// Rows above the end of the ground.
+    sky: usize,
     /// Canvas row of the first dot row.
     pub(super) row0: usize,
     haze: Option<Color>,
@@ -1049,11 +1049,7 @@ impl Dots<'_> {
         if self.face[i] != Color::NONE && Some(self.face[i]) != self.haze {
             return false;
         }
-        if self.terrain {
-            self.ground[i] == 0.0
-        } else {
-            self.row0 + r < self.flat_sky
-        }
+        self.row0 + r < self.sky && (!self.terrain || self.ground[i] == 0.0)
     }
 }
 
