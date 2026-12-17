@@ -863,6 +863,20 @@ mod tests {
     /// A lens on terrain from `height`, with near and far tiles chosen
     /// as a frame draws them, out to the horizon.
     fn far_lens(heading: f64, pitch: f64, zoom: f64, height: &dyn Fn(f64, f64) -> f32) -> Lens {
+        far_tiles(heading, pitch, zoom, height).0
+    }
+
+    /// The far tiles drawn in a frame: where each lies, its mesh and its
+    /// grid.
+    type FarTiles = Vec<(Placement, [usize; 2], Arc<Grid>)>;
+
+    /// [`far_lens`], and the far tiles the frame meshed.
+    fn far_tiles(
+        heading: f64,
+        pitch: f64,
+        zoom: f64,
+        height: &dyn Fn(f64, f64) -> f32,
+    ) -> (Lens, FarTiles) {
         let view = View3d {
             heading,
             pitch,
@@ -885,7 +899,8 @@ mod tests {
             });
             r.add(&TileKey::new(z, tx.rem_euclid(grid), *ty), &Arc::new(g));
         }
-        for (key, _, _) in &tiles.far {
+        let mut far = Vec::new();
+        for (key, place, _) in &tiles.far {
             let s = f64::from(1u32 << (z - key.z));
             let g = Grid::from_fn(|[u, v]| {
                 height(
@@ -893,10 +908,44 @@ mod tests {
                     (f64::from(key.y) + f64::from(v)) * s,
                 )
             });
-            r.add_far(key, &Arc::new(g), [N, N]);
+            let g = Arc::new(g);
+            let cells = super::super::terrain::cells(&cam, *place, &g, 300.0, cam.bend());
+            r.add_far(key, &g, cells);
+            far.push((*place, cells, g));
         }
         assert!(!r.far_grids.is_empty());
-        Lens::new(CENTER, zoom, view, Arc::new(r))
+        (Lens::new(CENTER, zoom, view, Arc::new(r)), far)
+    }
+
+    #[test]
+    fn the_far_ground_is_read_as_the_frame_meshed_it() {
+        let zoom = 14.0;
+        let z = tile_zoom(zoom, W);
+        let (l, far) = far_tiles(30.0, 15.0, zoom, &range(z, 40.0, 25_000.0));
+        assert!(far.iter().any(|t| t.1 != [N, N]), "some far tile is coarse");
+        let mut read = 0;
+        for (place, cells, g) in &far {
+            let drawn = TileGround {
+                grid: Some(g),
+                pivot: 300.0,
+                far: Some(FarMesh::new(&l.cam, *place, *cells)),
+            };
+            for uv in [[0.3, 0.6], [0.71, 0.13], [0.5, 0.5]] {
+                let [x, y] = place.ground(&l.cam, uv);
+                let [east, north] = l.cam.unturn([x, y]);
+                let Some(h) = l.far_height(east, north) else {
+                    continue;
+                };
+                // Whole metres, as far grids cross the pipe.
+                assert!(
+                    (h - drawn.z(uv)).abs() <= 0.5,
+                    "{uv:?}: {h} {}",
+                    drawn.z(uv)
+                );
+                read += 1;
+            }
+        }
+        assert!(read > 100, "{read}");
     }
 
     /// Where a point on the ground found by `ground` shows on screen,

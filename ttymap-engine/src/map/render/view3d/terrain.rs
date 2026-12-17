@@ -581,9 +581,8 @@ pub(super) fn on_tile(a: [f32; 2], b: [f32; 2]) -> Option<([f32; 2], [f32; 2])> 
 }
 
 /// The segment from `a` to `b` (tile units) of a tile placed at `place`,
-/// cut into pieces that follow its ground: where a near tile's ground
-/// folds, so each piece lies on it, and in even steps past the near
-/// tiles, whose mesh is coarser; each piece's ends on the turned ground.
+/// cut into pieces that lie on its ground as drawn, each piece's ends on
+/// the turned ground.
 pub(super) fn pieces<'a>(
     cam: &'a Camera,
     place: Placement,
@@ -599,12 +598,7 @@ pub(super) fn pieces<'a>(
         )
     };
     let mut stops = Vec::new();
-    if ground.far.is_none() {
-        grid_stops(a, b, &mut stops);
-    } else {
-        let k = steps(a, b);
-        stops.extend((1..=k).map(|s| s as f32 / k as f32));
-    }
+    grid_stops(a, b, ground.cells(), &mut stops);
     let mut from = at(0.0);
     stops.into_iter().map(move |t| {
         let to = at(t);
@@ -613,18 +607,18 @@ pub(super) fn pieces<'a>(
 }
 
 /// Where along the segment from `a` to `b`, from 0 to 1, the ground
-/// under it is read so it follows the ground: [`steps`] even steps, and
-/// every crossing of a cell's edge or of the diagonal that splits it, in
-/// order, leaving out 0.
-pub(super) fn grid_stops(a: [f32; 2], b: [f32; 2], out: &mut Vec<f32>) {
+/// under it is read so it follows the ground meshed with `cells` across
+/// and down: [`steps`] even steps, and every crossing of a cell's edge
+/// or of the diagonal that splits it, in order, leaving out 0.
+pub(super) fn grid_stops(a: [f32; 2], b: [f32; 2], [cu, cv]: [usize; 2], out: &mut Vec<f32>) {
     out.clear();
     let k = steps(a, b);
     out.extend((1..=k).map(|s| s as f32 / k as f32));
-    let n = N as f32;
+    let (nu, nv) = (cu as f32, cv as f32);
     let lines = [
-        (a[0] * n, b[0] * n),
-        (a[1] * n, b[1] * n),
-        ((a[0] + a[1]) * n, (b[0] + b[1]) * n),
+        (a[0] * nu, b[0] * nu),
+        (a[1] * nv, b[1] * nv),
+        (a[0] * nu + a[1] * nv, b[0] * nu + b[1] * nv),
     ];
     for (p, q) in lines {
         let (lo, hi) = (p.min(q), p.max(q));
@@ -655,12 +649,96 @@ mod tests {
         let n = N as f32;
         let (a, b) = ([0.2 / n, 0.5 / n], [1.6 / n, 0.5 / n]);
         let mut stops = Vec::new();
-        grid_stops(a, b, &mut stops);
+        grid_stops(a, b, [N, N], &mut stops);
         let at = |u: f32| (u - 0.2) / 1.4;
         for t in [at(0.5), at(1.0), at(1.5), 1.0] {
             assert!(stops.iter().any(|s| (s - t).abs() < 1e-5), "{t}: {stops:?}");
         }
         assert!(stops.is_sorted() && stops[0] > 0.0);
+    }
+
+    /// The terrain triangles a tile is meshed into, on screen.
+    #[derive(Default)]
+    struct Tris(Vec<[Corner; 3]>);
+
+    impl Out for Tris {
+        fn set_slot(&mut self, _: usize) {}
+        fn tri(&mut self, k: [Corner; 3], _: u8, _: bool, _: u32, _: u8) {
+            self.0.push(k);
+        }
+        fn terrain_line(&mut self, _: Dot, _: Dot, _: Color) {}
+        fn ground_line(&mut self, _: (f32, f32), _: (f32, f32), _: Color) {}
+        fn fill(&mut self, _: &[Vec<(f32, f32)>], _: Option<[f32; 3]>, _: Color, _: u8, _: u32) {}
+        fn fill_on_terrain(&mut self, _: &[Vec<(f32, f32)>], _: [f32; 3], _: Color, _: u8) {}
+        fn road(
+            &mut self,
+            _: usize,
+            _: super::super::record::Segment,
+            _: super::super::fog::Fog,
+            _: f32,
+        ) {
+        }
+        fn edge(&mut self, _: usize, _: super::super::record::Edge) {}
+    }
+
+    /// Inverse depth of the triangle drawn at `uv` on the tile, at
+    /// screen point `s`: `None` where no triangle drawn there covers it.
+    fn drawn(tris: &Tris, uv: [f32; 2], s: (f32, f32)) -> Option<f32> {
+        tris.0.iter().find_map(|[a, b, c]| {
+            let (ax, ay) = (a.p.0, a.p.1);
+            let det = (b.p.0 - ax) * (c.p.1 - ay) - (c.p.0 - ax) * (b.p.1 - ay);
+            let wb = ((s.0 - ax) * (c.p.1 - ay) - (c.p.0 - ax) * (s.1 - ay)) / det;
+            let wc = ((b.p.0 - ax) * (s.1 - ay) - (s.0 - ax) * (b.p.1 - ay)) / det;
+            let wa = 1.0 - wb - wc;
+            let at = |f: fn(&Corner) -> f32| wa * f(a) + wb * f(b) + wc * f(c);
+            let inv = at(|k| k.p.2);
+            // Perspective-correct: a place on the tile goes as it over depth.
+            let u = at(|k| k.uv[0] * k.p.2) / inv;
+            let v = at(|k| k.uv[1] * k.p.2) / inv;
+            let on = [wa, wb, wc].iter().all(|&w| w > -1e-4)
+                && (u - uv[0]).abs() < 1e-3
+                && (v - uv[1]).abs() < 1e-3;
+            on.then_some(inv)
+        })
+    }
+
+    #[test]
+    fn far_ground_is_read_on_the_triangles_it_is_drawn_with() {
+        let cam = super::super::tests::camera(200, 120);
+        // A tile of bumps 8 km across, 20 km ahead, meshed coarse.
+        let place = Placement {
+            east: -4000.0,
+            north: 20_000.0,
+            scale: 8000.0,
+        };
+        let grid = Grid::from_fn(|[u, v]| {
+            300.0 + 250.0 * (u * 17.0).sin() * (v * 13.0).cos() + 200.0 * (u * 41.0 + v).sin()
+        });
+        let ground = TileGround {
+            grid: Some(&grid),
+            pivot: 40.0,
+            far: Some(FarMesh::new(&cam, place, [4, 2])),
+        };
+        let mut tris = Tris::default();
+        mesh(&cam, place, ground, 0, &mut tris, &mut Vec::new());
+        let (mut on, mut off) = (0, 0.0_f32);
+        for j in 0..20 {
+            for i in 0..20 {
+                let uv = [(i as f32 + 0.5) / 20.0, (j as f32 + 0.5) / 20.0];
+                let [x, y, z] = ground.point(&cam, place, uv);
+                let (sx, sy, d) = cam.project(x, y, z, f32::MAX).expect("in front");
+                let inv = drawn(&tris, uv, (sx, sy)).expect("drawn");
+                assert!((inv * d - 1.0).abs() < 1e-4, "{uv:?}: {}", inv * d);
+                on += 1;
+                // The grid's own triangles stray from the coarse mesh.
+                let bend = cam.bend();
+                let fine = grid.at(uv) - 40.0 - bend.drop(x, y);
+                let (_, fy, _) = cam.project(x, y, fine, f32::MAX).expect("in front");
+                off = off.max((fy - sy).abs());
+            }
+        }
+        assert_eq!(on, 400);
+        assert!(off > 1.0, "{off}");
     }
 
     #[test]
