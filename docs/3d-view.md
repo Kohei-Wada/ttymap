@@ -158,8 +158,9 @@ dots, without claiming windows the tiles do not have:
   density stays about even. The ground floor of a building on the ground
   is a spacing finer, so it reads apart.
 - Closer still, as a floor (3.5 m, then 3 m) spans 8 to 14 screen rows,
-  each floor gets a dotted line, the first in a louder color, and the
-  roof's edge turns louder (less on `bright`, where it went heavy).
+  each floor gets a dotted line, the first in a louder color; from 4 to
+  10 rows a floor the roof's edge turns louder (less on `bright`, where
+  it went heavy).
 - Each dot is kept by a hash of its place on the wall, so dots neither pop
   nor swim as the eye moves. Dots fade out on walls 100 to 160 m away and
   as the eye rises 20 to 45 m over the roof, back to B.

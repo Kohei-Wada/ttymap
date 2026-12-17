@@ -13,7 +13,7 @@ ttymap -c 'require("plugin.bookmark").open("home")'   # at the bookmark "home"
 `-c` runs Lua once `init.lua` is done. See [configuration.md](configuration.md#lua-from-the-command-line).
 
 Colors, the 3D view's sky and every option: [configuration.md](configuration.md).
-For "jump to my current location", run *here* from the `:` palette: it looks up where you are from your IP address and flies there.
+For "jump to my current location", run *Jump to here* from the `:` palette: it looks up where you are from your IP address and flies there.
 
 ## Keys
 
@@ -99,7 +99,7 @@ ttymap ctl screen --json            # text + place names with cell and lon/lat
 ttymap ctl say "伊勢神宮 内宮" --for 6  # a caption, for a tour to narrate
 ```
 
-`ttymap ctl` finds the socket the way `--listen` does (`--socket PATH`, then `TTYMAP_LISTEN`, then `$XDG_RUNTIME_DIR/ttymap.sock`). `TTYMAP_LISTEN` only names the socket: ttymap listens only with `--listen`. Each command prints one line of JSON on stdout; an error goes to stderr with exit status 1. `--timeout SECONDS` (default 120) bounds the wait for each reply.
+`ttymap ctl` finds the socket the way `--listen` does (`--socket PATH`, then `TTYMAP_LISTEN`, then `$XDG_RUNTIME_DIR/ttymap.sock`). `TTYMAP_LISTEN` only names the socket: ttymap listens only with `--listen`. Each command prints one line of JSON on stdout (`screen` and `methods` print text without `--json`, and `screen --png -o -` the PNG); an error goes to stderr with exit status 1. `--timeout SECONDS` (default 120) bounds the wait for each reply.
 
 | Command | What it does |
 | --- | --- |
@@ -143,7 +143,7 @@ One JSON object per line, both ways. A request has a `method`, optional `params`
 ← {"error":{"message":"unknown method \"nope\""},"id":2}
 ```
 
-Requests on one connection are answered in order. A line that is not a request (not JSON, or no string `method`) gets an error reply with `"id":null`. `ttymap ctl methods` lists every method; the `methods` method answers the same as `[{"name","doc","params"}]`, where each param maps to its type: `number`, `integer`, `string`, `boolean`, `any`, or a choice of strings such as `"2d"|"3d"`, optional when it ends in `?`. The app checks each request against these before running it: an unknown method or param, a param of the wrong type, or a missing one is an error.
+Requests on one connection are answered in order. A line that is not JSON gets an error reply with `"id":null`; one without a string `method` gets an error reply with its own `id`. `ttymap ctl methods` lists every method; the `methods` method answers the same as `[{"name","doc","params"}]`, where each param maps to its type: `number`, `integer`, `string`, `boolean`, `any`, or a choice of strings such as `"2d"|"3d"`, optional when it ends in `?`. The app checks each request against these before running it: an unknown method or param, a param of the wrong type, or a missing one is an error.
 
 The built-in methods are `state`, `stats`, `wait` (`quiet_ms`, `timeout_ms`), `screen` (`format`: `"text"` or `"png"`; a PNG comes base64-encoded in `png`, with its `width` and `height`), `command` (a `UserCommand`, below), `lua` (`code`) and `methods`. The others come from Lua handlers registered with [`ttymap.ctl.handle`](plugin-api.md#the-control-socket); the bundled `ttymap.ctl` lib adds `camera` (`lon`, `lat`, `zoom`, `heading`, `turn`, `pitch`, `mode`, `duration`), `goto` (the same, or `query`) and `say` (`text`, `seconds`; no or empty `text` clears the caption). A method that takes `wait`, as `camera` and `goto` do, answers with `wait: true` only once the view has settled, as `wait` would, adding the fields of its own answer that `state` lacks (`goto`'s `found`).
 

@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Takes the front page's pictures in site/img from a running ttymap: ./site/shots.sh [OUT_DIR]
+# Needs tmux, and the network for tiles. Builds the release binary first.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:-$root/site/img}
+work=$(mktemp -d)
+trap 'tmux -L ttymap-shots kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
+mkdir -p "$out" "$work"/{config/ttymap,data,cache,state,run,runtime/lua/plugin,bare/lua/plugin}
+
+cargo build --release --manifest-path "$root/Cargo.toml" -q
+bin=$root/target/release/ttymap
+sock=$work/run/ttymap.sock
+
+cat > "$work/config/ttymap/init.lua" <<'LUA'
+ttymap.opt.render.language = "en"
+ttymap.opt.render.sky = "evening"
+LUA
+# The info window without the distance from the machine taking the pictures, and without the
+# solar time of the moment they are taken, which would not match the evening sky held above.
+sed -e '/-- "from here"/,/frame:text_anchored("top-right", 9, from_here_line, "body")/d' \
+  -e '/frame:text_anchored("top-right", 6,/,/solar_time(lon)), "body")/d' \
+  "$root/runtime/lua/plugin/info.lua" > "$work/runtime/lua/plugin/info.lua"
+! grep -q 'from_here\|solar:' "$work/runtime/lua/plugin/info.lua" || { echo "shots.sh: info.lua changed; fix the sed" >&2; exit 1; }
+# The front page's view goes on without a seam into the page's sky: no info window over it.
+echo 'return' > "$work/bare/lua/plugin/info.lua"
+runtime=$work/runtime
+
+ctl() { "$bin" ctl --socket "$sock" "$@"; }
+
+start() { # COLS ROWS ARGS...
+  local cols=$1 rows=$2; shift 2
+  if tmux -L ttymap-shots kill-server 2>/dev/null; then sleep 1; fi
+  rm -f "$sock"
+  tmux -L ttymap-shots -f /dev/null new-session -d -x "$cols" -y "$rows" \
+    env XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache" \
+    XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/run" TTYMAP_RUNTIME="$runtime" \
+    TERM=xterm-256color COLORTERM=truecolor "$bin" --listen "$sock" "$@"
+  for _ in $(seq 60); do [ -S "$sock" ] && return; sleep 0.5; done
+  echo "shots.sh: ttymap did not start" >&2; exit 1
+}
+keys() { tmux -L ttymap-shots send-keys "$@"; }
+# A view in flight never settles: `shot NAME moving` takes it as it is.
+shot() {
+  [ "${2:-}" = moving ] || ctl wait --quiet-ms 3000 > /dev/null
+  ctl screen --png -o "$out/$1.png" > /dev/null
+  ctl screen --json | python3 -c '
+import json, re, sys
+names = [l["text"] for l in json.load(sys.stdin)["labels"] if re.search("[\u3000-\u9fff\uac00-\ud7af]", l["text"])]
+if names: print("shots.sh: " + sys.argv[1] + " has names in no Latin script: " + ", ".join(names), file=sys.stderr)
+' "$1"
+  echo "$out/$1.png"
+}
+camera() { ctl call camera "$1" > /dev/null; }
+palette() { keys :; sleep 0.5; keys -l "$1"; sleep 0.5; }
+
+camera() { ctl call camera "$1" > /dev/null; }
+palette() { keys :; sleep 0.5; keys -l "$1"; sleep 0.5; }
+
+# The front page's view: an airliner from behind over Tokyo, flying north-west from Shibaura.
+runtime=$work/bare
+start 240 68 --lat 35.625 --lon 139.765 --zoom 14
+camera '{"lon":139.765,"lat":35.625,"zoom":14,"mode":"3d","heading":330,"pitch":70,"wait":true}'
+keys f; sleep 12
+shot view moving
+runtime=$work/runtime
+
+# 3: Mt. Fuji from Fujikawaguchiko.
+start 192 54 --lat 35.50 --lon 138.765 --zoom 13.6
+camera '{"lon":138.765,"lat":35.50,"zoom":13.6,"mode":"3d","heading":200,"pitch":78,"wait":true}'
+sleep 6
+shot tilt
+
+# f: the fighter from behind, over Tokyo Bay toward the city.
+start 192 54 --lat 35.56 --lon 139.83 --zoom 13
+camera '{"lon":139.83,"lat":35.56,"zoom":13,"mode":"3d","heading":320,"pitch":70,"wait":true}'
+palette Fly; keys Enter; sleep 0.5; keys Down; sleep 0.3; keys Enter; sleep 10
+shot fly moving
+
+# Live aircraft over Los Angeles International, its list beside them.
+# The traffic is what OpenSky has at the time: the busiest at the end of the afternoon there.
+start 192 54 --lat 33.935 --lon -118.47 --zoom 12.6
+palette "Toggle aircraft"; keys Enter
+camera '{"lon":-118.47,"lat":33.935,"zoom":12.6,"mode":"3d","heading":85,"pitch":76,"wait":true}'
+sleep 25
+shot live
+
+# :: the palette over East Asia, with satellites and earthquakes on.
+start 192 54 --lat 33 --lon 136 --zoom 3.9
+palette "Toggle satellite"; keys Enter; sleep 1
+palette "Toggle quakes"; keys Enter; sleep 8
+camera '{"lon":136,"lat":33,"zoom":3.9,"heading":335,"wait":true}'
+sleep 3
+palette toggle; sleep 1
+shot palette

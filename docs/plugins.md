@@ -27,7 +27,7 @@ Most plugins ship with ttymap. Those marked ⬇ are fetched from this repository
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
 | `wiki` ⬇ | Wikipedia geosearch — markers + a window of nearby articles; Enter opens an extract paragraph. |
 
-Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](../runtime/lua/plugin/) or [`plugins/lua/plugin/`](../plugins/lua/plugin/) — readable as a tutorial for writing your own. How they are laid out and loaded: [lua-architecture.md](lua-architecture.md#bundled-plugins).
+Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](https://github.com/Kohei-Wada/ttymap/tree/main/runtime/lua/plugin) or [`plugins/lua/plugin/`](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin) — readable as a tutorial for writing your own. How they are laid out and loaded: [lua-architecture.md](lua-architecture.md#bundled-plugins).
 
 ## Flight (`tps`)
 
@@ -42,7 +42,9 @@ climb or descend. `f` again stops it, whichever aircraft flies.
 which turns, climbs and speeds up faster (see below), the
 [drone](#drone), and [your own](#your-own-aircraft). Enter flies the one chosen. In flight,
 choosing another switches to it where the aircraft is, as high and on
-the same heading, a plane as fast; choosing the one flying stops it. A
+the same heading, a plane as fast; choosing the one flying stops it. The demo does not
+switch: while it runs, or when it is chosen in flight, choosing stops
+the flight. A
 plane switched in above its ceiling sinks to it. The last row, *Haneda
 approach demo*, replays a four-minute approach into Haneda RWY 34L
 instead: a base leg over Tokyo Bay, a left turn onto a 12 km final, a 3°

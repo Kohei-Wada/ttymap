@@ -128,16 +128,16 @@ error that says to use the dot.
 | `ttymap.map`     | `.camera()` → `{lon, lat, zoom, heading, pitch, mode}` (see [The camera](#the-camera)), `.set_camera{...}` changes any of those fields at once, `.fly(target, opts?)` → a flight / `.follow{...}` → a follower (see [Who drives the camera](#who-drives-the-camera)), `.add_model{...}` places a 3D wireframe kept until removed (see [Models](#models)), `.add_marks{...}` keeps points and labels drawn every frame until removed (see [Marks](#marks)), `.set_labels_visible(bool)` (all map labels), `.set_layer_visible(name, bool)` (every feature of one tile layer the map draws, e.g. `"water"`, `"building"`; another name is an error) |
 | `ttymap.json`    | `.parse(s)` → value, or `nil, err`; `.stringify(value)` → string                               |
 | `ttymap.process` | `.spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome |
-| `ttymap.sgp4`    | `.parse_tle(text)` → handle, or `nil, err`; `.parse_tles(text)` → handles, and `err` when none parse; `.propagate(handle, t?)` → `{ lon, lat, alt, speed }` (metres above the ellipsoid, m/s), `.propagate_batch` |
+| `ttymap.sgp4`    | `.parse_tle(text)` → handle, or `nil, err`; `.parse_tles(text)` → handles, or an empty list and `err` when any TLE in the block is malformed; `.propagate(handle, t?)` → `{ lon, lat, alt, speed }` (metres above the ellipsoid, m/s), `.propagate_batch` |
 | `ttymap.tile`    | `.attribution()`                                                                               |
 | `ttymap.keymap`  | `.set(name, keys)`, `.del(name)`, `.list()` → `{ { id, keys, label, builtin }, … }`: every built-in action, then every plugin key (`keys` empty when unbound); `.releases()` → whether the terminal sends key releases (see [Holding a key](#holding-a-key)) |
 | `ttymap.log`     | `.info(msg)`, `.warn(msg)`, `.error(msg)` — forward to host log at target `lua`                |
-| `ttymap.storage` | `.open(namespace)` → `Store`; `Store:get(key, default)`, `.set(key, v)`, `.delete(key)`        |
+| `ttymap.storage` | `.open(namespace)` → `Store`; `Store:get(key, default)`, `Store:set(key, v)`, `Store:delete(key)` |
 
 Four plain values sit beside them: `ttymap.version`, `ttymap.data_dir`
 (the per-user data directory), `ttymap.config_dir` (the per-user runtime
 layer) and `ttymap.runtime_path` (the resolved runtime layers, highest
-priority first). Both directories are `nil` when none could be resolved. On macOS
+priority first). Both directories are `nil` when none could be resolved; without a data directory `ttymap.storage` is `nil` too. On macOS
 `config_dir` is not where `init.lua` is.
 
 `ttymap.api.*`, where `window`, `palette`, `frame` and `ctl` lived
@@ -179,7 +179,7 @@ the costs `tick_stats` measures (`avg_ms`).
 
 ## Joining the host's loops
 
-Top-level functions the script's setup body calls. Each returns a
+Top-level functions the script's setup body calls. Each but `now` returns a
 disposable handle whose `:remove()` (`:close()` for the
 compositor-stack openers) drops that registration — one VS-Code-style
 shape, so a plugin can keep its handles and drop them all the same way.
@@ -684,7 +684,8 @@ tick as the camera shows in the same frame.
   Enter+empty (default closes); `select(idx)` fires when the row the
   user is on changes, with its index, or nil once no row is left (to
   mark the candidate on the map, say); `submit_mode` controls when `filter`
-  fires — `"on_each_key"` (default), `{ kind = "debounced", ms = N }`,
+  fires — `"on_each_key"` (default), `"debounced"` or `{ kind = "debounced", ms = N }`
+  (400 ms by default),
   or `"on_enter"` (filter only on Enter+empty). `items()` returns the
   rows, `{ label, hint, color, kind }` each: `hint` is shown in brackets
   on the right; `color` colors the label, a name map drawing takes, an
