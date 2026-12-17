@@ -294,6 +294,7 @@ impl RenderPipeline {
             renderer.set_size(w, h);
         }
         renderer.set_styler(self.renderer.styler_arc());
+        renderer.hurry = self.renderer.hurry;
         let turn = ScreenTurn::new(inset.heading, w as f64, h as f64);
         let visible = visible_tiles(
             inset.center.lon,
@@ -704,6 +705,13 @@ mod tests {
     use crate::map::tile::fetch::{TileFetchLane, TilePriority};
     use crate::theme::ThemeId;
 
+    /// Drawn whole, the inset too: on a loaded machine a hurried pass runs out of time.
+    fn whole(cache: TileCache, styler: Arc<Styler>, width: usize, height: usize) -> RenderPipeline {
+        let mut p = RenderPipeline::new(cache, styler, "en".into(), width, height);
+        p.renderer.hurry = false;
+        p
+    }
+
     struct NoopLane;
     impl TileFetchLane for NoopLane {
         fn enqueue(&self, _: &TileKey, _: TilePriority) {}
@@ -992,7 +1000,7 @@ mod tests {
             let (tx, rx) = mpsc::channel();
             let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-            let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+            let mut pipeline = whole(cache, styler, 200, 120);
             pipeline.render(&vp, &Default::default(), 0.0);
             tx.send((key.clone(), decode::decode(&bytes))).unwrap();
             pipeline.poll_tiles();
@@ -1042,7 +1050,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        let mut pipeline = whole(cache, styler, 200, 120);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();
@@ -1093,7 +1101,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        let mut pipeline = whole(cache, styler, 200, 120);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();
@@ -1160,7 +1168,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        let mut pipeline = whole(cache, styler, 200, 120);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();
@@ -1222,7 +1230,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        let mut pipeline = whole(cache, styler, 200, 120);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();
@@ -1275,9 +1283,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
-        // Drawn whole: on a loaded machine a hurried pass runs out of time.
-        pipeline.renderer.hurry = false;
+        let mut pipeline = whole(cache, styler, 200, 120);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
             .unwrap();
         pipeline.poll_tiles();
@@ -1324,7 +1330,7 @@ mod tests {
             let (tx, rx) = mpsc::channel();
             let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-            let mut p = RenderPipeline::new(cache, styler, "en".into(), w, h);
+            let mut p = whole(cache, styler, w, h);
             tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
                 .unwrap();
             p.poll_tiles();

@@ -175,7 +175,8 @@ local eye = frame:eye()              -- { lon, lat, alt, fov, row, min_look_down
 ```
 
 `elevation` reads the terrain the frame was drawn on: the near tiles'
-DEM, or past them the far terrain's, in whole metres. It returns nil
+DEM, or past them the far terrain's as drawn, coarser the smaller it
+shows, in whole metres. It returns nil
 on the flat map, with terrain off, before that place's DEM tile has
 loaded, and anywhere the frame has no terrain (far off screen).
 

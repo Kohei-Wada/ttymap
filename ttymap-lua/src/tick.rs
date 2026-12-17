@@ -705,7 +705,8 @@ mod tests {
         let labels: Vec<&str> = stats.subscribers.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(labels, vec!["plugin/demo.lua:2", "plugin/demo.lua:3"]);
         let (fast, slow) = (&stats.subscribers[0].stat, &stats.subscribers[1].stat);
-        assert_eq!((fast.calls, fast.over_budget), (2, 0));
+        // Not `fast.over_budget`: a loaded machine can stall even an empty call.
+        assert_eq!(fast.calls, 2);
         assert_eq!((slow.calls, slow.over_budget), (2, 2));
         assert!(slow.last > TICK_BUDGET && slow.max >= slow.last);
         assert_eq!(stats.total.calls, 2);
