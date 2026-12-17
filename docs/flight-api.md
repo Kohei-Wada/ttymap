@@ -1,0 +1,106 @@
+# Your own aircraft
+
+The [flight](flight.md) flies any aircraft a Lua module describes, and
+other plugins can follow the one flying. The camera follows it with
+`ttymap.map.follow` and the aircraft is a model from
+`ttymap.map.add_model` ([The camera](plugin-camera.md)).
+
+## An aircraft
+
+An aircraft is a Lua module that returns a table; its name in the
+`aircraft` [setting](flight.md#settings) adds it, as the airliner and the fighter are added. A
+module of your own is a file in `~/.config/ttymap/lua/` (`glider.lua` is
+`"glider"`), or a file in the `lua/` directory of a
+[plugin repository](plugin-api.md#in-a-git-repository) declared in
+`ttymap.pack`. A plane takes its flying from `plugin.tps.plane`:
+
+```lua
+-- ~/.config/ttymap/lua/glider.lua
+local plane = require("plugin.tps.plane")
+
+return plane.aircraft({
+    name = "Glider",
+    color = "#e0e0e0",
+    -- Lines { x1, y1, z1, x2, y2, z2 } in metres: x right, y ahead, z up.
+    shape = {
+        { 0, -4, 0.5, 0, 3, 0.5 },
+        { -9, 0, 0.6, 9, 0, 0.6 },
+        { -1.5, -4, 0.6, 1.5, -4, 0.6 },
+        { 0, -4, 0.5, 0, -4.5, 1.8 },
+    },
+    chase = { 15, 30, 60 }, chase_start = 2,
+    eye = { 2, 1 },
+    handling = {
+        max_bank = 50, bank_step = 10, max_pitch = 15, pitch_step = 5,
+        turn_rate = 25, attitude_tau = 0.4, speed_tau = 2, start_speed = 25,
+        min_speed = 20, max_speed = 70, speed_step = 5, cruise = 70, fast_step = 5,
+        ceiling = 4000,
+    },
+})
+```
+
+What the table holds:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Its row in *Fly* |
+| `color` | The model's color, `"accent_alt"` if nil |
+| `shape` | Its drawing, as `ttymap.map.add_model` takes `segments` |
+| `far`, `span` | Optional: a drawing of a few strokes for when it is under 14 dots across, and the metres it spans |
+| `chase` | Metres from the camera to it, stepped by the zoom keys and the wheel; `chase_start` is the step it starts at |
+| `eye` | `{ ahead, up }`: metres from its origin to the nearest step, the cockpit |
+| `handling` | For `plugin.tps.plane`: the most it banks and pitches and how much a press adds, the degrees a second it turns at full bank, the seconds its attitude and speed take to follow, the speed it starts at, its speeds in m/s (`speed_step` a press up to `cruise`, `fast_step` above), and its ceiling in metres above the sea |
+
+`plane.aircraft` fills in how a plane moves, and `plugin.tps.hover`'s
+`aircraft` how a drone moves (`speeds` and `speed` in place of
+`handling`). An aircraft that moves another way gives these itself:
+
+| Field | Meaning |
+| --- | --- |
+| `start(at, old)` | Returns its state, `craft`, starting at `at` = `{ lon, lat, heading, ground }` (`ground`: metres above the sea), with `alt` too when switched to in flight; `old` is the state of the aircraft switched from |
+| `keys` | A list of `{ id, label, map = { actions } or key = { keys }, press = fn(craft), release = fn(craft) }`: keys bound while it flies, `map` taking the keys of those [map actions](configuration.md#keys). The map's turn and pitch actions look around unless it takes them |
+| `step(craft, dt, ground_at)` | Moves it `dt` seconds on; `ground_at(lon, lat)` gives the ground's height there, or nil. A string returned is notified; `craft.ended`, a reason, ends the flight |
+| `pose(craft)` | `{ lon, lat, alt, heading, pitch, roll }`, `alt` in metres above the sea |
+| `hud(craft)` | The line shown bottom left |
+| `hint` | Optional: notified when it starts |
+| `look(craft)` | Optional: the heading and pitch (`0..150`, as `eye = true` takes it) its camera looks at; the camera then stands back along them, or at `eye`, and the map's turn and pitch actions do not look around |
+| `drag(craft, turn, tilt)` | Optional: what a drag does, in place of looking around |
+| `eye_name` | Optional: what the HUD calls the nearest step, `"cockpit"` if nil |
+
+## For other plugins
+
+Another plugin reads the aircraft that flies from `require("plugin.tps")`:
+
+| Function | What it does |
+| --- | --- |
+| `current()` | The aircraft flying, as `on_step` last gave it, or nil while nothing flies or it waits for the ground to load |
+| `on_step(fn)` | `fn(flight, frame)` each frame the aircraft moves, from the flight's own tick, after it moved and was drawn: `flight` is where it is in this frame, whichever `on_tick` runs first, and `frame` is that tick's [frame](plugin-drawing.md) |
+| `on_change(fn)` | `fn(flight)` when a flight starts, on its first step, or switches aircraft; `fn(nil)` when it ends, however it ends |
+
+Each returns a handle whose `:remove()` stops the calls. A function that
+raises is dropped with an error notification, and the flight flies on.
+`flight` is a new table each step:
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `name` | The aircraft's id (the last part of its module's name, `"demo"` for the demo) and its row in *Fly* |
+| `lon`, `lat`, `alt` | Where it is, `alt` in metres above the sea |
+| `heading`, `pitch`, `roll` | Degrees, as `pose` gives them; `heading` in `0..360` |
+| `speed` | Metres a second it moved along its path in this step; 0 on its first |
+| `span` | Metres from wingtip to wingtip of its drawing |
+| `dt` | Seconds it moved by in this step, the `dt` of this frame's tick |
+
+A plugin that keeps something beside the aircraft moves it by `dt`
+there, so it never lags a frame behind:
+
+```lua
+-- ~/.config/ttymap/lua/plugin/shadow.lua: a mark on the ground under the aircraft.
+local tps = require("plugin.tps")
+local shadow = ttymap.map.add_marks({})
+tps.on_step(function(f)
+    shadow:set({ { lon = f.lon, lat = f.lat, glyph = "x" } })
+end)
+tps.on_change(function(f)
+    if not f then shadow:set({}) end
+end)
+```

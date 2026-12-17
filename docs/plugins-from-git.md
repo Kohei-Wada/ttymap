@@ -1,0 +1,123 @@
+# Plugins from git
+
+ttymap's own extra plugins and plugins from other repositories are
+installed with `ttymap.pack`, declared in your `init.lua`.
+
+## Choosing plugins
+
+The plugins marked ⬇ in [Bundled plugins](plugins.md) are not shipped with
+ttymap. It fetches them from its own repository, at the tag of the running version,
+on the first start after an install or update. This needs `git` and the
+network.
+
+Without it, or when the fetch takes more than 10 seconds, they
+load from the copy fetched for the version before, with a notification,
+until the new one can be fetched; one that lands later loads on the next
+start.
+
+All of them load by default. To load only some, declare the repository:
+
+```lua
+require("ttymap.pack").setup({
+    { "Kohei-Wada/ttymap", plugins = { "wiki", "quake" } },
+})
+```
+
+A declaration of this repository changes only what it says; the rest
+stays the default. `plugins = {}` loads none of them and fetches nothing.
+`version` pins them to another tag, branch or commit, recorded in
+`pack-lock.json` like [any other plugin](#plugins-from-git-repositories);
+without it they follow ttymap and stay out of that file.
+
+`opts` sets their options, keyed by plugin name, as this repository holds
+several. Without `plugins`, all of them still load:
+
+```lua
+require("ttymap.pack").setup({
+    { "Kohei-Wada/ttymap", opts = { tps = { default = "drone" }, aircraft = { max_count = 50 } } },
+})
+```
+
+The options of each are in [Bundled plugins](plugins.md). `require "plugin.wiki"`
+in `init.lua` does not work, unless you have your own copy of that file: a
+`~/.config/ttymap/lua/plugin/wiki.lua` replaces the fetched `wiki`
+([Runtime path resolution](configuration.md#runtime-path-resolution)).
+
+If `ttymap plugins: checkout failed` comes up on every start, files in the
+fetched copy were edited, or ttymap was stopped in the middle of an update.
+Delete `~/.local/share/ttymap/pack/github.com/Kohei-Wada/ttymap` and it is
+fetched afresh. If `replaced by another file` comes up, an older install
+left its plugins in `~/.local/share/ttymap/lua/plugin/`; delete them.
+
+In a git checkout of ttymap that also holds its `runtime/`, they load
+from the checkout's `plugins/` directory instead, and nothing is fetched.
+
+## Plugins from git repositories
+
+Declare plugins that live outside ttymap in your `init.lua`. This needs
+`git`.
+
+```lua
+require("ttymap.pack").setup({
+    {
+        "ttymap/ttymap-hello",
+        version = "v2.0.0",      -- tag, branch or full commit; default: remote HEAD
+        plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
+        opts = { greeting = "hi" }, -- optional; the plugin's options
+    },
+})
+```
+
+Each plugin gets its `opts` when it starts, as with lazy.nvim. With more
+than one plugin in the repository, as far as ttymap knows (those you list,
+and the default ones of a [default repository](#choosing-plugins)), `opts`
+is keyed by plugin name, `opts = { wiki = { ... }, quake = { ... } }`, and
+a name that is not one of them is an error that lists them. With one, it
+is that plugin's own. A wrong option name is an error where the plugin
+checks them.
+
+`config = function(opts) ... end` starts the plugins yourself: it runs
+once they are loaded, gets `opts` as you wrote it, and ttymap then calls
+no plugin's `setup`:
+
+```lua
+config = function(opts)
+    require("plugin.hello").setup(opts)
+end
+```
+
+> ⚠️ **There is no sandbox.** Installing a plugin runs its author's code
+> with your permissions: it can read your files and run programs. Install
+> only code you trust, and pin a `version`.
+
+`root = "some/dir"` loads the plugins from that directory of the
+repository instead of its top. `owner/repo` means GitHub; a full URL or `git@host:path` works too, with
+your usual git credentials. ttymap never prompts for a password.
+
+`dir = "/path/to/checkout"` loads the package from that directory as it
+is, without git or the lockfile, so edits show on the next start: for
+working on a plugin ([In a git repository](plugin-api.md#in-a-git-repository)).
+It does not go with `version`.
+
+A plugin that is not installed yet is fetched in the background when
+ttymap starts, and works as soon as it arrives. Apart from
+[ttymap's own plugins](#choosing-plugins), which follow the running version,
+nothing else is fetched or changed without one of these palette (`:`) commands:
+
+| Command | What it does |
+|---|---|
+| **Restore plugins** | make every declared plugin match the lockfile |
+| **Update plugins** | look every `version` up again and rewrite the lockfile. A tag normally stays put; a branch moves |
+
+Code that is already loaded keeps running until you restart ttymap.
+
+**Plugins** opens a window with one row per source: ttymap itself, its
+fetched plugins (`ttymap extras`), your own (`init.lua`), and each package.
+Enter opens a row: its plugins, the installed commit, and the whole message
+when something failed. Each plugin row also shows its Lua time per frame.
+`u` and `R` do the same as the two commands.
+
+The exact commits are recorded in `pack-lock.json` next to your
+`init.lua`. Keep both in your dotfiles and another machine installs the
+same commits. When something fails, run `ttymap --log` to see what git
+said.

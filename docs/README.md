@@ -5,7 +5,7 @@ Unicode braille, as a flat map or as a 3D view with buildings and terrain,
 and almost every feature is a Lua plugin.
 
 - [Install](install.md) it, then [start it and learn the keys](usage.md).
-- [The 3D view](3d-view.md), and [flying over it](plugins.md#flight-tps)
+- [The 3D view](3d-view.md), and [flying over it](flight.md)
   with the other [bundled plugins](plugins.md).
 - [Configure it](configuration.md) in `init.lua`: options, keys, colors,
   which plugins load.

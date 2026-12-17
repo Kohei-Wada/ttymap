@@ -1032,11 +1032,13 @@ fn a_watcher_that_fails_is_dropped_and_the_flight_flies_on() {
     );
 }
 
-/// The ```lua block of docs/plugins.md whose text contains `marker`.
-fn doc_block(marker: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/plugins.md");
+/// The ```lua block of `docs/<page>` whose text contains `marker`.
+fn doc_block(page: &str, marker: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs")
+        .join(page);
     let text = std::fs::read_to_string(path)
-        .expect("docs/plugins.md")
+        .expect(page)
         .replace("\r\n", "\n");
     text.split("```lua\n")
         .skip(1)
@@ -1048,8 +1050,8 @@ fn doc_block(marker: &str) -> String {
 
 #[test]
 fn the_glider_in_the_docs_flies_with_the_settings_there() {
-    let glider = doc_block("~/.config/ttymap/lua/glider.lua");
-    let settings = doc_block("tps = {");
+    let glider = doc_block("flight-api.md", "~/.config/ttymap/lua/glider.lua");
+    let settings = doc_block("flight.md", "tps = {");
     run_unstarted(&format!(
         r##"
         package.preload["glider"] = load([==[{glider}]==])
@@ -1071,7 +1073,7 @@ fn the_glider_in_the_docs_flies_with_the_settings_there() {
 
 #[test]
 fn the_shadow_in_the_docs_follows_the_aircraft_and_goes_when_it_stops() {
-    let shadow = doc_block("plugin/shadow.lua");
+    let shadow = doc_block("flight-api.md", "plugin/shadow.lua");
     run_plugin(&format!(
         r##"
         local marks
