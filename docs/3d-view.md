@@ -35,6 +35,9 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
   closer still a line at each floor. Map tiles carry building heights
   from zoom 14 on, so zoomed further out buildings lie flat, and further
   still the 3D view shows tilted ground only.
+- **Roads** near the camera as bands as wide as the road, lightly
+  dotted between two kerb lines; farther off, where a band would be
+  under four dots wide, as one line.
 - **Terrain**: the ground at its elevation, slopes shaded by dots,
   mountains out to the horizon, and the main roads running into the
   haze. In cities the dots thin out unless the mountains are big ([Terrain](configuration.md#terrain)).

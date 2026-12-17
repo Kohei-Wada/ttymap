@@ -78,6 +78,8 @@ impl Way {
 pub(super) struct Line {
     pub(super) way: Way,
     pub(super) major: bool,
+    /// Metres from kerb to kerb, by class: the tiles carry no width.
+    pub(super) width: f32,
 }
 
 /// What a line of the `transportation` or `waterway` layer is drawn as,
@@ -102,7 +104,26 @@ pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
     let major = layer == "transportation"
         && matches!(class, "motorway" | "trunk" | "primary")
         && number(f, "ramp") != Some(1.0);
-    Some(Line { way, major })
+    let width = match class {
+        _ if layer != "transportation" => 0.0,
+        _ if number(f, "ramp") == Some(1.0) => 7.0,
+        "motorway" => 22.0,
+        "trunk" => 20.0,
+        "primary" => 16.0,
+        "secondary" => 12.0,
+        "tertiary" => 9.0,
+        "minor" => 6.0,
+        "service" | "track" => 4.0,
+        "path" => 2.0,
+        _ => 0.0,
+    };
+    // A road mapped as one line a direction is half as wide.
+    let width = if number(f, "oneway").is_some_and(|o| o != 0.0) {
+        width / 2.0
+    } else {
+        width
+    };
+    Some(Line { way, major, width })
 }
 
 #[derive(Clone, Copy, Debug)]
