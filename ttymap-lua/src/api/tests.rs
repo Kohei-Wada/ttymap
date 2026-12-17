@@ -204,6 +204,16 @@ fn host_map_camera_reads_the_mirrored_view() {
     assert_eq!(read(), (139.7, 35.6, 9.25, 330.0, 55.0, "2d".into()));
     handles.view.lock().unwrap().mode_3d = true;
     assert_eq!(read(), (139.7, 35.6, 9.25, 330.0, 55.0, "3d".into()));
+    let driver = || -> String {
+        lua.load("return ttymap.map.camera().driver")
+            .eval()
+            .unwrap()
+    };
+    assert_eq!(driver(), "user");
+    handles.view.lock().unwrap().driver = ttymap_engine::map::Driver::Flight;
+    assert_eq!(driver(), "flight");
+    handles.view.lock().unwrap().driver = ttymap_engine::map::Driver::Follow;
+    assert_eq!(driver(), "follow");
     assert!(ops.borrow().is_empty());
 }
 

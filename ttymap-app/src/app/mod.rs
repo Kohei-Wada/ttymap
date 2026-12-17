@@ -637,6 +637,7 @@ impl App {
         self.lua.sync_view(ViewMirror {
             viewport,
             mode_3d: self.map_state.mode_3d(),
+            driver: self.map_state.driver(),
         });
         let overlays = self.overlay.mark_sent();
         for op in self.lua.take_object_ops(&self.ui_theme) {
