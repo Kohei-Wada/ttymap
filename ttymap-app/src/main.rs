@@ -11,7 +11,7 @@ use ttymap_tui::input::thread::InputHandle;
 #[derive(Parser)]
 #[command(
     name = "ttymap",
-    about = "Terminal-native scriptable globe — Mapbox Vector Tiles as Braille, scripted with Lua",
+    about = "The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua.",
     long_about = "ttymap is a terminal-native scriptable globe written in Rust.\n\
         It renders Mapbox Vector Tiles (MVT/protobuf) as Unicode Braille characters\n\
         with ANSI 256-color (24-bit where the terminal draws it) in your terminal, on top of a Lua plugin runtime\n\
