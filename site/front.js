@@ -11,20 +11,43 @@ if (navigator.clipboard) {
   copy.addEventListener('click', () => navigator.clipboard.writeText(cmd.textContent).then(() => { copy.textContent = 'Copied'; }));
 }
 
-// The film plays only where it was built in, and not for reduced motion or a saved-data line.
-const view = document.querySelector('.view'), still = document.getElementById('still'), pause = document.getElementById('pause');
-const film = view.dataset.film;
-if (film && !matchMedia('(prefers-reduced-motion: reduce)').matches && !(navigator.connection && navigator.connection.saveData)) {
+// A film plays only where the build put it in, and not for reduced motion or a saved-data line.
+// The one at the top starts at once; the others are fetched only when they come near the screen,
+// and each plays while it is in view unless its button paused it.
+const films = [...document.querySelectorAll('.film')].filter(f => f.dataset.film);
+const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches || (navigator.connection && navigator.connection.saveData);
+const small = matchMedia('(max-width: 800px)').matches;
+const start = f => {
+  const still = f.querySelector('.still'), pause = f.querySelector('.pause');
   const v = document.createElement('video');
-  Object.assign(v, { muted: true, loop: true, playsInline: true, poster: still.src });
+  Object.assign(v, { muted: true, loop: true, playsInline: true, poster: still.currentSrc || still.src, preload: 'auto' });
   v.setAttribute('aria-label', still.alt);
-  v.src = film + (matchMedia('(max-width: 800px)').matches ? '-small' : '') + '.mp4';
-  v.addEventListener('error', () => v.replaceWith(still));
+  v.width = still.width; v.height = still.height;
+  v.src = f.dataset.film + (small ? '-small' : '') + '.mp4';
+  v.addEventListener('error', () => { v.replaceWith(still); pause.hidden = true; });
   v.addEventListener('playing', () => { pause.hidden = false; });
-  const sync = () => { pause.textContent = v.paused ? 'Play' : 'Pause'; };
+  const sync = () => {
+    pause.textContent = v.paused ? 'Play' : 'Pause';
+    pause.setAttribute('aria-label', pause.textContent + ' ' + f.dataset.label);
+  };
   v.addEventListener('play', sync);
   v.addEventListener('pause', sync);
-  pause.addEventListener('click', () => (v.paused ? v.play() : v.pause()));
+  pause.addEventListener('click', () => { f.held = !v.paused; f.held ? v.pause() : v.play(); });
   still.replaceWith(v);
-  v.play().catch(() => {});
+  f.video = v;
+};
+if (films.length && !quiet) {
+  const seen = new IntersectionObserver(es => es.forEach(e => {
+    const v = e.target.video;
+    if (v && !e.target.held) e.isIntersecting ? v.play().catch(() => {}) : v.pause();
+  }));
+  const near = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    near.unobserve(e.target);
+    start(e.target);
+    seen.observe(e.target);
+  }), { rootMargin: '300px 0px' });
+  films.forEach(f => {
+    if (f.classList.contains('view')) { start(f); seen.observe(f); } else near.observe(f);
+  });
 }
