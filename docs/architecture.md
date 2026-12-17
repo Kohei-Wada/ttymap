@@ -58,7 +58,9 @@ objects }`. Lua's `ttymap.map.camera()` reads the parent's copy, never
 crossing the pipe.
 
 They talk over the child's stdin and stdout, postcard-framed
-(`ttymap-engine/src/ipc.rs`). The parent end is
+(`ttymap-engine/src/ipc.rs`). The first command, `Init`, carries the
+protocol version; an engine of another version answers with an error
+and exits. The start location stays in the parent. The parent end is
 `ttymap-app/src/engine_handle.rs`. `engine-worker` is dispatched before
 the Lua runtime path is resolved, so a missing runtime never stops the
 worker. `snap` is the exception: it drives the engine in its own process
