@@ -127,6 +127,27 @@ function M.reverse_url(lon, lat)
         BASE_URL, lat, lon)
 end
 
+--- The OSM object `type` ("node", "way", "relation", or Photon's "N",
+--- "W", "R") and `id` name, as "n123", or nil: what tells the same hit
+--- from two services apart.
+function M.osm(type_, id)
+    if type(type_) ~= "string" or type_ == "" or not tonumber(id) then return nil end
+    return type_:sub(1, 1):lower() .. string.format("%d", tonumber(id))
+end
+
+-- "10 Downing Street, 10, Downing Street, …" without the number and
+-- street its name already says (#721).
+local function tidy(display)
+    local parts = {}
+    for p in (display .. ", "):gmatch("(.-), ") do parts[#parts + 1] = p end
+    local name, number, street = parts[1], parts[2], parts[3]
+    if not street or not number:find("^%d") or name == number then return display end
+    if not name:find(number, 1, true) or not name:find(street, 1, true) then return display end
+    table.remove(parts, 2)
+    table.remove(parts, 2)
+    return table.concat(parts, ", ")
+end
+
 local function fold(s)
     return (s:match("^%s*(.-)%s*$"):gsub("[A-Z]", function(c) return string.char(c:byte() + 32) end))
 end
@@ -191,12 +212,13 @@ function M.parse(payload, query)
                 table.insert(out, {
                     fit = level,
                     importance = tonumber(item.importance),
-                    name = item.display_name,
+                    name = tidy(item.display_name),
                     lon = lon,
                     lat = lat,
                     place = fold(type(item.name) == "string" and item.name or ""),
                     box = box(item.boundingbox),
                     kind = kind(item),
+                    osm = M.osm(item.osm_type, item.osm_id),
                 })
                 local c = out[#out]
                 c.type, c.color = M.place_type(item.class, item.type, item.addresstype)
