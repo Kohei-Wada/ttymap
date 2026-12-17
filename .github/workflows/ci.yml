@@ -28,16 +28,11 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - name: Cache cargo
-        uses: actions/cache@v4
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          # `runner.os` keeps each OS's cache isolated — Linux,
-          # macOS, Windows binaries are not interchangeable.
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          tool: cargo-nextest
 
       # All four steps need --all / --workspace explicitly: the
       # workspace's `default-members = ["ttymap-app"]` means a bare
@@ -54,7 +49,7 @@ jobs:
         run: cargo build --workspace --all-targets
 
       - name: Test
-        run: cargo test --workspace --all-targets
+        run: cargo nextest run --workspace --all-targets
 
   # Loads the organization's plugins at the commits pinned in
   # .github/org-plugins.txt and fails on an error they raise.
@@ -63,14 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+      - uses: Swatinem/rust-cache@v2
       - name: Fetch the pinned plugins
         run: |
           grep -v '^#' .github/org-plugins.txt | while read -r repo commit; do
