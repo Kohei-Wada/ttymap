@@ -64,6 +64,24 @@ ttymap snap --lat 35.68 --lon 139.76 --zoom 12 -o tokyo.ans  # → file
 
 `snap` waits until the tiles in view have loaded or `--timeout-ms` (default 10000) runs out. It always writes the frame it drew, but exits 1 when that frame is incomplete: a map tile in view, or with `--3d` and terrain on an elevation tile, had not loaded because its fetch failed after retries or the timeout ran out. stderr then lists the missing tiles and the last fetch error. A tile the source does not have (HTTP 404) is drawn empty and does not count. Tiles in the disk cache need no network, so `snap` of a cached view succeeds offline.
 
+## Outside services
+
+Every request carries the User-Agent `ttymap/<version> (https://github.com/Kohei-Wada/ttymap)` and no account or key, except your own OpenSky credentials if you set them.
+
+| Service | When | What is sent | To stop it |
+| --- | --- | --- | --- |
+| OpenFreeMap (map tiles) | each view not in the disk cache | tile numbers | none; a cached view needs no network |
+| GitHub release asset (sea borders for zooms 0–3) | once, the first time the world is in view | nothing else | none |
+| AWS Terrain Tiles (elevation) | in the 3D view | tile numbers | `ttymap.opt.render.terrain = false` |
+| GitHub (`git fetch` of the bundled plugins) | at start, after an install or update | what git sends | `plugins = {}` ([configuration.md](configuration.md#choosing-plugins)) |
+| ipapi.co (your place from your IP) | at start, then at most once a day; *Jump to here* | your IP address | none (`require("ttymap.here").endpoint` points it elsewhere after the first start) |
+| Nominatim (place name for the info window) | while the map moves, at most every 5 s | the map's center | `ttymap --no-ui` |
+| Nominatim, then Photon (search) | `s` and `ttymap ctl goto NAME` | your query and the area in view | don't search |
+| Nominatim (bookmark name) | when you add a bookmark | its place | don't add one |
+| OpenSky, USGS, CelesTrak, Wikipedia, geo.crox.net | only while that plugin's window is open or its command runs | the area in view (OpenSky, Wikipedia), satellite numbers (CelesTrak), a date (geo.crox.net, plain HTTP) | close it, or leave it out of `plugins` |
+
+Map and elevation tiles are kept in the cache directory, within `ttymap.opt.cache.disk_mb` ([configuration.md](configuration.md)).
+
 ## Proxy
 
 All of ttymap's HTTP (map tiles, terrain, and plugin requests such as search, Wikipedia and `here`) honors the standard proxy environment variables:
