@@ -1,7 +1,7 @@
 //! Roads in the 3D view: the near tiles' ways, and past them the mid
 //! band's and the far ground's, thinning out into the fog.
 
-use super::camera::{CORNERS, Camera, Placement, clip};
+use super::camera::{CORNERS, Camera, Placement, clip, cross_near};
 use super::cover::Patch;
 use super::fog::Fog;
 use super::look::Colors;
@@ -51,6 +51,110 @@ fn mid_fog(way: Way) -> f32 {
         Way::Tertiary => 0.3,
         _ => 0.45,
     }
+}
+
+/// Screen dots a road must span to be drawn as a band, else one line.
+const BAND_DOTS: f32 = 4.0;
+
+/// Which of a near way's segment to draw: up to the near range's end,
+/// what carries on past it under the fog, or both.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Near,
+    Beyond,
+    Both,
+}
+
+/// Density, in eighths, of a band's fill.
+const BAND_DENS: u8 = 2;
+
+/// For each segment of `line` (tile units) a band's quad, left start,
+/// left end, right end, right start, where the road `width` metres wide
+/// spans at least `BAND_DOTS` on screen; `None` where it stays a line.
+fn band_segments(
+    cam: &Camera,
+    place: Placement,
+    lift: Option<TileGround<'_>>,
+    line: &[[f32; 2]],
+    width: f32,
+    end: f32,
+) -> Vec<Option<[[f32; 2]; 4]>> {
+    let n = line.len();
+    if width <= 0.0 || n < 2 {
+        return Vec::new();
+    }
+    let half = width / 2.0 / place.scale;
+    let normal = |a: [f32; 2], b: [f32; 2]| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l = dx.hypot(dy).max(1e-9);
+        [-dy / l, dx / l]
+    };
+    // Mitred offsets at each vertex, capped at twice the half width.
+    let offs: Vec<[f32; 2]> = (0..n)
+        .map(|i| {
+            let prev = (i > 0).then(|| normal(line[i - 1], line[i]));
+            let next = (i + 1 < n).then(|| normal(line[i], line[i + 1]));
+            match (prev, next) {
+                (Some(p), Some(q)) => {
+                    let m = [p[0] + q[0], p[1] + q[1]];
+                    let l = m[0].hypot(m[1]);
+                    if l < 1e-6 {
+                        return [q[0] * half, q[1] * half];
+                    }
+                    let m = [m[0] / l, m[1] / l];
+                    let k = (half / (m[0] * q[0] + m[1] * q[1]).max(0.5)).min(2.0 * half);
+                    [m[0] * k, m[1] * k]
+                }
+                (Some(v), None) | (None, Some(v)) => [v[0] * half, v[1] * half],
+                (None, None) => [0.0, 0.0],
+            }
+        })
+        .collect();
+    (0..n - 1)
+        .map(|i| {
+            let (a, b) = (line[i], line[i + 1]);
+            let depth = |p: [f32; 2]| {
+                let [x, y] = place.ground(cam, p);
+                cam.depth(y, lift.map_or(0.0, |g| g.z(p, [x, y])))
+            };
+            // The nearer end decides: a long straight block runs on from it.
+            let d = depth(a).min(depth(b));
+            if d > cam.dist * end {
+                return None;
+            }
+            let dots = width * cam.f / d.max(cam.near());
+            (dots >= BAND_DOTS).then(|| {
+                let (oa, ob) = (offs[i], offs[i + 1]);
+                [
+                    [a[0] + oa[0], a[1] + oa[1]],
+                    [b[0] + ob[0], b[1] + ob[1]],
+                    [b[0] - ob[0], b[1] - ob[1]],
+                    [a[0] - oa[0], a[1] - oa[1]],
+                ]
+            })
+        })
+        .collect()
+}
+
+/// Inverse depth as `a*x + b*y + c` through the first three points of
+/// `pts` that span a triangle.
+fn plane_of(pts: &[(f32, f32, f32)]) -> Option<[f32; 3]> {
+    let p0 = pts[0];
+    for j in 1..pts.len() {
+        for k in j + 1..pts.len() {
+            let (p1, p2) = (pts[j], pts[k]);
+            let (ux, uy, uz) = (p1.0 - p0.0, p1.1 - p0.1, p1.2 - p0.2);
+            let (vx, vy, vz) = (p2.0 - p0.0, p2.1 - p0.1, p2.2 - p0.2);
+            let det = ux * vy - uy * vx;
+            if det.abs() < 1e-3 {
+                continue;
+            }
+            let a = (uz * vy - vz * uy) / det;
+            let b = (ux * vz - vx * uz) / det;
+            return Some([a, b, p0.2 - a * p0.0 - b * p0.1]);
+        }
+    }
+    None
 }
 
 /// A mid or far tile in one frame, and where it lies on the tile its
@@ -127,54 +231,163 @@ impl<O: Out> Painter<O> {
 
     /// This painter's share of the near tiles' ways of the `c`th class;
     /// under the `fog`, those that carry on past their end are queued for
-    /// later.
+    /// later. Roads near enough to span `BAND_DOTS` are drawn as bands of
+    /// their width.
     fn draw_ways(&mut self, cam: &Camera, bands: &Bands, c: usize, color: Color, fog: Option<Fog>) {
         let (way, carry) = (WAYS[c], fog.is_some());
         let end = way_end(cam, way);
         let mid = MID_WAYS.iter().position(|&m| m == way);
-        for i in self.mine(bands.scenes.len()) {
-            let (scene, place) = &bands.scenes[i];
-            let (place, lift) = (*place, bands.lift(i));
-            for w in scene.ways.iter().filter(|w| w.what.way == way) {
-                // Under the fog, major roads carry on to where the far ones
-                // take over, and the mid band's ones thin out into it.
-                let cut = if w.what.major {
-                    Some((road_fog(way), None))
-                } else {
-                    mid.map(|k| (mid_fog(way), Some(k)))
-                };
-                let cut = cut.filter(|_| carry && lift.is_some());
-                let on = cut.is_some();
-                if !place.sees(cam, w.bounds, 0.0, if on { f32::MAX } else { end }) {
-                    continue;
-                }
-                for line in &w.rings {
-                    for pair in line.windows(2) {
-                        let (a, b) = (pair[0], pair[1]);
-                        let Some(lift) = lift else {
-                            let ([px, py], [qx, qy]) = (place.ground(cam, a), place.ground(cam, b));
-                            if let Some((a, b)) =
-                                terrain::reach(cam, [px, py, 0.0], [qx, qy, 0.0], end)
-                            {
-                                self.rec.ground_line((a.0, a.1), (b.0, b.1), color);
+        // Fills first, so no band's fill covers another's kerbs.
+        for fill in [true, false] {
+            for i in self.mine(bands.scenes.len()) {
+                let (scene, place) = &bands.scenes[i];
+                let (place, lift) = (*place, bands.lift(i));
+                for w in scene.ways.iter().filter(|w| w.what.way == way) {
+                    if fill && w.what.width <= 0.0 {
+                        continue;
+                    }
+                    // Under the fog, major roads carry on to where the far ones
+                    // take over, and the mid band's ones thin out into it.
+                    let cut = if w.what.major {
+                        Some((road_fog(way), None))
+                    } else {
+                        mid.map(|k| (mid_fog(way), Some(k)))
+                    };
+                    let cut = cut.filter(|_| carry && lift.is_some());
+                    let on = cut.is_some();
+                    if !place.sees(cam, w.bounds, 0.0, if on { f32::MAX } else { end }) {
+                        continue;
+                    }
+                    for line in &w.rings {
+                        let segs = band_segments(cam, place, lift, line, w.what.width, end);
+                        if fill {
+                            for quad in segs.iter().flatten() {
+                                self.band_fill(cam, place, lift, *quad, color);
                             }
                             continue;
-                        };
-                        // Cut to the grid, so the way follows the slope.
-                        for (p, q) in terrain::pieces(cam, place, lift, a, b) {
-                            let beyond =
-                                cam.depth(p[1], p[2]).min(cam.depth(q[1], q[2])) > cam.dist * end;
-                            if !(on && beyond) {
-                                if let Some((a, b)) = terrain::reach(cam, p, q, end) {
-                                    self.rec.terrain_line(a, b, color);
-                                }
-                            } else if let (Some((cut, k)), Some((a, b)), Some(fog)) =
-                                (cut, clip(cam, p, q), fog)
-                            {
-                                self.road(cam, fog, Some(c), k, (a, b, color, cut));
+                        }
+                        for (k, pair) in line.windows(2).enumerate() {
+                            // A band's two kerbs, carried on past the near range
+                            // as its one line; else the way's one line.
+                            let (a, b) = (pair[0], pair[1]);
+                            let (n, pieces) = match segs.get(k).copied().flatten() {
+                                Some([l0, l1, r1, r0]) => (
+                                    3,
+                                    [
+                                        (l0, l1, Part::Near),
+                                        (r0, r1, Part::Near),
+                                        (a, b, Part::Beyond),
+                                    ],
+                                ),
+                                None => (1, [(a, b, Part::Both); 3]),
+                            };
+                            for &(a, b, part) in &pieces[..n] {
+                                self.way_segment(
+                                    cam,
+                                    place,
+                                    lift,
+                                    (a, b, part),
+                                    end,
+                                    color,
+                                    (on, cut, c),
+                                    fog,
+                                );
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// One segment of a near way, on the flat ground or cut to the grid.
+    #[allow(clippy::too_many_arguments)]
+    fn way_segment(
+        &mut self,
+        cam: &Camera,
+        place: Placement,
+        lift: Option<TileGround<'_>>,
+        (a, b, part): ([f32; 2], [f32; 2], Part),
+        end: f32,
+        color: Color,
+        (on, cut, c): (bool, Option<(f32, Option<usize>)>, usize),
+        fog: Option<Fog>,
+    ) {
+        let (near, far) = (part != Part::Beyond, part != Part::Near);
+        let Some(lift) = lift else {
+            if !near {
+                return;
+            }
+            let ([px, py], [qx, qy]) = (place.ground(cam, a), place.ground(cam, b));
+            if let Some((a, b)) = terrain::reach(cam, [px, py, 0.0], [qx, qy, 0.0], end) {
+                self.rec.ground_line((a.0, a.1), (b.0, b.1), color);
+            }
+            return;
+        };
+        // Cut to the grid, so the way follows the slope.
+        for (p, q) in terrain::pieces(cam, place, lift, a, b) {
+            let beyond = cam.depth(p[1], p[2]).min(cam.depth(q[1], q[2])) > cam.dist * end;
+            if !(on && beyond) {
+                if !near {
+                    continue;
+                }
+                if let Some((a, b)) = terrain::reach(cam, p, q, end) {
+                    self.rec.terrain_line(a, b, color);
+                }
+            } else if !far {
+                continue;
+            } else if let (Some((cut, k)), Some((a, b)), Some(fog)) = (cut, clip(cam, p, q), fog) {
+                self.road(cam, fog, Some(c), k, (a, b, color, cut));
+            }
+        }
+    }
+
+    /// A band's quad (tile units) filled on the ground in sparse dots of
+    /// its road's color.
+    fn band_fill(
+        &mut self,
+        cam: &Camera,
+        place: Placement,
+        lift: Option<TileGround<'_>>,
+        quad: [[f32; 2]; 4],
+        color: Color,
+    ) {
+        let pts = quad.map(|p| match lift {
+            Some(g) => g.point(cam, place, p),
+            None => {
+                let [x, y] = place.ground(cam, p);
+                [x, y, 0.0]
+            }
+        });
+        let near = cam.near();
+        let mut ring: Vec<[f32; 3]> = Vec::with_capacity(6);
+        for k in 0..4 {
+            let (a, b) = (pts[k], pts[(k + 1) % 4]);
+            let (da, db) = (cam.depth(a[1], a[2]), cam.depth(b[1], b[2]));
+            if da >= near {
+                ring.push(a);
+            }
+            if (da < near) != (db < near) {
+                ring.push(cross_near(a, b, da, db, near));
+            }
+        }
+        if ring.len() < 3 {
+            return;
+        }
+        let scr: Vec<(f32, f32, f32)> = ring
+            .iter()
+            .map(|p| {
+                let d = cam.depth(p[1], p[2]).max(near);
+                let (x, y) = cam.screen(p[0], p[1], p[2], d);
+                (x, y, 1.0 / d)
+            })
+            .collect();
+        let rings = [scr.iter().map(|&(x, y, _)| (x, y)).collect::<Vec<_>>()];
+        match lift {
+            None => self.rec.fill(&rings, None, color, BAND_DENS, 0),
+            Some(_) => {
+                if let Some(plane) = plane_of(&scr) {
+                    self.rec.fill_on_terrain(&rings, plane, color, BAND_DENS);
                 }
             }
         }
@@ -326,6 +539,62 @@ mod tests {
         assert!(fog(Way::Tertiary).at(seam * 1.05) >= mid_fog(Way::Tertiary));
         let secondary = fog(Way::Main);
         assert!(secondary.at(seam * MID_REACH) < mid_fog(Way::Main));
+    }
+
+    #[test]
+    fn a_near_road_is_a_band_and_a_far_one_a_line() {
+        let cam = camera(200, 120);
+        // A primary road straight ahead from the pivot, in 20 m steps.
+        let place = Placement {
+            east: -0.5,
+            north: 4000.0,
+            scale: 1.0,
+        };
+        let line: Vec<[f32; 2]> = (0..200).map(|k| [0.5, 4000.0 - 20.0 * k as f32]).collect();
+        let end = way_end(&cam, Way::Main);
+        let segs = band_segments(&cam, place, None, &line, 16.0, end);
+        assert!(16.0 * cam.f / cam.dist >= BAND_DOTS);
+        assert!(segs[0].is_some(), "a band at the pivot");
+        let first_line = segs
+            .iter()
+            .position(Option::is_none)
+            .expect("a line farther");
+        assert!(segs[first_line..].iter().all(Option::is_none));
+        let depth = cam.depth(20.0 * first_line as f32, 0.0);
+        assert!(depth < cam.dist * end, "a line before the way ends");
+        // The band is as wide as the road, at both sides of its middle.
+        let [l0, _, _, r0] = segs[0].unwrap();
+        assert!(((r0[0] - l0[0]).abs() - 16.0).abs() < 1e-3, "{l0:?} {r0:?}");
+        assert!((l0[0] + r0[0] - 1.0).abs() < 1e-3, "{l0:?} {r0:?}");
+    }
+
+    #[test]
+    fn a_oneway_road_is_half_as_wide() {
+        use crate::map::tile::PropertyValue;
+        use crate::map::tile::decode::Feature;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+        let road = |oneway: bool| {
+            let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+            p.insert(Arc::from("class"), PropertyValue::String("primary".into()));
+            if oneway {
+                p.insert(Arc::from("oneway"), PropertyValue::Number(1.0));
+            }
+            let f = Feature {
+                layer_name: Arc::from("transportation"),
+                properties: Arc::new(p),
+                points: Arc::new(Vec::new()),
+                min_x: 0.0,
+                max_x: 0.0,
+                min_y: 0.0,
+                max_y: 0.0,
+            };
+            super::super::scene::line("transportation", &f)
+                .unwrap()
+                .width
+        };
+        assert_eq!(road(false), 16.0);
+        assert_eq!(road(true), 8.0);
     }
 
     #[test]
