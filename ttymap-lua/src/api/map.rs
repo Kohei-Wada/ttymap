@@ -460,14 +460,23 @@ impl UserData for Follower {
 
 impl HostMap {
     pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
-        // `ttymap.map.camera()` -> `{lon, lat, zoom, heading, pitch, mode}`
+        // `ttymap.map.camera()` -> `{lon, lat, zoom, heading, pitch, mode, driver}`
         // — the latest camera, refreshed by the host on every redraw
         // request. `mode` turns "2d" as soon as 3D starts easing out,
         // while heading and pitch still follow the easing.
         methods.add_method("camera", |lua, this, _: ()| {
             let m = *this.view.lock().expect("view mutex poisoned");
             let vp = m.viewport;
-            camera_table(lua, vp.center, vp.zoom, vp.heading, vp.view3d, m.mode_3d)
+            let t = camera_table(lua, vp.center, vp.zoom, vp.heading, vp.view3d, m.mode_3d)?;
+            t.set(
+                "driver",
+                match m.driver {
+                    ttymap_engine::map::Driver::User => "user",
+                    ttymap_engine::map::Driver::Flight => "flight",
+                    ttymap_engine::map::Driver::Follow => "follow",
+                },
+            )?;
+            Ok(t)
         });
 
         // `ttymap.map.set_camera{lon=, lat=, zoom=, heading=, pitch=, mode=}`
