@@ -140,7 +140,7 @@ pub(super) fn mid_buildings(cam: &Camera, bands: &Bands, fog: Fog) -> Vec<MidBui
                 continue;
             }
             let [x, y] = [b.bounds.x, b.bounds.y];
-            let [gx, gy] = m.place.ground(cam, [x, y]);
+            let gy = m.place.ground(cam, [x, y])[1];
             let t = fog.at(cam.depth(gy, 0.0).max(1.0));
             let keep = (MID_BUILDING_FOG - t) / (MID_BUILDING_FOG * MID_FADE);
             // Thinned in a fixed scatter, so a building does not flicker.
@@ -153,7 +153,7 @@ pub(super) fn mid_buildings(cam: &Camera, bands: &Bands, fog: Fog) -> Vec<MidBui
             mids.push(MidBuilding {
                 tile,
                 building: i,
-                base: bands.band(&m.grid).z([x, y], [gx, gy]),
+                base: bands.band(cam, &m.grid, m.place, m.cells).z([x, y]),
                 tint: Fog::tint(t),
             });
         }
@@ -336,7 +336,7 @@ impl<O: Out> Painter<O> {
                 self.foot.clear();
                 if faces && let Some(Foot { ground: g, .. }) = follow {
                     let (a, b) = (v.p, ring[(i + 1) % len].p);
-                    terrain::grid_stops(a, b, &mut self.stops);
+                    terrain::grid_stops(a, b, g.cells(), &mut self.stops);
                     if self.stops.len() > 1 {
                         self.foot.push(at(p, p.base_z));
                         self.foot.extend(self.stops.iter().map(|&t| {
