@@ -1,7 +1,7 @@
--- compass — bottom-right always-on chrome: a round dial above the scale
--- bar, in 2D and 3D. The ring and the tick for the camera's forward
--- direction stay put; the needle points north and turns with the
--- camera, with an N at its tip. A line under the dial names the
+-- compass — bottom-right chrome on the flat map: a round dial above the
+-- scale bar; in 3D the minimap's N stands in for it. The ring and the
+-- tick for the camera's forward direction stay put; the needle points
+-- north and turns with the camera, with an N at its tip. A line under the dial names the
 -- heading (`NE  30°`).
 --
 -- Hidden on a map area under MIN_ROWS rows, where the dial would run
@@ -24,7 +24,7 @@ ttymap.on_tick(function(frame)
     -- For the flight's compass dial.
     dial.compass_needle = M.needle
     if chrome.held("compass") then return end
-    if not frame:show_ui() then return end
+    if not frame:show_ui() or frame:camera().mode == "3d" then return end
     if frame:area_height() < MIN_ROWS or frame:area_width() < W then return end
 
     local heading = frame:camera().heading

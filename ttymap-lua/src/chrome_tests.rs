@@ -1,11 +1,13 @@
-//! The chrome — `scalebar`, `compass` and `turn_hint` — drawn over a
-//! real `MapApi`, flat and in 3D, at different map sizes.
+//! The chrome — `scalebar`, `compass`, `minimap` and `turn_hint` —
+//! drawn over a real `MapApi`, flat and in 3D, at different map sizes.
 
 use ratatui::{buffer::Buffer, layout::Rect};
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::View3d;
-use ttymap_engine::map::render::frame::MapFrame;
-use ttymap_engine::map::render::overlay::Overlays;
+use ttymap_engine::map::render::frame::{MapCell, MapFrame};
+use ttymap_engine::map::render::overlay::{Inset, Overlays};
+use ttymap_engine::map::render::view3d::Relief;
+use ttymap_engine::theme::Indexed;
 use ttymap_tui::theme::{DARK, UiTheme};
 
 use crate::map_api::MapApi;
@@ -15,14 +17,16 @@ struct Shot {
     rows: Vec<String>,
     /// The xterm colour of each cell.
     fg: Vec<Vec<u8>>,
+    /// The inset asked for with the next frame.
+    inset: Option<Inset>,
 }
 
-fn draw(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>) -> Shot {
-    draw_after(w, h, view3d, credits, "")
+fn draw(w: u16, h: u16, view: View, credits: Option<&str>) -> Shot {
+    draw_after(w, h, view, credits, "")
 }
 
 /// [`draw`], running `init` after the chrome loads.
-fn draw_after(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>, init: &str) -> Shot {
+fn draw_after(w: u16, h: u16, view: View, credits: Option<&str>, init: &str) -> Shot {
     let Vm { lua, ticks, .. } = Vm::new();
     lua.load(
         r#"
@@ -34,7 +38,7 @@ fn draw_after(w: u16, h: u16, view3d: Option<View3d>, credits: Option<&str>, ini
     .exec()
     .expect("load chrome");
     lua.load(init).exec().expect("init");
-    dispatch(&ticks, w, h, view3d, credits)
+    dispatch(&ticks, w, h, view, credits)
 }
 
 /// One frame of the chrome on `ticks`, `w` x `h` cells.
@@ -42,20 +46,34 @@ fn dispatch(
     ticks: &crate::tick::TickRegistry,
     w: u16,
     h: u16,
-    view3d: Option<View3d>,
+    view: View,
     credits: Option<&str>,
 ) -> Shot {
     let area = Rect::new(0, 0, w, h);
     let mut buf = Buffer::empty(area);
+    let blank = MapCell {
+        ch: ' ',
+        fg: Indexed(0),
+        bg: Indexed(0),
+    };
     let frame = MapFrame {
         center: LonLat {
             lon: 13.4,
             lat: 52.5,
         },
         zoom: 14.0,
-        heading: view3d.map_or(0.0, |v| v.heading),
-        view3d,
+        heading: view.heading,
+        view3d: view.view3d,
+        relief: view.view3d.map(|_| {
+            std::sync::Arc::new(Relief::new(
+                usize::from(w) * 2,
+                usize::from(h) * 4,
+                3.0,
+                0.0,
+            ))
+        }),
         credits: credits.map(str::to_string),
+        inset: Some(Box::new(MapFrame::new(vec![blank; 31 * 13], 31, 13))),
         ..MapFrame::new(Vec::new(), w, h)
     };
     let theme = UiTheme::from_palette(&DARK);
@@ -74,6 +92,7 @@ fn dispatch(
         fg: (0..h)
             .map(|y| (0..w).map(|x| color(x, y)).collect())
             .collect(),
+        inset: sink.inset,
     }
 }
 
@@ -81,17 +100,33 @@ fn last(shot: &Shot, rows_up: usize) -> &str {
     &shot.rows[shot.rows.len() - 1 - rows_up]
 }
 
-fn tilted(heading: f64) -> Option<View3d> {
-    Some(View3d {
+#[derive(Clone, Copy, Debug)]
+struct View {
+    heading: f64,
+    view3d: Option<View3d>,
+}
+
+fn flat(heading: f64) -> View {
+    View {
         heading,
-        pitch: 35.0,
-        alt: None,
-    })
+        view3d: None,
+    }
+}
+
+fn tilted(heading: f64) -> View {
+    View {
+        heading,
+        view3d: Some(View3d {
+            heading,
+            pitch: 35.0,
+            alt: None,
+        }),
+    }
 }
 
 #[test]
 fn the_scale_bar_has_the_last_row_flat_and_in_3d() {
-    let flat = draw(200, 60, None, None);
+    let flat = draw(200, 60, flat(0.0), None);
     assert!(
         last(&flat, 0).trim_end().ends_with("┤ 500m"),
         "{}",
@@ -108,7 +143,7 @@ fn marks_drawn_after_the_chrome_stay_under_it() {
     let shot = draw_after(
         80,
         24,
-        None,
+        flat(0.0),
         None,
         r#"
         require "plugin.info"
@@ -137,32 +172,30 @@ fn marks_drawn_after_the_chrome_stay_under_it() {
 #[test]
 fn the_scale_bar_yields_to_the_attribution() {
     let long = "x".repeat(60);
-    let shot = draw(80, 24, None, Some(&long));
+    let shot = draw(80, 24, flat(0.0), Some(&long));
     assert!(last(&shot, 0).starts_with(&long));
     assert!(!last(&shot, 0).contains('├'), "{}", last(&shot, 0));
-    let shot = draw(80, 24, None, Some("© OSM"));
+    let shot = draw(80, 24, flat(0.0), Some("© OSM"));
     assert!(last(&shot, 0).contains('├'), "{}", last(&shot, 0));
 }
 
 #[test]
 fn the_compass_sits_above_the_scale_bar() {
-    for view in [None, tilted(0.0)] {
-        let shot = draw(80, 24, view, None);
-        assert_eq!(last(&shot, 1).trim(), "N    0°", "{view:?}");
-        let dial: String = (2..8).map(|r| last(&shot, r)).collect();
-        assert!(dial.contains('N'), "{dial}");
-        assert!(last(&shot, 8).trim().is_empty(), "{}", last(&shot, 8));
-        // The needle and its N are drawn in the needle's colour, the rest not.
-        let north: usize = (2..8)
-            .map(|r| {
-                shot.fg[23 - r]
-                    .iter()
-                    .filter(|&&c| c == DARK.place_city.indexed())
-                    .count()
-            })
-            .sum();
-        assert!(north >= 3, "{north}");
-    }
+    let shot = draw(80, 24, flat(0.0), None);
+    assert_eq!(last(&shot, 1).trim(), "N    0°");
+    let dial: String = (2..8).map(|r| last(&shot, r)).collect();
+    assert!(dial.contains('N'), "{dial}");
+    assert!(last(&shot, 8).trim().is_empty(), "{}", last(&shot, 8));
+    // The needle and its N are drawn in the needle's colour, the rest not.
+    let north: usize = (2..8)
+        .map(|r| {
+            shot.fg[23 - r]
+                .iter()
+                .filter(|&&c| c == DARK.place_city.indexed())
+                .count()
+        })
+        .sum();
+    assert!(north >= 3, "{north}");
 }
 
 #[test]
@@ -175,7 +208,7 @@ fn the_compass_takes_its_needle_color_from_init() {
     let shot = draw_after(
         80,
         24,
-        None,
+        flat(0.0),
         None,
         r#"require("plugin.compass").needle = 9"#,
     );
@@ -185,16 +218,16 @@ fn the_compass_takes_its_needle_color_from_init() {
 
 #[test]
 fn the_compass_names_the_heading() {
-    let shot = draw(80, 24, tilted(30.0), None);
+    let shot = draw(80, 24, flat(30.0), None);
     assert_eq!(last(&shot, 1).trim(), "NE  30°");
-    let shot = draw(80, 24, tilted(-90.0), None);
+    let shot = draw(80, 24, flat(-90.0), None);
     assert_eq!(last(&shot, 1).trim(), "W  270°");
 }
 
 #[test]
 fn the_compass_turns_its_needle() {
     let rows = |heading| {
-        let shot = draw(80, 24, tilted(heading), None);
+        let shot = draw(80, 24, flat(heading), None);
         (2..8)
             .map(|r| last(&shot, r).to_string())
             .collect::<Vec<_>>()
@@ -213,10 +246,10 @@ fn the_compass_turns_its_needle() {
 
 #[test]
 fn the_compass_hides_on_a_short_map() {
-    let shot = draw(80, 19, None, None);
+    let shot = draw(80, 19, flat(0.0), None);
     assert!(last(&shot, 1).trim().is_empty(), "{}", last(&shot, 1));
     assert!(last(&shot, 0).contains('├'), "the scale bar stays");
-    let shot = draw(80, 20, None, None);
+    let shot = draw(80, 20, flat(0.0), None);
     assert!(last(&shot, 1).contains('°'));
 }
 
@@ -231,10 +264,10 @@ fn the_turn_hint_shows_once_on_the_first_3d_frame() {
 
     let area = Rect::new(0, 0, 80, 24);
     let theme = UiTheme::from_palette(&DARK);
-    let hints = |view3d: Option<View3d>| {
+    let hints = |view: View| {
         let mut buf = Buffer::empty(area);
         let frame = MapFrame {
-            view3d,
+            view3d: view.view3d,
             ..MapFrame::new(Vec::new(), 80, 24)
         };
         let mut sink = Overlays::default();
@@ -243,7 +276,7 @@ fn the_turn_hint_shows_once_on_the_first_3d_frame() {
         ));
         ops.borrow_mut().drain(..).count()
     };
-    assert_eq!(hints(None), 0);
+    assert_eq!(hints(flat(0.0)), 0);
     assert_eq!(hints(tilted(0.0)), 1);
     assert_eq!(hints(tilted(0.0)), 0);
     assert_eq!(ticks.len(), 0);
@@ -254,7 +287,7 @@ fn the_turn_hint_shows_once_on_the_first_3d_frame() {
 fn compass_corners() -> String {
     let mut out = String::new();
     for heading in [0.0, 7.3, 33.3, 90.0, 123.4, 181.0, 222.2, 271.7, 359.6] {
-        let shot = draw(80, 24, tilted(heading), None);
+        let shot = draw(80, 24, flat(heading), None);
         out.push_str(&format!("{heading}\n"));
         for r in (1..8).rev() {
             let row: Vec<char> = last(&shot, r).chars().collect();
@@ -297,7 +330,7 @@ fn a_held_compass_stays_away_and_comes_back_once_no_one_holds_it() {
     )
     .exec()
     .expect("load");
-    let shown = || last(&dispatch(&ticks, 80, 24, None, None), 1).contains('°');
+    let shown = || last(&dispatch(&ticks, 80, 24, flat(0.0), None), 1).contains('°');
     shown();
     assert!(!shown() && !shown(), "held");
     lua.load("holding = false").exec().unwrap();
@@ -309,4 +342,143 @@ fn a_held_compass_stays_away_and_comes_back_once_no_one_holds_it() {
     lua.load("boom = true").exec().unwrap();
     shown();
     assert!(shown(), "back when the holder fails before it holds");
+}
+
+#[test]
+fn the_compass_stays_away_in_3d() {
+    let shot = draw(80, 24, tilted(30.0), None);
+    for r in 1..9 {
+        assert!(!last(&shot, r).contains(['N', '°']), "{}", last(&shot, r));
+    }
+}
+
+/// The chrome and the minimap, after `init`.
+fn with_minimap(init: &str) -> Vm {
+    let vm = Vm::new();
+    vm.exec(
+        r#"
+        require "plugin.attribution"
+        require "plugin.scalebar"
+        require "plugin.compass"
+        ttymap.register_palette_command = function(spec) minimap_command = spec end
+        minimap = require "plugin.minimap"
+        "#,
+    );
+    vm.exec(init);
+    vm
+}
+
+/// The top left of the minimap's frame on an 80 x 24 map: two rows
+/// above the last, 15 rows tall.
+const TOP: usize = 24 - 2 - 15;
+
+fn minimap_shown(shot: &Shot) -> bool {
+    shot.rows[TOP].starts_with('╭')
+}
+
+#[test]
+fn the_minimap_shows_in_3d_and_never_on_the_flat_map() {
+    let vm = with_minimap("");
+    let shot = dispatch(&vm.ticks, 80, 24, tilted(0.0), Some("© OSM"));
+    let inset = shot.inset.expect("asked in 3D");
+    assert_eq!((inset.zoom, inset.cols, inset.rows), (9.0, 31, 13));
+    assert!(minimap_shown(&shot), "{:#?}", shot.rows);
+    assert!(shot.rows[TOP + 14].starts_with('╰'), "{:#?}", shot.rows);
+    assert_eq!(
+        shot.rows[TOP].chars().nth(16),
+        Some('N'),
+        "north up facing north"
+    );
+    assert!(
+        last(&shot, 0).starts_with("© OSM"),
+        "the attribution stays clear"
+    );
+    assert!(
+        last(&shot, 1).trim().is_empty(),
+        "the line bottom left stays clear"
+    );
+
+    let shot = dispatch(&vm.ticks, 80, 24, flat(0.0), None);
+    assert!(shot.inset.is_none());
+    assert!(!minimap_shown(&shot));
+    assert!(last(&shot, 1).contains('°'), "the compass instead");
+}
+
+#[test]
+fn m_shows_and_hides_the_minimap() {
+    let vm = with_minimap("");
+    vm.exec(r#"assert(minimap_command.key == "M", minimap_command.key)"#);
+    let shown = || {
+        let shot = dispatch(&vm.ticks, 80, 24, tilted(0.0), None);
+        assert_eq!(shot.inset.is_some(), minimap_shown(&shot));
+        minimap_shown(&shot)
+    };
+    assert!(shown());
+    vm.exec("minimap_command.invoke()");
+    assert!(!shown());
+    vm.exec("minimap_command.invoke()");
+    assert!(shown());
+}
+
+#[test]
+fn the_minimap_option_starts_it_hidden() {
+    let vm = with_minimap("minimap.setup({ minimap = false })");
+    assert!(
+        dispatch(&vm.ticks, 80, 24, tilted(0.0), None)
+            .inset
+            .is_none()
+    );
+    vm.exec("minimap_command.invoke()");
+    assert!(
+        dispatch(&vm.ticks, 80, 24, tilted(0.0), None)
+            .inset
+            .is_some()
+    );
+    vm.exec(
+        r#"
+        minimap.setup({})
+        local ok, err = pcall(minimap.setup, { shown = false })
+        assert(not ok and err == "unknown option shown; the options: minimap", err)
+        "#,
+    );
+    assert!(
+        dispatch(&vm.ticks, 80, 24, tilted(0.0), None)
+            .inset
+            .is_some()
+    );
+}
+
+#[test]
+fn the_minimap_follows_the_camera_s_eye_when_nothing_flies() {
+    let vm = with_minimap("ttymap.on_tick(function(frame) eye = frame:eye() end)");
+    let shot = dispatch(&vm.ticks, 80, 24, tilted(30.0), None);
+    let inset = shot.inset.expect("asked");
+    let (lon, lat): (f64, f64) = vm.lua.load("return eye.lon, eye.lat").eval().unwrap();
+    assert_eq!((inset.center.lon, inset.center.lat), (lon, lat));
+    assert!(lat < 52.5 - 1e-4, "the eye, south of the pivot: {lat}");
+    assert_eq!(inset.heading, 30.0, "the camera's heading up");
+    assert_eq!(shot.rows[TOP + 7].chars().nth(16), Some('●'));
+}
+
+#[test]
+fn the_minimap_follows_the_aircraft_while_one_flies() {
+    let vm = with_minimap(
+        r#"
+        package.loaded["plugin.tps"] = {
+            current = function() return { lon = 139.7, lat = 35.6, heading = 200 } end,
+        }
+        "#,
+    );
+    let shot = dispatch(&vm.ticks, 80, 24, tilted(30.0), None);
+    let inset = shot.inset.expect("asked");
+    assert_eq!(
+        (inset.center.lon, inset.center.lat, inset.heading),
+        (139.7, 35.6, 200.0)
+    );
+    assert_eq!(shot.rows[TOP + 7].chars().nth(16), Some('▲'));
+    vm.exec(r#"package.loaded["plugin.tps"].current = function() return nil end"#);
+    let inset = dispatch(&vm.ticks, 80, 24, tilted(30.0), None)
+        .inset
+        .expect("asked");
+    assert_eq!(inset.heading, 30.0, "the camera's again once it lands");
 }
