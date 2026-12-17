@@ -92,6 +92,8 @@ pub struct App {
     window_width: u16,
     cursor: Option<(u16, u16)>,
     overlay: OverlayThrottle,
+    /// What Lua draws over the map each frame.
+    over: ttymap_tui::grid::Grid,
     mouse: MouseAdapter,
     /// The screen in cells, as the last resize gave it.
     size: (u16, u16),
@@ -194,6 +196,7 @@ impl App {
             window_width: config.runtime.window_width,
             cursor: None,
             overlay: OverlayThrottle::new(Duration::from_millis(config.runtime.overlay_redraw_ms)),
+            over: ttymap_tui::grid::Grid::new(Default::default()),
             mouse: MouseAdapter::default(),
             size,
             show_ui: config.runtime.show_ui,
@@ -655,6 +658,7 @@ impl App {
             theme: &self.ui_theme,
             ctx: &ctx,
             overlay_sink: self.overlay.frame_sink(),
+            over: &mut self.over,
             window_width: self.window_width,
             show_ui: self.show_ui,
         };

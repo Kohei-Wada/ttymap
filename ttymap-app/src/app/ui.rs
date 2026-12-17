@@ -26,6 +26,8 @@ pub struct DrawInputs<'a> {
     pub theme: &'a UiTheme,
     pub ctx: &'a Context,
     pub overlay_sink: &'a mut Overlays,
+    /// Kept from frame to frame for its memory.
+    pub over: &'a mut Grid,
     /// Width of the windows at the left and right.
     pub window_width: u16,
     pub show_ui: bool,
@@ -45,11 +47,12 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         theme,
         ctx,
         overlay_sink,
+        over,
         window_width,
         show_ui,
     } = inputs;
     let map_area = f.area();
-    let mut over = Grid::new(map_area);
+    over.clear(map_area);
 
     let api = if let Some(map_frame) = map_frame {
         f.render_widget(
@@ -60,7 +63,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         // Lua per-frame overlays. Bundled chrome reads `show_ui`;
         // user/plugin map overlays still paint when it is off.
         let mut api = MapApi::new_with_ui(
-            &mut over,
+            over,
             map_area,
             map_frame,
             theme,
@@ -75,7 +78,7 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         api
     } else {
         // Notifications must show while the map is still loading.
-        let mut api = MapApi::without_frame(&mut over, map_area, theme, overlay_sink, show_ui);
+        let mut api = MapApi::without_frame(over, map_area, theme, overlay_sink, show_ui);
         lua.tick_before_map(&mut api);
         api
     };
@@ -91,8 +94,8 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         window_width,
         theme,
     );
-    let mut over = Grid::new(map_area);
-    draw_front(&front, &mut over, map_area, theme);
+    over.clear(map_area);
+    draw_front(&front, over, map_area, theme);
     over.draw(f.buffer_mut());
 }
 
@@ -209,6 +212,7 @@ pub(crate) mod tests {
             cursor: None,
         };
         let mut sink = Overlays::default();
+        let mut over = Grid::new(Default::default());
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal
             .draw(|f| {
@@ -221,6 +225,7 @@ pub(crate) mod tests {
                         theme: &theme,
                         ctx: &ctx,
                         overlay_sink: &mut sink,
+                        over: &mut over,
                         window_width: 40,
                         show_ui,
                     },

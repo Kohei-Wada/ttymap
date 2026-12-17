@@ -55,6 +55,9 @@ impl Over {
 pub struct Grid {
     area: Rect,
     cells: Vec<Option<Over>>,
+    /// The cells drawn, by index, so that clearing and drawing the grid
+    /// touch only those.
+    drawn: Vec<usize>,
 }
 
 impl Grid {
@@ -62,6 +65,18 @@ impl Grid {
         Self {
             area,
             cells: vec![None; usize::from(area.width) * usize::from(area.height)],
+            drawn: Vec::new(),
+        }
+    }
+
+    /// Empty the grid for a frame of `area`, keeping its memory.
+    pub fn clear(&mut self, area: Rect) {
+        if area != self.area {
+            *self = Self::new(area);
+            return;
+        }
+        for i in self.drawn.drain(..) {
+            self.cells[i] = None;
         }
     }
 
@@ -96,7 +111,10 @@ impl Grid {
         };
         match &mut self.cells[i] {
             Some(cell) => cell.then(over),
-            empty => *empty = Some(over),
+            empty => {
+                *empty = Some(over);
+                self.drawn.push(i);
+            }
         }
     }
 
@@ -117,6 +135,9 @@ impl Grid {
     /// Replace the background drawn at `x, y`; `None` shows the map's.
     pub fn set_bg(&mut self, x: u16, y: u16, bg: Option<Color>) {
         if let Some(i) = self.index(x, y) {
+            if self.cells[i].is_none() {
+                self.drawn.push(i);
+            }
             self.cells[i].get_or_insert_default().style.bg = bg;
         }
     }
@@ -217,7 +238,13 @@ impl Grid {
 
     /// Draw the grid over `buf`.
     pub fn draw(&self, buf: &mut Buffer) {
-        for (x, y, over) in self.iter() {
+        let width = usize::from(self.area.width);
+        for &i in &self.drawn {
+            let Some(over) = &self.cells[i] else {
+                continue;
+            };
+            let x = self.area.x + (i % width) as u16;
+            let y = self.area.y + (i / width) as u16;
             if !buf.area.contains((x, y).into()) {
                 continue;
             }
@@ -318,5 +345,8 @@ mod tests {
             .collect();
         assert_eq!(drawn, [(3, 2, "h"), (4, 2, "i")]);
         assert_eq!(grid.get(3, 2).unwrap().style.bg, None, "the map's ground");
+        let area = grid.area();
+        grid.clear(area);
+        assert_eq!(grid, Grid::new(area));
     }
 }
