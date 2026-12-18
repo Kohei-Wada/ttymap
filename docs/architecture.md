@@ -73,7 +73,7 @@ worker.
 
 `snap` and `replay` drive the engine in their own process
 (`tile::build` + `RenderPipeline`, no render thread). `--record` writes
-each command as the parent's writer thread sends it.
+each command the writer thread sends and each `Screen`'s changed cells.
 
 ## Message flow
 

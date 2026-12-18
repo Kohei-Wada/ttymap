@@ -44,16 +44,22 @@ ttymap replay flight.jsonl -o flight.mp4         # a video, with ffmpeg
 ```
 
 `--record FILE` writes every command ttymap sends its map engine, with
-its time, as JSON lines. **A recording holds every place the camera
-went**, so think before you share one. It does not hold the tile cache's
-path.
+its time, as JSON lines. Beside them it writes what ttymap draws over the
+map: windows, captions, the flight's dials, the minimap, plugins' text
+and marks. Each frame writes only the cells that changed.
+
+A minute of flight with the dials, the minimap and a caption came to
+about 3 MB. Of that, 2.2 MB were engine commands and 0.8 MB cells over
+the map (400 KB gzipped in all). **A recording holds every place the camera went and
+everything on screen**, so think before you share one. It does not hold
+the tile cache's path.
 
 `replay` draws the recording's map at a fixed rate of its time, as fast
-as the engine draws, often faster than the session took. Each frame
-waits for every tile it can get. A frame is a PNG as `ctl screen --png`
-draws it. Only the engine's map is in it. What ttymap draws over the
-map is not recorded: the windows, captions, the flight's dials, the
-minimap, and plugins' marks on the flat map.
+as the engine draws, often faster than the session took. Over each frame
+it lays what was drawn over the map at that time. Each frame waits
+for every tile it can get. A frame is a PNG as `ctl screen --png` draws
+it. With `--size` other than the recording's, the cells over the map
+stay where they were drawn, cut at the frame's edge.
 
 | Flag | What it does |
 | --- | --- |
@@ -64,7 +70,9 @@ minimap, and plugins' marks on the flat map.
 
 Like `snap`, `replay` exits 1 when a frame was drawn without a tile.
 A recording is read only by a ttymap of the same engine protocol
-version; another one is refused with both versions named.
+version; another one is refused with both versions named. A recording
+made before ttymap kept the cells over the map replays the map alone,
+and `replay` says so.
 
 ## The control socket
 
