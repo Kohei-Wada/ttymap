@@ -5,8 +5,6 @@ name: Film
 # to a video. By hand only: gh workflow run film.yml --ref main.
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/headless]
 
 permissions:
   contents: read
