@@ -26,29 +26,22 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
 
-      # The route's tiles, fetched once per version of the script. With them
-      # in, the film runs offline: no request leaves the runner, and the
-      # cached TileJSON keeps the tiles' build.
+      # The route's tiles from the last run, so a run fetches only the tiles
+      # it lacks: those a slightly different flight asks for, or all of them
+      # once OpenFreeMap publishes a new build. Each run saves its own entry.
       - name: Restore the route's tiles
-        id: tiles
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/xdg/cache
-          key: film-tiles-${{ hashFiles('films/tokyo.sh') }}
+          key: film-tiles-${{ hashFiles('films/tokyo.sh') }}-${{ github.run_id }}
+          restore-keys: film-tiles-${{ hashFiles('films/tokyo.sh') }}
 
       - name: Fly, record and replay
-        env:
-          OFFLINE: ${{ steps.tiles.outputs.cache-hit }}
         run: |
           xdg=$RUNNER_TEMP/xdg
           export XDG_CONFIG_HOME=$xdg/config XDG_DATA_HOME=$xdg/data XDG_CACHE_HOME=$xdg/cache XDG_STATE_HOME=$xdg/state
           export TTYMAP_RUNTIME=$PWD/runtime TTYMAP_LISTEN=$RUNNER_TEMP/ttymap.sock
           export TTYMAP=$PWD/target/release/ttymap COLORTERM=truecolor
-          if [ "$OFFLINE" = true ]; then
-            for v in ALL_PROXY HTTPS_PROXY HTTP_PROXY all_proxy https_proxy http_proxy; do
-              export "$v=socks5h://127.0.0.1:1"
-            done
-          fi
           tiles() { find "$XDG_CACHE_HOME" -type f \( -name '*.pbf' -o -name '*.png' \) 2>/dev/null | wc -l; }
           before=$(tiles)
           mkdir -p film
@@ -74,7 +67,6 @@ jobs:
             echo "|---|---|"
             echo "| tiles restored from the cache | $before |"
             echo "| tiles fetched | $(( $(tiles) - before )) |"
-            echo "| offline | ${OFFLINE:-false} |"
             echo "| fly and record | ${flown} s |"
             echo "| replay | ${replayed} s |"
             echo "| film | $(du -h film/tokyo.mp4 | cut -f1) |"
