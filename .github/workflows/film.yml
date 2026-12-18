@@ -1,20 +1,33 @@
 name: Film
 
-# Makes a film without a terminal: `ttymap --headless` driven by
-# films/tokyo.sh through `ttymap ctl`, recorded with --record and replayed
-# to a video. By hand only: gh workflow run film.yml --ref main.
+# Makes a film without a terminal. Given a recording kept in the repo, it
+# replays that (films/replay.sh); without one, `ttymap --headless` flies
+# films/tokyo.sh through `ttymap ctl`, records it with --record and
+# replays that. By hand only:
+#   gh workflow run film.yml --ref main -f recording=films/NAME.jsonl.gz
 on:
   workflow_dispatch:
+    inputs:
+      recording:
+        description: A recording in the repo (.jsonl or .jsonl.gz); empty flies films/tokyo.sh
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
+env:
+  RECORDING: ${{ inputs.recording }}
+
 jobs:
-  tokyo:
+  film:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Check the recording
+        if: env.RECORDING != ''
+        run: test -f "$RECORDING" || { echo "::error::no $RECORDING in the repo"; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -24,56 +37,71 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
 
-      # The route's tiles from the last run, so a run fetches only the tiles
-      # it lacks: those a slightly different flight asks for, or all of them
-      # once OpenFreeMap publishes a new build. Each run saves its own entry.
-      - name: Restore the route's tiles
+      # The tiles of the last run of this recording or script, so a run
+      # fetches only the tiles it lacks: those a slightly different flight
+      # asks for, or all of them once OpenFreeMap publishes a new build.
+      # A new recording starts from the last film's tiles. Each run saves
+      # its own entry.
+      - name: Restore the tiles
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/xdg/cache
-          key: film-tiles-${{ hashFiles('films/tokyo.sh') }}-${{ github.run_id }}
-          restore-keys: film-tiles-${{ hashFiles('films/tokyo.sh') }}
+          key: film-tiles-${{ hashFiles(inputs.recording || 'films/tokyo.sh') }}-${{ github.run_id }}
+          restore-keys: |
+            film-tiles-${{ hashFiles(inputs.recording || 'films/tokyo.sh') }}
+            film-tiles-
 
-      - name: Fly, record and replay
+      - name: Make the film
         run: |
           xdg=$RUNNER_TEMP/xdg
           export XDG_CONFIG_HOME=$xdg/config XDG_DATA_HOME=$xdg/data XDG_CACHE_HOME=$xdg/cache XDG_STATE_HOME=$xdg/state
           export TTYMAP_RUNTIME=$PWD/runtime TTYMAP_LISTEN=$RUNNER_TEMP/ttymap.sock
-          export TTYMAP=$PWD/target/release/ttymap COLORTERM=truecolor
+          export TTYMAP=$PWD/target/release/ttymap
           tiles() { find "$XDG_CACHE_HOME" -type f \( -name '*.pbf' -o -name '*.png' \) 2>/dev/null | wc -l; }
           before=$(tiles)
           mkdir -p film
 
-          SECONDS=0
-          "$TTYMAP" --headless --size 160x45 --listen --record film/tokyo.jsonl --lat 35.68 --lon 139.76 --zoom 12 &
-          app=$!
-          for _ in $(seq 30); do [ -S "$TTYMAP_LISTEN" ] && break; sleep 1; done
-          "$TTYMAP" ctl wait
-          films/tokyo.sh
-          "$TTYMAP" ctl screen --png -o film/last.png
-          "$TTYMAP" ctl send '{"type":"Quit"}'
-          wait "$app"
-          flown=$SECONDS
+          if [ -n "$RECORDING" ]; then
+            source=$RECORDING
+            name=$(basename "$RECORDING"); name=${name%.gz}; name=${name%.jsonl}
+            flown=-
+          else
+            source="flown from films/tokyo.sh"
+            name=tokyo
+            SECONDS=0
+            "$TTYMAP" --headless --size 160x45 --listen --record film/tokyo.jsonl --lat 35.68 --lon 139.76 --zoom 12 &
+            app=$!
+            for _ in $(seq 30); do [ -S "$TTYMAP_LISTEN" ] && break; sleep 1; done
+            "$TTYMAP" ctl wait
+            films/tokyo.sh
+            "$TTYMAP" ctl screen --png -o film/last.png
+            "$TTYMAP" ctl send '{"type":"Quit"}'
+            wait "$app"
+            flown="$SECONDS s"
+            gzip -k film/tokyo.jsonl
+            RECORDING=film/tokyo.jsonl
+          fi
+          echo "NAME=$name" >> "$GITHUB_ENV"
 
           SECONDS=0
-          "$TTYMAP" replay film/tokyo.jsonl -o film/tokyo.mp4
+          films/replay.sh "$RECORDING" "film/$name.mp4"
           replayed=$SECONDS
-          gzip -k film/tokyo.jsonl
 
           {
             echo "| | |"
             echo "|---|---|"
+            echo "| recording | $source |"
             echo "| tiles restored from the cache | $before |"
             echo "| tiles fetched | $(( $(tiles) - before )) |"
-            echo "| fly and record | ${flown} s |"
+            echo "| fly and record | $flown |"
             echo "| replay | ${replayed} s |"
-            echo "| film | $(du -h film/tokyo.mp4 | cut -f1) |"
+            echo "| film | $(du -h "film/$name.mp4" | cut -f1) |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: film-tokyo
+          name: film-${{ env.NAME }}
           path: |
-            film/tokyo.mp4
+            film/*.mp4
             film/tokyo.jsonl.gz
             film/last.png
