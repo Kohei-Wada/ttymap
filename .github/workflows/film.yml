@@ -43,7 +43,7 @@ jobs:
           xdg=$RUNNER_TEMP/xdg
           export XDG_CONFIG_HOME=$xdg/config XDG_DATA_HOME=$xdg/data XDG_CACHE_HOME=$xdg/cache XDG_STATE_HOME=$xdg/state
           export TTYMAP_RUNTIME=$PWD/runtime TTYMAP_LISTEN=$RUNNER_TEMP/ttymap.sock
-          export TTYMAP=$PWD/target/release/ttymap
+          export TTYMAP=$PWD/target/release/ttymap COLORTERM=truecolor
           if [ "$OFFLINE" = true ]; then
             for v in ALL_PROXY HTTPS_PROXY HTTP_PROXY all_proxy https_proxy http_proxy; do
               export "$v=socks5h://127.0.0.1:1"
@@ -78,7 +78,7 @@ jobs:
             echo "| fly and record | ${flown} s |"
             echo "| replay | ${replayed} s |"
             echo "| film | $(du -h film/tokyo.mp4 | cut -f1) |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:

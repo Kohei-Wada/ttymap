@@ -91,7 +91,8 @@ ttymap replay tokyo.jsonl -o tokyo.mp4
 ```
 
 `--size COLSxROWS` sets the screen (default `80x24`). It runs on the
-wall clock, as the app in a terminal does. `.github/workflows/film.yml`
+wall clock, as the app in a terminal does. Colors follow `COLORTERM` as
+in a terminal: set `COLORTERM=truecolor` for 24-bit ones. `.github/workflows/film.yml`
 makes a film this way in CI from `films/tokyo.sh`.
 
 ## The control socket
