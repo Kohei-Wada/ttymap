@@ -37,7 +37,6 @@ pub mod frame_timer;
 pub(crate) mod screen;
 pub mod ui;
 
-use std::io;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
@@ -231,12 +230,12 @@ impl App {
     /// stays the composition root: it builds the bus, the channel,
     /// and the off-thread subsystems, then hands them in here as
     /// borrows.
-    pub fn run(
+    pub fn run<B: ratatui::backend::Backend>(
         &mut self,
-        terminal: &mut crate::terminal::AppTerminal,
+        terminal: &mut ratatui::Terminal<B>,
         event_rx: &std::sync::mpsc::Receiver<AppEvent>,
         event_tx: &std::sync::mpsc::Sender<AppEvent>,
-    ) -> io::Result<()> {
+    ) -> Result<(), B::Error> {
         // Map moves queued while Lua started come first, so the initial
         // view is never fetched in vain.
         // Kick off the very first render task so the terminal isn't
