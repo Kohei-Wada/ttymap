@@ -72,9 +72,27 @@ That writes `$DESTDIR$PREFIX/bin/ttymap` and `$DESTDIR$PREFIX/share/ttymap/`; th
 
 CI runs on Linux, macOS, and Windows for every push to `main` and every pull request (see [`.github/workflows/ci.yml`](https://github.com/Kohei-Wada/ttymap/blob/main/.github/workflows/ci.yml)). Linux is the primary daily-driver target; macOS and Windows are smoke-tested but get less interactive testing.
 
+## Fonts
+
+ttymap draws the map with braille characters (U+2800–U+28FF), 2×4 dots per cell. The map looks best when the dots are evenly spaced within a cell and across cells, so no cell edges show.
+
+These terminals draw braille themselves, so the font doesn't change the dots:
+
+- [kitty](https://github.com/kovidgoyal/kitty/blob/v0.49.1/kitty/decorations.c) (since 0.19.2)
+- [foot](https://codeberg.org/dnkl/foot/src/tag/1.27.0/box-drawing.c) (since 1.9.1), unless `box-drawings-uses-font-glyphs` is set
+- [Ghostty](https://github.com/ghostty-org/ghostty/blob/v1.3.1/src/font/sprite/draw/braille.zig)
+- [WezTerm](https://wezterm.org/config/lua/config/custom_block_glyphs.html), with `custom_block_glyphs` on (the default)
+- Konsole, with "Use unicode Braille characters contained in font" off (it is on by default)
+
+Others take braille from the font, among them Alacritty, xterm, VTE terminals such as GNOME Terminal, and Windows Terminal ([its built-in glyphs](https://github.com/microsoft/terminal/blob/main/src/renderer/atlas/BuiltinGlyphs.h) cover box drawing, not braille). In Alacritty at 16 px:
+
+- **Terminus** (bitmap or TTF): even dots, no visible cell edges.
+- **Cascadia Mono**, **Iosevka**: the dots bunch inside each cell, leaving gaps between cells.
+- **DejaVu Sans Mono**, **JetBrains Mono**: no braille glyphs; the terminal falls back to another font (DejaVu Sans in our test), with the same gaps.
+
 ## Troubleshooting
 
 - **Windows: install via `cargo` directly** — `make install` assumes a POSIX shell. Until the Makefile grows a Windows path, build with `cargo build --release` and copy `target/release/ttymap.exe` plus the `runtime/` directory to wherever you want them. Set `TTYMAP_RUNTIME=path\to\runtime` if you don't copy the contents of `runtime\` into the platform-default data dir (`%APPDATA%\ttymap\data`).
-- **Windows: use Windows Terminal, not legacy ConHost** — Braille glyphs and xterm-256 colors need a font with full Braille coverage (Cascadia Mono works) and a terminal that respects 256-color ANSI. Legacy ConHost (the default `cmd.exe` window pre-Windows 11) renders Braille as boxes and clamps to 16 colors.
+- **Windows: use Windows Terminal, not legacy ConHost** — Braille glyphs and xterm-256 colors need a font with full Braille coverage (Cascadia Mono works; see [Fonts](#fonts)) and a terminal that respects 256-color ANSI. Legacy ConHost (the default `cmd.exe` window pre-Windows 11) renders Braille as boxes and clamps to 16 colors.
 - **macOS: the tile cache lives under `~/Library/Caches/ttymap`, the runtime and plugin data under `~/Library/Application Support/ttymap`** — different from Linux's XDG paths. The `directories` crate handles this transparently; only relevant if you script around the cache.
 - **Mouse drag/scroll on Windows** — works in Windows Terminal; some third-party emulators don't forward mouse events.
