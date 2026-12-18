@@ -128,6 +128,32 @@ impl Grid {
         })
     }
 
+    /// Every cell drawn, with its position, in the order first drawn.
+    pub fn drawn(&self) -> impl Iterator<Item = (u16, u16, &Over)> {
+        let a = self.area;
+        let width = usize::from(a.width);
+        self.drawn.iter().filter_map(move |&i| {
+            let over = self.cells[i].as_ref()?;
+            Some((a.x + (i % width) as u16, a.y + (i / width) as u16, over))
+        })
+    }
+
+    /// Make cell `x, y` hold `over` alone, whatever was drawn there.
+    pub fn set(&mut self, x: u16, y: u16, over: Option<Over>) {
+        let Some(i) = self.index(x, y) else {
+            return;
+        };
+        if self.cells[i].is_none() && over.is_some() {
+            self.drawn.push(i);
+        }
+        self.cells[i] = over;
+        if self.drawn.len() > self.cells.len() {
+            self.drawn.retain(|&i| self.cells[i].is_some());
+            self.drawn.sort_unstable();
+            self.drawn.dedup();
+        }
+    }
+
     /// Draw `over` at `x, y`, over what is there; nothing outside the grid.
     pub fn put(&mut self, x: u16, y: u16, over: Over) {
         let Some(i) = self.index(x, y) else {

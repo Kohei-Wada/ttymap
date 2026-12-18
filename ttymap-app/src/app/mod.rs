@@ -673,6 +673,9 @@ impl App {
             show_ui: self.show_ui,
         };
         ui::compose(&mut self.screen, inputs);
+        if let Some(recorder) = self.map.recorder() {
+            recorder.write_over(&self.screen.over);
+        }
         terminal.draw(|f| self.screen.present(f.buffer_mut()))?;
         self.control.answer_screens(&self.screen);
         Ok(())

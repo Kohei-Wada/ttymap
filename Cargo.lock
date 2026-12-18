@@ -2661,6 +2661,7 @@ dependencies = [
  "base64 0.22.1",
  "cargo-husky",
  "clap",
+ "compact_str",
  "crossbeam-channel",
  "crossterm",
  "jiff",

@@ -35,6 +35,7 @@ ttymap-config = { path = "../ttymap-config", version = "0.12.0" }
 ttymap-tui = { path = "../ttymap-tui", version = "0.12.0" }
 ttymap-lua = { path = "../ttymap-lua", version = "0.12.0" }
 ttymap-cli = { path = "../ttymap-cli", version = "0.12.0" }
+compact_str = "0.9"
 crossterm = "0.29"
 ratatui = "0.30"
 unicode-width = "0.2"
