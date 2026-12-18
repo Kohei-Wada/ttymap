@@ -91,9 +91,32 @@ ttymap replay tokyo.jsonl -o tokyo.mp4
 ```
 
 `--size COLSxROWS` sets the screen (default `80x24`). It runs on the
-wall clock, as the app in a terminal does. Colors follow `COLORTERM` as
-in a terminal: set `COLORTERM=truecolor` for 24-bit ones. `.github/workflows/film.yml`
-makes a film this way in CI from `films/tokyo.sh`.
+wall clock, as the app in a terminal does. Colors are 24-bit unless
+`COLORTERM` is set: then they follow it as in a terminal
+(`COLORTERM=256color` for 256 colors). `ttymap.opt.render.truecolor`
+overrides both.
+
+### A film in CI
+
+`.github/workflows/film.yml` makes a film without a terminal and keeps
+it as the run's artifact. Without a recording it flies `films/tokyo.sh`
+headless and records that.
+
+To film a flight of your own:
+
+1. Fly it in your terminal with `ttymap --record flight.jsonl` and quit.
+2. `gzip -9 flight.jsonl` and commit it as `films/NAME.jsonl.gz`.
+   Gzipped, git treats it as a binary file and the checkout is a
+   quarter of the size; git's own store is about the same size either
+   way. A plain `.jsonl` works too.
+3. Push it, then run
+   `gh workflow run film.yml --ref BRANCH -f recording=films/NAME.jsonl.gz`.
+4. `gh run watch`, then `gh run download RUN -n film-NAME` gives
+   `NAME.mp4` (or the run's page under *Artifacts*).
+
+The run replays the recording with the cells drawn over the map, at
+the recording's size. It fails when the recording's engine protocol or
+format is not the one this ttymap records: record the flight again.
 
 ## The control socket
 
