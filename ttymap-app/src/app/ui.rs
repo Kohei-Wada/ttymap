@@ -1,70 +1,73 @@
-//! UI layer — the single screen-rendering pass.
+//! The core's half of a frame: compose the [`Screen`], the latest map
+//! and every cell drawn over it, for the terminal to present.
 //!
 //! No state of its own. App owns the latest [`MapFrame`] (drained
 //! from the render thread each tick) and passes it through to
-//! [`draw`] alongside the compositor. Built-in chrome
-//! (info / scale_bar / attribution) all migrated to plugins, so this
-//! module is now a thin layout + draw routine.
+//! [`compose`] alongside the compositor.
 
-use ratatui::Frame;
+use std::sync::Arc;
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_lua::map_api::{Anchor, draw_front};
 use ttymap_lua::{LuaHandle, MapApi};
 use ttymap_tui::compositor::{Compositor, Context};
-use ttymap_tui::grid::Grid;
+use ttymap_tui::screen::Screen;
 use ttymap_tui::theme::UiTheme;
 
 /// Per-frame inputs collected by [`App::render_into`]. Bundled
-/// to keep [`draw`] under clippy's argument-count threshold and to
+/// to keep [`compose`] under clippy's argument-count threshold and to
 /// give related fields a single place to grow.
 pub struct DrawInputs<'a> {
-    pub map_frame: Option<&'a MapFrame>,
+    pub map_frame: Option<&'a Arc<MapFrame>>,
+    /// The engine draw `map_frame` answers.
+    pub drawn: u64,
+    /// The screen's cells.
+    pub area: Rect,
     pub compositor: &'a Compositor,
     pub lua: &'a LuaHandle,
     pub theme: &'a UiTheme,
     pub ctx: &'a Context,
     pub overlay_sink: &'a mut Overlays,
-    /// Kept from frame to frame for its memory.
-    pub over: &'a mut Grid,
+    /// What the windows paint into, kept from frame to frame.
+    pub scratch: &'a mut Buffer,
     /// Width of the windows at the left and right.
     pub window_width: u16,
     pub show_ui: bool,
 }
 
-/// Draw the full screen. Caller passes the latest map snapshot
-/// (or `None` if the render thread hasn't produced one yet) plus
-/// the compositor; world-space overlays (wiki markers etc., painted
-/// by Lua plugins through `LuaHandle::tick`) and on-top
-/// panels (via `Component::render`) go through the same draw pass
-/// as the map.
-pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
+/// Compose `screen`: the latest map snapshot (or none before the render
+/// thread's first), then over it what the Lua plugins draw in their
+/// `on_tick` callbacks (run here), the windows and the palette, and
+/// the text anchored in front of them.
+pub fn compose(screen: &mut Screen, inputs: DrawInputs<'_>) {
     let DrawInputs {
         map_frame,
+        drawn,
+        area,
         compositor,
         lua,
         theme,
         ctx,
         overlay_sink,
-        over,
+        scratch,
         window_width,
         show_ui,
     } = inputs;
-    let map_area = f.area();
-    over.clear(map_area);
+    screen.map = map_frame.cloned();
+    screen.drawn = drawn;
+    let over = &mut screen.over;
+    over.clear(area);
 
     let api = if let Some(map_frame) = map_frame {
-        f.render_widget(
-            ttymap_tui::frame_widget::MapFrameWidget(map_frame),
-            map_area,
-        );
-
         // Lua per-frame overlays. Bundled chrome reads `show_ui`;
         // user/plugin map overlays still paint when it is off.
         let mut api = MapApi::new_with_ui(
             over,
-            map_area,
+            area,
             map_frame,
             theme,
             ctx.cursor,
@@ -78,32 +81,29 @@ pub fn draw(f: &mut Frame, inputs: DrawInputs<'_>) {
         api
     } else {
         // Notifications must show while the map is still loading.
-        let mut api = MapApi::without_frame(over, map_area, theme, overlay_sink, show_ui);
+        let mut api = MapApi::without_frame(over, area, theme, overlay_sink, show_ui);
         lua.tick_before_map(&mut api);
         api
     };
     let top_right_rows = api.anchored_rows(Anchor::TopRight);
     let front = api.into_front();
-    over.draw(f.buffer_mut());
 
-    ttymap_tui::compositor::render::paint(
-        compositor,
-        f,
-        map_area,
-        top_right_rows,
-        window_width,
-        theme,
-    );
-    over.clear(map_area);
-    draw_front(&front, over, map_area, theme);
-    over.draw(f.buffer_mut());
+    over.paint(scratch, |buf| {
+        ttymap_tui::compositor::render::paint(
+            compositor,
+            buf,
+            area,
+            top_right_rows,
+            window_width,
+            theme,
+        );
+    });
+    draw_front(&front, over, area, theme);
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
     use ratatui::text::Line;
     use ratatui::widgets::Paragraph;
     use ttymap_engine::map::render::frame::MapCell;
@@ -121,7 +121,7 @@ pub(crate) mod tests {
         fn render(&self, win: &mut RenderWindow) {
             let area = win.area();
             let rows = vec![Line::from("#".repeat(area.width.into())); area.height.into()];
-            win.frame().render_widget(Paragraph::new(rows), area);
+            win.render_widget(Paragraph::new(rows), area);
         }
         fn placement(&self) -> Placement {
             Placement::Window
@@ -196,14 +196,14 @@ pub(crate) mod tests {
             credits: credits.map(str::to_string),
             ..MapFrame::new(cells, w, h)
         };
-        render(&lua.handle, compositor, show_ui, Some(&frame))
+        render(&lua.handle, compositor, show_ui, Some(&Arc::new(frame)))
     }
 
     fn render(
         lua: &LuaHandle,
         compositor: &Compositor,
         show_ui: bool,
-        map_frame: Option<&MapFrame>,
+        map_frame: Option<&Arc<MapFrame>>,
     ) -> Vec<String> {
         let (w, h) = (W, H);
         let theme = UiTheme::from_palette(&DARK);
@@ -212,27 +212,25 @@ pub(crate) mod tests {
             cursor: None,
         };
         let mut sink = Overlays::default();
-        let mut over = Grid::new(Default::default());
-        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        terminal
-            .draw(|f| {
-                draw(
-                    f,
-                    DrawInputs {
-                        map_frame,
-                        compositor,
-                        lua,
-                        theme: &theme,
-                        ctx: &ctx,
-                        overlay_sink: &mut sink,
-                        over: &mut over,
-                        window_width: 40,
-                        show_ui,
-                    },
-                )
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
+        let area = Rect::new(0, 0, w, h);
+        let mut screen = Screen::new(area);
+        compose(
+            &mut screen,
+            DrawInputs {
+                map_frame,
+                drawn: 0,
+                area,
+                compositor,
+                lua,
+                theme: &theme,
+                ctx: &ctx,
+                overlay_sink: &mut sink,
+                scratch: &mut Buffer::empty(Rect::default()),
+                window_width: 40,
+                show_ui,
+            },
+        );
+        let buf = screen.to_buffer();
         (0..h)
             .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect())
             .collect()

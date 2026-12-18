@@ -8,7 +8,7 @@
 //! **separate** registry here (not on the [`EventBus`], which is
 //! deliberately free of any `mlua` import).
 //!
-//! `dispatch` is called once per draw from `app::ui::draw` after
+//! `dispatch` is called once per draw from `app::ui::compose` after
 //! composing the map frame.
 //!
 //! # Clock

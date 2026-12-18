@@ -10,19 +10,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use clap::Args;
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use ratatui::widgets::Widget;
 use ttymap_engine::Config as EngineConfig;
 use ttymap_engine::ipc::EngineCommand;
 use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::canvas_size;
-use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::objects::ObjectOp;
 use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_engine::map::render::pipeline::RenderPipeline;
 use ttymap_engine::map::styler::Styler;
-use ttymap_tui::frame_widget::MapFrameWidget;
+use ttymap_tui::screen::Screen;
 
 use crate::record::{self, Recorded};
 
@@ -79,7 +75,7 @@ pub fn run(
             max_wait: Duration::from_millis(args.timeout_ms.into()),
         },
         cache_root.as_deref(),
-        |n, frame| out.write(n, frame),
+        |n, screen| out.write(n, screen),
     )?;
     out.finish()?;
     eprintln!(
@@ -125,7 +121,7 @@ fn replay(
     commands: &[Recorded],
     options: &Options,
     cache_root: Option<&Path>,
-    mut sink: impl FnMut(usize, &MapFrame) -> Result<(), String>,
+    mut sink: impl FnMut(usize, &Screen) -> Result<(), String>,
 ) -> Result<Summary, String> {
     let mut summary = Summary::default();
     let Some(start) = commands
@@ -141,7 +137,7 @@ fn replay(
 
     let mut engine: Option<Engine> = None;
     let mut draw: Option<Draw> = None;
-    let mut last: Option<MapFrame> = None;
+    let mut last: Option<Screen> = None;
     let mut next = commands.iter().peekable();
     for n in 0..frames {
         let at = start + n as f64 / f64::from(options.fps);
@@ -170,16 +166,16 @@ fn replay(
             );
             if let Some(frame) = frame {
                 summary.drawn += 1;
-                last = Some(frame);
+                last = Some(Screen::of_map(Arc::new(frame)));
             }
         }
-        let Some(frame) = &last else {
+        let Some(screen) = &last else {
             continue;
         };
-        if frame.missing > 0 {
+        if screen.map.as_ref().is_some_and(|m| m.missing > 0) {
             summary.missing.push(n);
         }
-        sink(n, frame)?;
+        sink(n, screen)?;
         summary.frames += 1;
     }
     Ok(summary)
@@ -268,12 +264,9 @@ fn apply(
     Ok(())
 }
 
-/// A frame as a PNG, as `ttymap ctl screen --png` draws the screen.
-fn png(frame: &MapFrame) -> Result<Vec<u8>, String> {
-    let area = Rect::new(0, 0, frame.cols, frame.rows);
-    let mut buffer = Buffer::empty(area);
-    MapFrameWidget(frame).render(area, &mut buffer);
-    crate::app::screen::png(&buffer).map_err(|e| format!("replay: {e}"))
+/// A screen as a PNG, as `ttymap ctl screen --png` draws it.
+fn png(screen: &Screen) -> Result<Vec<u8>, String> {
+    crate::app::screen::png(&screen.to_buffer()).map_err(|e| format!("replay: {e}"))
 }
 
 enum Output {
@@ -307,8 +300,8 @@ impl Output {
         Ok(Self::Video(child, path.to_path_buf()))
     }
 
-    fn write(&mut self, n: usize, frame: &MapFrame) -> Result<(), String> {
-        let png = png(frame)?;
+    fn write(&mut self, n: usize, screen: &Screen) -> Result<(), String> {
+        let png = png(screen)?;
         match self {
             Self::Pngs(dir) => {
                 let path = dir.join(format!("{n:06}.png"));

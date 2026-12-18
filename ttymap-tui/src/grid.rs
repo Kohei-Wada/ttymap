@@ -6,10 +6,34 @@
 //! left `None` lets the map's show through.
 
 use compact_str::CompactString;
-use ratatui::buffer::{Buffer, CellWidth};
+use ratatui::buffer::{Buffer, Cell, CellWidth};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use unicode_segmentation::UnicodeSegmentation;
+
+const UNDRAWN_SYMBOL: &str = "\u{FFFF}";
+
+/// A cell no drawing has touched, in [`Grid::paint`]'s buffer; its
+/// colours tell which ones a drawing set.
+const UNDRAWN: Cell = {
+    let mut cell = Cell::new(UNDRAWN_SYMBOL);
+    cell.fg = Color::Rgb(1, 2, 3);
+    cell.bg = Color::Rgb(3, 2, 1);
+    cell
+};
+
+/// `*cell == UNDRAWN`, field by field: comparing whole cells is most of a
+/// frame's cost of painting into a [`Grid`].
+#[allow(deprecated)]
+fn undrawn(cell: &Cell) -> bool {
+    cell.bg == UNDRAWN.bg
+        && cell.fg == UNDRAWN.fg
+        && cell.underline_color == UNDRAWN.underline_color
+        && cell.modifier == UNDRAWN.modifier
+        && cell.diff_option == UNDRAWN.diff_option
+        && cell.skip == UNDRAWN.skip
+        && cell.symbol() == UNDRAWN_SYMBOL
+}
 
 /// What was drawn in one cell.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -236,6 +260,67 @@ impl Grid {
         }
     }
 
+    /// Draw with ratatui over the grid: `draw` paints into `scratch`, the
+    /// grid's size with every cell undrawn, and each cell it drew replaces
+    /// what is under it. A wide character just left of a drawn cell loses
+    /// its glyph, as a terminal cuts it.
+    pub fn paint(&mut self, scratch: &mut Buffer, draw: impl FnOnce(&mut Buffer)) {
+        if scratch.area != self.area {
+            *scratch = Buffer::filled(self.area, UNDRAWN);
+        }
+        draw(scratch);
+        let a = self.area;
+        let width = usize::from(a.width);
+        let mut after_drawn = true;
+        for (i, cell) in scratch.content.iter_mut().enumerate() {
+            let (x, y) = (a.x + (i % width) as u16, a.y + (i / width) as u16);
+            if x == a.x {
+                after_drawn = true;
+            }
+            if undrawn(cell) {
+                after_drawn = false;
+                continue;
+            }
+            let over = if cell.symbol() == UNDRAWN_SYMBOL {
+                // Only restyled: what it did not set shows through.
+                let mut style = Style::new().add_modifier(cell.modifier);
+                style.fg = (cell.fg != UNDRAWN.fg).then_some(cell.fg);
+                style.bg = (cell.bg != UNDRAWN.bg).then_some(cell.bg);
+                Over {
+                    style,
+                    ..Over::default()
+                }
+            } else {
+                Over {
+                    symbol: Some(cell.symbol().into()),
+                    style: Style::new()
+                        .fg(cell.fg)
+                        .bg(cell.bg)
+                        .add_modifier(cell.modifier)
+                        .remove_modifier(Modifier::all() - cell.modifier),
+                    cut_wide: false,
+                }
+            };
+            *cell = UNDRAWN;
+            if over.symbol.is_none() {
+                self.put(x, y, over);
+                continue;
+            }
+            if !after_drawn {
+                self.put(
+                    x - 1,
+                    y,
+                    Over {
+                        cut_wide: true,
+                        ..Over::default()
+                    },
+                );
+            }
+            after_drawn = true;
+            self.put(x, y, over);
+        }
+    }
+
     /// Draw the grid over `buf`.
     pub fn draw(&self, buf: &mut Buffer) {
         let width = usize::from(self.area.width);
@@ -318,6 +403,33 @@ mod tests {
             let mut laid = under(map, 12, ground);
             grid.draw(&mut laid);
             assert_eq!(laid, direct, "over {map:?}");
+        }
+    }
+
+    /// Windows painted through a grid land as they do painted straight
+    /// onto the screen, a wide character they half cover included.
+    #[test]
+    fn painting_into_a_grid_draws_what_the_buffer_would() {
+        let paint = |b: &mut Buffer| {
+            cover(b, Rect::new(3, 0, 4, 1));
+            b.set_stringn(3, 0, "[ok]", 4, Style::new().fg(Color::Indexed(2)));
+            b[(9, 0)].set_style(Style::new().add_modifier(Modifier::BOLD));
+        };
+        for map in ["", "..東西......", "日本語の地名です"] {
+            let mut direct = under(map, 12, Color::Indexed(60));
+            direct.set_stringn(0, 0, "あ", 2, Style::new());
+            let mut grid = Grid::new(direct.area);
+            grid.set_stringn(0, 0, "あ", 2, Style::new());
+            paint(&mut direct);
+            let mut scratch = Buffer::empty(Rect::default());
+            grid.paint(&mut scratch, paint);
+            let mut laid = under(map, 12, Color::Indexed(60));
+            grid.draw(&mut laid);
+            assert_eq!(laid, direct, "over {map:?}");
+            assert!(
+                scratch.content.iter().all(|c| *c == UNDRAWN),
+                "left undrawn"
+            );
         }
     }
 

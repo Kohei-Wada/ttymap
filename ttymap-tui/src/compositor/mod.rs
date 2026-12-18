@@ -11,7 +11,7 @@
 //! World-space map overlays (wiki markers etc.) are *not* a
 //! `Component` concern. Every Lua plugin's per-frame map paint runs
 //! through `ttymap_lua::LuaHandle::tick` (called from
-//! `ttymap_app::app::ui::draw`) which hands the plugin a `MapApi` it
+//! `ttymap_app::app::ui::compose`) which hands the plugin a `MapApi` it
 //! draws into directly — tying map-side rendering to plugin
 //! lifetime is plugin-side policy (a captured `OpsCloseHandle` that's
 //! nil while closed), not a framework hook.

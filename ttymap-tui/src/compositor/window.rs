@@ -37,11 +37,12 @@
 //! the compositor is the sole applier of the queue, so invariants
 //! (focus, dedup, clamp) remain framework-enforced.
 
-use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Style};
-use ratatui::widgets::{Clear, Scrollbar, ScrollbarOrientation, ScrollbarState, Widget};
+use ratatui::widgets::{
+    Clear, Scrollbar, ScrollbarOrientation, ScrollbarState, StatefulWidget, Widget,
+};
 use ttymap_engine::theme::Color as PaletteColor;
 
 use unicode_width::UnicodeWidthStr;
@@ -185,7 +186,7 @@ impl<'a> Window<'a> {
 // ── RenderWindow: draw-time handle ─────────────────────────────────
 
 /// Render-time companion to [`Window`]. Carries the ratatui
-/// [`Frame`], the layout area the component may draw into, and —
+/// [`Buffer`] drawn into, the layout area the component may draw into, and —
 /// internally, never exposed — the active [`UiTheme`].
 ///
 /// **Components never see `UiTheme`.** They ask for semantic styles
@@ -194,8 +195,8 @@ impl<'a> Window<'a> {
 /// resolves them against the current theme. Adding a new
 /// theme-driven field requires one variant + resolver branch, not a
 /// signature change in every component.
-pub struct RenderWindow<'a, 'b> {
-    frame: &'a mut Frame<'b>,
+pub struct RenderWindow<'a> {
+    buf: &'a mut Buffer,
     area: Rect,
     theme: &'a UiTheme,
     /// Whether the component being rendered into this window is
@@ -206,10 +207,10 @@ pub struct RenderWindow<'a, 'b> {
     focused: bool,
 }
 
-impl<'a, 'b> RenderWindow<'a, 'b> {
-    pub(crate) fn new(frame: &'a mut Frame<'b>, area: Rect, theme: &'a UiTheme) -> Self {
+impl<'a> RenderWindow<'a> {
+    pub(crate) fn new(buf: &'a mut Buffer, area: Rect, theme: &'a UiTheme) -> Self {
         Self {
-            frame,
+            buf,
             area,
             theme,
             focused: false,
@@ -236,22 +237,27 @@ impl<'a, 'b> RenderWindow<'a, 'b> {
     /// inside the borders) for further widgets.
     pub fn panel(&mut self, rect: Rect, title: &str) -> Rect {
         let clamped = clamp(rect, self.area);
-        cover(self.frame.buffer_mut(), clamped);
+        cover(self.buf, clamped);
         let block = self.theme.panel(title, self.focused);
         let inner = block.inner(clamped);
-        self.frame.render_widget(block, clamped);
+        block.render(clamped, self.buf);
         inner
     }
 
-    /// The underlying ratatui [`Frame`], for rendering plain ratatui
-    /// widgets (`Paragraph`, `Table`, `List`, …) directly. Callers
-    /// draw into rects derived from [`Self::panel`] / [`Self::area`],
-    /// which are already clamped to the component's area — the
-    /// semantic helpers (`panel`, `scrollbar`, `style`) stay on
-    /// `RenderWindow` because they encode theme / layout policy,
-    /// but 1-line widget passthroughs don't earn a wrapper.
-    pub fn frame(&mut self) -> &mut Frame<'b> {
-        self.frame
+    /// Render a plain ratatui widget (`Paragraph`, `Table`, …) into
+    /// `area`, a rect derived from [`Self::panel`] / [`Self::area`].
+    pub fn render_widget(&mut self, widget: impl Widget, area: Rect) {
+        widget.render(area, self.buf);
+    }
+
+    /// Render a plain ratatui stateful widget (`List`, `Table`, …) into `area`.
+    pub fn render_stateful_widget<W: StatefulWidget>(
+        &mut self,
+        widget: W,
+        area: Rect,
+        state: &mut W::State,
+    ) {
+        widget.render(area, self.buf, state);
     }
 
     /// Draw a vertical scrollbar on the right edge of `rect`. Pass
@@ -310,7 +316,7 @@ impl<'a, 'b> RenderWindow<'a, 'b> {
             .orientation(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
             .end_symbol(None);
-        self.frame.render_stateful_widget(bar, rail, &mut state);
+        bar.render(rail, self.buf, &mut state);
     }
 
     /// Resolve a semantic [`StyleKind`] to a concrete `ratatui::Style`

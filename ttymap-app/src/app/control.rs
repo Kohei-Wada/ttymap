@@ -21,6 +21,7 @@ use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::DrawMode;
 use ttymap_shared::UserCommand;
 use ttymap_tui::app_event::{ControlReply, ControlRequest};
+use ttymap_tui::screen::Screen;
 
 use super::{App, screen};
 
@@ -99,19 +100,23 @@ impl Pending {
         json!({ "fps": ms.len(), "render_avg_ms": avg, "render_max_ms": max })
     }
 
-    /// Answer the `screen` requests whose `Draw` the map frame just
-    /// painted (`drawn`) answers.
-    pub(super) fn answer_screens(&mut self, buffer: &Buffer, frame: Option<&MapFrame>, drawn: u64) {
-        let (ready, waiting) = std::mem::take(&mut self.screens)
+    /// Answer the `screen` requests whose `Draw` the screen's map frame
+    /// answers.
+    pub(super) fn answer_screens(&mut self, shown: &Screen) {
+        let (ready, waiting): (Vec<_>, _) = std::mem::take(&mut self.screens)
             .into_iter()
-            .partition(|(_, draw, _)| *draw <= drawn);
+            .partition(|(_, draw, _)| *draw <= shown.drawn);
         self.screens = waiting;
+        if ready.is_empty() {
+            return;
+        }
+        let buffer = &shown.to_buffer();
         for (format, _, reply) in ready {
             let area = buffer.area;
             let mut out = json!({
                 "cols": area.width,
                 "rows": area.height,
-                "labels": labels(buffer, frame),
+                "labels": labels(buffer, shown.map.as_deref()),
             });
             match format {
                 Format::Text => out["text"] = screen::text(buffer).into(),

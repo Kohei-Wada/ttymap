@@ -46,7 +46,7 @@ impl OverlayThrottle {
         }
     }
 
-    /// The per-frame overlay sink, emptied for a new frame. `ui::draw`
+    /// The per-frame overlay sink, emptied for a new frame. `ui::compose`
     /// passes it through to the per-frame `MapApi` so plugin `on_tick`
     /// callbacks can push.
     pub fn frame_sink(&mut self) -> &mut Overlays {

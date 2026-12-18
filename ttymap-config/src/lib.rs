@@ -84,7 +84,7 @@ pub struct RuntimeConfig {
     /// Main event-loop wake interval in milliseconds. Lower = more
     /// responsive input and smoother animation but higher idle CPU.
     /// 50 ms (20 Hz) balances input-latency imperceptibility against
-    /// per-tick `ui::draw` cost.
+    /// per-tick `ui::compose` cost.
     pub poll_timeout_ms: u64,
     /// Minimum interval between overlay-driven redraws in
     /// milliseconds. Plugins can push polylines every tick at the

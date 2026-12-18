@@ -85,7 +85,7 @@ pub enum EngineCommand {
     Remove { id: u32 },
     /// Render a fresh frame at the supplied viewport. `overlays` is
     /// the per-frame batch of Lua-pushed polylines drained by the
-    /// App after each `ui::draw`. The App owns the camera; the engine
+    /// App after each `ui::compose`. The App owns the camera; the engine
     /// renders exactly the viewport it is handed. `id`
     /// comes back with the frame drawn for it. `time` is the unix
     /// seconds it is drawn for: the sky's, and how long labels stay

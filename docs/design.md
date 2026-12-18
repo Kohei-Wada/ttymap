@@ -177,7 +177,7 @@ without blocking input. It keeps the latest frame in an `Arc` it shares
 with Lua's `ttymap.frame.to_ansi()`, and paces paints apart from frame
 arrivals.
 
-The one exception is each plugin's `on_tick`, run from `ui::draw`: a few
+The one exception is each plugin's `on_tick`, run from `ui::compose`: a few
 `MapApi` calls that place points, labels and polylines, which go to the
 render thread with the next `RenderTask::Draw`. If one plugin's
 `on_tick` became the bottleneck, move that plugin's work to a worker
