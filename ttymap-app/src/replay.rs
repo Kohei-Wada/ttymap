@@ -389,7 +389,8 @@ impl Output {
     }
 }
 
-fn parse_size(spec: &str) -> Result<(u16, u16), String> {
+/// `COLSxROWS`, as `replay --size` and `--headless --size` take it.
+pub fn parse_size(spec: &str) -> Result<(u16, u16), String> {
     spec.split_once('x')
         .and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?)))
         .filter(|&(c, r)| c > 0 && r > 0)

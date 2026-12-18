@@ -61,6 +61,16 @@ struct Cli {
     #[arg(long)]
     no_ui: bool,
 
+    /// Run without a terminal: nothing is drawn to one and no keys are
+    /// read. Drive it with `--listen` and `ttymap ctl`.
+    #[arg(long)]
+    headless: bool,
+
+    /// The screen size in cells for `--headless`, COLSxROWS.
+    #[arg(long, value_name = "COLSxROWS", requires = "headless",
+          value_parser = ttymap_app::replay::parse_size, default_value = "80x24")]
+    size: (u16, u16),
+
     /// Write every command sent to the map engine, with its time, to
     /// FILE for `ttymap replay`. It holds every place the camera went.
     #[arg(long, value_name = "FILE")]
@@ -280,7 +290,11 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     // Engine doesn't depend on crossterm; the binary owns the
     // terminal-size probe and hands cols/rows to the engine
     // subprocess via the Init handshake.
-    let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
+    let (cols, rows) = if cli.headless {
+        cli.size
+    } else {
+        crossterm::terminal::size().unwrap_or((80, 24))
+    };
 
     // Spawn the engine as a `ttymap engine-worker` child. The same
     // binary becomes a headless engine in that role (argv-dispatched
@@ -351,6 +365,15 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         builtin_activations,
         lua,
     );
+
+    if cli.headless {
+        let mut terminal = ttymap_app::terminal::headless(cols, rows);
+        let _frame_timer = FrameTimer::spawn(event_tx.clone(), app.poll_timeout());
+        log::info!("headless event loop started at {cols}x{rows}");
+        return app
+            .run(&mut terminal, &event_rx, &event_tx)
+            .map_err(Into::into);
+    }
 
     let mut terminal = ttymap_app::terminal::init()?;
     crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;

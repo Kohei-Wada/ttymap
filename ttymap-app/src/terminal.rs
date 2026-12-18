@@ -3,6 +3,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use ttymap_tui::backend::SgrDiffBackend;
 
 /// Begin / end synchronized update (DEC private mode 2026). Terminals
@@ -125,6 +126,13 @@ pub fn init() -> io::Result<AppTerminal> {
         ratatui::restore();
     }
     terminal
+}
+
+/// A terminal of `cols` x `rows` that nothing presents, for `--headless`.
+pub fn headless(cols: u16, rows: u16) -> Terminal<TestBackend> {
+    match Terminal::new(TestBackend::new(cols, rows)) {
+        Ok(terminal) => terminal,
+    }
 }
 
 /// Turns off what `main` turns on after `init`: the kitty keyboard

@@ -2,7 +2,8 @@
 
 Draw a frame without a terminal with `ttymap snap`, make a film of a
 session with `ttymap --record` and `ttymap replay`, or drive a running
-ttymap from a script with `ttymap ctl`.
+ttymap from a script with `ttymap ctl`. `ttymap --headless` runs the
+whole app without a terminal.
 
 ## Headless snapshot
 
@@ -73,6 +74,25 @@ A recording is read only by a ttymap of the same engine protocol
 version; another one is refused with both versions named. A recording
 made before ttymap kept the cells over the map replays the map alone,
 and `replay` says so.
+
+## Headless
+
+`ttymap --headless` runs the app without a terminal: Lua, plugins and
+the windows as usual, but nothing is drawn to a terminal and no keys are
+read. Drive it with `--listen` and `ttymap ctl`. `ctl screen` answers as
+it would in a terminal of that size, and `--record` records it.
+
+```bash
+ttymap --headless --size 160x45 --listen --record tokyo.jsonl &
+ttymap ctl goto 139.7671 35.6812 --zoom 15 --mode 3d --pitch 60
+ttymap ctl screen --png -o view.png
+ttymap ctl send '{"type":"Quit"}'
+ttymap replay tokyo.jsonl -o tokyo.mp4
+```
+
+`--size COLSxROWS` sets the screen (default `80x24`). It runs on the
+wall clock, as the app in a terminal does. `.github/workflows/film.yml`
+makes a film this way in CI from `films/tokyo.sh`.
 
 ## The control socket
 

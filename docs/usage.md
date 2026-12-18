@@ -59,6 +59,8 @@ Keys of the [bundled plugins](plugins.md), rebound by their id the same way:
 terminal: [Scripting](scripting.md#headless-snapshot).
 `ttymap --record` and `ttymap replay` make a film of a session:
 [Record and replay](scripting.md#record-and-replay).
+`ttymap --headless` runs the app without a terminal, driven by `ttymap ctl`:
+[Headless](scripting.md#headless).
 
 ## Outside services
 
