@@ -9,12 +9,15 @@ use std::process::{Command, Output};
 use std::thread::sleep;
 use std::time::Duration;
 
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Style};
 use ttymap_app::record::Recorder;
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::ipc::{EngineCommand, PROTOCOL_VERSION};
 use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::canvas_size;
 use ttymap_engine::map::render::pipeline::DrawMode;
+use ttymap_tui::grid::Grid;
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -52,6 +55,12 @@ fn put_tile(home: &Path) {
 /// Record a flat map of the middle of tile 14/14549/6451, turning it
 /// a little over about 0.2 s.
 fn record(path: &Path) {
+    record_with(path, |_, _| {});
+}
+
+/// [`record`], calling `over` with each step's number after its `Draw`,
+/// as the app writes the cells it drew over the map after it sends one.
+fn record_with(path: &Path, over: impl Fn(&Recorder, usize)) {
     let (width, height) = canvas_size(COLS, ROWS);
     let recorder = Recorder::create(path).unwrap();
     recorder.write(&EngineCommand::Init {
@@ -62,7 +71,7 @@ fn record(path: &Path) {
         height,
         theme: Default::default(),
     });
-    for (id, heading) in [(1, 0.0), (2, 4.0), (3, 8.0)] {
+    for (n, (id, heading)) in [(1, 0.0), (2, 4.0), (3, 8.0)].into_iter().enumerate() {
         recorder.write(&EngineCommand::Draw {
             id,
             time: 1_800_000_000.0,
@@ -80,6 +89,7 @@ fn record(path: &Path) {
             },
             overlays: Default::default(),
         });
+        over(&recorder, n);
         sleep(Duration::from_millis(100));
     }
 }
@@ -106,6 +116,32 @@ fn replay(home: &Path, args: &[&str]) -> Output {
 
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// The RGB pixels of a PNG.
+fn pixels(path: &Path) -> Vec<u8> {
+    let mut reader = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    buf.truncate(info.buffer_size());
+    buf
+}
+
+/// The cells whose pixels differ between two frames, `(col, row)`.
+fn cells_that_differ(a: &[u8], b: &[u8]) -> Vec<(usize, usize)> {
+    let width = usize::from(COLS) * 8;
+    let mut cells: Vec<_> = a
+        .chunks(3)
+        .zip(b.chunks(3))
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(i, _)| ((i % width) / 8, (i / width) / 16))
+        .collect();
+    cells.sort_unstable();
+    cells.dedup();
+    cells
 }
 
 fn frames(dir: &Path) -> Vec<PathBuf> {
@@ -136,7 +172,7 @@ fn a_recording_replays_into_a_frame_for_each_step_of_its_time() {
     );
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 
-    let recorded = ttymap_app::record::read(&rec).unwrap();
+    let recorded = ttymap_app::record::read(&rec).unwrap().commands;
     let span = recorded.last().unwrap().0 - recorded[1].0;
     let frames = frames(&out_dir);
     assert_eq!(frames.len(), (span * 20.0).floor() as usize + 1);
@@ -203,4 +239,82 @@ fn a_recording_of_another_protocol_version_is_refused() {
         "{}",
         stderr(&out)
     );
+}
+
+/// The cells the app drew over the map come back on the replayed frames,
+/// at their place and time, and the map around them stays as it was; a
+/// recording made before they were recorded replays the map alone.
+#[test]
+fn the_cells_drawn_over_the_map_are_laid_over_the_replayed_map() {
+    let home = home("over");
+    put_tile(&home);
+    let rec = home.join("rec.jsonl");
+    record_with(&rec, |recorder, n| {
+        let mut grid = Grid::new(Rect::new(0, 0, COLS, ROWS));
+        let style = Style::new()
+            .fg(Color::Rgb(255, 255, 0))
+            .bg(Color::Rgb(200, 0, 0));
+        if n < 2 {
+            grid.set_stringn(2, 1, &format!("ALT {n}"), 9, style);
+        }
+        recorder.write_over(&grid);
+    });
+    let text = fs::read_to_string(&rec).unwrap();
+    let old = home.join("old.jsonl");
+    let map_alone: Vec<_> = text
+        .lines()
+        .skip(1)
+        .filter(|l| !l.contains("\"over\""))
+        .collect();
+    fs::write(
+        &old,
+        format!(
+            "{{\"ttymap_recording\":{PROTOCOL_VERSION}}}\n{}\n",
+            map_alone.join("\n")
+        ),
+    )
+    .unwrap();
+
+    let run = |file: &Path, dir: &str| {
+        let out_dir = home.join(dir);
+        let out = replay(
+            &home,
+            &[
+                file.to_str().unwrap(),
+                "-o",
+                out_dir.to_str().unwrap(),
+                "--fps",
+                "20",
+            ],
+        );
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        (frames(&out_dir), stderr(&out))
+    };
+    let (with, said) = run(&rec, "with");
+    assert!(!said.contains("map alone"), "{said}");
+    let (without, said) = run(&old, "without");
+    assert!(said.contains("replaying the map alone"), "{said}");
+    assert_eq!(with.len(), without.len());
+
+    let recording = ttymap_app::record::read(&rec).unwrap();
+    let start = recording.commands[1].0;
+    let over_times: Vec<f64> = recording.over.iter().map(|(t, _)| *t).collect();
+    assert_eq!(over_times.len(), 3);
+    let text_cells: Vec<_> = (2..7).map(|c| (c, 1)).collect();
+    let mut seen = [0; 3];
+    for (k, (with, without)) in with.iter().zip(&without).enumerate() {
+        let at = start + k as f64 / 20.0;
+        let differ = cells_that_differ(&pixels(with), &pixels(without));
+        match over_times.iter().rposition(|t| *t <= at) {
+            Some(n @ 0..2) => {
+                seen[n] += 1;
+                assert_eq!(differ, text_cells, "frame {k}: ALT {n}");
+            }
+            n => {
+                seen[n.unwrap_or(2)] += 1;
+                assert_eq!(differ, [], "frame {k}: the map alone");
+            }
+        }
+    }
+    assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
 }

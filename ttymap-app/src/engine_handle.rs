@@ -226,6 +226,11 @@ impl EngineHandle {
         Ok(())
     }
 
+    /// Where `--record` writes, if it does.
+    pub fn recorder(&self) -> Option<&Recorder> {
+        self.recorder.as_deref()
+    }
+
     /// Hide again what was hidden, for a new engine, which shows all.
     fn hide_again(&self) {
         if self.labels_hidden {
@@ -603,7 +608,7 @@ mod tests {
         let mut wire = Vec::new();
         writer_loop(BufWriter::new(&mut wire), rx, Some(recorder));
 
-        let recorded = crate::record::read(&path).unwrap();
+        let recorded = crate::record::read(&path).unwrap().commands;
         let _ = std::fs::remove_file(&path);
         assert_eq!(
             format!("{:?}", recorded.iter().map(|(_, c)| c).collect::<Vec<_>>()),

@@ -20,7 +20,11 @@ use ttymap_engine::map::render::pipeline::RenderPipeline;
 use ttymap_engine::map::styler::Styler;
 use ttymap_tui::screen::Screen;
 
-use crate::record::{self, Recorded};
+use ratatui::layout::Rect;
+use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_tui::grid::Grid;
+
+use crate::record::{self, OverReader, Recording};
 
 #[derive(Args)]
 pub struct ReplayArgs {
@@ -64,11 +68,18 @@ pub fn run(
     if args.fps == 0 {
         return Err("replay: --fps must be at least 1".into());
     }
-    let commands = record::read(&args.file).map_err(|e| format!("replay: {e}"))?;
+    let recording = record::read(&args.file).map_err(|e| format!("replay: {e}"))?;
+    if !recording.has_over {
+        eprintln!(
+            "replay: {} was recorded before ttymap recorded what it draws over the map; \
+             replaying the map alone",
+            args.file.display()
+        );
+    }
     let mut out = Output::open(&args.output, args.fps)?;
     let started = Instant::now();
     let summary = replay(
-        &commands,
+        &recording,
         &Options {
             fps: args.fps,
             size: args.size,
@@ -114,15 +125,17 @@ struct Draw {
     overlays: Overlays,
 }
 
-/// Replay `commands`, handing each frame to `sink` with its number.
-/// `cache_root` is the tile cache's directory, used when the recorded
-/// config keeps tiles on disk.
+/// Replay `recording`, handing each frame to `sink` with its number:
+/// the engine's map with the cells drawn over it at the same time laid
+/// over it. `cache_root` is the tile cache's directory, used when the
+/// recorded config keeps tiles on disk.
 fn replay(
-    commands: &[Recorded],
+    recording: &Recording,
     options: &Options,
     cache_root: Option<&Path>,
     mut sink: impl FnMut(usize, &Screen) -> Result<(), String>,
 ) -> Result<Summary, String> {
+    let commands = &recording.commands;
     let mut summary = Summary::default();
     let Some(start) = commands
         .iter()
@@ -131,14 +144,22 @@ fn replay(
     else {
         return Ok(summary);
     };
-    let end = commands.last().map_or(start, |(t, _)| *t);
+    let end = commands
+        .last()
+        .map(|(t, _)| *t)
+        .into_iter()
+        .chain(recording.over.last().map(|(t, _)| *t))
+        .fold(start, f64::max);
     let frames = (((end - start) * f64::from(options.fps)).floor() as usize).saturating_add(1);
     let size = options.size.map(|(c, r)| canvas_size(c, r));
 
     let mut engine: Option<Engine> = None;
     let mut draw: Option<Draw> = None;
+    let mut map: Option<Arc<MapFrame>> = None;
+    let mut over = OverReader::default();
     let mut last: Option<Screen> = None;
     let mut next = commands.iter().peekable();
+    let mut next_over = recording.over.iter().peekable();
     for n in 0..frames {
         let at = start + n as f64 / f64::from(options.fps);
         let mut changed = false;
@@ -146,7 +167,13 @@ fn replay(
             changed = true;
             apply(command.clone(), &mut engine, &mut draw, size, cache_root)?;
         }
-        if (changed || last.is_none())
+        let mut over_changed = false;
+        while let Some((_, change)) = next_over.next_if(|(t, _)| *t <= at) {
+            over_changed = true;
+            over.apply(change)
+                .map_err(|e| format!("replay: the cells over the map: {e}"))?;
+        }
+        if (changed || map.is_none())
             && let (Some(engine), Some(draw)) = (&mut engine, &draw)
         {
             let mut viewport = draw.viewport;
@@ -166,8 +193,13 @@ fn replay(
             );
             if let Some(frame) = frame {
                 summary.drawn += 1;
-                last = Some(Screen::of_map(Arc::new(frame)));
+                map = Some(Arc::new(frame));
             }
+        }
+        if let Some(map) = &map
+            && (changed || over_changed || last.is_none())
+        {
+            last = Some(screen(map, over.grid()));
         }
         let Some(screen) = &last else {
             continue;
@@ -179,6 +211,24 @@ fn replay(
         summary.frames += 1;
     }
     Ok(summary)
+}
+
+/// `map` with `over` laid over it, as the live screen composes them.
+/// Cells outside the map's size, as when `--size` differs from the
+/// recording's, are left out.
+fn screen(map: &Arc<MapFrame>, over: Option<&Grid>) -> Screen {
+    let area = Rect::new(0, 0, map.cols, map.rows);
+    let mut screen = Screen::of_map(Arc::clone(map));
+    match over {
+        Some(over) if over.area() == area => screen.over = over.clone(),
+        Some(over) => {
+            for (x, y, cell) in over.drawn() {
+                screen.over.set(x, y, Some(cell.clone()));
+            }
+        }
+        None => {}
+    }
+    screen
 }
 
 fn apply(
