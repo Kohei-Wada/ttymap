@@ -82,7 +82,7 @@ fn ttymap(home: &Path) -> Command {
 fn start(home: &Path, extra: &[&str]) -> (Child, PathBuf) {
     put_tile(home, not_found_server());
     let socket = home.join("t.sock");
-    let child = ttymap(home)
+    let mut child = ttymap(home)
         .args(["--headless", "--size", "20x6", "--listen"])
         .arg(&socket)
         .args(["--lat", "35.68407", "--lon", "139.69116", "--zoom", "14.5"])
@@ -93,7 +93,10 @@ fn start(home: &Path, extra: &[&str]) -> (Child, PathBuf) {
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     while !socket.exists() {
-        assert!(Instant::now() < deadline, "no socket");
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("no socket: {}", stderr(&child.wait_with_output().unwrap()));
+        }
         sleep(Duration::from_millis(50));
     }
     (child, socket)
