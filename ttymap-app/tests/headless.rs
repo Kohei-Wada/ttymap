@@ -71,6 +71,8 @@ fn ttymap(home: &Path) -> Command {
         .env("NO_PROXY", "127.0.0.1")
         .env("no_proxy", "127.0.0.1")
         .env_remove("TTYMAP_LISTEN")
+        .env_remove("COLORTERM")
+        .env_remove("WT_SESSION")
         .env("HOME", home)
         .env("TTYMAP_RUNTIME", runtime)
         .stdin(Stdio::null());
@@ -185,6 +187,48 @@ fn a_headless_recording_replays() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(fs::read_dir(&frames).unwrap().count() > 1);
+}
+
+/// Whether a headless app with `COLORTERM` as given tells its engine to
+/// draw 24-bit colors, as its recording's `Init` says.
+fn records_truecolor(test: &str, colorterm: Option<&str>) -> bool {
+    let home = home(test);
+    let rec = home.join("rec.jsonl");
+    let socket = home.join("t.sock");
+    let mut command = ttymap(&home);
+    if let Some(value) = colorterm {
+        command.env("COLORTERM", value);
+    }
+    let mut child = command
+        .args(["--headless", "--listen"])
+        .arg(&socket)
+        .arg("--record")
+        .arg(&rec)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !socket.exists() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("no socket: {}", stderr(&child.wait_with_output().unwrap()));
+        }
+        sleep(Duration::from_millis(50));
+    }
+    let out = quit(&home, &socket, child);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = fs::read_to_string(&rec).unwrap();
+    let init = text.lines().nth(1).unwrap();
+    assert!(init.contains("\"Init\""), "{init}");
+    init.contains("\"truecolor\":true")
+}
+
+#[test]
+fn headless_draws_truecolor_unless_colorterm_says_otherwise() {
+    assert!(records_truecolor("color-default", None));
+    assert!(!records_truecolor("color-256", Some("256color")));
+    assert!(records_truecolor("color-24bit", Some("24bit")));
 }
 
 #[test]

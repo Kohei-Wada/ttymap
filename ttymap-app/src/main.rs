@@ -114,6 +114,13 @@ fn main() {
             .exit();
     }
 
+    // Nobody's terminal limits a headless screen's colors; an explicit
+    // COLORTERM still sets them.
+    if cli.headless && std::env::var_os("COLORTERM").is_none() {
+        // SAFETY: no other thread runs yet.
+        unsafe { std::env::set_var("COLORTERM", "truecolor") };
+    }
+
     // Engine-worker is the headless subprocess role. It owns tile
     // cache + render thread + MapState; it doesn't load Lua and
     // needs XDG paths only for the log file (cache_dir comes via the
