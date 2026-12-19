@@ -2,6 +2,7 @@
 //! thinning out with depth, and past the near tiles the mid band's
 //! tallest, paled by the fog.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::camera::{Camera, Placement, clip, clip_near, clip_polygon};
@@ -121,6 +122,13 @@ fn uneven(cam: &Camera, place: Placement, b: &Building, lz: f32, stray: f32) -> 
     stray * cam.f / depth >= 0.5
 }
 
+/// The part of `share`, a range over every tile's buildings laid end to
+/// end, that falls in a tile of `n` buildings whose first is at `from`.
+fn within(share: &Range<usize>, from: usize, n: usize) -> Range<usize> {
+    let end = share.end.min(from + n).saturating_sub(from);
+    (share.start.max(from) - from).min(end)..end
+}
+
 /// A building of the mid band drawn in a frame: its tile, its place in
 /// the tile's scene, the ground it stands on and how far the fog pales it.
 pub(super) struct MidBuilding {
@@ -175,11 +183,21 @@ impl<O: Out> Painter<O> {
     ) {
         self.rec.set_slot(record::BUILDINGS);
         self.edges = record::EDGES;
-        for i in self.mine(bands.scenes.len()) {
-            let (scene, place) = &bands.scenes[i];
+        // A share of the buildings, not of the tiles: one tile may hold
+        // most of them.
+        let total = bands.scenes.iter().map(|(s, _)| s.buildings.len()).sum();
+        let share = self.mine(total);
+        let mut from = 0;
+        for (i, (scene, place)) in bands.scenes.iter().enumerate() {
+            let part = within(&share, from, scene.buildings.len());
+            from += scene.buildings.len();
+            if part.is_empty() {
+                continue;
+            }
             let lift = bands.lift(i);
             let footing = bands.footings[i].as_deref();
-            for (k, b) in scene.buildings.iter().enumerate() {
+            for k in part {
+                let b = &scene.buildings[k];
                 let (base, foot) = match (lift, footing) {
                     (Some(ground), Some(f)) => (
                         f.middle[k] - ground.pivot,
@@ -589,6 +607,35 @@ mod tests {
     impl Drawn {
         fn edges(&self) -> Vec<&Edge> {
             self.painter.rec.edges(record::EDGES).collect()
+        }
+    }
+
+    #[test]
+    fn the_painters_share_each_building_once_and_in_order() {
+        // One tile holding most of the buildings, and empty ones.
+        let tiles = [0, 3, 500, 0, 41, 1];
+        let total: usize = tiles.iter().sum();
+        for shares in [1, 2, 6, 16, 1000] {
+            let mut drawn = Vec::new();
+            let mut busiest = 0;
+            for k in 0..shares {
+                let p: Painter = Painter {
+                    part: (k, shares),
+                    ..Default::default()
+                };
+                let (mut from, before) = (0, drawn.len());
+                for (tile, n) in tiles.into_iter().enumerate() {
+                    drawn.extend(within(&p.mine(total), from, n).map(|b| (tile, b)));
+                    from += n;
+                }
+                busiest = busiest.max(drawn.len() - before);
+            }
+            let all = tiles
+                .into_iter()
+                .enumerate()
+                .flat_map(|(tile, n)| (0..n).map(move |b| (tile, b)));
+            assert!(drawn.iter().copied().eq(all), "{shares} shares");
+            assert!(busiest <= total.div_ceil(shares), "{shares} shares");
         }
     }
 
