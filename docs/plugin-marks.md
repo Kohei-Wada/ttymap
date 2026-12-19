@@ -94,8 +94,8 @@ where it stands.
 
 Faces hide what is behind them, every model's lines included. They are
 filled in the model's color, darker as they turn from a light high in
-the north-west, and the map is cleared in the cells around them, but for
-the sea's dots.
+the north-west. The map is cleared in the cells they touch and, but for
+the sea's dots, within two dots of them.
 
 With `ttymap.opt.render.blocks`, the cells on the outline show the shape
 in sextants, and lines beside the faces join it; without, the fill shows

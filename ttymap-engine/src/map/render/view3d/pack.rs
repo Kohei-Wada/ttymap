@@ -90,9 +90,14 @@ pub(super) fn cells(dots: &Dots, ground: Color, face: Color, sky: Option<&Paint>
     out
 }
 
-/// Clear the map's braille in the cells around those a model's
-/// `dots` (canvas dots, `w` a row) are in, so the model stands apart;
-/// the `sea`'s own dots stay, or the ring would read as a shadow.
+/// How far from a model's dots the map's dots are cleared, in dots: at
+/// most 2, which reaches no farther than the cells beside the model's.
+const GAP: usize = 2;
+
+/// Clear the map's braille dots within `GAP` of a model's `dots`
+/// (canvas dots, `w` a row), so the model stands apart; the `sea`'s own
+/// dots stay, or the gap would read as a shadow. The cells the model is
+/// in are `model_cell`'s.
 pub(super) fn halo(
     cells: &mut [MapCell],
     cols: usize,
@@ -106,23 +111,46 @@ pub(super) fn halo(
         (r - sea[0]).abs() + (g - sea[1]).abs() + (b - sea[2]).abs() < 60
     };
     let rows = cells.len() / cols.max(1);
+    // The model's dots, the cells they are in, and the cells that hold
+    // them all.
+    let mut dotted = vec![false; rows * 4 * w];
     let mut model = vec![false; cells.len()];
+    let (mut r0, mut r1, mut c0, mut c1) = (rows, 0, cols, 0);
     for i in dots {
-        let k = i / w / 4 * cols + i % w / 2;
-        if let Some(m) = model.get_mut(k) {
-            *m = true;
+        let (r, c) = (i / w / 4, i % w / 2);
+        if r < rows && c < cols {
+            dotted[i] = true;
+            model[r * cols + c] = true;
+            (r0, r1, c0, c1) = (r0.min(r), r1.max(r + 1), c0.min(c), c1.max(c + 1));
         }
     }
-    for r in 0..rows {
-        for c in 0..cols {
-            if model[r * cols + c] {
+    for r in r0..r1 {
+        for c in c0..c1 {
+            // Only a cell at the model's edge has map dots that near.
+            let edge = (r.saturating_sub(1)..(r + 2).min(rows)).any(|rr| {
+                (c.saturating_sub(1)..(c + 2).min(cols)).any(|cc| !model[rr * cols + cc])
+            });
+            if !model[r * cols + c] || !edge {
                 continue;
             }
-            let near = (r.saturating_sub(1)..(r + 2).min(rows))
-                .any(|rr| (c.saturating_sub(1)..(c + 2).min(cols)).any(|cc| model[rr * cols + cc]));
-            let cell = &mut cells[r * cols + c];
-            if near && ('\u{2800}'..='\u{28ff}').contains(&cell.ch) && !like_sea(cell.fg) {
-                cell.ch = '\u{2800}';
+            for (y, x) in (r * 4..r * 4 + 4).flat_map(|y| [(y, c * 2), (y, c * 2 + 1)]) {
+                if !dotted[y * w + x] {
+                    continue;
+                }
+                for yy in y.saturating_sub(GAP)..(y + GAP + 1).min(rows * 4) {
+                    for xx in x.saturating_sub(GAP)..(x + GAP + 1).min(cols * 2) {
+                        let k = yy / 4 * cols + xx / 2;
+                        let cell = &mut cells[k];
+                        let (ch, dot) = (cell.ch as u32, u32::from(BRAILLE_MAP[yy % 4][xx % 2]));
+                        if !model[k]
+                            && (0x2800..=0x28ff).contains(&ch)
+                            && ch & dot != 0
+                            && !like_sea(cell.fg)
+                        {
+                            cell.ch = char::from_u32(ch & !dot).unwrap_or(' ');
+                        }
+                    }
+                }
             }
         }
     }
@@ -261,6 +289,32 @@ fn common(colors: &[Color; 8]) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_clears_the_maps_dots_within_two_dots_of_its_own() {
+        use Color::Indexed;
+        let (land, sea) = (Indexed(250), Indexed(24));
+        // Three cells in a row, six dots across; the model on the dots
+        // of column 3, in the middle cell.
+        let row = |fg: [Color; 3], right: char| {
+            let mut cells = [('⣿', fg[0]), ('⣿', fg[1]), (right, fg[2])]
+                .map(|(ch, fg)| MapCell {
+                    ch,
+                    fg,
+                    bg: Color::NONE,
+                })
+                .to_vec();
+            halo(&mut cells, 3, 6, (0..4).map(|y| y * 6 + 3), sea);
+            cells.iter().map(|c| c.ch).collect::<String>()
+        };
+        assert_eq!(
+            row([land; 3], '⣿'),
+            "⡇⣿⠀",
+            "column 0, three dots away, keeps its dots; the model's cell is not the halo's"
+        );
+        assert_eq!(row([sea, land, sea], '⣿'), "⣿⣿⣿", "the sea keeps its dots");
+        assert_eq!(row([land; 3], '▄'), "⡇⣿▄", "only braille is cleared");
+    }
 
     #[test]
     fn every_dot_row_shows_in_a_sextant() {
