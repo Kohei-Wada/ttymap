@@ -58,6 +58,14 @@
 //!                                            is { code, stdout, stderr });
 //!                                            :cancel() stops it. opts: `cwd`,
 //!                                            `env` (false removes a variable)
+//! ttymap.process.open(argv [, opts]) -> Connection  run a program and
+//!                                            keep it open. Connection:
+//!                                            :try_take() -> line, err polls
+//!                                            its stdout a line at a time
+//!                                            (nil, nil when none waits; nil,
+//!                                            err once it has ended);
+//!                                            :send(line) queues a line for its
+//!                                            stdin; :close() stops it
 //! ttymap.sgp4.parse_tle(text) -> handle  parse a TLE for SGP4 propagation
 //! ttymap.sgp4.parse_tles(text) -> array  parse a multi-TLE block (groups)
 //! ttymap.sgp4.propagate(h[, t]) -> table propagate a handle to unix time t
@@ -130,6 +138,7 @@
 //! same table and returns it.
 
 pub(crate) mod args;
+pub(crate) mod connection;
 pub mod ctl;
 pub mod http;
 pub mod json;
@@ -195,6 +204,7 @@ pub fn install(
     crate::fault::install(lua, ops.clone());
     let plugins = std::rc::Rc::clone(ticks.plugins());
     let objects = std::rc::Rc::new(std::cell::RefCell::new(crate::objects::Objects::default()));
+    let connections = std::rc::Rc::new(connection::Connections::default());
     let view = Arc::new(Mutex::new(ViewMirror {
         viewport: Viewport {
             center: LonLat { lon: 0.0, lat: 0.0 },
@@ -275,7 +285,9 @@ pub fn install(
             Namespace::build(
                 lua,
                 &build("process"),
-                process::HostProcess,
+                process::HostProcess {
+                    connections: connections.clone(),
+                },
                 process::HostProcess::add_methods,
             )?,
         ),
@@ -406,6 +418,7 @@ pub fn install(
         ctl,
         objects,
         drivers,
+        connections,
     })
 }
 

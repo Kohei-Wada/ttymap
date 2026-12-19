@@ -18,10 +18,16 @@
 //! ended the child. `job:cancel()` stops the child and discards the
 //! outcome. Dropping the job does neither: garbage collection timing
 //! should not decide whether a program is killed.
+//!
+//! `:open(argv [, opts])` starts the same way and returns a
+//! [`Connection`](super::connection::Connection) instead: the program's
+//! stdout a line at a time while it runs, and its stdin to send on.
 
+use super::connection::Connections;
 use super::ns::Methods;
 use std::io::Read;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
@@ -32,13 +38,16 @@ use std::time::Instant;
 use mlua::{Table, UserData, Value};
 
 /// How often a worker checks its child and the cancel flag.
-const POLL_INTERVAL: Duration = Duration::from_millis(20);
+pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 /// How long a cancelled child gets between SIGTERM and SIGKILL.
-#[cfg(unix)]
-const TERM_GRACE: Duration = Duration::from_secs(1);
+pub(super) const TERM_GRACE: Duration = Duration::from_secs(1);
 
-pub struct HostProcess;
+#[derive(Default)]
+pub struct HostProcess {
+    /// What `open` started and may still run.
+    pub(super) connections: Rc<Connections>,
+}
 
 struct Outcome {
     code: Option<i32>,
@@ -49,35 +58,38 @@ struct Outcome {
 impl HostProcess {
     pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
         methods.add_method("spawn", |_, _this, (argv, opts): (Table, Option<Table>)| {
-            Ok(ProcessJob::start(parse_command(&argv, opts.as_ref())?))
+            let command = parse_command("ttymap.process.spawn", &argv, opts.as_ref())?;
+            Ok(ProcessJob::start(command))
+        });
+        methods.add_method("open", |_, this, (argv, opts): (Table, Option<Table>)| {
+            let command = parse_command("ttymap.process.open", &argv, opts.as_ref())?;
+            Ok(super::connection::open(command, &this.connections))
         });
     }
 }
 
-fn bad_argument(what: &str, got: &Value) -> mlua::Error {
-    mlua::Error::external(format!(
-        "ttymap.process.spawn: {what}, got {}",
-        got.type_name()
-    ))
+fn bad_argument(name: &str, what: &str, got: &Value) -> mlua::Error {
+    mlua::Error::external(format!("{name}: {what}, got {}", got.type_name()))
 }
 
-fn parse_command(argv: &Table, opts: Option<&Table>) -> mlua::Result<Command> {
+/// The command `name` (the Lua function, for its errors) was asked to run.
+fn parse_command(name: &str, argv: &Table, opts: Option<&Table>) -> mlua::Result<Command> {
     let mut words = Vec::new();
     for value in argv.sequence_values::<Value>() {
         match value? {
             Value::String(s) => words.push(s.to_str()?.to_string()),
-            other => return Err(bad_argument("argv must hold only strings", &other)),
+            other => return Err(bad_argument(name, "argv must hold only strings", &other)),
         }
     }
     let Some((program, args)) = words.split_first() else {
-        return Err(mlua::Error::external(
-            "ttymap.process.spawn: argv must not be empty",
-        ));
+        return Err(mlua::Error::external(format!(
+            "{name}: argv must not be empty"
+        )));
     };
     let mut command = Command::new(program);
     command.args(args);
 
-    super::args::check_opts(opts, "ttymap.process.spawn", &["cwd", "env"])?;
+    super::args::check_opts(opts, name, &["cwd", "env"])?;
     let Some(opts) = opts else {
         return Ok(command);
     };
@@ -86,7 +98,7 @@ fn parse_command(argv: &Table, opts: Option<&Table>) -> mlua::Result<Command> {
         Value::String(dir) => {
             command.current_dir(dir.to_str()?.to_string());
         }
-        other => return Err(bad_argument("cwd must be a string", &other)),
+        other => return Err(bad_argument(name, "cwd must be a string", &other)),
     }
     if let Some(env) = opts.get::<Option<Table>>("env")? {
         for pair in env.pairs::<String, Value>() {
@@ -98,7 +110,11 @@ fn parse_command(argv: &Table, opts: Option<&Table>) -> mlua::Result<Command> {
                     command.env_remove(name);
                 }
                 (_, other) => {
-                    return Err(bad_argument("env values must be strings or false", &other));
+                    return Err(bad_argument(
+                        name,
+                        "env values must be strings or false",
+                        &other,
+                    ));
                 }
             }
         }
@@ -201,7 +217,7 @@ fn run(mut command: Command, cancelled: &AtomicBool) -> Option<Result<Outcome, S
 
 /// Null stdin is not enough: ssh and others open the terminal themselves.
 #[cfg(unix)]
-fn detach_from_terminal(command: &mut Command) {
+pub(super) fn detach_from_terminal(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: setsid is async-signal-safe and the closure allocates nothing.
     unsafe {
@@ -213,7 +229,7 @@ fn detach_from_terminal(command: &mut Command) {
 }
 
 #[cfg(windows)]
-fn detach_from_terminal(command: &mut Command) {
+pub(super) fn detach_from_terminal(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     command.creation_flags(CREATE_NO_WINDOW);
@@ -234,13 +250,25 @@ fn into_text(reader: JoinHandle<Vec<u8>>) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Ask the child to exit, so it can remove its lock files, then make it.
+/// Ask a child that is not reaped yet to exit, without waiting for it.
 #[cfg(unix)]
-fn stop(child: &mut Child) {
+pub(super) fn terminate(child: &mut Child) {
     if let Ok(pid) = libc::pid_t::try_from(child.id()) {
         // SAFETY: the child is not reaped yet, so the pid is still its own.
         unsafe { libc::kill(pid, libc::SIGTERM) };
     }
+}
+
+/// There is no asking on Windows.
+#[cfg(not(unix))]
+pub(super) fn terminate(child: &mut Child) {
+    kill(child);
+}
+
+/// Ask the child to exit, so it can remove its lock files, then make it.
+#[cfg(unix)]
+fn stop(child: &mut Child) {
+    terminate(child);
     let asked = Instant::now();
     while asked.elapsed() < TERM_GRACE {
         if !matches!(child.try_wait(), Ok(None)) {
@@ -256,7 +284,7 @@ fn stop(child: &mut Child) {
     kill(child);
 }
 
-fn kill(child: &mut Child) {
+pub(super) fn kill(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -273,7 +301,7 @@ mod tests {
         let process = crate::api::ns::Namespace::build(
             &lua,
             "process",
-            HostProcess,
+            HostProcess::default(),
             HostProcess::add_methods,
         )
         .expect("namespace");

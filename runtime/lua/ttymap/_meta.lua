@@ -62,6 +62,20 @@ function ProcessJob:try_take() end
 --- Stop the program and discard its outcome.
 function ProcessJob:cancel() end
 
+---@class ttymap.Connection
+local Connection = {}
+--- The next line, `nil, nil` when none waits, and `nil, err` from then on once the program has ended.
+---@return string? line
+---@return string? err `"closed"` after a clean exit or `close`, else the exit code and the last line of stderr.
+function Connection:try_take() end
+--- Queue a line for the program's stdin.
+---@param line string
+---@return true? ok
+---@return ("full"|"closed")? err
+function Connection:send(line) end
+--- Stop the program. Idempotent.
+function Connection:close() end
+
 ---@class ttymap.Store
 local Store = {}
 ---@param key string
@@ -393,6 +407,11 @@ ttymap.process = {}
 ---@param opts? { cwd?: string, env?: table<string, string|false> }
 ---@return ttymap.ProcessJob
 function ttymap.process.spawn(argv, opts) end
+--- Start a program and keep it open: its stdout a line at a time, its stdin to send on.
+---@param argv string[]
+---@param opts? { cwd?: string, env?: table<string, string|false> }
+---@return ttymap.Connection
+function ttymap.process.open(argv, opts) end
 
 ttymap.sgp4 = {}
 ---@param text string

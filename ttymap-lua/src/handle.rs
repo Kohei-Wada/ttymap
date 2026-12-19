@@ -48,6 +48,16 @@ pub struct LuaHandle {
     shared: Arc<LuaHostShared>,
 }
 
+/// The Lua state is never closed, so nothing a plugin holds is dropped
+/// with it: stop the programs it left running.
+impl Drop for LuaHandle {
+    fn drop(&mut self) {
+        if let Some(h) = &self.host_handles {
+            h.connections.close_all();
+        }
+    }
+}
+
 impl LuaHandle {
     pub fn new(
         ticks: Rc<TickRegistry>,
