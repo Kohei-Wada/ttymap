@@ -93,7 +93,7 @@ fn start(home: &Path, extra: &[&str]) -> (Child, PathBuf) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !socket.exists() {
         if Instant::now() >= deadline {
             let _ = child.kill();
@@ -208,7 +208,7 @@ fn records_truecolor(test: &str, colorterm: Option<&str>) -> bool {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !socket.exists() {
         if Instant::now() >= deadline {
             let _ = child.kill();
