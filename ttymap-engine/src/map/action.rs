@@ -99,6 +99,25 @@ pub struct CameraChange {
     /// Metres from the 3D camera to the point it circles: sets the zoom,
     /// past the map's zoom range up to [`super::camera::MAX_DISTANCE_ZOOM`]. 3D only.
     pub distance: Option<f64>,
+    /// Horizontal field of view in degrees, clamped to
+    /// [`super::camera::MIN_FOV`]..[`super::camera::MAX_FOV`]. 3D only.
+    pub fov: Option<f64>,
+    /// Degrees the camera banks clockwise. 3D only.
+    pub roll: Option<f64>,
+    /// A point to face: gives the heading and, in 3D, the pitch. Boxed
+    /// to keep a [`MapAction`] small.
+    pub look_at: Option<Box<LookAt>>,
+}
+
+/// A point a [`CameraChange`] turns the camera to face.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LookAt {
+    pub lon: f64,
+    pub lat: f64,
+    /// Metres up, counted as the camera's own height is: above the
+    /// ground under the point it circles (or under an eye), or above the
+    /// sea when that height is.
+    pub alt: f64,
 }
 
 impl CameraChange {

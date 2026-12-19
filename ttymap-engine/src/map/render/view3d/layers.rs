@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use super::camera::Dot;
+use super::camera::{Dot, Rolled};
 use super::cover::{self, Patch};
 use super::fog::{Far, Fog};
 use super::terrain::{self, Corner, Ridges};
@@ -38,6 +38,9 @@ pub(super) struct Layers {
     rows: Vec<Vec<f32>>,
     /// Rows above the end of the ground.
     pub(super) sky: usize,
+    /// For a banked camera, its screen and the row the ground ends at
+    /// on it, in place of `sky`.
+    pub(super) roll: Option<(Rolled, f32)>,
     /// Whether the ground is terrain, else flat.
     pub(super) terrain: bool,
     /// The haze's color, whose dots above the horizon are sky.
@@ -197,6 +200,7 @@ impl Layers {
         self.id.clear();
         self.id.resize(n, 0);
         self.sky = 0;
+        self.roll = None;
         self.ground.clear();
         self.ground.resize(n, 0.0);
         self.shade.clear();
@@ -653,9 +657,13 @@ impl Layers {
     pub(super) fn ground_line(&mut self, a: (f32, f32), b: (f32, f32), color: Color) {
         let mut line = std::mem::take(&mut self.line);
         let mut hard = std::mem::take(&mut self.hard);
-        let (sky, base) = (self.sky * self.w, self.base);
+        let (sky, base, w) = (self.sky * self.w, self.base, self.w);
+        let ground = |i: usize| match self.roll {
+            Some((r, end)) => r.row((i % w) as f32 + 0.5, (i / w) as f32 + 0.5) >= end,
+            None => i >= sky,
+        };
         self.walk(a, b, |i, _| {
-            if i >= sky {
+            if ground(i) {
                 line[i - base] = color;
                 hard[i - base] = true;
             }
@@ -843,6 +851,7 @@ impl Layers {
             ridge: &self.ridge,
             terrain: self.terrain,
             sky: self.sky,
+            roll: self.roll,
             row0: self.strip.start,
             haze: self.haze,
         }
@@ -1046,6 +1055,8 @@ pub(super) struct Dots<'a> {
     terrain: bool,
     /// Rows above the end of the ground.
     sky: usize,
+    /// For a banked camera, in place of `sky`.
+    roll: Option<(Rolled, f32)>,
     /// Canvas row of the first dot row.
     pub(super) row0: usize,
     haze: Option<Color>,
@@ -1070,7 +1081,11 @@ impl Dots<'_> {
         if self.face[i] != Color::NONE && Some(self.face[i]) != self.haze {
             return false;
         }
-        self.row0 + r < self.sky && (!self.terrain || self.ground[i] == 0.0)
+        let above = match self.roll {
+            Some((t, end)) => t.row((i % self.w) as f32 + 0.5, (self.row0 + r) as f32 + 0.5) < end,
+            None => self.row0 + r < self.sky,
+        };
+        above && (!self.terrain || self.ground[i] == 0.0)
     }
 }
 

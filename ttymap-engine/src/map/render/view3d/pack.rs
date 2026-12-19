@@ -62,7 +62,7 @@ pub(super) fn cells(dots: &Dots, ground: Color, face: Color, sky: Option<&Paint>
                 bg,
             };
             if let Some(sky) = sky {
-                let r = (dots.row0 + row * 4) / 4;
+                let r = sky.row(col, (dots.row0 + row * 4) / 4);
                 cell.bg = sky.bg(r, open, bg);
                 if open == 8
                     && bits | fill | marked | solid == 0

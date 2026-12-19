@@ -344,6 +344,7 @@ fn parse_view3d(spec: &str) -> Result<View3d, String> {
         // The interactive app's tilt range.
         pitch: engine_pitch(angle(pitch)?).clamp(MIN_PITCH, MAX_PITCH),
         alt: None,
+        ..View3d::default()
     })
 }
 

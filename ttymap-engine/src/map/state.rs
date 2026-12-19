@@ -73,8 +73,8 @@ impl Axes {
         Axes {
             center: change.lon.is_some() || change.lat.is_some(),
             zoom: change.zoom.is_some() || change.distance.is_some(),
-            heading: change.heading.is_some(),
-            pitch: change.pitch.is_some() || change.view3d.is_some(),
+            heading: change.heading.is_some() || change.look_at.is_some(),
+            pitch: change.pitch.is_some() || change.view3d.is_some() || change.look_at.is_some(),
         }
     }
 
@@ -292,6 +292,17 @@ impl MapState {
     }
 
     fn set(&mut self, change: &CameraChange) -> bool {
+        let aimed = change.look_at.as_deref().map(|at| {
+            let from = change.center(self.center).unwrap_or(self.center);
+            let alt = change.alt.unwrap_or(self.orbit.alt());
+            let (heading, pitch) = super::camera::aim(from, alt.map_or(0.0, |a| a.m), at);
+            CameraChange {
+                heading: heading.or(change.heading),
+                pitch: Some(pitch),
+                ..change.clone()
+            }
+        });
+        let change = aimed.as_ref().unwrap_or(change);
         let turned = self.orbit.set(change);
         self.set_view(change) || turned
     }
@@ -304,6 +315,11 @@ impl MapState {
             zoom: self.zoom,
             heading: self.orbit.heading().rem_euclid(360.0),
             pitch: self.orbit.view().filter(|_| steering).map(|v| v.pitch),
+            lens: self
+                .orbit
+                .view()
+                .filter(|_| steering)
+                .map(|v| (v.fov, v.roll)),
         };
         let heading = match to.turn {
             Some(turn) => Some((from.heading + turn).rem_euclid(360.0)),
@@ -314,11 +330,15 @@ impl MapState {
             self.orbit.set(&CameraChange {
                 heading,
                 pitch: to.change.pitch,
+                fov: to.change.fov,
+                roll: to.change.roll,
                 view3d: Some(mode),
                 ..CameraChange::default()
             });
         }
-        let turns = mode == steering && (heading.is_some() || (mode && to.change.pitch.is_some()));
+        let tilts =
+            to.change.pitch.is_some() || to.change.fov.is_some() || to.change.roll.is_some();
+        let turns = mode == steering && (heading.is_some() || (mode && tilts));
         self.owner = Owner::Flight(id, Flight::new(from, to, turns));
         true
     }
@@ -474,6 +494,8 @@ impl MapState {
             zoom: Some(at.zoom),
             heading: at.heading,
             pitch: at.pitch,
+            fov: at.fov,
+            roll: at.roll,
             ..CameraChange::default()
         });
         if arrived {
@@ -584,7 +606,10 @@ impl MapState {
 
         let (east, north) = self.to_world(-f64::from(dx) * 2.0, f64::from(dy) * 4.0);
         // The tilted camera stands back, so the ground draws smaller under the pointer.
-        let k = self.orbit.view().map_or(1.0, |v| stand_back(v.pitch));
+        let k = self
+            .orbit
+            .view()
+            .map_or(1.0, |v| stand_back(v.pitch) * v.wider());
         self.center.lon += east * lon_per_px * k;
         self.center.lat += north * lat_per_px * k;
         self.center = geo::normalize(self.center);
@@ -781,7 +806,7 @@ mod tests {
         let mut map = default_core();
         assert!(map.process_action(&MapAction::SetCamera(CameraChange {
             heading: Some(270.0),
-            pitch: Some(5.0),
+            pitch: Some(-5.0),
             view3d: Some(true),
             ..CameraChange::default()
         })));
@@ -789,7 +814,7 @@ mod tests {
         assert!(map.easing());
         map.step(1.0);
         let v = view(&map);
-        assert_eq!((v.heading, v.pitch), (-90.0, 12.0));
+        assert_eq!((v.heading, v.pitch), (-90.0, 0.0));
         // Leaving eases out like the 3 key.
         assert!(map.process_action(&MapAction::SetCamera(CameraChange {
             view3d: Some(false),
@@ -869,7 +894,8 @@ mod tests {
             View3d {
                 heading: 0.0,
                 pitch: 90.0,
-                alt: None
+                alt: None,
+                ..View3d::default()
             }
         );
         assert!(map.easing());
@@ -1078,7 +1104,8 @@ mod tests {
             View3d {
                 heading: 40.0,
                 pitch: 35.0,
-                alt: None
+                alt: None,
+                ..View3d::default()
             }
         );
         map.process_action(&MapAction::Toggle3d);
@@ -1124,7 +1151,8 @@ mod tests {
             View3d {
                 heading: 200.0,
                 pitch: 90.0,
-                alt: None
+                alt: None,
+                ..View3d::default()
             }
         );
         map.step(1.0);
@@ -1380,7 +1408,8 @@ mod tests {
             View3d {
                 heading: 95.0,
                 pitch: 50.0,
-                alt: None
+                alt: None,
+                ..View3d::default()
             }
         );
     }
@@ -1487,5 +1516,97 @@ mod tests {
             !map.process_action(&follow(1, to_lon(15.0))),
             "a set queued before the release"
         );
+    }
+
+    #[test]
+    fn look_at_gives_the_heading_and_in_3d_the_pitch() {
+        use crate::map::LookAt;
+        let mut map = default_core();
+        let at = |lon: f64, alt: f64| LookAt {
+            lon,
+            lat: 52.5,
+            alt,
+        };
+        let from = CameraChange {
+            lon: Some(13.4),
+            lat: Some(52.5),
+            ..CameraChange::default()
+        };
+        // Flat: only the heading, east.
+        map.process_action(&MapAction::SetCamera(CameraChange {
+            look_at: Some(Box::new(at(13.41, 300.0))),
+            ..from.clone()
+        }));
+        assert!((map.viewport().heading - 90.0).abs() < 1e-9);
+        // An eye 2 m up looks up at a point west of it, as far up as away.
+        let run = 0.01_f64.to_radians() * 6_378_137.0 * 52.5_f64.to_radians().cos();
+        set_3d(&mut map);
+        map.process_action(&MapAction::SetCamera(CameraChange {
+            alt: Some(Some(crate::map::Alt {
+                m: 2.0,
+                sea: false,
+                eye: true,
+            })),
+            look_at: Some(Box::new(at(13.39, 2.0 + run))),
+            ..from.clone()
+        }));
+        let v = view(&map);
+        assert!((v.compass_heading() - 270.0).abs() < 1e-6, "{v:?}");
+        assert!((v.pitch + 45.0).abs() < 1e-6, "{v:?}");
+        // A camera circling the ground looks along the line to a point
+        // below it only as low as level.
+        map.process_action(&MapAction::SetCamera(CameraChange {
+            alt: Some(None),
+            look_at: Some(Box::new(at(13.41, 50.0))),
+            ..from
+        }));
+        let v = view(&map);
+        assert!((v.compass_heading() - 90.0).abs() < 1e-6, "{v:?}");
+        assert_eq!(v.pitch, 0.0);
+    }
+
+    fn set_3d(map: &mut MapState) {
+        map.process_action(&MapAction::SetCamera(CameraChange {
+            view3d: Some(true),
+            ..CameraChange::default()
+        }));
+        map.step(10.0);
+    }
+
+    #[test]
+    fn a_flight_glides_the_field_of_view_and_the_roll_in_3d() {
+        let mut map = default_core();
+        set_3d(&mut map);
+        map.process_action(&fly(
+            1,
+            CameraChange {
+                fov: Some(85.0),
+                roll: Some(-40.0),
+                ..CameraChange::default()
+            },
+        ));
+        map.step(0.5);
+        let v = view(&map);
+        assert!(
+            (v.fov - 65.0).abs() < 1e-9 && (v.roll + 20.0).abs() < 1e-9,
+            "{v:?}"
+        );
+        map.step(0.5);
+        assert_eq!(map.take_ended(), [(1, Ended::Done)]);
+        let v = view(&map);
+        assert_eq!((v.fov, v.roll), (85.0, -40.0));
+        // A flight that enters 3D leaves them to the switch, which eases them.
+        let mut map = default_core();
+        map.process_action(&fly(
+            2,
+            CameraChange {
+                fov: Some(85.0),
+                view3d: Some(true),
+                ..CameraChange::default()
+            },
+        ));
+        map.step(1.0);
+        map.step(10.0);
+        assert_eq!(view(&map).fov, 85.0);
     }
 }

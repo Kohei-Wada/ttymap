@@ -200,11 +200,13 @@ cells across.
 circles lies, from 0 at the top to 1 at the bottom: it drops from the
 middle toward three quarters as the camera tilts toward the horizon.
 
-`min_look_down` is the least angle, in degrees, the 3D camera looks down,
-so a camera set with `pitch = 90 - look` stays within reach. Nil on the
+`min_look_down` is the least angle, in degrees, the keys tilt the 3D
+camera to look down, so a camera set with `pitch = 90 - look` stays
+within their reach. Nil on the
 flat map. For a camera set with `eye = true`, `lon`, `lat` and `alt` are
-where it was put, `row` is 0.5 and `min_look_down` is -60: it can look
-up to 60° above level.
+where it was put, `row` is 0.5 and `min_look_down` is -60: the keys tilt
+it up to 60° above level. [`set_camera`](plugin-camera.md) tilts either
+farther.
 
 ## Buildings
 
