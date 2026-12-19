@@ -134,4 +134,6 @@ pub struct LuaHostHandles {
     pub drivers: std::rc::Rc<crate::api::map::Drivers>,
     /// What `ttymap.map.add_model` placed. Same Rc held by `HostMap`.
     pub objects: std::rc::Rc<std::cell::RefCell<crate::objects::Objects>>,
+    /// What `ttymap.process.open` started. Same Rc held by `ttymap.process`.
+    pub(crate) connections: std::rc::Rc<crate::api::connection::Connections>,
 }

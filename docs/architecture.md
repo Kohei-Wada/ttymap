@@ -171,7 +171,7 @@ pushes two instances, and toggling is the plugin's job. Why:
 | parent | frame timer | wakes the loop |
 | parent | control | `--listen`: accept, one thread per client |
 | parent | `ttymap.http` | one per request; also decodes JSON for `json = true` |
-| parent | `ttymap.process` | per spawned program |
+| parent | `ttymap.process` | per program started, and per pipe to it |
 | child | main | stdin → `EngineCommand` |
 | child | `ttymap-engine-writer` | events → stdout (single writer) |
 | child | render | builds each `MapFrame` |
