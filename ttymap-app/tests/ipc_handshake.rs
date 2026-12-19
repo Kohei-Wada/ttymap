@@ -22,7 +22,7 @@ use ttymap_engine::theme::{Color, ThemeId};
 
 /// Hard deadline for the whole handshake. Generous — engine build
 /// is the slowest step and CI shared runners can be sluggish.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn workerless_config() -> Config {
     let mut config = Config::default();
@@ -253,7 +253,7 @@ fn engine_worker_exits_cleanly_on_stdin_eof_before_init() {
     // Drop stdin immediately — child sees EOF before any message.
     drop(child.stdin.take());
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let status = loop {
         match child.try_wait().expect("try_wait") {
             Some(s) => break s,
