@@ -51,6 +51,7 @@ they bring their own. Other keys leave it flying.
 | Speed | starts at 80 m/s, reaches 90% of a new speed in about 3.4 s | starts at 250 m/s, about 1.1 s |
 | Ceiling | 12000 m above the sea | 15000 m |
 | Chase distances | 60, 120 (start), 250, 500, 1000 m | 30, 60 (start), 120, 250, 500 m |
+| Afterburner | | A flickering flame, longer the faster it flies |
 
 ## Things to know
 
@@ -134,5 +135,6 @@ require("ttymap.pack").setup({
 | `colors` | `{}` | One color by aircraft id for the whole aircraft, in place of its paint |
 | `dials` | `true` | The [dials](#dials) while flying; false: the line bottom left |
 | `look_back` | `true` | The look swings back behind the plane; false: it stays until `v` |
+| `afterburner` | `true` | The flame behind the fighter; false: none |
 
 `"glider"` above is an aircraft of your own: [Your own aircraft](flight-api.md).

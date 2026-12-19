@@ -92,16 +92,20 @@ end
 
 local skin, paint = faces()
 
+local MIN_SPEED, MAX_SPEED = 40, 1400
+
 return plane.aircraft({
     name = "Fighter",
     color = "accent_alt",
     shape = shape(), faces = skin, face_colors = paint, far = far(), span = 17.5, body = 3.2,
     chase = { 30, 60, 120, 250, 500 }, chase_start = 2,
     eye = { 8, 1.5 },
+    -- One nozzle at the tail: x, y, z and its radius.
+    exhaust = { nozzles = { { 0, -8.5, 0.75, 0.95 } }, min_speed = MIN_SPEED, max_speed = MAX_SPEED },
     handling = {
         max_bank = 75, bank_step = 25, max_pitch = 40, pitch_step = 10,
         turn_rate = 45, attitude_tau = 0.15, speed_tau = 0.5, start_speed = 250,
-        min_speed = 40, max_speed = 1400, speed_step = 10, cruise = 250, fast_step = 50,
+        min_speed = MIN_SPEED, max_speed = MAX_SPEED, speed_step = 10, cruise = 250, fast_step = 50,
         ceiling = 15000,
     },
 })
