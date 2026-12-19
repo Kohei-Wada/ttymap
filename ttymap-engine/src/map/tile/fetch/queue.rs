@@ -39,22 +39,32 @@ impl<T: PartialEq, P: PartialOrd> PriorityQueue<T, P> {
     }
 
     /// Push an item with a given priority. Skips duplicates.
-    /// Drops the lowest priority item if full.
-    pub fn push(&mut self, item: T, priority: P) {
-        if self.entries.iter().any(|e| e.item == item) {
-            return;
+    /// Drops the lowest priority item if full, and returns it.
+    pub fn push(&mut self, item: T, priority: P) -> Option<T> {
+        if self.contains(&item) {
+            return None;
         }
 
-        if self.entries.len() >= self.max_size {
-            // Drop lowest priority (ends up last after sort).
-            self.entries.pop();
-        }
+        // Drop lowest priority (ends up last after sort).
+        let dropped = (self.entries.len() >= self.max_size)
+            .then(|| self.entries.pop())
+            .flatten()
+            .map(|e| e.item);
 
         let pos = self
             .entries
             .binary_search_by(|e| e.priority.partial_cmp(&priority).unwrap_or(Ordering::Equal))
             .unwrap_or_else(|i| i);
         self.entries.insert(pos, Entry { item, priority });
+        dropped
+    }
+
+    pub fn contains(&self, item: &T) -> bool {
+        self.entries.iter().any(|e| e.item == *item)
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = &T> {
+        self.entries.iter().map(|e| &e.item)
     }
 
     /// Pop the highest priority item (lowest priority value) together

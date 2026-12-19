@@ -42,6 +42,8 @@ struct Work {
     retry: HashMap<TileKey, Retry>,
     /// Consecutive failures per key, cleared on any definitive answer.
     failures: HashMap<TileKey, u32>,
+    /// Keys in the lane that nobody waits for.
+    background: HashSet<TileKey>,
 }
 
 impl Work {
@@ -54,8 +56,14 @@ impl Work {
             .collect();
         for key in due {
             if let Some(r) = self.retry.remove(&key) {
-                self.queue.push(key, r.priority);
+                self.push(key, r.priority);
             }
+        }
+    }
+
+    fn push(&mut self, key: TileKey, priority: TilePriority) {
+        if let Some(dropped) = self.queue.push(key, priority) {
+            self.background.remove(&dropped);
         }
     }
 
@@ -156,23 +164,34 @@ impl<F: TileFetcher + 'static> FetchLane<F> {
     pub fn undelivered(&self) -> Undelivered {
         self.shared.undelivered.clone()
     }
+
+    fn push(&self, key: &TileKey, priority: TilePriority, background: bool) {
+        let mut work = self.shared.lock_work();
+        if !background {
+            work.background.remove(key);
+        }
+        if work.retry.contains_key(key)
+            || work.queue.contains(key)
+            || self.shared.lock_in_flight().contains(key)
+        {
+            return;
+        }
+        if background {
+            work.background.insert(key.clone());
+        }
+        work.push(key.clone(), priority);
+        drop(work);
+        self.shared.condvar.notify_one();
+    }
 }
 
 impl<F: TileFetcher + 'static> TileFetchLane for FetchLane<F> {
     fn enqueue(&self, key: &TileKey, priority: TilePriority) {
-        {
-            let in_flight = self.shared.lock_in_flight();
-            if in_flight.contains(key) {
-                return;
-            }
-        }
-        let mut work = self.shared.lock_work();
-        if work.retry.contains_key(key) {
-            return;
-        }
-        work.queue.push(key.clone(), priority);
-        drop(work);
-        self.shared.condvar.notify_one();
+        self.push(key, priority, false);
+    }
+
+    fn enqueue_background(&self, key: &TileKey, priority: TilePriority) {
+        self.push(key, priority, true);
     }
 
     /// Recompute queue priorities. A `TilePriority` with a large
@@ -193,9 +212,11 @@ impl<F: TileFetcher + 'static> TileFetchLane for FetchLane<F> {
     fn is_idle(&self) -> bool {
         let work = self.shared.lock_work();
         let in_flight = self.shared.lock_in_flight();
-        work.queue.is_empty()
-            && work.retry.is_empty()
-            && in_flight.is_empty()
+        work.queue
+            .items()
+            .chain(work.retry.keys())
+            .chain(in_flight.iter())
+            .all(|key| work.background.contains(key))
             && self.shared.undelivered.is_empty()
     }
 
@@ -268,7 +289,11 @@ fn worker_loop<F: TileFetcher + ?Sized>(
                 continue;
             }
         };
-        shared.lock_work().failures.remove(&key);
+        {
+            let mut work = shared.lock_work();
+            work.failures.remove(&key);
+            work.background.remove(&key);
+        }
 
         // Count before leaving in-flight so `is_idle` never sees the
         // tile in neither. Remove from in-flight before sending so a
@@ -298,6 +323,7 @@ fn schedule_retry(shared: &SharedState, key: TileKey, priority: TilePriority, er
     };
     if failures >= MAX_ATTEMPTS {
         work.failures.remove(&key);
+        work.background.remove(&key);
         log::warn!("tile: fetch failed for {key}: {error}; giving up after {failures} attempts");
     } else {
         let delay = retry_delay(failures);
@@ -537,6 +563,66 @@ mod tests {
 
         undelivered.received();
         assert!(lane.is_idle());
+    }
+
+    #[test]
+    fn a_background_fetch_keeps_the_lane_idle_until_someone_waits_for_it() {
+        let (tx, _rx) = mpsc::channel();
+        let lane = FetchLane::new(FailingFetcher, 0, tx);
+        let key = TileKey::new(1, 1, 1);
+
+        lane.enqueue_background(&key, p());
+        assert_eq!(
+            lane.shared.lock_work().queue.len(),
+            1,
+            "fetched all the same"
+        );
+        assert!(lane.is_idle());
+
+        lane.enqueue(&key, p());
+        assert!(!lane.is_idle());
+        lane.enqueue_background(&key, p());
+        assert!(!lane.is_idle(), "still waited for");
+    }
+
+    #[test]
+    fn a_failing_background_fetch_is_retried_with_the_lane_idle() {
+        let (tx, _rx) = mpsc::channel();
+        let lane = FetchLane::new(FailingFetcher, 1, tx);
+        let key = TileKey::new(1, 1, 1);
+        lane.enqueue_background(&key, p());
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !lane.shared.lock_work().retry.contains_key(&key) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(lane.shared.lock_work().retry.contains_key(&key));
+        assert!(lane.is_idle());
+
+        lane.enqueue(&key, p());
+        assert!(!lane.is_idle(), "its retry is waited for now");
+    }
+
+    #[test]
+    fn a_background_key_is_forgotten_when_given_up_or_dropped_from_a_full_queue() {
+        let (tx, _rx) = mpsc::channel();
+        let lane = FetchLane::new(FailingFetcher, 0, tx);
+        let key = TileKey::new(1, 0, 0);
+        lane.enqueue_background(&key, p());
+        lane.shared.lock_work().queue.pop();
+        for _ in 0..MAX_ATTEMPTS {
+            lane.shared.lock_work().retry.clear();
+            schedule_retry(&lane.shared, key.clone(), p(), "boom");
+        }
+        assert!(lane.shared.lock_work().background.is_empty());
+
+        lane.enqueue_background(&key, p());
+        for x in 0..64 {
+            lane.enqueue(&TileKey::new(7, x, 0), p());
+        }
+        let work = lane.shared.lock_work();
+        assert!(!work.queue.contains(&key));
+        assert!(work.background.is_empty());
     }
 
     #[test]

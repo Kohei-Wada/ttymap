@@ -1,12 +1,10 @@
 //! `ttymap --headless`: no terminal, driven by `ttymap ctl`. Its stdin
-//! is not a tty. The tile in view comes from the disk cache, every other
-//! tile is a 404 from a local server, and other requests go to a closed
-//! proxy port. Unix only, as `listen.rs`.
+//! is not a tty. The tile in view comes from the disk cache, and every
+//! other tile and request goes to a closed port and fails. Unix only, as
+//! `listen.rs`.
 #![cfg(unix)]
 
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread::sleep;
@@ -24,23 +22,7 @@ fn home(test: &str) -> PathBuf {
     home
 }
 
-/// A server that answers every request with 404, so a tile it is asked
-/// for counts as fetched and drawn empty; its port.
-fn not_found_server() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            let _ = stream.read(&mut [0; 4096]);
-            let _ = stream.write_all(
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
-        }
-    });
-    port
-}
-
-fn put_tile(home: &Path, port: u16) {
+fn put_tile(home: &Path) {
     let cache = if cfg!(target_os = "macos") {
         home.join("Library/Caches/ttymap")
     } else {
@@ -50,7 +32,7 @@ fn put_tile(home: &Path, port: u16) {
     fs::create_dir_all(source.join("b1/14")).unwrap();
     fs::write(
         source.join("tilejson.json"),
-        format!(r#"{{"tiles":["http://127.0.0.1:{port}/b1/{{z}}/{{x}}/{{y}}.pbf"]}}"#),
+        r#"{"tiles":["http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf"]}"#,
     )
     .unwrap();
     fs::copy(FIXTURE, source.join("b1/14/14549-6451.pbf")).unwrap();
@@ -82,7 +64,7 @@ fn ttymap(home: &Path) -> Command {
 /// Start a headless ttymap of 20x6 cells over the fixture tile and wait
 /// for its socket.
 fn start(home: &Path, extra: &[&str]) -> (Child, PathBuf) {
-    put_tile(home, not_found_server());
+    put_tile(home);
     let socket = home.join("t.sock");
     let mut child = ttymap(home)
         .args(["--headless", "--size", "20x6", "--listen"])
@@ -142,7 +124,13 @@ fn a_headless_app_answers_ctl_at_its_size_and_writes_nothing_to_stdout() {
         (Some(20), Some(6))
     );
 
+    let asked = Instant::now();
     let text = stdout(&ctl(&home, &socket, &["screen"]));
+    assert!(
+        asked.elapsed() < Duration::from_secs(15),
+        "the tiles prefetched around the view fail, and screen does not wait for them: {:?}",
+        asked.elapsed()
+    );
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), 6, "{text}");
     assert!(lines.iter().all(|l| l.chars().count() <= 20), "{text}");

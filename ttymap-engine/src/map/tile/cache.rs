@@ -360,7 +360,7 @@ impl TileCache {
                 if wanted {
                     self.wanted.insert(key.clone());
                 }
-                self.enqueue(key);
+                self.enqueue(key, wanted);
                 false
             }
         }
@@ -399,7 +399,7 @@ impl TileCache {
         if self.memory_cache.contains(&key) || self.load_in_background(&key, false) {
             return;
         }
-        self.enqueue(key);
+        self.enqueue(key, false);
     }
 
     /// A tile in memory, or `None` after asking for it like
@@ -412,7 +412,7 @@ impl TileCache {
         }
         if !self.load_in_background(key, true) {
             self.wanted.insert(key.clone());
-            self.enqueue(key.clone());
+            self.enqueue(key.clone(), true);
         }
         None
     }
@@ -502,11 +502,12 @@ impl TileCache {
             return self.memory_cache.get(&key).map(|(t, _)| t);
         }
 
-        self.enqueue(key);
+        self.enqueue(key, true);
         None
     }
 
-    fn enqueue(&self, key: TileKey) {
+    /// Send `key` to the fetch lane; `wanted` says a frame waits for it.
+    fn enqueue(&self, key: TileKey, wanted: bool) {
         let grid_size = crate::geo::tile_grid_size(self.current_z);
         let priority = TilePriority {
             zoom_diff: key.z.abs_diff(self.current_z),
@@ -518,7 +519,11 @@ impl TileCache {
                 grid_size,
             ),
         };
-        self.client.enqueue(&key, priority);
+        if wanted {
+            self.client.enqueue(&key, priority);
+        } else {
+            self.client.enqueue_background(&key, priority);
+        }
     }
 }
 
@@ -1034,6 +1039,41 @@ mod tests {
         assert!(cache.is_fetch_idle());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #790: a prefetched tile whose fetch keeps failing is nobody's to
+    /// wait for, until a frame asks for it.
+    #[test]
+    fn a_failing_prefetched_tile_does_not_keep_the_fetch_busy() {
+        use std::time::{Duration, Instant};
+
+        use super::super::fetch::{FetchError, FetchLane, TileFetcher};
+
+        struct FailingFetcher;
+        impl TileFetcher for FailingFetcher {
+            fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, FetchError> {
+                Err(FetchError::Failed("refused".into()))
+            }
+            fn attribution(&self) -> &str {
+                ""
+            }
+        }
+
+        let (bytes_tx, _bytes_rx) = mpsc::channel();
+        let lane = FetchLane::new(FailingFetcher, 1, bytes_tx);
+        let (_tx, rx) = mpsc::channel();
+        let mut cache = TileCache::new(Box::new(lane), rx, 16, usize::MAX, None);
+
+        cache.request_tile(3, 1, 2);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while cache.last_fetch_error().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(cache.last_fetch_error().is_some(), "the fetch was tried");
+        assert!(cache.is_fetch_idle(), "nobody waits for a prefetched tile");
+
+        assert!(cache.get_tile(3, 1, 2).is_none());
+        assert!(!cache.is_fetch_idle(), "a frame waits for it now");
     }
 
     /// The flat view's visible tiles: every disk-resident one is in
