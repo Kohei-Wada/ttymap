@@ -28,12 +28,12 @@ use crate::map::render::objects::{Object, ObjectOp, Pose};
 use crate::map::render::overlay::Overlays;
 use crate::map::render::pipeline::DrawMode;
 use crate::map::render::places::SentPlaces;
-use crate::map::render::view3d::SentBlocks;
+use crate::map::render::view3d::{SentBlocks, SentGrids};
 use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -112,8 +112,8 @@ pub enum EngineEvent {
     /// it during `crate::map::build`, IPC has no reason to lose it).
     Ready { attribution: Option<String> },
     /// A completed frame, postcard-encoded: about 115 KB flat at 240×80;
-    /// a 3D frame also carries its terrain grids, 2.4–4.7× a flat one,
-    /// and a near tile's buildings the first time (about 300 KB in Shinjuku);
+    /// a 3D frame also carries a terrain grid and a near tile's buildings
+    /// (about 300 KB in Shinjuku) the first time each is in one;
     /// any frame the names of a tile about its center the first time.
     /// With the id of the latest `Draw` the engine had drawn.
     FrameReady(MapFrame, u64),
@@ -323,12 +323,14 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
 
     // Build the engine. The frame sink routes frames into the event channel.
     let frame_tx = event_tx.clone();
-    // A tile's buildings cross once; the parent keeps them (`KeptBlocks`).
+    // A tile's buildings and its grid cross once; the parent keeps them
+    // (`KeptBlocks`, `KeptGrids`).
     let mut sent = SentBlocks::default();
+    let mut sent_grids = SentGrids::default();
     let mut sent_places = SentPlaces::default();
     let frame_sink = move |mut frame: MapFrame, draw| {
         if let Some(relief) = &mut frame.relief {
-            Arc::make_mut(relief).strip_sent(&mut sent);
+            Arc::make_mut(relief).strip_sent(&mut sent, &mut sent_grids);
         }
         sent_places.strip(&mut frame.places);
         frame_tx

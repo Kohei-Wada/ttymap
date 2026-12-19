@@ -14,7 +14,7 @@ mod ground;
 mod labels;
 mod layers;
 mod lens;
-pub use self::lens::{Eye, Lens, Relief, Wall};
+pub use self::lens::{Eye, KeptGrids, Lens, Relief, SentGrids, Wall};
 mod look;
 mod marks;
 mod pack;

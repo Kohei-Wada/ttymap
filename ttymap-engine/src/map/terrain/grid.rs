@@ -1,7 +1,8 @@
 //! A tile's elevation grid, read from the DEM tiles under it.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +38,8 @@ pub(crate) struct Grid {
     /// The cells' lighting and the cell size it was worked out for.
     #[serde(skip)]
     lit: Mutex<Option<(f32, Arc<[u8]>)>>,
+    #[serde(skip)]
+    id: OnceLock<u64>,
 }
 
 impl Grid {
@@ -49,7 +52,20 @@ impl Grid {
             hi,
             provisional: false,
             lit: Mutex::default(),
+            id: OnceLock::new(),
         }
+    }
+
+    /// A hash of its heights: what tells the grids an engine has sent
+    /// apart.
+    pub(crate) fn id(&self) -> u64 {
+        *self.id.get_or_init(|| {
+            let mut hasher = DefaultHasher::new();
+            for h in &self.h {
+                h.to_bits().hash(&mut hasher);
+            }
+            hasher.finish()
+        })
     }
 
     /// Bytes the grid holds once its lighting is worked out.
