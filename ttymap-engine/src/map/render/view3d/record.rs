@@ -9,7 +9,7 @@ use std::ops::Range;
 use super::camera::Dot;
 use super::cover::Patch;
 use super::fog::Fog;
-use super::layers::{Layers, Tints, tri_rows};
+use super::layers::{Layers, Tints, between_dots, bounds, tri_rows};
 use super::scene::WAYS as WAY_KINDS;
 use super::terrain::Corner;
 use crate::theme::Color;
@@ -237,10 +237,9 @@ impl Recorder {
         self.rows(a.min(b), a.max(b))
     }
 
-    /// Keep `rings` for a fill, and the rows they span.
-    fn keep(&mut self, rings: &[Vec<(f32, f32)>]) -> (Range<usize>, Range<u32>) {
+    /// Keep `rings` for a fill, and their bounds.
+    fn keep(&mut self, rings: &[Vec<(f32, f32)>]) -> (Range<usize>, [f32; 4]) {
         let start = self.used;
-        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for ring in rings {
             if self.used == self.rings.len() {
                 self.rings.push(Vec::new());
@@ -249,12 +248,8 @@ impl Recorder {
             kept.clear();
             kept.extend_from_slice(ring);
             self.used += 1;
-            for &(_, y) in ring {
-                (lo, hi) = (lo.min(y), hi.max(y));
-            }
         }
-        let rows = if lo <= hi { self.rows(lo, hi) } else { 0..0 };
-        (start..self.used, rows)
+        (start..self.used, bounds(rings))
     }
 }
 
@@ -294,7 +289,12 @@ impl Out for Recorder {
         dens: u8,
         id: u32,
     ) {
-        let (rings, rows) = self.keep(rings);
+        let (rings, [x0, y0, x1, y1]) = self.keep(rings);
+        if between_dots([x0, y0, x1, y1]) {
+            self.used = rings.start;
+            return;
+        }
+        let rows = self.rows(y0, y1);
         let call = Call::Fill {
             rings,
             plane,
@@ -312,7 +312,8 @@ impl Out for Recorder {
         color: Color,
         dens: u8,
     ) {
-        let (rings, rows) = self.keep(rings);
+        let (rings, [_, y0, _, y1]) = self.keep(rings);
+        let rows = self.rows(y0, y1);
         let call = Call::OnTerrain {
             rings,
             plane,
@@ -370,7 +371,7 @@ pub(super) fn play(
                         color,
                         dens,
                         id,
-                    } => l.fill(&rec.rings[rings.clone()], *plane, *color, *dens, *id),
+                    } => l.fill_over_dots(&rec.rings[rings.clone()], *plane, *color, *dens, *id),
                     Call::OnTerrain {
                         rings,
                         plane,
@@ -381,6 +382,77 @@ pub(super) fn play(
                     Call::Edge(e) => l.edge(e),
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Indexed;
+
+    const PLANE: Option<[f32; 3]> = Some([0.0, 0.0, 1.0]);
+
+    /// A recorder of a 40 by 40 canvas in four strips, sending to `GROUND`.
+    fn recorder() -> Recorder {
+        let mut rec = Recorder::default();
+        rec.reset(40, 40, 10);
+        rec.set_slot(GROUND);
+        rec
+    }
+
+    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Vec<(f32, f32)>> {
+        vec![vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]]
+    }
+
+    /// How many of the calls recorded to `GROUND` reach each strip.
+    fn reaching(rec: &Recorder) -> Vec<usize> {
+        rec.strips[GROUND].iter().map(Vec::len).collect()
+    }
+
+    #[test]
+    fn a_fill_is_recorded_once_for_the_strips_its_rows_reach() {
+        let mut rec = recorder();
+        rec.fill(&rect(2.0, 12.0, 30.0, 17.0), PLANE, Indexed(61), 0, 1);
+        assert_eq!(reaching(&rec), [0, 1, 0, 0]);
+        rec.fill_on_terrain(&rect(2.0, 5.0, 30.0, 25.0), [0.0, 0.0, 1.0], Indexed(31), 0);
+        assert_eq!(reaching(&rec), [1, 2, 1, 0]);
+        assert_eq!((rec.slots[GROUND].len(), rec.used), (2, 2));
+    }
+
+    #[test]
+    fn a_fill_between_dot_centers_is_not_recorded() {
+        let mut rec = recorder();
+        // No dot center, at halves, is within either: one is too narrow,
+        // the other too low.
+        rec.fill(&rect(3.6, 2.0, 4.4, 30.0), PLANE, Indexed(61), 0, 1);
+        rec.fill(&rect(2.0, 7.6, 30.0, 8.4), None, Indexed(61), 0, 1);
+        rec.fill(&[], PLANE, Indexed(61), 0, 1);
+        assert_eq!(reaching(&rec), [0, 0, 0, 0]);
+        assert_eq!((rec.slots[GROUND].len(), rec.used), (0, 0));
+    }
+
+    #[test]
+    fn a_recorded_fill_plays_as_one_drawn_at_once() {
+        let fills = [
+            rect(2.0, 12.0, 30.0, 17.0),
+            rect(3.6, 2.0, 4.4, 30.0),
+            rect(10.3, 3.2, 35.7, 38.9),
+        ];
+        let mut whole = Layers::default();
+        whole.reset(40, 40);
+        let mut rec = recorder();
+        for (id, rings) in fills.iter().enumerate() {
+            whole.fill(rings, PLANE, Indexed(61 + id as u8), 0, id as u32 + 1);
+            rec.fill(rings, PLANE, Indexed(61 + id as u8), 0, id as u32 + 1);
+        }
+        let mut tints = Tints::new(Indexed(0));
+        for k in 0..4 {
+            let mut strip = Layers::default();
+            strip.reset_strip(40, 40, k * 10..k * 10 + 10);
+            play(&[&rec], GROUND..GROUND + 1, k, &mut strip, &[], &mut tints);
+            let dots = k * 400..k * 400 + 400;
+            assert!(strip.dots().id == &whole.dots().id[dots], "strip {k}");
         }
     }
 }
