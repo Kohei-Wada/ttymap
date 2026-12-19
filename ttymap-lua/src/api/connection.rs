@@ -318,6 +318,7 @@ fn read_tail(mut pipe: impl Read) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
@@ -350,6 +351,7 @@ mod tests {
         vm
     }
 
+    #[cfg(unix)]
     fn temp_dir(name: &str) -> PathBuf {
         crate::test_support::temp_dir(&format!("connection-{}-{name}", std::process::id()))
     }
