@@ -40,7 +40,7 @@ fn palette_of(registry: &LuaRegistryHandle) -> Vec<String> {
     palette
 }
 
-const SHIPPED_PALETTE: [&str; 22] = [
+const SHIPPED_PALETTE: [&str; 23] = [
     "Export frame as ANSI|",
     "Find a place in view|/",
     "Flight: look back|",
@@ -62,6 +62,7 @@ const SHIPPED_PALETTE: [&str; 22] = [
     "Toggle quakes|",
     "Toggle satellite|",
     "Toggle terminator|",
+    "Toggle visitors|",
     "Toggle wiki|i",
 ];
 

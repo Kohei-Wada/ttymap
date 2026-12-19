@@ -552,6 +552,7 @@ mod tests {
             "search",
             "find",
             "terminator",
+            "visitors",
             "geo quiz",
             "geohash",
         ] {

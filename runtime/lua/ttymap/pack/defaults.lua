@@ -17,6 +17,7 @@ return {
             "satellite",
             "terminator",
             "tps",
+            "visitors",
             "wiki",
         },
     },
