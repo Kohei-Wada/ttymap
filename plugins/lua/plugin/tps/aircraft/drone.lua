@@ -27,11 +27,15 @@ local function shape()
     return s
 end
 
+-- A dark body between lighter rotors.
+local BODY, ROTOR = "#6a7280", "#c8ced8"
+
 local function faces()
-    local f = {}
+    local f, paint = {}, {}
     local k, a, r, b = 1.5, 0.45, 0.22, 0.12
     local function at(x, y, z) return { x * k, y * k, z * k } end
     wire.face(f, { at(-b, -b, 0), at(b, -b, 0), at(b, b, 0), at(-b, b, 0) })
+    wire.paint(paint, f, BODY)
     for _, c in ipairs({ { a, a }, { -a, a }, { a, -a }, { -a, -a } }) do
         local hex = {}
         for i = 0, 5 do
@@ -40,13 +44,16 @@ local function faces()
         end
         wire.face(f, hex)
     end
-    return f
+    wire.paint(paint, f, ROTOR)
+    return f, paint
 end
+
+local skin, paint = faces()
 
 return hover.aircraft({
     name = "Drone",
     color = "accent_alt",
-    shape = shape(), faces = faces(),
+    shape = shape(), faces = skin, face_colors = paint,
     chase = { 12, 30, 60, 120 }, chase_start = 1,
     eye = { 0, 0 }, eye_name = "own camera",
     speeds = {

@@ -53,7 +53,8 @@ pub(super) struct Ground<'a> {
     pub(super) at: Anchor,
     /// Whether colors may be 24-bit, for the shades of models' faces.
     pub(super) truecolor: bool,
-    /// The models' colors' shades in 256 colors, as [`shades`] makes them.
+    /// The shades in 256 colors of the colors models' faces have, as
+    /// [`shades`] makes them.
     pub(super) shades: &'a [(Color, [Color; SHADES])],
 }
 
@@ -190,10 +191,11 @@ impl Ground<'_> {
         }
         if faces {
             let mut ring = Vec::new();
-            for face in m.faces.iter() {
+            for (i, face) in m.faces.iter().enumerate() {
                 ring.clear();
                 ring.extend(face.iter().map(|c| world(c[0], c[1], c[2])));
-                self.face(&ring, self.fill(m, &ring), layers);
+                let color = m.face_colors.get(i).copied().unwrap_or(m.color);
+                self.face(&ring, self.fill(color, &ring), layers);
             }
             return;
         }
@@ -202,24 +204,24 @@ impl Ground<'_> {
         }
     }
 
-    /// The fill of a model's face with corners `ring` on the turned
-    /// ground: darker the more it turns from the light. In 24-bit colors
+    /// The fill of a model's face of `color` with corners `ring` on the
+    /// turned ground: darker the more it turns from the light. In 24-bit colors
     /// it darkens smoothly, so that a rolling aircraft's faces do not
     /// jump from one step to the next.
-    fn fill(&self, m: &Model, ring: &[[f32; 3]]) -> Color {
+    fn fill(&self, color: Color, ring: &[[f32; 3]]) -> Color {
         let lit = self.light(ring);
         if self.truecolor {
             return mix(
                 Color::Rgb([0, 0, 0]),
-                m.color,
+                color,
                 SHADE.0 + (SHADE.1 - SHADE.0) * lit,
             );
         }
         let made;
-        let tones = match self.shades.iter().find(|(c, _)| *c == m.color) {
+        let tones = match self.shades.iter().find(|(c, _)| *c == color) {
             Some((_, t)) => t,
             None => {
-                made = shades(m.color);
+                made = shades(color);
                 &made
             }
         };
@@ -482,6 +484,7 @@ mod tests {
                 [10.0, 10.0, 0.0, 0.0, 20.0, 0.0],
             ]),
             faces: std::sync::Arc::from([]),
+            face_colors: std::sync::Arc::from([]),
             scale,
             color: Indexed(201),
         }
@@ -527,6 +530,66 @@ mod tests {
             1,
             "a model a few centimetres long is one cell"
         );
+    }
+
+    /// The fills of a model of two squares lying side by side, 20 m
+    /// each: the left one's and the right one's, in 24-bit colors or 256.
+    fn square_fills(color: Color, face_colors: &[Color], truecolor: bool) -> (Color, Color) {
+        let mut m = model(CENTER, 50.0, 0.0, 1.0);
+        let square = |x: f32| {
+            vec![
+                [x, -10.0, 0.0],
+                [x + 20.0, -10.0, 0.0],
+                [x + 20.0, 10.0, 0.0],
+                [x, 10.0, 0.0],
+            ]
+        };
+        m.faces = std::sync::Arc::from([square(-20.0), square(0.0)]);
+        m.face_colors = std::sync::Arc::from(face_colors);
+        m.color = color;
+        let mut layers = Layers::default();
+        layers.reset(W, H);
+        with_colors(truecolor, &[], |g| g.model(&m, &mut layers, true));
+        let cells = pack::cells(&layers.dots(), Indexed(0), Indexed(0), None);
+        let fills = |cols: std::ops::Range<usize>| {
+            let mut seen: Vec<Color> = Vec::new();
+            for (i, cell) in cells.iter().enumerate() {
+                for c in [cell.fg, cell.bg] {
+                    if cols.contains(&(i % COLS)) && c != Indexed(0) && !seen.contains(&c) {
+                        seen.push(c);
+                    }
+                }
+            }
+            assert_eq!(seen.len(), 1, "one fill a square: {seen:?}");
+            seen[0]
+        };
+        (fills(0..COLS / 2 - 1), fills(COLS / 2 + 1..COLS))
+    }
+
+    #[test]
+    fn each_face_is_filled_from_its_own_color() {
+        let (red, blue, green) = (
+            Color::Rgb([200, 40, 40]),
+            Color::Rgb([40, 40, 200]),
+            Color::Rgb([40, 200, 40]),
+        );
+        for truecolor in [true, false] {
+            let (plain_red, same) = square_fills(red, &[], truecolor);
+            assert_eq!(plain_red, same, "without face colors, the model's");
+            let (plain_blue, _) = square_fills(blue, &[], truecolor);
+            let (plain_green, _) = square_fills(green, &[], truecolor);
+            assert_ne!(plain_red, plain_blue);
+            assert_eq!(
+                square_fills(green, &[red, blue], truecolor),
+                (plain_red, plain_blue),
+                "each shaded as a model of its color"
+            );
+            assert_eq!(
+                square_fills(green, &[red], truecolor),
+                (plain_red, plain_green),
+                "a face past the colors' end takes the model's"
+            );
+        }
     }
 
     #[test]

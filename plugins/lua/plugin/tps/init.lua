@@ -127,6 +127,8 @@ local function entry(module)
         entries[a] = e
     end
     e.color = config.colors[e.id] or a.color or "accent_alt"
+    -- A color from the settings is the whole aircraft's.
+    e.face_colors = not config.colors[e.id] and a.face_colors or nil
     return e
 end
 
@@ -151,7 +153,7 @@ local function demo_entry()
         local a = approach.aircraft(base.aircraft)
         demo = { aircraft = a, id = "demo", corners = base.corners, span = base.span, base = base.aircraft }
     end
-    demo.color = base.color
+    demo.color, demo.face_colors = base.color, base.face_colors
     return demo
 end
 
@@ -262,7 +264,9 @@ local function place(s, frame, p)
     if not s.model then
         s.shape = want
         local ok, model = pcall(ttymap.map.add_model, {
-            segments = s.kind.aircraft[want], faces = want == "shape" and s.kind.aircraft.faces or nil, color = s.kind.color, sea = true,
+            segments = s.kind.aircraft[want], color = s.kind.color, sea = true,
+            faces = want == "shape" and s.kind.aircraft.faces or nil,
+            face_colors = want == "shape" and s.kind.aircraft.faces and s.kind.face_colors or nil,
             lon = p.lon, lat = p.lat, alt = p.alt,
             heading = p.heading, pitch = p.pitch, roll = p.roll,
         })

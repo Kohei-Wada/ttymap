@@ -576,6 +576,7 @@ impl HostMap {
                 model.pose,
                 model.segments.clone(),
                 model.faces.clone(),
+                model.face_colors.clone(),
                 model.scale,
                 model.color,
             );
@@ -588,6 +589,7 @@ impl HostMap {
                         pose: model.pose,
                         segments: model.segments,
                         faces: model.faces,
+                        face_colors: vec![Color::NONE; model.face_colors.len()].into(),
                         scale: model.scale,
                         color: Color::NONE,
                     }),
@@ -693,6 +695,7 @@ struct NewModel {
     pose: Pose,
     segments: Arc<[[f32; 6]]>,
     faces: Arc<[Vec<[f32; 3]>]>,
+    face_colors: Arc<[ObjectColor]>,
     scale: f32,
     color: ObjectColor,
 }
@@ -756,6 +759,7 @@ fn new_model(lua: &Lua, t: &Table) -> mlua::Result<NewModel> {
     let (mut lon, mut lat) = (false, false);
     let mut segments = None;
     let mut faces: Arc<[Vec<[f32; 3]>]> = Arc::from([]);
+    let mut face_colors = Vec::new();
     let mut scale = 1.0;
     let mut color = ObjectColor::Name("accent".into());
     for pair in t.pairs::<String, mlua::Value>() {
@@ -768,6 +772,7 @@ fn new_model(lua: &Lua, t: &Table) -> mlua::Result<NewModel> {
         match key.as_str() {
             "segments" => segments = Some(model_segments(&value)?),
             "faces" => faces = model_faces(&value)?,
+            "face_colors" => face_colors = model_face_colors(lua, &value)?,
             "scale" => {
                 scale = finite(WHAT, &key, &value)? as f32;
                 if scale <= 0.0 {
@@ -777,7 +782,7 @@ fn new_model(lua: &Lua, t: &Table) -> mlua::Result<NewModel> {
             "color" => color = object_color(lua, WHAT, &value, &dark_theme())?,
             _ => {
                 return Err(mlua::Error::runtime(format!(
-                    "add_model: unknown field {key:?} (segments, faces, scale, color, {POSE_FIELDS})"
+                    "add_model: unknown field {key:?} (segments, faces, face_colors, scale, color, {POSE_FIELDS})"
                 )));
             }
         }
@@ -787,13 +792,49 @@ fn new_model(lua: &Lua, t: &Table) -> mlua::Result<NewModel> {
     }
     let segments =
         segments.ok_or_else(|| mlua::Error::runtime("add_model: segments are required"))?;
+    // Each face's color up to the last one given, the model's where
+    // none is.
+    let mut colors = Vec::new();
+    for (n, face_color) in face_colors {
+        if n > faces.len() {
+            return Err(mlua::Error::runtime(format!(
+                "add_model: face_colors names face {n} of {}",
+                faces.len()
+            )));
+        }
+        if colors.len() < n {
+            colors.resize(n, color.clone());
+        }
+        colors[n - 1] = face_color;
+    }
     Ok(NewModel {
         pose,
         segments,
         faces,
+        face_colors: colors.into(),
         scale,
         color,
     })
+}
+
+/// `{ color, ... }` by face number, holes allowed: each with the number
+/// of its face.
+fn model_face_colors(lua: &Lua, value: &mlua::Value) -> mlua::Result<Vec<(usize, ObjectColor)>> {
+    const WANT: &str = "add_model: face_colors must be a list of colors, one for each of faces";
+    let mlua::Value::Table(t) = value else {
+        return Err(mlua::Error::runtime(WANT));
+    };
+    let dark = dark_theme();
+    let mut out = Vec::with_capacity(t.raw_len());
+    for pair in t.pairs::<mlua::Value, mlua::Value>() {
+        let (key, value) = pair?;
+        let n = match key {
+            mlua::Value::Integer(n) if n >= 1 => n as usize,
+            _ => return Err(mlua::Error::runtime(WANT)),
+        };
+        out.push((n, object_color(lua, "add_model", &value, &dark)?));
+    }
+    Ok(out)
 }
 
 /// `{ {x1, y1, z1, x2, y2, z2, x3, y3, z3, ...}, ... }`: three corners

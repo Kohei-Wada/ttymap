@@ -77,23 +77,24 @@ plane:remove()
 |-------|---------|
 | `segments` | required; `{ x1, y1, z1, x2, y2, z2 }` lines in the model's own frame: x right, y ahead, z up, origin where it stands |
 | `faces` | optional; flat polygons in the same frame, `{ x1, y1, z1, x2, y2, z2, x3, y3, z3, ... }`, three corners or more in order |
+| `face_colors` | optional; a color for each of `faces` in their order, as `color` takes it; a face without one takes `color` |
 | `scale` | metres per model unit, default 1 |
-| `color` | a color as `frame:point` takes it, default `"accent"`; names follow the theme |
+| `color` | the lines' color, and the faces' without `face_colors`: a color as `frame:point` takes it, default `"accent"`; names follow the theme |
 | `lon`, `lat` | required on `add_model`; where the origin stands |
 | `alt` | metres above the ground, or above the sea with `sea = true`, then lowered past the near ground by the earth's curve as the far ground is; default 0 |
 | `heading`, `pitch`, `roll` | degrees: clockwise from north, nose up, right wing down; default 0 |
 
 `set` takes the pose fields (`lon`, `lat`, `alt`, `sea`, `heading`,
 `pitch`, `roll`); omitted ones keep their value. Segments, faces, scale
-and color are fixed: remove the model and add another to change them. An
+and colors are fixed: remove the model and add another to change them. An
 unknown field or a non-number is an error.
 
 Models draw only in 3D, hidden behind nearer terrain and buildings and
 under plugin lines and marks. One a few dots across draws as one dot
 where it stands.
 
-Faces hide what is behind them, every model's lines included. They are
-filled in the model's color, darker as they turn from a light high in
+Faces hide what is behind them, every model's lines included. Each is
+filled in its color, darker as it turns from a light high in
 the north-west. The map is cleared in the cells they touch and, but for
 the sea's dots, within two dots of them.
 
