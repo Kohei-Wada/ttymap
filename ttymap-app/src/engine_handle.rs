@@ -36,7 +36,7 @@ use ttymap_engine::map::render::objects::ObjectOp;
 use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_engine::map::render::pipeline::DrawMode;
 use ttymap_engine::map::render::places::KeptPlaces;
-use ttymap_engine::map::render::view3d::KeptBlocks;
+use ttymap_engine::map::render::view3d::{KeptBlocks, KeptGrids};
 use ttymap_engine::theme::ThemeId;
 
 use crate::app::AppEvent;
@@ -489,12 +489,13 @@ fn reader_loop(
     shutting_down: Arc<AtomicBool>,
 ) {
     let mut kept = KeptBlocks::default();
+    let mut kept_grids = KeptGrids::default();
     let mut kept_places = KeptPlaces::default();
     while let Ok(ev) = read_message::<EngineEvent, _>(&mut stdout) {
         match ev {
             EngineEvent::FrameReady(mut frame, draw) => {
                 if let Some(relief) = &mut frame.relief {
-                    Arc::make_mut(relief).fill_kept(&mut kept);
+                    Arc::make_mut(relief).fill_kept(&mut kept, &mut kept_grids);
                 }
                 kept_places.fill(&mut frame.places);
                 if event_tx.send(AppEvent::FrameReady(frame, draw)).is_err() {

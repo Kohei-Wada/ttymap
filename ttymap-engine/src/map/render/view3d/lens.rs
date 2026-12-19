@@ -2,11 +2,13 @@
 //! camera and terrain the frame's plugin marks were drawn with, and
 //! the far terrain drawn past them.
 
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use lru::LruCache;
 use serde::{Deserialize, Serialize};
 
-use super::blocks::{Blocks, FRAME_POINTS, KeptBlocks, SentBlocks, Shared};
+use super::blocks::{self, Blocks, FRAME_POINTS, KeptBlocks, SentBlocks};
 use super::camera::{Anchor, Camera, Placement};
 use super::marks::Ground;
 use super::terrain::{FarMesh, TileGround};
@@ -23,6 +25,9 @@ const BISECT: usize = 20;
 /// grid cell of the far tiles, which stand at least three of their
 /// widths away.
 const FAR_STEP: f32 = 1.0 / 64.0;
+/// Grids of each kind an engine remembers having sent: a few times those
+/// of one frame.
+const SENT: usize = 256;
 /// Samples of the ground on the way from the camera to a point, and how
 /// far above the line between them the ground must stand to hide it.
 const SIGHT_STEPS: usize = 128;
@@ -45,7 +50,7 @@ pub struct Relief {
     pub(super) rise: f32,
     /// Grids of the near tiles at the frame's tile zoom, by wrapped
     /// `(x, y)`, sorted; empty on flat ground.
-    pub(super) grids: Vec<((i32, i32), Arc<Grid>)>,
+    pub(super) grids: Vec<((i32, i32), NearGrid)>,
     /// Grids of the far terrain drawn past them, coarser with distance,
     /// by `(z, wrapped x, y)`, sorted, each with the cells across and
     /// down it was meshed with.
@@ -54,14 +59,89 @@ pub struct Relief {
     /// The buildings of the near tiles with a scene, by wrapped `(x, y)`,
     /// sorted.
     #[serde(default)]
-    pub(super) blocks: Vec<((i32, i32), Shared)>,
+    pub(super) blocks: Vec<((i32, i32), blocks::Shared)>,
 }
+
+type NearGrid = Shared<Arc<Grid>>;
 
 /// A far tile's grid and the cells across and down it was meshed with.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct FarGrid {
-    grid: Metres,
+    grid: Shared<Metres>,
     cells: [u8; 2],
+}
+
+/// A tile's grid as a frame carries it: left out when the parent has it
+/// already.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Shared<G> {
+    id: u64,
+    grid: Option<G>,
+}
+
+impl<G> Shared<G> {
+    fn new(id: u64, grid: G) -> Self {
+        Shared {
+            id,
+            grid: Some(grid),
+        }
+    }
+}
+
+/// The grids an engine has sent: the near ones, and the far ones, which
+/// cross in whole metres.
+pub struct SentGrids {
+    near: LruCache<u64, ()>,
+    far: LruCache<u64, ()>,
+}
+
+impl Default for SentGrids {
+    fn default() -> Self {
+        let n = NonZeroUsize::new(SENT).expect("nonzero");
+        SentGrids {
+            near: LruCache::new(n),
+            far: LruCache::new(n),
+        }
+    }
+}
+
+impl SentGrids {
+    /// Leave `shared` out if it was sent before.
+    fn strip<G>(sent: &mut LruCache<u64, ()>, shared: &mut Shared<G>) {
+        if sent.get(&shared.id).is_some() {
+            shared.grid = None;
+        } else {
+            sent.put(shared.id, ());
+        }
+    }
+}
+
+/// The grids the parent was sent.
+pub struct KeptGrids {
+    near: LruCache<u64, Arc<Grid>>,
+    far: LruCache<u64, Metres>,
+}
+
+impl Default for KeptGrids {
+    fn default() -> Self {
+        let n = NonZeroUsize::new(2 * SENT).expect("nonzero");
+        KeptGrids {
+            near: LruCache::new(n),
+            far: LruCache::new(n),
+        }
+    }
+}
+
+impl KeptGrids {
+    /// Keep what `shared` brings, or fill it in from what was kept.
+    fn fill<G: Clone>(kept: &mut LruCache<u64, G>, shared: &mut Shared<G>) {
+        match &shared.grid {
+            Some(g) => {
+                kept.put(shared.id, g.clone());
+            }
+            None => shared.grid = kept.get(&shared.id).cloned(),
+        }
+    }
 }
 
 /// A far tile's grid, sent in whole metres, two bytes each: half the
@@ -128,22 +208,35 @@ impl Relief {
     pub(super) fn add_blocks(&mut self, key: &TileKey, blocks: &Arc<Blocks>) {
         let k = (key.x, key.y);
         if let Err(i) = self.blocks.binary_search_by(|(at, _)| at.cmp(&k)) {
-            self.blocks.insert(i, (k, Shared::new(blocks.clone())));
+            self.blocks
+                .insert(i, (k, blocks::Shared::new(blocks.clone())));
         }
     }
 
-    /// Leave out the buildings `sent` has sent before.
-    pub fn strip_sent(&mut self, sent: &mut SentBlocks) {
+    /// Leave out the buildings and grids sent before.
+    pub fn strip_sent(&mut self, sent: &mut SentBlocks, grids: &mut SentGrids) {
         let mut budget = FRAME_POINTS;
         for (_, s) in &mut self.blocks {
             sent.strip(s, &mut budget);
         }
+        for (_, s) in &mut self.grids {
+            SentGrids::strip(&mut grids.near, s);
+        }
+        for (_, far) in &mut self.far_grids {
+            SentGrids::strip(&mut grids.far, &mut far.grid);
+        }
     }
 
-    /// Fill in the buildings left out from those `kept`.
-    pub fn fill_kept(&mut self, kept: &mut KeptBlocks) {
+    /// Fill in the buildings and grids left out from those kept.
+    pub fn fill_kept(&mut self, kept: &mut KeptBlocks, grids: &mut KeptGrids) {
         for (_, s) in &mut self.blocks {
             kept.fill(s);
+        }
+        for (_, s) in &mut self.grids {
+            KeptGrids::fill(&mut grids.near, s);
+        }
+        for (_, far) in &mut self.far_grids {
+            KeptGrids::fill(&mut grids.far, &mut far.grid);
         }
     }
 
@@ -165,7 +258,8 @@ impl Relief {
     pub(super) fn add(&mut self, key: &TileKey, grid: &Arc<Grid>) {
         let k = (key.x, key.y);
         if let Err(i) = self.grids.binary_search_by(|(at, _)| at.cmp(&k)) {
-            self.grids.insert(i, (k, grid.clone()));
+            self.grids
+                .insert(i, (k, Shared::new(grid.id(), grid.clone())));
         }
     }
 
@@ -173,7 +267,7 @@ impl Relief {
         let k = (key.z, key.x, key.y);
         if let Err(i) = self.far_grids.binary_search_by(|(at, _)| at.cmp(&k)) {
             let far = FarGrid {
-                grid: Metres(grid.clone()),
+                grid: Shared::new(grid.id(), Metres(grid.clone())),
                 cells: [u as u8, v as u8],
             };
             self.far_grids.insert(i, (k, far));
@@ -185,7 +279,7 @@ impl Relief {
             .grids
             .binary_search_by(|(at, _)| at.cmp(&(x, y)))
             .ok()?;
-        Some(&self.grids[i].1)
+        self.grids[i].1.grid.as_deref()
     }
 
     /// A far tile's grid and the cells across and down it was meshed with.
@@ -195,7 +289,7 @@ impl Relief {
             .binary_search_by(|(at, _)| at.cmp(&(z, x, y)))
             .ok()?;
         let FarGrid { grid, cells } = &self.far_grids[i].1;
-        Some((&grid.0, cells.map(usize::from)))
+        Some((&grid.grid.as_ref()?.0, cells.map(usize::from)))
     }
 
     /// Metres above the ground at the map center of the ground `east`
@@ -286,8 +380,13 @@ impl Lens {
         let top = relief
             .grids
             .iter()
-            .map(|(_, g)| g.hi)
-            .chain(relief.far_grids.iter().map(|(_, g)| g.grid.0.hi))
+            .filter_map(|(_, g)| Some(g.grid.as_ref()?.hi))
+            .chain(
+                relief
+                    .far_grids
+                    .iter()
+                    .filter_map(|(_, g)| Some(g.grid.grid.as_ref()?.0.hi)),
+            )
             .reduce(f32::max)
             .map(|hi| hi - relief.pivot);
         Lens {
@@ -1130,6 +1229,72 @@ mod tests {
             }
         }
         assert!(far > 0);
+    }
+
+    /// A frame's grids cross to the parent once: a later frame comes
+    /// without them and reads the same ground from those kept.
+    #[test]
+    fn grids_cross_once_and_the_ground_reads_the_same() {
+        let zoom = 14.0;
+        let z = tile_zoom(zoom, W);
+        let view = View3d {
+            heading: 30.0,
+            pitch: 15.0,
+            alt: None,
+        };
+        let l = far_lens(30.0, 15.0, zoom, &range(z, 40.0, 30_000.0));
+        let read = |relief: Relief| {
+            let lens = Lens::new(CENTER, zoom, view, Arc::new(relief));
+            let mut out = Vec::new();
+            for j in 0..24 {
+                for i in 0..40 {
+                    let at = lens.ground(i as f32 * 10.0 + 5.0, j as f32 * 10.0 + 5.0);
+                    let high = at.and_then(|ll| lens.elevation(ll));
+                    out.push((at.map(|ll| (ll.lon, ll.lat)), high));
+                }
+            }
+            out
+        };
+        let whole = postcard::to_stdvec(&*l.relief).unwrap();
+        let want = read(postcard::from_bytes(&whole).unwrap());
+        let highs = want.iter().filter(|(_, high)| high.is_some()).count();
+        assert!(highs > 100, "{highs}");
+
+        let (mut sent, mut kept) = (SentBlocks::default(), KeptBlocks::default());
+        let (mut sent_grids, mut kept_grids) = (SentGrids::default(), KeptGrids::default());
+        let mut sizes = Vec::new();
+        for _ in 0..3 {
+            let mut relief = (*l.relief).clone();
+            relief.strip_sent(&mut sent, &mut sent_grids);
+            let wire = postcard::to_stdvec(&relief).unwrap();
+            sizes.push(wire.len());
+            let mut relief: Relief = postcard::from_bytes(&wire).unwrap();
+            relief.fill_kept(&mut kept, &mut kept_grids);
+            assert_eq!(read(relief), want);
+        }
+        // Tiles with the same heights share a grid in the first already.
+        assert!(sizes[0] <= whole.len(), "{sizes:?}");
+        assert!(
+            sizes[1] * 20 < sizes[0] && sizes[2] == sizes[1],
+            "{sizes:?}"
+        );
+    }
+
+    /// A grid whose heights changed crosses again.
+    #[test]
+    fn a_tile_with_new_heights_crosses_again() {
+        let key = TileKey::new(14, 3, 5);
+        let (mut sent, mut kept) = (SentBlocks::default(), KeptBlocks::default());
+        let (mut sent_grids, mut kept_grids) = (SentGrids::default(), KeptGrids::default());
+        for high in [10.0, 10.0, 20.0] {
+            let mut relief = flat();
+            relief.add(&key, &Arc::new(Grid::from_fn(|_| high)));
+            relief.strip_sent(&mut sent, &mut sent_grids);
+            let wire = postcard::to_stdvec(&relief).unwrap();
+            let mut relief: Relief = postcard::from_bytes(&wire).unwrap();
+            relief.fill_kept(&mut kept, &mut kept_grids);
+            assert_eq!(relief.grid(3, 5).map(|g| g.at([0.5, 0.5])), Some(high));
+        }
     }
 
     #[test]
