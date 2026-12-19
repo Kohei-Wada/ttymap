@@ -60,9 +60,15 @@ local function bird(up)
     local segments, faces = {}, {}
     local z = up and 3 or -2
     wire.seg(segments, { 0, 2, 0 }, { 0, -2, 0 })
-    wire.face(faces, { { 0, 1.5, 0 }, { 4, 0, z }, { 7, -1, z * 1.6 }, { 0, -1, 0 } })
-    wire.face(faces, { { 0, 1.5, 0 }, { -4, 0, z }, { -7, -1, z * 1.6 }, { 0, -1, 0 } })
-    wire.face(faces, { { 0, -1.5, 0 }, { 1.2, -3.5, 0 }, { -1.2, -3.5, 0 } })
+    -- Outlined, since a model's size on screen is that of its segments.
+    for _, part in ipairs({
+        { { 0, 1.5, 0 }, { 4, 0, z }, { 7, -1, z * 1.6 }, { 0, -1, 0 } },
+        { { 0, 1.5, 0 }, { -4, 0, z }, { -7, -1, z * 1.6 }, { 0, -1, 0 } },
+        { { 0, -1.5, 0 }, { 1.2, -3.5, 0 }, { -1.2, -3.5, 0 } },
+    }) do
+        wire.ring(segments, part)
+        wire.face(faces, part)
+    end
     return { segments = segments, faces = faces, color = "#e8e8e8" }
 end
 
