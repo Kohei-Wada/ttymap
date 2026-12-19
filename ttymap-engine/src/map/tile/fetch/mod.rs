@@ -56,6 +56,13 @@ pub trait TileFetchLane: Send + Sync {
     /// in-flight / already-queued work.
     fn enqueue(&self, key: &TileKey, priority: TilePriority);
 
+    /// Enqueue a tile nobody waits for (prefetch). It is fetched like
+    /// any other, but does not keep the lane from being idle until
+    /// [`Self::enqueue`] asks for it too.
+    fn enqueue_background(&self, key: &TileKey, priority: TilePriority) {
+        self.enqueue(key, priority);
+    }
+
     /// Recompute queue priorities (typically after a viewport change).
     /// Backends without a meaningful priority order can no-op.
     fn update_view(&self, priority_fn: &dyn PriorityFn<TileKey, TilePriority>);
@@ -64,9 +71,10 @@ pub trait TileFetchLane: Send + Sync {
     /// `TileFetcher`.
     fn attribution(&self) -> &str;
 
-    /// Whether the lane has finished all outstanding fetches: queue
-    /// empty, nothing in-flight, and every fetched tile received by the
-    /// cache (see [`Undelivered`]). Used by headless callers
+    /// Whether the lane has finished every fetch someone waits for:
+    /// none queued, in-flight or waiting for a retry but those of
+    /// [`Self::enqueue_background`], and every fetched tile received
+    /// by the cache (see [`Undelivered`]). Used by headless callers
     /// (`ttymap snap`) to decide when a frame is safe to commit.
     fn is_idle(&self) -> bool;
 
