@@ -230,7 +230,33 @@ fn area2(ring: &[TilePoint]) -> i64 {
     a
 }
 
+fn shape_bytes<T>(shapes: &Vec<Shape<T>>) -> usize {
+    let rings = shapes.iter().flat_map(|s| &s.rings);
+    shapes.capacity() * size_of::<Shape<T>>()
+        + shapes.iter().map(|s| s.rings.capacity()).sum::<usize>() * size_of::<Vec<[f32; 2]>>()
+        + rings.map(Vec::capacity).sum::<usize>() * size_of::<[f32; 2]>()
+}
+
 impl Scene {
+    /// Bytes the scene holds.
+    pub(super) fn bytes(&self) -> usize {
+        let rings = self.buildings.iter().flat_map(|b| &b.rings);
+        let ring_lists = self.buildings.iter().map(|b| b.rings.capacity());
+        let labels = self
+            .labels
+            .iter()
+            .map(|l| l.text.capacity() + l.kind.capacity());
+        size_of::<Self>()
+            + shape_bytes(&self.ground)
+            + shape_bytes(&self.ways)
+            + self.buildings.capacity() * size_of::<Building>()
+            + ring_lists.sum::<usize>() * size_of::<Vec<Vertex>>()
+            + rings.map(Vec::capacity).sum::<usize>() * size_of::<Vertex>()
+            + self.labels.capacity() * size_of::<Label>()
+            + labels.sum::<usize>()
+            + self.blocks.bytes()
+    }
+
     pub(super) fn new(tile: &DecodedTile, renderer: &Renderer) -> Self {
         let mut s = Scene {
             ground: Vec::new(),

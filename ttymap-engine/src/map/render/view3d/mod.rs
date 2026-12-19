@@ -62,7 +62,9 @@ use crate::map::tile::decode::DecodedTile;
 use crate::map::{View3d, Viewport};
 use crate::theme::ColorPalette;
 
-const KEPT_SCENES: usize = 64;
+/// Most bytes of scenes kept past those of the frame last drawn, which
+/// are kept whatever they come to.
+const KEPT_SCENE_BYTES: usize = 64 << 20;
 /// Most bytes of terrain grids kept, about 1500 grids: a full turn sees
 /// up to about 560 (Kawasaki at zoom 16), which then are each built once.
 const KEPT_GRID_BYTES: usize = 8 << 20;
@@ -382,7 +384,9 @@ fn share<T: Send>(pool: &Pool, items: &mut [T], f: impl Fn(&mut T) + Sync) {
 }
 
 pub struct View3dRenderer {
-    scenes: LruCache<TileKey, Arc<Scene>>,
+    /// Each scene with its bytes.
+    scenes: LruCache<TileKey, (Arc<Scene>, usize)>,
+    scene_bytes: usize,
     painters: Vec<Painter>,
     strips: Vec<Strip>,
     threads: usize,
@@ -390,8 +394,9 @@ pub struct View3dRenderer {
     pool: Option<Pool>,
     grids: LruCache<TileKey, Arc<Grid>>,
     grid_bytes: usize,
-    covers: LruCache<TileKey, Arc<Cover>>,
-    footings: LruCache<TileKey, Arc<Footing>>,
+    /// The land cover and the footing of kept scenes, dropped with them.
+    covers: HashMap<TileKey, Arc<Cover>>,
+    footings: HashMap<TileKey, Arc<Footing>>,
     /// Water and roads of the far ground, by the low-zoom tile they
     /// come from.
     far_covers: LruCache<TileKey, Arc<FarCover>>,
@@ -420,17 +425,17 @@ impl View3dRenderer {
 
     /// A renderer drawing each frame on up to `threads` threads.
     fn with_threads(threads: usize) -> Self {
-        let kept = NonZeroUsize::new(KEPT_SCENES).expect("nonzero");
         View3dRenderer {
-            scenes: LruCache::new(kept),
+            scenes: LruCache::unbounded(),
+            scene_bytes: 0,
             painters: Vec::new(),
             strips: Vec::new(),
             threads: threads.max(1),
             pool: None,
             grids: LruCache::unbounded(),
             grid_bytes: 0,
-            covers: LruCache::new(kept),
-            footings: LruCache::new(kept),
+            covers: HashMap::new(),
+            footings: HashMap::new(),
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             pivot: 0.0,
             sky: SkyLook::OFF,
@@ -445,6 +450,7 @@ impl View3dRenderer {
     /// hidden layers.
     pub fn forget(&mut self) {
         self.scenes.clear();
+        self.scene_bytes = 0;
         self.covers.clear();
         self.footings.clear();
         self.far_covers.clear();
@@ -878,7 +884,7 @@ impl View3dRenderer {
                     Some(c) => c.clone(),
                     None => {
                         let c = Arc::new(Cover::new(s));
-                        self.covers.put(key.clone(), c.clone());
+                        self.covers.insert(key.clone(), c.clone());
                         c
                     }
                 });
@@ -893,7 +899,7 @@ impl View3dRenderer {
                     Some(f) if f.reads(&scene, g) => f.clone(),
                     _ => {
                         let f = Arc::new(Footing::new(scene.clone(), g.clone()));
-                        self.footings.put(key.clone(), f.clone());
+                        self.footings.insert(key.clone(), f.clone());
                         f
                     }
                 });
@@ -935,6 +941,7 @@ impl View3dRenderer {
             }
             log::debug!("mid band: {} tiles drawn", mid.len());
         }
+        self.trim_scenes(scenes.len() + mid.len());
         let bands = Bands {
             scenes,
             grids,
@@ -955,14 +962,40 @@ impl View3dRenderer {
         renderer: &Renderer,
         tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
     ) -> Option<Arc<Scene>> {
-        if let Some(s) = self.scenes.get(key) {
+        if let Some((s, _)) = self.scenes.get(key) {
             return Some(s.clone());
         }
         let mut built = None;
         tile(key, &mut |t| built = Some(Scene::new(t, renderer)));
         let s = Arc::new(built?);
-        self.scenes.put(key.clone(), s.clone());
+        let bytes = s.bytes();
+        self.scene_bytes += bytes;
+        self.scenes.put(key.clone(), (s.clone(), bytes));
         Some(s)
+    }
+
+    /// Drop the scenes used longest ago while they come to more than
+    /// `KEPT_SCENE_BYTES`, but none of the `drawn` used last: a frame's
+    /// own scenes are not built again for the next.
+    fn trim_scenes(&mut self, drawn: usize) {
+        while self.scene_bytes > KEPT_SCENE_BYTES && self.scenes.len() > drawn {
+            let Some((key, (_, bytes))) = self.scenes.pop_lru() else {
+                break;
+            };
+            self.scene_bytes -= bytes;
+            self.covers.remove(&key);
+            self.footings.remove(&key);
+        }
+        log::debug!(
+            "kept scenes: {}, {} bytes; frame {drawn}, {} bytes",
+            self.scenes.len(),
+            self.scene_bytes,
+            self.scenes
+                .iter()
+                .take(drawn)
+                .map(|(_, (_, b))| b)
+                .sum::<usize>(),
+        );
     }
 
     /// The water and roads of the far ground from the low-zoom tile
@@ -1163,6 +1196,69 @@ mod tests {
             r.grid_bytes,
             r.grids.iter().map(|(_, g)| g.bytes()).sum::<usize>()
         );
+    }
+
+    /// Ask `r` for the scenes of tiles `keys`, each Shinjuku's, as one
+    /// frame does, and return how many it built.
+    fn ask_scenes(r: &mut View3dRenderer, keys: std::ops::Range<i32>) -> usize {
+        use crate::map::styler::{Schema, Styler};
+        const SHINJUKU: &[u8] =
+            include_bytes!("../../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
+        let decoded = crate::map::tile::decode::decode(SHINJUKU);
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            Schema::OpenMapTiles,
+        ));
+        let renderer = Renderer::new(styler, "en".to_string(), 200, 120);
+        let mut built = 0;
+        let mut tile = |_: &TileKey, f: &mut dyn FnMut(&DecodedTile)| {
+            built += 1;
+            f(&decoded)
+        };
+        let drawn = keys.len();
+        for x in keys {
+            let key = TileKey::new(14, x, 0);
+            let scene = r.scene(&key, &renderer, &mut tile).expect("a scene");
+            r.covers.insert(key, Arc::new(Cover::new(&scene)));
+        }
+        r.trim_scenes(drawn);
+        built
+    }
+
+    /// Scenes of Shinjuku that come to more than the bytes kept.
+    fn too_many(r: &mut View3dRenderer) -> i32 {
+        ask_scenes(r, 0..1);
+        (KEPT_SCENE_BYTES / r.scene_bytes) as i32 + 2
+    }
+
+    #[test]
+    fn kept_scenes_stay_within_their_bytes() {
+        let mut r = View3dRenderer::new();
+        let n = too_many(&mut r);
+        for x in 1..n {
+            ask_scenes(&mut r, x..x + 1);
+            assert!(r.scene_bytes <= KEPT_SCENE_BYTES, "{}", r.scene_bytes);
+        }
+        assert!(r.scenes.len() > 1);
+        assert_eq!(
+            r.scene_bytes,
+            r.scenes.iter().map(|(_, (s, _))| s.bytes()).sum::<usize>()
+        );
+        assert_eq!(r.covers.len(), r.scenes.len());
+        assert!(r.covers.keys().all(|k| r.scenes.contains(k)));
+        assert_eq!(ask_scenes(&mut r, n - 1..n), 0, "the last is kept");
+        assert_eq!(ask_scenes(&mut r, 0..1), 1, "the first is not");
+    }
+
+    #[test]
+    fn a_frames_scenes_are_kept_past_the_bytes() {
+        let mut r = View3dRenderer::new();
+        let n = too_many(&mut r);
+        assert_eq!(ask_scenes(&mut r, 0..n), n as usize - 1);
+        assert!(r.scene_bytes > KEPT_SCENE_BYTES);
+        assert_eq!(ask_scenes(&mut r, 0..n), 0);
+        ask_scenes(&mut r, n..n + 1);
+        assert!(r.scene_bytes <= KEPT_SCENE_BYTES);
     }
 
     #[test]
