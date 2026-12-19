@@ -909,6 +909,7 @@ mod tests {
                 heading: 0.0,
                 pitch: 20.0,
                 alt: None,
+                ..View3d::default()
             }),
             None,
         ] {
@@ -1017,6 +1018,7 @@ mod tests {
             heading: 40.0,
             pitch: 20.0,
             alt: None,
+            ..View3d::default()
         };
         frame.view3d = Some(view);
         let api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
@@ -1158,6 +1160,7 @@ mod tests {
                 heading,
                 pitch,
                 alt: None,
+                ..View3d::default()
             });
             let mut sink = Overlays::default();
             let api = MapApi::new(&mut buf.grid, area, &frame, &theme, Some((3, 2)), &mut sink);
@@ -1204,6 +1207,7 @@ mod tests {
             heading: 0.0,
             pitch: 35.0,
             alt: None,
+            ..View3d::default()
         });
         let mut sink = Overlays::default();
         let center = LonLat { lon: 0.0, lat: 0.0 };

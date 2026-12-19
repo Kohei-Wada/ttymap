@@ -5,7 +5,7 @@ use super::fog::{self, Bend};
 use super::scene::Bounds;
 use crate::geo::{self, LonLat};
 use crate::map::View3d;
-use crate::map::camera::{FOV_DEG, LOW_DIST, MAX_EYE_PITCH, MIN_EYE_PITCH, MIN_PITCH, stand_back};
+use crate::map::camera::{FOV_DEG, LOW_DIST, MAX_EYE_PITCH, MIN_PITCH, UP_PITCH, stand_back};
 use crate::map::tile::TileKey;
 
 /// Depths in units of the camera's distance to the map center.
@@ -151,6 +151,32 @@ pub(super) struct Camera {
     pub(super) zp: f32,
     /// The camera stands where it was put instead of circling a point.
     pub(super) eye: bool,
+    /// The camera's roll: both 0 and 1 unless it is banked.
+    sin_r: f32,
+    cos_r: f32,
+}
+
+/// The distance in dots from the eye to a screen `width` dots across
+/// that spans `fov` degrees.
+fn focal(width: usize, fov: f64) -> f64 {
+    width as f64 / 2.0 / (fov.to_radians() / 2.0).tan()
+}
+
+/// A banked camera's screen, to find the row a dot would be on had the
+/// camera not banked: the horizon is level there.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Rolled {
+    sin: f32,
+    cos: f32,
+    mx: f32,
+    my: f32,
+}
+
+impl Rolled {
+    /// The row, to a fraction of a dot, of the point `x`, `y` in dots.
+    pub(super) fn row(&self, x: f32, y: f32) -> f32 {
+        self.my + (x - self.mx) * self.sin - (self.my - y) * self.cos
+    }
 }
 
 impl Camera {
@@ -163,14 +189,16 @@ impl Camera {
         z: u32,
     ) -> Self {
         let tile_m = tile_meters(lat, z);
-        let f = width as f64 / 2.0 / (FOV_DEG.to_radians() / 2.0).tan();
+        let f = focal(width, view.fov);
         let heading = view.heading.to_radians();
         let pitch = view.pitch.to_radians();
+        let (sin_r, cos_r) = view.roll.to_radians().sin_cos();
         let back = stand_back(view.pitch);
         let t = (back - 1.0) / (LOW_DIST - 1.0);
         let row = 0.5 + (LOW_ROW - 0.5) * t;
-        // So that straight down matches the flat map's scale.
-        let dist = back * f * tile_m / geo::tile_size_at(zoom, z);
+        // So that straight down matches the flat map's scale; a wider or
+        // narrower view is seen from as far.
+        let dist = back * focal(width, FOV_DEG) * tile_m / geo::tile_size_at(zoom, z);
         // As far in meters as before the camera stood back: ground costs time.
         let haze = f64::from(NEAR_END) / back;
         Camera {
@@ -190,6 +218,8 @@ impl Camera {
             rise: 0.0,
             zp: 0.0,
             eye: false,
+            sin_r: sin_r as f32,
+            cos_r: cos_r as f32,
         }
     }
 
@@ -199,9 +229,10 @@ impl Camera {
     /// [`Camera::ahead`], and draws as far as a camera circling the
     /// ground from that far away.
     pub(super) fn eye(view: View3d, width: usize, height: usize, high: f32) -> Self {
-        let f = width as f64 / 2.0 / (FOV_DEG.to_radians() / 2.0).tan();
+        let f = focal(width, view.fov);
         let heading = view.heading.to_radians();
-        let pitch = view.pitch.clamp(MIN_EYE_PITCH, MAX_EYE_PITCH);
+        let (sin_r, cos_r) = view.roll.to_radians().sin_cos();
+        let pitch = view.pitch.clamp(UP_PITCH, MAX_EYE_PITCH);
         let high = high.max(EYE_CLEAR);
         let dist = eye_dist(high, pitch);
         let (sin_p, cos_p) = pitch.to_radians().sin_cos();
@@ -223,6 +254,8 @@ impl Camera {
             rise: 0.0,
             zp: high - dist * sin_p as f32,
             eye: true,
+            sin_r: sin_r as f32,
+            cos_r: cos_r as f32,
         }
     }
 
@@ -233,14 +266,72 @@ impl Camera {
     }
 
     /// Screen row where flat ground ends, `near_end` camera distances
-    /// of depth away.
+    /// of depth away, for a camera that is not banked.
     pub(super) fn ground_end(&self) -> f32 {
         if self.cos_p < 1e-4 {
-            return 0.0;
+            return if self.sin_p < 0.0 { f32::INFINITY } else { 0.0 };
         }
         let d = self.dist * self.near_end;
         let y = (d - self.dist - self.zp * self.sin_p) / self.cos_p;
-        self.screen(0.0, y, 0.0, d).1
+        self.cy - self.offset(0.0, y, 0.0, d).1
+    }
+
+    /// The camera's screen, if it is banked.
+    pub(super) fn rolled(&self) -> Option<Rolled> {
+        (self.sin_r != 0.0).then_some(Rolled {
+            sin: self.sin_r,
+            cos: self.cos_r,
+            mx: self.w / 2.0,
+            my: self.cy,
+        })
+    }
+
+    /// The rows the screen spans had the camera not banked, in dots.
+    pub(super) fn rows(&self) -> (f32, f32) {
+        if self.sin_r == 0.0 {
+            return (0.0, self.h);
+        }
+        let r = (self.w / 2.0).hypot(self.cy.max(self.h - self.cy));
+        (self.cy - r, self.cy + r)
+    }
+
+    /// How far the view opens to each side, up and down from the point
+    /// the camera faces, per unit of depth; for a banked camera, as far
+    /// every way as its farthest corner.
+    pub(super) fn spread(&self) -> [f32; 3] {
+        if self.sin_r == 0.0 {
+            return [
+                self.w / 2.0 / self.f,
+                self.cy / self.f,
+                (self.h - self.cy) / self.f,
+            ];
+        }
+        let (y0, _) = self.rows();
+        [(self.cy - y0) / self.f; 3]
+    }
+
+    /// An inverse depth across the screen of a camera that is not banked,
+    /// `[a, b, c]` for `a * x + b * y + c`, across this camera's.
+    pub(super) fn roll_plane(&self, [a, b, c]: [f32; 3]) -> [f32; 3] {
+        if self.sin_r == 0.0 {
+            return [a, b, c];
+        }
+        let (mx, my) = (self.w / 2.0, self.cy);
+        let (ra, rb) = (
+            a * self.cos_r + b * self.sin_r,
+            b * self.cos_r - a * self.sin_r,
+        );
+        [ra, rb, a * mx + b * my + c - ra * mx - rb * my]
+    }
+
+    /// Where a screen point in dots lies right of and above the point
+    /// the camera faces, had the camera not banked.
+    pub(super) fn unroll(&self, x: f32, y: f32) -> (f32, f32) {
+        let (du, dv) = (x - self.w / 2.0, self.cy - y);
+        (
+            du * self.cos_r + dv * self.sin_r,
+            dv * self.cos_r - du * self.sin_r,
+        )
     }
 
     /// Height of the eye over the level the ground is measured from.
@@ -291,7 +382,9 @@ impl Camera {
         if self.rise == 0.0 {
             return self.dist;
         }
-        self.dist + self.rise / self.sin_p
+        // A level camera would stand without end far.
+        let least = MIN_PITCH.to_radians().sin() as f32;
+        self.dist + self.rise / self.sin_p.max(least)
     }
 
     /// `d` distances of the camera circling the ground, in this one's.
@@ -402,11 +495,11 @@ impl Camera {
     pub(super) fn level(&self, z: f32) -> Option<[f32; 3]> {
         let above = self.eye_z() - z;
         (above > 0.0).then(|| {
-            [
+            self.roll_plane([
                 0.0,
                 self.cos_p / (self.f * above),
                 (self.sin_p - self.cy * self.cos_p / self.f) / above,
-            ]
+            ])
         })
     }
 
@@ -415,12 +508,22 @@ impl Camera {
         y * self.cos_p - z * self.sin_p + self.dist
     }
 
-    pub(super) fn screen(&self, x: f32, y: f32, z: f32, depth: f32) -> (f32, f32) {
+    /// Dots right of and above the point the camera faces, before any
+    /// roll.
+    fn offset(&self, x: f32, y: f32, z: f32, depth: f32) -> (f32, f32) {
         let z = z - self.zp;
         let k = self.f / depth;
+        (x * k, (y * self.sin_p + z * self.cos_p) * k)
+    }
+
+    pub(super) fn screen(&self, x: f32, y: f32, z: f32, depth: f32) -> (f32, f32) {
+        let (u, v) = self.offset(x, y, z, depth);
+        if self.sin_r == 0.0 {
+            return (self.w / 2.0 + u, self.cy - v);
+        }
         (
-            self.w / 2.0 + x * k,
-            self.cy - (y * self.sin_p + z * self.cos_p) * k,
+            self.w / 2.0 + u * self.cos_r - v * self.sin_r,
+            self.cy - (u * self.sin_r + v * self.cos_r),
         )
     }
 
@@ -441,7 +544,7 @@ impl Camera {
 
     /// Whether anything standing on a ground circle may be on screen.
     pub(super) fn sees(&self, [x, y]: [f32; 2], r: f32, height: f32, far: f32) -> bool {
-        if self.eye {
+        if self.eye || self.sin_r != 0.0 {
             let square = [[-r, -r], [r, -r], [r, r], [-r, r]].map(|[a, b]| [x + a, y + b]);
             return !box_outside(self, &square, self.zlo, height + self.zhi, self.dist * far);
         }
@@ -625,7 +728,7 @@ fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32) -> bool {
 /// Whether anything from `lo` to `hi` metres over a ground quad nearer
 /// than `far` metres of depth may be in view.
 fn quad_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32, lo: f32, hi: f32) -> bool {
-    if cam.eye {
+    if cam.eye || cam.sin_r != 0.0 {
         return !box_outside(cam, corners, lo, hi, far);
     }
     let side = cam.w / 2.0 / cam.f;
@@ -651,9 +754,7 @@ fn quad_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32, lo: f32, hi: f32) 
 /// outside one side of the view, before its near plane or past `far`
 /// metres of depth.
 fn box_outside(cam: &Camera, corners: &[[f32; 2]; 4], lo: f32, hi: f32, far: f32) -> bool {
-    let side = cam.w / 2.0 / cam.f;
-    let up = cam.cy / cam.f;
-    let down = (cam.h - cam.cy) / cam.f;
+    let [side, up, down] = cam.spread();
     let near = cam.near();
     let mut out = [true; 6];
     for c in corners {
@@ -848,6 +949,7 @@ mod tests {
                     heading,
                     pitch,
                     alt: None,
+                    ..View3d::default()
                 },
                 W,
                 H,
@@ -898,6 +1000,7 @@ mod tests {
                         heading,
                         pitch,
                         alt: None,
+                        ..View3d::default()
                     });
                     let expected = crate::map::camera::meters_per_cell(lat, zoom, view);
                     let d = 10.0;
@@ -972,6 +1075,7 @@ mod tests {
             heading: 0.0,
             pitch: 35.0,
             alt: None,
+            ..View3d::default()
         };
         let cam = Camera::new(vp.center.lat, vp.zoom, view, w, h, tile_zoom(zoom, w));
         let [x, y] = cam.turn(0.0, 1000.0);
@@ -1279,6 +1383,7 @@ mod tests {
                             heading,
                             pitch,
                             alt: None,
+                            ..View3d::default()
                         },
                         W,
                         H,
@@ -1309,6 +1414,7 @@ mod tests {
                 heading: 0.0,
                 pitch: 35.0,
                 alt: None,
+                ..View3d::default()
             };
             let cam = Camera::new(vp.center.lat, vp.zoom, view, W, H, z);
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
@@ -1380,6 +1486,7 @@ mod tests {
             heading: 20.0,
             pitch: 12.0,
             alt: None,
+            ..View3d::default()
         };
         let cam = Camera::new(vp.center.lat, vp.zoom, view, w, h, z);
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
@@ -1534,6 +1641,7 @@ mod tests {
                         heading,
                         pitch,
                         alt: None,
+                        ..View3d::default()
                     },
                     w,
                     h,
@@ -1677,5 +1785,123 @@ mod tests {
         assert_eq!(tile_zoom(13.5, 1000), 13);
         assert_eq!(tile_zoom(18.0, 400), 14);
         assert_eq!(tile_zoom(12.9, 100), 12);
+    }
+
+    fn lensed(pitch: f64, fov: f64, roll: f64) -> Camera {
+        let view = View3d {
+            heading: 20.0,
+            pitch,
+            fov,
+            roll,
+            ..View3d::default()
+        };
+        Camera::new(35.0, 15.0, view, W, H, 14)
+    }
+
+    fn at(cam: &Camera, p: [f32; 3]) -> (f32, f32) {
+        cam.screen(p[0], p[1], p[2], cam.depth(p[1], p[2]))
+    }
+
+    #[test]
+    fn a_banked_camera_turns_the_screen_about_the_point_it_faces() {
+        let (level, banked) = (lensed(40.0, FOV_DEG, 0.0), lensed(40.0, FOV_DEG, 30.0));
+        assert!(level.rolled().is_none());
+        let rolled = banked.rolled().expect("banked");
+        assert_eq!(at(&banked, [0.0; 3]), at(&level, [0.0; 3]));
+        // Banked right side down, what lies to the right comes up.
+        let right = [100.0, 0.0, 0.0];
+        assert!(at(&banked, right).1 < at(&level, right).1);
+        assert!(at(&banked, right).0 < at(&level, right).0);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let plane = banked.level(0.0).expect("above the ground");
+        for p in [
+            right,
+            [-250.0, 400.0, 0.0],
+            [30.0, -200.0, 0.0],
+            [80.0, 900.0, 60.0],
+        ] {
+            let ((x, y), (lx, ly)) = (at(&banked, p), at(&level, p));
+            let (u, v) = banked.unroll(x, y);
+            assert!(
+                near(W as f32 / 2.0 + u, lx) && near(banked.cy - v, ly),
+                "{p:?}"
+            );
+            assert!(near(rolled.row(x, y), ly), "{p:?}");
+            if p[2] == 0.0 {
+                let inverse = 1.0 / banked.depth(p[1], 0.0);
+                let got = plane[0] * x + plane[1] * y + plane[2];
+                assert!((got / inverse - 1.0).abs() < 1e-4, "{p:?}: {got} {inverse}");
+            }
+        }
+        // Whatever shows on the banked screen is within its spread.
+        let [side, up, down] = banked.spread();
+        assert!(side == up && up == down);
+        let far = [banked.w / 2.0, banked.cy.max(banked.h - banked.cy)];
+        assert!(near(far[0].hypot(far[1]) / banked.f, side));
+        assert_eq!(banked.roll_plane([0.0, 0.0, 2.0]), [0.0, 0.0, 2.0]);
+    }
+
+    #[test]
+    fn a_wider_view_is_seen_from_as_far_and_opens_wider() {
+        let (normal, wide, tele) = (
+            lensed(40.0, FOV_DEG, 0.0),
+            lensed(40.0, 90.0, 0.0),
+            lensed(40.0, 15.0, 0.0),
+        );
+        assert_eq!((wide.dist, tele.dist), (normal.dist, normal.dist));
+        assert!((wide.f - W as f32 / 2.0).abs() < 1e-3, "{}", wide.f);
+        assert!(tele.f > normal.f && normal.f > wide.f);
+        // The ground at the pivot spans what `meters_per_cell` says.
+        for cam in [&normal, &wide, &tele] {
+            let fov = 2.0 * f64::from(cam.w / 2.0 / cam.f).atan().to_degrees();
+            let view = View3d {
+                pitch: 40.0,
+                fov,
+                ..View3d::default()
+            };
+            let want = crate::map::camera::meters_per_cell(35.0, 15.0, Some(view));
+            let got = f64::from(2.0 * cam.dist / cam.f);
+            assert!((got / want - 1.0).abs() < 1e-4, "{fov}: {got} {want}");
+        }
+    }
+
+    #[test]
+    fn an_eye_looks_straight_up() {
+        for pitch in [-90.0, -200.0] {
+            let view = View3d {
+                pitch,
+                alt: Some(crate::map::Alt {
+                    m: 2.0,
+                    sea: false,
+                    eye: true,
+                }),
+                ..View3d::default()
+            };
+            let cam = Camera::eye(view, W, H, 2.0);
+            assert_eq!(cam.sin_p, -1.0);
+            assert_eq!(cam.ground_end(), f32::INFINITY, "no ground on screen");
+            let (x, y, depth) = cam.project(0.0, 0.0, 102.0, f32::MAX).expect("overhead");
+            assert!((x - 100.0).abs() < 1e-3 && (y - 60.0).abs() < 1e-3);
+            assert!((depth - 100.0).abs() < 1e-3, "{depth}");
+            assert_eq!(cam.project(0.0, 50.0, 0.0, f32::MAX), None);
+        }
+    }
+
+    #[test]
+    fn a_level_camera_keeps_over_flat_ground() {
+        let mut cam = lensed(0.0, FOV_DEG, 0.0);
+        let dist = cam.dist;
+        assert_eq!(cam.sin_p, 0.0);
+        let lift = cam.climb(|_| Some(0.0));
+        assert!((lift / (CLEARANCE * dist) - 1.0).abs() < 1e-4, "{lift}");
+        assert!((cam.eye_z() / lift - 1.0).abs() < 1e-4);
+        // As low as the keys tilt it, the camera is where it was.
+        for pitch in [MIN_PITCH, 35.0, 60.0, 90.0] {
+            assert_eq!(lensed(pitch, FOV_DEG, 0.0).climb(|_| Some(0.0)), 0.0);
+        }
+        // Over a raised pivot it still draws only so far.
+        let mut raised = lensed(0.0, FOV_DEG, 0.0);
+        raised.stand_over(200.0);
+        assert!(raised.ground_dist().is_finite() && raised.near_end.is_finite());
     }
 }

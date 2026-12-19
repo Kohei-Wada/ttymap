@@ -54,7 +54,7 @@ use ttymap_engine::map::camera::engine_pitch;
 use ttymap_engine::map::render::objects::{Model, Object, ObjectOp, Pose};
 use ttymap_engine::map::render::overlay::UserMark;
 use ttymap_engine::map::render::places::Recent;
-use ttymap_engine::map::{Alt, CameraChange, Ended, FlyTo, FollowMouse, MapAction, View3d};
+use ttymap_engine::map::{Alt, CameraChange, Ended, FlyTo, FollowMouse, LookAt, MapAction, View3d};
 use ttymap_engine::theme::{Color, Indexed};
 use ttymap_shared::UserCommand;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
@@ -118,9 +118,12 @@ fn charge_object(plugins: &PluginStats, lua: &Lua, op: &ObjectOp) {
     );
 }
 
-/// The Lua camera table: `{lon, lat, zoom, heading, pitch, mode}`.
-/// Heading is the one drawn, flat or 3D, in `0..360`; pitch that of the
-/// 3D view drawn, 0 on the flat map; `mode_3d` picks `"3d"` over `"2d"`.
+/// The Lua camera table: `{lon, lat, zoom, heading, pitch, mode, alt,
+/// sea, eye, fov, roll}`. Heading is the one drawn, flat or 3D, in
+/// `0..360`; pitch that of the 3D view drawn, 0 on the flat map, where
+/// the rest are as the keys leave them; `mode_3d` picks `"3d"` over
+/// `"2d"`. `alt` is `false` for a camera circling the ground, as
+/// `set_camera` takes it.
 pub(crate) fn camera_table(
     lua: &Lua,
     center: LonLat,
@@ -136,6 +139,15 @@ pub(crate) fn camera_table(
     t.set("heading", heading.rem_euclid(360.0))?;
     t.set("pitch", view3d.map_or(0.0, |v| v.user_pitch()))?;
     t.set("mode", if mode_3d { "3d" } else { "2d" })?;
+    let view = view3d.unwrap_or_default();
+    match view.alt {
+        Some(alt) => t.set("alt", alt.m)?,
+        None => t.set("alt", false)?,
+    }
+    t.set("sea", view.alt.is_some_and(|a| a.sea))?;
+    t.set("eye", view.alt.is_some_and(|a| a.eye))?;
+    t.set("fov", view.fov)?;
+    t.set("roll", view.banked())?;
     Ok(t)
 }
 
@@ -211,6 +223,17 @@ fn camera_change(
                     }
                 }
             }
+            "fov" => {
+                let fov = number()?;
+                if fov <= 0.0 {
+                    return Err(mlua::Error::runtime(format!(
+                        "{method}: fov must be positive"
+                    )));
+                }
+                change.fov = Some(fov);
+            }
+            "roll" => change.roll = Some(number()?),
+            "look_at" if !takes_turn => change.look_at = Some(Box::new(look_at(&value, method)?)),
             "distance" if !takes_turn => {
                 let m = number()?;
                 if m <= 0.0 {
@@ -235,13 +258,18 @@ fn camera_change(
                 let more = if takes_turn {
                     ", turn"
                 } else {
-                    ", alt, sea, eye, distance"
+                    ", alt, sea, eye, distance, look_at"
                 };
                 return Err(mlua::Error::runtime(format!(
-                    "{method}: unknown field {key:?} (lon, lat, zoom, heading, pitch, mode{more})"
+                    "{method}: unknown field {key:?} (lon, lat, zoom, heading, pitch, mode, fov, roll{more})"
                 )));
             }
         }
+    }
+    if change.look_at.is_some() && (change.heading.is_some() || change.pitch.is_some()) {
+        return Err(mlua::Error::runtime(format!(
+            "{method}: look_at gives the heading and pitch; leave them out"
+        )));
     }
     for (flag, name) in [(sea, "sea"), (eye, "eye")] {
         if !flag {
@@ -422,6 +450,47 @@ impl UserData for Flight {
         });
         // `flight:active()` — false once it arrived, was stopped or cancelled.
         methods.add_method("active", |_, this, ()| Ok(this.0.live.get()));
+    }
+}
+
+/// Read `look_at = { lon =, lat =, alt = }` of a camera table for
+/// `method`; `alt` is 0 when left out.
+fn look_at(value: &mlua::Value, method: &str) -> mlua::Result<LookAt> {
+    let mlua::Value::Table(t) = value else {
+        return Err(mlua::Error::runtime(format!(
+            "{method}: look_at must be a table, got {}",
+            value.type_name()
+        )));
+    };
+    let (mut lon, mut lat, mut alt) = (None, None, 0.0);
+    for pair in t.pairs::<String, mlua::Value>() {
+        let (key, value) = pair?;
+        let n = match value {
+            mlua::Value::Integer(n) => n as f64,
+            mlua::Value::Number(n) if n.is_finite() => n,
+            other => {
+                return Err(mlua::Error::runtime(format!(
+                    "{method}: look_at.{key} must be a finite number, got {}",
+                    other.type_name()
+                )));
+            }
+        };
+        match key.as_str() {
+            "lon" => lon = Some(n),
+            "lat" => lat = Some(args::lat(method, n)?),
+            "alt" => alt = n,
+            _ => {
+                return Err(mlua::Error::runtime(format!(
+                    "{method}: unknown field look_at.{key} (lon, lat, alt)"
+                )));
+            }
+        }
+    }
+    match (lon, lat) {
+        (Some(lon), Some(lat)) => Ok(LookAt { lon, lat, alt }),
+        _ => Err(mlua::Error::runtime(format!(
+            "{method}: look_at needs lon and lat"
+        ))),
     }
 }
 
@@ -1954,6 +2023,7 @@ mod tests {
             heading: 40.0,
             pitch: 16.0,
             alt: None,
+            ..View3d::default()
         });
         frame.relief = Some(std::sync::Arc::new(
             ttymap_engine::map::render::view3d::Relief::new(80, 40, 3.0, 0.0),
@@ -2030,6 +2100,7 @@ mod tests {
             heading: 0.0,
             pitch: 40.0,
             alt: None,
+            ..View3d::default()
         });
         frame.relief = Some(std::sync::Arc::new(
             ttymap_engine::map::render::view3d::Relief::new(80, 40, 3.0, 0.0),
@@ -2062,6 +2133,7 @@ mod tests {
             heading: 0.0,
             pitch: 35.0,
             alt: None,
+            ..View3d::default()
         });
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);

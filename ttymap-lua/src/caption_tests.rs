@@ -135,6 +135,7 @@ fn say_shows_in_3d_too() {
             heading: 0.0,
             pitch: 55.0,
             alt: None,
+            ..View3d::default()
         }),
     );
     assert_eq!(caption(&rows), ["伊勢神宮 内宮"]);

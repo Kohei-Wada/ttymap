@@ -252,6 +252,7 @@ impl Frame<'_> {
             cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4)
         };
         l.sky = (end.max(0.0) as usize).min(cam.h as usize);
+        l.roll = cam.rolled().map(|r| (r, end));
     }
 
     /// Shade the terrain `l` holds and mark its outlines.
@@ -820,6 +821,9 @@ impl View3dRenderer {
             }
             let ground = self.pivot - pivot;
             (cam.zlo, cam.zhi) = (ground - RELIEF_REACH, ground + RELIEF_REACH);
+        } else if !cam.eye {
+            // A camera laid down level keeps over flat ground too.
+            lift = cam.climb(|_| Some(0.0));
         }
 
         let mut scenes = Vec::new();
@@ -1166,6 +1170,7 @@ mod tests {
             heading: 0.0,
             pitch: 12.0,
             alt: None,
+            ..View3d::default()
         };
         Camera::new(
             vp.center.lat,

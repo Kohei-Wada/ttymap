@@ -119,6 +119,7 @@ fn frame_by(
         heading,
         pitch,
         alt: None,
+        ..View3d::default()
     };
     frame_view(
         r, fixture, zoom, view, styler, ground, overlays, objects, others,
@@ -549,6 +550,7 @@ fn small_canvases_draw_without_panicking() {
                         heading,
                         pitch,
                         alt: None,
+                        ..View3d::default()
                     };
                     let frame = view3d.draw(
                         &vp,
@@ -783,6 +785,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
             heading: 0.0,
             pitch: 15.0,
             alt: None,
+            ..View3d::default()
         },
         &renderer,
         &Overlays::default(),
@@ -935,6 +938,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                     heading: 30.0,
                     pitch,
                     alt: None,
+                    ..View3d::default()
                 },
                 &renderer,
                 &Default::default(),
@@ -1316,6 +1320,7 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
         heading: 0.0,
         pitch: 12.0,
         alt: None,
+        ..View3d::default()
     };
     let mut no_grid = |_: &TileKey| None;
     let f = r.draw(
@@ -1364,6 +1369,7 @@ fn bare_rows(zoom: f64, pitch: f64) -> (Camera, impl Fn(&Camera, f32) -> usize) 
         heading: 0.0,
         pitch,
         alt: None,
+        ..View3d::default()
     };
     let cam = Camera::new(
         vp.center.lat,
@@ -1475,6 +1481,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         heading: 0.0,
         pitch,
         alt: None,
+        ..View3d::default()
     };
     let vp = Viewport {
         center: BARE.center,
@@ -1584,6 +1591,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
             sea: true,
             eye: false,
         }),
+        ..View3d::default()
     };
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
@@ -1644,6 +1652,7 @@ fn eye_at(
             sea: false,
             eye: true,
         }),
+        ..View3d::default()
     };
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let at = Fixture {
@@ -1864,6 +1873,7 @@ fn eye_views_draw_without_panicking() {
                             sea: false,
                             eye: true,
                         }),
+                        ..View3d::default()
                     };
                     let grids: Option<super::GridSource<'_>> = match terrain {
                         1 => Some(&mut flat),
@@ -2200,6 +2210,7 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
                 heading: 30.0,
                 pitch,
                 alt,
+                ..View3d::default()
             };
             let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
             let mut r = View3dRenderer::new();
@@ -2264,6 +2275,7 @@ fn the_clocks_sky_is_the_sky_of_the_draws_time() {
         heading: 0.0,
         pitch: 12.0,
         alt: None,
+        ..View3d::default()
     };
     let draw = |when: Sky, time: f64| {
         let mut r = View3dRenderer::new();
@@ -2295,4 +2307,123 @@ fn the_clocks_sky_is_the_sky_of_the_draws_time() {
         draw(Sky::Clock, sunset),
         draw(Sky::Clock, sunset + 6.0 * 3600.0)
     );
+}
+
+#[test]
+fn shinjuku_banked_through_a_wide_lens() {
+    let view = View3d {
+        heading: 120.0,
+        pitch: 30.0,
+        fov: 90.0,
+        roll: -20.0,
+        ..View3d::default()
+    };
+    let f = frame_view(
+        &mut View3dRenderer::new(),
+        &SHINJUKU,
+        15.5,
+        view,
+        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
+        None,
+        &Overlays::default(),
+        &Objects::default(),
+        None,
+    );
+    compare("shinjuku-120-30-fov90-roll-20", &f.to_ansi());
+}
+
+#[test]
+fn an_eye_on_the_street_looking_straight_up() {
+    let f = eye_at(
+        &SHINJUKU,
+        SHINJUKU.center,
+        (0.0, -90.0, 2.0),
+        None,
+        None,
+        &Overlays::default(),
+    );
+    compare("eye-shinjuku-0-up90-2m", &f.to_ansi());
+}
+
+#[test]
+fn a_level_camera_circling_a_point_over_the_towers() {
+    let view = View3d {
+        heading: 30.0,
+        pitch: 0.0,
+        alt: Some(crate::map::Alt {
+            m: 240.0,
+            sea: true,
+            eye: false,
+        }),
+        ..View3d::default()
+    };
+    let flat = |_: f64, _: f64| 40.0_f32;
+    let f = frame_view(
+        &mut View3dRenderer::new(),
+        &SHINJUKU,
+        15.5,
+        view,
+        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
+        Some(&flat),
+        &Overlays::default(),
+        &Objects::default(),
+        None,
+    );
+    compare("shinjuku-30-level-200m", &f.to_ansi());
+}
+
+#[test]
+fn a_banked_camera_tilts_the_horizon() {
+    // Flat ground and terrain alike: the sky lies over a line that
+    // rises to the right when the camera banks right side down.
+    let flat = |_: f64, _: f64| 40.0_f32;
+    let grounds: [Option<&dyn Fn(f64, f64) -> f32>; 2] = [None, Some(&flat)];
+    for ground in grounds {
+        let frame = |roll: f64, when: Sky| {
+            let view = View3d {
+                heading: 0.0,
+                pitch: 12.0,
+                roll,
+                ..View3d::default()
+            };
+            let mut r = View3dRenderer::new();
+            r.sky = SkyLook {
+                when,
+                truecolor: true,
+                blocks: false,
+            };
+            frame_view(
+                &mut r,
+                &SHINJUKU,
+                15.5,
+                view,
+                Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
+                ground,
+                &Overlays::default(),
+                &Objects::default(),
+                None,
+            )
+        };
+        // Cells of sky in the left and the right third: those a sky colors.
+        let sky = |roll: f64| {
+            let (on, off) = (
+                frame(roll, Sky::At(SUNSET - 5 * 3600)),
+                frame(roll, Sky::Off),
+            );
+            let third = |cols: std::ops::Range<usize>| {
+                (0..ROWS)
+                    .flat_map(|r| cols.clone().map(move |c| r * COLS + c))
+                    .filter(|&i| on.cells[i].bg != off.cells[i].bg)
+                    .count()
+            };
+            (third(0..COLS / 3), third(COLS - COLS / 3..COLS))
+        };
+        let (left, right) = sky(0.0);
+        assert!(left > 30 && right > 30, "{left} {right}");
+        let (banked_left, banked_right) = sky(20.0);
+        assert!(
+            banked_left > left + 60 && banked_right + 20 < right,
+            "{banked_left} {banked_right} from {left} {right}"
+        );
+    }
 }

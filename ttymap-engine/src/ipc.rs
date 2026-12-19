@@ -33,7 +33,7 @@ use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -205,8 +205,14 @@ fn refuse_init(frame: &[u8]) -> Option<String> {
 /// a thread end the process only after every event queued before it
 /// has reached the parent.
 enum Outbound {
-    Event(EngineEvent),
+    Event(Box<EngineEvent>),
     Exit(i32),
+}
+
+impl From<EngineEvent> for Outbound {
+    fn from(event: EngineEvent) -> Self {
+        Outbound::Event(Box::new(event))
+    }
 }
 
 /// Worker-role entry point. Reads `EngineCommand`s from stdin and
@@ -254,7 +260,7 @@ fn writer_loop(rx: mpsc::Receiver<Outbound>) {
     let mut writer = io::BufWriter::new(stdout.lock());
     while let Ok(out) = rx.recv() {
         let ev = match out {
-            Outbound::Event(ev) => ev,
+            Outbound::Event(ev) => *ev,
             Outbound::Exit(code) => {
                 let _ = writer.flush();
                 std::process::exit(code);
@@ -291,13 +297,13 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
         Err(_) => return 0, // EOF before any command — clean exit
     };
     if let Some(msg) = refuse_init(&frame) {
-        let _ = event_tx.send(Outbound::Event(EngineEvent::Error(msg)));
+        let _ = event_tx.send(Outbound::from(EngineEvent::Error(msg)));
         return 1;
     }
     let cmd: EngineCommand = match postcard::from_bytes(&frame) {
         Ok(c) => c,
         Err(e) => {
-            let _ = event_tx.send(Outbound::Event(EngineEvent::Error(format!(
+            let _ = event_tx.send(Outbound::from(EngineEvent::Error(format!(
                 "cannot read the first command: {e}"
             ))));
             return 1;
@@ -314,7 +320,7 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
         } => (config, cache_dir, width, height, theme),
         EngineCommand::Shutdown => return 0,
         _ => {
-            let _ = event_tx.send(Outbound::Event(EngineEvent::Error(
+            let _ = event_tx.send(Outbound::from(EngineEvent::Error(
                 "first command must be Init or Shutdown".into(),
             )));
             return 1;
@@ -334,7 +340,7 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
         }
         sent_places.strip(&mut frame.places);
         frame_tx
-            .send(Outbound::Event(EngineEvent::FrameReady(frame, draw)))
+            .send(Outbound::from(EngineEvent::FrameReady(frame, draw)))
             .is_ok()
     };
     // A panicked render thread produces no more frames. Report it and
@@ -342,7 +348,7 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
     // `EngineDied`, whose recovery is `RestartEngine` (#446).
     let panic_tx = event_tx.clone();
     let on_panic = move |msg: String| {
-        let _ = panic_tx.send(Outbound::Event(EngineEvent::Error(format!(
+        let _ = panic_tx.send(Outbound::from(EngineEvent::Error(format!(
             "render thread panicked: {msg}"
         ))));
         let _ = panic_tx.send(Outbound::Exit(101));
@@ -358,7 +364,7 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
     ) {
         Ok(pair) => pair,
         Err(e) => {
-            let _ = event_tx.send(Outbound::Event(EngineEvent::Error(format!(
+            let _ = event_tx.send(Outbound::from(EngineEvent::Error(format!(
                 "engine build failed: {e}"
             ))));
             return 1;
@@ -366,7 +372,7 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
     };
 
     if event_tx
-        .send(Outbound::Event(EngineEvent::Ready {
+        .send(Outbound::from(EngineEvent::Ready {
             attribution: map.attribution.clone(),
         }))
         .is_err()
@@ -611,6 +617,7 @@ mod tests {
                 heading: 30.0,
                 pitch: 35.0,
                 alt: None,
+                ..View3d::default()
             }),
         };
         let cmd = EngineCommand::Draw {
@@ -638,7 +645,8 @@ mod tests {
                     Some(View3d {
                         heading: 30.0,
                         pitch: 35.0,
-                        alt: None
+                        alt: None,
+                        ..View3d::default()
                     })
                 );
                 assert_eq!(overlays.lines.len(), 1);

@@ -16,6 +16,11 @@
 ---@field heading number Degrees clockwise from north the top of the map faces, `0..360`.
 ---@field pitch number Degrees tilted away from straight down; `0` on the flat map.
 ---@field mode "2d"|"3d"
+---@field alt number|false Metres up the 3D camera was put, as `set_camera` takes it; `false` for a camera circling the ground.
+---@field sea boolean `alt` is above the sea.
+---@field eye boolean The camera itself stands at `lon`, `lat` and `alt`.
+---@field fov number Degrees the 3D map area spans across; 45 unless set.
+---@field roll number Degrees the 3D camera banks clockwise, `-180..180`.
 ---@field driver? "user"|"flight"|"follow" Who moves the camera; `ttymap.map.camera()` only.
 
 ---@class ttymap.CameraChange
@@ -29,6 +34,9 @@
 ---@field sea? boolean `alt` is above the sea.
 ---@field eye? boolean Stand the camera itself at `lon`, `lat` and `alt`, looking along `heading` and `pitch`.
 ---@field distance? number Metres from the camera to the point it circles.
+---@field fov? number Degrees the 3D map area spans across, `15..100`.
+---@field roll? number Degrees the 3D camera banks clockwise, its right side down.
+---@field look_at? { lon: number, lat: number, alt?: number } A point to face, in place of `heading` and `pitch`; `alt` counts as the camera's own.
 
 ---@class ttymap.Handle
 local Handle = {}
@@ -154,7 +162,7 @@ function Model:remove() end
 ---@field alt number Metres above sea level.
 ---@field fov number Degrees the map area spans across.
 ---@field row number How far down the map the point the camera circles lies, 0 top to 1 bottom.
----@field min_look_down number The least angle, in degrees, the 3D camera looks down.
+---@field min_look_down number The least angle, in degrees, the keys tilt the 3D camera to look down.
 
 ---@class ttymap.Label
 ---@field text string
