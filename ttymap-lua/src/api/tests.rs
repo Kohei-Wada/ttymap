@@ -198,6 +198,7 @@ fn host_map_camera_reads_the_mirrored_view() {
             heading: -30.0,
             pitch: 35.0,
             alt: None,
+            ..View3d::default()
         });
     }
     // Easing out of 3D: still drawn tilted, but the mode is already 2d.
@@ -327,6 +328,134 @@ fn host_map_set_camera_takes_the_pivot_height_from_the_ground_or_the_sea_and_dis
             ..CameraChange::default()
         }
     );
+}
+
+#[test]
+fn host_map_set_camera_takes_fov_roll_and_look_at() {
+    let (lua, _handles, ops) = install_for_test();
+    lua.load(
+        "ttymap.map.set_camera{ fov = 90, roll = -15, alt = 2, eye = true, \
+         look_at = { lon = 139.7, lat = 35.68, alt = 240 } }",
+    )
+    .exec()
+    .expect("exec");
+    assert_eq!(
+        drain_camera_change(&ops),
+        CameraChange {
+            alt: Some(Some(Alt {
+                m: 2.0,
+                sea: false,
+                eye: true,
+            })),
+            fov: Some(90.0),
+            roll: Some(-15.0),
+            look_at: Some(Box::new(ttymap_engine::map::LookAt {
+                lon: 139.7,
+                lat: 35.68,
+                alt: 240.0,
+            })),
+            ..CameraChange::default()
+        }
+    );
+    // A look_at on the ground, and pitches past what the keys reach.
+    lua.load("ttymap.map.set_camera{ look_at = { lon = 1, lat = 2 } }")
+        .exec()
+        .expect("exec");
+    assert_eq!(
+        drain_camera_change(&ops).look_at.map(|at| at.alt),
+        Some(0.0)
+    );
+    lua.load("ttymap.map.set_camera{ pitch = 180 }")
+        .exec()
+        .expect("exec");
+    assert_eq!(drain_camera_change(&ops).pitch, Some(-90.0));
+    for (bad, says) in [
+        ("{ fov = 0 }", "fov must be positive"),
+        ("{ fov = 'wide' }", "fov must be a number"),
+        ("{ roll = 0/0 }", "roll must be finite"),
+        ("{ look_at = 3 }", "look_at must be a table"),
+        ("{ look_at = { lon = 1 } }", "look_at needs lon and lat"),
+        ("{ look_at = { lon = 1, lat = 95 } }", "lat must be within"),
+        (
+            "{ look_at = { lon = 1, lat = 2, up = 3 } }",
+            "unknown field look_at.up",
+        ),
+        (
+            "{ look_at = { lon = 1, lat = 2, alt = 'x' } }",
+            "look_at.alt must be a finite number",
+        ),
+        (
+            "{ heading = 10, look_at = { lon = 1, lat = 2 } }",
+            "leave them out",
+        ),
+        (
+            "{ pitch = 10, look_at = { lon = 1, lat = 2 } }",
+            "leave them out",
+        ),
+    ] {
+        let err = lua
+            .load(format!("ttymap.map.set_camera{bad}"))
+            .exec()
+            .expect_err(bad)
+            .to_string();
+        assert!(err.contains(says), "{bad}: {err}");
+    }
+    assert!(ops.borrow().is_empty());
+    // A flight glides the field of view and the roll, but aims at no point.
+    lua.load("ttymap.map.fly{ fov = 30, roll = 10 }")
+        .exec()
+        .expect("exec");
+    assert_eq!(ops.borrow().len(), 1);
+    let err = lua
+        .load("ttymap.map.fly{ look_at = { lon = 1, lat = 2 } }")
+        .exec()
+        .expect_err("fly has no look_at")
+        .to_string();
+    assert!(err.contains("unknown field"), "{err}");
+}
+
+#[test]
+fn host_map_camera_reads_back_the_height_the_lens_and_the_roll() {
+    let (lua, handles, ops) = install_for_test();
+    let read = || -> (Option<f64>, bool, bool, f64, f64) {
+        lua.load(
+            "local c = ttymap.map.camera() \
+             assert(c.alt ~= nil) \
+             return c.alt or nil, c.sea, c.eye, c.fov, c.roll",
+        )
+        .eval()
+        .expect("eval")
+    };
+    assert_eq!(read(), (None, false, false, 45.0, 0.0), "the flat map");
+    let view = |alt| View3d {
+        pitch: 35.0,
+        alt,
+        fov: 80.0,
+        roll: 200.0,
+        ..View3d::default()
+    };
+    handles.view.lock().unwrap().viewport.view3d = Some(view(None));
+    assert_eq!(read(), (None, false, false, 80.0, -160.0));
+    handles.view.lock().unwrap().viewport.view3d = Some(view(Some(Alt {
+        m: 300.0,
+        sea: true,
+        eye: true,
+    })));
+    assert_eq!(read(), (Some(300.0), true, true, 80.0, -160.0));
+    // What `camera()` gives, `set_camera` takes back.
+    lua.load("ttymap.map.set_camera(ttymap.map.camera())")
+        .exec()
+        .expect_err("driver is not a field to set");
+    let set_back = "local c = ttymap.map.camera() c.driver = nil ttymap.map.set_camera(c)";
+    lua.load(set_back).exec().expect("a camera read back sets");
+    let change = drain_camera_change(&ops);
+    assert_eq!(
+        (change.alt.flatten().map(|a| a.eye), change.fov, change.roll),
+        (Some(true), Some(80.0), Some(-160.0))
+    );
+    handles.view.lock().unwrap().viewport.view3d = Some(view(None));
+    lua.load(set_back).exec().expect("back on the ground");
+    assert_eq!(drain_camera_change(&ops).alt, Some(None));
 }
 
 #[test]
@@ -1501,6 +1630,7 @@ fn kept_marks_draw_on_the_flat_map_only() {
         heading: 0.0,
         pitch: 40.0,
         alt: None,
+        ..View3d::default()
     }));
     assert!(
         (0..20).all(|x| (0..10).all(|y| buf[(x, y)].symbol() == " ")),

@@ -370,11 +370,11 @@ impl<O: Out> Painter<O> {
                 if faces {
                     let (nx, ny) = normal(p, q);
                     let k = 1.0 / (cam.f * den);
-                    let plane = [
+                    let plane = cam.roll_plane([
                         nx * k,
                         -ny * cam.sin_p * k,
                         (ny * (my * cam.sin_p + cam.f * cam.cos_p) - nx * mx) * k,
-                    ];
+                    ]);
                     let (color, dens) = look.wall(v.light);
                     let quad = &mut self.rings[0];
                     quad.clear();

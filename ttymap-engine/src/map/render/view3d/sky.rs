@@ -3,7 +3,7 @@
 //! rises or sets at the map's center, blended between them. See
 //! docs/3d-renderer.md.
 
-use super::camera::Camera;
+use super::camera::{Camera, Rolled};
 use crate::config::{Sky, SkyTime};
 use crate::theme::palette::mix;
 use crate::theme::{Color, ColorPalette, SkyColors};
@@ -208,6 +208,9 @@ pub(super) struct Paint {
     /// lower half, for a cell all sky.
     halves: Vec<[Color; 2]>,
     blocks: bool,
+    /// For a banked camera, its screen and the row of cells `rows`
+    /// starts at on it.
+    roll: Option<(Rolled, isize)>,
 }
 
 impl Paint {
@@ -230,24 +233,29 @@ impl Paint {
         // `dip` under the eye.
         let pitch = f64::from(cam.sin_p.atan2(cam.cos_p));
         let over = |y: f32| dip - (pitch + f64::from((y - cam.cy) / cam.f).atan()).to_degrees();
-        let top = over(0.0);
+        let (y0, y1) = cam.rows();
+        let top = over(y0);
         if top <= 0.0 {
             return None;
         }
         let span = top.max(LEAST_SPAN);
         let c = thin(palette, colors(palette, el, setting), eye);
         let at = |y: f32| color(&c, (over(y) / span).clamp(0.0, 1.0));
-        let n = cam.h as usize / 4;
+        let roll = cam.rolled().map(|r| (r, (y0 / 4.0).floor() as isize));
+        let (first, n) = match roll {
+            Some((_, first)) => (first, ((y1 / 4.0).ceil() as isize - first) as usize),
+            None => (0, cam.h as usize / 4),
+        };
         let rows = (0..n)
             .map(|r| {
                 if look.truecolor {
-                    at(r as f32 * 4.0 + 2.0)
+                    at((first + r as isize) as f32 * 4.0 + 2.0)
                 } else {
                     flat(palette, el, setting, eye)
                 }
             })
             .collect();
-        let halves = if look.truecolor && look.blocks {
+        let halves = if look.truecolor && look.blocks && roll.is_none() {
             (0..n)
                 .map(|r| [at(r as f32 * 4.0 + 1.0), at(r as f32 * 4.0 + 3.0)])
                 .collect()
@@ -258,7 +266,21 @@ impl Paint {
             rows,
             halves,
             blocks: look.blocks,
+            roll,
         })
+    }
+
+    /// Which of the sky's rows the cell at `col`, `row` takes its color
+    /// from: its own, unless the camera is banked.
+    pub(super) fn row(&self, col: usize, row: usize) -> usize {
+        match self.roll {
+            Some((r, first)) => {
+                let y = r.row(col as f32 * 2.0 + 1.0, row as f32 * 4.0 + 2.0);
+                let last = self.rows.len().saturating_sub(1) as isize;
+                ((y / 4.0).floor() as isize - first).clamp(0, last) as usize
+            }
+            None => row,
+        }
     }
 
     /// A sky of one color per row of cells, and these halves for a cell
@@ -269,6 +291,7 @@ impl Paint {
             rows,
             halves,
             blocks: true,
+            roll: None,
         }
     }
 
@@ -279,6 +302,7 @@ impl Paint {
             rows,
             halves: Vec::new(),
             blocks,
+            roll: None,
         }
     }
 
@@ -399,6 +423,7 @@ mod tests {
                 heading: 0.0,
                 pitch,
                 alt: None,
+                ..View3d::default()
             };
             Camera::new(vp.center.lat, vp.zoom, view, 200, 120, 15)
         };
@@ -449,6 +474,7 @@ mod tests {
             heading: 0.0,
             pitch: 12.0,
             alt: None,
+            ..View3d::default()
         };
         let cam = Camera::new(vp.center.lat, vp.zoom, view, 200, 120, 15);
         let look = SkyLook {

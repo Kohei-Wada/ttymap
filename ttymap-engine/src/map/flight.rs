@@ -42,6 +42,8 @@ pub(super) struct From {
     pub heading: f64,
     /// Engine convention; `None` on the flat map.
     pub pitch: Option<f64>,
+    /// The field of view and the roll, in degrees; `None` on the flat map.
+    pub lens: Option<(f64, f64)>,
 }
 
 enum Heading {
@@ -55,6 +57,8 @@ pub(super) struct Step {
     pub zoom: f64,
     pub heading: Option<f64>,
     pub pitch: Option<f64>,
+    pub fov: Option<f64>,
+    pub roll: Option<f64>,
 }
 
 pub(super) struct Flight {
@@ -63,13 +67,16 @@ pub(super) struct Flight {
     path: Path,
     heading: Option<Heading>,
     pitch: Option<f64>,
+    fov: Option<f64>,
+    roll: Option<f64>,
     duration: f64,
     elapsed: f64,
 }
 
 impl Flight {
     /// A flight from `from` to `to`. `turns` says whether heading (and
-    /// pitch in 3D) glide: they do when given and the mode stays.
+    /// in 3D pitch, field of view and roll) glide: they do when given
+    /// and the mode stays.
     pub(super) fn new(from: From, to: &FlyTo, turns: bool) -> Self {
         let target = (
             LonLat {
@@ -91,6 +98,7 @@ impl Flight {
         let pitch = (turns && from.pitch.is_some())
             .then_some(to.change.pitch)
             .flatten();
+        let lens = turns && from.lens.is_some();
         let duration = to
             .duration
             .unwrap_or_else(|| (path.length / SPEED).clamp(DEFAULT_DURATION, MAX_DURATION));
@@ -100,6 +108,8 @@ impl Flight {
             path,
             heading,
             pitch,
+            fov: to.change.fov.filter(|_| lens),
+            roll: to.change.roll.filter(|_| lens),
             duration,
             elapsed: 0.0,
         }
@@ -140,12 +150,22 @@ impl Flight {
             .pitch
             .zip(from.pitch)
             .map(|(to, from)| from + (to - from) * et);
+        let fov = self
+            .fov
+            .zip(from.lens)
+            .map(|(to, (from, _))| from + (to - from) * et);
+        let roll = self.roll.zip(from.lens).map(|(to, (_, from))| {
+            let d = (to - from + 180.0).rem_euclid(360.0) - 180.0;
+            from + d * et
+        });
         (
             Step {
                 center,
                 zoom,
                 heading,
                 pitch,
+                fov,
+                roll,
             },
             t >= 1.0,
         )

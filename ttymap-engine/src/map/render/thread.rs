@@ -239,7 +239,7 @@ enum TaskOutcome {
     Continue,
     /// Nothing to draw until the next `Draw`.
     Kept,
-    Draw(LatestDraw),
+    Draw(Box<LatestDraw>),
     Shutdown,
 }
 
@@ -251,13 +251,13 @@ fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
             mode,
             viewport,
             overlays,
-        } => TaskOutcome::Draw(LatestDraw {
+        } => TaskOutcome::Draw(Box::new(LatestDraw {
             id,
             time,
             mode,
             viewport,
             overlays,
-        }),
+        })),
         // Applied in order, so a draw dropped for a later one still
         // leaves its changes; shown by the `Draw` that follows.
         RenderTask::Object(op) => {
@@ -304,7 +304,7 @@ fn drain_tasks(
         match apply_task(task, pipeline) {
             TaskOutcome::Draw(draw) => {
                 let wait = draw.mode != DrawMode::Hurry;
-                latest_draw = Some(draw);
+                latest_draw = Some(*draw);
                 if wait {
                     break;
                 }

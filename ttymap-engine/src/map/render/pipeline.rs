@@ -793,6 +793,7 @@ mod tests {
             heading: 30.0,
             pitch: 40.0,
             alt: None,
+            ..View3d::default()
         }));
         let feed = |pipeline: &mut RenderPipeline| {
             tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
@@ -826,6 +827,7 @@ mod tests {
             heading: 30.0,
             pitch: 40.0,
             alt: None,
+            ..View3d::default()
         }));
         for vp in [shinjuku(None), tilted] {
             let (tx, rx) = mpsc::channel();
@@ -886,6 +888,7 @@ mod tests {
             heading: 30.0,
             pitch: 40.0,
             alt: None,
+            ..View3d::default()
         }));
 
         let frame = pipeline.render(&tilted, &Default::default(), 0.0).unwrap();
@@ -927,6 +930,7 @@ mod tests {
             heading: 30.0,
             pitch: 40.0,
             alt: None,
+            ..View3d::default()
         }));
         pipeline.render(&vp, &Default::default(), 0.0);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
@@ -998,6 +1002,7 @@ mod tests {
             heading: 30.0,
             pitch: 40.0,
             alt: None,
+            ..View3d::default()
         }));
         for vp in [shinjuku(None), tilted] {
             let (tx, rx) = mpsc::channel();
@@ -1112,6 +1117,7 @@ mod tests {
             heading: 0.0,
             pitch: 40.0,
             alt: None,
+            ..View3d::default()
         }));
         let frame = |pipeline: &mut RenderPipeline, vp: &Viewport| {
             pipeline
@@ -1180,6 +1186,7 @@ mod tests {
             heading: 0.0,
             pitch: 40.0,
             alt: None,
+            ..View3d::default()
         }));
         let mark = |text: &str, color| UserMark {
             at: tilted.center,
@@ -1309,6 +1316,7 @@ mod tests {
             heading: 30.0,
             pitch: 80.0,
             alt: None,
+            ..View3d::default()
         }));
         pipeline.render(&tilted, &Default::default(), 0.0);
         tx.send((TileKey::new(12, 3637, 1612), decode::decode(&bytes)))
@@ -1396,6 +1404,7 @@ mod tests {
             heading: 30.0,
             pitch: 40.0,
             alt: None,
+            ..View3d::default()
         }));
         for vp in [shinjuku(None), tilted] {
             let (tx, rx) = mpsc::channel();
@@ -1438,6 +1447,7 @@ mod tests {
             heading: 30.0,
             pitch: 40.0,
             alt: None,
+            ..View3d::default()
         }));
         for vp in [shinjuku(None), tilted] {
             let (tx, rx) = mpsc::channel();

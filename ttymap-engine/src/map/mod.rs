@@ -20,7 +20,7 @@ pub mod styler;
 pub mod terrain;
 pub mod tile;
 
-pub use action::{CameraChange, MapAction};
+pub use action::{CameraChange, LookAt, MapAction};
 pub use camera::{Alt, View3d};
 pub use flight::FlyTo;
 pub use state::{Driver, Ended, FollowMouse, MapState, MapStateOptions, Viewport};

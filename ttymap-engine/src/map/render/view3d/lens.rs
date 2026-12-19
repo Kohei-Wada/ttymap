@@ -634,7 +634,8 @@ impl Lens {
     /// sky; on flat ground, also past where the near ground ends.
     pub fn ground(&self, x: f32, y: f32) -> Option<LonLat> {
         let cam = &self.cam;
-        let (kx, ky) = ((x - cam.w / 2.0) / cam.f, (cam.cy - y) / cam.f);
+        let (u, v) = cam.unroll(x, y);
+        let (kx, ky) = (u / cam.f, v / cam.f);
         // The ray at depth `d`, turned: across, ahead, up.
         let at = |d: f32| {
             let a = ky * d;
@@ -738,6 +739,7 @@ mod tests {
                 heading,
                 pitch,
                 alt: None,
+                ..View3d::default()
             },
             Arc::new(relief),
         )
@@ -829,6 +831,7 @@ mod tests {
             heading: 30.0,
             pitch: 20.0,
             alt: None,
+            ..View3d::default()
         };
         let mut relief = flat();
         relief.lift = 400.0;
@@ -864,6 +867,7 @@ mod tests {
                 heading: 30.0,
                 pitch,
                 alt: Some(alt),
+                ..View3d::default()
             };
             Lens::new(CENTER, 12.0, view, Arc::new(relief))
         };
@@ -1036,6 +1040,7 @@ mod tests {
             heading,
             pitch,
             alt: None,
+            ..View3d::default()
         };
         let probe = lens(heading, pitch, zoom, flat());
         let mut cam = probe.cam;
@@ -1214,6 +1219,7 @@ mod tests {
                 heading: 30.0,
                 pitch: 15.0,
                 alt: None,
+                ..View3d::default()
             },
             Arc::new(r),
         );
@@ -1241,6 +1247,7 @@ mod tests {
             heading: 30.0,
             pitch: 15.0,
             alt: None,
+            ..View3d::default()
         };
         let l = far_lens(30.0, 15.0, zoom, &range(z, 40.0, 30_000.0));
         let read = |relief: Relief| {
@@ -1310,6 +1317,7 @@ mod tests {
                 heading: 90.0,
                 pitch: 40.0,
                 alt: None,
+                ..View3d::default()
             },
             Arc::new(flat()),
         );
@@ -1317,5 +1325,57 @@ mod tests {
         assert!((-180.0..180.0).contains(&ll.lon), "{ll:?}");
         let back = l.screen(ll, 0.0, false).expect("on screen");
         assert!(close(back, (W as f32 / 2.0, l.cam.cy * 0.8), 0.05));
+    }
+
+    #[test]
+    fn screen_to_ground_and_back_through_a_banked_or_wider_lens() {
+        for (fov, roll) in [(45.0, 30.0), (90.0, -75.0), (20.0, 180.0), (100.0, 0.0)] {
+            let view = View3d {
+                heading: 37.0,
+                pitch: 35.0,
+                fov,
+                roll,
+                ..View3d::default()
+            };
+            let l = Lens::new(CENTER, 15.3, view, Arc::new(flat()));
+            let n = round_trips(&l);
+            assert!(n > 100, "{fov} {roll}: {n}");
+            // The point the camera circles stays where it was.
+            let (x, y) = l.screen(CENTER, 0.0, false).expect("center");
+            assert!(close((x, y), (W as f32 / 2.0, l.cam.cy), 0.01));
+        }
+    }
+
+    #[test]
+    fn look_at_puts_the_point_at_the_center_of_an_eyes_screen() {
+        let at = crate::map::LookAt {
+            lon: CENTER.lon + 0.004,
+            lat: CENTER.lat + 0.003,
+            alt: 180.0,
+        };
+        let (heading, pitch) = crate::map::camera::aim(CENTER, 2.0, &at);
+        assert!(pitch < -15.0, "{pitch}");
+        let view = View3d {
+            heading: heading.expect("a bearing"),
+            pitch,
+            alt: Some(crate::map::Alt {
+                m: 2.0,
+                sea: false,
+                eye: true,
+            }),
+            ..View3d::default()
+        };
+        let mut relief = flat();
+        relief.rise = 2.0;
+        let l = Lens::new(CENTER, 15.0, view, Arc::new(relief));
+        let ll = LonLat {
+            lon: at.lon,
+            lat: at.lat,
+        };
+        let seen = l.screen(ll, 180.0, false).expect("in view");
+        assert!(
+            close(seen, (W as f32 / 2.0, H as f32 / 2.0), 0.5),
+            "{seen:?}"
+        );
     }
 }

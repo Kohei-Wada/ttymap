@@ -101,7 +101,10 @@ impl Ground<'_> {
         let cam = self.cam;
         let ([ax, ay], [bx, by]) = (cam.turn(a[0], a[1]), cam.turn(b[0], b[1]));
         let (da, db) = (cam.depth(ay, a[2]), cam.depth(by, b[2]));
-        let side = SIDE_SLACK * cam.w / 2.0 / cam.f;
+        let side = match cam.rolled() {
+            Some(_) => SIDE_SLACK * cam.spread()[0],
+            None => SIDE_SLACK * cam.w / 2.0 / cam.f,
+        };
         let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
         // Each bound keeps where `va + (vb - va) * t >= 0`.
         for (va, vb) in [
@@ -393,6 +396,7 @@ mod tests {
                 heading: 0.0,
                 pitch,
                 alt: None,
+                ..View3d::default()
             },
             W,
             H,

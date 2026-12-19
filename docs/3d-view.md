@@ -21,7 +21,7 @@ The camera circles the map's center.
   (up and down): a drag across the whole map is a full turn, down its
   whole height 90°.
 - Pitch is the angle from straight down: 0 looks straight down, and the
-  3D view keeps it between 10 and 78.
+  keys and the mouse keep it between 10 and 78.
 - Over mountains the camera climbs to stay above the ground and to keep
   the center in sight, so the center can look smaller than its zoom.
 

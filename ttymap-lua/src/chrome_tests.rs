@@ -135,6 +135,7 @@ fn tilted(heading: f64) -> View {
             heading,
             pitch: 35.0,
             alt: None,
+            ..View3d::default()
         }),
     }
 }
