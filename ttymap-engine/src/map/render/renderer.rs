@@ -1393,7 +1393,7 @@ mod tests {
             crate::theme::ThemeId::Dark,
             crate::map::styler::Schema::OpenMapTiles,
         ));
-        let mut renderer = Renderer::new(styler, "en".to_string(), 640, 640);
+        let mut renderer = whole(styler, 640, 640);
         let center = LonLat { lon: 0.0, lat: 0.0 };
         let frame = renderer
             .draw(&[tile], 17.0, center, &[], None)
