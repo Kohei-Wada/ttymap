@@ -327,7 +327,8 @@ ttymap.map = {
         }
     end,
     add_model = function(spec)
-        model = spec
+        -- The afterburner is a model of its own, by its color.
+        if spec.color == "#ff7a1a" then flame = spec else model = spec end
         return {
             set = function(_, t) for k, v in pairs(t) do spec[k] = v end end,
             remove = function() spec.removed = true end,
@@ -1009,12 +1010,106 @@ fn each_aircraft_flies_in_its_paint_and_a_color_from_the_settings_is_all_of_it()
     );
 }
 
+/// Bring the fighter to `speed` m/s, with `key` held to the end of its range, and measure its flame.
+const FLAME: &str = r##"
+function flame_at(speed, key)
+    for _ = 1, key and 60 or 0 do press(key) end
+    for _ = 1, 50 do tick() end
+    near(tps.current().speed, speed, 2)
+    local longest = 0
+    for _ = 1, 10 do
+        tick()
+        local s = flame.segments[1]
+        longest = math.max(longest, s[2] - s[5])
+    end
+    return longest, #flame.faces / 12
+end
+"##;
+
+#[test]
+fn the_fighter_flame_grows_with_its_speed_and_follows_it() {
+    run_plugin(&format!(
+        "{FLAME}{}",
+        r##"
+        choose("Fighter"); tick()
+        assert(not flame.removed and flame.sea)
+        near(flame.segments[1][2], -8.5 - 1.6)
+        local cruise, diamonds = flame_at(250)
+        local slow, one = flame_at(40, "j")
+        local fast, five = flame_at(1400, "k")
+        assert(slow < 2 and slow < cruise and cruise < fast and fast > 12, slow .. " " .. cruise .. " " .. fast)
+        assert(one == 1 and diamonds > 1 and five == 5, one .. " " .. diamonds .. " " .. five)
+        assert(#flame.face_colors == #flame.faces and flame.face_colors[1] == "#ffd34d")
+        local f = tps.current()
+        assert(flame.lon == f.lon and flame.lat == f.lat and flame.alt == f.alt, "the pose drawn this frame")
+        assert(flame.heading == model.heading and flame.pitch == model.pitch and flame.roll == model.roll)
+        "##
+    ));
+}
+
+#[test]
+fn the_flame_flickers_and_is_drawn_again_only_when_it_changes() {
+    run_plugin(
+        r##"
+        choose("Fighter"); tick(0.01)
+        local first = flame
+        tick(0.01)
+        assert(flame == first and not first.removed, "the same model within a flicker frame")
+        assert(first.lat == tps.current().lat, "moved with the aircraft")
+        tick(0.08)
+        assert(flame ~= first and first.removed and not flame.removed, "the next flicker frame")
+        "##,
+    );
+}
+
+#[test]
+fn the_flame_goes_with_the_flight_the_fighter_and_its_drawing() {
+    run_plugin_with(
+        r##"{ colors = { fighter = "#00ff00" } }"##,
+        r##"
+        choose("Airliner"); tick()
+        assert(flame == nil, "the airliner has none")
+        choose("Fighter"); tick()
+        assert(model.color == "#00ff00" and flame.face_colors[1] == "#ffd34d", "the flame keeps its colors")
+        local seen = flame
+        choose("Drone")
+        assert(seen.removed, "gone at the switch")
+        tick()
+        assert(flame == seen, "the drone has none")
+        choose("Fighter"); tick()
+        assert(not flame.removed)
+        for _ = 1, 3 do press("a") end
+        tick()
+        assert(flame.removed and model.removed, "none from the cockpit")
+        press("z"); tick()
+        assert(not flame.removed)
+        press("f")
+        assert(flame.removed, "gone when the flight ends")
+        choose("Fighter"); tick()
+        seen = flame
+        follow_opts.on_cancel()
+        assert(seen.removed, "gone when the map takes the camera")
+        "##,
+    );
+}
+
+#[test]
+fn the_afterburner_option_turns_the_flame_off() {
+    run_plugin_with(
+        "{ afterburner = false }",
+        r#"
+        choose("Fighter"); tick(); tick()
+        assert(flame == nil and model and not model.removed)
+        "#,
+    );
+}
+
 #[test]
 fn a_wrong_option_name_is_an_error_that_lists_the_options() {
     run_unstarted(
         r#"
         local ok, err = pcall(tps.setup, { defualt = "fighter" })
-        assert(not ok and err == "unknown option defualt; the options: aircraft, colors, default, dials, look_back", err)
+        assert(not ok and err == "unknown option defualt; the options: afterburner, aircraft, colors, default, dials, look_back", err)
         "#,
     );
 }

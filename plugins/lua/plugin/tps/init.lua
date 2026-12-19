@@ -21,6 +21,7 @@ local options = require("ttymap.options")
 local plane = require("plugin.tps.plane")
 local approach = require("plugin.tps.approach")
 local dials = require("plugin.tps.dials")
+local flame = require("plugin.tps.flame")
 
 -- Degrees the camera looks down at the aircraft.
 local LOOK_DOWN = 15
@@ -79,7 +80,7 @@ local REQUIRED = {
     name = "string", shape = "table", chase = "table", eye = "table",
     start = "function", keys = "table", step = "function", pose = "function", hud = "function",
 }
-local OPTIONAL = { note = "function", attitude = "boolean" }
+local OPTIONAL = { note = "function", attitude = "boolean", exhaust = "table" }
 
 local function check(a)
     if type(a) ~= "table" then return "returns " .. type(a) .. ", not an aircraft table" end
@@ -90,6 +91,10 @@ local function check(a)
         if a[field] ~= nil and type(a[field]) ~= kind then return "its " .. field .. " is not a " .. kind end
     end
     if a.far and type(a.span) ~= "number" then return "its far drawing needs a span" end
+    local ex = a.exhaust
+    if ex and not (type(ex.nozzles) == "table" and type(ex.min_speed) == "number" and type(ex.max_speed) == "number") then
+        return "its exhaust needs nozzles, a min_speed and a max_speed"
+    end
 end
 
 local DEFAULTS = {
@@ -102,6 +107,8 @@ local DEFAULTS = {
     dials = true,
     -- Swing the look back behind the aircraft LOOK_HOLD seconds after the last look; false: hold it.
     look_back = true,
+    -- The flame behind an aircraft with an `exhaust`; false: none.
+    afterburner = true,
 }
 local config = DEFAULTS
 
@@ -237,6 +244,7 @@ local function stop(reason, yielded)
     unbind()
     s.tick:remove()
     if s.model then s.model:remove() end
+    flame.clear(s.flame)
     if s.follower:active() then s.follower:stop() end
     if not yielded then ttymap.map.set_camera(RELEASE) end
     ttymap.notify("Flight: " .. (reason or "off"))
@@ -507,6 +515,12 @@ local function tick(frame, dt)
     place(s, frame, p)
     chase(s, frame, p, dt)
     s.flight = report(s, p, dt)
+    -- No flame without the aircraft it comes from.
+    if config.afterburner and a.exhaust and not s.cockpit then
+        flame.step(s.flame, a.exhaust, p, s.flight.speed, dt)
+    else
+        flame.clear(s.flame)
+    end
     hud(s, frame, dt)
     if new then tell(watchers.change, s.flight) end
     tell(watchers.step, s.flight, frame)
@@ -612,7 +626,7 @@ local function start(e)
         kind = e, wait = 0, chase = chase_start(e.aircraft), cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
         clock = 0, turn = 0, tilt = 0, dragged = -math.huge, wheeled = -math.huge, back = false,
-        look = {}, dials = dials.new(),
+        look = {}, dials = dials.new(), flame = flame.new(),
     }
     s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,
@@ -640,6 +654,7 @@ local function switch(e)
     s.chase = chase_start(e.aircraft)
     last = e.id
     if s.model then s.model:remove(); s.model = nil end
+    flame.clear(s.flame)
     if e.aircraft.keys ~= before.keys then
         unbind()
         controls(s)
