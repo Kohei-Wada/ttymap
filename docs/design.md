@@ -225,7 +225,7 @@ reproducible and cheap to restart.
 It covers the tile fetch lane's queue and in-flight set
 (`ttymap-engine/src/map/tile/fetch/lane.rs`, `lock_work` /
 `lock_in_flight`) and the Lua view mirrors
-(`ttymap-lua/src/api/map.rs`). It doesn't cover data that is better
+(`ttymap-lua/src/api/map/mod.rs`). It doesn't cover data that is better
 lost than dying for: `ttymap-lua/src/host.rs` skips poisoned
 `attribution` / `builtin_keys` mutexes, since dropping such a line is
 harmless. Such an exception says at its site why the loss is

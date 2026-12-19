@@ -51,7 +51,7 @@ use std::time::{Duration, Instant};
 use mlua::{Lua, RegistryKey};
 
 use crate::MapApi;
-use crate::api::map;
+use crate::api::draw;
 use crate::plugin_stats::{Part, PluginId, PluginStats};
 
 /// One frame at 60 fps. A single subscriber, or the whole tick
@@ -398,7 +398,7 @@ impl TickRegistry {
         // serves them all.
         if let Some(lua) = ids.first().and_then(|&id| self.lua_of(id)) {
             let result: mlua::Result<()> = lua.scope(|scope| {
-                let map_table = map::make_map_table(&lua, scope, &cell)?;
+                let map_table = draw::make_map_table(&lua, scope, &cell)?;
                 for &id in &ids {
                     self.call_subscriber(&lua, id, &map_table, &cell, dt);
                 }

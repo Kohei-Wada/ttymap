@@ -10,9 +10,10 @@
 //!
 //! Submodules: one per Lua namespace (`ttymap.<X>`).
 //! - [`http`], [`json`], [`process`], [`sgp4`] — top-level namespaces
-//! - [`map`] — `ttymap.map` (`HostMap`) **and** the per-frame
-//!   `frame` table handed to `on_tick` callbacks (`make_map_table`,
-//!   wrapping the host-side [`crate::MapApi`])
+//! - [`map`] — `ttymap.map` (`HostMap`)
+//! - [`draw`] — no namespace: the per-frame `frame` table handed to
+//!   `on_tick` callbacks (`make_map_table`, wrapping the host-side
+//!   [`crate::MapApi`])
 //! - `log`, `tile` — host-state namespaces
 //! - `keymap` — `ttymap.keymap.list()` (`set` / `del` come from `init_lua`)
 //! - `imperative` — `ttymap.{window,palette,frame,ctl}`, `on_tick`, `now`
@@ -140,6 +141,7 @@
 pub(crate) mod args;
 pub(crate) mod connection;
 pub mod ctl;
+pub(crate) mod draw;
 pub mod http;
 pub mod json;
 pub mod map;
