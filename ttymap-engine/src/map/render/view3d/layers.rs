@@ -142,6 +142,21 @@ pub(super) fn tri_rows(k: [Corner; 3], w: usize, h: usize) -> Option<(usize, usi
     (c1 >= c0 && r1 >= r0).then_some((r0 as usize, r1 as usize))
 }
 
+/// The least and greatest x and y of `rings`, as `[x0, y0, x1, y1]`.
+pub(super) fn bounds(rings: &[Vec<(f32, f32)>]) -> [f32; 4] {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in rings.iter().flatten() {
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    [x0, y0, x1, y1]
+}
+
+/// Whether a fill within `bounds` covers no dot center, as most far
+/// faces do.
+pub(super) fn between_dots([x0, y0, x1, y1]: [f32; 4]) -> bool {
+    (x0 - 0.5).ceil() >= (x1 - 0.5).ceil() || (y0 - 0.5).ceil() >= (y1 - 0.5).ceil()
+}
+
 /// Whether the dot at row `r`, column `x` is one of a stipple's.
 fn stippled(r: usize, x: usize) -> bool {
     let step = [2, 0, 4, 0][r % 4];
@@ -536,14 +551,20 @@ impl Layers {
         dens: u8,
         id: u32,
     ) {
-        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for &(x, y) in rings.iter().flatten() {
-            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        if !between_dots(bounds(rings)) {
+            self.fill_over_dots(rings, plane, color, dens, id);
         }
-        // Most far faces fall between dot centers.
-        if (x0 - 0.5).ceil() >= (x1 - 0.5).ceil() || (y0 - 0.5).ceil() >= (y1 - 0.5).ceil() {
-            return;
-        }
+    }
+
+    /// `fill` for rings whose bounds are not `between_dots`.
+    pub(super) fn fill_over_dots(
+        &mut self,
+        rings: &[Vec<(f32, f32)>],
+        plane: Option<[f32; 3]>,
+        color: Color,
+        dens: u8,
+        id: u32,
+    ) {
         self.scan(rings, |l, r, x0, x1| {
             let (i0, i1) = (r * l.w + x0 - l.base, r * l.w + x1 - l.base);
             let Some([a, b, c]) = plane else {
