@@ -12,9 +12,6 @@ airliner. `f` again stops it.
 the [drone](#drone) and [your own](flight-api.md). Enter flies the one
 chosen. In flight, choosing another switches to it in place; choosing
 the one flying stops it.
-The last row, *Haneda approach demo*, replays a four-minute approach
-into Haneda RWY 34L and stops after the roll-out. In the demo
-only the look keys, `v`, the zoom keys, `M` and `f` apply.
 
 ## Keys
 

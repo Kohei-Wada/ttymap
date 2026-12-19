@@ -1,9 +1,7 @@
-//! The `tps` plugin's flight model and its replayed approach, stepped
-//! in plain Lua.
+//! The `tps` plugin's flight model, stepped in plain Lua.
 
 const PRELUDE: &str = r##"
 flight = require "plugin.tps.plane"
-approach = require "plugin.tps.approach"
 AIRLINER = require("plugin.tps.aircraft.airliner").handling
 FIGHTER = require("plugin.tps.aircraft.fighter").handling
 near = function(a, b, eps)
@@ -235,29 +233,6 @@ fn a_switch_keeps_where_it_flies_and_eases_into_the_new_limits() {
         "#);
 }
 
-#[test]
-fn the_approach_turns_onto_the_final_and_stops_on_the_runway() {
-    run(r#"
-        local start = approach.at(0)
-        near(start.heading, 60.2, 0.01)
-        assert(start.alt > 700)
-        local final = approach.at(80)
-        near(final.heading, 330.2, 0.01)
-        assert(final.pitch < 0)
-        local stop = approach.at(approach.DURATION)
-        near(stop.alt, 6)
-        local moved = approach.at(approach.DURATION - 0.1)
-        near(stop.lat, moved.lat, 1e-6)
-        -- Heights only come down.
-        local last = math.huge
-        for t = 0, approach.DURATION, 1 do
-            local a = approach.at(t).alt
-            assert(a <= last + 1e-9, t)
-            last = a
-        end
-        "#);
-}
-
 /// The plugin against stub map and keymap: the keys it binds while a
 /// flight runs, and where the follower puts the camera.
 const PLUGIN: &str = r##"
@@ -443,21 +418,6 @@ fn zooming_steps_the_chase_camera_and_in_past_the_nearest_enters_the_cockpit() {
         assert(cam.pitch == 78)
         press("z"); tick()
         assert(cam.distance == 60 and cam.pitch == 75)
-        "#,
-    );
-}
-
-#[test]
-fn the_demo_takes_only_the_camera_keys() {
-    run_plugin(
-        r#"
-        choose("Haneda approach demo")
-        assert(bound.a and bound.z and bound["+"] and bound["-"])
-        for _, key in ipairs({ "h", "Left", "K", "J", "k", "j" }) do
-            assert(bound[key] == nil, key)
-        end
-        assert(bound["<"].id == "tps_look_left" and bound[">"].id == "tps_look_right")
-        assert(bound["("].id == "tps_look_up" and bound[")"].id == "tps_look_down")
         "#,
     );
 }
@@ -891,25 +851,18 @@ fn the_plane_turns_and_the_view_looks_with_their_keys_held_together() {
 }
 
 #[test]
-fn the_look_keys_look_in_the_cockpit_and_the_demo() {
+fn the_look_keys_look_in_the_cockpit() {
     run_look(
         r#"
         releases = true
         view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
-        choose("Haneda approach demo")
-        ticks(5)
-        local behind = cam.heading
-        press("<"); ticks(4); release("<"); tick()
-        local by = (cam.heading - behind + 180) % 360 - 180
-        assert(by < -10, "demo looks left: " .. by)
-        press("f")
         press("f"); ticks(5)
         for _ = 1, 3 do press("a") end
         ticks(30)
-        behind = cam.heading
+        local behind = cam.heading
         press(">"); ticks(4); release(">"); tick()
-        by = (cam.heading - behind + 180) % 360 - 180
+        local by = (cam.heading - behind + 180) % 360 - 180
         assert(by > 10, "cockpit looks right: " .. by)
         "#,
     );
@@ -1115,16 +1068,15 @@ fn a_wrong_option_name_is_an_error_that_lists_the_options() {
 }
 
 #[test]
-fn the_list_shows_each_aircraft_and_the_demo_and_marks_which_flies() {
+fn the_list_shows_each_aircraft_and_marks_which_flies() {
     run_plugin(
         r#"
         commands["Fly"]()
         local rows = palette.items()
-        assert(#rows == 4, #rows)
+        assert(#rows == 3, #rows)
         assert(rows[1].label == "Airliner" and rows[1].hint == "f")
         assert(rows[2].label == "Fighter" and rows[2].hint == "")
         assert(rows[3].label == "Drone")
-        assert(rows[4].label == "Haneda approach demo")
         palette.execute(2)
         commands["Fly"]()
         assert(palette.items()[2].hint == "flying")
@@ -1147,7 +1099,7 @@ fn a_broken_aircraft_module_is_left_out_with_a_warning() {
         ttymap.notify = function(msg) said[#said + 1] = msg end
         package.preload["no_wings"] = function() return { name = "No wings" } end
         commands["Fly"]()
-        assert(#palette.items() == 4)
+        assert(#palette.items() == 3)
         assert(said[1]:find("no_wings: its ", 1, true), said[1])
         assert(said[2]:find("not_there", 1, true), said[2])
         commands["Fly"]()
@@ -1740,15 +1692,22 @@ fn the_drone_has_no_attitude_dial_and_notes_its_speed_and_look() {
 
 #[test]
 fn an_aircraft_with_its_own_line_keeps_it_beside_the_dials() {
-    run_ui(
+    run_unstarted(&format!(
         r#"
+        {UI}
+        local tug = {{}}
+        for k, v in pairs(require("plugin.tps.aircraft.airliner")) do tug[k] = v end
+        tug.name, tug.note = "Tug", nil
+        tug.hud = function() return "towing" end
+        package.preload["tug"] = function() return tug end
+        tps.setup({{ aircraft = {{ "tug" }} }})
         ui(160, 45)
-        choose("Haneda approach demo")
+        choose("Tug")
         for _ = 1, 40 do look(0.1) end
-        assert(lines["bottom-left1"]:find("^Haneda 34L  alt"), tostring(lines["bottom-left1"]))
+        assert(lines["bottom-left1"] == "towing", tostring(lines["bottom-left1"]))
         assert(#labels() == 4)
-        "#,
-    );
+        "#
+    ));
 }
 
 #[test]
