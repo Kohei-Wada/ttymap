@@ -436,13 +436,13 @@ fn spec_knows_the_ttymap_repository() {
         Some(false),
         Some(true),
         "ttymap plugins".into(),
-        8,
+        9,
     );
     for (entry, want) in [
-        (r#""Kohei-Wada/ttymap""#, following("plugins", 8)),
+        (r#""Kohei-Wada/ttymap""#, following("plugins", 9)),
         (
             r#""https://github.com/Kohei-Wada/ttymap.git""#,
-            following("plugins", 8),
+            following("plugins", 9),
         ),
         (r#"{ "Kohei-Wada/ttymap", version = "v9" }"#, pinned),
         (
@@ -497,7 +497,7 @@ fn spec_copies_the_default_plugin_list() {
         return #require("ttymap.pack.defaults")[1].plugins
         "#,
     );
-    assert_eq!(names, 8);
+    assert_eq!(names, 9);
 }
 
 // ── lock ────────────────────────────────────────────────────────────
