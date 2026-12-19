@@ -112,6 +112,14 @@ impl Blocks {
         b
     }
 
+    /// Bytes the blocks hold, without the index a question builds.
+    pub(super) fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.points.capacity() * size_of::<[i32; 2]>()
+            + self.rings.capacity() * size_of::<u32>()
+            + self.buildings.capacity() * size_of::<(u32, f32)>()
+    }
+
     fn hash(&self) -> u64 {
         let mut h = DefaultHasher::new();
         self.extent.hash(&mut h);
