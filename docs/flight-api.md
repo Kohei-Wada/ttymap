@@ -45,6 +45,7 @@ What the table holds:
 | --- | --- |
 | `name` | Its row in *Fly* |
 | `color` | The model's color, `"accent_alt"` if nil |
+| `face_colors` | Optional: its paint, as `ttymap.map.add_model` takes `face_colors`; `color` then colors its lines and the `far` drawing |
 | `shape` | Its drawing, as `ttymap.map.add_model` takes `segments` |
 | `faces` | Optional: its surfaces, as `ttymap.map.add_model` takes `faces`; the `far` drawing stays lines |
 | `far`, `span` | Optional: a drawing of a few strokes for when it is under 14 dots across, and the metres it spans |

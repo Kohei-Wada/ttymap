@@ -670,6 +670,7 @@ mod tests {
             scale: 2.0,
             color: Indexed(9),
             faces: std::sync::Arc::from([]),
+            face_colors: std::sync::Arc::from([]),
         });
         let marks = Object::Marks(std::sync::Arc::from([UserMark {
             at: pose.at,

@@ -990,6 +990,26 @@ fn f_flies_the_default_aircraft_whichever_flew_last() {
 }
 
 #[test]
+fn each_aircraft_flies_in_its_paint_and_a_color_from_the_settings_is_all_of_it() {
+    run_plugin_with(
+        r##"{ colors = { fighter = "#ff8800" } }"##,
+        r##"
+        press("f"); tick()
+        assert(model.color == "accent_alt", model.color)
+        assert(#model.face_colors == #model.faces and model.face_colors[1] == "#ffffff")
+        local fin = model.face_colors[#model.faces]
+        assert(fin ~= "#ffffff", "the fin is not the fuselage's white")
+        choose("Drone"); tick()
+        assert(#model.faces == 5 and #model.face_colors == 5)
+        assert(model.face_colors[1] ~= model.face_colors[2], "the body and a rotor")
+        choose("Fighter"); tick()
+        assert(model.color == "#ff8800" and model.faces and model.face_colors == nil)
+        press("f")
+        "##,
+    );
+}
+
+#[test]
 fn a_wrong_option_name_is_an_error_that_lists_the_options() {
     run_unstarted(
         r#"

@@ -406,7 +406,7 @@ pub struct View3dRenderer {
     pub(crate) sky: SkyLook,
     /// Labels a model kept off, and when one was last near them.
     held: HashMap<String, f64>,
-    /// Models' shades in 256 colors by color, kept across frames.
+    /// The shades in 256 colors of models' faces by color, kept across frames.
     shades: HashMap<Color, [Color; marks::SHADES]>,
     #[cfg(test)]
     drawn: Option<(Camera, Anchor)>,
@@ -567,17 +567,21 @@ impl View3dRenderer {
         };
         let heights = z == geo::MAX_TILE_ZOOM;
         let truecolor = self.sky.truecolor;
-        let shades: Vec<_> = objects
+        let mut shades: Vec<(Color, [Color; marks::SHADES])> = Vec::new();
+        for m in objects
             .models()
             .filter(|m| !truecolor && !m.faces.is_empty())
-            .map(|m| {
-                let tones = self
-                    .shades
-                    .entry(m.color)
-                    .or_insert_with(|| marks::shades(m.color));
-                (m.color, *tones)
-            })
-            .collect();
+        {
+            for &color in std::iter::once(&m.color).chain(m.face_colors.iter()) {
+                if shades.iter().all(|(c, _)| *c != color) {
+                    let tones = self
+                        .shades
+                        .entry(color)
+                        .or_insert_with(|| marks::shades(color));
+                    shades.push((color, *tones));
+                }
+            }
+        }
         let ground = MarkGround {
             cam: &cam,
             relief: &relief,

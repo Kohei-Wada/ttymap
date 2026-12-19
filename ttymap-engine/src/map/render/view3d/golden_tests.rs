@@ -325,6 +325,7 @@ fn models() -> Objects {
                 scale,
                 color: Indexed(202),
                 faces: std::sync::Arc::from([]),
+                face_colors: std::sync::Arc::from([]),
             }),
         });
     objects.apply(ops);

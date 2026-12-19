@@ -1221,6 +1221,48 @@ fn add_model_takes_faces() {
     assert_eq!(model.faces.len(), 2);
     assert_eq!(model.faces[0][2], [1.0, 1.0, 0.0]);
     assert_eq!(model.faces[1].len(), 3);
+    assert!(model.face_colors.is_empty());
+}
+
+#[test]
+fn add_model_takes_a_color_for_each_face() {
+    use ttymap_engine::map::render::objects::{Object, ObjectOp};
+
+    let (lua, handles, _ops) = install_for_test();
+    let face = "{ 0, 0, 0, 1, 0, 0, 1, 1, 0 }";
+    lua.load(format!(
+        r#"ttymap.map.add_model{{
+            lon = 138.7, lat = 35.4, segments = {{}}, color = 9,
+            faces = {{ {face}, {face}, {face}, {face} }},
+            face_colors = {{ 15, [3] = "accent_alt" }},
+        }}"#
+    ))
+    .exec()
+    .expect("add_model");
+    let dark = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
+    let bright = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::BRIGHT);
+    let colors = |theme| {
+        handles.objects.borrow_mut().resend();
+        let ops = handles.objects.borrow_mut().take_ops(theme);
+        let [
+            ObjectOp::Put {
+                object: Object::Model(model),
+                ..
+            },
+        ] = &ops[..]
+        else {
+            panic!("{ops:?}");
+        };
+        model.face_colors.to_vec()
+    };
+    let named = |theme: &ttymap_tui::theme::UiTheme| theme.named_color("accent_alt").unwrap();
+    assert_eq!(
+        colors(&dark),
+        [Indexed(15), Indexed(9), named(&dark)],
+        "the model's color where none is given, up to the last given"
+    );
+    assert_ne!(named(&dark), named(&bright));
+    assert_eq!(colors(&bright)[2], named(&bright), "names follow the theme");
 }
 
 #[test]
@@ -1258,6 +1300,22 @@ fn add_model_and_set_reject_bad_fields() {
         (
             "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, faces = { { 0, 0, 0, 1, 0, 0, 1, 1, 'x' } } }",
             "face 1 value 9 must be a number",
+        ),
+        (
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, face_colors = 3 }",
+            "face_colors must be a list of colors",
+        ),
+        (
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, face_colors = { top = 3 } }",
+            "face_colors must be a list of colors",
+        ),
+        (
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, faces = { { 0, 0, 0, 1, 0, 0, 1, 1, 0 } }, face_colors = { 3, 4 } }",
+            "face_colors names face 2 of 1",
+        ),
+        (
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, faces = { { 0, 0, 0, 1, 0, 0, 1, 1, 0 } }, face_colors = { 'nocolor' } }",
+            "unknown color \"nocolor\"",
         ),
         (
             "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, scale = 0 }",

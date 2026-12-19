@@ -36,6 +36,9 @@ pub struct Model {
     /// Flat polygons in the same frame, each its corners in order: they
     /// hide what is behind them, this model's own far lines included.
     pub faces: Arc<[Vec<[f32; 3]>]>,
+    /// The faces' colors in their order; a face past its end is filled
+    /// in `color`.
+    pub face_colors: Arc<[Color]>,
     pub scale: f32,
     pub color: Color,
 }
@@ -131,6 +134,7 @@ mod tests {
             },
             segments: Arc::from([[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]]),
             faces: Arc::from([]),
+            face_colors: Arc::from([]),
             scale: 1.0,
             color: Indexed(1),
         }

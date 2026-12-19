@@ -25,6 +25,7 @@ struct Stored {
     pose: Pose,
     segments: Arc<[[f32; 6]]>,
     faces: Arc<[Vec<[f32; 3]>]>,
+    face_colors: Arc<[ObjectColor]>,
     scale: f32,
     color: ObjectColor,
 }
@@ -90,6 +91,7 @@ impl Objects {
         pose: Pose,
         segments: Arc<[[f32; 6]]>,
         faces: Arc<[Vec<[f32; 3]>]>,
+        face_colors: Arc<[ObjectColor]>,
         scale: f32,
         color: ObjectColor,
     ) -> u32 {
@@ -101,6 +103,7 @@ impl Objects {
                 pose,
                 segments,
                 faces,
+                face_colors,
                 scale,
                 color,
             },
@@ -206,6 +209,7 @@ impl Objects {
             pose: s.pose,
             segments: s.segments.clone(),
             faces: s.faces.clone(),
+            face_colors: s.face_colors.iter().map(|c| color(c, theme)).collect(),
             scale: s.scale,
             color: color(&s.color, theme),
         };
@@ -268,6 +272,7 @@ mod tests {
         objects.add(
             pose(lon),
             Arc::from([[0.0; 6]]),
+            Arc::from([]),
             Arc::from([]),
             1.0,
             ObjectColor::Value(Indexed(3)),
@@ -462,6 +467,7 @@ mod tests {
         objects.add(
             pose(0.0),
             Arc::from([[0.0; 6]]),
+            Arc::from([]),
             Arc::from([]),
             1.0,
             ObjectColor::Name("water".into()),

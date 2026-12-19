@@ -40,8 +40,12 @@ local function shape()
     return s
 end
 
+-- A white fuselage over a grey belly, grey wings and engines, and a fin
+-- of a red whose dark shades stay red in 256 colors.
+local WHITE, BELLY, WING, ENGINE, FIN = "#ffffff", "#7a8496", "#a3abb8", "#7d8594", "#ff2a1a"
+
 local function faces()
-    local f = {}
+    local f, paint = {}, {}
     local r = 2.0
     local function oct(y)
         local pts = {}
@@ -56,20 +60,27 @@ local function faces()
     for i = 1, #rings - 1 do wire.band(f, rings[i], rings[i + 1]) end
     wire.cone(f, rings[#rings], { 0, 19, r - 0.3 })
     wire.cone(f, rings[1], { 0, -20, r + 1.2 })
+    -- Around the fuselage from its right side over the top: the sixth
+    -- and seventh of the eight are underneath.
+    wire.paint(paint, f, WHITE, WHITE, WHITE, WHITE, WHITE, BELLY, BELLY, WHITE)
     for _, side in ipairs({ -1, 1 }) do
         face(f, { { side * 1.8, 4, 0.9 }, { side * 17, -6, 2.3 },
                   { side * 17, -8, 2.3 }, { side * 1.8, -3, 0.9 } })
+        wire.paint(paint, f, WING)
         local x0, x1 = side * 5.2, side * 6.8
         local b = { { x0, 1, -0.6 }, { x1, 1, -0.6 }, { x1, 5, -0.6 }, { x0, 5, -0.6 } }
         local t = { { x0, 1, 0.8 }, { x1, 1, 0.8 }, { x1, 5, 0.8 }, { x0, 5, 0.8 } }
         face(f, b)
         face(f, t)
         wire.band(f, b, t)
+        wire.paint(paint, f, ENGINE)
         face(f, { { side * 1, -14, r + 0.8 }, { side * 6.2, -18, r + 1.2 },
                   { side * 6.2, -19.5, r + 1.2 }, { side * 1, -18, r + 0.8 } })
+        wire.paint(paint, f, WING)
     end
     face(f, { { 0, -12, 2 * r }, { 0, -18.5, 11.5 }, { 0, -20.5, 11.5 }, { 0, -19, 2 * r } })
-    return f
+    wire.paint(paint, f, FIN)
+    return f, paint
 end
 
 -- In five strokes, for when it is a few dots across and the full one
@@ -84,10 +95,12 @@ local function far()
     return s
 end
 
+local skin, paint = faces()
+
 return plane.aircraft({
     name = "Airliner",
     color = "accent_alt",
-    shape = shape(), faces = faces(), far = far(), span = 39, body = 4,
+    shape = shape(), faces = skin, face_colors = paint, far = far(), span = 39, body = 4,
     chase = { 60, 120, 250, 500, 1000 }, chase_start = 2,
     eye = { 19, 2 },
     handling = {

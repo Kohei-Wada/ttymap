@@ -39,4 +39,11 @@ function M.cone(out, ring, tip)
     for i = 1, #ring do M.face(out, { ring[i], ring[i % #ring + 1], tip }) end
 end
 
+-- Colors for `add_model`'s `face_colors`: the faces of `faces` that
+-- `colors` has none for yet take the colors given, in turn and over again.
+function M.paint(colors, faces, ...)
+    local turn, from = { ... }, #colors
+    for i = from + 1, #faces do colors[i] = turn[(i - from - 1) % #turn + 1] end
+end
+
 return M
