@@ -115,13 +115,13 @@ pub struct Renderer {
     /// Toggle for tile-rendered text labels (place names, road
     /// names, etc.). When false the `draw` symbol pass is
     /// suppressed; geometry features keep rendering. Plugins flip
-    /// it through `RenderHandle::set_labels_visible`. Default
+    /// it through `EngineCommand::SetLabelsVisible`. Default
     /// `true`.
     labels_visible: bool,
     /// Source-layer names suppressed during the per-feature loop.
     /// Checked once per `LayerData` at the outermost per-tile loop
     /// so the inner feature loop never runs for hidden layers.
-    /// Plugins flip entries through `RenderHandle::set_layer_visible`.
+    /// Plugins flip entries through `EngineCommand::SetLayerVisible`.
     /// Default: empty (every layer renders).
     hidden_layers: HashSet<String>,
     /// When set, the only source layers drawn.

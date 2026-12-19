@@ -10,14 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use clap::Args;
-use ttymap_engine::Config as EngineConfig;
 use ttymap_engine::ipc::EngineCommand;
-use ttymap_engine::map::Viewport;
+use ttymap_engine::map::engine::{Applied, Draw, Engine};
 use ttymap_engine::map::render::canvas_size;
-use ttymap_engine::map::render::objects::ObjectOp;
-use ttymap_engine::map::render::overlay::Overlays;
-use ttymap_engine::map::render::pipeline::RenderPipeline;
-use ttymap_engine::map::styler::Styler;
 use ttymap_tui::screen::Screen;
 
 use ratatui::layout::Rect;
@@ -113,18 +108,6 @@ struct Options {
     max_wait: Duration,
 }
 
-struct Engine {
-    pipeline: RenderPipeline,
-    wake_rx: crossbeam_channel::Receiver<()>,
-    config: EngineConfig,
-}
-
-struct Draw {
-    time: f64,
-    viewport: Viewport,
-    overlays: Overlays,
-}
-
 /// Replay `recording`, handing each frame to `sink` with its number:
 /// the engine's map with the cells drawn over it at the same time laid
 /// over it. `cache_root` is the tile cache's directory, used when the
@@ -181,16 +164,8 @@ fn replay(
                 viewport.width = width;
                 viewport.height = height;
             }
-            let wake_rx = &engine.wake_rx;
-            let (frame, _) = engine.pipeline.render_waiting(
-                &viewport,
-                &draw.overlays,
-                draw.time,
-                options.max_wait,
-                |d| {
-                    let _ = wake_rx.recv_timeout(d);
-                },
-            );
+            let (frame, _) =
+                engine.render_waiting(&viewport, &draw.overlays, draw.time, options.max_wait);
             if let Some(frame) = frame {
                 summary.drawn += 1;
                 map = Some(Arc::new(frame));
@@ -238,78 +213,29 @@ fn apply(
     size: Option<(usize, usize)>,
     cache_root: Option<&Path>,
 ) -> Result<(), String> {
-    if let EngineCommand::Init {
-        config,
-        width,
-        height,
-        theme,
-        ..
-    } = command
-    {
-        let (width, height) = size.unwrap_or((width, height));
-        let cache_dir = cache_root.filter(|_| config.cache.tiles);
-        let (tile_cache, wake_rx) = ttymap_engine::map::tile::build(&config, cache_dir)
-            .map_err(|e| format!("replay: cannot start the engine: {e}"))?;
-        let styler = Arc::new(Styler::with_colors(
-            theme,
-            &config.render.colors,
-            config.tile.source.schema(),
-        ));
-        let mut pipeline = RenderPipeline::new(
-            tile_cache,
-            styler,
-            config.render.language.clone(),
+    match command {
+        EngineCommand::Init {
+            config,
             width,
             height,
-        );
-        pipeline.set_sky(config.render.sky_look());
-        *engine = Some(Engine {
-            pipeline,
-            wake_rx,
-            config,
-        });
-        return Ok(());
-    }
-    if let EngineCommand::Shutdown = command {
-        *engine = None;
-        return Ok(());
-    }
-    let Some(engine) = engine else {
-        return Ok(());
-    };
-    let pipeline = &mut engine.pipeline;
-    match command {
-        EngineCommand::Resize { width, height } => {
-            if size.is_none() {
-                pipeline.resize(width, height);
-            }
-        }
-        EngineCommand::SetTheme(theme) => pipeline.set_styler(Arc::new(Styler::with_colors(
             theme,
-            &engine.config.render.colors,
-            engine.config.tile.source.schema(),
-        ))),
-        EngineCommand::SetLabelsVisible(visible) => pipeline.set_labels_visible(visible),
-        EngineCommand::SetSky(sky) => pipeline.set_sky_time(sky),
-        EngineCommand::SetLayerVisible { layer, visible } => {
-            pipeline.set_layer_visible(&layer, visible)
-        }
-        EngineCommand::Put { id, object } => pipeline.apply_object(ObjectOp::Put { id, object }),
-        EngineCommand::Move { id, pose } => pipeline.apply_object(ObjectOp::Move { id, pose }),
-        EngineCommand::Remove { id } => pipeline.apply_object(ObjectOp::Remove { id }),
-        EngineCommand::Draw {
-            time,
-            viewport,
-            overlays,
             ..
         } => {
-            *draw = Some(Draw {
-                time,
-                viewport,
-                overlays,
-            })
+            let (width, height) = size.unwrap_or((width, height));
+            let cache_dir = cache_root.filter(|_| config.cache.tiles);
+            let built = Engine::new(&config, cache_dir, width, height, theme)
+                .map_err(|e| format!("replay: cannot start the engine: {e}"))?;
+            *engine = Some(built);
         }
-        EngineCommand::Init { .. } | EngineCommand::Shutdown => {}
+        EngineCommand::Shutdown => *engine = None,
+        EngineCommand::Resize { .. } if size.is_some() => {}
+        command => {
+            if let Some(engine) = engine
+                && let Applied::Draw(asked) = engine.apply(command)
+            {
+                *draw = Some(*asked);
+            }
+        }
     }
     Ok(())
 }

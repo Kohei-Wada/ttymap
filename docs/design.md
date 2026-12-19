@@ -179,7 +179,7 @@ arrivals.
 
 The one exception is each plugin's `on_tick`, run from `ui::compose`: a few
 `MapApi` calls that place points, labels and polylines, which go to the
-render thread with the next `RenderTask::Draw`. If one plugin's
+render thread with the next `EngineCommand::Draw`. If one plugin's
 `on_tick` became the bottleneck, move that plugin's work to a worker
 thread; don't redesign the boundary.
 
@@ -189,7 +189,7 @@ thread; don't redesign the boundary.
 returns `Result<_, EngineError>` instead of panicking.** Inside, hot
 paths keep `unwrap` / `expect`.
 
-- **Public boundary**: `map::build`, `map::tile::build` and any future
+- **Public boundary**: `map::Engine::new`, `map::tile::build` and any future
   public spawn or construction helper. Their callers (the engine
   child's entry and `snap`) send errors to `log::error!` or stderr.
   `EngineError` (`ttymap-engine/src/error.rs`) takes
