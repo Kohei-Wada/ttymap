@@ -1,13 +1,13 @@
 -- tps — fly an aircraft over the 3D map, with the camera chasing it.
 --
 -- `f` flies the default aircraft where the map is centred, in 3D, and
--- stops whatever flies. `:` *Fly* lists the aircraft and the Haneda
--- approach demo: Enter flies one, switches to it in flight, or stops the
--- one flying. While one flies, its keys take the map's (`?` lists them),
--- the zoom keys and the wheel step the camera, and the map's turn and
--- pitch keys and a drag look around it, unless the aircraft takes them.
--- Keys the flight does not take, such as `0`, `n` or `3`, move the map,
--- which hands the camera back and stops the flight.
+-- stops whatever flies. `:` *Fly* lists the aircraft: Enter flies one,
+-- switches to it in flight, or stops the one flying. While one flies,
+-- its keys take the map's (`?` lists them), the zoom keys and the wheel
+-- step the camera, and the map's turn and pitch keys and a drag look
+-- around it, unless the aircraft takes them. Keys the flight does not
+-- take, such as `0`, `n` or `3`, move the map, which hands the camera
+-- back and stops the flight.
 --
 -- An aircraft is a module named in the `aircraft` option that returns
 -- a table: its name, drawing, color and camera, and how it moves
@@ -19,7 +19,6 @@
 
 local options = require("ttymap.options")
 local plane = require("plugin.tps.plane")
-local approach = require("plugin.tps.approach")
 local dials = require("plugin.tps.dials")
 
 -- Degrees the camera looks down at the aircraft.
@@ -143,18 +142,6 @@ local function find(id)
     for _, e in ipairs(fleet()) do
         if e.id == id then return e end
     end
-end
-
-local demo = nil
-local function demo_entry()
-    local base = entry("plugin.tps.aircraft.airliner")
-    if not base then return end
-    if not demo or demo.base ~= base.aircraft then
-        local a = approach.aircraft(base.aircraft)
-        demo = { aircraft = a, id = "demo", corners = base.corners, span = base.span, base = base.aircraft }
-    end
-    demo.color, demo.face_colors = base.color, base.face_colors
-    return demo
 end
 
 -- The id of the aircraft last flown in this session.
@@ -475,7 +462,7 @@ local function tick(frame, dt)
         local at = s.from
         if at then
             at.ground = frame:elevation(at.lon, at.lat) or 0
-        elseif not a.scripted then
+        else
             -- Wait for the 3D frame to know the ground here, a few seconds at most.
             s.wait = s.wait + dt
             local ground = frame:camera().mode == "3d" and frame:elevation(s.lon, s.lat)
@@ -621,7 +608,7 @@ local function start(e)
     })
     for axis in pairs(LOOK) do s.look[axis] = { sign = 0, age = 0, down = {}, queued = 0 } end
     state = s
-    if not e.aircraft.scripted then last = e.id end
+    last = e.id
     s.tick = ttymap.on_tick(tick)
     controls(s)
     if e.aircraft.hint then ttymap.notify("Flight: " .. e.aircraft.hint) end
@@ -651,7 +638,7 @@ end
 -- if another flies, or start it.
 local function choose(e)
     local flying = state and state.kind
-    if flying and not flying.aircraft.scripted and not e.aircraft.scripted and flying ~= e then
+    if flying and flying ~= e then
         switch(e)
     elseif flying then
         stop()
@@ -696,7 +683,6 @@ function M.setup(opts)
         label = "Fly",
         invoke = function()
             local all = fleet()
-            all[#all + 1] = demo_entry()
             local by_f = default()
             local rows = all
             ttymap.palette.open({
