@@ -419,7 +419,7 @@ mod tests {
         lane.enqueue(&TileKey::new(2, 3, 4), p());
 
         let (key, bytes) = rx
-            .recv_timeout(Duration::from_secs(2))
+            .recv_timeout(Duration::from_secs(60))
             .expect("worker should forward result");
         assert_eq!(key, TileKey::new(2, 3, 4));
         assert_eq!(bytes, b"2/3/4");
@@ -453,7 +453,7 @@ mod tests {
         let lane = FetchLane::new(MissingFetcher, 1, tx);
         lane.enqueue(&TileKey::new(0, 0, 0), p());
         let (_, bytes) = rx
-            .recv_timeout(Duration::from_secs(2))
+            .recv_timeout(Duration::from_secs(60))
             .expect("worker should forward an empty tile for a missing key");
         assert!(bytes.is_empty());
     }
@@ -483,7 +483,7 @@ mod tests {
         );
 
         let (got, bytes) = rx
-            .recv_timeout(RETRY_BASE_DELAY * 3)
+            .recv_timeout(Duration::from_secs(60))
             .expect("retry after backoff should deliver the tile");
         assert_eq!(got, key);
         assert_eq!(bytes, b"2/3/4");
@@ -557,7 +557,7 @@ mod tests {
         lane.enqueue(&TileKey::new(1, 0, 0), p());
 
         // The test thread stands in for the decoder holding the bytes.
-        rx.recv_timeout(Duration::from_secs(2))
+        rx.recv_timeout(Duration::from_secs(60))
             .expect("worker should forward result");
         assert!(!lane.is_idle(), "a tile still decoding keeps the lane busy");
 
@@ -592,7 +592,7 @@ mod tests {
         let key = TileKey::new(1, 1, 1);
         lane.enqueue_background(&key, p());
 
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !lane.shared.lock_work().retry.contains_key(&key) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(1));
         }

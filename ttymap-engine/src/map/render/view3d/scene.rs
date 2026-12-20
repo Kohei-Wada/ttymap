@@ -416,15 +416,17 @@ fn vertices(ring: &[TilePoint], extent: i32) -> Vec<Vertex> {
     (0..n)
         .map(|i| {
             let (prev, p, next) = (&ring[(i + n - 1) % n], &ring[i], &ring[(i + 1) % n]);
-            let (ex, ey) = ((next.x - p.x) as f32, (next.y - p.y) as f32);
-            let (qx, qy) = ((p.x - prev.x) as f32, (p.y - prev.y) as f32);
+            let d = |a: i16, b: i16| f32::from(a) - f32::from(b);
+            let (ex, ey) = (d(next.x, p.x), d(next.y, p.y));
+            let (qx, qy) = (d(p.x, prev.x), d(p.y, prev.y));
             let (len, qlen) = (ex.hypot(ey).max(1e-6), qx.hypot(qy).max(1e-6));
             let turn = (ex * qx + ey * qy) / (len * qlen);
             Vertex {
                 p: [p.x as f32 * scale, p.y as f32 * scale],
                 // The outward normal, y down: (ey, -ex).
                 light: (ey * sun.0 - ex * sun.1) / len,
-                cut: (p.x == next.x && outside(p.x)) || (p.y == next.y && outside(p.y)),
+                cut: (p.x == next.x && outside(p.x.into()))
+                    || (p.y == next.y && outside(p.y.into())),
                 corner: turn < 0.87,
             }
         })
@@ -539,7 +541,7 @@ mod tests {
                     };
                     p.insert(Arc::from(k), v);
                 }
-                let y = 100 + 50 * i as i32;
+                let y = 100 + 50 * i as i16;
                 Feature {
                     layer_name: Arc::from("transportation"),
                     properties: Arc::new(p),

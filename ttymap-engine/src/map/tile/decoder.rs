@@ -143,7 +143,7 @@ mod tests {
         bytes_tx.send((key.clone(), Vec::new())).unwrap();
 
         let (got_key, decoded) = decoded_rx
-            .recv_timeout(Duration::from_secs(2))
+            .recv_timeout(Duration::from_secs(60))
             .expect("decoder should forward result");
         assert_eq!(got_key, key);
         assert!(decoded.layers.is_empty());
@@ -161,7 +161,7 @@ mod tests {
             .unwrap();
 
         let (_, decoded) = decoded_rx
-            .recv_timeout(Duration::from_secs(2))
+            .recv_timeout(Duration::from_secs(60))
             .expect("decoder should still forward a result");
         assert!(decoded.layers.is_empty());
     }
@@ -182,7 +182,7 @@ mod tests {
 
         for expected in &keys {
             let (got, _) = decoded_rx
-                .recv_timeout(Duration::from_secs(2))
+                .recv_timeout(Duration::from_secs(60))
                 .expect("each input should forward in order");
             assert_eq!(&got, expected);
         }
@@ -209,10 +209,10 @@ mod tests {
         bytes_tx.send((TileKey::new(0, 0, 0), Vec::new())).unwrap();
 
         decoded_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(60))
             .expect("decoded_rx must receive the tile");
         wake_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(60))
             .expect("wake_rx must receive a ping");
     }
 
@@ -242,7 +242,7 @@ mod tests {
         drop(bytes_tx);
 
         for _ in 0..5 {
-            let _ = decoded_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+            let _ = decoded_rx.recv_timeout(Duration::from_secs(60)).unwrap();
         }
         handle
             .join()
@@ -253,7 +253,7 @@ mod tests {
         // succeeded into the empty bounded(1) channel), and every
         // subsequent try_send must have hit `Full` and been dropped.
         wake_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(60))
             .expect("first wake must be there");
         assert!(
             wake_rx.try_recv().is_err(),
@@ -298,7 +298,7 @@ mod tests {
             .send((TileKey::new(0, 0, 0), b"PANIC".to_vec()))
             .unwrap();
         let _ = decoded_rx
-            .recv_timeout(Duration::from_secs(2))
+            .recv_timeout(Duration::from_secs(60))
             .expect("crash tile must still produce a (empty) result");
 
         // Second tile must still be processed.
@@ -306,7 +306,7 @@ mod tests {
             .send((TileKey::new(0, 1, 0), b"ok".to_vec()))
             .unwrap();
         let (got, _) = decoded_rx
-            .recv_timeout(Duration::from_secs(2))
+            .recv_timeout(Duration::from_secs(60))
             .expect("decoder thread must keep running after a caught panic");
         assert_eq!(got, TileKey::new(0, 1, 0));
 

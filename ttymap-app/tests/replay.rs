@@ -3,9 +3,11 @@
 //! uses the network. Unix only, as `snap_exit.rs`.
 #![cfg(unix)]
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -19,37 +21,13 @@ use ttymap_engine::map::render::canvas_size;
 use ttymap_engine::map::render::pipeline::DrawMode;
 use ttymap_tui::grid::Grid;
 
-const FIXTURE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../ttymap-engine/tests/fixtures/shinjuku-14-14549-6451.pbf"
-);
+use common::{home, ttymap};
+
 const COLS: u16 = 20;
 const ROWS: u16 = 6;
 
-fn home(test: &str) -> PathBuf {
-    let home = std::env::temp_dir().join(format!("ttymap-replay-{}-{test}", std::process::id()));
-    let _ = fs::remove_dir_all(&home);
-    fs::create_dir_all(&home).unwrap();
-    home
-}
-
-fn cache(home: &Path) -> PathBuf {
-    if cfg!(target_os = "macos") {
-        home.join("Library/Caches/ttymap")
-    } else {
-        home.join("CACHE/ttymap")
-    }
-}
-
 fn put_tile(home: &Path) {
-    let source = cache(home).join("openfreemap");
-    fs::create_dir_all(source.join("b1/14")).unwrap();
-    fs::write(
-        source.join("tilejson.json"),
-        r#"{"tiles":["https://tiles.invalid/b1/{z}/{x}/{y}.pbf"]}"#,
-    )
-    .unwrap();
-    fs::copy(FIXTURE, source.join("b1/14/14549-6451.pbf")).unwrap();
+    common::put_tile(home, "https://tiles.invalid/b1/{z}/{x}/{y}.pbf");
 }
 
 /// Record a flat map of the middle of tile 14/14549/6451, turning it
@@ -95,19 +73,7 @@ fn record_with(path: &Path, over: impl Fn(&Recorder, usize)) {
 }
 
 fn replay(home: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttymap"));
-    for var in ["CONFIG", "DATA", "CACHE", "STATE"] {
-        command.env(format!("XDG_{var}_HOME"), home.join(var));
-    }
-    for var in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
-        command
-            .env(var, "socks5h://127.0.0.1:1")
-            .env(var.to_lowercase(), "socks5h://127.0.0.1:1");
-    }
-    command
-        .env_remove("NO_PROXY")
-        .env_remove("no_proxy")
-        .env("HOME", home)
+    ttymap(home)
         .arg("replay")
         .args(args)
         .output()

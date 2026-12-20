@@ -6,7 +6,7 @@
 //! [`Renderer`] (and so the test names sit next to the implementation
 //! they exercise).
 //!
-//! Coordinate pipeline for each point: `TilePoint` (i32, 0..extent)
+//! Coordinate pipeline for each point: `TilePoint` (i16, 0..extent)
 //! → f64 screen offset relative to `vis.pos_{x,y}` → final screen
 //! pixel (i32). The f64 step is where we spend precision for the
 //! divide; the final `as i32` rounds toward zero, matching the

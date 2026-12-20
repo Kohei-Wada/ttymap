@@ -6,8 +6,10 @@
 //! (`CacheConfig.tiles = false`) so the test never touches `~/.cache/`
 //! or the network — engine build resolves entirely in memory.
 
+mod common;
+
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -34,10 +36,7 @@ fn workerless_config() -> Config {
 
 #[test]
 fn engine_worker_init_ready_shutdown_round_trip() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ttymap"))
-        .arg("engine-worker")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+    let mut child = common::engine_worker()
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn engine-worker");
@@ -150,10 +149,7 @@ const BACKGROUND: Color = Color::Rgb([0x12, 0x34, 0x56]);
 /// theme switch.
 #[test]
 fn engine_worker_draws_in_the_users_colors() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ttymap"))
-        .arg("engine-worker")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+    let mut child = common::engine_worker()
         .spawn()
         .expect("spawn engine-worker");
     let mut stdin = child.stdin.take().expect("child stdin");
@@ -211,10 +207,7 @@ fn engine_worker_draws_in_the_users_colors() {
 /// mismatch, and the engine exits instead of guessing.
 #[test]
 fn engine_worker_refuses_another_protocol_version() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ttymap"))
-        .arg("engine-worker")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+    let mut child = common::engine_worker()
         .spawn()
         .expect("spawn engine-worker");
     let mut stdin = child.stdin.take().expect("child stdin");
@@ -242,10 +235,7 @@ fn engine_worker_refuses_another_protocol_version() {
 /// supervised teardown). The child must not panic or write to stderr.
 #[test]
 fn engine_worker_exits_cleanly_on_stdin_eof_before_init() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ttymap"))
-        .arg("engine-worker")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+    let mut child = common::engine_worker()
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn engine-worker");
@@ -273,10 +263,7 @@ fn engine_worker_exits_cleanly_on_stdin_eof_before_init() {
 fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
     // About 8 bytes a cell: 3000x1500 cells is well over 16 MiB.
     let (width, height) = (6000, 6000);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ttymap"))
-        .arg("engine-worker")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+    let mut child = common::engine_worker()
         .spawn()
         .expect("spawn engine-worker");
     let mut stdin = child.stdin.take().expect("child stdin");
