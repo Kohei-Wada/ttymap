@@ -391,7 +391,7 @@ impl<'a> MapApi<'a> {
     /// does `pixel_buf |= bit; fg_buf = color`).
     ///
     /// Coords with fewer than 2 points are silently dropped — see the
-    /// Lua-bridge filter in `ttymap-lua/src/api/map.rs::polyline`.
+    /// Lua-bridge filter in `ttymap-lua/src/api/draw.rs::polyline`.
     /// Off-canvas portions of the projected line are no-ops (Bresenham
     /// and `set_pixel`'s bounds check). `alts` (meters above the
     /// ground, one per coordinate, or empty) only matter in 3D.
