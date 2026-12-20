@@ -15,10 +15,10 @@ Cargo rejects anything else.
 | `ttymap-engine` | Tiles (fetch, decode, cache), styler, flat and 3D renderer, `MapState` and the camera, `MapFrame`, color data, IPC types, HTTP client. **No ratatui, crossterm or mlua.** | nothing |
 | `ttymap-shared` | `UserCommand`, `EventBus` / `Event`, keys (`key`) and `Input` (`input`) | engine |
 | `ttymap-config` | `Config` / `RuntimeConfig` (engine config plus app knobs), `KeybindingOverrides`, XDG dirs | engine |
-| `ttymap-tui` | compositor, palette, ratatui theme adapter, input (keymap, mouse, input thread), `AppEvent`, overlay sink | engine, shared, config |
+| `ttymap-tui` | compositor, palette, ratatui theme adapter, input (keymap, mouse, release), `AppEvent`, overlay sink | engine, shared, config |
 | `ttymap-lua` | the Lua VM and the `ttymap` global; see [Lua subsystem](lua-architecture.md) | engine, shared, config, tui |
 | `ttymap-cli` | `snap`, `ctl` and the `engine-worker` subcommand | engine, shared, config, lua |
-| `ttymap-app` | `App` (state hub and event loop), `main.rs`, `EngineHandle`, control socket, logging, `--record` and `replay` (it draws PNGs as `ctl screen` does). Builds the `ttymap` binary. | all |
+| `ttymap-app` | `App` (state hub and event loop), `main.rs`, terminal I/O, `EngineHandle`, control socket, logging, `--record` and `replay` (it draws PNGs as `ctl screen` does). Builds the `ttymap` binary. | all |
 
 `runtime/` (bundled `init.lua`, libs and plugins) and `plugins/` (the
 plugins `ttymap.pack` fetches) sit at the workspace root, not in a crate.
@@ -31,14 +31,14 @@ command tracked it). The real layering boundary is between crates.
 
 ## Layers
 
-Only `ttymap-tui`, `ttymap-cli` and `ttymap-app` use crossterm; ratatui
+Only `ttymap-cli` and `ttymap-app` use crossterm; ratatui
 only `ttymap-tui`, `ttymap-app` and, for now, `ttymap-lua`; mlua only `ttymap-lua`. The bans
 in `deny.toml` fail CI otherwise.
 
 Input is `ttymap_shared::input::Input` (keys pressed, repeated and let
 go, mouse, resize, focus lost), with keys in `ttymap_shared::key`,
-ttymap's own names for them. The input thread turns the terminal's
-events into them (`ttymap_tui::input::Translator`), the one place
+ttymap's own names for them. The input thread turns terminal
+events into them (`ttymap_app::input::Translator`), the one place
 crossterm's events appear, and decides there when a key counts as let
 go. The App, the compositor, the keymap and the Lua host see only
 those.
