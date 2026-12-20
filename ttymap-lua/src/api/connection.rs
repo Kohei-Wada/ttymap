@@ -331,6 +331,7 @@ mod tests {
     use ttymap_engine::map::render::overlay::Overlays;
 
     use super::*;
+    #[cfg(unix)]
     use crate::api::process::{HostProcess, TERM_GRACE};
     use crate::map_api::MapApi;
     use crate::test_support::{Vm, fixture};
