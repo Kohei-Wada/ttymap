@@ -86,7 +86,7 @@ mod tests {
     use super::*;
     use crate::map::tile::decode::TilePoint;
 
-    fn road(name: &str, class: &str, line: &[(i32, i32)]) -> Feature {
+    fn road(name: &str, class: &str, line: &[(i16, i16)]) -> Feature {
         let points: Vec<TilePoint> = line.iter().map(|&(x, y)| TilePoint { x, y }).collect();
         let xs = || points.iter().map(|p| f64::from(p.x));
         let ys = || points.iter().map(|p| f64::from(p.y));

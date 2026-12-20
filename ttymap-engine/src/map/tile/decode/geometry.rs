@@ -12,6 +12,16 @@ pub(super) fn zigzag(n: u32) -> i32 {
     ((n >> 1) as i32) ^ -((n & 1) as i32)
 }
 
+/// A point past i16 is clamped to it: at least seven tile widths off
+/// the tile, so only the far end of an edge running there moves.
+fn point(x: i32, y: i32) -> TilePoint {
+    let clamp = |v: i32| v.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
+    TilePoint {
+        x: clamp(x),
+        y: clamp(y),
+    }
+}
+
 /// Decode an MVT geometry stream into rings of points.
 ///
 /// For POLYGON (geom_type 3), all rings (outer + holes) are flattened
@@ -55,7 +65,7 @@ pub(super) fn decode_geometry(geometry: &[u32]) -> Vec<Vec<TilePoint>> {
                     i += 2;
                     cx += dx;
                     cy += dy;
-                    current.push(TilePoint { x: cx, y: cy });
+                    current.push(point(cx, cy));
                 }
             }
             2 => {
@@ -69,7 +79,7 @@ pub(super) fn decode_geometry(geometry: &[u32]) -> Vec<Vec<TilePoint>> {
                     i += 2;
                     cx += dx;
                     cy += dy;
-                    current.push(TilePoint { x: cx, y: cy });
+                    current.push(point(cx, cy));
                 }
             }
             7 => {
@@ -128,6 +138,15 @@ mod tests {
         assert_eq!(rings[0][0].y, 0);
         assert_eq!(rings[0][1].x, 1);
         assert_eq!(rings[0][1].y, 2);
+    }
+
+    #[test]
+    fn decode_geometry_clamps_points_past_i16() {
+        // MoveTo (40000, -40000), LineTo back by (-39990, 39990).
+        let geometry = vec![9u32, 80000, 79999, 10, 79979, 79980];
+        let rings = decode_geometry(&geometry);
+        assert_eq!((rings[0][0].x, rings[0][0].y), (i16::MAX, i16::MIN));
+        assert_eq!((rings[0][1].x, rings[0][1].y), (10, -10));
     }
 
     /// Regression for issue #102. A MoveTo command claiming more

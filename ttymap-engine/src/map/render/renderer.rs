@@ -689,7 +689,7 @@ mod tests {
 
         // Two CW (= outer in Y-down) rings packed into one feature.
         // Ring A occupies upper-left; ring B occupies lower-right.
-        let cw_square = |x0: i32, y0: i32, x1: i32, y1: i32| {
+        let cw_square = |x0: i16, y0: i16, x1: i16, y1: i16| {
             vec![
                 TilePoint { x: x0, y: y0 },
                 TilePoint { x: x1, y: y0 },
@@ -800,8 +800,8 @@ mod tests {
         fn make(extent: u32) -> TileData<'static> {
             let e = extent as i32;
             let p = |fx: i32, fy: i32| TilePoint {
-                x: e * fx / 10,
-                y: e * fy / 10,
+                x: (e * fx / 10) as i16,
+                y: (e * fy / 10) as i16,
             };
             let points = Arc::new(vec![vec![p(2, 5), p(5, 2), p(8, 5), p(5, 8), p(2, 5)]]);
             let feature = Feature {
@@ -887,7 +887,7 @@ mod tests {
         // `place` in the OpenMapTiles schema renders as a Symbol whose
         // text comes from `name`. A single point near tile center.
         fn make(extent: u32) -> TileData<'static> {
-            let e = extent as i32;
+            let e = extent as i16;
             let mut props: HashMap<Arc<str>, PropertyValue> = HashMap::new();
             props.insert(Arc::from("name"), PropertyValue::String("X".into()));
             props.insert(Arc::from("class"), PropertyValue::String("city".into()));
@@ -1039,7 +1039,7 @@ mod tests {
         // A single CW square covering the whole tile, decoded as the
         // `water` source layer. Renders as a saturated fill at
         // zoom=14 with the `Dark` palette's water colour.
-        let cw_square = |x0: i32, y0: i32, x1: i32, y1: i32| {
+        let cw_square = |x0: i16, y0: i16, x1: i16, y1: i16| {
             vec![
                 TilePoint { x: x0, y: y0 },
                 TilePoint { x: x1, y: y0 },
@@ -1209,7 +1209,7 @@ mod tests {
         use crate::map::render::view::VisibleTile;
         use crate::map::tile::decode::{Feature, TilePoint};
 
-        let cw_square = |x0: i32, y0: i32, x1: i32, y1: i32| {
+        let cw_square = |x0: i16, y0: i16, x1: i16, y1: i16| {
             vec![
                 TilePoint { x: x0, y: y0 },
                 TilePoint { x: x1, y: y0 },
@@ -1326,7 +1326,7 @@ mod tests {
         use crate::map::render::view::VisibleTile;
         use crate::map::tile::decode::TilePoint;
 
-        let feature = |layer: &str, props: &[(&str, &str)], points: Vec<(i32, i32)>| {
+        let feature = |layer: &str, props: &[(&str, &str)], points: Vec<(i16, i16)>| {
             let props = props
                 .iter()
                 .map(|&(k, v)| (Arc::from(k), PropertyValue::String(Arc::from(v))))

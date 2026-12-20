@@ -31,14 +31,15 @@ pub mod proto {
 
 /// A point in the MVT **tile-local** coordinate space.
 ///
-/// Coordinates are integers in the layer's `extent` (typically 0..4096).
-/// They are distinct from *screen pixels* and from *world Mercator*
+/// Coordinates are integers in the layer's `extent` (typically 0..4096)
+/// plus the tile buffer; i16 holds the -4096..8192 that OpenFreeMap
+/// tiles reach. They are distinct from *screen pixels* and from *world Mercator*
 /// coordinates (see `geo::TileCoord`); converting between them happens
 /// at render time in [`crate::map::render::renderer`].
 #[derive(Debug, Clone)]
 pub struct TilePoint {
-    pub x: i32,
-    pub y: i32,
+    pub x: i16,
+    pub y: i16,
 }
 
 // ── Feature ────────────────────────────────────────────────────────────────────
