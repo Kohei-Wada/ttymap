@@ -1,9 +1,14 @@
 //! How the ground past the near tiles fades: the earth's curve, the
 //! horizon, and the distance fog.
 
-/// Earth's radius in metres, bent by refraction (k = 0.13) as the eye
-/// sees it, for the drop of far terrain below the horizon.
-pub(super) const EARTH_R: f32 = 6_371_000.0 / (1.0 - 0.13);
+/// Earth's radius in metres.
+const EARTH_M: f32 = 6_371_000.0;
+/// Refraction low in the air: light bends with a radius this share of
+/// the earth's.
+const REFRACTION: f32 = 0.13;
+/// The air's scale height in metres: from much higher than this, the
+/// sight line to the horizon bends only in its last stretch.
+const AIR_M: f32 = 8_500.0;
 /// Share of braille cells that keep their dots on far terrain where it
 /// starts and at the horizon.
 const FAR_DOTS: (f32, f32) = (0.8, 0.25);
@@ -19,20 +24,30 @@ pub(super) const HORIZON_SHARE: f32 = 0.6;
 /// outline, so its cut edge does not draw a false skyline.
 const FAR_OUTLINE: f32 = 0.85;
 
-/// How the ground past the near tiles drops with the earth's curve:
-/// nothing up to `from` metres from the camera's foot, `back` metres
-/// behind the map center on the turned ground, then more and more.
+/// Earth's radius in metres as an eye `height` metres up sees it, bent
+/// by refraction: the low air's up to about 34 km, then less as the
+/// sight line to the horizon runs through the air for a smaller share
+/// of its length (`2 * sqrt(AIR_M / height)`).
+pub(super) fn earth_r(height: f32) -> f32 {
+    let share = (2.0 * (AIR_M / height.max(1.0)).sqrt()).min(1.0);
+    EARTH_M / (1.0 - REFRACTION * share)
+}
+
+/// How the ground drops with the earth's curve, more and more away from
+/// the camera's foot, `back` metres behind the map center on the turned
+/// ground, the earth `r` metres round as the eye sees it; all of it
+/// raised by `base` metres.
 #[derive(Clone, Copy)]
 pub(super) struct Bend {
     pub(super) back: f32,
-    pub(super) from: f32,
+    pub(super) r: f32,
+    pub(super) base: f32,
 }
 
 impl Bend {
     /// Metres the ground at a turned point lies below a flat earth.
     pub(super) fn drop(&self, x: f32, y: f32) -> f32 {
-        let d2 = (x * x + (y + self.back) * (y + self.back)).max(self.from * self.from);
-        (d2 - self.from * self.from) / (2.0 * EARTH_R)
+        (x * x + (y + self.back) * (y + self.back)) / (2.0 * self.r) - self.base
     }
 }
 
@@ -65,7 +80,15 @@ impl Far {
 /// How far the sea's horizon lies from an eye `height` metres above
 /// it, in metres: the earth's curve, bent by refraction.
 pub(super) fn horizon(height: f32) -> f32 {
-    (2.0 * EARTH_R * height.max(0.0)).sqrt()
+    (2.0 * earth_r(height) * height.max(0.0)).sqrt()
+}
+
+/// Degrees the horizon lies under the level of an eye `height` metres
+/// over the sea, the ground drawn out to `reach` metres.
+pub(super) fn dip(height: f32, reach: f32) -> f64 {
+    f64::from(height / reach + reach / (2.0 * earth_r(height)))
+        .atan()
+        .to_degrees()
 }
 
 /// Distance fog: nothing up to `start` metres of depth, thickest at
@@ -100,18 +123,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn far_ground_drops_with_the_earths_curve() {
+    fn refraction_lifts_the_low_horizon_and_fades_from_high_up() {
+        let low = EARTH_M / (1.0 - REFRACTION);
+        assert_eq!(earth_r(1000.0), low);
+        assert_eq!(earth_r(30_000.0), low);
+        assert!(
+            earth_r(400_000.0) < EARTH_M * 1.05,
+            "{}",
+            earth_r(400_000.0)
+        );
+        // The true dip of a horizon on a round earth without air.
+        let truth = |h: f32| (EARTH_M / (EARTH_M + h)).acos().to_degrees();
+        for (h, slack) in [
+            (1000.0, 0.1),
+            (15_000.0, 0.3),
+            (100_000.0, 0.5),
+            (400_000.0, 0.7),
+        ] {
+            let d = dip(h, horizon(h)) as f32;
+            assert!(
+                d < truth(h) && truth(h) - d < slack,
+                "{h} m: {d} against {}",
+                truth(h)
+            );
+        }
+    }
+
+    #[test]
+    fn the_ground_drops_with_the_earths_curve_from_the_foot() {
         let b = Bend {
             back: 1000.0,
-            from: 20_000.0,
+            r: earth_r(1000.0),
+            base: 0.0,
         };
-        assert_eq!(b.drop(0.0, 10_000.0), 0.0);
-        // 100 km ahead of the foot: about 0.68 km down, less what is
-        // already in from the seam.
+        assert_eq!(b.drop(0.0, -1000.0), 0.0);
+        // 100 km ahead of the foot: about 0.68 km down.
         let d = b.drop(0.0, 99_000.0);
-        let want = (100_000.0_f32.powi(2) - 20_000.0_f32.powi(2)) / (2.0 * EARTH_R);
-        assert!((d - want).abs() < 1.0 && (600.0..700.0).contains(&d), "{d}");
-        assert!(b.drop(30_000.0, 0.0) > 0.0);
+        assert!((600.0..700.0).contains(&d), "{d}");
+        assert_eq!(b.drop(30_000.0, -1000.0), b.drop(0.0, 29_000.0));
     }
 
     #[test]

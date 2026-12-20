@@ -49,7 +49,7 @@ use self::record::{
 };
 use self::roads::way_end;
 use self::scene::{Scene, Shape, Way};
-use self::terrain::{FarMesh, TileGround};
+use self::terrain::{Curve, FarMesh, TileGround};
 use super::frame::{MapCell, MapFrame};
 use super::objects::Objects;
 use super::overlay::Overlays;
@@ -131,10 +131,11 @@ struct Bands {
 
 impl Bands {
     /// The ground under the `i`th near scene, on terrain.
-    fn lift(&self, i: usize) -> Option<TileGround<'_>> {
+    fn lift<'a>(&'a self, cam: &'a Camera, i: usize) -> Option<TileGround<'a>> {
         self.terrain.then(|| TileGround {
             grid: self.grids[i].as_deref(),
             pivot: self.pivot,
+            curve: Some(Curve::new(cam, self.scenes[i].1)),
             far: None,
         })
     }
@@ -151,7 +152,8 @@ impl Bands {
         TileGround {
             grid: Some(grid),
             pivot: self.pivot,
-            far: Some(FarMesh::new(cam, place, cells)),
+            curve: Some(Curve::new(cam, place)),
+            far: Some(FarMesh { cells }),
         }
     }
 
@@ -544,8 +546,7 @@ impl View3dRenderer {
         // height over that far and by the earth curving away.
         let dip = if bands.terrain {
             let reach = cam.reach(bands.pivot);
-            f64::from(eye_height(&cam, bands.pivot) / reach + reach / (2.0 * fog::EARTH_R))
-                .to_degrees()
+            fog::dip(eye_height(&cam, bands.pivot), reach)
         } else {
             0.0
         };
@@ -612,7 +613,7 @@ impl View3dRenderer {
         }
         let mut placed = Vec::new();
         if renderer.labels_visible() {
-            let z = |i: usize, p: [f32; 2]| bands.lift(i).map_or(0.0, |g| g.lift(p));
+            let z = |i: usize, p: [f32; 2]| bands.lift(&cam, i).map_or(0.0, |g| g.z(p));
             let labels = labels::project(&cam, &bands.scenes, zoom, &z);
             let dots = self.strips.iter().flat_map(|s| s.layers.model_dots());
             let models = labels::Models::new(cols, rows, width, dots.copied());
@@ -823,6 +824,13 @@ impl View3dRenderer {
         let mut grids = Vec::new();
         let mut footings = Vec::new();
         let mut ground = Vec::new();
+        if terrain.is_some() {
+            // No near ground past the horizon: the earth hides it.
+            let ahead = cam.reach(pivot) - cam.dist * cam.cos_p;
+            let horizon = cam.depth(ahead, -pivot.max(0.0) - cam.bend().drop(0.0, ahead));
+            cam.near_end = cam.near_end.min(horizon / cam.dist);
+            cam.haze = cam.haze.min(cam.near_end);
+        }
         let tiles = sight(
             cam,
             at.cx,
@@ -1121,6 +1129,7 @@ impl<O: Out> Painter<O> {
             let tile = TileGround {
                 grid: t.grid.as_deref(),
                 pivot,
+                curve: Some(Curve::new(cam, t.place)),
                 far: None,
             };
             terrain::mesh(cam, t.place, tile, i as u32, &mut self.rec, &mut pts);

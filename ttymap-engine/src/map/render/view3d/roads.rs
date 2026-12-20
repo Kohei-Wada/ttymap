@@ -257,7 +257,7 @@ impl<O: Out> Painter<O> {
         for fill in [true, false] {
             for i in self.mine(bands.scenes.len()) {
                 let (scene, place) = &bands.scenes[i];
-                let (place, lift) = (*place, bands.lift(i));
+                let (place, lift) = (*place, bands.lift(cam, i));
                 let mut near = NearWay {
                     place,
                     lift,

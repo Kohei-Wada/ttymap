@@ -481,11 +481,19 @@ impl Camera {
         ]
     }
 
-    /// How the earth curves away under the ground past the near range.
+    /// How the earth curves away under the ground, from under an eye;
+    /// for a camera circling a point, raised to keep that point where it
+    /// is.
     pub(super) fn bend(&self) -> Bend {
+        let (back, r) = (self.dist * self.cos_p, fog::earth_r(self.eye_z()));
         Bend {
-            back: self.dist * self.cos_p,
-            from: self.dist * self.near_end,
+            back,
+            r,
+            base: if self.eye {
+                0.0
+            } else {
+                back * back / (2.0 * r)
+            },
         }
     }
 
@@ -542,11 +550,19 @@ impl Camera {
         x >= 0.0 && y >= 0.0 && x < self.w && y < self.h
     }
 
+    /// Most metres the earth's curve drops the ground within `r` of the
+    /// turned point `x`, `y`.
+    fn sag(&self, [x, y]: [f32; 2], r: f32) -> f32 {
+        let d = x.hypot(y + self.dist * self.cos_p) + r;
+        d * d / (2.0 * self.bend().r)
+    }
+
     /// Whether anything standing on a ground circle may be on screen.
     pub(super) fn sees(&self, [x, y]: [f32; 2], r: f32, height: f32, far: f32) -> bool {
+        let zlo = self.zlo - self.sag([x, y], r);
         if self.eye || self.sin_r != 0.0 {
             let square = [[-r, -r], [r, -r], [r, r], [-r, r]].map(|[a, b]| [x + a, y + b]);
-            return !box_outside(self, &square, self.zlo, height + self.zhi, self.dist * far);
+            return !box_outside(self, &square, zlo, height + self.zhi, self.dist * far);
         }
         let d = self.depth(y, 0.0);
         if d + r < self.dist * NEAR || d - r > self.dist * far {
@@ -556,7 +572,7 @@ impl Camera {
         if x.abs() - r > d * self.w / 2.0 / self.f {
             return false;
         }
-        let low = (y - r) * self.sin_p + self.zlo;
+        let low = (y - r) * self.sin_p + zlo;
         let high = (y + r) * self.sin_p + height + self.zhi;
         high >= -d * (self.h - self.cy) / self.f && low <= d * self.cy / self.f
     }
@@ -722,7 +738,8 @@ pub(super) const CORNERS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [
 /// Whether a ground quad nearer than `far` metres of depth reaches into
 /// the view, allowing for a skyline.
 fn corner_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32) -> bool {
-    quad_test(cam, corners, far, cam.zlo, SKYLINE_M + cam.zhi)
+    let sag = corners.iter().map(|&c| cam.sag(c, 0.0)).fold(0.0, f32::max);
+    quad_test(cam, corners, far, cam.zlo - sag, SKYLINE_M + cam.zhi)
 }
 
 /// Whether anything from `lo` to `hi` metres over a ground quad nearer

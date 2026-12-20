@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::blocks::{self, Blocks, FRAME_POINTS, KeptBlocks, SentBlocks};
 use super::camera::{Anchor, Camera, Placement};
 use super::marks::Ground;
-use super::terrain::{FarMesh, TileGround};
+use super::terrain::{Curve, FarMesh, TileGround};
 use crate::geo::{self, LonLat};
 use crate::map::View3d;
 use crate::map::terrain::grid::{Grid, N};
@@ -314,6 +314,7 @@ impl Relief {
         let ground = TileGround {
             grid: Some(self.grid((tx as i32).rem_euclid(size), ty as i32)?),
             pivot: self.pivot,
+            curve: None,
             far: None,
         };
         Some(ground.lift([(x - tx) as f32, (y - ty) as f32]))
@@ -554,7 +555,7 @@ impl Lens {
         let up = if sea {
             self.marks().over_sea(east, north, alt)
         } else {
-            alt + self.relief.height(&self.at, east, north)
+            alt + self.marks().height(east, north)
         };
         let [x, y] = cam.turn(east, north);
         let (back, eye) = (-cam.dist * cam.cos_p, cam.eye_z());
@@ -563,7 +564,7 @@ impl Lens {
             let [e, n] = cam.unturn([x * s, back + (y - back) * s]);
             self.relief
                 .near(&self.at, e, n)
-                .is_some_and(|h| h > eye + (up - eye) * s + SIGHT_SLACK_M)
+                .is_some_and(|h| h - self.marks().drop(e, n) > eye + (up - eye) * s + SIGHT_SLACK_M)
         })
     }
 
@@ -583,9 +584,10 @@ impl Lens {
             let ground = TileGround {
                 grid: Some(g),
                 pivot: self.relief.pivot,
+                curve: None,
                 far: None,
             };
-            return Some(ground.lift(at(tx, ty, x, y)));
+            return Some(ground.lift(at(tx, ty, x, y)) - self.marks().drop(east, north));
         }
         let Anchor { cx, cy, tile_m, .. } = self.at;
         for &zt in &self.far_zooms {
@@ -602,7 +604,8 @@ impl Lens {
                 let ground = TileGround {
                     grid: Some(g),
                     pivot: self.relief.pivot,
-                    far: Some(FarMesh::new(&self.cam, place, cells)),
+                    curve: Some(Curve::new(&self.cam, place)),
+                    far: Some(FarMesh { cells }),
                 };
                 return Some(ground.z(at(tx, ty, x, y)));
             }
@@ -649,7 +652,7 @@ impl Lens {
         let above = |d: f32| {
             let p = at(d);
             let [east, north] = cam.unturn([p[0], p[1]]);
-            p[2] - self.relief.height(&self.at, east, north)
+            p[2] - self.marks().height(east, north)
         };
         let (near, far) = (cam.near(), cam.dist * cam.near_end);
         let reach = cam.reach(self.relief.pivot);
@@ -1088,7 +1091,8 @@ mod tests {
             let drawn = TileGround {
                 grid: Some(g),
                 pivot: 300.0,
-                far: Some(FarMesh::new(&l.cam, *place, *cells)),
+                curve: Some(Curve::new(&l.cam, *place)),
+                far: Some(FarMesh { cells: *cells }),
             };
             for uv in [[0.3, 0.6], [0.71, 0.13], [0.5, 0.5]] {
                 let [x, y] = place.ground(&l.cam, uv);
@@ -1113,7 +1117,7 @@ mod tests {
     fn back(l: &Lens, ll: LonLat) -> Option<(f32, f32)> {
         let [east, north] = l.at.place(ll, None)?.map(|m| m as f32);
         let [x, y] = l.cam.turn(east, north);
-        let near = l.relief.height(&l.at, east, north);
+        let near = l.marks().height(east, north);
         if l.cam.depth(y, near) <= l.cam.dist * l.cam.near_end {
             return l.screen(ll, 0.0, false);
         }

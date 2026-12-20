@@ -193,12 +193,33 @@ pub(super) fn key(
     })
 }
 
-/// The canvas row of dots the horizon lies on, `dip` degrees under the
-/// eye's level.
+/// The canvas row of dots the horizon lies on at the sides of the
+/// screen, `dip` degrees under the eye's level all round: as it curves,
+/// lower there than in the middle.
 pub(super) fn horizon(cam: &Camera, dip: f64) -> f32 {
     let pitch = f64::from(cam.sin_p.atan2(cam.cos_p));
-    let down = (dip.to_radians() - pitch).clamp(-1.5, 1.5);
-    cam.cy + cam.f * down.tan() as f32
+    let (s, c) = pitch.sin_cos();
+    let (f, u, tan) = (
+        f64::from(cam.f),
+        f64::from(cam.w / 2.0),
+        dip.to_radians().tan(),
+    );
+    // How far under the horizon the side of the screen looks at `a`
+    // under the middle row: more the lower.
+    let under = |a: f64| {
+        let v = f * a.tan();
+        f * s + v * c - tan * (u * u + (f * c - v * s).powi(2)).sqrt()
+    };
+    let (mut lo, mut hi) = (-1.5_f64, 1.5_f64);
+    for _ in 0..40 {
+        let mid = (lo + hi) / 2.0;
+        if under(mid) < 0.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    cam.cy + cam.f * lo.tan() as f32
 }
 
 /// The sky of one frame: a color for each row of cells, and how it meets
@@ -403,6 +424,24 @@ mod tests {
         let dusk = NOON + 4.0 * 3600.0 + 40.0 * 60.0;
         assert_ne!(key(dusk), key(dusk + 600.0), "dusk");
         assert_eq!(SkyLook::OFF.time(0.0, NOON), None);
+    }
+
+    #[test]
+    fn the_horizon_curves_down_to_the_sides_as_much_as_it_dips() {
+        let view = crate::map::View3d {
+            pitch: 80.0,
+            ..crate::map::View3d::default()
+        };
+        let cam = Camera::new(35.7, 15.0, view, 200, 120, 15);
+        let pitch = f64::from(cam.sin_p.atan2(cam.cos_p));
+        let middle = |dip: f64| cam.cy + cam.f * (dip.to_radians() - pitch).tan() as f32;
+        assert!(
+            (horizon(&cam, 0.0) - middle(0.0)).abs() < 0.5,
+            "a flat earth"
+        );
+        let (low, high) = (horizon(&cam, 1.0), horizon(&cam, 19.0));
+        assert!(low - middle(1.0) < 1.0, "{low} {}", middle(1.0));
+        assert!(high - middle(19.0) > 3.0, "{high} {}", middle(19.0));
     }
 
     #[test]
