@@ -4,17 +4,16 @@
 //! once per layer (in `super::decode`) so each feature only pays for
 //! `Arc::clone` rather than a fresh heap allocation per tag.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::proto;
-use crate::map::tile::property::PropertyValue;
+use crate::map::tile::property::{PropertyValue, Props};
 
 pub(super) fn decode_tags_into(
     tags: &[u32],
     keys_arc: &[Arc<str>],
     values_pool: &[Option<PropertyValue>],
-    props: &mut HashMap<Arc<str>, PropertyValue>,
+    props: &mut Props,
 ) {
     let mut j = 0;
     while j + 1 < tags.len() {
@@ -73,7 +72,7 @@ mod tests {
     fn decodes_paired_indices_into_props() {
         // class=park, name=42 (numeric), ele=true
         let tags = vec![0u32, 0, 1, 1, 2, 2];
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         decode_tags_into(&tags, &keys(), &values(), &mut props);
         assert_eq!(props.len(), 3);
         assert!(
@@ -87,7 +86,7 @@ mod tests {
     fn skips_pair_when_key_index_out_of_range() {
         // key=99 invalid, key=0 valid → only the second pair lands.
         let tags = vec![99u32, 0, 0, 1];
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         decode_tags_into(&tags, &keys(), &values(), &mut props);
         assert_eq!(props.len(), 1);
         assert!(props.contains_key("class"));
@@ -96,7 +95,7 @@ mod tests {
     #[test]
     fn skips_pair_when_value_index_out_of_range() {
         let tags = vec![0u32, 99];
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         decode_tags_into(&tags, &keys(), &values(), &mut props);
         assert!(props.is_empty());
     }
@@ -108,7 +107,7 @@ mod tests {
         let mut vals = values();
         vals[1] = None;
         let tags = vec![1u32, 1];
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         decode_tags_into(&tags, &keys(), &vals, &mut props);
         assert!(props.is_empty());
     }
@@ -117,7 +116,7 @@ mod tests {
     fn ignores_dangling_odd_final_index() {
         // Odd-length tag stream: the final unpaired index is ignored.
         let tags = vec![0u32, 0, 1];
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         decode_tags_into(&tags, &keys(), &values(), &mut props);
         assert_eq!(props.len(), 1);
         assert!(props.contains_key("class"));

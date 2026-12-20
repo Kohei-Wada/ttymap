@@ -7,7 +7,6 @@
 //! Keeping it in `tile/` keeps module dependencies a DAG (styler →
 //! tile, never the reverse).
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,10 +28,71 @@ impl PropertyValue {
     }
 }
 
+/// A feature's properties, sorted by key length, then key. A feature has few, so a
+/// binary search is as quick as a hash map and takes about half the bytes.
+#[derive(Debug, Clone, Default)]
+pub struct Props(Vec<(Arc<str>, PropertyValue)>);
+
+impl Props {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_capacity(n: usize) -> Self {
+        Self(Vec::with_capacity(n))
+    }
+
+    /// Ordered by length first: most keys differ in length, so most
+    /// steps of the search compare one number.
+    fn find(&self, key: &str) -> Result<usize, usize> {
+        self.0
+            .binary_search_by(|(k, _)| (k.len(), k.as_bytes()).cmp(&(key.len(), key.as_bytes())))
+    }
+
+    pub fn get(&self, key: &str) -> Option<&PropertyValue> {
+        self.find(key).ok().map(|i| &self.0[i].1)
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.find(key).is_ok()
+    }
+
+    /// Sets `key`, replacing the value it had.
+    pub fn insert(&mut self, key: Arc<str>, value: PropertyValue) {
+        match self.find(&key) {
+            Ok(i) => self.0[i].1 = value,
+            Err(i) => self.0.insert(i, (key, value)),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Rough heap footprint, for the memory cache's byte count.
+    pub fn heap_bytes(&self) -> usize {
+        self.0.capacity() * std::mem::size_of::<(Arc<str>, PropertyValue)>()
+    }
+}
+
+impl FromIterator<(Arc<str>, PropertyValue)> for Props {
+    fn from_iter<I: IntoIterator<Item = (Arc<str>, PropertyValue)>>(iter: I) -> Self {
+        let mut props = Self::new();
+        for (k, v) in iter {
+            props.insert(k, v);
+        }
+        props
+    }
+}
+
 /// What a name the map writes is, in a word (OpenMapTiles): the place's `class`
 /// (`city`, `suburb`, `lake`, …), `station`, `airport`, a shop's or
 /// other point's `class`, `road` or `railway`.
-pub fn extract_kind(layer: &str, props: &HashMap<Arc<str>, PropertyValue>) -> String {
+pub fn extract_kind(layer: &str, props: &Props) -> String {
     let text = |key: &str| match props.get(key) {
         Some(PropertyValue::String(v)) => &**v,
         _ => "",
@@ -63,7 +123,7 @@ pub fn extract_kind(layer: &str, props: &HashMap<Arc<str>, PropertyValue>) -> St
 /// fills those two with `name` where it has nothing better, so for a
 /// language written in Latin letters they count only when they are, and
 /// `name:latin` and `name_int` come before `name`. Last, the house number.
-pub fn extract_label(props: &HashMap<Arc<str>, PropertyValue>, language: &str) -> Option<String> {
+pub fn extract_label(props: &Props, language: &str) -> Option<String> {
     let get = |key: &str| match props.get(key) {
         Some(PropertyValue::String(s)) if !s.is_empty() => Some(s),
         _ => None,
@@ -149,7 +209,7 @@ fn is_latin(s: &str) -> bool {
 
 /// Sort key used to order labels (smaller = drawn first, so higher
 /// priority). OpenMapTiles names it `rank`.
-pub fn extract_sort(props: &HashMap<Arc<str>, PropertyValue>) -> i64 {
+pub fn extract_sort(props: &Props) -> i64 {
     if let Some(v) = props.get("rank")
         && let Some(n) = v.as_f64()
     {
@@ -162,11 +222,21 @@ pub fn extract_sort(props: &HashMap<Arc<str>, PropertyValue>) -> i64 {
 mod tests {
     use super::*;
 
-    fn props(pairs: &[(&str, &str)]) -> HashMap<Arc<str>, PropertyValue> {
+    fn props(pairs: &[(&str, &str)]) -> Props {
         pairs
             .iter()
             .map(|(k, v)| (Arc::from(*k), PropertyValue::String(Arc::from(*v))))
             .collect()
+    }
+
+    #[test]
+    fn props_find_every_key_and_keep_the_last_value() {
+        let p = props(&[("name", "a"), ("class", "b"), ("$type", "c"), ("name", "d")]);
+        assert_eq!(p.len(), 3);
+        for (k, v) in [("name", "d"), ("class", "b"), ("$type", "c")] {
+            assert!(matches!(p.get(k), Some(PropertyValue::String(s)) if &**s == v));
+        }
+        assert!(!p.contains_key("rank"));
     }
 
     #[test]
@@ -256,7 +326,7 @@ mod tests {
 
     #[test]
     fn sort_reads_openmaptiles_rank() {
-        let mut p = HashMap::new();
+        let mut p = Props::new();
         p.insert(Arc::from("rank"), PropertyValue::Number(3.0));
         assert_eq!(extract_sort(&p), 3);
     }

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use filter::Filter;
 
-use crate::map::tile::{Feature, PropertyValue};
+use crate::map::tile::{Feature, Props};
 
 use crate::theme::{Color, ColorOverrides, ColorPalette, ThemeId};
 
@@ -112,20 +112,12 @@ impl Styler {
         self.theme.name()
     }
 
-    pub fn get_style_for(
-        &self,
-        layer: &str,
-        properties: &HashMap<Arc<str>, PropertyValue>,
-    ) -> Option<&StyleRule> {
+    pub fn get_style_for(&self, layer: &str, properties: &Props) -> Option<&StyleRule> {
         self.resolve(layer, properties).map(|id| self.rule(id))
     }
 
     /// The first rule of `layer` whose filter matches `properties`.
-    pub fn resolve(
-        &self,
-        layer: &str,
-        properties: &HashMap<Arc<str>, PropertyValue>,
-    ) -> Option<RuleId> {
+    pub fn resolve(&self, layer: &str, properties: &Props) -> Option<RuleId> {
         self.rules_by_layer
             .get(layer)?
             .iter()
@@ -197,6 +189,7 @@ impl Hasher for AddrHasher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::tile::PropertyValue;
     use crate::theme::Indexed;
 
     #[test]
@@ -216,7 +209,7 @@ mod tests {
     #[test]
     fn test_get_style_water() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let props = HashMap::new();
+        let props = Props::new();
         let rule = styler.get_style_for("water", &props);
         assert!(rule.is_some());
         assert_eq!(rule.unwrap().style_type, StyleType::Fill);
@@ -225,7 +218,7 @@ mod tests {
     #[test]
     fn test_filter_match_road() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         props.insert(
             Arc::from("class"),
             PropertyValue::String(Arc::from("motorway")),
@@ -241,7 +234,7 @@ mod tests {
     #[test]
     fn test_unknown_layer() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let props = HashMap::new();
+        let props = Props::new();
         assert!(styler.get_style_for("nonexistent", &props).is_none());
     }
 
@@ -250,7 +243,7 @@ mod tests {
     #[test]
     fn dark_has_water_fill() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let props = HashMap::new();
+        let props = Props::new();
         let rule = styler.get_style_for("water", &props).unwrap();
         assert_eq!(rule.style_type, StyleType::Fill);
     }
@@ -258,7 +251,7 @@ mod tests {
     #[test]
     fn dark_road_motorway_matches() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         props.insert(
             Arc::from("class"),
             PropertyValue::String(Arc::from("motorway")),
@@ -274,7 +267,7 @@ mod tests {
     #[test]
     fn dark_road_tunnel_motorway_matches() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         props.insert("class".into(), PropertyValue::String("motorway".into()));
         props.insert("brunnel".into(), PropertyValue::String("tunnel".into()));
         props.insert("$type".into(), PropertyValue::String("LineString".into()));
@@ -285,7 +278,7 @@ mod tests {
     #[test]
     fn dark_admin_level_2() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         props.insert("admin_level".into(), PropertyValue::Number(2.0));
         props.insert("disputed".into(), PropertyValue::Number(0.0));
         props.insert("maritime".into(), PropertyValue::Number(0.0));
@@ -296,7 +289,7 @@ mod tests {
     #[test]
     fn dark_place_label_city() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         props.insert("class".into(), PropertyValue::String("city".into()));
         let rule = styler.get_style_for("place", &props).unwrap();
         assert_eq!(rule.style_type, StyleType::Symbol);
@@ -305,7 +298,7 @@ mod tests {
     #[test]
     fn dark_aeroway_runway() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         props.insert("$type".into(), PropertyValue::String("LineString".into()));
         props.insert("class".into(), PropertyValue::String("runway".into()));
         let rule = styler.get_style_for("aeroway", &props).unwrap();
@@ -316,7 +309,7 @@ mod tests {
     #[test]
     fn dark_building() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let props = HashMap::new();
+        let props = Props::new();
         let rule = styler.get_style_for("building", &props).unwrap();
         assert_eq!(rule.style_type, StyleType::Line);
     }
@@ -324,7 +317,7 @@ mod tests {
     #[test]
     fn dark_poi_rank_filter() {
         let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         props.insert("$type".into(), PropertyValue::String("Point".into()));
         props.insert("rank".into(), PropertyValue::Number(1.0));
         let rule = styler.get_style_for("poi", &props).unwrap();
@@ -336,7 +329,7 @@ mod tests {
     #[test]
     fn bright_has_water_fill() {
         let styler = Styler::new(ThemeId::Bright, Schema::OpenMapTiles);
-        let props = HashMap::new();
+        let props = Props::new();
         let rule = styler.get_style_for("water", &props).unwrap();
         assert_eq!(rule.style_type, StyleType::Fill);
     }
@@ -344,7 +337,7 @@ mod tests {
     #[test]
     fn bright_road_motorway_matches() {
         let styler = Styler::new(ThemeId::Bright, Schema::OpenMapTiles);
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         props.insert(
             Arc::from("class"),
             PropertyValue::String(Arc::from("motorway")),
@@ -360,7 +353,7 @@ mod tests {
     #[test]
     fn bright_building_has_minzoom() {
         let styler = Styler::new(ThemeId::Bright, Schema::OpenMapTiles);
-        let props = HashMap::new();
+        let props = Props::new();
         let rule = styler.get_style_for("building", &props).unwrap();
         assert_eq!(rule.min_zoom, Some(14.5));
     }
@@ -368,7 +361,7 @@ mod tests {
     #[test]
     fn bright_housenum_label() {
         let styler = Styler::new(ThemeId::Bright, Schema::OpenMapTiles);
-        let props = HashMap::new();
+        let props = Props::new();
         let rule = styler.get_style_for("housenumber", &props).unwrap();
         assert_eq!(rule.style_type, StyleType::Symbol);
     }
@@ -387,7 +380,7 @@ mod tests {
     fn unknown_layer_returns_none_both_presets() {
         let dark = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
         let bright = Styler::new(ThemeId::Bright, Schema::OpenMapTiles);
-        let props = HashMap::new();
+        let props = Props::new();
         assert!(dark.get_style_for("nonexistent", &props).is_none());
         assert!(bright.get_style_for("nonexistent", &props).is_none());
     }
@@ -416,7 +409,7 @@ mod tests {
 
     // --- OpenMapTiles schema ---
 
-    fn props(pairs: &[(&str, PropertyValue)]) -> HashMap<Arc<str>, PropertyValue> {
+    fn props(pairs: &[(&str, PropertyValue)]) -> Props {
         pairs
             .iter()
             .map(|(k, v)| (Arc::from(*k), v.clone()))

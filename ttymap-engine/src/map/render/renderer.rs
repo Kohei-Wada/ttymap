@@ -8,7 +8,7 @@
 //! need to be flushed when the palette or style preset changes.
 
 use crate::theme::Color;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,7 @@ use super::view::VisibleTile;
 use crate::geo::{LonLat, ScreenTurn};
 use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
 use crate::map::tile::decode::{Feature, TileLayer};
-use crate::map::tile::property::{PropertyValue, extract_kind, extract_label, extract_sort};
+use crate::map::tile::property::{PropertyValue, Props, extract_kind, extract_label, extract_sort};
 
 /// Pre-collected tile data ready for rendering, borrowing the features
 /// from the tiles they belong to.
@@ -233,7 +233,7 @@ impl Renderer {
         self.without_classes = without_classes;
     }
 
-    fn is_class_left_out(&self, props: &HashMap<Arc<str>, PropertyValue>) -> bool {
+    fn is_class_left_out(&self, props: &Props) -> bool {
         !self.without_classes.is_empty()
             && matches!(props.get("class"),
                 Some(PropertyValue::String(c)) if self.without_classes.contains(&&**c))
@@ -603,7 +603,7 @@ mod tests {
     /// The 3D view's haze color leaves the flat map as it was.
     #[test]
     fn the_sky_color_does_not_touch_the_flat_map() {
-        use std::collections::HashMap;
+        use crate::map::tile::Props;
 
         use crate::map::render::view::VisibleTile;
         use crate::map::tile::decode::{Feature, TilePoint};
@@ -615,7 +615,7 @@ mod tests {
                 .to_vec();
             let water = Feature {
                 layer_name: Arc::from("water"),
-                properties: Arc::new(HashMap::new()),
+                properties: Arc::new(Props::new()),
                 points: Arc::new(vec![ring]),
                 min_x: 0.0,
                 max_x: 0.0,
@@ -671,7 +671,7 @@ mod tests {
     /// first → only one polygon (or none) drew.
     #[test]
     fn fill_renders_both_outers_of_a_multi_polygon_feature() {
-        use std::collections::HashMap;
+        use crate::map::tile::Props;
 
         use crate::map::render::view::VisibleTile;
         use crate::map::tile::decode::{Feature, TilePoint};
@@ -703,7 +703,7 @@ mod tests {
         ]);
         let feature = Feature {
             layer_name: Arc::from("water"),
-            properties: Arc::new(HashMap::new()),
+            properties: Arc::new(Props::new()),
             points,
             min_x: 0.0,
             max_x: 0.0,
@@ -790,7 +790,7 @@ mod tests {
     /// at the wrong scale.
     #[test]
     fn extent_invariance_across_layer_extents() {
-        use std::collections::HashMap;
+        use crate::map::tile::Props;
 
         use crate::map::render::view::VisibleTile;
         use crate::map::tile::decode::{Feature, TilePoint};
@@ -806,7 +806,7 @@ mod tests {
             let points = Arc::new(vec![vec![p(2, 5), p(5, 2), p(8, 5), p(5, 8), p(2, 5)]]);
             let feature = Feature {
                 layer_name: Arc::from("water"),
-                properties: Arc::new(HashMap::new()),
+                properties: Arc::new(Props::new()),
                 points,
                 min_x: 0.0,
                 max_x: 0.0,
@@ -878,17 +878,15 @@ mod tests {
     /// which had its own hardcoded `extent = 4096.0`.
     #[test]
     fn extent_invariance_for_symbols() {
-        use std::collections::HashMap;
-
         use crate::map::render::view::VisibleTile;
         use crate::map::tile::decode::{Feature, TilePoint};
-        use crate::map::tile::property::PropertyValue;
+        use crate::map::tile::property::{PropertyValue, Props};
 
         // `place` in the OpenMapTiles schema renders as a Symbol whose
         // text comes from `name`. A single point near tile center.
         fn make(extent: u32) -> TileData<'static> {
             let e = extent as i16;
-            let mut props: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+            let mut props = Props::new();
             props.insert(Arc::from("name"), PropertyValue::String("X".into()));
             props.insert(Arc::from("class"), PropertyValue::String("city".into()));
             let feature = Feature {
@@ -954,14 +952,12 @@ mod tests {
     /// placed on the same spot.
     #[test]
     fn openmaptiles_place_label_beats_lower_ranked_poi() {
-        use std::collections::HashMap;
-
         use crate::map::render::view::VisibleTile;
         use crate::map::tile::decode::{Feature, TilePoint};
-        use crate::map::tile::property::PropertyValue;
+        use crate::map::tile::property::{PropertyValue, Props};
 
         let feature = |layer: &str, class: &str, rank: f64, name: &str| {
-            let props: HashMap<Arc<str>, PropertyValue> = [
+            let props: Props = [
                 ("class", PropertyValue::String(class.into())),
                 ("rank", PropertyValue::Number(rank)),
                 ("name", PropertyValue::String(name.into())),
@@ -1030,7 +1026,7 @@ mod tests {
     /// per-layer granularity.
     #[test]
     fn hidden_layer_disappears_from_rendered_frame() {
-        use std::collections::HashMap;
+        use crate::map::tile::Props;
 
         use crate::geo::LonLat;
         use crate::map::render::view::VisibleTile;
@@ -1049,7 +1045,7 @@ mod tests {
         };
         let feature = Feature {
             layer_name: Arc::from("water"),
-            properties: Arc::new(HashMap::new()),
+            properties: Arc::new(Props::new()),
             points: Arc::new(vec![cw_square(0, 0, 4096, 4096)]),
             min_x: 0.0,
             max_x: 0.0,
@@ -1202,7 +1198,7 @@ mod tests {
     /// fill where the line passes through.
     #[test]
     fn overlay_polyline_punches_thin_line_through_saturated_cell() {
-        use std::collections::HashMap;
+        use crate::map::tile::Props;
 
         use crate::geo::LonLat;
         use crate::map::render::overlay::UserPolyline;
@@ -1219,7 +1215,7 @@ mod tests {
         };
         let feature = Feature {
             layer_name: Arc::from("water"),
-            properties: Arc::new(HashMap::new()),
+            properties: Arc::new(Props::new()),
             points: Arc::new(vec![cw_square(0, 0, 4096, 4096)]),
             min_x: 0.0,
             max_x: 0.0,
@@ -1319,7 +1315,7 @@ mod tests {
     /// though the road is off the screen, but none farther than its reach.
     #[test]
     fn a_house_number_label_names_the_nearest_road_in_its_tile() {
-        use std::collections::HashMap;
+        use crate::map::tile::Props;
 
         use rstar::RTree;
 
@@ -1330,7 +1326,7 @@ mod tests {
             let props = props
                 .iter()
                 .map(|&(k, v)| (Arc::from(k), PropertyValue::String(Arc::from(v))))
-                .collect::<HashMap<_, _>>();
+                .collect::<Props>();
             let xs = points.iter().map(|p| f64::from(p.0));
             let ys = points.iter().map(|p| f64::from(p.1));
             Feature {
