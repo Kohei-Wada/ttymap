@@ -171,7 +171,7 @@ pub fn try_decode(buffer: &[u8]) -> Option<DecodedTile> {
         let mut feats: Vec<Feature> = Vec::new();
 
         for feature in &layer.features {
-            let mut props = Props::new();
+            let mut props = Props::with_capacity(feature.tags.len() / 2 + 1);
             tags::decode_tags_into(&feature.tags, &keys_arc, &values_pool, &mut props);
 
             let type_str = match feature.r#type.unwrap_or(0) {

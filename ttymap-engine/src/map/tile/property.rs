@@ -7,7 +7,6 @@
 //! Keeping it in `tile/` keeps module dependencies a DAG (styler →
 //! tile, never the reverse).
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,25 +28,41 @@ impl PropertyValue {
     }
 }
 
-/// A feature's properties by key. Users only call its methods.
+/// A feature's properties, sorted by key length, then key. A feature has few, so a
+/// binary search is as quick as a hash map and takes about half the bytes.
 #[derive(Debug, Clone, Default)]
-pub struct Props(HashMap<Arc<str>, PropertyValue>);
+pub struct Props(Vec<(Arc<str>, PropertyValue)>);
 
 impl Props {
     pub fn new() -> Self {
         Self::default()
     }
 
+    pub fn with_capacity(n: usize) -> Self {
+        Self(Vec::with_capacity(n))
+    }
+
+    /// Ordered by length first: most keys differ in length, so most
+    /// steps of the search compare one number.
+    fn find(&self, key: &str) -> Result<usize, usize> {
+        self.0
+            .binary_search_by(|(k, _)| (k.len(), k.as_bytes()).cmp(&(key.len(), key.as_bytes())))
+    }
+
     pub fn get(&self, key: &str) -> Option<&PropertyValue> {
-        self.0.get(key)
+        self.find(key).ok().map(|i| &self.0[i].1)
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
-        self.0.contains_key(key)
+        self.find(key).is_ok()
     }
 
+    /// Sets `key`, replacing the value it had.
     pub fn insert(&mut self, key: Arc<str>, value: PropertyValue) {
-        self.0.insert(key, value);
+        match self.find(&key) {
+            Ok(i) => self.0[i].1 = value,
+            Err(i) => self.0.insert(i, (key, value)),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -60,14 +75,17 @@ impl Props {
 
     /// Rough heap footprint, for the memory cache's byte count.
     pub fn heap_bytes(&self) -> usize {
-        self.0.capacity()
-            * (std::mem::size_of::<(Arc<str>, PropertyValue)>() + std::mem::size_of::<u64>())
+        self.0.capacity() * std::mem::size_of::<(Arc<str>, PropertyValue)>()
     }
 }
 
 impl FromIterator<(Arc<str>, PropertyValue)> for Props {
     fn from_iter<I: IntoIterator<Item = (Arc<str>, PropertyValue)>>(iter: I) -> Self {
-        Self(iter.into_iter().collect())
+        let mut props = Self::new();
+        for (k, v) in iter {
+            props.insert(k, v);
+        }
+        props
     }
 }
 
@@ -209,6 +227,16 @@ mod tests {
             .iter()
             .map(|(k, v)| (Arc::from(*k), PropertyValue::String(Arc::from(*v))))
             .collect()
+    }
+
+    #[test]
+    fn props_find_every_key_and_keep_the_last_value() {
+        let p = props(&[("name", "a"), ("class", "b"), ("$type", "c"), ("name", "d")]);
+        assert_eq!(p.len(), 3);
+        for (k, v) in [("name", "d"), ("class", "b"), ("$type", "c")] {
+            assert!(matches!(p.get(k), Some(PropertyValue::String(s)) if &**s == v));
+        }
+        assert!(!p.contains_key("rank"));
     }
 
     #[test]
