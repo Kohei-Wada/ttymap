@@ -27,11 +27,11 @@ Split by intent, not by domain; each file's `//!` header says what it
 does. `lib.rs`'s `build_subsystem(defaults, startup)` is the one entry
 point: it creates the VM, installs the API and runs the bundled
 `init.lua`. `LuaHandle` (`handle.rs`) is what the App holds. The
-`ttymap` global is `api/`, one file per namespace (`api/map.rs` is
+`ttymap` global is `api/`, one module per namespace (`api/map/` is
 `ttymap.map`); `bridge/` turns Lua specs into Rust traits
-(`LuaCardComponent`, `LuaPaletteProvider`). `map_api.rs` (the per-frame
-draw surface) uses no mlua. The `*_tests.rs` files drive plugins and
-libs with stubs (`test_support.rs`).
+(`LuaCardComponent`, `LuaPaletteProvider`). `map_api.rs` (under
+`api/draw.rs`, the `on_tick` `frame`) uses no mlua. The `*_tests.rs`
+files drive plugins and libs with stubs (`test_support.rs`).
 
 `ttymap.on_event` subscribers sit on `EventBus`
 (`ttymap-shared/src/event/`), shared with non-Lua subscribers; `on_tick`
