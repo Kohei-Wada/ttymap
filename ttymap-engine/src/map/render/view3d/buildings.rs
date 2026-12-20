@@ -635,11 +635,7 @@ mod tests {
         under: impl FnOnce(&mut Layers),
     ) -> (Drawn, Camera, Building) {
         let (width, height) = (cam.w as usize, cam.h as usize);
-        let place = Placement {
-            east: 0.0,
-            north: 0.0,
-            scale: 1.0,
-        };
+        let place = Placement::square(0.0, 0.0, 1.0);
         let b = tower(cam.dist * (ahead - cam.cos_p), top(&cam));
         let mut r: Painter = Painter {
             next_id: 1,

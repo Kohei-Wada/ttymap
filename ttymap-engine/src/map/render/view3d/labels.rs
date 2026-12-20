@@ -92,10 +92,7 @@ pub(super) fn project<'a>(
                 out.push(Projected {
                     label,
                     depth,
-                    ground: [
-                        place.east + label.p[0] * place.scale,
-                        place.north - label.p[1] * place.scale,
-                    ],
+                    ground: place.at(label.p),
                     x: sx,
                     y: sy,
                 });
@@ -237,12 +234,7 @@ mod tests {
     /// Tokyo Station at z14, a tile 1600 m across.
     fn tokyo() -> Anchor {
         let t = geo::ll2tile(139.7671, 35.6812, 14);
-        Anchor {
-            cx: t.x,
-            cy: t.y,
-            z: 14,
-            tile_m: 1600.0,
-        }
+        Anchor::new(t.x, t.y, 14)
     }
 
     fn blank() -> Vec<MapCell> {

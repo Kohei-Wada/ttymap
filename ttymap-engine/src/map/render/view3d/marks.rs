@@ -18,6 +18,9 @@ use crate::theme::palette::mix;
 /// so it can follow ground that is not flat.
 const PIECE: f32 = 0.05;
 const MAX_PIECES: usize = 64;
+/// A line's steps in degrees, and the most one segment is cut into.
+const STEP_DEG: f64 = 0.1;
+const MAX_STEPS: usize = 512;
 /// How far past the sides of the screen a line is kept before it is cut.
 const SIDE_SLACK: f32 = 1.05;
 /// Below this size on screen, in dots, a model shows as one dot.
@@ -89,17 +92,30 @@ impl Ground<'_> {
     pub(super) fn line(&self, line: &UserPolyline, layers: &mut Layers) {
         let alt = |i: usize| line.alts.get(i).copied().unwrap_or(0.0);
         for (i, pair) in line.coords.windows(2).enumerate() {
-            // Each segment from its own nearest copy of the world, so a
-            // line around the world passes the center where it should.
-            let Some(a) = self.at.place(pair[0], None) else {
-                continue;
+            let (p, q) = (pair[0], pair[1]);
+            // The short way round, in steps short enough that the line
+            // keeps to its course as the true distances bend it.
+            let dlon = (q.lon - p.lon + 540.0).rem_euclid(360.0) - 180.0;
+            let n = ((dlon.abs().max((q.lat - p.lat).abs()) / STEP_DEG).ceil() as usize)
+                .clamp(1, MAX_STEPS);
+            let point = |k: usize| {
+                let t = k as f64 / n as f64;
+                let ll = LonLat {
+                    lon: p.lon + dlon * t,
+                    lat: p.lat + (q.lat - p.lat) * t,
+                };
+                let [east, north] = self.at.place(ll)?;
+                let up = alt(i) + (alt(i + 1) - alt(i)) * t as f32;
+                Some([east as f32, north as f32, up])
             };
-            let Some(b) = self.at.place(pair[1], Some(a[0])) else {
-                continue;
-            };
-            let a = [a[0] as f32, a[1] as f32, alt(i)];
-            let b = [b[0] as f32, b[1] as f32, alt(i + 1)];
-            self.segment(a, b, line.color, layers);
+            let mut a = point(0);
+            for k in 1..=n {
+                let b = point(k);
+                if let (Some(a), Some(b)) = (a, b) {
+                    self.segment(a, b, line.color, layers);
+                }
+                a = b;
+            }
         }
     }
 
@@ -154,7 +170,7 @@ impl Ground<'_> {
     /// where it stands.
     pub(super) fn model(&self, m: &Model, layers: &mut Layers, faces: bool) {
         let p = &m.pose;
-        let Some([east, north]) = self.at.place(p.at, None) else {
+        let Some([east, north]) = self.at.place(p.at) else {
             return;
         };
         let (east, north) = (east as f32, north as f32);
@@ -305,7 +321,7 @@ impl Ground<'_> {
     /// behind the camera, past the far end or off screen. With `sea`,
     /// `alt` meters above the sea, with no far end.
     pub(super) fn at(&self, ll: LonLat, alt: f32, sea: bool) -> Option<(f32, f32)> {
-        let [east, north] = self.at.place(ll, None)?;
+        let [east, north] = self.at.place(ll)?;
         let (east, north) = (east as f32, north as f32);
         let (x, y) = if sea {
             let [tx, ty] = self.cam.turn(east, north);
@@ -353,7 +369,7 @@ impl Ground<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::camera::{tile_meters, tile_zoom};
+    use super::super::camera::tile_zoom;
     use super::super::pack;
     use super::*;
     use crate::geo;
@@ -414,12 +430,7 @@ mod tests {
         f(&Ground {
             cam: &cam,
             relief: &Relief::new(W, H, cam.near_end, 0.0),
-            at: Anchor {
-                cx: c.x,
-                cy: c.y,
-                z,
-                tile_m: tile_meters(vp.center.lat, z),
-            },
+            at: Anchor::new(c.x, c.y, z),
             truecolor,
             shades,
         })

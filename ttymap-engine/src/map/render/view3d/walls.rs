@@ -83,10 +83,7 @@ pub(super) fn inside(cam: &Camera, bands: &Bands) -> bool {
     bands.scenes.iter().enumerate().any(|(i, (scene, place))| {
         let lift = bands.lift(cam, i);
         // The eye in the tile's units, as the buildings' bounds are.
-        let (x, y) = (
-            (east - place.east) / place.scale,
-            (place.north - north) / place.scale,
-        );
+        let [x, y] = place.local(east, north);
         scene.buildings.iter().any(|b| {
             let r = b.bounds.r;
             if (b.bounds.x - x).powi(2) + (b.bounds.y - y).powi(2) > r * r {
