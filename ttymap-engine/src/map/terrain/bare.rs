@@ -209,14 +209,14 @@ fn mean(a: &[f32], w: usize, r: usize) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use crate::map::tile::Props;
     use std::sync::Arc;
 
     use super::*;
     use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
 
     fn building(ring: &[(i32, i32)], props: &[(&str, PropertyValue)]) -> Feature {
-        let props: HashMap<Arc<str>, PropertyValue> = props
+        let props: Props = props
             .iter()
             .map(|(k, v)| (Arc::from(*k), v.clone()))
             .collect();

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use prost::Message;
 use rstar::{AABB, RTree, RTreeObject};
 
-use super::property::PropertyValue;
+use super::property::{PropertyValue, Props};
 use crate::map::styler::StyleMemo;
 
 mod decompress;
@@ -50,7 +50,7 @@ pub struct TilePoint {
 #[derive(Debug, Clone)]
 pub struct Feature {
     pub layer_name: Arc<str>,
-    pub properties: Arc<HashMap<Arc<str>, PropertyValue>>,
+    pub properties: Arc<Props>,
     pub points: Arc<Vec<Vec<TilePoint>>>,
     pub min_x: f64,
     pub max_x: f64,
@@ -95,8 +95,6 @@ impl DecodedTile {
     pub fn approx_bytes(&self) -> usize {
         const FEATURE: usize = 2 * std::mem::size_of::<Feature>();
         const ARC_VEC: usize = 16 + std::mem::size_of::<Vec<()>>();
-        const PROPERTY: usize =
-            std::mem::size_of::<(Arc<str>, PropertyValue)>() + std::mem::size_of::<u64>();
         let features: usize = self
             .layers
             .values()
@@ -105,7 +103,7 @@ impl DecodedTile {
                 let rings = f.points.capacity() * std::mem::size_of::<Vec<TilePoint>>();
                 let points: usize = f.points.iter().map(Vec::capacity).sum::<usize>()
                     * std::mem::size_of::<TilePoint>();
-                FEATURE + 2 * ARC_VEC + rings + points + f.properties.capacity() * PROPERTY
+                FEATURE + 2 * ARC_VEC + rings + points + f.properties.heap_bytes()
             })
             .sum();
         std::mem::size_of::<Self>() + features
@@ -172,7 +170,7 @@ pub fn try_decode(buffer: &[u8]) -> Option<DecodedTile> {
         let mut feats: Vec<Feature> = Vec::new();
 
         for feature in &layer.features {
-            let mut props: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+            let mut props = Props::new();
             tags::decode_tags_into(&feature.tags, &keys_arc, &values_pool, &mut props);
 
             let type_str = match feature.r#type.unwrap_or(0) {

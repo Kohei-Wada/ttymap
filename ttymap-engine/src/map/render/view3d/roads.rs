@@ -570,12 +570,11 @@ mod tests {
 
     #[test]
     fn a_oneway_road_is_half_as_wide() {
-        use crate::map::tile::PropertyValue;
         use crate::map::tile::decode::Feature;
-        use std::collections::HashMap;
+        use crate::map::tile::{PropertyValue, Props};
         use std::sync::Arc;
         let road = |oneway: bool| {
-            let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+            let mut p = Props::new();
             p.insert(Arc::from("class"), PropertyValue::String("primary".into()));
             if oneway {
                 p.insert(Arc::from("oneway"), PropertyValue::Number(1.0));

@@ -645,8 +645,8 @@ fn choose(places: &[SharedPlaces], ll: LonLat, recent: &mut Recent, now: f64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::tile::Props;
     use crate::map::tile::decode::decode;
-    use std::collections::HashMap;
 
     fn shinjuku(language: &str) -> Vec<SharedPlaces> {
         let bytes = std::fs::read(concat!(
@@ -700,11 +700,10 @@ mod tests {
         use crate::map::tile::decode::TileLayer;
         let mut t = DecodedTile::empty();
         for (layer, kind, class, name, rings) in features {
-            let props: HashMap<Arc<str>, PropertyValue> =
-                [("$type", *kind), ("class", *class), ("name", *name)]
-                    .into_iter()
-                    .map(|(k, v)| (Arc::from(k), PropertyValue::String(Arc::from(v))))
-                    .collect();
+            let props: Props = [("$type", *kind), ("class", *class), ("name", *name)]
+                .into_iter()
+                .map(|(k, v)| (Arc::from(k), PropertyValue::String(Arc::from(v))))
+                .collect();
             let points: Vec<Vec<TilePoint>> = rings
                 .iter()
                 .map(|r| r.iter().map(|&[x, y]| TilePoint { x, y }).collect())

@@ -29,10 +29,52 @@ impl PropertyValue {
     }
 }
 
+/// A feature's properties by key. Users only call its methods.
+#[derive(Debug, Clone, Default)]
+pub struct Props(HashMap<Arc<str>, PropertyValue>);
+
+impl Props {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get(&self, key: &str) -> Option<&PropertyValue> {
+        self.0.get(key)
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.0.contains_key(key)
+    }
+
+    pub fn insert(&mut self, key: Arc<str>, value: PropertyValue) {
+        self.0.insert(key, value);
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Rough heap footprint, for the memory cache's byte count.
+    pub fn heap_bytes(&self) -> usize {
+        self.0.capacity()
+            * (std::mem::size_of::<(Arc<str>, PropertyValue)>() + std::mem::size_of::<u64>())
+    }
+}
+
+impl FromIterator<(Arc<str>, PropertyValue)> for Props {
+    fn from_iter<I: IntoIterator<Item = (Arc<str>, PropertyValue)>>(iter: I) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
 /// What a name the map writes is, in a word (OpenMapTiles): the place's `class`
 /// (`city`, `suburb`, `lake`, …), `station`, `airport`, a shop's or
 /// other point's `class`, `road` or `railway`.
-pub fn extract_kind(layer: &str, props: &HashMap<Arc<str>, PropertyValue>) -> String {
+pub fn extract_kind(layer: &str, props: &Props) -> String {
     let text = |key: &str| match props.get(key) {
         Some(PropertyValue::String(v)) => &**v,
         _ => "",
@@ -63,7 +105,7 @@ pub fn extract_kind(layer: &str, props: &HashMap<Arc<str>, PropertyValue>) -> St
 /// fills those two with `name` where it has nothing better, so for a
 /// language written in Latin letters they count only when they are, and
 /// `name:latin` and `name_int` come before `name`. Last, the house number.
-pub fn extract_label(props: &HashMap<Arc<str>, PropertyValue>, language: &str) -> Option<String> {
+pub fn extract_label(props: &Props, language: &str) -> Option<String> {
     let get = |key: &str| match props.get(key) {
         Some(PropertyValue::String(s)) if !s.is_empty() => Some(s),
         _ => None,
@@ -149,7 +191,7 @@ fn is_latin(s: &str) -> bool {
 
 /// Sort key used to order labels (smaller = drawn first, so higher
 /// priority). OpenMapTiles names it `rank`.
-pub fn extract_sort(props: &HashMap<Arc<str>, PropertyValue>) -> i64 {
+pub fn extract_sort(props: &Props) -> i64 {
     if let Some(v) = props.get("rank")
         && let Some(n) = v.as_f64()
     {
@@ -162,7 +204,7 @@ pub fn extract_sort(props: &HashMap<Arc<str>, PropertyValue>) -> i64 {
 mod tests {
     use super::*;
 
-    fn props(pairs: &[(&str, &str)]) -> HashMap<Arc<str>, PropertyValue> {
+    fn props(pairs: &[(&str, &str)]) -> Props {
         pairs
             .iter()
             .map(|(k, v)| (Arc::from(*k), PropertyValue::String(Arc::from(*v))))
@@ -256,7 +298,7 @@ mod tests {
 
     #[test]
     fn sort_reads_openmaptiles_rank() {
-        let mut p = HashMap::new();
+        let mut p = Props::new();
         p.insert(Arc::from("rank"), PropertyValue::Number(3.0));
         assert_eq!(extract_sort(&p), 3);
     }
