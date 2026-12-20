@@ -345,17 +345,14 @@ impl<O: Out> Painter<O> {
         };
         // Cut to the grid, so the way follows the slope.
         for (p, q) in terrain::pieces(cam, place, lift, a, b) {
-            let beyond = cam.depth(p[1], p[2]).min(cam.depth(q[1], q[2])) > cam.dist * end;
-            if !(cut.is_some() && beyond) {
-                if !near {
-                    continue;
-                }
-                if let Some((a, b)) = terrain::reach(cam, p, q, end) {
-                    self.rec.terrain_line(a, b, color);
-                }
-            } else if !far {
-                continue;
-            } else if let (Some((cut, k)), Some((a, b)), Some(fog)) = (cut, clip(cam, p, q), fog) {
+            let (here, beyond) = terrain::split(cam, p, q, end);
+            if near && let Some((a, b)) = here.and_then(|(p, q)| clip(cam, p, q)) {
+                self.rec.terrain_line(a, b, color);
+            }
+            if far
+                && let (Some((cut, k)), Some((p, q)), Some(fog)) = (cut, beyond, fog)
+                && let Some((a, b)) = clip(cam, p, q)
+            {
                 self.road(cam, fog, Some(class), k, (a, b, color, cut));
             }
         }

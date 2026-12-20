@@ -9,7 +9,7 @@ use crate::theme::Color;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::camera::{CORNERS, Camera, Dot, Placement, clip};
+use super::camera::{CORNERS, Camera, Dot, Placement, clip, cross_near};
 use super::cover::UNKNOWN;
 use super::fog::Bend;
 use super::record::{NO_COVER, Out};
@@ -554,6 +554,33 @@ pub(super) fn reach(cam: &Camera, p: [f32; 3], q: [f32; 3], end: f32) -> Option<
     clip(cam, p, q)
 }
 
+/// A piece of a segment on the turned ground.
+pub(super) type Piece = ([f32; 3], [f32; 3]);
+
+/// A segment on the turned ground cut where its depth crosses `end`
+/// camera distances: the part up to it and the part past it.
+pub(super) fn split(
+    cam: &Camera,
+    p: [f32; 3],
+    q: [f32; 3],
+    end: f32,
+) -> (Option<Piece>, Option<Piece>) {
+    let e = cam.dist * end;
+    let (dp, dq) = (cam.depth(p[1], p[2]), cam.depth(q[1], q[2]));
+    match (dp <= e, dq <= e) {
+        (true, true) => (Some((p, q)), None),
+        (false, false) => (None, Some((p, q))),
+        (true, false) => {
+            let m = cross_near(p, q, dp, dq, e);
+            (Some((p, m)), Some((m, q)))
+        }
+        (false, true) => {
+            let m = cross_near(p, q, dp, dq, e);
+            (Some((m, q)), Some((p, m)))
+        }
+    }
+}
+
 /// The part of the segment from `a` to `b` (tile units) that lies on the
 /// tile, or `None`.
 pub(super) fn on_tile(a: [f32; 2], b: [f32; 2]) -> Option<([f32; 2], [f32; 2])> {
@@ -605,12 +632,11 @@ pub(super) fn pieces<'a>(
 
 /// Where along the segment from `a` to `b`, from 0 to 1, the ground
 /// under it is read so it follows the ground meshed with `cells` across
-/// and down: [`steps`] even steps, and every crossing of a cell's edge
-/// or of the diagonal that splits it, in order, leaving out 0.
+/// and down: every crossing of a cell's edge or of the diagonal that
+/// splits it, in order, and 1.
 pub(super) fn grid_stops(a: [f32; 2], b: [f32; 2], [cu, cv]: [usize; 2], out: &mut Vec<f32>) {
     out.clear();
-    let k = steps(a, b);
-    out.extend((1..=k).map(|s| s as f32 / k as f32));
+    out.push(1.0);
     let (nu, nv) = (cu as f32, cv as f32);
     let lines = [
         (a[0] * nu, b[0] * nu),
@@ -628,18 +654,33 @@ pub(super) fn grid_stops(a: [f32; 2], b: [f32; 2], [cu, cv]: [usize; 2], out: &m
     out.sort_unstable_by(f32::total_cmp);
 }
 
-/// How many pieces [`pieces`] cuts the segment from `a` to `b` into.
-pub(super) fn steps(a: [f32; 2], b: [f32; 2]) -> usize {
-    (((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt() * N as f32)
-        .ceil()
-        .clamp(1.0, 64.0) as usize
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::theme::Indexed;
     use crate::theme::{BRIGHT, DARK};
+
+    #[test]
+    fn a_segment_is_split_where_its_depth_crosses_the_end() {
+        let view = crate::map::View3d {
+            pitch: 60.0,
+            ..crate::map::View3d::default()
+        };
+        let cam = Camera::new(35.0, 15.0, view, 200, 60, 15);
+        let e = cam.dist * cam.near_end;
+        let (p, q) = ([0.0, 0.0, 0.0], [10.0, 3.0 * e, 50.0]);
+        let (Some((a, m)), Some((m2, b))) = split(&cam, p, q, cam.near_end) else {
+            panic!("both parts");
+        };
+        assert_eq!((a, m, b), (p, m2, q));
+        assert!((cam.depth(m[1], m[2]) - e).abs() < e * 1e-4);
+        let (Some((m, a)), Some((b, m2))) = split(&cam, q, p, cam.near_end) else {
+            panic!("both parts, walked back");
+        };
+        assert_eq!((a, m, b), (p, m2, q));
+        assert!(split(&cam, p, p, cam.near_end).1.is_none());
+        assert!(split(&cam, q, q, cam.near_end).0.is_none());
+    }
 
     #[test]
     fn a_wall_reads_the_ground_where_it_crosses_a_cell_or_its_diagonal() {
