@@ -20,16 +20,6 @@ pub(crate) enum ObjectColor {
     Name(std::rc::Rc<str>),
 }
 
-#[derive(Debug, Clone)]
-struct Stored {
-    pose: Pose,
-    segments: Arc<[[f32; 6]]>,
-    faces: Arc<[Vec<[f32; 3]>]>,
-    face_colors: Arc<[ObjectColor]>,
-    scale: f32,
-    color: ObjectColor,
-}
-
 /// A set of marks: each mark's color 0 until resolved in a theme.
 #[derive(Debug)]
 struct MarkSet {
@@ -78,7 +68,7 @@ enum Unsent {
 #[derive(Debug, Default)]
 pub struct Objects {
     next_id: u32,
-    stored: BTreeMap<u32, Stored>,
+    stored: BTreeMap<u32, Model<ObjectColor>>,
     mark_sets: BTreeMap<u32, MarkSet>,
     unsent: BTreeMap<u32, Unsent>,
     /// Send every object again.
@@ -86,28 +76,10 @@ pub struct Objects {
 }
 
 impl Objects {
-    pub(crate) fn add(
-        &mut self,
-        pose: Pose,
-        segments: Arc<[[f32; 6]]>,
-        faces: Arc<[Vec<[f32; 3]>]>,
-        face_colors: Arc<[ObjectColor]>,
-        scale: f32,
-        color: ObjectColor,
-    ) -> u32 {
+    pub(crate) fn add(&mut self, model: Model<ObjectColor>) -> u32 {
         self.next_id += 1;
         let id = self.next_id;
-        self.stored.insert(
-            id,
-            Stored {
-                pose,
-                segments,
-                faces,
-                face_colors,
-                scale,
-                color,
-            },
-        );
+        self.stored.insert(id, model);
         self.unsent.insert(id, Unsent::Put);
         id
     }
@@ -205,14 +177,7 @@ impl Objects {
 
     /// The changes since the last call, colors resolved in `theme`.
     pub fn take_ops(&mut self, theme: &UiTheme) -> Vec<ObjectOp> {
-        let model = |s: &Stored| Model {
-            pose: s.pose,
-            segments: s.segments.clone(),
-            faces: s.faces.clone(),
-            face_colors: s.face_colors.iter().map(|c| color(c, theme)).collect(),
-            scale: s.scale,
-            color: color(&s.color, theme),
-        };
+        let model = |s: &Model<ObjectColor>| s.map_colors(|c| color(c, theme));
         let unsent = std::mem::take(&mut self.unsent);
         if std::mem::take(&mut self.resend) {
             // A Put replaces what the engine has under its id; only the
@@ -268,15 +233,19 @@ mod tests {
         }
     }
 
+    fn model(lon: f64, color: ObjectColor) -> Model<ObjectColor> {
+        Model {
+            pose: pose(lon),
+            segments: Arc::from([[0.0; 6]]),
+            faces: Arc::from([]),
+            face_colors: Arc::from([]),
+            scale: 1.0,
+            color,
+        }
+    }
+
     fn add(objects: &mut Objects, lon: f64) -> u32 {
-        objects.add(
-            pose(lon),
-            Arc::from([[0.0; 6]]),
-            Arc::from([]),
-            Arc::from([]),
-            1.0,
-            ObjectColor::Value(Indexed(3)),
-        )
+        objects.add(model(lon, ObjectColor::Value(Indexed(3))))
     }
 
     fn kinds(ops: &[ObjectOp]) -> Vec<String> {
@@ -464,14 +433,7 @@ mod tests {
     #[test]
     fn names_resolve_in_the_theme_they_are_sent_in() {
         let mut objects = Objects::default();
-        objects.add(
-            pose(0.0),
-            Arc::from([[0.0; 6]]),
-            Arc::from([]),
-            Arc::from([]),
-            1.0,
-            ObjectColor::Name("water".into()),
-        );
+        objects.add(model(0.0, ObjectColor::Name("water".into())));
         let color = |theme: &UiTheme, objects: &mut Objects| match &objects.take_ops(theme)[..] {
             [
                 ..,

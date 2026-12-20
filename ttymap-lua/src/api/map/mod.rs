@@ -39,7 +39,7 @@ use crate::plugin_stats::{Drawn, Part, PluginStats};
 use camera::{Driver, Entry, Flight, Follower, callback, camera_change};
 use objects::{MarksHandle, ModelHandle, new_marks, new_model};
 use ttymap_engine::ipc::encoded_len;
-use ttymap_engine::map::render::objects::{Model, Object, ObjectOp};
+use ttymap_engine::map::render::objects::{Object, ObjectOp};
 use ttymap_engine::map::{CameraChange, FlyTo, MapAction};
 use ttymap_engine::theme::Color;
 use ttymap_shared::UserCommand;
@@ -217,29 +217,9 @@ impl HostMap {
         // `handle:remove()`; `handle:set{...}` moves it.
         methods.add_method("add_model", |lua, this, t: Table| {
             let model = new_model(lua, &t)?;
-            let id = this.objects.borrow_mut().add(
-                model.pose,
-                model.segments.clone(),
-                model.faces.clone(),
-                model.face_colors.clone(),
-                model.scale,
-                model.color,
-            );
-            charge_object(
-                &this.plugins,
-                lua,
-                &ObjectOp::Put {
-                    id,
-                    object: Object::Model(Model {
-                        pose: model.pose,
-                        segments: model.segments,
-                        faces: model.faces,
-                        face_colors: vec![Color::NONE; model.face_colors.len()].into(),
-                        scale: model.scale,
-                        color: Color::NONE,
-                    }),
-                },
-            );
+            let object = Object::Model(model.map_colors(|_| Color::NONE));
+            let id = this.objects.borrow_mut().add(model);
+            charge_object(&this.plugins, lua, &ObjectOp::Put { id, object });
             lua.create_userdata(ModelHandle {
                 id,
                 objects: this.objects.clone(),
