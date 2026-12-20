@@ -66,15 +66,16 @@ applies them through the compositor and `App::dispatch`.
 Per-frame overlays take another path: the overlay sink
 (`ttymap-tui/src/overlay.rs`) is lent to each frame's `MapApi`, plugins
 push into it during `on_tick`, and the App drains it after `ui::compose`
-into the next `EngineCommand::Draw`. The flat map OR-merges them into
-the braille cells after the symbols; the 3D view draws them last. The
+into the next `EngineCommand::Draw`. The flat map OR-merges the lines
+into the braille cells after the symbols and writes the points and
+labels over all; the 3D view draws them last. The
 render thread keeps the last overlays for redraws that bring none (a
 tile arriving, a theme change).
 
 Models and mark sets are not resent: the Lua host keeps them
 (`objects.rs`) and each `Draw` carries only what changed; the engine
-keeps them (`render/objects.rs`) for every 3D frame, and on the flat map
-`LuaHandle::tick` draws the marks before the plugins' ticks. An engine
+keeps them (`render/objects.rs`) and draws them in every frame, the
+marks under those of the frame's plugins. An engine
 restart or a theme change sends them all again.
 
 ## Live host-state read-back

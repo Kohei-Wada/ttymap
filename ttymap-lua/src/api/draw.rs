@@ -1395,61 +1395,23 @@ mod tests {
         );
     }
 
-    /// `map:point(0, 0, "x", 196)` accepts an integer as a direct
-    /// xterm-256 index — the painted cell's fg must be `Indexed(196)`.
+    /// `map:point` and `map:label` accept an integer as a direct
+    /// xterm-256 index.
     #[test]
-    fn point_accepts_integer_xterm_index() {
+    fn point_and_label_accept_an_integer_xterm_index() {
         let (mut buf, area, frame, theme) = fixture(40, 10);
         let mut sink = Overlays::default();
         let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
         with_map(&mut api, |lua| {
-            lua.load(r#"map:point(0, 0, "x", 196)"#).exec()
+            lua.load(r#"map:point(0, 0, "x", 196); map:label(0, 0, "hi", 214)"#)
+                .exec()
         })
         .expect("scope");
-        let mut found = false;
-        for x in 0..area.width {
-            for y in 0..area.height {
-                buf.show();
-                let cell = &buf[(x, y)];
-                if cell.symbol() == "x" {
-                    assert_eq!(
-                        cell.style().fg,
-                        Some(ratatui::style::Color::Indexed(196)),
-                        "fg must be Indexed(196)"
-                    );
-                    found = true;
-                }
-            }
-        }
-        assert!(found, "expected 'x' cell painted somewhere");
-    }
-
-    /// `map:label(0, 0, "hi", 214)` accepts an integer colour — the
-    /// painted cells' fg must all be `Indexed(214)`.
-    #[test]
-    fn label_accepts_integer_xterm_index() {
-        let (mut buf, area, frame, theme) = fixture(40, 10);
-        let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
-        with_map(&mut api, |lua| {
-            lua.load(r#"map:label(0, 0, "hi", 214)"#).exec()
-        })
-        .expect("scope");
-        let mut found = false;
-        for x in 0..area.width {
-            for y in 0..area.height {
-                buf.show();
-                let cell = &buf[(x, y)];
-                if cell.symbol() == "h" || cell.symbol() == "i" {
-                    assert_eq!(
-                        cell.style().fg,
-                        Some(ratatui::style::Color::Indexed(214)),
-                        "fg must be Indexed(214)"
-                    );
-                    found = true;
-                }
-            }
-        }
-        assert!(found, "expected 'h' or 'i' cell painted somewhere");
+        let marks: Vec<_> = sink
+            .marks
+            .iter()
+            .map(|m| (m.text.as_str(), m.color, m.skip))
+            .collect();
+        assert_eq!(marks, [("x", Indexed(196), 0), ("hi", Indexed(214), 1)]);
     }
 }

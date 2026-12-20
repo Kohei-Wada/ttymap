@@ -57,15 +57,15 @@ show stays in Lua.
 
 ## What drawing promises
 
-Text drawn on `frame`, and points and labels on the flat map, are
-cells of the map area's text grid: a character with its color and
-background. ttymap keeps them and lays them over the map after the last
-`on_tick` callback, under the windows, or over them with
-`{ front = true }`.
+Text drawn on `frame` is cells of the map area's text grid: a
+character with its color and background. ttymap keeps them and lays
+them over the map after the last `on_tick` callback, under the windows,
+or over them with `{ front = true }`.
 
 Drawing does not write to the terminal at once, and `frame` has no call
-that reads a cell back. Lines, and points and labels in 3D, go into the
-map itself, in the next frame ([below](#points-labels-and-lines-on-the-ground)).
+that reads a cell back. Points, labels and lines go into the map
+itself, in the next frame ([below](#points-labels-and-lines-on-the-ground)),
+so text drawn on `frame` covers them.
 
 - Positions are whole cells, counted from the map area's top left.
 - A wide character, such as a kanji, takes two cells; text is cut at
@@ -94,8 +94,7 @@ to the other's.
 Over a 3D frame (`frame:camera().mode == "3d"`) the same
 calls are drawn through the 3D camera: on the ground or at `alt`, in
 front of buildings, and dropped behind the camera or off screen. The
-engine draws them into the next frame, so points and labels there have
-the one-frame delay polylines always have.
+engine draws them into the next frame, as on the flat map.
 
 On a turned flat map,
 points, labels and lines go where the ground turned to; label text

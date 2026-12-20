@@ -16,8 +16,12 @@
 
 use crate::theme::Color;
 use serde::{Deserialize, Serialize};
+use unicode_width::UnicodeWidthChar;
 
-use crate::geo::{LonLat, ScreenTurn, base_zoom, ll2tile, shortest_modular_dx, tile_size_at_zoom};
+use crate::geo::{
+    LonLat, MapProjection, ScreenTurn, base_zoom, ll2tile, shortest_modular_dx, tile_size_at_zoom,
+};
+use crate::map::render::frame::{MapCell, MapFrame};
 
 /// One polyline submitted by a Lua plugin during a frame's `on_tick`
 /// pass. Re-pushed every frame ("ephemeral re-submit"); the App-side
@@ -36,8 +40,7 @@ pub struct UserPolyline {
     pub alts: Vec<f32>,
 }
 
-/// Text pinned to a world point. The 3D view draws it into the frame;
-/// over the flat map the app draws points and labels itself.
+/// Text pinned to a world point, drawn into the frame, flat or 3D.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserMark {
     pub at: LonLat,
@@ -51,6 +54,56 @@ pub struct UserMark {
     /// Cells right of the point the text starts at: 0 for a point's
     /// glyph, 1 for a label beside it.
     pub skip: u8,
+}
+
+impl UserMark {
+    /// Write the text from cell `col` of `row` in `cells`, `cols` wide,
+    /// on `bg`, cut at the right edge between characters; the cell a
+    /// wide character hides gets a blank on `hidden_bg`.
+    pub(crate) fn write(
+        &self,
+        cells: &mut [MapCell],
+        cols: usize,
+        (mut col, row): (usize, usize),
+        bg: Color,
+        hidden_bg: Color,
+    ) {
+        for ch in self.text.chars() {
+            let w = ch.width().unwrap_or(0);
+            if w == 0 {
+                continue;
+            }
+            if col + w > cols {
+                break;
+            }
+            let i = row * cols + col;
+            cells[i] = MapCell {
+                ch,
+                fg: self.color,
+                bg,
+            };
+            if w == 2 {
+                cells[i + 1] = MapCell {
+                    ch: ' ',
+                    fg: Color::NONE,
+                    bg: hidden_bg,
+                };
+            }
+            col += w;
+        }
+    }
+
+    /// Draw the mark over a flat frame drawn at `proj`, on `bg`.
+    pub(crate) fn draw_flat(&self, frame: &mut MapFrame, proj: &MapProjection, bg: Color) {
+        let Some((col, row)) = proj.ll_to_cell(self.at) else {
+            return;
+        };
+        if col >= frame.cols || row >= frame.rows {
+            return;
+        }
+        let at = (usize::from(col) + usize::from(self.skip), usize::from(row));
+        self.write(&mut frame.cells, frame.cols.into(), at, bg, Color::NONE);
+    }
 }
 
 /// Everything plugins drew during one frame's `on_tick` pass.
@@ -208,6 +261,47 @@ pub fn project_polyline_continuous(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Indexed;
+
+    /// Over the flat map a point is its glyph at the projected cell and
+    /// a label starts a cell right of it, on the background; a wide
+    /// character blanks the cell it hides, and text stops at the right
+    /// edge between characters.
+    #[test]
+    fn flat_marks_go_where_the_projection_puts_them() {
+        let center = LonLat {
+            lon: 139.7,
+            lat: 35.69,
+        };
+        let (cols, rows) = (12u16, 3u16);
+        let proj = MapProjection::new(center, 14.0, cols, rows);
+        let (col, row) = proj.ll_to_cell(center).expect("on screen");
+        let blank = MapCell {
+            ch: '.',
+            fg: Indexed(1),
+            bg: Indexed(2),
+        };
+        let mut frame = MapFrame::new(vec![blank; usize::from(cols * rows)], cols, rows);
+        let mark = |text: &str, skip| UserMark {
+            at: center,
+            alt: 500.0,
+            sea: false,
+            text: text.into(),
+            color: Indexed(9),
+            skip,
+        };
+        mark("+", 0).draw_flat(&mut frame, &proj, Indexed(17));
+        mark("新宿abcdef", 1).draw_flat(&mut frame, &proj, Indexed(17));
+        let line: String = frame.cells[usize::from(row * cols)..][..usize::from(cols)]
+            .iter()
+            .map(|c| c.ch)
+            .collect();
+        assert_eq!((col, line.as_str()), (6, "......+新 宿 a"));
+        let at = |c: u16| &frame.cells[usize::from(row * cols + c)];
+        assert_eq!((at(6).fg, at(6).bg), (Indexed(9), Indexed(17)));
+        assert_eq!((at(8).fg, at(8).bg), (Color::NONE, Color::NONE));
+        assert_eq!((at(5).ch, at(5).fg), ('.', Indexed(1)));
+    }
 
     fn ll_to_subpixel(
         ll: LonLat,

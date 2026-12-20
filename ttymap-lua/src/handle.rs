@@ -88,11 +88,7 @@ impl LuaHandle {
 
     /// Fire the per-frame `tick` hook against a live [`MapApi`].
     /// Called by `ui::compose` once per frame after composing the map.
-    /// Kept marks draw first, under what plugins draw this frame.
     pub fn tick(&self, map: &mut MapApi<'_>) {
-        if let Some(h) = &self.host_handles {
-            h.objects.borrow_mut().draw_flat(map);
-        }
         self.ticks.dispatch(map);
     }
 

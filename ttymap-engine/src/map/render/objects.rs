@@ -1,6 +1,6 @@
 //! Objects Lua placed in the world once, kept by the engine and drawn
-//! in every 3D frame until removed: models, and sets of points and
-//! labels. The App sends only what changed, as [`ObjectOp`]s before the
+//! until removed: models in every 3D frame, and sets of points and
+//! labels in every frame. The App sends only what changed, as [`ObjectOp`]s before the
 //! `Draw` that should show it.
 
 use crate::theme::Color;

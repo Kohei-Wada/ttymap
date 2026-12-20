@@ -1,8 +1,7 @@
 //! The objects Lua placed with `ttymap.map.add_model` and
 //! `ttymap.map.add_marks`, kept here so the App sends the engine only
 //! what changed since its last draw, and all of them again when the
-//! engine restarts or the theme changes. The flat map draws the marks
-//! from here every frame.
+//! engine restarts or the theme changes.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -35,25 +34,19 @@ struct Stored {
 struct MarkSet {
     marks: Arc<[UserMark]>,
     colors: Vec<ObjectColor>,
-    /// `marks` with their colors, in the theme first asked for since
-    /// they changed or [`Objects::resend`] (a theme change) dropped it.
-    resolved: Option<Arc<[UserMark]>>,
 }
 
 impl MarkSet {
-    fn resolved(&mut self, theme: &UiTheme) -> Arc<[UserMark]> {
-        self.resolved
-            .get_or_insert_with(|| {
-                self.marks
-                    .iter()
-                    .zip(&self.colors)
-                    .map(|(m, c)| UserMark {
-                        color: color(c, theme),
-                        ..m.clone()
-                    })
-                    .collect()
+    /// `marks` with their colors in `theme`.
+    fn resolved(&self, theme: &UiTheme) -> Arc<[UserMark]> {
+        self.marks
+            .iter()
+            .zip(&self.colors)
+            .map(|(m, c)| UserMark {
+                color: color(c, theme),
+                ..m.clone()
             })
-            .clone()
+            .collect()
     }
 }
 
@@ -116,14 +109,7 @@ impl Objects {
     pub(crate) fn add_marks(&mut self, marks: Arc<[UserMark]>, colors: Vec<ObjectColor>) -> u32 {
         self.next_id += 1;
         let id = self.next_id;
-        self.mark_sets.insert(
-            id,
-            MarkSet {
-                marks,
-                colors,
-                resolved: None,
-            },
-        );
+        self.mark_sets.insert(id, MarkSet { marks, colors });
         self.unsent.insert(id, Unsent::Put);
         id
     }
@@ -138,33 +124,9 @@ impl Objects {
         let Some(set) = self.mark_sets.get_mut(&id) else {
             return false;
         };
-        *set = MarkSet {
-            marks,
-            colors,
-            resolved: None,
-        };
+        *set = MarkSet { marks, colors };
         self.unsent.entry(id).or_insert(Unsent::Marks);
         true
-    }
-
-    /// Every kept set's marks, colors resolved in `theme`.
-    fn mark_sets(&mut self, theme: &UiTheme) -> Vec<Arc<[UserMark]>> {
-        self.mark_sets
-            .values_mut()
-            .map(|s| s.resolved(theme))
-            .collect()
-    }
-
-    /// Draw the marks over a flat map; the engine draws them in 3D.
-    pub fn draw_flat(&mut self, map: &mut crate::MapApi<'_>) {
-        if map.view3d().is_some() {
-            return;
-        }
-        for set in self.mark_sets(map.theme()) {
-            for mark in set.iter() {
-                map.flat_mark(mark);
-            }
-        }
     }
 
     pub(crate) fn pose(&self, id: u32) -> Option<Pose> {
@@ -194,9 +156,6 @@ impl Objects {
     /// the theme then.
     pub fn resend(&mut self) {
         self.resend = true;
-        for set in self.mark_sets.values_mut() {
-            set.resolved = None;
-        }
     }
 
     pub fn has_unsent(&self) -> bool {
@@ -225,7 +184,7 @@ impl Objects {
                 id,
                 object: Object::Model(model(s)),
             });
-            let marks = self.mark_sets.iter_mut().map(|(&id, s)| ObjectOp::Put {
+            let marks = self.mark_sets.iter().map(|(&id, s)| ObjectOp::Put {
                 id,
                 object: Object::Marks(s.resolved(theme)),
             });
@@ -233,7 +192,7 @@ impl Objects {
         }
         unsent
             .into_iter()
-            .map(|(id, u)| match (u, self.mark_sets.get_mut(&id)) {
+            .map(|(id, u)| match (u, self.mark_sets.get(&id)) {
                 (Unsent::Remove, _) => ObjectOp::Remove { id },
                 (_, Some(set)) => ObjectOp::Put {
                     id,
@@ -387,10 +346,6 @@ mod tests {
                 "put 2 1".to_string()
             ]
         );
-        assert_eq!(
-            objects.mark_sets(&dark)[0][0].color,
-            ttymap_engine::theme::DARK.water
-        );
         objects.resend();
         assert_eq!(
             kinds(&objects.take_ops(&bright)),
@@ -401,11 +356,6 @@ mod tests {
                     ttymap_engine::theme::BRIGHT.water.indexed()
                 ),
             ]
-        );
-        assert_eq!(
-            objects.mark_sets(&bright)[0][0].color,
-            ttymap_engine::theme::BRIGHT.water,
-            "the flat map draws them in the new theme too"
         );
     }
 

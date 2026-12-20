@@ -108,8 +108,8 @@ pub struct MapApi<'a> {
     /// Whether always-on UI chrome should be painted this frame.
     /// User data overlays remain available when this is false.
     show_ui: bool,
-    /// Polylines pushed by Lua plugins / components this frame, and
-    /// over a 3D frame their points and labels too. Drained by `App`
+    /// Polylines, points and labels pushed by Lua plugins / components
+    /// this frame. Drained by `App`
     /// after `ui::compose` returns and bundled into the next
     /// `EngineCommand::Draw`.
     overlay_sink: &'a mut Overlays,
@@ -348,40 +348,10 @@ impl<'a> MapApi<'a> {
 
     // ── Drawing primitives ──────────────────────────────────────────
 
-    /// Plot a single-cell glyph at the given world coordinate. No-op
-    /// when the point projects outside the visible map area. Over a 3D
-    /// frame the engine draws it `alt` meters above the ground in the
-    /// next frame.
+    /// Hand the engine a single-cell glyph at the given world coordinate,
+    /// drawn into the next frame; in 3D `alt` meters above the ground.
     pub fn point(&mut self, ll: LonLat, alt: f32, glyph: char, fg: Color) {
-        self.marks += 1;
-        if self.mark_3d(ll, alt, glyph.to_string(), fg, 0) {
-            return;
-        }
-        if let Some((x, y)) = self.cell_for(ll) {
-            self.glyph_at(x, y, glyph, fg);
-        }
-    }
-
-    fn glyph_at(&mut self, x: u16, y: u16, glyph: char, fg: Color) {
-        let style = Style::default().fg(fg).bg(self.theme.bg);
-        self.grid.set_char(x, y, glyph, style);
-    }
-
-    /// Draw a kept mark over the flat map.
-    pub(crate) fn flat_mark(&mut self, mark: &UserMark) {
-        let Some((x, y)) = self.cell_for(mark.at) else {
-            return;
-        };
-        let fg = ttymap_tui::theme::ui::color(mark.color);
-        match mark.skip {
-            0 => self.glyph_at(x, y, mark.text.chars().next().unwrap_or(' '), fg),
-            skip => self.text_at(x.saturating_add(skip.into()), y, &mark.text, fg),
-        }
-    }
-
-    /// The theme the frame is drawn in.
-    pub(crate) fn theme(&self) -> &UiTheme {
-        self.theme
+        self.mark(ll, alt, glyph.to_string(), fg, 0);
     }
 
     /// Queue a subpixel polyline for the next render frame. The line is
@@ -408,12 +378,10 @@ impl<'a> MapApi<'a> {
         });
     }
 
-    /// Over a 3D frame, hand a point or label to the engine and return
-    /// true; `skip` is the cells between the point and the text.
-    fn mark_3d(&mut self, at: LonLat, alt: f32, text: String, fg: Color, skip: u8) -> bool {
-        if self.frame_view3d.is_none() {
-            return false;
-        }
+    /// Hand a point or label to the engine; `skip` is the cells between
+    /// the point and the text.
+    fn mark(&mut self, at: LonLat, alt: f32, text: String, fg: Color, skip: u8) {
+        self.marks += 1;
         self.overlay_sink.marks.push(UserMark {
             at,
             alt,
@@ -422,32 +390,13 @@ impl<'a> MapApi<'a> {
             color: palette_color(fg),
             skip,
         });
-        true
     }
 
-    /// Write `text` starting in the cell to the right of the
-    /// projected point. Clips at the map area's right edge. No
-    /// collision detection — overlapping labels overwrite each other
-    /// in render order.
-    ///
-    /// Convention: leave a space between marker and label by placing
-    /// the marker via `point` first; this method already skips the
-    /// marker's own cell.
-    ///
-    /// CJK wide chars are placed correctly (each occupies two cells)
-    /// because the underlying `set_stringn` consults
-    /// `UnicodeWidthStr` rather than counting code points.
-    ///
-    /// Over a 3D frame the engine draws it, like [`Self::point`].
+    /// Like [`Self::point`], `text` starting in the cell to the right of
+    /// the point. Clips at the map's right edge. No collision detection:
+    /// overlapping labels overwrite each other in drawing order.
     pub fn label(&mut self, ll: LonLat, alt: f32, text: &str, fg: Color) {
-        self.marks += 1;
-        if self.mark_3d(ll, alt, text.to_string(), fg, 1) {
-            return;
-        }
-        if let Some((x, y)) = self.cell_for(ll) {
-            // Skip the marker cell itself.
-            self.text_at(x.saturating_add(1), y, text, fg);
-        }
+        self.mark(ll, alt, text.to_string(), fg, 1);
     }
 
     /// Write `text` from the map cell (`col`, `row`), cut at the map's
@@ -815,51 +764,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn label_writes_chars_starting_after_marker() {
-        let (mut buf, area, frame, theme) = fixture(20, 5);
-        let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
-        api.label(LonLat { lon: 0.0, lat: 0.0 }, 0.0, "AB", Color::Reset);
-        // Marker cell stays untouched; label writes the next two cells.
-        // We don't know the exact projected column without re-running
-        // the projection, so just confirm SOMETHING was written —
-        // count non-default symbols on the row.
-        let row = area.height / 2;
-        let written: usize = (0..area.width)
-            .filter(|&x| {
-                buf.show();
-                let cell = &buf[(x, row)];
-                let s = cell.symbol();
-                s == "A" || s == "B"
-            })
-            .count();
-        assert_eq!(written, 2, "label should write both characters");
-    }
-
-    #[test]
-    fn label_off_map_is_noop() {
-        let (mut buf, area, frame, theme) = fixture(10, 5);
-        let mut sink = Overlays::default();
-        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
-        // Far-off coordinate that won't project into the canvas.
-        api.label(
-            LonLat {
-                lon: 179.0,
-                lat: 89.0,
-            },
-            0.0,
-            "X",
-            Color::Reset,
-        );
-        for x in 0..area.width {
-            for y in 0..area.height {
-                buf.show();
-                assert_eq!(buf[(x, y)].symbol(), " ");
-            }
-        }
-    }
-
     fn text_at_row(buf: &Buffer, area: Rect, row: u16) -> String {
         (0..area.width)
             .map(|x| buf[(area.x + x, area.y + row)].symbol())
@@ -1084,7 +988,7 @@ mod tests {
     }
 
     #[test]
-    fn flat_points_and_labels_draw_here() {
+    fn flat_points_and_labels_go_to_the_engine() {
         let (mut buf, area, frame, theme) = fixture(20, 5);
         let mut sink = Overlays::default();
         {
@@ -1093,12 +997,14 @@ mod tests {
             api.point(center, 1000.0, 'X', Color::Reset);
             api.label(center, 1000.0, "AB", Color::Reset);
         }
-        assert!(sink.marks.is_empty());
-        buf.show();
-        let drawn: String = (0..area.height)
-            .map(|y| text_at_row(&buf, area, y))
+        let marks: Vec<_> = sink
+            .marks
+            .iter()
+            .map(|m| (m.text.as_str(), m.alt, m.skip))
             .collect();
-        assert_eq!(drawn.trim(), "XAB");
+        assert_eq!(marks, [("X", 1000.0, 0), ("AB", 1000.0, 1)]);
+        buf.show();
+        assert!(buf.content().iter().all(|c| c.symbol() == " "));
     }
 
     /// On a turned flat map, `project` and `cursor` agree, and a point

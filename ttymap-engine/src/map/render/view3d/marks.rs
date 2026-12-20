@@ -3,7 +3,6 @@
 //! behind nearer terrain and buildings.
 
 use crate::theme::Color;
-use unicode_width::UnicodeWidthChar;
 
 use super::camera::{Anchor, Camera, Dot, clip, cross_near};
 use super::layers::Layers;
@@ -315,31 +314,11 @@ impl Ground<'_> {
         let Some((x, y)) = self.at(mark.at, mark.alt, mark.sea) else {
             return;
         };
-        let row = (y / 4.0) as usize;
-        let mut col = (x / 2.0) as usize + usize::from(mark.skip);
-        for ch in mark.text.chars() {
-            let w = ch.width().unwrap_or(0);
-            if w == 0 {
-                continue;
-            }
-            if col + w > cols {
-                break;
-            }
-            let i = row * cols + col;
-            cells[i] = MapCell {
-                ch,
-                fg: mark.color,
-                bg,
-            };
-            if w == 2 {
-                cells[i + 1] = MapCell {
-                    ch: ' ',
-                    fg: Color::NONE,
-                    bg,
-                };
-            }
-            col += w;
-        }
+        let at = (
+            (x / 2.0) as usize + usize::from(mark.skip),
+            (y / 4.0) as usize,
+        );
+        mark.write(cells, cols, at, bg, bg);
     }
 }
 

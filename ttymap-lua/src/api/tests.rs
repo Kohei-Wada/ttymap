@@ -1587,57 +1587,6 @@ fn add_marks_and_set_reject_bad_marks() {
     assert_eq!(kept, 1, "only the empty set that was made is kept");
 }
 
-#[test]
-fn kept_marks_draw_on_the_flat_map_only() {
-    use ratatui::layout::Rect;
-    use ttymap_engine::geo::LonLat;
-    use ttymap_engine::map::render::frame::MapFrame;
-    use ttymap_engine::map::render::overlay::Overlays;
-
-    let (lua, handles, _ops) = install_for_test();
-    lua.load(
-        r#"ttymap.map.add_marks{
-            { lon = 0, lat = 0, glyph = "A", label = "bc", color = 9 },
-            { lon = 179, lat = 0, glyph = "Z" },
-        }"#,
-    )
-    .exec()
-    .expect("add_marks");
-    let theme = ttymap_tui::theme::UiTheme::from_palette(&ttymap_engine::theme::DARK);
-    let area = Rect::new(0, 0, 20, 10);
-    let draw = |view3d: Option<View3d>| {
-        let frame = MapFrame {
-            center: LonLat { lon: 0.0, lat: 0.0 },
-            zoom: 3.0,
-            view3d,
-            ..MapFrame::new(Vec::new(), 20, 10)
-        };
-        let mut buf = crate::test_support::Canvas::new(area);
-        let mut sink = Overlays::default();
-        let mut map = crate::MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
-        handles.objects.borrow_mut().draw_flat(&mut map);
-        assert!(sink.is_empty(), "kept marks never go in the sink");
-        buf.show();
-        buf
-    };
-    let buf = draw(None);
-    let row: String = (0..20).map(|x| buf[(x, 5)].symbol()).collect();
-    assert_eq!(row.trim(), "Abc");
-    assert_eq!(buf[(10, 5)].symbol(), "A");
-    assert_eq!(buf[(11, 5)].fg, ratatui::style::Color::Indexed(9));
-
-    let buf = draw(Some(View3d {
-        heading: 0.0,
-        pitch: 40.0,
-        alt: None,
-        ..View3d::default()
-    }));
-    assert!(
-        (0..20).all(|x| (0..10).all(|y| buf[(x, y)].symbol() == " ")),
-        "over a 3D frame the engine draws them"
-    );
-}
-
 /// Install with the tick registry at hand, to dispatch frames.
 fn install_with_ticks() -> (
     mlua::Lua,

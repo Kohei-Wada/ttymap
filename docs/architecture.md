@@ -133,9 +133,9 @@ Screen::present into the terminal's buffer. Screen (screen.rs) is the
 latest MapFrame and a Grid (grid.rs) of the cells over it:
   1. LuaHandle::tick → TickRegistry::dispatch: every on_tick callback
      runs once with a MapApi, drawing into the Grid and queueing
-     overlays (lines; over a 3D frame also points and labels, which the
-     engine projects); text they anchor without `front` goes on after
-     the last of them, over their marks
+     overlays (lines, points and labels, which the engine draws into
+     the next frame); text they anchor without `front` goes on after
+     the last of them
   2. the compositor draws the windows, unless hidden
      (compositor/layout.rs places them; a column that does not fit
      folds all but the one focused last to its title), then the

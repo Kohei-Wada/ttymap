@@ -37,7 +37,7 @@ pub struct RenderPipeline {
     tile_cache: TileCache,
     renderer: Renderer,
     view3d: View3dRenderer,
-    /// Objects drawn in every 3D frame until removed.
+    /// Objects drawn in every frame until removed; models only in 3D.
     objects: Objects,
     /// The tile generation the 3D scenes were built from; `None` while flat.
     scenes_from: Option<u64>,
@@ -263,9 +263,18 @@ impl RenderPipeline {
                 .collect(),
             HashSet::new(),
         );
+        let bg = self
+            .renderer
+            .background()
+            .unwrap_or(crate::theme::Color::NONE);
         self.renderer
             .draw(&tile_data, vp.zoom, vp.center, &overlays.lines, turn)
             .map(|mut f| {
+                let proj = crate::geo::MapProjection::new(vp.center, vp.zoom, f.cols, f.rows)
+                    .with_heading(vp.heading);
+                for mark in self.objects.marks().chain(&overlays.marks) {
+                    mark.draw_flat(&mut f, &proj, bg);
+                }
                 f.center = vp.center;
                 f.zoom = vp.zoom;
                 f.heading = vp.heading;
@@ -1047,11 +1056,11 @@ mod tests {
         }
     }
 
-    /// The flat map draws plugin lines as before: altitudes and marks,
-    /// which only the 3D view draws, change nothing.
+    /// The flat map draws plugin lines as before: altitudes, which only
+    /// the 3D view draws, change nothing.
     #[test]
-    fn the_flat_map_ignores_altitude_and_marks() {
-        use crate::map::render::overlay::{Overlays, UserMark, UserPolyline};
+    fn the_flat_map_ignores_altitude() {
+        use crate::map::render::overlay::{Overlays, UserPolyline};
 
         let bytes = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1085,14 +1094,7 @@ mod tests {
         let raised = Overlays {
             inset: None,
             lines: vec![line(vec![0.0, 3000.0])],
-            marks: vec![UserMark {
-                at: vp.center,
-                alt: 100.0,
-                sea: false,
-                text: "X".into(),
-                color: Indexed(201),
-                skip: 0,
-            }],
+            marks: Vec::new(),
         };
         let a = pipeline.render(&vp, &plain, 0.0).expect("frame").to_ansi();
         let b = pipeline.render(&vp, &raised, 0.0).expect("frame").to_ansi();
@@ -1169,10 +1171,7 @@ mod tests {
     }
 
     #[test]
-    fn kept_marks_draw_in_3d_under_the_frames_marks_until_removed() {
-        use crate::map::render::objects::{Object, ObjectOp};
-        use crate::map::render::overlay::{Overlays, UserMark};
-
+    fn kept_marks_draw_flat_and_in_3d_under_the_frames_marks_until_removed() {
         let bytes = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/shinjuku-14-14549-6451.pbf"
@@ -1191,8 +1190,17 @@ mod tests {
             alt: None,
             ..View3d::default()
         }));
+        for vp in [tilted, shinjuku(None)] {
+            kept_marks_in(&mut pipeline, &vp);
+        }
+    }
+
+    fn kept_marks_in(pipeline: &mut RenderPipeline, vp: &Viewport) {
+        use crate::map::render::objects::{Object, ObjectOp};
+        use crate::map::render::overlay::{Overlays, UserMark};
+
         let mark = |text: &str, color| UserMark {
-            at: tilted.center,
+            at: vp.center,
             alt: 0.0,
             sea: false,
             text: text.into(),
@@ -1200,35 +1208,31 @@ mod tests {
             skip: 0,
         };
         let cell = |pipeline: &mut RenderPipeline, overlays: &Overlays| {
-            let f = pipeline.render(&tilted, overlays, 0.0).expect("frame");
+            let f = pipeline.render(vp, overlays, 0.0).expect("frame");
             f.cells
                 .iter()
-                .find(|c| c.ch == 'K' || c.ch == 'F')
+                .find(|c| c.ch == '♠' || c.ch == '♣')
                 .map(|c| (c.ch, c.fg))
         };
         let none = Overlays::default();
-        assert_eq!(cell(&mut pipeline, &none), None);
+        assert_eq!(cell(pipeline, &none), None);
         pipeline.apply_object(ObjectOp::Put {
             id: 1,
-            object: Object::Marks(Arc::from([mark("K", Indexed(201))])),
+            object: Object::Marks(Arc::from([mark("♠", Indexed(201))])),
         });
-        assert_eq!(cell(&mut pipeline, &none), Some(('K', Indexed(201))));
-        assert_eq!(
-            cell(&mut pipeline, &none),
-            Some(('K', Indexed(201))),
-            "kept"
-        );
+        assert_eq!(cell(pipeline, &none), Some(('♠', Indexed(201))));
+        assert_eq!(cell(pipeline, &none), Some(('♠', Indexed(201))), "kept");
         let frame_mark = Overlays {
-            marks: vec![mark("F", Indexed(202))],
+            marks: vec![mark("♣", Indexed(202))],
             ..Overlays::default()
         };
         assert_eq!(
-            cell(&mut pipeline, &frame_mark),
-            Some(('F', Indexed(202))),
+            cell(pipeline, &frame_mark),
+            Some(('♣', Indexed(202))),
             "a mark drawn this frame covers a kept one"
         );
         pipeline.apply_object(ObjectOp::Remove { id: 1 });
-        assert_eq!(cell(&mut pipeline, &none), None);
+        assert_eq!(cell(pipeline, &none), None);
     }
 
     /// Facing north after whole turns draws the golden frame. A half

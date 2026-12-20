@@ -172,6 +172,11 @@ impl Renderer {
     /// Replace the active `Styler`. Subsequent `draw` calls use the
     /// new theme immediately; in-flight tile decodes are unaffected
     /// (they don't consult the styler).
+    /// The map's background color.
+    pub fn background(&self) -> Option<Color> {
+        self.styler.background_color
+    }
+
     pub fn set_styler(&mut self, styler: Arc<Styler>) {
         self.styler = styler;
     }

@@ -1,7 +1,7 @@
 //! Per-frame overlay sink + redraw throttle.
 //!
-//! Lua plugins push polylines (and, over a 3D frame, points and
-//! labels) into the sink during their `on_tick`
+//! Lua plugins push polylines, points and labels into the sink during
+//! their `on_tick`
 //! callbacks; the App copies the sink into the next
 //! `EngineCommand::Draw`. A plugin that pushes overlays every tick would
 //! otherwise trigger a full tile re-render at every paint, up to

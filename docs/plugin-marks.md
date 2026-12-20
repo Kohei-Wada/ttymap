@@ -24,7 +24,7 @@ nothing).
 
 A plugin whose data changes now and then (a feed that refreshes
 every few seconds) builds the set when it changes instead of calling
-`frame:point` every frame; in 3D the set crosses to the engine only when
+`frame:point` every frame; the set crosses to the engine only when
 it changes.
 
 ```lua
