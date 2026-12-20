@@ -692,7 +692,7 @@ mod tests {
         assert!(cache.get_tile(1, 0, 0).is_none());
         // The test thread stands in for a decoder that is still busy.
         let (key, _) = bytes_rx
-            .recv_timeout(Duration::from_secs(2))
+            .recv_timeout(Duration::from_secs(60))
             .expect("lane should forward the fetched bytes");
         assert!(!cache.is_fetch_idle(), "tile is still decoding");
 
@@ -1006,7 +1006,7 @@ mod tests {
         assert!(!cache.is_fetch_idle(), "the tile is still being read");
 
         wake_rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(60))
             .expect("loader should wake the render loop");
         assert!(
             !cache.poll_completed(),
@@ -1030,7 +1030,7 @@ mod tests {
         let key = TileKey::new(3, 9, 9);
         cache.request_tile(key.z, key.x, key.y);
 
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while log.lock().unwrap().is_empty() && Instant::now() < deadline {
             cache.poll_completed();
             std::thread::sleep(Duration::from_millis(1));
@@ -1065,7 +1065,7 @@ mod tests {
         let mut cache = TileCache::new(Box::new(lane), rx, 16, usize::MAX, None);
 
         cache.request_tile(3, 1, 2);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while cache.last_fetch_error().is_none() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }

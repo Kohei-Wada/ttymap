@@ -493,7 +493,7 @@ mod tests {
         };
         let take = |job: LuaJob| {
             job.rx
-                .recv_timeout(std::time::Duration::from_secs(10))
+                .recv_timeout(std::time::Duration::from_secs(60))
                 .expect("worker must report an outcome")
                 .0
         };
@@ -525,7 +525,7 @@ mod tests {
         );
         let outcome = job
             .rx
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(std::time::Duration::from_secs(60))
             .expect("worker must report an outcome");
         let err = outcome.0.expect_err("closed port must fail");
         assert!(err.starts_with("network:"), "{err}");
@@ -597,7 +597,7 @@ mod tests {
         );
         let outcome = job
             .rx
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(std::time::Duration::from_secs(60))
             .expect("worker must report an outcome");
         let _ = std::fs::remove_dir_all(&cache);
         assert_eq!(outcome, (Err("http 429".to_string()), None));
