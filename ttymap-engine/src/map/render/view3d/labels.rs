@@ -112,24 +112,22 @@ pub(super) fn project<'a>(
     out
 }
 
-/// Write labels into the cells, skipping any that would overlap an
-/// earlier one or a model, run off the screen or repeat a name already
-/// shown. `held` has the labels a model kept off and when one was last
-/// near them, at `now`, unix seconds; with no model in sight they all come back.
-/// Returns the ones written.
-#[allow(clippy::too_many_arguments)]
+/// Write labels into the cells, as many as `models` has, skipping any
+/// that would overlap an earlier one or a model, run off the screen or
+/// repeat a name already shown; on the `bg`, or on a building's `face`.
+/// `held` has the labels a model kept off and when one was last near
+/// them, at `now`, unix seconds; with no model in sight they all come
+/// back. Returns the ones written.
 pub(super) fn place(
     labels: &[Projected],
     at: &Anchor,
     cells: &mut [MapCell],
-    cols: usize,
-    rows: usize,
-    bg: Color,
-    face: Color,
+    (bg, face): (Color, Color),
     models: &Models,
     held: &mut HashMap<String, f64>,
     now: f64,
 ) -> Vec<FrameLabel> {
+    let (cols, rows) = (models.cols, models.rows);
     if models.on.is_empty() {
         held.clear();
     }
@@ -277,10 +275,7 @@ mod tests {
             &[at(&label("Shinjuku"), 10, 5)],
             &tokyo(),
             &mut cells,
-            COLS,
-            ROWS,
-            ground,
-            face,
+            (ground, face),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -304,10 +299,7 @@ mod tests {
             &[at(&wide, COLS - 2, 5)],
             &tokyo(),
             &mut cells,
-            COLS,
-            ROWS,
-            Indexed(0),
-            Indexed(0),
+            (Indexed(0), Indexed(0)),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -323,10 +315,7 @@ mod tests {
             &[at(&wide, COLS - 3, 5)],
             &tokyo(),
             &mut cells,
-            COLS,
-            ROWS,
-            Indexed(0),
-            Indexed(0),
+            (Indexed(0), Indexed(0)),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -344,10 +333,7 @@ mod tests {
             &[at(&a, 20, 5), at(&b, 20, 5)],
             &tokyo(),
             &mut cells,
-            COLS,
-            ROWS,
-            Indexed(0),
-            Indexed(0),
+            (Indexed(0), Indexed(0)),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -363,10 +349,7 @@ mod tests {
             &[at(&a, 10, 1), at(&b, 25, 8)],
             &tokyo(),
             &mut cells,
-            COLS,
-            ROWS,
-            Indexed(0),
-            Indexed(0),
+            (Indexed(0), Indexed(0)),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -382,10 +365,7 @@ mod tests {
             &[at(&a, 1, 5)],
             &tokyo(),
             &mut cells,
-            COLS,
-            ROWS,
-            Indexed(0),
-            Indexed(0),
+            (Indexed(0), Indexed(0)),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -403,10 +383,7 @@ mod tests {
             &[at(&a, 20, 6), north],
             &tokyo(),
             &mut cells,
-            COLS,
-            ROWS,
-            Indexed(0),
-            Indexed(0),
+            (Indexed(0), Indexed(0)),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -451,10 +428,7 @@ mod tests {
             labels,
             &at,
             &mut cells,
-            COLS,
-            ROWS,
-            Indexed(0),
-            Indexed(0),
+            (Indexed(0), Indexed(0)),
             models,
             held,
             now,

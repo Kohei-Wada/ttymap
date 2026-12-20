@@ -5,6 +5,7 @@
 
 use super::camera::{Camera, Rolled};
 use crate::config::{Sky, SkyTime};
+use crate::geo::LonLat;
 use crate::theme::palette::mix;
 use crate::theme::{Color, ColorPalette, SkyColors};
 
@@ -216,19 +217,17 @@ pub(super) struct Paint {
 impl Paint {
     /// `None` without a sky: none asked for, or no sky on screen. The horizon lies `dip` degrees under the eye's
     /// level, where the earth curves away; the eye stands `eye` metres
-    /// over the sea.
-    #[allow(clippy::too_many_arguments)]
+    /// over the sea at `at`, at `now`, unix seconds.
     pub(super) fn new(
         look: &SkyLook,
         palette: &ColorPalette,
         cam: &Camera,
         dip: f64,
         eye: f64,
-        lon: f64,
-        lat: f64,
+        at: LonLat,
         now: f64,
     ) -> Option<Self> {
-        let (el, setting) = look.sun(lon, lat, now)?;
+        let (el, setting) = look.sun(at.lon, at.lat, now)?;
         // Degrees over the horizon a dot row `y` looks, the horizon
         // `dip` under the eye.
         let pitch = f64::from(cam.sin_p.atan2(cam.cos_p));
@@ -333,6 +332,10 @@ mod tests {
 
     /// 2026-12-16 03:00 UTC, noon in Tokyo.
     const NOON: f64 = 1_797_390_000.0;
+    const TOKYO: LonLat = LonLat {
+        lon: 139.7,
+        lat: 35.7,
+    };
 
     #[test]
     fn the_sun_is_high_at_noon_in_tokyo_and_down_at_night() {
@@ -432,9 +435,8 @@ mod tests {
             truecolor: true,
             blocks: true,
         };
-        let paint = |p: &ColorPalette, pitch| {
-            Paint::new(&look, p, &cam(pitch), 0.0, 0.0, 139.7, 35.7, NOON)
-        };
+        let paint =
+            |p: &ColorPalette, pitch| Paint::new(&look, p, &cam(pitch), 0.0, 0.0, TOKYO, NOON);
         let low = paint(&DARK, 12.0).expect("a sky over the horizon");
         assert_eq!(low.rows.len(), 30);
         assert_eq!(low.bg(0, 8, DARK.background), DARK.sky_noon.high, "the top");
@@ -452,7 +454,7 @@ mod tests {
             when: Sky::Off,
             ..look
         };
-        assert!(Paint::new(&none, &DARK, &cam(12.0), 0.0, 0.0, 139.7, 35.7, NOON).is_none());
+        assert!(Paint::new(&none, &DARK, &cam(12.0), 0.0, 0.0, TOKYO, NOON).is_none());
     }
 
     #[test]
@@ -482,8 +484,7 @@ mod tests {
             truecolor: true,
             blocks: true,
         };
-        let paint =
-            |look: &SkyLook| Paint::new(look, &DARK, &cam, 0.0, 0.0, 139.7, 35.7, NOON).unwrap();
+        let paint = |look: &SkyLook| Paint::new(look, &DARK, &cam, 0.0, 0.0, TOKYO, NOON).unwrap();
         let p = paint(&look);
         assert_eq!(p.halves.len(), p.rows.len());
         assert!((0..p.rows.len()).any(|r| p.halves(r).is_some_and(|[up, down]| up != down)));

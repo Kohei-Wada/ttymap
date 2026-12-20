@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use super::camera::{Camera, Placement, clip, clip_near, clip_polygon};
 use super::fog::Fog;
-use super::look::{CORNER_GAP, Colors, look};
+use super::look::{CORNER_GAP, Colors, Look, look};
 use super::record::Edge;
 use super::record::{self, Out};
 use super::scene::{Bounds, Building, Scene};
 use super::terrain::{self, TileGround};
 use super::walls::{self, Wall};
-use super::{Bands, Painter};
+use super::{Bands, Frame, Painter};
 use crate::map::terrain::grid::Grid;
 use crate::theme::Color;
 use crate::theme::palette::mix;
@@ -84,6 +84,37 @@ impl Footing {
     pub(super) fn reads(&self, scene: &Arc<Scene>, grid: &Arc<Grid>) -> bool {
         Arc::ptr_eq(&self.scene, scene) && Arc::ptr_eq(&self.grid, grid)
     }
+}
+
+/// A building as a frame draws it: standing `lz` metres up. One that
+/// starts on the ground reaches down to the ground under it (`foot`) at
+/// each corner, so its walls meet the roads around it. One of the mid
+/// band (`mid`: the sky's color and how far the fog turns it toward it)
+/// stands past the near range and is paled by the fog instead of thinned
+/// out with depth.
+struct Standing<'a> {
+    b: &'a Building,
+    place: Placement,
+    lz: f32,
+    foot: Option<Foot<'a>>,
+    mid: Option<(Color, f32)>,
+}
+
+/// A building being drawn, its corners projected into the painter's
+/// `walls`: its `top` and `base`, its `n` rings, whether it reaches the
+/// near plane, the uneven ground its walls `follow` down, its look and
+/// id, and for a low one near the eye how `low` it stands on screen and
+/// its louder `roof` edge.
+struct Drawing<'a> {
+    top: f32,
+    base: f32,
+    n: usize,
+    cut: bool,
+    follow: Option<Foot<'a>>,
+    look: Look,
+    id: u32,
+    low: Option<f32>,
+    roof: Option<Color>,
 }
 
 /// The ground one building stands on: the tile's, and its elevation at
@@ -172,15 +203,9 @@ pub(super) fn mid_buildings(cam: &Camera, bands: &Bands, fog: Fog) -> Vec<MidBui
 
 impl<O: Out> Painter<O> {
     /// This painter's share of the near tiles' buildings, then of the
-    /// `mids`, paled toward the `sky`.
-    pub(super) fn draw_buildings(
-        &mut self,
-        cam: &Camera,
-        bands: &Bands,
-        colors: &Colors,
-        mids: &[MidBuilding],
-        sky: Color,
-    ) {
+    /// `mids`, paled toward the sky.
+    pub(super) fn draw_buildings(&mut self, f: &Frame<'_>, mids: &[MidBuilding]) {
+        let (cam, bands, colors) = (f.cam, f.bands, f.colors);
         self.rec.set_slot(record::BUILDINGS);
         self.edges = record::EDGES;
         // A share of the buildings, not of the tiles: one tile may hold
@@ -198,7 +223,7 @@ impl<O: Out> Painter<O> {
             let footing = bands.footings[i].as_deref();
             for k in part {
                 let b = &scene.buildings[k];
-                let (base, foot) = match (lift, footing) {
+                let (lz, foot) = match (lift, footing) {
                     (Some(ground), Some(f)) => (
                         f.middle[k] - ground.pivot,
                         Some(Foot {
@@ -209,7 +234,14 @@ impl<O: Out> Painter<O> {
                     ),
                     _ => (lift.map_or(0.0, |g| g.lift([b.bounds.x, b.bounds.y])), None),
                 };
-                self.draw_building(cam, b, *place, colors, base, foot, None);
+                let s = Standing {
+                    b,
+                    place: *place,
+                    lz,
+                    foot,
+                    mid: None,
+                };
+                self.draw_building(cam, colors, &s);
             }
         }
         self.rec.set_slot(record::MID_BUILDINGS);
@@ -217,38 +249,22 @@ impl<O: Out> Painter<O> {
         for i in self.mine(mids.len()) {
             let m = &mids[i];
             let tile = &bands.mid[m.tile];
-            let b = &tile.scene.buildings[m.building];
-            self.draw_building(
-                cam,
-                b,
-                tile.place,
-                colors,
-                m.base,
-                None,
-                Some((sky, m.tint)),
-            );
+            let s = Standing {
+                b: &tile.scene.buildings[m.building],
+                place: tile.place,
+                lz: m.base,
+                foot: None,
+                mid: Some((f.palette.sky, m.tint)),
+            };
+            self.draw_building(cam, colors, &s);
         }
     }
 
-    /// One building standing `lz` metres up; one that starts on the
-    /// ground reaches down to the `ground` at each corner, so its walls
-    /// meet the roads around it. A building of the mid band
-    /// (`mid`: the sky's color and how far the fog turns it toward it)
-    /// stands past the near range and is paled by the fog instead of
-    /// thinned out with depth.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_building(
-        &mut self,
-        cam: &Camera,
-        b: &Building,
-        place: Placement,
-        colors: &Colors,
-        lz: f32,
-        foot: Option<Foot<'_>>,
-        mid: Option<(Color, f32)>,
-    ) {
-        let (b_top, b_base) = (b.top + lz, b.base + lz);
-        let end = if mid.is_some() {
+    /// One building, `s`.
+    fn draw_building(&mut self, cam: &Camera, colors: &Colors, s: &Standing<'_>) {
+        let (b, place, lz) = (s.b, s.place, s.lz);
+        let (top, base) = (b.top + lz, b.base + lz);
+        let end = if s.mid.is_some() {
             f32::MAX
         } else {
             cam.near_end
@@ -256,64 +272,28 @@ impl<O: Out> Painter<O> {
         if !place.sees(cam, b.bounds, b.top, end) {
             return;
         }
-        // A top this close would project mirrored or blow up; an eye
-        // cuts the building at the near plane instead.
-        let near = cam.near_building();
-        let clip_at = cam.near();
-        let mut cut = false;
-        let (mut x0, mut x1) = (f32::MAX, f32::MIN);
-        let (mut y0, mut y1) = (f32::MAX, f32::MIN);
-        let mut rise = 0.0_f32;
-        let n = b.rings.len();
-        while self.walls.len() < n {
-            self.walls.push(Vec::new());
-        }
-        while self.rings.len() < n {
-            self.rings.push(Vec::new());
-        }
-        for (ring, corners) in b.rings.iter().zip(&mut self.walls) {
-            corners.clear();
-            for v in ring {
-                let [x, y] = place.ground(cam, v.p);
-                let base_z = b_base;
-                let (dt, db) = (cam.depth(y, b_top), cam.depth(y, base_z));
-                if dt < near {
-                    return;
-                }
-                cut |= dt.min(db) < clip_at;
-                let top = cam.screen(x, y, b_top, dt);
-                let base = cam.screen(x, y, base_z, db);
-                x0 = x0.min(top.0).min(base.0);
-                x1 = x1.max(top.0).max(base.0);
-                y0 = y0.min(top.1).min(base.1);
-                y1 = y1.max(top.1).max(base.1);
-                rise = rise.max(base.1 - top.1);
-                corners.push(Corner {
-                    ground: [x, y],
-                    top,
-                    top_depth: dt,
-                    base,
-                    base_depth: db,
-                    base_z,
-                });
-            }
-        }
+        let Some((mut cut, [x0, x1, y0, y1], rise)) = self.corners(cam, s, top, base) else {
+            return;
+        };
         if !cut && (x1 < 0.0 || y1 < 0.0 || x0 > cam.w || y0 > cam.h) {
             return;
         }
-        let follow = foot.filter(|f| b.base <= 0.0 && uneven(cam, place, b, lz, f.stray));
+        let n = b.rings.len();
+        let follow = s
+            .foot
+            .filter(|f| b.base <= 0.0 && uneven(cam, place, b, lz, f.stray));
         if let Some(f) = follow {
-            cut |= stand(cam, &mut self.walls[..n], f, b_top);
+            cut |= stand(cam, &mut self.walls[..n], f, top);
         }
 
         let [_, cy] = place.ground(cam, [b.bounds.x, b.bounds.y]);
         let depth = cam.depth(cy, 0.0) / cam.ground_dist();
-        let fade = match mid {
+        let fade = match s.mid {
             Some(_) => 0.5,
             None => ((depth - FADE_FROM) / (FADE_TO - FADE_FROM)).clamp(0.0, 1.0),
         };
         let mut look = look(b, colors, depth, fade, x1 - x0, rise, self.heights);
-        if let Some((sky, tint)) = mid {
+        if let Some((sky, tint)) = s.mid {
             look = look.tinted(|c| mix(c, sky, tint));
         }
         // Past where low blocks lose their edges, one that shows nothing
@@ -323,26 +303,112 @@ impl<O: Out> Painter<O> {
         }
         let id = self.next_id;
         self.next_id += 1;
-        // A low building near the eye: dots on its walls, a louder roof edge.
-        let high = walls::high(cam, b_top);
+        let (low, roof) = self.low(cam, colors, s, top, base);
+        let d = Drawing {
+            top,
+            base,
+            n,
+            cut,
+            follow,
+            look,
+            id,
+            low,
+            roof,
+        };
+        self.walls(cam, colors, s, &d);
+        self.roof(cam, &d);
+    }
+
+    /// Project the corners of `s` at its `top` and its `base` into
+    /// `walls`: whether one reaches the near plane, the box they span on
+    /// screen as `[x0, x1, y0, y1]` and the most a wall rises on it.
+    /// `None` for a top this close, which would project mirrored or
+    /// blow up; an eye cuts the building at the near plane instead.
+    fn corners(
+        &mut self,
+        cam: &Camera,
+        s: &Standing<'_>,
+        top: f32,
+        base: f32,
+    ) -> Option<(bool, [f32; 4], f32)> {
+        let near = cam.near_building();
+        let clip_at = cam.near();
+        let mut cut = false;
+        let (mut x0, mut x1) = (f32::MAX, f32::MIN);
+        let (mut y0, mut y1) = (f32::MAX, f32::MIN);
+        let mut rise = 0.0_f32;
+        let n = s.b.rings.len();
+        while self.walls.len() < n {
+            self.walls.push(Vec::new());
+        }
+        while self.rings.len() < n {
+            self.rings.push(Vec::new());
+        }
+        for (ring, corners) in s.b.rings.iter().zip(&mut self.walls) {
+            corners.clear();
+            for v in ring {
+                let [x, y] = s.place.ground(cam, v.p);
+                let (dt, db) = (cam.depth(y, top), cam.depth(y, base));
+                if dt < near {
+                    return None;
+                }
+                cut |= dt.min(db) < clip_at;
+                let t = cam.screen(x, y, top, dt);
+                let b = cam.screen(x, y, base, db);
+                x0 = x0.min(t.0).min(b.0);
+                x1 = x1.max(t.0).max(b.0);
+                y0 = y0.min(t.1).min(b.1);
+                y1 = y1.max(t.1).max(b.1);
+                rise = rise.max(b.1 - t.1);
+                corners.push(Corner {
+                    ground: [x, y],
+                    top: t,
+                    top_depth: dt,
+                    base: b,
+                    base_depth: db,
+                    base_z: base,
+                });
+            }
+        }
+        Some((cut, [x0, x1, y0, y1], rise))
+    }
+
+    /// For a low building near the eye, which gets dots on its walls and
+    /// a louder roof edge: how high it stands on screen, and that edge's
+    /// color if it changes.
+    fn low(
+        &self,
+        cam: &Camera,
+        colors: &Colors,
+        s: &Standing<'_>,
+        top: f32,
+        base: f32,
+    ) -> (Option<f32>, Option<Color>) {
+        let high = walls::high(cam, top);
         let near_low =
-            self.marks && mid.is_none() && (b.top <= MID_TOP || !self.heights) && high > 0.0;
-        let roof = near_low
-            .then(|| {
-                let rows = self.walls[..n]
-                    .iter()
-                    .flatten()
-                    .map(|c| walls::floor_rows(cam, c.ground, b_base))
-                    .fold(0.0, f32::max);
-                walls::keep(rows * high, ROOF)
-            })
+            self.marks && s.mid.is_none() && (s.b.top <= MID_TOP || !self.heights) && high > 0.0;
+        if !near_low {
+            return (None, None);
+        }
+        let rows = self.walls[..s.b.rings.len()]
+            .iter()
+            .flatten()
+            .map(|c| walls::floor_rows(cam, c.ground, base))
+            .fold(0.0, f32::max);
+        let roof = Some(walls::keep(rows * high, ROOF))
             .filter(|&k| k > 0.0)
             .map(|k| colors.roof[walls::level(k)]);
+        (Some(high), roof)
+    }
 
-        // Walls, each a vertical plane; only those facing the camera.
+    /// The walls of `d` that face the camera, each a vertical plane, with
+    /// their edges; those of one on uneven ground reach down to it.
+    fn walls(&mut self, cam: &Camera, colors: &Colors, s: &Standing<'_>, d: &Drawing<'_>) {
+        let (b, place) = (s.b, s.place);
+        let (b_top, cut, look, id) = (d.top, d.cut, &d.look, d.id);
         let eye_y = -cam.dist * cam.cos_p;
         let (mx, my) = (cam.w / 2.0, cam.cy);
-        for (ring, corners) in b.rings.iter().zip(&self.walls[..n]) {
+        for (ring, corners) in b.rings.iter().zip(&self.walls[..d.n]) {
             let len = corners.len();
             let mut facing_prev = facing(&corners[len - 1], &corners[0], eye_y) < 0.0;
             let mut last_edge = f32::MIN;
@@ -352,7 +418,7 @@ impl<O: Out> Painter<O> {
                 let faces = den < 0.0;
                 let at = |c: &Corner, z: f32| [c.ground[0], c.ground[1], z];
                 self.foot.clear();
-                if faces && let Some(Foot { ground: g, .. }) = follow {
+                if faces && let Some(Foot { ground: g, .. }) = d.follow {
                     let (a, b) = (v.p, ring[(i + 1) % len].p);
                     terrain::grid_stops(a, b, g.cells(), &mut self.stops);
                     if self.stops.len() > 1 {
@@ -394,7 +460,10 @@ impl<O: Out> Painter<O> {
                         .fill(&self.rings[..1], Some(plane), color, dens, id);
                     let shown = |c: &Corner| [c.top.0, c.base.0].map(|x| x >= 0.0 && x <= cam.w);
                     let on_screen = cut || [p, q].iter().any(|c| shown(c).contains(&true));
-                    if near_low && !v.cut && on_screen {
+                    if let Some(high) = d.low
+                        && !v.cut
+                        && on_screen
+                    {
                         let ends = [at(p, p.base_z), at(q, q.base_z)];
                         let wall = Wall {
                             p: p.ground,
@@ -406,8 +475,8 @@ impl<O: Out> Painter<O> {
                             },
                             anchor: v.p,
                             lit: v.light > 0.0,
-                            ground: lz,
-                            base: b_base,
+                            ground: s.lz,
+                            base: d.base,
                             top: b_top,
                             shop: b.base <= 0.0,
                             high,
@@ -429,7 +498,7 @@ impl<O: Out> Painter<O> {
                         if let Some((a, b)) =
                             line(top.0, top.1, p.top, q.top, p.top_depth, q.top_depth)
                         {
-                            let color = roof.unwrap_or(color);
+                            let color = d.roof.unwrap_or(color);
                             self.rec.edge(self.edges, Edge { a, b, color, id });
                         }
                         if faces && look.base && !self.foot.is_empty() {
@@ -467,31 +536,36 @@ impl<O: Out> Painter<O> {
                 facing_prev = faces;
             }
         }
+    }
 
-        if let Some(plane) = cam.level(b_top) {
-            for (ring, corners) in self.rings.iter_mut().zip(&self.walls[..n]) {
-                ring.clear();
-                if cut {
-                    self.clipped.clear();
-                    clip_near(
-                        cam,
-                        b_top,
-                        corners.iter().map(|c| c.ground),
-                        &mut self.clipped,
-                    );
-                    ring.extend(
-                        self.clipped
-                            .iter()
-                            .map(|&[x, y]| cam.screen(x, y, b_top, cam.depth(y, b_top))),
-                    );
-                } else {
-                    ring.extend(corners.iter().map(|c| c.top));
-                }
+    /// The roof of `d`, if the camera sees it from above.
+    fn roof(&mut self, cam: &Camera, d: &Drawing<'_>) {
+        let b_top = d.top;
+        let Some(plane) = cam.level(b_top) else {
+            return;
+        };
+        for (ring, corners) in self.rings.iter_mut().zip(&self.walls[..d.n]) {
+            ring.clear();
+            if d.cut {
+                self.clipped.clear();
+                clip_near(
+                    cam,
+                    b_top,
+                    corners.iter().map(|c| c.ground),
+                    &mut self.clipped,
+                );
+                ring.extend(
+                    self.clipped
+                        .iter()
+                        .map(|&[x, y]| cam.screen(x, y, b_top, cam.depth(y, b_top))),
+                );
+            } else {
+                ring.extend(corners.iter().map(|c| c.top));
             }
-            let (color, dens) = look.roof;
-            self.rec
-                .fill(&self.rings[..n], Some(plane), color, dens, id);
         }
+        let (color, dens) = d.look.roof;
+        self.rec
+            .fill(&self.rings[..d.n], Some(plane), color, dens, d.id);
     }
 }
 
@@ -578,15 +652,14 @@ mod tests {
             place.sees(&cam, b.bounds, b.top, cam.near_end),
             "culled before the guard"
         );
-        r.draw_building(
-            &cam,
-            &b,
+        let s = Standing {
+            b: &b,
             place,
-            &Colors::new(&crate::theme::DARK),
-            0.0,
-            None,
-            None,
-        );
+            lz: 0.0,
+            foot: None,
+            mid: None,
+        };
+        r.draw_building(&cam, &Colors::new(&crate::theme::DARK), &s);
         let mut tints = Tints::new(Indexed(0));
         record::play(
             &[&r.rec],

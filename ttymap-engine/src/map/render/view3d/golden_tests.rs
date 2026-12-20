@@ -7,7 +7,7 @@ use super::camera::{Camera, tile_zoom};
 use super::look::Colors;
 use super::roads::way_end;
 use super::scene::Way;
-use super::{SkyLook, View3dRenderer};
+use super::{Frame3d, SkyLook, View3dRenderer};
 use crate::config::Sky;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
@@ -152,12 +152,14 @@ fn frame_view(
         view3d: None,
     };
     let frame = r.draw(
-        &vp,
-        view,
-        &renderer,
-        overlays,
-        objects,
-        0.0,
+        &Frame3d {
+            vp: &vp,
+            view,
+            renderer: &renderer,
+            overlays,
+            objects,
+            time: 0.0,
+        },
         |key, f| {
             if *key == fixture.key {
                 f(&tile);
@@ -553,12 +555,14 @@ fn small_canvases_draw_without_panicking() {
                         ..View3d::default()
                     };
                     let frame = view3d.draw(
-                        &vp,
-                        view,
-                        &renderer,
-                        &Default::default(),
-                        &Default::default(),
-                        0.0,
+                        &Frame3d {
+                            vp: &vp,
+                            view,
+                            renderer: &renderer,
+                            overlays: &Default::default(),
+                            objects: &Default::default(),
+                            time: 0.0,
+                        },
                         |key, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
@@ -780,17 +784,19 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
     };
     let mut flat = |_: &TileKey| Some(Grid::from_fn(|_| 40.0));
     View3dRenderer::new().draw(
-        &vp,
-        View3d {
-            heading: 0.0,
-            pitch: 15.0,
-            alt: None,
-            ..View3d::default()
+        &Frame3d {
+            vp: &vp,
+            view: View3d {
+                heading: 0.0,
+                pitch: 15.0,
+                alt: None,
+                ..View3d::default()
+            },
+            renderer: &renderer,
+            overlays: &Overlays::default(),
+            objects: &Default::default(),
+            time: 0.0,
         },
-        &renderer,
-        &Overlays::default(),
-        &Default::default(),
-        0.0,
         |key, f| f(&road(key)),
         terrain.then_some(&mut flat as super::GridSource<'_>),
     )
@@ -933,17 +939,19 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                 }))
             };
             View3dRenderer::new().draw(
-                &vp,
-                View3d {
-                    heading: 30.0,
-                    pitch,
-                    alt: None,
-                    ..View3d::default()
+                &Frame3d {
+                    vp: &vp,
+                    view: View3d {
+                        heading: 30.0,
+                        pitch,
+                        alt: None,
+                        ..View3d::default()
+                    },
+                    renderer: &renderer,
+                    overlays: &Default::default(),
+                    objects: &Default::default(),
+                    time: 0.0,
                 },
-                &renderer,
-                &Default::default(),
-                &Default::default(),
-                0.0,
                 |_, _| {},
                 Some(&mut grid),
             );
@@ -1324,12 +1332,14 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
     };
     let mut no_grid = |_: &TileKey| None;
     let f = r.draw(
-        &vp,
-        view,
-        &renderer,
-        &Overlays::default(),
-        &Objects::default(),
-        0.0,
+        &Frame3d {
+            vp: &vp,
+            view,
+            renderer: &renderer,
+            overlays: &Overlays::default(),
+            objects: &Objects::default(),
+            time: 0.0,
+        },
         |key, f| {
             if *key == TOKYO.key {
                 f(&tile);
@@ -1462,12 +1472,14 @@ fn countryside_from(center: LonLat, zoom: f64, view: View3d, overlays: &Overlays
     };
     let mut flat = |_: &TileKey| Some(Grid::from_fn(|_| 40.0));
     View3dRenderer::new().draw(
-        &vp,
-        view,
-        &renderer,
-        overlays,
-        &Default::default(),
-        0.0,
+        &Frame3d {
+            vp: &vp,
+            view,
+            renderer: &renderer,
+            overlays,
+            objects: &Default::default(),
+            time: 0.0,
+        },
         |key, f| f(&countryside(key)),
         Some(&mut flat as super::GridSource<'_>),
     )
@@ -1603,12 +1615,14 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
         }))
     };
     View3dRenderer::new().draw(
-        &vp,
-        view,
-        &renderer,
-        &Overlays::default(),
-        &Default::default(),
-        0.0,
+        &Frame3d {
+            vp: &vp,
+            view,
+            renderer: &renderer,
+            overlays: &Overlays::default(),
+            objects: &Default::default(),
+            time: 0.0,
+        },
         |_, _| {},
         Some(&mut grids as super::GridSource<'_>),
     )
@@ -1882,12 +1896,14 @@ fn eye_views_draw_without_panicking() {
                     };
                     let what = format!("{cols}x{rows} pitch {pitch} high {high} terrain {terrain}");
                     let frame = view3d.draw(
-                        &vp,
-                        view,
-                        &renderer,
-                        &Default::default(),
-                        &Default::default(),
-                        0.0,
+                        &Frame3d {
+                            vp: &vp,
+                            view,
+                            renderer: &renderer,
+                            overlays: &Default::default(),
+                            objects: &Default::default(),
+                            time: 0.0,
+                        },
                         |key, f| {
                             if *key == SHINJUKU.key {
                                 f(&tile);
@@ -2286,12 +2302,14 @@ fn the_clocks_sky_is_the_sky_of_the_draws_time() {
         };
         let mut no_grid = |_: &TileKey| None;
         r.draw(
-            &vp,
-            view,
-            &renderer,
-            &Overlays::default(),
-            &Objects::default(),
-            time,
+            &Frame3d {
+                vp: &vp,
+                view,
+                renderer: &renderer,
+                overlays: &Overlays::default(),
+                objects: &Objects::default(),
+                time,
+            },
             |key, f| {
                 if *key == TOKYO.key {
                     f(&tile);
