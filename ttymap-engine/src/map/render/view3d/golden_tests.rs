@@ -7,7 +7,7 @@ use super::camera::{Camera, tile_zoom};
 use super::look::Colors;
 use super::roads::way_end;
 use super::scene::Way;
-use super::{Frame3d, SkyLook, View3dRenderer};
+use super::{FrameRequest, SkyLook, View3dRenderer};
 use crate::config::Sky;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
@@ -152,7 +152,7 @@ fn frame_view(
         view3d: None,
     };
     let frame = r.draw(
-        &Frame3d {
+        &FrameRequest {
             vp: &vp,
             view,
             renderer: &renderer,
@@ -555,7 +555,7 @@ fn small_canvases_draw_without_panicking() {
                         ..View3d::default()
                     };
                     let frame = view3d.draw(
-                        &Frame3d {
+                        &FrameRequest {
                             vp: &vp,
                             view,
                             renderer: &renderer,
@@ -780,7 +780,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
     };
     let mut flat = |_: &TileKey| Some(Grid::from_fn(|_| 40.0));
     View3dRenderer::new().draw(
-        &Frame3d {
+        &FrameRequest {
             vp: &vp,
             view: View3d {
                 heading: 0.0,
@@ -935,7 +935,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                 }))
             };
             View3dRenderer::new().draw(
-                &Frame3d {
+                &FrameRequest {
                     vp: &vp,
                     view: View3d {
                         heading: 30.0,
@@ -1328,7 +1328,7 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
     };
     let mut no_grid = |_: &TileKey| None;
     let f = r.draw(
-        &Frame3d {
+        &FrameRequest {
             vp: &vp,
             view,
             renderer: &renderer,
@@ -1468,7 +1468,7 @@ fn countryside_from(center: LonLat, zoom: f64, view: View3d, overlays: &Overlays
     };
     let mut flat = |_: &TileKey| Some(Grid::from_fn(|_| 40.0));
     View3dRenderer::new().draw(
-        &Frame3d {
+        &FrameRequest {
             vp: &vp,
             view,
             renderer: &renderer,
@@ -1611,7 +1611,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
         }))
     };
     View3dRenderer::new().draw(
-        &Frame3d {
+        &FrameRequest {
             vp: &vp,
             view,
             renderer: &renderer,
@@ -1892,7 +1892,7 @@ fn eye_views_draw_without_panicking() {
                     };
                     let what = format!("{cols}x{rows} pitch {pitch} high {high} terrain {terrain}");
                     let frame = view3d.draw(
-                        &Frame3d {
+                        &FrameRequest {
                             vp: &vp,
                             view,
                             renderer: &renderer,
@@ -2296,7 +2296,7 @@ fn the_clocks_sky_is_the_sky_of_the_draws_time() {
         };
         let mut no_grid = |_: &TileKey| None;
         r.draw(
-            &Frame3d {
+            &FrameRequest {
                 vp: &vp,
                 view,
                 renderer: &renderer,
