@@ -27,7 +27,7 @@
 //! and the off-thread subsystems, then hands them in.
 
 // `AppEvent` lives in `ttymap-tui` (it's drained by `App::run` here
-// but produced by the TUI-side input thread and consumed by the
+// but produced by the input thread and consumed by the
 // compositor's render path). Re-exported for existing call sites in
 // this module.
 pub use ttymap_tui::AppEvent;

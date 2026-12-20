@@ -9,7 +9,7 @@
 //! render, or Lua intent activity.
 //!
 //! Lifecycle mirrors [`ttymap_engine::map::render::thread::RenderHandle`] and
-//! [`ttymap_tui::input::thread::InputHandle`]: a shared `should_quit` flag
+//! [`crate::input::thread::InputHandle`]: a shared `should_quit` flag
 //! is checked between each sleep + send; on `Drop` (or explicit
 //! [`Self::shutdown`]) the flag flips and the thread exits within
 //! one tick interval.

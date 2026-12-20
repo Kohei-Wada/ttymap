@@ -30,7 +30,8 @@ use std::time::{Duration, Instant};
 use crossterm::event;
 use log::warn;
 
-use crate::app_event::AppEvent;
+use ttymap_tui::app_event::AppEvent;
+
 use crate::input::Translator;
 
 /// Owns the input-reader thread and its shutdown flag.

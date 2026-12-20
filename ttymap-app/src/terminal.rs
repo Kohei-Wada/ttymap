@@ -4,7 +4,8 @@ use std::thread::JoinHandle;
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ttymap_tui::backend::SgrDiffBackend;
+
+use crate::backend::SgrDiffBackend;
 
 /// Begin / end synchronized update (DEC private mode 2026). Terminals
 /// that don't know the mode ignore it.
