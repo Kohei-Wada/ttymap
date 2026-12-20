@@ -34,7 +34,7 @@ pub mod source;
 pub use cache::TileCache;
 pub use decode::Feature;
 pub use key::TileKey;
-pub use property::PropertyValue;
+pub use property::{PropertyValue, Props};
 pub use source::TileSource;
 
 use crate::config::Config;

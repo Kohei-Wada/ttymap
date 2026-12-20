@@ -78,19 +78,19 @@ fn distance(f: &Feature, x: f64, y: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::sync::Arc;
 
     use rstar::RTree;
 
     use super::*;
+    use crate::map::tile::Props;
     use crate::map::tile::decode::TilePoint;
 
     fn road(name: &str, class: &str, line: &[(i16, i16)]) -> Feature {
         let points: Vec<TilePoint> = line.iter().map(|&(x, y)| TilePoint { x, y }).collect();
         let xs = || points.iter().map(|p| f64::from(p.x));
         let ys = || points.iter().map(|p| f64::from(p.y));
-        let mut props = HashMap::new();
+        let mut props = Props::new();
         props.insert(Arc::from("class"), PropertyValue::String(Arc::from(class)));
         if !name.is_empty() {
             props.insert(Arc::from("name"), PropertyValue::String(Arc::from(name)));

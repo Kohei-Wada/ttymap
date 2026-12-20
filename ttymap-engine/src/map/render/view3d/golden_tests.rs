@@ -666,10 +666,8 @@ fn a_far_mountain_shows_past_the_near_ground() {
 
 /// A tile wholly inside one polygon of `layer` and `class`.
 fn inside(layer: &str, class: &str) -> decode::DecodedTile {
-    use std::collections::HashMap;
-
-    use crate::map::tile::PropertyValue;
     use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+    use crate::map::tile::{PropertyValue, Props};
 
     const EXTENT: i16 = 4096;
     let ring = [(-1, -1), (2, -1), (2, 2), (-1, 2), (-1, -1)]
@@ -678,7 +676,7 @@ fn inside(layer: &str, class: &str) -> decode::DecodedTile {
             y: y * EXTENT,
         })
         .to_vec();
-    let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+    let mut p = Props::new();
     p.insert(Arc::from("$type"), PropertyValue::String("Polygon".into()));
     p.insert(Arc::from("class"), PropertyValue::String(class.into()));
     let feature = Feature {
@@ -734,10 +732,8 @@ fn a_national_park_leaves_its_mountains_to_the_terrain() {
 /// terrain or none, and with the low-zoom tiles of the far ground or
 /// only the near tiles' zoom.
 fn motorway_north(terrain: bool, far: bool) -> MapFrame {
-    use std::collections::HashMap;
-
-    use crate::map::tile::PropertyValue;
     use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+    use crate::map::tile::{PropertyValue, Props};
 
     let road = |key: &TileKey| {
         let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, key.z);
@@ -747,7 +743,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
             return tile;
         }
         let x = (u * 4096.0) as i16;
-        let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+        let mut p = Props::new();
         p.insert(
             Arc::from("$type"),
             PropertyValue::String("LineString".into()),
@@ -1083,10 +1079,8 @@ fn the_camera_climbs_over_a_mountain_behind_the_center() {
 /// Countryside around `BARE`'s center for any tile: a motorway due
 /// north, a wood east of it and a lake twelve z14 tiles north.
 fn countryside(key: &TileKey) -> decode::DecodedTile {
-    use std::collections::HashMap;
-
-    use crate::map::tile::PropertyValue;
     use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+    use crate::map::tile::{PropertyValue, Props};
 
     const EXTENT: f64 = 4096.0;
     let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
@@ -1113,7 +1107,7 @@ fn countryside(key: &TileKey) -> decode::DecodedTile {
         if max_x < 0.0 || max_y < 0.0 || min_x > EXTENT || min_y > EXTENT {
             return;
         }
-        let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+        let mut p = Props::new();
         p.insert(Arc::from("$type"), PropertyValue::String(kind.into()));
         p.insert(Arc::from("class"), PropertyValue::String(class.into()));
         let feature = Feature {
@@ -2071,10 +2065,8 @@ fn an_eye_inside_a_building_sees_no_noise() {
 /// 140 m north and 40 m west of the center, and, `podium` metres up, a
 /// part 40 m square floating 240 m north and 60 m east.
 fn blocks(key: &TileKey, podium: f64) -> decode::DecodedTile {
-    use std::collections::HashMap;
-
-    use crate::map::tile::PropertyValue;
     use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+    use crate::map::tile::{PropertyValue, Props};
 
     const EXTENT: f64 = 4096.0;
     let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
@@ -2097,7 +2089,7 @@ fn blocks(key: &TileKey, podium: f64) -> decode::DecodedTile {
         .to_vec();
         let xs: Vec<f64> = ring.iter().map(|p| f64::from(p.x)).collect();
         let ys: Vec<f64> = ring.iter().map(|p| f64::from(p.y)).collect();
-        let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+        let mut p = Props::new();
         p.insert(Arc::from("$type"), PropertyValue::String("Polygon".into()));
         p.insert(
             Arc::from("render_height"),

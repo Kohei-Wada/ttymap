@@ -521,7 +521,7 @@ mod tests {
     /// A tile with one straight line per set of properties in its
     /// `transportation` layer.
     fn roads(lines: &[&[(&str, &str)]]) -> DecodedTile {
-        use std::collections::HashMap;
+        use crate::map::tile::Props;
 
         use crate::map::tile::decode::TileLayer;
 
@@ -529,7 +529,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, props)| {
-                let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+                let mut p = Props::new();
                 p.insert(
                     Arc::from("$type"),
                     PropertyValue::String("LineString".into()),
@@ -593,12 +593,12 @@ mod tests {
 
     #[test]
     fn hide_3d_buildings_are_skipped_and_heights_default() {
-        use std::collections::HashMap;
+        use crate::map::tile::Props;
 
         use crate::map::tile::decode::TileLayer;
 
         let square = |hide: bool, height: Option<f64>| {
-            let mut props: HashMap<Arc<str>, PropertyValue> = HashMap::new();
+            let mut props = Props::new();
             props.insert(Arc::from("$type"), PropertyValue::String("Polygon".into()));
             if hide {
                 props.insert(Arc::from("hide_3d"), PropertyValue::Bool(true));

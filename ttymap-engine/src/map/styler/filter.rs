@@ -1,7 +1,4 @@
-use std::collections::HashMap;
-use std::sync::Arc;
-
-use crate::map::tile::PropertyValue;
+use crate::map::tile::{PropertyValue, Props};
 
 #[derive(Debug, Clone)]
 pub enum Filter {
@@ -22,7 +19,7 @@ pub enum Filter {
 }
 
 impl Filter {
-    pub fn eval(&self, props: &HashMap<Arc<str>, PropertyValue>) -> bool {
+    pub fn eval(&self, props: &Props) -> bool {
         match self {
             Filter::Always => true,
             Filter::Eq(key, val) => props.get(key.as_str()) == Some(val),
@@ -56,9 +53,11 @@ impl Filter {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
-    fn props(pairs: &[(&str, PropertyValue)]) -> HashMap<Arc<str>, PropertyValue> {
+    fn props(pairs: &[(&str, PropertyValue)]) -> Props {
         pairs
             .iter()
             .map(|(k, v)| (Arc::from(*k), v.clone()))
@@ -74,7 +73,7 @@ mod tests {
 
     #[test]
     fn test_always() {
-        assert!(Filter::Always.eval(&HashMap::new()));
+        assert!(Filter::Always.eval(&Props::new()));
     }
 
     #[test]
