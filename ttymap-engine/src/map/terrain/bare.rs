@@ -119,6 +119,10 @@ pub(crate) fn tallest(tile: &DecodedTile) -> Vec<f32> {
                 lo = (lo.0.min(p.x), lo.1.min(p.y));
                 hi = (hi.0.max(p.x), hi.1.max(p.y));
             }
+            let (lo, hi) = (
+                (i32::from(lo.0), i32::from(lo.1)),
+                (i32::from(hi.0), i32::from(hi.1)),
+            );
             let extent = layer.extent as i32;
             if hi.0 < 0 || hi.1 < 0 || lo.0 >= extent || lo.1 >= extent {
                 continue;
@@ -215,7 +219,7 @@ mod tests {
     use super::*;
     use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
 
-    fn building(ring: &[(i32, i32)], props: &[(&str, PropertyValue)]) -> Feature {
+    fn building(ring: &[(i16, i16)], props: &[(&str, PropertyValue)]) -> Feature {
         let props: HashMap<Arc<str>, PropertyValue> = props
             .iter()
             .map(|(k, v)| (Arc::from(*k), v.clone()))

@@ -250,7 +250,10 @@ impl Places {
                             || (-margin..l.extent as i32 + margin).contains(&v)
                     };
                     for ring in f.points.iter() {
-                        if let Some(p) = ring.first().filter(|p| inside(p.x) && inside(p.y)) {
+                        if let Some(p) = ring
+                            .first()
+                            .filter(|p| inside(p.x.into()) && inside(p.y.into()))
+                        {
                             names.push(Name::new(text.clone(), kind, vec![ll(p)]));
                         }
                     }
@@ -383,7 +386,7 @@ fn mask<'a>(features: impl Iterator<Item = &'a Feature>, extent: u32) -> Vec<u64
                     let (ay, by) = (f64::from(a.y), f64::from(b.y));
                     if (ay <= y) != (by <= y) {
                         let t = (y - ay) / (by - ay);
-                        xs.push(f64::from(a.x) + t * f64::from(b.x - a.x));
+                        xs.push(f64::from(a.x) + t * (f64::from(b.x) - f64::from(a.x)));
                     }
                 }
             }
@@ -693,7 +696,7 @@ mod tests {
     }
 
     /// One feature: `(layer, type, class, name, rings)`.
-    type Spec<'a> = (&'a str, &'a str, &'a str, &'a str, Vec<Vec<[i32; 2]>>);
+    type Spec<'a> = (&'a str, &'a str, &'a str, &'a str, Vec<Vec<[i16; 2]>>);
 
     /// A tile of one feature per layer.
     fn tile(features: &[Spec]) -> DecodedTile {
@@ -735,7 +738,7 @@ mod tests {
     /// name on it, a town on the east.
     fn coast() -> Vec<SharedPlaces> {
         let key = TileKey::new(14, 14549, 6451);
-        let square = |x0: i32, x1: i32| vec![vec![[x0, 0], [x1, 0], [x1, 4096], [x0, 4096]]];
+        let square = |x0: i16, x1: i16| vec![vec![[x0, 0], [x1, 0], [x1, 4096], [x0, 4096]]];
         let t = tile(&[
             ("water", "Polygon", "ocean", "", square(0, 2048)),
             (

@@ -667,7 +667,7 @@ fn inside(layer: &str, class: &str) -> decode::DecodedTile {
     use crate::map::tile::PropertyValue;
     use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
 
-    const EXTENT: i32 = 4096;
+    const EXTENT: i16 = 4096;
     let ring = [(-1, -1), (2, -1), (2, 2), (-1, 2), (-1, -1)]
         .map(|(x, y)| TilePoint {
             x: x * EXTENT,
@@ -742,7 +742,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
         if !(0.0..1.0).contains(&u) || (!far && key.z != 14) {
             return tile;
         }
-        let x = (u * 4096.0) as i32;
+        let x = (u * 4096.0) as i16;
         let mut p: HashMap<Arc<str>, PropertyValue> = HashMap::new();
         p.insert(
             Arc::from("$type"),
@@ -1082,11 +1082,13 @@ fn countryside(key: &TileKey) -> decode::DecodedTile {
 
     const EXTENT: f64 = 4096.0;
     let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
-    // A point given in z14 tiles from the center, in this tile's units.
+    // A point given in z14 tiles from the center, in this tile's units,
+    // clipped to a tile and its buffer as a served tile is.
     let s = (f64::from(key.z) - 14.0).exp2();
+    let unit = |v: f64| (v * EXTENT).clamp(-EXTENT, 2.0 * EXTENT) as i16;
     let local = |dx: f64, dy: f64| TilePoint {
-        x: (((c.x + dx) * s - f64::from(key.x)) * EXTENT) as i32,
-        y: (((c.y + dy) * s - f64::from(key.y)) * EXTENT) as i32,
+        x: unit((c.x + dx) * s - f64::from(key.x)),
+        y: unit((c.y + dy) * s - f64::from(key.y)),
     };
     let mut tile = decode::DecodedTile::empty();
     let mut add = |layer: &str, kind: &str, class: &str, ring: Vec<TilePoint>| {
@@ -2063,8 +2065,8 @@ fn blocks(key: &TileKey, podium: f64) -> decode::DecodedTile {
     let m = 40_075_016.686 * BARE.center.lat.to_radians().cos() / 16384.0;
     let s = (f64::from(key.z) - 14.0).exp2();
     let local = |dx: f64, dy: f64| TilePoint {
-        x: (((c.x + dx / m) * s - f64::from(key.x)) * EXTENT) as i32,
-        y: (((c.y + dy / m) * s - f64::from(key.y)) * EXTENT) as i32,
+        x: (((c.x + dx / m) * s - f64::from(key.x)) * EXTENT) as i16,
+        y: (((c.y + dy / m) * s - f64::from(key.y)) * EXTENT) as i16,
     };
     let mut features = Vec::new();
     for (east, north, half, base) in [(-40.0, 140.0, 60.0, 0.0), (60.0, 240.0, 20.0, podium)] {
