@@ -56,6 +56,22 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets
 
+      # deny.toml cannot forbid a feature, so it does not see ratatui's
+      # `crossterm` feature turned back on in ttymap-lua or ttymap-tui.
+      - name: No crossterm in ttymap-lua and ttymap-tui
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          for crate in ttymap-lua ttymap-tui; do
+            for dep in crossterm ratatui-crossterm; do
+              out=$(cargo tree -p "$crate" -i "$dep" -e normal --target all)
+              if [ -n "$out" ]; then
+                echo "$crate depends on $dep:"
+                echo "$out"
+                exit 1
+              fi
+            done
+          done
+
   # Loads the organization's plugins at the commits pinned in
   # .github/org-plugins.txt and fails on an error they raise.
   org-plugins:
