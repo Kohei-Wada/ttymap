@@ -13,22 +13,13 @@ use crate::api::draw::hex_color;
 use crate::objects::{ObjectColor, Objects};
 use crate::plugin_stats::PluginStats;
 use ttymap_engine::geo::LonLat;
-use ttymap_engine::map::render::objects::{Object, ObjectOp, Pose};
+use ttymap_engine::map::render::objects::{Model, Object, ObjectOp, Pose};
 use ttymap_engine::map::render::overlay::UserMark;
 use ttymap_engine::theme::{Color, Indexed};
 
 // ── models (`ttymap.map.add_model`) ──────────────────────────────────
 
 const POSE_FIELDS: &str = "lon, lat, alt, sea, heading, pitch, roll";
-
-pub(super) struct NewModel {
-    pub(super) pose: Pose,
-    pub(super) segments: Arc<[[f32; 6]]>,
-    pub(super) faces: Arc<[Vec<[f32; 3]>]>,
-    pub(super) face_colors: Arc<[ObjectColor]>,
-    pub(super) scale: f32,
-    pub(super) color: ObjectColor,
-}
 
 fn finite(what: &str, key: &str, value: &mlua::Value) -> mlua::Result<f64> {
     let n = match value {
@@ -76,7 +67,7 @@ fn pose_field(pose: &mut Pose, what: &str, key: &str, value: &mlua::Value) -> ml
     Ok(true)
 }
 
-pub(super) fn new_model(lua: &Lua, t: &Table) -> mlua::Result<NewModel> {
+pub(super) fn new_model(lua: &Lua, t: &Table) -> mlua::Result<Model<ObjectColor>> {
     const WHAT: &str = "add_model";
     let mut pose = Pose {
         at: LonLat { lon: 0.0, lat: 0.0 },
@@ -137,7 +128,7 @@ pub(super) fn new_model(lua: &Lua, t: &Table) -> mlua::Result<NewModel> {
         }
         colors[n - 1] = face_color;
     }
-    Ok(NewModel {
+    Ok(Model {
         pose,
         segments,
         faces,
