@@ -2,31 +2,15 @@
 
 #![cfg(unix)]
 
+mod common;
+
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
+use std::process::{Output, Stdio};
 use std::thread;
 
-fn home(test: &str) -> PathBuf {
-    let home = std::env::temp_dir().join(format!("ttymap-listen-{}-{test}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap();
-    home
-}
-
-fn ttymap(home: &Path) -> Command {
-    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../runtime");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttymap"));
-    for var in ["CONFIG", "DATA", "CACHE", "STATE"] {
-        command.env(format!("XDG_{var}_HOME"), home.join(var));
-    }
-    command
-        .env("HOME", home)
-        .env("TTYMAP_RUNTIME", runtime)
-        .env_remove("TTYMAP_LISTEN")
-        .stdin(Stdio::null());
-    command
-}
+use common::{home, ttymap};
 
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()

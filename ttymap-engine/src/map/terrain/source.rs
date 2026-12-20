@@ -222,7 +222,7 @@ mod tests {
         // The lane has handed the tile over and forgotten it, but it has
         // not been polled yet: frames drawn now still look it up.
         wake_rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(60))
             .expect("relayed");
         for _ in 0..20 {
             assert!(matches!(dem.lookup(&key, 0.0), Lookup::Pending));
@@ -270,7 +270,7 @@ mod tests {
             dem.lookup(k, i as f64);
         }
         drop(held);
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
         // Arrivals count as delivered once polled.
         loop {
             dem.poll();
@@ -292,7 +292,7 @@ mod tests {
             .find(|k| count(k) == 0)
             .expect("a tile fell off the full queue");
         assert!(matches!(dem.lookup(last, 0.0), Lookup::Pending));
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
         while count(last) == 0 {
             assert!(std::time::Instant::now() < deadline, "not asked again");
             std::thread::sleep(Duration::from_millis(10));

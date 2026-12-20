@@ -1,0 +1,79 @@
+//! What the app's integration tests share: a home of their own for
+//! each test, a `ttymap` that uses no network, and the engine worker.
+#![allow(dead_code)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// The one tile, 14/14549/6451 in Shinjuku, that tests put in the cache.
+pub const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../ttymap-engine/tests/fixtures/shinjuku-14-14549-6451.pbf"
+);
+
+/// An empty directory for `test` in this test binary.
+pub fn home(test: &str) -> PathBuf {
+    let home = std::env::temp_dir().join(format!(
+        "ttymap-{}-{}-{test}",
+        env!("CARGO_CRATE_NAME"),
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    home
+}
+
+/// `ttymap` with its XDG directories under `home` and every proxy a
+/// closed port, so no request reaches the network.
+pub fn ttymap(home: &Path) -> Command {
+    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../runtime");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ttymap"));
+    for var in ["CONFIG", "DATA", "CACHE", "STATE"] {
+        command.env(format!("XDG_{var}_HOME"), home.join(var));
+    }
+    for var in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
+        command
+            .env(var, "socks5h://127.0.0.1:1")
+            .env(var.to_lowercase(), "socks5h://127.0.0.1:1");
+    }
+    command
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .env_remove("TTYMAP_LISTEN")
+        .env("HOME", home)
+        .env("TTYMAP_RUNTIME", runtime)
+        .stdin(Stdio::null());
+    command
+}
+
+/// Where `ttymap` under `home` keeps its tile cache.
+pub fn cache(home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library/Caches/ttymap")
+    } else {
+        home.join("CACHE/ttymap")
+    }
+}
+
+/// Put [`FIXTURE`] in the cache under `home`, as served from `tiles`.
+pub fn put_tile(home: &Path, tiles: &str) {
+    let source = cache(home).join("openfreemap");
+    fs::create_dir_all(source.join("b1/14")).unwrap();
+    fs::write(
+        source.join("tilejson.json"),
+        format!(r#"{{"tiles":["{tiles}"]}}"#),
+    )
+    .unwrap();
+    fs::copy(FIXTURE, source.join("b1/14/14549-6451.pbf")).unwrap();
+}
+
+/// `ttymap engine-worker` with its stdin and stdout piped.
+pub fn engine_worker() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ttymap"));
+    command
+        .arg("engine-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    command
+}
