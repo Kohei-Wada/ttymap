@@ -4,39 +4,17 @@
 //! API, which the environment can't point at a test directory.
 #![cfg(unix)]
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+mod common;
 
-const FIXTURE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../ttymap-engine/tests/fixtures/shinjuku-14-14549-6451.pbf"
-);
+use std::path::Path;
+use std::process::Output;
 
-fn home(test: &str) -> PathBuf {
-    let home = std::env::temp_dir().join(format!("ttymap-snap-{}-{test}", std::process::id()));
-    let _ = fs::remove_dir_all(&home);
-    home
-}
+use common::{home, ttymap};
 
 /// Snap the middle of tile 14/14549/6451, small enough that it is the
 /// only tile in view.
 fn snap(home: &Path) -> Output {
-    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../runtime");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttymap"));
-    for var in ["CONFIG", "DATA", "CACHE", "STATE"] {
-        command.env(format!("XDG_{var}_HOME"), home.join(var));
-    }
-    for var in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
-        command
-            .env(var, "socks5h://127.0.0.1:1")
-            .env(var.to_lowercase(), "socks5h://127.0.0.1:1");
-    }
-    command
-        .env_remove("NO_PROXY")
-        .env_remove("no_proxy")
-        .env("HOME", home)
-        .env("TTYMAP_RUNTIME", runtime)
+    ttymap(home)
         .args([
             "snap",
             "--lat",
@@ -71,19 +49,7 @@ fn a_tile_that_never_loads_fails_snap() {
 #[test]
 fn a_tile_from_the_disk_cache_passes() {
     let home = home("cached");
-    let cache = if cfg!(target_os = "macos") {
-        home.join("Library/Caches/ttymap")
-    } else {
-        home.join("CACHE/ttymap")
-    };
-    let source = cache.join("openfreemap");
-    fs::create_dir_all(source.join("b1/14")).unwrap();
-    fs::write(
-        source.join("tilejson.json"),
-        r#"{"tiles":["https://tiles.invalid/b1/{z}/{x}/{y}.pbf"]}"#,
-    )
-    .unwrap();
-    fs::copy(FIXTURE, source.join("b1/14/14549-6451.pbf")).unwrap();
+    common::put_tile(&home, "https://tiles.invalid/b1/{z}/{x}/{y}.pbf");
 
     let out = snap(&home);
     let stderr = String::from_utf8_lossy(&out.stderr);

@@ -1,18 +1,11 @@
 //! `ttymap -c <LUA>` as seen from a shell.
 
-use std::path::PathBuf;
-use std::process::{Command, Output};
+mod common;
+
+use std::process::Output;
 
 fn ttymap(test: &str, args: &[&str]) -> Output {
-    let home = std::env::temp_dir().join(format!("ttymap-c-{}-{test}", std::process::id()));
-    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../runtime");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttymap"));
-    for var in ["CONFIG", "DATA", "CACHE", "STATE"] {
-        command.env(format!("XDG_{var}_HOME"), home.join(var));
-    }
-    command
-        .env("HOME", &home)
-        .env("TTYMAP_RUNTIME", runtime)
+    common::ttymap(&common::home(test))
         .args(args)
         .output()
         .expect("run ttymap")
