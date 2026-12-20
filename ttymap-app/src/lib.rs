@@ -28,6 +28,12 @@ pub mod engine_handle;
 #[cfg(unix)]
 pub mod control;
 
+/// Terminal backend that emits only the SGR colours that changed.
+pub mod backend;
+
+/// The terminal's events in, ttymap's `Input` out: the input thread.
+pub mod input;
+
 /// The ratatui terminal on a stdout writer that sends one write per
 /// paint.
 pub mod terminal;

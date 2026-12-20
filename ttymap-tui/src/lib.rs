@@ -10,21 +10,20 @@
 //!   (theme / command / debounced async).
 //! - [`theme`] — ratatui-side adapter (`UiTheme`, `StyleKind`)
 //!   wrapping the engine's `ColorPalette` data.
-//! - [`input`] — raw terminal event ingest + translation: keymap
-//!   table, mouse adapter, input thread.
+//! - [`input`] — what inputs mean: keymap table, mouse adapter, key
+//!   release.
 //! - [`app_event`] — `AppEvent` enum drained by the App main loop.
-//! - [`backend`] — terminal backend that emits only changed SGR colours.
 //!
 //! Depends on `ttymap-engine` (renderer / theme palette / geo types),
 //! `ttymap-shared` (UserCommand vocabulary, EventBus), and
 //! `ttymap-config` (KeybindingOverrides — the user-facing keymap
 //! settings shape `KeyMap::with_overrides` folds in) — not on
-//! `ttymap-lua` or `ttymap-app`. The plugin runtime reaches the UI
-//! primitives through the trait surfaces exposed here
-//! (`ActivationIndex`, `PaletteIndex`, `Component`, …).
+//! `ttymap-lua` or `ttymap-app`, and not on the terminal: the
+//! crossterm backend and input thread live in `ttymap-app`. The plugin
+//! runtime reaches the UI primitives through the trait surfaces exposed
+//! here (`ActivationIndex`, `PaletteIndex`, `Component`, …).
 
 pub mod app_event;
-pub mod backend;
 pub mod compositor;
 pub mod frame_widget;
 pub mod grid;
