@@ -3,7 +3,7 @@
 //! Lua plugins push polylines (and, over a 3D frame, points and
 //! labels) into the sink during their `on_tick`
 //! callbacks; the App copies the sink into the next
-//! `RenderTask::Draw`. A plugin that pushes overlays every tick would
+//! `EngineCommand::Draw`. A plugin that pushes overlays every tick would
 //! otherwise trigger a full tile re-render at every paint, up to
 //! ~60 Hz — wasted work since tile data does not change between
 //! frames. Throttling to `ttymap.opt.runtime.overlay_redraw_ms`

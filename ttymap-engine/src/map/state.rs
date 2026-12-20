@@ -10,7 +10,7 @@ use crate::geo::{self, LonLat};
 /// Snapshot of the visible map region handed to the render pipeline:
 /// where the camera is pointing (`center`, `zoom`, `heading`) and the
 /// canvas dimensions that frame it. Produced by [`MapState::viewport`] and
-/// wrapped in `RenderTask::Draw` for the render thread to consume.
+/// wrapped in `EngineCommand::Draw` for the render thread to consume.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Viewport {
     pub center: LonLat,

@@ -1,7 +1,7 @@
 //! User-overlay primitives for the render thread.
 //!
 //! `UserPolyline` is the value passed from `App` to the render thread
-//! via `RenderTask::Draw { overlays, .. }`. `project_polyline_continuous`
+//! via `EngineCommand::Draw { overlays, .. }`. `project_polyline_continuous`
 //! projects world coordinates into the canvas's subpixel grid (canvas
 //! units, not cells), matching the coordinate space `Canvas::polyline`
 //! expects.
@@ -22,7 +22,7 @@ use crate::geo::{LonLat, ScreenTurn, base_zoom, ll2tile, shortest_modular_dx, ti
 /// One polyline submitted by a Lua plugin during a frame's `on_tick`
 /// pass. Re-pushed every frame ("ephemeral re-submit"); the App-side
 /// sink is drained into a `Vec<UserPolyline>` before each
-/// `RenderTask::Draw` send.
+/// `EngineCommand::Draw` send.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserPolyline {
     /// World-space coordinates. Length-1 polylines are silently dropped

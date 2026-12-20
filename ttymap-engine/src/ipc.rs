@@ -22,13 +22,14 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
-use crate::map::Viewport;
 use crate::map::render::frame::MapFrame;
-use crate::map::render::objects::{Object, ObjectOp, Pose};
+use crate::map::render::objects::{Object, Pose};
 use crate::map::render::overlay::Overlays;
 use crate::map::render::pipeline::DrawMode;
 use crate::map::render::places::SentPlaces;
+use crate::map::render::thread::RenderHandle;
 use crate::map::render::view3d::{SentBlocks, SentGrids};
+use crate::map::{Engine, Viewport};
 use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
@@ -109,7 +110,7 @@ pub enum EngineEvent {
     /// Handshake reply: engine has built and is ready for commands.
     /// Carries the tile backend's attribution string so the parent
     /// doesn't need an extra round-trip to read it (TileCache builds
-    /// it during `crate::map::build`, IPC has no reason to lose it).
+    /// it during `Engine::new`, IPC has no reason to lose it).
     Ready { attribution: Option<String> },
     /// A completed frame, postcard-encoded: about 115 KB flat at 240×80;
     /// a 3D frame also carries a terrain grid and a near tile's buildings
@@ -353,16 +354,9 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
         ))));
         let _ = panic_tx.send(Outbound::Exit(101));
     };
-    let (_render_handle, map) = match crate::map::build(
-        &config,
-        cache_dir.as_deref(),
-        width,
-        height,
-        frame_sink,
-        on_panic,
-        theme,
-    ) {
-        Ok(pair) => pair,
+    log::info!("canvas size: {}x{}", width, height);
+    let engine = match Engine::new(&config, cache_dir.as_deref(), width, height, theme) {
+        Ok(engine) => engine,
         Err(e) => {
             let _ = event_tx.send(Outbound::from(EngineEvent::Error(format!(
                 "engine build failed: {e}"
@@ -370,11 +364,11 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
             return 1;
         }
     };
+    let attribution = engine.attribution().map(str::to_string);
+    let render = RenderHandle::spawn(engine, frame_sink, on_panic);
 
     if event_tx
-        .send(Outbound::from(EngineEvent::Ready {
-            attribution: map.attribution.clone(),
-        }))
+        .send(Outbound::from(EngineEvent::Ready { attribution }))
         .is_err()
     {
         return 1;
@@ -382,40 +376,13 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
 
     while let Ok(cmd) = read_message::<EngineCommand, _>(reader) {
         match cmd {
-            EngineCommand::Init { .. } => {
-                // Re-init mid-session is out of scope; ignore.
-            }
-            EngineCommand::Resize { width, height } => {
-                map.resize(width, height);
-            }
-            EngineCommand::SetTheme(theme) => {
-                map.set_theme(theme);
-            }
-            EngineCommand::SetLabelsVisible(visible) => {
-                map.set_labels_visible(visible);
-            }
-            EngineCommand::SetSky(sky) => {
-                map.set_sky(sky);
-            }
-            EngineCommand::SetLayerVisible { layer, visible } => {
-                map.set_layer_visible(&layer, visible);
-            }
-            EngineCommand::Draw {
-                id,
-                time,
-                mode,
-                viewport,
-                overlays,
-            } => {
-                map.request_draw(id, time, mode, viewport, overlays);
-            }
-            EngineCommand::Put { id, object } => map.apply_object(ObjectOp::Put { id, object }),
-            EngineCommand::Move { id, pose } => map.apply_object(ObjectOp::Move { id, pose }),
-            EngineCommand::Remove { id } => map.apply_object(ObjectOp::Remove { id }),
+            // Re-init mid-session is out of scope; ignore.
+            EngineCommand::Init { .. } => {}
             EngineCommand::Shutdown => break,
+            cmd => render.send(cmd),
         }
     }
-    // Exit without dropping `_render_handle`: its `Drop` joins the
+    // Exit without dropping `render`: its `Drop` joins the
     // render thread, which only sees the shutdown between frames, so a
     // slow frame would hold the parent's teardown hostage (#445).
     std::process::exit(0)

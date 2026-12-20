@@ -1,8 +1,8 @@
-//! Render thread — runs a RenderPipeline on a background thread.
+//! Render thread — runs an [`Engine`] on a background thread.
 //! Does not know about tiles, caching, or drawing internals.
 //!
 //! The loop is **purely event-driven** since #62: it parks on a
-//! `crossbeam_channel::select!` over (task channel, decoder wake
+//! `crossbeam_channel::select!` over (command channel, decoder wake
 //! channel) and never times out. Tile arrivals push-notify the
 //! render thread directly, so the previous 50 ms upper-bound on
 //! arrival-to-frame latency is gone.
@@ -10,151 +10,29 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use std::time::Duration;
 
 use crossbeam_channel as cb;
 
 use log::{error, info, trace};
 
 use super::frame::MapFrame;
-use super::objects::ObjectOp;
-use super::pipeline::{DrawMode, RenderPipeline};
+use super::pipeline::DrawMode;
+use crate::ipc::EngineCommand;
 use crate::map::Viewport;
-use crate::map::styler::Styler;
+use crate::map::engine::{Applied, Draw, Engine};
 
-pub enum RenderTask {
-    /// Draw `viewport` for `time`, unix seconds.
-    Draw {
-        /// Handed back with the frame drawn for it.
-        id: u64,
-        time: f64,
-        mode: DrawMode,
-        viewport: Viewport,
-        overlays: crate::map::render::overlay::Overlays,
-    },
-    /// Change the kept objects; the next `Draw` shows it.
-    Object(ObjectOp),
-    Resize {
-        width: usize,
-        height: usize,
-    },
-    SetStyler(Arc<Styler>),
-    /// Toggle tile text labels on / off. The render thread flips
-    /// the renderer's flag in order with other tasks, so a
-    /// `SetLabelsVisible` issued *between* two Draws will only
-    /// affect the second.
-    SetLabelsVisible(bool),
-    /// The time the 3D view's sky is drawn for, from the next Draw on.
-    SetSky(crate::config::Sky),
-    /// Show / hide one MVT source layer. Same ordering rules as
-    /// `SetLabelsVisible`: a `SetLayerVisible` issued between two
-    /// Draws only affects the second. Per-call (not per-set) so
-    /// multiple layer toggles compose naturally through the
-    /// drain pass.
-    SetLayerVisible {
-        layer: String,
-        visible: bool,
-    },
-    Shutdown,
-}
-
-/// Cheap-to-clone client for issuing commands at the render thread.
-/// Holds just the [`RenderTask`] sender — no thread or shutdown
-/// state — so the App layer can hold a `RenderClient` without
-/// owning the thread's lifecycle. The lifecycle owner is
-/// [`RenderHandle`] (typically held by `main`).
-#[derive(Clone)]
-pub struct RenderClient {
-    task_tx: cb::Sender<RenderTask>,
-}
-
-impl RenderClient {
-    fn send(&self, task: RenderTask, label: &'static str) {
-        if self.task_tx.send(task).is_err() {
-            log::warn!("render thread channel closed on {}", label);
-        }
-    }
-
-    pub fn request_draw(
-        &self,
-        id: u64,
-        time: f64,
-        mode: DrawMode,
-        viewport: Viewport,
-        overlays: crate::map::render::overlay::Overlays,
-    ) {
-        self.send(
-            RenderTask::Draw {
-                id,
-                time,
-                mode,
-                viewport,
-                overlays,
-            },
-            "draw",
-        );
-    }
-
-    /// Change the kept objects. Caller must follow up with a
-    /// `request_draw` to see the change.
-    pub fn apply_object(&self, op: ObjectOp) {
-        self.send(RenderTask::Object(op), "object");
-    }
-
-    pub fn request_resize(&self, width: usize, height: usize) {
-        self.send(RenderTask::Resize { width, height }, "resize");
-    }
-
-    /// Hand a fresh `Styler` to the render thread. Processed in order
-    /// with `Draw` / `Resize`, so an in-flight frame at the old theme
-    /// never collides with one at the new theme.
-    pub fn set_styler(&self, styler: Arc<Styler>) {
-        self.send(RenderTask::SetStyler(styler), "set_styler");
-    }
-
-    /// Toggle tile text labels on the render thread. Caller must
-    /// follow up with a `request_draw` to see the change — this
-    /// command alone only flips the flag.
-    pub fn set_labels_visible(&self, visible: bool) {
-        self.send(RenderTask::SetLabelsVisible(visible), "set_labels_visible");
-    }
-
-    /// Set the time the 3D view's sky is drawn for. Caller must follow
-    /// up with a `request_draw` to see the change.
-    pub fn set_sky(&self, sky: crate::config::Sky) {
-        self.send(RenderTask::SetSky(sky), "set_sky");
-    }
-
-    /// Show / hide one MVT source layer on the render thread.
-    /// Caller must follow up with a `request_draw` to see the
-    /// change — this command alone only updates the hidden set.
-    pub fn set_layer_visible(&self, layer: &str, visible: bool) {
-        self.send(
-            RenderTask::SetLayerVisible {
-                layer: layer.to_string(),
-                visible,
-            },
-            "set_layer_visible",
-        );
-    }
-}
-
-/// Lifecycle handle for the render thread: owns the `JoinHandle`
-/// and the shutdown flag. The command sender lives on a peer
-/// [`RenderClient`] which the App layer holds. `Drop` joins the
-/// thread, so dropping the handle is the canonical shutdown.
+/// The render thread: the sender of its commands, the `JoinHandle`
+/// and the shutdown flag. `Drop` joins the thread, so dropping the
+/// handle is the canonical shutdown.
 pub struct RenderHandle {
-    client: RenderClient,
+    command_tx: cb::Sender<EngineCommand>,
     should_quit: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl RenderHandle {
-    /// Spawn the render thread.
-    ///
-    /// `wake_rx` is the push-notify channel from the decoder thread:
-    /// each ping says "at least one tile arrived in the cache, drain
-    /// it on the next render cycle". It replaces the polling timeout
-    /// that used to bound tile-arrival → frame latency to 50 ms.
+    /// Spawn the render thread around `engine`.
     ///
     /// `frame_sink` is a callback that receives every completed
     /// [`MapFrame`], with the id of the latest `Draw` drawn so far. The binary wraps it into its own bus protocol
@@ -165,34 +43,36 @@ impl RenderHandle {
     /// `on_panic` receives the panic message if the render loop
     /// panics. The thread is gone afterwards, so no more frames come.
     pub fn spawn(
-        pipeline: RenderPipeline,
-        wake_rx: cb::Receiver<()>,
+        engine: Engine,
         frame_sink: impl FnMut(MapFrame, u64) -> bool + Send + 'static,
         on_panic: impl FnOnce(String) + Send + 'static,
     ) -> Self {
-        let (task_tx, task_rx) = cb::unbounded();
+        let (command_tx, command_rx) = cb::unbounded();
         let should_quit = Arc::new(AtomicBool::new(false));
         let should_quit_clone = should_quit.clone();
 
         let thread = thread::spawn(move || {
             report_panic(
-                || run_loop(task_rx, wake_rx, frame_sink, should_quit_clone, pipeline),
+                || run_loop(command_rx, frame_sink, should_quit_clone, engine),
                 on_panic,
             );
         });
 
         RenderHandle {
-            client: RenderClient { task_tx },
+            command_tx,
             should_quit,
             thread: Some(thread),
         }
     }
 
-    /// Cheap-clone client for issuing render commands. Hand to the
-    /// App so it can request redraws / resizes / theme changes
-    /// without owning the thread.
-    pub fn client(&self) -> RenderClient {
-        self.client.clone()
+    /// Queue `command` for the render thread, which applies commands in
+    /// the order sent. A setting sent between two `Draw`s only affects
+    /// the second, and an in-flight frame at the old theme never
+    /// collides with one at the new.
+    pub fn send(&self, command: EngineCommand) {
+        if self.command_tx.send(command).is_err() {
+            log::warn!("render thread channel closed");
+        }
     }
 }
 
@@ -204,7 +84,7 @@ impl Drop for RenderHandle {
     /// the type level.
     fn drop(&mut self) {
         self.should_quit.store(true, Ordering::Relaxed);
-        let _ = self.client.task_tx.send(RenderTask::Shutdown);
+        let _ = self.command_tx.send(EngineCommand::Shutdown);
         // `Option::take` alone only **drops** the JoinHandle — that's
         // detach, not join. Wait for the thread to actually finish so
         // anything sequenced after shutdown sees it gone (issue #107).
@@ -231,87 +111,32 @@ fn report_panic(body: impl FnOnce(), on_panic: impl FnOnce(String)) {
     on_panic(msg);
 }
 
-/// What a single `RenderTask` leaves for the run loop to act on.
-/// Draw is deferred to the caller because the two callers treat it
-/// differently: the drain path keeps only the latest, the idle path
-/// renders immediately.
-enum TaskOutcome {
-    Continue,
-    /// Nothing to draw until the next `Draw`.
-    Kept,
-    Draw(Box<LatestDraw>),
-    Shutdown,
-}
-
-fn apply_task(task: RenderTask, pipeline: &mut RenderPipeline) -> TaskOutcome {
-    match task {
-        RenderTask::Draw {
-            id,
-            time,
-            mode,
-            viewport,
-            overlays,
-        } => TaskOutcome::Draw(Box::new(LatestDraw {
-            id,
-            time,
-            mode,
-            viewport,
-            overlays,
-        })),
-        // Applied in order, so a draw dropped for a later one still
-        // leaves its changes; shown by the `Draw` that follows.
-        RenderTask::Object(op) => {
-            pipeline.apply_object(op);
-            TaskOutcome::Kept
-        }
-        RenderTask::Resize { width, height } => {
-            pipeline.resize(width, height);
-            TaskOutcome::Continue
-        }
-        RenderTask::SetStyler(styler) => {
-            pipeline.set_styler(styler);
-            TaskOutcome::Continue
-        }
-        RenderTask::SetLabelsVisible(visible) => {
-            pipeline.set_labels_visible(visible);
-            TaskOutcome::Continue
-        }
-        RenderTask::SetSky(sky) => {
-            pipeline.set_sky_time(sky);
-            TaskOutcome::Continue
-        }
-        RenderTask::SetLayerVisible { layer, visible } => {
-            pipeline.set_layer_visible(&layer, visible);
-            TaskOutcome::Continue
-        }
-        RenderTask::Shutdown => TaskOutcome::Shutdown,
-    }
-}
-
 /// Apply `first` followed by anything else already buffered on
-/// `task_rx`. Returns the latest `Draw` (older ones are stale) and
-/// whether a task other than an object change wants the last view drawn
-/// again, or `Err(())` if a `Shutdown` was seen. A waiting `Draw` is
-/// always drawn: the tasks after it stay queued.
-fn drain_tasks(
-    first: RenderTask,
-    task_rx: &cb::Receiver<RenderTask>,
-    pipeline: &mut RenderPipeline,
-) -> Result<(Option<LatestDraw>, bool), ()> {
+/// `command_rx`. Returns the latest `Draw` (older ones are stale) and
+/// whether a command other than an object change wants the last view
+/// drawn again, or `Err(())` if a `Shutdown` was seen. A waiting `Draw`
+/// is always drawn: the commands after it stay queued.
+fn drain_commands(
+    first: EngineCommand,
+    command_rx: &cb::Receiver<EngineCommand>,
+    engine: &mut Engine,
+) -> Result<(Option<Draw>, bool), ()> {
     let mut latest_draw = None;
     let mut again = false;
-    for task in std::iter::once(first).chain(task_rx.try_iter()) {
-        match apply_task(task, pipeline) {
-            TaskOutcome::Draw(draw) => {
+    for command in std::iter::once(first).chain(command_rx.try_iter()) {
+        match engine.apply(command) {
+            Applied::Draw(draw) => {
                 let wait = draw.mode != DrawMode::Hurry;
                 latest_draw = Some(*draw);
                 if wait {
                     break;
                 }
             }
-            TaskOutcome::Continue => again = true,
-            TaskOutcome::Kept => {}
-            TaskOutcome::Shutdown => return Err(()),
+            Applied::Changed => again = true,
+            // Applied in order, so a draw dropped for a later one still
+            // leaves its changes; shown by the `Draw` that follows.
+            Applied::Kept => {}
+            Applied::Shutdown => return Err(()),
         }
     }
     Ok((latest_draw, again))
@@ -333,21 +158,13 @@ fn send_frame(
     true
 }
 
-struct LatestDraw {
-    id: u64,
-    time: f64,
-    mode: DrawMode,
-    viewport: Viewport,
-    overlays: crate::map::render::overlay::Overlays,
-}
-
 fn run_loop(
-    task_rx: cb::Receiver<RenderTask>,
-    wake_rx: cb::Receiver<()>,
+    command_rx: cb::Receiver<EngineCommand>,
     mut frame_sink: impl FnMut(MapFrame, u64) -> bool,
     should_quit: Arc<AtomicBool>,
-    mut pipeline: RenderPipeline,
+    mut engine: Engine,
 ) {
+    let wake_rx = engine.wake_rx.clone();
     let mut last_viewport: Option<Viewport> = None;
     let mut last_draw = 0;
     let mut last_time = 0.0;
@@ -361,39 +178,36 @@ fn run_loop(
             break;
         }
 
-        // Park until something happens. Either a task (Draw / Resize
-        // / SetStyler / Shutdown) arrives on `task_rx`, or the
+        // Park until something happens. Either a command (Draw / Resize
+        // / SetTheme / Shutdown) arrives on `command_rx`, or the
         // decoder pings `wake_rx` because at least one tile is now
         // in the cache.
         cb::select! {
-            recv(task_rx) -> task => {
-                // The select! arm pops one message; `drain_tasks`
+            recv(command_rx) -> command => {
+                // The select! arm pops one message; `drain_commands`
                 // walks `once(first).chain(rx.try_iter())` so the
                 // first message and anything else already queued
                 // collapse through the same path. Redundant draws
                 // collapse to the latest viewport; side-effecting
-                // tasks (Resize / SetStyler) apply in order.
-                let first = match task {
+                // commands (Resize / SetTheme) apply in order.
+                let first = match command {
                     Ok(t) => t,
                     Err(_) => break, // all senders dropped
                 };
-                let (latest_draw, again) = match drain_tasks(first, &task_rx, &mut pipeline) {
+                let (latest_draw, again) = match drain_commands(first, &command_rx, &mut engine) {
                     Err(()) => break,
                     Ok(d) => d,
                 };
                 match latest_draw {
-                    Some(LatestDraw { id, time, mode, viewport, overlays }) => {
+                    Some(Draw { id, time, mode, viewport, overlays }) => {
                         last_draw = id;
                         last_time = time;
                         trace!("render: drawing (zoom={:.1}, overlays={})", viewport.zoom, overlays.lines.len() + overlays.marks.len());
                         let frame = match mode {
-                            DrawMode::Hurry => pipeline.render(&viewport, &overlays, time),
+                            DrawMode::Hurry => engine.pipeline.render(&viewport, &overlays, time),
                             DrawMode::Wait { max_ms } => {
-                                let max = std::time::Duration::from_millis(max_ms.into());
-                                let wait = |d| {
-                                    let _ = wake_rx.recv_timeout(d);
-                                };
-                                pipeline.render_waiting(&viewport, &overlays, time, max, wait).0
+                                let max = Duration::from_millis(max_ms.into());
+                                engine.render_waiting(&viewport, &overlays, time, max).0
                             }
                         };
                         if !send_frame(&mut frame_sink, frame, last_draw) {
@@ -406,16 +220,16 @@ fn run_loop(
                         // we don't trigger a feedback loop where
                         // prefetch arrivals wake the loop and queue
                         // more prefetch.
-                        pipeline.prefetch(&viewport);
+                        engine.pipeline.prefetch(&viewport);
                     }
                     None => {
-                        // Side-effecting task with no new viewport —
+                        // Side-effecting command with no new viewport —
                         // re-render the previous one if we have one
                         // (e.g. theme change should refresh the
                         // visible frame).
                         if again
                             && let Some(ref vp) = last_viewport
-                            && !send_frame(&mut frame_sink, pipeline.render(vp, &last_overlays, last_time), last_draw)
+                            && !send_frame(&mut frame_sink, engine.pipeline.render(vp, &last_overlays, last_time), last_draw)
                         {
                             return;
                         }
@@ -427,8 +241,8 @@ fn run_loop(
                 // picks up everything regardless of count.
                 while wake_rx.try_recv().is_ok() {}
                 if let Some(ref viewport) = last_viewport
-                    && pipeline.poll_tiles()
-                    && !send_frame(&mut frame_sink, pipeline.render(viewport, &last_overlays, last_time), last_draw)
+                    && engine.pipeline.poll_tiles()
+                    && !send_frame(&mut frame_sink, engine.pipeline.render(viewport, &last_overlays, last_time), last_draw)
                 {
                     return;
                 }
@@ -460,7 +274,7 @@ mod tests {
         let exited = Arc::new(Mutex::new(false));
         let exited_clone = Arc::clone(&exited);
 
-        let (task_tx, task_rx) = cb::unbounded::<RenderTask>();
+        let (command_tx, command_rx) = cb::unbounded::<EngineCommand>();
         let should_quit = Arc::new(AtomicBool::new(false));
         let should_quit_clone = Arc::clone(&should_quit);
 
@@ -470,8 +284,8 @@ mod tests {
                 if should_quit_clone.load(Ordering::Relaxed) {
                     break;
                 }
-                match task_rx.recv_timeout(std::time::Duration::from_millis(20)) {
-                    Ok(RenderTask::Shutdown) => break,
+                match command_rx.recv_timeout(std::time::Duration::from_millis(20)) {
+                    Ok(EngineCommand::Shutdown) => break,
                     Ok(_) => {}
                     Err(cb::RecvTimeoutError::Disconnected) => break,
                     Err(cb::RecvTimeoutError::Timeout) => {}
@@ -483,7 +297,7 @@ mod tests {
         });
 
         let handle = RenderHandle {
-            client: RenderClient { task_tx },
+            command_tx,
             should_quit,
             thread: Some(thread),
         };
@@ -513,6 +327,7 @@ mod tests {
 
     #[test]
     fn a_waiting_draw_is_not_replaced_by_a_later_one() {
+        use crate::map::render::pipeline::RenderPipeline;
         use crate::map::styler::{Schema, Styler};
         use crate::map::tile::TileCache;
         use crate::map::tile::fetch::queue::PriorityFn;
@@ -533,8 +348,14 @@ mod tests {
         let (_tx, rx) = std::sync::mpsc::channel();
         let cache = TileCache::new(Box::new(NoLane), rx, 8, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 20, 20);
-        let draw = |id, mode| RenderTask::Draw {
+        let mut engine = Engine {
+            pipeline: RenderPipeline::new(cache, styler, "en".into(), 20, 20),
+            wake_rx: cb::never(),
+            schema: Schema::OpenMapTiles,
+            colors: Default::default(),
+            attribution: None,
+        };
+        let draw = |id, mode| EngineCommand::Draw {
             id,
             time: 0.0,
             mode,
@@ -554,7 +375,7 @@ mod tests {
             tx.send(draw(id, mode)).unwrap();
         }
         let mut drawn = |first| {
-            drain_tasks(first, &rx, &mut pipeline)
+            drain_commands(first, &rx, &mut engine)
                 .unwrap()
                 .0
                 .map(|d| (d.id, d.mode))

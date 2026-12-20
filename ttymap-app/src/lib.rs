@@ -19,8 +19,7 @@ pub mod app;
 
 /// `EngineHandle` — TUI-side handle to the `ttymap engine-worker`
 /// subprocess. Wraps the parent end of the postcard-framed IPC
-/// stream and presents the same surface as the in-process
-/// `MapHandle` so [`app::App`] stays oblivious to the subprocess
+/// stream, so [`app::App`] stays oblivious to the subprocess
 /// split.
 pub mod engine_handle;
 

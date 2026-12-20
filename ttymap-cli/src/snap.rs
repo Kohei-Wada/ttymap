@@ -1,8 +1,8 @@
 //! `ttymap snap` — headless single-frame renderer.
 //!
-//! Builds the same render pipeline the interactive app uses but runs
+//! Builds the same [`Engine`] the interactive app uses but runs
 //! it **synchronously** on the main thread: no render thread. It draws
-//! as a waiting `Draw` does ([`RenderPipeline::render_waiting`]): once
+//! as a waiting `Draw` does ([`Engine::render_waiting`]): once
 //! all visible tiles have arrived (or the timeout hits), whole, then
 //! serialises the frame through [`to_ansi`](ttymap_engine::map::render::frame::MapFrame::to_ansi) and writes to
 //! stdout or a file.
@@ -19,7 +19,6 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Args;
@@ -27,11 +26,10 @@ use clap::Args;
 use ttymap_config::{self as config, AppDirs};
 use ttymap_engine::config::{Sky, SkyTime};
 use ttymap_engine::map::camera::{MAX_PITCH, MIN_PITCH, engine_pitch};
-use ttymap_engine::map::render::pipeline::{Gaps, RenderPipeline};
-use ttymap_engine::map::styler::Styler;
+use ttymap_engine::map::render::pipeline::Gaps;
 use ttymap_engine::map::tile::TileKey;
 use ttymap_engine::map::tile::TileSource;
-use ttymap_engine::map::{MapState, MapStateOptions, View3d};
+use ttymap_engine::map::{Engine, MapState, MapStateOptions, View3d};
 use ttymap_engine::theme::ThemeId;
 
 #[derive(Args)]
@@ -158,22 +156,14 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     // parallel — they run independently of us, so we can drive the
     // pipeline synchronously and just poll for completed tiles.
     let cache_dir = config.dirs.as_ref().map(|d| d.cache.clone());
-    let (tile_cache, wake_rx) =
-        ttymap_engine::map::tile::build(&config.engine, cache_dir.as_deref())?;
     let theme_id = ThemeId::from_name(&config.engine.render.style);
-    let styler = Arc::new(Styler::with_colors(
-        theme_id,
-        &config.engine.render.colors,
-        config.engine.tile.source.schema(),
-    ));
-    let mut pipeline = RenderPipeline::new(
-        tile_cache,
-        styler,
-        config.engine.render.language.clone(),
+    let mut engine = Engine::new(
+        &config.engine,
+        cache_dir.as_deref(),
         width,
         height,
-    );
-    pipeline.set_sky(config.engine.render.sky_look());
+        theme_id,
+    )?;
 
     let map = MapState::new(
         MapStateOptions {
@@ -194,11 +184,7 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     let time = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
-    let wait = |d| {
-        let _ = wake_rx.recv_timeout(d);
-    };
-    let (frame, timed_out) =
-        pipeline.render_waiting(&viewport, &Default::default(), time, timeout, wait);
+    let (frame, timed_out) = engine.render_waiting(&viewport, &Default::default(), time, timeout);
     let frame = frame.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::TimedOut,
@@ -211,11 +197,11 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
         Some(path) => fs::write(&path, ansi)?,
         None => io::stdout().write_all(ansi.as_bytes())?,
     }
-    let gaps = pipeline.gaps();
+    let gaps = engine.pipeline().gaps();
     if gaps.is_empty() {
         return Ok(());
     }
-    let (tile_error, dem_error) = pipeline.last_fetch_errors();
+    let (tile_error, dem_error) = engine.pipeline().last_fetch_errors();
     Err(incomplete(gaps, timed_out.then_some(timeout), tile_error, dem_error).into())
 }
 
