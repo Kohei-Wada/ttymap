@@ -214,7 +214,7 @@ struct Shading {
 /// plugins' `overlays` drawn in front of the map, over the `objects`'
 /// marks, the `objects`' models behind nearer terrain and buildings,
 /// and the unix seconds `time` it is drawn for.
-pub(crate) struct Frame3d<'a> {
+pub(crate) struct FrameRequest<'a> {
     pub(crate) vp: &'a Viewport,
     pub(crate) view: View3d,
     pub(crate) renderer: &'a Renderer,
@@ -500,7 +500,7 @@ impl View3dRenderer {
     /// it is flat.
     pub(crate) fn draw(
         &mut self,
-        f: &Frame3d<'_>,
+        f: &FrameRequest<'_>,
         mut tile: impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
@@ -528,7 +528,7 @@ impl View3dRenderer {
     /// Draw the frame `f` that `gather` gathered.
     fn finish(
         &mut self,
-        f: &Frame3d<'_>,
+        f: &FrameRequest<'_>,
         mut cam: Camera,
         at: Anchor,
         zoom: f64,
@@ -787,7 +787,7 @@ impl View3dRenderer {
     /// ends sooner when too many tiles are in sight.
     fn gather(
         &mut self,
-        f: &Frame3d<'_>,
+        f: &FrameRequest<'_>,
         at: Anchor,
         cam: &mut Camera,
         tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
