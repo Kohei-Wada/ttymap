@@ -211,7 +211,7 @@ impl RenderPipeline {
                 }
                 g
             };
-            let ask = super::view3d::Frame3d {
+            let ask = super::view3d::FrameRequest {
                 vp,
                 view,
                 renderer: &self.renderer,
