@@ -1,12 +1,14 @@
 use clap::{CommandFactory, Parser};
 use ttymap_app::app::App;
 use ttymap_app::app::frame_timer::FrameTimer;
+use ttymap_app::engine_handle::EngineHandle;
 use ttymap_app::input::thread::InputHandle;
 use ttymap_cli::Command as Subcommand;
-use ttymap_config::{AppDirs, Config};
-use ttymap_engine::map::tile::TileSource;
+use ttymap_config::{AppDirs, Config, Flags};
+use ttymap_engine::map::state::MapState;
 use ttymap_shared::event::{Event, Level};
 use ttymap_tui::app_event::AppEvent;
+use ttymap_tui::theme::ThemeId;
 
 #[derive(clap::Subcommand)]
 enum Command {
@@ -202,57 +204,18 @@ fn main() {
     }
 }
 
-/// Composition root: builds the event channel, every subsystem
-/// (map / Lua), spawns the off-thread input / frame-timer peers,
-/// then hands control to `App::run`. Every thread handle joins
+/// Composition root: loads Lua, starts the engine, builds the `App`
+/// and runs it headless or in the terminal. Every thread handle joins
 /// in its `Drop` impl, so teardown is just RAII at end of scope.
 fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::error::Error>> {
-    // Pre-stamp resolved XDG dirs on the seed Config so every
-    // subsystem (lua storage / http, engine cache, ...) that reads
-    // `config.dirs` during `build_subsystem` sees the same values.
-    // `read_back` clones `defaults` and overrides only `opt.*`
-    // fields, so dirs flows through transparently.
-    //
-    // `Config::default()` is the app-side seed — it ships Berlin
-    // for the initial viewport (engine itself has no opinion).
-    let defaults = Config {
-        dirs: dirs.clone(),
-        ..Default::default()
-    };
-
-    // Lua bootstrap runs first — `build_subsystem` creates the VM,
-    // installs the API, and runs the init.lua chain (which `require`s
-    // every bundled plugin). The tile cache spins up next; its
-    // attribution string is fed back into the Lua-side shared cell
-    // via `set_attribution` so `ttymap.tile.attribution()` returns
-    // the live value.
-    let (lua_subsystem, mut config, keymap) =
-        match ttymap_lua::build_subsystem(defaults, cli.startup.as_deref()) {
-            Ok(built) => built,
-            Err(e) => {
-                eprintln!("ttymap: -c: {e}");
-                std::process::exit(1);
-            }
-        };
-
-    if let Some(v) = cli.lat {
-        config.map.lat = Some(v);
-    }
-    if let Some(v) = cli.lon {
-        config.map.lon = Some(v);
-    }
-    if let Some(v) = cli.zoom {
-        config.map.zoom = Some(v);
-    }
-    if let Some(v) = cli.style {
-        // Unknown values get normalised to "dark" by the styler's
-        // fallback at construction time; just hand the raw string in.
-        config.engine.render.style = v;
-    }
-    let source_notice = cli.source.as_deref().and_then(TileSource::removed_notice);
-    if let Some(v) = cli.source {
-        config.engine.tile.source = TileSource::from_name(&v);
-    }
+    let (lua, mut config, keymap) = load_lua(dirs.clone(), cli.startup.as_deref());
+    let source_notice = config.apply(Flags {
+        lat: cli.lat,
+        lon: cli.lon,
+        zoom: cli.zoom,
+        style: cli.style,
+        source: cli.source,
+    });
     if cli.no_ui {
         config.runtime.show_ui = false;
     }
@@ -273,97 +236,34 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     }
 
     #[cfg(unix)]
-    let _control = match cli.listen {
-        Some(path) => {
-            let path = path
-                .or_else(ttymap_app::control::default_socket_path)
-                .ok_or("--listen: no PATH given and neither $TTYMAP_LISTEN nor $XDG_RUNTIME_DIR is set")?;
-            Some(
-                ttymap_app::control::ControlListener::bind(
-                    path.clone(),
-                    event_tx.clone(),
-                    cli.listen_lua,
-                )
-                .map_err(|e| format!("--listen {}: {e}", path.display()))?,
-            )
-        }
-        None => None,
-    };
+    let _control = listen(cli.listen, cli.listen_lua, &event_tx)?;
 
-    // Active theme — owned by App, consumed by the map only at
-    // construction (initial styler) and on theme switch.
-    let theme_id = ttymap_tui::theme::ThemeId::from_name(&config.engine.render.style);
-
-    // Engine doesn't depend on crossterm; the binary owns the
-    // terminal-size probe and hands cols/rows to the engine
-    // subprocess via the Init handshake.
+    let theme_id = ThemeId::from_name(&config.engine.render.style);
+    // The engine does not depend on crossterm; the terminal's size
+    // reaches the engine child through the Init handshake.
     let (cols, rows) = if cli.headless {
         cli.size
     } else {
         crossterm::terminal::size().unwrap_or((80, 24))
     };
-
-    // Spawn the engine as a `ttymap engine-worker` child. The same
-    // binary becomes a headless engine in that role (argv-dispatched
-    // at the top of `main`), talks to us over stdin/stdout, and
-    // streams MapFrames back onto the AppEvent channel via
-    // EngineHandle's reader thread. `EngineHandle::Drop` does the
-    // cooperative shutdown + child reap at end of scope.
-    //
-    // `cache_dir` flows in via the Init handshake (#362) — engine
-    // itself never resolves XDG paths. `cache.tiles == false` and
-    // a missing AppDirs both surface as None here.
-    let cache_dir = config
-        .dirs
-        .as_ref()
-        .filter(|_| config.engine.cache.tiles)
-        .map(|d| d.cache.clone());
-    let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
-    let recorder = cli
-        .record
-        .as_deref()
-        .map(|path| {
-            ttymap_app::record::Recorder::create(path)
-                .map_err(|e| format!("--record {}: {e}", path.display()))
-        })
-        .transpose()?;
-    let map = ttymap_app::engine_handle::EngineHandle::spawn(
-        &config.engine,
-        cache_dir,
-        width,
-        height,
+    let (map, map_state) = start_engine(
+        &config,
+        cols,
+        rows,
         theme_id,
-        event_tx.clone(),
-        recorder,
+        cli.record.as_deref(),
+        &event_tx,
     )?;
 
-    // App owns the only camera (see the field doc on `App::map_state`).
-    let map_state = ttymap_engine::map::state::MapState::new(
-        ttymap_engine::map::state::MapStateOptions {
-            initial_lon: config.map.lon.unwrap_or(0.0),
-            initial_lat: config.map.lat.unwrap_or(0.0),
-            initial_zoom: config.map.zoom,
-            zoom_step: config.map.zoom_step,
-            max_zoom: config.map.max_zoom,
-        },
-        width,
-        height,
-    );
-
-    let lua = lua_subsystem;
     lua.handle.set_attribution(map.attribution.clone());
-
-    // Palette is a built-in (not a plugin): wrap the live Lua
-    // registry as a `PaletteIndex` and let `palette::install`
-    // build a `CommandSeed` around it, then append the `:`
-    // activation to a fresh built-ins Vec. Must run after every
-    // plugin's register call so the seed sees them.
+    // Palette is a built-in (not a plugin); it must be installed after
+    // every plugin registered its commands.
     let mut builtin_activations: Vec<ttymap_tui::compositor::Activation> = Vec::new();
     let palette_index: std::rc::Rc<dyn ttymap_tui::compositor::PaletteIndex> =
         std::rc::Rc::new(ttymap_lua::LuaActivationIndex::new(lua.registry.clone()));
     ttymap_tui::palette::install(&keymap, &mut builtin_activations, palette_index);
 
-    let mut app = App::new(
+    let app = App::new(
         config,
         keymap,
         theme_id,
@@ -374,14 +274,109 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     );
 
     if cli.headless {
-        let mut terminal = ttymap_app::terminal::headless(cols, rows);
-        let _frame_timer = FrameTimer::spawn(event_tx.clone(), app.poll_timeout());
-        log::info!("headless event loop started at {cols}x{rows}");
-        return app
-            .run(&mut terminal, &event_rx, &event_tx)
-            .map_err(Into::into);
+        run_headless(app, cols, rows, &event_rx, &event_tx)
+    } else {
+        run_in_terminal(app, cli.key_log, dirs.as_ref(), &event_rx, &event_tx)
     }
+}
 
+/// Creates the VM, installs the API and runs the init.lua chain (which
+/// `require`s every bundled plugin), then `-c`. Exits on a `-c` error.
+fn load_lua(
+    dirs: Option<AppDirs>,
+    startup: Option<&str>,
+) -> (ttymap_lua::LuaSubsystem, Config, ttymap_tui::input::KeyMap) {
+    // The seed carries the resolved XDG dirs so every subsystem reads
+    // the same ones; `Config::default()` ships Berlin for the start.
+    let defaults = Config {
+        dirs,
+        ..Default::default()
+    };
+    match ttymap_lua::build_subsystem(defaults, startup) {
+        Ok(built) => built,
+        Err(e) => {
+            eprintln!("ttymap: -c: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn listen(
+    path: Option<Option<std::path::PathBuf>>,
+    allow_lua: bool,
+    event_tx: &std::sync::mpsc::Sender<AppEvent>,
+) -> Result<Option<ttymap_app::control::ControlListener>, Box<dyn std::error::Error>> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let path = path
+        .or_else(ttymap_app::control::default_socket_path)
+        .ok_or("--listen: no PATH given and neither $TTYMAP_LISTEN nor $XDG_RUNTIME_DIR is set")?;
+    let listener =
+        ttymap_app::control::ControlListener::bind(path.clone(), event_tx.clone(), allow_lua)
+            .map_err(|e| format!("--listen {}: {e}", path.display()))?;
+    Ok(Some(listener))
+}
+
+/// Spawns the engine as a `ttymap engine-worker` child, which streams
+/// its frames back onto `event_tx`, and makes the parent's camera.
+fn start_engine(
+    config: &Config,
+    cols: u16,
+    rows: u16,
+    theme_id: ThemeId,
+    record: Option<&std::path::Path>,
+    event_tx: &std::sync::mpsc::Sender<AppEvent>,
+) -> Result<(EngineHandle, MapState), Box<dyn std::error::Error>> {
+    // `cache.tiles == false` and missing XDG dirs both mean no disk cache.
+    let cache_dir = config
+        .dirs
+        .as_ref()
+        .filter(|_| config.engine.cache.tiles)
+        .map(|d| d.cache.clone());
+    let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
+    let recorder = record
+        .map(|path| {
+            ttymap_app::record::Recorder::create(path)
+                .map_err(|e| format!("--record {}: {e}", path.display()))
+        })
+        .transpose()?;
+    let map = EngineHandle::spawn(
+        &config.engine,
+        cache_dir,
+        width,
+        height,
+        theme_id,
+        event_tx.clone(),
+        recorder,
+    )?;
+    // App owns the only camera (see the field doc on `App::map_state`).
+    let map_state = MapState::new(config.map.state_options(), width, height);
+    Ok((map, map_state))
+}
+
+fn run_headless(
+    mut app: App,
+    cols: u16,
+    rows: u16,
+    event_rx: &std::sync::mpsc::Receiver<AppEvent>,
+    event_tx: &std::sync::mpsc::Sender<AppEvent>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut terminal = ttymap_app::terminal::headless(cols, rows);
+    let _frame_timer = FrameTimer::spawn(event_tx.clone(), app.poll_timeout());
+    log::info!("headless event loop started at {cols}x{rows}");
+    app.run(&mut terminal, event_rx, event_tx)
+        .map_err(Into::into)
+}
+
+fn run_in_terminal(
+    mut app: App,
+    key_log: bool,
+    dirs: Option<&AppDirs>,
+    event_rx: &std::sync::mpsc::Receiver<AppEvent>,
+    event_tx: &std::sync::mpsc::Sender<AppEvent>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut terminal = ttymap_app::terminal::init()?;
     crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;
     // Push the kitty keyboard protocol's DISAMBIGUATE flag so
@@ -403,7 +398,7 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     .is_ok();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableFocusChange);
 
-    let key_log = match cli.key_log.then_some(dirs.as_ref()).flatten() {
+    let key_log = match key_log.then_some(dirs).flatten() {
         Some(d) => {
             std::fs::create_dir_all(&d.state)?;
             Some(std::fs::File::create(d.state.join("keys.log"))?)
@@ -419,7 +414,7 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     // circuit via `?` and skip the kitty / mouse-capture / ratatui
     // restore below — leaving the terminal in raw mode + alternate
     // screen while main's error-print fires.
-    let run_result = app.run(&mut terminal, &event_rx, &event_tx);
+    let run_result = app.run(&mut terminal, event_rx, event_tx);
     log::info!("event loop ended");
     // Lets the last frame finish before the terminal is set back.
     drop(terminal);

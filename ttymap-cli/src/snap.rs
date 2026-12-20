@@ -28,8 +28,7 @@ use ttymap_engine::config::{Sky, SkyTime};
 use ttymap_engine::map::camera::{MAX_PITCH, MIN_PITCH, engine_pitch};
 use ttymap_engine::map::render::pipeline::Gaps;
 use ttymap_engine::map::tile::TileKey;
-use ttymap_engine::map::tile::TileSource;
-use ttymap_engine::map::{Engine, MapState, MapStateOptions, View3d};
+use ttymap_engine::map::{Engine, MapState, View3d};
 use ttymap_engine::theme::ThemeId;
 
 #[derive(Args)]
@@ -117,23 +116,14 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
         eprintln!("ttymap: {problem}");
     }
 
-    if let Some(lat) = args.lat {
-        config.map.lat = Some(lat);
-    }
-    if let Some(lon) = args.lon {
-        config.map.lon = Some(lon);
-    }
-    if let Some(z) = args.zoom {
-        config.map.zoom = Some(z);
-    }
-    if let Some(s) = args.style {
-        config.engine.render.style = s;
-    }
-    if let Some(src) = args.source {
-        if let Some(notice) = TileSource::removed_notice(&src) {
-            eprintln!("ttymap: --source: {notice}");
-        }
-        config.engine.tile.source = TileSource::from_name(&src);
+    if let Some(notice) = config.apply(config::Flags {
+        lat: args.lat,
+        lon: args.lon,
+        zoom: args.zoom,
+        style: args.style,
+        source: args.source,
+    }) {
+        eprintln!("ttymap: --source: {notice}");
     }
     if let Some(lang) = args.language {
         config.engine.render.language = lang;
@@ -165,17 +155,7 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
         theme_id,
     )?;
 
-    let map = MapState::new(
-        MapStateOptions {
-            initial_lon: config.map.lon.unwrap_or(0.0),
-            initial_lat: config.map.lat.unwrap_or(0.0),
-            initial_zoom: config.map.zoom,
-            zoom_step: config.map.zoom_step,
-            max_zoom: config.map.max_zoom,
-        },
-        width,
-        height,
-    );
+    let map = MapState::new(config.map.state_options(), width, height);
 
     let mut viewport = map.viewport();
     viewport.view3d = view3d;
