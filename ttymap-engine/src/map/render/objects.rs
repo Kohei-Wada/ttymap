@@ -26,9 +26,10 @@ pub struct Pose {
     pub roll: f32,
 }
 
-/// A wireframe of 3D line segments placed in the world.
+/// A wireframe of 3D line segments placed in the world. The engine
+/// draws it in [`Color`]; Lua keeps it in colors it resolves per theme.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Model {
+pub struct Model<C = Color> {
     pub pose: Pose,
     /// Segments in the model's own frame (x right, y ahead, z up), each
     /// `[x1, y1, z1, x2, y2, z2]`, in metres once times `scale`.
@@ -38,9 +39,23 @@ pub struct Model {
     pub faces: Arc<[Vec<[f32; 3]>]>,
     /// The faces' colors in their order; a face past its end is filled
     /// in `color`.
-    pub face_colors: Arc<[Color]>,
+    pub face_colors: Arc<[C]>,
     pub scale: f32,
-    pub color: Color,
+    pub color: C,
+}
+
+impl<C> Model<C> {
+    /// The same model with each color turned by `f`.
+    pub fn map_colors<D>(&self, mut f: impl FnMut(&C) -> D) -> Model<D> {
+        Model {
+            pose: self.pose,
+            segments: self.segments.clone(),
+            faces: self.faces.clone(),
+            face_colors: self.face_colors.iter().map(&mut f).collect(),
+            scale: self.scale,
+            color: f(&self.color),
+        }
+    }
 }
 
 /// What can be placed in the world.
