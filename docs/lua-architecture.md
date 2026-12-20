@@ -66,9 +66,8 @@ applies them through the compositor and `App::dispatch`.
 Per-frame overlays take another path: the overlay sink
 (`ttymap-tui/src/overlay.rs`) is lent to each frame's `MapApi`, plugins
 push into it during `on_tick`, and the App drains it after `ui::compose`
-into the next `EngineCommand::Draw`. The flat map OR-merges the lines
-into the braille cells after the symbols and writes the points and
-labels over all; the 3D view draws them last. The
+into the next `EngineCommand::Draw`. The flat map draws them after
+the symbols; the 3D view draws them last. The
 render thread keeps the last overlays for redraws that bring none (a
 tile arriving, a theme change).
 
