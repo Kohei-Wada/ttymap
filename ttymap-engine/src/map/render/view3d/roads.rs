@@ -6,7 +6,7 @@ use super::cover::Patch;
 use super::fog::Fog;
 use super::look::Colors;
 use super::record::{self, Out, Segment};
-use super::scene::{Bounds, Scene, Shape, WAYS, Way};
+use super::scene::{Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
 use crate::theme::Color;
@@ -63,6 +63,22 @@ enum Part {
     Near,
     Beyond,
     Both,
+}
+
+/// What the segments of one near way share.
+struct NearWay<'a> {
+    place: Placement,
+    lift: Option<TileGround<'a>>,
+    /// Camera distances of depth past which it is left out.
+    end: f32,
+    color: Color,
+    /// Its class, the index of its `Way` in `WAYS`.
+    class: usize,
+    /// Under the `fog`, the fog past which it is left out once it
+    /// carries on past `end`, and its index in `MID_WAYS` if it thins
+    /// out as the mid band's roads do; `None` where it stops at `end`.
+    cut: Option<(f32, Option<usize>)>,
+    fog: Option<Fog>,
 }
 
 /// Density, in eighths, of a band's fill.
@@ -242,6 +258,15 @@ impl<O: Out> Painter<O> {
             for i in self.mine(bands.scenes.len()) {
                 let (scene, place) = &bands.scenes[i];
                 let (place, lift) = (*place, bands.lift(i));
+                let mut near = NearWay {
+                    place,
+                    lift,
+                    end,
+                    color,
+                    class: c,
+                    cut: None,
+                    fog,
+                };
                 for w in scene.ways.iter().filter(|w| w.what.way == way) {
                     if fill && w.what.width <= 0.0 {
                         continue;
@@ -253,8 +278,8 @@ impl<O: Out> Painter<O> {
                     } else {
                         mid.map(|k| (mid_fog(way), Some(k)))
                     };
-                    let cut = cut.filter(|_| carry && lift.is_some());
-                    let on = cut.is_some();
+                    near.cut = cut.filter(|_| carry && lift.is_some());
+                    let on = near.cut.is_some();
                     if !place.sees(cam, w.bounds, 0.0, if on { f32::MAX } else { end }) {
                         continue;
                     }
@@ -282,16 +307,7 @@ impl<O: Out> Painter<O> {
                                 None => (1, [(a, b, Part::Both); 3]),
                             };
                             for &(a, b, part) in &pieces[..n] {
-                                self.way_segment(
-                                    cam,
-                                    place,
-                                    lift,
-                                    (a, b, part),
-                                    end,
-                                    color,
-                                    (on, cut, c),
-                                    fog,
-                                );
+                                self.way_segment(cam, &near, (a, b, part));
                             }
                         }
                     }
@@ -301,18 +317,21 @@ impl<O: Out> Painter<O> {
     }
 
     /// One segment of a near way, on the flat ground or cut to the grid.
-    #[allow(clippy::too_many_arguments)]
     fn way_segment(
         &mut self,
         cam: &Camera,
-        place: Placement,
-        lift: Option<TileGround<'_>>,
+        way: &NearWay<'_>,
         (a, b, part): ([f32; 2], [f32; 2], Part),
-        end: f32,
-        color: Color,
-        (on, cut, c): (bool, Option<(f32, Option<usize>)>, usize),
-        fog: Option<Fog>,
     ) {
+        let &NearWay {
+            place,
+            lift,
+            end,
+            color,
+            class,
+            cut,
+            fog,
+        } = way;
         let (near, far) = (part != Part::Beyond, part != Part::Near);
         let Some(lift) = lift else {
             if !near {
@@ -327,7 +346,7 @@ impl<O: Out> Painter<O> {
         // Cut to the grid, so the way follows the slope.
         for (p, q) in terrain::pieces(cam, place, lift, a, b) {
             let beyond = cam.depth(p[1], p[2]).min(cam.depth(q[1], q[2])) > cam.dist * end;
-            if !(on && beyond) {
+            if !(cut.is_some() && beyond) {
                 if !near {
                     continue;
                 }
@@ -337,7 +356,7 @@ impl<O: Out> Painter<O> {
             } else if !far {
                 continue;
             } else if let (Some((cut, k)), Some((a, b)), Some(fog)) = (cut, clip(cam, p, q), fog) {
-                self.road(cam, fog, Some(c), k, (a, b, color, cut));
+                self.road(cam, fog, Some(class), k, (a, b, color, cut));
             }
         }
     }
@@ -411,7 +430,7 @@ impl<O: Out> Painter<O> {
         {
             let color = colors.way(r.what);
             let cut = road_fog(r.what);
-            self.band_line(cam, tile, r.bounds, &r.rings, color, (cut, None), fog);
+            self.band_line(cam, tile, r, color, (cut, None), fog);
         }
     }
 
@@ -438,32 +457,24 @@ impl<O: Out> Painter<O> {
             };
             let cut = mid_fog(way);
             if zoom >= way.min_zoom() && from.at(nearest) < cut {
-                self.band_line(
-                    cam,
-                    tile,
-                    w.bounds,
-                    &w.rings,
-                    colors.way(way),
-                    (cut, Some(k)),
-                    fog,
-                );
+                self.band_line(cam, tile, w, colors.way(way), (cut, Some(k)), fog);
             }
         }
     }
 
-    /// Queue the part of a line (in the low-zoom tile's units) that lies
-    /// on the far tile `tile`, on its terrain and the earth's curve.
-    #[allow(clippy::too_many_arguments)]
-    fn band_line(
+    /// Queue the part of a road's lines (in the low-zoom tile's units)
+    /// that lies on the far tile `tile`, on its terrain and the earth's
+    /// curve.
+    fn band_line<T>(
         &mut self,
         cam: &Camera,
         tile: &BandTile<'_>,
-        b: Bounds,
-        rings: &[Vec<[f32; 2]>],
+        road: &Shape<T>,
         color: Color,
         (cut, mid): (f32, Option<usize>),
         fog: Fog,
     ) {
+        let (b, rings) = (road.bounds, &road.rings);
         let (off, scale) = (tile.off, tile.scale);
         if b.x + b.r < off[0]
             || b.x - b.r > off[0] + scale
