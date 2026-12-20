@@ -211,13 +211,16 @@ impl RenderPipeline {
                 }
                 g
             };
-            let mut frame = self.view3d.draw(
+            let ask = super::view3d::Frame3d {
                 vp,
                 view,
-                &self.renderer,
+                renderer: &self.renderer,
                 overlays,
-                &self.objects,
+                objects: &self.objects,
                 time,
+            };
+            let mut frame = self.view3d.draw(
+                &ask,
                 |key, f| match cache.borrow_mut().want_tile(key) {
                     Some(t) => {
                         missing.borrow_mut().remove(key);

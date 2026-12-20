@@ -210,6 +210,19 @@ struct Shading {
     outlines: Option<Outlines>,
 }
 
+/// A 3D frame asked for: the viewport, the view, the renderer, the
+/// plugins' `overlays` drawn in front of the map, over the `objects`'
+/// marks, the `objects`' models behind nearer terrain and buildings,
+/// and the unix seconds `time` it is drawn for.
+pub(crate) struct Frame3d<'a> {
+    pub(crate) vp: &'a Viewport,
+    pub(crate) view: View3d,
+    pub(crate) renderer: &'a Renderer,
+    pub(crate) overlays: &'a Overlays,
+    pub(crate) objects: &'a Objects,
+    pub(crate) time: f64,
+}
+
 /// What every thread drawing a frame reads.
 struct Frame<'a> {
     cam: &'a Camera,
@@ -481,26 +494,18 @@ impl View3dRenderer {
         Some(g)
     }
 
-    /// `tile` hands the decoded tile for a key to its callback, or
-    /// requests the tile and returns without calling it. `time` is the
-    /// unix seconds the frame is drawn for. With `terrain`,
-    /// the ground stands at its elevation; without, it is flat. Plugin
-    /// `overlays` are drawn in front of the map, over the `objects`'
-    /// marks, and the `objects`' models behind nearer terrain and
-    /// buildings.
-    #[allow(clippy::too_many_arguments)]
+    /// Draw the frame `f`. `tile` hands the decoded tile for a key to
+    /// its callback, or requests the tile and returns without calling
+    /// it. With `terrain`, the ground stands at its elevation; without,
+    /// it is flat.
     pub(crate) fn draw(
         &mut self,
-        vp: &Viewport,
-        view: View3d,
-        renderer: &Renderer,
-        overlays: &Overlays,
-        objects: &Objects,
-        time: f64,
+        f: &Frame3d<'_>,
         mut tile: impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
-        let (width, height) = (renderer.width(), renderer.height());
+        let (vp, view) = (f.vp, f.view);
+        let (width, height) = (f.renderer.width(), f.renderer.height());
         let (probe, at, _) = camera::frame(vp.center, vp.zoom, view, width, height, 0.0);
         let ground = terrain.as_mut().map(|source| {
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, at.z);
@@ -515,35 +520,26 @@ impl View3dRenderer {
         });
         let rise = view.alt.map_or(0.0, |a| rise(a, ground));
         let (mut cam, at, zoom) = camera::frame(vp.center, vp.zoom, view, width, height, rise);
-        let (bands, mut relief) =
-            self.gather(at, view.alt, &mut cam, renderer, &mut tile, &mut terrain);
+        let (bands, mut relief) = self.gather(f, at, &mut cam, &mut tile, &mut terrain);
         relief.rise = rise;
-        self.finish(
-            vp, view, cam, at, zoom, bands, relief, renderer, overlays, objects, time,
-        )
+        self.finish(f, cam, at, zoom, bands, relief)
     }
 
-    /// Draw the frame `gather` gathered.
-    #[allow(clippy::too_many_arguments)]
+    /// Draw the frame `f` that `gather` gathered.
     fn finish(
         &mut self,
-        vp: &Viewport,
-        view: View3d,
+        f: &Frame3d<'_>,
         mut cam: Camera,
         at: Anchor,
         zoom: f64,
         bands: Bands,
         relief: Relief,
-        renderer: &Renderer,
-        overlays: &Overlays,
-        objects: &Objects,
-        time: f64,
     ) -> MapFrame {
+        let (vp, view, renderer, objects, time) = (f.vp, f.view, f.renderer, f.objects, f.time);
         let (width, height) = (renderer.width(), renderer.height());
         let z = at.z;
         let palette = &renderer.styler().palette().in_3d(self.sky.truecolor);
         let colors = Colors::new(palette);
-        let (lon, lat) = (vp.center.lon, vp.center.lat);
         // The ground ends `reach` away, under the eye's level by its
         // height over that far and by the earth curving away.
         let dip = if bands.terrain {
@@ -554,7 +550,7 @@ impl View3dRenderer {
             0.0
         };
         let eye = f64::from(eye_height(&cam, bands.pivot));
-        let paint = sky::Paint::new(&self.sky, palette, &cam, dip, eye, lon, lat, time);
+        let paint = sky::Paint::new(&self.sky, palette, &cam, dip, eye, vp.center, time);
         let shading = shading(&mut cam, &bands, palette);
         let frame = Frame {
             cam: &cam,
@@ -599,7 +595,7 @@ impl View3dRenderer {
                 }
             }
             l.grow_shapes();
-            for line in &overlays.lines {
+            for line in &f.overlays.lines {
                 ground.line(line, l);
             }
         };
@@ -624,16 +620,13 @@ impl View3dRenderer {
                 &labels,
                 &at,
                 &mut cells,
-                cols,
-                rows,
-                colors.bg,
-                colors.face,
+                (colors.bg, colors.face),
                 &models,
                 &mut self.held,
                 time,
             );
         }
-        for mark in objects.marks().chain(&overlays.marks) {
+        for mark in objects.marks().chain(&f.overlays.marks) {
             ground.mark(mark, &mut cells, cols, colors.bg);
         }
         #[cfg(test)]
@@ -703,7 +696,7 @@ impl View3dRenderer {
             &patches,
             &mut tints,
         );
-        p.draw_buildings(cam, bands, colors, &mids, sky);
+        p.draw_buildings(f, &mids);
         let d = &mut p.rec;
         record::play(&[&d.later], EDGES..SLOTS, 0, d.l, &patches, &mut tints);
         over(d.l);
@@ -794,13 +787,13 @@ impl View3dRenderer {
     /// ends sooner when too many tiles are in sight.
     fn gather(
         &mut self,
+        f: &Frame3d<'_>,
         at: Anchor,
-        alt: Option<Alt>,
         cam: &mut Camera,
-        renderer: &Renderer,
         tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
         terrain: &mut Option<GridSource<'_>>,
     ) -> (Bands, Relief) {
+        let (alt, renderer) = (f.view.alt, f.renderer);
         let z = at.z;
         let grid = geo::tile_grid_size(z);
         let mut lift = 0.0;
@@ -1115,7 +1108,7 @@ impl<O: Out> Painter<O> {
         }
         self.draw_ground(cam, bands, colors);
         self.draw_roads(cam, bands, f.zoom, colors, fog);
-        self.draw_buildings(cam, bands, colors, mids, f.palette.sky);
+        self.draw_buildings(f, mids);
     }
 
     /// Mesh this painter's share of the near and far terrain tiles.
