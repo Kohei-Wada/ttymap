@@ -287,9 +287,7 @@ pub fn install(
             Namespace::build(
                 lua,
                 &build("process"),
-                process::HostProcess {
-                    connections: connections.clone(),
-                },
+                process::HostProcess::new(connections.clone()),
                 process::HostProcess::add_methods,
             )?,
         ),

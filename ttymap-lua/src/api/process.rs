@@ -43,10 +43,20 @@ pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(20);
 /// How long a cancelled child gets between SIGTERM and SIGKILL.
 pub(super) const TERM_GRACE: Duration = Duration::from_secs(1);
 
-#[derive(Default)]
 pub struct HostProcess {
     /// What `open` started and may still run.
     pub(super) connections: Rc<Connections>,
+    /// How long a stopped child gets between SIGTERM and SIGKILL.
+    pub(super) term_grace: Duration,
+}
+
+impl HostProcess {
+    pub(super) fn new(connections: Rc<Connections>) -> Self {
+        Self {
+            connections,
+            term_grace: TERM_GRACE,
+        }
+    }
 }
 
 struct Outcome {
@@ -57,13 +67,17 @@ struct Outcome {
 
 impl HostProcess {
     pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
-        methods.add_method("spawn", |_, _this, (argv, opts): (Table, Option<Table>)| {
+        methods.add_method("spawn", |_, this, (argv, opts): (Table, Option<Table>)| {
             let command = parse_command("ttymap.process.spawn", &argv, opts.as_ref())?;
-            Ok(ProcessJob::start(command))
+            Ok(ProcessJob::start(command, this.term_grace))
         });
         methods.add_method("open", |_, this, (argv, opts): (Table, Option<Table>)| {
             let command = parse_command("ttymap.process.open", &argv, opts.as_ref())?;
-            Ok(super::connection::open(command, &this.connections))
+            Ok(super::connection::open(
+                command,
+                &this.connections,
+                this.term_grace,
+            ))
         });
     }
 }
@@ -130,12 +144,12 @@ pub struct ProcessJob {
 }
 
 impl ProcessJob {
-    fn start(command: Command) -> Self {
+    fn start(command: Command, term_grace: Duration) -> Self {
         let (tx, rx) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         thread::spawn(move || {
-            if let Some(outcome) = run(command, &flag) {
+            if let Some(outcome) = run(command, &flag, term_grace) {
                 let _ = tx.send(outcome);
             }
         });
@@ -169,7 +183,11 @@ impl UserData for ProcessJob {
 }
 
 /// Run to completion. `None` means it was cancelled.
-fn run(mut command: Command, cancelled: &AtomicBool) -> Option<Result<Outcome, String>> {
+fn run(
+    mut command: Command,
+    cancelled: &AtomicBool,
+    term_grace: Duration,
+) -> Option<Result<Outcome, String>> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -190,7 +208,7 @@ fn run(mut command: Command, cancelled: &AtomicBool) -> Option<Result<Outcome, S
     loop {
         if cancelled.load(Ordering::Relaxed) {
             if status.is_none() {
-                stop(&mut child);
+                stop(&mut child, term_grace);
             }
             // The readers are left alone: a grandchild may hold the pipes open.
             return None;
@@ -267,10 +285,10 @@ pub(super) fn terminate(child: &mut Child) {
 
 /// Ask the child to exit, so it can remove its lock files, then make it.
 #[cfg(unix)]
-fn stop(child: &mut Child) {
+fn stop(child: &mut Child, term_grace: Duration) {
     terminate(child);
     let asked = Instant::now();
-    while asked.elapsed() < TERM_GRACE {
+    while asked.elapsed() < term_grace {
         if !matches!(child.try_wait(), Ok(None)) {
             return;
         }
@@ -280,7 +298,7 @@ fn stop(child: &mut Child) {
 }
 
 #[cfg(not(unix))]
-fn stop(child: &mut Child) {
+fn stop(child: &mut Child, _: Duration) {
     kill(child);
 }
 
@@ -297,11 +315,18 @@ mod tests {
     use std::time::Instant;
 
     fn new_lua() -> Lua {
+        new_lua_with_grace(TERM_GRACE)
+    }
+
+    fn new_lua_with_grace(term_grace: Duration) -> Lua {
         let lua = Lua::new();
         let process = crate::api::ns::Namespace::build(
             &lua,
             "process",
-            HostProcess::default(),
+            HostProcess {
+                term_grace,
+                ..HostProcess::new(Rc::default())
+            },
             HostProcess::add_methods,
         )
         .expect("namespace");
@@ -478,9 +503,7 @@ mod tests {
         lua.load(r#"job = process.spawn(sh("sleep 5"))"#)
             .exec()
             .unwrap();
-        let start = Instant::now();
         lua.load("job:cancel(); job:cancel()").exec().unwrap();
-        assert!(start.elapsed() < Duration::from_millis(100));
         thread::sleep(Duration::from_millis(300));
         let after: (mlua::Value, mlua::Value) =
             lua.load("return job:try_take()").eval().expect("try_take");
@@ -489,9 +512,9 @@ mod tests {
 
     /// Start `script` under `sh` with `$1` a temp dir, wait for its `ready` file, cancel.
     #[cfg(unix)]
-    fn cancel_when_ready(name: &str, script: &str) -> PathBuf {
+    fn cancel_when_ready(name: &str, script: &str, term_grace: Duration) -> PathBuf {
         let dir = temp_dir(name);
-        let lua = new_lua();
+        let lua = new_lua_with_grace(term_grace);
         lua.globals().set("dir", dir.to_str().unwrap()).unwrap();
         lua.globals().set("script", script).unwrap();
         lua.load(r#"job = process.spawn({ "sh", "-c", script, "sh", dir })"#)
@@ -506,36 +529,52 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn cancel_lets_the_child_clean_up() {
+        // A loaded machine may not run the trap within TERM_GRACE.
         let dir = cancel_when_ready(
             "cleanup",
             r#"trap 'echo > "$1/cleaned"; exit 0' TERM
                echo > "$1/ready"
                while :; do sleep 0.05; done"#,
+            PATIENCE,
         );
         let cleaned = dir.join("cleaned");
         assert!(wait_until(|| cleaned.exists()));
     }
 
+    /// Ignores SIGTERM and writes its pid to `ready`.
+    #[cfg(unix)]
+    const STUBBORN: &str = r#"trap '' TERM
+        echo $$ > "$1/tmp"; mv "$1/tmp" "$1/ready"
+        while :; do sleep 0.05; done"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_does_not_wait_for_the_child() {
+        let dir = cancel_when_ready("no-wait", STUBBORN, PATIENCE);
+        let pid = read_pid(&dir.join("ready"));
+        // SAFETY: the job does not kill or reap the child within PATIENCE.
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        assert!(alive, "cancel waited for the child to end");
+    }
+
     #[cfg(unix)]
     #[test]
     fn cancel_kills_a_stubborn_child() {
-        let dir = cancel_when_ready(
-            "stubborn",
-            r#"trap '' TERM
-               echo > "$1/ready"
-               while :; do echo x >> "$1/log"; sleep 0.05; done"#,
-        );
-        let size = || {
-            std::fs::metadata(dir.join("log"))
-                .map(|m| m.len())
-                .unwrap_or(0)
-        };
-        let stopped = wait_until(|| {
-            let before = size();
-            thread::sleep(Duration::from_millis(300));
-            before > 0 && size() == before
-        });
-        assert!(stopped, "the child is still writing");
+        let dir = cancel_when_ready("stubborn", STUBBORN, TERM_GRACE);
+        let pid = read_pid(&dir.join("ready"));
+        // SAFETY: signal 0 only checks; the job reaps the child once it kills it.
+        let gone = wait_until(|| unsafe { libc::kill(pid, 0) } == -1);
+        assert!(gone, "the child is still running");
+    }
+
+    #[cfg(unix)]
+    fn read_pid(file: &std::path::Path) -> libc::pid_t {
+        std::fs::read_to_string(file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
     }
 
     /// A terminal belongs to a session, so a session leader has none to prompt on.
@@ -553,11 +592,7 @@ mod tests {
         .unwrap();
         let file = dir.join("pid");
         assert!(wait_until(|| file.exists()));
-        let pid: libc::pid_t = std::fs::read_to_string(file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        let pid = read_pid(&file);
         // SAFETY: getsid only reads.
         assert_eq!(unsafe { libc::getsid(pid) }, pid);
         lua.load("job:cancel()").exec().unwrap();

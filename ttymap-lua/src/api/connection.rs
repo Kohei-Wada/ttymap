@@ -22,11 +22,11 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak, mpsc};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use mlua::UserData;
 
-use super::process::{POLL_INTERVAL, TERM_GRACE, detach_from_terminal, kill, terminate};
+use super::process::{POLL_INTERVAL, detach_from_terminal, kill, terminate};
 
 /// Lines waiting in each direction before the sender is held up.
 const QUEUE: usize = 256;
@@ -93,7 +93,11 @@ impl Connections {
     }
 }
 
-pub(super) fn open(command: Command, connections: &Rc<Connections>) -> Connection {
+pub(super) fn open(
+    command: Command,
+    connections: &Rc<Connections>,
+    term_grace: Duration,
+) -> Connection {
     let (lines_tx, lines_rx) = mpsc::sync_channel(QUEUE);
     let (sent_tx, sent_rx) = mpsc::sync_channel(QUEUE);
     let link = Arc::new(Link {
@@ -109,7 +113,7 @@ pub(super) fn open(command: Command, connections: &Rc<Connections>) -> Connectio
         open.push(Arc::downgrade(&link));
     }
     let shared = link.clone();
-    thread::spawn(move || supervise(command, &shared, lines_tx, sent_rx));
+    thread::spawn(move || supervise(command, &shared, lines_tx, sent_rx, term_grace));
     Connection {
         incoming: RefCell::new(Some(lines_rx)),
         outgoing: RefCell::new(Some(sent_tx)),
@@ -176,6 +180,7 @@ fn supervise(
     link: &Link,
     lines: mpsc::SyncSender<String>,
     sent: mpsc::Receiver<Vec<u8>>,
+    term_grace: Duration,
 ) {
     command
         .stdin(Stdio::piped())
@@ -210,7 +215,7 @@ fn supervise(
         {
             let mut state = link.lock();
             if let Some(child) = state.child.as_mut() {
-                let overdue = closed_at.is_some_and(|at| at.elapsed() >= TERM_GRACE);
+                let overdue = closed_at.is_some_and(|at| at.elapsed() >= term_grace);
                 if overdue {
                     kill(child);
                 }
@@ -326,6 +331,7 @@ mod tests {
     use ttymap_engine::map::render::overlay::Overlays;
 
     use super::*;
+    use crate::api::process::{HostProcess, TERM_GRACE};
     use crate::map_api::MapApi;
     use crate::test_support::{Vm, fixture};
 
@@ -561,9 +567,26 @@ mod tests {
     }
 
     /// Open `script` under `sh` with `$1` a temp dir, as the global
-    /// `conn`, and wait for its `ready` file.
+    /// `conn`, and wait for its `ready` file. A stopped program gets
+    /// `term_grace` before it is killed.
     #[cfg(unix)]
-    fn open_when_ready(vm: &Vm, name: &str, script: &str) -> PathBuf {
+    fn open_when_ready(vm: &Vm, name: &str, script: &str, term_grace: Duration) -> PathBuf {
+        let process = crate::api::ns::Namespace::build(
+            &vm.lua,
+            "ttymap.process",
+            HostProcess {
+                term_grace,
+                ..HostProcess::new(vm.handles.connections.clone())
+            },
+            HostProcess::add_methods,
+        )
+        .unwrap();
+        vm.lua
+            .globals()
+            .get::<mlua::Table>("ttymap")
+            .unwrap()
+            .set("process", process)
+            .unwrap();
         let dir = temp_dir(name);
         vm.lua.globals().set("dir", dir.to_str().unwrap()).unwrap();
         vm.lua.globals().set("script", script).unwrap();
@@ -573,7 +596,8 @@ mod tests {
         dir
     }
 
-    /// Says when it is asked to exit, by a `cleaned` file.
+    /// Says when it is asked to exit, by a `cleaned` file. A loaded
+    /// machine may not run the trap within `TERM_GRACE`, so it is given `PATIENCE`.
     #[cfg(unix)]
     const TIDY: &str = r#"trap 'echo > "$1/cleaned"; exit 0' TERM
         echo > "$1/ready"
@@ -583,43 +607,47 @@ mod tests {
     #[test]
     fn close_lets_the_program_clean_up() {
         let vm = vm();
-        let dir = open_when_ready(&vm, "close", TIDY);
-        let start = Instant::now();
+        let dir = open_when_ready(&vm, "close", TIDY, PATIENCE);
         vm.exec("conn:close(); conn:close()");
-        assert!(start.elapsed() < Duration::from_millis(100));
         assert!(wait_until(|| dir.join("cleaned").exists()));
+    }
+
+    /// Ignores SIGTERM and writes its pid to `ready`.
+    #[cfg(unix)]
+    const STUBBORN: &str = r#"trap '' TERM
+        echo $$ > "$1/tmp"; mv "$1/tmp" "$1/ready"
+        while :; do sleep 0.05; done"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn close_does_not_wait_for_the_program() {
+        let vm = vm();
+        let dir = open_when_ready(&vm, "no-wait", STUBBORN, PATIENCE);
+        let pid = read_pid(&dir.join("ready"));
+        vm.exec("conn:close()");
+        // SAFETY: the connection does not kill or reap the program within PATIENCE.
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        assert!(alive, "close waited for the program to end");
     }
 
     #[cfg(unix)]
     #[test]
     fn close_kills_a_stubborn_program() {
         let vm = vm();
-        let dir = open_when_ready(
-            &vm,
-            "stubborn",
-            r#"trap '' TERM
-               echo > "$1/ready"
-               while :; do echo x >> "$1/log"; sleep 0.05; done"#,
-        );
+        let dir = open_when_ready(&vm, "stubborn", STUBBORN, TERM_GRACE);
+        let pid = read_pid(&dir.join("ready"));
         vm.exec("conn:close()");
-        let size = || {
-            std::fs::metadata(dir.join("log"))
-                .map(|m| m.len())
-                .unwrap_or(0)
-        };
-        let stopped = wait_until(|| {
-            let before = size();
-            thread::sleep(Duration::from_millis(300));
-            before > 0 && size() == before
-        });
-        assert!(stopped, "the program is still writing");
+        // SAFETY: signal 0 only checks; the connection reaps the program once it kills it.
+        let gone = wait_until(|| unsafe { libc::kill(pid, 0) } == -1);
+        assert!(gone, "the program is still running");
     }
 
     #[cfg(unix)]
     #[test]
     fn a_connection_nothing_holds_stops_its_program() {
         let vm = vm();
-        let dir = open_when_ready(&vm, "collected", TIDY);
+        let dir = open_when_ready(&vm, "collected", TIDY, PATIENCE);
         vm.exec("conn = nil; collectgarbage(); collectgarbage()");
         assert!(wait_until(|| dir.join("cleaned").exists()));
     }
@@ -628,7 +656,7 @@ mod tests {
     #[test]
     fn open_programs_stop_when_the_host_shuts_down() {
         let vm = vm();
-        let dir = open_when_ready(&vm, "shutdown", TIDY);
+        let dir = open_when_ready(&vm, "shutdown", TIDY, PATIENCE);
         drop(crate::LuaHandle::new(
             vm.ticks.clone(),
             Some(vm.handles),
@@ -636,6 +664,15 @@ mod tests {
             vm.shared.clone(),
         ));
         assert!(wait_until(|| dir.join("cleaned").exists()));
+    }
+
+    #[cfg(unix)]
+    fn read_pid(file: &std::path::Path) -> libc::pid_t {
+        std::fs::read_to_string(file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
     }
 
     #[cfg(unix)]
@@ -650,11 +687,7 @@ mod tests {
         );
         let file = dir.join("pid");
         assert!(wait_until(|| file.exists()));
-        let pid: libc::pid_t = std::fs::read_to_string(file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        let pid = read_pid(&file);
         // SAFETY: the connection has not reaped the program, so the pid is its own.
         unsafe { libc::kill(pid, libc::SIGKILL) };
         let mut err = None;
