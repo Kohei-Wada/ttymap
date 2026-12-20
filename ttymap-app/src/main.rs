@@ -1,12 +1,12 @@
 use clap::{CommandFactory, Parser};
 use ttymap_app::app::App;
 use ttymap_app::app::frame_timer::FrameTimer;
+use ttymap_app::input::thread::InputHandle;
 use ttymap_cli::Command as Subcommand;
 use ttymap_config::{AppDirs, Config};
 use ttymap_engine::map::tile::TileSource;
 use ttymap_shared::event::{Event, Level};
 use ttymap_tui::app_event::AppEvent;
-use ttymap_tui::input::thread::InputHandle;
 
 #[derive(clap::Subcommand)]
 enum Command {

@@ -2758,7 +2758,6 @@ name = "ttymap-tui"
 version = "0.13.0"
 dependencies = [
  "compact_str",
- "crossterm",
  "log",
  "ratatui",
  "serde_json",
