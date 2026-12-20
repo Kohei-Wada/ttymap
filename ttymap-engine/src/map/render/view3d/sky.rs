@@ -193,18 +193,14 @@ pub(super) fn key(
     })
 }
 
-/// The canvas row of dots the horizon lies on at the sides of the
-/// screen, `dip` degrees under the eye's level all round: as it curves,
-/// lower there than in the middle.
-pub(super) fn horizon(cam: &Camera, dip: f64) -> f32 {
+/// The canvas row of dots the horizon lies on `u` dots right of the
+/// screen's middle, `dip` degrees under the eye's level all round: as
+/// it curves, lower to the sides than in the middle.
+pub(super) fn horizon(cam: &Camera, dip: f64, u: f64) -> f32 {
     let pitch = f64::from(cam.sin_p.atan2(cam.cos_p));
     let (s, c) = pitch.sin_cos();
-    let (f, u, tan) = (
-        f64::from(cam.f),
-        f64::from(cam.w / 2.0),
-        dip.to_radians().tan(),
-    );
-    // How far under the horizon the side of the screen looks at `a`
+    let (f, tan) = (f64::from(cam.f), dip.to_radians().tan());
+    // How far under the horizon the column `u` looks at `a`
     // under the middle row: more the lower.
     let under = |a: f64| {
         let v = f * a.tan();
@@ -434,12 +430,13 @@ mod tests {
         };
         let cam = Camera::new(35.7, 15.0, view, 200, 120, 15);
         let pitch = f64::from(cam.sin_p.atan2(cam.cos_p));
+        let side = f64::from(cam.w / 2.0);
         let middle = |dip: f64| cam.cy + cam.f * (dip.to_radians() - pitch).tan() as f32;
         assert!(
-            (horizon(&cam, 0.0) - middle(0.0)).abs() < 0.5,
+            (horizon(&cam, 0.0, side) - middle(0.0)).abs() < 0.5,
             "a flat earth"
         );
-        let (low, high) = (horizon(&cam, 1.0), horizon(&cam, 19.0));
+        let (low, high) = (horizon(&cam, 1.0, side), horizon(&cam, 19.0, side));
         assert!(low - middle(1.0) < 1.0, "{low} {}", middle(1.0));
         assert!(high - middle(19.0) > 3.0, "{high} {}", middle(19.0));
     }

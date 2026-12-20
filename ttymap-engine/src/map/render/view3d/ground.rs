@@ -1,17 +1,13 @@
 //! The ground of the 3D view: the near tiles' water, parks and woods,
 //! and past them the far ground and the horizon in the fog.
 
-use super::camera::{Camera, Placement, clip_near, clip_polygon};
+use super::camera::{Camera, Placement, clip_polygon};
 use super::look::Colors;
 use super::record::STIPPLE;
 use super::record::{self, Out};
 use super::scene::{Ground, Scene};
-use super::terrain::{self, TileGround};
+use super::terrain::{self, CURVE_STEP_M, TileGround};
 use super::{Bands, Painter};
-
-/// Longest piece of a water's edge kept straight on the curved earth:
-/// the curve sags under a metre between its ends.
-const CURVE_STEP_M: f32 = 7_500.0;
 
 impl<O: Out> Painter<O> {
     /// This painter's share of the near tiles' water, and their parks and
@@ -67,9 +63,9 @@ impl<O: Out> Painter<O> {
                             continue;
                         }
                         let Some(lift) = lift else {
-                            let ([px, py], [qx, qy]) = (place.ground(cam, a), place.ground(cam, b));
-                            self.shores
-                                .push(([px, py, 0.0], [qx, qy, 0.0], colors.water));
+                            for (p, q) in terrain::bent(cam, place, a, b) {
+                                self.shores.push((p, q, colors.water));
+                            }
                             continue;
                         };
                         for (p, q) in terrain::pieces(cam, place, lift, a, b) {
@@ -95,38 +91,24 @@ impl<O: Out> Painter<O> {
                     self.rings.push(Vec::new());
                 }
                 self.rings[n].clear();
-                if let Some(lift) = lift {
-                    // Level at `z0`, dropped with the earth's curve.
-                    self.foot.clear();
-                    for (i, &a) in ring.iter().enumerate() {
-                        let b = ring[(i + 1) % ring.len()];
-                        let [pa, pb] = [a, b].map(|p| place.ground(cam, p));
-                        let k = ((pb[0] - pa[0]).hypot(pb[1] - pa[1]) / CURVE_STEP_M)
-                            .ceil()
-                            .clamp(1.0, 64.0) as usize;
-                        self.foot.extend((0..k).map(|s| {
-                            let t = s as f32 / k as f32;
-                            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-                            let [x, y] = place.ground(cam, p);
-                            [x, y, z0 - lift.drop(p)]
-                        }));
-                    }
-                    clip_polygon(cam, &self.foot, &mut self.cuts);
-                    self.rings[n].extend(self.cuts.iter().map(|&(x, y, _)| (x, y)));
-                } else {
-                    self.clipped.clear();
-                    clip_near(
-                        cam,
-                        z0,
-                        ring.iter().map(|&p| place.ground(cam, p)),
-                        &mut self.clipped,
-                    );
-                    self.rings[n].extend(
-                        self.clipped
-                            .iter()
-                            .map(|&[x, y]| cam.screen(x, y, z0, cam.depth(y, z0))),
-                    );
+                // Level at `z0`, dropped with the earth's curve.
+                self.foot.clear();
+                for (i, &a) in ring.iter().enumerate() {
+                    let b = ring[(i + 1) % ring.len()];
+                    let [pa, pb] = [a, b].map(|p| place.ground(cam, p));
+                    let k = ((pb[0] - pa[0]).hypot(pb[1] - pa[1]) / CURVE_STEP_M)
+                        .ceil()
+                        .clamp(1.0, 64.0) as usize;
+                    self.foot.extend((0..k).map(|s| {
+                        let t = s as f32 / k as f32;
+                        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                        let [x, y] = place.ground(cam, p);
+                        let drop = lift.map_or_else(|| cam.bend().drop(x, y), |l| l.drop(p));
+                        [x, y, z0 - drop]
+                    }));
                 }
+                clip_polygon(cam, &self.foot, &mut self.cuts);
+                self.rings[n].extend(self.cuts.iter().map(|&(x, y, _)| (x, y)));
                 if self.rings[n].len() >= 3 {
                     n += 1;
                 }

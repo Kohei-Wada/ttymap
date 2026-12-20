@@ -232,7 +232,11 @@ impl<O: Out> Painter<O> {
                             stray: f.stray[k],
                         }),
                     ),
-                    _ => (lift.map_or(0.0, |g| g.z([b.bounds.x, b.bounds.y])), None),
+                    _ => {
+                        let at = [b.bounds.x, b.bounds.y];
+                        let z = lift.map_or_else(|| terrain::flat_z(cam, *place, at), |g| g.z(at));
+                        (z, None)
+                    }
                 };
                 let s = Standing {
                     b,

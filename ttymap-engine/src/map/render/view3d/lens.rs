@@ -369,6 +369,7 @@ impl Lens {
         let stood = cam.dist;
         cam.raise(relief.lift);
         cam.near_end = relief.near_end;
+        cam.sea = relief.pivot.max(0.0);
         let z = at.z;
         let mut far_zooms: Vec<u32> = relief
             .far_grids
@@ -1160,7 +1161,7 @@ mod tests {
     fn a_high_eye_finds_the_ground_out_to_the_sea_horizon() {
         let l = far_lens(0.0, 12.0, 10.0, &|_, _| 300.0);
         let eye = 300.0 + l.cam.dist * l.cam.sin_p;
-        let sea = super::super::fog::horizon(eye);
+        let sea = super::super::fog::horizon(eye, l.cam.earth());
         assert!(sea > 2.0 * HORIZON_M, "{eye} m: {sea} m");
         assert_eq!(l.cam.reach(300.0), sea);
         let x = l.cam.w / 2.0;

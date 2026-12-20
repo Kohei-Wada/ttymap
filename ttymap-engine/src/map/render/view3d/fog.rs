@@ -78,15 +78,16 @@ impl Far {
 }
 
 /// How far the sea's horizon lies from an eye `height` metres above
-/// it, in metres: the earth's curve, bent by refraction.
-pub(super) fn horizon(height: f32) -> f32 {
-    (2.0 * earth_r(height) * height.max(0.0)).sqrt()
+/// it, in metres, on an earth `r` metres round.
+pub(super) fn horizon(height: f32, r: f32) -> f32 {
+    (2.0 * r * height.max(0.0)).sqrt()
 }
 
 /// Degrees the horizon lies under the level of an eye `height` metres
-/// over the sea, the ground drawn out to `reach` metres.
-pub(super) fn dip(height: f32, reach: f32) -> f64 {
-    f64::from(height / reach + reach / (2.0 * earth_r(height)))
+/// over the sea, the ground drawn out to `reach` metres on an earth `r`
+/// metres round.
+pub(super) fn dip(height: f32, reach: f32, r: f32) -> f64 {
+    f64::from(height / reach + reach / (2.0 * r))
         .atan()
         .to_degrees()
 }
@@ -140,7 +141,8 @@ mod tests {
             (100_000.0, 0.5),
             (400_000.0, 0.7),
         ] {
-            let d = dip(h, horizon(h)) as f32;
+            let r = earth_r(h);
+            let d = dip(h, horizon(h, r), r) as f32;
             assert!(
                 d < truth(h) && truth(h) - d < slack,
                 "{h} m: {d} against {}",
@@ -183,12 +185,12 @@ mod tests {
         // About 3.57 km times the root of the height in metres, a bit
         // more with refraction.
         for (h, km) in [(2.0, 5.4), (100.0, 38.3), (600.0, 93.7), (3776.0, 235.0)] {
-            let d = horizon(h) / 1000.0;
+            let d = horizon(h, earth_r(h)) / 1000.0;
             assert!((d - km).abs() < km * 0.01, "{h} m: {d} km");
             assert!(d > 3.57 * h.sqrt() * 1.05, "{h} m: refraction");
         }
-        assert_eq!(horizon(0.0), 0.0);
-        assert_eq!(horizon(-50.0), 0.0, "under the sea: none");
+        assert_eq!(horizon(0.0, earth_r(0.0)), 0.0);
+        assert_eq!(horizon(-50.0, earth_r(-50.0)), 0.0, "under the sea: none");
     }
 
     #[test]

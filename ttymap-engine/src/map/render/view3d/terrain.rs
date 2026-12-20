@@ -568,6 +568,38 @@ pub(super) fn reach(cam: &Camera, p: [f32; 3], q: [f32; 3], end: f32) -> Option<
 /// A piece of a segment on the turned ground.
 pub(super) type Piece = ([f32; 3], [f32; 3]);
 
+/// Longest piece of a line on flat ground kept straight on the curved
+/// earth: the curve sags under a metre between its ends.
+pub(super) const CURVE_STEP_M: f32 = 7_500.0;
+
+/// Height above the pivot of flat ground at `p` (tile units): lowered
+/// by the earth's curve.
+pub(super) fn flat_z(cam: &Camera, place: Placement, p: [f32; 2]) -> f32 {
+    let [x, y] = place.ground(cam, p);
+    -cam.bend().drop(x, y)
+}
+
+/// The segment from `a` to `b` (tile units) on flat ground, in pieces
+/// that follow the earth's curve.
+pub(super) fn bent(
+    cam: &Camera,
+    place: Placement,
+    a: [f32; 2],
+    b: [f32; 2],
+) -> impl Iterator<Item = Piece> {
+    let [pa, pb] = [a, b].map(|p| place.ground(cam, p));
+    let k = ((pb[0] - pa[0]).hypot(pb[1] - pa[1]) / CURVE_STEP_M)
+        .ceil()
+        .clamp(1.0, 64.0) as usize;
+    let bend = cam.bend();
+    let at = move |i: usize| {
+        let t = i as f32 / k as f32;
+        let (x, y) = (pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t);
+        [x, y, -bend.drop(x, y)]
+    };
+    (0..k).map(move |i| (at(i), at(i + 1)))
+}
+
 /// A segment on the turned ground cut where its depth crosses `end`
 /// camera distances: the part up to it and the part past it.
 pub(super) fn split(
