@@ -114,6 +114,9 @@ pub struct MapConfig {
     pub zoom: Option<f64>,
     pub max_zoom: f64,
     pub zoom_step: f64,
+    /// How many times taller than wide a terminal cell is:
+    /// `ttymap.opt.render.cell_aspect`. `None` asks the terminal.
+    pub cell_aspect: Option<f64>,
 }
 
 impl Default for MapConfig {
@@ -124,6 +127,7 @@ impl Default for MapConfig {
             zoom: None,
             max_zoom: 18.0,
             zoom_step: 0.2,
+            cell_aspect: None,
         }
     }
 }

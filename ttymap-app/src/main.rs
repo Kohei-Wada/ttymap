@@ -263,6 +263,8 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         std::rc::Rc::new(ttymap_lua::LuaActivationIndex::new(lua.registry.clone()));
     ttymap_tui::palette::install(&keymap, &mut builtin_activations, palette_index);
 
+    // A recording keeps square dots, as its replay draws them.
+    let cell_aspect = cli.record.is_none().then_some(config.map.cell_aspect);
     let mut app = App::new(
         config,
         keymap,
@@ -276,11 +278,20 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     if cli.headless {
         run_headless(app, cols, rows, &event_rx, &event_tx)
     } else {
-        // A recording keeps square dots, as its replay draws them.
-        if cli.record.is_none() {
-            app.read_dot_aspect(ttymap_app::terminal::dot_aspect);
+        match cell_aspect {
+            Some(Some(cell)) => app.set_dot_aspect(cell / 2.0),
+            Some(None) => app.read_dot_aspect(ttymap_app::cell_size::dot_aspect),
+            None => {}
         }
-        run_in_terminal(app, cli.key_log, dirs.as_ref(), &event_rx, &event_tx)
+        let ask_cell = cell_aspect == Some(None);
+        run_in_terminal(
+            app,
+            cli.key_log,
+            ask_cell,
+            dirs.as_ref(),
+            &event_rx,
+            &event_tx,
+        )
     }
 }
 
@@ -377,6 +388,7 @@ fn run_headless(
 fn run_in_terminal(
     mut app: App,
     key_log: bool,
+    ask_cell: bool,
     dirs: Option<&AppDirs>,
     event_rx: &std::sync::mpsc::Receiver<AppEvent>,
     event_tx: &std::sync::mpsc::Sender<AppEvent>,
@@ -409,7 +421,7 @@ fn run_in_terminal(
         }
         None => None,
     };
-    let _input = InputHandle::spawn(event_tx.clone(), app.poll_timeout(), key_log);
+    let _input = InputHandle::spawn(event_tx.clone(), app.poll_timeout(), key_log, ask_cell);
     let _frame_timer = FrameTimer::spawn(event_tx.clone(), app.poll_timeout());
 
     log::info!("event loop started");
