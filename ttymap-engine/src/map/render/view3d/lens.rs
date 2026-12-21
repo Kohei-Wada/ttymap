@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::blocks::{self, Blocks, FRAME_POINTS, KeptBlocks, SentBlocks};
 use super::camera::{Anchor, Camera};
+use super::globe::{self, Globe};
 use super::marks::Ground;
 use super::terrain::{Curve, FarMesh, TileGround};
 use crate::geo::{self, LonLat};
@@ -367,6 +368,8 @@ pub struct Lens {
     /// How many times farther from the center the camera stands than
     /// its view alone puts it.
     farther: f32,
+    /// The ball the frame drew past its seam, seen from far out.
+    globe: Option<Globe>,
 }
 
 impl Lens {
@@ -400,8 +403,11 @@ impl Lens {
             )
             .reduce(f32::max)
             .map(|hi| hi - relief.pivot);
+        let globe =
+            globe::share(&mut cam, relief.pivot).map(|_| Globe::new(&cam, &at, relief.pivot));
         Lens {
             farther: cam.dist / stood,
+            globe,
             cam,
             at,
             relief,
@@ -557,6 +563,12 @@ impl Lens {
     /// metres above the ground at `ll` (above the sea with `sea`),
     /// buildings left out.
     pub fn hidden(&self, ll: LonLat, alt: f32, sea: bool) -> bool {
+        if let Some(g) = &self.globe {
+            let near = self.marks().near(ll, alt, sea);
+            if near.is_none_or(|p| self.cam.depth(p[1], p[2]) >= g.seam) {
+                return g.place(ll, alt).is_none();
+            }
+        }
         let Some([east, north]) = self.at.place(ll) else {
             return false;
         };
@@ -633,14 +645,21 @@ impl Lens {
             at: self.at,
             truecolor: false,
             shades: &[],
+            globe: self.globe.as_ref(),
         }
     }
 
     /// The ground seen at a screen point in dots: where the ray through
     /// it first meets the terrain the marks stand on, ignoring
     /// buildings, or past them the far terrain as drawn. `None` for the
-    /// sky; on flat ground, also past where the near ground ends.
+    /// sky; on flat ground, also past where the near ground ends. Seen
+    /// from far out, past it the ball.
     pub fn ground(&self, x: f32, y: f32) -> Option<LonLat> {
+        self.near_ground(x, y)
+            .or_else(|| self.globe.as_ref()?.hit(&self.cam, x, y))
+    }
+
+    fn near_ground(&self, x: f32, y: f32) -> Option<LonLat> {
         let cam = &self.cam;
         let (u, v) = cam.unroll(x, y);
         let (kx, ky) = (u / cam.f, v / cam.fy);

@@ -52,6 +52,9 @@ pub(super) struct Layers {
     /// For flat ground curving away, the dot row it ends at in each
     /// column of cells, in place of `sky`, which is then the highest.
     pub(super) rim: Vec<f32>,
+    /// Seen from far out, the dot rows the earth's disk spans in each
+    /// column of dots, from and to; the sky is all around it.
+    pub(super) disk: Vec<(f32, f32)>,
     /// Whether the ground is terrain, else flat.
     pub(super) terrain: bool,
     /// The haze's color, whose dots above the horizon are sky.
@@ -158,6 +161,7 @@ impl Layers {
         self.sky = 0;
         self.roll = None;
         self.rim.clear();
+        self.disk.clear();
         self.ground.clear();
         self.ground.resize(n, 0.0);
         self.shade.clear();
@@ -204,6 +208,7 @@ impl Layers {
             sky: self.sky,
             roll: self.roll,
             rim: &self.rim,
+            disk: &self.disk,
             row0: self.strip.start,
             haze: self.haze,
         }
@@ -243,6 +248,7 @@ pub(super) struct Dots<'a> {
     roll: Option<(Rolled, f32)>,
     /// Where flat ground curving away ends in each column of cells.
     rim: &'a [f32],
+    disk: &'a [(f32, f32)],
     /// Canvas row of the first dot row.
     pub(super) row0: usize,
     haze: Option<Color>,
@@ -271,7 +277,13 @@ impl Dots<'_> {
             Some((t, end)) => t.row((i % self.w) as f32 + 0.5, (self.row0 + r) as f32 + 0.5) < end,
             None => match self.rim.get(i % self.w / 2) {
                 Some(&end) => ((self.row0 + r) as f32) < end,
-                None => self.row0 + r < self.sky,
+                None => match self.disk.get(i % self.w) {
+                    Some(&(top, bottom)) => {
+                        let row = (self.row0 + r) as f32 + 0.5;
+                        row < top || row >= bottom
+                    }
+                    None => self.row0 + r < self.sky,
+                },
             },
         };
         above && (!self.terrain || self.ground[i] == 0.0)

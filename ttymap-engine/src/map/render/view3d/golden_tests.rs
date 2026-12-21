@@ -1693,6 +1693,33 @@ fn eye_at(
     )
 }
 
+/// A camera circling `at` from `pitch`, zoomed out to `zoom`, over the
+/// world of [`world`].
+fn orbit_at(at: LonLat, zoom: f64, pitch: f64) -> MapFrame {
+    let view = View3d {
+        pitch,
+        ..View3d::default()
+    };
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let at = Fixture {
+        name: TOKYO.name,
+        path: TOKYO.path,
+        key: TOKYO.key.clone(),
+        center: at,
+    };
+    frame_view(
+        &mut View3dRenderer::new(),
+        &at,
+        zoom,
+        view,
+        styler,
+        None,
+        &Overlays::default(),
+        &Objects::default(),
+        Some(&world),
+    )
+}
+
 fn eye_lens(f: &MapFrame) -> super::Lens {
     super::Lens::new(
         f.center,
@@ -2254,6 +2281,7 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
                 at,
                 truecolor: false,
                 shades: &[],
+                globe: None,
             };
             let lens = eye_lens(&f);
             let (mut worst, mut apart) = (0.0_f32, 0);
@@ -2448,5 +2476,253 @@ fn a_banked_camera_tilts_the_horizon() {
             banked_left > left + 60 && banked_right + 20 < right,
             "{banked_left} {banked_right} from {left} {right}"
         );
+    }
+}
+
+/// Land in boxes of west, south, east and north in degrees, the sea
+/// round them, and a border down the 120th meridian across the first:
+/// the same world at every zoom.
+const LANDS: [[f64; 4]; 4] = [
+    [100.0, 25.0, 145.0, 60.0],
+    [-130.0, 15.0, -70.0, 55.0],
+    [-60.0, 60.0, -20.0, 83.0],
+    [115.0, -38.0, 150.0, -15.0],
+];
+
+fn world(key: &TileKey) -> decode::DecodedTile {
+    use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+    use crate::map::tile::{PropertyValue, Props};
+
+    const EXTENT: f64 = 4096.0;
+    let local = |lon: f64, lat: f64| {
+        let t = crate::geo::ll2tile(lon, lat, key.z);
+        (t.x - f64::from(key.x), t.y - f64::from(key.y))
+    };
+    let point = |(x, y): (f64, f64)| TilePoint {
+        x: (x.clamp(0.0, 1.0) * EXTENT) as i16,
+        y: (y.clamp(0.0, 1.0) * EXTENT) as i16,
+    };
+    let feature =
+        |layer: &str, kind: &str, props: &[(&str, PropertyValue)], rings: Vec<Vec<TilePoint>>| {
+            let mut p = Props::new();
+            p.insert(Arc::from("$type"), PropertyValue::String(kind.into()));
+            for (k, v) in props {
+                p.insert(Arc::from(*k), v.clone());
+            }
+            Feature {
+                layer_name: Arc::from(layer),
+                properties: Arc::new(p),
+                points: Arc::new(rings),
+                min_x: 0.0,
+                max_x: EXTENT,
+                min_y: 0.0,
+                max_y: EXTENT,
+            }
+        };
+    let corners = |(x0, y0): (f64, f64), (x1, y1): (f64, f64)| {
+        [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+            .map(point)
+            .to_vec()
+    };
+    let mut rings = vec![corners((0.0, 0.0), (1.0, 1.0))];
+    let mut sea = true;
+    for [w, s, e, n] in LANDS {
+        let ((x0, y1), (x1, y0)) = (local(w, s), local(e, n));
+        if x0 >= 1.0 || x1 <= 0.0 || y0 >= 1.0 || y1 <= 0.0 {
+            continue;
+        }
+        if x0 <= 0.0 && x1 >= 1.0 && y0 <= 0.0 && y1 >= 1.0 {
+            sea = false;
+        }
+        let mut hole = corners((x0, y0), (x1, y1));
+        hole.reverse();
+        rings.push(hole);
+    }
+    let mut tile = decode::DecodedTile::empty();
+    let mut layer = |name: &str, f: Feature| {
+        tile.layers.insert(
+            name.to_string(),
+            TileLayer {
+                extent: EXTENT as u32,
+                tree: rstar::RTree::bulk_load(vec![f]),
+            },
+        );
+    };
+    if sea {
+        let class = [("class", PropertyValue::String("ocean".into()))];
+        layer("water", feature("water", "Polygon", &class, rings));
+    }
+    let ((x, y1), (_, y0)) = (local(120.0, 25.0), local(120.0, 60.0));
+    if (0.0..1.0).contains(&x) && y0 < 1.0 && y1 > 0.0 {
+        let level = [("admin_level", PropertyValue::Number(2.0))];
+        let line = vec![point((x, y0)), point((x, y1))];
+        layer(
+            "boundary",
+            feature("boundary", "LineString", &level, vec![line]),
+        );
+    }
+    tile
+}
+
+const JAPAN: LonLat = LonLat {
+    lon: 138.0,
+    lat: 36.0,
+};
+
+/// An eye `high` metres over `at` looking at the world of [`world`],
+/// compared with its golden file.
+fn check_globe(name: &str, at: LonLat, view: (f64, f64, f64), overlays: &Overlays) -> MapFrame {
+    let f = eye_at(&TOKYO, at, view, None, Some(&world), overlays);
+    compare(&format!("globe-{name}"), &f.to_ansi());
+    f
+}
+
+#[test]
+fn the_earth_from_2000_km_straight_down() {
+    check_globe(
+        "2000km-down",
+        JAPAN,
+        (0.0, 90.0, 2_000_000.0),
+        &Overlays::default(),
+    );
+}
+
+#[test]
+fn the_earth_from_36000_km_with_marks_and_a_line() {
+    let mark = |lon: f64, lat: f64, text: &str| UserMark {
+        at: LonLat { lon, lat },
+        alt: 0.0,
+        sea: true,
+        text: text.to_string(),
+        color: Indexed(201),
+        skip: 0,
+    };
+    let overlays = Overlays {
+        lines: vec![UserPolyline {
+            coords: vec![
+                LonLat {
+                    lon: 90.0,
+                    lat: 0.0,
+                },
+                LonLat {
+                    lon: 180.0,
+                    lat: 0.0,
+                },
+                LonLat {
+                    lon: -90.0,
+                    lat: 0.0,
+                },
+            ],
+            color: Indexed(226),
+            alts: Vec::new(),
+        }],
+        marks: vec![mark(138.0, 36.0, "X"), mark(-60.0, -30.0, "Y")],
+        inset: None,
+    };
+    let f = check_globe("36000km", JAPAN, (0.0, 83.0, 36_000_000.0), &overlays);
+    let drawn = |ch: char| f.cells.iter().any(|c| c.ch == ch && c.fg == Indexed(201));
+    // Japan faces the eye, South America is round the back.
+    assert!(drawn('X') && !drawn('Y'));
+}
+
+#[test]
+fn the_north_pole_from_5000_km() {
+    let pole = LonLat {
+        lon: 0.0,
+        lat: 85.0,
+    };
+    check_globe("pole", pole, (0.0, 90.0, 5_000_000.0), &Overlays::default());
+}
+
+#[test]
+fn halfway_up_the_band_the_near_ground_meets_the_ball() {
+    let off_the_coast = LonLat {
+        lon: 146.0,
+        lat: 36.0,
+    };
+    check_globe(
+        "band",
+        off_the_coast,
+        (0.0, 45.0, 1_100_000.0),
+        &Overlays::default(),
+    );
+}
+
+#[test]
+fn the_lens_finds_the_ground_where_marks_land_seen_from_far_out() {
+    for (pitch, high) in [
+        (90.0, 2_000_000.0),
+        (45.0, 1_100_000.0),
+        (83.0, 36_000_000.0),
+    ] {
+        let at = LonLat {
+            lon: 149.0,
+            lat: 33.0,
+        };
+        let f = eye_at(
+            &TOKYO,
+            at,
+            (300.0, pitch, high),
+            None,
+            Some(&world),
+            &Overlays::default(),
+        );
+        let lens = eye_lens(&f);
+        let mut found = 0;
+        for y in (2..ROWS * 4).step_by(9) {
+            for x in (2..COLS * 2).step_by(13) {
+                let (x, y) = (x as f32, y as f32);
+                let Some(ll) = lens.ground(x, y) else {
+                    continue;
+                };
+                assert!(!lens.hidden(ll, 0.0, false), "{high} {x} {y}");
+                let back = lens.screen(ll, 0.0, false).expect("on screen");
+                assert!(
+                    (back.0 - x).hypot(back.1 - y) < 1.0,
+                    "{high} {x} {y} {back:?}"
+                );
+                found += 1;
+            }
+        }
+        assert!(found > 20, "{high} {found}");
+        let behind = LonLat {
+            lon: -31.0,
+            lat: -33.0,
+        };
+        assert!(lens.hidden(behind, 0.0, false) && lens.screen(behind, 0.0, false).is_none());
+    }
+}
+
+#[test]
+fn zoomed_far_out_the_orbit_camera_sees_the_ball() {
+    for (name, zoom) in [("orbit-band", 5.0), ("orbit-out", 0.64)] {
+        compare(
+            &format!("globe-{name}"),
+            &orbit_at(JAPAN, zoom, 35.0).to_ansi(),
+        );
+    }
+}
+
+#[test]
+fn the_lens_finds_the_ground_under_an_orbit_camera_zoomed_out() {
+    for (zoom, pitch) in [(5.5, 35.0), (4.0, 12.0), (2.5, 35.0), (0.64, 60.0)] {
+        let f = orbit_at(JAPAN, zoom, pitch);
+        let lens = eye_lens(&f);
+        let mut found = 0;
+        for y in (2..ROWS * 4).step_by(9) {
+            for x in (2..COLS * 2).step_by(13) {
+                let (x, y) = (x as f32, y as f32);
+                let Some(ll) = lens.ground(x, y) else {
+                    continue;
+                };
+                let back = lens.screen(ll, 0.0, false).expect("on screen");
+                assert!(
+                    (back.0 - x).hypot(back.1 - y) < 1.0,
+                    "{zoom} {pitch} {x} {y} {back:?}"
+                );
+                found += 1;
+            }
+        }
+        assert!(found > 20, "{zoom} {pitch} {found}");
     }
 }

@@ -6,6 +6,7 @@ use crate::theme::Color;
 use unicode_width::UnicodeWidthChar;
 
 use super::camera::{Anchor, Camera, Dot, clip, cross_near};
+use super::globe::Globe;
 use super::layers::Layers;
 use super::lens::Relief;
 use crate::geo::LonLat;
@@ -59,6 +60,8 @@ pub(super) struct Ground<'a> {
     /// The shades in 256 colors of the colors models' faces have, as
     /// [`shades`] makes them.
     pub(super) shades: &'a [(Color, [Color; SHADES])],
+    /// The ball, seen from far out: what lies past its seam stands on it.
+    pub(super) globe: Option<&'a Globe>,
 }
 
 impl Ground<'_> {
@@ -91,6 +94,10 @@ impl Ground<'_> {
 
     pub(super) fn line(&self, line: &UserPolyline, layers: &mut Layers) {
         let alt = |i: usize| line.alts.get(i).copied().unwrap_or(0.0);
+        if let Some(g) = self.globe {
+            self.ball_line(g, line, layers);
+            return;
+        }
         for (i, pair) in line.coords.windows(2).enumerate() {
             let (p, q) = (pair[0], pair[1]);
             // The short way round, in steps short enough that the line
@@ -117,6 +124,63 @@ impl Ground<'_> {
                 a = b;
             }
         }
+    }
+
+    /// A line seen from far out, in steps from point to point as they
+    /// land, on the ball or nearer.
+    fn ball_line(&self, g: &Globe, line: &UserPolyline, layers: &mut Layers) {
+        let alt = |i: usize| line.alts.get(i).copied().unwrap_or(0.0);
+        for (i, pair) in line.coords.windows(2).enumerate() {
+            let (p, q) = (pair[0], pair[1]);
+            let dlon = (q.lon - p.lon + 540.0).rem_euclid(360.0) - 180.0;
+            let n = ((dlon.abs().max((q.lat - p.lat).abs()) / STEP_DEG).ceil() as usize)
+                .clamp(1, MAX_STEPS);
+            let mut last = None;
+            for k in 0..=n {
+                let t = k as f64 / n as f64;
+                let ll = LonLat {
+                    lon: p.lon + dlon * t,
+                    lat: p.lat + (q.lat - p.lat) * t,
+                };
+                let up = alt(i) + (alt(i + 1) - alt(i)) * t as f32;
+                let here = self.spot(g, ll, up, false).map(|(x, y, _)| (x, y));
+                if let (Some(from), Some(to)) = (last, here) {
+                    layers.mark_line(from, to, line.color);
+                }
+                last = here;
+            }
+        }
+    }
+
+    /// Seen from far out, the screen dot and inverse depth of a point
+    /// `alt` metres above the ground (the sea with `sea`): as the nearer
+    /// ground has it short of the ball's seam, else on the ball; `None`
+    /// where hidden or behind the camera.
+    fn spot(&self, g: &Globe, ll: LonLat, alt: f32, sea: bool) -> Option<Dot> {
+        let cam = self.cam;
+        if let Some(p) = self.near(ll, alt, sea)
+            && cam.depth(p[1], p[2]) < g.seam
+        {
+            let (x, y, d) = cam.project(p[0], p[1], p[2], f32::MAX)?;
+            return Some((x, y, 1.0 / d));
+        }
+        let p = g.place(ll, alt)?;
+        let (x, y, d) = cam.project(p[0], p[1], p[2], f32::MAX)?;
+        Some((x, y, 1.0 / d))
+    }
+
+    /// A point `alt` metres above the ground (the sea with `sea`) at `ll`
+    /// on the turned ground, as nearer ground has it.
+    pub(super) fn near(&self, ll: LonLat, alt: f32, sea: bool) -> Option<[f32; 3]> {
+        let [east, north] = self.at.place(ll)?;
+        let (east, north) = (east as f32, north as f32);
+        let up = if sea {
+            self.over_sea(east, north, alt)
+        } else {
+            alt + self.height(east, north)
+        };
+        let [x, y] = self.cam.turn(east, north);
+        Some([x, y, up])
     }
 
     /// Cut a segment to the part in front of the camera and on screen,
@@ -170,6 +234,13 @@ impl Ground<'_> {
     /// where it stands.
     pub(super) fn model(&self, m: &Model, layers: &mut Layers, faces: bool) {
         let p = &m.pose;
+        // From this far any model is smaller than a dot.
+        if let Some(g) = self.globe {
+            if !faces && let Some(a) = self.spot(g, p.at, p.alt, p.sea) {
+                layers.model_line(a, a, m.color, false);
+            }
+            return;
+        }
         let Some([east, north]) = self.at.place(p.at) else {
             return;
         };
@@ -321,6 +392,10 @@ impl Ground<'_> {
     /// behind the camera, past the far end or off screen. With `sea`,
     /// `alt` meters above the sea, with no far end.
     pub(super) fn at(&self, ll: LonLat, alt: f32, sea: bool) -> Option<(f32, f32)> {
+        if let Some(g) = self.globe {
+            let (x, y, _) = self.spot(g, ll, alt, sea)?;
+            return self.cam.on_screen(x, y).then_some((x, y));
+        }
         let [east, north] = self.at.place(ll)?;
         let (east, north) = (east as f32, north as f32);
         let (x, y) = if sea {
@@ -434,6 +509,7 @@ mod tests {
             at: Anchor::new(c.x, c.y, z),
             truecolor,
             shades,
+            globe: None,
         })
     }
 

@@ -14,6 +14,8 @@ pub(super) struct Colors {
     /// Behind cells mostly of building faces.
     pub(super) face: Color,
     pub(super) water: Color,
+    /// Countries' borders on the ball seen from far out.
+    pub(super) border: Color,
     /// Ground dots under parks.
     pub(super) green: Color,
     pub(super) wood: Color,
@@ -62,6 +64,7 @@ impl Colors {
             bg,
             face: p.building_face,
             water: p.water,
+            border: p.muted,
             green: p.landuse_park,
             wood: p.landuse_wood,
             ways: [

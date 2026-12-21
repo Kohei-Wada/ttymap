@@ -28,7 +28,7 @@ Keys and flags: [docs/usage.md](docs/usage.md); `snap` and every `ctl` command: 
 |---|---|
 | anything | [docs/architecture.md](docs/architecture.md): crates, processes, threads, message and render flow |
 | how state changes, what goes through `UserCommand` | [docs/design.md](docs/design.md) |
-| the 3D view or terrain | [docs/3d-renderer.md](docs/3d-renderer.md) (how it is drawn) and [docs/3d-view.md](docs/3d-view.md) (what users see) |
+| the 3D view or terrain | [docs/3d-renderer.md](docs/3d-renderer.md) and [docs/3d-globe.md](docs/3d-globe.md) (how it is drawn) and [docs/3d-view.md](docs/3d-view.md) (what users see) |
 | the Lua API | [docs/plugin-api.md](docs/plugin-api.md) and its parts `docs/plugin-*.md` (what a plugin can call) and [docs/lua-architecture.md](docs/lua-architecture.md) (how it works inside) |
 | options, keys, colors | [docs/configuration.md](docs/configuration.md) |
 | a plugin's behavior | [docs/plugins.md](docs/plugins.md), the flight [docs/flight.md](docs/flight.md) |

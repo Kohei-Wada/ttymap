@@ -2,6 +2,7 @@
 
 use super::HORIZON_M;
 use super::fog::{self, Bend};
+use super::globe;
 use super::scene::Bounds;
 use crate::geo::{self, LonLat};
 use crate::map::View3d;
@@ -61,6 +62,9 @@ const SIGHT_STEPS: usize = 48;
 /// Most the camera climbs to see the center over a ridge: until it
 /// stands this many times farther from the center.
 const SIGHT_FARTHEST: f32 = 2.0;
+/// Zooms over which a camera circling a point tips over to look straight
+/// down: past the band to the ball whatever its pitch.
+const TIP_ZOOM: (f64, f64) = (3.5, 1.5);
 
 /// The camera a 3D frame of the map `center` at `zoom` is drawn with
 /// from `view`, `width` by `height` dots `aspect` times taller than
@@ -83,8 +87,17 @@ pub(super) fn frame(
             crate::map::camera::zoom_for_distance(center.lat, d, width, pitch),
         )
     } else {
+        // Zoomed far out the camera tips over to look straight down, so
+        // the whole earth stays in sight, and stands as far off at any
+        // latitude, so the ball keeps its size as it is turned.
+        let t = ((TIP_ZOOM.0 - zoom) / (TIP_ZOOM.0 - TIP_ZOOM.1)).clamp(0.0, 1.0);
+        let t = t * t * (3.0 - 2.0 * t);
+        let view = View3d {
+            pitch: view.pitch + (90.0 - view.pitch) * t,
+            ..view
+        };
         let mut cam = Camera::new(
-            center.lat,
+            center.lat * (1.0 - t),
             zoom,
             view,
             width,
@@ -138,6 +151,9 @@ pub(super) struct Camera {
     /// The focal length in rows of dots: `f` over how many times taller
     /// than wide a dot is.
     pub(super) fy: f32,
+    /// How far through the band of heights where the ground gives way to
+    /// the ball the eye has climbed, 0 to 1 (`globe::share`).
+    pub(super) ball: f32,
     pub(super) sin_h: f32,
     pub(super) cos_h: f32,
     pub(super) sin_p: f32,
@@ -224,6 +240,7 @@ impl Camera {
             h: height as f32,
             f: f as f32,
             fy: f as f32,
+            ball: 0.0,
             sin_h: heading.sin() as f32,
             cos_h: heading.cos() as f32,
             sin_p: pitch.sin() as f32,
@@ -259,6 +276,7 @@ impl Camera {
             h: height as f32,
             f: f as f32,
             fy: f as f32,
+            ball: 0.0,
             sin_h: heading.sin() as f32,
             cos_h: heading.cos() as f32,
             sin_p: sin_p as f32,
@@ -493,15 +511,21 @@ impl Camera {
 
     /// The earth's radius in metres as drawn: as the eye sees it, but for
     /// a camera circling a point, never so small that the point lies
-    /// past half the way to the horizon.
+    /// past half the way to the horizon; through the band to the ball,
+    /// curving more and more as the ball does, as far as that allows.
     pub(super) fn earth(&self) -> f32 {
         let back = self.dist * self.cos_p;
         let r = fog::earth_r(self.sea + self.eye_z());
         if self.eye {
-            r
-        } else {
-            r.max(2.0 * back * back / self.eye_z().max(1.0))
+            return r;
         }
+        let least = 2.0 * back * back / self.eye_z().max(1.0);
+        let r = r.max(least);
+        let s = self.ball;
+        if s == 0.0 {
+            return r;
+        }
+        (1.0 / ((1.0 - s) / r + s / globe::R as f32)).max(least)
     }
 
     /// How many times farther than its haze the near range reaches.
@@ -529,7 +553,15 @@ impl Camera {
     /// for a camera circling a point, raised to keep that point where it
     /// is.
     pub(super) fn bend(&self) -> Bend {
-        let (back, r) = (self.dist * self.cos_p, self.earth());
+        let back = self.dist * self.cos_p;
+        // Through the band a camera circling a point comes to stand over
+        // the top of the ball, as it does past it.
+        let back = if self.eye {
+            back
+        } else {
+            back * (1.0 - self.ball)
+        };
+        let r = self.earth();
         Bend {
             back,
             r,
@@ -594,6 +626,21 @@ impl Camera {
         Some((sx, sy, depth))
     }
 
+    /// The way the eye looks through the screen dot `x`, `y`, unscaled:
+    /// right, ahead and up on the ground.
+    pub(super) fn ray(&self, x: f32, y: f32) -> [f32; 3] {
+        let (a, b) = (x - self.w / 2.0, (self.cy - y) * self.tall());
+        let (u, v) = (
+            a * self.cos_r + b * self.sin_r,
+            b * self.cos_r - a * self.sin_r,
+        );
+        [
+            u,
+            self.f * self.cos_p + v * self.sin_p,
+            v * self.cos_p - self.f * self.sin_p,
+        ]
+    }
+
     pub(super) fn on_screen(&self, x: f32, y: f32) -> bool {
         x >= 0.0 && y >= 0.0 && x < self.w && y < self.h
     }
@@ -601,8 +648,9 @@ impl Camera {
     /// Most metres the earth's curve drops the ground within `r` of the
     /// turned point `x`, `y`.
     fn sag(&self, [x, y]: [f32; 2], r: f32) -> f32 {
-        let d = x.hypot(y + self.dist * self.cos_p) + r;
-        d * d / (2.0 * self.bend().r)
+        let bend = self.bend();
+        let d = x.hypot(y + bend.back) + r;
+        d * d / (2.0 * bend.r)
     }
 
     /// Whether anything standing on a ground circle may be on screen.
