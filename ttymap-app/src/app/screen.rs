@@ -1,19 +1,53 @@
 //! The painted screen for the control socket: as text, or as a PNG
 //! drawn close to what a terminal shows.
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
-use unicode_width::UnicodeWidthStr;
+use swash::FontRef;
+use swash::scale::{Render, ScaleContext, Source, image::Image};
+use swash::zeno::Format;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use ttymap_engine::theme::palette::xterm_rgb;
 
-/// Pixels per cell: unifont's half-width glyphs are 8x16, and a
-/// Braille cell's 2x4 dots get 4x4 pixels each.
-pub(super) const CELL_W: usize = 8;
-pub(super) const CELL_H: usize = 16;
+/// Pixels per cell: JetBrains Mono's advance is 16 at this size, and a
+/// Braille cell's 2x4 dots get 8x8 pixels each.
+pub(super) const CELL_W: usize = 16;
+pub(super) const CELL_H: usize = 32;
 
 const DEFAULT_FG: [u8; 3] = [229, 229, 229];
 const DEFAULT_BG: [u8; 3] = [0, 0, 0];
+
+/// Text in JetBrains Mono (OFL-1.1, `assets/fonts/OFL.txt`); what it
+/// lacks, CJK among it, in unifont's bitmaps scaled to the cell.
+static FONT: LazyLock<Text> = LazyLock::new(|| {
+    let font = FontRef::from_index(
+        include_bytes!("../../assets/fonts/JetBrainsMonoNL-Regular.ttf"),
+        0,
+    )
+    .expect("the embedded font parses");
+    let metrics = font.metrics(&[]);
+    let advance = font
+        .glyph_metrics(&[])
+        .advance_width(font.charmap().map('0'));
+    let px = CELL_W as f32 * f32::from(metrics.units_per_em) / advance;
+    let line = metrics.scale(px);
+    let overflow = line.ascent + line.descent - CELL_H as f32;
+    Text {
+        font,
+        px,
+        baseline: (line.ascent - overflow / 2.0).round() as i32,
+    }
+});
+
+struct Text {
+    font: FontRef<'static>,
+    px: f32,
+    baseline: i32,
+}
 
 /// The screen's text, one line per row, trailing blanks trimmed.
 pub(super) fn text(buffer: &Buffer) -> String {
@@ -43,10 +77,14 @@ pub(crate) fn png(buffer: &Buffer) -> Result<Vec<u8>, png::EncodingError> {
     let (cols, rows) = (usize::from(area.width), usize::from(area.height));
     let (w, h) = (cols * CELL_W, rows * CELL_H);
     let mut pixels = vec![0u8; w * h * 3];
-    let mut fill = |x0: usize, y0: usize, dx: usize, dy: usize, rgb: [u8; 3]| {
+    // `rgb` over what is there at `alpha` of 255.
+    let mut paint = |x0: usize, y0: usize, dx: usize, dy: usize, rgb: [u8; 3], alpha: u8| {
+        let a = u16::from(alpha);
         for y in y0..(y0 + dy).min(h) {
             for x in x0..(x0 + dx).min(w) {
-                pixels[(y * w + x) * 3..][..3].copy_from_slice(&rgb);
+                for (c, f) in pixels[(y * w + x) * 3..][..3].iter_mut().zip(rgb) {
+                    *c = ((u16::from(f) * a + u16::from(*c) * (255 - a) + 127) / 255) as u8;
+                }
             }
         }
     };
@@ -64,29 +102,61 @@ pub(crate) fn png(buffer: &Buffer) -> Result<Vec<u8>, png::EncodingError> {
     };
     // Backgrounds first: a wide glyph covers the next cell too.
     for (x, y, _, _, bg) in cells() {
-        fill(x, y, CELL_W, CELL_H, bg);
+        paint(x, y, CELL_W, CELL_H, bg, 255);
     }
+    let mut glyphs: HashMap<char, Option<Image>> = HashMap::new();
+    let mut scale = ScaleContext::new();
     for (x, y, sym, fg, _) in cells() {
         let Some(ch) = sym.chars().next() else {
             continue;
         };
         if let Some(bits) = braille(ch) {
+            let (step, dot) = (CELL_W / 2, CELL_W * 3 / 8);
             for (i, (dx, dy)) in BRAILLE_DOTS.iter().enumerate() {
                 if bits & (1 << i) != 0 {
-                    fill(x + dx * 4, y + dy * 4, 3, 3, fg);
+                    paint(x + dx * step, y + dy * step, dot, dot, fg, 255);
                 }
             }
         } else if let Some(rects) = block(ch) {
             // Drawn as shapes, as a terminal that draws block elements
             // itself does.
             for (x0, y0, x1, y1) in rects {
-                fill(x + x0, y + y0, x1 - x0, y1 - y0, fg);
+                paint(x + x0, y + y0, x1 - x0, y1 - y0, fg, 255);
             }
-        } else if let Some(glyph) = unifont::get_glyph(ch).filter(|_| !ch.is_whitespace()) {
-            for gy in 0..CELL_H {
+        } else if ch.is_whitespace() || ch.is_control() {
+        } else if let Some(glyph) = glyphs
+            .entry(ch)
+            .or_insert_with(|| {
+                let text = &*FONT;
+                let id = text.font.charmap().map(ch);
+                if ch.width() != Some(1) || id == 0 {
+                    return None;
+                }
+                let mut scaler = scale.builder(text.font).size(text.px).build();
+                Render::new(&[Source::Outline])
+                    .format(Format::Alpha)
+                    .render(&mut scaler, id)
+            })
+            .as_ref()
+        {
+            let p = glyph.placement;
+            let x0 = x as i32 + p.left;
+            let y0 = y as i32 + FONT.baseline - p.top;
+            for (i, &a) in glyph.data.iter().enumerate() {
+                let px = x0 + (i % p.width as usize) as i32;
+                let py = y0 + (i / p.width as usize) as i32;
+                let inside = (x as i32..(x + CELL_W) as i32).contains(&px)
+                    && (y as i32..(y + CELL_H) as i32).contains(&py);
+                if a > 0 && inside {
+                    paint(px as usize, py as usize, 1, 1, fg, a);
+                }
+            }
+        } else if let Some(glyph) = unifont::get_glyph(ch) {
+            let k = CELL_H / 16;
+            for gy in 0..16 {
                 for gx in 0..glyph.get_width() {
                     if glyph.get_pixel(gx, gy) {
-                        fill(x + gx, y + gy, 1, 1, fg);
+                        paint(x + gx * k, y + gy * k, k, k, fg, 255);
                     }
                 }
             }
@@ -214,11 +284,15 @@ mod tests {
         buffer[(0, 0)].set_char('▃').set_fg(Color::Indexed(196));
         buffer[(1, 0)].set_char('▙').set_fg(Color::Indexed(196));
         let (_, pixels) = decode(&png(&buffer).unwrap());
-        let red = |x: usize, y: usize| pixels[(y * 16 + x) * 3..][..3] == [255, 0, 0];
-        // Three eighths of 16 rows: the bottom 6.
-        assert!((0..8).all(|x| (10..16).all(|y| red(x, y)) && (0..10).all(|y| !red(x, y))));
+        let red = |x: usize, y: usize| pixels[(y * 2 * CELL_W + x) * 3..][..3] == [255, 0, 0];
+        // Three eighths of the rows: the bottom 12 of 32.
+        let top = CELL_H - CELL_H * 3 / 8;
+        assert!(
+            (0..CELL_W).all(|x| (top..CELL_H).all(|y| red(x, y)) && (0..top).all(|y| !red(x, y)))
+        );
         // All but the top right quadrant.
-        assert!(red(9, 2) && !red(13, 2) && red(13, 12) && red(9, 12));
+        let (l, r, t, b) = (CELL_W + 2, 2 * CELL_W - 2, 2, CELL_H - 2);
+        assert!(red(l, t) && !red(r, t) && red(r, b) && red(l, b));
     }
 
     #[test]
@@ -229,8 +303,30 @@ mod tests {
             .set_char('\u{1FB1F}')
             .set_fg(Color::Indexed(196));
         let (_, pixels) = decode(&png(&buffer).unwrap());
-        let red = |x: usize, y: usize| pixels[(y * 8 + x) * 3..][..3] == [255, 0, 0];
-        assert!(red(1, 1) && red(6, 14) && !red(6, 1) && !red(1, 14) && !red(1, 7));
+        let red = |x: usize, y: usize| pixels[(y * CELL_W + x) * 3..][..3] == [255, 0, 0];
+        let (l, r, t, m, b) = (2, CELL_W - 2, 2, CELL_H / 2, CELL_H - 2);
+        assert!(red(l, t) && red(r, b) && !red(r, t) && !red(l, b) && !red(l, m));
+    }
+
+    #[test]
+    fn braille_dots_scale_with_the_cell() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 1, 1));
+        // Dots 1 and 8: top left and bottom right.
+        buffer[(0, 0)]
+            .set_char('\u{2881}')
+            .set_fg(Color::Indexed(196));
+        let (_, pixels) = decode(&png(&buffer).unwrap());
+        let red: Vec<_> = (0..CELL_W * CELL_H)
+            .filter(|i| pixels[i * 3..][..3] == [255, 0, 0])
+            .map(|i| (i % CELL_W, i / CELL_W))
+            .collect();
+        let dot = CELL_W * 3 / 8;
+        assert_eq!(red.len(), 2 * dot * dot);
+        assert_eq!(red.first(), Some(&(0, 0)));
+        assert_eq!(
+            red.last(),
+            Some(&(CELL_W / 2 + dot - 1, CELL_H * 3 / 4 + dot - 1))
+        );
     }
 
     #[test]
@@ -242,21 +338,41 @@ mod tests {
         buffer[(1, 0)].set_char('A').set_fg(Color::Indexed(46));
         buffer[(2, 1)].set_char(' ').set_bg(Color::Indexed(21));
         let (info, pixels) = decode(&png(&buffer).unwrap());
-        assert_eq!((info.width, info.height), (3 * 8, 2 * 16));
+        assert_eq!(
+            (info.width as usize, info.height as usize),
+            (3 * CELL_W, 2 * CELL_H)
+        );
         assert_eq!(info.color_type, png::ColorType::Rgb);
-        let at =
-            |x: usize, y: usize| -> [u8; 3] { pixels[(y * 24 + x) * 3..][..3].try_into().unwrap() };
-        // Dot 1 is the top-left 3x3 of the cell; dot 4 (top right) is off.
+        let at = |x: usize, y: usize| -> [u8; 3] {
+            pixels[(y * 3 * CELL_W + x) * 3..][..3].try_into().unwrap()
+        };
+        // Dot 1 is the top-left corner of the cell; dot 4 (top right) is off.
         assert_eq!(at(1, 1), [255, 0, 0]);
-        assert_eq!(at(5, 1), DEFAULT_BG);
-        // Some of 'A' is drawn in its color, on the default background.
-        let a: Vec<_> = (0..16)
-            .flat_map(|y| (8..16).map(move |x| (x, y)))
+        assert_eq!(at(CELL_W / 2 + 1, 1), DEFAULT_BG);
+        // 'A' is drawn in its color, antialiased, on the default background.
+        let a: Vec<_> = (0..CELL_H)
+            .flat_map(|y| (CELL_W..2 * CELL_W).map(move |x| (x, y)))
             .map(|(x, y)| at(x, y))
             .collect();
         assert!(a.contains(&[0, 255, 0]));
         assert!(a.contains(&DEFAULT_BG));
-        assert_eq!(at(20, 20), [0, 0, 255]);
+        assert!(a.iter().any(|p| p[1] > 0 && p[1] < 255));
+        assert_eq!(at(2 * CELL_W + 4, CELL_H + 4), [0, 0, 255]);
+    }
+
+    #[test]
+    fn glyphs_the_font_lacks_fall_back_to_unifont() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 1));
+        buffer.set_string(0, 0, "駅☾", ratatui::style::Style::default());
+        let (_, pixels) = decode(&png(&buffer).unwrap());
+        let lit = |c: std::ops::Range<usize>| {
+            (0..CELL_H).any(|y| {
+                c.clone()
+                    .any(|x| pixels[(y * 4 * CELL_W + x) * 3..][..3] != DEFAULT_BG)
+            })
+        };
+        assert!(lit(0..CELL_W) && lit(CELL_W..2 * CELL_W));
+        assert!(lit(2 * CELL_W..3 * CELL_W));
     }
 
     #[test]
