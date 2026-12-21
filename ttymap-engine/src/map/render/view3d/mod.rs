@@ -534,7 +534,8 @@ impl View3dRenderer {
     ) -> MapFrame {
         let (vp, view) = (f.vp, f.view);
         let (width, height) = (f.renderer.width(), f.renderer.height());
-        let (probe, at, _) = camera::frame(vp.center, vp.zoom, view, width, height, 0.0);
+        let screen = (width, height, vp.aspect);
+        let (probe, at, _) = camera::frame(vp.center, vp.zoom, view, screen, 0.0);
         let ground = terrain.as_mut().map(|source| {
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, at.z);
             let grid = geo::tile_grid_size(at.z);
@@ -547,9 +548,10 @@ impl View3dRenderer {
             self.pivot
         });
         let rise = view.alt.map_or(0.0, |a| rise(a, ground));
-        let (mut cam, at, zoom) = camera::frame(vp.center, vp.zoom, view, width, height, rise);
+        let (mut cam, at, zoom) = camera::frame(vp.center, vp.zoom, view, screen, rise);
         let (bands, mut relief) = self.gather(f, at, &mut cam, &mut tile, &mut terrain);
         relief.rise = rise;
+        relief.aspect = vp.aspect;
         self.finish(f, cam, at, zoom, bands, relief)
     }
 
@@ -693,6 +695,7 @@ impl View3dRenderer {
             zoom: vp.zoom,
             heading: view.heading,
             view3d: Some(view),
+            aspect: vp.aspect,
             relief: Some(Arc::new(relief)),
             credits: None,
             labels: placed,
@@ -1168,7 +1171,7 @@ fn flat_end(cam: &Camera) -> f32 {
     if cam.eye {
         cam.ground_end()
     } else {
-        cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4)
+        cam.cy - cam.fy * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4)
     }
 }
 
@@ -1289,6 +1292,7 @@ mod tests {
 
     pub(super) fn camera(width: usize, height: usize) -> Camera {
         let vp = Viewport {
+            aspect: 1.0,
             center: LonLat {
                 lon: 139.69,
                 lat: 35.69,

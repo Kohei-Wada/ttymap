@@ -14,6 +14,23 @@ const END_SYNC: &[u8] = b"\x1b[?2026l";
 
 pub type AppTerminal = Terminal<SgrDiffBackend<FrameWriter<Stdout>>>;
 
+/// How many times taller than wide a braille dot is on this terminal,
+/// from its cell size in pixels; 1 (a cell twice as tall as wide) when
+/// the terminal does not say.
+pub fn dot_aspect() -> f64 {
+    crossterm::terminal::window_size()
+        .map_or(1.0, |s| dot_aspect_of(s.columns, s.rows, s.width, s.height))
+}
+
+fn dot_aspect_of(cols: u16, rows: u16, width: u16, height: u16) -> f64 {
+    if [cols, rows, width, height].contains(&0) {
+        return 1.0;
+    }
+    let cell_w = f64::from(width) / f64::from(cols);
+    let cell_h = f64::from(height) / f64::from(rows);
+    cell_h / cell_w / 2.0
+}
+
 /// Holds everything written until `flush`, then hands it to a thread
 /// that writes it to `inner` as one `write_all` wrapped in a
 /// synchronized update, so a paint reaches the terminal in a single
@@ -149,6 +166,13 @@ fn reset_input(out: &mut impl Write) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dot_is_as_tall_as_its_cell_is_past_one_to_two() {
+        assert_eq!(dot_aspect_of(100, 50, 1000, 1000), 1.0);
+        assert!((dot_aspect_of(100, 50, 1000, 1100) - 1.1).abs() < 1e-12);
+        assert_eq!(dot_aspect_of(100, 50, 0, 0), 1.0, "no pixels reported");
+    }
     use ratatui::widgets::Paragraph;
     use std::sync::{Arc, Mutex};
 

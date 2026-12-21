@@ -209,6 +209,7 @@ pub fn install(
     let connections = std::rc::Rc::new(connection::Connections::default());
     let view = Arc::new(Mutex::new(ViewMirror {
         viewport: Viewport {
+            aspect: 1.0,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 0.0,
             width: 0,

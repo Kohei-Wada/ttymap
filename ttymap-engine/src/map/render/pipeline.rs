@@ -152,10 +152,11 @@ impl RenderPipeline {
     ) -> Option<MapFrame> {
         let started = std::time::Instant::now();
         let mut frame = self.draw(vp, overlays, time)?;
+        frame.aspect = vp.aspect;
         frame.places = self.places_around(vp);
         frame.inset = overlays
             .inset
-            .and_then(|inset| self.draw_inset(&inset))
+            .and_then(|inset| self.draw_inset(&inset, vp.aspect))
             .map(Box::new);
         frame.render_ms = started.elapsed().as_secs_f32() * 1000.0;
         Some(frame)
@@ -276,7 +277,11 @@ impl RenderPipeline {
 
     /// A small flat map of [`INSET_LAYERS`], without names, its water
     /// as shade. Asks for its tiles, and draws without those not in yet.
-    fn draw_inset(&mut self, inset: &crate::map::render::overlay::Inset) -> Option<MapFrame> {
+    fn draw_inset(
+        &mut self,
+        inset: &crate::map::render::overlay::Inset,
+        aspect: f64,
+    ) -> Option<MapFrame> {
         let (w, h) = (usize::from(inset.cols) * 2, usize::from(inset.rows) * 4);
         if w == 0 || h == 0 {
             return None;
@@ -298,7 +303,7 @@ impl RenderPipeline {
         }
         renderer.set_styler(self.renderer.styler_arc());
         renderer.hurry = self.renderer.hurry;
-        let turn = ScreenTurn::new(inset.heading, w as f64, h as f64);
+        let turn = ScreenTurn::new(inset.heading, aspect, w as f64, h as f64);
         let visible = visible_tiles(
             inset.center.lon,
             inset.center.lat,
@@ -321,6 +326,7 @@ impl RenderPipeline {
                 f.center = inset.center;
                 f.zoom = inset.zoom;
                 f.heading = inset.heading;
+                f.aspect = aspect;
                 f
             });
         self.inset = Some(renderer);
@@ -570,6 +576,7 @@ impl RenderPipeline {
     fn turn_for(&self, vp: &Viewport) -> Option<ScreenTurn> {
         ScreenTurn::new(
             vp.heading,
+            vp.aspect,
             self.renderer.width() as f64,
             self.renderer.height() as f64,
         )
@@ -760,6 +767,7 @@ mod tests {
 
     fn shinjuku(view3d: Option<View3d>) -> Viewport {
         Viewport {
+            aspect: 1.0,
             center: LonLat {
                 lon: 139.6917,
                 lat: 35.6896,
@@ -1375,6 +1383,7 @@ mod tests {
             p.renderer.set_only_layers(INSET_LAYERS, without);
             p.renderer.set_shade_fills(true);
             let vp = Viewport {
+                aspect: 1.0,
                 center: inset.center,
                 zoom: inset.zoom,
                 width: 80,

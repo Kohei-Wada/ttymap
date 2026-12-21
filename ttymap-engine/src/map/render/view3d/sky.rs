@@ -215,7 +215,7 @@ pub(super) fn horizon(cam: &Camera, dip: f64, u: f64) -> f32 {
             hi = mid;
         }
     }
-    cam.cy + cam.f * lo.tan() as f32
+    cam.cy + cam.fy * lo.tan() as f32
 }
 
 /// The sky of one frame: a color for each row of cells, and how it meets
@@ -248,7 +248,7 @@ impl Paint {
         // Degrees over the horizon a dot row `y` looks, the horizon
         // `dip` under the eye.
         let pitch = f64::from(cam.sin_p.atan2(cam.cos_p));
-        let over = |y: f32| dip - (pitch + f64::from((y - cam.cy) / cam.f).atan()).to_degrees();
+        let over = |y: f32| dip - (pitch + f64::from((y - cam.cy) / cam.fy).atan()).to_degrees();
         let (y0, y1) = cam.rows();
         let top = over(y0);
         if top <= 0.0 {
@@ -447,6 +447,7 @@ mod tests {
         use crate::map::{View3d, Viewport};
         use crate::theme::BRIGHT;
         let vp = Viewport {
+            aspect: 1.0,
             center: LonLat {
                 lon: 139.7,
                 lat: 35.7,
@@ -498,6 +499,7 @@ mod tests {
         use crate::geo::LonLat;
         use crate::map::{View3d, Viewport};
         let vp = Viewport {
+            aspect: 1.0,
             center: LonLat {
                 lon: 139.7,
                 lat: 35.7,

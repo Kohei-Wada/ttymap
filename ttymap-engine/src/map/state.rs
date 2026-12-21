@@ -21,6 +21,14 @@ pub struct Viewport {
     /// 3D the heading of `view3d` is drawn.
     pub heading: f64,
     pub view3d: Option<View3d>,
+    /// How many times taller than wide a dot is on screen: 1 when a
+    /// cell is twice as tall as wide.
+    #[serde(default = "square")]
+    pub aspect: f64,
+}
+
+fn square() -> f64 {
+    1.0
 }
 
 const HEADING_STEP: f64 = 5.0;
@@ -169,6 +177,7 @@ pub struct MapState {
     min_zoom: f64,
     width: usize,
     height: usize,
+    aspect: f64,
     // Remembered for `ResetPosition`.
     initial_lon: f64,
     initial_lat: f64,
@@ -199,6 +208,7 @@ impl MapState {
             min_zoom,
             width,
             height,
+            aspect: 1.0,
             initial_lon: opts.initial_lon,
             initial_lat: opts.initial_lat,
             initial_zoom: opts.initial_zoom,
@@ -566,6 +576,16 @@ impl MapState {
         self.zoom = self.zoom.clamp(self.min_zoom, self.max_zoom);
     }
 
+    /// Draw for dots `aspect` times taller than wide; anything else than
+    /// a positive finite ratio draws them square.
+    pub fn set_aspect(&mut self, aspect: f64) {
+        self.aspect = if aspect.is_finite() && aspect > 0.0 {
+            aspect
+        } else {
+            1.0
+        };
+    }
+
     pub fn viewport(&self) -> Viewport {
         Viewport {
             center: self.center,
@@ -574,6 +594,7 @@ impl MapState {
             height: self.height,
             heading: self.orbit.heading(),
             view3d: self.orbit.view(),
+            aspect: self.aspect,
         }
     }
 
@@ -594,8 +615,8 @@ impl MapState {
     /// Pan the map by terminal cell offsets (for mouse drag).
     /// dx/dy are in terminal cells (not pixels).
     pub fn pan_by_cells(&mut self, dx: i16, dy: i16) {
-        // Each cell = 2 braille pixels wide, 4 braille pixels tall.
-        // Convert cell offset to pixel offset, then to degrees.
+        // Each cell = 2 braille pixels wide, 4 braille pixels tall,
+        // each pixel `aspect` times taller than wide.
         let tile_size = geo::tile_size_at_zoom(self.zoom);
         let z = geo::base_zoom(self.zoom);
         let n = (1u64 << z) as f64;
@@ -604,7 +625,7 @@ impl MapState {
         let lon_per_px = 360.0 / (n * tile_size);
         let lat_per_px = 360.0 / (n * tile_size) * self.center.lat.to_radians().cos();
 
-        let (east, north) = self.to_world(-f64::from(dx) * 2.0, f64::from(dy) * 4.0);
+        let (east, north) = self.to_world(-f64::from(dx) * 2.0, f64::from(dy) * 4.0 * self.aspect);
         // The tilted camera stands back, so the ground draws smaller under the pointer.
         let k = self
             .orbit

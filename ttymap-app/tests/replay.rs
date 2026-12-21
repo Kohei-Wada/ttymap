@@ -55,6 +55,7 @@ fn record_with(path: &Path, over: impl Fn(&Recorder, usize)) {
             time: 1_800_000_000.0,
             mode: DrawMode::Hurry,
             viewport: Viewport {
+                aspect: 1.0,
                 center: LonLat {
                     lon: 139.69116,
                     lat: 35.68407,

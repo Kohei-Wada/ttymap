@@ -480,6 +480,7 @@ mod tests {
         f: impl FnOnce(&Ground) -> T,
     ) -> T {
         let vp = Viewport {
+            aspect: 1.0,
             center: CENTER,
             zoom: 15.5,
             width: W,

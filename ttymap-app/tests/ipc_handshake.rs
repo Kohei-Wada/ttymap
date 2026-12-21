@@ -84,6 +84,7 @@ fn engine_worker_init_ready_shutdown_round_trip() {
             time: 0.0,
             mode: DrawMode::Hurry,
             viewport: Viewport {
+                aspect: 1.0,
                 center: LonLat {
                     lon: 13.404954,
                     lat: 52.520008,
@@ -172,6 +173,7 @@ fn engine_worker_draws_in_the_users_colors() {
             write_message(&mut stdin, &EngineCommand::SetTheme(theme)).expect("write SetTheme");
         }
         let viewport = Viewport {
+            aspect: 1.0,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 4.0,
             width: 156,
@@ -283,6 +285,7 @@ fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
         time: 0.0,
         mode: DrawMode::Hurry,
         viewport: Viewport {
+            aspect: 1.0,
             center: LonLat { lon: 0.0, lat: 0.0 },
             zoom: 4.0,
             width,

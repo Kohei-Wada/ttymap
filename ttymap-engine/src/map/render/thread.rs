@@ -360,6 +360,7 @@ mod tests {
             time: 0.0,
             mode,
             viewport: Viewport {
+                aspect: 1.0,
                 center: crate::geo::LonLat { lon: 0.0, lat: 0.0 },
                 zoom: 3.0,
                 width: 20,
