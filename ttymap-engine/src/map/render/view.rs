@@ -187,9 +187,17 @@ mod tests {
     /// visible tile reaches the screen (to within a sample step).
     #[test]
     fn turned_tiles_cover_the_screen_and_nothing_else() {
-        for heading in [30.0, 45.0, 90.0, 200.0] {
+        let turns = [
+            (30.0, 1.0),
+            (45.0, 1.0),
+            (90.0, 1.0),
+            (200.0, 1.0),
+            (0.0, 1.25),
+            (30.0, 0.8),
+        ];
+        for (heading, aspect) in turns {
             for (zoom, w, h) in [(12.3, 400, 240), (3.0, 400, 240), (15.0, 2000, 300)] {
-                let turn = ScreenTurn::new(heading, w as f64, h as f64).unwrap();
+                let turn = ScreenTurn::new(heading, aspect, w as f64, h as f64).unwrap();
                 let tiles = visible_tiles(139.76, 35.68, zoom, w, h, Some(&turn));
                 let on = |t: &VisibleTile, (x, y): (f64, f64)| {
                     t.pos_x <= x && x <= t.pos_x + t.size && t.pos_y <= y && y <= t.pos_y + t.size

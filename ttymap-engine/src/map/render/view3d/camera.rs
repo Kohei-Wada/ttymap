@@ -63,18 +63,18 @@ const SIGHT_STEPS: usize = 48;
 const SIGHT_FARTHEST: f32 = 2.0;
 
 /// The camera a 3D frame of the map `center` at `zoom` is drawn with
-/// from `view`, `width` by `height` dots, the point it circles, or the
-/// eye, standing `rise` metres over the ground at the center; with the
-/// anchor of its tiles and the zoom its ground is drawn at.
+/// from `view`, `width` by `height` dots `aspect` times taller than
+/// wide, the point it circles, or the eye, standing `rise` metres over
+/// the ground at the center; with the anchor of its tiles and the zoom
+/// its ground is drawn at.
 pub(super) fn frame(
     center: LonLat,
     zoom: f64,
     view: View3d,
-    width: usize,
-    height: usize,
+    (width, height, aspect): (usize, usize, f64),
     rise: f32,
 ) -> (Camera, Anchor, f64) {
-    let (cam, zoom) = if view.alt.is_some_and(|a| a.eye) {
+    let (mut cam, zoom) = if view.alt.is_some_and(|a| a.eye) {
         let cam = Camera::eye(view, width, height, rise);
         let pitch = view.pitch.max(MIN_PITCH);
         let d = f64::from(cam.dist);
@@ -95,6 +95,7 @@ pub(super) fn frame(
         let zoom = cam.ground_zoom(zoom);
         (cam, zoom)
     };
+    cam.squash(aspect);
     let z = tile_zoom(zoom, width);
     let c = geo::ll2tile(center.lon, center.lat, z);
     let mut at = Anchor::new(c.x, c.y, z);
@@ -134,6 +135,9 @@ pub(super) struct Camera {
     pub(super) w: f32,
     pub(super) h: f32,
     pub(super) f: f32,
+    /// The focal length in rows of dots: `f` over how many times taller
+    /// than wide a dot is.
+    pub(super) fy: f32,
     pub(super) sin_h: f32,
     pub(super) cos_h: f32,
     pub(super) sin_p: f32,
@@ -179,12 +183,14 @@ pub(super) struct Rolled {
     cos: f32,
     mx: f32,
     my: f32,
+    /// How many times taller than wide a dot is.
+    tall: f32,
 }
 
 impl Rolled {
     /// The row, to a fraction of a dot, of the point `x`, `y` in dots.
     pub(super) fn row(&self, x: f32, y: f32) -> f32 {
-        self.my + (x - self.mx) * self.sin - (self.my - y) * self.cos
+        self.my + (x - self.mx) * self.sin / self.tall - (self.my - y) * self.cos
     }
 }
 
@@ -217,6 +223,7 @@ impl Camera {
             w: width as f32,
             h: height as f32,
             f: f as f32,
+            fy: f as f32,
             sin_h: heading.sin() as f32,
             cos_h: heading.cos() as f32,
             sin_p: pitch.sin() as f32,
@@ -251,6 +258,7 @@ impl Camera {
             w: width as f32,
             h: height as f32,
             f: f as f32,
+            fy: f as f32,
             sin_h: heading.sin() as f32,
             cos_h: heading.cos() as f32,
             sin_p: sin_p as f32,
@@ -294,7 +302,18 @@ impl Camera {
             cos: self.cos_r,
             mx: self.w / 2.0,
             my: self.cy,
+            tall: self.tall(),
         })
+    }
+
+    /// How many times taller than wide a dot is.
+    fn tall(&self) -> f32 {
+        self.f / self.fy
+    }
+
+    /// Draw for dots `aspect` times taller than wide.
+    pub(super) fn squash(&mut self, aspect: f64) {
+        self.fy = (f64::from(self.f) / aspect) as f32;
     }
 
     /// The rows the screen spans had the camera not banked, in dots.
@@ -302,7 +321,8 @@ impl Camera {
         if self.sin_r == 0.0 {
             return (0.0, self.h);
         }
-        let r = (self.w / 2.0).hypot(self.cy.max(self.h - self.cy));
+        let tall = self.tall();
+        let r = (self.w / 2.0).hypot(self.cy.max(self.h - self.cy) * tall) / tall;
         (self.cy - r, self.cy + r)
     }
 
@@ -313,12 +333,12 @@ impl Camera {
         if self.sin_r == 0.0 {
             return [
                 self.w / 2.0 / self.f,
-                self.cy / self.f,
-                (self.h - self.cy) / self.f,
+                self.cy / self.fy,
+                (self.h - self.cy) / self.fy,
             ];
         }
         let (y0, _) = self.rows();
-        [(self.cy - y0) / self.f; 3]
+        [(self.cy - y0) / self.fy; 3]
     }
 
     /// An inverse depth across the screen of a camera that is not banked,
@@ -327,10 +347,10 @@ impl Camera {
         if self.sin_r == 0.0 {
             return [a, b, c];
         }
-        let (mx, my) = (self.w / 2.0, self.cy);
+        let (mx, my, tall) = (self.w / 2.0, self.cy, self.tall());
         let (ra, rb) = (
-            a * self.cos_r + b * self.sin_r,
-            b * self.cos_r - a * self.sin_r,
+            a * self.cos_r + b / tall * self.sin_r,
+            b * self.cos_r - a * tall * self.sin_r,
         );
         [ra, rb, a * mx + b * my + c - ra * mx - rb * my]
     }
@@ -338,10 +358,10 @@ impl Camera {
     /// Where a screen point in dots lies right of and above the point
     /// the camera faces, had the camera not banked.
     pub(super) fn unroll(&self, x: f32, y: f32) -> (f32, f32) {
-        let (du, dv) = (x - self.w / 2.0, self.cy - y);
+        let (du, dv, tall) = (x - self.w / 2.0, self.cy - y, self.tall());
         (
-            du * self.cos_r + dv * self.sin_r,
-            dv * self.cos_r - du * self.sin_r,
+            du * self.cos_r + dv * tall * self.sin_r,
+            dv * self.cos_r - du / tall * self.sin_r,
         )
     }
 
@@ -529,8 +549,8 @@ impl Camera {
         (above > 0.0).then(|| {
             self.roll_plane([
                 0.0,
-                self.cos_p / (self.f * above),
-                (self.sin_p - self.cy * self.cos_p / self.f) / above,
+                self.cos_p / (self.fy * above),
+                (self.sin_p - self.cy * self.cos_p / self.fy) / above,
             ])
         })
     }
@@ -544,8 +564,10 @@ impl Camera {
     /// roll.
     fn offset(&self, x: f32, y: f32, z: f32, depth: f32) -> (f32, f32) {
         let z = z - self.zp;
-        let k = self.f / depth;
-        (x * k, (y * self.sin_p + z * self.cos_p) * k)
+        (
+            x * (self.f / depth),
+            (y * self.sin_p + z * self.cos_p) * (self.fy / depth),
+        )
     }
 
     pub(super) fn screen(&self, x: f32, y: f32, z: f32, depth: f32) -> (f32, f32) {
@@ -553,9 +575,11 @@ impl Camera {
         if self.sin_r == 0.0 {
             return (self.w / 2.0 + u, self.cy - v);
         }
+        let tall = self.tall();
+        let v = v * tall;
         (
             self.w / 2.0 + u * self.cos_r - v * self.sin_r,
-            self.cy - (u * self.sin_r + v * self.cos_r),
+            self.cy - (u * self.sin_r + v * self.cos_r) / tall,
         )
     }
 
@@ -598,7 +622,7 @@ impl Camera {
         }
         let low = (y - r) * self.sin_p + zlo;
         let high = (y + r) * self.sin_p + height + self.zhi;
-        high >= -d * (self.h - self.cy) / self.f && low <= d * self.cy / self.f
+        high >= -d * (self.h - self.cy) / self.fy && low <= d * self.cy / self.fy
     }
 }
 
@@ -872,8 +896,8 @@ fn quad_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32, lo: f32, hi: f32) 
         return !box_outside(cam, corners, lo, hi, far);
     }
     let side = cam.w / 2.0 / cam.f;
-    let up = cam.cy / cam.f;
-    let down = (cam.h - cam.cy) / cam.f;
+    let up = cam.cy / cam.fy;
+    let down = (cam.h - cam.cy) / cam.fy;
     let d = |c: &[f32; 2]| cam.depth(c[1], 0.0);
     let near = cam.dist * NEAR;
     let skyline = hi * (cam.cos_p + cam.sin_p * up);
@@ -1076,6 +1100,7 @@ mod tests {
 
     fn viewport(lat: f64, zoom: f64) -> Viewport {
         Viewport {
+            aspect: 1.0,
             center: LonLat { lon: 139.69, lat },
             zoom,
             width: W,
@@ -1225,6 +1250,7 @@ mod tests {
         let (w, h) = crate::map::render::canvas_size(200, 60);
         let zoom = 15.0;
         let vp = Viewport {
+            aspect: 1.0,
             center: LonLat {
                 lon: 139.8107,
                 lat: 35.70,
@@ -1925,8 +1951,36 @@ mod tests {
     }
 
     #[test]
+    fn a_circle_on_the_ground_draws_round_on_tall_dots() {
+        let view = View3d {
+            pitch: 90.0,
+            ..View3d::default()
+        };
+        for aspect in [1.0, 1.1, 1.25] {
+            let mut cam = Camera::new(35.0, 15.0, view, W, H, 14);
+            cam.squash(aspect);
+            let (cx, cy) = at(&cam, [0.0; 3]);
+            let (ex, _) = at(&cam, [100.0, 0.0, 0.0]);
+            let (_, ny) = at(&cam, [0.0, 100.0, 0.0]);
+            let (across, down) = (ex - cx, (cy - ny) * aspect as f32);
+            assert!(
+                (across / down - 1.0).abs() < 1e-4,
+                "{aspect}: {across} {down}"
+            );
+        }
+    }
+
+    #[test]
     fn a_banked_camera_turns_the_screen_about_the_point_it_faces() {
-        let (level, banked) = (lensed(40.0, FOV_DEG, 0.0), lensed(40.0, FOV_DEG, 30.0));
+        for aspect in [1.0, 1.15] {
+            banked_on(aspect);
+        }
+    }
+
+    fn banked_on(aspect: f64) {
+        let (mut level, mut banked) = (lensed(40.0, FOV_DEG, 0.0), lensed(40.0, FOV_DEG, 30.0));
+        level.squash(aspect);
+        banked.squash(aspect);
         assert!(level.rolled().is_none());
         let rolled = banked.rolled().expect("banked");
         assert_eq!(at(&banked, [0.0; 3]), at(&level, [0.0; 3]));
@@ -1958,7 +2012,8 @@ mod tests {
         // Whatever shows on the banked screen is within its spread.
         let [side, up, down] = banked.spread();
         assert!(side == up && up == down);
-        let far = [banked.w / 2.0, banked.cy.max(banked.h - banked.cy)];
+        let tall = aspect as f32;
+        let far = [banked.w / 2.0, banked.cy.max(banked.h - banked.cy) * tall];
         assert!(near(far[0].hypot(far[1]) / banked.f, side));
         assert_eq!(banked.roll_plane([0.0, 0.0, 2.0]), [0.0, 0.0, 2.0]);
     }

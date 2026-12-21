@@ -147,7 +147,7 @@ impl<'a> MapApi<'a> {
     ) -> Self {
         let proj = frame.view3d.is_none().then(|| {
             MapProjection::new(frame.center, frame.zoom, frame.cols, frame.rows)
-                .with_heading(frame.heading)
+                .with_view(frame.heading, frame.aspect)
         });
         let lens = frame
             .view3d

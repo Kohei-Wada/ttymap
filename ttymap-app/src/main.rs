@@ -263,7 +263,7 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         std::rc::Rc::new(ttymap_lua::LuaActivationIndex::new(lua.registry.clone()));
     ttymap_tui::palette::install(&keymap, &mut builtin_activations, palette_index);
 
-    let app = App::new(
+    let mut app = App::new(
         config,
         keymap,
         theme_id,
@@ -276,6 +276,10 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
     if cli.headless {
         run_headless(app, cols, rows, &event_rx, &event_tx)
     } else {
+        // A recording keeps square dots, as its replay draws them.
+        if cli.record.is_none() {
+            app.read_dot_aspect(ttymap_app::terminal::dot_aspect);
+        }
         run_in_terminal(app, cli.key_log, dirs.as_ref(), &event_rx, &event_tx)
     }
 }

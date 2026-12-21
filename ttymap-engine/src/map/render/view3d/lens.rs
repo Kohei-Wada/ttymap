@@ -39,6 +39,9 @@ const SIGHT_SLACK_M: f32 = 1.0;
 pub struct Relief {
     pub(super) width: usize,
     pub(super) height: usize,
+    /// How many times taller than wide a dot was.
+    #[serde(default = "square")]
+    pub(super) aspect: f64,
     /// Where the near ground ends, in camera distances.
     pub(super) near_end: f32,
     /// Elevation the camera turns around.
@@ -60,6 +63,10 @@ pub struct Relief {
     /// sorted.
     #[serde(default)]
     pub(super) blocks: Vec<((i32, i32), blocks::Shared)>,
+}
+
+fn square() -> f64 {
+    1.0
 }
 
 type NearGrid = Shared<Arc<Grid>>;
@@ -195,6 +202,7 @@ impl Relief {
         Relief {
             width,
             height,
+            aspect: 1.0,
             near_end,
             pivot,
             lift: 0.0,
@@ -365,7 +373,8 @@ impl Lens {
     /// The lens of a frame drawn at `center` and `zoom` from `view`.
     pub fn new(center: LonLat, zoom: f64, view: View3d, relief: Arc<Relief>) -> Self {
         let (width, height) = (relief.width, relief.height);
-        let (mut cam, at, _) = super::camera::frame(center, zoom, view, width, height, relief.rise);
+        let screen = (width, height, relief.aspect);
+        let (mut cam, at, _) = super::camera::frame(center, zoom, view, screen, relief.rise);
         let stood = cam.dist;
         cam.raise(relief.lift);
         cam.near_end = relief.near_end;
@@ -634,7 +643,7 @@ impl Lens {
     pub fn ground(&self, x: f32, y: f32) -> Option<LonLat> {
         let cam = &self.cam;
         let (u, v) = cam.unroll(x, y);
-        let (kx, ky) = (u / cam.f, v / cam.f);
+        let (kx, ky) = (u / cam.f, v / cam.fy);
         // The ray at depth `d`, turned: across, ahead, up.
         let at = |d: f32| {
             let a = ky * d;
@@ -1327,7 +1336,14 @@ mod tests {
 
     #[test]
     fn screen_to_ground_and_back_through_a_banked_or_wider_lens() {
-        for (fov, roll) in [(45.0, 30.0), (90.0, -75.0), (20.0, 180.0), (100.0, 0.0)] {
+        for (fov, roll, aspect) in [
+            (45.0, 30.0, 1.0),
+            (90.0, -75.0, 1.0),
+            (20.0, 180.0, 1.0),
+            (100.0, 0.0, 1.0),
+            (45.0, 30.0, 1.2),
+            (60.0, 0.0, 1.1),
+        ] {
             let view = View3d {
                 heading: 37.0,
                 pitch: 35.0,
@@ -1335,9 +1351,10 @@ mod tests {
                 roll,
                 ..View3d::default()
             };
-            let l = Lens::new(CENTER, 15.3, view, Arc::new(flat()));
+            let relief = Relief { aspect, ..flat() };
+            let l = Lens::new(CENTER, 15.3, view, Arc::new(relief));
             let n = round_trips(&l);
-            assert!(n > 100, "{fov} {roll}: {n}");
+            assert!(n > 100, "{fov} {roll} {aspect}: {n}");
             // The point the camera circles stays where it was.
             let (x, y) = l.screen(CENTER, 0.0, false).expect("center");
             assert!(close((x, y), (W as f32 / 2.0, l.cam.cy), 0.01));
