@@ -366,15 +366,18 @@ impl Globe {
         let way = |p: [f64; 3]| {
             let d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
             let n = dot(d, d).sqrt();
-            d.map(|c| (c / n) as f32)
+            d.map(|c| c / n)
         };
+        let (north, up) = (way(at(lon, lat + STEP)), way(q.map(|v| v * (1.0 + STEP))));
+        // North across up, not a step east: at a pole that step goes nowhere.
+        let east = [
+            north[1] * up[2] - north[2] * up[1],
+            north[2] * up[0] - north[0] * up[2],
+            north[0] * up[1] - north[1] * up[0],
+        ];
         Some((
             self.ground(q),
-            [
-                way(at(lon + STEP, lat)),
-                way(at(lon, lat + STEP)),
-                way(q.map(|v| v * (1.0 + STEP))),
-            ],
+            [east, north, up].map(|v| v.map(|c| c as f32)),
         ))
     }
 
