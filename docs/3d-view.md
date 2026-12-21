@@ -86,7 +86,7 @@ a map 35 columns wide and 21 rows tall.
 - `ttymap snap --3d HEADING,PITCH` writes a still of the 3D view, and
   `--time` fixes the sky ([Headless snapshot](scripting.md#headless-snapshot)).
 
-How it is drawn: [3D renderer](3d-renderer.md).
+How it is drawn: [3D renderer](3d-renderer.md), and from far out [3D globe](3d-globe.md).
 
 ## Terrain data and attribution
 

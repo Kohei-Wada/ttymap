@@ -664,12 +664,13 @@ impl<O: Out> Painter<O> {
                 if let (Some(mut p), Some(mut h)) = (prev, here) {
                     let (dp, dh) = (depth(p), depth(h));
                     if dp >= seam || dh >= seam {
-                        let mid: [f32; 3] =
-                            std::array::from_fn(|k| p[k] + (h[k] - p[k]) * (seam - dp) / (dh - dp));
+                        let mid = || {
+                            std::array::from_fn(|k| p[k] + (h[k] - p[k]) * (seam - dp) / (dh - dp))
+                        };
                         if dp < seam {
-                            p = mid;
+                            p = mid();
                         } else if dh < seam {
-                            h = mid;
+                            h = mid();
                         }
                         self.rec.ground_line(screen(p), screen(h), color);
                     }
