@@ -13,7 +13,10 @@
 -- above) and the most metres above the sea it climbs to. Optional:
 -- `start_agl`, the metres over the ground it starts at, and
 -- `hold_above`, the metres over the ground above which its nose stays
--- where it was put and its least speed rises with the height (HIGH_TAU).
+-- where it was put and its least speed rises with the height (HIGH_TAU),
+-- and `orbit_above`, the metres above the sea over which it is in orbit:
+-- gravity alone moves it, round the turning earth, and the keys push it
+-- (THRUST).
 
 local M = {}
 
@@ -48,6 +51,7 @@ function M.new(plane, lon, lat, alt, heading, speed)
         bank_in = 0, pitch_in = 0,
         bank_age = math.huge, pitch_age = math.huge,
         down = { turn = {}, climb = {} },
+        gamma = 0, dv = 0,
     }
 end
 
@@ -71,6 +75,8 @@ function M.press(p, what, sign)
     elseif what == "climb" then
         p.pitch_in = clamp(p.pitch_in + sign * plane.pitch_step, -plane.max_pitch, plane.max_pitch)
         p.pitch_age = 0
+    elseif what == "throttle" and plane.orbit_above and p.alt > plane.orbit_above then
+        p.dv = p.dv + sign * plane.speed_step
     elseif what == "throttle" then
         local cruise = plane.cruise
         local fast = sign > 0 and p.target_speed >= cruise or sign < 0 and p.target_speed > cruise
@@ -107,10 +113,9 @@ end
 
 local function ease(x, to, dt, tau) return x + (to - x) * (1 - math.exp(-dt / tau)) end
 
--- Fly `dt` seconds over `ground` (metres above the sea under the plane,
--- nil when unknown: the sea). Returns true when the ground pushed it up.
-function M.step(p, dt, ground)
-    dt = math.min(dt, MAX_DT)
+-- Age the presses by `dt` and ease the attitude after them; the nose
+-- levels out too unless `hold_nose`.
+local function attitude(p, dt, hold_nose)
     p.bank_age, p.pitch_age = p.bank_age + dt, p.pitch_age + dt
     for what, keys in pairs(p.down) do
         if next(keys) then
@@ -119,11 +124,145 @@ function M.step(p, dt, ground)
         end
     end
     local plane = p.plane
-    local high = plane.hold_above and p.alt - math.max(ground or 0, 0) - plane.hold_above or 0
     if p.bank_age > M.HOLD then p.bank_in = ease(p.bank_in, 0, dt, LEVEL_TAU) end
-    if p.pitch_age > M.HOLD and high <= 0 then p.pitch_in = ease(p.pitch_in, 0, dt, LEVEL_TAU) end
+    if p.pitch_age > M.HOLD and not hold_nose then p.pitch_in = ease(p.pitch_in, 0, dt, LEVEL_TAU) end
     p.bank = ease(p.bank, p.bank_in, dt, plane.attitude_tau)
     p.pitch = ease(p.pitch, p.pitch_in, dt, plane.attitude_tau)
+end
+
+-- In orbit: the WGS-84 earth, turning, with its J2 bulge, as ttymap.sgp4
+-- places satellites. A craft is a point and a velocity on axes turning
+-- with the earth (x to 0 E on the equator, z to the north pole).
+local GM, J2, OMEGA = 3.986004418e14, 1.08262668e-3, 7.2921158553e-5
+local F = 1 / 298.257223563
+local E2, B = F * (2 - F), R * (1 - F)
+local EP2 = R * R / (B * B) - 1
+-- m/s² that full bank pushes it sideways and full pitch up, as the cube
+-- of the share of full, so that one press nudges and a held key shoves.
+M.THRUST = 100
+-- Longest integration step in seconds.
+local ORBIT_DT = 0.25
+
+local function to_xyz(lon, lat, alt)
+    local l, f = math.rad(lon), math.rad(lat)
+    local n = R / math.sqrt(1 - E2 * math.sin(f) ^ 2)
+    return (n + alt) * math.cos(f) * math.cos(l), (n + alt) * math.cos(f) * math.sin(l), (n * (1 - E2) + alt) * math.sin(f)
+end
+
+-- Bowring's closed form, as ttymap.sgp4 has it.
+local function to_lla(x, y, z)
+    local q = math.sqrt(x * x + y * y)
+    local t = math.atan(z * R, q * B)
+    local f = math.atan(z + EP2 * B * math.sin(t) ^ 3, q - E2 * R * math.cos(t) ^ 3)
+    local sf, cf = math.sin(f), math.cos(f)
+    return math.deg(math.atan(y, x)), math.deg(f), q * cf + z * sf - R * math.sqrt(1 - E2 * sf * sf)
+end
+
+-- East, north and up at `lon, lat`, each { x, y, z }.
+local function enu(lon, lat)
+    local l, f = math.rad(lon), math.rad(lat)
+    local sl, cl, sf, cf = math.sin(l), math.cos(l), math.sin(f), math.cos(f)
+    return { -sl, cl, 0 }, { -sf * cl, -sf * sl, cf }, { cf * cl, cf * sl, sf }
+end
+
+-- Gravity, and what the earth's turning adds on turning axes, plus `push`.
+local function accel(s, push)
+    local x, y, z = s[1], s[2], s[3]
+    local r2 = x * x + y * y + z * z
+    local k = -GM / (r2 * math.sqrt(r2))
+    local j, zz = 1.5 * J2 * R * R / r2, 5 * z * z / r2
+    local kxy = k * (1 + j * (1 - zz))
+    return s[4], s[5], s[6],
+        kxy * x + 2 * OMEGA * s[5] + OMEGA * OMEGA * x + push[1],
+        kxy * y - 2 * OMEGA * s[4] + OMEGA * OMEGA * y + push[2],
+        k * z * (1 + j * (3 - zz)) + push[3]
+end
+
+local function rk4(s, h, push)
+    local function at(d, c)
+        local t = {}
+        for i = 1, 6 do t[i] = s[i] + d[i] * c end
+        return t
+    end
+    local k1 = { accel(s, push) }
+    local k2 = { accel(at(k1, h / 2), push) }
+    local k3 = { accel(at(k2, h / 2), push) }
+    local k4 = { accel(at(k3, h), push) }
+    for i = 1, 6 do s[i] = s[i] + h / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]) end
+end
+
+-- Where `p` is and how it moves over the ground, from its orbit.
+local function read_orbit(p)
+    local o = p.orbit
+    p.lon, p.lat, p.alt = to_lla(o[1], o[2], o[3])
+    local e, n, u = enu(p.lon, p.lat)
+    local ve = o[4] * e[1] + o[5] * e[2]
+    local vn = o[4] * n[1] + o[5] * n[2] + o[6] * n[3]
+    local vu = o[4] * u[1] + o[5] * u[2] + o[6] * u[3]
+    p.heading = math.deg(math.atan(ve, vn)) % 360
+    p.speed = math.sqrt(ve * ve + vn * vn + vu * vu)
+    p.gamma = math.deg(math.atan(vu, math.sqrt(ve * ve + vn * vn)))
+end
+
+local function enter_orbit(p)
+    local x, y, z = to_xyz(p.lon, p.lat, p.alt)
+    local e, n, u = enu(p.lon, p.lat)
+    local h, g = math.rad(p.heading), math.rad(p.pitch)
+    local ve, vn, vu = p.speed * math.cos(g) * math.sin(h), p.speed * math.cos(g) * math.cos(h), p.speed * math.sin(g)
+    p.orbit = { x, y, z }
+    for i = 1, 3 do p.orbit[3 + i] = ve * e[i] + vn * n[i] + vu * u[i] end
+    -- The nose from here on is a push off its path, which it holds.
+    p.gamma, p.pitch, p.pitch_in = p.pitch, 0, 0
+end
+
+local function leave_orbit(p)
+    p.orbit, p.dv = nil, 0
+    p.pitch, p.pitch_in = p.gamma + p.pitch, p.gamma + p.pitch
+    p.target_speed = math.max(p.plane.min_speed, math.min(p.plane.max_speed, p.speed))
+end
+
+local function orbit(p, dt)
+    if not p.orbit then enter_orbit(p) end
+    if dt <= 0 then return false end
+    local plane = p.plane
+    attitude(p, dt, false)
+    local thrust = M.THRUST
+    local side = thrust * (p.bank / plane.max_bank) ^ 3
+    local up = thrust * (p.pitch / plane.max_pitch) ^ 3
+    local dv = p.dv * (1 - math.exp(-dt / plane.speed_tau))
+    p.dv = p.dv - dv
+    local steps = math.ceil(dt / ORBIT_DT)
+    local h = dt / steps
+    local o = p.orbit
+    for _ = 1, steps do
+        local lon, lat = to_lla(o[1], o[2], o[3])
+        local e, n, u = enu(lon, lat)
+        -- It pushes along, right of and over its path in space, not over the turning ground.
+        local w = { o[4] - OMEGA * o[2], o[5] + OMEGA * o[1], o[6] }
+        local ve = w[1] * e[1] + w[2] * e[2]
+        local vn = w[1] * n[1] + w[2] * n[2] + w[3] * n[3]
+        local flat = math.max(1e-9, math.sqrt(ve * ve + vn * vn))
+        local v = math.max(1e-9, math.sqrt(w[1] ^ 2 + w[2] ^ 2 + w[3] ^ 2))
+        local push = {}
+        for i = 1, 3 do
+            push[i] = side * (vn * e[i] - ve * n[i]) / flat + up * u[i] + dv / dt * w[i] / v
+        end
+        rk4(o, h, push)
+    end
+    read_orbit(p)
+    if p.alt <= plane.orbit_above then leave_orbit(p) end
+    return false
+end
+
+-- Fly `dt` seconds over `ground` (metres above the sea under the plane,
+-- nil when unknown: the sea). Returns true when the ground pushed it up.
+function M.step(p, dt, ground)
+    local plane = p.plane
+    if plane.orbit_above and p.alt > plane.orbit_above then return orbit(p, dt) end
+    if p.orbit then leave_orbit(p) end
+    dt = math.min(dt, MAX_DT)
+    local high = plane.hold_above and p.alt - math.max(ground or 0, 0) - plane.hold_above or 0
+    attitude(p, dt, high > 0)
     local speed = p.target_speed
     if high > 0 then speed = math.max(speed, math.min(plane.max_speed, plane.min_speed + high / M.HIGH_TAU)) end
     p.speed = ease(p.speed, speed, dt, plane.speed_tau)
@@ -161,7 +300,8 @@ local function start(handling, at, old)
         M.switch(old, handling)
         return old
     end
-    local p = M.new(handling, at.lon, at.lat, at.alt or at.ground + (handling.start_agl or START_AGL), at.heading)
+    local p = M.new(handling, at.lon, at.lat, at.alt or at.ground + (handling.start_agl or START_AGL), at.heading, at.speed)
+    if at.pitch then p.pitch, p.pitch_in = at.pitch, at.pitch end
     p.ground, p.settle = at.ground, at.alt and 0 or SETTLE
     p.ground_lon, p.ground_lat = at.lon, at.lat
     return p
@@ -261,7 +401,7 @@ local function step(p, dt, ground_at, frame, body)
     if ground then p.ground = ground end
     local lon0, lat0, alt0 = p.lon, p.lat, p.alt
     local pushed = M.step(p, dt, p.ground)
-    if walls then slide(p, dt, frame, body, lon0, lat0, alt0) end
+    if walls and not p.orbit then slide(p, dt, frame, body, lon0, lat0, alt0) end
     if pushed and not p.warned then
         p.warned = true
         return "terrain, pull up"
@@ -271,7 +411,8 @@ local function step(p, dt, ground_at, frame, body)
 end
 
 local function pose(p)
-    return { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = p.pitch, roll = p.bank }
+    local pitch = p.orbit and p.gamma + p.pitch or p.pitch
+    return { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = pitch, roll = p.bank }
 end
 
 local function hud(p)

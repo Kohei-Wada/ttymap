@@ -213,7 +213,7 @@ fn each_plane_climbs_to_its_own_ceiling() {
 }
 
 #[test]
-fn the_shuttle_climbs_past_1000_km_at_orbital_speed() {
+fn the_shuttle_climbs_past_1000_km_in_three_minutes() {
     run(r#"
         local p = flight.new(SHUTTLE, 139.78, 35.55, 15, 0)
         for _ = 1, 20 do flight.press(p, "throttle", 1) end
@@ -221,9 +221,7 @@ fn the_shuttle_climbs_past_1000_km_at_orbital_speed() {
             flight.press(p, "climb", 1)
             fly(p, 0.5)
         end
-        near(p.speed, 7800, 1)
-        assert(p.alt > 1000000, p.alt)
-        near(p.pitch, SHUTTLE.max_pitch, 0.1)
+        assert(p.alt > 1000000 and p.orbit, p.alt)
         "#);
 }
 
@@ -250,21 +248,134 @@ fn above_hold_above_the_nose_stays_and_below_it_levels_out() {
 fn high_up_the_least_speed_rises_with_the_height() {
     run(r#"
         local tau = flight.HIGH_TAU
-        for _, alt in ipairs({ 30000, 100000, 300000 }) do
+        for _, alt in ipairs({ 30000, 60000, 100000 }) do
             local p = flight.new(SHUTTLE, 0, 0, alt, 0, 3000)
             for _ = 1, 40 do flight.press(p, "throttle", -1) end
             near(p.target_speed, SHUTTLE.min_speed)
             fly(p, 20)
             near(p.speed, SHUTTLE.min_speed + (alt - SHUTTLE.hold_above) / tau, 1)
         end
-        local top = flight.new(SHUTTLE, 0, 0, 2000000, 0, 3000)
-        fly(top, 20)
-        near(top.speed, SHUTTLE.max_speed, 1)
         -- Under it the throttle has the say again.
         local low = flight.new(SHUTTLE, 0, 0, 10000, 0, 3000)
         for _ = 1, 40 do flight.press(low, "throttle", -1) end
         fly(low, 15)
         near(low.speed, SHUTTLE.min_speed, 1)
+        "#);
+}
+
+/// `beside_iss(t)`: the ISS at `t` on a fixed TLE, and a shuttle
+/// there flying as it does over the ground; `apart(p, t)`: metres between
+/// the shuttle and the ISS at `t`.
+const ISS: &str = r#"
+ISS = ttymap.sgp4.parse_tle([[ISS (ZARYA)
+1 25544U 98067A   26331.91134031  .00003140  00000+0  63767-4 0  9997
+2 25544  51.6314 209.8520 0007387  72.3375 287.8420 15.49635013597133]])
+-- An hour after the TLE's epoch.
+T = 1795816339 + 3600
+local A, E2 = 6378137, (2 - 1 / 298.257223563) / 298.257223563
+function xyz(lon, lat, alt)
+    local l, f = math.rad(lon), math.rad(lat)
+    local n = A / math.sqrt(1 - E2 * math.sin(f) ^ 2)
+    return { (n + alt) * math.cos(f) * math.cos(l), (n + alt) * math.cos(f) * math.sin(l), (n * (1 - E2) + alt) * math.sin(f) }
+end
+function iss(t)
+    local q = ttymap.sgp4.propagate(ISS, t)
+    return xyz(q.lon, q.lat, q.alt), q
+end
+function beside_iss(t)
+    local a, b = iss(t - 0.5), iss(t + 0.5)
+    local _, q = iss(t)
+    local l, f = math.rad(q.lon), math.rad(q.lat)
+    local v = { b[1] - a[1], b[2] - a[2], b[3] - a[3] }
+    local ve = -math.sin(l) * v[1] + math.cos(l) * v[2]
+    local vn = -math.sin(f) * math.cos(l) * v[1] - math.sin(f) * math.sin(l) * v[2] + math.cos(f) * v[3]
+    local vu = math.cos(f) * math.cos(l) * v[1] + math.cos(f) * math.sin(l) * v[2] + math.sin(f) * v[3]
+    local flat = math.sqrt(ve * ve + vn * vn)
+    local p = flight.new(SHUTTLE, q.lon, q.lat, q.alt, math.deg(math.atan(ve, vn)), math.sqrt(flat * flat + vu * vu))
+    p.pitch = math.deg(math.atan(vu, flat))
+    return p
+end
+function apart(p, t)
+    local a, b = xyz(p.lon, p.lat, p.alt), iss(t)
+    return math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 + (a[3] - b[3]) ^ 2)
+end
+"#;
+
+/// With the `ttymap` global, for `ttymap.sgp4`.
+fn run_iss(body: &str) {
+    let vm = crate::test_support::Vm::new();
+    super::vm::prepend_package_path(&vm.lua, &crate::test_support::fetched_plugins());
+    vm.exec(PRELUDE);
+    vm.exec(ISS);
+    vm.exec(body);
+}
+
+#[test]
+fn beside_the_iss_with_no_input_the_shuttle_stays_with_it_for_a_minute() {
+    run_iss(
+        r#"
+        local p = beside_iss(T)
+        local worst = 0
+        for i = 1, 3600 do
+            flight.step(p, 1 / 60)
+            if i % 60 == 0 then worst = math.max(worst, apart(p, T + i / 60)) end
+        end
+        assert(worst < 100, worst)
+        -- However long the frames: one long one, then a hitch.
+        local q = beside_iss(T)
+        flight.step(q, 0.01)
+        flight.step(q, 3)
+        assert(apart(q, T + 3.01) < 1, apart(q, T + 3.01))
+        "#,
+    );
+}
+
+#[test]
+fn in_orbit_slower_sinks_faster_climbs_and_the_keys_push_at_once() {
+    run_iss(
+        r#"
+        local function after(seconds, ...)
+            local p = beside_iss(T)
+            flight.step(p, 0)
+            for _, k in ipairs({ ... }) do flight.press(p, k[1], k[2]) end
+            for _ = 1, seconds * 60 do flight.step(p, 1 / 60) end
+            local _, q = iss(T + seconds)
+            return p, q
+        end
+        local slow, q = after(60, { "throttle", -1 })
+        assert(slow.alt < q.alt - 30, slow.alt - q.alt)
+        local fast = after(60, { "throttle", 1 })
+        assert(fast.alt > q.alt + 30, fast.alt - q.alt)
+        -- A press moves it off the ISS within a second, a held key far more.
+        local nudge = after(1, { "turn", 1 })
+        local off = apart(nudge, T + 1)
+        assert(off > 0.3 and off < 5, off)
+        local shove = after(1, { "turn", 1 }, { "turn", 1 }, { "turn", 1 }, { "turn", 1 })
+        assert(apart(shove, T + 1) > 10 * off, apart(shove, T + 1))
+        local up = after(2, { "climb", 1 }, { "climb", 1 }, { "climb", 1 })
+        local _, q2 = iss(T + 2)
+        assert(up.alt > q2.alt + 1, up.alt - q2.alt)
+        "#,
+    );
+}
+
+#[test]
+fn falling_out_of_orbit_it_flies_on_as_a_plane() {
+    run(r#"
+        local p = flight.new(SHUTTLE, 139, 35, 100500, 90, 3000)
+        p.pitch = -10
+        local before
+        for _ = 1, 200 do
+            before = p.alt
+            flight.step(p, 0.1)
+            if p.alt < SHUTTLE.orbit_above then break end
+        end
+        assert(p.alt < SHUTTLE.orbit_above and p.alt > before - 1000, p.alt)
+        local speed, heading, pitch = p.speed, p.heading, p.pitch
+        fly(p, 1)
+        near(p.speed, speed, 1)
+        near(p.heading, heading, 0.1)
+        near(p.pitch, pitch, 0.1)
         "#);
 }
 
@@ -1287,6 +1398,29 @@ fn another_plugin_is_told_when_a_flight_starts_switches_and_ends() {
         near(tps.current().span, 2 * (0.45 + 0.22) * 1.5, 1e-9)
         follow_opts.on_cancel()
         assert(table.concat(told, " ") == "airliner fighter end drone end", table.concat(told, " "))
+        "#,
+    );
+}
+
+#[test]
+fn another_plugin_starts_a_flight_where_how_high_and_how_fast_it_says() {
+    run_plugin(
+        r#"
+        tps.fly("shuttle", { lon = 140, lat = 36, alt = 420000, heading = 60, speed = 7350 })
+        tick(0.1)
+        local f = tps.current()
+        assert(f.id == "shuttle")
+        near(f.lat, 36, 0.01)
+        near(f.alt, 420000, 10)
+        near(f.heading, 60, 0.1)
+        -- Its speed as measured along the ground under it.
+        near(f.speed, 7350 * 6378137 / (6378137 + 420000), 10)
+        tps.fly("fighter", { lon = 139, lat = 35 })
+        tick(0.1)
+        f = tps.current()
+        assert(f.id == "fighter")
+        near(f.speed, 250, 1)
+        assert(not pcall(tps.fly, "glider", { lon = 0, lat = 0 }))
         "#,
     );
 }

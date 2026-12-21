@@ -694,6 +694,15 @@ function M.on_step(fn) return watch(watchers.step, fn) end
 -- `fn(flight)` when a flight starts or switches aircraft, `fn(nil)` when it ends.
 function M.on_change(fn) return watch(watchers.change, fn) end
 
+-- Fly aircraft `id` from `at`: { lon, lat, alt, heading, speed, pitch },
+-- all but lon and lat optional.
+function M.fly(id, at)
+    local e = find(id)
+    if not e then error("no aircraft " .. tostring(id), 2) end
+    start(e)
+    state.from = { lon = at.lon, lat = at.lat, alt = at.alt, heading = at.heading or 0, speed = at.speed, pitch = at.pitch }
+end
+
 function M.setup(opts)
     config = options.merge(DEFAULTS, opts)
     look_back = config.look_back
