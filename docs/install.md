@@ -76,6 +76,8 @@ CI runs on Linux, macOS, and Windows for every push to `main` and every pull req
 
 ttymap draws the map with braille characters (U+2800–U+28FF), 2×4 dots per cell. The map looks best when the dots are evenly spaced within a cell and across cells, so no cell edges show.
 
+ttymap reads the cell size in pixels from the terminal at start and on each resize. A circle then stays round when a cell is not exactly twice as tall as wide. A terminal that does not report its pixel size is taken to have such cells, as are `snap`, `--headless` and `--record`.
+
 These terminals draw braille themselves, so the font doesn't change the dots:
 
 - [kitty](https://github.com/kovidgoyal/kitty/blob/v0.49.1/kitty/decorations.c) (since 0.19.2)

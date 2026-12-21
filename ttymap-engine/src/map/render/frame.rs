@@ -54,6 +54,9 @@ pub struct MapFrame {
     pub heading: f64,
     /// The 3D camera the frame was drawn from; `None` for the flat map.
     pub view3d: Option<View3d>,
+    /// How many times taller than wide it took a dot to be.
+    #[serde(default = "square")]
+    pub aspect: f64,
     /// What a 3D frame was drawn on besides its camera, for mapping its
     /// screen to the ground and back; `None` for the flat map.
     pub relief: Option<Arc<Relief>>,
@@ -76,6 +79,10 @@ pub struct MapFrame {
     pub inset: Option<Box<MapFrame>>,
 }
 
+fn square() -> f64 {
+    1.0
+}
+
 impl MapFrame {
     /// A flat frame of `cells` with no view recorded: centred on 0,0 at
     /// zoom 0, north up, without 3D or credits.
@@ -88,6 +95,7 @@ impl MapFrame {
             zoom: 0.0,
             heading: 0.0,
             view3d: None,
+            aspect: 1.0,
             relief: None,
             credits: None,
             labels: Vec::new(),

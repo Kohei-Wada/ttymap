@@ -99,6 +99,9 @@ pub struct App {
     mouse: MouseAdapter,
     /// The screen in cells, as the last resize gave it.
     size: (u16, u16),
+    /// How tall a dot is against its width, read again on each resize;
+    /// `None` draws square dots.
+    dot_aspect: Option<fn() -> f64>,
     show_ui: bool,
     /// Latest rendered map snapshot drained from the render thread.
     /// `None` until the first frame arrives. Updated by
@@ -202,6 +205,7 @@ impl App {
             scratch: ratatui::buffer::Buffer::empty(Default::default()),
             mouse: MouseAdapter::default(),
             size,
+            dot_aspect: None,
             show_ui: config.runtime.show_ui,
             map_frame: None,
             pending_events: Vec::new(),
@@ -597,8 +601,17 @@ impl App {
         }
     }
 
+    /// Draw for the dot aspect `read` gives, now and after each resize.
+    pub fn read_dot_aspect(&mut self, read: fn() -> f64) {
+        self.dot_aspect = Some(read);
+        self.map_state.set_aspect(read());
+    }
+
     fn handle_resize(&mut self, cols: u16, rows: u16) {
         self.size = (cols, rows);
+        if let Some(read) = self.dot_aspect {
+            self.map_state.set_aspect(read());
+        }
         let (width, height) = ttymap_engine::map::render::canvas_size(cols, rows);
         self.map_state.resize_canvas(width, height);
         self.map.send_resize(width, height);
@@ -1270,5 +1283,23 @@ mod tests {
         assert_eq!(app.cursor, Some((50, 15)));
         assert_eq!(app.map_state.center(), at, "the middle of 100x30 stays put");
         assert_eq!(app.size, (100, 30));
+    }
+
+    #[test]
+    fn the_dot_aspect_is_read_at_start_and_on_each_resize() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static ASPECT: AtomicU64 = AtomicU64::new(0);
+        fn read() -> f64 {
+            f64::from_bits(ASPECT.load(Ordering::Relaxed))
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = app_with("", EngineHandle::detached(tx));
+        assert_eq!(app.map_state.viewport().aspect, 1.0);
+        ASPECT.store(1.1_f64.to_bits(), Ordering::Relaxed);
+        app.read_dot_aspect(read);
+        assert_eq!(app.map_state.viewport().aspect, 1.1);
+        ASPECT.store(1.2_f64.to_bits(), Ordering::Relaxed);
+        app.dispatch(UserCommand::Resize(100, 30));
+        assert_eq!(app.map_state.viewport().aspect, 1.2);
     }
 }

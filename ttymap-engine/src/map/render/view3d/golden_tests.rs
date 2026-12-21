@@ -144,6 +144,7 @@ fn frame_view(
     let (width, height) = (COLS * 2, ROWS * 4);
     let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
     let vp = Viewport {
+        aspect: 1.0,
         center: fixture.center,
         zoom,
         width,
@@ -540,6 +541,7 @@ fn small_canvases_draw_without_panicking() {
             let renderer = Renderer::new(styler.clone(), "en".to_string(), width, height);
             for zoom in [0.0, 14.0, 18.0] {
                 let vp = Viewport {
+                    aspect: 1.0,
                     center: SHINJUKU.center,
                     zoom,
                     width,
@@ -771,6 +773,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
     let vp = Viewport {
+        aspect: 1.0,
         center: BARE.center,
         zoom: 15.5,
         width,
@@ -920,6 +923,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
             rows * 4,
         );
         let vp = Viewport {
+            aspect: 1.0,
             center: SHINJUKU.center,
             zoom: 15.5,
             width: cols * 2,
@@ -1313,6 +1317,7 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
     let vp = Viewport {
+        aspect: 1.0,
         center: TOKYO.center,
         zoom: 15.5,
         width,
@@ -1364,6 +1369,7 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
 fn bare_rows(zoom: f64, pitch: f64) -> (Camera, impl Fn(&Camera, f32) -> usize) {
     let (width, height) = (COLS * 2, ROWS * 4);
     let vp = Viewport {
+        aspect: 1.0,
         center: BARE.center,
         zoom,
         width,
@@ -1459,6 +1465,7 @@ fn countryside_from(center: LonLat, zoom: f64, view: View3d, overlays: &Overlays
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
     let vp = Viewport {
+        aspect: 1.0,
         center,
         zoom,
         width,
@@ -1492,6 +1499,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         ..View3d::default()
     };
     let vp = Viewport {
+        aspect: 1.0,
         center: BARE.center,
         zoom,
         width,
@@ -1579,6 +1587,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
     let (width, height) = (COLS * 2, ROWS * 4);
     let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
     let vp = Viewport {
+        aspect: 1.0,
         center: BARE.center,
         zoom: crate::map::camera::zoom_for_distance(BARE.center.lat, 120.0, width, 15.0),
         width,
@@ -1865,6 +1874,7 @@ fn eye_views_draw_without_panicking() {
         let (width, height) = crate::map::render::canvas_size(cols, rows);
         let renderer = Renderer::new(styler.clone(), "en".to_string(), width, height);
         let vp = Viewport {
+            aspect: 1.0,
             center: SHINJUKU.center,
             zoom: 15.0,
             width,
@@ -2274,6 +2284,7 @@ fn the_clocks_sky_is_the_sky_of_the_draws_time() {
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
     let vp = Viewport {
+        aspect: 1.0,
         center: TOKYO.center,
         zoom: 15.5,
         width,

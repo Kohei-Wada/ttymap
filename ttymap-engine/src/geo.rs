@@ -125,41 +125,55 @@ pub fn heading_sin_cos(heading: f64) -> Option<(f64, f64)> {
 }
 
 /// The flat map turned about the canvas center so that the top of the
-/// screen faces a heading. Takes a north-up canvas position to where
-/// it draws, and back.
+/// screen faces a heading, and pressed down by the dots' `aspect`
+/// (how many times taller than wide a dot is) so that ground keeps its
+/// shape. Takes a north-up canvas position to where it draws, and back.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScreenTurn {
     sin: f64,
     cos: f64,
     cx: f64,
     cy: f64,
+    aspect: f64,
 }
 
 impl ScreenTurn {
-    /// The turn for `heading` on a `width` x `height` canvas; `None`
-    /// facing north.
-    pub fn new(heading: f64, width: f64, height: f64) -> Option<Self> {
-        let (sin, cos) = heading_sin_cos(heading)?;
+    /// The turn for `heading` on a `width` x `height` canvas of dots
+    /// `aspect` times taller than wide; `None` facing north on square
+    /// dots.
+    pub fn new(heading: f64, aspect: f64, width: f64, height: f64) -> Option<Self> {
+        let square = aspect == 1.0 || !aspect.is_finite() || aspect <= 0.0;
+        let (sin, cos) = match heading_sin_cos(heading) {
+            Some(sc) => sc,
+            None if square => return None,
+            None => (0.0, 1.0),
+        };
         Some(Self {
             sin,
             cos,
             cx: width / 2.0,
             cy: height / 2.0,
+            aspect: if square { 1.0 } else { aspect },
         })
     }
 
     /// Where the north-up position `(x, y)` draws.
     pub fn apply(&self, x: f64, y: f64) -> (f64, f64) {
         let (dx, dy) = (x - self.cx, y - self.cy);
+        let y = self.cy - dx * self.sin + dy * self.cos;
         (
             self.cx + dx * self.cos + dy * self.sin,
-            self.cy - dx * self.sin + dy * self.cos,
+            if self.aspect == 1.0 {
+                y
+            } else {
+                self.cy + (y - self.cy) / self.aspect
+            },
         )
     }
 
     /// The north-up position that draws at `(x, y)`.
     pub fn undo(&self, x: f64, y: f64) -> (f64, f64) {
-        let (dx, dy) = (x - self.cx, y - self.cy);
+        let (dx, dy) = (x - self.cx, (y - self.cy) * self.aspect);
         (
             self.cx + dx * self.cos - dy * self.sin,
             self.cy + dx * self.sin + dy * self.cos,
@@ -182,14 +196,15 @@ impl ScreenTurn {
     pub fn affine(&self, x: f64, y: f64, k: f64) -> [f64; 6] {
         let (ax, ay) = self.apply(x, y);
         let (s, c) = (self.sin * k, self.cos * k);
-        [ax, ay, c, s, -s, c]
+        [ax, ay, c, s, -s / self.aspect, c / self.aspect]
     }
 
     /// Half the width and height of the north-up box the turned canvas
     /// covers, around the same center.
     pub fn reach(&self) -> (f64, f64) {
         let (s, c) = (self.sin.abs(), self.cos.abs());
-        (c * self.cx + s * self.cy, s * self.cx + c * self.cy)
+        let cy = self.cy * self.aspect;
+        (c * self.cx + s * cy, s * self.cx + c * cy)
     }
 }
 
@@ -224,10 +239,11 @@ impl MapProjection {
         }
     }
 
-    /// The same projection with the map turned to `heading`.
-    pub fn with_heading(self, heading: f64) -> Self {
+    /// The same projection with the map turned to `heading`, on dots
+    /// `aspect` times taller than wide.
+    pub fn with_view(self, heading: f64, aspect: f64) -> Self {
         Self {
-            turn: ScreenTurn::new(heading, self.canvas_w, self.canvas_h),
+            turn: ScreenTurn::new(heading, aspect, self.canvas_w, self.canvas_h),
             ..self
         }
     }
@@ -390,9 +406,26 @@ mod tests {
     fn facing_north_turns_nothing() {
         for h in [0.0, 360.0, -720.0, 1080.0] {
             assert_eq!(heading_sin_cos(h), None, "{h}");
-            assert_eq!(ScreenTurn::new(h, 200.0, 100.0), None, "{h}");
+            assert_eq!(ScreenTurn::new(h, 1.0, 200.0, 100.0), None, "{h}");
         }
         assert!(heading_sin_cos(0.5).is_some());
+    }
+
+    #[test]
+    fn tall_dots_press_the_map_down_about_the_center() {
+        let near =
+            |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+        let t = ScreenTurn::new(0.0, 1.25, 200.0, 100.0).expect("pressed");
+        assert!(near(t.apply(100.0, 50.0), (100.0, 50.0)), "center stays");
+        assert!(near(t.apply(150.0, 100.0), (150.0, 90.0)));
+        assert!(near(t.undo(150.0, 90.0), (150.0, 100.0)));
+        assert!(near(t.reach(), (100.0, 62.5)));
+        let [ax, ay, m00, m01, m10, m11] = t.affine(3.0, 4.0, 0.5);
+        let (u, v) = (7.0, 11.0);
+        assert!(near(
+            (ax + u * m00 + v * m01, ay + u * m10 + v * m11),
+            t.apply(3.0 + u * 0.5, 4.0 + v * 0.5)
+        ));
     }
 
     #[test]
@@ -400,11 +433,11 @@ mod tests {
         let near =
             |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
         // Facing east, what is east of the center draws above it.
-        let east = ScreenTurn::new(90.0, 200.0, 100.0).unwrap();
+        let east = ScreenTurn::new(90.0, 1.0, 200.0, 100.0).unwrap();
         assert!(near(east.apply(150.0, 50.0), (100.0, 0.0)));
         assert!(near(east.reach(), (50.0, 100.0)));
         for h in [30.0, 90.0, 200.0, -45.0] {
-            let t = ScreenTurn::new(h, 200.0, 100.0).unwrap();
+            let t = ScreenTurn::new(h, 1.0, 200.0, 100.0).unwrap();
             assert!(near(t.apply(100.0, 50.0), (100.0, 50.0)), "center stays");
             for p in [(0.0, 0.0), (17.5, 93.0), (250.0, -40.0)] {
                 assert!(
@@ -428,7 +461,7 @@ mod tests {
             lat: 35.68,
         };
         for heading in [0.0, 30.0, 90.0, 200.0, 359.5] {
-            let proj = MapProjection::new(center, 12.0, 80, 24).with_heading(heading);
+            let proj = MapProjection::new(center, 12.0, 80, 24).with_view(heading, 1.0);
             for col in 0..80 {
                 for row in 0..24 {
                     let ll = proj.cell_to_ll(col, row).unwrap();
@@ -440,8 +473,21 @@ mod tests {
                 }
             }
         }
+        for (heading, aspect) in [(0.0, 1.1), (30.0, 1.25)] {
+            let proj = MapProjection::new(center, 12.0, 80, 24).with_view(heading, aspect);
+            for col in 0..80 {
+                for row in 0..24 {
+                    let ll = proj.cell_to_ll(col, row).unwrap();
+                    assert_eq!(
+                        proj.ll_to_cell(ll),
+                        Some((col, row)),
+                        "{aspect} {col},{row}"
+                    );
+                }
+            }
+        }
         // Facing east, a point east of the center is straight above it.
-        let proj = MapProjection::new(center, 12.0, 80, 24).with_heading(90.0);
+        let proj = MapProjection::new(center, 12.0, 80, 24).with_view(90.0, 1.0);
         let east = LonLat {
             lon: center.lon + 0.005,
             lat: center.lat,
