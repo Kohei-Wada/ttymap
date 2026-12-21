@@ -19,6 +19,7 @@ include = [
     "Cargo.toml",
     "README.md",
     "LICENSE-*",
+    "assets/**/*",
 ]
 
 # The crate name is `ttymap-app` (composition root — App, event loop,
@@ -48,6 +49,7 @@ jiff = "1"
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+swash = "0.2.11"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

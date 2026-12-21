@@ -13,7 +13,7 @@ pkgrel=1
 pkgdesc='The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua.'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Kohei-Wada/ttymap'
-license=('MIT' 'Apache-2.0')
+license=('MIT' 'Apache-2.0' 'OFL-1.1')
 depends=('gcc-libs' 'git' 'openssl')
 makedepends=('cargo')
 # mlua compiles Lua 5.4 from vendored C sources. Under makepkg's
@@ -56,5 +56,6 @@ package() {
 
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+  install -Dm644 ttymap-app/assets/fonts/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/OFL-JetBrainsMono.txt"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

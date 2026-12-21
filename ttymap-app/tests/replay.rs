@@ -98,13 +98,13 @@ fn pixels(path: &Path) -> Vec<u8> {
 
 /// The cells whose pixels differ between two frames, `(col, row)`.
 fn cells_that_differ(a: &[u8], b: &[u8]) -> Vec<(usize, usize)> {
-    let width = usize::from(COLS) * 8;
+    let width = usize::from(COLS) * 16;
     let mut cells: Vec<_> = a
         .chunks(3)
         .zip(b.chunks(3))
         .enumerate()
         .filter(|(_, (a, b))| a != b)
-        .map(|(i, _)| ((i % width) / 8, (i / width) / 16))
+        .map(|(i, _)| ((i % width) / 16, (i / width) / 32))
         .collect();
     cells.sort_unstable();
     cells.dedup();
@@ -153,7 +153,7 @@ fn a_recording_replays_into_a_frame_for_each_step_of_its_time() {
     let info = info.info();
     assert_eq!(
         (info.width, info.height),
-        (u32::from(COLS) * 8, u32::from(ROWS) * 16)
+        (u32::from(COLS) * 16, u32::from(ROWS) * 32)
     );
 }
 
