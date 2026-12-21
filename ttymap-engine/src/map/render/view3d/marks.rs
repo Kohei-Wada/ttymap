@@ -24,6 +24,9 @@ const STEP_DEG: f64 = 0.1;
 const MAX_STEPS: usize = 512;
 /// How far past the sides of the screen a line is kept before it is cut.
 const SIDE_SLACK: f32 = 1.05;
+/// Metres from the camera within which a model is drawn whole even past
+/// the ball's seam: that near, the flat ground's placement is true.
+const NEAR_MODEL: f32 = 50_000.0;
 /// Below this size on screen, in dots, a model shows as one dot.
 const MODEL_MIN_DOTS: f32 = 3.0;
 /// Where the light on a model's faces comes from, east, north and up:
@@ -234,8 +237,13 @@ impl Ground<'_> {
     /// where it stands.
     pub(super) fn model(&self, m: &Model, layers: &mut Layers, faces: bool) {
         let p = &m.pose;
-        // From this far any model is smaller than a dot.
-        if let Some(g) = self.globe {
+        // A model past the ball's seam is smaller than a dot; one nearer,
+        // or beside a camera high up, is drawn whole.
+        if let Some(g) = self.globe
+            && !self
+                .near(p.at, p.alt, p.sea)
+                .is_some_and(|q| self.cam.depth(q[1], q[2]) < g.seam.max(NEAR_MODEL))
+        {
             if !faces && let Some(a) = self.spot(g, p.at, p.alt, p.sea) {
                 layers.model_line(a, a, m.color, false);
             }

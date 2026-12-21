@@ -55,6 +55,13 @@ local LOOK_UP, ORBIT, EYE_CLEAR, ROW = 5, 12, 2, 0.75
 -- share of its distance it keeps.
 local PULL_IN, PULL_OUT, MIN_PULL = 0.25, 0.5, 0.1
 local function clamp_tilt(t) return math.max(LOOK_DOWN - 80, math.min(LOOK_DOWN + LOOK_UP, t)) end
+-- High up the camera looks down at least DIP_MARGIN past the horizon's
+-- dip, so the earth stays in view.
+local EARTH_R, DIP_MARGIN = 6371000, 10
+local function base_look_down(height)
+    local dip = math.deg(math.acos(EARTH_R / (EARTH_R + math.max(0, height))))
+    return math.min(80, math.max(LOOK_DOWN, dip + DIP_MARGIN))
+end
 
 local move = plane.move
 
@@ -99,7 +106,10 @@ end
 local DEFAULTS = {
     -- The id of the aircraft `f` flies; false: the one flown last.
     default = false,
-    aircraft = { "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone" },
+    aircraft = {
+        "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone",
+        "plugin.tps.aircraft.shuttle",
+    },
     -- Colors by aircraft id over the aircraft's own.
     colors = {},
     -- Round dials bottom right while flying; false: the line bottom left.
@@ -363,7 +373,7 @@ local function chase(s, frame, p, dt)
     s.cam_heading = (s.cam_heading + d * k) % 360
     local dist = s.kind.aircraft.chase[s.chase]
     local heading = (s.cam_heading + s.turn) % 360
-    local look_down = LOOK_DOWN - s.tilt
+    local look_down = math.min(80, base_look_down(p.alt - (frame:elevation(p.lon, p.lat) or 0)) - s.tilt)
     local eye = frame:eye()
     local row = eye and (eye.min_look_down < 0 and ROW or eye.row)
     local alt = p.alt + aim(frame, s, p, dist, heading, look_down, row)

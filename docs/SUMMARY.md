@@ -12,6 +12,7 @@
 
 - [3D view](3d-view.md)
 - [Flight](flight.md)
+  - [The aircraft](aircraft.md)
 - [Bundled plugins](plugins.md)
 
 # Configuration

@@ -9,7 +9,7 @@ chasing it from behind and above. It starts where the map is centred,
 airliner. `f` again stops it.
 
 *Fly* in the `:` palette lists the aircraft: the airliner, the fighter,
-the [drone](#drone) and [your own](flight-api.md). Enter flies the one
+the [drone](aircraft.md#drone), the [shuttle](aircraft.md#shuttle) and [your own](flight-api.md). Enter flies the one
 chosen. In flight, choosing another switches to it in place; choosing
 the one flying stops it.
 
@@ -40,18 +40,8 @@ Keys that move the map (`b` / `w`, `C-u` / `C-d`, `gg`, `0`, `3`, `n`, a
 jump to a search result or bookmark) stop the flight, at zoom 16 unless
 they bring their own. Other keys leave it flying.
 
-## Airliner and fighter
-
-| | Airliner | Fighter |
-| --- | --- | --- |
-| Bank | 15° a press, up to 45° | 25° a press, up to 75° |
-| Turn at full bank | 20°/s | 45°/s |
-| Nose up / down | 5° a press, up to 20° | 10° a press, up to 40° |
-| Climb at 250 m/s | about 85 m/s | about 160 m/s |
-| Speed | starts at 80 m/s, reaches 90% of a new speed in about 3.4 s | starts at 250 m/s, about 1.1 s |
-| Ceiling | 12000 m above the sea | 15000 m |
-| Chase distances | 60, 120 (start), 250, 500, 1000 m | 30, 60 (start), 120, 250, 500 m |
-| Afterburner | | A flickering flame, longer the faster it flies |
+How each one handles, its speeds and its camera steps:
+[The aircraft](aircraft.md).
 
 ## Things to know
 
@@ -66,13 +56,17 @@ they bring their own. Other keys leave it flying.
   are not loaded yet, it flies through.
 - Closer than the start distance, a banked plane may leave the view. The
   cockpit does not roll with the plane.
+- High up, the chase camera looks down at least 10° past the horizon, so
+  the earth stays in view. That starts about 25 km up; at 1000 km it
+  looks 40° down, and at most 80°.
 
 ## Dials
 
 While a flight runs, round dials bottom right take the place of the info
 window and the line bottom left: speed and height over the ground on
 log scales, the attitude and the compass turned to where the aircraft
-flies. Where four do not fit, the attitude goes first; below three, the
+flies. The scales go up to 100,000 km/h and 10,000 km; from 100 km up the
+height reads in km. Where four do not fit, the attitude goes first; below three, the
 line comes back.
 
 The camera's distance and the drone's speed and look show bottom left
@@ -80,28 +74,6 @@ for a few seconds when they change.
 
 The [minimap](3d-view.md#minimap) bottom left centres on the
 aircraft, its heading up.
-
-## Drone
-
-The drone hovers 150 m over the place the map shows, facing where the
-camera faces. It goes where
-its keys say, stops when they are let go, and slides along walls.
-
-| Keys | Map action | What it does |
-| --- | --- | --- |
-| `k` `Up` / `j` `Down` | pan up / down | Forward / back, where it faces |
-| `h` `Left` / `l` `Right` | pan left / right | Sideways left / right |
-| `<` / `>` | turn | Turn left / right |
-| `K` / `J` | | Up / down, 1.5 to 300 m over the ground |
-| `(` / `)` | pitch up / down | Its camera looks up / down, from straight down to 60° above level |
-| `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: 120, 60, 30, 12 m behind it, then its own camera |
-| `e` | | Speed: walk (5 km/h), town (29 km/h, the start), fast (101 km/h) |
-| `Space` | | Stop |
-| `f` | | Stop flying |
-
-With key releases a tap moves it a little and a held key at full speed;
-without, it moves while the terminal repeats the key. The wheel steps the camera; a drag turns the drone and tilts its
-camera.
 
 ## Settings
 
@@ -120,6 +92,7 @@ require("ttymap.pack").setup({
                     "plugin.tps.aircraft.airliner",
                     "plugin.tps.aircraft.fighter",
                     "plugin.tps.aircraft.drone",
+                    "plugin.tps.aircraft.shuttle",
                     "glider",
                 },
             },
@@ -131,10 +104,10 @@ require("ttymap.pack").setup({
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `default` | `false` | The id of the aircraft `f` flies, the last part of its module's name |
-| `aircraft` | the airliner, the fighter and the drone | Aircraft modules, in *Fly*'s order; a list given replaces this one |
+| `aircraft` | the airliner, the fighter, the drone and the shuttle | Aircraft modules, in *Fly*'s order; a list given replaces this one |
 | `colors` | `{}` | One color by aircraft id for the whole aircraft, in place of its paint |
 | `dials` | `true` | The [dials](#dials) while flying; false: the line bottom left |
 | `look_back` | `true` | The look swings back behind the plane; false: it stays until `v` |
-| `afterburner` | `true` | The flame behind the fighter; false: none |
+| `afterburner` | `true` | The flame behind the fighter and the shuttle; false: none |
 
 `"glider"` above is an aircraft of your own: [Your own aircraft](flight-api.md).

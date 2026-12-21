@@ -100,15 +100,16 @@ function M.draw(st, frame, a, craft, flight, view, dt)
         st.shown_at = now
         st.shown = {
             speed = string.format("%5d km/h", math.floor(kmh + 0.5)),
-            height = string.format("%5d m high", math.floor(high + 0.5)),
+            height = high >= 100000 and string.format("%5d km high", math.floor(high / 1000 + 0.5))
+                or string.format("%5d m high", math.floor(high + 0.5)),
             attitude = string.format("%s%2d° %+3d°", flight.roll > 0.5 and "R" or flight.roll < -0.5 and "L" or " ",
                 math.floor(math.abs(flight.roll) + 0.5), math.floor(flight.pitch + 0.5)),
             compass = dial.compass_label(flight.heading),
         }
     end
     local dials = {
-        speed = function() return gauge(kmh, 10, 10000) end,
-        height = function() return gauge(math.max(1, high), 1, 10000) end,
+        speed = function() return gauge(kmh, 10, 100000) end,
+        height = function() return gauge(math.max(1, high), 1, 10000000) end,
         attitude = function() return attitude(flight.roll, flight.pitch) end,
         compass = function() return dial.compass(flight.heading, dial.compass_needle or NEEDLE) end,
     }
