@@ -272,22 +272,7 @@ impl RenderPipeline {
         let turn = self.turn_for(vp);
         let visible = self.visible_tiles_for(vp);
         self.load_visible(&visible);
-        let (missing, here): (HashSet<TileKey>, HashSet<TileKey>) = visible
-            .iter()
-            .map(|v| TileKey::new(v.z, v.x, v.y))
-            .partition(|k| self.tile_cache.peek_tile(k).is_none());
-        for k in &here {
-            self.stand_ins.pop(k);
-        }
-        let parts: Vec<_> = missing
-            .iter()
-            .filter_map(|k| {
-                Some((
-                    k.clone(),
-                    stand_in(&self.tile_cache, &mut self.stand_ins, k)?,
-                ))
-            })
-            .collect();
+        let (missing, parts) = self.stand_ins_for(&visible);
         let tile_data = Self::collect_tile_data(
             &self.tile_cache,
             &self.renderer,
@@ -309,7 +294,7 @@ impl RenderPipeline {
     }
 
     /// A small flat map of [`INSET_LAYERS`], without names, its water
-    /// as shade. Asks for its tiles, and draws without those not in yet.
+    /// as shade. Asks for its tiles, and draws those not in yet from their stand-ins.
     fn draw_inset(
         &mut self,
         inset: &crate::map::render::overlay::Inset,
@@ -346,13 +331,14 @@ impl RenderPipeline {
             turn.as_ref(),
         );
         self.load_visible(&visible);
+        let (_, parts) = self.stand_ins_for(&visible);
         let tile_data = Self::collect_tile_data(
             &self.tile_cache,
             &renderer,
             &visible,
             inset.zoom,
             turn.as_ref(),
-            &[],
+            &parts,
         );
         let frame = renderer
             .draw(&tile_data, inset.zoom, inset.center, &[], turn)
@@ -614,6 +600,31 @@ impl RenderPipeline {
             self.renderer.width() as f64,
             self.renderer.height() as f64,
         )
+    }
+
+    /// The visible tiles not in yet, and the stand-ins of those that
+    /// have one. Drops the stand-ins of those that came.
+    fn stand_ins_for(
+        &mut self,
+        visible: &[VisibleTile],
+    ) -> (HashSet<TileKey>, Vec<(TileKey, Arc<DecodedTile>)>) {
+        let (missing, here): (HashSet<TileKey>, HashSet<TileKey>) = visible
+            .iter()
+            .map(|v| TileKey::new(v.z, v.x, v.y))
+            .partition(|k| self.tile_cache.peek_tile(k).is_none());
+        for k in &here {
+            self.stand_ins.pop(k);
+        }
+        let parts = missing
+            .iter()
+            .filter_map(|k| {
+                Some((
+                    k.clone(),
+                    stand_in(&self.tile_cache, &mut self.stand_ins, k)?,
+                ))
+            })
+            .collect();
+        (missing, parts)
     }
 
     /// Bring the visible tiles into memory, or ask for them.
