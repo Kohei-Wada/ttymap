@@ -852,14 +852,7 @@ impl View3dRenderer {
             cam.near_end = cam.near_end.min(horizon / cam.dist);
             cam.haze = cam.haze.min(cam.near_end);
         }
-        let tiles = sight(
-            cam,
-            at.cx,
-            at.cy,
-            z,
-            at.tile_m,
-            terrain.is_some().then(|| cam.reach(pivot)),
-        );
+        let tiles = sight(cam, &at, terrain.is_some().then(|| cam.reach(pivot)));
         if let Some(seam) = tiles.seam {
             cam.near_end = cam.near_end.min((seam / cam.dist).max(cam.seen(MIN_SEAM)));
             cam.haze = cam.haze.min(cam.near_end);

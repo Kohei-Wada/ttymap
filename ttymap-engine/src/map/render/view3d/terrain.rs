@@ -787,11 +787,7 @@ mod tests {
     fn far_ground_is_read_on_the_triangles_it_is_drawn_with() {
         let cam = super::super::tests::camera(200, 120);
         // A tile of bumps 8 km across, 20 km ahead, meshed coarse.
-        let place = Placement {
-            east: -4000.0,
-            north: 20_000.0,
-            scale: 8000.0,
-        };
+        let place = Placement::square(-4000.0, 20_000.0, 8000.0);
         let grid = Grid::from_fn(|[u, v]| {
             300.0 + 250.0 * (u * 17.0).sin() * (v * 13.0).cos() + 200.0 * (u * 41.0 + v).sin()
         });

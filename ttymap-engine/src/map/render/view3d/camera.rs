@@ -7,6 +7,10 @@ use crate::geo::{self, LonLat};
 use crate::map::View3d;
 use crate::map::camera::{FOV_DEG, LOW_DIST, MAX_EYE_PITCH, MIN_PITCH, UP_PITCH, stand_back};
 use crate::map::tile::TileKey;
+use std::f64::consts::{PI, TAU};
+
+/// Radius in metres of the sphere the tiles are drawn on.
+const SPHERE_M: f64 = geo::EARTH_CIRCUMFERENCE_M / TAU;
 
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
@@ -93,15 +97,11 @@ pub(super) fn frame(
     };
     let z = tile_zoom(zoom, width);
     let c = geo::ll2tile(center.lon, center.lat, z);
-    let mut at = Anchor {
-        cx: c.x,
-        cy: c.y,
-        z,
-        tile_m: tile_meters(center.lat, z),
-    };
+    let mut at = Anchor::new(c.x, c.y, z);
     if cam.eye {
         let [east, north] = cam.ahead();
-        (at.cx, at.cy) = at.tile(east, north);
+        let (cx, cy) = at.tile(east, north);
+        at = Anchor::new(cx, cy, z);
     }
     (cam, at, zoom)
 }
@@ -120,6 +120,13 @@ pub(crate) fn tile_zoom(zoom: f64, width: usize) -> u32 {
 
 pub(super) fn tile_meters(lat: f64, z: u32) -> f64 {
     geo::EARTH_CIRCUMFERENCE_M * lat.to_radians().cos() / f64::from(geo::tile_grid_size(z))
+}
+
+/// Latitude in radians of the row `y` tile units down at zoom `z`.
+fn tile_lat(y: f64, z: u32) -> f64 {
+    (PI * (1.0 - 2.0 * y / f64::from(geo::tile_grid_size(z))))
+        .sinh()
+        .atan()
 }
 
 #[derive(Clone)]
@@ -595,15 +602,38 @@ impl Camera {
     }
 }
 
-/// Where one tile's units land on the turned ground.
+/// Where one tile's units land on the ground: its top left corner
+/// `east` and `north` metres from the center, `scale` metres across.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Placement {
     pub(super) east: f32,
     pub(super) north: f32,
     pub(super) scale: f32,
+    /// East and north as the tile's units `u`, `v` lay them out from the
+    /// top left corner: by `u`, `v`, `uv`, `uu` and `vv`. The earth's
+    /// round surface bends a tile off a square.
+    pub(super) warp: [[f32; 5]; 2],
 }
 
 impl Placement {
+    /// A tile laid out square.
+    #[cfg(test)]
+    pub(super) fn square(east: f32, north: f32, scale: f32) -> Self {
+        Placement {
+            east,
+            north,
+            scale,
+            warp: [[scale, 0.0, 0.0, 0.0, 0.0], [0.0, -scale, 0.0, 0.0, 0.0]],
+        }
+    }
+
+    /// Metres east and north of the center of `p` (tile units).
+    pub(super) fn at(&self, [u, v]: [f32; 2]) -> [f32; 2] {
+        let w =
+            |[cu, cv, cuv, cuu, cvv]: [f32; 5]| u * (cu + cuv * v + cuu * u) + v * (cv + cvv * v);
+        [self.east + w(self.warp[0]), self.north + w(self.warp[1])]
+    }
+
     /// Whether anything from `lo` to `hi` metres over the tile may be in
     /// view.
     pub(super) fn shows(&self, cam: &Camera, lo: f32, hi: f32) -> bool {
@@ -611,11 +641,26 @@ impl Placement {
         quad_test(cam, &corners, f32::MAX, lo, hi)
     }
 
+    /// Tile units of the point `east`, `north` metres from the center.
+    pub(super) fn local(&self, east: f32, north: f32) -> [f32; 2] {
+        let mut p = [
+            (east - self.east) / self.scale,
+            (self.north - north) / self.scale,
+        ];
+        // The warp is small beside the tile: a few steps take it out.
+        for _ in 0..3 {
+            let [e, n] = self.at(p);
+            p = [
+                p[0] + (east - e) / self.scale,
+                p[1] - (north - n) / self.scale,
+            ];
+        }
+        p
+    }
+
     pub(super) fn ground(&self, cam: &Camera, p: [f32; 2]) -> [f32; 2] {
-        cam.turn(
-            self.east + p[0] * self.scale,
-            self.north - p[1] * self.scale,
-        )
+        let [east, north] = self.at(p);
+        cam.turn(east, north)
     }
 
     pub(super) fn sees(&self, cam: &Camera, b: Bounds, height: f32, far: f32) -> bool {
@@ -662,39 +707,100 @@ pub(super) fn clip(cam: &Camera, p: [f32; 3], q: [f32; 3]) -> Option<(Dot, Dot)>
     Some(((ax, ay, 1.0 / da), (bx, by, 1.0 / db)))
 }
 
-/// The map center in tile units at zoom `z`, where `tile_m` metres
-/// make a tile.
+/// The map center in tile units at zoom `z`. The ground around it lies
+/// flat with every point at its true distance and bearing from the
+/// center.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Anchor {
     pub(super) cx: f64,
     pub(super) cy: f64,
     pub(super) z: u32,
-    pub(super) tile_m: f64,
+    /// Sine and cosine of the center's latitude.
+    lat: (f64, f64),
 }
 
 impl Anchor {
-    /// Tile units of a point `east`, `north` metres from the center.
-    pub(super) fn tile(&self, east: f32, north: f32) -> (f64, f64) {
-        (
-            self.cx + f64::from(east) / self.tile_m,
-            self.cy - f64::from(north) / self.tile_m,
-        )
+    pub(super) fn new(cx: f64, cy: f64, z: u32) -> Self {
+        let lat = tile_lat(cy, z);
+        Anchor {
+            cx,
+            cy,
+            z,
+            lat: lat.sin_cos(),
+        }
     }
 
-    /// Meters east and north of the center, taking the shorter way
-    /// around the world from `near_east` (meters) when given.
-    pub(super) fn place(&self, ll: LonLat, near_east: Option<f64>) -> Option<[f64; 2]> {
+    /// Metres east and north of the center of the point `x`, `y` in tile
+    /// units.
+    pub(super) fn ground(&self, x: f64, y: f64) -> [f64; 2] {
+        let dlon = (x - self.cx) / f64::from(geo::tile_grid_size(self.z)) * TAU;
+        let (s, c) = tile_lat(y, self.z).sin_cos();
+        let ((s0, c0), (sd, cd)) = (self.lat, dlon.sin_cos());
+        let (east, north) = (sd * c, c0 * s - s0 * c * cd);
+        let h = east.hypot(north);
+        // Metres per unit of `h`: the arc over the chord's sine.
+        let k = if h > 0.0 {
+            SPHERE_M * h.atan2(s0 * s + c0 * c * cd) / h
+        } else {
+            SPHERE_M
+        };
+        [east * k, north * k]
+    }
+
+    /// Tile units of a point `east`, `north` metres from the center.
+    pub(super) fn tile(&self, east: f32, north: f32) -> (f64, f64) {
+        let (east, north) = (f64::from(east), f64::from(north));
+        let h = east.hypot(north);
+        let (sa, ca) = (h / SPHERE_M).sin_cos();
+        let k = if h > 0.0 { sa / h } else { 1.0 / SPHERE_M };
+        let (s0, c0) = self.lat;
+        let s = (s0 * ca + c0 * k * north).clamp(-1.0, 1.0);
+        let dlon = (east * k * c0).atan2(ca - s0 * s);
+        let n = f64::from(geo::tile_grid_size(self.z));
+        let y = (1.0 - s.asin().tan().asinh() / PI) / 2.0 * n;
+        (self.cx + dlon / TAU * n, y)
+    }
+
+    /// Meters east and north of the center.
+    pub(super) fn place(&self, ll: LonLat) -> Option<[f64; 2]> {
         let t = geo::ll2tile(ll.lon, ll.lat, self.z);
-        if !(t.x.is_finite() && t.y.is_finite()) {
-            return None;
+        (t.x.is_finite() && t.y.is_finite()).then(|| self.ground(t.x, t.y))
+    }
+
+    /// Where the tile `x`, `y` at zoom `zt` lands: scaled at its own
+    /// latitude, its corners where they truly lie.
+    pub(super) fn placement(&self, zt: u32, x: f64, y: f64) -> Placement {
+        let s = f64::from(1u32 << (self.z - zt));
+        let corner = |i: f64, j: f64| self.ground((x + i) * s, (y + j) * s);
+        let o = corner(0.0, 0.0);
+        let scale = s * tile_meters(tile_lat((y + 0.5) * s, self.z).to_degrees(), self.z);
+        let off = |i: f64, j: f64| {
+            let c = corner(i, j);
+            [
+                (c[0] - o[0] - i * scale) as f32,
+                (c[1] - o[1] + j * scale) as f32,
+            ]
+        };
+        let [r, d, x, mu, mv] =
+            [(1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.0), (0.0, 0.5)].map(|(i, j)| off(i, j));
+        // The corners' offsets, and the top and left edges' bows, as a
+        // polynomial in `u` and `v`.
+        let square = [scale as f32, -scale as f32];
+        let warp = [0, 1].map(|k| {
+            let (bu, bv) = (4.0 * mu[k] - 2.0 * r[k], 4.0 * mv[k] - 2.0 * d[k]);
+            let (su, sv) = if k == 0 {
+                (square[0], 0.0)
+            } else {
+                (0.0, square[1])
+            };
+            [r[k] + bu + su, d[k] + bv + sv, x[k] - r[k] - d[k], -bu, -bv]
+        });
+        Placement {
+            east: o[0] as f32,
+            north: o[1] as f32,
+            scale: scale as f32,
+            warp,
         }
-        let grid = f64::from(geo::tile_grid_size(self.z));
-        let mut east = geo::shortest_modular_dx(t.x - self.cx, grid) * self.tile_m;
-        if let Some(prev) = near_east {
-            let round = grid * self.tile_m;
-            east += ((prev - east) / round).round() * round;
-        }
-        Some([east, (self.cy - t.y) * self.tile_m])
     }
 }
 
@@ -844,14 +950,8 @@ pub(super) struct Sight {
 /// get coarser with distance and the near and far tiles never overlap
 /// or leave a gap. Near tiles go by the depth of their nearest corner.
 /// With no `horizon`, only the near tiles are chosen.
-pub(super) fn sight(
-    cam: &Camera,
-    cx: f64,
-    cy: f64,
-    z: u32,
-    tile_m: f64,
-    horizon: Option<f32>,
-) -> Sight {
+pub(super) fn sight(cam: &Camera, at: &Anchor, horizon: Option<f32>) -> Sight {
+    let (cx, cy, z) = (at.cx, at.cy, at.z);
     let mut sight = Sight {
         near: Vec::new(),
         seam: None,
@@ -871,15 +971,28 @@ pub(super) fn sight(
     let foot = [-back * cam.sin_h, -back * cam.cos_h];
     let up = cam.up();
     let s = f64::from(1u32 << (z - zr));
-    let reach_m = horizon.unwrap_or(0.0).max(near_m);
-    let reach = (f64::from(reach_m) / (tile_m * s)).ceil().min(64.0) as i32 + 1;
-    let (bx, by) = ((cx / s).floor() as i32, (cy / s).floor() as i32);
+    let reach_m = f64::from(horizon.unwrap_or(0.0).max(near_m));
+    // Tiles shrink toward the poles: as many as fit the reach where
+    // they are smallest, but only one world round.
+    let lat = tile_lat(cy, z);
+    let arc = (reach_m / SPHERE_M).min(PI);
+    let narrow = (lat.abs() + arc).min(89.0_f64.to_radians());
+    let n = f64::from(geo::tile_grid_size(z));
+    let row = |lat: f64| (1.0 - lat.tan().asinh() / PI) / 2.0 * n / s;
     let rows = geo::tile_grid_size(zr);
+    let top = (row((lat + arc).min(narrow)).floor() as i32 - 1).max(0);
+    let bottom = (row((lat - arc).max(-narrow)).floor() as i32 + 1).min(rows - 1);
+    let reach = (reach_m / (tile_meters(narrow.to_degrees(), z) * s)).ceil() + 1.0;
+    let reach = reach.min(f64::from(rows)) as i32;
+    let bx = (cx / s).floor() as i32;
+    let (from, across) = if 2 * reach < rows {
+        (bx - reach, 2 * reach + 1)
+    } else {
+        (bx - rows / 2, rows)
+    };
     let mut stack = Vec::new();
-    for ty in
-        (by.saturating_sub(reach)..=by.saturating_add(reach)).filter(|ty| (0..rows).contains(ty))
-    {
-        for tx in bx.saturating_sub(reach)..=bx.saturating_add(reach) {
+    for ty in top..=bottom {
+        for tx in from..from + across {
             stack.push((zr, tx, ty));
         }
     }
@@ -887,16 +1000,16 @@ pub(super) fn sight(
     let mut mid = Vec::new();
     let mut near = Vec::new();
     while let Some((zt, x, y)) = stack.pop() {
-        let s = f64::from(1u32 << (z - zt));
-        let place = Placement {
-            east: ((f64::from(x) * s - cx) * tile_m) as f32,
-            north: ((cy - f64::from(y) * s) * tile_m) as f32,
-            scale: (s * tile_m) as f32,
+        let place = at.placement(zt, f64::from(x), f64::from(y));
+        let gap = |k: usize| {
+            let v = CORNERS.map(|c| place.at(c)[k]);
+            let (lo, hi) = (
+                v.into_iter().fold(f32::MAX, f32::min),
+                v.into_iter().fold(f32::MIN, f32::max),
+            );
+            (lo - foot[k]).max(foot[k] - hi).max(0.0)
         };
-        let gap = |p: f32, lo: f32, hi: f32| (lo - p).max(p - hi).max(0.0);
-        let d = gap(foot[0], place.east, place.east + place.scale)
-            .hypot(gap(foot[1], place.north - place.scale, place.north))
-            .hypot(up);
+        let d = gap(0).hypot(gap(1)).hypot(up);
         let corners = CORNERS.map(|c| place.ground(cam, c));
         let in_near = corner_test(cam, &corners, near_m);
         let in_far = horizon.is_some_and(|h| d <= h && corner_test(cam, &corners, h));
@@ -1417,7 +1530,7 @@ mod tests {
 
     fn near(cam: &Camera, vp: &Viewport, z: u32) -> Vec<(i32, i32, Placement)> {
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-        sight(cam, c.x, c.y, z, tile_meters(vp.center.lat, z), None).near
+        sight(cam, &Anchor::new(c.x, c.y, z), None).near
     }
 
     #[test]
@@ -1469,14 +1582,7 @@ mod tests {
             };
             let cam = Camera::new(vp.center.lat, vp.zoom, view, W, H, z);
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-            let tiles = sight(
-                &cam,
-                c.x,
-                c.y,
-                z,
-                tile_meters(vp.center.lat, z),
-                Some(150_000.0),
-            );
+            let tiles = sight(&cam, &Anchor::new(c.x, c.y, z), Some(150_000.0));
             assert!(tiles.near.len() <= MAX_TILES, "{lat} {zoom}");
             assert!(tiles.far.len() <= FAR_TILES, "{lat} {zoom}");
         }
@@ -1541,8 +1647,7 @@ mod tests {
         };
         let cam = Camera::new(vp.center.lat, vp.zoom, view, w, h, z);
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-        let tm = tile_meters(vp.center.lat, z);
-        let tiles = sight(&cam, c.x, c.y, z, tm, Some(150_000.0));
+        let tiles = sight(&cam, &Anchor::new(c.x, c.y, z), Some(150_000.0));
         assert_eq!(tiles.near.len(), MAX_TILES);
         let seam = tiles.seam.expect("cut short");
         assert!(seam < cam.dist * cam.near_end, "{seam}");
@@ -1566,11 +1671,7 @@ mod tests {
     #[test]
     fn placement_sees_what_is_in_front_and_not_behind() {
         let (cam, _) = camera(35.69, 15.0, 0.0, 35.0);
-        let place = Placement {
-            east: 0.0,
-            north: 0.0,
-            scale: 1000.0,
-        };
+        let place = Placement::square(0.0, 0.0, 1000.0);
         let center = Bounds {
             x: 0.0,
             y: 0.0,
@@ -1594,14 +1695,7 @@ mod tests {
         let vp = viewport(35.69, zoom);
         let (cam, z) = camera(35.69, zoom, heading, 14.0);
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-        let tiles = sight(
-            &cam,
-            c.x,
-            c.y,
-            z,
-            tile_meters(vp.center.lat, z),
-            Some(horizon),
-        );
+        let tiles = sight(&cam, &Anchor::new(c.x, c.y, z), Some(horizon));
         (
             z,
             tiles.near.into_iter().map(|(x, y, _)| (x, y)).collect(),
@@ -1700,7 +1794,7 @@ mod tests {
                 );
                 let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
                 let tm = tile_meters(vp.center.lat, z);
-                let tiles = sight(&cam, c.x, c.y, z, tm, Some(150_000.0));
+                let tiles = sight(&cam, &Anchor::new(c.x, c.y, z), Some(150_000.0));
                 let grid = geo::tile_grid_size(z);
                 let leaves: Vec<TileKey> = tiles
                     .near
@@ -1712,11 +1806,11 @@ mod tests {
                 let mut seen = 0;
                 for ty in by - 12..=by + 12 {
                     for tx in bx - 12..=bx + 12 {
-                        let place = Placement {
-                            east: ((f64::from(tx) - c.x) * tm) as f32,
-                            north: ((c.y - f64::from(ty)) * tm) as f32,
-                            scale: tm as f32,
-                        };
+                        let place = Placement::square(
+                            ((f64::from(tx) - c.x) * tm) as f32,
+                            ((c.y - f64::from(ty)) * tm) as f32,
+                            tm as f32,
+                        );
                         let corners = CORNERS.map(|k| place.ground(&cam, k));
                         if !corner_test(&cam, &corners, cam.dist * cam.near_end) {
                             continue;
@@ -1742,14 +1836,7 @@ mod tests {
                 let vp = viewport(35.69, zoom);
                 let (cam, z) = camera(35.69, zoom, heading, pitch);
                 let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-                let tiles = sight(
-                    &cam,
-                    c.x,
-                    c.y,
-                    z,
-                    tile_meters(vp.center.lat, z),
-                    Some(150_000.0),
-                );
+                let tiles = sight(&cam, &Anchor::new(c.x, c.y, z), Some(150_000.0));
                 let at = format!("zoom {zoom} heading {heading} pitch {pitch}");
                 // Near the horizon there is ground past the near range.
                 assert!(pitch > 12.0 || !tiles.mid.is_empty(), "{at}");
@@ -1767,7 +1854,7 @@ mod tests {
                     let reach = cam.dist * cam.near_end * MID_REACH;
                     assert!(nearest < reach, "{at}: {k} at {nearest} past {reach}");
                 }
-                let without = sight(&cam, c.x, c.y, z, tile_meters(vp.center.lat, z), None);
+                let without = sight(&cam, &Anchor::new(c.x, c.y, z), None);
                 assert!(without.mid.is_empty(), "{at}");
             }
         }
@@ -1778,11 +1865,7 @@ mod tests {
         let (cam, _) = camera(35.69, 15.0, 0.0, 12.0);
         // Far ahead and off to the side: only what is tall enough shows.
         let ahead = cam.dist * 3.0;
-        let place = Placement {
-            east: 0.0,
-            north: ahead + cam.dist * 2.0,
-            scale: 10.0,
-        };
+        let place = Placement::square(0.0, ahead + cam.dist * 2.0, 10.0);
         assert!(place.shows(&cam, 0.0, 0.0));
         let behind = Placement {
             north: -ahead,
@@ -1793,11 +1876,7 @@ mod tests {
         // unless it lies low, and ground under the camera below its bottom
         // unless something there stands tall.
         let (down, _) = camera(35.69, 15.0, 0.0, 70.0);
-        let top = Placement {
-            east: 0.0,
-            north: down.dist * 6.0,
-            scale: 10.0,
-        };
+        let top = Placement::square(0.0, down.dist * 6.0, 10.0);
         assert!(!top.shows(&down, 0.0, 0.0));
         assert!(top.shows(&down, -20_000.0, 0.0));
         let foot = Placement {
@@ -1814,15 +1893,7 @@ mod tests {
             let vp = viewport(lat, zoom);
             let (cam, z) = camera(lat, zoom, 0.0, 14.0);
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-            let tiles = sight(
-                &cam,
-                c.x,
-                c.y,
-                z,
-                tile_meters(vp.center.lat, z),
-                Some(150_000.0),
-            )
-            .far;
+            let tiles = sight(&cam, &Anchor::new(c.x, c.y, z), Some(150_000.0)).far;
             assert!(tiles.len() <= FAR_TILES, "{lat} {zoom}");
             for (k, _, _) in &tiles {
                 assert!((0..geo::tile_grid_size(k.z)).contains(&k.y), "{k}");

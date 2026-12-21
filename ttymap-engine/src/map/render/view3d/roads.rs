@@ -557,11 +557,7 @@ mod tests {
     fn a_near_road_is_a_band_and_a_far_one_a_line() {
         let cam = camera(200, 120);
         // A primary road straight ahead from the pivot, in 20 m steps.
-        let place = Placement {
-            east: -0.5,
-            north: 4000.0,
-            scale: 1.0,
-        };
+        let place = Placement::square(-0.5, 4000.0, 1.0);
         let line: Vec<[f32; 2]> = (0..200).map(|k| [0.5, 4000.0 - 20.0 * k as f32]).collect();
         let end = way_end(&cam, Way::Main);
         let segs = band_segments(&cam, place, None, &line, 16.0, end);

@@ -9,7 +9,7 @@ use lru::LruCache;
 use serde::{Deserialize, Serialize};
 
 use super::blocks::{self, Blocks, FRAME_POINTS, KeptBlocks, SentBlocks};
-use super::camera::{Anchor, Camera, Placement};
+use super::camera::{Anchor, Camera};
 use super::marks::Ground;
 use super::terrain::{Curve, FarMesh, TileGround};
 use crate::geo::{self, LonLat};
@@ -548,7 +548,7 @@ impl Lens {
     /// metres above the ground at `ll` (above the sea with `sea`),
     /// buildings left out.
     pub fn hidden(&self, ll: LonLat, alt: f32, sea: bool) -> bool {
-        let Some([east, north]) = self.at.place(ll, None) else {
+        let Some([east, north]) = self.at.place(ll) else {
             return false;
         };
         let (east, north) = (east as f32, north as f32);
@@ -590,18 +590,13 @@ impl Lens {
             };
             return Some(ground.lift(at(tx, ty, x, y)) - self.marks().drop(east, north));
         }
-        let Anchor { cx, cy, tile_m, .. } = self.at;
         for &zt in &self.far_zooms {
             let s = f64::from(1u32 << (self.at.z - zt));
             let (x, y) = (x / s, y / s);
             let (tx, ty) = (x.floor(), y.floor());
             let wrap = (tx as i32).rem_euclid(geo::tile_grid_size(zt));
             if let Some((g, cells)) = self.relief.far_grid(zt, wrap, ty as i32) {
-                let place = Placement {
-                    east: ((tx * s - cx) * tile_m) as f32,
-                    north: ((cy - ty * s) * tile_m) as f32,
-                    scale: (s * tile_m) as f32,
-                };
+                let place = self.at.placement(zt, tx, ty);
                 let ground = TileGround {
                     grid: Some(g),
                     pivot: self.relief.pivot,
@@ -725,7 +720,7 @@ fn cross(from: f32, steps: impl Iterator<Item = f32>, above: impl Fn(f32) -> f32
 #[cfg(test)]
 mod tests {
     use super::super::HORIZON_M;
-    use super::super::camera::tile_zoom;
+    use super::super::camera::{Placement, tile_zoom};
     use super::*;
 
     const W: usize = 400;
@@ -961,10 +956,8 @@ mod tests {
 
         let height = range(z, 10.0, 25_000.0);
         let far = far_lens(0.0, 14.0, zoom, &height);
-        let (x, y) = (
-            c.x + 25_000.0 * 10f64.to_radians().sin() / far.at.tile_m,
-            c.y - 25_000.0 * 10f64.to_radians().cos() / far.at.tile_m,
-        );
+        let (s, c) = 10f32.to_radians().sin_cos();
+        let (x, y) = far.at.tile(25_000.0 * s, 25_000.0 * c);
         let peak = far.elevation(geo::tile2ll(x, y, z)).expect("far terrain");
         assert!(
             (peak - height(x, y)).abs() < 60.0,
@@ -1048,10 +1041,10 @@ mod tests {
         };
         let probe = lens(heading, pitch, zoom, flat());
         let mut cam = probe.cam;
-        let Anchor { cx, cy, z, tile_m } = probe.at;
+        let z = probe.at.z;
         (cam.zlo, cam.zhi) = (-4500.0, 4500.0);
         cam.near_end = Camera::new(CENTER.lat, zoom, view, W, H, z).near_end;
-        let tiles = super::super::camera::sight(&cam, cx, cy, z, tile_m, Some(cam.reach(300.0)));
+        let tiles = super::super::camera::sight(&cam, &probe.at, Some(cam.reach(300.0)));
         if let Some(seam) = tiles.seam {
             cam.near_end = cam.near_end.min((seam / cam.dist).max(1.5));
         }
@@ -1116,7 +1109,7 @@ mod tests {
     /// Where a point on the ground found by `ground` shows on screen,
     /// near or far.
     fn back(l: &Lens, ll: LonLat) -> Option<(f32, f32)> {
-        let [east, north] = l.at.place(ll, None)?.map(|m| m as f32);
+        let [east, north] = l.at.place(ll)?.map(|m| m as f32);
         let [x, y] = l.cam.turn(east, north);
         let near = l.marks().height(east, north);
         if l.cam.depth(y, near) <= l.cam.dist * l.cam.near_end {
@@ -1169,7 +1162,7 @@ mod tests {
             .map(|y| y as f32 + 0.5)
             .find_map(|y| l.ground(x, y))
             .expect("ground below the horizon");
-        let [east, north] = l.at.place(top, None).expect("placed").map(|m| m as f32);
+        let [east, north] = l.at.place(top).expect("placed").map(|m| m as f32);
         let [_, ahead] = l.cam.turn(east, north);
         let d = ahead + l.cam.dist * l.cam.cos_p;
         assert!(
