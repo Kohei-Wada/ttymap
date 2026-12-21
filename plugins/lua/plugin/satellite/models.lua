@@ -48,14 +48,21 @@ local function body(s, f, a, b)
     face(f, b)
 end
 
--- A flat panel in the plane z, `x0..x1` by `y0..y1`.
-local function panel(s, f, x0, x1, y0, y1, z)
-    local p = { { x0, y0, z }, { x1, y0, z }, { x1, y1, z }, { x0, y1, z } }
+-- A flat panel `x0..x1` by `y0..y1` at height z, turned `tilt` degrees
+-- about the x axis, ahead up.
+local function panel(s, f, x0, x1, y0, y1, z, tilt)
+    local c, n = math.cos(math.rad(tilt or 0)), math.sin(math.rad(tilt or 0))
+    local function at(x, y) return { x, y * c, z + y * n } end
+    local p = { at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1) }
     ring(s, p)
     face(f, p)
 end
 
 local WHITE, GREY, GOLD, BLUE = "#d9dce1", "#8d939c", "#c08a2e", "#5b84d6"
+
+-- Solar wings turn about their mast to face the sun; half way between
+-- flat and upright they show from beside and from above.
+local TILT = 45
 
 -- The ISS: its truss 109 m across the way it flies, the modules along
 -- it, eight solar wings fore and aft off the truss's ends, radiators
@@ -77,8 +84,8 @@ local function iss()
     body(s, f, prism_x(20, 0, 2.2, -9, -2.1))
     paint(WHITE)
     -- Zvezda's own wings.
-    panel(s, f, -15, -2.1, -34, -31, 0)
-    panel(s, f, 2.1, 15, -34, -31, 0)
+    panel(s, f, -15, -2.1, -34, -31, 0, TILT)
+    panel(s, f, 2.1, 15, -34, -31, 0, TILT)
     paint(BLUE)
     -- The radiators, hung under the truss.
     for _, side in ipairs({ -1, 1 }) do
@@ -88,8 +95,8 @@ local function iss()
     paint(WHITE)
     -- The solar wings, 12 by 35 m, two pairs each side.
     for _, x in ipairs({ -47, -33, 33, 47 }) do
-        panel(s, f, x - 6, x + 6, 3, 38, 4.5)
-        panel(s, f, x - 6, x + 6, -38, -3, 4.5)
+        panel(s, f, x - 6, x + 6, 3, 38, 4.5, TILT)
+        panel(s, f, x - 6, x + 6, -38, -3, 4.5, TILT)
     end
     paint(GOLD)
     return { segments = s, faces = f, face_colors = colors, span = 109 }
@@ -105,8 +112,8 @@ local function generic()
     wire.paint(colors, f, GOLD)
     seg(s, { -1, 0, 0 }, { -2, 0, 0 })
     seg(s, { 1, 0, 0 }, { 2, 0, 0 })
-    panel(s, f, -8, -2, -1, 1, 0)
-    panel(s, f, 2, 8, -1, 1, 0)
+    panel(s, f, -8, -2, -1, 1, 0, TILT)
+    panel(s, f, 2, 8, -1, 1, 0, TILT)
     wire.paint(colors, f, BLUE)
     return { segments = s, faces = f, face_colors = colors, span = 16 }
 end
