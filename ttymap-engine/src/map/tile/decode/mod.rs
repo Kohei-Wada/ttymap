@@ -21,6 +21,7 @@ use crate::map::styler::StyleMemo;
 
 mod decompress;
 mod geometry;
+mod part;
 mod tags;
 
 pub mod proto {

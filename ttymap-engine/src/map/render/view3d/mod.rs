@@ -179,6 +179,22 @@ impl Bands {
 /// Hands out the terrain grid of a tile, or `None` while it is on its way.
 pub(crate) type GridSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Grid>;
 
+/// Hands out what to draw in place of a tile not in yet: the part of a
+/// coarser tile that covers it, the same while it comes from the same
+/// tile. Never fetches.
+pub(crate) type StandInSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Arc<DecodedTile>>;
+
+/// A scene drawn in place of a tile not in yet, from the stand-in it
+/// was built from, with its land cover.
+struct StandIn {
+    tile: Arc<DecodedTile>,
+    scene: Arc<Scene>,
+    cover: Arc<Cover>,
+}
+
+/// Stand-in scenes kept: a frame's near and mid tiles.
+const STAND_INS: usize = 64;
+
 /// Rows of cells in a strip of the canvas: the threads take the strips
 /// one by one, so those with more to draw are shared out.
 const STRIP_ROWS: usize = 4;
@@ -440,6 +456,7 @@ pub struct View3dRenderer {
     /// come from.
     far_covers: LruCache<TileKey, Arc<FarCover>>,
     globe_tiles: LruCache<TileKey, Arc<globe::GlobeTile>>,
+    stand_ins: LruCache<TileKey, StandIn>,
     /// Elevation the camera turns around, kept while the grids near the
     /// center are on their way.
     pivot: f32,
@@ -478,6 +495,7 @@ impl View3dRenderer {
             footings: HashMap::new(),
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             globe_tiles: LruCache::new(NonZeroUsize::new(256).expect("nonzero")),
+            stand_ins: LruCache::new(NonZeroUsize::new(STAND_INS).expect("nonzero")),
             pivot: 0.0,
             sky: SkyLook::OFF,
             held: HashMap::new(),
@@ -496,6 +514,7 @@ impl View3dRenderer {
         self.footings.clear();
         self.far_covers.clear();
         self.globe_tiles.clear();
+        self.stand_ins.clear();
     }
 
     #[cfg(test)]
@@ -524,12 +543,14 @@ impl View3dRenderer {
 
     /// Draw the frame `f`. `tile` hands the decoded tile for a key to
     /// its callback, or requests the tile and returns without calling
-    /// it. With `terrain`, the ground stands at its elevation; without,
-    /// it is flat.
+    /// it; a near or mid tile not in is drawn from `stand_in`, if any.
+    /// With `terrain`, the ground stands at its elevation; without, it
+    /// is flat.
     pub(crate) fn draw(
         &mut self,
         f: &FrameRequest<'_>,
         mut tile: impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
+        mut stand_in: Option<StandInSource<'_>>,
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
         let (vp, view) = (f.vp, f.view);
@@ -549,7 +570,8 @@ impl View3dRenderer {
         });
         let rise = view.alt.map_or(0.0, |a| rise(a, ground));
         let (mut cam, at, zoom) = camera::frame(vp.center, vp.zoom, view, screen, rise);
-        let (bands, mut relief) = self.gather(f, at, &mut cam, &mut tile, &mut terrain);
+        let (bands, mut relief) =
+            self.gather(f, at, &mut cam, &mut tile, &mut stand_in, &mut terrain);
         relief.rise = rise;
         relief.aspect = vp.aspect;
         self.finish(f, cam, at, zoom, bands, relief)
@@ -851,6 +873,7 @@ impl View3dRenderer {
         at: Anchor,
         cam: &mut Camera,
         tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
+        stand_in: &mut Option<StandInSource<'_>>,
         terrain: &mut Option<GridSource<'_>>,
     ) -> (Bands, Relief) {
         let (alt, renderer) = (f.view.alt, f.renderer);
@@ -965,23 +988,34 @@ impl View3dRenderer {
                 relief.add(&key, g);
             }
             let scene = self.scene(&key, renderer, tile);
+            let part = match (&scene, stand_in.as_mut()) {
+                (None, Some(source)) => self.stand_in(&key, renderer, source),
+                _ => None,
+            };
             if terrain.is_some() {
-                let cover = scene.as_ref().map(|s| match self.covers.get(&key) {
-                    Some(c) => c.clone(),
-                    None => {
-                        let c = Arc::new(Cover::new(s));
-                        self.covers.insert(key.clone(), c.clone());
-                        c
-                    }
-                });
+                let cover = match (&scene, &part) {
+                    (Some(s), _) => Some(match self.covers.get(&key) {
+                        Some(c) => c.clone(),
+                        None => {
+                            let c = Arc::new(Cover::new(s));
+                            self.covers.insert(key.clone(), c.clone());
+                            c
+                        }
+                    }),
+                    (None, Some((_, c))) => Some(c.clone()),
+                    (None, None) => None,
+                };
                 ground.push(NearGround {
                     place,
                     grid: g.clone(),
                     cover,
                 });
             }
-            if let Some(scene) = scene {
+            let standing = part.is_some();
+            if let Some(scene) = scene.or(part.map(|(s, _)| s)) {
+                // A stand-in has no buildings to stand on its grid.
                 let footing = g.as_ref().map(|g| match self.footings.get(&key) {
+                    _ if standing => Arc::new(Footing::new(scene.clone(), g.clone())),
                     Some(f) if f.reads(&scene, g) => f.clone(),
                     _ => {
                         let f = Arc::new(Footing::new(scene.clone(), g.clone()));
@@ -1016,7 +1050,11 @@ impl View3dRenderer {
                 if !place.shows(cam, lo, g.hi - pivot + SKYLINE_M) {
                     continue;
                 }
-                if let Some(scene) = self.scene(&key, renderer, tile) {
+                let scene = self.scene(&key, renderer, tile).or_else(|| {
+                    let source = stand_in.as_mut()?;
+                    Some(self.stand_in(&key, renderer, source)?.0)
+                });
+                if let Some(scene) = scene {
                     mid.push(MidTile {
                         place,
                         grid: g,
@@ -1056,10 +1094,38 @@ impl View3dRenderer {
         let mut built = None;
         tile(key, &mut |t| built = Some(Scene::new(t, renderer)));
         let s = Arc::new(built?);
+        self.stand_ins.pop(key);
         let bytes = s.bytes();
         self.scene_bytes += bytes;
         self.scenes.put(key.clone(), (s.clone(), bytes));
         Some(s)
+    }
+
+    /// The scene of the stand-in for tile `key`, with its land cover,
+    /// built once for each stand-in.
+    fn stand_in(
+        &mut self,
+        key: &TileKey,
+        renderer: &Renderer,
+        source: &mut StandInSource<'_>,
+    ) -> Option<(Arc<Scene>, Arc<Cover>)> {
+        let tile = source(key)?;
+        if let Some(s) = self.stand_ins.get(key)
+            && Arc::ptr_eq(&s.tile, &tile)
+        {
+            return Some((s.scene.clone(), s.cover.clone()));
+        }
+        let scene = Arc::new(Scene::new(&tile, renderer));
+        let cover = Arc::new(Cover::new(&scene));
+        self.stand_ins.put(
+            key.clone(),
+            StandIn {
+                tile,
+                scene: scene.clone(),
+                cover: cover.clone(),
+            },
+        );
+        Some((scene, cover))
     }
 
     /// Drop the scenes used longest ago while they come to more than

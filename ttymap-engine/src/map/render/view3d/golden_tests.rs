@@ -168,6 +168,7 @@ fn frame_view(
                 f(&others(key));
             }
         },
+        None,
         ground
             .map(|ground| {
                 Box::new(move |key: &TileKey| {
@@ -571,6 +572,7 @@ fn small_canvases_draw_without_panicking() {
                             }
                         },
                         None,
+                        None,
                     );
                     assert_eq!(
                         (frame.cols as usize, frame.rows as usize),
@@ -797,6 +799,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
             time: 0.0,
         },
         |key, f| f(&road(key)),
+        None,
         terrain.then_some(&mut flat as super::GridSource<'_>),
     )
 }
@@ -953,6 +956,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                     time: 0.0,
                 },
                 |_, _| {},
+                None,
                 Some(&mut grid),
             );
         }
@@ -1346,6 +1350,7 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
                 f(&tile);
             }
         },
+        None,
         Some(&mut no_grid),
     );
     let palette = renderer.styler().palette().in_3d(true);
@@ -1484,6 +1489,7 @@ fn countryside_from(center: LonLat, zoom: f64, view: View3d, overlays: &Overlays
             time: 0.0,
         },
         |key, f| f(&countryside(key)),
+        None,
         Some(&mut flat as super::GridSource<'_>),
     )
 }
@@ -1629,6 +1635,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
             time: 0.0,
         },
         |_, _| {},
+        None,
         Some(&mut grids as super::GridSource<'_>),
     )
 }
@@ -1942,6 +1949,7 @@ fn eye_views_draw_without_panicking() {
                                 f(&tile);
                             }
                         },
+                        None,
                         grids,
                     );
                     assert_eq!(
@@ -2348,6 +2356,7 @@ fn the_clocks_sky_is_the_sky_of_the_draws_time() {
                     f(&tile);
                 }
             },
+            None,
             Some(&mut no_grid),
         )
         .to_ansi()
