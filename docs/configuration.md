@@ -78,7 +78,7 @@ Top-level namespaces:
 | Namespace | What it controls |
 |---|---|
 | `ttymap.opt.map` | initial lat/lon/zoom + zoom envelope |
-| `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain), [3D sky](#sky), [24-bit colors](#colors) |
+| `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain), [3D sky](#sky), [24-bit colors](#colors), [cell shape](#cell-shape) |
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | memory and disk cache sizes, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
@@ -196,6 +196,18 @@ flight's compass dial takes it too.
 | `label_station` | names of stations |
 | `label_road` | names of roads |
 | `aircraft` | live aircraft of the `aircraft` plugin, their markers, names and 3D models |
+
+## Cell shape
+
+ttymap asks the terminal how tall a cell is against its width
+([Fonts](install.md#fonts)). If yours does not say, as herdr does not,
+give a cell's height over its width in pixels, 2.25 for 8x18 px cells:
+
+```lua
+ttymap.opt.render.cell_aspect = 2.25  -- nil (the default) asks the terminal
+```
+
+Set, it wins over what the terminal says.
 
 ## Terrain
 
