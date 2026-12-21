@@ -28,6 +28,7 @@
 -- prior body for an hour anyway, so this is a non-issue.
 
 local window = require "ttymap.window"
+local models = require "plugin.satellite.models"
 local M = {}
 
 local PAUSE_S = 1
@@ -52,6 +53,17 @@ local function format_position(pos)
     return string.format("%.1f°N, %.1f°E  %dkm",
         pos.lat, pos.lon,
         math.floor(pos.alt / 1000 + 0.5))
+end
+
+-- Degrees clockwise from north from `a` to `b`, and nose up as the
+-- height changes along the way.
+local function course(a, b)
+    local p1, p2 = math.rad(a.lat), math.rad(b.lat)
+    local dl = math.rad(b.lon - a.lon)
+    local y = math.sin(dl) * math.cos(p2)
+    local x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    local ground = math.sqrt((p2 - p1) ^ 2 + (dl * math.cos(p1)) ^ 2) * 6378137
+    return math.deg(math.atan(y, x)) % 360, math.deg(math.atan(b.alt - a.alt, math.max(ground, 1)))
 end
 
 --- First lon/lat that actually represents a position for `sat`, or
@@ -201,7 +213,54 @@ function M.make(specs)
     local w = nil           -- window handle while open; nil while closed
     local tick_handle = nil -- on_tick subscription while open
 
+    local marks = nil
+    local mark_items = {}
+
+    -- In 3D each single satellite is a model with its name beside it.
+    local function show_models(view, right)
+        local n = 0
+        for i, sat in ipairs(sats) do
+            local p = sat.visible and sat.kind == "single" and sat.positions
+            local scale = p and sat.course and models.place(view, models.shape_of(sat.norad_id).span, p.lon, p.lat, p.alt)
+            if scale then
+                local color = (i == selected) and "accent_alt" or sat.color
+                local shape = models.shape_of(sat.norad_id)
+                p.heading, p.pitch = sat.course[1], sat.course[2]
+                models.show(i, shape, p, scale, color)
+                local off = shape.span * scale / 2
+                n = n + 1
+                local it = mark_items[n] or {}
+                mark_items[n] = it
+                it.lat = p.lat + math.deg(off * math.cos(right) / 6378137)
+                it.lon = p.lon + math.deg(off * math.sin(right) / (6378137 * math.cos(math.rad(p.lat))))
+                it.alt, it.sea, it.label, it.color = p.alt, true, " " .. sat.display, color
+            end
+        end
+        for k = n + 1, #mark_items do mark_items[k] = nil end
+        models.sweep()
+        if marks then
+            marks:set(mark_items)
+        else
+            marks = ttymap.map.add_marks(mark_items)
+        end
+    end
+
+    local function clear_models()
+        models.clear()
+        if marks then
+            marks:remove()
+            marks = nil
+        end
+    end
+
     local function paint_markers(frame)
+        local cam = frame:camera()
+        local eye = cam.mode == "3d" and frame:eye()
+        if eye then
+            show_models(models.view(eye, frame:area_width()), math.rad(cam.heading + 90))
+        else
+            clear_models()
+        end
         -- Spatial dedup for group entries: at low zoom Starlink-class
         -- constellations pack hundreds of sats into a few pixels and
         -- the map turns into solid colour. Bucket positions into a
@@ -229,7 +288,7 @@ function M.make(specs)
                         end
                     end
                 end
-            else
+            elseif not eye then
                 if sat.positions then
                     frame:point(sat.positions.lon, sat.positions.lat, "◉", color)
                     frame:label(sat.positions.lon, sat.positions.lat, " " .. sat.display, color)
@@ -329,6 +388,10 @@ function M.make(specs)
                 else
                     local pos = ttymap.sgp4.propagate(sat.tles)
                     if pos then sat.positions = pos end
+                    -- Which way it flies, from where it is a few seconds on.
+                    local t = os.time()
+                    local a, b = ttymap.sgp4.propagate(sat.tles, t), ttymap.sgp4.propagate(sat.tles, t + 10)
+                    if a and b then sat.course = { course(a, b) } end
                 end
             end
         end
@@ -365,6 +428,7 @@ function M.make(specs)
         if w then
             w:close()
             w = nil
+            clear_models()
             if tick_handle then
                 tick_handle:remove()
                 tick_handle = nil

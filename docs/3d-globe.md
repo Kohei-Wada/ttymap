@@ -45,7 +45,8 @@ the sea, the earth is seen as a ball.
 - North of the tiles (85.05°N) is sea, the Arctic Ocean. South of them
   is land, Antarctica: an ice color was tried, but the `bright` style's
   snow is the color of its water.
-- Plugins' marks and lines, and the `Lens`, stand on the near ground
-  short of the seam and on the ball past it. A line on the ball is laid
+- Plugins' marks, lines and models, and the `Lens`, stand on the near
+  ground short of the seam and on the ball past it, a model upright
+  there. A line on the ball is laid
   in 0.1° steps. Names: the near ground's short of the seam, the ball's
   past it, placed together.
