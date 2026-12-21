@@ -15,13 +15,25 @@ return {
         name = "ttymap plugins",
         plugins = {
             "aircraft",
-            "geo_quiz",
-            "geohash",
             "quake",
             "satellite",
-            "terminator",
             "tps",
-            "wiki",
         },
+    },
+    {
+        id = "github.com/ttymap/ttymap-geo-quiz", source = "ttymap/ttymap-geo-quiz",
+        version = "v2.1.0", plugins = { "geo_quiz" },
+    },
+    {
+        id = "github.com/ttymap/ttymap-geohash", source = "ttymap/ttymap-geohash",
+        version = "v1.0.0", plugins = { "geohash" },
+    },
+    {
+        id = "github.com/ttymap/ttymap-terminator", source = "ttymap/ttymap-terminator",
+        version = "v1.0.0", plugins = { "terminator" },
+    },
+    {
+        id = "github.com/ttymap/ttymap-wiki", source = "ttymap/ttymap-wiki",
+        version = "v1.0.0", plugins = { "wiki" },
     },
 }

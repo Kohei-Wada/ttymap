@@ -26,7 +26,7 @@ ttymap's own repository holds several plugins. To load only some, declare it:
 
 ```lua
 require("ttymap.pack").setup({
-    { "Kohei-Wada/ttymap", plugins = { "wiki", "quake" } },
+    { "Kohei-Wada/ttymap", plugins = { "aircraft", "quake" } },
 })
 ```
 
@@ -78,7 +78,7 @@ require("ttymap.pack").setup({
 Each plugin gets its `opts` when it starts, as with lazy.nvim. With more
 than one plugin in the repository, as far as ttymap knows (those you list,
 and the default ones of a [default repository](#choosing-plugins)), `opts`
-is keyed by plugin name, `opts = { wiki = { ... }, quake = { ... } }`, and
+is keyed by plugin name, `opts = { aircraft = { ... }, quake = { ... } }`, and
 a name that is not one of them is an error that lists them. With one, it
 is that plugin's own. A wrong option name is an error where the plugin
 checks them.

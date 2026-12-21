@@ -136,10 +136,10 @@ at a runtime layer with its own `init.lua`.
 ## Bundled plugins
 
 `runtime/lua/plugin/` holds the plugins needed offline or on every
-start; `runtime/init.lua` requires them. `plugins/lua/plugin/` holds the
-ones `ttymap.pack` fetches; `runtime/lua/ttymap/pack/defaults.lua` names
-them. Those stay in this repository so that one change can cover the Lua
-API and the plugins that use it. A directory plugin's entry is
+start; `runtime/init.lua` requires them. `plugins/lua/plugin/` and
+repositories in the ttymap org hold the ones `ttymap.pack` fetches;
+`runtime/lua/ttymap/pack/defaults.lua` names them and pins the org's to a
+tag. A directory plugin's entry is
 `<plugin>/init.lua`; its other files load as `require
 "plugin.<plugin>.<name>"`.
 
@@ -204,6 +204,7 @@ package **follows** ttymap:
   in a sibling `plugins/lua/plugin/`) it loads from there: no fetch, no
   record, not touched by the palette commands. The sibling ranks right
   after that layer's `lua/` in `package.path`, above any installed copy.
+  The org's are fetched.
 
 A declaration with `dir` skips the checkout: its `lua/` is appended to
 `package.path` like a checkout's, it is not in the lockfile, and the
