@@ -88,10 +88,11 @@ ttymap.register_keybind({
 - `on_release` also comes when ttymap can no longer tell: the terminal
   loses focus, the keybind is removed (on the next frame), and for
   Enter, Tab and Backspace, which report no release, right after each
-  press. A symbol typed with Shift (`(`, `>`) is reported let go under
-  its unshifted key; a release ttymap saw no press for lets go of the
-  symbols held. Opening a window or the palette does not end a hold;
-  the release still arrives.
+  press. A symbol typed with Shift (`(`, `>`) is reported let go, and
+  pressed again if Shift is let go first, under its unshifted key. A
+  release ttymap saw no press for lets go of the symbols held. Opening
+  a window or the palette does not end a hold; the release still
+  arrives.
 
 ## Events
 
