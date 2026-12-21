@@ -48,6 +48,11 @@ impl Models {
         Self { cols, rows, on }
     }
 
+    /// Whether a model shows in the cell at `row`, `col`.
+    pub(super) fn at(&self, row: usize, col: usize) -> bool {
+        !self.on.is_empty() && self.on[row * self.cols + col]
+    }
+
     /// Whether a model shows within `gap` of cells `a..b` of `row`.
     fn near(&self, row: usize, a: usize, b: usize, gap: (usize, usize)) -> bool {
         if self.on.is_empty() {

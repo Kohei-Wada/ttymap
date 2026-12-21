@@ -646,6 +646,7 @@ impl Lens {
             truecolor: false,
             shades: &[],
             globe: self.globe.as_ref(),
+            daylight: None,
         }
     }
 

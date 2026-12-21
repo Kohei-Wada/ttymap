@@ -333,6 +333,11 @@ ttymap.opt = {}
 ---@param opts? { level?: "info"|"warn"|"error" }
 function ttymap.notify(message, opts) end
 
+--- The point the sun stands straight over, in degrees.
+---@param t? number Unix seconds; now when nil.
+---@return { lon: number, lat: number }
+function ttymap.sun(t) end
+
 --- ttymap's clock in seconds: moved by the loop, not the wall clock.
 ---@return number
 function ttymap.now() end

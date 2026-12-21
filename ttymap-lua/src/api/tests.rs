@@ -2114,3 +2114,25 @@ fn on_release_must_be_a_function() {
         .to_string();
     assert!(err.contains("spec.on_release must be a function"), "{err}");
 }
+
+#[test]
+fn sun_gives_the_point_under_the_sun_now_or_at_a_time() {
+    let (lua, _handles, _ops) = install_for_test();
+    // 2026-12-21 03:00 UTC: noon a little west of 135°E, over the
+    // Tropic of Capricorn.
+    let (lon, lat): (f64, f64) = lua
+        .load("local s = ttymap.sun(1797822000); return s.lon, s.lat")
+        .eval()
+        .expect("sun at a time");
+    assert!((lon - 134.5).abs() < 0.2, "{lon}");
+    assert!((lat + 23.4).abs() < 0.2, "{lat}");
+    let (lon, lat): (f64, f64) = lua
+        .load("local s = ttymap.sun(); return s.lon, s.lat")
+        .eval()
+        .expect("sun now");
+    assert!(
+        (-180.0..180.0).contains(&lon) && lat.abs() < 23.5,
+        "{lon} {lat}"
+    );
+    assert!(lua.load("ttymap.sun('noon')").exec().is_err());
+}

@@ -45,6 +45,13 @@ the sea, the earth is seen as a ball.
 - North of the tiles (85.05°N) is sea, the Arctic Ocean. South of them
   is land, Antarctica: an ice color was tried, but the `bright` style's
   snow is the color of its water.
+- Day and night (`sky::Daylight`): each cell is lit where the ray
+  through its middle meets a sphere at sea level. That is the ball's,
+  or short of the band one bent as the far ground is. The sun's height
+  there darkens the cell's colors toward the night sky's. Terrain is
+  left out. A cell a model shows in keeps its colors: the model is lit
+  by the sun itself. In 256 colors each darkened color is looked up
+  once and kept.
 - Plugins' marks, lines and models, and the `Lens`, stand on the near
   ground short of the seam and on the ball past it, a model upright
   there. A line on the ball is laid
