@@ -122,6 +122,9 @@ pub struct TileCache {
     /// their arrival asks for a redraw.
     wanted: HashSet<TileKey>,
     aim: Option<Aim>,
+    /// Tiles asked for since [`Self::set_view`] before the aim was set:
+    /// those a 3D frame places its camera with, ranked first.
+    unaimed: HashSet<TileKey>,
 }
 
 /// How far from what a 3D view looks at a tile lies, in steps: fewer
@@ -169,6 +172,7 @@ impl TileCache {
             dem: None,
             wanted: HashSet::new(),
             aim: None,
+            unaimed: HashSet::new(),
         }
     }
 
@@ -239,6 +243,7 @@ impl TileCache {
         self.center_y = center.y;
 
         self.aim = None;
+        self.unaimed.clear();
         self.reprioritize();
     }
 
@@ -250,9 +255,20 @@ impl TileCache {
     }
 
     fn reprioritize(&self) {
-        let (cx, cy, cz, aim) = (self.center_x, self.center_y, self.current_z, &self.aim);
+        let (cx, cy, cz) = (self.center_x, self.center_y, self.current_z);
+        let aim = self.aim();
         self.client
             .update_view(&|key: &TileKey| priority(key, cx, cy, cz, aim.as_ref()));
+    }
+
+    /// The aim, with the tiles asked for before it at its first step.
+    fn aim(&self) -> Option<impl Fn(&TileKey) -> u32 + Sync + '_> {
+        let (aim, unaimed) = (self.aim.as_ref()?, &self.unaimed);
+        Some(
+            move |key: &TileKey| {
+                if unaimed.contains(key) { 0 } else { aim(key) }
+            },
+        )
     }
 
     /// Whether the fetch backend has finished all outstanding work.
@@ -419,6 +435,9 @@ impl TileCache {
         if self.memory_cache.contains(key) {
             return self.memory_cache.get(key).map(|(t, _)| t);
         }
+        if self.aim.is_none() {
+            self.unaimed.insert(key.clone());
+        }
         if !self.load_in_background(key, true) {
             self.wanted.insert(key.clone());
             self.enqueue(key.clone(), true);
@@ -522,7 +541,7 @@ impl TileCache {
             self.center_x,
             self.center_y,
             self.current_z,
-            self.aim.as_ref(),
+            self.aim().as_ref(),
         );
         if wanted {
             self.client.enqueue(&key, priority);
@@ -534,7 +553,13 @@ impl TileCache {
 
 /// A tile's place in the fetch queue for a view centered on `cx`, `cy`
 /// in tile units at zoom `cz`.
-fn priority(key: &TileKey, cx: f64, cy: f64, cz: u32, aim: Option<&Aim>) -> TilePriority {
+fn priority(
+    key: &TileKey,
+    cx: f64,
+    cy: f64,
+    cz: u32,
+    aim: Option<&impl Fn(&TileKey) -> u32>,
+) -> TilePriority {
     // Modular distance is computed in `cz`-space (matching cx/cy) so
     // the antimeridian wrap is correct for same-z keys. Cross-z scoring
     // is approximate but `zoom_diff` already dominates it.
