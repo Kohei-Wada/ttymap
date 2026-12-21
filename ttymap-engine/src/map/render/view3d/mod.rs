@@ -49,7 +49,7 @@ use self::record::{
 };
 use self::roads::way_end;
 use self::scene::{Scene, Shape, Way};
-use self::terrain::{FarMesh, TileGround};
+use self::terrain::{Curve, FarMesh, TileGround};
 use super::frame::{MapCell, MapFrame};
 use super::objects::Objects;
 use super::overlay::Overlays;
@@ -131,10 +131,11 @@ struct Bands {
 
 impl Bands {
     /// The ground under the `i`th near scene, on terrain.
-    fn lift(&self, i: usize) -> Option<TileGround<'_>> {
+    fn lift<'a>(&'a self, cam: &'a Camera, i: usize) -> Option<TileGround<'a>> {
         self.terrain.then(|| TileGround {
             grid: self.grids[i].as_deref(),
             pivot: self.pivot,
+            curve: Some(Curve::new(cam, self.scenes[i].1)),
             far: None,
         })
     }
@@ -151,7 +152,8 @@ impl Bands {
         TileGround {
             grid: Some(grid),
             pivot: self.pivot,
-            far: Some(FarMesh::new(cam, place, cells)),
+            curve: Some(Curve::new(cam, place)),
+            far: Some(FarMesh { cells }),
         }
     }
 
@@ -235,6 +237,9 @@ struct Frame<'a> {
     sky: Option<&'a sky::Paint>,
     /// Canvas row of the horizon, under which nothing is sky.
     horizon: f32,
+    /// Where flat ground curving away under a high eye ends in each
+    /// column of cells, in dot rows; empty when it ends level.
+    rim: Vec<f32>,
 }
 
 impl Frame<'_> {
@@ -251,7 +256,7 @@ impl Frame<'_> {
     }
 
     /// Clear `l` for rows `rows` of the canvas; on flat ground, the
-    /// ground ends where the buildings do.
+    /// ground ends where the buildings do, or lower at the horizon.
     fn reset(&self, l: &mut Layers, rows: std::ops::Range<usize>) {
         let cam = self.cam;
         l.reset_strip(cam.w as usize, cam.h as usize, rows);
@@ -259,12 +264,12 @@ impl Frame<'_> {
         l.haze = Some(self.palette.sky);
         let end = if self.shading.is_some() {
             self.horizon
-        } else if cam.eye {
-            cam.ground_end()
         } else {
-            cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4)
+            flat_end(cam).max(self.horizon)
         };
+        let end = self.rim.iter().copied().fold(end, f32::min);
         l.sky = (end.max(0.0) as usize).min(cam.h as usize);
+        l.rim.clone_from(&self.rim);
         l.roll = cam.rolled().map(|r| (r, end));
     }
 
@@ -542,15 +547,25 @@ impl View3dRenderer {
         let colors = Colors::new(palette);
         // The ground ends `reach` away, under the eye's level by its
         // height over that far and by the earth curving away.
-        let dip = if bands.terrain {
-            let reach = cam.reach(bands.pivot);
-            f64::from(eye_height(&cam, bands.pivot) / reach + reach / (2.0 * fog::EARTH_R))
-                .to_degrees()
-        } else {
-            0.0
-        };
+        let dip = fog::dip(
+            eye_height(&cam, bands.pivot),
+            cam.reach(bands.pivot),
+            cam.earth(),
+        );
         let eye = f64::from(eye_height(&cam, bands.pivot));
         let paint = sky::Paint::new(&self.sky, palette, &cam, dip, eye, vp.center, time);
+        let horizon = sky::horizon(&cam, dip, f64::from(cam.w / 2.0));
+        let end = flat_end(&cam);
+        let rim = if bands.terrain || cam.rolled().is_some() || horizon <= end {
+            Vec::new()
+        } else {
+            (0..cam.w as usize / 2)
+                .map(|c| {
+                    let u = f64::from(c as f32 * 2.0 + 1.0 - cam.w / 2.0);
+                    sky::horizon(&cam, dip, u).max(end)
+                })
+                .collect()
+        };
         let shading = shading(&mut cam, &bands, palette);
         let frame = Frame {
             cam: &cam,
@@ -560,7 +575,8 @@ impl View3dRenderer {
             palette,
             shading: shading.as_ref(),
             sky: paint.as_ref(),
-            horizon: sky::horizon(&cam, dip),
+            horizon,
+            rim,
         };
         let heights = z == geo::MAX_TILE_ZOOM;
         let truecolor = self.sky.truecolor;
@@ -612,7 +628,11 @@ impl View3dRenderer {
         }
         let mut placed = Vec::new();
         if renderer.labels_visible() {
-            let z = |i: usize, p: [f32; 2]| bands.lift(i).map_or(0.0, |g| g.lift(p));
+            let z = |i: usize, p: [f32; 2]| {
+                bands
+                    .lift(&cam, i)
+                    .map_or_else(|| terrain::flat_z(&cam, bands.scenes[i].1, p), |g| g.z(p))
+            };
             let labels = labels::project(&cam, &bands.scenes, zoom, &z);
             let dots = self.strips.iter().flat_map(|s| s.layers.model_dots());
             let models = labels::Models::new(cols, rows, width, dots.copied());
@@ -818,11 +838,20 @@ impl View3dRenderer {
             // A camera laid down level keeps over flat ground too.
             lift = cam.climb(|_| Some(0.0));
         }
+        cam.sea = pivot.max(0.0);
 
         let mut scenes = Vec::new();
         let mut grids = Vec::new();
         let mut footings = Vec::new();
         let mut ground = Vec::new();
+        // No near ground past the horizon: the earth hides it.
+        let reach = cam.reach(pivot);
+        let ahead = reach - cam.dist * cam.cos_p;
+        let horizon = cam.depth(ahead, -pivot.max(0.0) - cam.bend().drop(0.0, ahead));
+        if reach < cam.dist * cam.near_end && horizon > 0.0 {
+            cam.near_end = cam.near_end.min(horizon / cam.dist);
+            cam.haze = cam.haze.min(cam.near_end);
+        }
         let tiles = sight(
             cam,
             at.cx,
@@ -1034,6 +1063,15 @@ fn rise(alt: Alt, ground: Option<f32>) -> f32 {
     }
 }
 
+/// Canvas row of dots where the flat near ground ends.
+fn flat_end(cam: &Camera) -> f32 {
+    if cam.eye {
+        cam.ground_end()
+    } else {
+        cam.cy - cam.f * cam.sin_p * (1.0 - 1.0 / cam.near_end) / cam.cos_p.max(1e-4)
+    }
+}
+
 /// Metres the eye stands over the sea, the ground it turns around
 /// `pivot` metres up.
 fn eye_height(cam: &Camera, pivot: f32) -> f32 {
@@ -1061,7 +1099,7 @@ fn shading(cam: &mut Camera, bands: &Bands, palette: &ColorPalette) -> Option<Sh
         horizon: 1.0 / reach,
     });
     let eye = eye_height(cam, pivot);
-    let horizon = fog::horizon(eye);
+    let horizon = fog::horizon(eye, cam.earth());
     let haze = far.map(|f| {
         (
             f,
@@ -1121,6 +1159,7 @@ impl<O: Out> Painter<O> {
             let tile = TileGround {
                 grid: t.grid.as_deref(),
                 pivot,
+                curve: Some(Curve::new(cam, t.place)),
                 far: None,
             };
             terrain::mesh(cam, t.place, tile, i as u32, &mut self.rec, &mut pts);

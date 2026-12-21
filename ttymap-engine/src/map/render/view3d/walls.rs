@@ -7,6 +7,7 @@ use super::Bands;
 use super::camera::Camera;
 use super::look::{Colors, MARKS};
 use super::record::{Edge, Out};
+use super::terrain;
 use crate::theme::Color;
 
 /// Metres from the ground to the first floor, and between floors above.
@@ -80,7 +81,7 @@ pub(super) fn inside(cam: &Camera, bands: &Bands) -> bool {
     let z = cam.eye_z();
     let [east, north] = cam.unturn(eye);
     bands.scenes.iter().enumerate().any(|(i, (scene, place))| {
-        let lift = bands.lift(i);
+        let lift = bands.lift(cam, i);
         // The eye in the tile's units, as the buildings' bounds are.
         let (x, y) = (
             (east - place.east) / place.scale,
@@ -91,7 +92,8 @@ pub(super) fn inside(cam: &Camera, bands: &Bands) -> bool {
             if (b.bounds.x - x).powi(2) + (b.bounds.y - y).powi(2) > r * r {
                 return false;
             }
-            let lz = lift.map_or(0.0, |g| g.lift([b.bounds.x, b.bounds.y]));
+            let at = [b.bounds.x, b.bounds.y];
+            let lz = lift.map_or_else(|| terrain::flat_z(cam, *place, at), |g| g.z(at));
             if b.top < GROUND_FLOOR + FLOOR || z < b.base + lz || z > b.top + lz {
                 return false;
             }

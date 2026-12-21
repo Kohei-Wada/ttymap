@@ -219,7 +219,7 @@ impl<O: Out> Painter<O> {
             if part.is_empty() {
                 continue;
             }
-            let lift = bands.lift(i);
+            let lift = bands.lift(cam, i);
             let footing = bands.footings[i].as_deref();
             for k in part {
                 let b = &scene.buildings[k];
@@ -232,7 +232,11 @@ impl<O: Out> Painter<O> {
                             stray: f.stray[k],
                         }),
                     ),
-                    _ => (lift.map_or(0.0, |g| g.lift([b.bounds.x, b.bounds.y])), None),
+                    _ => {
+                        let at = [b.bounds.x, b.bounds.y];
+                        let z = lift.map_or_else(|| terrain::flat_z(cam, *place, at), |g| g.z(at));
+                        (z, None)
+                    }
                 };
                 let s = Standing {
                     b,

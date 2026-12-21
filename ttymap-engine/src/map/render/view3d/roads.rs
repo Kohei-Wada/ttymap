@@ -131,7 +131,10 @@ fn band_segments(
             let (a, b) = (line[i], line[i + 1]);
             let depth = |p: [f32; 2]| {
                 let y = place.ground(cam, p)[1];
-                cam.depth(y, lift.map_or(0.0, |g| g.z(p)))
+                cam.depth(
+                    y,
+                    lift.map_or_else(|| terrain::flat_z(cam, place, p), |g| g.z(p)),
+                )
             };
             // The nearer end decides: a long straight block runs on from it.
             let d = depth(a).min(depth(b));
@@ -257,7 +260,7 @@ impl<O: Out> Painter<O> {
         for fill in [true, false] {
             for i in self.mine(bands.scenes.len()) {
                 let (scene, place) = &bands.scenes[i];
-                let (place, lift) = (*place, bands.lift(i));
+                let (place, lift) = (*place, bands.lift(cam, i));
                 let mut near = NearWay {
                     place,
                     lift,
@@ -337,9 +340,10 @@ impl<O: Out> Painter<O> {
             if !near {
                 return;
             }
-            let ([px, py], [qx, qy]) = (place.ground(cam, a), place.ground(cam, b));
-            if let Some((a, b)) = terrain::reach(cam, [px, py, 0.0], [qx, qy, 0.0], end) {
-                self.rec.ground_line((a.0, a.1), (b.0, b.1), color);
+            for (p, q) in terrain::bent(cam, place, a, b) {
+                if let Some((a, b)) = terrain::reach(cam, p, q, end) {
+                    self.rec.ground_line((a.0, a.1), (b.0, b.1), color);
+                }
             }
             return;
         };
@@ -372,7 +376,7 @@ impl<O: Out> Painter<O> {
             Some(g) => g.point(cam, place, p),
             None => {
                 let [x, y] = place.ground(cam, p);
-                [x, y, 0.0]
+                [x, y, terrain::flat_z(cam, place, p)]
             }
         });
         let near = cam.near();

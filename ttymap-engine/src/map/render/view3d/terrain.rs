@@ -83,30 +83,29 @@ fn smooth(x: f32, (lo, hi): (f32, f32)) -> f32 {
 
 /// The ground under one tile in one frame, as it is drawn: its grid
 /// raised from the pivot, flat at the pivot while the grid is on its
-/// way, and past the near tiles (`far`) meshed coarser and dropped
-/// with the earth's curve.
+/// way, dropped with the earth's curve where it lies (`curve`), and past
+/// the near tiles (`far`) meshed coarser.
 #[derive(Clone, Copy)]
 pub(super) struct TileGround<'a> {
     pub(super) grid: Option<&'a Grid>,
     pub(super) pivot: f32,
-    pub(super) far: Option<FarMesh<'a>>,
+    /// `None` leaves the curve out, for the ground's height alone.
+    pub(super) curve: Option<Curve<'a>>,
+    pub(super) far: Option<FarMesh>,
 }
 
-/// How a tile past the near tiles is meshed: `cells` across and down,
-/// each corner dropped with the earth's curve where it lies on the
-/// turned ground.
+/// Where a tile lies on the turned ground, so each corner of its mesh
+/// drops with the earth's curve.
 #[derive(Clone, Copy)]
-pub(super) struct FarMesh<'a> {
-    pub(super) cells: [usize; 2],
+pub(super) struct Curve<'a> {
     cam: &'a Camera,
     place: Placement,
     bend: Bend,
 }
 
-impl<'a> FarMesh<'a> {
-    pub(super) fn new(cam: &'a Camera, place: Placement, cells: [usize; 2]) -> Self {
-        FarMesh {
-            cells,
+impl<'a> Curve<'a> {
+    pub(super) fn new(cam: &'a Camera, place: Placement) -> Self {
+        Curve {
             cam,
             place,
             bend: cam.bend(),
@@ -114,10 +113,25 @@ impl<'a> FarMesh<'a> {
     }
 }
 
+/// How a tile past the near tiles is meshed: `cells` across and down.
+#[derive(Clone, Copy)]
+pub(super) struct FarMesh {
+    pub(super) cells: [usize; 2],
+}
+
 impl TileGround<'_> {
     /// Cells across and down the tile is meshed with.
     pub(super) fn cells(&self) -> [usize; 2] {
         self.far.map_or([N, N], |f| f.cells)
+    }
+
+    /// Metres the earth's curve drops the ground at `p` (tile units),
+    /// not on the mesh's triangles.
+    pub(super) fn drop(&self, p: [f32; 2]) -> f32 {
+        self.curve.map_or(0.0, |c| {
+            let [x, y] = c.place.ground(c.cam, p);
+            c.bend.drop(x, y)
+        })
     }
 
     /// Height above the pivot of the ground drawn at `p` (tile units),
@@ -133,12 +147,12 @@ impl TileGround<'_> {
     /// Height above the pivot of the ground drawn at `p`, on the
     /// triangles the tile is meshed with, the earth's curve and all.
     pub(super) fn z(&self, p: [f32; 2]) -> f32 {
-        match self.far {
-            Some(f) => on_mesh(f.cells, p, |k, [i, j]| {
+        match (self.curve, self.far) {
+            (Some(c), Some(_)) => on_mesh(self.cells(), p, |k, [i, j]| {
                 let uv = [i as f32 / N as f32, j as f32 / N as f32];
-                self.corner(k, f.place.ground(f.cam, uv))
+                self.corner(k, c.place.ground(c.cam, uv))
             }),
-            None => self.lift(p),
+            _ => self.lift(p) - self.drop(p),
         }
     }
 
@@ -153,10 +167,7 @@ impl TileGround<'_> {
     /// `turned` on the camera's ground.
     fn corner(&self, k: usize, [x, y]: [f32; 2]) -> f32 {
         let z = self.grid.map_or(0.0, |g| g.h[k] - self.pivot);
-        match self.far {
-            Some(f) => z - f.bend.drop(x, y),
-            None => z,
-        }
+        z - self.curve.map_or(0.0, |c| c.bend.drop(x, y))
     }
 
     /// Elevation in metres at the grid's corner `k`, for its color.
@@ -557,6 +568,38 @@ pub(super) fn reach(cam: &Camera, p: [f32; 3], q: [f32; 3], end: f32) -> Option<
 /// A piece of a segment on the turned ground.
 pub(super) type Piece = ([f32; 3], [f32; 3]);
 
+/// Longest piece of a line on flat ground kept straight on the curved
+/// earth: the curve sags under a metre between its ends.
+pub(super) const CURVE_STEP_M: f32 = 7_500.0;
+
+/// Height above the pivot of flat ground at `p` (tile units): lowered
+/// by the earth's curve.
+pub(super) fn flat_z(cam: &Camera, place: Placement, p: [f32; 2]) -> f32 {
+    let [x, y] = place.ground(cam, p);
+    -cam.bend().drop(x, y)
+}
+
+/// The segment from `a` to `b` (tile units) on flat ground, in pieces
+/// that follow the earth's curve.
+pub(super) fn bent(
+    cam: &Camera,
+    place: Placement,
+    a: [f32; 2],
+    b: [f32; 2],
+) -> impl Iterator<Item = Piece> {
+    let [pa, pb] = [a, b].map(|p| place.ground(cam, p));
+    let k = ((pb[0] - pa[0]).hypot(pb[1] - pa[1]) / CURVE_STEP_M)
+        .ceil()
+        .clamp(1.0, 64.0) as usize;
+    let bend = cam.bend();
+    let at = move |i: usize| {
+        let t = i as f32 / k as f32;
+        let (x, y) = (pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t);
+        [x, y, -bend.drop(x, y)]
+    };
+    (0..k).map(move |i| (at(i), at(i + 1)))
+}
+
 /// A segment on the turned ground cut where its depth crosses `end`
 /// camera distances: the part up to it and the part past it.
 pub(super) fn split(
@@ -755,7 +798,8 @@ mod tests {
         let ground = TileGround {
             grid: Some(&grid),
             pivot: 40.0,
-            far: Some(FarMesh::new(&cam, place, [4, 2])),
+            curve: Some(Curve::new(&cam, place)),
+            far: Some(FarMesh { cells: [4, 2] }),
         };
         let mut tris = Tris::default();
         mesh(&cam, place, ground, 0, &mut tris, &mut Vec::new());

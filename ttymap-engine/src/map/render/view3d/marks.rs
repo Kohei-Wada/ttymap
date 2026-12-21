@@ -59,15 +59,23 @@ pub(super) struct Ground<'a> {
 }
 
 impl Ground<'_> {
-    fn height(&self, east: f32, north: f32) -> f32 {
-        self.relief.height(&self.at, east, north)
+    /// Height above the pivot of the ground drawn `east` and `north`
+    /// metres from the center, lowered by the earth's curve.
+    pub(super) fn height(&self, east: f32, north: f32) -> f32 {
+        self.relief.height(&self.at, east, north) - self.drop(east, north)
+    }
+
+    /// Metres the earth's curve lowers the ground `east` and `north`
+    /// metres from the center.
+    pub(super) fn drop(&self, east: f32, north: f32) -> f32 {
+        let [x, y] = self.cam.turn(east, north);
+        self.cam.bend().drop(x, y)
     }
 
     /// Height above the pivot of a point `alt` metres above the sea,
     /// lowered by the earth's curve as the far ground is.
     pub(super) fn over_sea(&self, east: f32, north: f32, alt: f32) -> f32 {
-        let [x, y] = self.cam.turn(east, north);
-        alt - self.relief.pivot - self.cam.bend().drop(x, y)
+        alt - self.relief.pivot - self.drop(east, north)
     }
 
     /// Screen dots of a point `up` meters above the ground at the center,
