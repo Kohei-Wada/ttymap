@@ -261,12 +261,17 @@ fn the_cells_drawn_over_the_map_are_laid_over_the_replayed_map() {
     assert!(!said.contains("map alone"), "{said}");
     let (without, said) = run(&old, "without");
     assert!(said.contains("replaying the map alone"), "{said}");
-    assert_eq!(with.len(), without.len());
 
     let recording = ttymap_app::record::read(&rec).unwrap();
     let start = recording.commands[1].0;
+    let last_draw = recording.commands.last().unwrap().0;
     let over_times: Vec<f64> = recording.over.iter().map(|(t, _)| *t).collect();
     assert_eq!(over_times.len(), 3);
+    let frames_until = |end: f64| ((end - start) * 20.0).floor() as usize + 1;
+    // The last cells are written after the last `Draw`, so `with` can end a
+    // frame later than `without`, and that frame has nothing to compare to.
+    assert_eq!(without.len(), frames_until(last_draw));
+    assert_eq!(with.len(), frames_until(last_draw.max(over_times[2])));
     let text_cells: Vec<_> = (2..7).map(|c| (c, 1)).collect();
     let mut seen = [0; 3];
     for (k, (with, without)) in with.iter().zip(&without).enumerate() {
