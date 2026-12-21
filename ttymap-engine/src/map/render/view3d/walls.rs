@@ -314,6 +314,7 @@ mod tests {
         let mut cam = camera(400, 200);
         cam.eye = true;
         (cam.sin_p, cam.cos_p, cam.zp) = (0.0, 1.0, 2.0);
+        cam.rebend();
         cam
     }
 

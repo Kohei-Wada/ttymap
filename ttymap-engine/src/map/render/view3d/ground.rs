@@ -1,7 +1,7 @@
 //! The ground of the 3D view: the near tiles' water, parks and woods,
 //! and past them the far ground and the horizon in the fog.
 
-use super::camera::{Camera, Placement, clip_polygon};
+use super::camera::{Camera, Placement, clip_polygon, hypot};
 use super::globe::clip_depth;
 use super::look::Colors;
 use super::record::STIPPLE;
@@ -102,7 +102,7 @@ impl<O: Out> Painter<O> {
                 for (i, &a) in ring.iter().enumerate() {
                     let b = ring[(i + 1) % ring.len()];
                     let [pa, pb] = [a, b].map(|p| place.ground(cam, p));
-                    let k = ((pb[0] - pa[0]).hypot(pb[1] - pa[1]) / CURVE_STEP_M)
+                    let k = (hypot(pb[0] - pa[0], pb[1] - pa[1]) / CURVE_STEP_M)
                         .ceil()
                         .clamp(1.0, 64.0) as usize;
                     self.foot.extend((0..k).map(|s| {

@@ -381,7 +381,7 @@ impl Lens {
         let stood = cam.dist;
         cam.raise(relief.lift);
         cam.near_end = relief.near_end;
-        cam.sea = relief.pivot.max(0.0);
+        cam.set_sea(relief.pivot.max(0.0));
         let z = at.z;
         let mut far_zooms: Vec<u32> = relief
             .far_grids

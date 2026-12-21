@@ -9,7 +9,7 @@ use crate::theme::Color;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::camera::{CORNERS, Camera, Dot, Placement, clip, cross_near};
+use super::camera::{CORNERS, Camera, Dot, Placement, clip, cross_near, hypot};
 use super::cover::UNKNOWN;
 use super::fog::Bend;
 use super::record::{NO_COVER, Out};
@@ -160,7 +160,22 @@ impl TileGround<'_> {
     /// at its height.
     pub(super) fn point(&self, cam: &Camera, place: Placement, p: [f32; 2]) -> [f32; 3] {
         let [x, y] = place.ground(cam, p);
-        [x, y, self.z(p)]
+        [x, y, self.z_at(place, p, [x, y])]
+    }
+
+    /// [`TileGround::z`] at `p` on the tile placed at `place`, which
+    /// lies at `turned` on the camera's ground.
+    pub(super) fn z_at(&self, place: Placement, p: [f32; 2], [x, y]: [f32; 2]) -> f32 {
+        match (self.curve, self.far) {
+            (Some(c), None) => {
+                debug_assert!(
+                    c.place == place,
+                    "a tile's ground laid at another placement"
+                );
+                self.lift(p) - c.bend.drop(x, y)
+            }
+            _ => self.z(p),
+        }
     }
 
     /// As [`TileGround::z`] at the grid's corner `k`, which lies at
@@ -579,6 +594,22 @@ pub(super) fn flat_z(cam: &Camera, place: Placement, p: [f32; 2]) -> f32 {
     -cam.bend().drop(x, y)
 }
 
+/// Height above the pivot of `p` (tile units) on a tile placed at
+/// `place`, which lies at `turned` on the camera's ground: on `lift`'s
+/// ground, else flat ground lowered by the earth's curve.
+pub(super) fn z_at(
+    cam: &Camera,
+    place: Placement,
+    lift: Option<TileGround<'_>>,
+    p: [f32; 2],
+    turned: [f32; 2],
+) -> f32 {
+    match lift {
+        Some(g) => g.z_at(place, p, turned),
+        None => -cam.bend().drop(turned[0], turned[1]),
+    }
+}
+
 /// The segment from `a` to `b` (tile units) on flat ground, in pieces
 /// that follow the earth's curve.
 pub(super) fn bent(
@@ -588,7 +619,7 @@ pub(super) fn bent(
     b: [f32; 2],
 ) -> impl Iterator<Item = Piece> {
     let [pa, pb] = [a, b].map(|p| place.ground(cam, p));
-    let k = ((pb[0] - pa[0]).hypot(pb[1] - pa[1]) / CURVE_STEP_M)
+    let k = (hypot(pb[0] - pa[0], pb[1] - pa[1]) / CURVE_STEP_M)
         .ceil()
         .clamp(1.0, 64.0) as usize;
     let bend = cam.bend();

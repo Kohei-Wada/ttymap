@@ -75,7 +75,7 @@ pub(super) fn project<'a>(
     cam: &Camera,
     scenes: &'a [(Arc<Scene>, Placement)],
     zoom: f64,
-    lift: &dyn Fn(usize, [f32; 2]) -> f32,
+    lift: &dyn Fn(usize, [f32; 2], [f32; 2]) -> f32,
 ) -> Vec<Projected<'a>> {
     let mut out = Vec::new();
     for (si, (scene, place)) in scenes.iter().enumerate() {
@@ -84,7 +84,7 @@ pub(super) fn project<'a>(
                 continue;
             }
             let [x, y] = place.ground(cam, label.p);
-            let z = lift(si, label.p);
+            let z = lift(si, label.p, [x, y]);
             let Some((sx, sy, depth)) = cam.project(x, y, z, cam.seen(LABEL_FAR)) else {
                 continue;
             };
