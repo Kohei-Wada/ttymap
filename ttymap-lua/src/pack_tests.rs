@@ -366,7 +366,7 @@ fn spec_rejects_bad_declarations() {
         r#"{ "o/r", opts = 1 }"#,
         r#"{ "o/r", plugins = { "a", "b" }, opts = { a = 1 } }"#,
         r#"{ "o/r", plugins = { "a", "b" }, opts = { c = {} } }"#,
-        r#"{ "Kohei-Wada/ttymap", plugins = { "wiki" }, opts = { greeting = "hi" } }"#,
+        r#"{ "Kohei-Wada/ttymap", plugins = { "quake" }, opts = { greeting = "hi" } }"#,
         r#"{ "o/r", dir = 1 }"#,
         r#"{ "o/r", dir = "" }"#,
         r#"{ "o/r", dir = "/x", version = "v1" }"#,
@@ -437,13 +437,13 @@ fn spec_knows_the_ttymap_repository() {
         Some(false),
         Some(true),
         "ttymap plugins".into(),
-        8,
+        4,
     );
     for (entry, want) in [
-        (r#""Kohei-Wada/ttymap""#, following("plugins", 8)),
+        (r#""Kohei-Wada/ttymap""#, following("plugins", 4)),
         (
             r#""https://github.com/Kohei-Wada/ttymap.git""#,
-            following("plugins", 8),
+            following("plugins", 4),
         ),
         (r#"{ "Kohei-Wada/ttymap", version = "v9" }"#, pinned),
         (
@@ -451,7 +451,7 @@ fn spec_knows_the_ttymap_repository() {
             following("plugins", 0),
         ),
         (
-            r#"{ "Kohei-Wada/ttymap", root = "x", plugins = { "wiki" } }"#,
+            r#"{ "Kohei-Wada/ttymap", root = "x", plugins = { "quake" } }"#,
             following("x", 1),
         ),
     ] {
@@ -469,7 +469,7 @@ fn spec_keys_opts_by_name_where_the_repository_has_several_plugins() {
             r#"{ "o/r", plugins = { "a", "b" }, opts = { b = {} } }"#,
             true,
         ),
-        (r#"{ "Kohei-Wada/ttymap", plugins = { "wiki" } }"#, true),
+        (r#"{ "Kohei-Wada/ttymap", plugins = { "quake" } }"#, true),
     ] {
         let got: bool = vm.eval(&format!(
             r#"return assert(require("ttymap.pack.spec").parse({entry})).keyed"#
@@ -498,7 +498,7 @@ fn spec_copies_the_default_plugin_list() {
         return #require("ttymap.pack.defaults")[1].plugins
         "#,
     );
-    assert_eq!(names, 8);
+    assert_eq!(names, 4);
 }
 
 #[test]
@@ -1790,7 +1790,9 @@ impl PackVm {
             r#"
             ttymap.version = {version:?}
             ttymap.runtime_path = {{}}
-            local defaults = require("ttymap.pack.defaults")[1]
+            local all = require("ttymap.pack.defaults")
+            for i = #all, 2, -1 do all[i] = nil end
+            local defaults = all[1]
             defaults.id = require("ttymap.pack.spec").parse(own_url).id
             defaults.source = own_url
             defaults.plugins = {{ "demo", "other" }}
@@ -2411,6 +2413,18 @@ fn a_second_default_falls_back_to_old_code() {
 }
 
 #[test]
+fn a_second_default_is_named_by_its_repository_in_the_plugin_window() {
+    let (vm, _, _, _) = with_org("o-window");
+    vm.open_plugin_window();
+    assert_eq!(
+        vm.window(),
+        "▸ ttymap built-in  v1.0.0  0 plugins\n\
+         ▸ ttymap extras    v1.0.0  2 plugins\n\
+         ▸ org              v1.0.0  1 plugin"
+    );
+}
+
+#[test]
 fn a_second_default_takes_its_own_opts() {
     let (vm, own, org, _) = with_org("o-opts");
     let vm = vm.restart_as(&own, "1.0.0");
@@ -2460,7 +2474,7 @@ fn a_moved_name_in_the_old_form_names_its_repository() {
         assert_eq!(
             vm.notes(),
             format!(
-                r#"pack: entry 1: solo has its own repository now: declare {{ "{}" }} (docs/migrating.md)"#,
+                r#"pack: entry 1: solo is in {0} now: declare {{ "{0}" }} (docs/migrating.md)"#,
                 org.url()
             ),
             "{entry}"

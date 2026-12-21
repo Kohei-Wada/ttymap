@@ -40,17 +40,14 @@ fn palette_of(registry: &LuaRegistryHandle) -> Vec<String> {
     palette
 }
 
-const SHIPPED_PALETTE: [&str; 22] = [
+const SHIPPED_PALETTE: [&str; 18] = [
     "Export frame as ANSI|",
     "Find a place in view|/",
     "Flight: look back|",
     "Fly|",
-    "Geo quiz · easy|",
-    "Geo quiz · hard|",
-    "Geohash in map-center graticule (date)|",
-    "Geohash today (your graticule)|",
     "Jump to here (current location)|",
     "Plugins|",
+    "Restore plugins|",
     "Search the world|s",
     "Show quake panel|",
     "Sky|",
@@ -61,26 +58,26 @@ const SHIPPED_PALETTE: [&str; 22] = [
     "Toggle minimap|M",
     "Toggle quakes|",
     "Toggle satellite|",
-    "Toggle terminator|",
-    "Toggle wiki|i",
+    "Update plugins|",
 ];
 
 /// Moving a plugin out of `runtime/` must not change what a checkout
-/// registers, and loading it must fetch nothing.
+/// registers. The plugins with their own repositories are fetched from
+/// the first frame on, not while init.lua runs.
 #[test]
 fn checkout_registers_the_same_surface() {
     let vm = run_shipped_init("same-surface", "");
 
     let spawned: usize = vm.lua.globals().get("spawned").unwrap();
     assert_eq!(spawned, 0);
-    // Only the plugins' own subscriptions and the chrome's frame count:
-    // nothing waits for a tick to install.
-    assert_eq!(vm.ticks.len(), 8);
+    // The plugins' own subscriptions, the chrome's frame count, and the
+    // wait for the first frame to install the others.
+    assert_eq!(vm.ticks.len(), 9);
     assert_eq!(palette_of(&vm.registry), SHIPPED_PALETTE);
     let registry = vm.registry.borrow();
-    // Eight keys and `sky`, which has none until a user binds one.
-    assert_eq!(registry.key_count(), 9);
-    for key in "/?cfimsM".chars() {
+    // Seven keys and `sky`, which has none until a user binds one.
+    assert_eq!(registry.key_count(), 8);
+    for key in "/?cfmsM".chars() {
         assert!(
             registry
                 .find_key(KeyCode::Char(key), KeyModifiers::NONE)
@@ -149,4 +146,31 @@ fn other_default_repositories_pin_a_version_and_hold_one_plugin() {
         .eval()
         .expect("defaults");
     assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn a_moved_plugin_named_in_the_old_form_names_its_repository() {
+    crate::runtimepath::ensure_runtime_path_for_tests();
+    let errors: Vec<String> = crate::new_lua()
+        .load(
+            r#"
+            ttymap = { version = "0.0.0" }
+            local spec, out = require("ttymap.pack.spec"), {}
+            for _, name in ipairs({ "geo_quiz", "geohash", "terminator", "wiki" }) do
+                local _, err = spec.parse({ "Kohei-Wada/ttymap", opts = { [name] = {} } })
+                out[#out + 1] = err
+            end
+            return out
+            "#,
+        )
+        .eval()
+        .expect("parse");
+    let want: Vec<String> = ["geo_quiz", "geohash", "terminator", "wiki"]
+        .iter()
+        .map(|name| {
+            let repo = format!("ttymap/ttymap-{}", name.replace('_', "-"));
+            format!("{name} is in {repo} now: declare {{ \"{repo}\" }} (docs/migrating.md)")
+        })
+        .collect();
+    assert_eq!(errors, want);
 }

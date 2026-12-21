@@ -171,3 +171,9 @@ pub(crate) fn temp_dir(unique: &str) -> PathBuf {
 pub(crate) fn fetched_plugins() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/lua")
 }
+
+/// The `lua/` of `repo` in the checkouts CI's org-plugins job fetches.
+pub(crate) fn org_plugin(repo: &str) -> PathBuf {
+    let root = std::env::var("TTYMAP_ORG_PLUGINS").expect("TTYMAP_ORG_PLUGINS");
+    Path::new(&root).join(repo).join("lua")
+}

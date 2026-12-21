@@ -291,9 +291,6 @@ mod docs_tests;
 mod find_tests;
 
 #[cfg(test)]
-mod geohash_tests;
-
-#[cfg(test)]
 mod help_tests;
 
 #[cfg(test)]
@@ -375,7 +372,7 @@ mod tests {
         let (_, config, keymap) = build_with(
             r#"
             assert(package.loaded["plugin.bookmark"], "shipped plugins come first")
-            assert(package.loaded["plugin.wiki"], "packages come first")
+            assert(package.loaded["plugin.quake"], "packages come first")
             ttymap.opt.map.zoom = 7
             ttymap.keymap.set("quit", { "Q" })
             "#,
@@ -548,15 +545,11 @@ mod tests {
             "aircraft",
             "satellite",
             "quake",
-            "wiki",
             "here",
             "export",
             "help",
             "search",
             "find",
-            "terminator",
-            "geo quiz",
-            "geohash",
         ] {
             assert!(
                 palette.iter().any(|l| l.contains(stem)),
