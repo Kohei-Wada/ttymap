@@ -91,6 +91,26 @@ local function check_opts(opts, names)
     return true
 end
 
+-- A name used in a declaration of default repository `id` that now
+-- lives in another default repository is an error naming that one.
+local function check_moved(id, plugins, opts, names)
+    local used = table.move(plugins, 1, #plugins, 1, {})
+    if type(opts) == "table" and #names ~= 1 then
+        for name in pairs(opts) do used[#used + 1] = name end
+    end
+    for _, d in ipairs(defaults) do
+        for _, name in ipairs(d.id ~= id and d.plugins or {}) do
+            for _, u in ipairs(used) do
+                if u == name then
+                    return nil, ('%s has its own repository now: declare { "%s" } '
+                        .. "(docs/migrating.md)"):format(name, d.source)
+                end
+            end
+        end
+    end
+    return true
+end
+
 -- The plugins of the repository as far as ttymap knows: the default
 -- list of a default repository and those the declaration names.
 local function names_of(default, plugins)
@@ -110,7 +130,7 @@ end
 -- parse(entry) -> package | nil, err
 --
 -- package = { id, name, url, source, version?, root?, local_dir?, plugins,
--- opts?, keyed, config?, bundled, follows }. `url` is what git gets; `source`
+-- opts?, keyed, config?, enabled, bundled, follows }. `url` is what git gets; `source`
 -- is `url` without secrets. `bundled` marks a default repository, `follows`
 -- that its version is the default one, and `keyed` that `opts` is keyed by
 -- plugin name.
@@ -155,6 +175,9 @@ function M.parse(entry)
     if entry.config ~= nil and type(entry.config) ~= "function" then
         return nil, "config must be a function"
     end
+    if entry.enabled ~= nil and type(entry.enabled) ~= "boolean" then
+        return nil, "enabled must be true or false"
+    end
 
     local default = default_of(id)
     local bundled = default ~= nil
@@ -165,7 +188,9 @@ function M.parse(entry)
         if entry.plugins == nil then plugins = copy_plugins(default.plugins) end
     end
     local names = names_of(default, plugins)
-    local ok, err = check_opts(entry.opts, names)
+    local ok, err = true, nil
+    if bundled then ok, err = check_moved(id, plugins, entry.opts, names) end
+    if ok then ok, err = check_opts(entry.opts, names) end
     if not ok then return nil, err end
 
     return {
@@ -180,6 +205,7 @@ function M.parse(entry)
         opts = entry.opts,
         keyed = #names > 1,
         config = entry.config,
+        enabled = entry.enabled ~= false,
         bundled = bundled,
         follows = follows,
     }

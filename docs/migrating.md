@@ -1,4 +1,4 @@
-# Migrating plugins to v0.10.0
+# Migrating plugins
 
 Old lines on the left, new on the right. An old name now stops with an
 error that names the new one. What cannot raise one keeps running with a
@@ -162,3 +162,14 @@ ttymap.on_tick(function(frame, dt)
     local latest = ttymap.map.camera() -- the camera as it is now
 end)
 ```
+
+## A plugin in its own repository
+
+A plugin with its own repository in the [ttymap org](https://github.com/ttymap)
+is declared by that repository, with its options unkeyed. Named in a
+declaration of `Kohei-Wada/ttymap`, it is an error that names the repository.
+
+| Before | After |
+|---|---|
+| `{ "Kohei-Wada/ttymap", opts = { x = { ... } } }` | `{ "ttymap/ttymap-x", opts = { ... } }` |
+| `{ "Kohei-Wada/ttymap", plugins = { ... } }` without `x` | `{ "ttymap/ttymap-x", enabled = false }` |
