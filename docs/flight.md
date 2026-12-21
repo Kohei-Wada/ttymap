@@ -24,7 +24,7 @@ actions; `K` / `J` are the flight's own:
 | `h` / `l`, `Left` / `Right` | pan left / right | Turn left / right; each press banks more, up to the plane's most |
 | `K` / `J` | | Nose up / down: climb / descend |
 | `<` / `>` | turn | Look left / right round the plane |
-| `(` / `)` | pitch up / down | Look up / down, from 80° down at the plane up to 5° above level |
+| `(` / `)` | pitch up / down | Look up / down round the plane, from 80° down at it up to 5° above level |
 | `v` | | Look behind the plane |
 | `k` `Up` / `j` `Down` | pan up / down | Speed up / slow down, 40–1400 m/s: 10 m/s a press up to 250 m/s, 50 m/s a press above |
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the chase distances |

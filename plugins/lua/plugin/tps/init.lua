@@ -301,18 +301,15 @@ local function cockpit(s, frame, p)
     })
 end
 
--- Metres above the aircraft's origin for the chase camera to aim at,
--- nearest 0 that keeps the turned aircraft `MARGIN` cells inside the
--- map's top and bottom (half way between when it cannot), `dist` m from
--- the camera, with the aim on screen `row` of the way down.
-local function aim(frame, s, p, dist, heading, look_down, row)
+-- Degrees down the middle of the chase camera's view looks, standing
+-- `back` m behind the aircraft along `heading` and `rise` m over it:
+-- nearest `want` that keeps the turned aircraft `MARGIN` cells inside
+-- the map's top and bottom (half way between when it cannot).
+local function fit(frame, s, p, back, rise, heading, want)
     local eye = frame:eye()
-    if not eye then return 0 end
+    if not eye then return want end
     local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
-    local rows = 4 * frame:area_height()
-    local below = rows * (1 - row) - 4 * MARGIN
-    local above = rows * row - 4 * MARGIN
-    local sl, cl = math.sin(math.rad(look_down)), math.cos(math.rad(look_down))
+    local half = math.deg(math.atan(2 * frame:area_height() - 4 * MARGIN, f))
     local sr, cr = math.sin(math.rad(p.roll)), math.cos(math.rad(p.roll))
     local sp, cp = math.sin(math.rad(p.pitch)), math.cos(math.rad(p.pitch))
     local d = math.rad(p.heading - heading)
@@ -324,17 +321,14 @@ local function aim(frame, s, p, dist, heading, look_down, row)
         local y = c[2] * cp - z * sp
         z = c[2] * sp + z * cp
         y = -x * sd + y * cd
-        -- The heights over the aim at which this point meets the bottom and top edges.
-        -- Looking steeply down, height barely moves a point on screen: no bound.
-        if cl * f - below * sl > 0 then
-            hi = math.min(hi, z - (-below * (dist + y * cl) - y * sl * f) / (cl * f - below * sl))
-        end
-        if cl * f + above * sl > 0 then
-            lo = math.max(lo, z - (above * (dist + y * cl) - y * sl * f) / (cl * f + above * sl))
+        local run = back + y
+        if run > 0 then
+            local down = math.deg(math.atan(rise - z, run))
+            lo, hi = math.max(lo, down - half), math.min(hi, down + half)
         end
     end
     if lo > hi then return (lo + hi) / 2 end
-    return math.max(lo, math.min(0, hi))
+    return math.max(lo, math.min(want, hi))
 end
 
 -- Metres of the `run` wanted back along `bearing` from `lon, lat` at `alt`
@@ -384,15 +378,14 @@ local function chase(s, frame, p, dt)
     local dist = s.kind.aircraft.chase[s.chase]
     local heading = (s.cam_heading + s.turn) % 360
     local look_down = math.min(80, base_look_down(p.alt - (frame:elevation(p.lon, p.lat) or 0)) - s.tilt)
-    local alt = p.alt + aim(frame, s, p, dist, heading, look_down, ROW)
     local run = dist * math.cos(math.rad(look_down))
-    local pull = math.max(MIN_PULL, room(frame, p.lon, p.lat, math.min(alt, p.alt), heading + 180, run) / run)
+    local pull = math.max(MIN_PULL, room(frame, p.lon, p.lat, p.alt, heading + 180, run) / run)
     -- In over PULL_IN seconds to keep out of a wall, back out over PULL_OUT.
     local tau = s.pull and pull < s.pull and PULL_IN or PULL_OUT
     s.pull = s.pull and s.pull + (1 - math.exp(-math.min(dt, 0.2) / tau)) * (pull - s.pull) or pull
     dist = dist * s.pull
-    -- Circle the aim at that distance, looking up from it by as much as
-    -- puts it ROW of the way down; too low, swing up round it.
+    -- Circle the aircraft at that distance, looking up from it by as much
+    -- as puts it ROW of the way down; too low, swing up round it.
     local back, rise = dist * math.cos(math.rad(look_down)), dist * math.sin(math.rad(look_down))
     local function ground(lon, lat)
         local under = frame:elevation(lon, lat) or frame:elevation(p.lon, p.lat) or 0
@@ -401,14 +394,14 @@ local function chase(s, frame, p, dt)
     end
     local lon, lat = move(p.lon, p.lat, heading, -back)
     local under = ground(lon, lat)
-    if alt + rise < under + EYE_CLEAR then
-        rise = math.min(dist, under + EYE_CLEAR - alt)
+    if p.alt + rise < under + EYE_CLEAR then
+        rise = math.min(dist, under + EYE_CLEAR - p.alt)
         back = math.sqrt(dist * dist - rise * rise)
         lon, lat = move(p.lon, p.lat, heading, -back)
         under = ground(lon, lat)
     end
-    local eye_alt = math.max(alt + rise, under + EYE_CLEAR)
-    local down = math.deg(math.atan(eye_alt - alt, back))
+    local eye_alt = math.max(p.alt + rise, under + EYE_CLEAR)
+    local down = math.deg(math.atan(eye_alt - p.alt, back))
     local eye = frame:eye()
     local up = 0
     if eye then
@@ -417,7 +410,7 @@ local function chase(s, frame, p, dt)
     end
     s.follower:set({
         lon = lon, lat = lat, alt = eye_alt, sea = true, eye = true,
-        heading = heading, pitch = math.min(150, 90 - down + up),
+        heading = heading, pitch = math.min(150, 90 - fit(frame, s, p, back, eye_alt - p.alt, heading, down - up)),
         mode = "3d",
     })
 end

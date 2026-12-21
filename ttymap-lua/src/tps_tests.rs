@@ -710,32 +710,31 @@ fn the_fighter_camera_goes_no_farther_than_500_m() {
 }
 
 #[test]
-fn the_chase_camera_aims_lower_to_keep_a_banked_plane_on_screen() {
+fn the_chase_camera_looks_lower_to_keep_a_banked_plane_on_screen() {
     run_plugin(
         r#"
         view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
-        -- How far below the aircraft the camera aims, on its row three quarters down.
+        -- Degrees the view looks lower than puts the plane three quarters down.
         local up = math.deg(math.atan(0.25 * 4 * 50, 200 / math.tan(math.rad(22.5))))
-        local function below()
-            local d, look = sight()
-            local flat = d * math.cos(math.rad(look))
-            return model.alt - (cam.alt - flat * math.tan(math.rad(90 - cam.pitch + up)))
+        local function lower()
+            local _, look = sight()
+            return 90 - cam.pitch - (look - up)
         end
         choose("Fighter")
         for _ = 1, 20 do tick() end
-        near(below(), 0)
+        near(lower(), 0)
         local drop, most = 0, 0
         for _ = 1, 20 do
             press("l")
             tick()
-            local now = below()
-            assert(math.abs(now - drop) < 1, "no jump: " .. drop .. " -> " .. now)
+            local now = lower()
+            assert(math.abs(now - drop) < 1.5, "no jump: " .. drop .. " -> " .. now)
             drop, most = now, math.max(most, now)
         end
         assert(most > 1, most)
         for _ = 1, 60 do tick() end
-        near(below(), 0, 0.1)
+        near(lower(), 0, 0.1)
         "#,
     );
 }
