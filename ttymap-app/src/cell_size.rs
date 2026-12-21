@@ -1,13 +1,17 @@
 use std::sync::Mutex;
+#[cfg(unix)]
 use std::time::Duration;
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::Event;
+#[cfg(unix)]
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// The cell size in pixels, width and height, the terminal last gave
 /// when asked.
 static ANSWERED: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
 /// How long to wait for the terminal's answers.
+#[cfg(unix)]
 const WAIT: Duration = Duration::from_millis(200);
 
 /// How many times taller than wide a braille dot is on this terminal,
@@ -48,7 +52,8 @@ pub struct Asked {
 }
 
 /// Ask the terminal for its cell size in pixels (`CSI 16 t`, else
-/// `CSI 14 t` over the cells), when the kernel does not know it.
+/// `CSI 14 t` over the cells), when the kernel does not know it. What
+/// it gives, or that it gave nothing, is what [`dot_aspect`] goes by.
 /// Reads its answers from the terminal itself, up to its answer to
 /// `CSI c`, which ends them, or for [`WAIT`]; whatever else comes in
 /// the meantime is handed back as keys. Call it in raw mode, with no
@@ -139,9 +144,7 @@ mod unix {
             let area = heard.area?;
             per_cell(area, crossterm::terminal::size().ok()?)
         });
-        if let Some(cell) = cell {
-            *ANSWERED.lock().unwrap_or_else(|e| e.into_inner()) = Some(cell);
-        }
+        *ANSWERED.lock().unwrap_or_else(|e| e.into_inner()) = cell;
         log::info!(
             "terminal cell size: {cell:?}, answered to the end: {}",
             heard.done
@@ -155,6 +158,7 @@ mod unix {
 }
 
 /// What the terminal sent while ttymap waited for its answers.
+#[cfg(unix)]
 #[derive(Debug, Default)]
 struct Heard {
     /// `CSI 6 ; height ; width t`, as width and height.
@@ -166,6 +170,7 @@ struct Heard {
     typed: Vec<Event>,
 }
 
+#[cfg(unix)]
 impl Heard {
     /// Take in what whole sequences start `buf`; how many bytes they
     /// were.
@@ -238,6 +243,7 @@ impl Heard {
 }
 
 /// The key a terminal sends `c` for, as crossterm reads it.
+#[cfg(unix)]
 fn typed(c: char) -> Option<Event> {
     let none = KeyModifiers::NONE;
     Some(match c {
@@ -255,6 +261,7 @@ fn typed(c: char) -> Option<Event> {
     })
 }
 
+#[cfg(unix)]
 fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
     Event::Key(KeyEvent::new(code, modifiers))
 }
@@ -263,6 +270,7 @@ fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn heard(bytes: &[u8]) -> (Heard, usize) {
         let mut h = Heard::default();
         let used = h.take(bytes);
@@ -277,6 +285,7 @@ mod tests {
         assert_eq!(aspect((0, 0), (100, 50)), 1.0, "no pixels reported");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_answers_give_the_cell_and_end_at_the_device_attributes() {
         let answers = b"\x1b[6;18;8t\x1b[4;720;640t\x1b[?62;22c";
@@ -292,6 +301,7 @@ mod tests {
         assert!(h.typed.is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn keys_typed_among_the_answers_are_kept() {
         let (h, used) = heard("j\x1b[6;18;8tÄ\x03\r\x1b[?1c".as_bytes());
@@ -309,6 +319,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_sequence_cut_short_waits_for_the_rest() {
         let (h, used) = heard(b"\x1b[6;18");
@@ -322,6 +333,7 @@ mod tests {
         assert_eq!(h.typed, [key(KeyCode::Esc, KeyModifiers::NONE)]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_cell_of_no_pixels_is_no_answer() {
         let (h, _) = heard(b"\x1b[6;0;0t\x1b[1;5A\x1b[?6c");

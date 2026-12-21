@@ -142,7 +142,9 @@ fn run_loop(
                 Ok(ev) => {
                     // The cell size is known before the resize is drawn.
                     let typed = if asks && matches!(ev, event::Event::Resize(..)) {
-                        cell_size::ask().typed
+                        let asked = cell_size::ask();
+                        asks = asked.answered && asked.prompt;
+                        asked.typed
                     } else {
                         Vec::new()
                     };
