@@ -193,7 +193,7 @@ struct StandIn {
 }
 
 /// Stand-in scenes kept: a frame's near and mid tiles.
-const STAND_INS: usize = 96;
+const STAND_INS: usize = 64;
 
 /// Rows of cells in a strip of the canvas: the threads take the strips
 /// one by one, so those with more to draw are shared out.

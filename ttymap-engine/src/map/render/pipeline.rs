@@ -32,8 +32,9 @@ const PLACES: usize = 256;
 /// memory to draw in its place: zooming in a few steps at once still
 /// finds the tiles of the view it left.
 const STAND_IN_DEPTH: u32 = 4;
-/// Stand-ins kept: those of a few frames of the flat map or 3D ground.
-const STAND_INS: usize = 256;
+/// Stand-ins kept, each until its tile comes: a frame's near and mid
+/// tiles in 3D.
+const STAND_INS: usize = 64;
 /// What an inset draws: the coast, the rivers and, at an inset's zoom,
 /// only the large roads; no railways.
 const INSET_LAYERS: &[&str] = &["water", "waterway", "transportation"];
@@ -201,8 +202,9 @@ impl RenderPipeline {
             let missing = std::cell::RefCell::new(HashSet::new());
             let mut flat = HashSet::new();
             let talls = &mut self.talls;
-            let stand_ins = &mut self.stand_ins;
-            let mut stand_in = |key: &TileKey| stand_in(&cache.borrow(), stand_ins, key);
+            let stand_ins = std::cell::RefCell::new(&mut self.stand_ins);
+            let mut stand_in =
+                |key: &TileKey| stand_in(&cache.borrow(), &mut stand_ins.borrow_mut(), key);
             let mut grid = |key: &TileKey| {
                 let mut cache = cache.borrow_mut();
                 let tall = (key.z == bare::ZOOM).then(|| {
@@ -244,6 +246,7 @@ impl RenderPipeline {
                 |key, f| match cache.borrow_mut().want_tile(key) {
                     Some(t) => {
                         missing.borrow_mut().remove(key);
+                        stand_ins.borrow_mut().pop(key);
                         f(t)
                     }
                     None => {
@@ -269,11 +272,13 @@ impl RenderPipeline {
         let turn = self.turn_for(vp);
         let visible = self.visible_tiles_for(vp);
         self.load_visible(&visible);
-        let missing: HashSet<TileKey> = visible
+        let (missing, here): (HashSet<TileKey>, HashSet<TileKey>) = visible
             .iter()
             .map(|v| TileKey::new(v.z, v.x, v.y))
-            .filter(|k| self.tile_cache.peek_tile(k).is_none())
-            .collect();
+            .partition(|k| self.tile_cache.peek_tile(k).is_none());
+        for k in &here {
+            self.stand_ins.pop(k);
+        }
         let parts: Vec<_> = missing
             .iter()
             .filter_map(|k| {
@@ -973,6 +978,7 @@ mod tests {
                 |f: &MapFrame| -> Vec<_> { f.cells.iter().map(|c| (c.ch, c.fg, c.bg)).collect() };
             assert_ne!(look(&stood), look(&blank), "{:?}", vp.view3d);
             assert!(stood.labels.is_empty(), "{:?}", stood.labels);
+            assert!(!pipeline.stand_ins.is_empty());
 
             for k in &wanted {
                 tx.send((k.clone(), decode::decode(&[]))).unwrap();
@@ -981,6 +987,7 @@ mod tests {
             let came = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             assert_eq!(came.missing, 0);
             assert_eq!(look(&came), look(&blank), "{:?}", vp.view3d);
+            assert_eq!(pipeline.stand_ins.len(), 0, "{:?}", vp.view3d);
         }
     }
 
