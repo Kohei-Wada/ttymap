@@ -242,6 +242,7 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     render.set("terrain", d.engine.render.terrain)?;
     render.set("sky", sky_value(lua, d.engine.render.sky)?)?;
     render.set("blocks", d.engine.render.blocks)?;
+    render.set("cell_aspect", d.map.cell_aspect)?;
     opt.set("render", render)?;
 
     let cache = lua.create_table()?;
@@ -355,6 +356,9 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
         }
         if let Ok(v) = t.get::<bool>("blocks") {
             cfg.engine.render.blocks = v;
+        }
+        if let Ok(v) = t.get::<Option<f64>>("cell_aspect") {
+            cfg.map.cell_aspect = v;
         }
     }
     if let Ok(t) = opt.get::<Table>("cache") {
@@ -796,6 +800,14 @@ mod tests {
         assert!(cfg.engine.render.terrain);
         let (cfg, _) = run(r#"ttymap.opt.render.terrain = false"#);
         assert!(!cfg.engine.render.terrain);
+    }
+
+    #[test]
+    fn opt_render_cell_aspect_defaults_to_asking_the_terminal() {
+        let (cfg, _) = run("");
+        assert_eq!(cfg.map.cell_aspect, None);
+        let (cfg, _) = run("ttymap.opt.render.cell_aspect = 2.25");
+        assert_eq!(cfg.map.cell_aspect, Some(2.25));
     }
 
     #[test]

@@ -32,6 +32,7 @@ use log::warn;
 
 use ttymap_tui::app_event::AppEvent;
 
+use crate::cell_size;
 use crate::input::Translator;
 
 /// Owns the input-reader thread and its shutdown flag.
@@ -53,16 +54,23 @@ impl InputHandle {
     /// `poll_timeout` is the upper bound on shutdown latency — the
     /// loop calls [`event::poll`] with this interval, so a flagged
     /// quit is observed within one timeout. `key_log` gets a line for
-    /// every terminal event and every input made of it.
+    /// every terminal event and every input made of it. With
+    /// `ask_cell`, it first asks the terminal for its cell size
+    /// ([`cell_size::ask`]) and, when that gives it, sends the screen's
+    /// size again so the map is drawn for it; it asks again before
+    /// each resize goes on if the terminal answered without making it
+    /// wait.
     pub fn spawn(
         event_tx: mpsc::Sender<AppEvent>,
         poll_timeout: Duration,
         key_log: Option<File>,
+        ask_cell: bool,
     ) -> Self {
         let should_quit = Arc::new(AtomicBool::new(false));
         let should_quit_clone = should_quit.clone();
-        let thread =
-            thread::spawn(move || run_loop(event_tx, poll_timeout, should_quit_clone, key_log));
+        let thread = thread::spawn(move || {
+            run_loop(event_tx, poll_timeout, should_quit_clone, key_log, ask_cell)
+        });
         Self {
             should_quit,
             thread: Some(thread),
@@ -91,6 +99,7 @@ fn run_loop(
     poll_timeout: Duration,
     should_quit: Arc<AtomicBool>,
     mut key_log: Option<File>,
+    ask_cell: bool,
 ) {
     let start = Instant::now();
     let mut log = |at: Instant, what: &dyn std::fmt::Debug| {
@@ -105,6 +114,24 @@ fn run_loop(
             .into_iter()
             .all(|input| event_tx.send(AppEvent::Input(input)).is_ok())
     };
+    let mut asks = false;
+    if ask_cell {
+        let asked = cell_size::ask();
+        asks = asked.answered && asked.prompt;
+        let mut events = asked.typed;
+        if asked.answered
+            && let Ok((cols, rows)) = crossterm::terminal::size()
+        {
+            events.insert(0, event::Event::Resize(cols, rows));
+        }
+        for ev in events {
+            let now = Instant::now();
+            log(now, &ev);
+            if !send(translator.event(ev, now)) {
+                return;
+            }
+        }
+    }
     while !should_quit.load(Ordering::Relaxed) {
         let wait = translator.deadline().map_or(poll_timeout, |at| {
             at.saturating_duration_since(Instant::now())
@@ -113,13 +140,21 @@ fn run_loop(
         match event::poll(wait) {
             Ok(true) => match event::read() {
                 Ok(ev) => {
-                    let now = Instant::now();
-                    log(now, &ev);
-                    let inputs = translator.event(ev, now);
-                    log(now, &inputs);
-                    if !send(inputs) {
-                        // Receiver dropped — App is tearing down.
-                        return;
+                    // The cell size is known before the resize is drawn.
+                    let typed = if asks && matches!(ev, event::Event::Resize(..)) {
+                        cell_size::ask().typed
+                    } else {
+                        Vec::new()
+                    };
+                    for ev in std::iter::once(ev).chain(typed) {
+                        let now = Instant::now();
+                        log(now, &ev);
+                        let inputs = translator.event(ev, now);
+                        log(now, &inputs);
+                        if !send(inputs) {
+                            // Receiver dropped — App is tearing down.
+                            return;
+                        }
                     }
                 }
                 Err(e) => {

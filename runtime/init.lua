@@ -38,6 +38,7 @@ ttymap.opt.render.terrain   = true    -- Mountains and valleys in the 3D view (A
 ttymap.opt.render.sky       = true    -- The 3D view's sky: true = by the clock, "morning" / "noon" / "evening" / "night" = that look, "18:30" = that solar time at the map's center, false = none
 ttymap.opt.render.blocks    = true    -- Draw the 3D view's skyline in block elements; false if your terminal shows gaps between them
 ttymap.opt.render.truecolor = nil     -- Draw "#rrggbb" colors in 24 bits; nil → when $COLORTERM is truecolor or 24bit, or $WT_SESSION is set
+ttymap.opt.render.cell_aspect = nil   -- A cell's height over its width in pixels, e.g. 2.25 for 8x18; nil → ask the terminal
 
 ------------------------------------------------------------
 -- ttymap.opt.colors — colors over those of the style, by name. None

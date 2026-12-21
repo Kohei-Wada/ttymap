@@ -38,6 +38,10 @@ pub mod input;
 /// paint.
 pub mod terminal;
 
+/// How tall a terminal cell is against its width, and asking the
+/// terminal for it.
+pub mod cell_size;
+
 /// File-based logging to XDG state directory.
 pub mod logging;
 

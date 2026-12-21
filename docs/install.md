@@ -76,7 +76,9 @@ CI runs on Linux, macOS, and Windows for every push to `main` and every pull req
 
 ttymap draws the map with braille characters (U+2800–U+28FF), 2×4 dots per cell. The map looks best when the dots are evenly spaced within a cell and across cells, so no cell edges show.
 
-ttymap reads the cell size in pixels from the terminal at start and on each resize. A circle then stays round when a cell is not exactly twice as tall as wide. A terminal that does not report its pixel size is taken to have such cells, as are `snap`, `--headless` and `--record`.
+ttymap reads the cell size in pixels from the terminal, so circles stay round when a cell is not exactly twice as tall as wide.
+
+It takes it from the kernel's terminal size. When that has no pixels, as inside herdr, ttymap asks the terminal (`CSI 16 t`, else `CSI 14 t`) at start, and again on each resize if it answered at once. A terminal that answers neither is taken to have cells twice as tall as wide, as are `snap`, `--headless` and `--record`; [`cell_aspect`](configuration.md#cell-shape) sets the shape by hand.
 
 These terminals draw braille themselves, so the font doesn't change the dots:
 

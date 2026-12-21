@@ -601,6 +601,13 @@ impl App {
         }
     }
 
+    /// Draw for dots `aspect` times taller than wide, whatever the
+    /// terminal says.
+    pub fn set_dot_aspect(&mut self, aspect: f64) {
+        self.dot_aspect = None;
+        self.map_state.set_aspect(aspect);
+    }
+
     /// Draw for the dot aspect `read` gives, now and after each resize.
     pub fn read_dot_aspect(&mut self, read: fn() -> f64) {
         self.dot_aspect = Some(read);
