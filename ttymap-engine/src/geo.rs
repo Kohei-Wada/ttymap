@@ -344,6 +344,31 @@ pub fn tile_size_at(zoom: f64, z: u32) -> f64 {
     TILE_SIZE * (zoom - f64::from(z)).exp2()
 }
 
+/// The sun at unix time `t`, low precision (about 0.5°): its right
+/// ascension and declination in radians, and Greenwich mean sidereal
+/// time in hours.
+pub(crate) fn sun_at(t: f64) -> (f64, f64, f64) {
+    let d = t / 86_400.0 - 10_957.5;
+    let rad = f64::to_radians;
+    let g = rad(357.529 + 0.985_600_28 * d);
+    let q = 280.459 + 0.985_647_36 * d;
+    let l = rad(q + 1.915 * g.sin() + 0.020 * (2.0 * g).sin());
+    let e = rad(23.439 - 0.000_000_36 * d);
+    let ra = (e.cos() * l.sin()).atan2(l.cos());
+    let dec = (e.sin() * l.sin()).asin();
+    let gmst = (18.697_374_558 + 24.065_709_824_419_08 * d).rem_euclid(24.0);
+    (ra, dec, gmst)
+}
+
+/// The point the sun stands straight over at unix time `t`.
+pub fn subsolar(t: f64) -> LonLat {
+    let (ra, dec, gmst) = sun_at(t);
+    LonLat {
+        lon: (ra.to_degrees() - gmst * 15.0 + 540.0).rem_euclid(360.0) - 180.0,
+        lat: dec.to_degrees(),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------

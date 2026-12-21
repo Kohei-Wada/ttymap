@@ -152,6 +152,10 @@ layer) and `ttymap.runtime_path` (the resolved runtime layers, highest
 priority first). Both directories are `nil` when none could be resolved; without a data directory `ttymap.storage` is `nil` too. On macOS
 `config_dir` is not where `init.lua` is.
 
+`ttymap.sun(t?)` gives the point the sun stands straight over at unix
+time `t`, now when nil: `{ lon, lat }` in degrees, to about 0.5°, the
+sun the [3D view](3d-view.md) lights the earth by.
+
 `ttymap.api.*`, where `window`, `palette`, `frame` and `ctl` lived
 before, is kept for one release: every name under it is an error that
 names the new place (`ttymap.api.frame.on_tick is now ttymap.on_tick`).

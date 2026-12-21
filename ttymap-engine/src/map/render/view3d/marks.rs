@@ -9,6 +9,7 @@ use super::camera::{Anchor, Camera, Dot, clip, cross_near};
 use super::globe::Globe;
 use super::layers::Layers;
 use super::lens::Relief;
+use super::sky::Daylight;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapCell;
 use crate::map::render::objects::Model;
@@ -65,6 +66,8 @@ pub(super) struct Ground<'a> {
     pub(super) shades: &'a [(Color, [Color; SHADES])],
     /// The ball, seen from far out: what lies past its seam stands on it.
     pub(super) globe: Option<&'a Globe>,
+    /// High up, the sun that lights models' faces.
+    pub(super) daylight: Option<Daylight>,
 }
 
 impl Ground<'_> {
@@ -292,12 +295,16 @@ impl Ground<'_> {
             return;
         }
         if faces {
+            let light = self.daylight.map(|d| {
+                let [le, ln, lu] = d.light(p.at, LIGHT);
+                std::array::from_fn(|k| east[k] * le + north[k] * ln + up[k] * lu)
+            });
             let mut ring = Vec::new();
             for (i, face) in m.faces.iter().enumerate() {
                 ring.clear();
                 ring.extend(face.iter().map(|c| world(c[0], c[1], c[2])));
                 let color = m.face_colors.get(i).copied().unwrap_or(m.color);
-                self.face(&ring, self.fill(color, &ring), layers);
+                self.face(&ring, self.fill(color, &ring, light), layers);
             }
             return;
         }
@@ -310,8 +317,8 @@ impl Ground<'_> {
     /// turned ground: darker the more it turns from the light. In 24-bit colors
     /// it darkens smoothly, so that a rolling aircraft's faces do not
     /// jump from one step to the next.
-    fn fill(&self, color: Color, ring: &[[f32; 3]]) -> Color {
-        let lit = self.light(ring);
+    fn fill(&self, color: Color, ring: &[[f32; 3]], light: Option<[f32; 3]>) -> Color {
+        let lit = self.light(ring, light);
         if self.truecolor {
             return mix(
                 Color::Rgb([0, 0, 0]),
@@ -331,8 +338,8 @@ impl Ground<'_> {
     }
 
     /// How much the side of a face the camera sees faces the light, 0
-    /// to 1.
-    fn light(&self, ring: &[[f32; 3]]) -> f32 {
+    /// to 1: `light`, on the turned ground, or else [`LIGHT`].
+    fn light(&self, ring: &[[f32; 3]], light: Option<[f32; 3]>) -> f32 {
         if ring.len() < 3 {
             return 0.0;
         }
@@ -361,9 +368,11 @@ impl Ground<'_> {
         } else {
             1.0
         };
-        let [le, ln, lu] = LIGHT;
-        let [lx, ly] = cam.turn(le, ln);
-        let l = [lx, ly, lu];
+        let l = light.unwrap_or_else(|| {
+            let [le, ln, lu] = LIGHT;
+            let [lx, ly] = cam.turn(le, ln);
+            [lx, ly, lu]
+        });
         (toward * dot(n, l) / len / dot(l, l).sqrt()).max(0.0)
     }
 
@@ -514,6 +523,7 @@ mod tests {
             truecolor,
             shades,
             globe: None,
+            daylight: None,
         })
     }
 
@@ -694,6 +704,49 @@ mod tests {
                 "a face past the colors' end takes the model's"
             );
         }
+    }
+
+    #[test]
+    fn high_up_a_face_is_lit_by_the_sun() {
+        use super::super::sky::SkyLook;
+        use crate::config::Sky;
+        // 2026-12-16 03:00 UTC, noon in Tokyo, and midnight.
+        const NOON: i64 = 1_797_390_000;
+        let mut m = model(CENTER, 50.0, 0.0, 1.0);
+        let flat = vec![
+            [-10.0, -10.0, 0.0],
+            [10.0, -10.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [-10.0, 10.0, 0.0],
+        ];
+        m.faces = std::sync::Arc::from([flat]);
+        m.color = Color::Rgb([200, 200, 200]);
+        let fill = |t: Option<i64>| {
+            let mut layers = Layers::default();
+            layers.reset(W, H);
+            with_colors(true, &[], |g| {
+                let look = SkyLook {
+                    when: Sky::Clock,
+                    ..SkyLook::OFF
+                };
+                let daylight = t.and_then(|t| Daylight::new(&look, 100_000.0, CENTER, t as f64));
+                let g = Ground {
+                    daylight,
+                    shades: g.shades,
+                    globe: g.globe,
+                    ..*g
+                };
+                g.model(&m, &mut layers, true);
+            });
+            let cells = pack::cells(&layers.dots(), Indexed(0), Indexed(0), None);
+            let c = cells.iter().flat_map(|c| [c.fg, c.bg]);
+            c.filter(|&c| c != Indexed(0))
+                .map(|c| c.rgb()[0])
+                .max()
+                .expect("a face")
+        };
+        let (fixed, noon, night) = (fill(None), fill(Some(NOON)), fill(Some(NOON + 43_200)));
+        assert!(fixed > noon && noon > night, "{fixed} {noon} {night}");
     }
 
     #[test]

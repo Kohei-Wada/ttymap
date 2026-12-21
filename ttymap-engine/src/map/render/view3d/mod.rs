@@ -61,6 +61,7 @@ use crate::map::tile::TileKey;
 use crate::map::tile::decode::DecodedTile;
 use crate::map::{View3d, Viewport};
 use crate::theme::ColorPalette;
+use crate::theme::palette::mix;
 
 /// Highest and lowest the terrain may stand from the pivot, in metres,
 /// while choosing the tiles in sight.
@@ -186,6 +187,9 @@ pub(crate) type StandInSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Arc<De
 /// Rows of cells in a strip of the canvas: the threads take the strips
 /// one by one, so those with more to draw are shared out.
 const STRIP_ROWS: usize = 4;
+/// Steps a cell darkens toward night in, so that 256 colors are looked
+/// up once each.
+const NIGHT_STEPS: f32 = 32.0;
 
 /// Threads a 3D frame is drawn on: `TTYMAP_3D_THREADS`, else half the
 /// cores from 2 up to 8, leaving the rest to the app, the tiles and the
@@ -441,6 +445,9 @@ pub struct View3dRenderer {
     held: HashMap<String, f64>,
     /// The shades in 256 colors of models' faces by color, kept across frames.
     shades: HashMap<Color, [Color; marks::SHADES]>,
+    /// Colors in 256 colors darkened toward night, by the night's color
+    /// and the step, kept across frames.
+    nights: HashMap<(Color, Color, u8), Color>,
     #[cfg(test)]
     drawn: Option<(Camera, Anchor)>,
 }
@@ -468,6 +475,7 @@ impl View3dRenderer {
             sky: SkyLook::OFF,
             held: HashMap::new(),
             shades: HashMap::new(),
+            nights: HashMap::new(),
             #[cfg(test)]
             drawn: None,
         }
@@ -564,6 +572,7 @@ impl View3dRenderer {
                 })
                 .collect()
         };
+        let daylight = sky::Daylight::new(&self.sky, eye, vp.center, time);
         let disk = bands.globe.as_ref().map_or_else(Vec::new, |g| g.disk(&cam));
         let rim = if disk.is_empty() { rim } else { Vec::new() };
         let shading = shading(&mut cam, &bands, palette);
@@ -603,6 +612,7 @@ impl View3dRenderer {
             truecolor,
             shades: &shades,
             globe: bands.globe.as_ref(),
+            daylight,
         };
         let sextants = self.sky.blocks;
         let over = |l: &mut Layers| {
@@ -624,6 +634,47 @@ impl View3dRenderer {
             self.paint(&frame, over)
         };
         let (cols, rows) = (width / 2, height / 4);
+        if let Some(day) = daylight {
+            let night = sky::night(palette, truecolor);
+            let dots = self.strips.iter().flat_map(|s| s.layers.model_dots());
+            let models = labels::Models::new(cols, rows, width, dots.copied());
+            let own;
+            let ball = match &bands.globe {
+                Some(g) => g,
+                None => {
+                    own = globe::Globe::new(&cam, &at, bands.pivot);
+                    &own
+                }
+            };
+            for (i, cell) in cells.iter_mut().enumerate() {
+                let (row, col) = (i / cols, i % cols);
+                if models.at(row, col) {
+                    continue;
+                }
+                let x = col as f32 * 2.0 + 1.0;
+                let Some(up) = ball.up(&cam, x, row as f32 * 4.0 + 2.0) else {
+                    continue;
+                };
+                let step = (day.dark(up) * NIGHT_STEPS).round() as u8;
+                if step == 0 {
+                    continue;
+                }
+                for c in [&mut cell.fg, &mut cell.bg] {
+                    if *c == Color::NONE {
+                        continue;
+                    }
+                    let t = f32::from(step) / NIGHT_STEPS;
+                    *c = if truecolor {
+                        mix(*c, night, t)
+                    } else {
+                        *self
+                            .nights
+                            .entry((*c, night, step))
+                            .or_insert_with(|| mix(*c, night, t))
+                    };
+                }
+            }
+        }
         if objects.models().any(|m| !m.faces.is_empty()) {
             let dots = self.strips.iter().flat_map(|s| s.layers.shaped_dots());
             pack::halo(&mut cells, cols, width, dots.copied(), colors.water);

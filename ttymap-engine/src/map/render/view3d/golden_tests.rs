@@ -8,7 +8,7 @@ use super::look::Colors;
 use super::roads::way_end;
 use super::scene::Way;
 use super::{FrameRequest, SkyLook, View3dRenderer};
-use crate::config::Sky;
+use crate::config::{Sky, SkyTime};
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
 use crate::map::render::objects::{Model, Object, ObjectOp, Objects, Pose};
@@ -2287,6 +2287,7 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
                 truecolor: false,
                 shades: &[],
                 globe: None,
+                daylight: None,
             };
             let lens = eye_lens(&f);
             let (mut worst, mut apart) = (0.0_f32, 0);
@@ -2832,6 +2833,60 @@ fn zoomed_far_out_the_orbit_camera_sees_the_ball() {
             &orbit_at(JAPAN, zoom, 35.0).to_ansi(),
         );
     }
+}
+
+#[test]
+fn from_far_out_the_night_side_darkens_by_the_sun_at_each_place() {
+    let at = Fixture {
+        center: JAPAN,
+        ..TOKYO
+    };
+    let view = View3d {
+        heading: 0.0,
+        pitch: 90.0,
+        alt: Some(crate::map::Alt {
+            m: 36_000_000.0,
+            sea: false,
+            eye: true,
+        }),
+        ..View3d::default()
+    };
+    let frame = |when| {
+        let mut r = View3dRenderer::new();
+        r.sky = SkyLook {
+            when,
+            blocks: true,
+            truecolor: false,
+        };
+        Shot {
+            fixture: &at,
+            view,
+            others: Some(&world),
+            ..Shot::default()
+        }
+        .take_by(&mut r)
+    };
+    // The sky over space is night's either way; only the sun differs.
+    let (held, lit) = (frame(Sky::Look(SkyTime::Night)), frame(Sky::At(SUNSET)));
+    let lens = eye_lens(&lit);
+    let light = |c: Color| c.rgb().iter().sum::<i32>();
+    let (mut day, mut night, mut darker) = (0, 0, 0);
+    for (i, (a, b)) in held.cells.iter().zip(&lit.cells).enumerate() {
+        let (x, y) = ((i % COLS) as f32 * 2.0 + 1.0, (i / COLS) as f32 * 4.0 + 2.0);
+        let Some(ll) = lens.ground(x, y) else {
+            continue;
+        };
+        let (el, _) = super::sky::sun(ll.lon, ll.lat, SUNSET as f64);
+        if el > 8.0 {
+            day += 1;
+            assert_eq!((a.ch, a.fg, a.bg), (b.ch, b.fg, b.bg), "day at {ll:?}");
+        } else if el < -8.0 {
+            night += 1;
+            darker += usize::from(light(b.bg) < light(a.bg) || light(b.fg) < light(a.fg));
+        }
+    }
+    assert!(day > 200 && night > 200, "day {day} night {night}");
+    assert!(darker * 10 > night * 9, "{darker} of {night}");
 }
 
 #[test]
