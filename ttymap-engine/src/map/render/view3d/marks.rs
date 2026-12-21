@@ -237,26 +237,23 @@ impl Ground<'_> {
     /// where it stands.
     pub(super) fn model(&self, m: &Model, layers: &mut Layers, faces: bool) {
         let p = &m.pose;
-        // A model past the ball's seam is smaller than a dot; one nearer,
-        // or beside a camera high up, is drawn whole.
-        if let Some(g) = self.globe
+        // A model past the ball's seam stands on the ball, upright there;
+        // one nearer, or beside a camera high up, on the nearer ground.
+        let (o, [east, north, up]) = if let Some(g) = self.globe
             && !self
                 .near(p.at, p.alt, p.sea)
                 .is_some_and(|q| self.cam.depth(q[1], q[2]) < g.seam.max(NEAR_MODEL))
         {
-            if !faces && let Some(a) = self.spot(g, p.at, p.alt, p.sea) {
-                layers.model_line(a, a, m.color, false);
-            }
-            return;
-        }
-        let Some([east, north]) = self.at.place(p.at) else {
-            return;
-        };
-        let (east, north) = (east as f32, north as f32);
-        let up = if p.sea {
-            self.over_sea(east, north, p.alt)
+            let Some(f) = g.frame(p.at, p.alt) else {
+                return;
+            };
+            f
         } else {
-            p.alt + self.height(east, north)
+            let Some(o) = self.near(p.at, p.alt, p.sea) else {
+                return;
+            };
+            let ([ex, ey], [nx, ny]) = (self.cam.turn(1.0, 0.0), self.cam.turn(0.0, 1.0));
+            (o, [[ex, ey, 0.0], [nx, ny, 0.0], [0.0, 0.0, 1.0]])
         };
         let [h, pt, r] = [p.heading, p.pitch, p.roll].map(f32::to_radians);
         let (sh, ch, sp, cp, sr, cr) = (h.sin(), h.cos(), pt.sin(), pt.cos(), r.sin(), r.cos());
@@ -265,8 +262,7 @@ impl Ground<'_> {
             let (x, z) = (x * cr + z * sr, -x * sr + z * cr);
             let (y, z) = (y * cp - z * sp, y * sp + z * cp);
             let (e, n) = (x * ch + y * sh, -x * sh + y * ch);
-            let [tx, ty] = self.cam.turn(east + e, north + n);
-            [tx, ty, up + z]
+            std::array::from_fn(|k| o[k] + east[k] * e + north[k] * n + up[k] * z)
         };
         let mut span = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
         let mut lines = Vec::with_capacity(m.segments.len());

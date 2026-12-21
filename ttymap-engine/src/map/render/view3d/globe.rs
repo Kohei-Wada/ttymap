@@ -352,6 +352,32 @@ impl Globe {
         (!self.hides(q)).then(|| self.ground(q))
     }
 
+    /// `place`'s point and the ways east, north and up from it on the
+    /// camera's frame; `None` where the ball hides it.
+    pub(super) fn frame(&self, ll: LonLat, alt: f32) -> Option<([f32; 3], [[f32; 3]; 3])> {
+        const STEP: f64 = 1e-6;
+        let (lon, lat) = (ll.lon.to_radians(), ll.lat.to_radians());
+        let up = 1.0 + f64::from(alt) / self.rho;
+        let at = |lon: f64, lat: f64| self.point(lon, lat).map(|v| v * up);
+        let q = at(lon, lat);
+        if self.hides(q) {
+            return None;
+        }
+        let way = |p: [f64; 3]| {
+            let d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+            let n = dot(d, d).sqrt();
+            d.map(|c| (c / n) as f32)
+        };
+        Some((
+            self.ground(q),
+            [
+                way(at(lon + STEP, lat)),
+                way(at(lon, lat + STEP)),
+                way(q.map(|v| v * (1.0 + STEP))),
+            ],
+        ))
+    }
+
     /// Where the ray through screen dot `x`, `y` meets the ball past the
     /// seam.
     pub(super) fn hit(&self, cam: &Camera, x: f32, y: f32) -> Option<LonLat> {

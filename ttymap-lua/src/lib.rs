@@ -315,6 +315,9 @@ mod require_tests;
 mod retry_tests;
 
 #[cfg(test)]
+mod satellite_tests;
+
+#[cfg(test)]
 mod search_tests;
 
 #[cfg(test)]

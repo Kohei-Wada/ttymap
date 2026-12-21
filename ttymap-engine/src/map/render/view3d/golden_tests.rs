@@ -2738,6 +2738,55 @@ fn a_model_beside_an_eye_high_over_the_ball_is_drawn_whole() {
     }
 }
 
+/// `model_by_eye`'s model `ahead` metres north of the eye's foot, `alt`
+/// metres over the sea and `scale` times as big.
+fn model_on_ball(at: LonLat, ahead: f64, alt: f32, scale: f32) -> Objects {
+    let mut objects = model_by_eye(at, 0.0, ahead, true);
+    objects.apply([ObjectOp::Put {
+        id: 0,
+        object: Object::Model(Model {
+            pose: Pose {
+                at: LonLat {
+                    lon: at.lon,
+                    lat: at.lat + ahead / 111_195.0,
+                },
+                alt,
+                sea: true,
+                heading: 90.0,
+                pitch: 0.0,
+                roll: 0.0,
+            },
+            segments: Arc::from([
+                [0.0, -2.0, 0.0, 0.0, 2.0, 0.0],
+                [-1.5, 0.0, 0.0, 1.5, 0.0, 0.0],
+            ]),
+            scale,
+            color: Indexed(202),
+            faces: Arc::from([]),
+            face_colors: Arc::from([]),
+        }),
+    }]);
+    objects
+}
+
+#[test]
+fn a_big_model_past_the_seam_stands_on_the_ball_whole() {
+    let view = (0.0, 90.0, 8_000_000.0);
+    let cells = |ahead: f64, scale: f32| {
+        colored(
+            &eye_with(JAPAN, view, &model_on_ball(JAPAN, ahead, 400_000.0, scale)),
+            Indexed(202),
+        )
+        .len()
+    };
+    // A cross 1000 km across, 400 km up, 1000 km off: a shape, not a dot.
+    let big = cells(1_000_000.0, 250_000.0);
+    assert!(big > 6, "{big} cells");
+    assert_eq!(cells(1_000_000.0, 20.0), 1, "true size is a dot");
+    // Round the back of the ball it is hidden.
+    assert_eq!(cells(15_000_000.0, 250_000.0), 0);
+}
+
 #[test]
 fn halfway_up_the_band_the_near_ground_meets_the_ball() {
     let off_the_coast = LonLat {
