@@ -6,7 +6,9 @@
 //! so a release counts only once the same key has not come again within
 //! [`SETTLE`]. A terminal that sends real repeat events is trusted from
 //! its first one: its releases count at once. A repeat under a name no
-//! key down has (`.` with Shift after `>`) is of the key pressed last.
+//! key down has (`.` with Shift after `>`) is of the key pressed last, and
+//! so is a press under a name that is no letter while that key is a symbol
+//! (`.` once Shift is let go before `>`).
 
 use std::time::{Duration, Instant};
 
@@ -46,6 +48,11 @@ fn maybe_shifted(code: KeyCode) -> bool {
     matches!(code, KeyCode::Char(c) if !c.is_alphanumeric() && c != ' ')
 }
 
+/// A name a symbol typed with Shift may come under once Shift is let go.
+fn maybe_unshifted(code: KeyCode) -> bool {
+    matches!(code, KeyCode::Char(c) if !c.is_alphabetic() && c != ' ')
+}
+
 #[derive(Default)]
 pub struct KeyRelease {
     down: Vec<Down>,
@@ -83,11 +90,10 @@ impl KeyRelease {
         if let Some(d) = self.down.iter_mut().find(|d| d.is(id)) {
             d.waiting = None;
             self.last = Some(d.key);
-        } else if let Some(d) = self
-            .down
-            .iter_mut()
-            .find(|d| kind == KeyKind::Repeat && Some(d.key) == last)
-        {
+        } else if let Some(d) = self.down.iter_mut().find(|d| {
+            Some(d.key) == last
+                && (kind == KeyKind::Repeat || maybe_shifted(d.key) && maybe_unshifted(id))
+        }) {
             d.also.push(id);
             d.waiting = None;
         } else {
@@ -276,6 +282,26 @@ mod tests {
         r.release(ch('.'), t);
         assert_eq!(r.take_released(t), vec![ch('>'), ch('.')]);
         assert_eq!(r.deadline(), None);
+    }
+
+    #[test]
+    fn a_symbol_pressed_again_under_its_unshifted_name_is_let_go_with_it() {
+        let t = Instant::now();
+        let mut r = KeyRelease::default();
+        r.press(ch('>'), PRESS);
+        r.press(ch('.'), PRESS);
+        r.release(ch('.'), t);
+        assert_eq!(r.take_released(t + SETTLE), vec![ch('>'), ch('.')]);
+    }
+
+    #[test]
+    fn a_letter_pressed_while_a_symbol_is_held_is_a_key_of_its_own() {
+        let t = Instant::now();
+        let mut r = KeyRelease::default();
+        r.press(ch('>'), PRESS);
+        r.press(ch('w'), PRESS);
+        r.release(ch('w'), t);
+        assert_eq!(r.take_released(t + SETTLE), vec![ch('w')]);
     }
 
     #[test]
