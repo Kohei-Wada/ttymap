@@ -403,7 +403,8 @@ impl Lens {
             )
             .reduce(f32::max)
             .map(|hi| hi - relief.pivot);
-        let globe = globe::share(&cam, relief.pivot).map(|_| Globe::new(&cam, &at, relief.pivot));
+        let globe =
+            globe::share(&mut cam, relief.pivot).map(|_| Globe::new(&cam, &at, relief.pivot));
         Lens {
             farther: cam.dist / stood,
             globe,

@@ -24,8 +24,8 @@ use crate::theme::Color;
 /// Heights of the eye over the sea, in metres, through which the ground
 /// gives way to the ball.
 const BAND: (f32, f32) = (700_000.0, 1_500_000.0);
-/// Radius of the sphere the tiles are drawn on.
-const R: f64 = geo::EARTH_CIRCUMFERENCE_M / std::f64::consts::TAU;
+/// The earth's radius.
+pub(super) const R: f64 = geo::EARTH_CIRCUMFERENCE_M / std::f64::consts::TAU;
 /// The coarsest tiles laid on it: coarser ones span so much of the ball
 /// that a ring round the far side would turn inside out at the limb.
 const MIN_ZOOM: u32 = 3;
@@ -42,12 +42,13 @@ const THIN_DOTS: f32 = 1.0;
 const TILE_LAT: f64 = 85.051_128_8;
 
 /// How far through the band an eye `cam` over ground `pivot` metres up
-/// has climbed, 0 to 1; `None` below it, and for a camera circling a
-/// point, whose ground bends round the foot of an eye that may stand
-/// past the far side of the earth.
-pub(super) fn share(cam: &Camera, pivot: f32) -> Option<f32> {
+/// has climbed, 0 to 1; `None` below it. Kept on `cam`, whose ground
+/// curves toward the ball's on the way.
+pub(super) fn share(cam: &mut Camera, pivot: f32) -> Option<f32> {
     let h = cam.eye_z() + pivot;
-    (cam.eye && h >= BAND.0).then(|| ((h - BAND.0) / (BAND.1 - BAND.0)).min(1.0))
+    let s = (h >= BAND.0).then(|| ((h - BAND.0) / (BAND.1 - BAND.0)).min(1.0));
+    cam.ball = s.unwrap_or(0.0);
+    s
 }
 
 /// Where the ground drawn as on the way up ends in the band, `share`
@@ -57,15 +58,16 @@ pub(super) fn near_end(cam: &Camera, near_end: f32, share: f32) -> f32 {
     (near_end * (1.0 - share)).max(cam.near() / cam.dist)
 }
 
-/// A low-zoom tile's water, borders, rivers, major roads and labels.
+/// A low-zoom tile's water, borders, rivers and labels.
 pub(super) struct GlobeTile {
     labels: Vec<Label>,
     /// The water's shapes as rings, and the borders, of points both in
     /// tile units and from the earth's center.
     water: Vec<Vec<Vec<Point>>>,
     borders: Vec<Vec<Point>>,
-    /// Rivers and major roads.
-    ways: Vec<(Way, Vec<Point>)>,
+    /// Rivers: roads from these tiles, motorways even, fill whole
+    /// countries.
+    rivers: Vec<Vec<Point>>,
     /// Where each label stands, from the earth's center.
     places: Vec<[f32; 3]>,
 }
@@ -119,19 +121,19 @@ impl GlobeTile {
             })
             .collect();
         let places = scene.labels.iter().map(|l| point(l.p).1).collect();
-        let ways = scene
+        let rivers = scene
             .ways
             .iter()
-            .filter(|s| s.what.way == Way::River || s.what.major)
+            .filter(|s| s.what.way == Way::River)
             .flat_map(|s| {
                 s.rings
                     .iter()
-                    .map(|r| (s.what.way, r.iter().map(|&p| point(p)).collect()))
+                    .map(|r| r.iter().map(|&p| point(p)).collect())
             })
             .collect();
         GlobeTile {
             labels: scene.labels,
-            ways,
+            rivers,
             water,
             borders,
             places,
@@ -147,7 +149,14 @@ pub(super) struct Globe {
     /// The sphere's center is `R` + `pivot` under the camera's ground,
     /// which lies `back` behind the map center under the eye.
     pivot: f64,
-    back: f64,
+    /// The sphere is `rho` round and touches level `base` metres over
+    /// the map center's ground, `foot` metres behind it. Laid on it, the
+    /// earth keeps its distances from there: angles from that point
+    /// shrink by `R / rho`.
+    rho: f64,
+    base: f64,
+    foot: f64,
+    shrink: f64,
     /// The eye from the sphere's center.
     eye: [f64; 3],
     /// Sine and cosine of the latitude under the eye, its longitude.
@@ -185,11 +194,26 @@ impl Globe {
     /// The camera stands back from the map center as on flat ground; on
     /// the ball, over the point that far back along the way it faces.
     pub(super) fn new(cam: &Camera, at: &Anchor, pivot: f32) -> Self {
-        let back = cam.dist * cam.cos_p;
+        // An eye stands over the top of the ball; a camera circling a
+        // point, as its ground bends, comes to stand over the point.
+        let (back, rho, base) = if cam.eye {
+            (cam.dist * cam.cos_p, R, 0.0)
+        } else {
+            let b = cam.bend();
+            // Once the sphere is the earth, f32 misses it by a hair, and
+            // that would take every point the slow way.
+            let rho = f64::from(b.r);
+            let rho = if (rho / R - 1.0).abs() < 1e-5 { R } else { rho };
+            (b.back, rho, f64::from(b.base))
+        };
         let [east, north] = cam.unturn([0.0, -back]);
         let (x, y) = at.tile(east, north);
         let (lon, lat) = lon_lat(at.z, x, y);
-        let up_m = f64::from(cam.eye_z()) + f64::from(pivot) + R;
+        let eye = [
+            0.0,
+            f64::from(back - cam.dist * cam.cos_p),
+            f64::from(cam.eye_z()) + f64::from(pivot) + rho - base,
+        ];
         // The eye faces the map center, whose north turns from that under
         // the eye as the meridians close in: it faces along the great
         // circle from its foot to the center.
@@ -208,15 +232,18 @@ impl Globe {
         let up = [c0 * cl, c0 * sl, s0];
         let (s, c) = turn;
         let rot = [
-            std::array::from_fn(|k| R * (east[k] * c - north[k] * s)),
-            std::array::from_fn(|k| R * (east[k] * s + north[k] * c)),
-            up.map(|v| R * v),
+            std::array::from_fn(|k| east[k] * c - north[k] * s),
+            std::array::from_fn(|k| east[k] * s + north[k] * c),
+            up,
         ];
         Globe {
             tiles: Vec::new(),
             pivot: f64::from(pivot),
-            back: f64::from(back),
-            eye: [0.0, 0.0, up_m],
+            rho,
+            base,
+            foot: f64::from(back),
+            shrink: R / rho,
+            eye,
             lat0: (s0, c0),
             lon0: lon,
             turn,
@@ -233,12 +260,32 @@ impl Globe {
     /// The point at the unit vector `u` from the earth's center.
     fn lay<T: Into<f64> + Copy>(&self, u: [T; 3]) -> [f64; 3] {
         let u = u.map(Into::into);
-        self.rot.map(|r| dot(r, u))
+        let v = self.rot.map(|r| dot(r, u));
+        if self.shrink == 1.0 {
+            return v.map(|c| c * self.rho);
+        }
+        let side = v[0].hypot(v[1]);
+        let (s, c) = (side.atan2(v[2]) * self.shrink).sin_cos();
+        let k = if side > 0.0 { s / side } else { 0.0 };
+        [v[0] * k * self.rho, v[1] * k * self.rho, c * self.rho]
+    }
+
+    /// The inverse of `lay`, scaled by the point's distance from the
+    /// center.
+    fn unlay(&self, q: [f64; 3]) -> [f64; 3] {
+        if self.shrink == 1.0 {
+            return q;
+        }
+        let side = q[0].hypot(q[1]);
+        let (s, c) = (side.atan2(q[2]) / self.shrink).sin_cos();
+        let k = if side > 0.0 { s / side } else { 0.0 };
+        [q[0] * k, q[1] * k, c]
     }
 
     /// Longitude and latitude in degrees of a point from the sphere's
     /// center.
     fn lon_lat(&self, q: [f64; 3]) -> LonLat {
+        let q = self.unlay(q);
         let (s, c) = self.turn;
         let (east, north, up) = (q[0] * c + q[1] * s, -q[0] * s + q[1] * c, q[2]);
         let (s0, c0) = self.lat0;
@@ -251,14 +298,14 @@ impl Globe {
     }
 
     fn seen(&self, q: [f64; 3]) -> bool {
-        dot(q, self.eye) > R * R
+        dot(q, self.eye) > self.rho * self.rho
     }
 
     /// Whether the ball stands between the eye and `q`, above it or on it.
     fn hides(&self, q: [f64; 3]) -> bool {
         let o = self.eye;
         let d = [q[0] - o[0], q[1] - o[1], q[2] - o[2]];
-        let (a, b, c) = (dot(d, d), dot(o, d), dot(o, o) - R * R);
+        let (a, b, c) = (dot(d, d), dot(o, d), dot(o, o) - self.rho * self.rho);
         let disc = b * b - a * c;
         disc > 0.0 && b < 0.0 && (-b - disc.sqrt()) / a < 1.0 - 1e-6
     }
@@ -277,16 +324,17 @@ impl Globe {
             q[2] - along * n[2],
         ];
         let tl = dot(t, t).sqrt().max(1e-9);
-        let (c, s) = (R / e, (1.0 - (R / e).powi(2)).sqrt());
-        std::array::from_fn(|k| R * (c * n[k] + s * t[k] / tl))
+        let r = self.rho;
+        let (c, s) = (r / e, (1.0 - (r / e).powi(2)).sqrt());
+        std::array::from_fn(|k| r * (c * n[k] + s * t[k] / tl))
     }
 
     /// In the camera's frame, from the map center.
     fn ground(&self, q: [f64; 3]) -> [f32; 3] {
         [
             q[0] as f32,
-            (q[1] - self.back) as f32,
-            (q[2] - R - self.pivot) as f32,
+            (q[1] - self.foot) as f32,
+            (q[2] - self.rho - self.pivot + self.base) as f32,
         ]
     }
 
@@ -300,7 +348,7 @@ impl Globe {
     pub(super) fn place(&self, ll: LonLat, alt: f32) -> Option<[f32; 3]> {
         let q = self
             .point(ll.lon.to_radians(), ll.lat.to_radians())
-            .map(|v| v * (1.0 + f64::from(alt) / R));
+            .map(|v| v * (1.0 + f64::from(alt) / self.rho));
         (!self.hides(q)).then(|| self.ground(q))
     }
 
@@ -309,7 +357,7 @@ impl Globe {
     pub(super) fn hit(&self, cam: &Camera, x: f32, y: f32) -> Option<LonLat> {
         let d = cam.ray(x, y).map(f64::from);
         let o = self.eye;
-        let (a, b, c) = (dot(d, d), dot(o, d), dot(o, o) - R * R);
+        let (a, b, c) = (dot(d, d), dot(o, d), dot(o, o) - self.rho * self.rho);
         let disc = b * b - a * c;
         if disc < 0.0 || b >= 0.0 {
             return None;
@@ -450,7 +498,7 @@ impl Globe {
     pub(super) fn disk(&self, cam: &Camera) -> Vec<(f32, f32)> {
         let h = f64::from(cam.h);
         let o = self.eye;
-        let c = dot(o, o) - R * R;
+        let c = dot(o, o) - self.rho * self.rho;
         (0..cam.w as usize)
             .map(|x| {
                 let x = x as f32 + 0.5;
@@ -581,7 +629,7 @@ fn cut(poly: &[[f32; 3]], keep: impl Fn(&[f32; 3]) -> f32, mut out: impl FnMut([
 
 impl<O: Out> Painter<O> {
     /// This painter's share of the ball's tiles past the seam: their
-    /// water and shores, rivers and major roads, the countries' borders,
+    /// water and shores, rivers, the countries' borders,
     /// and the sea round the north pole.
     pub(super) fn draw_globe(&mut self, cam: &Camera, g: &Globe, colors: &Colors) {
         self.rec.set_slot(record::GROUND);
@@ -615,8 +663,8 @@ impl<O: Out> Painter<O> {
         self.rec.set_slot(record::SHORES);
         for i in self.mine(g.tiles.len()) {
             let (key, t) = &g.tiles[i];
-            for (way, r) in &t.ways {
-                self.globe_line(cam, g, key, r, false, colors.way(*way));
+            for r in &t.rivers {
+                self.globe_line(cam, g, key, r, false, colors.way(Way::River));
             }
             for r in t.water.iter().flatten() {
                 self.globe_line(cam, g, key, r, true, colors.water);

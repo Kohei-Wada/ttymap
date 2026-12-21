@@ -578,7 +578,14 @@ impl View3dRenderer {
             cam.earth(),
         );
         let eye = f64::from(eye_height(&cam, bands.pivot));
-        let paint = sky::Paint::new(&self.sky, palette, &cam, dip, eye, vp.center, time);
+        let paint =
+            sky::Paint::new(&self.sky, palette, &cam, dip, eye, vp.center, time).or_else(|| {
+                let sky = &self.sky;
+                bands
+                    .globe
+                    .as_ref()
+                    .and_then(|_| sky::Paint::zenith(sky, palette, &cam, eye, vp.center, time))
+            });
         let horizon = sky::horizon(&cam, dip, f64::from(cam.w / 2.0));
         let end = flat_end(&cam);
         let rim = if bands.terrain || cam.rolled().is_some() || horizon <= end {

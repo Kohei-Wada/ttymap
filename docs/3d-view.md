@@ -43,10 +43,12 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
   haze. In cities the dots thin out unless the mountains are big ([Terrain](configuration.md#terrain)).
 - **Sky**: colored by the sun at the map's center and the time of day
   ([Sky](configuration.md#sky)).
-- **The earth as a ball** for a camera put high with `eye = true`
-  ([The camera](plugin-camera.md)): from 700 km up the far ground gives
-  way to a sphere with its seas, rivers, major roads, countries' borders
-  and names, which by 1500 km is all there is, round against space.
+- **The earth as a ball** from high up, zoomed far out or with a camera
+  put high with `eye = true` ([The camera](plugin-camera.md)). From
+  700 km up the far ground gives way to a sphere with its seas, rivers,
+  countries' borders and names. By 1500 km it is all there is, round
+  against space. Zoomed out further the camera tips over to look
+  straight down at the whole earth; zooming in tips it back.
 - **Names** of places and stations at their spot, nearer ones first,
   never overlapping.
 - **Plugins** draw in 3D with no change: points, lines and labels on the

@@ -1693,6 +1693,33 @@ fn eye_at(
     )
 }
 
+/// A camera circling `at` from `pitch`, zoomed out to `zoom`, over the
+/// world of [`world`].
+fn orbit_at(at: LonLat, zoom: f64, pitch: f64) -> MapFrame {
+    let view = View3d {
+        pitch,
+        ..View3d::default()
+    };
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let at = Fixture {
+        name: TOKYO.name,
+        path: TOKYO.path,
+        key: TOKYO.key.clone(),
+        center: at,
+    };
+    frame_view(
+        &mut View3dRenderer::new(),
+        &at,
+        zoom,
+        view,
+        styler,
+        None,
+        &Overlays::default(),
+        &Objects::default(),
+        Some(&world),
+    )
+}
+
 fn eye_lens(f: &MapFrame) -> super::Lens {
     super::Lens::new(
         f.center,
@@ -2663,5 +2690,39 @@ fn the_lens_finds_the_ground_where_marks_land_seen_from_far_out() {
             lat: -33.0,
         };
         assert!(lens.hidden(behind, 0.0, false) && lens.screen(behind, 0.0, false).is_none());
+    }
+}
+
+#[test]
+fn zoomed_far_out_the_orbit_camera_sees_the_ball() {
+    for (name, zoom) in [("orbit-band", 5.0), ("orbit-out", 0.64)] {
+        compare(
+            &format!("globe-{name}"),
+            &orbit_at(JAPAN, zoom, 35.0).to_ansi(),
+        );
+    }
+}
+
+#[test]
+fn the_lens_finds_the_ground_under_an_orbit_camera_zoomed_out() {
+    for (zoom, pitch) in [(5.5, 35.0), (4.0, 12.0), (2.5, 35.0), (0.64, 60.0)] {
+        let f = orbit_at(JAPAN, zoom, pitch);
+        let lens = eye_lens(&f);
+        let mut found = 0;
+        for y in (2..ROWS * 4).step_by(9) {
+            for x in (2..COLS * 2).step_by(13) {
+                let (x, y) = (x as f32, y as f32);
+                let Some(ll) = lens.ground(x, y) else {
+                    continue;
+                };
+                let back = lens.screen(ll, 0.0, false).expect("on screen");
+                assert!(
+                    (back.0 - x).hypot(back.1 - y) < 1.0,
+                    "{zoom} {pitch} {x} {y} {back:?}"
+                );
+                found += 1;
+            }
+        }
+        assert!(found > 20, "{zoom} {pitch} {found}");
     }
 }

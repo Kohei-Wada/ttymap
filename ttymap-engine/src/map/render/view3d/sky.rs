@@ -249,14 +249,42 @@ impl Paint {
         // `dip` under the eye.
         let pitch = f64::from(cam.sin_p.atan2(cam.cos_p));
         let over = |y: f32| dip - (pitch + f64::from((y - cam.cy) / cam.fy).atan()).to_degrees();
-        let (y0, y1) = cam.rows();
+        let y0 = cam.rows().0;
         let top = over(y0);
         if top <= 0.0 {
             return None;
         }
         let span = top.max(LEAST_SPAN);
         let c = thin(palette, colors(palette, el, setting), eye);
-        let at = |y: f32| color(&c, (over(y) / span).clamp(0.0, 1.0));
+        Some(Self::rows(look, palette, cam, (el, setting, eye), |y| {
+            color(&c, (over(y) / span).clamp(0.0, 1.0))
+        }))
+    }
+
+    /// The sky round the ball seen with no horizon in sight: all of it
+    /// as overhead.
+    pub(super) fn zenith(
+        look: &SkyLook,
+        palette: &ColorPalette,
+        cam: &Camera,
+        eye: f64,
+        at: LonLat,
+        now: f64,
+    ) -> Option<Self> {
+        let (el, setting) = look.sun(at.lon, at.lat, now)?;
+        let c = thin(palette, colors(palette, el, setting), eye);
+        let top = color(&c, 1.0);
+        Some(Self::rows(look, palette, cam, (el, setting, eye), |_| top))
+    }
+
+    fn rows(
+        look: &SkyLook,
+        palette: &ColorPalette,
+        cam: &Camera,
+        (el, setting, eye): (f64, f64, f64),
+        at: impl Fn(f32) -> Color,
+    ) -> Self {
+        let (y0, y1) = cam.rows();
         let roll = cam.rolled().map(|r| (r, (y0 / 4.0).floor() as isize));
         let (first, n) = match roll {
             Some((_, first)) => (first, ((y1 / 4.0).ceil() as isize - first) as usize),
@@ -278,12 +306,12 @@ impl Paint {
         } else {
             Vec::new()
         };
-        Some(Paint {
+        Paint {
             rows,
             halves,
             blocks: look.blocks,
             roll,
-        })
+        }
     }
 
     /// Which of the sky's rows the cell at `col`, `row` takes its color
