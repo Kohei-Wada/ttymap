@@ -42,4 +42,4 @@
 
 # Migrating
 
-- [Migrating plugins to v0.10.0](migrating.md)
+- [Migrating plugins](migrating.md)

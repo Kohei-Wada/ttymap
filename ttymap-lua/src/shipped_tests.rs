@@ -127,3 +127,26 @@ fn default_list_matches_the_plugins_directory() {
     present.sort();
     assert_eq!(listed, present);
 }
+
+#[test]
+fn other_default_repositories_pin_a_version_and_hold_one_plugin() {
+    crate::runtimepath::ensure_runtime_path_for_tests();
+    let bad: Vec<String> = crate::new_lua()
+        .load(
+            r#"
+            ttymap = { version = "0.0.0" }
+            local spec, bad = require("ttymap.pack.spec"), {}
+            for i, d in ipairs(require("ttymap.pack.defaults")) do
+                local ok = d.id == spec.parse(d.source).id
+                if i > 1 then
+                    ok = ok and type(d.version) == "string" and not d.root and #d.plugins == 1
+                end
+                if not ok then bad[#bad + 1] = d.source end
+            end
+            return bad
+            "#,
+        )
+        .eval()
+        .expect("defaults");
+    assert!(bad.is_empty(), "{bad:?}");
+}

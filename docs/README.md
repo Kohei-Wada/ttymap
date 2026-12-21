@@ -12,7 +12,7 @@ and almost every feature is a Lua plugin.
 - [Write your own plugins](plugin-api.md). Drive it from a script: [Scripting](scripting.md).
 - How it works inside: [architecture](architecture.md),
   [design decisions](design.md), [the Lua subsystem](lua-architecture.md).
-- [Moving a plugin to v0.10.0](migrating.md).
+- [Moving a plugin to a newer ttymap](migrating.md).
 
 The source, issues and releases are on
 [GitHub](https://github.com/Kohei-Wada/ttymap).
