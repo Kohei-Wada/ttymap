@@ -67,19 +67,19 @@ if names: print("shots.sh: " + sys.argv[1] + " has names in no Latin script: " +
 }
 camera() { ctl call camera "$1" > /dev/null; }
 palette() { keys :; sleep 0.5; keys -l "$1"; sleep 0.5; }
-# 40 by 18 cells of a picture from X Y, magnified four times with the cell grid drawn over it.
+# 40 by 18 cells of a picture from X Y, magnified twice with the cell grid drawn over it.
 magnify() { # IN OUT X Y
   python3 - "$@" <<'PY'
 import sys
 from PIL import Image, ImageDraw
-x, y, cols, rows, k = int(sys.argv[3]), int(sys.argv[4]), 40, 18, 4
-im = Image.open(sys.argv[1]).convert("RGB").crop((x, y, x + cols * 8, y + rows * 16))
+x, y, cols, rows, k = int(sys.argv[3]), int(sys.argv[4]), 40, 18, 2
+im = Image.open(sys.argv[1]).convert("RGB").crop((x, y, x + cols * 16, y + rows * 32))
 im = im.resize((im.width * k, im.height * k), Image.NEAREST)
 d = ImageDraw.Draw(im)
 for c in range(1, cols):
-    d.line([(c * 8 * k, 0), (c * 8 * k, im.height)], fill=(70, 82, 120))
+    d.line([(c * 16 * k, 0), (c * 16 * k, im.height)], fill=(70, 82, 120))
 for r in range(1, rows):
-    d.line([(0, r * 16 * k), (im.width, r * 16 * k)], fill=(70, 82, 120))
+    d.line([(0, r * 32 * k), (im.width, r * 32 * k)], fill=(70, 82, 120))
 im.save(sys.argv[2], optimize=True)
 PY
 }
@@ -93,13 +93,13 @@ keys f; sleep 12
 keys a; sleep 2
 shot view moving
 # The close-up: 40 by 18 cells of it, the wingtip, two names and the dials.
-magnify "$out/view.png" "$out/closeup.png" 1592 768
+magnify "$out/view.png" "$out/closeup.png" 3184 1536
 
 # The 2D close-up: the flat map of Kanda, Tokyo, without the info window; 40 by 18 cells east
 # of the station, three names, streets and blocks.
 start 240 68 --lat 35.6925 --lon 139.7690 --zoom 15.5
 shot map
-magnify "$out/map.png" "$out/closeup-map.png" 1288 520
+magnify "$out/map.png" "$out/closeup-map.png" 2576 1040
 rm "$out/map.png"
 runtime=$work/runtime
 

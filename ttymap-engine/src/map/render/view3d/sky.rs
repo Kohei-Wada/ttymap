@@ -67,19 +67,93 @@ impl SkyLook {
 /// elevation in degrees, low precision (about 0.5°), and the sine of its
 /// hour angle, below 0 while it rises and above while it sets.
 pub(crate) fn sun(lon: f64, lat: f64, t: f64) -> (f64, f64) {
-    let d = t / 86_400.0 - 10_957.5;
     let rad = f64::to_radians;
-    let g = rad(357.529 + 0.985_600_28 * d);
-    let q = 280.459 + 0.985_647_36 * d;
-    let l = rad(q + 1.915 * g.sin() + 0.020 * (2.0 * g).sin());
-    let e = rad(23.439 - 0.000_000_36 * d);
-    let ra = (e.cos() * l.sin()).atan2(l.cos());
-    let dec = (e.sin() * l.sin()).asin();
-    let gmst = (18.697_374_558 + 24.065_709_824_419_08 * d).rem_euclid(24.0);
+    let (ra, dec, gmst) = crate::geo::sun_at(t);
     let ha = rad(gmst * 15.0 + lon) - ra;
     let lat = rad(lat);
     let el = (lat.sin() * dec.sin() + lat.cos() * dec.cos() * ha.cos()).asin();
     (el.to_degrees(), ha.sin())
+}
+
+/// Most of the way the night side of the earth goes toward the sky of
+/// space.
+const NIGHT: f32 = 0.75;
+/// Metres over the sea from which the night side darkens, all of the
+/// way by [`SPACE`]: lower down a view sees one sun all over, and the
+/// sky shows the time of day.
+const DARK_FROM: f64 = 30_000.0;
+/// The sun's heights, degrees, between which the ground seen from high
+/// up turns from night to day: the line between them on the ball lies
+/// where the sun is on the horizon.
+const DAWN: (f64, f64) = (-6.0, 6.0);
+
+/// The sun lighting the earth seen from high up: its night side
+/// darkens by the sun at each point.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Daylight {
+    /// The way to the sun from the earth's center: x to 0°E on the
+    /// equator, z to the north pole.
+    sun: [f64; 3],
+    /// How far the night side darkens, 0 to 1, by the eye's height.
+    share: f32,
+}
+
+impl Daylight {
+    /// The sun of `look` at `now` for an eye `eye` metres over the sea
+    /// at `at`; `None` low down, without a sky or with a look held.
+    pub(super) fn new(look: &SkyLook, eye: f64, at: LonLat, now: f64) -> Option<Self> {
+        let share = smooth(
+            0.0,
+            1.0,
+            (eye.max(1.0) / DARK_FROM).ln() / (SPACE / DARK_FROM).ln(),
+        );
+        if share <= 0.0 {
+            return None;
+        }
+        let s = crate::geo::subsolar(look.time(at.lon, now)?);
+        let (lon, lat) = (s.lon.to_radians(), s.lat.to_radians());
+        Some(Daylight {
+            sun: [lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin()],
+            share,
+        })
+    }
+
+    /// How far toward night the ground whose way up from the earth's
+    /// center is `up`, a unit vector, darkens: 0 by day.
+    pub(super) fn dark(&self, up: [f64; 3]) -> f32 {
+        let s = self.sun;
+        let el = (up[0] * s[0] + up[1] * s[1] + up[2] * s[2])
+            .clamp(-1.0, 1.0)
+            .asin()
+            .to_degrees();
+        self.share * NIGHT * (1.0 - smooth(DAWN.0, DAWN.1, el))
+    }
+
+    /// The way to the sun at `ll` as east, north and up, as far as the
+    /// night side darkens; the rest of the way `light`.
+    pub(super) fn light(&self, ll: LonLat, light: [f32; 3]) -> [f32; 3] {
+        let (lon, lat) = (ll.lon.to_radians(), ll.lat.to_radians());
+        let ((sp, cp), (sl, cl)) = (lat.sin_cos(), lon.sin_cos());
+        let s = self.sun;
+        let sun = [
+            -sl * s[0] + cl * s[1],
+            -sp * cl * s[0] - sp * sl * s[1] + cp * s[2],
+            cp * cl * s[0] + cp * sl * s[1] + sp * s[2],
+        ]
+        .map(|c| c as f32);
+        let n = light.iter().map(|c| c * c).sum::<f32>().sqrt();
+        std::array::from_fn(|k| light[k] / n + (sun[k] - light[k] / n) * self.share)
+    }
+}
+
+/// The color the night side of the earth darkens toward: the sky of
+/// space.
+pub(super) fn night(p: &ColorPalette, truecolor: bool) -> Color {
+    if truecolor {
+        p.sky_night.high
+    } else {
+        p.sky_xterm[3]
+    }
 }
 
 fn smooth(a: f64, b: f64, x: f64) -> f32 {
@@ -393,6 +467,96 @@ mod tests {
         assert!(setting < -0.8, "rising in the morning: {setting}");
         let (_, setting) = sun(139.7, 35.7, NOON + 4.0 * 3600.0);
         assert!(setting > 0.8, "setting in the afternoon: {setting}");
+    }
+
+    fn up(ll: LonLat) -> [f64; 3] {
+        let (lon, lat) = (ll.lon.to_radians(), ll.lat.to_radians());
+        [lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin()]
+    }
+
+    #[test]
+    fn the_sun_stands_over_the_place_where_it_is_noon() {
+        let s = crate::geo::subsolar(NOON);
+        let (el, _) = sun(s.lon, s.lat, NOON);
+        assert!(el > 89.9, "{s:?} {el}");
+        // At the December solstice, over the Tropic of Capricorn.
+        assert!((s.lat + 23.4).abs() < 0.2, "{s:?}");
+    }
+
+    #[test]
+    fn under_30_km_the_ground_is_lit_as_by_day() {
+        let at = |when| SkyLook {
+            when,
+            ..SkyLook::OFF
+        };
+        let clock = at(Sky::Clock);
+        for eye in [0.0, 10_000.0, DARK_FROM] {
+            assert!(Daylight::new(&clock, eye, TOKYO, NOON).is_none(), "{eye}");
+        }
+        for eye in [DARK_FROM + 1000.0, SPACE, 4e7] {
+            assert!(Daylight::new(&clock, eye, TOKYO, NOON).is_some(), "{eye}");
+        }
+        // Without a sky, or with one look held, there is no sun.
+        for look in [SkyLook::OFF, at(Sky::Look(SkyTime::Night))] {
+            assert!(Daylight::new(&look, SPACE, TOKYO, NOON).is_none());
+        }
+    }
+
+    #[test]
+    fn the_night_side_darkens_up_to_the_terminator_plugins_line() {
+        let look = SkyLook {
+            when: Sky::Clock,
+            ..SkyLook::OFF
+        };
+        // The December and June solstices at 15:20 UTC.
+        for t in [NOON + 44_400.0, NOON - 182.0 * 86_400.0 + 44_400.0] {
+            let day = Daylight::new(&look, SPACE, TOKYO, t).unwrap();
+            let s = crate::geo::subsolar(t);
+            assert_eq!(day.dark(up(s)), 0.0);
+            let anti = LonLat {
+                lon: s.lon + 180.0,
+                lat: -s.lat,
+            };
+            assert_eq!(day.dark(up(anti)), NIGHT);
+            // The line `plugin/terminator.lua` draws, by its own sums.
+            let days = (t / 86_400.0).floor() - 20_454.0 + 1.0;
+            let dec = (23.45_f64.to_radians()
+                * (360.0 / 365.0 * (284.0 + days)).to_radians().sin())
+            .tan();
+            let hour = (t / 3600.0).rem_euclid(24.0);
+            for lon in (-180..180).step_by(15).map(f64::from) {
+                let lat = (-(lon + 15.0 * (hour - 12.0)).to_radians().cos() / dec)
+                    .atan()
+                    .to_degrees();
+                let ll = LonLat { lon, lat };
+                let (el, _) = sun(lon, lat, t);
+                assert!(el.abs() < 2.0, "{t} {ll:?} {el}");
+                let dark = day.dark(up(ll));
+                assert!((0.2..0.8).contains(&(dark / NIGHT)), "{t} {ll:?} {dark}");
+            }
+        }
+    }
+
+    #[test]
+    fn high_up_the_light_comes_from_the_sun() {
+        let look = SkyLook {
+            when: Sky::Clock,
+            ..SkyLook::OFF
+        };
+        let day = Daylight::new(&look, SPACE, TOKYO, NOON).unwrap();
+        let s = crate::geo::subsolar(NOON);
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-3);
+        let nw = [-0.5, 0.3, 1.0];
+        assert!(near(day.light(s, nw), [0.0, 0.0, 1.0]), "overhead");
+        let east = LonLat {
+            lon: s.lon + 90.0,
+            lat: 0.0,
+        };
+        let l = day.light(east, nw);
+        assert!(
+            l[0] < -0.9 && l[2].abs() < 0.01,
+            "setting in the west: {l:?}"
+        );
     }
 
     #[test]

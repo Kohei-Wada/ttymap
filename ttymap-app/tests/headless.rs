@@ -114,7 +114,7 @@ fn a_headless_app_answers_ctl_at_its_size_and_writes_nothing_to_stdout() {
     );
     let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(&png).unwrap()));
     let info = decoder.read_info().unwrap();
-    assert_eq!((info.info().width, info.info().height), (160, 96));
+    assert_eq!((info.info().width, info.info().height), (320, 192));
 
     let out = quit(&home, &socket, child);
     assert!(out.status.success(), "{}", stderr(&out));

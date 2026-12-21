@@ -102,8 +102,8 @@ local function check_moved(id, plugins, opts, names)
         for _, name in ipairs(d.id ~= id and d.plugins or {}) do
             for _, u in ipairs(used) do
                 if u == name then
-                    return nil, ('%s has its own repository now: declare { "%s" } '
-                        .. "(docs/migrating.md)"):format(name, d.source)
+                    return nil, ('%s is in %s now: declare { "%s" } (docs/migrating.md)')
+                        :format(name, d.source, d.source)
                 end
             end
         end

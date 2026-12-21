@@ -8,7 +8,7 @@ use super::look::Colors;
 use super::roads::way_end;
 use super::scene::Way;
 use super::{FrameRequest, SkyLook, View3dRenderer};
-use crate::config::Sky;
+use crate::config::{Sky, SkyTime};
 use crate::geo::LonLat;
 use crate::map::render::frame::MapFrame;
 use crate::map::render::objects::{Model, Object, ObjectOp, Objects, Pose};
@@ -62,130 +62,117 @@ const TOKYO: Fixture = Fixture {
     },
 };
 
-fn frame(fixture: &Fixture, heading: f64, pitch: f64, styler: Styler) -> MapFrame {
-    frame_on(fixture, heading, pitch, styler, None, &Overlays::default())
-}
-
-/// With `ground`, the terrain stands at `ground(x, y)` metres, `x` and `y`
-/// in tiles at the fixture's zoom.
-fn frame_on(
-    fixture: &Fixture,
-    heading: f64,
-    pitch: f64,
-    styler: Styler,
-    ground: Option<&dyn Fn(f64, f64) -> f32>,
-    overlays: &Overlays,
-) -> MapFrame {
-    frame_among(
-        fixture, 15.5, heading, pitch, styler, ground, overlays, None,
-    )
-}
-
-/// [`frame_on`] at `zoom`, with `others` handing out every tile but the
-/// fixture's.
-#[allow(clippy::too_many_arguments)]
-fn frame_among(
-    fixture: &Fixture,
-    zoom: f64,
-    heading: f64,
-    pitch: f64,
-    styler: Styler,
-    ground: Option<&dyn Fn(f64, f64) -> f32>,
-    overlays: &Overlays,
-    others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
-) -> MapFrame {
-    let mut r = View3dRenderer::new();
-    let view = (zoom, heading, pitch);
-    let objects = Objects::default();
-    frame_by(
-        &mut r, fixture, view, styler, ground, overlays, &objects, others,
-    )
-}
-
-/// [`frame_among`] drawn by `r` with `objects`, the view as `(zoom,
-/// heading, pitch)`.
-#[allow(clippy::too_many_arguments)]
-fn frame_by(
-    r: &mut View3dRenderer,
-    fixture: &Fixture,
-    (zoom, heading, pitch): (f64, f64, f64),
-    styler: Styler,
-    ground: Option<&dyn Fn(f64, f64) -> f32>,
-    overlays: &Overlays,
-    objects: &Objects,
-    others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
-) -> MapFrame {
-    let view = View3d {
-        heading,
-        pitch,
-        alt: None,
-        ..View3d::default()
-    };
-    frame_view(
-        r, fixture, zoom, view, styler, ground, overlays, objects, others,
-    )
-}
-
-/// [`frame_by`] from any `view`.
-#[allow(clippy::too_many_arguments)]
-fn frame_view(
-    r: &mut View3dRenderer,
-    fixture: &Fixture,
+/// One frame to take; `..Shot::default()` fills in Shinjuku at zoom
+/// 15.5 from heading 0, pitch 35, dark, with no terrain, marks or models.
+struct Shot<'a> {
+    fixture: &'a Fixture,
     zoom: f64,
     view: View3d,
     styler: Styler,
-    ground: Option<&dyn Fn(f64, f64) -> f32>,
-    overlays: &Overlays,
-    objects: &Objects,
-    others: Option<&dyn Fn(&TileKey) -> decode::DecodedTile>,
-) -> MapFrame {
-    let bytes = std::fs::read(fixture.path).expect("fixture");
-    let tile = decode::decode(&bytes);
-    let (width, height) = (COLS * 2, ROWS * 4);
-    let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
-    let vp = Viewport {
-        aspect: 1.0,
-        center: fixture.center,
-        zoom,
-        width,
-        height,
-        heading: 0.0,
-        view3d: None,
-    };
-    let frame = r.draw(
-        &FrameRequest {
-            vp: &vp,
+    /// The terrain stands at `ground(x, y)` metres, `x` and `y` in tiles
+    /// at the fixture's zoom.
+    ground: Option<&'a dyn Fn(f64, f64) -> f32>,
+    overlays: &'a Overlays,
+    objects: &'a Objects,
+    /// Hands out every tile but the fixture's.
+    others: Option<&'a dyn Fn(&TileKey) -> decode::DecodedTile>,
+}
+
+static NO_OVERLAYS: Overlays = Overlays {
+    lines: Vec::new(),
+    marks: Vec::new(),
+    inset: None,
+};
+static NO_OBJECTS: std::sync::LazyLock<Objects> = std::sync::LazyLock::new(Objects::default);
+
+impl Default for Shot<'_> {
+    fn default() -> Self {
+        Shot {
+            fixture: &SHINJUKU,
+            zoom: 15.5,
+            view: look(0.0, 35.0),
+            styler: Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
+            ground: None,
+            overlays: &NO_OVERLAYS,
+            objects: &NO_OBJECTS,
+            others: None,
+        }
+    }
+}
+
+/// The view from `heading` and `pitch` around the ground at the center.
+fn look(heading: f64, pitch: f64) -> View3d {
+    View3d {
+        heading,
+        pitch,
+        ..View3d::default()
+    }
+}
+
+impl Shot<'_> {
+    fn take(self) -> MapFrame {
+        self.take_by(&mut View3dRenderer::new())
+    }
+
+    fn take_by(self, r: &mut View3dRenderer) -> MapFrame {
+        let Shot {
+            fixture,
+            zoom,
             view,
-            renderer: &renderer,
+            styler,
+            ground,
             overlays,
             objects,
-            time: 0.0,
-        },
-        |key, f| {
-            if *key == fixture.key {
-                f(&tile);
-            } else if let Some(others) = others {
-                f(&others(key));
-            }
-        },
-        None,
-        ground
-            .map(|ground| {
-                Box::new(move |key: &TileKey| {
-                    // Far terrain asks for coarser tiles.
-                    let s = (f64::from(fixture.key.z) - f64::from(key.z)).exp2();
-                    let (x, y) = (f64::from(key.x) * s, f64::from(key.y) * s);
-                    Some(Grid::from_fn(|[u, v]| {
-                        ground(x + f64::from(u) * s, y + f64::from(v) * s)
-                    }))
-                }) as Box<dyn FnMut(&TileKey) -> Option<Grid>>
-            })
-            .as_mut()
-            .map(|b| b.as_mut() as super::GridSource<'_>),
-    );
-    assert_eq!(frame.view3d, Some(view));
-    assert_eq!((frame.cols as usize, frame.rows as usize), (COLS, ROWS));
-    frame
+            others,
+        } = self;
+        let bytes = std::fs::read(fixture.path).expect("fixture");
+        let tile = decode::decode(&bytes);
+        let (width, height) = (COLS * 2, ROWS * 4);
+        let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
+        let vp = Viewport {
+            aspect: 1.0,
+            center: fixture.center,
+            zoom,
+            width,
+            height,
+            heading: 0.0,
+            view3d: None,
+        };
+        let frame = r.draw(
+            &FrameRequest {
+                vp: &vp,
+                view,
+                renderer: &renderer,
+                overlays,
+                objects,
+                time: 0.0,
+            },
+            |key, f| {
+                if *key == fixture.key {
+                    f(&tile);
+                } else if let Some(others) = others {
+                    f(&others(key));
+                }
+            },
+            None,
+            ground
+                .map(|ground| {
+                    Box::new(move |key: &TileKey| {
+                        // Far terrain asks for coarser tiles.
+                        let s = (f64::from(fixture.key.z) - f64::from(key.z)).exp2();
+                        let (x, y) = (f64::from(key.x) * s, f64::from(key.y) * s);
+                        Some(Grid::from_fn(|[u, v]| {
+                            ground(x + f64::from(u) * s, y + f64::from(v) * s)
+                        }))
+                    }) as Box<dyn FnMut(&TileKey) -> Option<Grid>>
+                })
+                .as_mut()
+                .map(|b| b.as_mut() as super::GridSource<'_>),
+        );
+        assert_eq!(frame.view3d, Some(view));
+        assert_eq!((frame.cols as usize, frame.rows as usize), (COLS, ROWS));
+        frame
+    }
 }
 
 fn styler(theme: ThemeId, name: &str, color: u8) -> Styler {
@@ -195,12 +182,18 @@ fn styler(theme: ThemeId, name: &str, color: u8) -> Styler {
 }
 
 fn check(fixture: &Fixture, heading: f64, pitch: f64) {
-    check_with(fixture, heading, pitch, "", &Overlays::default());
+    check_with(fixture, heading, pitch, "", &NO_OVERLAYS);
 }
 
 fn check_with(fixture: &Fixture, heading: f64, pitch: f64, suffix: &str, overlays: &Overlays) {
-    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-    let got = frame_on(fixture, heading, pitch, styler, None, overlays).to_ansi();
+    let got = Shot {
+        fixture,
+        view: look(heading, pitch),
+        overlays,
+        ..Shot::default()
+    }
+    .take()
+    .to_ansi();
     compare(&format!("{}{suffix}-{heading}-{pitch}", fixture.name), &got);
 }
 
@@ -346,12 +339,18 @@ fn a_frame_drawn_on_more_threads_is_the_same() {
         for view in [(15.5, 0.0, 35.0), (14.0, 120.0, 70.0), (16.0, 250.0, 12.0)] {
             let draw = |threads| {
                 let mut r = View3dRenderer::with_threads(threads);
+                let (zoom, heading, pitch) = view;
                 let mut frame = || {
-                    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-                    let f = frame_by(
-                        &mut r, &SHINJUKU, view, styler, ground, &overlays, &objects, None,
-                    );
-                    f.to_ansi()
+                    Shot {
+                        zoom,
+                        view: look(heading, pitch),
+                        ground,
+                        overlays: &overlays,
+                        objects: &objects,
+                        ..Shot::default()
+                    }
+                    .take_by(&mut r)
+                    .to_ansi()
                 };
                 // Again, as the threads keep what they drew last.
                 (frame(), frame())
@@ -373,19 +372,11 @@ fn a_frame_drawn_on_more_threads_is_the_same() {
 fn no_label_is_placed_on_or_beside_a_model() {
     let objects = models();
     let draw = |objects: &Objects| {
-        let mut r = View3dRenderer::with_threads(2);
-        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let view = (15.5, 0.0, 35.0);
-        frame_by(
-            &mut r,
-            &SHINJUKU,
-            view,
-            styler,
-            None,
-            &Overlays::default(),
+        Shot {
             objects,
-            None,
-        )
+            ..Shot::default()
+        }
+        .take_by(&mut View3dRenderer::with_threads(2))
     };
     let (alone, with) = (draw(&Objects::default()), draw(&objects));
     let cols = usize::from(with.cols);
@@ -421,8 +412,16 @@ fn colored(frame: &MapFrame, color: Color) -> Vec<usize> {
 fn the_users_water_color_paints_the_water() {
     let dark = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let water = dark.palette().water;
-    let before = frame(&TOKYO, 0.0, 35.0, dark);
-    let after = frame(&TOKYO, 0.0, 35.0, styler(ThemeId::Dark, "water", 9));
+    let tokyo = |styler| {
+        Shot {
+            fixture: &TOKYO,
+            styler,
+            ..Shot::default()
+        }
+        .take()
+    };
+    let before = tokyo(dark);
+    let after = tokyo(styler(ThemeId::Dark, "water", 9));
     assert!(!colored(&before, water).is_empty());
     assert_eq!(colored(&after, Indexed(9)), colored(&before, water));
 }
@@ -432,13 +431,17 @@ fn the_users_water_color_paints_the_water() {
 fn paints(name: &str, heading: f64, drawn: impl Fn(&Colors) -> Color) {
     let after = styler(ThemeId::Dark, name, 9);
     let want = drawn(&Colors::new(&after.palette().in_3d(false)));
-    let before = frame(
-        &TOKYO,
-        heading,
-        35.0,
-        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
-    );
-    let after = frame(&TOKYO, heading, 35.0, after);
+    let tokyo = |styler| {
+        Shot {
+            fixture: &TOKYO,
+            view: look(heading, 35.0),
+            styler,
+            ..Shot::default()
+        }
+        .take()
+    };
+    let before = tokyo(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+    let after = tokyo(after);
     assert!(colored(&before, want).is_empty(), "{name}");
     assert!(!colored(&after, want).is_empty(), "{name}");
 }
@@ -465,22 +468,16 @@ fn the_users_river_color_paints_the_rivers() {
 
 #[test]
 fn the_users_building_tall_color_paints_the_towers() {
-    let before = frame(
-        &SHINJUKU,
-        0.0,
-        35.0,
-        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
-    );
+    let before = Shot::default().take();
     // On faces of the ground's color a tower's dots take it as it is.
     let mut colors = ColorOverrides::default();
     colors.set("building_tall", Indexed(9));
     colors.set("building_face", Indexed(234));
-    let after = frame(
-        &SHINJUKU,
-        0.0,
-        35.0,
-        Styler::with_colors(ThemeId::Dark, &colors, Schema::OpenMapTiles),
-    );
+    let after = Shot {
+        styler: Styler::with_colors(ThemeId::Dark, &colors, Schema::OpenMapTiles),
+        ..Shot::default()
+    }
+    .take();
     assert!(colored(&before, Indexed(9)).is_empty());
     assert!(!colored(&after, Indexed(9)).is_empty());
 }
@@ -490,7 +487,11 @@ fn every_cell_lies_on_the_ground_or_a_face() {
     for theme in [ThemeId::Dark, ThemeId::Bright] {
         let styler = Styler::new(theme, Schema::OpenMapTiles);
         let p = styler.palette().in_3d(false);
-        let f = frame(&SHINJUKU, 0.0, 35.0, styler);
+        let f = Shot {
+            styler,
+            ..Shot::default()
+        }
+        .take();
         assert!(
             f.cells
                 .iter()
@@ -502,30 +503,23 @@ fn every_cell_lies_on_the_ground_or_a_face() {
         }
     }
     // A background of the user's own lies under the ground and the faces.
-    let f = frame(
-        &SHINJUKU,
-        0.0,
-        35.0,
-        styler(ThemeId::Bright, "background", 100),
-    );
+    let f = Shot {
+        styler: styler(ThemeId::Bright, "background", 100),
+        ..Shot::default()
+    }
+    .take();
     assert!(f.cells.iter().all(|c| c.bg == Indexed(100)));
 }
 
 #[test]
 fn the_users_label_color_reaches_the_labels() {
     let lifted = crate::theme::palette::mix(Indexed(9), ThemeId::Dark.palette().fg, 0.5);
-    let before = frame(
-        &SHINJUKU,
-        0.0,
-        35.0,
-        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
-    );
-    let after = frame(
-        &SHINJUKU,
-        0.0,
-        35.0,
-        styler(ThemeId::Dark, "label_place", 9),
-    );
+    let before = Shot::default().take();
+    let after = Shot {
+        styler: styler(ThemeId::Dark, "label_place", 9),
+        ..Shot::default()
+    }
+    .take();
     assert!(colored(&before, lifted).is_empty());
     assert!(!colored(&after, lifted).is_empty());
 }
@@ -622,16 +616,19 @@ fn a_mountain_gets_slope_dots_and_a_ridge() {
         p.terrain_rock,
         p.terrain_snow,
     ];
-    let flat = frame_on(
-        &BARE,
-        0.0,
-        20.0,
-        dark(),
-        Some(&|_, _| 40.0),
-        &Overlays::default(),
-    );
+    let on = |ground: &dyn Fn(f64, f64) -> f32| {
+        Shot {
+            fixture: &BARE,
+            view: look(0.0, 20.0),
+            styler: dark(),
+            ground: Some(ground),
+            ..Shot::default()
+        }
+        .take()
+    };
+    let flat = on(&|_, _| 40.0);
     let peak = cone(&BARE, 2500.0, 0.4, 1.2);
-    let mountain = frame_on(&BARE, 0.0, 20.0, dark(), Some(&peak), &Overlays::default());
+    let mountain = on(&peak);
     assert_eq!(count(&flat, &[Indexed(9)]), 0);
     assert!(
         count(&mountain, &[Indexed(9)]) > 10,
@@ -645,7 +642,14 @@ fn a_mountain_gets_slope_dots_and_a_ridge() {
 fn a_far_mountain_shows_past_the_near_ground() {
     let dark = || styler(ThemeId::Dark, "terrain_ridge", 9);
     let low = |ground: &dyn Fn(f64, f64) -> f32| {
-        frame_on(&BARE, 0.0, 12.0, dark(), Some(ground), &Overlays::default())
+        Shot {
+            fixture: &BARE,
+            view: look(0.0, 12.0),
+            styler: dark(),
+            ground: Some(ground),
+            ..Shot::default()
+        }
+        .take()
     };
     // 3000 m, some 80 km north: far past the near tiles.
     let peak = cone(&BARE, 3000.0, 8.0, 40.0);
@@ -717,16 +721,16 @@ fn a_national_park_leaves_its_mountains_to_the_terrain() {
     ];
     let peak = cone(&BARE, 2500.0, 0.4, 1.2);
     let park = |_: &TileKey| inside("park", "national_park");
-    let f = frame_among(
-        &BARE,
-        14.0,
-        0.0,
-        20.0,
-        styler(ThemeId::Dark, "park", 9),
-        Some(&peak),
-        &Overlays::default(),
-        Some(&park),
-    );
+    let f = Shot {
+        fixture: &BARE,
+        zoom: 14.0,
+        view: look(0.0, 20.0),
+        styler: styler(ThemeId::Dark, "park", 9),
+        ground: Some(&peak),
+        others: Some(&park),
+        ..Shot::default()
+    }
+    .take();
     assert_eq!(count(&f, &[Indexed(9)]), 0);
     assert!(count(&f, &ramp) > 50, "{}", count(&f, &ramp));
 }
@@ -876,7 +880,6 @@ fn without_terrain_the_motorway_stops_with_the_near_tiles() {
 
 #[test]
 fn a_flat_city_gets_no_terrain_dots() {
-    let dark = || Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let p = crate::theme::DARK;
     let ramp = [
         p.terrain_low,
@@ -885,17 +888,14 @@ fn a_flat_city_gets_no_terrain_dots() {
         p.terrain_rock,
         p.terrain_snow,
     ];
-    let off = frame(&SHINJUKU, 0.0, 35.0, dark());
+    let off = Shot::default().take();
     // A hill of 300 m just ahead, close up: quiet as flat ground.
     let hills = cone(&SHINJUKU, 300.0, 1.0, 0.5);
-    let city = frame_on(
-        &SHINJUKU,
-        0.0,
-        35.0,
-        dark(),
-        Some(&hills),
-        &Overlays::default(),
-    );
+    let city = Shot {
+        ground: Some(&hills),
+        ..Shot::default()
+    }
+    .take();
     // Past where the streets end the ground is dotted as far ground.
     let (cam, row) = bare_rows(15.5, 35.0);
     let streets = row(&cam, way_end(&cam, Way::Street)) + 1;
@@ -987,8 +987,12 @@ fn plugin_marks_stand_on_the_terrain() {
         }],
     };
     let row = |ground: Option<&dyn Fn(f64, f64) -> f32>| {
-        let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-        let f = frame_on(&SHINJUKU, 0.0, 35.0, styler, ground, &overlays);
+        let f = Shot {
+            ground,
+            overlays: &overlays,
+            ..Shot::default()
+        }
+        .take();
         let i = f
             .cells
             .iter()
@@ -1028,8 +1032,13 @@ fn the_lens_finds_marks_where_they_are_drawn() {
                         skip: 0,
                     }],
                 };
-                let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-                let f = frame_on(&SHINJUKU, heading, pitch, styler, ground, &overlays);
+                let f = Shot {
+                    view: look(heading, pitch),
+                    ground,
+                    overlays: &overlays,
+                    ..Shot::default()
+                }
+                .take();
                 let drawn = f
                     .cells
                     .iter()
@@ -1068,8 +1077,13 @@ fn the_lens_finds_marks_where_they_are_drawn() {
 fn the_camera_climbs_over_a_mountain_behind_the_center() {
     // 2500 m, a tile south: the camera, looking north, stands in it.
     let peak = cone(&BARE, 2500.0, 1.5, -1.0);
-    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-    let f = frame_on(&BARE, 0.0, 12.0, styler, Some(&peak), &Overlays::default());
+    let f = Shot {
+        fixture: &BARE,
+        view: look(0.0, 12.0),
+        ground: Some(&peak),
+        ..Shot::default()
+    }
+    .take();
     let relief = f.relief.clone().expect("relief");
     assert!(relief.lift > 0.0);
     let lens = super::Lens::new(f.center, f.zoom, f.view3d.expect("3d"), relief);
@@ -1170,18 +1184,16 @@ fn highlands(fixture: &Fixture) -> impl Fn(f64, f64) -> f32 {
 /// A frame of `fixture` at `zoom` on `highlands` among `countryside`
 /// tiles, compared with `terrain-<name>-<zoom>-<heading>-<pitch>`.
 fn check_terrain(fixture: &Fixture, zoom: f64, heading: f64, pitch: f64) {
-    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let ground = highlands(fixture);
-    let got = frame_among(
+    let got = Shot {
         fixture,
         zoom,
-        heading,
-        pitch,
-        styler,
-        Some(&ground),
-        &Overlays::default(),
-        Some(&countryside),
-    )
+        view: look(heading, pitch),
+        ground: Some(&ground),
+        others: Some(&countryside),
+        ..Shot::default()
+    }
+    .take()
     .to_ansi();
     let name = format!("terrain-{}-{zoom}-{heading}-{pitch}", fixture.name);
     compare(&name, &got);
@@ -1210,7 +1222,7 @@ fn terrain_under_a_city() {
 /// 2026-12-16 07:40 UTC: the sun setting in Japan.
 const SUNSET: i64 = 1_797_406_800;
 
-/// A frame of `fixture` drawn in `theme` with the sky `look`, on
+/// A frame of `fixture` drawn in `theme` under `sky`, on
 /// `highlands` among `countryside` tiles with `terrain`, compared with
 /// `sky-<name>`.
 fn check_sky(
@@ -1219,22 +1231,22 @@ fn check_sky(
     fixture: &Fixture,
     view: (f64, f64, f64),
     terrain: bool,
-    look: SkyLook,
+    sky: SkyLook,
 ) {
-    let styler = Styler::new(theme, Schema::OpenMapTiles);
     let ground = highlands(fixture);
     let mut r = View3dRenderer::new();
-    r.sky = look;
-    let got = frame_by(
-        &mut r,
+    r.sky = sky;
+    let (zoom, heading, pitch) = view;
+    let got = Shot {
         fixture,
-        view,
-        styler,
-        terrain.then_some(&ground as &dyn Fn(f64, f64) -> f32),
-        &Overlays::default(),
-        &Objects::default(),
-        terrain.then_some(&countryside as &dyn Fn(&TileKey) -> decode::DecodedTile),
-    )
+        zoom,
+        view: look(heading, pitch),
+        styler: Styler::new(theme, Schema::OpenMapTiles),
+        ground: terrain.then_some(&ground as &dyn Fn(f64, f64) -> f32),
+        others: terrain.then_some(&countryside as &dyn Fn(&TileKey) -> decode::DecodedTile),
+        ..Shot::default()
+    }
+    .take_by(&mut r)
     .to_ansi();
     compare(&format!("sky-{name}"), &got);
 }
@@ -1407,17 +1419,14 @@ fn bare_rows(zoom: f64, pitch: f64) -> (Camera, impl Fn(&Camera, f32) -> usize) 
 /// A frame of `BARE` on flat ground 40 m up, heading north.
 fn bare_on_flat_ground(zoom: f64, pitch: f64) -> MapFrame {
     let ground = |_: f64, _: f64| 40.0;
-    let dark = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
-    frame_among(
-        &BARE,
+    Shot {
+        fixture: &BARE,
         zoom,
-        0.0,
-        pitch,
-        dark,
-        Some(&ground),
-        &Overlays::default(),
-        None,
-    )
+        view: look(0.0, pitch),
+        ground: Some(&ground),
+        ..Shot::default()
+    }
+    .take()
 }
 
 /// Cells with a dot in `rows` of `frame`.
@@ -1661,7 +1670,7 @@ fn a_gentle_lit_slope_stays_blank_close_by() {
 }
 
 /// A frame from an eye `high` metres over the ground at `at`, on
-/// `ground` as [`frame_on`] takes it.
+/// `ground` as [`Shot`] takes it.
 fn eye_at(
     fixture: &Fixture,
     at: LonLat,
@@ -1680,24 +1689,21 @@ fn eye_at(
         }),
         ..View3d::default()
     };
-    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let at = Fixture {
         name: fixture.name,
         path: fixture.path,
         key: fixture.key.clone(),
         center: at,
     };
-    frame_view(
-        &mut View3dRenderer::new(),
-        &at,
-        15.5,
+    Shot {
+        fixture: &at,
         view,
-        styler,
         ground,
         overlays,
-        &Objects::default(),
         others,
-    )
+        ..Shot::default()
+    }
+    .take()
 }
 
 /// A camera circling `at` from `pitch`, zoomed out to `zoom`, over the
@@ -1707,24 +1713,20 @@ fn orbit_at(at: LonLat, zoom: f64, pitch: f64) -> MapFrame {
         pitch,
         ..View3d::default()
     };
-    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let at = Fixture {
         name: TOKYO.name,
         path: TOKYO.path,
         key: TOKYO.key.clone(),
         center: at,
     };
-    frame_view(
-        &mut View3dRenderer::new(),
-        &at,
+    Shot {
+        fixture: &at,
         zoom,
         view,
-        styler,
-        None,
-        &Overlays::default(),
-        &Objects::default(),
-        Some(&world),
-    )
+        others: Some(&world),
+        ..Shot::default()
+    }
+    .take()
 }
 
 fn eye_lens(f: &MapFrame) -> super::Lens {
@@ -2267,19 +2269,14 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
                 alt,
                 ..View3d::default()
             };
-            let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
             let mut r = View3dRenderer::new();
-            let f = frame_view(
-                &mut r,
-                &BARE,
-                15.5,
+            let f = Shot {
+                fixture: &BARE,
                 view,
-                styler,
                 ground,
-                &Overlays::default(),
-                &Objects::default(),
-                None,
-            );
+                ..Shot::default()
+            }
+            .take_by(&mut r);
             let relief = f.relief.clone().expect("relief");
             climbed += usize::from(relief.lift > 0.0);
             let (cam, at) = r.drawn.take().expect("drawn");
@@ -2290,6 +2287,7 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
                 truecolor: false,
                 shades: &[],
                 globe: None,
+                daylight: None,
             };
             let lens = eye_lens(&f);
             let (mut worst, mut apart) = (0.0_f32, 0);
@@ -2378,17 +2376,11 @@ fn shinjuku_banked_through_a_wide_lens() {
         roll: -20.0,
         ..View3d::default()
     };
-    let f = frame_view(
-        &mut View3dRenderer::new(),
-        &SHINJUKU,
-        15.5,
+    let f = Shot {
         view,
-        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
-        None,
-        &Overlays::default(),
-        &Objects::default(),
-        None,
-    );
+        ..Shot::default()
+    }
+    .take();
     compare("shinjuku-120-30-fov90-roll-20", &f.to_ansi());
 }
 
@@ -2418,17 +2410,12 @@ fn a_level_camera_circling_a_point_over_the_towers() {
         ..View3d::default()
     };
     let flat = |_: f64, _: f64| 40.0_f32;
-    let f = frame_view(
-        &mut View3dRenderer::new(),
-        &SHINJUKU,
-        15.5,
+    let f = Shot {
         view,
-        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
-        Some(&flat),
-        &Overlays::default(),
-        &Objects::default(),
-        None,
-    );
+        ground: Some(&flat),
+        ..Shot::default()
+    }
+    .take();
     compare("shinjuku-30-level-200m", &f.to_ansi());
 }
 
@@ -2452,17 +2439,12 @@ fn a_banked_camera_tilts_the_horizon() {
                 truecolor: true,
                 blocks: false,
             };
-            frame_view(
-                &mut r,
-                &SHINJUKU,
-                15.5,
+            Shot {
                 view,
-                Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
                 ground,
-                &Overlays::default(),
-                &Objects::default(),
-                None,
-            )
+                ..Shot::default()
+            }
+            .take_by(&mut r)
         };
         // Cells of sky in the left and the right third: those a sky colors.
         let sky = |roll: f64| {
@@ -2702,17 +2684,14 @@ fn eye_with(at: LonLat, view: (f64, f64, f64), objects: &Objects) -> MapFrame {
         key: TOKYO.key.clone(),
         center: at,
     };
-    frame_view(
-        &mut View3dRenderer::new(),
-        &at,
-        15.5,
+    Shot {
+        fixture: &at,
         view,
-        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
-        None,
-        &Overlays::default(),
         objects,
-        Some(&world),
-    )
+        others: Some(&world),
+        ..Shot::default()
+    }
+    .take()
 }
 
 #[test]
@@ -2854,6 +2833,60 @@ fn zoomed_far_out_the_orbit_camera_sees_the_ball() {
             &orbit_at(JAPAN, zoom, 35.0).to_ansi(),
         );
     }
+}
+
+#[test]
+fn from_far_out_the_night_side_darkens_by_the_sun_at_each_place() {
+    let at = Fixture {
+        center: JAPAN,
+        ..TOKYO
+    };
+    let view = View3d {
+        heading: 0.0,
+        pitch: 90.0,
+        alt: Some(crate::map::Alt {
+            m: 36_000_000.0,
+            sea: false,
+            eye: true,
+        }),
+        ..View3d::default()
+    };
+    let frame = |when| {
+        let mut r = View3dRenderer::new();
+        r.sky = SkyLook {
+            when,
+            blocks: true,
+            truecolor: false,
+        };
+        Shot {
+            fixture: &at,
+            view,
+            others: Some(&world),
+            ..Shot::default()
+        }
+        .take_by(&mut r)
+    };
+    // The sky over space is night's either way; only the sun differs.
+    let (held, lit) = (frame(Sky::Look(SkyTime::Night)), frame(Sky::At(SUNSET)));
+    let lens = eye_lens(&lit);
+    let light = |c: Color| c.rgb().iter().sum::<i32>();
+    let (mut day, mut night, mut darker) = (0, 0, 0);
+    for (i, (a, b)) in held.cells.iter().zip(&lit.cells).enumerate() {
+        let (x, y) = ((i % COLS) as f32 * 2.0 + 1.0, (i / COLS) as f32 * 4.0 + 2.0);
+        let Some(ll) = lens.ground(x, y) else {
+            continue;
+        };
+        let (el, _) = super::sky::sun(ll.lon, ll.lat, SUNSET as f64);
+        if el > 8.0 {
+            day += 1;
+            assert_eq!((a.ch, a.fg, a.bg), (b.ch, b.fg, b.bg), "day at {ll:?}");
+        } else if el < -8.0 {
+            night += 1;
+            darker += usize::from(light(b.bg) < light(a.bg) || light(b.fg) < light(a.fg));
+        }
+    }
+    assert!(day > 200 && night > 200, "day {day} night {night}");
+    assert!(darker * 10 > night * 9, "{darker} of {night}");
 }
 
 #[test]

@@ -723,7 +723,7 @@ mod tests {
         let screen = answer.try_recv().unwrap().unwrap();
         assert_eq!(
             (screen["width"].clone(), screen["height"].clone()),
-            (json!(640), json!(384))
+            (json!(1280), json!(768))
         );
         assert_eq!(screen["labels"].as_array().unwrap().len(), 1);
         let bytes = base64::engine::general_purpose::STANDARD
@@ -732,7 +732,7 @@ mod tests {
         let reader = png::Decoder::new(std::io::Cursor::new(bytes))
             .read_info()
             .unwrap();
-        assert_eq!((reader.info().width, reader.info().height), (640, 384));
+        assert_eq!((reader.info().width, reader.info().height), (1280, 768));
     }
 
     #[test]

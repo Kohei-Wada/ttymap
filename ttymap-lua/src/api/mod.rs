@@ -391,6 +391,26 @@ pub fn install(
         })?,
     )?;
 
+    // ── ttymap.sun ───────────────────────────────────────────────────
+    //
+    // The subsolar point at unix time `t` (the wall clock when nil), by
+    // the sums the 3D view lights the earth with.
+    ttymap.set(
+        "sun",
+        lua.create_function(|lua, t: Option<f64>| {
+            let t = t.unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0.0, |d| d.as_secs_f64())
+            });
+            let at = ttymap_engine::geo::subsolar(t);
+            let out = lua.create_table()?;
+            out.set("lon", at.lon)?;
+            out.set("lat", at.lat)?;
+            Ok(out)
+        })?,
+    )?;
+
     // ── ttymap.runtime_path ──────────────────────────────────────────
     //
     // The resolved runtime layer list as a 1-indexed Lua array.

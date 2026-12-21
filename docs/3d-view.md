@@ -43,6 +43,11 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
   haze. In cities the dots thin out unless the mountains are big ([Terrain](configuration.md#terrain)).
 - **Sky**: colored by the sun at the map's center and the time of day
   ([Sky](configuration.md#sky)).
+- **Day and night** from over 30 km up: the ground's night side
+  darkens by the sun at each place, all the way from 100 km. On the
+  ball the line between day and night is where the `terminator`
+  plugin draws it. The sky, names and marks keep their colors. Lower down the ground is drawn as by day, and the
+  sky alone shows the time.
 - **The earth as a ball** from high up, zoomed far out or with a camera
   put high with `eye = true` ([The camera](plugin-camera.md)). From
   700 km up the far ground gives way to a sphere with its seas, rivers,

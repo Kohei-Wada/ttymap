@@ -44,6 +44,7 @@
             license = with pkgs.lib.licenses; [
               mit
               asl20
+              ofl
             ];
             mainProgram = "ttymap";
           };

@@ -95,8 +95,9 @@ where it stands.
 
 Faces hide what is behind them, every model's lines included. Each is
 filled in its color, darker as it turns from a light high in
-the north-west. The map is cleared in the cells they touch and, but for
-the sea's dots, within two dots of them.
+the north-west. Seen from over 30 km up, the light is the sun, as
+for the [ground](3d-view.md). The map is cleared in the cells they
+touch and, but for the sea's dots, within two dots of them.
 
 With `ttymap.opt.render.blocks`, the cells on the outline show the shape
 in sextants, and lines beside the faces join it; without, the fill shows

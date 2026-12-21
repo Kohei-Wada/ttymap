@@ -71,8 +71,12 @@ impl Host {
     }
 }
 
-fn press_while_hidden(plugin: &str, open: &str, press: &str) -> (Host, &'static str) {
-    let mut host = Host::new();
+fn press_while_hidden(
+    mut host: Host,
+    plugin: &str,
+    open: &str,
+    press: &str,
+) -> (Host, &'static str) {
     host.run(&format!(
         "local m = require {plugin:?}; if type(m) == 'table' and m.setup then m.setup() end"
     ));
@@ -93,27 +97,31 @@ fn a_hidden_window_is_shown_first_and_closed_next() {
         ("bookmark", "Toggle bookmarks"),
         ("plugins", "Plugins"),
         ("aircraft", "Toggle aircraft"),
-        ("wiki", "Toggle wiki"),
         ("satellite", "Toggle satellite"),
         ("quake", "Show quake panel"),
-        ("geo_quiz", "Geo quiz · easy"),
     ] {
         let plugin = format!("plugin.{plugin}");
         let press = format!("commands[{command:?}]()");
-        let (mut host, _) = press_while_hidden(&plugin, &press, &press);
+        let (mut host, _) = press_while_hidden(Host::new(), &plugin, &press, &press);
         host.run(&press);
         assert_eq!(host.windows(), ("", 0), "{plugin} closes when it is seen");
     }
 }
 
 #[test]
+#[ignore = "needs TTYMAP_ORG_PLUGINS, set by CI's org-plugins job"]
 fn a_new_search_shows_its_hidden_window() {
+    let host = Host::new();
+    crate::vm::prepend_package_path(
+        &host.lua,
+        &crate::test_support::org_plugin("ttymap-geohash"),
+    );
     let geohash = r#"
         commands["Geohash in map-center graticule (date)"]()
         prompt.filter("2005-05-26")
         prompt.execute(1)
     "#;
-    press_while_hidden("plugin.geohash", geohash, geohash);
+    press_while_hidden(host, "plugin.geohash", geohash, geohash);
 }
 
 #[test]

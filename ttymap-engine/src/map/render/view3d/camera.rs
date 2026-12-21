@@ -525,6 +525,13 @@ impl Camera {
         self.rebend();
     }
 
+    /// End the near tiles `end` camera distances away, and the haze no
+    /// farther.
+    pub(super) fn end_near(&mut self, end: f32) {
+        self.near_end = end;
+        self.haze = self.haze.min(end);
+    }
+
     /// Climb `share` of the way through the band to the ball.
     pub(super) fn set_ball(&mut self, share: f32) {
         self.ball = share;

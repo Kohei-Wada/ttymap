@@ -26,16 +26,14 @@ mod scene;
 #[cfg(test)]
 mod seam_tests;
 mod sky;
+mod store;
 pub use self::sky::SkyLook;
 mod terrain;
 mod walls;
 
 use crate::theme::Color;
 use std::collections::HashMap;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
-
-use lru::LruCache;
 
 use self::buildings::{Corner, Footing, MidBuilding, mid_buildings};
 use self::camera::{Anchor, CORNERS, Camera, Placement, SKYLINE_M, sight};
@@ -49,7 +47,8 @@ use self::record::{
     BUILDINGS, Direct, EDGES, GROUND, MID_ROADS, NEAR_TERRAIN, Out, Recorder, SLOTS, WAYS,
 };
 use self::roads::way_end;
-use self::scene::{Scene, Shape, Way};
+use self::scene::{Scene, Way};
+use self::store::{FAR_COVERS, FarCover, TileStore};
 use self::terrain::{Curve, FarMesh, TileGround};
 use super::frame::{MapCell, MapFrame};
 use super::objects::Objects;
@@ -62,13 +61,8 @@ use crate::map::tile::TileKey;
 use crate::map::tile::decode::DecodedTile;
 use crate::map::{View3d, Viewport};
 use crate::theme::ColorPalette;
+use crate::theme::palette::mix;
 
-/// Most bytes of scenes kept past those of the frame last drawn, which
-/// are kept whatever they come to.
-const KEPT_SCENE_BYTES: usize = 64 << 20;
-/// Most bytes of terrain grids kept, about 1500 grids: a full turn sees
-/// up to about 560 (Kawasaki at zoom 16), which then are each built once.
-const KEPT_GRID_BYTES: usize = 8 << 20;
 /// Highest and lowest the terrain may stand from the pivot, in metres,
 /// while choosing the tiles in sight.
 const RELIEF_REACH: f32 = 4500.0;
@@ -79,15 +73,6 @@ const MIN_SEAM: f32 = 1.5;
 /// farther than the sea's horizon from a low eye, for the mountains
 /// beyond it.
 pub(super) const HORIZON_M: f32 = 150_000.0;
-/// Most vector tiles the far ground reads its water and roads from in a
-/// frame.
-const FAR_COVERS: usize = 24;
-/// What the far ground reads from a low-zoom vector tile.
-struct FarCover {
-    water: Cover,
-    roads: Vec<Shape<Way>>,
-}
-
 /// A near tile's ground on terrain: its grid and land cover, once in.
 struct NearGround {
     place: Placement,
@@ -133,6 +118,21 @@ struct Bands {
 }
 
 impl Bands {
+    /// No tiles yet, on `terrain` or flat ground around `pivot`.
+    fn new(terrain: bool, pivot: f32) -> Self {
+        Bands {
+            scenes: Vec::new(),
+            grids: Vec::new(),
+            footings: Vec::new(),
+            ground: Vec::new(),
+            far: Vec::new(),
+            mid: Vec::new(),
+            terrain,
+            pivot,
+            globe: None,
+        }
+    }
+
     /// The ground under the `i`th near scene, on terrain.
     fn lift<'a>(&'a self, cam: &'a Camera, i: usize) -> Option<TileGround<'a>> {
         self.terrain.then(|| TileGround {
@@ -184,20 +184,12 @@ pub(crate) type GridSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Grid>;
 /// tile. Never fetches.
 pub(crate) type StandInSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Arc<DecodedTile>>;
 
-/// A scene drawn in place of a tile not in yet, from the stand-in it
-/// was built from, with its land cover.
-struct StandIn {
-    tile: Arc<DecodedTile>,
-    scene: Arc<Scene>,
-    cover: Arc<Cover>,
-}
-
-/// Stand-in scenes kept: a frame's near and mid tiles.
-const STAND_INS: usize = 64;
-
 /// Rows of cells in a strip of the canvas: the threads take the strips
 /// one by one, so those with more to draw are shared out.
 const STRIP_ROWS: usize = 4;
+/// Steps a cell darkens toward night in, so that 256 colors are looked
+/// up once each.
+const NIGHT_STEPS: f32 = 32.0;
 
 /// Threads a 3D frame is drawn on: `TTYMAP_3D_THREADS`, else half the
 /// cores from 2 up to 8, leaving the rest to the app, the tiles and the
@@ -439,24 +431,12 @@ fn share<T: Send>(pool: &Pool, items: &mut [T], f: impl Fn(&mut T) + Sync) {
 }
 
 pub struct View3dRenderer {
-    /// Each scene with its bytes.
-    scenes: LruCache<TileKey, (Arc<Scene>, usize)>,
-    scene_bytes: usize,
+    store: TileStore,
     painters: Vec<Painter>,
     strips: Vec<Strip>,
     threads: usize,
     /// The threads past this one, once a frame needs them.
     pool: Option<Pool>,
-    grids: LruCache<TileKey, Arc<Grid>>,
-    grid_bytes: usize,
-    /// The land cover and the footing of kept scenes, dropped with them.
-    covers: HashMap<TileKey, Arc<Cover>>,
-    footings: HashMap<TileKey, Arc<Footing>>,
-    /// Water and roads of the far ground, by the low-zoom tile they
-    /// come from.
-    far_covers: LruCache<TileKey, Arc<FarCover>>,
-    globe_tiles: LruCache<TileKey, Arc<globe::GlobeTile>>,
-    stand_ins: LruCache<TileKey, StandIn>,
     /// Elevation the camera turns around, kept while the grids near the
     /// center are on their way.
     pivot: f32,
@@ -465,6 +445,9 @@ pub struct View3dRenderer {
     held: HashMap<String, f64>,
     /// The shades in 256 colors of models' faces by color, kept across frames.
     shades: HashMap<Color, [Color; marks::SHADES]>,
+    /// Colors in 256 colors darkened toward night, by the night's color
+    /// and the step, kept across frames.
+    nights: HashMap<(Color, Color, u8), Color>,
     #[cfg(test)]
     drawn: Option<(Camera, Anchor)>,
 }
@@ -483,23 +466,16 @@ impl View3dRenderer {
     /// A renderer drawing each frame on up to `threads` threads.
     fn with_threads(threads: usize) -> Self {
         View3dRenderer {
-            scenes: LruCache::unbounded(),
-            scene_bytes: 0,
+            store: TileStore::new(),
             painters: Vec::new(),
             strips: Vec::new(),
             threads: threads.max(1),
             pool: None,
-            grids: LruCache::unbounded(),
-            grid_bytes: 0,
-            covers: HashMap::new(),
-            footings: HashMap::new(),
-            far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
-            globe_tiles: LruCache::new(NonZeroUsize::new(256).expect("nonzero")),
-            stand_ins: LruCache::new(NonZeroUsize::new(STAND_INS).expect("nonzero")),
             pivot: 0.0,
             sky: SkyLook::OFF,
             held: HashMap::new(),
             shades: HashMap::new(),
+            nights: HashMap::new(),
             #[cfg(test)]
             drawn: None,
         }
@@ -508,37 +484,12 @@ impl View3dRenderer {
     /// Drop the extracted scenes, which carry theme colors and leave out
     /// hidden layers.
     pub fn forget(&mut self) {
-        self.scenes.clear();
-        self.scene_bytes = 0;
-        self.covers.clear();
-        self.footings.clear();
-        self.far_covers.clear();
-        self.globe_tiles.clear();
-        self.stand_ins.clear();
+        self.store.forget();
     }
 
     #[cfg(test)]
     pub(crate) fn kept_scenes(&self) -> usize {
-        self.scenes.len()
-    }
-
-    fn grid(&mut self, key: &TileKey, source: &mut GridSource<'_>) -> Option<Arc<Grid>> {
-        if let Some(g) = self.grids.get(key) {
-            return Some(g.clone());
-        }
-        let g = Arc::new(source(key)?);
-        if g.provisional {
-            return Some(g);
-        }
-        self.grid_bytes += g.bytes();
-        self.grids.put(key.clone(), g.clone());
-        while self.grid_bytes > KEPT_GRID_BYTES {
-            let Some((_, old)) = self.grids.pop_lru() else {
-                break;
-            };
-            self.grid_bytes -= old.bytes();
-        }
-        Some(g)
+        self.store.kept_scenes()
     }
 
     /// Draw the frame `f`. `tile` hands the decoded tile for a key to
@@ -562,7 +513,8 @@ impl View3dRenderer {
             let grid = geo::tile_grid_size(at.z);
             if let Some(p) = terrain::pivot((c.x, c.y), probe.eye, |tx, ty| {
                 (0..grid).contains(&ty).then_some(())?;
-                self.grid(&TileKey::new(at.z, tx.rem_euclid(grid), ty), source)
+                self.store
+                    .grid(&TileKey::new(at.z, tx.rem_euclid(grid), ty), source)
             }) {
                 self.pivot = p;
             }
@@ -620,6 +572,7 @@ impl View3dRenderer {
                 })
                 .collect()
         };
+        let daylight = sky::Daylight::new(&self.sky, eye, vp.center, time);
         let disk = bands.globe.as_ref().map_or_else(Vec::new, |g| g.disk(&cam));
         let rim = if disk.is_empty() { rim } else { Vec::new() };
         let shading = shading(&mut cam, &bands, palette);
@@ -659,6 +612,7 @@ impl View3dRenderer {
             truecolor,
             shades: &shades,
             globe: bands.globe.as_ref(),
+            daylight,
         };
         let sextants = self.sky.blocks;
         let over = |l: &mut Layers| {
@@ -680,6 +634,47 @@ impl View3dRenderer {
             self.paint(&frame, over)
         };
         let (cols, rows) = (width / 2, height / 4);
+        if let Some(day) = daylight {
+            let night = sky::night(palette, truecolor);
+            let dots = self.strips.iter().flat_map(|s| s.layers.model_dots());
+            let models = labels::Models::new(cols, rows, width, dots.copied());
+            let own;
+            let ball = match &bands.globe {
+                Some(g) => g,
+                None => {
+                    own = globe::Globe::new(&cam, &at, bands.pivot);
+                    &own
+                }
+            };
+            for (i, cell) in cells.iter_mut().enumerate() {
+                let (row, col) = (i / cols, i % cols);
+                if models.at(row, col) {
+                    continue;
+                }
+                let x = col as f32 * 2.0 + 1.0;
+                let Some(up) = ball.up(&cam, x, row as f32 * 4.0 + 2.0) else {
+                    continue;
+                };
+                let step = (day.dark(up) * NIGHT_STEPS).round() as u8;
+                if step == 0 {
+                    continue;
+                }
+                for c in [&mut cell.fg, &mut cell.bg] {
+                    if *c == Color::NONE {
+                        continue;
+                    }
+                    let t = f32::from(step) / NIGHT_STEPS;
+                    *c = if truecolor {
+                        mix(*c, night, t)
+                    } else {
+                        *self
+                            .nights
+                            .entry((*c, night, step))
+                            .or_insert_with(|| mix(*c, night, t))
+                    };
+                }
+            }
+        }
         if objects.models().any(|m| !m.faces.is_empty()) {
             let dots = self.strips.iter().flat_map(|s| s.layers.shaped_dots());
             pack::halo(&mut cells, cols, width, dots.copied(), colors.water);
@@ -890,7 +885,7 @@ impl View3dRenderer {
                     let (tx, ty) = (x.floor(), y.floor());
                     (0.0..f64::from(grid)).contains(&ty).then_some(())?;
                     let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
-                    let g = self.grid(&key, source)?;
+                    let g = self.store.grid(&key, source)?;
                     Some(g.at([(x - tx) as f32, (y - ty) as f32]) - pivot)
                 });
                 log::debug!("camera climbs {lift:.0} m");
@@ -904,109 +899,133 @@ impl View3dRenderer {
         cam.set_sea(pivot.max(0.0));
         let share = globe::share(cam, pivot);
         if share == Some(1.0) {
-            cam.near_end = globe::near_end(cam, cam.near_end, 1.0);
-            cam.haze = cam.haze.min(cam.near_end);
-            let mut g = self.globe(cam, &at, pivot, renderer, tile);
+            cam.end_near(globe::near_end(cam, cam.near_end, 1.0));
+            let mut bands = Bands::new(false, pivot);
+            let mut g = self.store.globe(cam, &at, pivot, renderer, tile);
             g.whole(cam);
+            bands.globe = Some(g);
             let relief = Relief::new(renderer.width(), renderer.height(), cam.near_end, pivot);
-            let bands = Bands {
-                scenes: Vec::new(),
-                grids: Vec::new(),
-                footings: Vec::new(),
-                ground: Vec::new(),
-                far: Vec::new(),
-                mid: Vec::new(),
-                terrain: false,
-                pivot,
-                globe: Some(g),
-            };
             return (bands, relief);
         }
 
-        let mut scenes = Vec::new();
-        let mut grids = Vec::new();
-        let mut footings = Vec::new();
-        let mut ground = Vec::new();
         // No near ground past the horizon: the earth hides it.
         let reach = cam.reach(pivot);
         let ahead = reach - cam.dist * cam.cos_p;
         let horizon = cam.depth(ahead, -pivot.max(0.0) - cam.bend().drop(0.0, ahead));
         if reach < cam.dist * cam.near_end && horizon > 0.0 {
-            cam.near_end = cam.near_end.min(horizon / cam.dist);
-            cam.haze = cam.haze.min(cam.near_end);
+            cam.end_near(cam.near_end.min(horizon / cam.dist));
         }
         if let Some(s) = share {
-            cam.near_end = globe::near_end(cam, cam.near_end, s);
-            cam.haze = cam.haze.min(cam.near_end);
+            cam.end_near(globe::near_end(cam, cam.near_end, s));
         }
         let tiles = sight(cam, &at, terrain.is_some().then(|| cam.reach(pivot)));
         if let Some(seam) = tiles.seam {
-            cam.near_end = cam.near_end.min((seam / cam.dist).max(cam.seen(MIN_SEAM)));
-            cam.haze = cam.haze.min(cam.near_end);
+            cam.end_near(cam.near_end.min((seam / cam.dist).max(cam.seen(MIN_SEAM))));
         }
-        let (near, tiles, mids) = (tiles.near, tiles.far, tiles.mid);
+        let cam = &*cam;
+        let near: Vec<_> = (tiles.near.into_iter())
+            .map(|(tx, ty, place)| (TileKey::new(z, tx.rem_euclid(grid), ty), place))
+            .collect();
         // Ask for the near tiles before the far ground's, so they load first.
-        for (tx, ty, _) in &near {
-            let key = TileKey::new(z, tx.rem_euclid(grid), *ty);
-            if !self.scenes.contains(&key) {
-                tile(&key, &mut |_| {});
+        for (key, _) in &near {
+            if !self.store.has_scene(key) {
+                tile(key, &mut |_| {});
             }
         }
         let mut relief = Relief::new(renderer.width(), renderer.height(), cam.near_end, pivot);
         relief.lift = lift;
+        let mut bands = Bands::new(terrain.is_some(), pivot);
+        let mut g = Gather {
+            store: &mut self.store,
+            cam,
+            renderer,
+            tile,
+            stand_in,
+            bands: &mut bands,
+            relief: &mut relief,
+        };
+        if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
+            g.far(&tiles.far, source);
+        }
+        g.near(near, terrain.as_mut());
+        if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
+            g.mid(tiles.mid, source);
+        }
+        self.store.trim_scenes(bands.scenes.len() + bands.mid.len());
+        bands.globe = share.map(|_| self.store.globe(cam, &at, pivot, renderer, tile));
+        (bands, relief)
+    }
+}
+
+/// What gathers a frame's tiles into its bands: the tiles kept, what
+/// hands out those not kept, and the bands and relief it fills.
+struct Gather<'a, 's, T> {
+    store: &'a mut TileStore,
+    cam: &'a Camera,
+    renderer: &'a Renderer,
+    tile: &'a mut T,
+    stand_in: &'a mut Option<StandInSource<'s>>,
+    bands: &'a mut Bands,
+    relief: &'a mut Relief,
+}
+
+impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
+    /// The far terrain tiles `tiles` whose grid is in, each with the
+    /// water and roads of the low-zoom tile over it, if among the first
+    /// `FAR_COVERS` of those and in.
+    fn far(&mut self, tiles: &[(TileKey, Placement, f32)], source: &mut GridSource<'_>) {
+        let (cam, pivot) = (self.cam, self.bands.pivot);
         // The ground past the near tiles drops with the earth's curve.
         let curve = cam.bend();
-        let mut far = Vec::new();
-        if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
-            let mut asked = Vec::new();
-            for (key, place, _) in &tiles {
-                if let Some(g) = self.grid(key, source) {
-                    let cells = terrain::cells(cam, *place, &g, pivot, curve);
-                    relief.add_far(key, &g, cells);
-                    let on = cover::cover_key(key);
-                    if !asked.contains(&on) && asked.len() < FAR_COVERS {
-                        asked.push(on.clone());
-                    }
-                    let cover = if asked.contains(&on) {
-                        self.far_cover(&on, renderer, tile)
-                    } else {
-                        None
-                    };
-                    far.push(FarTile {
-                        place: *place,
-                        grid: g,
-                        cells,
-                        cover: cover.map(|c| (c, key.clone(), on)),
-                    });
+        let mut asked = Vec::new();
+        for (key, place, _) in tiles {
+            if let Some(g) = self.store.grid(key, source) {
+                let cells = terrain::cells(cam, *place, &g, pivot, curve);
+                self.relief.add_far(key, &g, cells);
+                let on = cover::cover_key(key);
+                if !asked.contains(&on) && asked.len() < FAR_COVERS {
+                    asked.push(on.clone());
                 }
+                let cover = if asked.contains(&on) {
+                    self.store.far_cover(&on, self.renderer, self.tile)
+                } else {
+                    None
+                };
+                self.bands.far.push(FarTile {
+                    place: *place,
+                    grid: g,
+                    cells,
+                    cover: cover.map(|c| (c, key.clone(), on)),
+                });
             }
-            log::debug!("far terrain: {} tiles, {} drawn", tiles.len(), far.len());
         }
-        for (tx, ty, place) in near {
-            let key = TileKey::new(z, tx.rem_euclid(grid), ty);
-            let g = terrain.as_mut().and_then(|source| self.grid(&key, source));
+        log::debug!(
+            "far terrain: {} tiles, {} drawn",
+            tiles.len(),
+            self.bands.far.len()
+        );
+    }
+
+    /// The near tiles `near` with a scene, or a stand-in's, and on
+    /// `terrain` the ground of each.
+    fn near(&mut self, near: Vec<(TileKey, Placement)>, mut terrain: Option<&mut GridSource<'_>>) {
+        for (key, place) in near {
+            let g = (terrain.as_mut()).and_then(|source| self.store.grid(&key, source));
             if let Some(g) = &g {
-                relief.add(&key, g);
+                self.relief.add(&key, g);
             }
-            let scene = self.scene(&key, renderer, tile);
-            let part = match (&scene, stand_in.as_mut()) {
-                (None, Some(source)) => self.stand_in(&key, renderer, source),
+            let scene = self.store.scene(&key, self.renderer, self.tile);
+            let part = match (&scene, self.stand_in.as_mut()) {
+                (None, Some(source)) => self.store.stand_in(&key, self.renderer, source),
                 _ => None,
             };
             if terrain.is_some() {
                 let cover = match (&scene, &part) {
-                    (Some(s), _) => Some(match self.covers.get(&key) {
-                        Some(c) => c.clone(),
-                        None => {
-                            let c = Arc::new(Cover::new(s));
-                            self.covers.insert(key.clone(), c.clone());
-                            c
-                        }
-                    }),
+                    (Some(s), _) => Some(self.store.cover(&key, s)),
                     (None, Some((_, c))) => Some(c.clone()),
                     (None, None) => None,
                 };
-                ground.push(NearGround {
+                self.bands.ground.push(NearGround {
                     place,
                     grid: g.clone(),
                     cover,
@@ -1015,215 +1034,56 @@ impl View3dRenderer {
             let standing = part.is_some();
             if let Some(scene) = scene.or(part.map(|(s, _)| s)) {
                 // A stand-in has no buildings to stand on its grid.
-                let footing = g.as_ref().map(|g| match self.footings.get(&key) {
-                    _ if standing => Arc::new(Footing::new(scene.clone(), g.clone())),
-                    Some(f) if f.reads(&scene, g) => f.clone(),
-                    _ => {
-                        let f = Arc::new(Footing::new(scene.clone(), g.clone()));
-                        self.footings.insert(key.clone(), f.clone());
-                        f
-                    }
-                });
-                relief.add_blocks(&key, &scene.blocks);
-                scenes.push((scene, place));
-                grids.push(g);
-                footings.push(footing);
+                let footing = (g.as_ref()).map(|g| self.store.footing(&key, &scene, g, standing));
+                self.relief.add_blocks(&key, &scene.blocks);
+                self.bands.scenes.push((scene, place));
+                self.bands.grids.push(g);
+                self.bands.footings.push(footing);
             }
         }
-        let mut mid = Vec::new();
-        if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
-            for (key, place) in mids {
-                let Some(g) = self.grid(&key, source) else {
-                    continue;
-                };
-                // Meshed as the far tile it also is.
-                let cells = terrain::cells(cam, place, &g, pivot, curve);
-                // Its ground and what stands on it, as the grid has it now,
-                // so tiles only the relief allowed for may be in sight cost nothing.
-                let drop = CORNERS
-                    .map(|c| {
-                        let [x, y] = place.ground(cam, c);
-                        curve.drop(x, y)
-                    })
-                    .into_iter()
-                    .fold(0.0, f32::max);
-                let lo = g.lo - pivot - drop;
-                if !place.shows(cam, lo, g.hi - pivot + SKYLINE_M) {
-                    continue;
-                }
-                let scene = self.scene(&key, renderer, tile).or_else(|| {
-                    let source = stand_in.as_mut()?;
-                    Some(self.stand_in(&key, renderer, source)?.0)
-                });
-                if let Some(scene) = scene {
-                    mid.push(MidTile {
-                        place,
-                        grid: g,
-                        cells,
-                        scene,
-                    });
-                }
-            }
-            log::debug!("mid band: {} tiles drawn", mid.len());
-        }
-        self.trim_scenes(scenes.len() + mid.len());
-        let globe = share.map(|_| self.globe(cam, &at, pivot, renderer, tile));
-        let bands = Bands {
-            scenes,
-            grids,
-            footings,
-            ground,
-            far,
-            mid,
-            terrain: terrain.is_some(),
-            pivot,
-            globe,
-        };
-        (bands, relief)
     }
 
-    /// The scene of tile `key`, built once and kept.
-    fn scene(
-        &mut self,
-        key: &TileKey,
-        renderer: &Renderer,
-        tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
-    ) -> Option<Arc<Scene>> {
-        if let Some((s, _)) = self.scenes.get(key) {
-            return Some(s.clone());
-        }
-        let mut built = None;
-        tile(key, &mut |t| built = Some(Scene::new(t, renderer)));
-        let s = Arc::new(built?);
-        self.stand_ins.pop(key);
-        let bytes = s.bytes();
-        self.scene_bytes += bytes;
-        self.scenes.put(key.clone(), (s.clone(), bytes));
-        Some(s)
-    }
-
-    /// The scene of the stand-in for tile `key`, with its land cover,
-    /// built once for each stand-in.
-    fn stand_in(
-        &mut self,
-        key: &TileKey,
-        renderer: &Renderer,
-        source: &mut StandInSource<'_>,
-    ) -> Option<(Arc<Scene>, Arc<Cover>)> {
-        let tile = source(key)?;
-        if let Some(s) = self.stand_ins.get(key)
-            && Arc::ptr_eq(&s.tile, &tile)
-        {
-            return Some((s.scene.clone(), s.cover.clone()));
-        }
-        let scene = Arc::new(Scene::new(&tile, renderer));
-        let cover = Arc::new(Cover::new(&scene));
-        self.stand_ins.put(
-            key.clone(),
-            StandIn {
-                tile,
-                scene: scene.clone(),
-                cover: cover.clone(),
-            },
-        );
-        Some((scene, cover))
-    }
-
-    /// Drop the scenes used longest ago while they come to more than
-    /// `KEPT_SCENE_BYTES`, but none of the `drawn` used last: a frame's
-    /// own scenes are not built again for the next.
-    fn trim_scenes(&mut self, drawn: usize) {
-        while self.scene_bytes > KEPT_SCENE_BYTES && self.scenes.len() > drawn {
-            let Some((key, (_, bytes))) = self.scenes.pop_lru() else {
-                break;
+    /// The mid tiles `mids` whose grid is in and whose ground may show,
+    /// with a scene or a stand-in's.
+    fn mid(&mut self, mids: Vec<(TileKey, Placement)>, source: &mut GridSource<'_>) {
+        let (cam, pivot) = (self.cam, self.bands.pivot);
+        let curve = cam.bend();
+        for (key, place) in mids {
+            let Some(g) = self.store.grid(&key, source) else {
+                continue;
             };
-            self.scene_bytes -= bytes;
-            self.covers.remove(&key);
-            self.footings.remove(&key);
-        }
-        log::debug!(
-            "kept scenes: {}, {} bytes; frame {drawn}, {} bytes",
-            self.scenes.len(),
-            self.scene_bytes,
-            self.scenes
-                .iter()
-                .take(drawn)
-                .map(|(_, (_, b))| b)
-                .sum::<usize>(),
-        );
-    }
-
-    /// The ball past the seam as `cam` sees it, with the tiles in so far.
-    fn globe(
-        &mut self,
-        cam: &Camera,
-        at: &Anchor,
-        pivot: f32,
-        renderer: &Renderer,
-        tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
-    ) -> globe::Globe {
-        let mut g = globe::Globe::new(cam, at, pivot);
-        for key in g.pick(cam, at.z) {
-            if let Some(t) = self.globe_tile(&key, renderer, tile) {
-                g.tiles.push((key, t));
+            // Meshed as the far tile it also is.
+            let cells = terrain::cells(cam, place, &g, pivot, curve);
+            // Its ground and what stands on it, as the grid has it now,
+            // so tiles only the relief allowed for may be in sight cost nothing.
+            let drop = CORNERS
+                .map(|c| {
+                    let [x, y] = place.ground(cam, c);
+                    curve.drop(x, y)
+                })
+                .into_iter()
+                .fold(0.0, f32::max);
+            let lo = g.lo - pivot - drop;
+            if !place.shows(cam, lo, g.hi - pivot + SKYLINE_M) {
                 continue;
             }
-            // Until it comes, the coarser tile it is part of, if kept.
-            let mut k = key;
-            while k.z > 3 {
-                k = TileKey::new(k.z - 1, k.x / 2, k.y / 2);
-                if let Some(t) = self.globe_tiles.get(&k).cloned() {
-                    if !g.tiles.iter().any(|(o, _)| *o == k) {
-                        g.tiles.push((k, t));
-                    }
-                    break;
-                }
+            let scene = self
+                .store
+                .scene(&key, self.renderer, self.tile)
+                .or_else(|| {
+                    let source = self.stand_in.as_mut()?;
+                    Some(self.store.stand_in(&key, self.renderer, source)?.0)
+                });
+            if let Some(scene) = scene {
+                self.bands.mid.push(MidTile {
+                    place,
+                    grid: g,
+                    cells,
+                    scene,
+                });
             }
         }
-        log::debug!("globe: {} tiles", g.tiles.len());
-        g
-    }
-
-    /// The ball's tile `key`, asked for without holding up the frame.
-    fn globe_tile(
-        &mut self,
-        key: &TileKey,
-        renderer: &Renderer,
-        tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
-    ) -> Option<Arc<globe::GlobeTile>> {
-        if let Some(t) = self.globe_tiles.get(key) {
-            return Some(t.clone());
-        }
-        let mut built = None;
-        tile(key, &mut |t| {
-            built = Some(Arc::new(globe::GlobeTile::new(key, t, renderer)))
-        });
-        let t = built?;
-        self.globe_tiles.put(key.clone(), t.clone());
-        Some(t)
-    }
-
-    /// The water and roads of the far ground from the low-zoom tile
-    /// `key`, asked for without holding up the frame.
-    fn far_cover(
-        &mut self,
-        key: &TileKey,
-        renderer: &Renderer,
-        tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
-    ) -> Option<Arc<FarCover>> {
-        if let Some(c) = self.far_covers.get(key) {
-            return Some(c.clone());
-        }
-        let mut built = None;
-        tile(key, &mut |t| {
-            built = Some(Arc::new(FarCover {
-                water: Cover::water(t, renderer),
-                roads: scene::major_roads(t, renderer),
-            }))
-        });
-        let c = built?;
-        self.far_covers.put(key.clone(), c.clone());
-        Some(c)
+        log::debug!("mid band: {} tiles drawn", self.bands.mid.len());
     }
 }
 
@@ -1389,111 +1249,5 @@ mod tests {
             height,
             tile_zoom(vp.zoom, width),
         )
-    }
-
-    #[test]
-    fn the_grid_cache_holds_a_full_turn_within_its_bytes() {
-        let mut r = View3dRenderer::new();
-        let built = std::cell::Cell::new(0);
-        let ask = |keys: std::ops::Range<i32>, r: &mut View3dRenderer| {
-            let mut source = |_: &TileKey| {
-                built.set(built.get() + 1);
-                Some(Grid::from_fn(|_| 0.0))
-            };
-            let mut source: GridSource<'_> = &mut source;
-            for x in keys {
-                r.grid(&TileKey::new(14, x, 0), &mut source);
-            }
-        };
-        ask(0..600, &mut r);
-        ask(0..600, &mut r);
-        assert_eq!(built.get(), 600);
-        ask(600..3000, &mut r);
-        assert!(r.grid_bytes <= KEPT_GRID_BYTES);
-        assert_eq!(
-            r.grid_bytes,
-            r.grids.iter().map(|(_, g)| g.bytes()).sum::<usize>()
-        );
-    }
-
-    /// Ask `r` for the scenes of tiles `keys`, each Shinjuku's, as one
-    /// frame does, and return how many it built.
-    fn ask_scenes(r: &mut View3dRenderer, keys: std::ops::Range<i32>) -> usize {
-        use crate::map::styler::{Schema, Styler};
-        const SHINJUKU: &[u8] =
-            include_bytes!("../../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
-        let decoded = crate::map::tile::decode::decode(SHINJUKU);
-        let styler = Arc::new(Styler::new(
-            crate::theme::ThemeId::Dark,
-            Schema::OpenMapTiles,
-        ));
-        let renderer = Renderer::new(styler, "en".to_string(), 200, 120);
-        let mut built = 0;
-        let mut tile = |_: &TileKey, f: &mut dyn FnMut(&DecodedTile)| {
-            built += 1;
-            f(&decoded)
-        };
-        let drawn = keys.len();
-        for x in keys {
-            let key = TileKey::new(14, x, 0);
-            let scene = r.scene(&key, &renderer, &mut tile).expect("a scene");
-            r.covers.insert(key, Arc::new(Cover::new(&scene)));
-        }
-        r.trim_scenes(drawn);
-        built
-    }
-
-    /// Scenes of Shinjuku that come to more than the bytes kept.
-    fn too_many(r: &mut View3dRenderer) -> i32 {
-        ask_scenes(r, 0..1);
-        (KEPT_SCENE_BYTES / r.scene_bytes) as i32 + 2
-    }
-
-    #[test]
-    fn kept_scenes_stay_within_their_bytes() {
-        let mut r = View3dRenderer::new();
-        let n = too_many(&mut r);
-        for x in 1..n {
-            ask_scenes(&mut r, x..x + 1);
-            assert!(r.scene_bytes <= KEPT_SCENE_BYTES, "{}", r.scene_bytes);
-        }
-        assert!(r.scenes.len() > 1);
-        assert_eq!(
-            r.scene_bytes,
-            r.scenes.iter().map(|(_, (s, _))| s.bytes()).sum::<usize>()
-        );
-        assert_eq!(r.covers.len(), r.scenes.len());
-        assert!(r.covers.keys().all(|k| r.scenes.contains(k)));
-        assert_eq!(ask_scenes(&mut r, n - 1..n), 0, "the last is kept");
-        assert_eq!(ask_scenes(&mut r, 0..1), 1, "the first is not");
-    }
-
-    #[test]
-    fn a_frames_scenes_are_kept_past_the_bytes() {
-        let mut r = View3dRenderer::new();
-        let n = too_many(&mut r);
-        assert_eq!(ask_scenes(&mut r, 0..n), n as usize - 1);
-        assert!(r.scene_bytes > KEPT_SCENE_BYTES);
-        assert_eq!(ask_scenes(&mut r, 0..n), 0);
-        ask_scenes(&mut r, n..n + 1);
-        assert!(r.scene_bytes <= KEPT_SCENE_BYTES);
-    }
-
-    #[test]
-    fn a_provisional_grid_is_drawn_and_read_again() {
-        let mut r = View3dRenderer::new();
-        let built = std::cell::Cell::new(0);
-        let mut source = |_: &TileKey| {
-            built.set(built.get() + 1);
-            let mut g = Grid::from_fn(|_| 0.0);
-            g.provisional = built.get() == 1;
-            Some(g)
-        };
-        let mut source: GridSource<'_> = &mut source;
-        let key = TileKey::new(14, 0, 0);
-        for _ in 0..3 {
-            assert!(r.grid(&key, &mut source).is_some());
-        }
-        assert_eq!(built.get(), 2);
     }
 }

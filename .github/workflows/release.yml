@@ -118,6 +118,7 @@ jobs:
           mkdir -p "dist/${name}/docs"
           cp -r runtime README.md LICENSE-MIT LICENSE-APACHE "dist/${name}/"
           cp docs/install.md "dist/${name}/docs/"
+          cp ttymap-app/assets/fonts/OFL.txt "dist/${name}/OFL-JetBrainsMono.txt"
           cd dist
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp "../target/${{ matrix.target }}/dist/ttymap.exe" "${name}/"

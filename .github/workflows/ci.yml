@@ -73,7 +73,8 @@ jobs:
           done
 
   # Loads the organization's plugins at the commits pinned in
-  # .github/org-plugins.txt and fails on an error they raise.
+  # .github/org-plugins.txt, fails on an error they raise, and runs
+  # the tests that check them from here.
   org-plugins:
     runs-on: ubuntu-latest
     steps:
@@ -91,8 +92,10 @@ jobs:
             git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$commit"
             git -C "$dir" checkout -q FETCH_HEAD
           done
-      - name: Load them
-        run: cargo test -p ttymap-app --lib org_plugins -- --ignored --nocapture
+      - name: Load them and run their tests
+        run: |
+          cargo test -p ttymap-app --lib org_plugins -- --ignored --nocapture
+          cargo test -p ttymap-lua --lib -- --ignored
         env:
           TTYMAP_ORG_PLUGINS: ${{ runner.temp }}/org-plugins
 

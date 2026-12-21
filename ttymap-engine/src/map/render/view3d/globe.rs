@@ -427,6 +427,25 @@ impl Globe {
         (cam.depth(p[1], p[2]) >= self.seam).then(|| self.lon_lat(q))
     }
 
+    /// The way up from the earth's center, a unit vector of `unit`'s
+    /// frame, at the ground the ray through screen dot `x`, `y` meets on
+    /// the sphere, near the seam or past it; `None` for the sky.
+    pub(super) fn up(&self, cam: &Camera, x: f32, y: f32) -> Option<[f64; 3]> {
+        let d = cam.ray(x, y).map(f64::from);
+        let o = self.eye;
+        let (a, b, c) = (dot(d, d), dot(o, d), dot(o, o) - self.rho * self.rho);
+        let disc = b * b - a * c;
+        if disc < 0.0 || b >= 0.0 {
+            return None;
+        }
+        let t = (-b - disc.sqrt()) / a;
+        let v = self.unlay(std::array::from_fn(|k| o[k] + t * d[k]));
+        let n = dot(v, v).sqrt();
+        Some(std::array::from_fn(|k| {
+            (0..3).map(|i| self.rot[i][k] * v[i]).sum::<f64>() / n
+        }))
+    }
+
     /// The tiles to lay on the ball past the seam, coarse where they look
     /// small. No finer than `z`, the zoom the flat view would draw.
     pub(super) fn pick(&self, cam: &Camera, z: u32) -> Vec<TileKey> {
