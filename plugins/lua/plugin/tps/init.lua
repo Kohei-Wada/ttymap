@@ -344,7 +344,8 @@ local function room(frame, lon, lat, alt, bearing, run)
 end
 
 -- An aircraft that aims its own camera: its eye at the nearest step, else
--- standing back along where it looks, kept over the ground.
+-- standing back along where it looks, kept over the ground: looking up
+-- from too low, it swings down round the aircraft and looks at it.
 local function look_along(s, frame, p)
     local a = s.kind.aircraft
     local heading, pitch = a.look(s.craft)
@@ -356,9 +357,16 @@ local function look_along(s, frame, p)
         local back = a.chase[s.chase]
         local run = back * math.sin(math.rad(pitch))
         if run > 0 then back = back * room(frame, p.lon, p.lat, alt, heading + 180, run) / run end
+        local rise = back * math.cos(math.rad(pitch))
+        local under = frame:elevation(move(p.lon, p.lat, heading, -back * math.sin(math.rad(pitch))))
+            or frame:elevation(p.lon, p.lat) or 0
+        if rise < under + 1 - alt then
+            rise = math.min(back, under + 1 - alt)
+            pitch = math.deg(math.atan(math.sqrt(back * back - rise * rise), rise))
+        end
         lon, lat = move(p.lon, p.lat, heading, -back * math.sin(math.rad(pitch)))
-        local under = frame:elevation(lon, lat) or frame:elevation(p.lon, p.lat) or 0
-        alt = math.max(alt + back * math.cos(math.rad(pitch)), under + 1)
+        under = frame:elevation(lon, lat) or under
+        alt = math.max(alt + rise, under + 1)
     end
     s.follower:set({ lon = lon, lat = lat, alt = alt, sea = true, eye = true,
         heading = heading, pitch = pitch, mode = "3d" })
