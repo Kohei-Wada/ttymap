@@ -40,6 +40,10 @@ const STEP_DEG: f64 = 1.0;
 const THIN_DOTS: f32 = 1.0;
 /// The edge of the tiles toward the poles.
 const TILE_LAT: f64 = 85.051_128_8;
+/// How dense the whole ball's sea is, in eighths.
+const WHOLE_SEA_DENS: u8 = 4;
+/// Dots per earth radius from which the whole ball draws rivers.
+const RIVER_DOTS: f64 = 160.0;
 
 /// How far through the band an eye `cam` over ground `pivot` metres up
 /// has climbed, 0 to 1; `None` below it. Kept on `cam`, whose ground
@@ -168,6 +172,9 @@ pub(super) struct Globe {
     /// Depth in metres nearer than which the ground is drawn as on the
     /// way up, not as the ball.
     pub(super) seam: f32,
+    /// How dense the sea is drawn, in eighths, and whether rivers are.
+    sea_dens: u8,
+    rivers: bool,
 }
 
 /// The unit vector to `lon`, `lat` (radians) from the earth's center.
@@ -249,7 +256,30 @@ impl Globe {
             turn,
             rot,
             seam: cam.dist * cam.near_end,
+            sea_dens: 1,
+            rivers: true,
         }
+    }
+
+    /// Dots per earth radius near the point under the eye: one degree
+    /// north of it, on screen.
+    fn scale(&self, cam: &Camera) -> f64 {
+        let (s0, c0) = self.lat0;
+        let lat = s0.atan2(c0);
+        let a = self.screen(cam, self.point(self.lon0, lat));
+        let b = self.screen(cam, self.point(self.lon0, lat + 1f64.to_radians()));
+        match (a, b) {
+            (Some(a), Some(b)) => f64::from((a.0 - b.0).hypot(a.1 - b.1)) * 180.0 / PI,
+            _ => 0.0,
+        }
+    }
+
+    /// Draw the whole ball, past the band: a denser sea, so that it
+    /// outweighs the shores of lakes and islands, and rivers only once
+    /// the ball is large enough on screen to hold them.
+    pub(super) fn whole(&mut self, cam: &Camera) {
+        self.sea_dens = WHOLE_SEA_DENS;
+        self.rivers = self.scale(cam) >= RIVER_DOTS;
     }
 
     /// The point at `lon`, `lat` (radians) from the sphere's center.
@@ -641,7 +671,7 @@ impl<O: Out> Painter<O> {
             clip_depth(cam, &ring, span, &mut self.foot, &mut self.cuts);
             let cap: Vec<_> = self.cuts.iter().map(|&(x, y, _)| (x, y)).collect();
             if cap.len() >= 3 {
-                self.rec.fill(&[cap], None, colors.water, 1, 0);
+                self.rec.fill(&[cap], None, colors.water, g.sea_dens, 0);
             }
         }
         for i in self.mine(g.tiles.len()) {
@@ -656,15 +686,17 @@ impl<O: Out> Painter<O> {
                     }
                 }
                 if !rings.is_empty() {
-                    self.rec.fill(&rings, None, colors.water, 1, 0);
+                    self.rec.fill(&rings, None, colors.water, g.sea_dens, 0);
                 }
             }
         }
         self.rec.set_slot(record::SHORES);
         for i in self.mine(g.tiles.len()) {
             let (key, t) = &g.tiles[i];
-            for r in &t.rivers {
-                self.globe_line(cam, g, key, r, false, colors.way(Way::River));
+            if g.rivers {
+                for r in &t.rivers {
+                    self.globe_line(cam, g, key, r, false, colors.way(Way::River));
+                }
             }
             for r in t.water.iter().flatten() {
                 self.globe_line(cam, g, key, r, true, colors.water);

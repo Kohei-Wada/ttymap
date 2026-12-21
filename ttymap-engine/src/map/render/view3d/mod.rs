@@ -906,7 +906,8 @@ impl View3dRenderer {
         if share == Some(1.0) {
             cam.near_end = globe::near_end(cam, cam.near_end, 1.0);
             cam.haze = cam.haze.min(cam.near_end);
-            let g = self.globe(cam, &at, pivot, renderer, tile);
+            let mut g = self.globe(cam, &at, pivot, renderer, tile);
+            g.whole(cam);
             let relief = Relief::new(renderer.width(), renderer.height(), cam.near_end, pivot);
             let bands = Bands {
                 scenes: Vec::new(),
