@@ -153,7 +153,7 @@ The 3D view draws no borders, tunnels, or names of shops and roads, so
 
 The compass needle takes its own color, `label_city` unless you set
 another name or number: `require("plugin.compass").needle = 196`. The
-flight's compass dial takes it too.
+flight's compass dial and the minimap's N take it too.
 
 | Name | What it colors |
 |---|---|

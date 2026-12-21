@@ -4,8 +4,9 @@
 -- otherwise the camera's eye and the camera's heading. Never in 2D.
 --
 -- `M` (or the palette) shows and hides it in 3D; `setup{ shown = false }`
--- starts it hidden.
+-- starts it hidden. Its N takes the compass needle's color.
 
+local dial = require "ttymap.dial"
 local options = require "ttymap.options"
 
 local M = {}
@@ -58,7 +59,7 @@ ttymap.on_tick(function(frame)
     frame:text_at(0, r0 + h - 1, "╰" .. string.rep("─", w - 2) .. "╯", "muted")
     frame:text_at(math.floor(w / 2), r0 + math.floor(h / 2), mark, "accent", { reverse = true })
     local nc, nr = edge(0, r0, w, h, -at.heading)
-    frame:text_at(nc, nr, "N", "body")
+    frame:text_at(nc, nr, "N", dial.compass_needle or "label_city")
 end)
 
 ttymap.register_palette_command({
