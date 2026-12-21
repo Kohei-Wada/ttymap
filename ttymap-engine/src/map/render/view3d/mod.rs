@@ -664,10 +664,8 @@ impl View3dRenderer {
         }
         let mut placed = Vec::new();
         if renderer.labels_visible() {
-            let z = |i: usize, p: [f32; 2]| {
-                bands
-                    .lift(&cam, i)
-                    .map_or_else(|| terrain::flat_z(&cam, bands.scenes[i].1, p), |g| g.z(p))
+            let z = |i: usize, p: [f32; 2], turned: [f32; 2]| {
+                terrain::z_at(&cam, bands.scenes[i].1, bands.lift(&cam, i), p, turned)
             };
             let mut labels = labels::project(&cam, &bands.scenes, zoom, &z);
             if let Some(g) = &bands.globe {
@@ -880,7 +878,7 @@ impl View3dRenderer {
             // A camera laid down level keeps over flat ground too.
             lift = cam.climb(|_| Some(0.0));
         }
-        cam.sea = pivot.max(0.0);
+        cam.set_sea(pivot.max(0.0));
         let share = globe::share(cam, pivot);
         if share == Some(1.0) {
             cam.near_end = globe::near_end(cam, cam.near_end, 1.0);

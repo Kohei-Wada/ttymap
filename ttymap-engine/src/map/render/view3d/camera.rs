@@ -154,6 +154,8 @@ pub(super) struct Camera {
     /// How far through the band of heights where the ground gives way to
     /// the ball the eye has climbed, 0 to 1 (`globe::share`).
     pub(super) ball: f32,
+    /// [`Camera::bend`], worked out when what it depends on changes.
+    curve: Bend,
     pub(super) sin_h: f32,
     pub(super) cos_h: f32,
     pub(super) sin_p: f32,
@@ -232,7 +234,7 @@ impl Camera {
         let dist = back * focal(width, FOV_DEG) * tile_m / geo::tile_size_at(zoom, z);
         // As far in meters as before the camera stood back: ground costs time.
         let haze = f64::from(NEAR_END) / back;
-        Camera {
+        let mut cam = Camera {
             cy: (height as f64 * row) as f32,
             near_end: haze.max(NEAR_FLOOR_M / dist) as f32,
             haze: haze as f32,
@@ -241,6 +243,11 @@ impl Camera {
             f: f as f32,
             fy: f as f32,
             ball: 0.0,
+            curve: Bend {
+                back: 0.0,
+                r: 1.0,
+                base: 0.0,
+            },
             sin_h: heading.sin() as f32,
             cos_h: heading.cos() as f32,
             sin_p: pitch.sin() as f32,
@@ -254,7 +261,9 @@ impl Camera {
             sea: 0.0,
             sin_r: sin_r as f32,
             cos_r: cos_r as f32,
-        }
+        };
+        cam.rebend();
+        cam
     }
 
     /// A camera standing `high` metres over the ground under the map
@@ -271,12 +280,17 @@ impl Camera {
         let dist = eye_dist(high, pitch);
         let (sin_p, cos_p) = pitch.to_radians().sin_cos();
         let haze = f64::from(NEAR_END) / stand_back(pitch);
-        Camera {
+        let mut cam = Camera {
             w: width as f32,
             h: height as f32,
             f: f as f32,
             fy: f as f32,
             ball: 0.0,
+            curve: Bend {
+                back: 0.0,
+                r: 1.0,
+                base: 0.0,
+            },
             sin_h: heading.sin() as f32,
             cos_h: heading.cos() as f32,
             sin_p: sin_p as f32,
@@ -293,7 +307,9 @@ impl Camera {
             sea: 0.0,
             sin_r: sin_r as f32,
             cos_r: cos_r as f32,
-        }
+        };
+        cam.rebend();
+        cam
     }
 
     /// Metres east and north from where an eye stands to the point it
@@ -500,6 +516,24 @@ impl Camera {
         self.near_end *= self.dist / dist;
         self.haze *= self.dist / dist;
         (self.dist, self.sin_p, self.cos_p) = (dist, up / dist, back / dist);
+        self.rebend();
+    }
+
+    /// Stand with the sea `sea` metres under the pivot.
+    pub(super) fn set_sea(&mut self, sea: f32) {
+        self.sea = sea;
+        self.rebend();
+    }
+
+    /// Climb `share` of the way through the band to the ball.
+    pub(super) fn set_ball(&mut self, share: f32) {
+        self.ball = share;
+        self.rebend();
+    }
+
+    /// Work [`Camera::bend`] out again, after what it depends on changed.
+    pub(super) fn rebend(&mut self) {
+        self.curve = self.bent();
     }
 
     /// How far the far terrain reaches, in metres, with the ground
@@ -553,6 +587,10 @@ impl Camera {
     /// for a camera circling a point, raised to keep that point where it
     /// is.
     pub(super) fn bend(&self) -> Bend {
+        self.curve
+    }
+
+    fn bent(&self) -> Bend {
         let back = self.dist * self.cos_p;
         // Through the band a camera circling a point comes to stand over
         // the top of the ball, as it does past it.
@@ -649,7 +687,7 @@ impl Camera {
     /// turned point `x`, `y`.
     fn sag(&self, [x, y]: [f32; 2], r: f32) -> f32 {
         let bend = self.bend();
-        let d = x.hypot(y + bend.back) + r;
+        let d = hypot(x, y + bend.back) + r;
         d * d / (2.0 * bend.r)
     }
 
@@ -676,7 +714,7 @@ impl Camera {
 
 /// Where one tile's units land on the ground: its top left corner
 /// `east` and `north` metres from the center, `scale` metres across.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Placement {
     pub(super) east: f32,
     pub(super) north: f32,
@@ -738,6 +776,12 @@ impl Placement {
     pub(super) fn sees(&self, cam: &Camera, b: Bounds, height: f32, far: f32) -> bool {
         cam.sees(self.ground(cam, [b.x, b.y]), b.r * self.scale, height, far)
     }
+}
+
+/// `a.hypot(b)`, bit for bit as glibc works it out, without the call.
+#[inline]
+pub(super) fn hypot(a: f32, b: f32) -> f32 {
+    (f64::from(a) * f64::from(a) + f64::from(b) * f64::from(b)).sqrt() as f32
 }
 
 /// Where the segment from `a` (at depth `da`) to `b` (at `db`) crosses

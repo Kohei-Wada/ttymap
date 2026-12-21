@@ -47,7 +47,7 @@ const TILE_LAT: f64 = 85.051_128_8;
 pub(super) fn share(cam: &mut Camera, pivot: f32) -> Option<f32> {
     let h = cam.eye_z() + pivot;
     let s = (h >= BAND.0).then(|| ((h - BAND.0) / (BAND.1 - BAND.0)).min(1.0));
-    cam.ball = s.unwrap_or(0.0);
+    cam.set_ball(s.unwrap_or(0.0));
     s
 }
 

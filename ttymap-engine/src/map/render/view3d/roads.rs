@@ -126,18 +126,18 @@ fn band_segments(
             }
         })
         .collect();
+    let depths: Vec<f32> = line
+        .iter()
+        .map(|&p| {
+            let turned = place.ground(cam, p);
+            cam.depth(turned[1], terrain::z_at(cam, place, lift, p, turned))
+        })
+        .collect();
     (0..n - 1)
         .map(|i| {
             let (a, b) = (line[i], line[i + 1]);
-            let depth = |p: [f32; 2]| {
-                let y = place.ground(cam, p)[1];
-                cam.depth(
-                    y,
-                    lift.map_or_else(|| terrain::flat_z(cam, place, p), |g| g.z(p)),
-                )
-            };
             // The nearer end decides: a long straight block runs on from it.
-            let d = depth(a).min(depth(b));
+            let d = depths[i].min(depths[i + 1]);
             if d > cam.dist * end {
                 return None;
             }
@@ -372,12 +372,9 @@ impl<O: Out> Painter<O> {
         quad: [[f32; 2]; 4],
         color: Color,
     ) {
-        let pts = quad.map(|p| match lift {
-            Some(g) => g.point(cam, place, p),
-            None => {
-                let [x, y] = place.ground(cam, p);
-                [x, y, terrain::flat_z(cam, place, p)]
-            }
+        let pts = quad.map(|p| {
+            let [x, y] = place.ground(cam, p);
+            [x, y, terrain::z_at(cam, place, lift, p, [x, y])]
         });
         let near = cam.near();
         let mut ring: Vec<[f32; 3]> = Vec::with_capacity(6);
