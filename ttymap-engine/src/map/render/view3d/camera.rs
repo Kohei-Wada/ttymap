@@ -116,6 +116,14 @@ pub(super) fn frame(
         let [east, north] = cam.ahead();
         let (cx, cy) = at.tile(east, north);
         at = Anchor::new(cx, cy, z);
+        // Far ahead on the ball the way back to the eye bears off the
+        // heading by how much the meridians close in: face along it.
+        if let Some([e, n]) = at.place(center) {
+            let h = e.hypot(n);
+            if h > 0.0 {
+                (cam.sin_h, cam.cos_h) = ((-e / h) as f32, (-n / h) as f32);
+            }
+        }
     }
     (cam, at, zoom)
 }

@@ -501,6 +501,16 @@ function flight_keys()
     for k in pairs(bound) do if k ~= "f" then n = n + 1 end end
     return n
 end
+-- Metres from the chase camera to the aircraft, and degrees it looks down at it.
+function sight()
+    local north = math.rad(model.lat - cam.lat) * 6378137
+    local east = math.rad((model.lon - cam.lon + 180) % 360 - 180) * 6378137 * math.cos(math.rad(cam.lat))
+    local flat = math.sqrt(north * north + east * east)
+    local drop = cam.alt - model.alt
+    return math.sqrt(flat * flat + drop * drop), math.deg(math.atan(drop, flat))
+end
+-- The chase camera's distance to the aircraft, to the metre.
+function distance() return math.floor(sight() + 0.5) end
 tps = require "plugin.tps"
 "##;
 
@@ -569,15 +579,15 @@ fn zooming_steps_the_chase_camera_and_in_past_the_nearest_enters_the_cockpit() {
         r#"
         choose("Airliner")
         tick()
-        assert(cam.distance == 120 and cam.pitch == 75, cam.distance)
+        assert(distance() == 120 and math.abs(cam.pitch - 75) < 1e-9, distance())
         press("z"); tick()
-        assert(cam.distance == 250)
+        assert(distance() == 250)
         for _ = 1, 5 do press("-") end
         tick()
-        assert(cam.distance == 1000)
+        assert(distance() == 1000)
         for _ = 1, 4 do press("a") end
         tick()
-        assert(cam.distance == 60 and cam.pitch == 75)
+        assert(distance() == 60 and math.abs(cam.pitch - 75) < 1e-9)
         view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
         press("+"); tick()
@@ -585,7 +595,7 @@ fn zooming_steps_the_chase_camera_and_in_past_the_nearest_enters_the_cockpit() {
         press("+"); tick()
         assert(cam.pitch == 78)
         press("z"); tick()
-        assert(cam.distance == 60 and cam.pitch == 75)
+        assert(distance() == 60 and math.abs(select(2, sight()) - 15) < 1e-9)
         "#,
     );
 }
@@ -596,12 +606,12 @@ fn f_flies_the_airliner_and_stops_whatever_flies() {
         r#"
         press("f")
         tick()
-        assert(cam.distance == 120, cam.distance)
+        assert(distance() == 120, distance())
         press("f")
         assert(flight_keys() == 0)
         choose("Fighter")
         tick()
-        assert(cam.distance == 60, cam.distance)
+        assert(distance() == 60, distance())
         press("f")
         assert(flight_keys() == 0)
         "#,
@@ -623,7 +633,7 @@ fn the_palette_switches_the_plane_in_flight_and_stops_the_one_flying() {
         assert(flight_keys() > 0, "still flying")
         tick()
         assert(model.segments ~= airliner)
-        assert(cam.distance == 60, cam.distance)
+        assert(distance() == 60, distance())
         near(cam.lon, before[1], 1e-3)
         near(cam.lat, before[2], 1e-3)
         near(cam.alt, before[3], 50)
@@ -631,7 +641,7 @@ fn the_palette_switches_the_plane_in_flight_and_stops_the_one_flying() {
         choose("Airliner")
         assert(flight_keys() > 0, "still flying")
         tick()
-        assert(model.segments == airliner and cam.distance == 120)
+        assert(model.segments == airliner and distance() == 120)
         choose("Airliner")
         assert(flight_keys() == 0)
         "#,
@@ -667,10 +677,10 @@ fn the_wheel_steps_the_camera_once_a_swipe_and_a_drag_looks_around() {
         local mouse = follow_opts.on_mouse
         for _ = 1, 30 do mouse({ wheel = -1 }) end
         tick()
-        assert(cam.distance == 250, "one swipe, one step: " .. cam.distance)
+        assert(distance() == 250, "one swipe, one step: " .. distance())
         for _ = 1, 3 do tick() end
         mouse({ wheel = 1 }); tick()
-        assert(cam.distance == 120, cam.distance)
+        assert(distance() == 120, distance())
         local behind = cam.heading
         mouse({ turn = -40, tilt = 2 }); mouse({ turn = -50, tilt = -12 })
         tick()
@@ -694,7 +704,7 @@ fn the_fighter_camera_goes_no_farther_than_500_m() {
         choose("Fighter")
         for _ = 1, 10 do press("z") end
         tick()
-        assert(cam.distance == 500, cam.distance)
+        assert(distance() == 500, distance())
         "#,
     );
 }
@@ -705,20 +715,27 @@ fn the_chase_camera_aims_lower_to_keep_a_banked_plane_on_screen() {
         r#"
         view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
+        -- How far below the aircraft the camera aims, on its row three quarters down.
+        local up = math.deg(math.atan(0.25 * 4 * 50, 200 / math.tan(math.rad(22.5))))
+        local function below()
+            local d, look = sight()
+            local flat = d * math.cos(math.rad(look))
+            return model.alt - (cam.alt - flat * math.tan(math.rad(90 - cam.pitch + up)))
+        end
         choose("Fighter")
         for _ = 1, 20 do tick() end
-        near(cam.alt, model.alt)
+        near(below(), 0)
         local drop, most = 0, 0
         for _ = 1, 20 do
             press("l")
             tick()
-            local now = model.alt - cam.alt
+            local now = below()
             assert(math.abs(now - drop) < 1, "no jump: " .. drop .. " -> " .. now)
             drop, most = now, math.max(most, now)
         end
         assert(most > 1, most)
         for _ = 1, 60 do tick() end
-        near(cam.alt, model.alt, 0.1)
+        near(below(), 0, 0.1)
         "#,
     );
 }
@@ -1119,19 +1136,52 @@ fn the_pitch_keys_look_down_and_up_past_level_and_back() {
         press(")"); release(")"); ticks(3)
         near(cam.pitch, 70, 1e-6)
         press("("); ticks(10)
-        assert(last_follow.eye, "an eye past the map's range")
         assert(last_follow.alt < model.alt, "below the plane, looking up at it")
         near(cam.pitch, 95, 1e-6)
         release("(")
         press(")")
         ticks(30)
-        assert(not last_follow.eye)
         near(cam.pitch, 10, 1e-6)
         release(")")
         ticks(19)
         near(cam.pitch, 10, 1e-6)
         ticks(60)
         near(cam.pitch, 75, 1)
+        "#,
+    );
+}
+
+#[test]
+fn tilting_turns_the_camera_round_the_plane_which_keeps_its_place_on_screen() {
+    run_look(
+        r#"
+        releases = true
+        view.eye = function() return { fov = 45, row = 0.5, min_look_down = -60 } end
+        view.area_width = function() return 240 end
+        view.area_height = function() return 67 end
+        -- Degrees below the middle that three quarters down the map lies.
+        local up = math.deg(math.atan(0.25 * 4 * 67, 240 / math.tan(math.rad(22.5))))
+        local lowest, highest = math.huge, -math.huge
+        local function check(ground)
+            local d, look = sight()
+            near(d, 120, 0.5)
+            near(90 - cam.pitch + up, look, 1e-6)
+            assert(cam.alt >= ground + 2 - 1e-6, "over the ground: " .. cam.alt)
+            lowest, highest = math.min(lowest, look), math.max(highest, look)
+        end
+        choose("Fighter"); press("z"); ticks(5)
+        press(")")
+        for _ = 1, 40 do tick(); check(1000) end
+        release(")")
+        press("(")
+        for _ = 1, 60 do tick(); check(1000) end
+        near(highest, 80, 1e-6)
+        near(lowest, -5, 1e-6)
+        -- Looking up with a ridge behind and under it, it swings up round the plane.
+        view.elevation = function(_, _, lat) return lat < model.lat - 1e-4 and model.alt + 10 or 1000 end
+        tick()
+        check(model.alt + 10)
+        assert(select(2, sight()) > 0, "looks down at the plane from the ridge")
         "#,
     );
 }
@@ -1159,12 +1209,12 @@ fn f_flies_the_last_one_flown_at_first_the_airliner() {
     run_plugin(
         r#"
         press("f"); tick()
-        assert(cam.distance == 120, "the airliner at first")
+        assert(distance() == 120, "the airliner at first")
         press("f")
         choose("Fighter"); tick()
         press("f")
         press("f"); tick()
-        assert(cam.distance == 60, "the fighter, flown last")
+        assert(distance() == 60, "the fighter, flown last")
         press("f")
         "#,
     );
@@ -1178,7 +1228,7 @@ fn f_flies_the_default_aircraft_whichever_flew_last() {
         choose("Fighter"); tick()
         press("f")
         press("f"); tick()
-        assert(cam.distance == 120, "the default one")
+        assert(distance() == 120, "the default one")
         press("f")
         "#,
     );
@@ -1468,12 +1518,12 @@ fn the_glider_in_the_docs_flies_with_the_settings_there() {
         package.loaded["ttymap.pack"] = {{ setup = function(list) tps.setup(list[1].opts.tps) end }}
         load([==[{settings}]==])()
         press("f"); tick()
-        assert(cam.distance == 60, "f flies the fighter")
+        assert(distance() == 60, "f flies the fighter")
         press("f")
         local lon, lat = cam.lon, cam.lat
         choose("Glider")
         for _ = 1, 10 do tick() end
-        assert(cam.distance == 30 and model.color == "#e0e0e0", cam.distance)
+        assert(distance() == 30 and model.color == "#e0e0e0", distance())
         near(offset(model, lon, lat), 25, 0.1)
         choose("Airliner"); tick()
         assert(model.color == "#ff8800", model.color)
@@ -1771,9 +1821,9 @@ fn the_chase_camera_comes_in_short_of_a_tower_behind_and_goes_back_out() {
         r#"
         tower(-70, 0, 20, 1800)
         press("f"); tick(); tick()
-        assert(last_follow.distance < 80, last_follow.distance)
+        assert(distance() < 80, distance())
         ticks(100)
-        near(last_follow.distance, 120, 1)
+        near(distance(), 120, 1)
         "#,
     );
 }

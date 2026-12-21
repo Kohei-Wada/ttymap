@@ -45,11 +45,9 @@ local LOOK_STEP, LOOK_TAP, LOOK_EASE = 5, 0.2, 0.1
 local LOOK = { turn = { rate = 90 }, tilt = { rate = 50 } }
 -- The chase camera looks 80 degrees down at most and LOOK_UP degrees up
 -- at the aircraft at most: a little past level, where the sky fills the
--- view and the horizon stays at its foot. Below ORBIT degrees down, which the map's
--- camera does not go past, it stands as an eye, EYE_CLEAR m over the
--- ground at least, and keeps the aircraft on the row where the map's
--- camera has it, ROW of the way down.
-local LOOK_UP, ORBIT, EYE_CLEAR, ROW = 5, 12, 2, 0.75
+-- view and the horizon stays at its foot. It stands as an eye, EYE_CLEAR m
+-- over the ground at least, and keeps the aircraft ROW of the way down.
+local LOOK_UP, EYE_CLEAR, ROW = 5, 2, 0.75
 -- Seconds the chase camera takes to come in front of a building behind
 -- the aircraft and to stand back again once it is passed, and the least
 -- share of its distance it keeps.
@@ -327,9 +325,13 @@ local function aim(frame, s, p, dist, heading, look_down, row)
         z = c[2] * sp + z * cp
         y = -x * sd + y * cd
         -- The heights over the aim at which this point meets the bottom and top edges.
-        local bottom = (-below * (dist + y * cl) - y * sl * f) / (cl * f - below * sl)
-        local top = (above * (dist + y * cl) - y * sl * f) / (cl * f + above * sl)
-        lo, hi = math.max(lo, z - top), math.min(hi, z - bottom)
+        -- Looking steeply down, height barely moves a point on screen: no bound.
+        if cl * f - below * sl > 0 then
+            hi = math.min(hi, z - (-below * (dist + y * cl) - y * sl * f) / (cl * f - below * sl))
+        end
+        if cl * f + above * sl > 0 then
+            lo = math.max(lo, z - (above * (dist + y * cl) - y * sl * f) / (cl * f + above * sl))
+        end
     end
     if lo > hi then return (lo + hi) / 2 end
     return math.max(lo, math.min(0, hi))
@@ -382,33 +384,32 @@ local function chase(s, frame, p, dt)
     local dist = s.kind.aircraft.chase[s.chase]
     local heading = (s.cam_heading + s.turn) % 360
     local look_down = math.min(80, base_look_down(p.alt - (frame:elevation(p.lon, p.lat) or 0)) - s.tilt)
-    local eye = frame:eye()
-    local row = eye and (eye.min_look_down < 0 and ROW or eye.row)
-    local alt = p.alt + aim(frame, s, p, dist, heading, look_down, row)
+    local alt = p.alt + aim(frame, s, p, dist, heading, look_down, ROW)
     local run = dist * math.cos(math.rad(look_down))
     local pull = math.max(MIN_PULL, room(frame, p.lon, p.lat, math.min(alt, p.alt), heading + 180, run) / run)
     -- In over PULL_IN seconds to keep out of a wall, back out over PULL_OUT.
     local tau = s.pull and pull < s.pull and PULL_IN or PULL_OUT
     s.pull = s.pull and s.pull + (1 - math.exp(-math.min(dt, 0.2) / tau)) * (pull - s.pull) or pull
     dist = dist * s.pull
-    if look_down >= ORBIT then
-        s.follower:set({
-            lon = p.lon, lat = p.lat, alt = alt, sea = true,
-            heading = heading, pitch = 90 - look_down,
-            distance = dist,
-            mode = "3d",
-        })
-        return
+    -- Circle the aim at that distance, looking up from it by as much as
+    -- puts it ROW of the way down; too low, swing up round it.
+    local back, rise = dist * math.cos(math.rad(look_down)), dist * math.sin(math.rad(look_down))
+    local function ground(lon, lat)
+        local under = frame:elevation(lon, lat) or frame:elevation(p.lon, p.lat) or 0
+        local roof = frame.roof and frame:roof(lon, lat)
+        return roof and math.max(under, roof) or under
     end
-    -- Stand where the map's camera would, kept over the ground, looking at
-    -- the aim and up by as much as puts it on that camera's row.
-    local back = dist * math.cos(math.rad(look_down))
     local lon, lat = move(p.lon, p.lat, heading, -back)
-    local under = frame:elevation(lon, lat) or frame:elevation(p.lon, p.lat) or 0
-    local roof = frame.roof and frame:roof(lon, lat)
-    if roof then under = math.max(under, roof) end
-    local eye_alt = math.max(alt + dist * math.sin(math.rad(look_down)), under + EYE_CLEAR)
+    local under = ground(lon, lat)
+    if alt + rise < under + EYE_CLEAR then
+        rise = math.min(dist, under + EYE_CLEAR - alt)
+        back = math.sqrt(dist * dist - rise * rise)
+        lon, lat = move(p.lon, p.lat, heading, -back)
+        under = ground(lon, lat)
+    end
+    local eye_alt = math.max(alt + rise, under + EYE_CLEAR)
     local down = math.deg(math.atan(eye_alt - alt, back))
+    local eye = frame:eye()
     local up = 0
     if eye then
         local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
