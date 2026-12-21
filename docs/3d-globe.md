@@ -39,6 +39,9 @@ the sea, the earth is seen as a ball.
   with the sphere. The sky fills the rest, all of it as overhead when
   no row sees the horizon.
 - Rivers but no roads: from these tiles, motorways alone fill Japan.
+  Past the band the sea is drawn denser. Sparser, the shores of lakes
+  and islands outweigh it and the land looks wetter than the sea.
+  Rivers wait until the ball is 160 dots per earth radius on screen.
 - North of the tiles (85.05°N) is sea, the Arctic Ocean. South of them
   is land, Antarctica: an ice color was tried, but the `bright` style's
   snow is the color of its water.

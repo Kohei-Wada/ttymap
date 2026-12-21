@@ -6,16 +6,23 @@ installed with `ttymap.pack`, declared in your `init.lua`.
 ## Choosing plugins
 
 The plugins marked ⬇ in [Bundled plugins](plugins.md) are not shipped with
-ttymap. It fetches them from its own repository, at the tag of the running version,
-on the first start after an install or update. This needs `git` and the
-network.
+ttymap. It fetches them on the first start after an install or update.
+Each comes from ttymap's own repository at the tag of the running version,
+or from its own repository in the [ttymap org](https://github.com/ttymap)
+at the tag the running version names. This needs `git` and the network.
 
 Without it, or when the fetch takes more than 10 seconds, they
 load from the copy fetched for the version before, with a notification,
 until the new one can be fetched; one that lands later loads on the next
 start.
 
-All of them load by default. To load only some, declare the repository:
+All of them load by default. A declaration of one of these repositories
+changes only what it says; the rest stays the default. `enabled = false`
+turns a repository off: nothing in it is fetched or loaded. `opts` sets
+the options of a plugin in its own repository:
+`{ "ttymap/ttymap-<name>", opts = { ... } }`.
+
+ttymap's own repository holds several plugins. To load only some, declare it:
 
 ```lua
 require("ttymap.pack").setup({
@@ -23,14 +30,12 @@ require("ttymap.pack").setup({
 })
 ```
 
-A declaration of this repository changes only what it says; the rest
-stays the default. `plugins = {}` loads none of them and fetches nothing.
+`plugins = {}` loads none of them and fetches nothing.
 `version` pins them to another tag, branch or commit, recorded in
 `pack-lock.json` like [any other plugin](#plugins-from-git-repositories);
 without it they follow ttymap and stay out of that file.
 
-`opts` sets their options, keyed by plugin name, as this repository holds
-several. Without `plugins`, all of them still load:
+Here `opts` is keyed by plugin name. Without `plugins`, all of them still load:
 
 ```lua
 require("ttymap.pack").setup({
@@ -38,7 +43,9 @@ require("ttymap.pack").setup({
 })
 ```
 
-The options of each are in [Bundled plugins](plugins.md). `require "plugin.wiki"`
+The options of each are in [Bundled plugins](plugins.md). A plugin with
+its own repository is not named here: that is an error
+([Migrating](migrating.md#a-plugin-in-its-own-repository)). `require "plugin.wiki"`
 in `init.lua` does not work, unless you have your own copy of that file: a
 `~/.config/ttymap/lua/plugin/wiki.lua` replaces the fetched `wiki`
 ([Runtime path resolution](configuration.md#runtime-path-resolution)).
@@ -93,6 +100,8 @@ end
 `root = "some/dir"` loads the plugins from that directory of the
 repository instead of its top. `owner/repo` means GitHub; a full URL or `git@host:path` works too, with
 your usual git credentials. ttymap never prompts for a password.
+
+`enabled = false` keeps a declared package from being fetched or loaded.
 
 `dir = "/path/to/checkout"` loads the package from that directory as it
 is, without git or the lockfile, so edits show on the next start: for

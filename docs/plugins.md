@@ -1,6 +1,6 @@
 # Bundled plugins
 
-Most plugins ship with ttymap. Those marked ⬇ are fetched from this repository, at the tag of the running version, on the first start after an install or update (see [Requirements](install.md#requirements)); choose among them in [`init.lua`](plugins-from-git.md#choosing-plugins). The bundled libs, such as `ttymap.toast` for notifications, are in [Writing plugins](plugin-libraries.md#libraries).
+Most plugins ship with ttymap. Those marked ⬇ come from git, at the tag the running version names, on the first start after an install or update (see [Requirements](install.md#requirements)). Choose among them in [`init.lua`](plugins-from-git.md#choosing-plugins). The bundled libs, such as `ttymap.toast` for notifications, are in [Writing plugins](plugin-libraries.md#libraries).
 
 | Plugin | What it does |
 | --- | --- |

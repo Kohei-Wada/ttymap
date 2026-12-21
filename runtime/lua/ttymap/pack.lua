@@ -10,6 +10,7 @@
 --           dir = "/home/me/src/repo", -- or load your own copy in place, unfetched
 --           plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
 --           opts = { greeting = "hi" }, -- handed to each plugin's setup
+--           enabled = false,         -- neither fetched nor loaded
 --       },
 --   })
 --
@@ -17,6 +18,9 @@
 -- with its `opts` or `{}`. With several plugins in the repository, `opts`
 -- is keyed by plugin name. `config = function(opts) end` replaces those
 -- calls: it runs once the plugins are required, and starts them itself.
+--
+-- A `ttymap-version` file beside the package's `lua/` holds the oldest
+-- ttymap it runs on, such as `0.14.0`; on an older one it is not loaded.
 --
 -- The palette gets `Restore plugins` (match the lockfile) and
 -- `Update plugins` (resolve every version again).
@@ -119,6 +123,30 @@ local function unexpected(p, file)
         and file:find("^[/\\]", #data + 1) ~= nil
 end
 
+local function version_of(text)
+    local a, b, c = tostring(text):match("^%s*v?(%d+)%.(%d+)%.(%d+)")
+    return a and { tonumber(a), tonumber(b), tonumber(c) }
+end
+
+-- The ttymap that package `p` needs and the running one cannot give, or nil.
+local function too_old(p)
+    local f = io.open(p.lua:gsub("lua/$", "") .. "ttymap-version", "rb")
+    if not f then return nil end
+    local text = f:read("a") or ""
+    f:close()
+    local want, have = version_of(text), version_of(ttymap.version)
+    if not have then return nil end
+    if not want then
+        warn(p.name .. ": ttymap-version is not a version", text)
+        return nil
+    end
+    for i = 1, 3 do
+        if have[i] ~= want[i] then
+            return have[i] < want[i] and table.concat(want, ".") or nil
+        end
+    end
+end
+
 local function opts_for(p, name)
     if p.keyed then return p.opts and p.opts[name] or {} end
     return p.opts or {}
@@ -128,6 +156,14 @@ end
 -- Never throws.
 local function load_package(p)
     p.loaded = true
+    local needed = too_old(p)
+    if needed then
+        local why = ("needs ttymap %s or newer, this is %s"):format(needed, ttymap.version)
+        warn(p.name .. ": " .. why)
+        p.load_error = why
+        for _, name in ipairs(p.plugins) do p.plugin_states[name] = "failed" end
+        return
+    end
     if p.layer then
         insert_after_layer(p.layer, patterns(p.lua))
     else
@@ -272,7 +308,7 @@ end
 local function add(p)
     declared[p.id] = true
     p.loaded = false
-    if p.bundled and #p.plugins == 0 then return end
+    if not p.enabled or (p.bundled and #p.plugins == 0) then return end
     p.state, p.plugin_states = "ok", {}
     listed[#listed + 1] = p
     if p.local_dir then

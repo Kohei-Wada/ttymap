@@ -426,6 +426,20 @@ fn the_minimap_shows_in_3d_and_never_on_the_flat_map() {
 }
 
 #[test]
+fn the_minimap_s_n_takes_the_compass_needle_color() {
+    let n = |shot: &Shot| {
+        assert_eq!(shot.rows[TOP].chars().nth(16), Some('N'));
+        shot.fg[TOP][16]
+    };
+    let vm = with_minimap("");
+    let shot = dispatch(&vm.ticks, 80, 24, tilted(0.0), None);
+    assert_eq!(n(&shot), DARK.place_city.indexed());
+    vm.exec(r#"require("plugin.compass").needle = 9"#);
+    let shot = dispatch(&vm.ticks, 80, 24, tilted(0.0), None);
+    assert_eq!(n(&shot), 9);
+}
+
+#[test]
 fn m_shows_and_hides_the_minimap() {
     let vm = with_minimap("");
     vm.exec(r#"assert(minimap_command.key == "M", minimap_command.key)"#);

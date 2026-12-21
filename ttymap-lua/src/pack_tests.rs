@@ -362,6 +362,7 @@ fn spec_rejects_bad_declarations() {
         r#"{ "o/r", plugins = "a" }"#,
         r#"{ "o/r", plugins = { 1 } }"#,
         r#"{ "o/r", config = "x" }"#,
+        r#"{ "o/r", enabled = 0 }"#,
         r#"{ "o/r", opts = 1 }"#,
         r#"{ "o/r", plugins = { "a", "b" }, opts = { a = 1 } }"#,
         r#"{ "o/r", plugins = { "a", "b" }, opts = { c = {} } }"#,
@@ -498,6 +499,19 @@ fn spec_copies_the_default_plugin_list() {
         "#,
     );
     assert_eq!(names, 8);
+}
+
+#[test]
+fn spec_reads_enabled() {
+    let vm = PackVm::new("spec-enabled");
+    for (entry, enabled) in [
+        (r#""o/r""#, true),
+        (r#"{ "o/r", enabled = true }"#, true),
+        (r#"{ "o/r", enabled = false }"#, false),
+        (r#"{ "Kohei-Wada/ttymap", enabled = false }"#, false),
+    ] {
+        assert_eq!(parsed::<bool>(&vm, entry, "p.enabled"), enabled, "{entry}");
+    }
 }
 
 // ── lock ────────────────────────────────────────────────────────────
@@ -2311,6 +2325,206 @@ fn defaults_do_nothing_without_the_plugin_api() {
     vm.exec("ttymap.register_palette_command = nil");
     vm.exec(ADD_DEFAULTS);
     assert_eq!((vm.notes(), vm.callback_count()), ("".into(), 0));
+}
+
+// ── other default repositories ──────────────────────────────────────
+
+/// A stand-in for an org repository among the defaults, with tags v1.0.0
+/// and v2.0.0 whose plugin `solo` leaves `solo1` and `solo2` in `record`.
+fn org_upstream(vm: &PackVm) -> Upstream {
+    let up = Upstream::named(vm, "org");
+    for n in ["1", "2"] {
+        up.commit(&[("lua/plugin/solo.lua", &with_setup(&format!("solo{n}")))]);
+        up.tag(&format!("v{n}.0.0"));
+    }
+    up
+}
+
+impl PackVm {
+    /// Put `up` among the defaults after ttymap's own, pinned at `version`.
+    fn pin_org(&self, up: &Upstream, version: &str) -> String {
+        self.lua.globals().set("org_url", up.url()).unwrap();
+        self.eval(&format!(
+            r#"
+            local id = require("ttymap.pack.spec").parse(org_url).id
+            require("ttymap.pack.defaults")[2] = {{
+                id = id, source = org_url, version = {version:?}, plugins = {{ "solo" }},
+            }}
+            return id
+            "#
+        ))
+    }
+}
+
+/// ttymap 1.0.0 with its own plugins and `org` at v1.0.0 installed.
+fn with_org(test_name: &str) -> (PackVm, Upstream, Upstream, String) {
+    let vm = PackVm::new(test_name);
+    let own = bundled_upstream(&vm);
+    let org = org_upstream(&vm);
+    vm.pose_as(&own, "1.0.0");
+    let id = vm.pin_org(&org, "v1.0.0");
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(
+        vm.record(),
+        "demo1 other1 solo1 solo1 setup nil",
+        "{}",
+        vm.notes()
+    );
+    (vm, own, org, id)
+}
+
+#[test]
+fn a_second_default_installs_at_its_pin() {
+    let (vm, _, org, id) = with_org("o-first");
+    let tagged = git(&org.dir, &["rev-parse", "v1.0.0^{commit}"]);
+    assert_eq!(vm.followed(&id), (Some("v1.0.0".into()), tagged));
+    assert_eq!(vm.notes(), "ttymap plugins: installed\norg: installed");
+    assert!(!vm.lock_path().exists());
+}
+
+#[test]
+fn a_second_default_follows_a_new_pin() {
+    let (vm, own, org, id) = with_org("o-follow");
+    let vm = vm.restart_as(&own, "1.0.0");
+    vm.pin_org(&org, "v2.0.0");
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "demo1 other1", "before the fetch");
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1 solo2 solo2 setup nil");
+    assert_eq!(vm.notes(), "org: installed");
+    let tagged = git(&org.dir, &["rev-parse", "v2.0.0^{commit}"]);
+    assert_eq!(vm.followed(&id), (Some("v2.0.0".into()), tagged));
+}
+
+#[test]
+fn a_second_default_falls_back_to_old_code() {
+    let (vm, own, org, id) = with_org("o-fallback");
+    let record = vm.followed(&id);
+    let vm = vm.restart_as(&own, "1.0.0");
+    vm.pin_org(&org, "v3.0.0");
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1 solo1 solo1 setup nil");
+    assert_eq!(vm.notes(), "org: using v1.0.0 until v3.0.0 can be fetched");
+    assert_eq!(vm.followed(&id), record);
+}
+
+#[test]
+fn a_second_default_takes_its_own_opts() {
+    let (vm, own, org, _) = with_org("o-opts");
+    let vm = vm.restart_as(&own, "1.0.0");
+    vm.pin_org(&org, "v1.0.0");
+    vm.exec(r#"require("ttymap.pack").setup({ { org_url, opts = { word = "hi" } } })"#);
+    vm.exec(ADD_DEFAULTS);
+    assert_eq!(vm.record(), "solo1 solo1 setup hi demo1 other1");
+    assert_eq!((vm.notes(), vm.spawn_count()), ("".into(), 0));
+}
+
+#[test]
+fn enabled_false_neither_fetches_nor_loads() {
+    let vm = PackVm::new("o-disabled");
+    let own = bundled_upstream(&vm);
+    let org = org_upstream(&vm);
+    vm.pose_as(&own, "1.0.0");
+    vm.pin_org(&org, "v1.0.0");
+    vm.exec(
+        r#"require("ttymap.pack").setup({
+            { org_url, enabled = false },
+            { own_url, enabled = false },
+            { "o/r", enabled = false },
+        })"#,
+    );
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!((vm.record(), vm.notes()), ("".into(), "".into()));
+    assert_eq!((vm.spawn_count(), vm.commands()), (0, "".into()));
+    assert_eq!(vm.listed(), "");
+}
+
+#[test]
+fn a_moved_name_in_the_old_form_names_its_repository() {
+    for (i, entry) in [
+        r#"{ own_url, opts = { solo = { word = "hi" } } }"#,
+        r#"{ own_url, plugins = { "demo", "solo" } }"#,
+    ]
+    .iter()
+    .enumerate()
+    {
+        let vm = PackVm::new(&format!("o-moved-{i}"));
+        let own = bundled_upstream(&vm);
+        let org = org_upstream(&vm);
+        vm.pose_as(&own, "1.0.0");
+        vm.pin_org(&org, "v1.0.0");
+        vm.exec(&format!(r#"require("ttymap.pack").setup({{ {entry} }})"#));
+        assert_eq!(
+            vm.notes(),
+            format!(
+                r#"pack: entry 1: solo has its own repository now: declare {{ "{}" }} (docs/migrating.md)"#,
+                org.url()
+            ),
+            "{entry}"
+        );
+    }
+}
+
+// ── the ttymap a package needs ──────────────────────────────────────
+
+/// `up` at a commit whose plugin `demo` needs ttymap `needs`, installed
+/// and started under ttymap `running`.
+fn needing(test_name: &str, needs: &str, running: &str) -> PackVm {
+    let vm = PackVm::new(test_name);
+    let up = Upstream::new(&vm);
+    up.commit(&[
+        ("lua/plugin/demo.lua", &recorder("demo")),
+        ("ttymap-version", needs),
+    ]);
+    vm.exec(&format!("ttymap.version = {running:?}"));
+    vm.declare(&up, r#"{ { url, plugins = { "demo" } } }"#);
+    vm.run_to_end();
+    vm
+}
+
+#[test]
+fn a_package_for_a_newer_ttymap_says_so_once() {
+    let vm = needing("v-old", "0.14.0\n", "0.13.2");
+    assert_eq!(vm.record(), "");
+    assert_eq!(
+        vm.notes(),
+        "up: needs ttymap 0.14.0 or newer, this is 0.13.2\nup: installed"
+    );
+    assert!(
+        vm.listed_one()
+            .ends_with("failed(needs ttymap 0.14.0 or newer, this is 0.13.2) demo=failed"),
+        "{}",
+        vm.listed_one()
+    );
+}
+
+#[test]
+fn a_package_for_this_ttymap_or_an_older_one_loads() {
+    for (i, (needs, running)) in [
+        ("0.14.0", "0.14.0"),
+        ("v0.9.9", "0.14.0"),
+        ("0.14.0", "1.0.0"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let vm = needing(&format!("v-ok-{i}"), needs, running);
+        assert_eq!(vm.record(), "demo", "{needs} on {running}");
+        assert_eq!(vm.notes(), "up: installed");
+    }
+}
+
+#[test]
+fn a_ttymap_version_that_is_not_one_warns_and_loads() {
+    let vm = needing("v-bad", "soon", "0.14.0");
+    assert_eq!(vm.record(), "demo");
+    assert_eq!(
+        vm.notes(),
+        "up: ttymap-version is not a version: soon\nup: installed"
+    );
 }
 
 // ── list ────────────────────────────────────────────────────────────

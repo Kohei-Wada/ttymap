@@ -1501,6 +1501,24 @@ fn the_drone_camera_stands_back_along_its_look_and_steps_down_to_its_own() {
 }
 
 #[test]
+fn near_the_ground_the_drone_camera_looking_up_swings_down_and_keeps_it_in_view() {
+    run_drone(
+        r#"
+        releases = true
+        choose("Drone"); tick()
+        press("J"); ticks(400); release("J")
+        press("("); ticks(40); release("("); ticks(2)
+        near(model.alt, 1001.5, 1e-6)
+        local north, east = offset(last_follow, model.lon, model.lat)
+        local run, rise = math.sqrt(north * north + east * east), last_follow.alt - model.alt
+        assert(last_follow.alt >= 1001 - 1e-9, "over the ground: " .. last_follow.alt)
+        near(math.sqrt(run * run + rise * rise), 12, 1e-3)
+        near(cam.pitch, math.deg(math.atan(run, rise)), 1e-3)
+        "#,
+    );
+}
+
+#[test]
 fn e_steps_the_drone_speed_and_space_stops_it() {
     run_drone(
         r#"

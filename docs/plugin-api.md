@@ -17,7 +17,7 @@ The reference, by part:
 | [Notifications, costs and the control socket](plugin-host.md) | `notify`, `tick_stats`, `to_ansi`, data credits, `ttymap.ctl.handle` |
 | [Libraries and settings](plugin-libraries.md) | the `require`-only libraries and settings a user can change |
 
-What changed in v0.10.0 and how to move a plugin: [Migrating plugins to v0.10.0](migrating.md).
+What changed in v0.10.0 and how to move a plugin: [Migrating plugins](migrating.md).
 How the host side works: [Lua subsystem](lua-architecture.md).
 
 ## A first plugin
@@ -110,6 +110,10 @@ later.
 
 Plugin and lib names are shared by everything that is loaded, so pick ones
 that are unlikely to collide. Tag releases, so users can pin them.
+
+A `ttymap-version` file beside `lua/` holds the oldest ttymap the plugins
+run on, such as `0.14.0`. On an older one `ttymap.pack` loads none of them
+and shows one notification with both versions.
 
 While you work on one, point `ttymap.pack` at your copy instead of
 fetching it: `dir` loads it in place, with no clone and no lockfile, and
