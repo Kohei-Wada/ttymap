@@ -24,7 +24,7 @@ Most plugins ship with ttymap. Those marked ⬇ are fetched from this repository
 | `sky` | `:` palette → *Sky*: hold the 3D view's [sky](configuration.md#sky) at a time of day, follow the clock again, or turn it off, for the session. Escape puts the old one back. |
 | `search` | `s` → search the world for a place or an address with Nominatim and Photon, and GSI for a Japanese address ([`goto`](scripting.md) says how), on Enter. Each result shows its distance and direction and what it is, in its map color; near places come first. Enter flies there and zooms to show the place whole, street level for a point, zoom 10 for a mountain; it does not zoom out when the place is already near the view. |
 | `terminator` ⬇ | The line between day and night, with where the sun and the opposite point are overhead. |
-| `tps` ⬇ | `f` → fly an airliner, a fighter, a drone or your own aircraft over the 3D map, chosen with *Fly* in the `:` palette: [Flight](flight.md). |
+| `tps` ⬇ | `f` → fly an airliner, a fighter, a drone, a shuttle or your own aircraft over the 3D map, chosen with *Fly* in the `:` palette: [Flight](flight.md). |
 | `turn_hint` | The first time per run the map is drawn in 3D, a notification says how to turn the camera. |
 | `wiki` ⬇ | Wikipedia articles near the map's center, as markers and a list; Enter shows the first paragraph. |
 

@@ -4,6 +4,7 @@ const PRELUDE: &str = r##"
 flight = require "plugin.tps.plane"
 AIRLINER = require("plugin.tps.aircraft.airliner").handling
 FIGHTER = require("plugin.tps.aircraft.fighter").handling
+SHUTTLE = require("plugin.tps.aircraft.shuttle").handling
 near = function(a, b, eps)
     assert(math.abs(a - b) < (eps or 1e-6), a .. " ~= " .. b)
 end
@@ -208,6 +209,62 @@ fn each_plane_climbs_to_its_own_ceiling() {
             end
             near(p.alt, top)
         end
+        "#);
+}
+
+#[test]
+fn the_shuttle_climbs_past_1000_km_at_orbital_speed() {
+    run(r#"
+        local p = flight.new(SHUTTLE, 139.78, 35.55, 15, 0)
+        for _ = 1, 20 do flight.press(p, "throttle", 1) end
+        for _ = 1, 340 do
+            flight.press(p, "climb", 1)
+            fly(p, 0.5)
+        end
+        near(p.speed, 7800, 1)
+        assert(p.alt > 1000000, p.alt)
+        near(p.pitch, SHUTTLE.max_pitch, 0.1)
+        "#);
+}
+
+#[test]
+fn above_hold_above_the_nose_stays_and_below_it_levels_out() {
+    run(r#"
+        local p = flight.new(SHUTTLE, 0, 0, 50000, 0, 3000)
+        for _ = 1, 3 do flight.press(p, "climb", -1) end
+        fly(p, 5)
+        near(p.pitch, -30, 0.1)
+        local low = flight.new(SHUTTLE, 0, 0, 5000, 0, 300)
+        for _ = 1, 3 do flight.press(low, "climb", -1) end
+        fly(low, 8)
+        assert(math.abs(low.pitch) < 1, low.pitch)
+        -- Without hold_above, as the fighter, it levels out high up too.
+        local f = flight.new(FIGHTER, 0, 0, 14000, 0, 250)
+        for _ = 1, 3 do flight.press(f, "climb", -1) end
+        fly(f, 8)
+        assert(math.abs(f.pitch) < 1, f.pitch)
+        "#);
+}
+
+#[test]
+fn high_up_the_least_speed_rises_with_the_height() {
+    run(r#"
+        local tau = flight.HIGH_TAU
+        for _, alt in ipairs({ 30000, 100000, 300000 }) do
+            local p = flight.new(SHUTTLE, 0, 0, alt, 0, 3000)
+            for _ = 1, 40 do flight.press(p, "throttle", -1) end
+            near(p.target_speed, SHUTTLE.min_speed)
+            fly(p, 20)
+            near(p.speed, SHUTTLE.min_speed + (alt - SHUTTLE.hold_above) / tau, 1)
+        end
+        local top = flight.new(SHUTTLE, 0, 0, 2000000, 0, 3000)
+        fly(top, 20)
+        near(top.speed, SHUTTLE.max_speed, 1)
+        -- Under it the throttle has the say again.
+        local low = flight.new(SHUTTLE, 0, 0, 10000, 0, 3000)
+        for _ = 1, 40 do flight.press(low, "throttle", -1) end
+        fly(low, 15)
+        near(low.speed, SHUTTLE.min_speed, 1)
         "#);
 }
 
@@ -579,6 +636,79 @@ fn it_starts_500_m_over_the_ground_the_finer_terrain_shows() {
         near(model.alt, 2500)
         "#,
     );
+}
+
+/// `climb_shuttle(seconds)`: the shuttle flown from where it stands at
+/// full speed, nose up.
+const SHUTTLE_UP: &str = r#"
+function climb_shuttle(seconds, each)
+    choose("Shuttle")
+    tick()
+    for _ = 1, 30 do press("k") end
+    for _ = 1, math.floor(seconds / 0.2) do
+        press("K")
+        tick(0.2)
+        if each then each() end
+    end
+end
+"#;
+
+#[test]
+fn the_shuttle_starts_at_a_runway_height() {
+    run_plugin(
+        r#"
+        choose("Shuttle")
+        for _ = 1, 5 do tick() end
+        near(model.alt, 1015, 1)
+        "#,
+    );
+}
+
+#[test]
+fn high_up_the_chase_camera_looks_past_the_horizon() {
+    run_plugin(&format!(
+        "{SHUTTLE_UP}{}",
+        r#"
+        local function dip(m) return math.deg(math.acos(6371000 / (6371000 + m))) end
+        local lowest = 90
+        climb_shuttle(160, function() lowest = math.min(lowest, cam.pitch) end)
+        local high = model.alt - 1000
+        assert(high > 900000, high)
+        near(cam.pitch, 90 - (dip(high) + 10), 0.5)
+        assert(cam.pitch < 90 - dip(high), "past the dip: " .. cam.pitch)
+        -- A look up from there still turns it, no further than it could.
+        for _ = 1, 4 do press("(") end
+        for _ = 1, 3 do tick(0.2) end
+        assert(cam.pitch > 90 - (dip(high) + 10) + 5, cam.pitch)
+        -- Low down it looks down as before.
+        press("f"); tick()
+        choose("Fighter")
+        for _ = 1, 10 do tick() end
+        near(cam.pitch, 75, 0.5)
+        "#
+    ));
+}
+
+#[test]
+fn the_dials_read_km_high_up_and_fit() {
+    run_ui(&format!(
+        "{SHUTTLE_UP}{}",
+        r#"
+        ui(160, 45)
+        drawn, lines, line_colors = {}, {}, {}
+        climb_shuttle(30)
+        for _ = 1, 5 do look(0.2) end
+        local l = labels()
+        assert(l[1]:find("^ +%d+ km/h +$") and l[2]:find("^ +%d+ km high *$"), l[1] .. "|" .. l[2])
+        assert(utf8.len(l[2]) <= 13, "within the dial's width: " .. l[2])
+        local km = tonumber(l[2]:match("%d+"))
+        assert(math.abs(km - (model.alt - 1000) / 1000) < 20, km .. " " .. model.alt)
+        assert(tonumber(l[1]:match("%d+")) > 27000, l[1])
+        for _, d in ipairs(drawn) do
+            assert(d.col >= 0 and d.col + utf8.len(d.text) <= 160, d.text)
+        end
+        "#
+    ));
 }
 
 #[test]
@@ -1073,10 +1203,11 @@ fn the_list_shows_each_aircraft_and_marks_which_flies() {
         r#"
         commands["Fly"]()
         local rows = palette.items()
-        assert(#rows == 3, #rows)
+        assert(#rows == 4, #rows)
         assert(rows[1].label == "Airliner" and rows[1].hint == "f")
         assert(rows[2].label == "Fighter" and rows[2].hint == "")
         assert(rows[3].label == "Drone")
+        assert(rows[4].label == "Shuttle")
         palette.execute(2)
         commands["Fly"]()
         assert(palette.items()[2].hint == "flying")

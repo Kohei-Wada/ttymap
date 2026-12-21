@@ -2634,6 +2634,101 @@ fn the_north_pole_from_5000_km() {
     check_globe("pole", pole, (0.0, 90.0, 5_000_000.0), &Overlays::default());
 }
 
+/// An aircraft model 80 m long, `ahead` metres in front of an eye `high`
+/// metres up over `at`, looking north 30 degrees down, or lying on the
+/// ground `ahead` metres north of the eye's foot with `on_ground`.
+fn model_by_eye(at: LonLat, high: f64, ahead: f64, on_ground: bool) -> Objects {
+    let (north, down) = if on_ground {
+        (ahead, high)
+    } else {
+        (
+            ahead * 30f64.to_radians().cos(),
+            ahead * 30f64.to_radians().sin(),
+        )
+    };
+    let mut objects = Objects::default();
+    objects.apply([ObjectOp::Put {
+        id: 0,
+        object: Object::Model(Model {
+            pose: Pose {
+                at: LonLat {
+                    lon: at.lon,
+                    lat: at.lat + north / 111_195.0,
+                },
+                alt: (high - down) as f32,
+                sea: false,
+                heading: 90.0,
+                pitch: 0.0,
+                roll: 0.0,
+            },
+            segments: Arc::from([
+                [0.0, -2.0, 0.0, 0.0, 2.0, 0.0],
+                [-1.5, 0.0, 0.0, 1.5, 0.0, 0.0],
+                [0.0, -2.0, 0.0, 0.0, -2.0, 1.0],
+            ]),
+            scale: 20.0,
+            color: Indexed(202),
+            faces: Arc::from([]),
+            face_colors: Arc::from([]),
+        }),
+    }]);
+    objects
+}
+
+fn eye_with(at: LonLat, view: (f64, f64, f64), objects: &Objects) -> MapFrame {
+    let (heading, pitch, high) = view;
+    let view = View3d {
+        heading,
+        pitch,
+        alt: Some(crate::map::Alt {
+            m: high,
+            sea: false,
+            eye: true,
+        }),
+        ..View3d::default()
+    };
+    let at = Fixture {
+        name: TOKYO.name,
+        path: TOKYO.path,
+        key: TOKYO.key.clone(),
+        center: at,
+    };
+    frame_view(
+        &mut View3dRenderer::new(),
+        &at,
+        15.5,
+        view,
+        Styler::new(ThemeId::Dark, Schema::OpenMapTiles),
+        None,
+        &Overlays::default(),
+        objects,
+        Some(&world),
+    )
+}
+
+#[test]
+fn a_model_beside_an_eye_high_over_the_ball_is_drawn_whole() {
+    for high in [1_100_000.0, 2_500_000.0] {
+        let near = eye_with(
+            JAPAN,
+            (0.0, 30.0, high),
+            &model_by_eye(JAPAN, high, 200.0, false),
+        );
+        let cells = colored(&near, Indexed(202)).len();
+        assert!(cells > 20, "{high}: {cells} cells");
+        if high > 2_000_000.0 {
+            compare("globe-model-2500km", &near.to_ansi());
+        }
+        // One on the ground a few hundred km off is still a dot on the ball.
+        let far = eye_with(
+            JAPAN,
+            (0.0, 30.0, high),
+            &model_by_eye(JAPAN, high, 400_000.0, true),
+        );
+        assert!(colored(&far, Indexed(202)).len() <= 1, "{high}");
+    }
+}
+
 #[test]
 fn halfway_up_the_band_the_near_ground_meets_the_ball() {
     let off_the_coast = LonLat {

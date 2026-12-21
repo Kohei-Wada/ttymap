@@ -10,7 +10,10 @@
 -- and how much a press adds, the degrees a second it turns at full bank,
 -- the seconds its attitude and speed take to follow, the speed it starts
 -- at, its speeds (`speed_step` a press up to `cruise`, `fast_step`
--- above) and the most metres above the sea it climbs to.
+-- above) and the most metres above the sea it climbs to. Optional:
+-- `start_agl`, the metres over the ground it starts at, and
+-- `hold_above`, the metres over the ground above which its nose stays
+-- where it was put and its least speed rises with the height (HIGH_TAU).
 
 local M = {}
 
@@ -21,6 +24,10 @@ M.PULL_UP = 10
 -- Over its ceiling (after a switch) a plane sinks this fast, at least
 -- SINK_MIN m/s.
 local SINK_TAU, SINK_MIN = 4, 50
+-- Above `hold_above` the least speed rises a metre a second for every
+-- HIGH_TAU metres over it, so a dive from high up never drags, however
+-- slow the throttle was set.
+M.HIGH_TAU = 60
 -- Seconds a press holds before the plane starts to level out, and the
 -- least a key let go holds.
 M.HOLD = 1.0
@@ -111,12 +118,15 @@ function M.step(p, dt, ground)
             if what == "turn" then p.bank_age = 0 else p.pitch_age = 0 end
         end
     end
-    if p.bank_age > M.HOLD then p.bank_in = ease(p.bank_in, 0, dt, LEVEL_TAU) end
-    if p.pitch_age > M.HOLD then p.pitch_in = ease(p.pitch_in, 0, dt, LEVEL_TAU) end
     local plane = p.plane
+    local high = plane.hold_above and p.alt - math.max(ground or 0, 0) - plane.hold_above or 0
+    if p.bank_age > M.HOLD then p.bank_in = ease(p.bank_in, 0, dt, LEVEL_TAU) end
+    if p.pitch_age > M.HOLD and high <= 0 then p.pitch_in = ease(p.pitch_in, 0, dt, LEVEL_TAU) end
     p.bank = ease(p.bank, p.bank_in, dt, plane.attitude_tau)
     p.pitch = ease(p.pitch, p.pitch_in, dt, plane.attitude_tau)
-    p.speed = ease(p.speed, p.target_speed, dt, plane.speed_tau)
+    local speed = p.target_speed
+    if high > 0 then speed = math.max(speed, math.min(plane.max_speed, plane.min_speed + high / M.HIGH_TAU)) end
+    p.speed = ease(p.speed, speed, dt, plane.speed_tau)
 
     local rate = plane.turn_rate * math.tan(math.rad(p.bank)) / math.tan(math.rad(plane.max_bank))
     p.heading = (p.heading + rate * dt) % 360
@@ -151,7 +161,7 @@ local function start(handling, at, old)
         M.switch(old, handling)
         return old
     end
-    local p = M.new(handling, at.lon, at.lat, at.alt or at.ground + START_AGL, at.heading)
+    local p = M.new(handling, at.lon, at.lat, at.alt or at.ground + (handling.start_agl or START_AGL), at.heading)
     p.ground, p.settle = at.ground, at.alt and 0 or SETTLE
     p.ground_lon, p.ground_lat = at.lon, at.lat
     return p
