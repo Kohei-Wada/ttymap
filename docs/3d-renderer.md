@@ -42,8 +42,9 @@ The ground is split by depth so each piece is drawn once.
   (k = 0.13), and at least 150 km. Each hangs a one-cell skirt so cracks
   between zooms stay shut. Major roads and water come from vector tiles
   two zooms coarser (at most 24), so no tile is fetched for them alone.
-- Nothing is prefetched; a tile's arrival redraws.
-- What decides draw distance and tile zoom is the eye's height over the
+- Nothing is prefetched; tiles nearest mid-screen are fetched first;
+  an arrival redraws.
+- Draw distance and tile zoom go by the eye's height over the
   ground, not the distance to the pivot: a camera raised `rise` metres
   draws as one standing `distance + rise / sin(pitch)` back. A plugin
   camera placed with `eye = true` keeps the orbit camera's formulas, its

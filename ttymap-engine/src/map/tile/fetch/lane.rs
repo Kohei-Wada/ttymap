@@ -401,6 +401,7 @@ mod tests {
 
     fn p() -> TilePriority {
         TilePriority {
+            aim: 0,
             zoom_diff: 0,
             distance_sq: 0.0,
         }

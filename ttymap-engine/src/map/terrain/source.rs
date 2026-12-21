@@ -132,6 +132,7 @@ impl DemCache {
         self.lane.enqueue(
             key,
             TilePriority {
+                aim: 0,
                 zoom_diff: 0,
                 distance_sq,
             },

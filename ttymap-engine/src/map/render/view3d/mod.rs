@@ -58,6 +58,7 @@ use crate::geo;
 use crate::map::Alt;
 use crate::map::terrain::grid::Grid;
 use crate::map::tile::TileKey;
+use crate::map::tile::cache::Aim;
 use crate::map::tile::decode::DecodedTile;
 use crate::map::{View3d, Viewport};
 use crate::theme::ColorPalette;
@@ -234,6 +235,10 @@ pub(crate) struct FrameRequest<'a> {
     pub(crate) overlays: &'a Overlays,
     pub(crate) objects: &'a Objects,
     pub(crate) time: f64,
+    /// Handed how to rank tiles by how near the middle of the screen
+    /// they come, before the frame asks for any but those around the
+    /// pivot.
+    pub(crate) aim: Option<&'a dyn Fn(Aim)>,
 }
 
 /// What every thread drawing a frame reads.
@@ -897,6 +902,9 @@ impl View3dRenderer {
             lift = cam.climb(|_| Some(0.0));
         }
         cam.set_sea(pivot.max(0.0));
+        if let Some(aim) = f.aim {
+            aim(Box::new(camera::aim(cam, &at)));
+        }
         let share = globe::share(cam, pivot);
         if share == Some(1.0) {
             cam.end_near(globe::near_end(cam, cam.near_end, 1.0));

@@ -1048,6 +1048,55 @@ pub(crate) fn eye_dist(high: f32, pitch: f64) -> f32 {
     EYE_RANGE_M.max(high / down)
 }
 
+/// Steps across a tile at which [`aim`] measures it, each way.
+const AIM_STEPS: usize = 8;
+
+/// How far from the middle of `cam`'s screen the tiles of the near and
+/// mid zooms around `at` come: the least angle between the way the eye
+/// looks through the middle and any point of the tile's ground, in
+/// sixths of the view's width, so 0 is under the middle third. Every
+/// other zoom ranks after them all.
+pub(super) fn aim(cam: &Camera, at: &Anchor) -> impl Fn(&TileKey) -> u32 + Send + Sync + use<> {
+    let (cam, at) = (cam.clone(), *at);
+    let eye = [0.0, -cam.dist * cam.cos_p, cam.eye_z()];
+    let look = cam.ray(cam.w / 2.0, cam.h / 2.0);
+    let step = (cam.w / 2.0 / cam.f).atan() / 3.0;
+    move |key| {
+        if key.z > at.z || key.z + MID_LEVELS < at.z {
+            return u32::MAX;
+        }
+        let s = f64::from(1u32 << (at.z - key.z));
+        let corner = |i: f64, j: f64| {
+            let [east, north] = at.ground((f64::from(key.x) + i) * s, (f64::from(key.y) + j) * s);
+            cam.turn(east as f32, north as f32)
+        };
+        let c = [
+            corner(0.0, 0.0),
+            corner(1.0, 0.0),
+            corner(0.0, 1.0),
+            corner(1.0, 1.0),
+        ];
+        let mut nearest = -1.0f32;
+        for i in 0..=AIM_STEPS {
+            for j in 0..=AIM_STEPS {
+                let (u, v) = (i as f32 / AIM_STEPS as f32, j as f32 / AIM_STEPS as f32);
+                let p = [0, 1].map(|k| {
+                    (c[0][k] * (1.0 - u) + c[1][k] * u) * (1.0 - v)
+                        + (c[2][k] * (1.0 - u) + c[3][k] * u) * v
+                });
+                let d = [p[0] - eye[0], p[1] - eye[1], -eye[2]];
+                let dot = d[0] * look[0] + d[1] * look[1] + d[2] * look[2];
+                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                if len > 0.0 {
+                    nearest = nearest.max(dot / len);
+                }
+            }
+        }
+        let len = (look[0] * look[0] + look[1] * look[1] + look[2] * look[2]).sqrt();
+        ((nearest / len).clamp(-1.0, 1.0).acos() / step) as u32
+    }
+}
+
 /// The tiles the camera sees, from one walk of the tile quadtree.
 pub(super) struct Sight {
     /// Full-detail tiles at the near zoom, unwrapped `(tx, ty)`: those

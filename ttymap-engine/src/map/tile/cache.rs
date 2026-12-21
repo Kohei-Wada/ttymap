@@ -121,7 +121,12 @@ pub struct TileCache {
     /// Tiles of another zoom a frame asked for with [`Self::want_tile`]:
     /// their arrival asks for a redraw.
     wanted: HashSet<TileKey>,
+    aim: Option<Aim>,
 }
+
+/// How far from what a 3D view looks at a tile lies, in steps: fewer
+/// are fetched sooner.
+pub type Aim = Box<dyn Fn(&TileKey) -> u32 + Send + Sync>;
 
 impl TileCache {
     /// Build a cache around an injected `TileFetchLane` and the
@@ -163,6 +168,7 @@ impl TileCache {
             maritime_tiles: maritime::Tiles::new(),
             dem: None,
             wanted: HashSet::new(),
+            aim: None,
         }
     }
 
@@ -220,7 +226,8 @@ impl TileCache {
         self.maritime_tiles.get(key)
     }
 
-    /// Update view state. Reprioritizes any queued fetch entries.
+    /// Update view state, without an aim. Reprioritizes any queued
+    /// fetch entries.
     pub fn set_view(&mut self, center_lon: f64, center_lat: f64, z: u32) {
         if z != self.current_z {
             // Wanted for the last zoom's frames, or never delivered.
@@ -231,19 +238,21 @@ impl TileCache {
         self.center_x = center.x;
         self.center_y = center.y;
 
-        let cx = self.center_x;
-        let cy = self.center_y;
-        let cz = self.current_z;
-        // Modular distance is computed in `cz`-space (matching cx/cy)
-        // so the antimeridian wrap is correct for same-z keys. Cross-z
-        // scoring is approximate but `zoom_diff` already dominates the
-        // composite priority.
-        let grid_size = crate::geo::tile_grid_size(cz);
+        self.aim = None;
+        self.reprioritize();
+    }
 
-        self.client.update_view(&|key: &TileKey| TilePriority {
-            zoom_diff: key.z.abs_diff(cz),
-            distance_sq: crate::geo::tile_distance_sq(key.x, key.y, cx, cy, grid_size),
-        });
+    /// Rank the tiles asked for from now until the next
+    /// [`Self::set_view`] first by `aim`, and the queued ones again.
+    pub fn set_aim(&mut self, aim: Aim) {
+        self.aim = Some(aim);
+        self.reprioritize();
+    }
+
+    fn reprioritize(&self) {
+        let (cx, cy, cz, aim) = (self.center_x, self.center_y, self.current_z, &self.aim);
+        self.client
+            .update_view(&|key: &TileKey| priority(key, cx, cy, cz, aim.as_ref()));
     }
 
     /// Whether the fetch backend has finished all outstanding work.
@@ -508,22 +517,32 @@ impl TileCache {
 
     /// Send `key` to the fetch lane; `wanted` says a frame waits for it.
     fn enqueue(&self, key: TileKey, wanted: bool) {
-        let grid_size = crate::geo::tile_grid_size(self.current_z);
-        let priority = TilePriority {
-            zoom_diff: key.z.abs_diff(self.current_z),
-            distance_sq: crate::geo::tile_distance_sq(
-                key.x,
-                key.y,
-                self.center_x,
-                self.center_y,
-                grid_size,
-            ),
-        };
+        let priority = priority(
+            &key,
+            self.center_x,
+            self.center_y,
+            self.current_z,
+            self.aim.as_ref(),
+        );
         if wanted {
             self.client.enqueue(&key, priority);
         } else {
             self.client.enqueue_background(&key, priority);
         }
+    }
+}
+
+/// A tile's place in the fetch queue for a view centered on `cx`, `cy`
+/// in tile units at zoom `cz`.
+fn priority(key: &TileKey, cx: f64, cy: f64, cz: u32, aim: Option<&Aim>) -> TilePriority {
+    // Modular distance is computed in `cz`-space (matching cx/cy) so
+    // the antimeridian wrap is correct for same-z keys. Cross-z scoring
+    // is approximate but `zoom_diff` already dominates it.
+    let grid_size = crate::geo::tile_grid_size(cz);
+    TilePriority {
+        aim: aim.map_or(0, |aim| aim(key)),
+        zoom_diff: key.z.abs_diff(cz),
+        distance_sq: crate::geo::tile_distance_sq(key.x, key.y, cx, cy, grid_size),
     }
 }
 
