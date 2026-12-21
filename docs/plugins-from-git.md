@@ -121,7 +121,8 @@ nothing else is fetched or changed without one of these palette (`:`) commands:
 Code that is already loaded keeps running until you restart ttymap.
 
 **Plugins** opens a window with one row per source: ttymap itself, its
-fetched plugins (`ttymap extras`), your own (`init.lua`), and each package.
+fetched plugins (`ttymap extras`, and each that has its own repository),
+your own (`init.lua`), and each package.
 Enter opens a row: its plugins, the installed commit, and the whole message
 when something failed. Each plugin row also shows its Lua time per frame.
 `u` and `R` do the same as the two commands.

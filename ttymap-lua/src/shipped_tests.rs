@@ -169,9 +169,7 @@ fn a_moved_plugin_named_in_the_old_form_names_its_repository() {
         .iter()
         .map(|name| {
             let repo = format!("ttymap/ttymap-{}", name.replace('_', "-"));
-            format!(
-                "{name} has its own repository now: declare {{ \"{repo}\" }} (docs/migrating.md)"
-            )
+            format!("{name} is in {repo} now: declare {{ \"{repo}\" }} (docs/migrating.md)")
         })
         .collect();
     assert_eq!(errors, want);

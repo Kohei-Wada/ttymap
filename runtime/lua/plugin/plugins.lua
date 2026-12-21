@@ -7,6 +7,7 @@
 -- every package and `R` restores them.
 
 local pack = require "ttymap.pack"
+local defaults = require "ttymap.pack.defaults"
 local window = require "ttymap.window"
 local user_config = require "ttymap.user_config"
 
@@ -156,7 +157,7 @@ local function from_package(p, packages)
     if commit then about = about .. " " .. commit end
     return {
         id = p.id,
-        name = p.bundled and "ttymap extras" or short_name(p, packages),
+        name = p.id == defaults[1].id and "ttymap extras" or short_name(p, packages),
         version = p.version,
         failed = failed,
         status = message and (message:match("^(.-): ") or message) or STATES[p.state],

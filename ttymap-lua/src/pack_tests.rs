@@ -2413,6 +2413,18 @@ fn a_second_default_falls_back_to_old_code() {
 }
 
 #[test]
+fn a_second_default_is_named_by_its_repository_in_the_plugin_window() {
+    let (vm, _, _, _) = with_org("o-window");
+    vm.open_plugin_window();
+    assert_eq!(
+        vm.window(),
+        "▸ ttymap built-in  v1.0.0  0 plugins\n\
+         ▸ ttymap extras    v1.0.0  2 plugins\n\
+         ▸ org              v1.0.0  1 plugin"
+    );
+}
+
+#[test]
 fn a_second_default_takes_its_own_opts() {
     let (vm, own, org, _) = with_org("o-opts");
     let vm = vm.restart_as(&own, "1.0.0");
@@ -2462,7 +2474,7 @@ fn a_moved_name_in_the_old_form_names_its_repository() {
         assert_eq!(
             vm.notes(),
             format!(
-                r#"pack: entry 1: solo has its own repository now: declare {{ "{}" }} (docs/migrating.md)"#,
+                r#"pack: entry 1: solo is in {0} now: declare {{ "{0}" }} (docs/migrating.md)"#,
                 org.url()
             ),
             "{entry}"
