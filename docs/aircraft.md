@@ -58,12 +58,34 @@ height, 15 m over the ground, at 120 m/s.
 
 More than 20 km over the ground, its nose stays where it was put instead
 of levelling out. Its least speed rises there by 1 m/s for every 60 m
-over 20 km, so it never hangs in space. That is about 1400 m/s at 100 km,
-and its top speed from about 480 km up.
+over 20 km, so it never hangs in space.
 
-- **Up**: hold `k` to its top speed, about 25 presses, and hold `K` until
-  the nose is up. 100 km comes in about 20 seconds, 1000 km in under
-  three minutes.
-- **Back**: turn with `h` or `l` and press `J` until the nose is down.
-  Dive fast. About 30 km up, pull up with `K`, then slow down with `j`
-  below 20 km, where it levels out again.
+## In orbit
+
+More than 100 km above the sea, where real flight stops leaning on the
+air, the shuttle is in orbit. Gravity alone moves it, round the turning
+earth: it follows a great circle, holds its height at orbital speed
+(the speed dial reads about 25,000 km/h beside the ISS), sinks slower
+and climbs faster. Started beside the ISS at its speed and
+heading, it stays with it.
+
+Its keys push it at once, along, across and over its path:
+
+| Keys | What a press does |
+| --- | --- |
+| `k` / `j` | 20 m/s faster / slower |
+| `h` / `l` | Banks, and pushes it left / right as the cube of the bank: about 3 m/s for one press, 20 for two, 75 for three; held at full bank, 100 m/s² |
+| `K` / `J` | Pitches, and pushes it up / down the same way: about 0.3 m/s for one press, 2 for two, 7 for three, 18 for four |
+
+The bank and the nose level out once the keys are let go. Under 100 km
+it flies as above again, as fast and as steep as it left orbit.
+
+- **Up**: hold `k` to its top speed and hold `K` until the nose is up.
+  100 km comes in about 20 seconds, 1000 km in under three minutes:
+  above 100 km the held `K` pushes it up hard. Let go and it coasts up
+  and falls back, unless it is fast and level enough to stay up.
+- **To the ISS**: from behind it, press `k` twice and it closes at
+  40 m/s. Going faster it climbs, so tap `J` now and then; near it,
+  press `j` twice to stop.
+- **Back**: hold `j` and it sinks. Under 100 km, pull up with `K` and
+  slow down with `j` below 20 km, where it levels out again.

@@ -53,7 +53,7 @@ What the table holds:
 | `eye` | `{ ahead, up }`: metres from its origin to the nearest step, the cockpit |
 | `exhaust` | Optional: `{ nozzles = { { x, y, z, radius } }, min_speed, max_speed }` draws an afterburner flame behind each nozzle, growing from `min_speed` to `max_speed` in m/s, unless the `afterburner` [setting](flight.md#settings) is false |
 | `body` | For `plugin.tps.plane`: metres across its fuselage, kept 2 m off walls; 4 if nil |
-| `handling` | For `plugin.tps.plane`: the most it banks and pitches and how much a press adds, the degrees a second it turns at full bank, the seconds its attitude and speed take to follow, the speed it starts at, its speeds in m/s (`speed_step` a press up to `cruise`, `fast_step` above), and its ceiling in metres above the sea. Optional: `start_agl`, the metres over the ground it starts at, 500 if nil. Optional: `hold_above`, metres over the ground; above them its nose stays where it was put, and its least speed rises 1 m/s for every 60 m over them |
+| `handling` | For `plugin.tps.plane`: the most it banks and pitches and how much a press adds, the degrees a second it turns at full bank, the seconds its attitude and speed take to follow, the speed it starts at, its speeds in m/s (`speed_step` a press up to `cruise`, `fast_step` above), and its ceiling in metres above the sea. Optional: `start_agl`, the metres over the ground it starts at, 500 if nil. Optional: `hold_above`, metres over the ground; above them its nose stays where it was put, and its least speed rises 1 m/s for every 60 m over them. Optional: `orbit_above`, metres above the sea; above them it is [in orbit](aircraft.md#in-orbit) |
 
 `plane.aircraft` fills in how a plane moves, and `plugin.tps.hover`'s
 `aircraft` how a drone moves (`speeds` and `speed` in place of
@@ -61,7 +61,7 @@ What the table holds:
 
 | Field | Meaning |
 | --- | --- |
-| `start(at, old)` | Returns its state, `craft`, starting at `at` = `{ lon, lat, heading, ground }` (`ground`: metres above the sea), with `alt` too when switched to in flight; `old` is the state of the aircraft switched from |
+| `start(at, old)` | Returns its state, `craft`, starting at `at` = `{ lon, lat, heading, ground }` (`ground`: metres above the sea), with `alt` too when switched to in flight, and whatever `fly` was given; `old` is the state of the aircraft switched from |
 | `keys` | A list of `{ id, label, map = { actions } or key = { keys }, press = fn(craft), release = fn(craft) }`: keys bound while it flies, `map` taking the keys of those [map actions](configuration.md#keys). The map's turn and pitch actions look around unless it takes them |
 | `step(craft, dt, ground_at, frame)` | Moves it `dt` seconds on; `ground_at(lon, lat)` gives the ground's height there, or nil, and `frame` is the tick's [frame](plugin-drawing.md), for its buildings. A string returned is notified; `craft.ended`, a reason, ends the flight |
 | `pose(craft)` | `{ lon, lat, alt, heading, pitch, roll }`, `alt` in metres above the sea |
@@ -82,8 +82,9 @@ Another plugin reads the aircraft that flies from `require("plugin.tps")`:
 | `current()` | The aircraft flying, as `on_step` last gave it, or nil while nothing flies or it waits for the ground to load |
 | `on_step(fn)` | `fn(flight, frame)` each frame the aircraft moves, from the flight's own tick, after it moved and was drawn: `flight` is where it is in this frame, whichever `on_tick` runs first, and `frame` is that tick's [frame](plugin-drawing.md) |
 | `on_change(fn)` | `fn(flight)` when a flight starts, on its first step, or switches aircraft; `fn(nil)` when it ends, however it ends |
+| `fly(id, at)` | Flies the aircraft `id` from `at` = `{ lon, lat, alt, heading, speed, pitch }`: `alt` in metres above the sea, `speed` in m/s over the ground, `pitch` in degrees; all but `lon` and `lat` optional. A plane leaves out what it is not given: it starts over the ground at its start speed. Raises for an unknown `id` |
 
-Each returns a handle whose `:remove()` stops the calls. A function that
+`on_step` and `on_change` return a handle whose `:remove()` stops the calls. A function that
 raises is dropped with an error notification, and the flight flies on.
 `flight` is a new table each step:
 
