@@ -2,6 +2,7 @@
 //! and past them the far ground and the horizon in the fog.
 
 use super::camera::{Camera, Placement, clip_polygon};
+use super::globe::clip_depth;
 use super::look::Colors;
 use super::record::STIPPLE;
 use super::record::{self, Out};
@@ -14,11 +15,15 @@ impl<O: Out> Painter<O> {
     /// woods on flat ground, then of the shores drawn over them; `draw`
     /// adds the far ground and the horizon under the fog.
     pub(super) fn draw_ground(&mut self, cam: &Camera, bands: &Bands, colors: &Colors) {
+        if let Some(g) = &bands.globe {
+            self.draw_globe(cam, g, colors);
+        }
+        let seam = bands.globe.as_ref().map(|g| g.seam);
         self.shores.clear();
         self.rec.set_slot(record::GROUND);
         for i in self.mine(bands.scenes.len()) {
             let (scene, place) = &bands.scenes[i];
-            self.scene_ground(cam, scene, *place, bands.lift(cam, i), colors);
+            self.scene_ground(cam, scene, *place, bands.lift(cam, i), colors, seam);
         }
         self.rec.set_slot(record::SHORES);
         let mut shores = std::mem::take(&mut self.shores);
@@ -43,6 +48,7 @@ impl<O: Out> Painter<O> {
         place: Placement,
         lift: Option<TileGround<'_>>,
         colors: &Colors,
+        seam: Option<f32>,
     ) {
         for g in &scene.ground {
             // On terrain, parks and woods come with the mesh.
@@ -107,7 +113,17 @@ impl<O: Out> Painter<O> {
                         [x, y, z0 - drop]
                     }));
                 }
-                clip_polygon(cam, &self.foot, &mut self.cuts);
+                match seam {
+                    // Past the seam the ball draws the ground.
+                    Some(s) => clip_depth(
+                        cam,
+                        &self.foot,
+                        (cam.near(), s),
+                        &mut self.slab,
+                        &mut self.cuts,
+                    ),
+                    None => clip_polygon(cam, &self.foot, &mut self.cuts),
+                }
                 self.rings[n].extend(self.cuts.iter().map(|&(x, y, _)| (x, y)));
                 if self.rings[n].len() >= 3 {
                     n += 1;

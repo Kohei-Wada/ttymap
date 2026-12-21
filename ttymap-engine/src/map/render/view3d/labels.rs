@@ -62,7 +62,7 @@ impl Models {
 
 pub(super) struct Projected<'a> {
     label: &'a Label,
-    depth: f32,
+    pub(super) depth: f32,
     /// Meters east and north of the center.
     ground: [f32; 2],
     /// Screen position in dots.
@@ -99,14 +99,31 @@ pub(super) fn project<'a>(
             }
         }
     }
-    out.sort_by(|a, b| {
+    sort(&mut out);
+    out
+}
+
+/// In the order they are placed: by rank, then nearest first.
+pub(super) fn sort(labels: &mut [Projected]) {
+    labels.sort_by(|a, b| {
         a.label
             .sort
             .cmp(&b.label.sort)
             .then(a.depth.total_cmp(&b.depth))
             .then(a.label.text.cmp(&b.label.text))
     });
-    out
+}
+
+impl<'a> Projected<'a> {
+    pub(super) fn new(label: &'a Label, depth: f32, ground: [f32; 2], x: f32, y: f32) -> Self {
+        Projected {
+            label,
+            depth,
+            ground,
+            x,
+            y,
+        }
+    }
 }
 
 /// Write labels into the cells, as many as `models` has, skipping any

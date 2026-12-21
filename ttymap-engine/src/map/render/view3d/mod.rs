@@ -8,6 +8,7 @@ mod camera;
 mod cover;
 mod fog;
 pub(crate) use self::camera::tile_zoom;
+mod globe;
 #[cfg(test)]
 mod golden_tests;
 mod ground;
@@ -127,6 +128,8 @@ struct Bands {
     /// Whether the ground stands at its elevation.
     terrain: bool,
     pivot: f32,
+    /// Seen from far out, the earth as a ball past the seam.
+    globe: Option<globe::Globe>,
 }
 
 impl Bands {
@@ -240,6 +243,8 @@ struct Frame<'a> {
     /// Where flat ground curving away under a high eye ends in each
     /// column of cells, in dot rows; empty when it ends level.
     rim: Vec<f32>,
+    /// The earth's disk in each column of dots, seen from far out.
+    disk: Vec<(f32, f32)>,
 }
 
 impl Frame<'_> {
@@ -270,7 +275,15 @@ impl Frame<'_> {
         let end = self.rim.iter().copied().fold(end, f32::min);
         l.sky = (end.max(0.0) as usize).min(cam.h as usize);
         l.rim.clone_from(&self.rim);
-        l.roll = cam.rolled().map(|r| (r, end));
+        l.disk.clone_from(&self.disk);
+        if !self.disk.is_empty() {
+            let top = self.disk.iter().map(|d| d.0).fold(cam.h, f32::min);
+            l.sky = (top.max(0.0) as usize).min(cam.h as usize);
+        }
+        l.roll = cam
+            .rolled()
+            .filter(|_| self.disk.is_empty())
+            .map(|r| (r, end));
     }
 
     /// Shade the terrain `l` holds and mark its outlines.
@@ -312,6 +325,10 @@ impl Frame<'_> {
         let Some((far, fog, horizon)) = self.shading.and_then(|s| s.haze) else {
             return;
         };
+        // Past the seam the ball is drawn instead.
+        if self.bands.globe.is_some() {
+            return;
+        }
         let haze = Haze {
             water: self.colors.water,
             land: self.palette.terrain_low,
@@ -344,6 +361,8 @@ struct Painter<O = Recorder> {
     cuts: Vec<(f32, f32, f32)>,
     /// A wall's foot along the ground, on the turned ground.
     foot: Vec<[f32; 3]>,
+    /// A polygon on the turned ground cut at one depth.
+    slab: Vec<[f32; 3]>,
     stops: Vec<f32>,
     rings: Vec<Vec<(f32, f32)>>,
     walls: Vec<Vec<Corner>>,
@@ -371,6 +390,7 @@ impl<O> Painter<O> {
             clipped: self.clipped,
             cuts: self.cuts,
             foot: self.foot,
+            slab: self.slab,
             stops: self.stops,
             rings: self.rings,
             walls: self.walls,
@@ -419,6 +439,7 @@ pub struct View3dRenderer {
     /// Water and roads of the far ground, by the low-zoom tile they
     /// come from.
     far_covers: LruCache<TileKey, Arc<FarCover>>,
+    globe_tiles: LruCache<TileKey, Arc<globe::GlobeTile>>,
     /// Elevation the camera turns around, kept while the grids near the
     /// center are on their way.
     pivot: f32,
@@ -456,6 +477,7 @@ impl View3dRenderer {
             covers: HashMap::new(),
             footings: HashMap::new(),
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
+            globe_tiles: LruCache::new(NonZeroUsize::new(256).expect("nonzero")),
             pivot: 0.0,
             sky: SkyLook::OFF,
             held: HashMap::new(),
@@ -473,6 +495,7 @@ impl View3dRenderer {
         self.covers.clear();
         self.footings.clear();
         self.far_covers.clear();
+        self.globe_tiles.clear();
     }
 
     #[cfg(test)]
@@ -566,6 +589,8 @@ impl View3dRenderer {
                 })
                 .collect()
         };
+        let disk = bands.globe.as_ref().map_or_else(Vec::new, |g| g.disk(&cam));
+        let rim = if disk.is_empty() { rim } else { Vec::new() };
         let shading = shading(&mut cam, &bands, palette);
         let frame = Frame {
             cam: &cam,
@@ -577,6 +602,7 @@ impl View3dRenderer {
             sky: paint.as_ref(),
             horizon,
             rim,
+            disk,
         };
         let heights = z == geo::MAX_TILE_ZOOM;
         let truecolor = self.sky.truecolor;
@@ -601,6 +627,7 @@ impl View3dRenderer {
             at,
             truecolor,
             shades: &shades,
+            globe: bands.globe.as_ref(),
         };
         let sextants = self.sky.blocks;
         let over = |l: &mut Layers| {
@@ -633,7 +660,12 @@ impl View3dRenderer {
                     .lift(&cam, i)
                     .map_or_else(|| terrain::flat_z(&cam, bands.scenes[i].1, p), |g| g.z(p))
             };
-            let labels = labels::project(&cam, &bands.scenes, zoom, &z);
+            let mut labels = labels::project(&cam, &bands.scenes, zoom, &z);
+            if let Some(g) = &bands.globe {
+                labels.retain(|l| l.depth < g.seam);
+                g.labels(&cam, &at, zoom, &mut labels);
+                labels::sort(&mut labels);
+            }
             let dots = self.strips.iter().flat_map(|s| s.layers.model_dots());
             let models = labels::Models::new(cols, rows, width, dots.copied());
             placed = labels::place(
@@ -839,6 +871,25 @@ impl View3dRenderer {
             lift = cam.climb(|_| Some(0.0));
         }
         cam.sea = pivot.max(0.0);
+        let share = globe::share(cam, pivot);
+        if share == Some(1.0) {
+            cam.near_end = globe::near_end(cam, cam.near_end, 1.0);
+            cam.haze = cam.haze.min(cam.near_end);
+            let g = self.globe(cam, &at, pivot, renderer, tile);
+            let relief = Relief::new(renderer.width(), renderer.height(), cam.near_end, pivot);
+            let bands = Bands {
+                scenes: Vec::new(),
+                grids: Vec::new(),
+                footings: Vec::new(),
+                ground: Vec::new(),
+                far: Vec::new(),
+                mid: Vec::new(),
+                terrain: false,
+                pivot,
+                globe: Some(g),
+            };
+            return (bands, relief);
+        }
 
         let mut scenes = Vec::new();
         let mut grids = Vec::new();
@@ -850,6 +901,10 @@ impl View3dRenderer {
         let horizon = cam.depth(ahead, -pivot.max(0.0) - cam.bend().drop(0.0, ahead));
         if reach < cam.dist * cam.near_end && horizon > 0.0 {
             cam.near_end = cam.near_end.min(horizon / cam.dist);
+            cam.haze = cam.haze.min(cam.near_end);
+        }
+        if let Some(s) = share {
+            cam.near_end = globe::near_end(cam, cam.near_end, s);
             cam.haze = cam.haze.min(cam.near_end);
         }
         let tiles = sight(cam, &at, terrain.is_some().then(|| cam.reach(pivot)));
@@ -870,7 +925,7 @@ impl View3dRenderer {
         // The ground past the near tiles drops with the earth's curve.
         let curve = cam.bend();
         let mut far = Vec::new();
-        if let Some(source) = terrain.as_mut() {
+        if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
             let mut asked = Vec::new();
             for (key, place, _) in &tiles {
                 if let Some(g) = self.grid(key, source) {
@@ -933,7 +988,7 @@ impl View3dRenderer {
             }
         }
         let mut mid = Vec::new();
-        if let Some(source) = terrain.as_mut() {
+        if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
             for (key, place) in mids {
                 let Some(g) = self.grid(&key, source) else {
                     continue;
@@ -965,6 +1020,7 @@ impl View3dRenderer {
             log::debug!("mid band: {} tiles drawn", mid.len());
         }
         self.trim_scenes(scenes.len() + mid.len());
+        let globe = share.map(|_| self.globe(cam, &at, pivot, renderer, tile));
         let bands = Bands {
             scenes,
             grids,
@@ -974,6 +1030,7 @@ impl View3dRenderer {
             mid,
             terrain: terrain.is_some(),
             pivot,
+            globe,
         };
         (bands, relief)
     }
@@ -1019,6 +1076,56 @@ impl View3dRenderer {
                 .map(|(_, (_, b))| b)
                 .sum::<usize>(),
         );
+    }
+
+    /// The ball past the seam as `cam` sees it, with the tiles in so far.
+    fn globe(
+        &mut self,
+        cam: &Camera,
+        at: &Anchor,
+        pivot: f32,
+        renderer: &Renderer,
+        tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
+    ) -> globe::Globe {
+        let mut g = globe::Globe::new(cam, at, pivot);
+        for key in g.pick(cam, at.z) {
+            if let Some(t) = self.globe_tile(&key, renderer, tile) {
+                g.tiles.push((key, t));
+                continue;
+            }
+            // Until it comes, the coarser tile it is part of, if kept.
+            let mut k = key;
+            while k.z > 3 {
+                k = TileKey::new(k.z - 1, k.x / 2, k.y / 2);
+                if let Some(t) = self.globe_tiles.get(&k).cloned() {
+                    if !g.tiles.iter().any(|(o, _)| *o == k) {
+                        g.tiles.push((k, t));
+                    }
+                    break;
+                }
+            }
+        }
+        log::debug!("globe: {} tiles", g.tiles.len());
+        g
+    }
+
+    /// The ball's tile `key`, asked for without holding up the frame.
+    fn globe_tile(
+        &mut self,
+        key: &TileKey,
+        renderer: &Renderer,
+        tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
+    ) -> Option<Arc<globe::GlobeTile>> {
+        if let Some(t) = self.globe_tiles.get(key) {
+            return Some(t.clone());
+        }
+        let mut built = None;
+        tile(key, &mut |t| {
+            built = Some(Arc::new(globe::GlobeTile::new(key, t, renderer)))
+        });
+        let t = built?;
+        self.globe_tiles.put(key.clone(), t.clone());
+        Some(t)
     }
 
     /// The water and roads of the far ground from the low-zoom tile
@@ -1119,6 +1226,7 @@ fn shading(cam: &mut Camera, bands: &Bands, palette: &ColorPalette) -> Option<Sh
     let outlines = (near.is_some() || far.is_some()).then_some(Outlines {
         near,
         far: far.map(|f| (f, terrain::FAR_RIDGES)),
+        ball: bands.globe.is_some(),
     });
     Some(Shading {
         colors: terrain::Colors::new(palette),

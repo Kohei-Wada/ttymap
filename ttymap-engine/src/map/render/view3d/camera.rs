@@ -570,6 +570,21 @@ impl Camera {
         Some((sx, sy, depth))
     }
 
+    /// The way the eye looks through the screen dot `x`, `y`, unscaled:
+    /// right, ahead and up on the ground.
+    pub(super) fn ray(&self, x: f32, y: f32) -> [f32; 3] {
+        let (a, b) = (x - self.w / 2.0, self.cy - y);
+        let (u, v) = (
+            a * self.cos_r + b * self.sin_r,
+            b * self.cos_r - a * self.sin_r,
+        );
+        [
+            u,
+            self.f * self.cos_p + v * self.sin_p,
+            v * self.cos_p - self.f * self.sin_p,
+        ]
+    }
+
     pub(super) fn on_screen(&self, x: f32, y: f32) -> bool {
         x >= 0.0 && y >= 0.0 && x < self.w && y < self.h
     }

@@ -368,7 +368,11 @@ const RIDGE: Ridges = Ridges {
 };
 
 fn outline(l: &mut Layers, color: Color, near: Option<Ridges>, far: Option<(Far, Ridges)>) {
-    let o = Outlines { near, far };
+    let o = Outlines {
+        near,
+        far,
+        ball: false,
+    };
     l.outline(&o);
     silhouettes(&mut [l], color, &o);
 }

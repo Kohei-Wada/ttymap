@@ -12,6 +12,9 @@ use crate::theme::Color;
 pub(in crate::map::render::view3d) struct Outlines {
     pub(in crate::map::render::view3d) near: Option<Ridges>,
     pub(in crate::map::render::view3d) far: Option<(Far, Ridges)>,
+    /// Whether the ball goes on past the terrain's end, which then hides
+    /// nothing.
+    pub(in crate::map::render::view3d) ball: bool,
 }
 
 impl Outlines {
@@ -48,6 +51,10 @@ impl Outlines {
         } else {
             far
         };
+        if self.ball {
+            let hides = |v: f32, by: f32| v < by && v != 0.0;
+            return hides(above[x], up) || hides(here[x - 1], far) || hides(here[x + 1], far);
+        }
         above[x] < up || here[x - 1] < far || here[x + 1] < far
     }
 }
