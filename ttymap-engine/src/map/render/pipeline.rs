@@ -17,9 +17,9 @@ use super::view::{VisibleTile, misses, visible_tiles};
 use super::view3d::View3dRenderer;
 use crate::geo::ScreenTurn;
 use crate::map::Viewport;
-use crate::map::styler::Styler;
+use crate::map::styler::{StyleType, Styler};
 use crate::map::terrain::bare;
-use crate::map::tile::decode::TileLayer;
+use crate::map::tile::decode::{DecodedTile, TileLayer};
 use crate::map::tile::{Feature, TileCache, TileKey, maritime};
 
 /// z14 tiles whose tallest buildings are kept: the 3×3 around each of
@@ -28,6 +28,12 @@ const TALLS: usize = 256;
 /// Tiles whose names are kept: each frame names the 3×3 around the
 /// center at every second zoom down from its own.
 const PLACES: usize = 256;
+/// How many zooms up a tile not in yet looks for a coarser tile in
+/// memory to draw in its place: zooming in a few steps at once still
+/// finds the tiles of the view it left.
+const STAND_IN_DEPTH: u32 = 4;
+/// Stand-ins kept: those of a few frames of the flat map or 3D ground.
+const STAND_INS: usize = 256;
 /// What an inset draws: the coast, the rivers and, at an inset's zoom,
 /// only the large roads; no railways.
 const INSET_LAYERS: &[&str] = &["water", "waterway", "transportation"];
@@ -49,6 +55,10 @@ pub struct RenderPipeline {
     /// The names of recent tiles, and the tile generation they are from.
     places: lru::LruCache<TileKey, Arc<Places>>,
     places_from: u64,
+    /// Parts of coarser tiles drawn in place of tiles not in yet, by
+    /// the tile they stand in for and the tile they were cut from.
+    stand_ins: lru::LruCache<TileKey, (TileKey, Arc<DecodedTile>)>,
+    stand_ins_from: u64,
     /// Draws the inset; made at the first one.
     inset: Option<Renderer>,
 }
@@ -124,6 +134,8 @@ impl RenderPipeline {
             gaps: Gaps::default(),
             places: lru::LruCache::new(std::num::NonZeroUsize::new(PLACES).expect("nonzero")),
             places_from: 0,
+            stand_ins: lru::LruCache::new(std::num::NonZeroUsize::new(STAND_INS).expect("nonzero")),
+            stand_ins_from: 0,
             inset: None,
         }
     }
@@ -168,6 +180,11 @@ impl RenderPipeline {
         overlays: &crate::map::render::overlay::Overlays,
         time: f64,
     ) -> Option<MapFrame> {
+        let generation = self.tile_cache.generation();
+        if generation != self.stand_ins_from {
+            self.stand_ins.clear();
+            self.stand_ins_from = generation;
+        }
         if let Some(view) = vp.view3d {
             let z = super::view3d::tile_zoom(vp.zoom, self.renderer.width());
             self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
@@ -184,6 +201,8 @@ impl RenderPipeline {
             let missing = std::cell::RefCell::new(HashSet::new());
             let mut flat = HashSet::new();
             let talls = &mut self.talls;
+            let stand_ins = &mut self.stand_ins;
+            let mut stand_in = |key: &TileKey| stand_in(&cache.borrow(), stand_ins, key);
             let mut grid = |key: &TileKey| {
                 let mut cache = cache.borrow_mut();
                 let tall = (key.z == bare::ZOOM).then(|| {
@@ -207,7 +226,7 @@ impl RenderPipeline {
                     g.provisional = true;
                     flat.insert(key.clone());
                 }
-                if g.is_none() {
+                if g.as_ref().is_none_or(|g| g.provisional) {
                     flat.insert(key.clone());
                 }
                 g
@@ -231,6 +250,7 @@ impl RenderPipeline {
                         missing.borrow_mut().insert(key.clone());
                     }
                 },
+                Some(&mut stand_in),
                 terrain.then_some(&mut grid as super::view3d::GridSource<'_>),
             );
             self.gaps = Gaps::from_sets(missing.into_inner(), flat);
@@ -249,21 +269,29 @@ impl RenderPipeline {
         let turn = self.turn_for(vp);
         let visible = self.visible_tiles_for(vp);
         self.load_visible(&visible);
+        let missing: HashSet<TileKey> = visible
+            .iter()
+            .map(|v| TileKey::new(v.z, v.x, v.y))
+            .filter(|k| self.tile_cache.peek_tile(k).is_none())
+            .collect();
+        let parts: Vec<_> = missing
+            .iter()
+            .filter_map(|k| {
+                Some((
+                    k.clone(),
+                    stand_in(&self.tile_cache, &mut self.stand_ins, k)?,
+                ))
+            })
+            .collect();
         let tile_data = Self::collect_tile_data(
             &self.tile_cache,
             &self.renderer,
             &visible,
             vp.zoom,
             turn.as_ref(),
+            &parts,
         );
-        self.gaps = Gaps::from_sets(
-            visible
-                .iter()
-                .map(|v| TileKey::new(v.z, v.x, v.y))
-                .filter(|k| self.tile_cache.peek_tile(k).is_none())
-                .collect(),
-            HashSet::new(),
-        );
+        self.gaps = Gaps::from_sets(missing, HashSet::new());
         self.renderer
             .draw(&tile_data, vp.zoom, vp.center, &overlays.lines, turn)
             .map(|mut f| {
@@ -319,6 +347,7 @@ impl RenderPipeline {
             &visible,
             inset.zoom,
             turn.as_ref(),
+            &[],
         );
         let frame = renderer
             .draw(&tile_data, inset.zoom, inset.center, &[], turn)
@@ -601,13 +630,15 @@ impl RenderPipeline {
     /// Bridge between tile subsystem and renderer.
     ///
     /// At z0–z3 the maritime overlay's `boundary` features join the
-    /// tile's own, as a second `boundary` layer right after it.
+    /// tile's own, as a second `boundary` layer right after it. A tile
+    /// not in is drawn from its stand-in in `parts`, if any, without names.
     fn collect_tile_data<'a>(
         cache: &'a TileCache,
         renderer: &Renderer,
         visible: &[VisibleTile],
         zoom: f64,
         turn: Option<&ScreenTurn>,
+        parts: &'a [(TileKey, Arc<DecodedTile>)],
     ) -> Vec<TileData<'a>> {
         let draw_order = renderer.draw_order(zoom);
         let (width, height) = (renderer.width(), renderer.height());
@@ -624,7 +655,13 @@ impl RenderPipeline {
 
         for vis in visible {
             let key = TileKey::new(vis.z, vis.x, vis.y);
-            let Some(decoded) = cache.peek_tile(&key) else {
+            let found = cache.peek_tile(&key).map(|t| (t, false)).or_else(|| {
+                parts
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, t)| (&**t, true))
+            });
+            let Some((decoded, stand_in)) = found else {
                 result.push(TileData {
                     vis: vis.clone(),
                     layers: Vec::new(),
@@ -660,8 +697,20 @@ impl RenderPipeline {
                     if !features.is_empty() {
                         // Maritime features belong to another tile than
                         // `decoded`, so its memo can't hold them.
-                        let rules =
+                        let mut rules =
                             own.then(|| decoded.styles.resolve(renderer.styler(), &features));
+                        if let Some(rules) = rules.as_mut().filter(|_| stand_in) {
+                            let styler = renderer.styler();
+                            let drawn = |id: &Option<_>| {
+                                id.is_none_or(|id| styler.rule(id).style_type != StyleType::Symbol)
+                            };
+                            let mut i = 0;
+                            features.retain(|_| {
+                                i += 1;
+                                drawn(&rules[i - 1])
+                            });
+                            rules.retain(drawn);
+                        }
                         layers.push(LayerData {
                             name: layer_name.to_string(),
                             extent: tile_layer.extent,
@@ -675,12 +724,39 @@ impl RenderPipeline {
             result.push(TileData {
                 vis: vis.clone(),
                 layers,
-                roads: decoded.layers.get("transportation_name"),
+                roads: (!stand_in)
+                    .then(|| decoded.layers.get("transportation_name"))
+                    .flatten(),
             });
         }
 
         result
     }
+}
+
+/// The part of the nearest coarser tile in memory, at most
+/// [`STAND_IN_DEPTH`] zooms up, that covers `key`. Never fetches.
+fn stand_in(
+    cache: &TileCache,
+    kept: &mut lru::LruCache<TileKey, (TileKey, Arc<DecodedTile>)>,
+    key: &TileKey,
+) -> Option<Arc<DecodedTile>> {
+    for depth in 1..=STAND_IN_DEPTH.min(key.z) {
+        let up = TileKey::new(key.z - depth, key.x >> depth, key.y >> depth);
+        let Some(tile) = cache.peek_tile(&up) else {
+            continue;
+        };
+        if let Some((from, part)) = kept.get(key)
+            && *from == up
+        {
+            return Some(part.clone());
+        }
+        let mask = (1 << depth) - 1;
+        let part = Arc::new(tile.part(depth, ((key.x & mask) as u32, (key.y & mask) as u32)));
+        kept.put(key.clone(), (up, part.clone()));
+        return Some(part);
+    }
+    None
 }
 
 /// Features of `layer` intersecting `[x0, y0, x1, y1]` on the north-up
@@ -856,6 +932,55 @@ mod tests {
             let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             assert!(!pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
             assert_eq!(frame.missing, pipeline.gaps().count());
+        }
+    }
+
+    /// A tile not in yet is drawn from a coarser tile in memory, still
+    /// counted as missing, until it comes.
+    #[test]
+    fn a_tile_not_in_is_drawn_from_a_coarser_one_until_it_comes() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let at = |view3d| Viewport {
+            zoom: 14.5,
+            ..shinjuku(view3d)
+        };
+        let tilted = Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            alt: None,
+            ..View3d::default()
+        });
+        for vp in [at(None), at(tilted)] {
+            let (tx, rx) = mpsc::channel();
+            let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+            let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+            let mut pipeline = whole(cache, styler, 200, 120);
+            let blank = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
+            let wanted = pipeline.gaps().tiles.clone();
+            assert!(wanted.iter().all(|k| k.z == 14), "{wanted:?}");
+
+            tx.send((TileKey::new(13, 7274, 3225), decode::decode(&bytes)))
+                .unwrap();
+            pipeline.poll_tiles();
+            let stood = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
+            assert_eq!(pipeline.gaps().tiles, wanted, "{:?}", vp.view3d);
+            assert_eq!(stood.missing, blank.missing);
+            let look =
+                |f: &MapFrame| -> Vec<_> { f.cells.iter().map(|c| (c.ch, c.fg, c.bg)).collect() };
+            assert_ne!(look(&stood), look(&blank), "{:?}", vp.view3d);
+            assert!(stood.labels.is_empty(), "{:?}", stood.labels);
+
+            for k in &wanted {
+                tx.send((k.clone(), decode::decode(&[]))).unwrap();
+            }
+            pipeline.poll_tiles();
+            let came = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
+            assert_eq!(came.missing, 0);
+            assert_eq!(look(&came), look(&blank), "{:?}", vp.view3d);
         }
     }
 

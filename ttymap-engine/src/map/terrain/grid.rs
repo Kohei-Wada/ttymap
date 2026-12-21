@@ -163,6 +163,29 @@ pub(crate) fn grid(
     tall: Option<&Tall>,
 ) -> Option<Grid> {
     grid_from(key, &mut |k, d| dem.lookup(k, d), center, cz, tall)
+        .or_else(|| stand_in(key, &mut |k, _| dem.peek(k), center, cz))
+}
+
+/// Zooms up that a grid whose DEM tiles are on their way is read from.
+const STAND_IN_DEPTH: u32 = 3;
+
+/// Until the DEM tiles of `key` come, its grid read from the coarser
+/// ones that `dem` holds, at most [`STAND_IN_DEPTH`] zooms up: drawn,
+/// not kept.
+fn stand_in(
+    key: &TileKey,
+    dem: &mut impl FnMut(&TileKey, f64) -> Lookup,
+    center: (f64, f64),
+    cz: u32,
+) -> Option<Grid> {
+    let shift = (TILE / N).trailing_zeros();
+    let coarse = key.z.saturating_sub(shift).min(15);
+    (0..=STAND_IN_DEPTH.min(coarse)).find_map(|up| {
+        let (h, _) = corners(key, dem, center, cz, coarse - up, 0)?;
+        let mut g = Grid::new(h);
+        g.provisional = true;
+        Some(g)
+    })
 }
 
 /// [`grid`] reading DEM tiles from `dem` (a key and its squared distance
@@ -326,6 +349,21 @@ mod tests {
             );
             assert!((a - b).abs() < 0.1, "{t}: {a} {b}");
         }
+    }
+
+    #[test]
+    fn a_grid_whose_dem_is_on_its_way_is_read_from_a_coarser_one() {
+        let key = TileKey::new(14, 14552, 6460);
+        let mut dem = |k: &TileKey, _: f64| match k.z {
+            10 => Lookup::Ready(dem_tile(|_, _| 40.0)),
+            _ => Lookup::Pending,
+        };
+        assert!(grid_from(&key, &mut dem, (0.0, 0.0), 14, None).is_none());
+        let g = stand_in(&key, &mut dem, (0.0, 0.0), 14).expect("from z10");
+        assert!(g.provisional);
+        assert_eq!((g.lo, g.hi), (40.0, 40.0));
+        let mut none = |_: &TileKey, _: f64| Lookup::Pending;
+        assert!(stand_in(&key, &mut none, (0.0, 0.0), 14).is_none());
     }
 
     /// A z14 tile at Ukishima, Kawasaki, and the DEM tiles under it:

@@ -139,6 +139,15 @@ impl DemCache {
         Lookup::Pending
     }
 
+    /// The tile at `key` if it is in memory, without asking for it.
+    pub fn peek(&self, key: &TileKey) -> Lookup {
+        match self.tiles.peek(key) {
+            Some(Some(t)) => Lookup::Ready(t.clone()),
+            Some(None) => Lookup::Missing,
+            None => Lookup::Pending,
+        }
+    }
+
     /// Drain decoded arrivals. True if any arrived.
     pub fn poll(&mut self) -> bool {
         let mut any = false;

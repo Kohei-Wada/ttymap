@@ -79,6 +79,7 @@ Every request carries the User-Agent `ttymap/<version> (https://github.com/Kohei
 | OpenSky, USGS, CelesTrak, Wikipedia, geo.crox.net | only while that plugin's window is open or its command runs | the area in view (OpenSky, Wikipedia), satellite numbers (CelesTrak), a date (geo.crox.net, plain HTTP) | close it, or leave it out of `plugins` |
 
 Map and elevation tiles are kept in the cache directory, within `ttymap.opt.cache.disk_mb` ([Configuration](configuration.md)).
+Until a tile comes, the nearest coarser one in memory is drawn in its place, scaled up, without its buildings and names; terrain likewise. `ctl wait`, `snap` and films still wait for the real tiles.
 
 ## Proxy
 
