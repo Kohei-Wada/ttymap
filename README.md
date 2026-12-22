@@ -7,7 +7,7 @@
 
 The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua.
 
-https://github.com/user-attachments/assets/1365ed27-ef8f-4888-8bf1-627b3fc3885f
+https://github.com/user-attachments/assets/5cd2ad02-5a60-452e-8fff-a2ceb39839d2
 
 - **Map**: OpenStreetMap in braille dots, moved with Vim keys or the mouse.
 - **3D**: press `3` for terrain out to the horizon and buildings at their real heights.
