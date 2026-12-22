@@ -340,7 +340,7 @@ impl<O: Out> Painter<O> {
                     cut: None,
                     fog,
                 };
-                let cuts = (bands.footings[i].as_deref()).and_then(|f| f.ways.as_ref());
+                let cuts = bands.cuts[i].as_deref();
                 for (j, w) in scene.ways.iter().enumerate() {
                     if w.what.way != way || fill && w.what.width <= 0.0 {
                         continue;

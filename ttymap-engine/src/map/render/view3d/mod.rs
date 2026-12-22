@@ -106,6 +106,8 @@ struct Bands {
     scenes: Vec<(Arc<Scene>, Placement)>,
     grids: Vec<Option<Arc<Grid>>>,
     footings: Vec<Option<Arc<Footing>>>,
+    /// Where each near tile's ways are cut to its grid, once cut.
+    cuts: Vec<Option<Arc<roads::Cuts>>>,
     /// The ground of every near tile on terrain.
     ground: Vec<NearGround>,
     far: Vec<FarTile>,
@@ -124,6 +126,7 @@ impl Bands {
             scenes: Vec::new(),
             grids: Vec::new(),
             footings: Vec::new(),
+            cuts: Vec::new(),
             ground: Vec::new(),
             far: Vec::new(),
             mid: Vec::new(),
@@ -1044,12 +1047,14 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
             let standing = part.is_some();
             if let Some(scene) = scene.or(part.map(|(s, _)| s)) {
                 // A stand-in has no buildings to stand on its grid.
-                let footing = (g.as_ref())
-                    .map(|g| self.store.footing(&key, &scene, g, place.scale, standing));
+                let (footing, cuts) = (g.as_ref())
+                    .map(|g| self.store.footing(&key, &scene, g, place.scale, standing))
+                    .unzip();
                 self.relief.add_blocks(&key, &scene.blocks);
                 self.bands.scenes.push((scene, place));
                 self.bands.grids.push(g);
                 self.bands.footings.push(footing);
+                self.bands.cuts.push(cuts.flatten());
             }
         }
     }

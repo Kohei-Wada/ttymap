@@ -3,7 +3,7 @@
 //! tallest, paled by the fog.
 
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::camera::{Camera, Placement, clip, clip_near, clip_polygon};
 use super::fog::Fog;
@@ -46,23 +46,22 @@ pub(super) struct Corner {
 
 /// The ground under a tile's buildings: its elevation at every corner
 /// and under the middle of each, and how far each corner strays from
-/// that middle; and where its ways are cut to it, for a tile laid out
-/// at `scale`. A tile's grid does not change, so it is read once.
+/// that middle; and where its ways are cut to it, once cut off the
+/// frame. A tile's grid does not change, so it is read once.
 pub(super) struct Footing {
-    scene: Arc<Scene>,
-    grid: Arc<Grid>,
+    pub(super) scene: Arc<Scene>,
+    pub(super) grid: Arc<Grid>,
     corners: Vec<f32>,
     start: Vec<usize>,
     middle: Vec<f32>,
     stray: Vec<f32>,
-    pub(super) ways: Option<Cuts>,
+    /// The scale its ways were last asked to be cut at, and the cuts
+    /// once made.
+    ways: Mutex<(f32, Option<Arc<Cuts>>)>,
 }
 
 impl Footing {
-    /// The footing of `scene` on `grid`, with its ways' cuts at `scale`
-    /// if any.
-    pub(super) fn new(scene: Arc<Scene>, grid: Arc<Grid>, scale: Option<f32>) -> Self {
-        let ways = scale.map(|s| Cuts::new(&scene, &grid, s));
+    pub(super) fn new(scene: Arc<Scene>, grid: Arc<Grid>) -> Self {
         let mut f = Footing {
             corners: Vec::new(),
             start: Vec::with_capacity(scene.buildings.len()),
@@ -70,7 +69,7 @@ impl Footing {
             stray: Vec::with_capacity(scene.buildings.len()),
             scene,
             grid,
-            ways,
+            ways: Mutex::new((f32::NAN, None)),
         };
         for b in &f.scene.buildings {
             let middle = f.grid.at([b.bounds.x, b.bounds.y]);
@@ -87,11 +86,26 @@ impl Footing {
         f
     }
 
-    /// Whether this was read for `scene` from `grid` at `scale`.
-    pub(super) fn reads(&self, scene: &Arc<Scene>, grid: &Arc<Grid>, scale: f32) -> bool {
-        Arc::ptr_eq(&self.scene, scene)
-            && Arc::ptr_eq(&self.grid, grid)
-            && self.ways.as_ref().is_some_and(|c| c.scale == scale)
+    /// Whether this was read for `scene` from `grid`.
+    pub(super) fn reads(&self, scene: &Arc<Scene>, grid: &Arc<Grid>) -> bool {
+        Arc::ptr_eq(&self.scene, scene) && Arc::ptr_eq(&self.grid, grid)
+    }
+
+    /// Its ways' cuts at `scale` if made, and whether they are yet to be
+    /// asked for at it.
+    pub(super) fn ways(&self, scale: f32) -> (Option<Arc<Cuts>>, bool) {
+        let mut w = self.ways.lock().expect("cuts lock");
+        let ask = w.0 != scale;
+        w.0 = scale;
+        (w.1.clone().filter(|c| c.scale == scale), ask)
+    }
+
+    /// Keep `cuts` unless asked for at another scale since.
+    pub(super) fn cut(&self, cuts: Cuts) {
+        let mut w = self.ways.lock().expect("cuts lock");
+        if w.0 == cuts.scale {
+            w.1 = Some(Arc::new(cuts));
+        }
     }
 }
 

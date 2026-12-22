@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
-use std::sync::Arc;
+use std::sync::mpsc;
+use std::sync::{Arc, Weak};
 
 use lru::LruCache;
 
@@ -11,6 +12,7 @@ use super::buildings::Footing;
 use super::camera::{Anchor, Camera};
 use super::cover::Cover;
 use super::globe;
+use super::roads::Cuts;
 use super::scene::{self, Scene, Shape, Way};
 use super::{GridSource, StandInSource};
 use crate::map::terrain::grid::Grid;
@@ -58,6 +60,9 @@ pub(super) struct TileStore {
     far_covers: LruCache<TileKey, Arc<FarCover>>,
     globe_tiles: LruCache<TileKey, Arc<globe::GlobeTile>>,
     stand_ins: LruCache<TileKey, StandIn>,
+    /// Footings whose ways are to be cut, and the scale, on a thread of
+    /// their own so a frame a tile comes into is not held up.
+    to_cut: mpsc::Sender<(Weak<Footing>, f32)>,
 }
 
 impl TileStore {
@@ -72,6 +77,7 @@ impl TileStore {
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             globe_tiles: LruCache::new(NonZeroUsize::new(256).expect("nonzero")),
             stand_ins: LruCache::new(NonZeroUsize::new(STAND_INS).expect("nonzero")),
+            to_cut: cutter(),
         }
     }
 
@@ -145,9 +151,10 @@ impl TileStore {
             .clone()
     }
 
-    /// The footing of `scene` on `grid` for tile `key` laid out at
-    /// `scale`, kept while it reads them; a stand-in's is built each
-    /// time, its ways left uncut.
+    /// The footing of `scene` on `grid` for tile `key`, kept while it
+    /// reads them; a stand-in's is built each time. With it the cuts of
+    /// its ways at `scale` if made yet; until then they are asked for,
+    /// but never a stand-in's.
     pub(super) fn footing(
         &mut self,
         key: &TileKey,
@@ -155,16 +162,23 @@ impl TileStore {
         grid: &Arc<Grid>,
         scale: f32,
         standing: bool,
-    ) -> Arc<Footing> {
-        match self.footings.get(key) {
-            _ if standing => Arc::new(Footing::new(scene.clone(), grid.clone(), None)),
-            Some(f) if f.reads(scene, grid, scale) => f.clone(),
+    ) -> (Arc<Footing>, Option<Arc<Cuts>>) {
+        if standing {
+            return (Arc::new(Footing::new(scene.clone(), grid.clone())), None);
+        }
+        let f = match self.footings.get(key) {
+            Some(f) if f.reads(scene, grid) => f.clone(),
             _ => {
-                let f = Arc::new(Footing::new(scene.clone(), grid.clone(), Some(scale)));
+                let f = Arc::new(Footing::new(scene.clone(), grid.clone()));
                 self.footings.insert(key.clone(), f.clone());
                 f
             }
+        };
+        let (cuts, ask) = f.ways(scale);
+        if ask {
+            let _ = self.to_cut.send((Arc::downgrade(&f), scale));
         }
+        (f, cuts)
     }
 
     /// The scene of the stand-in for tile `key`, with its land cover,
@@ -290,6 +304,23 @@ impl TileStore {
         self.far_covers.put(key.clone(), c.clone());
         Some(c)
     }
+}
+
+/// A thread that cuts the ways of the footings sent to it, skipping
+/// those dropped by then.
+fn cutter() -> mpsc::Sender<(Weak<Footing>, f32)> {
+    let (tx, rx) = mpsc::channel::<(Weak<Footing>, f32)>();
+    std::thread::Builder::new()
+        .name("cut-ways".into())
+        .spawn(move || {
+            while let Ok((f, scale)) = rx.recv() {
+                if let Some(f) = f.upgrade() {
+                    f.cut(Cuts::new(&f.scene, &f.grid, scale));
+                }
+            }
+        })
+        .expect("spawn the way cutter");
+    tx
 }
 
 #[cfg(test)]
