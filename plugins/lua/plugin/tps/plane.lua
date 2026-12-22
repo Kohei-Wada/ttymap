@@ -273,7 +273,9 @@ function M.closing(p, tle, t)
         local a, b = sat_at(tle, s), sat_at(tle, s + 1)
         if not (a and b) then return nil end
         local ab = sub(b, a)
-        t = s + dot(sub(at, a), ab) / dot(ab, ab)
+        local ab2 = dot(ab, ab)
+        -- One that stands over the ground (geostationary) is where it is at any fraction.
+        t = s + (ab2 > 0 and dot(sub(at, a), ab) / ab2 or 0)
     end
     local a, b = sat_at(tle, t - 0.5), sat_at(tle, t + 0.5)
     if not (a and b) then return nil end

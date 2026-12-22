@@ -413,6 +413,12 @@ fn in_orbit_it_tells_how_far_the_picked_satellite_is_and_how_fast_it_closes() {
         local line = flight.target_line(p, T + 12)
         assert(line == string.format("ISS %d m, opening %.0f m/s", math.floor(apart_at[12] + 0.5),
             select(2, flight.closing(p, ISS, T + 12)) * -1), line)
+        -- One that stands still over the ground, now: a number, not NaN.
+        local propagate = ttymap.sgp4.propagate
+        ttymap.sgp4.propagate = function() return { lon = 0, lat = 0, alt = 35786000, speed = 0 } end
+        local far, rate = flight.closing(p, ISS)
+        ttymap.sgp4.propagate = propagate
+        assert(far == far and rate == rate and far > 3e7, far .. " " .. rate)
         -- Under 100 km it says nothing.
         assert(flight.target_line(flight.new(SHUTTLE, 0, 0, 50000, 0), T) == nil)
         "#,
