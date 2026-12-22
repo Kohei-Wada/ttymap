@@ -217,11 +217,14 @@ fn the_shuttle_climbs_past_1000_km_in_three_minutes() {
     run(r#"
         local p = flight.new(SHUTTLE, 139.78, 35.55, 15, 0)
         for _ = 1, 20 do flight.press(p, "throttle", 1) end
-        for _ = 1, 340 do
+        -- K held: the terminal repeats it 25 times a second.
+        local t = 0
+        while p.alt < 1000000 and t < 180 do
             flight.press(p, "climb", 1)
-            fly(p, 0.5)
+            flight.step(p, 0.04)
+            t = t + 0.04
         end
-        assert(p.alt > 1000000 and p.orbit, p.alt)
+        assert(p.alt > 1000000 and p.orbit and t < 180, p.alt)
         "#);
 }
 
@@ -331,7 +334,7 @@ fn beside_the_iss_with_no_input_the_shuttle_stays_with_it_for_a_minute() {
 }
 
 #[test]
-fn in_orbit_slower_sinks_faster_climbs_and_the_keys_push_at_once() {
+fn in_orbit_slower_sinks_faster_climbs_and_each_press_pushes_a_fixed_step() {
     run_iss(
         r#"
         local function after(seconds, ...)
@@ -346,15 +349,72 @@ fn in_orbit_slower_sinks_faster_climbs_and_the_keys_push_at_once() {
         assert(slow.alt < q.alt - 30, slow.alt - q.alt)
         local fast = after(60, { "throttle", 1 })
         assert(fast.alt > q.alt + 30, fast.alt - q.alt)
-        -- A press moves it off the ISS within a second, a held key far more.
-        local nudge = after(1, { "turn", 1 })
-        local off = apart(nudge, T + 1)
-        assert(off > 0.3 and off < 5, off)
-        local shove = after(1, { "turn", 1 }, { "turn", 1 }, { "turn", 1 }, { "turn", 1 })
-        assert(apart(shove, T + 1) > 10 * off, apart(shove, T + 1))
-        local up = after(2, { "climb", 1 }, { "climb", 1 }, { "climb", 1 })
-        local _, q2 = iss(T + 2)
-        assert(up.alt > q2.alt + 1, up.alt - q2.alt)
+        -- Against one flown with no press: m/s faster along, right of and over its path.
+        local still = after(10)
+        local o = still.orbit
+        local function pushed(p)
+            local l, f = math.rad(still.lon), math.rad(still.lat)
+            local e = { -math.sin(l), math.cos(l), 0 }
+            local n = { -math.sin(f) * math.cos(l), -math.sin(f) * math.sin(l), math.cos(f) }
+            local u = { math.cos(f) * math.cos(l), math.cos(f) * math.sin(l), math.sin(f) }
+            local function dot(x, y) return x[1] * y[1] + x[2] * y[2] + x[3] * y[3] end
+            -- Its path in space, not over the turning ground.
+            local w = 7.2921158553e-5
+            local v = { o[4] - w * o[2], o[5] + w * o[1], o[6] }
+            local ve, vn = dot(v, e), dot(v, n)
+            local h = math.sqrt(ve * ve + vn * vn)
+            local ahead, right = {}, {}
+            for i = 1, 3 do
+                ahead[i] = (ve * e[i] + vn * n[i]) / h
+                right[i] = (vn * e[i] - ve * n[i]) / h
+            end
+            local d = { p.orbit[4] - o[4], p.orbit[5] - o[5], p.orbit[6] - o[6] }
+            return dot(d, ahead), dot(d, right), dot(d, u)
+        end
+        local a, r, u = pushed(after(10, { "turn", 1 }))
+        near(r, flight.NUDGE, 0.02)
+        near(a, 0, 0.02)
+        near(u, 0, 0.02)
+        a, r, u = pushed(after(10, { "turn", -1 }, { "turn", -1 }, { "turn", -1 }))
+        near(r, -3 * flight.NUDGE, 0.05)
+        a, r, u = pushed(after(10, { "climb", 1 }))
+        near(u, flight.NUDGE, 0.02)
+        near(r, 0, 0.02)
+        a, r, u = pushed(after(10, { "climb", -1 }, { "climb", 1 }, { "climb", -1 }))
+        near(u, -flight.NUDGE, 0.02)
+        a, r, u = pushed(after(10, { "throttle", 1 }))
+        near(a, SHUTTLE.speed_step, 0.1)
+        -- And it does not bank or pitch for it.
+        local p = after(1, { "turn", 1 }, { "climb", 1 })
+        assert(p.bank == 0 and p.pitch == 0, p.bank .. " " .. p.pitch)
+        "#,
+    );
+}
+
+#[test]
+fn in_orbit_it_tells_how_far_the_picked_satellite_is_and_how_fast_it_closes() {
+    run_iss(
+        r#"
+        local p = beside_iss(T)
+        flight.step(p, 0)
+        flight.press(p, "throttle", -1)
+        local apart_at, r, c = {}, nil, nil
+        for i = 1, 12 * 60 do
+            flight.step(p, 1 / 60)
+            if i % 60 == 0 then apart_at[i / 60] = apart(p, T + i / 60) end
+            if i == 10 * 60 then r, c = flight.closing(p, ISS, T + 10) end
+        end
+        near(r, apart_at[10], 0.01)
+        -- 20 m/s slower: it falls back at about that.
+        near(c, -(apart_at[11] - apart_at[9]) / 2, 0.2)
+        assert(c < -15 and c > -21, c)
+        assert(flight.target_line(p, T + 12) == nil, "nothing picked")
+        package.loaded["plugin.satellite"] = { target = function() return { name = "ISS", tle = ISS } end }
+        local line = flight.target_line(p, T + 12)
+        assert(line == string.format("ISS %d m, opening %.0f m/s", math.floor(apart_at[12] + 0.5),
+            select(2, flight.closing(p, ISS, T + 12)) * -1), line)
+        -- Under 100 km it says nothing.
+        assert(flight.target_line(flight.new(SHUTTLE, 0, 0, 50000, 0), T) == nil)
         "#,
     );
 }

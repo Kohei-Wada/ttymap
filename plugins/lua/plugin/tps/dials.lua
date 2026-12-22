@@ -70,13 +70,16 @@ local function join(a, b)
 end
 
 -- The line bottom left: an aircraft with a `note` shows it and the
--- camera for a few seconds after either changes; one without keeps its
--- `hud` line, the camera after it as the note.
+-- camera for a few seconds after either changes, and keeps the note's
+-- second line; one without keeps its `hud` line, the camera after it as
+-- the note. The kept line changes as often as the numbers.
 local function line(st, a, craft, view, now)
-    local kept = a.note and "" or a.hud(craft)
-    local note = join(a.note and a.note(craft), view)
+    local said, kept
+    if a.note then said, kept = a.note(craft) else kept = a.hud(craft) end
+    local note = join(said, view)
     if note ~= st.note then st.note, st.note_at = note, now end
-    return kept, now - st.note_at < NOTE_FOR and note or ""
+    if now - (st.kept_at or -math.huge) >= EVERY then st.kept, st.kept_at = kept or "", now end
+    return st.kept, now - st.note_at < NOTE_FOR and note or ""
 end
 
 --- Draw the dials for `flight` (as `on_step` gives it) of aircraft `a`,

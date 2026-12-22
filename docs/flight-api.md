@@ -66,12 +66,17 @@ What the table holds:
 | `step(craft, dt, ground_at, frame)` | Moves it `dt` seconds on; `ground_at(lon, lat)` gives the ground's height there, or nil, and `frame` is the tick's [frame](plugin-drawing.md), for its buildings. A string returned is notified; `craft.ended`, a reason, ends the flight |
 | `pose(craft)` | `{ lon, lat, alt, heading, pitch, roll }`, `alt` in metres above the sea |
 | `hud(craft)` | The line shown bottom left; beside the [dials](flight.md#dials) unless it has a `note` |
-| `note(craft)` | Optional: with the dials, a line shown bottom left for a few seconds each time it changes, in place of `hud`; `plane.aircraft` and the drone's `aircraft` give one when they give `hud` |
+| `note(craft)` | Optional: with the dials, a line shown bottom left for a few seconds each time it changes, in place of `hud`, and a second line kept there; `plane.aircraft` and the drone's `aircraft` give one when they give `hud` |
 | `attitude` | Optional: false leaves out the attitude dial, for an aircraft whose pose neither banks nor pitches, as the drone |
 | `hint` | Optional: notified when it starts |
 | `look(craft)` | Optional: the heading and pitch (`0..150`, as `eye = true` takes it) its camera looks at; the camera then stands back along them, or at `eye`; too near the ground for that, it swings down round the aircraft to look at it. The map's turn and pitch actions do not look around |
 | `drag(craft, turn, tilt)` | Optional: what a drag does, in place of looking around |
 | `eye_name` | Optional: what the HUD calls the nearest step, `"cockpit"` if nil |
+
+In orbit, a plane's line names the satellite picked in the satellite
+plugin's panel: `require("plugin.satellite").target()` gives its
+`{ name, tle }`, the TLE as `ttymap.sgp4` parses it, or nil until its
+orbit is in.
 
 ## For other plugins
 

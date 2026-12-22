@@ -69,23 +69,31 @@ earth: it follows a great circle, holds its height at orbital speed
 and climbs faster. Started beside the ISS at its speed and
 heading, it stays with it.
 
-Its keys push it at once, along, across and over its path:
+Each press pushes it by a fixed step, along, across and over its path,
+and a press the other way takes it back:
 
 | Keys | What a press does |
 | --- | --- |
 | `k` / `j` | 20 m/s faster / slower |
-| `h` / `l` | Banks, and pushes it left / right as the cube of the bank: about 3 m/s for one press, 20 for two, 75 for three; held at full bank, 100 m/s² |
-| `K` / `J` | Pitches, and pushes it up / down the same way: about 0.3 m/s for one press, 2 for two, 7 for three, 18 for four |
+| `h` / `l` | 1 m/s to the left / right |
+| `K` / `J` | 1 m/s up / down |
 
-The bank and the nose level out once the keys are let go. Under 100 km
-it flies as above again, as fast and as steep as it left orbit.
+A held key pushes once for each repeat the terminal sends. It neither
+banks nor pitches. Under 100 km it flies as above again, as fast and as
+steep as it left orbit.
+
+In orbit, the line bottom left says how far the target is and how fast
+it closes. The target is the satellite picked in the
+[satellite](plugins.md) panel, the ISS until another is picked. The
+line shows once the panel has loaded its orbit.
 
 - **Up**: hold `k` to its top speed and hold `K` until the nose is up.
-  100 km comes in about 20 seconds, 1000 km in under three minutes:
-  above 100 km the held `K` pushes it up hard. Let go and it coasts up
+  100 km comes in about 20 seconds, 1000 km in under three minutes
+  where the terminal repeats a held key 25 times a second. Let go and it coasts up
   and falls back, unless it is fast and level enough to stay up.
 - **To the ISS**: from behind it, press `k` twice and it closes at
   40 m/s. Going faster it climbs, so tap `J` now and then; near it,
-  press `j` twice to stop.
+  press `j` twice to stop. When the line says it is closing or opening
+  at under 1 m/s, it holds.
 - **Back**: hold `j` and it sinks. Under 100 km, pull up with `K` and
   slow down with `j` below 20 km, where it levels out again.

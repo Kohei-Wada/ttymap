@@ -96,7 +96,7 @@ end
 ---                       while the panel is focused. Optional; sats
 ---                       without a key stay always-visible.
 ---
---- @return table { open, close, toggle } — caller wires `toggle`
+--- @return table { open, close, toggle, target } — caller wires `toggle`
 ---   (or `open` / `close` individually) to a palette command /
 ---   keybind. The factory itself subscribes the per-frame callback
 ---   via `ttymap.on_tick`.
@@ -504,10 +504,19 @@ function M.make(specs)
         end
     end
 
+    -- The picked satellite, once its TLE is in: { name, tle }.
+    local function target()
+        local sat = sats[selected]
+        if sat and sat.visible and sat.kind == "single" and sat.tles then
+            return { name = sat.display, tle = sat.tles }
+        end
+    end
+
     return {
         open = open,
         close = close,
         toggle = toggle,
+        target = target,
     }
 end
 

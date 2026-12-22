@@ -36,3 +36,5 @@ ttymap.register_palette_command({
     label = "Toggle satellite",
     invoke = s.toggle,
 })
+
+return s
