@@ -2,7 +2,7 @@
 //! and past them the far ground and the horizon in the fog.
 
 use super::camera::{Camera, Placement, clip_polygon, hypot};
-use super::globe::clip_depth;
+use super::globe::{SEA_DENS, clip_depth};
 use super::look::Colors;
 use super::record::STIPPLE;
 use super::record::{self, Out};
@@ -132,7 +132,7 @@ impl<O: Out> Painter<O> {
             let (color, dens, id) = match g.what {
                 Ground::Green => (colors.green, 0, STIPPLE),
                 Ground::Wood => (colors.wood, 0, STIPPLE),
-                Ground::Water => (colors.water, 1, 0),
+                Ground::Water => (colors.water, SEA_DENS, 0),
             };
             if lift.is_none() {
                 self.rec.fill(&self.rings[..n], None, color, dens, id);
