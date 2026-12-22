@@ -52,7 +52,7 @@ impl RenderHandle {
 
         let thread = thread::spawn(move || {
             report_panic(
-                || run_loop(command_rx, frame_sink, should_quit_clone, engine),
+                || run_loop(command_rx, frame_sink, should_quit_clone, engine, HOLD),
                 on_panic,
             );
         });
@@ -168,6 +168,7 @@ fn run_loop(
     mut frame_sink: impl FnMut(MapFrame, u64) -> bool,
     should_quit: Arc<AtomicBool>,
     mut engine: Engine,
+    hold: Duration,
 ) {
     let wake_rx = engine.wake_rx.clone();
     let mut last_viewport: Option<Viewport> = None;
@@ -191,7 +192,7 @@ fn run_loop(
         // / SetTheme / Shutdown) arrives on `command_rx`, or the
         // decoder pings `wake_rx` because at least one tile is now
         // in the cache. Or tiles held for a `Draw` that did not come.
-        let hold = if held {
+        let held_timer = if held {
             cb::at(held_until)
         } else {
             cb::never()
@@ -228,7 +229,7 @@ fn run_loop(
                             return;
                         }
                         held = false;
-                        held_until = Instant::now() + HOLD;
+                        held_until = Instant::now() + hold;
                         last_viewport = Some(viewport);
                         last_overlays = overlays;
                         // Prefetch on viewport changes only —
@@ -259,14 +260,14 @@ fn run_loop(
                 if let Some(ref viewport) = last_viewport
                     && engine.pipeline.poll_tiles()
                 {
-                    if Instant::now() < held_until {
-                        held = true;
-                    } else if !send_frame(&mut frame_sink, engine.pipeline.render(viewport, &last_overlays, last_time), last_draw) {
+                    held = Instant::now() < held_until;
+                    if !held
+                        && !send_frame(&mut frame_sink, engine.pipeline.render(viewport, &last_overlays, last_time), last_draw) {
                         return;
                     }
                 }
             }
-            recv(hold) -> _ => {
+            recv(held_timer) -> _ => {
                 held = false;
                 if let Some(ref viewport) = last_viewport
                     && !send_frame(&mut frame_sink, engine.pipeline.render(viewport, &last_overlays, last_time), last_draw)
@@ -440,6 +441,8 @@ mod tests {
 
     #[test]
     fn a_tile_waits_for_the_next_draw_while_draws_keep_coming() {
+        // Long enough that a slow CI machine stays inside it.
+        const TEST_HOLD: Duration = Duration::from_millis(500);
         let (wake_tx, wake_rx) = cb::unbounded();
         let (engine, tiles) = test_engine(wake_rx);
         let (command_tx, command_rx) = cb::unbounded();
@@ -450,6 +453,7 @@ mod tests {
                 move |_, draw| frame_tx.send(draw).is_ok(),
                 Arc::new(AtomicBool::new(false)),
                 engine,
+                TEST_HOLD,
             )
         });
         let tile_arrives = |x| {
@@ -468,12 +472,10 @@ mod tests {
         drawn.push(next());
         for id in 2..=20 {
             tile_arrives(id as i32 % 8);
-            // The loop takes the tile before the next draw comes.
-            thread::sleep(Duration::from_millis(5));
             command_tx.send(draw(id, DrawMode::Hurry)).unwrap();
             drawn.push(next());
         }
-        thread::sleep(Duration::from_millis(200));
+        thread::sleep(TEST_HOLD / 5);
         drawn.extend(frames.try_iter());
         assert_eq!(
             drawn,
@@ -482,16 +484,14 @@ mod tests {
         );
 
         tile_arrives(7);
-        assert_eq!(next(), 20, "a tile long after the last draw is drawn");
+        assert_eq!(next(), 20, "a tile after the last draw is drawn");
+        thread::sleep(TEST_HOLD * 2);
+        frames.try_iter().for_each(drop);
 
-        command_tx.send(draw(21, DrawMode::Hurry)).unwrap();
-        assert_eq!(next(), 21);
         tile_arrives(6);
-        assert_eq!(
-            next(),
-            21,
-            "a tile held for a draw that never comes is drawn"
-        );
+        assert_eq!(next(), 20, "a tile long after the last draw is drawn");
+        thread::sleep(TEST_HOLD / 5);
+        assert_eq!(frames.try_iter().count(), 0, "and drawn once");
 
         command_tx.send(EngineCommand::Shutdown).unwrap();
         looping.join().unwrap();
