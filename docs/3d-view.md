@@ -38,6 +38,8 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
 - **Roads** near the camera as bands as wide as the road, lightly
   dotted between two kerb lines; farther off, where a band would be
   under four dots wide, as one line.
+- **Parks and woods** in a green dot pattern half as dense as the sea's,
+  under roads and paths. On a shaded slope the slope's dots show instead.
 - **Terrain**: the ground at its elevation, slopes shaded by dots,
   mountains out to the horizon, and the main roads running into the
   haze. In cities the dots thin out unless the mountains are big ([Terrain](configuration.md#terrain)).
