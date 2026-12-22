@@ -18,6 +18,12 @@ the sea, the earth is seen as a ball.
   limb. The part of a ring the ball hides is pushed out to the limb, so
   a sea's fill closes there. A tile not yet in is drawn from a coarser
   one kept.
+- Two points of the earth go round a whole circle on screen. Round the
+  point right behind the ball from the eye, a hidden ring is pushed all
+  round the limb. On a sphere larger than the earth, the point opposite
+  where the ball touches lies all round the laid earth's edge. A sea
+  that holds either point also takes that circle as a ring, filled
+  even-odd. Without it, the sea's rings alone would fill the land.
 - Each tile's points are kept as unit vectors from the earth's center,
   so a frame only turns them. Laying them on the sphere with
   trigonometry every frame took twice main's frame at 36000 km.

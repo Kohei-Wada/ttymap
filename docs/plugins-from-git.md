@@ -20,7 +20,13 @@ All of them load by default. A declaration of one of these repositories
 changes only what it says; the rest stays the default. `enabled = false`
 turns a repository off: nothing in it is fetched or loaded. `opts` sets
 the options of a plugin in its own repository:
-`{ "ttymap/ttymap-<name>", opts = { ... } }`.
+`{ "ttymap/ttymap-<name>", opts = { ... } }`. To leave out `wiki`:
+
+```lua
+require("ttymap.pack").setup({
+    { "ttymap/ttymap-wiki", enabled = false },
+})
+```
 
 ttymap's own repository holds several plugins. To load only some, declare it:
 
@@ -44,7 +50,8 @@ require("ttymap.pack").setup({
 ```
 
 The options of each are in [Bundled plugins](plugins.md). A plugin with
-its own repository is not named here: that is an error
+its own repository is not named here: that is an error, the declaration
+is skipped and all of ttymap's own plugins load
 ([Migrating](migrating.md#a-plugin-in-its-own-repository)). `require "plugin.wiki"`
 in `init.lua` does not work, unless you have your own copy of that file: a
 `~/.config/ttymap/lua/plugin/wiki.lua` replaces the fetched `wiki`

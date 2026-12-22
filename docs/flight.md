@@ -54,9 +54,13 @@ How each one handles, its speeds and its camera steps:
 - A plane meeting a wall slides along it and turns with it, or, met head
   on, climbs its face; it keeps 2.5 m over roofs. Where the buildings
   are not loaded yet, it flies through.
-- Closer than the start distance, a banked plane may leave the view. The
-  cockpit does not roll with the plane.
-- High up, the chase camera looks down at least 10° past the horizon, so
+- Looking up or down turns the chase camera round the plane at its
+  distance, the plane three quarters down the view; near the ground it
+  swings up and stays 2 m over the ground or roofs. The view tilts only
+  as far as keeps all of a close plane in it.
+- The cockpit is the pilot's eye: the look keys and the nose turn it,
+  up past level too. It does not roll with the plane.
+- High up, the camera, in the cockpit too, looks down at least 10° past the horizon, so
   the earth stays in view. That starts about 25 km up; at 1000 km it
   looks 40° down, and at most 80°.
 

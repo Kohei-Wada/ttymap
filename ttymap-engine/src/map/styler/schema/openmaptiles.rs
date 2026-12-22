@@ -373,7 +373,7 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
             "transportation_name",
             p.road_label,
             Filter::NotIn("class".into(), strs(&["ferry", "path"])),
-            Some(15.5),
+            Some(14.0),
             ROAD,
         ),
         label(

@@ -1,6 +1,6 @@
 //! The `tps` plugin's flight model, stepped in plain Lua.
 
-const PRELUDE: &str = r##"
+pub(super) const PRELUDE: &str = r##"
 flight = require "plugin.tps.plane"
 AIRLINER = require("plugin.tps.aircraft.airliner").handling
 FIGHTER = require("plugin.tps.aircraft.fighter").handling
@@ -217,11 +217,14 @@ fn the_shuttle_climbs_past_1000_km_in_three_minutes() {
     run(r#"
         local p = flight.new(SHUTTLE, 139.78, 35.55, 15, 0)
         for _ = 1, 20 do flight.press(p, "throttle", 1) end
-        for _ = 1, 340 do
+        -- K held: the terminal repeats it 25 times a second.
+        local t = 0
+        while p.alt < 1000000 and t < 180 do
             flight.press(p, "climb", 1)
-            fly(p, 0.5)
+            flight.step(p, 0.04)
+            t = t + 0.04
         end
-        assert(p.alt > 1000000 and p.orbit, p.alt)
+        assert(p.alt > 1000000 and p.orbit and t < 180, p.alt)
         "#);
 }
 
@@ -331,7 +334,7 @@ fn beside_the_iss_with_no_input_the_shuttle_stays_with_it_for_a_minute() {
 }
 
 #[test]
-fn in_orbit_slower_sinks_faster_climbs_and_the_keys_push_at_once() {
+fn in_orbit_slower_sinks_faster_climbs_and_each_press_pushes_a_fixed_step() {
     run_iss(
         r#"
         local function after(seconds, ...)
@@ -346,15 +349,78 @@ fn in_orbit_slower_sinks_faster_climbs_and_the_keys_push_at_once() {
         assert(slow.alt < q.alt - 30, slow.alt - q.alt)
         local fast = after(60, { "throttle", 1 })
         assert(fast.alt > q.alt + 30, fast.alt - q.alt)
-        -- A press moves it off the ISS within a second, a held key far more.
-        local nudge = after(1, { "turn", 1 })
-        local off = apart(nudge, T + 1)
-        assert(off > 0.3 and off < 5, off)
-        local shove = after(1, { "turn", 1 }, { "turn", 1 }, { "turn", 1 }, { "turn", 1 })
-        assert(apart(shove, T + 1) > 10 * off, apart(shove, T + 1))
-        local up = after(2, { "climb", 1 }, { "climb", 1 }, { "climb", 1 })
-        local _, q2 = iss(T + 2)
-        assert(up.alt > q2.alt + 1, up.alt - q2.alt)
+        -- Against one flown with no press: m/s faster along, right of and over its path.
+        local still = after(10)
+        local o = still.orbit
+        local function pushed(p)
+            local l, f = math.rad(still.lon), math.rad(still.lat)
+            local e = { -math.sin(l), math.cos(l), 0 }
+            local n = { -math.sin(f) * math.cos(l), -math.sin(f) * math.sin(l), math.cos(f) }
+            local u = { math.cos(f) * math.cos(l), math.cos(f) * math.sin(l), math.sin(f) }
+            local function dot(x, y) return x[1] * y[1] + x[2] * y[2] + x[3] * y[3] end
+            -- Its path in space, not over the turning ground.
+            local w = 7.2921158553e-5
+            local v = { o[4] - w * o[2], o[5] + w * o[1], o[6] }
+            local ve, vn = dot(v, e), dot(v, n)
+            local h = math.sqrt(ve * ve + vn * vn)
+            local ahead, right = {}, {}
+            for i = 1, 3 do
+                ahead[i] = (ve * e[i] + vn * n[i]) / h
+                right[i] = (vn * e[i] - ve * n[i]) / h
+            end
+            local d = { p.orbit[4] - o[4], p.orbit[5] - o[5], p.orbit[6] - o[6] }
+            return dot(d, ahead), dot(d, right), dot(d, u)
+        end
+        local a, r, u = pushed(after(10, { "turn", 1 }))
+        near(r, flight.NUDGE, 0.02)
+        near(a, 0, 0.02)
+        near(u, 0, 0.02)
+        a, r, u = pushed(after(10, { "turn", -1 }, { "turn", -1 }, { "turn", -1 }))
+        near(r, -3 * flight.NUDGE, 0.05)
+        a, r, u = pushed(after(10, { "climb", 1 }))
+        near(u, flight.NUDGE, 0.02)
+        near(r, 0, 0.02)
+        a, r, u = pushed(after(10, { "climb", -1 }, { "climb", 1 }, { "climb", -1 }))
+        near(u, -flight.NUDGE, 0.02)
+        a, r, u = pushed(after(10, { "throttle", 1 }))
+        near(a, SHUTTLE.speed_step, 0.1)
+        -- And it does not bank or pitch for it.
+        local p = after(1, { "turn", 1 }, { "climb", 1 })
+        assert(p.bank == 0 and p.pitch == 0, p.bank .. " " .. p.pitch)
+        "#,
+    );
+}
+
+#[test]
+fn in_orbit_it_tells_how_far_the_picked_satellite_is_and_how_fast_it_closes() {
+    run_iss(
+        r#"
+        local p = beside_iss(T)
+        flight.step(p, 0)
+        flight.press(p, "throttle", -1)
+        local apart_at, r, c = {}, nil, nil
+        for i = 1, 12 * 60 do
+            flight.step(p, 1 / 60)
+            if i % 60 == 0 then apart_at[i / 60] = apart(p, T + i / 60) end
+            if i == 10 * 60 then r, c = flight.closing(p, ISS, T + 10) end
+        end
+        near(r, apart_at[10], 0.01)
+        -- 20 m/s slower: it falls back at about that.
+        near(c, -(apart_at[11] - apart_at[9]) / 2, 0.2)
+        assert(c < -15 and c > -21, c)
+        assert(flight.target_line(p, T + 12) == nil, "nothing picked")
+        package.loaded["plugin.satellite"] = { target = function() return { name = "ISS", tle = ISS } end }
+        local line = flight.target_line(p, T + 12)
+        assert(line == string.format("ISS %d m, opening %.0f m/s", math.floor(apart_at[12] + 0.5),
+            select(2, flight.closing(p, ISS, T + 12)) * -1), line)
+        -- One that stands still over the ground, now: a number, not NaN.
+        local propagate = ttymap.sgp4.propagate
+        ttymap.sgp4.propagate = function() return { lon = 0, lat = 0, alt = 35786000, speed = 0 } end
+        local far, rate = flight.closing(p, ISS)
+        ttymap.sgp4.propagate = propagate
+        assert(far == far and rate == rate and far > 3e7, far .. " " .. rate)
+        -- Under 100 km it says nothing.
+        assert(flight.target_line(flight.new(SHUTTLE, 0, 0, 50000, 0), T) == nil)
         "#,
     );
 }
@@ -403,7 +469,7 @@ fn a_switch_keeps_where_it_flies_and_eases_into_the_new_limits() {
 
 /// The plugin against stub map and keymap: the keys it binds while a
 /// flight runs, and where the follower puts the camera.
-const PLUGIN: &str = r##"
+pub(super) const PLUGIN: &str = r##"
 -- The parts of the chrome the flight held in this tick.
 held = {}
 package.loaded["ttymap.chrome"] = {
@@ -590,10 +656,16 @@ fn zooming_steps_the_chase_camera_and_in_past_the_nearest_enters_the_cockpit() {
         assert(distance() == 60 and math.abs(cam.pitch - 75) < 1e-9)
         view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
+        -- An eye at the nose, the line 15 degrees down three quarters down the view.
+        local up = math.deg(math.atan(0.25 * 4 * 50, 200 / math.tan(math.rad(22.5))))
         press("+"); tick()
-        assert(cam.pitch == 78, "cockpit looks 12 degrees down")
+        assert(last_follow.eye and model.removed, "an eye, no airliner drawn")
+        local at = tps.current()
+        near(last_follow.alt, at.alt + 2, 1e-9)
+        near(select(1, offset(last_follow, at.lon, at.lat)), 19, 1e-6)
+        near(cam.pitch, 75 + up, 1e-9)
         press("+"); tick()
-        assert(cam.pitch == 78)
+        near(cam.pitch, 75 + up, 1e-9)
         press("z"); tick()
         assert(distance() == 60 and math.abs(select(2, sight()) - 15) < 1e-9)
         "#,

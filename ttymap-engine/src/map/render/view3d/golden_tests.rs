@@ -76,6 +76,8 @@ struct Shot<'a> {
     objects: &'a Objects,
     /// Hands out every tile but the fixture's.
     others: Option<&'a dyn Fn(&TileKey) -> decode::DecodedTile>,
+    /// Columns and rows of cells.
+    size: (usize, usize),
 }
 
 static NO_OVERLAYS: Overlays = Overlays {
@@ -96,6 +98,7 @@ impl Default for Shot<'_> {
             overlays: &NO_OVERLAYS,
             objects: &NO_OBJECTS,
             others: None,
+            size: (COLS, ROWS),
         }
     }
 }
@@ -124,10 +127,11 @@ impl Shot<'_> {
             overlays,
             objects,
             others,
+            size: (cols, rows),
         } = self;
         let bytes = std::fs::read(fixture.path).expect("fixture");
         let tile = decode::decode(&bytes);
-        let (width, height) = (COLS * 2, ROWS * 4);
+        let (width, height) = (cols * 2, rows * 4);
         let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
         let vp = Viewport {
             aspect: 1.0,
@@ -170,7 +174,7 @@ impl Shot<'_> {
                 .map(|b| b.as_mut() as super::GridSource<'_>),
         );
         assert_eq!(frame.view3d, Some(view));
-        assert_eq!((frame.cols as usize, frame.rows as usize), (COLS, ROWS));
+        assert_eq!((frame.cols as usize, frame.rows as usize), (cols, rows));
         frame
     }
 }
@@ -2717,6 +2721,62 @@ fn a_model_beside_an_eye_high_over_the_ball_is_drawn_whole() {
     }
 }
 
+/// The zooms of the terrain grids a frame asks for with the camera
+/// `high` metres up, looking down at `pitch`.
+fn grid_zooms(high: f64, sea: bool, eye: bool, pitch: f64) -> Vec<u32> {
+    let (width, height) = (COLS * 2, ROWS * 4);
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
+    let vp = Viewport {
+        aspect: 1.0,
+        center: JAPAN,
+        zoom: 15.5,
+        width,
+        height,
+        heading: 0.0,
+        view3d: None,
+    };
+    let mut zooms = Vec::new();
+    let mut grid = |key: &TileKey| {
+        zooms.push(key.z);
+        Some(Grid::from_fn(|_| 3000.0))
+    };
+    let mut r = View3dRenderer::new();
+    for _ in 0..2 {
+        r.draw(
+            &FrameRequest {
+                vp: &vp,
+                view: View3d {
+                    heading: 0.0,
+                    pitch,
+                    alt: Some(crate::map::Alt { m: high, sea, eye }),
+                    ..View3d::default()
+                },
+                renderer: &renderer,
+                overlays: &Overlays::default(),
+                objects: &Default::default(),
+                time: 0.0,
+            },
+            |_, _| {},
+            None,
+            Some(&mut grid as super::GridSource<'_>),
+        );
+    }
+    zooms
+}
+
+#[test]
+fn far_above_the_ground_no_z14_grid_is_asked_for() {
+    for (sea, eye, pitch) in [(true, true, 80.0), (false, true, 30.0), (true, false, 35.0)] {
+        let low = grid_zooms(2000.0, sea, eye, pitch);
+        assert!(low.contains(&14), "{sea} {eye}: {low:?}");
+        for high in [30_000.0, 422_000.0] {
+            let far = grid_zooms(high, sea, eye, pitch);
+            assert!(!far.contains(&14), "{high} {sea} {eye}: {far:?}");
+        }
+    }
+}
+
 /// `model_by_eye`'s model `ahead` metres north of the eye's foot, `alt`
 /// metres over the sea and `scale` times as big.
 fn model_on_ball(at: LonLat, ahead: f64, alt: f32, scale: f32) -> Objects {
@@ -2831,6 +2891,48 @@ fn zoomed_far_out_the_orbit_camera_sees_the_ball() {
         compare(
             &format!("globe-{name}"),
             &orbit_at(JAPAN, zoom, 35.0).to_ansi(),
+        );
+    }
+}
+
+#[test]
+fn the_sea_round_the_point_opposite_leaves_the_land_dry() {
+    // Over the American box the ball bends in from a sphere larger than
+    // the earth's, and the point opposite lies all round its edge, in a
+    // sea tile on screen. Over the south the point right behind the ball
+    // lies in the sea round the north pole.
+    let water = Colors::new(&Shot::default().styler.palette().in_3d(false)).water;
+    let (cols, rows) = (236, 63);
+    for (lon, lat, zoom) in [(-85.0, 18.0, 3.2), (130.0, -76.0, 2.2)] {
+        let fixture = Fixture {
+            center: LonLat { lon, lat },
+            ..TOKYO
+        };
+        let f = Shot {
+            fixture: &fixture,
+            zoom,
+            view: look(0.0, 35.0),
+            others: Some(&world),
+            size: (cols, rows),
+            ..Shot::default()
+        }
+        .take();
+        let lens = eye_lens(&f);
+        let land: Vec<usize> = (0..rows * cols)
+            .filter(|&i| {
+                let (x, y) = ((i % cols) as f32 * 2.0 + 1.0, (i / cols) as f32 * 4.0 + 2.0);
+                lens.ground(x, y).is_some_and(|ll| {
+                    LANDS.iter().any(|&[w, s, e, n]| {
+                        (w + 3.0..e - 3.0).contains(&ll.lon) && (s + 3.0..n - 3.0).contains(&ll.lat)
+                    })
+                })
+            })
+            .collect();
+        let wet = land.iter().filter(|&&i| f.cells[i].fg == water).count();
+        assert!(
+            land.len() > 100 && wet * 3 < land.len(),
+            "{lon} {lat}: {wet} of {} cells of land wet",
+            land.len()
         );
     }
 }
