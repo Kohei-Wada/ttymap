@@ -508,7 +508,12 @@ impl View3dRenderer {
         let (width, height) = (f.renderer.width(), f.renderer.height());
         let screen = (width, height, vp.aspect);
         let (probe, at, _) = camera::frame(vp.center, vp.zoom, view, screen, 0.0);
+        let keep = kept(view.alt);
         let ground = terrain.as_mut().map(|source| {
+            if keep == 0.0 {
+                self.pivot = 0.0;
+                return 0.0;
+            }
             let c = geo::ll2tile(vp.center.lon, vp.center.lat, at.z);
             let grid = geo::tile_grid_size(at.z);
             if let Some(p) = terrain::pivot((c.x, c.y), probe.eye, |tx, ty| {
@@ -518,7 +523,7 @@ impl View3dRenderer {
             }) {
                 self.pivot = p;
             }
-            self.pivot
+            self.pivot * keep
         });
         let rise = view.alt.map_or(0.0, |a| rise(a, ground));
         let (mut cam, at, zoom) = camera::frame(vp.center, vp.zoom, view, screen, rise);
@@ -875,22 +880,27 @@ impl View3dRenderer {
         let z = at.z;
         let grid = geo::tile_grid_size(z);
         let mut lift = 0.0;
-        let mut pivot = self.pivot;
+        let keep = kept(alt);
+        let under = self.pivot * keep;
+        let mut pivot = under;
         if let Some(source) = terrain.as_mut() {
             // An eye stands where it was put, over the ground.
             if !cam.eye {
-                pivot = alt.map_or(self.pivot, |a| a.above_sea(f64::from(self.pivot)) as f32);
+                pivot = alt.map_or(under, |a| a.above_sea(f64::from(under)) as f32);
                 lift = cam.climb(|[east, north]| {
+                    if keep == 0.0 {
+                        return Some(-pivot);
+                    }
                     let (x, y) = at.tile(east, north);
                     let (tx, ty) = (x.floor(), y.floor());
                     (0.0..f64::from(grid)).contains(&ty).then_some(())?;
                     let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
                     let g = self.store.grid(&key, source)?;
-                    Some(g.at([(x - tx) as f32, (y - ty) as f32]) - pivot)
+                    Some(g.at([(x - tx) as f32, (y - ty) as f32]) * keep - pivot)
                 });
                 log::debug!("camera climbs {lift:.0} m");
             }
-            let ground = self.pivot - pivot;
+            let ground = under - pivot;
             (cam.zlo, cam.zhi) = (ground - RELIEF_REACH, ground + RELIEF_REACH);
         } else if !cam.eye {
             // A camera laid down level keeps over flat ground too.
@@ -1085,6 +1095,19 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
         }
         log::debug!("mid band: {} tiles drawn", self.bands.mid.len());
     }
+}
+
+/// Metres up from which the ground under the camera fades to the sea,
+/// and past which no grid is read for it: above every aircraft's
+/// ceiling but the shuttle's, and three times the highest ground.
+const FAR_ABOVE: (f64, f64) = (20_000.0, 30_000.0);
+
+/// How much of the ground's height under the camera counts at `alt`:
+/// all of it low, none far above it.
+fn kept(alt: Option<Alt>) -> f32 {
+    let Some(a) = alt else { return 1.0 };
+    let t = ((a.m - FAR_ABOVE.0) / (FAR_ABOVE.1 - FAR_ABOVE.0)).clamp(0.0, 1.0);
+    (1.0 - t * t * (3.0 - 2.0 * t)) as f32
 }
 
 /// Metres the point the camera circles, or an eye, stands over the
