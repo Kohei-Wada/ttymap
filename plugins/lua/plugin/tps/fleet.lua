@@ -3,7 +3,8 @@
 -- `aircraft` reads them all and the user's, `aircraft_add` and
 -- `aircraft_remove` add and remove one, `stick` moves the stick of one:
 -- held for some seconds, or an autopilot holding a heading, height or
--- speed until told otherwise. Nothing here keeps them off buildings.
+-- speed until told otherwise. Nothing here steers them clear of buildings;
+-- they stop at walls and roofs as the user's aircraft does.
 
 local plane = require("plugin.tps.plane")
 local hover = require("plugin.tps.hover")
@@ -53,7 +54,7 @@ local function read(a)
         id = a.id, label = a.label, aircraft = a.kind.id,
         lon = p.lon, lat = p.lat, alt = r1(p.alt), over_ground = r1(p.alt - p.ground),
         heading = r1(p.heading), pitch = r1(p.pitch), bank = r1(p.bank), speed = r1(p.speed),
-        hits = { ground = a.hits.ground, building = a.hits.building }, inside = a.inside or nil,
+        hits = { ground = a.hits.ground, building = a.hits.building }, touching = a.touching or nil,
         hold = next(a.hold) and a.hold or nil,
     }
     if a.seen then out.wall, out.ahead = a.seen.wall, a.seen.ahead end
@@ -150,19 +151,22 @@ local function tick(frame, dt)
         steer(a, dt)
         local k = a.kind.aircraft
         local before = at(a)
-        k.step(a.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end)
+        k.step(a.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end, frame)
         local p = at(a)
-        if dt > 0 and not a.craft.moves then a.speed = math.sqrt(
-            (math.rad(p.lat - before.lat) * 6378137) ^ 2
-            + (math.rad(p.lon - before.lon) * 6378137 * math.cos(math.rad(p.lat))) ^ 2) / dt end
+        local moved = math.sqrt((math.rad(p.lat - before.lat) * 6378137) ^ 2
+            + (math.rad(p.lon - before.lon) * 6378137 * math.cos(math.rad(p.lat))) ^ 2)
+        if dt > 0 and not a.craft.moves then a.speed = moved / dt end
         local floor = a.craft.moves and plane.CLEARANCE or hover.MIN_AGL
         local low = p.alt - p.ground <= floor + 0.5
         if low and not a.low then a.hits.ground = a.hits.ground + 1 end
         a.low = low
+        -- Buildings stop it now, as they stop the user's: count where one cut its way short or lifted it.
         local ok, roof = pcall(function() return frame:roof(p.lon, p.lat) end)
-        local inside = ok and roof and p.alt < roof or false
-        if inside and not a.inside then a.hits.building = a.hits.building + 1 end
-        a.inside = inside
+        local lifted = ok and roof and p.alt - roof <= (a.craft.moves and 2.8 or hover.MIN_AGL + 0.3)
+        local free = a.craft.moves and p.speed * math.cos(math.rad(p.pitch)) * math.min(dt, 0.2) or 0
+        local touching = lifted or free > 0.5 and moved < 0.7 * free or false
+        if touching and not a.touching then a.hits.building = a.hits.building + 1 end
+        a.touching = touching
         a.seen = look(frame, p)
         a.model:set(k.pose(a.craft))
         local g = frame:elevation(p.lon, p.lat) or 0
@@ -196,6 +200,7 @@ local function add(find, o)
     local pose = e.aircraft.pose(p)
     a.model = ttymap.map.add_model({
         segments = e.aircraft.shape, color = a.color, sea = true,
+        faces = e.aircraft.faces, face_colors = not o.color and e.face_colors or nil,
         lon = pose.lon, lat = pose.lat, alt = pose.alt, heading = pose.heading, pitch = pose.pitch, roll = pose.roll,
     })
     list[#list + 1], by_id[id] = a, a
@@ -221,8 +226,8 @@ function M.setup(find, cur)
         doc = "Read every aircraft, the user's first with id user: lon, lat, alt and over_ground (m), heading, pitch, bank "
             .. "(deg), speed (m/s); for the others also wall (the first building higher than it within 2 km "
             .. "straight ahead: m, top in m above sea; false: none loaded in the way), ahead (the highest ground "
-            .. "or roof at 250, 500, 1000, 2000 m ahead), hits (times it went into the ground's floor or a "
-            .. "building), inside (in a building now), hold (what its autopilot holds).",
+            .. "or roof at 250, 500, 1000, 2000 m ahead), hits (times it met the ground's floor or a "
+            .. "building, which stop it), touching (against a building now), hold (what its autopilot holds).",
         params = {},
     }, call(function() return state() end))
     ttymap.ctl.handle("wall", {
