@@ -2717,6 +2717,62 @@ fn a_model_beside_an_eye_high_over_the_ball_is_drawn_whole() {
     }
 }
 
+/// The zooms of the terrain grids a frame asks for with the camera
+/// `high` metres up, looking down at `pitch`.
+fn grid_zooms(high: f64, sea: bool, eye: bool, pitch: f64) -> Vec<u32> {
+    let (width, height) = (COLS * 2, ROWS * 4);
+    let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
+    let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
+    let vp = Viewport {
+        aspect: 1.0,
+        center: JAPAN,
+        zoom: 15.5,
+        width,
+        height,
+        heading: 0.0,
+        view3d: None,
+    };
+    let mut zooms = Vec::new();
+    let mut grid = |key: &TileKey| {
+        zooms.push(key.z);
+        Some(Grid::from_fn(|_| 3000.0))
+    };
+    let mut r = View3dRenderer::new();
+    for _ in 0..2 {
+        r.draw(
+            &FrameRequest {
+                vp: &vp,
+                view: View3d {
+                    heading: 0.0,
+                    pitch,
+                    alt: Some(crate::map::Alt { m: high, sea, eye }),
+                    ..View3d::default()
+                },
+                renderer: &renderer,
+                overlays: &Overlays::default(),
+                objects: &Default::default(),
+                time: 0.0,
+            },
+            |_, _| {},
+            None,
+            Some(&mut grid as super::GridSource<'_>),
+        );
+    }
+    zooms
+}
+
+#[test]
+fn far_above_the_ground_no_z14_grid_is_asked_for() {
+    for (sea, eye, pitch) in [(true, true, 80.0), (false, true, 30.0), (true, false, 35.0)] {
+        let low = grid_zooms(2000.0, sea, eye, pitch);
+        assert!(low.contains(&14), "{sea} {eye}: {low:?}");
+        for high in [30_000.0, 422_000.0] {
+            let far = grid_zooms(high, sea, eye, pitch);
+            assert!(!far.contains(&14), "{high} {sea} {eye}: {far:?}");
+        }
+    }
+}
+
 /// `model_by_eye`'s model `ahead` metres north of the eye's foot, `alt`
 /// metres over the sea and `scale` times as big.
 fn model_on_ball(at: LonLat, ahead: f64, alt: f32, scale: f32) -> Objects {
