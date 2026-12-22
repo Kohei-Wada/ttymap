@@ -669,10 +669,10 @@ fn the_shuttle_help_names_what_its_turn_and_climb_keys_do_in_orbit() {
         choose("Fighter")
         assert(bound.h.label == "Flight: turn left" and bound.K.label == "Flight: nose up")
         choose("Shuttle")
-        assert(bound.h.label == "Flight: turn left; in orbit push 1 m/s left", bound.h.label)
-        assert(bound.l.label == "Flight: turn right; in orbit push 1 m/s right")
-        assert(bound.K.label == "Flight: nose up; in orbit push 1 m/s up")
-        assert(bound.J.label == "Flight: nose down; in orbit push 1 m/s down")
+        assert(bound.h.label == "Flight: turn left / push in orbit", bound.h.label)
+        assert(bound.l.label == "Flight: turn right / push in orbit")
+        assert(bound.K.label == "Flight: nose up / push in orbit")
+        assert(bound.J.label == "Flight: nose down / push in orbit")
         assert(bound.k.label == "Flight: speed up" and bound.K.on_release)
         "#,
     );

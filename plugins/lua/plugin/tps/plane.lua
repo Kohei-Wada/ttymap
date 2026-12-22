@@ -550,15 +550,13 @@ M.KEYS = {
 }
 
 -- The same keys, labelled also for orbit, where `h` `l` `K` `J` push.
+-- A label fits the help's 36 columns.
 M.ORBIT_KEYS = {}
-local IN_ORBIT = {
-    tps_left = "push 1 m/s left", tps_right = "push 1 m/s right",
-    tps_climb = "push 1 m/s up", tps_descend = "push 1 m/s down",
-}
+local PUSH = { tps_left = true, tps_right = true, tps_climb = true, tps_descend = true }
 for i, k in ipairs(M.KEYS) do
     local copy = {}
     for name, v in pairs(k) do copy[name] = v end
-    if IN_ORBIT[k.id] then copy.label = k.label .. "; in orbit " .. IN_ORBIT[k.id] end
+    if PUSH[k.id] then copy.label = k.label .. " / push in orbit" end
     M.ORBIT_KEYS[i] = copy
 end
 
