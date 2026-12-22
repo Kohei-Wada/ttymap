@@ -62,7 +62,8 @@ How each one handles, its speeds and its camera steps:
   up past level too. It does not roll with the plane.
 - High up, the camera, in the cockpit too, looks down at least 10° past the horizon, so
   the earth stays in view. That starts about 25 km up; at 1000 km it
-  looks 40° down, and at most 80°.
+  looks 40° down, and at most 80°. In orbit the chase camera looks
+  higher to keep the target in view ([In orbit](aircraft.md#in-orbit)).
 
 ## Dials
 
@@ -74,7 +75,8 @@ height reads in km. Where four do not fit, the attitude goes first; below three,
 line comes back.
 
 The camera's distance and the drone's speed and look show bottom left
-for a few seconds when they change.
+for a few seconds when they change. In orbit the line about the target
+stays there.
 
 The [minimap](3d-view.md#minimap) bottom left centres on the
 aircraft, its heading up.
