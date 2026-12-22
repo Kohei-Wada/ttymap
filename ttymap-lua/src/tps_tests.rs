@@ -1617,13 +1617,19 @@ fn in_orbit_the_chase_camera_looks_up_to_keep_the_target_ahead_in_view() {
             last = cam.pitch
         end
         off = iss_in_view()
-        -- A tenth of the way down the view.
-        near(off, -math.deg(math.atan(0.4 * 4 * 50, 200 / math.tan(math.rad(22.5)))), 0.5)
+        -- A fifth of the way down the view.
+        near(off, -math.deg(math.atan(0.3 * 4 * 50, 200 / math.tan(math.rad(22.5)))), 0.5)
         assert(cam.pitch > pitch + 5, cam.pitch .. " " .. pitch)
         -- A look down is the pilot's: it lets go of the target.
         press(")")
         for _ = 1, 10 do tick() end
         assert(iss_in_view() < -half, "looked down")
+        -- Too far up to bring in: it looks as before.
+        local p = beside_iss(T + clock)
+        tps.fly("shuttle", { lon = p.lon, lat = p.lat, alt = p.alt - 300, heading = p.heading, speed = p.speed, pitch = p.pitch })
+        for _ = 1, 60 do tick() end
+        assert(iss_in_view() < -half, "over the top")
+        near(cam.pitch, pitch, 0.5)
         -- Nothing picked, it looks as before.
         pick(false)
         for _ = 1, 60 do tick() end

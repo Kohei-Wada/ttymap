@@ -91,9 +91,10 @@ another is picked. The line shows once the panel has loaded its orbit.
 
 While the target is ahead and over the top of the view, the chase
 camera comes down behind the shuttle and looks up. It keeps the target
-a tenth of the way down the view, up to 1000 km away, looking at most
-5° up at the shuttle. A look down or round with the look keys lets go
-of it.
+a fifth of the way down the view, up to 1000 km away. Where that
+would take looking more than 5° up at the shuttle, it looks as before
+and only the line tells where the target is. A look down or round with
+the look keys lets go of it.
 
 - **Up**: hold `k` to its top speed and hold `K` until the nose is up.
   100 km comes in about 20 seconds, 1000 km in under three minutes

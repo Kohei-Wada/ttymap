@@ -348,11 +348,12 @@ local function aim(s, frame, p, dt)
     return at, dist, (s.cam_heading + s.turn) % 360, math.min(80, down)
 end
 
--- In orbit the chase camera stands lower and looks higher, as far as it
--- can, while the picked satellite is ahead, within FOLLOW m and over
--- AIM_ROW of the way down the view: it keeps it there, unless the look
--- keys turn the look or tilt it down.
-local FOLLOW, AIM_ROW = 1000000, 0.1
+-- In orbit the chase camera stands lower and looks higher while the
+-- picked satellite is ahead, within FOLLOW m and over AIM_ROW of the way
+-- down the view: it keeps it there, unless the look keys turn the look
+-- or tilt it down, or it would have to look more than LOOK_UP degrees up
+-- at the aircraft.
+local FOLLOW, AIM_ROW = 1000000, 0.2
 local function lift(s, frame, lon, lat, alt, heading, down, dt)
     local want = 0
     local e, n, u
@@ -363,7 +364,9 @@ local function lift(s, frame, lon, lat, alt, heading, down, dt)
         local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
         local top = down - math.deg(math.atan((0.5 - AIM_ROW) * 4 * frame:area_height(), f))
         local below = -math.deg(math.atan(u, math.sqrt(e * e + n * n)))
-        want = math.max(0, math.min(s.lift_most, s.lift + top - below))
+        want = math.max(0, s.lift + top - below)
+        -- Where no look up brings it in, the line says where it is.
+        if want > s.lift_most then want = 0 end
     end
     s.lift = s.lift + (want - s.lift) * (1 - math.exp(-math.min(dt, 0.2) / SWING))
 end
