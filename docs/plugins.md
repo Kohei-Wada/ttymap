@@ -1,6 +1,6 @@
 # Bundled plugins
 
-Most plugins ship with ttymap. Those marked ⬇ come from git, from the repository named in their row, at the tag the running version names, on the first start after an install or update (see [Requirements](install.md#requirements)). Choose among them in [`init.lua`](plugins-from-git.md#choosing-plugins). The bundled libs, such as `ttymap.toast` for notifications, are in [Writing plugins](plugin-libraries.md#libraries).
+Most plugins ship with ttymap; the [plugin page](https://kohei-wada.github.io/ttymap/plugins.html) shows them at work. Those marked ⬇ come from git, from the repository named in their row, at the tag the running version names, on the first start after an install or update (see [Requirements](install.md#requirements)). Choose among them in [`init.lua`](plugins-from-git.md#choosing-plugins). The bundled libs, such as `ttymap.toast` for notifications, are in [Writing plugins](plugin-libraries.md#libraries).
 
 | Plugin | What it does |
 | --- | --- |

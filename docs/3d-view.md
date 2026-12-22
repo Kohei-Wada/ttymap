@@ -1,6 +1,6 @@
 # 3D view
 
-![Mt. Fuji at dusk in the 3D view, seen from Fujikawaguchiko across Lake Kawaguchi](img/3d-view.png)
+![Mt. Fuji by day in the 3D view, seen from Fujikawaguchiko across Lake Kawaguchi](img/3d-view.png)
 
 Press `3` and the map leans back into a landscape: buildings stand at
 their real heights, the ground at its elevation, and a sky lies over

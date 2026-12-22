@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ttymap: plugins</title>
+<meta name="description" content="The plugins of ttymap, each at work: flight, satellites, live aircraft, earthquakes, the line between day and night, Wikipedia, geohashing and a quiz.">
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="docs/fonts/fonts.css">
+<link rel="stylesheet" href="front.css">
+</head>
+<body>
+<header class="sky low">
+<nav><a href="./">Home</a><a href="docs/">Docs</a><a href="docs/plugin-api.html">Write a plugin</a><a href="https://github.com/Kohei-Wada/ttymap">GitHub</a></nav>
+<h1 class="page">Plugins</h1>
+<p class="lead">Most of ttymap is Lua plugins. These load by default and are fetched from git on the first start; each line below goes in <code>require("ttymap.pack").setup({ ... })</code> in your <a href="docs/plugins-from-git.html#choosing-plugins"><code>init.lua</code></a>, with <code>opts</code> to set one or <code>enabled = false</code> to leave it out.</p>
+</header>
+<main>
+<section class="plugins" aria-labelledby="own">
+<h2 id="own">In ttymap's repository</h2>
+<p class="from">Four plugins, one line: <code>{ "Kohei-Wada/ttymap" }</code>. <code>plugins = { ... }</code> picks among them.</p>
+<div class="plugs">
+<article><figure class="film" data-film="" data-name="film-wingman" data-label="the flight film"><img class="still" src="img/plugin-tps.png" width="1280" height="1034" alt="Three aircraft flying together over Tokyo at dusk, with what their pilots say written at the top" loading="lazy"><button class="pause" hidden>Pause</button></figure>
+<h3><code>tps</code></h3><p>Fly an airliner, a fighter, a drone or the shuttle over the 3D map, or your own aircraft.</p>
+<pre><code>{ "Kohei-Wada/ttymap", opts = { tps = { default = "shuttle" } } },</code></pre>
+<a href="https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/tps">Kohei-Wada/ttymap</a></article>
+<article><figure class="film" data-film="" data-name="film-iss" data-label="the satellite film"><img class="still" src="img/plugin-satellite.png" width="1280" height="714" alt="The space shuttle beside the International Space Station over the Pacific, a list of satellites top left" loading="lazy"><button class="pause" hidden>Pause</button></figure>
+<h3><code>satellite</code></h3><p>The ISS, Hubble and other satellites where they are now, as models at their height in 3D.</p>
+<pre><code>{ "Kohei-Wada/ttymap" },</code></pre>
+<a href="https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/satellite">Kohei-Wada/ttymap</a></article>
+<article><img src="img/live.png" width="960" height="544" alt="Live aircraft as arrows over South Korea and western Japan, with a list of callsigns, altitudes and speeds" loading="lazy">
+<h3><code>aircraft</code></h3><p>What is in the air now, from the OpenSky network: arrows on the map, and their callsigns, altitudes and speeds in a list.</p>
+<pre><code>{ "Kohei-Wada/ttymap", opts = { aircraft = { max_count = 50 } } },</code></pre>
+<a href="https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/aircraft">Kohei-Wada/ttymap</a></article>
+<article><img src="img/plugin-quake.png" width="1280" height="720" alt="Earthquakes of the past day as markers on the globe over the western Pacific, beside a list of their magnitudes, places and times" loading="lazy">
+<h3><code>quake</code></h3><p>Earthquakes of magnitude 2.5 and more in the past day, from USGS: markers and a list.</p>
+<pre><code>{ "Kohei-Wada/ttymap" },</code></pre>
+<a href="https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/quake.lua">Kohei-Wada/ttymap</a></article>
+</div>
+</section>
+<section class="plugins" aria-labelledby="org">
+<h2 id="org">In the ttymap organization</h2>
+<p class="from">One repository each, in <a href="https://github.com/ttymap">github.com/ttymap</a>.</p>
+<div class="plugs">
+<article><figure class="film" data-film="" data-name="film-terminator" data-label="the day and night film"><img class="still" src="img/plugin-terminator.png" width="1280" height="715" alt="The earth as a ball in the 3D view, its night side dark, with the line between day and night drawn over it" loading="lazy"><button class="pause" hidden>Pause</button></figure>
+<h3><code>terminator</code></h3><p>The line between day and night, and where the sun is overhead.</p>
+<pre><code>{ "ttymap/ttymap-terminator" },</code></pre>
+<a href="https://github.com/ttymap/ttymap-terminator">ttymap/ttymap-terminator</a></article>
+<article><img src="img/plugin-wiki.png" width="1280" height="720" alt="Wikipedia articles around central Kyoto as markers on the street map, with their list and distances" loading="lazy">
+<h3><code>wiki</code></h3><p>Wikipedia articles near the map's center, as markers and a list; Enter shows the first paragraph.</p>
+<pre><code>{ "ttymap/ttymap-wiki" },</code></pre>
+<a href="https://github.com/ttymap/ttymap-wiki">ttymap/ttymap-wiki</a></article>
+<article><img src="img/plugin-geohash.png" width="1280" height="720" alt="The day's geohash point south of Paris marked inside its graticule, with the date, the target and the Dow Jones opening in a window" loading="lazy">
+<h3><code>geohash</code></h3><p>Today's <a href="https://xkcd.com/426/">xkcd #426</a> geohash in your graticule: a marker and the graticule.</p>
+<pre><code>{ "ttymap/ttymap-geohash" },</code></pre>
+<a href="https://github.com/ttymap/ttymap-geohash">ttymap/ttymap-geohash</a></article>
+<article><img src="img/plugin-geo-quiz.png" width="1280" height="720" alt="A round of the geography quiz over a map of the world: find Accra, Ghana, 25 seconds left" loading="lazy">
+<h3><code>geo_quiz</code></h3><p>Find a city before time runs out: bring the map's center as close as you can.</p>
+<pre><code>{ "ttymap/ttymap-geo-quiz" },</code></pre>
+<a href="https://github.com/ttymap/ttymap-geo-quiz">ttymap/ttymap-geo-quiz</a></article>
+</div>
+</section>
+<section class="code"><div><h2>Yours</h2><p>A plugin from any git repository goes in the same list, and one of your own is a Lua file.</p><a href="docs/plugin-api.html#a-first-plugin">Write a plugin</a></div>
+<pre><code>require("ttymap.pack").setup({
+    { "ttymap/ttymap-hello" },
+})</code></pre></section>
+</main>
+<footer><img src="logo.svg" alt="" width="72" height="72"><p>Map data from OpenStreetMap contributors, tiles by OpenFreeMap and OpenMapTiles, terrain by Mapzen, USGS and others.<br>ttymap is free software, MIT or Apache-2.0.</p><div><a href="./">Home</a><a href="docs/plugins.html">Bundled plugins</a><a href="docs/plugins-from-git.html">Plugins from git</a><a href="https://github.com/Kohei-Wada/ttymap">GitHub</a></div></footer>
+<script src="front.js"></script>
+</body>
+</html>

@@ -24,14 +24,14 @@ Sleep 2s
 Type "f"
 Sleep 1500ms
 Type@40ms "kkkkkkkkkkkkkkkkk"
-Type@700ms "(((((((((((((("
-Type@700ms ">>"
+Type@700ms "KKKKKKKKKKKKKK"
+Type@700ms "ll"
 Sleep 1500ms
 Type "a"
 Sleep 1500ms
 Type "a"
 Sleep 800ms
-Type@700ms "<<"
+Type@700ms "hh"
 Sleep 3000ms
 Hide
 Type "q"

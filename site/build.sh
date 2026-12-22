@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the site in target/site: the front page at its root, the book under docs/.
-# FILM_DIR, if set, holds what site/film.sh makes, to play on the front page:
-# film-2d (the top), film-3d and film (the flight), each .mp4, -small.mp4, .jpg and .txt.
+# FILM_DIR, if set, holds what site/film.sh makes, to play on the front page and the plugin page:
+# each film-NAME a page names in a data-name, as .mp4, -small.mp4, .jpg and .txt.
 # The header's sky runs from #09193c into the top row of the picture shown
 # below it, read here; set SKY_EVENING to choose that color instead.
 set -euo pipefail
@@ -9,7 +9,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out=$root/target/site
 rm -rf "$out"
 mdbook build "$root"
-cp -r "$root"/site/{index.html,front.css,front.js,logo.svg,planet.svg,img} "$out/"
+cp -r "$root"/site/{index.html,plugins.html,front.css,front.js,logo.svg,planet.svg,img} "$out/"
 if [ -n "${FILM_DIR:-}" ]; then
   cp "$FILM_DIR"/film* "$out/img/"
 fi
@@ -17,7 +17,6 @@ python3 - "$out" "${SKY_EVENING:-}" <<'PY'
 import html, os, re, sys
 from PIL import Image
 out, evening = sys.argv[1], sys.argv[2]
-page = open(f"{out}/index.html", encoding="utf-8").read()
 def film(m):
     fig, name, img = m[1], m[2], m[3]
     if not os.path.exists(f"{out}/img/{name}.mp4"):
@@ -27,14 +26,16 @@ def film(m):
     img = re.sub(r'src="[^"]*" width="\d+" height="\d+" alt="[^"]*"',
                  lambda _: f'src="img/{name}.jpg" width="{w}" height="{h}" alt="{html.escape(alt)}"', img)
     return fig.replace('data-film=""', f'data-film="img/{name}"') + img
-page = re.sub(r'(<figure [^>]*data-film="" data-name="([^"]+)"[^>]*>\s*)(<img class="still"[^>]*>)', film, page)
+for name in ["plugins.html", "index.html"]:
+    page = open(f"{out}/{name}", encoding="utf-8").read()
+    page = re.sub(r'(<figure [^>]*data-film="" data-name="([^"]+)"[^>]*>\s*)(<img class="still"[^>]*>)', film, page)
+    open(f"{out}/{name}", "w", encoding="utf-8").write(page)
 for txt in [f for f in os.listdir(f"{out}/img") if f.startswith("film") and f.endswith(".txt")]:
     os.remove(f"{out}/img/{txt}")
 still = re.search(r'<figure class="view[^>]*>\s*<img class="still" src="([^"]+)"', page)[1]
 im = Image.open(f"{out}/{still}").convert("RGB")
 row = [im.getpixel((x, 0)) for x in range(im.width)]
 evening = evening or "#" + "".join("%02x" % round(sum(p[i] for p in row) / len(row)) for i in range(3))
-open(f"{out}/index.html", "w", encoding="utf-8").write(page)
 css = open(f"{out}/front.css", encoding="utf-8").read()
 css, n = re.subn(r"--evening:#[0-9a-f]{6};", f"--evening:{evening};", css)
 assert n == 1, "front.css: no --evening to set"

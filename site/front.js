@@ -6,7 +6,7 @@ tabs.forEach(t => t.addEventListener('click', e => {
   cmd.textContent = t.dataset.c;
   copy.textContent = 'Copy';
 }));
-if (navigator.clipboard) {
+if (copy && navigator.clipboard) {
   copy.hidden = false;
   copy.addEventListener('click', () => navigator.clipboard.writeText(cmd.textContent).then(() => { copy.textContent = 'Copied'; }));
 }

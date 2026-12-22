@@ -19,7 +19,7 @@ sock=$work/run/ttymap.sock
 
 cat > "$work/config/ttymap/init.lua" <<'LUA'
 ttymap.opt.render.language = "en"
-ttymap.opt.render.sky = "evening"
+ttymap.opt.render.sky = "noon"
 -- Wide enough that no line of the satellite window wraps.
 ttymap.opt.runtime.window_width = 46
 -- Aircraft from a box about the size of the live picture's view, so that the list names
@@ -30,7 +30,7 @@ require("ttymap.pack").setup({
 LUA
 # The info window without the cursor, which is off the map, without the distance from the
 # machine taking the pictures, and without the solar time of the moment they are taken,
-# which would not match the evening sky held above.
+# which would not match the noon sky held above.
 sed -e '/-- "from here"/,/frame:text_anchored("top-right", 9, from_here_line, "body")/d' \
   -e '/local clon, clat = frame:cursor()/,/frame:text_anchored("top-right", 1, cursor_line, "body")/d' \
   -e '/frame:text_anchored("top-right", 6,/,/solar_time(lon)), "body")/d' \
