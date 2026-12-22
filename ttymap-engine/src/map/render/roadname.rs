@@ -139,6 +139,9 @@ impl<'a> Line<'a> {
     /// and the dots of line it took; `None` where it does not run
     /// straight enough for it.
     pub(super) fn fit(&self, text: &str, s: f64) -> Option<(Glyphs, f64)> {
+        if text.trim().is_empty() {
+            return None;
+        }
         let chars: Vec<char> = text.chars().collect();
         let widths: Vec<i32> = chars
             .iter()
@@ -526,9 +529,11 @@ mod tests {
     }
 
     #[test]
-    fn no_name_where_the_road_turns_back_or_ends_first() {
+    fn no_name_where_the_road_turns_back_or_ends_first_nor_a_blank_one() {
         let hairpin = line(&[(0.0, 0.0), (20.0, 0.0), (20.0, 4.0), (0.0, 4.0)]);
         assert!(Line::new(&hairpin).fit("Long Name Road", 0.0).is_none());
+        let level = line(&[(0.0, 0.0), (100.0, 0.0)]);
+        assert!(Line::new(&level).fit("  ", 0.0).is_none());
         let short = line(&[(0.0, 0.0), (10.0, 0.0)]);
         assert!(Line::new(&short).fit("Long Name Road", 0.0).is_none());
         let zigzag = line(&[
