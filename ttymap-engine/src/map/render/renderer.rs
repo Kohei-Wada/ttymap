@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use log::{debug, trace};
+use unicode_width::UnicodeWidthStr;
 
 use super::canvas::{Canvas, clip_bounds};
 use super::frame::{FrameLabel, MapFrame};
@@ -22,6 +23,7 @@ use super::overlay::{UserPolyline, project_polyline_continuous, split_antimeridi
 use super::picture::Picture;
 use super::polygon::classify_polygon_groups;
 use super::project::scale_ring_into;
+use super::roadname::{self, Cells, Line};
 use super::view::VisibleTile;
 use crate::geo::{LonLat, ScreenTurn};
 use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
@@ -106,6 +108,7 @@ impl Deadline {
 pub struct Renderer {
     picture: Picture,
     labels: LabelBuffer,
+    cells: Cells,
     canvas: Canvas,
     styler: Arc<Styler>,
     language: String,
@@ -149,6 +152,7 @@ impl Renderer {
         Renderer {
             picture: Picture::default(),
             labels: LabelBuffer::new(),
+            cells: Cells::default(),
             canvas: Canvas::new(width, height),
             styler,
             language,
@@ -270,6 +274,7 @@ impl Renderer {
     ) -> Option<MapFrame> {
         self.picture.clear();
         self.labels.clear();
+        self.cells.clear(self.width / 2, self.height / 4);
         self.picture.background = self.styler.background_color;
 
         let tiles_found = tile_data.iter().filter(|t| !t.layers.is_empty()).count();
@@ -286,7 +291,7 @@ impl Renderer {
             Deadline(None)
         };
         let symbols = self.collect_features(tile_data, zoom, deadline, turn.as_ref());
-        let labels = self.collect_symbols(symbols, deadline, turn.as_ref());
+        let labels = self.collect_symbols(symbols, zoom, deadline, turn.as_ref());
         self.collect_overlays(overlays, center, zoom, deadline, turn.as_ref());
         self.canvas.paint(&self.picture, || deadline.passed());
 
@@ -376,21 +381,115 @@ impl Renderer {
         symbols
     }
 
+    /// Second pass: names in `sort` order. Road names go in as one
+    /// block, biggest roads first, written along their roads.
     fn collect_symbols(
         &mut self,
         mut symbols: Vec<ResolvedSymbol>,
+        zoom: f64,
         deadline: Deadline,
         turn: Option<&ScreenTurn>,
     ) -> Vec<FrameLabel> {
         symbols.sort_by_key(|s| s.sort);
         let mut labels = Vec::new();
+        let mut roads = Vec::new();
         for resolved in &symbols {
             if deadline.passed() {
                 break;
             }
+            if is_road_line(resolved.feature) {
+                roads.push(resolved);
+                continue;
+            }
+            if !roads.is_empty() {
+                self.collect_roads(
+                    std::mem::take(&mut roads),
+                    zoom,
+                    deadline,
+                    turn,
+                    &mut labels,
+                );
+            }
             labels.extend(self.collect_symbol(resolved, turn));
         }
+        self.collect_roads(roads, zoom, deadline, turn, &mut labels);
         labels
+    }
+
+    fn collect_roads(
+        &mut self,
+        mut roads: Vec<&ResolvedSymbol>,
+        zoom: f64,
+        deadline: Deadline,
+        turn: Option<&ScreenTurn>,
+        labels: &mut Vec<FrameLabel>,
+    ) {
+        roads.sort_by_key(|r| roadname::rank(class(r.feature)));
+        let mut pts = Vec::new();
+        for resolved in roads {
+            if deadline.passed() {
+                return;
+            }
+            let feature = resolved.feature;
+            if zoom < roadname::min_zoom(class(feature)) {
+                continue;
+            }
+            let Some(text) = extract_label(&feature.properties, &self.language) else {
+                continue;
+            };
+            let vis = resolved.vis;
+            let scale = resolved.extent / vis.size;
+            for ring in feature.points.iter() {
+                pts.clear();
+                pts.extend(ring.iter().map(|p| {
+                    let (x, y) = (
+                        vis.pos_x + f64::from(p.x) / scale,
+                        vis.pos_y + f64::from(p.y) / scale,
+                    );
+                    let (x, y) = ScreenTurn::apply_or_keep(turn, x, y);
+                    [x, y]
+                }));
+                let line = Line::new(&pts);
+                let (w, h) = (self.width as f64, self.height as f64);
+                let mut s = 0.0;
+                while s < line.len() {
+                    let Some((_, p)) = line.at(s) else {
+                        break;
+                    };
+                    let on = (0.0..w).contains(&p[0]) && (0.0..h).contains(&p[1]);
+                    let fit = on.then(|| line.fit(&text, s)).flatten();
+                    let Some((glyphs, used)) = fit.filter(|(g, _)| self.cells.fits(&text, g))
+                    else {
+                        s += roadname::STEP;
+                        continue;
+                    };
+                    self.cells.write(&text, &glyphs);
+                    for ((at, ch), &(col, row)) in text.char_indices().zip(&glyphs) {
+                        let (x, y) = (col as usize * 2, row as usize * 4);
+                        self.labels
+                            .reserve(&text[at..at + ch.len_utf8()], x as f64, y as f64);
+                        self.picture
+                            .text(&text[at..at + ch.len_utf8()], x, y, resolved.color);
+                    }
+                    let (x, y) = ScreenTurn::undo_or_keep(turn, p[0], p[1]);
+                    let ll = crate::geo::tile2ll(
+                        f64::from(vis.x) + (x - vis.pos_x) / vis.size,
+                        f64::from(vis.y) + (y - vis.pos_y) / vis.size,
+                        vis.z,
+                    );
+                    labels.push(FrameLabel {
+                        col: glyphs[0].0 as u16,
+                        row: glyphs[0].1 as u16,
+                        ll: crate::geo::normalize(ll),
+                        kind: extract_kind(&feature.layer_name, &feature.properties),
+                        color: resolved.color,
+                        street: None,
+                        text: text.clone(),
+                    });
+                    s += used + roadname::REPEAT;
+                }
+            }
+        }
     }
 
     /// Third pass: user overlays from Lua plugins. Painted on the same
@@ -549,6 +648,10 @@ impl Renderer {
         }
         self.picture
             .text(&label, sx as usize, sy as usize, resolved.color);
+        if sx >= 0.0 && sy >= 0.0 {
+            self.cells
+                .take((sx / 2.0) as i32, (sy / 4.0) as i32, label.width());
+        }
         // Text anchored off the canvas is dropped, or pinned to its
         // edge where the next name may cover it.
         if sx < 0.0 || sy < 0.0 || sx >= self.width as f64 || sy >= self.height as f64 {
@@ -580,6 +683,18 @@ impl Renderer {
 
     pub(super) fn draw_order(&self, zoom: f64) -> &'static [&'static str] {
         self.styler.draw_order(zoom)
+    }
+}
+
+/// Whether `f` is a named road (or railway) drawn as a line.
+fn is_road_line(f: &Feature) -> bool {
+    &*f.layer_name == "transportation_name" && f.points.iter().any(|l| l.len() > 1)
+}
+
+fn class(f: &Feature) -> &str {
+    match f.properties.get("class") {
+        Some(PropertyValue::String(s)) => s,
+        _ => "",
     }
 }
 
@@ -1400,5 +1515,118 @@ mod tests {
         };
         assert_eq!(street("1600").as_deref(), Some("Pennsylvania Avenue"));
         assert_eq!(street("77"), None);
+    }
+
+    /// Road names go along their roads, the long one more than once,
+    /// and no name covers another or a place's.
+    #[test]
+    fn road_names_follow_their_roads_and_cover_no_other_name() {
+        use crate::map::tile::Props;
+
+        use crate::map::render::picture::Shape;
+        use crate::map::render::view::VisibleTile;
+        use crate::map::tile::decode::TilePoint;
+
+        let feature = |layer: &str, props: &[(&str, &str)], points: Vec<(i16, i16)>| {
+            let props = props
+                .iter()
+                .map(|&(k, v)| (Arc::from(k), PropertyValue::String(Arc::from(v))))
+                .collect::<Props>();
+            Feature {
+                layer_name: Arc::from(layer),
+                properties: Arc::new(props),
+                min_x: 0.0,
+                max_x: 4096.0,
+                min_y: 0.0,
+                max_y: 4096.0,
+                points: Arc::new(vec![
+                    points
+                        .into_iter()
+                        .map(|(x, y)| TilePoint { x, y })
+                        .collect(),
+                ]),
+            }
+        };
+        // A dot is 4 tile units: the long road is on row 25, the upright
+        // one in column 100.
+        let long = feature(
+            "transportation_name",
+            &[("class", "primary"), ("name", "Long Avenue")],
+            vec![(0, 402), (1920, 402)],
+        );
+        let side = feature(
+            "transportation_name",
+            &[("class", "secondary"), ("name", "Side Street")],
+            vec![(802, 0), (802, 960)],
+        );
+        // Places named where each road's name would go first.
+        let place = feature(
+            "place",
+            &[("class", "city"), ("name", "Midtown")],
+            vec![(16, 400)],
+        );
+        let uptown = feature(
+            "place",
+            &[("class", "city"), ("name", "Uptown")],
+            vec![(800, 24)],
+        );
+        let vis = VisibleTile {
+            x: 0,
+            y: 0,
+            z: 14,
+            pos_x: 0.0,
+            pos_y: 0.0,
+            size: 1024.0,
+        };
+        let layer = |name: &str, features| LayerData {
+            name: name.to_string(),
+            extent: 4096,
+            features,
+            rules: None,
+        };
+        let tile = TileData {
+            vis,
+            layers: vec![
+                layer("place", vec![&place, &uptown]),
+                layer("transportation_name", vec![&long, &side]),
+            ],
+            roads: None,
+        };
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::OpenMapTiles,
+        ));
+        let mut renderer = whole(styler, 480, 240);
+        let center = LonLat { lon: 0.0, lat: 0.0 };
+        let frame = renderer
+            .draw(&[tile], 16.0, center, &[], None)
+            .expect("frame");
+
+        let mut taken = HashSet::new();
+        for shape in &renderer.picture.shapes {
+            if let Shape::Text { text, x, y, .. } = shape {
+                for (k, ch) in renderer.picture.text[text.clone()].chars().enumerate() {
+                    let col = x / 2 + k;
+                    assert!(taken.insert((col, y / 4)), "{ch} at {col}, {}", y / 4);
+                }
+            }
+        }
+        let cols = usize::from(frame.cols);
+        let at = |c: usize, r: usize| frame.cells[r * cols + c].ch;
+        let row: String = (0..cols).map(|c| at(c, 25)).collect();
+        assert_eq!(row.find("Midtown"), Some(2 * '⠀'.len_utf8()), "{row}");
+        assert!(row.matches("Long Avenue").count() >= 2, "{row}");
+        let column: String = (0..usize::from(frame.rows)).map(|r| at(100, r)).collect();
+        assert_eq!(column.chars().nth(1), Some('U'), "{column}");
+        assert!(column.contains("Side Street"), "{column}");
+        let count = |t: &str| frame.labels.iter().filter(|l| l.text == t).count();
+        assert_eq!(count("Long Avenue"), row.matches("Long Avenue").count());
+        assert!(count("Side Street") >= 1);
+        assert!(
+            frame
+                .labels
+                .iter()
+                .all(|l| l.text != "Long Avenue" || l.row == 25)
+        );
     }
 }
