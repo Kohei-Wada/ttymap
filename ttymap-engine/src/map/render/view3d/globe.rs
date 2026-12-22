@@ -175,6 +175,13 @@ pub(super) struct Globe {
     /// How dense the sea is drawn, in eighths, and whether rivers are.
     sea_dens: u8,
     rivers: bool,
+    /// Points whose sea, filled by its rings alone, would fill the rest
+    /// of the ball: the one opposite the point the earth is laid from,
+    /// which lies all round the laid earth's edge; and the one right
+    /// behind the ball from the eye, round which the hidden part of a
+    /// ring is pushed all round the limb.
+    opposite: LonLat,
+    behind: Option<LonLat>,
 }
 
 /// The unit vector to `lon`, `lat` (radians) from the earth's center.
@@ -243,7 +250,7 @@ impl Globe {
             std::array::from_fn(|k| east[k] * s + north[k] * c),
             up,
         ];
-        Globe {
+        let mut g = Globe {
             tiles: Vec::new(),
             pivot: f64::from(pivot),
             rho,
@@ -258,7 +265,16 @@ impl Globe {
             seam: cam.dist * cam.near_end,
             sea_dens: 1,
             rivers: true,
-        }
+            opposite: LonLat {
+                lon: (lon.to_degrees() + 360.0).rem_euclid(360.0) - 180.0,
+                lat: -lat.to_degrees(),
+            },
+            behind: None,
+        };
+        let e = dot(g.eye, g.eye).sqrt();
+        let back = g.eye.map(|v| -v / e * g.rho);
+        g.behind = (back[0].hypot(back[1]).atan2(back[2]) < PI * g.shrink).then(|| g.lon_lat(back));
+        g
     }
 
     /// Dots per earth radius near the point under the eye: one degree
@@ -570,6 +586,71 @@ impl Globe {
         }
     }
 
+    /// Whether the water `shape` of `key`, rings of tile points taken
+    /// even-odd, holds `at`.
+    fn holds(&self, key: &TileKey, shape: &[Vec<Point>], at: LonLat) -> bool {
+        if at.lat.abs() >= TILE_LAT {
+            return false;
+        }
+        let n = f64::from(1u32 << key.z);
+        let t = geo::ll2tile(at.lon, at.lat, key.z);
+        let x = ((t.x - f64::from(key.x) + n / 2.0).rem_euclid(n) - n / 2.0) as f32;
+        let y = (t.y - f64::from(key.y)) as f32;
+        let mut inside = false;
+        for r in shape {
+            for (i, &(a, _)) in r.iter().enumerate() {
+                let b = r[(i + 1) % r.len()].0;
+                if (a[1] > y) != (b[1] > y) && x < a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])
+                {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+
+    /// The edge of the earth laid on the sphere, where `opposite` lies,
+    /// the hidden part pushed out to the limb.
+    fn edge(&self, out: &mut Vec<[f32; 3]>) {
+        out.clear();
+        let (s, c) = ((PI - 1e-4) * self.shrink).sin_cos();
+        for i in 0..180 {
+            let (sl, cl) = (f64::from(i) * 2.0_f64.to_radians()).sin_cos();
+            out.push(self.ground(self.on_limb([
+                s * cl * self.rho,
+                s * sl * self.rho,
+                c * self.rho,
+            ])));
+        }
+    }
+
+    /// The limb, where all the ball hides round `behind` is pushed out to.
+    fn limb(&self, out: &mut Vec<[f32; 3]>) {
+        out.clear();
+        let e = dot(self.eye, self.eye).sqrt();
+        let n = self.eye.map(|v| v / e);
+        let a = if n[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let an = dot(a, n);
+        let u: [f64; 3] = std::array::from_fn(|k| a[k] - an * n[k]);
+        let u = u.map(|v| v / dot(u, u).sqrt());
+        let v = [
+            n[1] * u[2] - n[2] * u[1],
+            n[2] * u[0] - n[0] * u[2],
+            n[0] * u[1] - n[1] * u[0],
+        ];
+        let (c, s) = (self.rho / e, (1.0 - (self.rho / e).powi(2)).sqrt());
+        for i in 0..180 {
+            let (sl, cl) = (f64::from(i) * 2.0_f64.to_radians()).sin_cos();
+            out.push(self.ground(std::array::from_fn(|k| {
+                self.rho * (c * n[k] + s * (cl * u[k] + sl * v[k]))
+            })));
+        }
+    }
+
     /// Each column of dots' span of the earth's disk, top and bottom row:
     /// where the rays down the column, which change linearly, meet the
     /// sphere on the side facing the eye.
@@ -716,10 +797,16 @@ impl<O: Out> Painter<O> {
         let mut rings: Vec<Vec<(f32, f32)>> = Vec::new();
         if self.part.0 == 0 {
             g.cap(&mut ring);
-            clip_depth(cam, &ring, span, &mut self.foot, &mut self.cuts);
-            let cap: Vec<_> = self.cuts.iter().map(|&(x, y, _)| (x, y)).collect();
-            if cap.len() >= 3 {
-                self.rec.fill(&[cap], None, colors.water, g.sea_dens, 0);
+            if self.globe_ring(cam, &ring, span, &mut rings) {
+                if g.opposite.lat >= TILE_LAT {
+                    g.edge(&mut ring);
+                    self.globe_ring(cam, &ring, span, &mut rings);
+                }
+                if g.behind.is_some_and(|b| b.lat >= TILE_LAT) {
+                    g.limb(&mut ring);
+                    self.globe_ring(cam, &ring, span, &mut rings);
+                }
+                self.rec.fill(&rings, None, colors.water, g.sea_dens, 0);
             }
         }
         for i in self.mine(g.tiles.len()) {
@@ -728,14 +815,20 @@ impl<O: Out> Painter<O> {
                 rings.clear();
                 for r in shape {
                     g.ring(cam, key, r, &mut ring);
-                    clip_depth(cam, &ring, span, &mut self.foot, &mut self.cuts);
-                    if self.cuts.len() >= 3 {
-                        rings.push(self.cuts.iter().map(|&(x, y, _)| (x, y)).collect());
-                    }
+                    self.globe_ring(cam, &ring, span, &mut rings);
                 }
-                if !rings.is_empty() {
-                    self.rec.fill(&rings, None, colors.water, g.sea_dens, 0);
+                if rings.is_empty() {
+                    continue;
                 }
+                if g.holds(key, shape, g.opposite) {
+                    g.edge(&mut ring);
+                    self.globe_ring(cam, &ring, span, &mut rings);
+                }
+                if g.behind.is_some_and(|b| g.holds(key, shape, b)) {
+                    g.limb(&mut ring);
+                    self.globe_ring(cam, &ring, span, &mut rings);
+                }
+                self.rec.fill(&rings, None, colors.water, g.sea_dens, 0);
             }
         }
         self.rec.set_slot(record::SHORES);
@@ -753,6 +846,23 @@ impl<O: Out> Painter<O> {
                 self.globe_line(cam, g, key, r, false, colors.border);
             }
         }
+    }
+
+    /// The part of `ring` on the ball past `span` on screen, added to
+    /// `rings`; whether it was.
+    fn globe_ring(
+        &mut self,
+        cam: &Camera,
+        ring: &[[f32; 3]],
+        span: (f32, f32),
+        rings: &mut Vec<Vec<(f32, f32)>>,
+    ) -> bool {
+        clip_depth(cam, ring, span, &mut self.foot, &mut self.cuts);
+        let seen = self.cuts.len() >= 3;
+        if seen {
+            rings.push(self.cuts.iter().map(|&(x, y, _)| (x, y)).collect());
+        }
+        seen
     }
 
     /// The seen part past the seam of a ring (`closed`) or line of
