@@ -703,9 +703,15 @@ function M.fly(id, at)
     state.from = { lon = at.lon, lat = at.lat, alt = at.alt, heading = at.heading or 0, speed = at.speed, pitch = at.pitch }
 end
 
+local fleet_on = false
+
 function M.setup(opts)
     config = options.merge(DEFAULTS, opts)
     look_back = config.look_back
+    if not fleet_on then
+        fleet_on = true
+        require("plugin.tps.fleet").setup(find, M.current)
+    end
 
     ttymap.register_keybind({
         id = "tps",
