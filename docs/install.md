@@ -28,7 +28,7 @@ The flake builds the latest `main`; releases up to v0.9.0 have no flake. Its pac
 Each [release](https://github.com/Kohei-Wada/ttymap/releases) ships archives for `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (`.tar.gz`) and `x86_64-pc-windows-msvc` (`.zip`), plus a `SHA256SUMS` file. Each archive unpacks to `ttymap-<version>-<target>/` holding the binary, the bundled `runtime/` tree (which the binary needs to start) and this page at `docs/install.md`.
 
 ```bash
-version=v0.14.0 target=x86_64-unknown-linux-gnu
+version=v0.15.0 target=x86_64-unknown-linux-gnu
 base=https://github.com/Kohei-Wada/ttymap/releases/download/$version
 curl -LO "$base/ttymap-$version-$target.tar.gz" -LO "$base/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
