@@ -330,6 +330,9 @@ mod test_support;
 mod toast_tests;
 
 #[cfg(test)]
+mod tps_camera_tests;
+
+#[cfg(test)]
 mod tps_tests;
 
 #[cfg(test)]
