@@ -71,12 +71,12 @@ Every request carries the User-Agent `ttymap/<version> (https://github.com/Kohei
 | OpenFreeMap (map tiles) | each view not in the disk cache | tile numbers | none; a cached view needs no network |
 | GitHub release asset (sea borders for zooms 0–3) | once, the first time the world is in view | nothing else | none |
 | AWS Terrain Tiles (elevation) | in the 3D view | tile numbers | `ttymap.opt.render.terrain = false` |
-| GitHub (`git fetch` of the bundled plugins) | at start, after an install or update | what git sends | `plugins = {}` ([Choosing plugins](plugins-from-git.md#choosing-plugins)) |
+| GitHub (`git fetch` of the bundled plugins) | at start, after an install or update | what git sends | `plugins = {}` on ttymap's repository and `enabled = false` on each of the others ([Choosing plugins](plugins-from-git.md#choosing-plugins)) |
 | ipapi.co (your place from your IP) | *Jump to here*, *Geohash today*, or at start with `locate = true` ([info](configuration.md#options-reference)); at most once a day | your IP address | don't use them (`require("ttymap.here").endpoint` points it elsewhere) |
 | Nominatim, then Photon (search) | `s` and `ttymap ctl goto NAME` | your query, the area in view and the label language | don't search |
 | GSI address search (国土地理院, search) | the same, when the query has kana or kanji and a digit | your query | don't search |
 | Nominatim (bookmark name) | when you add a bookmark | its place | don't add one |
-| OpenSky, USGS, CelesTrak, Wikipedia, geo.crox.net | only while that plugin's window is open or its command runs | the area in view (OpenSky, Wikipedia), satellite numbers (CelesTrak), a date (geo.crox.net, plain HTTP) | close it, or leave it out of `plugins` |
+| OpenSky, USGS, CelesTrak, Wikipedia, geo.crox.net | only while that plugin's window is open or its command runs | the area in view (OpenSky, Wikipedia), satellite numbers (CelesTrak), a date (geo.crox.net, plain HTTP) | close it, or turn it off ([Choosing plugins](plugins-from-git.md#choosing-plugins)) |
 
 Map and elevation tiles are kept in the cache directory, within `ttymap.opt.cache.disk_mb` ([Configuration](configuration.md)).
 Until a tile comes, the nearest coarser one in memory is drawn in its place, scaled up, without its buildings and names; terrain likewise. `ctl wait`, `snap` and films still wait for the real tiles.
