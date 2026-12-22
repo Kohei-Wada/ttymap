@@ -320,10 +320,10 @@ impl Frame<'_> {
         }
     }
 
-    /// Dot the terrain's land cover into `l`, before the ground is drawn.
+    /// Lay the terrain's land cover into `l`, before the ground is drawn.
     fn cover(&self, l: &mut Layers) {
         if self.shading.is_some() {
-            l.stipple_cover(self.colors.green, self.colors.wood);
+            l.cover_dots(self.colors.green, self.colors.wood);
         }
     }
 

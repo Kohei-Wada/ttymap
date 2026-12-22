@@ -1,8 +1,7 @@
 //! Faces: rings filled by the even-odd rule, with a depth test or on
 //! the ground.
 
-use super::super::record::STIPPLE;
-use super::{Layers, stippled};
+use super::Layers;
 use crate::theme::Color;
 
 /// The least and greatest x and y of `rings`, as `[x0, y0, x1, y1]`.
@@ -95,12 +94,6 @@ impl Layers {
             let (i0, i1) = (r * l.w + x0 - l.base, r * l.w + x1 - l.base);
             let Some([a, b, c]) = plane else {
                 if r < l.sky {
-                    return;
-                }
-                if id == STIPPLE {
-                    for x in (x0..x1).filter(|&x| stippled(r, x)) {
-                        l.line[r * l.w + x - l.base] = color;
-                    }
                     return;
                 }
                 l.face[i0..i1].fill(color);
