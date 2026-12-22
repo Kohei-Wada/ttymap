@@ -32,7 +32,7 @@ for name in ["plugins.html", "index.html"]:
     open(f"{out}/{name}", "w", encoding="utf-8").write(page)
 for txt in [f for f in os.listdir(f"{out}/img") if f.startswith("film") and f.endswith(".txt")]:
     os.remove(f"{out}/img/{txt}")
-still = re.search(r'<figure class="view[^>]*>\s*<img class="still" src="([^"]+)"', page)[1]
+still = re.search(r'<figure class="view[^>]*>\s*<img class="still" src="([^"]+)"', open(f"{out}/index.html", encoding="utf-8").read())[1]
 im = Image.open(f"{out}/{still}").convert("RGB")
 row = [im.getpixel((x, 0)) for x in range(im.width)]
 evening = evening or "#" + "".join("%02x" % round(sum(p[i] for p in row) / len(row)) for i in range(3))
