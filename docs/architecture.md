@@ -117,10 +117,9 @@ mouse event
 Rendering is decoupled from fetching. The render thread builds a
 `MapFrame` from the current `Viewport`; the main thread shows it. A
 `Draw` hurries (draws with the tiles at hand, again as more arrive
-unless the next `Draw` comes within two paints, a later `Draw`
-replacing one not drawn yet) or waits for every tile and
-then draws whole, for `ctl screen`, `snap` and `replay`. A
-frame carries the view it was drawn at, so overlays line up with a stale
+once `Draw`s pause, a later `Draw` replacing one not drawn yet) or
+waits for every tile and then draws whole, for `ctl screen`, `snap` and
+`replay`. A frame carries its view, so overlays line up with a stale
 frame too.
 
 Flat map: `Viewport` → visible tiles → R-tree query per layer → a
