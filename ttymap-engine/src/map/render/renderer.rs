@@ -27,7 +27,7 @@ use super::roadname::{self, Cells, Line};
 use super::view::VisibleTile;
 use crate::geo::{LonLat, ScreenTurn};
 use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
-use crate::map::tile::decode::{Feature, TileLayer};
+use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
 use crate::map::tile::property::{PropertyValue, Props, extract_kind, extract_label, extract_sort};
 
 /// Pre-collected tile data ready for rendering, borrowing the features
@@ -550,18 +550,24 @@ impl Renderer {
 
         match rule.style_type {
             StyleType::Line => {
+                let polygon = matches!(
+                    feature.properties.get("$type"),
+                    Some(PropertyValue::String(t)) if &**t == "Polygon"
+                );
                 for ring in feature.points.iter() {
-                    let start = ctx.picture.points.len();
-                    scale_ring_into(
-                        &mut ctx.picture.points,
-                        vis,
-                        ring,
-                        scale,
-                        (width, height),
-                        true,
-                        turn,
-                    );
-                    ctx.picture.line(start, rule.color);
+                    for run in uncut(ring, polygon.then_some(extent as i32)) {
+                        let start = ctx.picture.points.len();
+                        scale_ring_into(
+                            &mut ctx.picture.points,
+                            vis,
+                            run,
+                            scale,
+                            (width, height),
+                            true,
+                            turn,
+                        );
+                        ctx.picture.line(start, rule.color);
+                    }
                 }
             }
             StyleType::Fill => {
@@ -689,6 +695,35 @@ impl Renderer {
 /// Whether `f` is a named road (or railway) drawn as a line.
 fn is_road_line(f: &Feature) -> bool {
     &*f.layer_name == "transportation_name" && f.points.iter().any(|l| l.len() > 1)
+}
+
+/// A polygon's ring as runs without its edges in the tile's buffer,
+/// where its tile cut it: the neighbour draws what is true there.
+/// `None` for a line, which is drawn whole.
+fn uncut(ring: &[TilePoint], extent: Option<i32>) -> impl Iterator<Item = &[TilePoint]> {
+    let side = move |v: i16| match extent {
+        Some(_) if v < 0 => -1,
+        Some(e) if i32::from(v) > e => 1,
+        _ => 0,
+    };
+    let off = move |a: i16, b: i16| side(a) != 0 && side(a) == side(b);
+    let mut rest = ring;
+    std::iter::from_fn(move || {
+        while rest.len() >= 2 {
+            let cut = rest
+                .windows(2)
+                .position(|w| off(w[0].x, w[1].x) || off(w[0].y, w[1].y));
+            let Some(i) = cut else {
+                return Some(std::mem::take(&mut rest));
+            };
+            let run = &rest[..=i];
+            rest = &rest[i + 1..];
+            if run.len() >= 2 {
+                return Some(run);
+            }
+        }
+        None
+    })
 }
 
 fn class(f: &Feature) -> &str {
@@ -1628,5 +1663,111 @@ mod tests {
                 .iter()
                 .all(|l| l.text != "Long Avenue" || l.row == 25)
         );
+    }
+
+    #[test]
+    fn uncut_drops_the_edges_in_the_tiles_buffer() {
+        let ring = [
+            (-64, 10),
+            (-64, 900),
+            (500, 900),
+            (500, 4160),
+            (300, 4154),
+            (9, 4160),
+            (-64, 10),
+        ]
+        .map(|(x, y)| TilePoint { x, y });
+        let runs: Vec<Vec<(i16, i16)>> = uncut(&ring, Some(4096))
+            .map(|r| r.iter().map(|p| (p.x, p.y)).collect())
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                vec![(-64, 900), (500, 900), (500, 4160)],
+                vec![(9, 4160), (-64, 10)]
+            ]
+        );
+        let whole: Vec<usize> = uncut(&ring, None).map(<[_]>::len).collect();
+        assert_eq!(whole, [ring.len()]);
+        let inside = [(0, 0), (4096, 0), (4096, 4096), (0, 0)].map(|(x, y)| TilePoint { x, y });
+        assert_eq!(uncut(&inside, Some(4096)).count(), 1);
+    }
+
+    /// A wood cut by its tile shows only its own boundary; the same
+    /// path as a line is drawn whole.
+    #[test]
+    fn an_outlined_polygon_leaves_out_its_tiles_cut() {
+        use crate::map::render::view::VisibleTile;
+        use crate::map::tile::decode::{Feature, TilePoint};
+
+        let draw = |kind: &str| {
+            let ring = [
+                (-64, -64),
+                (2000, -64),
+                (2000, 2000),
+                (-64, 2000),
+                (-64, -64),
+            ]
+            .map(|(x, y)| TilePoint { x, y })
+            .to_vec();
+            let mut props = Props::new();
+            props.insert(Arc::from("$type"), PropertyValue::String(Arc::from(kind)));
+            props.insert(Arc::from("class"), PropertyValue::String(Arc::from("wood")));
+            let wood = Feature {
+                layer_name: Arc::from("landcover"),
+                properties: Arc::new(props),
+                points: Arc::new(vec![ring]),
+                min_x: 0.0,
+                max_x: 0.0,
+                min_y: 0.0,
+                max_y: 0.0,
+            };
+            let tile = TileData {
+                roads: None,
+                vis: VisibleTile {
+                    x: 0,
+                    y: 0,
+                    z: 14,
+                    pos_x: 100.0,
+                    pos_y: 100.0,
+                    size: 256.0,
+                },
+                layers: vec![LayerData {
+                    name: "landcover".to_string(),
+                    extent: 4096,
+                    features: vec![&wood],
+                    rules: None,
+                }],
+            };
+            let styler = Arc::new(Styler::new(
+                crate::theme::ThemeId::Dark,
+                crate::map::styler::Schema::OpenMapTiles,
+            ));
+            let frame = whole(styler, 320, 320)
+                .draw(
+                    &[tile],
+                    14.0,
+                    crate::geo::LonLat { lon: 0.0, lat: 0.0 },
+                    &[],
+                    None,
+                )
+                .expect("frame");
+            // Cut edges at pixel 96 (cell row 24, column 48), the
+            // wood's own at pixel 225 (cell row 56, column 112).
+            let dots = |cells: &mut dyn Iterator<Item = (usize, usize)>| {
+                cells
+                    .filter(|&(c, r)| frame.cells[r * frame.cols as usize + c].ch != '⠀')
+                    .count()
+            };
+            (
+                dots(&mut (56..108).map(|c| (c, 24))) + dots(&mut (26..54).map(|r| (48, r))),
+                dots(&mut (56..108).map(|c| (c, 56))) + dots(&mut (26..54).map(|r| (112, r))),
+            )
+        };
+        let (cut, own) = draw("Polygon");
+        assert_eq!(cut, 0);
+        assert!(own > 70, "{own}");
+        let (cut, own) = draw("LineString");
+        assert!(cut > 70 && own > 70, "{cut} {own}");
     }
 }
