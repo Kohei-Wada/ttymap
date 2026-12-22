@@ -40,8 +40,8 @@ const STEP_DEG: f64 = 1.0;
 const THIN_DOTS: f32 = 1.0;
 /// The edge of the tiles toward the poles.
 const TILE_LAT: f64 = 85.051_128_8;
-/// How dense the whole ball's sea is, in eighths.
-const WHOLE_SEA_DENS: u8 = 4;
+/// How dense the sea is drawn, near and on the ball, in eighths.
+pub(super) const SEA_DENS: u8 = 4;
 /// Dots per earth radius from which the whole ball draws rivers.
 const RIVER_DOTS: f64 = 160.0;
 
@@ -172,8 +172,7 @@ pub(super) struct Globe {
     /// Depth in metres nearer than which the ground is drawn as on the
     /// way up, not as the ball.
     pub(super) seam: f32,
-    /// How dense the sea is drawn, in eighths, and whether rivers are.
-    sea_dens: u8,
+    /// Whether rivers are drawn.
     rivers: bool,
     /// Points whose sea, filled by its rings alone, would fill the rest
     /// of the ball: the one opposite the point the earth is laid from,
@@ -263,7 +262,6 @@ impl Globe {
             turn,
             rot,
             seam: cam.dist * cam.near_end,
-            sea_dens: 1,
             rivers: true,
             opposite: LonLat {
                 lon: (lon.to_degrees() + 360.0).rem_euclid(360.0) - 180.0,
@@ -290,11 +288,9 @@ impl Globe {
         }
     }
 
-    /// Draw the whole ball, past the band: a denser sea, so that it
-    /// outweighs the shores of lakes and islands, and rivers only once
-    /// the ball is large enough on screen to hold them.
+    /// Draw the whole ball, past the band: rivers only once the ball is
+    /// large enough on screen to hold them.
     pub(super) fn whole(&mut self, cam: &Camera) {
-        self.sea_dens = WHOLE_SEA_DENS;
         self.rivers = self.scale(cam) >= RIVER_DOTS;
     }
 
@@ -806,7 +802,7 @@ impl<O: Out> Painter<O> {
                     g.limb(&mut ring);
                     self.globe_ring(cam, &ring, span, &mut rings);
                 }
-                self.rec.fill(&rings, None, colors.water, g.sea_dens, 0);
+                self.rec.fill(&rings, None, colors.water, SEA_DENS, 0);
             }
         }
         for i in self.mine(g.tiles.len()) {
@@ -828,7 +824,7 @@ impl<O: Out> Painter<O> {
                     g.limb(&mut ring);
                     self.globe_ring(cam, &ring, span, &mut rings);
                 }
-                self.rec.fill(&rings, None, colors.water, g.sea_dens, 0);
+                self.rec.fill(&rings, None, colors.water, SEA_DENS, 0);
             }
         }
         self.rec.set_slot(record::SHORES);
