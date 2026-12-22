@@ -82,17 +82,27 @@ A held key pushes once for each repeat the terminal sends. It neither
 banks nor pitches. Under 100 km it flies as above again, as fast and as
 steep as it left orbit.
 
-In orbit, the line bottom left says how far the target is and how fast
-it closes. The target is the satellite picked in the
-[satellite](plugins.md) panel, the ISS until another is picked. The
-line shows once the panel has loaded its orbit.
+In orbit, the line bottom left says how far the target is, where it is
+and how fast it closes: `ISS 120 m, 113 m ahead, 40 m above, 10 m right,
+closing 2.1 m/s`. Ahead, right and above are along, across and over the
+shuttle's path, as `k`, `l` and `K` push it. The target is the
+satellite picked in the [satellite](plugins.md) panel, the ISS until
+another is picked. The line shows once the panel has loaded its orbit.
+
+While the target is ahead and over the top of the view, the chase
+camera comes down behind the shuttle and looks up. It keeps the target
+a fifth of the way down the view, up to 1000 km away. Where that
+would take looking more than 5° up at the shuttle, it looks as before
+and only the line tells where the target is. A look down or round with
+the look keys lets go of it.
 
 - **Up**: hold `k` to its top speed and hold `K` until the nose is up.
   100 km comes in about 20 seconds, 1000 km in under three minutes
   where the terminal repeats a held key 25 times a second. Let go and it coasts up
   and falls back, unless it is fast and level enough to stay up.
 - **To the ISS**: from behind it, press `k` twice and it closes at
-  40 m/s. Going faster it climbs, so tap `J` now and then; near it,
+  40 m/s. Going faster it climbs: tap `J` while the line says the ISS
+  is below. Near it,
   press `j` twice to stop. When the line says it is closing or opening
   at under 1 m/s, it holds.
 - **Back**: hold `j` and it sinks. Under 100 km, pull up with `K` and

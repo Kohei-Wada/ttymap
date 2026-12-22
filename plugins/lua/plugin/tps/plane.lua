@@ -261,22 +261,27 @@ local function sat_at(tle, t)
     return q and { to_xyz(q.lon, q.lat, q.alt) }
 end
 
+-- Where the satellite of `tle` is at unix seconds `t`, and `t`; when
+-- nil, now to a fraction of a second: where it is between two whole seconds.
+local function sat_when(tle, t)
+    local at = sat_at(tle, t)
+    if not at or t then return at, t end
+    local s = os.time()
+    local a, b = sat_at(tle, s), sat_at(tle, s + 1)
+    if not (a and b) then return nil end
+    local ab = sub(b, a)
+    local ab2 = dot(ab, ab)
+    -- One that stands over the ground (geostationary) is where it is at any fraction.
+    return at, s + (ab2 > 0 and dot(sub(at, a), ab) / ab2 or 0)
+end
+
 -- Metres from `p`, in orbit, to the satellite of `tle` at unix seconds
 -- `t` (now when nil), and the metres a second they close.
 function M.closing(p, tle, t)
     local o = p.orbit
-    local at = o and sat_at(tle, t)
+    local at
+    if o then at, t = sat_when(tle, t) end
     if not at then return nil end
-    if not t then
-        -- Now to a fraction of a second: where it is between two whole seconds.
-        local s = os.time()
-        local a, b = sat_at(tle, s), sat_at(tle, s + 1)
-        if not (a and b) then return nil end
-        local ab = sub(b, a)
-        local ab2 = dot(ab, ab)
-        -- One that stands over the ground (geostationary) is where it is at any fraction.
-        t = s + (ab2 > 0 and dot(sub(at, a), ab) / ab2 or 0)
-    end
     local a, b = sat_at(tle, t - 0.5), sat_at(tle, t + 0.5)
     if not (a and b) then return nil end
     local d = sub(o, at)
@@ -285,10 +290,40 @@ function M.closing(p, tle, t)
     return r, -dot(d, v) / math.max(r, 1e-9)
 end
 
+-- Metres the satellite of `tle` is ahead of `p`, in orbit, right of it
+-- and over it, at unix seconds `t` (now when nil): along, across and
+-- over its path in space, as its presses push it.
+function M.offset(p, tle, t)
+    local o = p.orbit
+    local at = o and sat_when(tle, t)
+    if not at then return nil end
+    local lon, lat = to_lla(o[1], o[2], o[3])
+    local e, n, u = enu(lon, lat)
+    local w = { o[4] - OMEGA * o[2], o[5] + OMEGA * o[1], o[6] }
+    local ve, vn = dot(w, e), dot(w, n)
+    local flat = math.max(1e-9, math.sqrt(ve * ve + vn * vn))
+    local right = { (vn * e[1] - ve * n[1]) / flat, (vn * e[2] - ve * n[2]) / flat, (vn * e[3] - ve * n[3]) / flat }
+    -- Ahead square to the other two, so the three add up to the distance.
+    local ahead = { u[2] * right[3] - u[3] * right[2], u[3] * right[1] - u[1] * right[3], u[1] * right[2] - u[2] * right[1] }
+    local d = sub(at, o)
+    return dot(d, ahead), dot(d, right), dot(d, u)
+end
+
 -- The satellite picked in the satellite plugin's panel, if it runs.
 local function target()
     local sat = package.loaded["plugin.satellite"]
     return type(sat) == "table" and type(sat.target) == "function" and sat.target() or nil
+end
+
+-- Metres east, north and up from `lon, lat, alt` to the satellite
+-- picked, while `p` is in orbit; nil otherwise.
+function M.sight(p, lon, lat, alt)
+    local sat = p.orbit and target()
+    local at = sat and sat_when(sat.tle)
+    if not at then return nil end
+    local e, n, u = enu(lon, lat)
+    local d = sub(at, { to_xyz(lon, lat, alt) })
+    return dot(d, e), dot(d, n), dot(d, u)
 end
 
 local function metres(m)
@@ -302,14 +337,20 @@ local function rate(v)
     return string.format(v < 10 and "%.1f m/s" or "%.0f m/s", v)
 end
 
--- In orbit, how far the picked satellite is and how fast it comes, at
--- unix seconds `t` (now when nil).
+-- In orbit, how far the picked satellite is, where (ahead or behind,
+-- above or below, right or left) and how fast it comes, at unix seconds
+-- `t` (now when nil).
 function M.target_line(p, t)
     local sat = p.orbit and target()
     local r, c
     if sat then r, c = M.closing(p, sat.tle, t) end
     if not r then return nil end
-    return string.format("%s %s, %s %s", sat.name, metres(r), c >= 0 and "closing" or "opening", rate(c))
+    local ahead, right, up = M.offset(p, sat.tle, t)
+    return string.format("%s %s, %s %s, %s %s, %s %s, %s %s", sat.name, metres(r),
+        metres(math.abs(ahead)), ahead >= 0 and "ahead" or "behind",
+        metres(math.abs(up)), up >= 0 and "above" or "below",
+        metres(math.abs(right)), right >= 0 and "right" or "left",
+        c >= 0 and "closing" or "opening", rate(c))
 end
 
 -- Fly `dt` seconds over `ground` (metres above the sea under the plane,
