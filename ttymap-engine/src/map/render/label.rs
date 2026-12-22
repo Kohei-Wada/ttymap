@@ -44,6 +44,11 @@ impl LabelBuffer {
         }
     }
 
+    /// Keep `text` at `x`, `y` clear of the labels placed after it.
+    pub fn reserve(&mut self, text: &str, x: f64, y: f64) {
+        self.tree.insert(Self::calculate_area(text, x, y, 0.0));
+    }
+
     fn has_space(&self, text: &str, x: f64, y: f64, margin: Option<f64>) -> bool {
         let area = Self::calculate_area(text, x, y, margin.unwrap_or(self.default_margin));
         let envelope = area.envelope();
