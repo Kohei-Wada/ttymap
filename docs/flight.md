@@ -30,6 +30,9 @@ actions; `K` / `J` are the flight's own:
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the chase distances |
 | `f` | | Stop |
 
+Above 100 km the shuttle is [in orbit](aircraft.md#in-orbit), and
+`h` / `l` and `K` / `J` push it instead of turning and pitching.
+
 A look key moves the camera 5° a tap; two seconds after the last it
 swings back behind the plane, unless *Flight: look back* in `:` turned
 that off. The wheel steps the camera like the zoom

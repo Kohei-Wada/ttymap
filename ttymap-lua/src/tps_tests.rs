@@ -663,6 +663,22 @@ fn the_map_keys_fly_the_plane_only_while_it_flies() {
 }
 
 #[test]
+fn the_shuttle_help_names_what_its_turn_and_climb_keys_do_in_orbit() {
+    run_plugin(
+        r#"
+        choose("Fighter")
+        assert(bound.h.label == "Flight: turn left" and bound.K.label == "Flight: nose up")
+        choose("Shuttle")
+        assert(bound.h.label == "Flight: turn left; in orbit push 1 m/s left", bound.h.label)
+        assert(bound.l.label == "Flight: turn right; in orbit push 1 m/s right")
+        assert(bound.K.label == "Flight: nose up; in orbit push 1 m/s up")
+        assert(bound.J.label == "Flight: nose down; in orbit push 1 m/s down")
+        assert(bound.k.label == "Flight: speed up" and bound.K.on_release)
+        "#,
+    );
+}
+
+#[test]
 fn the_flight_takes_the_keys_the_map_was_given() {
     run_plugin(
         r#"
