@@ -183,9 +183,9 @@ pushes two instances, and toggling is the plugin's job. Why:
 | child | earcut | polygon triangulation; replaced when it hangs (below) |
 
 The main thread never blocks on I/O. The render thread waits in a
-`crossbeam::select!` on its task channel and on a wake channel the
-decoder pings for each tile; there is no polling timeout. It reads no
-clock for what it draws: each `Draw` carries the time it is drawn for.
+`crossbeam::select!` on its task channel, a wake channel the decoder
+pings for each tile, and a timer while tiles wait for a `Draw`.
+It reads no clock for what it draws: each `Draw` carries the time it is drawn for.
 
 ### Known: earcut polygon hang leaks a thread
 
