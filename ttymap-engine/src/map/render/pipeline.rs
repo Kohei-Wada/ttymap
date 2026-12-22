@@ -240,7 +240,7 @@ impl RenderPipeline {
                 overlays,
                 objects: &self.objects,
                 time,
-                aim: Some(&|aim| cache.borrow_mut().set_aim(aim)),
+                placed: Some(&|| cache.borrow_mut().camera_placed()),
             };
             let mut frame = self.view3d.draw(
                 &ask,
@@ -858,81 +858,65 @@ mod tests {
         }
     }
 
-    /// A lane that keeps how its last `update_view` ranked `probes`.
-    struct RankLane {
-        probes: Vec<TileKey>,
-        ranks: Arc<std::sync::Mutex<Vec<TilePriority>>>,
-    }
-    impl TileFetchLane for RankLane {
-        fn enqueue(&self, _: &TileKey, _: TilePriority) {}
+    /// A lane that holds what it is asked for, ranked.
+    struct QueueLane(Arc<std::sync::Mutex<Vec<(TileKey, TilePriority)>>>);
+    impl TileFetchLane for QueueLane {
+        fn enqueue(&self, key: &TileKey, p: TilePriority) {
+            self.0.lock().unwrap().push((key.clone(), p));
+        }
         fn update_view(&self, f: &dyn PriorityFn<TileKey, TilePriority>) {
-            *self.ranks.lock().unwrap() = self.probes.iter().map(|k| f.priority(k)).collect();
+            for (k, p) in self.0.lock().unwrap().iter_mut() {
+                *p = f.priority(k);
+            }
         }
         fn attribution(&self) -> &str {
-            "rank"
+            "queue"
         }
         fn is_idle(&self) -> bool {
             true
         }
     }
 
-    /// How a frame of `view` centered on the middle of a tile ranks
-    /// the tiles `offsets` away from it.
-    fn ranks(view: Option<View3d>, offsets: &[(i32, i32)]) -> Vec<TilePriority> {
-        let z = super::super::view3d::tile_zoom(15.5, 200);
-        let (x, y) = (14549 >> (14 - z), 6451 >> (14 - z));
-        let center = crate::geo::tile2ll(f64::from(x) + 0.5, f64::from(y) + 0.5, z);
-        let probes = offsets
-            .iter()
-            .map(|&(dx, dy)| TileKey::new(z, x + dx, y + dy))
-            .collect();
-        let ranks = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let lane = RankLane {
-            probes,
-            ranks: ranks.clone(),
-        };
-        let (_tx, rx) = mpsc::channel();
-        let cache = TileCache::new(Box::new(lane), rx, 64, usize::MAX, None);
-        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
-        let vp = Viewport {
-            center,
-            ..shinjuku(view)
-        };
-        pipeline.render(&vp, &Default::default(), 0.0);
-        ranks.lock().unwrap().clone()
+    struct NoDem;
+    impl crate::map::tile::fetch::TileFetcher for NoDem {
+        fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, crate::map::tile::fetch::FetchError> {
+            Err(crate::map::tile::fetch::FetchError::Missing)
+        }
+        fn attribution(&self) -> &str {
+            ""
+        }
     }
 
     #[test]
-    fn a_3d_frame_fetches_what_the_middle_of_the_screen_shows_first() {
-        // Looking north, near level: ahead, under the middle of the
-        // screen, against as far east, off its edge, and as far south,
-        // under the camera.
-        let level = View3d {
-            pitch: 15.0,
-            ..View3d::default()
+    fn a_3d_frame_fetches_the_tiles_that_place_its_camera_first() {
+        let queue = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (_tx, rx) = mpsc::channel();
+        let (wake, _wake) = crossbeam_channel::unbounded();
+        let dem = crate::map::terrain::source::DemCache::with_fetcher(NoDem, wake);
+        let cache = TileCache::new(Box::new(QueueLane(queue.clone())), rx, 64, usize::MAX, None)
+            .with_dem(Some(dem));
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        // Low over a tile, looking north: the camera climbs over the
+        // ground three tiles behind, as far as one ahead on screen.
+        let vp = Viewport {
+            center: crate::geo::tile2ll(14549.5, 6451.5, 14),
+            zoom: 14.1,
+            ..shinjuku(Some(View3d {
+                pitch: 5.0,
+                ..View3d::default()
+            }))
         };
-        let r = ranks(Some(level), &[(0, -3), (3, 0), (0, 3)]);
-        assert!(r[0] < r[1], "ahead {:?}, east {:?}", r[0], r[1]);
-        assert!(r[0] < r[2], "ahead {:?}, south {:?}", r[0], r[2]);
-
-        // Low and looking up: the ground under the middle of the screen
-        // against as far behind the eye's feet.
-        let up = View3d {
-            pitch: -20.0,
-            alt: Some(crate::map::Alt {
-                m: 2.0,
-                sea: false,
-                eye: true,
-            }),
-            ..View3d::default()
+        pipeline.render(&vp, &Default::default(), 0.0);
+        let queue = queue.lock().unwrap();
+        let rank = |y| {
+            let key = TileKey::new(14, 14549, y);
+            let (_, p) = queue.iter().rfind(|(k, _)| *k == key).expect("asked for");
+            p.clone()
         };
-        let r = ranks(Some(up), &[(0, -1), (0, 1)]);
-        assert!(r[0] < r[1], "ahead {:?}, behind {:?}", r[0], r[1]);
-
-        // The flat map keeps ranking by zoom and distance alone.
-        let r = ranks(None, &[(0, -3), (0, 3)]);
-        assert_eq!(r[0], r[1]);
+        let (behind, ahead) = (rank(6454), rank(6448));
+        assert_eq!(behind.distance_sq, ahead.distance_sq);
+        assert!(behind < ahead, "behind {behind:?}, ahead {ahead:?}");
     }
 
     fn shinjuku(view3d: Option<View3d>) -> Viewport {

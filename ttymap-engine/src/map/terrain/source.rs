@@ -102,7 +102,7 @@ impl DemCache {
         Self::with_fetcher(DemFetcher { http, dir, budget }, wake)
     }
 
-    fn with_fetcher(fetcher: impl TileFetcher + 'static, wake: cb::Sender<()>) -> Self {
+    pub(crate) fn with_fetcher(fetcher: impl TileFetcher + 'static, wake: cb::Sender<()>) -> Self {
         let (bytes_tx, bytes_rx) = mpsc::channel::<(TileKey, Vec<u8>)>();
         let lane = FetchLane::new(fetcher, WORKERS, bytes_tx);
         let undelivered = lane.undelivered();
@@ -132,7 +132,7 @@ impl DemCache {
         self.lane.enqueue(
             key,
             TilePriority {
-                aim: 0,
+                after_camera: false,
                 zoom_diff: 0,
                 distance_sq,
             },

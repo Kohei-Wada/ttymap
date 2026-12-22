@@ -401,7 +401,7 @@ mod tests {
 
     fn p() -> TilePriority {
         TilePriority {
-            aim: 0,
+            after_camera: false,
             zoom_diff: 0,
             distance_sq: 0.0,
         }

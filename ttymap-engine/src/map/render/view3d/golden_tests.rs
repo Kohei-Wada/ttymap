@@ -146,7 +146,7 @@ impl Shot<'_> {
                 overlays,
                 objects,
                 time: 0.0,
-                aim: None,
+                placed: None,
             },
             |key, f| {
                 if *key == fixture.key {
@@ -560,7 +560,7 @@ fn small_canvases_draw_without_panicking() {
                             overlays: &Default::default(),
                             objects: &Default::default(),
                             time: 0.0,
-                            aim: None,
+                            placed: None,
                         },
                         |key, f| {
                             if *key == SHINJUKU.key {
@@ -803,7 +803,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
             overlays: &Overlays::default(),
             objects: &Default::default(),
             time: 0.0,
-            aim: None,
+            placed: None,
         },
         |key, f| f(&road(key)),
         None,
@@ -957,7 +957,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
                     overlays: &Default::default(),
                     objects: &Default::default(),
                     time: 0.0,
-                    aim: None,
+                    placed: None,
                 },
                 |_, _| {},
                 None,
@@ -1360,7 +1360,7 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
             overlays: &Overlays::default(),
             objects: &Objects::default(),
             time: 0.0,
-            aim: None,
+            placed: None,
         },
         |key, f| {
             if *key == TOKYO.key {
@@ -1501,7 +1501,7 @@ fn countryside_from(center: LonLat, zoom: f64, view: View3d, overlays: &Overlays
             overlays,
             objects: &Default::default(),
             time: 0.0,
-            aim: None,
+            placed: None,
         },
         |key, f| f(&countryside(key)),
         None,
@@ -1648,7 +1648,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
             overlays: &Overlays::default(),
             objects: &Default::default(),
             time: 0.0,
-            aim: None,
+            placed: None,
         },
         |_, _| {},
         None,
@@ -1952,7 +1952,7 @@ fn eye_views_draw_without_panicking() {
                             overlays: &Default::default(),
                             objects: &Default::default(),
                             time: 0.0,
-                            aim: None,
+                            placed: None,
                         },
                         |key, f| {
                             if *key == SHINJUKU.key {
@@ -2356,7 +2356,7 @@ fn the_clocks_sky_is_the_sky_of_the_draws_time() {
                 overlays: &Overlays::default(),
                 objects: &Objects::default(),
                 time,
-                aim: None,
+                placed: None,
             },
             |key, f| {
                 if *key == TOKYO.key {
