@@ -411,8 +411,8 @@ fn in_orbit_it_tells_how_far_the_picked_satellite_is_and_how_fast_it_closes() {
         assert(flight.target_line(p, T + 12) == nil, "nothing picked")
         package.loaded["plugin.satellite"] = { target = function() return { name = "ISS", tle = ISS } end }
         local line = flight.target_line(p, T + 12)
-        assert(line == string.format("ISS %d m, opening %.0f m/s", math.floor(apart_at[12] + 0.5),
-            select(2, flight.closing(p, ISS, T + 12)) * -1), line)
+        assert(line:find(string.format("^ISS %d m, .*, opening %.0f m/s$", math.floor(apart_at[12] + 0.5),
+            select(2, flight.closing(p, ISS, T + 12)) * -1)), line)
         -- One that stands still over the ground, now: a number, not NaN.
         local propagate = ttymap.sgp4.propagate
         ttymap.sgp4.propagate = function() return { lon = 0, lat = 0, alt = 35786000, speed = 0 } end
@@ -421,6 +421,41 @@ fn in_orbit_it_tells_how_far_the_picked_satellite_is_and_how_fast_it_closes() {
         assert(far == far and rate == rate and far > 3e7, far .. " " .. rate)
         -- Under 100 km it says nothing.
         assert(flight.target_line(flight.new(SHUTTLE, 0, 0, 50000, 0), T) == nil)
+        "#,
+    );
+}
+
+#[test]
+fn in_orbit_it_tells_whether_the_target_is_ahead_above_or_right_as_its_presses_push() {
+    run_iss(
+        r#"
+        -- Where the ISS is from a shuttle pushed once from beside it, 10 s on.
+        local function after(what, sign)
+            local p = beside_iss(T)
+            flight.step(p, 0)
+            for _ = 1, 3 do flight.press(p, what, sign) end
+            for _ = 1, 600 do flight.step(p, 1 / 60) end
+            local a, r, u = flight.offset(p, ISS, T + 10)
+            near(math.sqrt(a * a + r * r + u * u), (flight.closing(p, ISS, T + 10)), 0.01)
+            return a, r, u, p
+        end
+        local a, r, u = after("climb", 1)
+        assert(u < -25 and math.abs(a) < 10 and math.abs(r) < 1, a .. " " .. r .. " " .. u)
+        a, r, u = after("turn", 1)
+        assert(r < -25 and math.abs(a) < 10 and math.abs(u) < 10, a .. " " .. r .. " " .. u)
+        a, r, u = after("turn", -1)
+        assert(r > 25, r)
+        local p
+        a, r, u, p = after("throttle", -1)
+        assert(a > 500 and math.abs(r) < 1 and math.abs(u) < 50, a .. " " .. r .. " " .. u)
+        package.loaded["plugin.satellite"] = { target = function() return { name = "ISS", tle = ISS } end }
+        local function m(x) return math.floor(math.abs(x) + 0.5) end
+        local line = flight.target_line(p, T + 10)
+        local want = string.format("ISS %d m, %d m ahead, %d m %s, %d m %s, opening ", m((flight.closing(p, ISS, T + 10))),
+            m(a), m(u), u >= 0 and "above" or "below", m(r), r >= 0 and "right" or "left")
+        assert(line:sub(1, #want) == want, line .. " | " .. want)
+        package.loaded["plugin.satellite"] = nil
+        assert(flight.offset(flight.new(SHUTTLE, 0, 0, 50000, 0), ISS, T) == nil, "not in orbit")
         "#,
     );
 }
@@ -1519,6 +1554,94 @@ fn another_plugin_is_told_when_a_flight_starts_switches_and_ends() {
         near(tps.current().span, 2 * (0.45 + 0.22) * 1.5, 1e-9)
         follow_opts.on_cancel()
         assert(table.concat(told, " ") == "airliner fighter end drone end", table.concat(told, " "))
+        "#,
+    );
+}
+
+/// The plugin with the ISS of `ISS`, the clock's seconds after `T` its
+/// now, and `behind_iss(back)`: the shuttle flown `back` m behind it on
+/// its orbit, the chase camera seeing as through a 45 degree lens.
+fn run_plugin_iss(body: &str) {
+    let vm = crate::test_support::Vm::new();
+    super::vm::prepend_package_path(&vm.lua, &crate::test_support::fetched_plugins());
+    vm.exec(PRELUDE);
+    vm.exec(ISS);
+    vm.exec(PLUGIN);
+    vm.exec(
+        r#"
+        tps.setup({})
+        os.time = function() return T + math.floor(clock) end
+        local propagate = ttymap.sgp4.propagate
+        ttymap.sgp4.propagate = function(tle, t) return propagate(tle, t or T + clock) end
+        view.eye = function() return { fov = 45 } end
+        view.area_height = function() return 50 end
+        function behind_iss(back)
+            local p = beside_iss(T - back / 7660)
+            tps.fly("shuttle", { lon = p.lon - math.deg(7.2921158553e-5 * back / 7660), lat = p.lat, alt = p.alt,
+                heading = p.heading, speed = p.speed, pitch = p.pitch })
+        end
+        function pick(on)
+            package.loaded["plugin.satellite"] = on and { target = function() return { name = "ISS", tle = ISS } end } or nil
+        end
+        -- Degrees under the middle of the view the ISS is, and how far that may be either way.
+        function iss_in_view()
+            local at, cam_at = iss(T + clock), xyz(cam.lon, cam.lat, cam.alt)
+            local l, f = math.rad(cam.lon), math.rad(cam.lat)
+            local d = { at[1] - cam_at[1], at[2] - cam_at[2], at[3] - cam_at[3] }
+            local e = -math.sin(l) * d[1] + math.cos(l) * d[2]
+            local n = -math.sin(f) * math.cos(l) * d[1] - math.sin(f) * math.sin(l) * d[2] + math.cos(f) * d[3]
+            local u = math.cos(f) * math.cos(l) * d[1] + math.cos(f) * math.sin(l) * d[2] + math.sin(f) * d[3]
+            local below = -math.deg(math.atan(u, math.sqrt(e * e + n * n)))
+            local half = math.deg(math.atan(2 * 50, 200 / math.tan(math.rad(22.5))))
+            return below - (90 - cam.pitch), half
+        end
+        "#,
+    );
+    vm.exec(body);
+}
+
+#[test]
+fn in_orbit_the_chase_camera_looks_up_to_keep_the_target_ahead_in_view() {
+    run_plugin_iss(
+        r#"
+        behind_iss(2000)
+        for _ = 1, 30 do tick() end
+        local off, half = iss_in_view()
+        assert(off < -half, "nothing picked: over the top, " .. off)
+        local pitch = cam.pitch
+        pick(true)
+        local last = cam.pitch
+        for _ = 1, 30 do
+            tick()
+            assert(math.abs(cam.pitch - last) < 3, "no jump: " .. last .. " -> " .. cam.pitch)
+            last = cam.pitch
+        end
+        off = iss_in_view()
+        -- A tenth of the way down the view.
+        near(off, -math.deg(math.atan(0.4 * 4 * 50, 200 / math.tan(math.rad(22.5)))), 0.5)
+        assert(cam.pitch > pitch + 5, cam.pitch .. " " .. pitch)
+        -- A look down is the pilot's: it lets go of the target.
+        press(")")
+        for _ = 1, 10 do tick() end
+        assert(iss_in_view() < -half, "looked down")
+        -- Nothing picked, it looks as before.
+        pick(false)
+        for _ = 1, 60 do tick() end
+        near(cam.pitch, pitch, 0.5)
+        "#,
+    );
+}
+
+#[test]
+fn in_orbit_the_chase_camera_does_not_look_up_for_a_target_behind() {
+    run_plugin_iss(
+        r#"
+        behind_iss(-2000)
+        for _ = 1, 30 do tick() end
+        local pitch = cam.pitch
+        pick(true)
+        for _ = 1, 30 do tick() end
+        near(cam.pitch, pitch, 0.1)
         "#,
     );
 }

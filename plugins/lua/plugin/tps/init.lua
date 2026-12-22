@@ -338,8 +338,34 @@ local function aim(s, frame, p, dt)
     local d = (p.heading - s.cam_heading + 180) % 360 - 180
     s.cam_heading = (s.cam_heading + d * k) % 360
     local down = base_look_down(p.alt - (frame:elevation(p.lon, p.lat) or 0)) - s.tilt
-    if s.cockpit then down = down - p.pitch end
+    if s.cockpit then
+        down = down - p.pitch
+    else
+        -- No lower than LOOK_UP degrees under the aircraft.
+        s.lift_most = math.max(0, down + LOOK_UP)
+        down = down - math.min(s.lift, s.lift_most)
+    end
     return at, dist, (s.cam_heading + s.turn) % 360, math.min(80, down)
+end
+
+-- In orbit the chase camera stands lower and looks higher, as far as it
+-- can, while the picked satellite is ahead, within FOLLOW m and over
+-- AIM_ROW of the way down the view: it keeps it there, unless the look
+-- keys turn the look or tilt it down.
+local FOLLOW, AIM_ROW = 1000000, 0.1
+local function lift(s, frame, lon, lat, alt, heading, down, dt)
+    local want = 0
+    local e, n, u
+    if s.craft.moves == plane and s.turn == 0 and s.tilt >= 0 then e, n, u = plane.sight(s.craft, lon, lat, alt) end
+    local eye = frame:eye()
+    local h = math.rad(heading)
+    if eye and e and e * math.sin(h) + n * math.cos(h) > 0 and math.sqrt(e * e + n * n + u * u) < FOLLOW then
+        local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
+        local top = down - math.deg(math.atan((0.5 - AIM_ROW) * 4 * frame:area_height(), f))
+        local below = -math.deg(math.atan(u, math.sqrt(e * e + n * n)))
+        want = math.max(0, math.min(s.lift_most, s.lift + top - below))
+    end
+    s.lift = s.lift + (want - s.lift) * (1 - math.exp(-math.min(dt, 0.2) / SWING))
 end
 
 -- The camera: it turns round what `aim` gives at its distance, comes in
@@ -382,7 +408,10 @@ local function chase(s, frame, p, dt)
         local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
         down = down - math.deg(math.atan(((a.look and 0.5 or ROW) - 0.5) * 4 * frame:area_height(), f))
     end
-    if not s.cockpit then down = fit(frame, s, p, back, eye_alt - p.alt, heading, down) end
+    if not s.cockpit then
+        down = fit(frame, s, p, back, eye_alt - p.alt, heading, down)
+        lift(s, frame, lon, lat, eye_alt, heading, down, dt)
+    end
     s.follower:set({
         lon = lon, lat = lat, alt = eye_alt, sea = true, eye = true,
         heading = heading, pitch = math.max(0, math.min(150, 90 - down)),
@@ -598,7 +627,7 @@ local function start(e)
     local s = {
         kind = e, wait = 0, chase = chase_start(e.aircraft), cockpit = false,
         lon = cam.lon, lat = cam.lat, heading = cam.heading,
-        clock = 0, turn = 0, tilt = 0, dragged = -math.huge, wheeled = -math.huge, back = false,
+        clock = 0, turn = 0, tilt = 0, lift = 0, lift_most = 0, dragged = -math.huge, wheeled = -math.huge, back = false,
         look = {}, dials = dials.new(), flame = flame.new(),
     }
     s.follower = ttymap.map.follow({
