@@ -393,8 +393,8 @@ fn cross(sub: &[[f64; 2]], axis: usize, v: f64) -> f64 {
 /// How early a road of `class` is named: bigger roads from farther out.
 pub(super) fn min_zoom(class: &str) -> f64 {
     match class {
-        "motorway" | "trunk" | "primary" | "secondary" => 14.0,
-        "tertiary" | "rail" | "transit" => 15.0,
+        "motorway" | "trunk" | "primary" => 14.0,
+        "secondary" | "tertiary" | "rail" | "transit" => 15.0,
         _ => 16.0,
     }
 }
