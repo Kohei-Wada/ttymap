@@ -180,6 +180,7 @@ pushes two instances, and toggling is the plugin's job. Why:
 | child | `ttymap-tile-disk` | parallel disk read and decode of cached tiles |
 | child | terrain relay | DEM bytes → elevation grid |
 | child | `draw-3d-{k}` | pool the 3D view draws each frame on |
+| child | `cut-ways` | cuts a near tile's roads at its terrain grid, off the frame |
 | child | earcut | polygon triangulation; replaced when it hangs (below) |
 
 The main thread never blocks on I/O. The render thread waits in a
