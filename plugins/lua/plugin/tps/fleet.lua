@@ -11,6 +11,8 @@ local hover = require("plugin.tps.hover")
 local M = {}
 
 local list, by_id, count = {}, {}, 0
+-- Asks for walls, answered in the next frame.
+local asks = {}
 local current
 -- The ground under the user's aircraft, read in the last frame.
 local user_ground
@@ -63,15 +65,15 @@ local function user()
     if not f then return nil end
     local g = user_ground
     return {
-        aircraft = f.id, lon = f.lon, lat = f.lat, alt = r1(f.alt), over_ground = g and r1(f.alt - g),
+        id = "user", aircraft = f.id, lon = f.lon, lat = f.lat, alt = r1(f.alt), over_ground = g and r1(f.alt - g),
         heading = r1(f.heading), pitch = r1(f.pitch), bank = r1(f.roll), speed = r1(f.speed),
     }
 end
 
 local function state()
-    local out = {}
-    for i, a in ipairs(list) do out[i] = read(a) end
-    return { user = user(), aircraft = out }
+    local out = { user() }
+    for _, a in ipairs(list) do out[#out + 1] = read(a) end
+    return { aircraft = out }
 end
 
 -- The stick, each frame: raw turn and climb while held, else the
@@ -121,9 +123,20 @@ local function steer(a, dt)
     end
 end
 
+local function answer(frame, ask)
+    local p, out = at(ask.a), {}
+    for _, h in ipairs(ask.headings) do
+        local ok, d, top = pcall(function() return frame:wall(p.lon, p.lat, p.alt, h, ask.distance, { width = 30 }) end)
+        out[#out + 1] = { heading = h, m = ok and d and math.floor(d) or false, top = ok and d and math.floor(top) or nil }
+    end
+    ask.reply(out)
+end
+
 local function tick(frame, dt)
     local f = current and current()
     user_ground = f and frame:elevation(f.lon, f.lat)
+    for _, ask in ipairs(asks) do answer(frame, ask) end
+    asks = {}
     for _, a in ipairs(list) do
         if a.start_over then
             local g = frame:elevation(a.craft.lon, a.craft.lat) or 0
@@ -205,13 +218,27 @@ function M.setup(find, cur)
         end
     end
     ttymap.ctl.handle("aircraft", {
-        doc = "Read the user's aircraft and the others: lon, lat, alt and over_ground (m), heading, pitch, bank "
+        doc = "Read every aircraft, the user's first with id user: lon, lat, alt and over_ground (m), heading, pitch, bank "
             .. "(deg), speed (m/s); for the others also wall (the first building higher than it within 2 km "
             .. "straight ahead: m, top in m above sea; false: none loaded in the way), ahead (the highest ground "
             .. "or roof at 250, 500, 1000, 2000 m ahead), hits (times it went into the ground's floor or a "
             .. "building), inside (in a building now), hold (what its autopilot holds).",
         params = {},
     }, call(function() return state() end))
+    ttymap.ctl.handle("wall", {
+        doc = "The first building higher than the plane with this id along each heading (deg, one or a list) "
+            .. "within distance m (default 2000): m along and top in m above sea, or m false when none is loaded "
+            .. "in the way.",
+        params = { id = "string", headings = "any", distance = "number?" },
+    }, function(p, reply)
+        local ok, a = pcall(one, p.id)
+        if not ok then return reply(nil, a) end
+        local hs = type(p.headings) == "table" and p.headings or { p.headings }
+        for _, h in ipairs(hs) do
+            if type(h) ~= "number" then return reply(nil, "headings: a number or a list of numbers") end
+        end
+        asks[#asks + 1] = { a = a, headings = hs, distance = p.distance or 2000, reply = reply }
+    end)
     ttymap.ctl.handle("aircraft_add", {
         doc = "Add a plane: aircraft fighter, airliner or drone, label, color (a 256-color index), lon, lat, alt (m above "
             .. "sea), heading, speed (m/s); where the map is centred, 300 m over the ground by default. Answers its id.",
