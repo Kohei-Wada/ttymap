@@ -920,6 +920,46 @@ mod tests {
     }
 
     #[test]
+    fn an_eye_put_high_stands_where_it_was_put_and_faces_its_heading() {
+        for (high, heading, pitch) in [
+            (12_500.0, 60.0, 4.0),
+            (430_000.0, 60.0, 4.0),
+            (430_000.0, 135.0, 10.0),
+            (430_000.0, 300.0, -10.0),
+        ] {
+            let mut relief = flat();
+            relief.rise = high;
+            let alt = crate::map::Alt {
+                m: f64::from(high),
+                sea: true,
+                eye: true,
+            };
+            let view = View3d {
+                heading,
+                pitch,
+                alt: Some(alt),
+                ..View3d::default()
+            };
+            let l = Lens::new(CENTER, 12.0, view, Arc::new(relief));
+            let (m, _) = walk(CENTER, l.eye().at);
+            assert!(m < 1.0, "{high} m up, heading {heading}: {m} m off");
+            // A point 200 m ahead on the heading, as high, is in the middle.
+            let (s, c) = heading.to_radians().sin_cos();
+            let ahead = LonLat {
+                lon: CENTER.lon + 200.0 * s / (111_320.0 * CENTER.lat.to_radians().cos()),
+                lat: CENTER.lat + 200.0 * c / 111_320.0,
+            };
+            let at = l.screen(ahead, high, true);
+            let (x, _) =
+                at.unwrap_or_else(|| panic!("{high} m up, heading {heading}: not on screen"));
+            assert!(
+                (x - W as f32 / 2.0).abs() < 2.0,
+                "{high} m up, heading {heading}: x {x}"
+            );
+        }
+    }
+
+    #[test]
     fn a_ridge_hides_the_ground_behind_it() {
         // Looking east at the ridge: the ray meets its near slope, not
         // the lower ground behind it that a flat ground would give.
