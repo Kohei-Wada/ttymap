@@ -145,20 +145,22 @@ impl TileStore {
             .clone()
     }
 
-    /// The footing of `scene` on `grid` for tile `key`, kept while it
-    /// reads them; a stand-in's is built each time.
+    /// The footing of `scene` on `grid` for tile `key` laid out at
+    /// `scale`, kept while it reads them; a stand-in's is built each
+    /// time, its ways left uncut.
     pub(super) fn footing(
         &mut self,
         key: &TileKey,
         scene: &Arc<Scene>,
         grid: &Arc<Grid>,
+        scale: f32,
         standing: bool,
     ) -> Arc<Footing> {
         match self.footings.get(key) {
-            _ if standing => Arc::new(Footing::new(scene.clone(), grid.clone())),
-            Some(f) if f.reads(scene, grid) => f.clone(),
+            _ if standing => Arc::new(Footing::new(scene.clone(), grid.clone(), None)),
+            Some(f) if f.reads(scene, grid, scale) => f.clone(),
             _ => {
-                let f = Arc::new(Footing::new(scene.clone(), grid.clone()));
+                let f = Arc::new(Footing::new(scene.clone(), grid.clone(), Some(scale)));
                 self.footings.insert(key.clone(), f.clone());
                 f
             }

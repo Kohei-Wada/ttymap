@@ -1044,7 +1044,8 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
             let standing = part.is_some();
             if let Some(scene) = scene.or(part.map(|(s, _)| s)) {
                 // A stand-in has no buildings to stand on its grid.
-                let footing = (g.as_ref()).map(|g| self.store.footing(&key, &scene, g, standing));
+                let footing = (g.as_ref())
+                    .map(|g| self.store.footing(&key, &scene, g, place.scale, standing));
                 self.relief.add_blocks(&key, &scene.blocks);
                 self.bands.scenes.push((scene, place));
                 self.bands.grids.push(g);

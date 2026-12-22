@@ -10,6 +10,7 @@ use super::fog::Fog;
 use super::look::{CORNER_GAP, Colors, Look, look};
 use super::record::Edge;
 use super::record::{self, Out};
+use super::roads::Cuts;
 use super::scene::{Bounds, Building, Scene};
 use super::terrain::{self, TileGround};
 use super::walls::{self, Wall};
@@ -45,7 +46,8 @@ pub(super) struct Corner {
 
 /// The ground under a tile's buildings: its elevation at every corner
 /// and under the middle of each, and how far each corner strays from
-/// that middle. A tile's grid does not change, so it is read once.
+/// that middle; and where its ways are cut to it, for a tile laid out
+/// at `scale`. A tile's grid does not change, so it is read once.
 pub(super) struct Footing {
     scene: Arc<Scene>,
     grid: Arc<Grid>,
@@ -53,10 +55,14 @@ pub(super) struct Footing {
     start: Vec<usize>,
     middle: Vec<f32>,
     stray: Vec<f32>,
+    pub(super) ways: Option<Cuts>,
 }
 
 impl Footing {
-    pub(super) fn new(scene: Arc<Scene>, grid: Arc<Grid>) -> Self {
+    /// The footing of `scene` on `grid`, with its ways' cuts at `scale`
+    /// if any.
+    pub(super) fn new(scene: Arc<Scene>, grid: Arc<Grid>, scale: Option<f32>) -> Self {
+        let ways = scale.map(|s| Cuts::new(&scene, &grid, s));
         let mut f = Footing {
             corners: Vec::new(),
             start: Vec::with_capacity(scene.buildings.len()),
@@ -64,6 +70,7 @@ impl Footing {
             stray: Vec::with_capacity(scene.buildings.len()),
             scene,
             grid,
+            ways,
         };
         for b in &f.scene.buildings {
             let middle = f.grid.at([b.bounds.x, b.bounds.y]);
@@ -80,9 +87,11 @@ impl Footing {
         f
     }
 
-    /// Whether this was read for `scene` from `grid`.
-    pub(super) fn reads(&self, scene: &Arc<Scene>, grid: &Arc<Grid>) -> bool {
-        Arc::ptr_eq(&self.scene, scene) && Arc::ptr_eq(&self.grid, grid)
+    /// Whether this was read for `scene` from `grid` at `scale`.
+    pub(super) fn reads(&self, scene: &Arc<Scene>, grid: &Arc<Grid>, scale: f32) -> bool {
+        Arc::ptr_eq(&self.scene, scene)
+            && Arc::ptr_eq(&self.grid, grid)
+            && self.ways.as_ref().is_some_and(|c| c.scale == scale)
     }
 }
 

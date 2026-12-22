@@ -178,6 +178,14 @@ impl TileGround<'_> {
         }
     }
 
+    /// [`TileGround::point`] at a near tile's stop.
+    fn at_stop(&self, cam: &Camera, place: Placement, s: &Stop) -> [f32; 3] {
+        debug_assert!(self.grid.is_some() && self.far.is_none());
+        let [x, y] = place.ground(cam, s.uv);
+        let drop = self.curve.map_or(0.0, |c| c.bend.drop(x, y));
+        [x, y, s.h - self.pivot - drop]
+    }
+
     /// As [`TileGround::z`] at the grid's corner `k`, which lies at
     /// `turned` on the camera's ground.
     fn corner(&self, k: usize, [x, y]: [f32; 2]) -> f32 {
@@ -702,6 +710,47 @@ pub(super) fn pieces<'a>(
         let to = at(t);
         (std::mem::replace(&mut from, to), to)
     })
+}
+
+/// A point where [`pieces`] cuts a segment of a near tile, in tile
+/// units, and the height of the tile's grid there: what of a piece does
+/// not hang on the camera.
+#[derive(Clone, Copy)]
+pub(super) struct Stop {
+    uv: [f32; 2],
+    h: f32,
+}
+
+/// Push onto `out` the stops [`pieces`] cuts the segment from `a` to
+/// `b` (tile units) at on a near tile's `grid`, its start first;
+/// `scratch` holds where along it.
+pub(super) fn stops(
+    grid: &Grid,
+    a: [f32; 2],
+    b: [f32; 2],
+    scratch: &mut Vec<f32>,
+    out: &mut Vec<Stop>,
+) {
+    let at = |t: f32| {
+        let uv = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        Stop { uv, h: grid.at(uv) }
+    };
+    grid_stops(a, b, [N, N], scratch);
+    out.push(at(0.0));
+    out.extend(scratch.iter().map(|&t| at(t)));
+}
+
+/// [`pieces`] of a near tile's segment from its `stops`, read from the
+/// grid of its `ground`.
+pub(super) fn laid<'a>(
+    cam: &'a Camera,
+    place: Placement,
+    ground: TileGround<'a>,
+    stops: &'a [Stop],
+) -> impl Iterator<Item = Piece> + 'a {
+    let mut points = stops.iter().map(move |s| ground.at_stop(cam, place, s));
+    let mut from = points.next().unwrap_or_default();
+    points.map(move |to| (std::mem::replace(&mut from, to), to))
 }
 
 /// Where along the segment from `a` to `b`, from 0 to 1, the ground
