@@ -56,7 +56,7 @@ How each one handles, its speeds and its camera steps:
   are not loaded yet, it flies through.
 - Closer than the start distance, a banked plane may leave the view. The
   cockpit does not roll with the plane.
-- High up, the chase camera looks down at least 10° past the horizon, so
+- High up, the camera, in the cockpit too, looks down at least 10° past the horizon, so
   the earth stays in view. That starts about 25 km up; at 1000 km it
   looks 40° down, and at most 80°.
 

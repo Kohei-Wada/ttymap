@@ -1,6 +1,6 @@
 //! The `tps` plugin's flight model, stepped in plain Lua.
 
-const PRELUDE: &str = r##"
+pub(super) const PRELUDE: &str = r##"
 flight = require "plugin.tps.plane"
 AIRLINER = require("plugin.tps.aircraft.airliner").handling
 FIGHTER = require("plugin.tps.aircraft.fighter").handling
@@ -463,7 +463,7 @@ fn a_switch_keeps_where_it_flies_and_eases_into_the_new_limits() {
 
 /// The plugin against stub map and keymap: the keys it binds while a
 /// flight runs, and where the follower puts the camera.
-const PLUGIN: &str = r##"
+pub(super) const PLUGIN: &str = r##"
 -- The parts of the chrome the flight held in this tick.
 held = {}
 package.loaded["ttymap.chrome"] = {
@@ -650,10 +650,16 @@ fn zooming_steps_the_chase_camera_and_in_past_the_nearest_enters_the_cockpit() {
         assert(distance() == 60 and math.abs(cam.pitch - 75) < 1e-9)
         view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
+        -- An eye at the nose, the line 15 degrees down three quarters down the view.
+        local up = math.deg(math.atan(0.25 * 4 * 50, 200 / math.tan(math.rad(22.5))))
         press("+"); tick()
-        assert(cam.pitch == 78, "cockpit looks 12 degrees down")
+        assert(last_follow.eye and model.removed, "an eye, no airliner drawn")
+        local at = tps.current()
+        near(last_follow.alt, at.alt + 2, 1e-9)
+        near(select(1, offset(last_follow, at.lon, at.lat)), 19, 1e-6)
+        near(cam.pitch, 75 + up, 1e-9)
         press("+"); tick()
-        assert(cam.pitch == 78)
+        near(cam.pitch, 75 + up, 1e-9)
         press("z"); tick()
         assert(distance() == 60 and math.abs(select(2, sight()) - 15) < 1e-9)
         "#,
