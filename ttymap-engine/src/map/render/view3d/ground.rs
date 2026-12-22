@@ -4,11 +4,14 @@
 use super::camera::{Camera, Placement, clip_polygon, hypot};
 use super::globe::{SEA_DENS, clip_depth};
 use super::look::Colors;
-use super::record::STIPPLE;
 use super::record::{self, Out};
 use super::scene::{Ground, Scene};
 use super::terrain::{self, CURVE_STEP_M, TileGround};
 use super::{Bands, Painter};
+
+/// Density, in eighths, of parks and woods: half the sea's, so they read
+/// as land without their color.
+pub(super) const COVER_DENS: u8 = 2;
 
 impl<O: Out> Painter<O> {
     /// This painter's share of the near tiles' water, and their parks and
@@ -129,13 +132,13 @@ impl<O: Out> Painter<O> {
                     n += 1;
                 }
             }
-            let (color, dens, id) = match g.what {
-                Ground::Green => (colors.green, 0, STIPPLE),
-                Ground::Wood => (colors.wood, 0, STIPPLE),
-                Ground::Water => (colors.water, SEA_DENS, 0),
+            let (color, dens) = match g.what {
+                Ground::Green => (colors.green, COVER_DENS),
+                Ground::Wood => (colors.wood, COVER_DENS),
+                Ground::Water => (colors.water, SEA_DENS),
             };
             if lift.is_none() {
-                self.rec.fill(&self.rings[..n], None, color, dens, id);
+                self.rec.fill(&self.rings[..n], None, color, dens, 0);
                 continue;
             }
             if let Some(plane) = cam.level(z0) {

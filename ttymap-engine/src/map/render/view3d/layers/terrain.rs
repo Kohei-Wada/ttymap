@@ -3,9 +3,10 @@
 
 use super::super::cover::{self, Patch};
 use super::super::fog::Far;
+use super::super::ground::COVER_DENS;
 use super::super::terrain::{self, Corner};
 use super::far::LAND_DOTS;
-use super::{Layers, ceil, floor, order, stippled};
+use super::{Layers, ceil, floor, order};
 use crate::theme::Color;
 
 /// How far, in inverse depth, terrain may stand in front of water on it
@@ -143,25 +144,29 @@ impl Layers {
             if d > 0 {
                 self.face[i] = colors.at(self.elev[i]);
                 self.dens[i] = d;
-            } else if self.steep[i] && order < keep * LAND_DOTS {
+            } else if self.steep[i]
+                && !matches!(self.cover[i], cover::PARK | cover::WOOD)
+                && order < keep * LAND_DOTS
+            {
                 self.face[i] = colors.at(0);
                 self.dens[i] = 1;
             }
         }
     }
 
-    /// Scatter dots over parks and woods on the terrain, as the flat
-    /// ground does.
-    pub(in crate::map::render::view3d) fn stipple_cover(&mut self, green: Color, wood: Color) {
-        for r in self.strip() {
-            for x in (0..self.w).filter(|&x| stippled(r, x)) {
-                let i = r * self.w + x - self.base;
-                match self.cover[i] {
-                    cover::PARK => self.line[i] = green,
-                    cover::WOOD => self.line[i] = wood,
-                    _ => {}
-                }
+    /// Lay parks and woods on the terrain as the flat ground has them,
+    /// where its slopes have no dots, so the hills still show.
+    pub(in crate::map::render::view3d) fn cover_dots(&mut self, green: Color, wood: Color) {
+        for i in 0..self.cover.len() {
+            if self.dens[i] > 0 {
+                continue;
             }
+            self.face[i] = match self.cover[i] {
+                cover::PARK => green,
+                cover::WOOD => wood,
+                _ => continue,
+            };
+            self.dens[i] = COVER_DENS;
         }
     }
 

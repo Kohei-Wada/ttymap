@@ -1,7 +1,7 @@
 use super::super::cover;
 use super::super::fog::{Far, Fog};
 use super::super::pack;
-use super::super::record::{Edge, ROAD_FADE, STIPPLE};
+use super::super::record::{Edge, ROAD_FADE};
 use super::super::terrain::{self, Ridges};
 use super::*;
 use crate::map::render::frame::MapCell;
@@ -331,7 +331,6 @@ fn rings_off_the_canvas_do_not_panic() {
     ]];
     l.fill(&ring, flat(1.0), Indexed(61), 4, 1);
     l.fill(&ring, None, Indexed(31), 2, 0);
-    l.fill(&ring, None, Indexed(71), 0, STIPPLE);
     l.edge(&Edge {
         a: (-50.0, -50.0, 1.0),
         b: (100.0, 80.0, 1.0),

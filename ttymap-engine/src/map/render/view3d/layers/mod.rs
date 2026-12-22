@@ -119,12 +119,6 @@ fn floor(v: f32) -> isize {
     t.saturating_sub(isize::from((t as f32) > v))
 }
 
-/// Whether the dot at row `r`, column `x` is one of a stipple's.
-fn stippled(r: usize, x: usize) -> bool {
-    let step = [2, 0, 4, 0][r % 4];
-    step > 0 && (x + step / 2).is_multiple_of(4)
-}
-
 impl Layers {
     #[cfg(test)]
     pub(super) fn reset(&mut self, w: usize, h: usize) {
