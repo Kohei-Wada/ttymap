@@ -218,7 +218,9 @@ param of the wrong type, or a missing one is an error.
 | `say` | `text`, `seconds`; no or empty `text` clears the caption (`ttymap.ctl`) |
 
 Plugins add methods with
-[`ttymap.ctl.handle`](plugin-host.md#the-control-socket). A method that
+[`ttymap.ctl.handle`](plugin-host.md#the-control-socket). The flight adds
+`aircraft`, `aircraft_add`, `aircraft_remove`, `stick` and `wall`, to fly
+more aircraft: [Flown from outside](flight-outside.md). A method that
 takes `wait`, as `camera` and `goto` do, answers with `wait: true` only
 once the view has settled, as `wait` would, adding the fields of its own
 answer that `state` lacks (`goto`'s `found`).

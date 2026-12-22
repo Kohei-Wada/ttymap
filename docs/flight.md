@@ -67,6 +67,8 @@ How each one handles, its speeds and its camera steps:
   the earth stays in view. That starts about 25 km up; at 1000 km it
   looks 40° down, and at most 80°. In orbit the chase camera looks
   higher to keep the target in view ([In orbit](aircraft.md#in-orbit)).
+- Scripts and AI agents can fly more aircraft beside yours over the
+  control socket: [Flown from outside](flight-outside.md).
 
 ## Dials
 
