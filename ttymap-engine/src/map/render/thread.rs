@@ -3,14 +3,13 @@
 //!
 //! The loop is **purely event-driven** since #62: it parks on a
 //! `crossbeam_channel::select!` over (command channel, decoder wake
-//! channel) and never times out. Tile arrivals push-notify the
-//! render thread directly, so the previous 50 ms upper-bound on
-//! arrival-to-frame latency is gone.
+//! channel). Tile arrivals push-notify the render thread directly;
+//! only tiles held for the next `Draw` (`HOLD`) set a timer.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel as cb;
 
@@ -53,7 +52,7 @@ impl RenderHandle {
 
         let thread = thread::spawn(move || {
             report_panic(
-                || run_loop(command_rx, frame_sink, should_quit_clone, engine),
+                || run_loop(command_rx, frame_sink, should_quit_clone, engine, HOLD),
                 on_panic,
             );
         });
@@ -95,6 +94,12 @@ impl Drop for RenderHandle {
 }
 
 // ── Internal ──────────────────────────────────────────────────────────────────
+
+/// How long after a `Draw`'s frame a tile that came waits for the next
+/// `Draw` rather than being drawn at the old camera. While the camera
+/// moves the app sends a `Draw` each paint (60 Hz); two paints cover
+/// the next one but for a slow paint now and then.
+const HOLD: Duration = Duration::from_micros(33_333);
 
 fn report_panic(body: impl FnOnce(), on_panic: impl FnOnce(String)) {
     let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) else {
@@ -163,6 +168,7 @@ fn run_loop(
     mut frame_sink: impl FnMut(MapFrame, u64) -> bool,
     should_quit: Arc<AtomicBool>,
     mut engine: Engine,
+    hold: Duration,
 ) {
     let wake_rx = engine.wake_rx.clone();
     let mut last_viewport: Option<Viewport> = None;
@@ -171,6 +177,10 @@ fn run_loop(
     // Redraws without a new `Draw` (tile arrival, theme change) keep
     // the plugin overlays, so marks don't blink while tiles stream in.
     let mut last_overlays = crate::map::render::overlay::Overlays::default();
+    // Tiles came since the last frame and wait for the next `Draw`
+    // until `held_until`, then are drawn at the last view.
+    let mut held = false;
+    let mut held_until = Instant::now();
     info!("render thread started");
 
     loop {
@@ -181,7 +191,12 @@ fn run_loop(
         // Park until something happens. Either a command (Draw / Resize
         // / SetTheme / Shutdown) arrives on `command_rx`, or the
         // decoder pings `wake_rx` because at least one tile is now
-        // in the cache.
+        // in the cache. Or tiles held for a `Draw` that did not come.
+        let held_timer = if held {
+            cb::at(held_until)
+        } else {
+            cb::never()
+        };
         cb::select! {
             recv(command_rx) -> command => {
                 // The select! arm pops one message; `drain_commands`
@@ -213,6 +228,8 @@ fn run_loop(
                         if !send_frame(&mut frame_sink, frame, last_draw) {
                             return;
                         }
+                        held = false;
+                        held_until = Instant::now() + hold;
                         last_viewport = Some(viewport);
                         last_overlays = overlays;
                         // Prefetch on viewport changes only —
@@ -227,11 +244,11 @@ fn run_loop(
                         // re-render the previous one if we have one
                         // (e.g. theme change should refresh the
                         // visible frame).
-                        if again
-                            && let Some(ref vp) = last_viewport
-                            && !send_frame(&mut frame_sink, engine.pipeline.render(vp, &last_overlays, last_time), last_draw)
-                        {
-                            return;
+                        if again && let Some(ref vp) = last_viewport {
+                            held = false;
+                            if !send_frame(&mut frame_sink, engine.pipeline.render(vp, &last_overlays, last_time), last_draw) {
+                                return;
+                            }
                         }
                     }
                 }
@@ -242,6 +259,17 @@ fn run_loop(
                 while wake_rx.try_recv().is_ok() {}
                 if let Some(ref viewport) = last_viewport
                     && engine.pipeline.poll_tiles()
+                {
+                    held = Instant::now() < held_until;
+                    if !held
+                        && !send_frame(&mut frame_sink, engine.pipeline.render(viewport, &last_overlays, last_time), last_draw) {
+                        return;
+                    }
+                }
+            }
+            recv(held_timer) -> _ => {
+                held = false;
+                if let Some(ref viewport) = last_viewport
                     && !send_frame(&mut frame_sink, engine.pipeline.render(viewport, &last_overlays, last_time), last_draw)
                 {
                     return;
@@ -325,37 +353,53 @@ mod tests {
         assert!(!reported);
     }
 
-    #[test]
-    fn a_waiting_draw_is_not_replaced_by_a_later_one() {
+    struct NoLane;
+    impl crate::map::tile::fetch::TileFetchLane for NoLane {
+        fn enqueue(&self, _: &crate::map::tile::TileKey, _: crate::map::tile::fetch::TilePriority) {
+        }
+        fn update_view(
+            &self,
+            _: &dyn crate::map::tile::fetch::queue::PriorityFn<
+                crate::map::tile::TileKey,
+                crate::map::tile::fetch::TilePriority,
+            >,
+        ) {
+        }
+        fn attribution(&self) -> &str {
+            ""
+        }
+        fn is_idle(&self) -> bool {
+            true
+        }
+    }
+
+    type TileTx = std::sync::mpsc::Sender<(
+        crate::map::tile::TileKey,
+        crate::map::tile::decode::DecodedTile,
+    )>;
+
+    /// An engine with no fetches: tiles come only through the returned sender.
+    fn test_engine(wake_rx: cb::Receiver<()>) -> (Engine, TileTx) {
         use crate::map::render::pipeline::RenderPipeline;
         use crate::map::styler::{Schema, Styler};
         use crate::map::tile::TileCache;
-        use crate::map::tile::fetch::queue::PriorityFn;
-        use crate::map::tile::fetch::{TileFetchLane, TilePriority};
         use crate::theme::ThemeId;
 
-        struct NoLane;
-        impl TileFetchLane for NoLane {
-            fn enqueue(&self, _: &crate::map::tile::TileKey, _: TilePriority) {}
-            fn update_view(&self, _: &dyn PriorityFn<crate::map::tile::TileKey, TilePriority>) {}
-            fn attribution(&self) -> &str {
-                ""
-            }
-            fn is_idle(&self) -> bool {
-                true
-            }
-        }
-        let (_tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
         let cache = TileCache::new(Box::new(NoLane), rx, 8, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut engine = Engine {
+        let engine = Engine {
             pipeline: RenderPipeline::new(cache, styler, "en".into(), 20, 20),
-            wake_rx: cb::never(),
+            wake_rx,
             schema: Schema::OpenMapTiles,
             colors: Default::default(),
             attribution: None,
         };
-        let draw = |id, mode| EngineCommand::Draw {
+        (engine, tx)
+    }
+
+    fn draw(id: u64, mode: DrawMode) -> EngineCommand {
+        EngineCommand::Draw {
             id,
             time: 0.0,
             mode,
@@ -369,7 +413,12 @@ mod tests {
                 view3d: None,
             },
             overlays: Default::default(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_waiting_draw_is_not_replaced_by_a_later_one() {
+        let (mut engine, _tiles) = test_engine(cb::never());
         let wait = DrawMode::Wait { max_ms: 10 };
         let (tx, rx) = cb::unbounded();
         for (id, mode) in [(2, wait), (3, DrawMode::Hurry), (4, DrawMode::Hurry)] {
@@ -388,5 +437,63 @@ mod tests {
             Some((4, DrawMode::Hurry)),
             "hurried draws collapse"
         );
+    }
+
+    #[test]
+    fn a_tile_waits_for_the_next_draw_while_draws_keep_coming() {
+        // Long enough that a slow CI machine stays inside it.
+        const TEST_HOLD: Duration = Duration::from_millis(500);
+        let (wake_tx, wake_rx) = cb::unbounded();
+        let (engine, tiles) = test_engine(wake_rx);
+        let (command_tx, command_rx) = cb::unbounded();
+        let (frame_tx, frames) = cb::unbounded();
+        let looping = thread::spawn(move || {
+            run_loop(
+                command_rx,
+                move |_, draw| frame_tx.send(draw).is_ok(),
+                Arc::new(AtomicBool::new(false)),
+                engine,
+                TEST_HOLD,
+            )
+        });
+        let tile_arrives = |x| {
+            tiles
+                .send((
+                    crate::map::tile::TileKey::new(3, x, 0),
+                    crate::map::tile::decode::DecodedTile::empty(),
+                ))
+                .unwrap();
+            wake_tx.send(()).unwrap();
+        };
+        let next = || frames.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let mut drawn = Vec::new();
+        command_tx.send(draw(1, DrawMode::Hurry)).unwrap();
+        drawn.push(next());
+        for id in 2..=20 {
+            tile_arrives(id as i32 % 8);
+            command_tx.send(draw(id, DrawMode::Hurry)).unwrap();
+            drawn.push(next());
+        }
+        thread::sleep(TEST_HOLD / 5);
+        drawn.extend(frames.try_iter());
+        assert_eq!(
+            drawn,
+            (1..=20).collect::<Vec<_>>(),
+            "one frame a draw while moving"
+        );
+
+        tile_arrives(7);
+        assert_eq!(next(), 20, "a tile after the last draw is drawn");
+        thread::sleep(TEST_HOLD * 2);
+        frames.try_iter().for_each(drop);
+
+        tile_arrives(6);
+        assert_eq!(next(), 20, "a tile long after the last draw is drawn");
+        thread::sleep(TEST_HOLD / 5);
+        assert_eq!(frames.try_iter().count(), 0, "and drawn once");
+
+        command_tx.send(EngineCommand::Shutdown).unwrap();
+        looping.join().unwrap();
     }
 }
