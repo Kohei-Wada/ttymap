@@ -62,6 +62,10 @@ impl BrailleBuffer {
         self.shade = on.then(|| vec![(0, Color::NONE); cells]);
     }
 
+    pub fn shades_fills(&self) -> bool {
+        self.shade.is_some()
+    }
+
     /// A dot of a fill: shaded or, by default, a dot like any other.
     pub fn set_fill_pixel(&mut self, x: usize, y: usize, color: Color) {
         if x >= self.width || y >= self.height {

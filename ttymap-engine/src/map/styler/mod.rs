@@ -33,6 +33,8 @@ pub struct StyleRule {
     /// so a lower value wins collisions whatever the feature's own
     /// rank, which is only comparable within one layer.
     pub label_priority: u8,
+    /// Dots out of every 8 a fill draws, in a Bayer pattern.
+    pub density: u8,
 }
 
 /// Index of a rule in the [`Styler`] that resolved it; meaningless for

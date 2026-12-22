@@ -42,6 +42,9 @@ pub(super) fn clip_bounds(width: usize, height: usize) -> (i32, i32, i32, i32) {
     )
 }
 
+/// The order a cell's dots join a sparse fill, by `[y & 3][x & 1]`.
+const BAYER: [[u8; 2]; 4] = [[0, 4], [6, 2], [1, 5], [7, 3]];
+
 pub struct Canvas {
     width: usize,
     height: usize,
@@ -92,9 +95,19 @@ impl Canvas {
                         self.polyline(&picture.points[points.clone()], *color);
                     }
                 }
-                Shape::Fill { rings, color } => {
+                Shape::Fill {
+                    rings,
+                    color,
+                    density,
+                } => {
                     if !late {
-                        self.polygon(&picture.points, &picture.rings[rings.clone()], *color);
+                        let density = if self.buffer.shades_fills() {
+                            8
+                        } else {
+                            *density
+                        };
+                        let rings = &picture.rings[rings.clone()];
+                        self.polygon(&picture.points, rings, *color, density);
                     }
                 }
                 Shape::Text { text, x, y, color } => {
@@ -148,7 +161,13 @@ impl Canvas {
     }
 
     /// Fill an outer ring and its holes, each a range into `points`.
-    fn polygon(&mut self, points: &[(i32, i32)], rings: &[Range<usize>], color: Color) {
+    fn polygon(
+        &mut self,
+        points: &[(i32, i32)],
+        rings: &[Range<usize>],
+        color: Color,
+        density: u8,
+    ) {
         if rings.is_empty() || rings[0].len() < 3 {
             return;
         }
@@ -250,7 +269,7 @@ impl Canvas {
                 self.scratch_vertices[ic][0] as i32,
                 self.scratch_vertices[ic][1] as i32,
             ];
-            self.filled_triangle(a, b, c, color);
+            self.filled_triangle(a, b, c, color, density);
             i += 3;
         }
         self.scratch_triangles = indices;
@@ -289,7 +308,14 @@ impl Canvas {
         }
     }
 
-    fn filled_triangle(&mut self, a: [i32; 2], b: [i32; 2], c: [i32; 2], color: Color) {
+    fn filled_triangle(
+        &mut self,
+        a: [i32; 2],
+        b: [i32; 2],
+        c: [i32; 2],
+        color: Color,
+        density: u8,
+    ) {
         self.scratch_edge_pixels.clear();
 
         let bounds = self.clip_bounds();
@@ -324,6 +350,9 @@ impl Canvas {
             let min_x = self.scratch_edge_pixels[start].0.max(0);
             let max_x = self.scratch_edge_pixels[i - 1].0.min(w - 1);
             for x in min_x..=max_x {
+                if density <= BAYER[(y & 3) as usize][(x & 1) as usize] {
+                    continue;
+                }
                 self.buffer.set_fill_pixel(x as usize, y as usize, color);
             }
         }
@@ -350,7 +379,7 @@ mod tests {
             picture.points.extend_from_slice(ring);
             picture.ring(start);
         }
-        picture.fill(first, Indexed(7));
+        picture.fill(first, Indexed(7), 8);
     }
 
     /// Add each of `rings` as its own fill, clipped to a `w`×`h` canvas.
@@ -361,7 +390,7 @@ mod tests {
             let start = picture.points.len();
             sutherland_hodgman_into(ring, clip_bounds(w, h), &mut a, &mut b, &mut picture.points);
             picture.ring(start);
-            picture.fill(first, Indexed(7));
+            picture.fill(first, Indexed(7), 8);
         }
     }
 
@@ -409,6 +438,37 @@ mod tests {
         assert!(
             has_braille(&painted(80, 40, &picture)),
             "polygon should draw pixels visible as braille chars"
+        );
+    }
+
+    #[test]
+    fn a_sparse_fill_draws_its_share_of_each_cell_unless_shaded() {
+        let mut picture = Picture::default();
+        let first = picture.rings.len();
+        let start = picture.points.len();
+        picture
+            .points
+            .extend_from_slice(&[(-4, -4), (84, -4), (84, 44), (-4, 44)]);
+        picture.ring(start);
+        picture.fill(first, Indexed(7), 2);
+
+        let frame = painted(80, 40, &picture);
+        assert!(
+            frame
+                .cells
+                .iter()
+                .all(|c| (c.ch as u32 - 0x2800).count_ones() == 2)
+        );
+
+        let mut canvas = Canvas::new(80, 40);
+        canvas.set_shade_fills(true);
+        canvas.paint(&picture, || false);
+        let shaded = canvas.to_map_frame();
+        assert!(
+            shaded
+                .cells
+                .iter()
+                .all(|c| c.ch == '\u{2800}' && c.bg != Color::NONE)
         );
     }
 

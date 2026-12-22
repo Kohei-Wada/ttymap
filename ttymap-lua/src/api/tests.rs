@@ -1910,7 +1910,7 @@ fn unknown_fields_and_values_are_errors() {
         ),
         (
             r#"ttymap.map.set_layer_visible("roads", false)"#,
-            r#"set_layer_visible: unknown "roads" (expected "landcover""#,
+            r#"set_layer_visible: unknown "roads" (expected "park""#,
         ),
         (
             r#"ttymap.on_tick(function() end, { before = true })"#,

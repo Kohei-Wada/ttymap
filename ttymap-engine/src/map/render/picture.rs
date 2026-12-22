@@ -16,7 +16,11 @@ pub(super) enum Shape {
     Overlay { points: Range<usize>, color: Color },
     /// An outer ring and its holes, clipped to the padded viewport.
     /// Ranges into `Picture::rings`.
-    Fill { rings: Range<usize>, color: Color },
+    Fill {
+        rings: Range<usize>,
+        color: Color,
+        density: u8,
+    },
     /// A label written from the dot at `x`, `y`.
     Text {
         text: Range<usize>,
@@ -69,10 +73,14 @@ impl Picture {
     }
 
     /// Close the rings added since `first` into a fill, if any.
-    pub(super) fn fill(&mut self, first: usize, color: Color) {
+    pub(super) fn fill(&mut self, first: usize, color: Color, density: u8) {
         if self.rings.len() > first {
             let rings = first..self.rings.len();
-            self.shapes.push(Shape::Fill { rings, color });
+            self.shapes.push(Shape::Fill {
+                rings,
+                color,
+                density,
+            });
         }
     }
 

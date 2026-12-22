@@ -616,7 +616,7 @@ impl Renderer {
                         );
                         picture.ring(start);
                     }
-                    picture.fill(first, rule.color);
+                    picture.fill(first, rule.color, rule.density);
                 }
             }
             StyleType::Symbol => {}
