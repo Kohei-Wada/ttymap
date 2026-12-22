@@ -41,6 +41,7 @@ fn rule(
         min_zoom,
         max_zoom: None,
         label_priority: 0,
+        density: 8,
     }
 }
 
@@ -95,7 +96,10 @@ pub fn rules(p: &ColorPalette) -> Vec<StyleRule> {
 
     vec![
         // park (national parks, nature reserves)
-        rule("park", Fill, p.landuse_overlay, Filter::Always, None),
+        StyleRule {
+            density: 2,
+            ..rule("park", Fill, p.landuse_overlay, Filter::Always, None)
+        },
         // landcover / landuse
         rule(
             "landcover",
@@ -393,9 +397,9 @@ pub fn draw_order(zoom: f64) -> &'static [&'static str] {
         &["boundary", "water", "place", "water_name"]
     } else {
         &[
+            "park",
             "landcover",
             "landuse",
-            "park",
             "water",
             "waterway",
             "aeroway",
