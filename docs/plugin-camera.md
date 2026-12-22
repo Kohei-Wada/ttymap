@@ -41,7 +41,8 @@ chases or rides something in the air; the flat map ignores them:
 
 - `alt`: metres above the ground at the center of the point the camera
   circles, as for models and marks; with `sea = true`, metres above the
-  sea. `alt = false` goes back to the ground, and leaving 3D does too. It needs terrain on: without it the camera
+  sea. From 20 km up the ground's height counts less, and from 30 km
+  `alt` is above the sea. `alt = false` goes back to the ground, and leaving 3D does too. It needs terrain on: without it the camera
   circles the ground. The ground is drawn as far, and in as much detail,
   as from a camera circling the ground with its eye as high.
 - `eye = true` (with a number `alt`): `lon`, `lat` and `alt` place the
