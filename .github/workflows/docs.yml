@@ -48,9 +48,9 @@ jobs:
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
       - name: Example on the front page
         run: python3 site/check.py
-      # The front page's films are not in the repository: film, film-2d and film-3d (see
-      # site/build.sh), uploaded as the assets of the release named site-media, are put in
-      # the site where they exist.
+      # The pages' films are not in the repository: each film-NAME (see site/build.sh),
+      # uploaded as the assets of the release named site-media, is put in the site where it
+      # exists.
       - name: Fetch the films
         env:
           GH_TOKEN: ${{ github.token }}

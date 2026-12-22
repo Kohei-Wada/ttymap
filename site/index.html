@@ -10,7 +10,7 @@
 <meta property="og:description" content="A map for the terminal. Pan the world, tilt it into 3D, fly over it, and script all of it in Lua.">
 <meta property="og:url" content="https://kohei-wada.github.io/ttymap/">
 <meta property="og:image" content="https://kohei-wada.github.io/ttymap/img/view.png">
-<meta property="og:image:alt" content="An airliner drawn in text characters, seen from behind over Tokyo at dusk">
+<meta property="og:image:alt" content="An airliner drawn in text characters, seen from behind over Tokyo by day">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="logo.svg">
 <link rel="stylesheet" href="docs/fonts/fonts.css">
@@ -18,11 +18,11 @@
 </head>
 <body>
 <header class="sky">
-<nav><a href="docs/">Docs</a><a href="docs/plugin-api.html">Write a plugin</a><a href="https://github.com/Kohei-Wada/ttymap">GitHub</a></nav>
+<nav><a href="docs/">Docs</a><a href="plugins.html">Plugins</a><a href="docs/plugin-api.html">Write a plugin</a><a href="https://github.com/Kohei-Wada/ttymap">GitHub</a></nav>
 <div class="title">
 <img class="planet" src="planet.svg" alt="The ttymap logo: Pangaea, drawn in dots" width="400" height="400">
 <h1><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 370 90" fill="currentColor" role="img" aria-label="ttymap"><circle cx="25" cy="5" r="4.3"/><circle cx="25" cy="15" r="4.3"/><circle cx="5" cy="25" r="4.3"/><circle cx="15" cy="25" r="4.3"/><circle cx="25" cy="25" r="4.3"/><circle cx="35" cy="25" r="4.3"/><circle cx="45" cy="25" r="4.3"/><circle cx="25" cy="35" r="4.3"/><circle cx="25" cy="45" r="4.3"/><circle cx="25" cy="55" r="4.3"/><circle cx="35" cy="65" r="4.3"/><circle cx="45" cy="65" r="4.3"/><circle cx="85" cy="5" r="4.3"/><circle cx="85" cy="15" r="4.3"/><circle cx="65" cy="25" r="4.3"/><circle cx="75" cy="25" r="4.3"/><circle cx="85" cy="25" r="4.3"/><circle cx="95" cy="25" r="4.3"/><circle cx="105" cy="25" r="4.3"/><circle cx="85" cy="35" r="4.3"/><circle cx="85" cy="45" r="4.3"/><circle cx="85" cy="55" r="4.3"/><circle cx="95" cy="65" r="4.3"/><circle cx="105" cy="65" r="4.3"/><circle cx="125" cy="25" r="4.3"/><circle cx="165" cy="25" r="4.3"/><circle cx="125" cy="35" r="4.3"/><circle cx="165" cy="35" r="4.3"/><circle cx="125" cy="45" r="4.3"/><circle cx="165" cy="45" r="4.3"/><circle cx="125" cy="55" r="4.3"/><circle cx="155" cy="55" r="4.3"/><circle cx="165" cy="55" r="4.3"/><circle cx="135" cy="65" r="4.3"/><circle cx="145" cy="65" r="4.3"/><circle cx="165" cy="65" r="4.3"/><circle cx="165" cy="75" r="4.3"/><circle cx="135" cy="85" r="4.3"/><circle cx="145" cy="85" r="4.3"/><circle cx="155" cy="85" r="4.3"/><circle cx="185" cy="25" r="4.3"/><circle cx="195" cy="25" r="4.3"/><circle cx="205" cy="25" r="4.3"/><circle cx="225" cy="25" r="4.3"/><circle cx="235" cy="25" r="4.3"/><circle cx="185" cy="35" r="4.3"/><circle cx="215" cy="35" r="4.3"/><circle cx="245" cy="35" r="4.3"/><circle cx="185" cy="45" r="4.3"/><circle cx="215" cy="45" r="4.3"/><circle cx="245" cy="45" r="4.3"/><circle cx="185" cy="55" r="4.3"/><circle cx="215" cy="55" r="4.3"/><circle cx="245" cy="55" r="4.3"/><circle cx="185" cy="65" r="4.3"/><circle cx="215" cy="65" r="4.3"/><circle cx="245" cy="65" r="4.3"/><circle cx="275" cy="25" r="4.3"/><circle cx="285" cy="25" r="4.3"/><circle cx="295" cy="25" r="4.3"/><circle cx="305" cy="35" r="4.3"/><circle cx="275" cy="45" r="4.3"/><circle cx="285" cy="45" r="4.3"/><circle cx="295" cy="45" r="4.3"/><circle cx="305" cy="45" r="4.3"/><circle cx="265" cy="55" r="4.3"/><circle cx="305" cy="55" r="4.3"/><circle cx="275" cy="65" r="4.3"/><circle cx="285" cy="65" r="4.3"/><circle cx="295" cy="65" r="4.3"/><circle cx="305" cy="65" r="4.3"/><circle cx="325" cy="25" r="4.3"/><circle cx="335" cy="25" r="4.3"/><circle cx="345" cy="25" r="4.3"/><circle cx="355" cy="25" r="4.3"/><circle cx="325" cy="35" r="4.3"/><circle cx="365" cy="35" r="4.3"/><circle cx="325" cy="45" r="4.3"/><circle cx="365" cy="45" r="4.3"/><circle cx="325" cy="55" r="4.3"/><circle cx="365" cy="55" r="4.3"/><circle cx="325" cy="65" r="4.3"/><circle cx="335" cy="65" r="4.3"/><circle cx="345" cy="65" r="4.3"/><circle cx="355" cy="65" r="4.3"/><circle cx="325" cy="75" r="4.3"/><circle cx="325" cy="85" r="4.3"/></svg></h1>
-<p class="lead">The world in your terminal. Pan it, tilt it into 3D, fly over it.</p>
+<p class="lead">The world in your terminal: a map in text, a landscape in 3D, and plugins for anything else.</p>
 <div class="start">
 <div class="install">
 <div class="tabs" aria-label="How to install">
@@ -36,33 +36,49 @@
 </div>
 </div>
 </header>
-<figure class="view film" data-film="" data-name="film-2d" data-label="the 2D film">
-<img class="still" src="img/view.png" width="1920" height="1088" alt="An airliner drawn in text characters, seen from behind over Tokyo at dusk">
+<figure class="view film" data-film="" data-name="film-hero" data-label="the film of the map" data-marks="0 2.0 5.5">
+<img class="still" src="img/hero.png" width="1920" height="1072" alt="The flat map of central Tokyo around the Imperial Palace, drawn in text, tilts into 3D; the space shuttle takes off from it and climbs over the pole until the Earth is a ball, with the Atlantic and North America below">
 <button class="pause" hidden>Pause</button>
 </figure>
+<ol class="story" aria-label="What the film shows">
+<li><a href="#flat"><span>2D</span>The map, in text</a></li>
+<li><a href="#tilt"><span><kbd>3</kbd></span>Tilt it</a></li>
+<li><a href="#anything"><span><kbd>f</kbd></span>Take off: a plugin</a></li>
+</ol>
 <main>
 <section class="part" aria-labelledby="flat">
 <div class="intro"><p class="tag">2D</p><h2 id="flat">The map, in text</h2><p>OpenStreetMap drawn in braille dots, from the whole world down to the names of streets. Move with <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> or the mouse, and search the world with <kbd>s</kbd>. A dark style and a bright one.</p><a href="docs/usage.html#keys">Moving around</a></div>
+<figure class="film" data-film="" data-name="film-roads" data-label="the street film">
+<img class="still" src="img/roads.png" width="1920" height="1072" alt="The flat map of Paris around the Bourse panning east, the street names written along their streets" loading="lazy">
+<button class="pause" hidden>Pause</button>
+</figure>
 <figure class="close"><img src="img/closeup-map.png" width="1280" height="1152" alt="Streets and blocks east of Kanda station in Tokyo, with the names Kajicho 2-chome, Kanda-eki-mae (Station) and Kanda Kanamono-dori, magnified with the grid of terminal cells drawn over them: the streets are braille dots, the names letters" loading="lazy"><figcaption class="note">That is a terminal. Up close, each cell holds one character: the map is braille, two by four dots a cell, and the names are letters.</figcaption></figure>
 </section>
 <section class="part" aria-labelledby="tilt">
 <div class="intro"><p class="tag">3D</p><h2 id="tilt"><kbd>3</kbd> Tilt the map</h2><p>The flat map leans back into a landscape: terrain out to the horizon, buildings at their real heights, and a sky that follows the sun at the place you look at.</p><a href="docs/3d-view.html">The 3D view</a></div>
-<figure class="film" data-film="" data-name="film-3d" data-label="the 3D film">
-<img class="still" src="img/tilt.png" width="1536" height="864" alt="Mt. Fuji at dusk in the 3D view, seen from Fujikawaguchiko across Lake Kawaguchi" loading="lazy">
+<figure class="film" data-film="" data-name="film-fuji" data-label="the 3D film">
+<img class="still" src="img/tilt.png" width="1536" height="864" alt="Mt. Fuji by day in the 3D view, seen from Fujikawaguchiko across Lake Kawaguchi" loading="lazy">
 <button class="pause" hidden>Pause</button>
 </figure>
 </section>
 <section class="part" aria-labelledby="anything">
-<div class="intro"><p class="tag">Do anything</p><h2 id="anything"><kbd>f</kbd> Fly: one plugin</h2><p>Flying is a plugin, written in Lua like most of ttymap: an airliner, a fighter or a drone over any place on Earth, from behind or from the cockpit.</p><a href="docs/flight.html">How to fly</a></div>
-<figure class="film" data-film="" data-name="film" data-label="the flight film">
-<img class="still" src="img/fly.png" width="1536" height="864" alt="The fighter from close behind, banking left over Tokyo Bay toward the city" loading="lazy">
-<button class="pause" hidden>Pause</button>
-</figure>
-<figure class="close"><img src="img/closeup.png" width="1280" height="1152" alt="The airliner's wingtip, two place names and three dials magnified, with the grid of terminal cells drawn over them: the dots are braille characters, the wing's edge block characters"><figcaption class="note">In flight too, every cell is a character: the wing in blocks, the dials in braille dots, the names in letters.</figcaption></figure>
-<div class="cards">
-<div><img src="img/palette.png" width="960" height="544" alt="The command palette over a street map of Kyoto, listing the commands that turn satellites, earthquakes, Wikipedia and other plugins on and off, beside a list of Wikipedia articles nearby" loading="lazy"><h3><kbd>:</kbd> One palette</h3><p>Every command is in the palette, and most of them come from plugins: satellites, earthquakes, Wikipedia, and yours.</p><a href="docs/plugins.html">The plugins</a></div>
-<div><img src="img/live.png" width="960" height="544" alt="Live aircraft as arrows over South Korea and western Japan, with a list of callsigns, altitudes and speeds" loading="lazy"><h3>Live aircraft</h3><p>What is in the air right now, from the OpenSky network: arrows on the map, and their callsigns, altitudes and speeds in a list.</p><a href="docs/plugins.html">All the plugins</a></div>
-</div>
+<div class="intro"><p class="tag">Do anything</p><h2 id="anything">Plugins do the rest</h2><p>Flying is a plugin, written in Lua like most of ttymap. So are the satellites, the earthquakes, the line between day and night and the quiz. Pick the ones you want, from ttymap or from any git repository, or write your own.</p><a href="plugins.html">All the plugins</a></div>
+<ul class="wall">
+<li><figure class="film" data-film="" data-name="film-wingman" data-label="the flight film" data-small=""><img class="still" src="img/plugin-tps.png" width="1280" height="1034" alt="Three aircraft flying together over Tokyo at dusk, with what their pilots say written at the top" loading="lazy"><button class="pause" hidden>Pause</button></figure><h3><a href="plugins.html#tps">Flight</a></h3><p>An airliner, a fighter, a drone or the shuttle, alone or with wingmen.</p></li>
+<li><figure class="film" data-film="" data-name="film-iss" data-label="the satellite film" data-small=""><img class="still" src="img/plugin-satellite.png" width="1280" height="714" alt="The space shuttle beside the International Space Station over the Pacific, a list of satellites top left" loading="lazy"><button class="pause" hidden>Pause</button></figure><h3><a href="plugins.html#satellite">Satellites</a></h3><p>The space station and others where they are now, at their height.</p></li>
+<li><figure class="film" data-film="" data-name="film-terminator" data-label="the day and night film" data-small=""><img class="still" src="img/plugin-terminator.png" width="1280" height="715" alt="The earth as a ball in the 3D view, its night side dark, with the line between day and night drawn over it" loading="lazy"><button class="pause" hidden>Pause</button></figure><h3><a href="plugins.html#terminator">Day and night</a></h3><p>The line between them, moving as the Earth turns.</p></li>
+<li><img src="img/plugin-quake.png" width="1280" height="720" alt="Earthquakes of the past day as markers on the globe over the western Pacific, beside a list of their magnitudes, places and times" loading="lazy"><h3><a href="plugins.html#quake">Earthquakes</a></h3><p>The past day's quakes from USGS, on the map and in a list.</p></li>
+<li><img src="img/live.png" width="960" height="544" alt="Live aircraft as arrows over South Korea and western Japan, with a list of callsigns, altitudes and speeds" loading="lazy"><h3><a href="plugins.html#aircraft">Live aircraft</a></h3><p>What is in the air now, from the OpenSky network.</p></li>
+<li><img src="img/plugin-wiki.png" width="1280" height="720" alt="Wikipedia articles around central Kyoto as markers on the street map, with their list and distances" loading="lazy"><h3><a href="plugins.html#wiki">Wikipedia</a></h3><p>Articles near the map's center, and their first paragraph.</p></li>
+<li><img src="img/plugin-geo-quiz.png" width="1280" height="720" alt="A round of the geography quiz over a map of the world: find Accra, Ghana, 25 seconds left" loading="lazy"><h3><a href="plugins.html#geo_quiz">Geo quiz</a></h3><p>Find a city on the map before time runs out.</p></li>
+<li><img src="img/plugin-geohash.png" width="1280" height="720" alt="The day's geohash point south of Paris marked inside its graticule, with the date, the target and the Dow Jones opening in a window" loading="lazy"><h3><a href="plugins.html#geohash">Geohash</a></h3><p>Today's xkcd geohash in your graticule.</p></li>
+<li class="own"><pre aria-hidden="true"><code>ttymap.register_palette_command({
+    label = "Yours",
+    invoke = function()
+        …
+    end,
+})</code></pre><h3><a href="docs/plugin-api.html#a-first-plugin">Write your own</a></h3><p>A plugin is a Lua file, and yours can do what these do. Load it from any git repository.</p><p class="more"><a href="docs/plugin-api.html">The plugin API</a> <a href="plugins.html">All the plugins</a></p></li>
+</ul>
 <section class="code"><div><h2>Change it in Lua</h2><p>Nearly every feature is a Lua plugin, so yours can do what they do. This one drops a pin where you look.</p><a href="docs/plugin-api.html#a-first-plugin">Write a plugin</a></div>
 <pre><code class="language-lua" id="lua"><span class="hljs-keyword">local</span> pins = {}
 <span class="hljs-keyword">local</span> marks = ttymap.map.add_marks({})
@@ -90,7 +106,7 @@ ttymap ctl turn 360
 ttymap ctl screen --png -o view.png</code></pre></section>
 </section>
 </main>
-<footer><img src="logo.svg" alt="" width="72" height="72"><p>Map data from OpenStreetMap contributors, tiles by OpenFreeMap and OpenMapTiles, terrain by Mapzen, USGS and others. Places found with Nominatim and Photon, aircraft from the OpenSky Network.<br>ttymap is free software, MIT or Apache-2.0.</p><div><a href="docs/install.html">Install</a><a href="docs/configuration.html">Configure</a><a href="docs/architecture.html">How it works</a><a href="https://github.com/Kohei-Wada/ttymap">GitHub</a></div></footer>
+<footer><img src="logo.svg" alt="" width="72" height="72"><p>Map data from OpenStreetMap contributors, tiles by OpenFreeMap and OpenMapTiles, terrain by Mapzen, USGS and others. Places found with Nominatim and Photon, aircraft from the OpenSky Network.<br>ttymap is free software, MIT or Apache-2.0.</p><div><a href="docs/install.html">Install</a><a href="plugins.html">Plugins</a><a href="docs/configuration.html">Configure</a><a href="docs/architecture.html">How it works</a><a href="https://github.com/Kohei-Wada/ttymap">GitHub</a></div></footer>
 <script src="front.js"></script>
 </body>
 </html>

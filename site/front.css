@@ -52,5 +52,26 @@ pre{margin:0;background:#0a1228;color:#c5c8c6;border-radius:6px;padding:24px 28p
 .hljs-keyword{color:#b294bb}.hljs-string{color:#b5bd68}.hljs-number,.hljs-built_in,.hljs-params{color:#de935f}.hljs-function{color:#81a2be}
 footer{border-top:1px solid #262c3a;padding:48px clamp(20px,5vw,72px) 64px;display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center;color:var(--soft);font-size:15px}
 footer p{margin:0;flex:1 1 300px}footer img{border-radius:14px}footer div{display:flex;flex-wrap:wrap;gap:12px 22px}
+.low{padding-bottom:48px}.page{font-size:clamp(40px,5vw,64px);font-weight:600;color:var(--land);margin:clamp(20px,4vh,48px) 0 0}.low .lead{max-width:36em}.lead code{font-size:.8em}
+.plugins{display:block;margin:72px 0 112px}.from{margin:0 0 36px}
+.plugs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:56px clamp(28px,4vw,56px)}
+.plugs img,.plugs video{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;object-position:50% 0;border-radius:4px}.plugs figure,.plugs>article>img{margin:0 0 20px}
+.plugs p{margin:0 0 12px;color:var(--soft)}.plugs pre{white-space:pre-wrap;padding:12px 16px;font-size:14px;margin:0 0 12px}
 @media (max-width:1000px){.planet{position:static;display:block;width:150px;margin:0 0 28px -8px}.title{padding-top:0}.lead{max-width:26em}}
-@media (max-width:800px){section{grid-template-columns:1fr;margin-bottom:80px}.part{margin-bottom:96px}.cards{grid-template-columns:1fr;margin:40px 0 80px}nav{gap:8px 16px;font-size:15px}.close{margin:48px 0 72px}.tabs{gap:4px 14px}.tabs a{font-size:15px}}
+@media (max-width:800px){section{grid-template-columns:1fr;margin-bottom:80px}.part{margin-bottom:96px}.cards,.plugs{grid-template-columns:minmax(0,1fr)}.cards{margin:40px 0 80px}nav{gap:8px 16px;font-size:15px}.close{margin:48px 0 72px}.tabs{gap:4px 14px}.tabs a{font-size:15px}}
+/* The hero film's parts, under it: the one it shows is lit, its line filled as it plays (--p, set by front.js). */
+.story{list-style:none;margin:0;padding:20px var(--gut) 0;display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(12px,2.5vw,32px);counter-reset:none}
+.story a{display:block;border-top:2px solid #262c3a;padding:14px 0 0;color:var(--soft);text-decoration:none;font-size:clamp(15px,1.5vw,19px);line-height:1.35;position:relative}
+.story a::before{content:"";position:absolute;left:0;top:-2px;height:2px;width:calc(var(--p,0)*100%);background:var(--land)}
+.story span{display:block;color:var(--land);font-weight:600;font-size:15px;letter-spacing:.04em;margin:0 0 4px}
+.story li[aria-current=true] a,.story a:hover{color:var(--ink)}
+.wall{list-style:none;margin:8px 0 128px;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:48px clamp(20px,3vw,40px)}
+.wall figure,.wall>li>img{margin:0 0 16px}
+.wall img,.wall video{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;object-position:50% 0;border-radius:4px}
+.wall h3{font-size:20px;margin:0 0 6px}.wall h3 a{color:var(--ink);text-decoration:none}.wall h3 a:hover{text-decoration:underline}
+.wall p{margin:0;color:var(--soft);font-size:16px;line-height:1.5}
+.wall .pause{font-size:13px;padding:4px 10px;right:8px;top:8px}
+.own pre{aspect-ratio:16/9;margin:0 0 16px;display:flex;align-items:center;font-size:clamp(11px,1.1vw,14px);padding:16px 20px;border:1px dashed #3a4566;background:none;color:var(--soft)}
+.own .more{margin-top:10px;display:flex;flex-wrap:wrap;gap:4px 20px}
+@media (max-width:1000px){.wall{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.wall{grid-template-columns:minmax(0,1fr);gap:40px}.story{grid-template-columns:1fr;gap:0}.story a{display:flex;gap:12px;align-items:baseline;padding:10px 0}.story span{margin:0;min-width:2.2em}}
