@@ -549,12 +549,23 @@ M.KEYS = {
     { id = "tps_slower", label = "Flight: slow down", map = { "pan_down" }, press = steer("throttle", -1) },
 }
 
+-- The same keys, labelled also for orbit, where `h` `l` `K` `J` push.
+-- A label fits the help's 36 columns.
+M.ORBIT_KEYS = {}
+local PUSH = { tps_left = true, tps_right = true, tps_climb = true, tps_descend = true }
+for i, k in ipairs(M.KEYS) do
+    local copy = {}
+    for name, v in pairs(k) do copy[name] = v end
+    if PUSH[k.id] then copy.label = k.label .. " / push in orbit" end
+    M.ORBIT_KEYS[i] = copy
+end
+
 -- `spec` with what a plane does filled in: how it starts, its keys, how
 -- it flies, its pose and its HUD line.
 function M.aircraft(spec)
     local handling = spec.handling
     spec.start = spec.start or function(at, old) return start(handling, at, old) end
-    spec.keys = spec.keys or M.KEYS
+    spec.keys = spec.keys or (handling.orbit_above and M.ORBIT_KEYS or M.KEYS)
     local body = spec.body or 4
     spec.step = spec.step or function(p, dt, ground_at, frame) return step(p, dt, ground_at, frame, body) end
     spec.pose = spec.pose or pose
