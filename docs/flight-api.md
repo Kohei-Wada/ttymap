@@ -69,7 +69,7 @@ What the table holds:
 | `note(craft)` | Optional: with the dials, a line shown bottom left for a few seconds each time it changes, in place of `hud`; `plane.aircraft` and the drone's `aircraft` give one when they give `hud` |
 | `attitude` | Optional: false leaves out the attitude dial, for an aircraft whose pose neither banks nor pitches, as the drone |
 | `hint` | Optional: notified when it starts |
-| `look(craft)` | Optional: the heading and pitch (`0..150`, as `eye = true` takes it) its camera looks at; the camera then stands back along them, or at `eye`; too near the ground for that, it swings down round the aircraft to look at it. The map's turn and pitch actions do not look around |
+| `look(craft)` | Optional: the heading and pitch (`0..150`, as `eye = true` takes it) its camera looks at; the camera then stands back along them with the aircraft in the middle of the view, or at `eye`, and keeps over the ground as the chase camera does. The map's turn and pitch actions do not look around |
 | `drag(craft, turn, tilt)` | Optional: what a drag does, in place of looking around |
 | `eye_name` | Optional: what the HUD calls the nearest step, `"cockpit"` if nil |
 
