@@ -2,7 +2,7 @@
 # Builds the site in target/site: the front page at its root, the book under docs/.
 # FILM_DIR, if set, holds what site/film.sh makes, to play on the front page and the plugin page:
 # each film-NAME a page names in a data-name, as .mp4, -small.mp4, .jpg and .txt.
-# The header's sky runs from #09193c into the top row of the picture shown
+# The header's sky runs from #09193c into the most common color of the top row of the picture shown
 # below it, read here; set SKY_EVENING to choose that color instead.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -35,7 +35,7 @@ for txt in [f for f in os.listdir(f"{out}/img") if f.startswith("film") and f.en
 still = re.search(r'<figure class="view[^>]*>\s*<img class="still" src="([^"]+)"', open(f"{out}/index.html", encoding="utf-8").read())[1]
 im = Image.open(f"{out}/{still}").convert("RGB")
 row = [im.getpixel((x, 0)) for x in range(im.width)]
-evening = evening or "#" + "".join("%02x" % round(sum(p[i] for p in row) / len(row)) for i in range(3))
+evening = evening or "#%02x%02x%02x" % max(set(row), key=row.count)
 css = open(f"{out}/front.css", encoding="utf-8").read()
 css, n = re.subn(r"--evening:#[0-9a-f]{6};", f"--evening:{evening};", css)
 assert n == 1, "front.css: no --evening to set"

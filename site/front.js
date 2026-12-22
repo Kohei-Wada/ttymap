@@ -23,7 +23,7 @@ const start = f => {
   Object.assign(v, { muted: true, loop: true, playsInline: true, poster: still.currentSrc || still.src, preload: 'auto' });
   v.setAttribute('aria-label', still.alt);
   v.width = still.width; v.height = still.height;
-  v.src = f.dataset.film + (small ? '-small' : '') + '.mp4';
+  v.src = f.dataset.film + (small || 'small' in f.dataset ? '-small' : '') + '.mp4';
   v.addEventListener('error', () => { v.replaceWith(still); pause.hidden = true; });
   v.addEventListener('playing', () => { pause.hidden = false; });
   const sync = () => {
@@ -35,6 +35,23 @@ const start = f => {
   pause.addEventListener('click', () => { f.held = !v.paused; f.held ? v.pause() : v.play(); });
   still.replaceWith(v);
   f.video = v;
+};
+
+// The hero film's parts: data-marks holds the second each starts; the list under the film follows it.
+const story = document.querySelectorAll('.story li');
+const follow = v => {
+  const marks = v.parentNode.dataset.marks.split(' ').map(Number);
+  const step = () => {
+    const t = v.currentTime, i = marks.filter(m => m <= t).length - 1;
+    story.forEach((li, j) => {
+      li.setAttribute('aria-current', j === i);
+      const end = marks[j + 1] || v.duration;
+      li.style.setProperty('--p', j < i ? 1 : j > i ? 0 : (t - marks[j]) / (end - marks[j]));
+    });
+    if (!v.paused) requestAnimationFrame(step);
+  };
+  v.addEventListener('play', step);
+  v.addEventListener('seeked', step);
 };
 if (films.length && !quiet) {
   const seen = new IntersectionObserver(es => es.forEach(e => {
@@ -48,6 +65,6 @@ if (films.length && !quiet) {
     seen.observe(e.target);
   }), { rootMargin: '300px 0px' });
   films.forEach(f => {
-    if (f.classList.contains('view')) { start(f); seen.observe(f); } else near.observe(f);
+    if (f.classList.contains('view')) { start(f); seen.observe(f); if (f.dataset.marks && story.length) follow(f.video); } else near.observe(f);
   });
 }
