@@ -15,8 +15,8 @@
 -- `hold_above`, the metres over the ground above which its nose stays
 -- where it was put and its least speed rises with the height (HIGH_TAU),
 -- and `orbit_above`, the metres above the sea over which it is in orbit:
--- gravity alone moves it, round the turning earth, and the keys push it
--- (THRUST).
+-- gravity alone moves it, round the turning earth, and each press
+-- pushes it by `speed_step` along its path or NUDGE across or over it.
 
 local M = {}
 
@@ -51,7 +51,7 @@ function M.new(plane, lon, lat, alt, heading, speed)
         bank_in = 0, pitch_in = 0,
         bank_age = math.huge, pitch_age = math.huge,
         down = { turn = {}, climb = {} },
-        gamma = 0, dv = 0,
+        gamma = 0, dv = { 0, 0, 0 },
     }
 end
 
@@ -69,14 +69,15 @@ end
 -- "throttle" (+1 faster).
 function M.press(p, what, sign)
     local plane = p.plane
-    if what == "turn" then
+    local axis = ({ throttle = 1, turn = 2, climb = 3 })[what]
+    if axis and plane.orbit_above and p.alt > plane.orbit_above then
+        p.dv[axis] = p.dv[axis] + sign * (axis == 1 and plane.speed_step or M.NUDGE)
+    elseif what == "turn" then
         p.bank_in = clamp(p.bank_in + sign * plane.bank_step, -plane.max_bank, plane.max_bank)
         p.bank_age = 0
     elseif what == "climb" then
         p.pitch_in = clamp(p.pitch_in + sign * plane.pitch_step, -plane.max_pitch, plane.max_pitch)
         p.pitch_age = 0
-    elseif what == "throttle" and plane.orbit_above and p.alt > plane.orbit_above then
-        p.dv = p.dv + sign * plane.speed_step
     elseif what == "throttle" then
         local cruise = plane.cruise
         local fast = sign > 0 and p.target_speed >= cruise or sign < 0 and p.target_speed > cruise
@@ -137,9 +138,9 @@ local GM, J2, OMEGA = 3.986004418e14, 1.08262668e-3, 7.2921158553e-5
 local F = 1 / 298.257223563
 local E2, B = F * (2 - F), R * (1 - F)
 local EP2 = R * R / (B * B) - 1
--- m/s² that full bank pushes it sideways and full pitch up, as the cube
--- of the share of full, so that one press nudges and a held key shoves.
-M.THRUST = 100
+-- m/s a press of h/l or K/J pushes it across or over its path: fine
+-- enough to stop drifting within 10 m of a target in 10 s.
+M.NUDGE = 1
 -- Longest integration step in seconds.
 local ORBIT_DT = 0.25
 
@@ -216,7 +217,7 @@ local function enter_orbit(p)
 end
 
 local function leave_orbit(p)
-    p.orbit, p.dv = nil, 0
+    p.orbit, p.dv = nil, { 0, 0, 0 }
     p.pitch, p.pitch_in = p.gamma + p.pitch, p.gamma + p.pitch
     p.target_speed = math.max(p.plane.min_speed, math.min(p.plane.max_speed, p.speed))
 end
@@ -226,11 +227,9 @@ local function orbit(p, dt)
     if dt <= 0 then return false end
     local plane = p.plane
     attitude(p, dt, false)
-    local thrust = M.THRUST
-    local side = thrust * (p.bank / plane.max_bank) ^ 3
-    local up = thrust * (p.pitch / plane.max_pitch) ^ 3
-    local dv = p.dv * (1 - math.exp(-dt / plane.speed_tau))
-    p.dv = p.dv - dv
+    local k = 1 - math.exp(-dt / plane.speed_tau)
+    local dv = { p.dv[1] * k / dt, p.dv[2] * k / dt, p.dv[3] * k / dt }
+    for i = 1, 3 do p.dv[i] = p.dv[i] * (1 - k) end
     local steps = math.ceil(dt / ORBIT_DT)
     local h = dt / steps
     local o = p.orbit
@@ -245,13 +244,72 @@ local function orbit(p, dt)
         local v = math.max(1e-9, math.sqrt(w[1] ^ 2 + w[2] ^ 2 + w[3] ^ 2))
         local push = {}
         for i = 1, 3 do
-            push[i] = side * (vn * e[i] - ve * n[i]) / flat + up * u[i] + dv / dt * w[i] / v
+            push[i] = dv[2] * (vn * e[i] - ve * n[i]) / flat + dv[3] * u[i] + dv[1] * w[i] / v
         end
         rk4(o, h, push)
     end
     read_orbit(p)
     if p.alt <= plane.orbit_above then leave_orbit(p) end
     return false
+end
+
+local function sub(a, b) return { a[1] - b[1], a[2] - b[2], a[3] - b[3] } end
+local function dot(a, b) return a[1] * b[1] + a[2] * b[2] + a[3] * b[3] end
+
+local function sat_at(tle, t)
+    local q = ttymap.sgp4.propagate(tle, t)
+    return q and { to_xyz(q.lon, q.lat, q.alt) }
+end
+
+-- Metres from `p`, in orbit, to the satellite of `tle` at unix seconds
+-- `t` (now when nil), and the metres a second they close.
+function M.closing(p, tle, t)
+    local o = p.orbit
+    local at = o and sat_at(tle, t)
+    if not at then return nil end
+    if not t then
+        -- Now to a fraction of a second: where it is between two whole seconds.
+        local s = os.time()
+        local a, b = sat_at(tle, s), sat_at(tle, s + 1)
+        if not (a and b) then return nil end
+        local ab = sub(b, a)
+        local ab2 = dot(ab, ab)
+        -- One that stands over the ground (geostationary) is where it is at any fraction.
+        t = s + (ab2 > 0 and dot(sub(at, a), ab) / ab2 or 0)
+    end
+    local a, b = sat_at(tle, t - 0.5), sat_at(tle, t + 0.5)
+    if not (a and b) then return nil end
+    local d = sub(o, at)
+    local v = sub({ o[4], o[5], o[6] }, sub(b, a))
+    local r = math.sqrt(dot(d, d))
+    return r, -dot(d, v) / math.max(r, 1e-9)
+end
+
+-- The satellite picked in the satellite plugin's panel, if it runs.
+local function target()
+    local sat = package.loaded["plugin.satellite"]
+    return type(sat) == "table" and type(sat.target) == "function" and sat.target() or nil
+end
+
+local function metres(m)
+    if m < 1000 then return string.format("%d m", math.floor(m + 0.5)) end
+    return string.format(m < 100000 and "%.1f km" or "%.0f km", m / 1000)
+end
+
+local function rate(v)
+    v = math.abs(v)
+    if v >= 1000 then return string.format("%.1f km/s", v / 1000) end
+    return string.format(v < 10 and "%.1f m/s" or "%.0f m/s", v)
+end
+
+-- In orbit, how far the picked satellite is and how fast it comes, at
+-- unix seconds `t` (now when nil).
+function M.target_line(p, t)
+    local sat = p.orbit and target()
+    local r, c
+    if sat then r, c = M.closing(p, sat.tle, t) end
+    if not r then return nil end
+    return string.format("%s %s, %s %s", sat.name, metres(r), c >= 0 and "closing" or "opening", rate(c))
 end
 
 -- Fly `dt` seconds over `ground` (metres above the sea under the plane,
@@ -416,9 +474,13 @@ local function pose(p)
 end
 
 local function hud(p)
-    return string.format("%3.0f km/h  alt %4.0f m (%4.0f over ground)  hdg %03.0f",
+    local line = string.format("%3.0f km/h  alt %4.0f m (%4.0f over ground)  hdg %03.0f",
         p.speed * 3.6, p.alt, p.alt - p.ground, p.heading)
+    local far = M.target_line(p)
+    return far and line .. "  " .. far or line
 end
+
+local function note(p) return nil, M.target_line(p) end
 
 local function steer(what, sign)
     return function(p)
@@ -456,7 +518,7 @@ function M.aircraft(spec)
     spec.step = spec.step or function(p, dt, ground_at, frame) return step(p, dt, ground_at, frame, body) end
     spec.pose = spec.pose or pose
     -- The dials show all its line says.
-    if not spec.hud then spec.hud, spec.note = hud, spec.note or function() end end
+    if not spec.hud then spec.hud, spec.note = hud, spec.note or note end
     spec.hint = spec.hint or "the map's keys fly and look around, K J nose (? lists them), f stop"
     return spec
 end
