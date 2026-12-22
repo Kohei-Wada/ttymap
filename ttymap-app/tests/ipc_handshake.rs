@@ -10,6 +10,7 @@ mod common;
 
 use std::io::Read;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,8 +19,10 @@ use ttymap_engine::geo::LonLat;
 use ttymap_engine::ipc::{
     EngineCommand, EngineEvent, PROTOCOL_VERSION, read_message, write_message,
 };
-use ttymap_engine::map::Viewport;
+use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::DrawMode;
+use ttymap_engine::map::render::view3d::{KeptBlocks, KeptGrids, Lens};
+use ttymap_engine::map::{Engine, View3d, Viewport};
 use ttymap_engine::theme::{Color, ThemeId};
 
 /// Hard deadline for the whole handshake. Generous — engine build
@@ -317,4 +320,108 @@ fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
         ["cannot send an event: message exceeds MAX_MESSAGE_BYTES"]
     );
     assert_eq!(status.code(), Some(1));
+}
+
+/// A 3D frame's relief crosses the pipe whole: a `Lens` built from it
+/// on the app's side reads the screen as the engine's own does, for
+/// the frame that carries a tile's buildings and for the next, which
+/// leaves them for the app to keep (#897).
+#[test]
+fn engine_worker_sends_a_3d_frames_relief() {
+    let home = common::home("relief");
+    common::put_tile(&home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
+    let cache = common::cache(&home);
+    let mut config = Config::default();
+    config.render.terrain = false;
+    let (width, height) = (200, 120);
+    let viewport = Viewport {
+        aspect: 1.0,
+        center: LonLat {
+            lon: 139.6915,
+            lat: 35.6895,
+        },
+        zoom: 15.0,
+        width,
+        height,
+        heading: 0.0,
+        view3d: Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            ..View3d::default()
+        }),
+    };
+    let tower = LonLat {
+        lon: 139.69164,
+        lat: 35.68978,
+    };
+    let read = |frame: &MapFrame| {
+        let relief = frame.relief.clone().expect("a 3D frame has its relief");
+        let lens = Lens::new(frame.center, frame.zoom, frame.view3d.unwrap(), relief);
+        let ground: Vec<_> = (0..frame.rows)
+            .flat_map(|row| (0..frame.cols).map(move |col| (col, row)))
+            .map(|(col, row)| lens.ground(f32::from(col) * 2.0 + 1.0, f32::from(row) * 4.0 + 2.0))
+            .collect();
+        let middle = ground
+            [usize::from(frame.rows / 2) * usize::from(frame.cols) + usize::from(frame.cols / 2)];
+        (middle, ground, lens.roof(tower))
+    };
+
+    let mut engine =
+        Engine::new(&config, Some(&cache), width, height, ThemeId::Dark).expect("engine");
+    let (frame, _) =
+        engine.render_waiting(&viewport, &Default::default(), 0.0, Duration::from_secs(30));
+    let want = read(&frame.expect("the engine draws the view"));
+    assert!(want.0.is_some(), "the middle cell sees the ground");
+    assert!(want.2.flatten().is_some(), "the tower has a roof");
+
+    let mut child = common::ttymap(&home)
+        .arg("engine-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn engine-worker");
+    let mut stdin = child.stdin.take().expect("child stdin");
+    let mut stdout = child.stdout.take().expect("child stdout");
+    let init = EngineCommand::Init {
+        version: PROTOCOL_VERSION,
+        config,
+        cache_dir: Some(cache),
+        width,
+        height,
+        theme: ThemeId::Dark,
+    };
+    write_message(&mut stdin, &init).expect("write Init");
+    let (mut kept, mut kept_grids) = (KeptBlocks::default(), KeptGrids::default());
+    for draw in 1..=2 {
+        let command = EngineCommand::Draw {
+            id: draw,
+            time: 0.0,
+            mode: DrawMode::Wait { max_ms: 30_000 },
+            viewport,
+            overlays: Default::default(),
+        };
+        write_message(&mut stdin, &command).expect("write Draw");
+        let mut frame = loop {
+            match read_message(&mut stdout).expect("read EngineEvent") {
+                EngineEvent::FrameReady(f, _) => break f,
+                EngineEvent::Error(e) => panic!("engine reported error: {e}"),
+                EngineEvent::Ready { .. } => {}
+            }
+        };
+        let sent = read(&frame).2;
+        assert_eq!(
+            sent == want.2,
+            draw == 1,
+            "draw {draw} sends the roofs once"
+        );
+        if let Some(relief) = &mut frame.relief {
+            Arc::make_mut(relief).fill_kept(&mut kept, &mut kept_grids);
+        }
+        assert!(read(&frame) == want, "draw {draw}");
+    }
+
+    write_message(&mut stdin, &EngineCommand::Shutdown).expect("write Shutdown");
+    drop(stdin);
+    drop(stdout);
+    let _ = child.wait();
 }
