@@ -102,6 +102,12 @@ impl LuaHandle {
         self.ticks.dispatch_before_map(map);
     }
 
+    /// Whether an `on_tick` subscriber asked for frames at the paint
+    /// rate (`{ animate = true }`).
+    pub fn animating(&self) -> bool {
+        self.ticks.animating()
+    }
+
     /// The tick's cost and each plugin's, as the control socket's
     /// `stats` answers: what `ttymap.frame.tick_stats{ plugins = true }`
     /// returns.
