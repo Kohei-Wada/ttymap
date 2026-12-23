@@ -53,11 +53,12 @@ What the table holds:
 | `eye` | `{ ahead, up }`: metres from its origin to the nearest step, the cockpit |
 | `exhaust` | Optional: `{ nozzles = { { x, y, z, radius } }, min_speed, max_speed }` draws an afterburner flame behind each nozzle, growing from `min_speed` to `max_speed` in m/s, unless the `afterburner` [setting](flight.md#settings) is false |
 | `body` | For `plugin.tps.plane`: metres across its fuselage, kept 2 m off walls; 4 if nil |
-| `handling` | For `plugin.tps.plane`: the most it banks and pitches and how much a press adds, the degrees a second it turns at full bank, the seconds its attitude and speed take to follow, the speed it starts at, its speeds in m/s (`speed_step` a press up to `cruise`, `fast_step` above), and its ceiling in metres above the sea. Optional: `start_agl`, the metres over the ground it starts at, 500 if nil. Optional: `hold_above`, metres over the ground; above them its nose stays where it was put, and its least speed rises 1 m/s for every 60 m over them. Optional: `orbit_above`, metres above the sea; above them it is [in orbit](aircraft.md#in-orbit) |
+| `handling` | For `plugin.tps.plane`: the most it banks and pitches and how much a press adds, the degrees a second it turns at full bank, the seconds its attitude and speed take to follow, the speed it starts at, its speeds in m/s (`speed_step` a press up to `cruise`, `fast_step` above; `max_speed` ends its [speed dial](flight.md#dials)), and its ceiling in metres above the sea. Optional: `start_agl`, the metres over the ground it starts at, 500 if nil. Optional: `hold_above`, metres over the ground; above them its nose stays where it was put, and its least speed rises 1 m/s for every 60 m over them. Optional: `orbit_above`, metres above the sea; above them it is [in orbit](aircraft.md#in-orbit) |
 
 `plane.aircraft` fills in how a plane moves, and `plugin.tps.hover`'s
 `aircraft` how a drone moves (`speeds` and `speed` in place of
-`handling`). An aircraft that moves another way gives these itself:
+`handling`; the fastest of its `speeds` ends its speed dial). The speed
+dial of an aircraft with neither ends at 1,000 km/h. An aircraft that moves another way gives these itself:
 
 | Field | Meaning |
 | --- | --- |
