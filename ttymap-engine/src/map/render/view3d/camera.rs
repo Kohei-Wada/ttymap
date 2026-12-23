@@ -51,6 +51,10 @@ const CLIMB_SPOKES: usize = 8;
 pub(super) const EYE_CLEAR: f32 = 0.5;
 /// Metres of depth an eye camera starts to draw at.
 const EYE_NEAR: f32 = 0.1;
+/// Room for f32 rounding, as a share of the sizes a bound is worked out
+/// from: a bound and what it bounds are worked out in different orders,
+/// each a few ulps (1.2e-7) of those sizes off.
+pub(super) const ROUNDING: f32 = 1e-5;
 /// An eye camera draws as far as a camera circling the ground this many
 /// metres away, or as one at its pitch with its eye as high.
 const EYE_RANGE_M: f32 = 300.0;
@@ -769,6 +773,25 @@ impl Placement {
         [self.east + w(self.warp[0]), self.north + w(self.warp[1])]
     }
 
+    /// Most metres a tile unit spans anywhere within `r` tile units of
+    /// `c` either way: how far apart the warp may lay two points there.
+    pub(super) fn stretch(&self, [u, v]: [f32; 2], r: f32) -> f32 {
+        // The slopes along `u` and `v` at `c`, and the most each changes
+        // within the square: they are linear in `u` and `v`.
+        let [[a, b, da, db], [c, d, dc, dd]] = self.warp.map(|[cu, cv, cuv, cuu, cvv]| {
+            [
+                cu + cuv * v + 2.0 * cuu * u,
+                cv + cuv * u + 2.0 * cvv * v,
+                (cuv.abs() + 2.0 * cuu.abs()) * r,
+                (cuv.abs() + 2.0 * cvv.abs()) * r,
+            ]
+        });
+        // The largest singular value at `c`, plus a bound on that of the
+        // change.
+        let at = (hypot(a + d, b - c) + hypot(a - d, b + c)) / 2.0;
+        at + (da * da + db * db + dc * dc + dd * dd).sqrt()
+    }
+
     /// Whether anything from `lo` to `hi` metres over the tile may be in
     /// view.
     pub(super) fn shows(&self, cam: &Camera, lo: f32, hi: f32) -> bool {
@@ -1469,6 +1492,50 @@ mod tests {
             "{sx} vs {dots}"
         );
         assert!((sy - H as f32 / 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn stretch_bounds_how_far_the_warp_lays_two_points_apart() {
+        // The warp worked out exactly, to check the bound against.
+        let at = |p: &Placement, [u, v]: [f64; 2]| {
+            p.warp.map(|w| {
+                let [cu, cv, cuv, cuu, cvv] = w.map(f64::from);
+                u * (cu + cuv * v + cuu * u) + v * (cv + cvv * v)
+            })
+        };
+        let mut worst = 0.0_f64;
+        let mut k = 0_u32;
+        let mut unit = || {
+            k += 1;
+            (f64::from(k) * 0.618_033_988_75).fract()
+        };
+        for lat in [0.0, 35.7, 60.0, 68.0, 70.0, 80.0, 85.0] {
+            for z in [10, 14, 16] {
+                let c = geo::ll2tile(139.7, lat, z);
+                let anchor = Anchor::new(c.x, c.y, z);
+                for (i, j) in [(0.0, 0.0), (-3.0, 2.0), (4.0, -4.0)] {
+                    let p = anchor.placement(z, c.x.floor() + i, c.y.floor() + j);
+                    for _ in 0..400 {
+                        let m = [unit() * 1.2 - 0.1, unit() * 1.2 - 0.1];
+                        let r = unit() * 0.3;
+                        let q = [
+                            m[0] + (unit() * 2.0 - 1.0) * r,
+                            m[1] + (unit() * 2.0 - 1.0) * r,
+                        ];
+                        let d = (q[0] - m[0]).hypot(q[1] - m[1]);
+                        if d == 0.0 {
+                            continue;
+                        }
+                        let ([a, b], [e, n]) = (at(&p, m), at(&p, q));
+                        let bound = f64::from(p.stretch(m.map(|v| v as f32), r as f32)) * d;
+                        let apart = (e - a).hypot(n - b);
+                        assert!(apart <= bound * (1.0 + 1e-6), "{lat} {z}: {apart} {bound}");
+                        worst = worst.max(apart / bound);
+                    }
+                }
+            }
+        }
+        assert!(worst > 0.99, "a loose bound: {worst}");
     }
 
     #[test]

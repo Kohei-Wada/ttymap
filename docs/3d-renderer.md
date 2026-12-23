@@ -19,8 +19,7 @@ looks like to a user: [3D view](3d-view.md).
   dot resolution, ground first, then buildings far to near, then packs
   the dots into cells (`pack.rs`). `view3d/mod.rs` runs the stages.
 - The engine is stateless: everything a frame needs is in the
-  `Viewport` (`view3d: Option<View3d>`). The camera, its easing, flights
-  and who drives it live in `MapState` in the parent process.
+  `Viewport` (`view3d: Option<View3d>`).
 - Pitch: Lua, keys and `snap --3d` use 0 = straight down (10..78); the
   engine uses 90 = straight down (12..80) and converts at the boundary.
 
@@ -88,6 +87,11 @@ The ground is split by depth so each piece is drawn once.
 - Roads stop with the fog (trunk and primary at 0.3 of it, motorways at
   0.6, tertiary 0.3 and secondary 0.45 in the mid band): ending them
   later piles them into level stripes along the horizon.
+- A near way's segment past its class's end over any ground of its tile
+  is not cut to the grid.
+- Buildings that cannot show are dropped a cell at a time
+  (`scene::Cells`, 8×8 a tile) before projecting: out of sight, or too
+  low and far to show (`look::gone`).
 - A building past `FADE_FROM` that shows no edge is left out: its faces
   hid most road dots in the near range's tail.
 - Lines on terrain test depth at each dot's center, where the terrain's
@@ -107,8 +111,7 @@ The ground is split by depth so each piece is drawn once.
 - With 24-bit colors a cell all sky is an upper half block in two
   colors, so the gradient steps twice a row; a dither of whole cells
   showed a checkered grain. The cursor is moved to the cell after each
-  block element, since a terminal may take one as two cells wide; this
-  is why a frame that repaints the whole sky nearly doubles in bytes.
+  block element, since a terminal may take one as two cells wide.
   Without 24-bit colors each look is one
   xterm color, switched halfway through a blend: a gradient in the
   cube's few blues broke into stripes.
@@ -155,5 +158,3 @@ so a mark is found where it is drawn.
   regenerate): `shinjuku-*` and `tokyo-*` with terrain off from an
   OpenFreeMap fixture tile, `terrain-*` on synthetic hills covering the
   bands, fog and ridges, `sky-*` at a fixed moment in both styles.
-- `ttymap snap --3d HEADING,PITCH --time …` draws a still to check by
-  hand.

@@ -5,12 +5,12 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::camera::{Camera, Placement, clip, clip_near, clip_polygon};
+use super::camera::{Camera, Placement, ROUNDING, clip, clip_near, clip_polygon};
 use super::fog::Fog;
-use super::look::{CORNER_GAP, Colors, Look, look};
+use super::look::{CORNER_GAP, Colors, Look, gone, look};
 use super::record::Edge;
 use super::record::{self, Out};
-use super::scene::{Bounds, Building, Scene};
+use super::scene::{Bounds, Building, Cell, Scene};
 use super::terrain::{self, TileGround};
 use super::walls::{self, Wall};
 use super::{Bands, Frame, Painter};
@@ -153,6 +153,30 @@ fn uneven(cam: &Camera, place: Placement, b: &Building, lz: f32, stray: f32) -> 
     stray * cam.f / depth >= 0.5
 }
 
+/// Whether a building in `cell` of a tile at `place` may show: one
+/// that `Placement::sees` passes over the near range and `gone` leaves
+/// in. A cell that may not holds none that may.
+fn may_show(cam: &Camera, place: Placement, cell: &Cell, heights: bool) -> bool {
+    let Cell { bounds, reach, top } = *cell;
+    if bounds.r < 0.0 {
+        return false;
+    }
+    // On the ground a building's middle lies within `reach` times the
+    // warp's stretch of the cell's; `sees` draws its circle at the tile's
+    // scale.
+    let middle = [bounds.x, bounds.y];
+    let stretch = place.stretch(middle, bounds.r);
+    let [x, y] = place.ground(cam, middle);
+    let size = x.abs() + y.abs() + cam.dist;
+    let r = stretch.max(place.scale) * bounds.r;
+    if !cam.sees([x, y], r + ROUNDING * (size + r), top, cam.near_end) {
+        return false;
+    }
+    let off = stretch * reach * cam.cos_p.abs();
+    let least = cam.depth(y, 0.0) - off - ROUNDING * (size + off);
+    !gone(top, heights, least / cam.ground_dist())
+}
+
 /// The part of `share`, a range over every tile's buildings laid end to
 /// end, that falls in a tile of `n` buildings whose first is at `from`.
 fn within(share: &Range<usize>, from: usize, n: usize) -> Range<usize> {
@@ -221,7 +245,19 @@ impl<O: Out> Painter<O> {
             }
             let lift = bands.lift(cam, i);
             let footing = bands.footings[i].as_deref();
+            let heights = self.heights;
+            self.live.clear();
+            self.live.extend(
+                scene
+                    .cells
+                    .cells
+                    .iter()
+                    .map(|c| may_show(cam, *place, c, heights)),
+            );
             for k in part {
+                if !self.live[usize::from(scene.cells.of[k])] {
+                    continue;
+                }
                 let b = &scene.buildings[k];
                 let (lz, foot) = match (lift, footing) {
                     (Some(ground), Some(f)) => (
@@ -267,6 +303,11 @@ impl<O: Out> Painter<O> {
     /// One building, `s`.
     fn draw_building(&mut self, cam: &Camera, colors: &Colors, s: &Standing<'_>) {
         let (b, place, lz) = (s.b, s.place, s.lz);
+        let [_, cy] = place.ground(cam, [b.bounds.x, b.bounds.y]);
+        let depth = cam.depth(cy, 0.0) / cam.ground_dist();
+        if gone(b.top, self.heights, depth) {
+            return;
+        }
         let (top, base) = (b.top + lz, b.base + lz);
         let end = if s.mid.is_some() {
             f32::MAX
@@ -290,8 +331,6 @@ impl<O: Out> Painter<O> {
             cut |= stand(cam, &mut self.walls[..n], f, top);
         }
 
-        let [_, cy] = place.ground(cam, [b.bounds.x, b.bounds.y]);
-        let depth = cam.depth(cy, 0.0) / cam.ground_dist();
         let fade = match s.mid {
             Some(_) => 0.5,
             None => ((depth - FADE_FROM) / (FADE_TO - FADE_FROM)).clamp(0.0, 1.0),
@@ -588,8 +627,8 @@ fn facing(p: &Corner, q: &Corner, eye_y: f32) -> f32 {
 mod tests {
     use super::super::layers::{Layers, Tints};
     use super::super::pack;
-    use super::super::scene::{Bounds, Vertex};
-    use super::super::tests::camera;
+    use super::super::scene::{Bounds, Cells, Vertex};
+    use super::super::tests::{Rng, camera, somewhere};
     use super::*;
     use crate::theme::Indexed;
 
@@ -681,6 +720,110 @@ mod tests {
         fn edges(&self) -> Vec<&Edge> {
             self.painter.rec.edges(record::EDGES).collect()
         }
+    }
+
+    /// Buildings of any size and height over a tile and a little past it.
+    fn buildings(rng: &mut Rng, n: usize) -> Vec<Building> {
+        (0..n)
+            .map(|_| {
+                let (x, y) = (rng.within(-0.02, 1.02), rng.within(-0.02, 1.02));
+                let half = rng.within(0.0002, 0.01);
+                let ring = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                    .map(|(u, v)| Vertex {
+                        p: [x + u * half, y + v * half],
+                        light: 0.5,
+                        cut: false,
+                        corner: true,
+                    })
+                    .to_vec();
+                Building {
+                    rings: vec![ring],
+                    bounds: Bounds {
+                        x,
+                        y,
+                        r: half * 2.0_f32.sqrt(),
+                    },
+                    base: 0.0,
+                    top: 3.0 * 2.0_f32.powf(rng.within(0.0, 7.0)),
+                }
+            })
+            .collect()
+    }
+
+    /// Each building of each case, whether its tile carries heights and
+    /// whether the cell it is in may show.
+    fn each_case(cases: usize, mut check: impl FnMut(&Camera, Placement, &Building, bool, bool)) {
+        let mut rng = Rng(7);
+        let (mut left_out, mut kept) = (0, 0);
+        for _ in 0..cases {
+            let (cam, tiles) = somewhere(&mut rng);
+            for place in tiles {
+                let heights = rng.unit() < 0.8;
+                let bs = buildings(&mut rng, 40);
+                let cells = Cells::new(&bs);
+                for (b, &c) in bs.iter().zip(&cells.of) {
+                    let may = may_show(&cam, place, &cells.cells[usize::from(c)], heights);
+                    if may {
+                        kept += 1
+                    } else {
+                        left_out += 1
+                    }
+                    check(&cam, place, b, heights, may);
+                }
+            }
+        }
+        assert!(
+            left_out > 10 * kept / 100 && kept > 10 * left_out / 100,
+            "{left_out} {kept}"
+        );
+    }
+
+    #[test]
+    fn a_cell_left_out_holds_no_building_its_own_tests_keep() {
+        each_case(3000, |cam, place, b, heights, may| {
+            if may {
+                return;
+            }
+            let [_, y] = place.ground(cam, [b.bounds.x, b.bounds.y]);
+            let depth = cam.depth(y, 0.0) / cam.ground_dist();
+            assert!(
+                !place.sees(cam, b.bounds, b.top, cam.near_end) || gone(b.top, heights, depth),
+                "{:?} {} at {place:?}",
+                b.bounds,
+                b.top
+            );
+        });
+    }
+
+    #[test]
+    fn no_building_in_a_cell_left_out_would_have_been_drawn() {
+        let mut drawn = 0;
+        each_case(200, |cam, place, b, heights, may| {
+            let mut r: Painter = Painter {
+                next_id: 1,
+                heights,
+                edges: record::EDGES,
+                ..Default::default()
+            };
+            r.rec.reset(cam.w as usize, cam.h as usize, cam.h as usize);
+            r.rec.set_slot(record::BUILDINGS);
+            let s = Standing {
+                b,
+                place,
+                lz: 0.0,
+                foot: None,
+                mid: None,
+            };
+            r.draw_building(cam, &Colors::new(&crate::theme::DARK), &s);
+            assert!(
+                may || r.next_id == 1,
+                "{:?} {} at {place:?}",
+                b.bounds,
+                b.top
+            );
+            drawn += usize::from(r.next_id > 1);
+        });
+        assert!(drawn > 1000, "{drawn}");
     }
 
     #[test]

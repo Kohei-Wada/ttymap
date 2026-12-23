@@ -139,6 +139,26 @@ impl Look {
     }
 }
 
+/// Depth, in ground distances, from which a low building shows nothing.
+const LOW_GONE: f32 = 1.5;
+
+/// A building's height class: low, mid or tall.
+fn class(top: f32, heights: bool) -> usize {
+    match top {
+        _ if !heights => 0,
+        h if h > 90.0 => 2,
+        h if h > 35.0 => 1,
+        _ => 0,
+    }
+}
+
+/// Whether a building `top` metres tall, `depth` ground distances away,
+/// shows no line and no dot however big it is: a low one far off. It
+/// holds as well for any lower and farther.
+pub(super) fn gone(top: f32, heights: bool, depth: f32) -> bool {
+    class(top, heights) == 0 && depth >= LOW_GONE
+}
+
 /// Edges for every building big enough to show one, and dither on the
 /// faces, sparser the lower and farther the building, so low-rise blocks
 /// stay quiet.
@@ -151,15 +171,11 @@ pub(super) fn look(
     rise: f32,
     heights: bool,
 ) -> Look {
-    let class = match b.top {
-        _ if !heights => 0,
-        h if h > 90.0 => 2,
-        h if h > 35.0 => 1,
-        _ => 0,
-    };
+    let class = class(b.top, heights);
+    let gone = gone(b.top, heights, depth);
     let size = wide.max(rise);
     // Far low-rise would be a carpet of edges with nothing to read in it.
-    let shown = class > 0 || (size >= 6.0 && depth < 1.5);
+    let shown = !gone && (class > 0 || size >= 6.0);
     let edge = shown.then(|| {
         // Low blocks dim sooner, so the tall ones stand out of them.
         let fade = if class == 0 {
@@ -172,6 +188,7 @@ pub(super) fn look(
     let faces = colors.faces[class];
     // Eighths for dark wall, lit wall and roof.
     let mut dens: [u8; 3] = match class {
+        _ if gone => [0, 0, 0],
         2 => [1, 2, 3],
         1 => [1, 2, 2],
         _ if b.top > 15.0 && depth < 1.3 && size > 8.0 => [0, 0, 1],

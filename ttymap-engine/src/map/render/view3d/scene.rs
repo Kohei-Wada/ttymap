@@ -162,6 +162,64 @@ pub(super) struct Scene {
     pub(super) labels: Vec<Label>,
     /// The buildings as solid blocks, for a plugin's questions.
     pub(super) blocks: Arc<Blocks>,
+    /// The buildings sorted into cells, to leave out a cell at a time.
+    pub(super) cells: Cells,
+}
+
+/// Cells across and down a tile that its buildings are sorted into.
+const CELLS: usize = 8;
+
+/// A tile's buildings sorted into `CELLS` × `CELLS` cells by their
+/// middles: each building's cell, and what each cell holds.
+#[derive(Default)]
+pub(super) struct Cells {
+    pub(super) of: Vec<u8>,
+    pub(super) cells: Vec<Cell>,
+}
+
+/// What one cell holds: a circle around its middle holding every
+/// building in it whole (`r` below 0 when it is empty), the farthest a
+/// building's middle lies from the cell's, and the tallest top.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Cell {
+    pub(super) bounds: Bounds,
+    pub(super) reach: f32,
+    pub(super) top: f32,
+}
+
+impl Cells {
+    pub(super) fn new(buildings: &[Building]) -> Self {
+        let n = CELLS as f32;
+        let mut c = Cells {
+            of: Vec::with_capacity(buildings.len()),
+            cells: (0..CELLS * CELLS)
+                .map(|k| Cell {
+                    bounds: Bounds {
+                        x: ((k % CELLS) as f32 + 0.5) / n,
+                        y: ((k / CELLS) as f32 + 0.5) / n,
+                        r: -1.0,
+                    },
+                    reach: 0.0,
+                    top: f32::MIN,
+                })
+                .collect(),
+        };
+        let at = |v: f32| ((v * n).floor().max(0.0) as usize).min(CELLS - 1);
+        for b in buildings {
+            let k = at(b.bounds.y) * CELLS + at(b.bounds.x);
+            c.of.push(k as u8);
+            let cell = &mut c.cells[k];
+            let d = (b.bounds.x - cell.bounds.x).hypot(b.bounds.y - cell.bounds.y);
+            cell.bounds.r = cell.bounds.r.max(d + b.bounds.r);
+            cell.reach = cell.reach.max(d);
+            cell.top = cell.top.max(b.top);
+        }
+        c
+    }
+
+    fn bytes(&self) -> usize {
+        self.of.capacity() + self.cells.capacity() * size_of::<Cell>()
+    }
 }
 
 fn text<'a>(f: &'a Feature, key: &str) -> &'a str {
@@ -255,6 +313,7 @@ impl Scene {
             + self.labels.capacity() * size_of::<Label>()
             + labels.sum::<usize>()
             + self.blocks.bytes()
+            + self.cells.bytes()
     }
 
     pub(super) fn new(tile: &DecodedTile, renderer: &Renderer) -> Self {
@@ -264,6 +323,7 @@ impl Scene {
             buildings: Vec::new(),
             labels: Vec::new(),
             blocks: Arc::default(),
+            cells: Cells::default(),
         };
         let mut building_extent = 4096;
         // Sorted, so the same tile always yields the same scene.
@@ -316,6 +376,7 @@ impl Scene {
         s.ground.sort_by_key(|g| g.what == Ground::Water);
         s.buildings.shrink_to_fit();
         s.blocks = Arc::new(Blocks::new(&s.buildings, building_extent));
+        s.cells = Cells::new(&s.buildings);
         s
     }
 

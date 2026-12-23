@@ -680,13 +680,14 @@ pub(super) fn on_tile(a: [f32; 2], b: [f32; 2]) -> Option<([f32; 2], [f32; 2])> 
 
 /// The segment from `a` to `b` (tile units) of a tile placed at `place`,
 /// cut into pieces that lie on its ground as drawn, each piece's ends on
-/// the turned ground.
+/// the turned ground; where it is cut goes in `stops`.
 pub(super) fn pieces<'a>(
     cam: &'a Camera,
     place: Placement,
     ground: TileGround<'a>,
     a: [f32; 2],
     b: [f32; 2],
+    stops: &'a mut Vec<f32>,
 ) -> impl Iterator<Item = ([f32; 3], [f32; 3])> + 'a {
     let at = move |t: f32| {
         ground.point(
@@ -695,10 +696,9 @@ pub(super) fn pieces<'a>(
             [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
         )
     };
-    let mut stops = Vec::new();
-    grid_stops(a, b, ground.cells(), &mut stops);
+    grid_stops(a, b, ground.cells(), stops);
     let mut from = at(0.0);
-    stops.into_iter().map(move |t| {
+    stops.iter().map(move |&t| {
         let to = at(t);
         (std::mem::replace(&mut from, to), to)
     })
