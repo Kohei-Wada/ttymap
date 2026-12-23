@@ -53,6 +53,10 @@ CI runs these three on Linux, macOS and Windows. Rust 2024 edition;
 the build compiles the tile protobuf with `protox`, so no system
 `protoc` is needed.
 
+`nix develop -c make lua-lint` checks the Lua in `runtime/` and `plugins/`:
+its form (StyLua, `stylua runtime plugins` fixes it), luacheck and the types
+lua-language-server sees. CI and the pre-commit hook run it too.
+
 Docs are part of done. When you change a key, flag, option or module,
 grep `README.md`, `CLAUDE.md` and `docs/` for it in the same PR. Each
 fact lives in one file; other files link to it.

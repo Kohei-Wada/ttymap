@@ -1,0 +1,18 @@
+#!/bin/sh
+
+set -e
+
+echo '+cargo test'
+cargo test
+echo '+cargo clippy -- -D warnings'
+cargo clippy -- -D warnings
+echo '+cargo fmt -- --check'
+cargo fmt -- --check
+echo '+make lua-lint'
+if command -v stylua >/dev/null; then
+    make lua-lint
+elif command -v nix >/dev/null; then
+    nix develop -c make lua-lint
+else
+    echo 'no stylua or nix: Lua checks skipped (CI runs them)'
+fi

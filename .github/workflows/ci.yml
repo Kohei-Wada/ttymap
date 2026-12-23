@@ -118,6 +118,14 @@ jobs:
       - uses: cachix/install-nix-action@v32
       - run: nix develop -c make docs-lint
 
+  # Form, lint and types of the bundled Lua, with the dev shell's tools.
+  lua-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v32
+      - run: nix develop -c make lua-lint
+
   # Builds flake.nix and starts the result with a clean HOME: the runtime
   # and ttymap's own plugins must come from the store.
   nix:

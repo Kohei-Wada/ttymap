@@ -51,8 +51,8 @@
         };
       });
 
-      # The package's toolchain and build inputs, and the docs checks (`make docs`),
-      # at the versions flake.lock pins.
+      # The package's toolchain and build inputs, the docs checks (`make docs`) and the
+      # Lua checks (`make lua-lint`), at the versions flake.lock pins.
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
@@ -65,6 +65,9 @@
             mdbook
             lychee
             (python3.withPackages (p: [ p.pillow ]))
+            stylua
+            lua54Packages.luacheck
+            lua-language-server
           ];
         };
       });
