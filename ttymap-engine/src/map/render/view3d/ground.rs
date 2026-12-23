@@ -1,7 +1,7 @@
 //! The ground of the 3D view: the near tiles' water, parks and woods,
 //! and past them the far ground and the horizon in the fog.
 
-use super::camera::{Camera, Placement, clip_polygon, hypot};
+use super::camera::{Camera, Placement, Surface, clip_polygon, hypot};
 use super::globe::{SEA_DENS, clip_depth};
 use super::look::Colors;
 use super::record::{self, Out};
@@ -141,9 +141,9 @@ impl<O: Out> Painter<O> {
                 self.rec.fill(&self.rings[..n], None, color, dens, 0);
                 continue;
             }
-            if let Some(plane) = cam.level(z0) {
+            if let Some(water) = cam.water(z0) {
                 self.rec
-                    .fill_on_terrain(&self.rings[..n], plane, color, dens);
+                    .fill_on_terrain(&self.rings[..n], Surface::Water(water), color, dens);
             }
         }
     }

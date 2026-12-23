@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use super::camera::Dot;
+use super::camera::{Dot, Surface};
 use super::cover::Patch;
 use super::fog::Fog;
 use super::layers::{Layers, Tints, between_dots, bounds, tri_rows};
@@ -71,7 +71,7 @@ enum Call {
     },
     OnTerrain {
         rings: Range<usize>,
-        plane: [f32; 3],
+        surface: Surface,
         color: Color,
         dens: u8,
     },
@@ -98,7 +98,7 @@ pub(super) trait Out {
     fn fill_on_terrain(
         &mut self,
         rings: &[Vec<(f32, f32)>],
-        plane: [f32; 3],
+        surface: Surface,
         color: Color,
         dens: u8,
     );
@@ -147,11 +147,11 @@ impl Out for Direct<'_> {
     fn fill_on_terrain(
         &mut self,
         rings: &[Vec<(f32, f32)>],
-        plane: [f32; 3],
+        surface: Surface,
         color: Color,
         dens: u8,
     ) {
-        self.l.fill_on_terrain(rings, plane, color, dens);
+        self.l.fill_on_terrain(rings, surface, color, dens);
     }
 
     fn road(&mut self, slot: usize, road: Segment, fog: Fog, fade: f32) {
@@ -305,7 +305,7 @@ impl Out for Recorder {
     fn fill_on_terrain(
         &mut self,
         rings: &[Vec<(f32, f32)>],
-        plane: [f32; 3],
+        surface: Surface,
         color: Color,
         dens: u8,
     ) {
@@ -313,7 +313,7 @@ impl Out for Recorder {
         let rows = self.rows(y0, y1);
         let call = Call::OnTerrain {
             rings,
-            plane,
+            surface,
             color,
             dens,
         };
@@ -371,10 +371,10 @@ pub(super) fn play(
                     } => l.fill_over_dots(&rec.rings[rings.clone()], *plane, *color, *dens, *id),
                     Call::OnTerrain {
                         rings,
-                        plane,
+                        surface,
                         color,
                         dens,
-                    } => l.fill_on_terrain(&rec.rings[rings.clone()], *plane, *color, *dens),
+                    } => l.fill_on_terrain(&rec.rings[rings.clone()], *surface, *color, *dens),
                     Call::Road(road, fog, fade) => l.far_road(road, *fog, *fade, tints),
                     Call::Edge(e) => l.edge(e),
                 }
@@ -412,7 +412,12 @@ mod tests {
         let mut rec = recorder();
         rec.fill(&rect(2.0, 12.0, 30.0, 17.0), PLANE, Indexed(61), 0, 1);
         assert_eq!(reaching(&rec), [0, 1, 0, 0]);
-        rec.fill_on_terrain(&rect(2.0, 5.0, 30.0, 25.0), [0.0, 0.0, 1.0], Indexed(31), 0);
+        rec.fill_on_terrain(
+            &rect(2.0, 5.0, 30.0, 25.0),
+            Surface::Plane([0.0, 0.0, 1.0]),
+            Indexed(31),
+            0,
+        );
         assert_eq!(reaching(&rec), [1, 2, 1, 0]);
         assert_eq!((rec.slots[GROUND].len(), rec.used), (2, 2));
     }

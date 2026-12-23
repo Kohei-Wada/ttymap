@@ -731,6 +731,7 @@ pub(super) fn grid_stops(a: [f32; 2], b: [f32; 2], [cu, cv]: [usize; 2], out: &m
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::render::view3d::camera::Surface;
     use crate::theme::Indexed;
     use crate::theme::{BRIGHT, DARK};
 
@@ -781,7 +782,7 @@ mod tests {
         fn terrain_line(&mut self, _: Dot, _: Dot, _: Color) {}
         fn ground_line(&mut self, _: (f32, f32), _: (f32, f32), _: Color) {}
         fn fill(&mut self, _: &[Vec<(f32, f32)>], _: Option<[f32; 3]>, _: Color, _: u8, _: u32) {}
-        fn fill_on_terrain(&mut self, _: &[Vec<(f32, f32)>], _: [f32; 3], _: Color, _: u8) {}
+        fn fill_on_terrain(&mut self, _: &[Vec<(f32, f32)>], _: Surface, _: Color, _: u8) {}
         fn road(
             &mut self,
             _: usize,

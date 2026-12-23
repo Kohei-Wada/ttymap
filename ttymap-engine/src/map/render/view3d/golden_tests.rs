@@ -2947,6 +2947,176 @@ fn the_sea_round_the_point_opposite_leaves_the_land_dry() {
     }
 }
 
+/// Tiles of sea all round but for `land`, with a lake on it at `lake`
+/// (`[west, south, east, north]`).
+fn coast(key: &TileKey, land: [f64; 4], lake: [f64; 4]) -> decode::DecodedTile {
+    use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+    use crate::map::tile::{PropertyValue, Props};
+
+    const EXTENT: f64 = 4096.0;
+    let box_of = |[w, s, e, n]: [f64; 4]| {
+        let (a, b) = (
+            crate::geo::ll2tile(w, n, key.z),
+            crate::geo::ll2tile(e, s, key.z),
+        );
+        let (x0, y0) = (a.x - f64::from(key.x), a.y - f64::from(key.y));
+        let (x1, y1) = (b.x - f64::from(key.x), b.y - f64::from(key.y));
+        [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+            .map(|(x, y)| TilePoint {
+                x: (x.clamp(-0.1, 1.1) * EXTENT) as i16,
+                y: (y.clamp(-0.1, 1.1) * EXTENT) as i16,
+            })
+            .to_vec()
+    };
+    let water = |class: &str, rings: Vec<Vec<TilePoint>>| {
+        let mut p = Props::new();
+        p.insert(Arc::from("$type"), PropertyValue::String("Polygon".into()));
+        p.insert(Arc::from("class"), PropertyValue::String(class.into()));
+        Feature {
+            layer_name: Arc::from("water"),
+            properties: Arc::new(p),
+            points: Arc::new(rings),
+            min_x: 0.0,
+            max_x: EXTENT,
+            min_y: 0.0,
+            max_y: EXTENT,
+        }
+    };
+    let mut hole = box_of(land);
+    hole.reverse();
+    let sea = water("ocean", vec![box_of([-180.0, -85.0, 180.0, 85.0]), hole]);
+    let mut tile = decode::DecodedTile::empty();
+    tile.layers.insert(
+        "water".to_string(),
+        TileLayer {
+            extent: EXTENT as u32,
+            tree: rstar::RTree::bulk_load(vec![sea, water("lake", vec![box_of(lake)])]),
+        },
+    );
+    tile
+}
+
+/// Round 4's view of Kanto (zoom 7.6, heading 20, pitch 58) on terrain
+/// `ground` (`lon`, `lat`), with `coast`'s tiles.
+fn kanto(land: [f64; 4], lake: [f64; 4], ground: &dyn Fn(f64, f64) -> f32) -> MapFrame {
+    let at = Fixture {
+        center: LonLat {
+            lon: 139.75,
+            lat: 35.3,
+        },
+        ..TOKYO
+    };
+    let others = move |key: &TileKey| coast(key, land, lake);
+    let z = TOKYO.key.z;
+    let ground = move |x: f64, y: f64| {
+        let ll = crate::geo::tile2ll(x, y, z);
+        ground(ll.lon, ll.lat)
+    };
+    Shot {
+        fixture: &at,
+        zoom: 7.6,
+        view: look(20.0, crate::map::camera::engine_pitch(58.0)),
+        ground: Some(&ground),
+        others: Some(&others),
+        size: (240, 67),
+        ..Shot::default()
+    }
+    .take()
+}
+
+/// Of the cells whose ground lies in `[west, south, east, north]`, in the
+/// frame's lower `share` of rows, how many the water changed from `dry`,
+/// and how many there are. Terrain high up takes the water's colour.
+fn wet_in(f: &MapFrame, dry: &MapFrame, area: [f64; 4], share: f32) -> (usize, usize) {
+    let (cols, rows) = (f.cols as usize, f.rows as usize);
+    let lens = eye_lens(f);
+    let [w, s, e, n] = area;
+    let cells: Vec<usize> = (0..rows * cols)
+        .filter(|&i| (i / cols) as f32 >= rows as f32 * (1.0 - share))
+        .filter(|&i| {
+            let (x, y) = ((i % cols) as f32 * 2.0, (i / cols) as f32 * 4.0);
+            [(0.2, 0.2), (1.8, 0.2), (0.2, 3.8), (1.8, 3.8)]
+                .iter()
+                .all(|(dx, dy)| {
+                    lens.ground(x + dx, y + dy)
+                        .is_some_and(|ll| (w..e).contains(&ll.lon) && (s..n).contains(&ll.lat))
+                })
+        })
+        .collect();
+    let wet = cells
+        .iter()
+        .filter(|&&i| (f.cells[i].ch, f.cells[i].fg) != (dry.cells[i].ch, dry.cells[i].fg))
+        .count();
+    (wet, cells.len())
+}
+
+const ALL_LAND: [f64; 4] = [-180.0, -85.0, 180.0, 85.0];
+const NO_LAND: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
+const NO_LAKE: [f64; 4] = [2.0, 2.0, 3.0, 3.0];
+
+#[test]
+fn the_near_sea_on_terrain_is_water_out_to_the_far_ground() {
+    let flat = |_: f64, _: f64| 0.0;
+    let f = kanto(NO_LAND, NO_LAKE, &flat);
+    let dry = kanto(ALL_LAND, NO_LAKE, &flat);
+    let (wet, sea) = wet_in(&f, &dry, [100.0, 0.0, 180.0, 60.0], 0.4);
+    assert!(
+        sea > 2000 && wet * 100 >= sea * 98,
+        "{wet} of {sea} cells of near sea are water"
+    );
+}
+
+#[test]
+fn a_hill_in_front_of_the_sea_hides_the_water_behind_it() {
+    // Land south of 34.9°N, its shore a ridge 1000 m high; sea past it.
+    let land = [100.0, 0.0, 180.0, 34.9];
+    let ridge = |_: f64, lat: f64| {
+        if (34.6..34.9).contains(&lat) {
+            1000.0
+        } else {
+            0.0
+        }
+    };
+    let f = kanto(land, NO_LAKE, &ridge);
+    let dry = kanto(ALL_LAND, NO_LAKE, &ridge);
+    // Off the shore's edge, where the stepped ground meets the coast.
+    let (wet, hill) = wet_in(&f, &dry, [100.0, 34.62, 180.0, 34.88], 1.0);
+    assert!(
+        hill > 200 && wet * 100 <= hill,
+        "{wet} of {hill} cells of the ridge are wet"
+    );
+    let (wet, sea) = wet_in(&f, &dry, [100.0, 35.0, 180.0, 36.0], 1.0);
+    assert!(
+        sea > 200 && wet * 100 >= sea * 98,
+        "{wet} of {sea} cells of sea behind are water"
+    );
+}
+
+#[test]
+fn a_lake_up_on_a_plateau_near_the_eye_is_water() {
+    let land = [120.0, 20.0, 160.0, 50.0];
+    let lake = [139.3, 34.75, 140.2, 35.0];
+    let plateau = |lon: f64, lat: f64| {
+        if (139.1..140.4).contains(&lon) && (34.65..35.1).contains(&lat) {
+            600.0
+        } else {
+            0.0
+        }
+    };
+    let f = kanto(land, lake, &plateau);
+    let dry = kanto(ALL_LAND, NO_LAKE, &plateau);
+    let (wet, cells) = wet_in(&f, &dry, [139.35, 34.78, 140.15, 34.97], 1.0);
+    assert!(
+        cells > 50 && wet * 100 >= cells * 95,
+        "{wet} of {cells} cells of the lake are water"
+    );
+    let (wet, dry) = wet_in(&f, &dry, [139.0, 35.2, 141.0, 36.0], 1.0);
+    assert!(
+        dry > 200 && wet * 100 <= dry,
+        "{wet} of {dry} cells of land are wet"
+    );
+}
+
 #[test]
 fn from_far_out_the_night_side_darkens_by_the_sun_at_each_place() {
     let at = Fixture {

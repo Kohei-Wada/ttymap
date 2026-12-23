@@ -1,7 +1,7 @@
 //! Roads in the 3D view: the near tiles' ways, and past them the mid
 //! band's and the far ground's, thinning out into the fog.
 
-use super::camera::{CORNERS, Camera, Placement, clip, cross_near};
+use super::camera::{CORNERS, Camera, Placement, Surface, clip, cross_near};
 use super::cover::Patch;
 use super::fog::Fog;
 use super::look::Colors;
@@ -404,7 +404,8 @@ impl<O: Out> Painter<O> {
             None => self.rec.fill(&rings, None, color, BAND_DENS, 0),
             Some(_) => {
                 if let Some(plane) = plane_of(&scr) {
-                    self.rec.fill_on_terrain(&rings, plane, color, BAND_DENS);
+                    self.rec
+                        .fill_on_terrain(&rings, Surface::Plane(plane), color, BAND_DENS);
                 }
             }
         }

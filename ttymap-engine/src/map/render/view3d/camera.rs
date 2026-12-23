@@ -626,6 +626,30 @@ impl Camera {
         })
     }
 
+    /// Level water `z` metres up, dropped with the earth's curve as the
+    /// ground is; `None` unless the camera stands above it.
+    pub(super) fn water(&self, z: f32) -> Option<Water> {
+        let Bend { back, r, base } = self.curve;
+        let k = 1.0 / (2.0 * f64::from(r));
+        // The eye's way ahead of the curve's center, which `back` puts
+        // under the eye but for a camera passing to the ball.
+        let e = f64::from(back) - f64::from(self.dist) * f64::from(self.cos_p);
+        let c = f64::from(self.eye_z()) - f64::from(z) - f64::from(base) + k * e * e;
+        (c > 0.0).then(|| Water {
+            mx: f64::from(self.w) / 2.0,
+            cy: f64::from(self.cy),
+            tall: f64::from(self.tall()),
+            cos_r: f64::from(self.cos_r),
+            sin_r: f64::from(self.sin_r),
+            f: f64::from(self.f),
+            cos_p: f64::from(self.cos_p),
+            sin_p: f64::from(self.sin_p),
+            e,
+            k,
+            c,
+        })
+    }
+
     pub(super) fn depth(&self, y: f32, z: f32) -> f32 {
         let z = z - self.zp;
         y * self.cos_p - z * self.sin_p + self.dist
@@ -776,6 +800,62 @@ impl Placement {
 
     pub(super) fn sees(&self, cam: &Camera, b: Bounds, height: f32, far: f32) -> bool {
         cam.sees(self.ground(cam, [b.x, b.y]), b.r * self.scale, height, far)
+    }
+}
+
+/// What a fill on the terrain lies on, as inverse depths across the
+/// screen: a plane of them, or water bent with the earth's curve.
+#[derive(Clone, Copy)]
+pub(super) enum Surface {
+    Plane([f32; 3]),
+    Water(Water),
+}
+
+/// Level water seen through the screen, from [`Camera::water`].
+#[derive(Clone, Copy)]
+pub(super) struct Water {
+    mx: f64,
+    cy: f64,
+    tall: f64,
+    cos_r: f64,
+    sin_r: f64,
+    f: f64,
+    cos_p: f64,
+    sin_p: f64,
+    e: f64,
+    k: f64,
+    c: f64,
+}
+
+impl Water {
+    /// Inverse depth of the water through the screen dot `x`, `y`, as
+    /// [`Camera::ray`] finds the way; 0 where the eye looks past it.
+    pub(super) fn near(&self, x: f32, y: f32) -> f32 {
+        let (a, b) = (f64::from(x) - self.mx, (self.cy - f64::from(y)) * self.tall);
+        let (u, v) = (
+            a * self.cos_r + b * self.sin_r,
+            b * self.cos_r - a * self.sin_r,
+        );
+        let ahead = self.f * self.cos_p + v * self.sin_p;
+        let up = v * self.cos_p - self.f * self.sin_p;
+        // The eye plus `t` rays meets the dropped water where
+        // `qa t² + qb t + c` is 0, at a depth of `t f`.
+        let qa = self.k * (u * u + ahead * ahead);
+        let qb = up + 2.0 * self.k * self.e * ahead;
+        let disc = qb * qb - 4.0 * qa * self.c;
+        if disc < 0.0 {
+            return 0.0;
+        }
+        let q = -0.5 * (qb + disc.sqrt().copysign(qb));
+        let t = [self.c / q, q / qa]
+            .into_iter()
+            .filter(|t| t.is_finite() && *t > 0.0)
+            .fold(f64::INFINITY, f64::min);
+        if t.is_finite() {
+            (1.0 / (t * self.f)) as f32
+        } else {
+            0.0
+        }
     }
 }
 
@@ -2066,6 +2146,28 @@ mod tests {
                 (across / down - 1.0).abs() < 1e-4,
                 "{aspect}: {across} {down}"
             );
+        }
+    }
+
+    #[test]
+    fn water_on_a_flat_earth_lies_on_the_level_plane() {
+        for (roll, aspect) in [(0.0, 1.0), (30.0, 1.15), (-50.0, 1.0)] {
+            let mut cam = lensed(40.0, FOV_DEG, roll);
+            cam.squash(aspect);
+            cam.curve = Bend {
+                r: 1e15,
+                base: 0.0,
+                ..cam.curve
+            };
+            let [a, b, c] = cam.level(12.0).expect("above the water");
+            let water = cam.water(12.0).expect("above the water");
+            for (x, y) in [(0.5, 119.5), (100.0, 60.0), (199.5, 80.0), (30.0, 100.0)] {
+                let (flat, bent) = (a * x + b * y + c, water.near(x, y));
+                assert!(
+                    (bent / flat - 1.0).abs() < 1e-4,
+                    "{roll} {aspect} {x} {y}: {bent} {flat}"
+                );
+            }
         }
     }
 
