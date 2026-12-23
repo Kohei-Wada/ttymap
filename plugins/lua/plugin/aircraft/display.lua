@@ -28,9 +28,7 @@ end
 -- helper just paints the title in `accent` and leaves selection to
 -- the host. Secondary info (altitude, ground state) renders muted.
 -- The callsign without its padding; "" when it has none.
-function M.callsign(a)
-    return ((a[CALLSIGN] or ""):gsub("^%s+", ""):gsub("%s+$", ""))
-end
+function M.callsign(a) return ((a[CALLSIGN] or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 
 function M.fmt(a)
     local cs = M.callsign(a)
@@ -41,20 +39,16 @@ function M.fmt(a)
         secondary = "  (ground)"
     else
         local parts = {}
-        if type(alt) == "number" then
-            parts[#parts + 1] = string.format("%dm", math.floor(alt))
-        end
+        if type(alt) == "number" then parts[#parts + 1] = string.format("%dm", math.floor(alt)) end
         if type(velocity) == "number" then
             -- m/s → km/h.
             parts[#parts + 1] = string.format("%dkm/h", math.floor(velocity * 3.6 + 0.5))
         end
-        if type(vrate) == "number" and math.abs(vrate) > 0.5 then
-            parts[#parts + 1] = vrate > 0 and "↑" or "↓"
-        end
+        if type(vrate) == "number" and math.abs(vrate) > 0.5 then parts[#parts + 1] = vrate > 0 and "↑" or "↓" end
         secondary = "  " .. table.concat(parts, " ")
     end
     return {
-        { text = cs,        style = "accent" },
+        { text = cs, style = "accent" },
         { text = secondary, style = "muted" },
     }
 end

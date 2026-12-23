@@ -30,9 +30,7 @@ local store = nil
 local mem = {}
 
 local function ensure_store()
-    if store == nil and ttymap and ttymap.storage then
-        store = ttymap.storage.open(STORE_NS)
-    end
+    if store == nil and ttymap and ttymap.storage then store = ttymap.storage.open(STORE_NS) end
     return store
 end
 
@@ -44,14 +42,18 @@ end
 
 local function save(all)
     local s = ensure_store()
-    if s then s:set(STORE_KEY, all) else mem = all end
+    if s then
+        s:set(STORE_KEY, all)
+    else
+        mem = all
+    end
 end
 
-local w = nil            -- window handle while open
-local tick = nil         -- on_tick handle while open
+local w = nil -- window handle while open
+local tick = nil -- on_tick handle while open
 local all, names = {}, {}
 local selected = 1
-local confirm = nil      -- name waiting for the second `d`
+local confirm = nil -- name waiting for the second `d`
 -- Text being typed: { text, fresh, warn, place | rename, job }.
 -- `fresh` = the text is a suggestion, replaced by the first key;
 -- `warn` = the name is in use and Enter replaces it.
@@ -59,7 +61,9 @@ local input = nil
 
 local function reload(keep)
     all, names = load(), {}
-    for name in pairs(all) do names[#names + 1] = name end
+    for name in pairs(all) do
+        names[#names + 1] = name
+    end
     table.sort(names)
     for i, name in ipairs(names) do
         if name == keep then selected = i end
@@ -78,14 +82,16 @@ end
 -- The camera part of a bookmark.
 local function camera_of(b)
     return {
-        lon = b.lon, lat = b.lat, zoom = b.zoom,
-        mode = b.mode, heading = b.heading, pitch = b.pitch,
+        lon = b.lon,
+        lat = b.lat,
+        zoom = b.zoom,
+        mode = b.mode,
+        heading = b.heading,
+        pitch = b.pitch,
     }
 end
 
-local function trim(s)
-    return s:match("^%s*(.-)%s*$") or ""
-end
+local function trim(s) return s:match("^%s*(.-)%s*$") or "" end
 
 ------------------------------------------------------------
 -- Suggested name for a new bookmark
@@ -93,9 +99,7 @@ end
 local function place_name(body)
     local p = ttymap.json.parse(body)
     if type(p) ~= "table" then return nil end
-    if p.name and p.name ~= "" and (p.place_rank or RANK_CITY) >= RANK_CITY then
-        return p.name
-    end
+    if p.name and p.name ~= "" and (p.place_rank or RANK_CITY) >= RANK_CITY then return p.name end
     local a = p.address
     return a and (a.city or a.town or a.village)
 end
@@ -115,16 +119,26 @@ end
 local function start_add()
     local cam = ttymap.map.camera()
     local place = {
-        lon = cam.lon, lat = cam.lat, zoom = cam.zoom, mode = cam.mode, heading = cam.heading,
+        lon = cam.lon,
+        lat = cam.lat,
+        zoom = cam.zoom,
+        mode = cam.mode,
+        heading = cam.heading,
     }
     if cam.mode == "3d" then place.pitch = cam.pitch end
     input = {
         text = string.format("%.3f, %.3f", cam.lat, cam.lon),
         fresh = true,
         place = place,
-        job = ttymap.http.fetch(string.format(
-            "%s?lat=%f&lon=%f&format=json&zoom=%d", NOMINATIM_URL, cam.lat, cam.lon,
-            math.max(10, math.min(18, math.floor(cam.zoom + 0.5))))),
+        job = ttymap.http.fetch(
+            string.format(
+                "%s?lat=%f&lon=%f&format=json&zoom=%d",
+                NOMINATIM_URL,
+                cam.lat,
+                cam.lon,
+                math.max(10, math.min(18, math.floor(cam.zoom + 0.5)))
+            )
+        ),
     }
 end
 
@@ -138,12 +152,10 @@ local function commit()
     end
     local place, old = input.place or all[input.rename], input.rename
     input = nil
-    if place then
-        change(function()
-            if old then all[old] = nil end
-            all[name] = place
-        end)
-    end
+    if place then change(function()
+        if old then all[old] = nil end
+        all[name] = place
+    end) end
     reload(name)
 end
 
@@ -170,8 +182,7 @@ end
 -- Window
 ------------------------------------------------------------
 local function input_item()
-    local hint = input.warn and "  name in use: Enter replaces it"
-        or "  Enter save   Esc cancel"
+    local hint = input.warn and "  name in use: Enter replaces it" or "  Enter save   Esc cancel"
     return {
         { { text = "› " .. input.text .. "▏", style = "accent" } },
         { { text = hint, style = "muted" } },
@@ -189,9 +200,7 @@ local function bookmark_item(name)
     local item = {
         { { text = name, style = "accent" }, { text = note, style = "muted" } },
     }
-    if b.desc then
-        item[2] = { { text = "  " .. b.desc, style = "muted" } }
-    end
+    if b.desc then item[2] = { { text = "  " .. b.desc, style = "muted" } } end
     return item
 end
 
@@ -264,17 +273,15 @@ local function toggle()
         name = "bookmarks",
         keys = {
             { key = "C-n/C-p", label = "select" },
-            { key = "Enter",   label = "fly there" },
-            { key = "a",       label = "add this place" },
-            { key = "r",       label = "rename" },
-            { key = "d d",     label = "delete" },
-            { key = "q / m",   label = "close" },
+            { key = "Enter", label = "fly there" },
+            { key = "a", label = "add this place" },
+            { key = "r", label = "rename" },
+            { key = "d d", label = "delete" },
+            { key = "q / m", label = "close" },
         },
         render = build_empty,
         items = build_items,
-        selected = function()
-            return input and input.place and 1 or selected
-        end,
+        selected = function() return input and input.place and 1 or selected end,
         handle_key = handle_key,
     })
 end

@@ -37,22 +37,16 @@ local PAUSE_S = 1
 local TTL_S = 7200
 
 local function single_url(norad_id)
-    return string.format(
-        "https://celestrak.org/NORAD/elements/gp.php?CATNR=%d&FORMAT=tle",
-        norad_id)
+    return string.format("https://celestrak.org/NORAD/elements/gp.php?CATNR=%d&FORMAT=tle", norad_id)
 end
 
 local function group_url(group)
-    return string.format(
-        "https://celestrak.org/NORAD/elements/gp.php?GROUP=%s&FORMAT=tle",
-        group)
+    return string.format("https://celestrak.org/NORAD/elements/gp.php?GROUP=%s&FORMAT=tle", group)
 end
 
 local function format_position(pos)
     if not pos then return "(awaiting…)" end
-    return string.format("%.1f°N, %.1f°E  %dkm",
-        pos.lat, pos.lon,
-        math.floor(pos.alt / 1000 + 0.5))
+    return string.format("%.1f°N, %.1f°E  %dkm", pos.lat, pos.lon, math.floor(pos.alt / 1000 + 0.5))
 end
 
 -- Degrees clockwise from north from `a` to `b`, and nose up as the
@@ -72,9 +66,7 @@ end
 local function focus_point(sat)
     if not sat or not sat.visible then return nil end
     if sat.kind == "single" then
-        if sat.positions then
-            return sat.positions.lon, sat.positions.lat
-        end
+        if sat.positions then return sat.positions.lon, sat.positions.lat end
     else
         if sat.positions then
             for _, p in ipairs(sat.positions) do
@@ -114,9 +106,9 @@ function M.make(specs)
             group = spec.group,
             color = spec.color or "accent",
             key = spec.key,
-            visible = true,    -- on by default; in-panel key toggles
-            tles = nil,        -- single → single handle, group → array
-            positions = nil,   -- single → one {lon,lat,...}, group → array
+            visible = true, -- on by default; in-panel key toggles
+            tles = nil, -- single → single handle, group → array
+            positions = nil, -- single → one {lon,lat,...}, group → array
             fetch_job = nil,
         })
     end
@@ -180,7 +172,7 @@ function M.make(specs)
             if sats[idx].visible then
                 selected = idx
                 local lon, lat = focus_point(sats[idx])
-                if lon then ttymap.map.fly{ lon = lon, lat = lat } end
+                if lon then ttymap.map.fly { lon = lon, lat = lat } end
                 return
             end
         end
@@ -203,14 +195,13 @@ function M.make(specs)
                 body = single_body(sat)
             end
             local key_hint = sat.key and ("[" .. sat.key .. "] ") or "    "
-            local row = string.format("%s %s%-8s %s",
-                marker, key_hint, sat.display, body)
+            local row = string.format("%s %s%-8s %s", marker, key_hint, sat.display, body)
             table.insert(items, { row })
         end
         return items
     end
 
-    local w = nil           -- window handle while open; nil while closed
+    local w = nil -- window handle while open; nil while closed
     local tick_handle = nil -- on_tick subscription while open
 
     local marks = nil
@@ -221,7 +212,9 @@ function M.make(specs)
         local n = 0
         for i, sat in ipairs(sats) do
             local p = sat.visible and sat.kind == "single" and sat.positions
-            local scale = p and sat.course and models.place(view, models.shape_of(sat.norad_id).span, p.lon, p.lat, p.alt)
+            local scale = p
+                and sat.course
+                and models.place(view, models.shape_of(sat.norad_id).span, p.lon, p.lat, p.alt)
             if scale then
                 local color = (i == selected) and "accent_alt" or sat.color
                 local shape = models.shape_of(sat.norad_id)
@@ -236,7 +229,9 @@ function M.make(specs)
                 it.alt, it.sea, it.label, it.color = p.alt, true, " " .. sat.display, color
             end
         end
-        for k = n + 1, #mark_items do mark_items[k] = nil end
+        for k = n + 1, #mark_items do
+            mark_items[k] = nil
+        end
         models.sweep()
         if marks then
             marks:set(mark_items)
@@ -298,9 +293,7 @@ function M.make(specs)
         end
     end
 
-    local function url_of(sat)
-        return sat.kind == "group" and group_url(sat.group) or single_url(sat.norad_id)
-    end
+    local function url_of(sat) return sat.kind == "group" and group_url(sat.group) or single_url(sat.norad_id) end
 
     -- Every satellite is looked up in the disk cache at once; those
     -- missing are asked of CelesTrak one at a time, so it never sees
@@ -315,8 +308,13 @@ function M.make(specs)
         end
         if asking or os.time() < next_at then return end
         for _, sat in ipairs(sats) do
-            if sat.visible and not sat.tles and not sat.fetch_job and sat.cache_checked
-                and os.time() >= (sat.retry_at or 0) then
+            if
+                sat.visible
+                and not sat.tles
+                and not sat.fetch_job
+                and sat.cache_checked
+                and os.time() >= (sat.retry_at or 0)
+            then
                 sat.fetch_job = ttymap.http.fetch_cached(url_of(sat), TTL_S)
                 asking = true
                 return
@@ -339,10 +337,10 @@ function M.make(specs)
                     sat.fetch_job = nil
                     sat.cache_checked = true
                 elseif err then
-                    ttymap.notify(string.format(
-                        "satellite: TLE fetch failed for %s (%s)",
-                        sat.display or "satellite", err
-                    ), { level = "warn" })
+                    ttymap.notify(
+                        string.format("satellite: TLE fetch failed for %s (%s)", sat.display or "satellite", err),
+                        { level = "warn" }
+                    )
                     sat.fetch_job = nil
                     sat.unknown = err == "http 404"
                     sat.backoff = math.min((sat.backoff or 30) * 2, 3600)
@@ -358,20 +356,16 @@ function M.make(specs)
                         sat.tles = ttymap.sgp4.parse_tle(body)
                     end
                     if not sat.tles then
-                        ttymap.notify(string.format(
-                            "satellite: TLE parse failed for %s",
-                            sat.display or "satellite"
-                        ), { level = "warn" })
+                        ttymap.notify(
+                            string.format("satellite: TLE parse failed for %s", sat.display or "satellite"),
+                            { level = "warn" }
+                        )
                     elseif sat.kind == "group" then
-                        ttymap.notify(string.format(
-                            "satellite: loaded %d TLEs (%s)",
-                            #sat.tles, sat.display or sat.group or "?"
-                        ))
+                        ttymap.notify(
+                            string.format("satellite: loaded %d TLEs (%s)", #sat.tles, sat.display or sat.group or "?")
+                        )
                     else
-                        ttymap.notify(string.format(
-                            "satellite: loaded %s",
-                            sat.display or "satellite"
-                        ))
+                        ttymap.notify(string.format("satellite: loaded %s", sat.display or "satellite"))
                     end
                     sat.fetch_job = nil
                 end
@@ -407,7 +401,7 @@ function M.make(specs)
                 local lon, lat = focus_point(sat)
                 if lon then
                     initial_jump_done = true
-                    ttymap.map.fly{ lon = lon, lat = lat }
+                    ttymap.map.fly { lon = lon, lat = lat }
                     break
                 end
             end
@@ -439,15 +433,13 @@ function M.make(specs)
 
     local function open()
         if w then return end
-        local function selected_index()
-            return selected
-        end
+        local function selected_index() return selected end
 
         tick_handle = ttymap.on_tick(on_tick)
         w = ttymap.window.open({
             name = "satellite",
             keys = hints,
-            items    = build_items,
+            items = build_items,
             selected = selected_index,
             handle_key = function(key)
                 local code = key.code
@@ -482,7 +474,7 @@ function M.make(specs)
                     -- Re-centre on the focused sat — handy after the
                     -- user pans away to look at something else.
                     local lon, lat = focus_point(sats[selected])
-                    if lon then ttymap.map.fly{ lon = lon, lat = lat } end
+                    if lon then ttymap.map.fly { lon = lon, lat = lat } end
                     return nil
                 end
 

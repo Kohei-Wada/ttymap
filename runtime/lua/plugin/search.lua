@@ -19,9 +19,7 @@
 local place_search = require("ttymap.place_search")
 local geo = require("ttymap.geo")
 
-local function merc(lat)
-    return math.log(math.tan(math.pi / 4 + math.rad(math.max(-85, math.min(85, lat))) / 2))
-end
+local function merc(lat) return math.log(math.tan(math.pi / 4 + math.rad(math.max(-85, math.min(85, lat))) / 2)) end
 
 -- Ground distance and direction on the map from `from` to `c`, as `/`
 -- shows them.
@@ -38,9 +36,9 @@ local state = {
     job = nil,
     pending = false,
     last_query = "",
-    candidates = {},  -- list of { name, lon, lat }
+    candidates = {}, -- list of { name, lon, lat }
 }
-local tick_handle = nil  -- on_tick subscription while a fetch is in flight
+local tick_handle = nil -- on_tick subscription while a fetch is in flight
 
 local function drain(_map)
     if not state.job then return end
@@ -55,9 +53,7 @@ local function drain(_map)
         else
             state.candidates = found
             if #state.candidates == 0 and state.last_query ~= "" then
-                ttymap.notify(string.format(
-                    "No results for \"%s\"", state.last_query
-                ))
+                ttymap.notify(string.format('No results for "%s"', state.last_query))
             end
             state.pending = false
             state.job = nil
@@ -75,9 +71,7 @@ end
 -- module-scoped `state.job` carries through and the still-live
 -- `tick_handle` keeps draining.
 local function ensure_tick()
-    if not tick_handle then
-        tick_handle = ttymap.on_tick(drain)
-    end
+    if not tick_handle then tick_handle = ttymap.on_tick(drain) end
 end
 
 -- Street level: where a place with no extent lands, and the closest a
@@ -134,7 +128,7 @@ local function arrive(c)
     handle = ttymap.on_tick(function(frame)
         handle:remove()
         local zoom = arrival_zoom(c, ttymap.map.camera(), frame:area_width(), frame:area_height())
-        ttymap.map.fly{ lon = c.lon, lat = c.lat, zoom = zoom }
+        ttymap.map.fly { lon = c.lon, lat = c.lat, zoom = zoom }
     end)
 end
 
@@ -154,10 +148,7 @@ local function open()
                 state.last_query = ""
                 return
             end
-            if trimmed == state.last_query
-                and (state.pending or #state.candidates > 0) then
-                return
-            end
+            if trimmed == state.last_query and (state.pending or #state.candidates > 0) then return end
             state.last_query = trimmed
             state.candidates = {}
             state.job = place_search.start(trimmed, ttymap.map.camera())

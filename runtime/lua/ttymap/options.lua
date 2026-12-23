@@ -15,14 +15,17 @@ function M.merge(defaults, opts)
     if opts == nil then opts = {} end
     if type(opts) ~= "table" then error("options must be a table", 0) end
     local out = {}
-    for name, value in pairs(defaults) do out[name] = value end
+    for name, value in pairs(defaults) do
+        out[name] = value
+    end
     for name, value in pairs(opts) do
         if defaults[name] == nil then
             local names = {}
-            for known in pairs(defaults) do names[#names + 1] = tostring(known) end
+            for known in pairs(defaults) do
+                names[#names + 1] = tostring(known)
+            end
             table.sort(names)
-            error(("unknown option %s; the options: %s"):format(
-                tostring(name), table.concat(names, ", ")), 0)
+            error(("unknown option %s; the options: %s"):format(tostring(name), table.concat(names, ", ")), 0)
         end
         out[name] = value
     end

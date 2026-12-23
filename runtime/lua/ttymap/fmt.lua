@@ -10,21 +10,27 @@ local M = {}
 --- < 1 km → integer metres ("823m"); ≥ 1 km → one-decimal kilometres
 --- ("1.2km").
 function M.distance(meters)
-    if meters < 1000 then
-        return string.format("%dm", math.floor(meters + 0.5))
-    end
+    if meters < 1000 then return string.format("%dm", math.floor(meters + 0.5)) end
     return string.format("%.1fkm", meters / 1000)
 end
 
 -- Code points two columns wide / of no width, as `{ first, last }`.
 local WIDE = {
-    { 0x1100, 0x115F }, { 0x2E80, 0x303E }, { 0x3041, 0xA4CF },
-    { 0xAC00, 0xD7A3 }, { 0xF900, 0xFAFF }, { 0xFE30, 0xFE6F },
-    { 0xFF00, 0xFF60 }, { 0xFFE0, 0xFFE6 }, { 0x1F300, 0x1FAFF },
+    { 0x1100, 0x115F },
+    { 0x2E80, 0x303E },
+    { 0x3041, 0xA4CF },
+    { 0xAC00, 0xD7A3 },
+    { 0xF900, 0xFAFF },
+    { 0xFE30, 0xFE6F },
+    { 0xFF00, 0xFF60 },
+    { 0xFFE0, 0xFFE6 },
+    { 0x1F300, 0x1FAFF },
     { 0x20000, 0x3FFFD },
 }
 local ZERO = {
-    { 0x0300, 0x036F }, { 0x200B, 0x200F }, { 0x3099, 0x309A },
+    { 0x0300, 0x036F },
+    { 0x200B, 0x200F },
+    { 0x3099, 0x309A },
     { 0xFE00, 0xFE0F },
 }
 
@@ -35,9 +41,7 @@ local function within(ranges, c)
     return false
 end
 
-local function char_width(c)
-    return within(ZERO, c) and 0 or within(WIDE, c) and 2 or 1
-end
+local function char_width(c) return within(ZERO, c) and 0 or within(WIDE, c) and 2 or 1 end
 
 --- Columns `s` takes in a terminal, and how many of its bytes fit in
 --- `max` columns. Malformed UTF-8 counts bytes.
@@ -68,8 +72,12 @@ function M.wrap(s, cols, max_lines)
                 if c == 32 then
                     space = nil
                 elseif space then
-                    for i = space + 1, #line do rest[#rest + 1] = line[i] end
-                    for i = #line, space, -1 do line[i] = nil end
+                    for i = space + 1, #line do
+                        rest[#rest + 1] = line[i]
+                    end
+                    for i = #line, space, -1 do
+                        line[i] = nil
+                    end
                 end
                 lines[#lines + 1] = table.concat(line):gsub(" +$", "")
                 line, w, space = rest, M.width(table.concat(rest)), nil
@@ -86,7 +94,9 @@ function M.wrap(s, cols, max_lines)
         local last = lines[max_lines]
         local _, fits = M.width(last, cols - 3)
         lines[max_lines] = last:sub(1, fits) .. "..."
-        for i = #lines, max_lines + 1, -1 do lines[i] = nil end
+        for i = #lines, max_lines + 1, -1 do
+            lines[i] = nil
+        end
     end
     return lines
 end

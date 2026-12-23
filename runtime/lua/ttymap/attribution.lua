@@ -23,9 +23,7 @@ end
 --- Show `text` on the attribution line until the returned credit's
 --- `:remove()`. The same text added twice shows once.
 function M.add(text)
-    if type(text) ~= "string" or text == "" then
-        error("attribution.add: text must be a non-empty string", 2)
-    end
+    if type(text) ~= "string" or text == "" then error("attribution.add: text must be a non-empty string", 2) end
     local c = setmetatable({ text = text }, Credit)
     credits[#credits + 1] = c
     return c

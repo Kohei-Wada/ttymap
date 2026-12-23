@@ -63,12 +63,14 @@ ttymap.on_tick(function(frame)
 end)
 
 ttymap.register_palette_command({
-    id = "minimap", key = "M", label = "Toggle minimap",
-    invoke = function() if in_3d then shown = not shown end end,
+    id = "minimap",
+    key = "M",
+    label = "Toggle minimap",
+    invoke = function()
+        if in_3d then shown = not shown end
+    end,
 })
 
-function M.setup(o)
-    shown = options.merge(DEFAULTS, o).shown
-end
+function M.setup(o) shown = options.merge(DEFAULTS, o).shown end
 
 return M

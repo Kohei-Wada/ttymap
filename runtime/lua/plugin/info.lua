@@ -36,7 +36,7 @@ local state = {
     speed_anchor_lon = nil,
     speed_anchor_sec = nil,
     speed_mps = 0,
-    bearing = nil,           -- compass label N/NE/.../NW, nil when idle
+    bearing = nil, -- compass label N/NE/.../NW, nil when idle
     located = false,
 }
 
@@ -57,7 +57,10 @@ local function solar_time(lon)
     if h < 0 then h = h + 24 end
     local hh = math.floor(h)
     local mm = math.floor((h - hh) * 60 + 0.5)
-    if mm == 60 then mm = 0; hh = (hh + 1) % 24 end
+    if mm == 60 then
+        mm = 0
+        hh = (hh + 1) % 24
+    end
     return string.format("%02d:%02d", hh, mm)
 end
 
@@ -103,15 +106,19 @@ end
 local function tick_cost_line()
     local stats = ttymap.frame.tick_stats()
     local total = stats.total.avg_ms
-    if total <= stats.budget_ms then
-        return string.format(" lua: %.1f ms ", total), "body"
-    end
+    if total <= stats.budget_ms then return string.format(" lua: %.1f ms ", total), "body" end
     local worst
     for _, sub in ipairs(stats.subscribers) do
         if not worst or sub.avg_ms > worst.avg_ms then worst = sub end
     end
-    return string.format(" lua: %.1f ms > %d ms, slowest %s %.1f ms ",
-        total, stats.budget_ms, worst.label, worst.avg_ms), "accent_alt"
+    return string.format(
+        " lua: %.1f ms > %d ms, slowest %s %.1f ms ",
+        total,
+        stats.budget_ms,
+        worst.label,
+        worst.avg_ms
+    ),
+        "accent_alt"
 end
 
 ttymap.on_tick(function(frame)
@@ -138,8 +145,7 @@ ttymap.on_tick(function(frame)
     --              below hold still while panning
     --   row  10    relation  (distance from user's home)
     --   row  12    cost      (Lua tick time, slowest plugin when over budget)
-    frame:text_anchored("top-right", 0,
-        string.format(" center: %.3f, %.3f ", lat, lon), "body")
+    frame:text_anchored("top-right", 0, string.format(" center: %.3f, %.3f ", lat, lon), "body")
 
     local clon, clat = frame:cursor()
     local cursor_line
@@ -157,33 +163,25 @@ ttymap.on_tick(function(frame)
         local mpc = frame:meters_per_cell()
         zoom = mpc and math.log(math.pi * geo.EARTH_RADIUS_M * math.cos(math.rad(lat)) / (64 * mpc), 2)
     end
-    if zoom then
-        frame:text_anchored("top-right", 2,
-            string.format(" zoom: %.1f ", zoom), "body")
-    end
+    if zoom then frame:text_anchored("top-right", 2, string.format(" zoom: %.1f ", zoom), "body") end
 
     local speed_line
     if state.bearing then
-        speed_line = string.format(" speed: %s %s ",
-            format_speed(state.speed_mps), state.bearing)
+        speed_line = string.format(" speed: %s %s ", format_speed(state.speed_mps), state.bearing)
     else
         speed_line = string.format(" speed: %s ", format_speed(state.speed_mps))
     end
     frame:text_anchored("top-right", 4, speed_line, "body")
 
-    frame:text_anchored("top-right", 6,
-        string.format(" solar: %s ", solar_time(lon)), "body")
+    frame:text_anchored("top-right", 6, string.format(" solar: %s ", solar_time(lon)), "body")
 
     local street, number = frame:street()
     if opts.street and street then
-        frame:text_anchored("top-right", 7,
-            " street: " .. street .. (number and " " .. number or "") .. " ", "body")
+        frame:text_anchored("top-right", 7, " street: " .. street .. (number and " " .. number or "") .. " ", "body")
     end
 
     local place = opts.place and frame:place(lon, lat)
-    if place then
-        frame:text_anchored("top-right", 8, " place: " .. place .. " ", "body")
-    end
+    if place then frame:text_anchored("top-right", 8, " place: " .. place .. " ", "body") end
 
     -- "from here" — distance from the user's IP-located home to the
     -- current centre, "unknown" until something looked it up.
@@ -202,8 +200,6 @@ end)
 
 local M = {}
 
-function M.setup(o)
-    opts = options.merge(DEFAULTS, o)
-end
+function M.setup(o) opts = options.merge(DEFAULTS, o) end
 
 return M

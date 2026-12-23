@@ -42,7 +42,9 @@ end
 local function body(s, f, a, b)
     ring(s, a)
     ring(s, b)
-    for k = 1, #a do seg(s, a[k], b[k]) end
+    for k = 1, #a do
+        seg(s, a[k], b[k])
+    end
     band(f, a, b)
     face(f, a)
     face(f, b)
@@ -106,9 +108,15 @@ end
 local function generic()
     local s, f, colors = {}, {}, {}
     wire.box(s, -1, -1.5, -1, 1, 1.5, 1)
-    for _, z in ipairs({ -1, 1 }) do face(f, { { -1, -1.5, z }, { 1, -1.5, z }, { 1, 1.5, z }, { -1, 1.5, z } }) end
-    for _, x in ipairs({ -1, 1 }) do face(f, { { x, -1.5, -1 }, { x, 1.5, -1 }, { x, 1.5, 1 }, { x, -1.5, 1 } }) end
-    for _, y in ipairs({ -1.5, 1.5 }) do face(f, { { -1, y, -1 }, { 1, y, -1 }, { 1, y, 1 }, { -1, y, 1 } }) end
+    for _, z in ipairs({ -1, 1 }) do
+        face(f, { { -1, -1.5, z }, { 1, -1.5, z }, { 1, 1.5, z }, { -1, 1.5, z } })
+    end
+    for _, x in ipairs({ -1, 1 }) do
+        face(f, { { x, -1.5, -1 }, { x, 1.5, -1 }, { x, 1.5, 1 }, { x, -1.5, 1 } })
+    end
+    for _, y in ipairs({ -1.5, 1.5 }) do
+        face(f, { { -1, y, -1 }, { 1, y, -1 }, { 1, y, 1 }, { -1, y, 1 } })
+    end
     wire.paint(colors, f, GOLD)
     seg(s, { -1, 0, 0 }, { -2, 0, 0 })
     seg(s, { 1, 0, 0 }, { 2, 0, 0 })
@@ -120,9 +128,7 @@ end
 
 M.shapes = { iss = iss(), generic = generic() }
 
-function M.shape_of(norad_id)
-    return norad_id == M.ISS and M.shapes.iss or M.shapes.generic
-end
+function M.shape_of(norad_id) return norad_id == M.ISS and M.shapes.iss or M.shapes.generic end
 
 -- How far the sea's horizon lies from `h` metres up.
 local function horizon(h) return math.sqrt(2 * EARTH_R * math.max(h, 0)) end
@@ -179,12 +185,21 @@ function M.show(id, shape, p, scale, color)
     end
     shown[id] = {
         model = ttymap.map.add_model({
-            segments = shape.segments, faces = shape.faces, face_colors = shape.face_colors,
-            scale = scale, color = color, sea = true,
-            lon = pose.lon, lat = pose.lat, alt = pose.alt,
-            heading = pose.heading, pitch = pose.pitch,
+            segments = shape.segments,
+            faces = shape.faces,
+            face_colors = shape.face_colors,
+            scale = scale,
+            color = color,
+            sea = true,
+            lon = pose.lon,
+            lat = pose.lat,
+            alt = pose.alt,
+            heading = pose.heading,
+            pitch = pose.pitch,
         }),
-        scale = scale, color = color, seen = true,
+        scale = scale,
+        color = color,
+        seen = true,
     }
 end
 

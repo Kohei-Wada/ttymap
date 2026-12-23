@@ -17,7 +17,7 @@ local dial = require("ttymap.dial")
 local M = { needle = "label_city" }
 
 local W, H = dial.WIDTH, dial.HEIGHT
-local ROW = 1      -- rows up from the bottom: the scale bar has the last row
+local ROW = 1 -- rows up from the bottom: the scale bar has the last row
 local MIN_ROWS = 20 -- info's 12 rows, the dial and its label, the scale bar
 
 ttymap.on_tick(function(frame)

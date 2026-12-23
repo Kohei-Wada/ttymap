@@ -9,7 +9,7 @@ local window = require "ttymap.window"
 local URL_MAPSCII = "https://github.com/rastapasta/mapscii"
 local URL_HOME = "https://github.com/Kohei-Wada/ttymap"
 
-local w = nil  -- popup handle while open; nil while closed
+local w = nil -- popup handle while open; nil while closed
 
 -- Pad `s` on the right with spaces so column-aligned cheatsheet
 -- rows line up under each other.
@@ -18,32 +18,26 @@ local function lpad_right(s, width)
     return s .. string.rep(" ", width - n)
 end
 
-local function text_line(t)
-    return { { text = t, style = "body" } }
-end
+local function text_line(t) return { { text = t, style = "body" } } end
 
 local function url_line(u)
     return {
-        { text = " ",  style = "body" },
-        { text = u,    style = "link" },
+        { text = " ", style = "body" },
+        { text = u, style = "link" },
     }
 end
 
-local function blank_line()
-    return { { text = "", style = "body" } }
-end
+local function blank_line() return { { text = "", style = "body" } } end
 
 local function key_line(key, label)
     return {
-        { text = " ",                    style = "body" },
-        { text = lpad_right(key, 20),    style = "accent" },
-        { text = " " .. label,           style = "body" },
+        { text = " ", style = "body" },
+        { text = lpad_right(key, 20), style = "accent" },
+        { text = " " .. label, style = "body" },
     }
 end
 
-local function head_line(t)
-    return { { text = " " .. t, style = "accent" } }
-end
+local function head_line(t) return { { text = " " .. t, style = "accent" } } end
 
 -- The window that had focus when help opened.
 local focused = { name = "", keys = {} }
@@ -77,7 +71,9 @@ local function build_lines()
     add(blank_line())
 
     add(head_line("map"))
-    for _, line in ipairs(map_rows) do add(line) end
+    for _, line in ipairs(map_rows) do
+        add(line)
+    end
     add(key_line("gg", "Zoom to world"))
     add(key_line("Drag / Scroll", "Pan / zoom (mouse)"))
     add(key_line("Right / C-Left drag", "Turn, and tilt in 3D (mouse)"))
@@ -107,7 +103,7 @@ local function open()
         place = "center",
         keys = {
             { key = "↑↓ PgUp PgDn", label = "scroll" },
-            { key = "q / Esc",      label = "close" },
+            { key = "q / Esc", label = "close" },
         },
         render = build_lines,
         handle_key = function(key)

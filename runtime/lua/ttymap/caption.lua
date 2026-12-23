@@ -26,13 +26,13 @@ local box, box_cols
 
 local function now() return ttymap.now() end
 
-local function cols_for(width)
-    return math.min(MAX_COLS, math.max(width - 2 * SIDE, MIN_COLS))
-end
+local function cols_for(width) return math.min(MAX_COLS, math.max(width - 2 * SIDE, MIN_COLS)) end
 
 local function build(cols)
     local lines, inner = fmt.wrap(text, cols, MAX_LINES), 0
-    for _, l in ipairs(lines) do inner = math.max(inner, (fmt.width(l))) end
+    for _, l in ipairs(lines) do
+        inner = math.max(inner, (fmt.width(l)))
+    end
     local border = string.rep("─", inner + 2)
     local rows = { { "╰" .. border .. "╯", "body" } }
     for i = #lines, 1, -1 do
@@ -56,7 +56,9 @@ local function draw(frame)
     local width = frame:area_width()
     local cols = cols_for(width)
     if width < cols + 4 then return end
-    if box_cols ~= cols then box, box_cols = build(cols), cols end
+    if box_cols ~= cols then
+        box, box_cols = build(cols), cols
+    end
     for i, r in ipairs(box) do
         frame:text_anchored("bottom", i, r[1], r[2], FRONT)
     end

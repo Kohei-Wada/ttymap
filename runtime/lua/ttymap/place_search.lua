@@ -34,14 +34,16 @@ function M.language()
     return language
 end
 
-local function str(v)
-    return type(v) == "string" and v ~= "" and v or nil
-end
+local function str(v) return type(v) == "string" and v ~= "" and v or nil end
 
 --- `query` with full-width digits and dashes made ASCII: "１－９－１" is "1-9-1".
 function M.normalize(query)
-    return (query:gsub("\239\188([\144-\153])", function(b) return string.char(b:byte() - 96) end)
-        :gsub("\239\188\141", "-"):gsub("\226\136\146", "-"))
+    return (
+        query
+            :gsub("\239\188([\144-\153])", function(b) return string.char(b:byte() - 96) end)
+            :gsub("\239\188\141", "-")
+            :gsub("\226\136\146", "-")
+    )
 end
 
 --- Whether `query` looks like a Japanese address: kana or kanji and a digit.
@@ -49,9 +51,7 @@ function M.japanese_address(query)
     return query:find("%d") ~= nil and query:find("[\227-\233][\128-\191][\128-\191]") ~= nil
 end
 
-function M.gsi_url(query)
-    return GSI_URL .. "?q=" .. ttymap.http.url_encode(query)
-end
+function M.gsi_url(query) return GSI_URL .. "?q=" .. ttymap.http.url_encode(query) end
 
 --- GSI's hits as candidates, named by their address.
 function M.parse_gsi(payload)
@@ -71,9 +71,7 @@ end
 function M.photon_url(query, language)
     local url = string.format("%s?q=%s&limit=%d", PHOTON_URL, ttymap.http.url_encode(query), LIMIT)
     local base = language and language:match("^%a+")
-    if base and PHOTON_LANGUAGES[base:lower()] then
-        url = url .. "&lang=" .. base:lower()
-    end
+    if base and PHOTON_LANGUAGES[base:lower()] then url = url .. "&lang=" .. base:lower() end
     return url
 end
 
@@ -116,7 +114,9 @@ function M.parse_photon(payload, query)
     if type(payload) ~= "table" or type(payload.features) ~= "table" then return out end
     local q = nominatim.fold(query)
     local words = {}
-    for w in q:gmatch("%w+") do words[w] = true end
+    for w in q:gmatch("%w+") do
+        words[w] = true
+    end
     for _, f in ipairs(payload.features) do
         local p = type(f) == "table" and f.properties
         local xy = type(f) == "table" and type(f.geometry) == "table" and f.geometry.coordinates
@@ -132,12 +132,19 @@ function M.parse_photon(payload, query)
                 local said = str(p.name) and nominatim.fold(p.name) or ""
                 if address and words[nominatim.fold(p.street)] then
                     add((str(p.locality) or "") .. p.street .. "-" .. p.housenumber)
-                elseif address and not (said:find(nominatim.fold(p.street), 1, true)
-                        and said:find(nominatim.fold(p.housenumber), 1, true)) then
+                elseif
+                    address
+                    and not (
+                        said:find(nominatim.fold(p.street), 1, true)
+                        and said:find(nominatim.fold(p.housenumber), 1, true)
+                    )
+                then
                     add(p.housenumber)
                     add(p.street)
                 end
-                for _, k in ipairs({ "city", "state", "country" }) do add(str(p[k])) end
+                for _, k in ipairs({ "city", "state", "country" }) do
+                    add(str(p[k]))
+                end
                 out[#out + 1] = {
                     name = table.concat(parts, ", "),
                     lon = tonumber(xy[1]),
@@ -146,7 +153,8 @@ function M.parse_photon(payload, query)
                     box = box(p.extent),
                     osm = nominatim.osm(p.osm_type, p.osm_id),
                     kind = p.osm_key == "natural" and "natural"
-                        or (p.type == "country" or p.type == "state") and p.type or nil,
+                        or (p.type == "country" or p.type == "state") and p.type
+                        or nil,
                 }
                 local c = out[#out]
                 c.type, c.color = nominatim.place_type(p.osm_key, p.osm_value, p.type)
@@ -163,9 +171,7 @@ end
 -- New Jersey (0.42), from New York.
 local FAMOUS = 0.25
 
-local function inside(h, w, s, e, n)
-    return h.lon >= w and h.lon <= e and h.lat >= s and h.lat <= n
-end
+local function inside(h, w, s, e, n) return h.lon >= w and h.lon <= e and h.lat >= s and h.lat <= n end
 
 --- `found` reordered toward `view`: first any hit outside its box
 --- FAMOUS more important than every hit inside named as well or worse;
@@ -176,7 +182,7 @@ end
 function M.near_first(found, view)
     local w, s, e, n = nominatim.viewbox(view)
     if not w then return found end
-    local best = {}  -- fit -> the most important hit inside named so well
+    local best = {} -- fit -> the most important hit inside named so well
     for _, h in ipairs(found) do
         if inside(h, w, s, e, n) then
             local f = h.fit or 0
@@ -209,21 +215,27 @@ function M.near_first(found, view)
     local out, skip = famous, #famous
     for _, at in pairs(slots) do
         local group = {}
-        for _, i in ipairs(at) do group[#group + 1] = { h = rest[i], i = i } end
+        for _, i in ipairs(at) do
+            group[#group + 1] = { h = rest[i], i = i }
+        end
         table.sort(group, function(a, b)
             local da, db = near[a.h], near[b.h]
             if (da ~= nil) ~= (db ~= nil) then return da ~= nil end
             if da and da ~= db then return da < db end
             return a.i < b.i
         end)
-        for k, i in ipairs(at) do out[skip + i] = group[k].h end
+        for k, i in ipairs(at) do
+            out[skip + i] = group[k].h
+        end
     end
     return out
 end
 
 local function finish(found, view)
     local out = M.near_first(found, view)
-    for _, c in ipairs(out) do c.fit, c.importance, c.osm = nil, nil, nil end
+    for _, c in ipairs(out) do
+        c.fit, c.importance, c.osm = nil, nil, nil
+    end
     return out
 end
 

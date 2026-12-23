@@ -47,8 +47,15 @@ end
 
 local STATION = { station = true, halt = true, tram_stop = true }
 local ROAD = {
-    motorway = true, trunk = true, primary = true, secondary = true, tertiary = true,
-    unclassified = true, residential = true, living_street = true, service = true,
+    motorway = true,
+    trunk = true,
+    primary = true,
+    secondary = true,
+    tertiary = true,
+    unclassified = true,
+    residential = true,
+    living_street = true,
+    service = true,
 }
 local WATER = { water = true, bay = true, strait = true, sea = true, ocean = true }
 -- The map's colors of the kinds `/` shows, by what this calls them.
@@ -83,9 +90,7 @@ function M.place_type(key, value, level)
     elseif key == "aeroway" and value == "aerodrome" then
         word = "airport"
     end
-    if key == "water" or (key == "natural" or key == "place") and WATER[value] then
-        color = "label_water"
-    end
+    if key == "water" or (key == "natural" or key == "place") and WATER[value] then color = "label_water" end
     if word == "yes" or word == "administrative" then return nil end
     return (word:gsub("_", " ")), color or COLOR[word]
 end
@@ -95,9 +100,7 @@ end
 --- world. About a 256-pixel view, at least MIN_SPAN degrees wide; a box
 --- can't wrap, so near the antimeridian it stays on the camera's side.
 function M.viewbox(view)
-    if type(view) ~= "table" or not view.lon or not view.lat or not view.zoom then
-        return nil
-    end
+    if type(view) ~= "table" or not view.lon or not view.lat or not view.zoom then return nil end
     local span = math.max(MIN_SPAN, 360 / 2 ^ view.zoom)
     if span >= WORLD_SPAN then return nil end
     local lon = geo.wrap_lon(view.lon)
@@ -110,21 +113,20 @@ end
 --- optional) without leaving the rest of the world out, named in
 --- `language` (a code like "en", optional).
 function M.url(query, view, language)
-    local url = string.format("%s/search?q=%s&format=json&limit=%d&namedetails=1",
-        BASE_URL, ttymap.http.url_encode(query), LIMIT)
-    if language then
-        url = url .. "&accept-language=" .. ttymap.http.url_encode(language)
-    end
+    local url = string.format(
+        "%s/search?q=%s&format=json&limit=%d&namedetails=1",
+        BASE_URL,
+        ttymap.http.url_encode(query),
+        LIMIT
+    )
+    if language then url = url .. "&accept-language=" .. ttymap.http.url_encode(language) end
     local lon1, lat1, lon2, lat2 = M.viewbox(view)
-    if lon1 then
-        url = url .. string.format("&viewbox=%.4f,%.4f,%.4f,%.4f", lon1, lat1, lon2, lat2)
-    end
+    if lon1 then url = url .. string.format("&viewbox=%.4f,%.4f,%.4f,%.4f", lon1, lat1, lon2, lat2) end
     return url
 end
 
 function M.reverse_url(lon, lat)
-    return string.format("%s/reverse?lat=%f&lon=%f&format=json&zoom=10",
-        BASE_URL, lat, lon)
+    return string.format("%s/reverse?lat=%f&lon=%f&format=json&zoom=10", BASE_URL, lat, lon)
 end
 
 --- The OSM object `type` ("node", "way", "relation", or Photon's "N",
@@ -139,7 +141,9 @@ end
 -- street its name already says (#721).
 local function tidy(display)
     local parts = {}
-    for p in (display .. ", "):gmatch("(.-), ") do parts[#parts + 1] = p end
+    for p in (display .. ", "):gmatch("(.-), ") do
+        parts[#parts + 1] = p
+    end
     local name, number, street = parts[1], parts[2], parts[3]
     if not street or not number:find("^%d") or name == number then return display end
     if not name:find(number, 1, true) or not name:find(street, 1, true) then return display end
@@ -168,7 +172,9 @@ local function fit(item, q)
     end
     try(item.name)
     if type(item.namedetails) == "table" then
-        for _, n in pairs(item.namedetails) do try(n) end
+        for _, n in pairs(item.namedetails) do
+            try(n)
+        end
     end
     return best
 end
@@ -183,7 +189,9 @@ local function name_first(found)
     for _, c in ipairs(found) do
         table.insert(c.fit > 0 and hits or rest, c)
     end
-    for _, c in ipairs(rest) do table.insert(hits, c) end
+    for _, c in ipairs(rest) do
+        table.insert(hits, c)
+    end
     return hits
 end
 
@@ -199,10 +207,12 @@ function M.parse(payload, query)
     if type(payload) ~= "table" then return out, fits end
     local q = query and fold(query)
     for _, item in ipairs(payload) do
-        if type(item) == "table"
+        if
+            type(item) == "table"
             and type(item.display_name) == "string"
             and type(item.lat) == "string"
-            and type(item.lon) == "string" then
+            and type(item.lon) == "string"
+        then
             local lat = tonumber(item.lat)
             local lon = tonumber(item.lon)
             if lat and lon then

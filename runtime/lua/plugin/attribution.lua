@@ -18,7 +18,5 @@ ttymap.on_tick(function(frame)
         if credit ~= "" then parts[#parts + 1] = credit end
     end
     local text = table.concat(parts, " · ")
-    if #text > 0 then
-        frame:text_anchored("bottom-left", 0, text, "muted")
-    end
+    if #text > 0 then frame:text_anchored("bottom-left", 0, text, "muted") end
 end)

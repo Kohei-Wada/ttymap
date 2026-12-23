@@ -77,14 +77,23 @@ end
 -- Metres from wingtip to wingtip.
 local function span(pts)
     local lo, hi = 0, 0
-    for _, c in ipairs(pts) do lo, hi = math.min(lo, c[1]), math.max(hi, c[1]) end
+    for _, c in ipairs(pts) do
+        lo, hi = math.min(lo, c[1]), math.max(hi, c[1])
+    end
     return hi - lo
 end
 
 -- What an aircraft must have, and of which type.
 local REQUIRED = {
-    name = "string", shape = "table", chase = "table", eye = "table",
-    start = "function", keys = "table", step = "function", pose = "function", hud = "function",
+    name = "string",
+    shape = "table",
+    chase = "table",
+    eye = "table",
+    start = "function",
+    keys = "table",
+    step = "function",
+    pose = "function",
+    hud = "function",
 }
 local OPTIONAL = { note = "function", attitude = "boolean", exhaust = "table" }
 
@@ -98,7 +107,9 @@ local function check(a)
     end
     if a.far and type(a.span) ~= "number" then return "its far drawing needs a span" end
     local ex = a.exhaust
-    if ex and not (type(ex.nozzles) == "table" and type(ex.min_speed) == "number" and type(ex.max_speed) == "number") then
+    if
+        ex and not (type(ex.nozzles) == "table" and type(ex.min_speed) == "number" and type(ex.max_speed) == "number")
+    then
         return "its exhaust needs nozzles, a min_speed and a max_speed"
     end
 end
@@ -107,7 +118,9 @@ local DEFAULTS = {
     -- The id of the aircraft `f` flies; false: the one flown last.
     default = false,
     aircraft = {
-        "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone",
+        "plugin.tps.aircraft.airliner",
+        "plugin.tps.aircraft.fighter",
+        "plugin.tps.aircraft.drone",
         "plugin.tps.aircraft.shuttle",
     },
     -- Colors by aircraft id over the aircraft's own.
@@ -151,7 +164,9 @@ end
 -- The aircraft in the config, in its order.
 local function fleet()
     local list = {}
-    for _, module in ipairs(config.aircraft) do list[#list + 1] = entry(module) end
+    for _, module in ipairs(config.aircraft) do
+        list[#list + 1] = entry(module)
+    end
     return list
 end
 
@@ -196,7 +211,9 @@ end
 -- A watcher that raises is dropped, so it cannot stop the flight.
 local function tell(list, ...)
     local all = {}
-    for h, fn in pairs(list) do all[#all + 1] = { h, fn } end
+    for h, fn in pairs(list) do
+        all[#all + 1] = { h, fn }
+    end
     for _, w in ipairs(all) do
         if list[w[1]] then
             local ok, err = pcall(w[2], ...)
@@ -220,16 +237,24 @@ local function report(s, p, dt)
     local e = s.kind
     local before = s.flight or s.started
     return {
-        id = e.id, name = e.aircraft.name, span = e.span,
-        lon = p.lon, lat = p.lat, alt = p.alt,
-        heading = p.heading % 360, pitch = p.pitch, roll = p.roll,
+        id = e.id,
+        name = e.aircraft.name,
+        span = e.span,
+        lon = p.lon,
+        lat = p.lat,
+        alt = p.alt,
+        heading = p.heading % 360,
+        pitch = p.pitch,
+        roll = p.roll,
         speed = before and dt > 0 and metres(before, p) / dt or 0,
         dt = dt,
     }
 end
 
 local function unbind()
-    for _, k in ipairs(keys) do k:remove() end
+    for _, k in ipairs(keys) do
+        k:remove()
+    end
     keys = {}
 end
 
@@ -259,7 +284,10 @@ end
 
 local function place(s, frame, p)
     if s.cockpit then
-        if s.model then s.model:remove(); s.model = nil end
+        if s.model then
+            s.model:remove()
+            s.model = nil
+        end
         return
     end
     local want = shape_for(frame, s, s.kind.aircraft.chase[s.chase])
@@ -270,13 +298,24 @@ local function place(s, frame, p)
     if not s.model then
         s.shape = want
         local ok, model = pcall(ttymap.map.add_model, {
-            segments = s.kind.aircraft[want], color = s.kind.color, sea = true,
+            segments = s.kind.aircraft[want],
+            color = s.kind.color,
+            sea = true,
             faces = want == "shape" and s.kind.aircraft.faces or nil,
             face_colors = want == "shape" and s.kind.aircraft.faces and s.kind.face_colors or nil,
-            lon = p.lon, lat = p.lat, alt = p.alt,
-            heading = p.heading, pitch = p.pitch, roll = p.roll,
+            lon = p.lon,
+            lat = p.lat,
+            alt = p.alt,
+            heading = p.heading,
+            pitch = p.pitch,
+            roll = p.roll,
         })
-        s.model = ok and model or error((config.colors[s.kind.id] and "opts.tps.colors." .. s.kind.id .. ": " or "") .. tostring(model):gsub("^runtime error: ", ""), 0)
+        s.model = ok and model
+            or error(
+                (config.colors[s.kind.id] and "opts.tps.colors." .. s.kind.id .. ": " or "")
+                    .. tostring(model):gsub("^runtime error: ", ""),
+                0
+            )
     else
         s.model:set({ lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = p.pitch, roll = p.roll })
     end
@@ -306,7 +345,9 @@ local function fit(frame, s, p, back, rise, heading, want)
         local down = math.deg(math.atan(rise - z, back + y))
         lo, hi = math.max(lo, down - half), math.min(hi, down + half)
     end
-    if lo > hi then lo, hi = hi, lo end
+    if lo > hi then
+        lo, hi = hi, lo
+    end
     return math.max(lo, math.min(want, hi))
 end
 
@@ -360,7 +401,9 @@ local FOLLOW, AIM_ROW = 1000000, 0.2
 local function lift(s, frame, lon, lat, alt, heading, down, dt)
     local want = 0
     local e, n, u
-    if s.craft.moves == plane and s.turn == 0 and s.tilt >= 0 then e, n, u = plane.sight(s.craft, lon, lat, alt) end
+    if s.craft.moves == plane and s.turn == 0 and s.tilt >= 0 then
+        e, n, u = plane.sight(s.craft, lon, lat, alt)
+    end
     local eye = frame:eye()
     local h = math.rad(heading)
     if eye and e and e * math.sin(h) + n * math.cos(h) > 0 and math.sqrt(e * e + n * n + u * u) < FOLLOW then
@@ -419,8 +462,13 @@ local function chase(s, frame, p, dt)
         lift(s, frame, lon, lat, eye_alt, heading, down, dt)
     end
     s.follower:set({
-        lon = lon, lat = lat, alt = eye_alt, sea = true, eye = true,
-        heading = heading, pitch = math.max(0, math.min(150, 90 - down)),
+        lon = lon,
+        lat = lat,
+        alt = eye_alt,
+        sea = true,
+        eye = true,
+        heading = heading,
+        pitch = math.max(0, math.min(150, 90 - down)),
         mode = "3d",
     })
 end
@@ -443,7 +491,9 @@ end
 local function look_up(l, sign)
     if not l.down[sign] then return end
     l.down[sign] = nil
-    if l.down[-sign] then l.sign, l.age = -sign, LOOK_TAP end
+    if l.down[-sign] then
+        l.sign, l.age = -sign, LOOK_TAP
+    end
 end
 
 -- Degrees `l` moves the look in `dt` seconds.
@@ -480,7 +530,9 @@ local function look(s, dt)
             end
         end
     end
-    if looking then s.dragged, s.back = s.clock, false end
+    if looking then
+        s.dragged, s.back = s.clock, false
+    end
 end
 
 local function tick(frame, dt)
@@ -518,7 +570,9 @@ local function tick(frame, dt)
     if s.back or look_back and s.clock - s.dragged > LOOK_HOLD then
         local k = math.exp(-math.min(dt, 0.2) / SWING)
         s.turn, s.tilt = s.turn * k, s.tilt * k
-        if math.abs(s.turn) < 0.01 and math.abs(s.tilt) < 0.01 then s.turn, s.tilt, s.back = 0, 0, false end
+        if math.abs(s.turn) < 0.01 and math.abs(s.tilt) < 0.01 then
+            s.turn, s.tilt, s.back = 0, 0, false
+        end
     end
     local p = a.pose(s.craft)
     place(s, frame, p)
@@ -537,7 +591,11 @@ end
 
 local function bind(id, key, label, fn, on_release)
     keys[#keys + 1] = ttymap.register_keybind({
-        id = id, key = key, label = label, invoke = fn, on_release = on_release,
+        id = id,
+        key = key,
+        label = label,
+        invoke = fn,
+        on_release = on_release,
     })
 end
 
@@ -562,13 +620,17 @@ local function controls(s)
     local function take(id, label, actions, fn, on_release)
         local list = {}
         for _, action in ipairs(actions) do
-            for _, key in ipairs(from_map[action] or {}) do list[#list + 1] = key end
+            for _, key in ipairs(from_map[action] or {}) do
+                list[#list + 1] = key
+            end
         end
         if #list > 0 then bind(id, list, label, fn, on_release) end
     end
     local taken = {}
     for _, k in ipairs(s.kind.aircraft.keys) do
-        for _, action in ipairs(k.map or {}) do taken[action] = true end
+        for _, action in ipairs(k.map or {}) do
+            taken[action] = true
+        end
     end
     local function look_key(id, label, action, axis, sign)
         if taken[action] then return end
@@ -587,13 +649,19 @@ local function controls(s)
     look_key("tps_look_down", "Flight: look down", "pitch_down", "tilt", -1)
     if not s.kind.aircraft.look then
         bind("tps_look_back", { "v" }, "Flight: look behind the aircraft", function()
-            for _, l in pairs(s.look) do l.queued = 0 end
+            for _, l in pairs(s.look) do
+                l.queued = 0
+            end
             s.back = true
         end)
     end
     for _, k in ipairs(s.kind.aircraft.keys) do
-        local press = function() if s.craft then k.press(s.craft) end end
-        local release = k.release and function() if s.craft then k.release(s.craft) end end
+        local press = function()
+            if s.craft then k.press(s.craft) end
+        end
+        local release = k.release and function()
+            if s.craft then k.release(s.craft) end
+        end
         if k.map then
             take(k.id, k.label, k.map, press, release)
         else
@@ -622,26 +690,40 @@ local function mouse(s, m)
     s.tilt = clamp_tilt(s.tilt + m.tilt)
 end
 
-local function chase_start(a)
-    return math.min(a.chase_start or 1, #a.chase)
-end
+local function chase_start(a) return math.min(a.chase_start or 1, #a.chase) end
 
 -- Fly the aircraft of entry `e` from where the map is centred.
 local function start(e)
     if state then stop() end
     local cam = ttymap.map.camera()
     local s = {
-        kind = e, wait = 0, chase = chase_start(e.aircraft), cockpit = false,
-        lon = cam.lon, lat = cam.lat, heading = cam.heading,
-        clock = 0, turn = 0, tilt = 0, lift = 0, lift_most = 0, dragged = -math.huge, wheeled = -math.huge, back = false,
-        look = {}, dials = dials.new(), flame = flame.new(),
+        kind = e,
+        wait = 0,
+        chase = chase_start(e.aircraft),
+        cockpit = false,
+        lon = cam.lon,
+        lat = cam.lat,
+        heading = cam.heading,
+        clock = 0,
+        turn = 0,
+        tilt = 0,
+        lift = 0,
+        lift_most = 0,
+        dragged = -math.huge,
+        wheeled = -math.huge,
+        back = false,
+        look = {},
+        dials = dials.new(),
+        flame = flame.new(),
     }
     s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,
         on_mouse = function(m) mouse(s, m) end,
         release = RELEASE,
     })
-    for axis in pairs(LOOK) do s.look[axis] = { sign = 0, age = 0, down = {}, queued = 0 } end
+    for axis in pairs(LOOK) do
+        s.look[axis] = { sign = 0, age = 0, down = {}, queued = 0 }
+    end
     state = s
     last = e.id
     s.tick = ttymap.on_tick(tick)
@@ -661,7 +743,10 @@ local function switch(e)
     s.kind = e
     s.chase = chase_start(e.aircraft)
     last = e.id
-    if s.model then s.model:remove(); s.model = nil end
+    if s.model then
+        s.model:remove()
+        s.model = nil
+    end
     flame.clear(s.flame)
     if e.aircraft.keys ~= before.keys then
         unbind()
@@ -686,9 +771,7 @@ end
 local M = {}
 
 -- The aircraft flying, as `on_step` gives it, or nil.
-function M.current()
-    return state and state.flight
-end
+function M.current() return state and state.flight end
 
 -- `fn(flight, frame)` each frame the aircraft moves, from the flight's own
 -- tick: `flight.dt` is the step it moved by.
@@ -704,7 +787,13 @@ function M.fly(id, at)
     if not e then error("no aircraft " .. tostring(id), 2) end
     start(e)
     state.from = {
-        lon = at.lon, lat = at.lat, alt = at.alt, heading = at.heading or 0, speed = at.speed, pitch = at.pitch, orbit = at.orbit,
+        lon = at.lon,
+        lat = at.lat,
+        alt = at.alt,
+        heading = at.heading or 0,
+        speed = at.speed,
+        pitch = at.pitch,
+        orbit = at.orbit,
     }
 end
 
