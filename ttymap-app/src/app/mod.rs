@@ -531,6 +531,12 @@ impl App {
     /// owns. `handle_resize` stays a private helper because three
     /// call sites share it.
     fn dispatch(&mut self, msg: UserCommand) {
+        self.apply_command(msg);
+        // Input is not held for the paint, even while a plugin animates.
+        self.flush_draw();
+    }
+
+    fn apply_command(&mut self, msg: UserCommand) {
         match msg {
             UserCommand::Map(action) => {
                 if let Some((id, mouse)) = self.map_state.follower_mouse(&action)
@@ -633,8 +639,9 @@ impl App {
     }
 
     /// Ask for a `Draw` of the view as it is now. It goes at once, unless
-    /// a plugin animates: then the paint's end sends one `Draw` for the
-    /// camera and that tick's overlays together.
+    /// a plugin animates: then the camera's steps and the tick's changes
+    /// go together in one `Draw` at the paint's end, and a command sends
+    /// its own at once.
     fn request_map_redraw(&mut self) {
         if self.lua.animating() {
             self.draw_due = true;
@@ -1062,7 +1069,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_sends_its_draw_before_the_paint_unless_a_plugin_animates() {
+    fn a_key_sends_its_draw_before_the_paint_also_while_a_plugin_animates() {
         for animate in [false, true] {
             let code = format!(
                 r#"ttymap.on_tick(function(map)
@@ -1078,17 +1085,42 @@ mod tests {
 
             app.dispatch(UserCommand::Map(ttymap_engine::map::MapAction::PanLeft));
             let lon = app.map_state.center().lon;
-            let before = draws_of(&commands);
+            assert_eq!(
+                draws_of(&commands),
+                [(lon, vec![1.0])],
+                "animate {animate}: before the paint"
+            );
             app.paint(&mut terminal).unwrap();
             let after = draws_of(&commands);
-            let (sent, held) = if animate {
-                (&after, &before)
-            } else {
-                (&before, &after)
-            };
-            assert_eq!(sent, &[(lon, vec![1.0])], "animate {animate}");
-            assert!(held.is_empty(), "animate {animate}: {held:?}");
+            assert!(
+                after.is_empty(),
+                "animate {animate}: nothing changed: {after:?}"
+            );
         }
+    }
+
+    #[test]
+    fn a_tick_change_after_a_keys_draw_goes_out_after_the_paint() {
+        let code = r#"local n = 0
+        ttymap.on_tick(function(map)
+            n = n + 1
+            map:polyline({ { n, 0 }, { n, 1 } }, "muted")
+        end, { animate = true })"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with(code, engine);
+        let mut terminal = terminal();
+        app.paint(&mut terminal).unwrap();
+        draws_of(&commands);
+
+        app.dispatch(UserCommand::Map(ttymap_engine::map::MapAction::PanLeft));
+        let lon = app.map_state.center().lon;
+        app.paint(&mut terminal).unwrap();
+        assert_eq!(
+            draws_of(&commands),
+            [(lon, vec![1.0]), (lon, vec![2.0])],
+            "the key's Draw with the last tick's line, then the new tick's"
+        );
     }
 
     #[test]

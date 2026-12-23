@@ -24,8 +24,8 @@ cross-cutting transitions, to a method on `App` (`handle_resize`,
 `restart_engine`). Arms that changed the map frame call
 `self.request_map_redraw()` inline.
 
-It sends the `Draw` at once, or after the paint while an `animate` tick
-runs: one a paint.
+A command's `Draw` goes at once. While an `animate` tick runs, camera
+steps and ticks share one after the paint.
 
 This gives one place to audit what can happen to app state, one place
 for the redraw-after-map-change rule, and one vocabulary that keymap,
