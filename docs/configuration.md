@@ -34,9 +34,8 @@ Your `init.lua` runs after the plugins shipped with ttymap
 (`runtime/init.lua` lists them) and before the ones ttymap fetches.
 See [Choosing plugins](plugins-from-git.md#choosing-plugins) for leaving some of those out.
 
-Every option is optional; omitted values stay at their built-in
-defaults (see `runtime/init.lua` for the full schema with
-defaults).
+Every option is optional; omitted ones keep their defaults
+(`runtime/init.lua`).
 
 An error in `init.lua` (syntax, runtime exception, a
 missing module) stops it there and shows as a notification with the
@@ -70,8 +69,7 @@ say where the map will start.
 The complete option tree lives in `runtime/init.lua` —
 that file *is* the bundled defaults, and your
 `~/.config/ttymap/init.lua` runs near its end in the same Lua state
-(last-wins on `ttymap.opt.*`). Browse it for the canonical list
-with inline comments.
+(last-wins on `ttymap.opt.*`). Its comments describe each option.
 
 Top-level namespaces:
 
@@ -81,11 +79,11 @@ Top-level namespaces:
 | `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain), [3D sky](#sky), [24-bit colors](#colors), [cell shape](#cell-shape) |
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | memory and disk cache sizes, on-disk persist toggle |
-| `ttymap.opt.tile` | tile source: `"openfreemap"` (default and only source, weekly OSM builds). `"mapscii"` was removed; it starts on OpenFreeMap with a notice |
+| `ttymap.opt.tile` | tile source: `"openfreemap"`, the only one (weekly OSM builds); the removed `"mapscii"` falls back to it with a notice |
 | `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`, default 40), UI chrome visibility |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](plugins-from-git.md#choosing-plugins) |
-| `require("plugin.info").setup(opts)` | the info window: `street = false` and `place = false` drop the street and the name of the place at the center, read from the map tiles ([`frame:street`, `frame:place`](plugin-drawing.md#the-places-name)); `locate = true` asks ipapi.co where you are at start |
+| `require("plugin.info").setup(opts)` | the info window: `street = false`, `place = false` drop the center's street and place, read from the tiles ([`frame:street`, `frame:place`](plugin-drawing.md#the-places-name)); `locate = true` asks ipapi.co where you are at start |
 | `require("plugin.minimap").setup(opts)` | the 3D view's [minimap](3d-view.md#minimap): `shown = false` starts it hidden |
 | `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
 | `ttymap.keymap.del(name)` | unbind it |
