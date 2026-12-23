@@ -1263,6 +1263,7 @@ fn sky_over_the_hills_at_sunset_in_24_bit() {
         when: Sky::At(SUNSET),
         blocks: true,
         truecolor: true,
+        stars: true,
     };
     check_sky(
         "terrain-sunset-24bit",
@@ -1280,6 +1281,7 @@ fn a_light_sky_over_the_hills_at_sunset_in_the_bright_style() {
         when: Sky::At(SUNSET),
         blocks: true,
         truecolor: true,
+        stars: true,
     };
     check_sky(
         "terrain-sunset-bright-24bit",
@@ -1297,6 +1299,7 @@ fn cream_faces_under_a_light_sky_over_the_city_in_the_bright_style() {
         when: Sky::At(SUNSET - 5 * 3600),
         blocks: true,
         truecolor: true,
+        stars: true,
     };
     check_sky(
         "tokyo-day-bright-24bit",
@@ -1314,6 +1317,7 @@ fn sky_over_the_city_by_day_in_256_colors_without_blocks() {
         when: Sky::At(SUNSET - 5 * 3600),
         blocks: false,
         truecolor: false,
+        stars: true,
     };
     check_sky(
         "tokyo-day-256-braille",
@@ -1332,6 +1336,7 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
         when: Sky::At(SUNSET),
         blocks: true,
         truecolor: true,
+        stars: true,
     };
     let bytes = std::fs::read(TOKYO.path).expect("fixture");
     let tile = decode::decode(&bytes);
@@ -2344,6 +2349,7 @@ fn the_clocks_sky_is_the_sky_of_the_draws_time() {
             when,
             blocks: true,
             truecolor: true,
+            stars: true,
         };
         let mut no_grid = |_: &TileKey| None;
         r.draw(
@@ -2443,6 +2449,7 @@ fn a_banked_camera_tilts_the_horizon() {
             r.sky = SkyLook {
                 when,
                 truecolor: true,
+                stars: true,
                 blocks: false,
             };
             Shot {
@@ -2962,6 +2969,7 @@ fn from_far_out_the_night_side_darkens_by_the_sun_at_each_place() {
             when,
             blocks: true,
             truecolor: false,
+            stars: true,
         };
         Shot {
             fixture: &at,
@@ -3016,4 +3024,270 @@ fn the_lens_finds_the_ground_under_an_orbit_camera_zoomed_out() {
         }
         assert!(found > 20, "{zoom} {pitch} {found}");
     }
+}
+
+/// A night sky that holds still, with stars or without.
+fn night(stars: bool) -> SkyLook {
+    SkyLook {
+        when: Sky::Look(SkyTime::Night),
+        blocks: true,
+        truecolor: true,
+        stars,
+    }
+}
+
+/// The frames `shot` takes under `sky` with stars and without, and the
+/// cells the first laid a star in.
+fn with_and_without_stars(
+    shot: &dyn Fn() -> Shot<'static>,
+    sky: SkyLook,
+) -> (MapFrame, MapFrame, Vec<usize>, View3dRenderer) {
+    let mut r = View3dRenderer::new();
+    r.sky = SkyLook { stars: true, ..sky };
+    let on = shot().take_by(&mut r);
+    let laid = std::mem::take(&mut r.laid);
+    let mut off_r = View3dRenderer::new();
+    off_r.sky = SkyLook {
+        stars: false,
+        ..sky
+    };
+    let off = shot().take_by(&mut off_r);
+    (on, off, laid, r)
+}
+
+/// A cell as text and color, to compare.
+fn cell(f: &MapFrame, i: usize) -> (char, Color, Color) {
+    let c = &f.cells[i];
+    (c.ch, c.fg, c.bg)
+}
+
+/// The cells stars changed, and of the cells a star was laid in, those
+/// `hides` says something covers, each unchanged.
+fn hidden_stars(
+    on: &MapFrame,
+    off: &MapFrame,
+    laid: &[usize],
+    hides: impl Fn(usize) -> bool,
+) -> (Vec<usize>, usize) {
+    let changed: Vec<usize> = (0..on.cells.len())
+        .filter(|&i| cell(on, i) != cell(off, i))
+        .collect();
+    let hidden = laid.iter().filter(|&&i| hides(i)).count();
+    for &i in laid.iter().filter(|&&i| hides(i)) {
+        assert_eq!(
+            cell(on, i),
+            cell(off, i),
+            "a star shows through at cell {i}"
+        );
+    }
+    (changed, hidden)
+}
+
+static HILLS: std::sync::LazyLock<Box<dyn Fn(f64, f64) -> f32 + Send + Sync>> =
+    std::sync::LazyLock::new(|| Box::new(highlands(&BARE)));
+
+#[test]
+fn stars_stay_behind_the_earths_limb() {
+    let shot = || {
+        let at = Fixture {
+            name: TOKYO.name,
+            path: TOKYO.path,
+            key: TOKYO.key.clone(),
+            center: JAPAN,
+        };
+        let at: &'static Fixture = Box::leak(Box::new(at));
+        Shot {
+            fixture: at,
+            view: View3d {
+                heading: 0.0,
+                pitch: 35.0,
+                alt: Some(crate::map::Alt {
+                    m: 2_000_000.0,
+                    sea: false,
+                    eye: true,
+                }),
+                ..View3d::default()
+            },
+            others: Some(&world),
+            ..Shot::default()
+        }
+    };
+    let (on, off, laid, r) = with_and_without_stars(&shot, night(true));
+    let (cam, at) = r.drawn.clone().expect("drawn");
+    let ball = super::globe::Globe::new(&cam, &at, 0.0);
+    let earth = |i: usize| {
+        let (row, col) = (i / COLS, i % COLS);
+        ball.up(&cam, col as f32 * 2.0 + 1.0, row as f32 * 4.0 + 2.0)
+            .is_some()
+    };
+    let (changed, hidden) = hidden_stars(&on, &off, &laid, earth);
+    assert!(!changed.is_empty(), "stars over the limb");
+    assert!(changed.iter().all(|&i| !earth(i)), "none on the earth");
+    assert!(hidden > 0, "some laid behind the earth: {hidden}");
+}
+
+#[test]
+fn stars_stay_behind_a_ridge() {
+    // On the ground 30 tiles south of the hills' 3000 m peak, looking at it.
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, BARE.key.z);
+    let foot: &'static Fixture = Box::leak(Box::new(Fixture {
+        center: crate::geo::tile2ll(c.x, c.y - 30.0, BARE.key.z),
+        ..BARE
+    }));
+    let shot = || Shot {
+        fixture: foot,
+        view: View3d {
+            heading: 0.0,
+            pitch: -8.0,
+            alt: Some(crate::map::Alt {
+                m: 50.0,
+                sea: false,
+                eye: true,
+            }),
+            ..View3d::default()
+        },
+        ground: Some(&**HILLS as &dyn Fn(f64, f64) -> f32),
+        others: Some(&countryside),
+        ..Shot::default()
+    };
+    let (on, off, laid, _) = with_and_without_stars(&shot, night(true));
+    // The ground's top in each column: the first cell not all sky.
+    let open = |c: &crate::map::render::frame::MapCell| c.ch == '▀' || c.ch == ' ';
+    let top: Vec<usize> = (0..COLS)
+        .map(|col| {
+            (0..ROWS)
+                .find(|&row| !open(&off.cells[row * COLS + col]))
+                .unwrap_or(ROWS)
+        })
+        .collect();
+    let ground = |i: usize| i / COLS >= top[i % COLS];
+    let (changed, hidden) = hidden_stars(&on, &off, &laid, ground);
+    assert!(!changed.is_empty(), "stars over the hills");
+    assert!(changed.iter().all(|&i| !ground(i)), "none on the ground");
+    assert!(hidden > 0, "some laid behind the hills: {hidden}");
+}
+
+#[test]
+fn stars_stay_behind_a_model_and_a_label() {
+    let at = LonLat {
+        lon: 139.7671,
+        lat: 35.6812,
+    };
+    // A model 300 m square with its outline, 1 km north of an eye 1 km
+    // up, and long labels farther off.
+    let mut objects = Objects::default();
+    objects.apply([ObjectOp::Put {
+        id: 0,
+        object: Object::Model(Model {
+            pose: Pose {
+                at: LonLat {
+                    lon: at.lon,
+                    lat: at.lat + 1000.0 / 111_195.0,
+                },
+                alt: 1000.0,
+                sea: false,
+                heading: 0.0,
+                pitch: 0.0,
+                roll: 0.0,
+            },
+            segments: Arc::from([
+                [-1.0, 0.0, -1.0, 1.0, 0.0, -1.0],
+                [1.0, 0.0, -1.0, 1.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0, -1.0, 0.0, 1.0],
+                [-1.0, 0.0, 1.0, -1.0, 0.0, -1.0],
+            ]),
+            scale: 150.0,
+            color: Indexed(202),
+            faces: Arc::from([vec![
+                [-1.0, 0.0, -1.0],
+                [1.0, 0.0, -1.0],
+                [1.0, 0.0, 1.0],
+                [-1.0, 0.0, 1.0],
+            ]]),
+            face_colors: Arc::from([]),
+        }),
+    }]);
+    let objects: &'static Objects = Box::leak(Box::new(objects));
+    let text = "#".repeat(40);
+    let marks = (0..12)
+        .map(|k| UserMark {
+            at: LonLat {
+                lon: at.lon + (f64::from(k % 4) - 1.5) * 0.012,
+                lat: at.lat + 0.02,
+            },
+            alt: 1100.0 + 150.0 * f64::from(k / 4) as f32,
+            sea: false,
+            text: text.clone(),
+            color: Indexed(201),
+            skip: 1,
+        })
+        .collect();
+    let overlays: &'static Overlays = Box::leak(Box::new(Overlays {
+        lines: Vec::new(),
+        marks,
+        inset: None,
+    }));
+    let fixture: &'static Fixture = Box::leak(Box::new(Fixture {
+        name: TOKYO.name,
+        path: TOKYO.path,
+        key: TOKYO.key.clone(),
+        center: at,
+    }));
+    let shot = |objects: &'static Objects, overlays: &'static Overlays| {
+        move || Shot {
+            fixture,
+            view: View3d {
+                heading: 0.0,
+                pitch: 0.0,
+                alt: Some(crate::map::Alt {
+                    m: 1000.0,
+                    sea: false,
+                    eye: true,
+                }),
+                ..View3d::default()
+            },
+            objects,
+            overlays,
+            ..Shot::default()
+        }
+    };
+    let bare = |f: &dyn Fn() -> Shot<'static>| {
+        let mut r = View3dRenderer::new();
+        r.sky = night(false);
+        f().take_by(&mut r)
+    };
+    let sky = bare(&shot(&NO_OBJECTS, &NO_OVERLAYS));
+    let covered = |f: &MapFrame| -> Vec<usize> {
+        (0..f.cells.len())
+            .filter(|&i| cell(f, i) != cell(&sky, i))
+            .collect()
+    };
+    let model = covered(&bare(&shot(objects, &NO_OVERLAYS)));
+    let label = covered(&bare(&shot(&NO_OBJECTS, overlays)));
+    assert!(!model.is_empty() && !label.is_empty(), "both on screen");
+    let (on, off, laid, _) = with_and_without_stars(&shot(objects, overlays), night(true));
+    let (_, behind_model) = hidden_stars(&on, &off, &laid, |i| model.contains(&i));
+    let (changed, behind_label) = hidden_stars(&on, &off, &laid, |i| label.contains(&i));
+    assert!(!changed.is_empty(), "stars around them");
+    assert!(behind_model > 0, "some laid behind the model");
+    assert!(behind_label > 0, "some laid under a label");
+}
+
+#[test]
+fn no_stars_by_day_from_the_ground() {
+    let shot = || Shot {
+        fixture: &BARE,
+        zoom: 13.0,
+        view: look(0.0, 5.0),
+        ground: Some(&**HILLS as &dyn Fn(f64, f64) -> f32),
+        others: Some(&countryside),
+        ..Shot::default()
+    };
+    let noon = SkyLook {
+        when: Sky::Look(SkyTime::Noon),
+        ..night(true)
+    };
+    let (on, off, laid, _) = with_and_without_stars(&shot, noon);
+    assert!(laid.is_empty());
+    assert!((0..on.cells.len()).all(|i| cell(&on, i) == cell(&off, i)));
 }

@@ -280,6 +280,14 @@ steps once a cell row:
 ttymap.opt.render.blocks = false
 ```
 
+Stars come out over the night sky, the brightest as `*` and the rest as
+braille dots, where they stand at that time and place. From high up
+they show by day too, in the black of space. To leave them out:
+
+```lua
+ttymap.opt.render.stars = false
+```
+
 The options are read at startup.
 
 ## Windows
