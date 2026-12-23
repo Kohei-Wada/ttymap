@@ -3,7 +3,9 @@
 -- up to where the earth is a ball. It starts at a runway's height. Above
 -- 20 km its nose stays where it was put, so a climb to space needs no
 -- held key, and its least speed rises with the height, so it never
--- hangs in space. Above 100 km it is in orbit (plugin.tps.plane).
+-- hangs in space. Above 100 km it flies on free, its top speed growing
+-- with the height so that the Moon's distance is minutes away, and `o`
+-- puts it in orbit and takes it out (plugin.tps.plane).
 
 local plane = require("plugin.tps.plane")
 local wire = require("ttymap.wire")
@@ -115,5 +117,6 @@ return plane.aircraft({
         turn_rate = 40, attitude_tau = 0.15, speed_tau = 1.5, start_speed = 120,
         min_speed = MIN_SPEED, max_speed = MAX_SPEED, speed_step = 20, cruise = 300, fast_step = 500,
         ceiling = math.huge, start_agl = plane.CLEARANCE, hold_above = 20000, orbit_above = 100000,
+        speed_reach = 200000,
     },
 })

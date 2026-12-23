@@ -14,9 +14,11 @@
 -- `start_agl`, the metres over the ground it starts at, and
 -- `hold_above`, the metres over the ground above which its nose stays
 -- where it was put and its least speed rises with the height (HIGH_TAU),
--- and `orbit_above`, the metres above the sea over which it is in orbit:
--- gravity alone moves it, round the turning earth, and each press
--- pushes it by `speed_step` along its path or NUDGE across or over it.
+-- `orbit_above`, the metres above the sea over which `toggle` puts it in
+-- orbit: gravity alone moves it, round the turning earth, and each press
+-- pushes it by `speed_step` along its path or NUDGE across or over it,
+-- and `speed_reach`: out of orbit above `orbit_above`, its top speed
+-- grows by `max_speed` for every `speed_reach` metres higher.
 
 local M = {}
 
@@ -57,6 +59,16 @@ end
 
 local function clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
 
+-- The top speed of `plane` at `alt` metres above the sea, out of orbit.
+function M.top(plane, alt)
+    local over = plane.speed_reach and plane.orbit_above and alt - plane.orbit_above or 0
+    return over > 0 and plane.max_speed * (1 + over / plane.speed_reach) or plane.max_speed
+end
+
+local function in_orbit(p)
+    return p.orbiting and p.plane.orbit_above and p.alt > p.plane.orbit_above
+end
+
 -- Fly on as `plane`: where `p` is, as fast, its attitude easing into the
 -- new limits.
 function M.switch(p, plane)
@@ -70,7 +82,7 @@ end
 function M.press(p, what, sign)
     local plane = p.plane
     local axis = ({ throttle = 1, turn = 2, climb = 3 })[what]
-    if axis and plane.orbit_above and p.alt > plane.orbit_above then
+    if axis and in_orbit(p) then
         p.dv[axis] = p.dv[axis] + sign * (axis == 1 and plane.speed_step or M.NUDGE)
     elseif what == "turn" then
         p.bank_in = clamp(p.bank_in + sign * plane.bank_step, -plane.max_bank, plane.max_bank)
@@ -79,10 +91,11 @@ function M.press(p, what, sign)
         p.pitch_in = clamp(p.pitch_in + sign * plane.pitch_step, -plane.max_pitch, plane.max_pitch)
         p.pitch_age = 0
     elseif what == "throttle" then
-        local cruise = plane.cruise
+        local cruise, top = plane.cruise, M.top(plane, p.alt)
         local fast = sign > 0 and p.target_speed >= cruise or sign < 0 and p.target_speed > cruise
         local step = fast and plane.fast_step or plane.speed_step
-        p.target_speed = clamp(p.target_speed + sign * step, plane.min_speed, plane.max_speed)
+        if fast and top > plane.max_speed then step = step * top / plane.max_speed end
+        p.target_speed = clamp(p.target_speed + sign * step, plane.min_speed, top)
     end
 end
 
@@ -104,11 +117,12 @@ function M.hold(p, what, sign, down)
     p[age] = M.HOLD - math.max(0, M.TAP - held)
 end
 
--- Move `metres` along `bearing` degrees from `lon, lat`.
-function M.move(lon, lat, bearing, metres)
-    local b = math.rad(bearing)
-    local dlat = metres * math.cos(b) / R
-    local dlon = metres * math.sin(b) / (R * math.cos(math.rad(lat)))
+-- Move `metres` along `bearing` degrees from `lon, lat`, `alt` metres
+-- above the sea (0 if nil).
+function M.move(lon, lat, bearing, metres, alt)
+    local b, r = math.rad(bearing), R + math.max(0, alt or 0)
+    local dlat = metres * math.cos(b) / r
+    local dlon = metres * math.sin(b) / (r * math.cos(math.rad(lat)))
     return lon + math.deg(dlon), lat + math.deg(dlat)
 end
 
@@ -217,9 +231,23 @@ local function enter_orbit(p)
 end
 
 local function leave_orbit(p)
-    p.orbit, p.dv = nil, { 0, 0, 0 }
+    p.orbit, p.orbiting, p.dv = nil, nil, { 0, 0, 0 }
     p.pitch, p.pitch_in = p.gamma + p.pitch, p.gamma + p.pitch
-    p.target_speed = math.max(p.plane.min_speed, math.min(p.plane.max_speed, p.speed))
+    p.target_speed = clamp(p.speed, p.plane.min_speed, M.top(p.plane, p.alt))
+end
+
+-- Into orbit, or out of it into free flight, from where it is and as it
+-- moves. Returns why not where it cannot: low down, or not able to.
+function M.toggle(p)
+    local above = p.plane.orbit_above
+    if not above then return "no orbit for this aircraft" end
+    if p.orbiting then
+        if p.orbit then leave_orbit(p) else p.orbiting = nil end
+    elseif p.alt > above then
+        p.orbiting = true
+    else
+        return string.format("orbit only over %d km", math.floor(above / 1000 + 0.5))
+    end
 end
 
 local function orbit(p, dt)
@@ -357,11 +385,14 @@ end
 -- nil when unknown: the sea). Returns true when the ground pushed it up.
 function M.step(p, dt, ground)
     local plane = p.plane
-    if plane.orbit_above and p.alt > plane.orbit_above then return orbit(p, dt) end
+    if in_orbit(p) then return orbit(p, dt) end
     if p.orbit then leave_orbit(p) end
+    p.orbiting = nil
     dt = math.min(dt, MAX_DT)
     local high = plane.hold_above and p.alt - math.max(ground or 0, 0) - plane.hold_above or 0
     attitude(p, dt, high > 0)
+    -- Coming down from far out it slows with its top speed.
+    p.target_speed = math.min(p.target_speed, M.top(plane, p.alt))
     local speed = p.target_speed
     if high > 0 then speed = math.max(speed, math.min(plane.max_speed, plane.min_speed + high / M.HIGH_TAU)) end
     p.speed = ease(p.speed, speed, dt, plane.speed_tau)
@@ -369,7 +400,7 @@ function M.step(p, dt, ground)
     local rate = plane.turn_rate * math.tan(math.rad(p.bank)) / math.tan(math.rad(plane.max_bank))
     p.heading = (p.heading + rate * dt) % 360
     local pr = math.rad(p.pitch)
-    p.lon, p.lat = M.move(p.lon, p.lat, p.heading, p.speed * math.cos(pr) * dt)
+    p.lon, p.lat = M.move(p.lon, p.lat, p.heading, p.speed * math.cos(pr) * dt, p.alt)
     if p.lon > 180 then p.lon = p.lon - 360 elseif p.lon < -180 then p.lon = p.lon + 360 end
     local alt = p.alt + p.speed * math.sin(pr) * dt
     if p.alt > plane.ceiling then
@@ -401,6 +432,7 @@ local function start(handling, at, old)
     end
     local p = M.new(handling, at.lon, at.lat, at.alt or at.ground + (handling.start_agl or START_AGL), at.heading, at.speed)
     if at.pitch then p.pitch, p.pitch_in = at.pitch, at.pitch end
+    p.orbiting = at.orbit or nil
     p.ground, p.settle = at.ground, at.alt and 0 or SETTLE
     p.ground_lon, p.ground_lat = at.lon, at.lat
     return p
@@ -514,14 +546,23 @@ local function pose(p)
     return { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = pitch, roll = p.bank }
 end
 
+-- Above `orbit_above`, whether it is in orbit or flies free, and in
+-- orbit the target line.
+local function space_line(p)
+    if not (p.plane.orbit_above and p.alt > p.plane.orbit_above) then return nil end
+    if not p.orbit then return "free flight" end
+    local far = M.target_line(p)
+    return far and "in orbit  " .. far or "in orbit"
+end
+
 local function hud(p)
     local line = string.format("%3.0f km/h  alt %4.0f m (%4.0f over ground)  hdg %03.0f",
         p.speed * 3.6, p.alt, p.alt - p.ground, p.heading)
-    local far = M.target_line(p)
-    return far and line .. "  " .. far or line
+    local space = space_line(p)
+    return space and line .. "  " .. space or line
 end
 
-local function note(p) return nil, M.target_line(p) end
+local function note(p) return nil, space_line(p) end
 
 local function steer(what, sign)
     return function(p)
@@ -549,8 +590,8 @@ M.KEYS = {
     { id = "tps_slower", label = "Flight: slow down", map = { "pan_down" }, press = steer("throttle", -1) },
 }
 
--- The same keys, labelled also for orbit, where `h` `l` `K` `J` push.
--- A label fits the help's 36 columns.
+-- The same keys, labelled also for orbit, where `h` `l` `K` `J` push,
+-- and `o` into orbit and out. A label fits the help's 36 columns.
 M.ORBIT_KEYS = {}
 local PUSH = { tps_left = true, tps_right = true, tps_climb = true, tps_descend = true }
 for i, k in ipairs(M.KEYS) do
@@ -559,6 +600,13 @@ for i, k in ipairs(M.KEYS) do
     if PUSH[k.id] then copy.label = k.label .. " / push in orbit" end
     M.ORBIT_KEYS[i] = copy
 end
+M.ORBIT_KEYS[#M.ORBIT_KEYS + 1] = {
+    id = "tps_orbit", label = "Flight: orbit on / off, over 100 km", key = { "o" },
+    press = function(p)
+        local why = M.toggle(p)
+        if why then ttymap.notify("Flight: " .. why) end
+    end,
+}
 
 -- `spec` with what a plane does filled in: how it starts, its keys, how
 -- it flies, its pose and its HUD line.

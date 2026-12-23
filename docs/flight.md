@@ -30,8 +30,9 @@ actions; `K` / `J` are the flight's own:
 | `a` `+` / `z` `-` | zoom in / out | Camera closer / farther: cockpit, then the chase distances |
 | `f` | | Stop |
 
-Above 100 km the shuttle is [in orbit](aircraft.md#in-orbit), and
-`h` / `l` and `K` / `J` push it instead of turning and pitching.
+Above 100 km `o` puts the shuttle [in orbit](aircraft.md#in-orbit) and
+takes it out, and in orbit `h` / `l` and `K` / `J` push it instead of
+turning and pitching.
 
 A look key moves the camera 5° a tap; two seconds after the last it
 swings back behind the plane, unless *Flight: look back* in `:` turned
@@ -65,7 +66,8 @@ How each one handles, its speeds and its camera steps:
   up past level too. It does not roll with the plane.
 - High up, the camera, in the cockpit too, looks down at least 10° past the horizon, so
   the earth stays in view. That starts about 25 km up; at 1000 km it
-  looks 40° down, and at most 80°. In orbit the chase camera looks
+  looks 40° down, and at most 86°, where far out the earth shows under
+  the aircraft. In orbit the chase camera looks
   higher to keep the target in view ([In orbit](aircraft.md#in-orbit)).
 - Scripts and AI agents can fly more aircraft beside yours over the
   control socket: [Flown from outside](flight-outside.md).
@@ -79,12 +81,13 @@ do not fit, the attitude goes first; below three, the line comes back.
 
 The speed dial runs evenly from still to the aircraft's top speed, a
 tick at each quarter; faster, its needle rests at the end and the
-number reads on. The height dial is a log scale up to 10,000 km; from
-100 km up the height reads in km.
+number reads on, in km/s from 100,000 km/h. The height dial is a log
+scale up to 10,000 km; from 100 km up the height reads in km.
 
 The camera's distance and the drone's speed and look show bottom left
-for a few seconds when they change. In orbit the line about the target
-stays there.
+for a few seconds when they change. Above 100 km the shuttle's
+`free flight` or `in orbit` stays there, in orbit with the line about
+the target.
 
 The [minimap](3d-view.md#minimap) bottom left centres on the
 aircraft, its heading up.

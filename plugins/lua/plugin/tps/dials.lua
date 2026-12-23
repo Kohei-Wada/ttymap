@@ -136,8 +136,10 @@ function M.draw(st, frame, a, craft, flight, view, dt)
     if now - st.shown_at >= EVERY then
         st.shown_at = now
         st.shown = {
-            speed = string.format("%5d km/h", math.floor(kmh + 0.5)),
-            height = high >= 100000 and string.format("%5d km high", math.floor(high / 1000 + 0.5))
+            speed = kmh >= 100000 and string.format("%5d km/s", math.floor(kmh / 3600 + 0.5))
+                or string.format("%5d km/h", math.floor(kmh + 0.5)),
+            height = high >= 100000000 and string.format("%d km", math.floor(high / 1000 + 0.5))
+                or high >= 100000 and string.format("%5d km high", math.floor(high / 1000 + 0.5))
                 or string.format("%5d m high", math.floor(high + 0.5)),
             attitude = string.format("%s%2d° %+3d°", flight.roll > 0.5 and "R" or flight.roll < -0.5 and "L" or " ",
                 math.floor(math.abs(flight.roll) + 0.5), math.floor(flight.pitch + 0.5)),

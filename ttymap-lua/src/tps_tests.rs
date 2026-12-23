@@ -213,7 +213,7 @@ fn each_plane_climbs_to_its_own_ceiling() {
 }
 
 #[test]
-fn the_shuttle_climbs_past_1000_km_in_three_minutes() {
+fn the_shuttle_climbs_free_past_1000_km_in_three_minutes() {
     run(r#"
         local p = flight.new(SHUTTLE, 139.78, 35.55, 15, 0)
         for _ = 1, 20 do flight.press(p, "throttle", 1) end
@@ -223,8 +223,78 @@ fn the_shuttle_climbs_past_1000_km_in_three_minutes() {
             flight.press(p, "climb", 1)
             flight.step(p, 0.04)
             t = t + 0.04
+            assert(not p.orbit, "free at " .. p.alt)
         end
-        assert(p.alt > 1000000 and p.orbit and t < 180, p.alt)
+        assert(p.alt > 1000000 and t < 180, p.alt)
+        "#);
+}
+
+#[test]
+fn free_it_crosses_100_km_both_ways_without_a_jump() {
+    run(r#"
+        local p = flight.new(SHUTTLE, 139, 35, 99000, 90, 3000)
+        p.pitch, p.pitch_in = 30, 30
+        local function across(want)
+            local crossed = false
+            for _ = 1, 100 do
+                local alt, speed, heading, pitch = p.alt, p.speed, p.heading, p.pitch
+                flight.step(p, 0.1)
+                assert(not p.orbit, "free at " .. p.alt)
+                near(p.alt - alt, 300 * math.sin(math.rad(p.pitch)), 1)
+                near(p.speed, speed, 1e-6)
+                near(p.heading, heading, 1e-9)
+                near(p.pitch, pitch, 1e-3)
+                crossed = crossed or (alt - SHUTTLE.orbit_above) * (p.alt - SHUTTLE.orbit_above) < 0
+            end
+            assert(crossed and (p.alt > SHUTTLE.orbit_above) == want, p.alt)
+        end
+        across(true)
+        for _ = 1, 6 do flight.press(p, "climb", -1) end
+        fly(p, 2)
+        across(false)
+        "#);
+}
+
+#[test]
+fn far_out_held_k_brings_the_moon_s_distance_minutes_away_and_coming_down_slows_it() {
+    run(r#"
+        near(flight.top(SHUTTLE, 50000), SHUTTLE.max_speed)
+        near(flight.top(SHUTTLE, SHUTTLE.orbit_above), SHUTTLE.max_speed)
+        near(flight.top(SHUTTLE, SHUTTLE.orbit_above + SHUTTLE.speed_reach), 2 * SHUTTLE.max_speed)
+        assert(flight.top(FIGHTER, 1e9) == FIGHTER.max_speed)
+        local p = flight.new(SHUTTLE, 139.78, 35.55, 15, 0)
+        local t = 0
+        while p.alt < 384400000 and t < 600 do
+            flight.press(p, "throttle", 1)
+            flight.press(p, "climb", 1)
+            flight.step(p, 0.04)
+            t = t + 0.04
+        end
+        assert(t < 300, t)
+        -- Nose down, no throttle: back to the ground, slower and slower.
+        for _ = 1, 15 do flight.press(p, "climb", -1) end
+        local marks, last = { 1e8, 1e7, 1e6, SHUTTLE.orbit_above }, math.huge
+        t = 0
+        for _, m in ipairs(marks) do
+            while p.alt > m and t < 600 do
+                flight.step(p, 0.04)
+                t = t + 0.04
+            end
+            assert(p.speed < last and p.speed < flight.top(SHUTTLE, m) * 1.1, m .. ": " .. p.speed)
+            last = p.speed
+        end
+        assert(t < 300 and not p.orbit, t)
+        local landed = false
+        t = 0
+        while t < 600 and not landed do
+            if p.alt < 15000 then flight.press(p, "throttle", -1) end
+            flight.press(p, "climb", -1)
+            landed = flight.step(p, 0.04, 0)
+            t = t + 0.04
+        end
+        assert(landed and p.alt == flight.CLEARANCE, p.alt)
+        fly(p, 30, 0)
+        near(p.speed, SHUTTLE.min_speed, 1)
         "#);
 }
 
@@ -266,8 +336,8 @@ fn high_up_the_least_speed_rises_with_the_height() {
         "#);
 }
 
-/// `beside_iss(t)`: the ISS at `t` on a fixed TLE, and a shuttle
-/// there flying as it does over the ground; `apart(p, t)`: metres between
+/// `beside_iss(t, free)`: the ISS at `t` on a fixed TLE, and a shuttle
+/// there flying as it does over the ground, in orbit unless `free`; `apart(p, t)`: metres between
 /// the shuttle and the ISS at `t`.
 const ISS: &str = r#"
 ISS = ttymap.sgp4.parse_tle([[ISS (ZARYA)
@@ -285,7 +355,7 @@ function iss(t)
     local q = ttymap.sgp4.propagate(ISS, t)
     return xyz(q.lon, q.lat, q.alt), q
 end
-function beside_iss(t)
+function beside_iss(t, free)
     local a, b = iss(t - 0.5), iss(t + 0.5)
     local _, q = iss(t)
     local l, f = math.rad(q.lon), math.rad(q.lat)
@@ -296,6 +366,8 @@ function beside_iss(t)
     local flat = math.sqrt(ve * ve + vn * vn)
     local p = flight.new(SHUTTLE, q.lon, q.lat, q.alt, math.deg(math.atan(ve, vn)), math.sqrt(flat * flat + vu * vu))
     p.pitch = math.deg(math.atan(vu, flat))
+    p.pitch_in = p.pitch
+    if not free then assert(flight.toggle(p) == nil) end
     return p
 end
 function apart(p, t)
@@ -329,6 +401,43 @@ fn beside_the_iss_with_no_input_the_shuttle_stays_with_it_for_a_minute() {
         flight.step(q, 0.01)
         flight.step(q, 3)
         assert(apart(q, T + 3.01) < 1, apart(q, T + 3.01))
+        "#,
+    );
+}
+
+#[test]
+fn switched_into_orbit_beside_the_iss_it_stays_with_it_and_switched_out_flies_on_free() {
+    run_iss(
+        r#"
+        local p = beside_iss(T, true)
+        flight.step(p, 1 / 60)
+        assert(not p.orbit, "free until switched")
+        assert(flight.toggle(p) == nil)
+        local worst = 0
+        for i = 1, 3600 do
+            flight.step(p, 1 / 60)
+            assert(p.orbit, "in orbit")
+            if i % 60 == 0 then worst = math.max(worst, apart(p, T + 1 / 60 + i / 60)) end
+        end
+        assert(worst < 100, worst)
+        -- Out of orbit: where it was, as fast, the same way, the nose where its path went.
+        local function pose(q) return { q.lon, q.lat, q.alt, q.speed, q.heading, q.orbit and q.gamma + q.pitch or q.pitch } end
+        local before = pose(p)
+        assert(flight.toggle(p) == nil)
+        assert(not p.orbit and not p.orbiting)
+        local after = pose(p)
+        for i = 1, 6 do near(after[i], before[i], 1e-9) end
+        local alt = p.alt
+        flight.step(p, 1 / 60)
+        assert(not p.orbit, "stays free")
+        near(p.speed, before[4], 1e-6)
+        near(p.alt - alt, before[4] / 60 * math.sin(math.rad(before[6])), 1e-3)
+        -- Not below 100 km.
+        local low = flight.new(SHUTTLE, 0, 0, 90000, 0, 3000)
+        assert(flight.toggle(low) == "orbit only over 100 km")
+        flight.step(low, 0.1)
+        assert(not low.orbit)
+        assert(flight.toggle(flight.new(FIGHTER, 0, 0, 200000, 0)) == "no orbit for this aircraft")
         "#,
     );
 }
@@ -465,6 +574,9 @@ fn falling_out_of_orbit_it_flies_on_as_a_plane() {
     run(r#"
         local p = flight.new(SHUTTLE, 139, 35, 100500, 90, 3000)
         p.pitch = -10
+        flight.toggle(p)
+        flight.step(p, 0)
+        assert(p.orbit)
         local before
         for _ = 1, 200 do
             before = p.alt
@@ -472,6 +584,7 @@ fn falling_out_of_orbit_it_flies_on_as_a_plane() {
             if p.alt < SHUTTLE.orbit_above then break end
         end
         assert(p.alt < SHUTTLE.orbit_above and p.alt > before - 1000, p.alt)
+        assert(not p.orbit and not p.orbiting)
         local speed, heading, pitch = p.speed, p.heading, p.pitch
         fly(p, 1)
         near(p.speed, speed, 1)
@@ -668,7 +781,10 @@ fn the_shuttle_help_names_what_its_turn_and_climb_keys_do_in_orbit() {
         r#"
         choose("Fighter")
         assert(bound.h.label == "Flight: turn left" and bound.K.label == "Flight: nose up")
+        assert(bound.o == nil, "only the shuttle has o")
         choose("Shuttle")
+        assert(bound.o.label == "Flight: orbit on / off, over 100 km", bound.o.label)
+        assert(utf8.len(bound.o.label) <= 36)
         assert(bound.h.label == "Flight: turn left / push in orbit", bound.h.label)
         assert(bound.l.label == "Flight: turn right / push in orbit")
         assert(bound.K.label == "Flight: nose up / push in orbit")
@@ -984,6 +1100,70 @@ fn the_dials_read_km_high_up_and_fit() {
         end
         "#
     ));
+}
+
+#[test]
+fn o_puts_the_shuttle_in_orbit_and_out_over_100_km_and_the_line_says_which() {
+    run_ui(
+        r#"
+        local said
+        ttymap.notify = function(msg) said = msg end
+        ui(160, 45)
+        local function line()
+            for _ = 1, 5 do look(0.1) end
+            return lines["bottom-left1"] or ""
+        end
+        choose("Shuttle")
+        assert(not line():find("free flight") and not line():find("orbit"))
+        press("o")
+        assert(said == "Flight: orbit only over 100 km", said)
+        tps.fly("shuttle", { lon = 140, lat = 36, alt = 420000, heading = 60, speed = 7660 })
+        assert(line():find("^free flight"), line())
+        press("o")
+        assert(line():find("^in orbit"), line())
+        press("o")
+        assert(line():find("^free flight"), line())
+        tps.fly("shuttle", { lon = 140, lat = 36, alt = 420000, heading = 60, speed = 7660, orbit = true })
+        assert(line():find("^in orbit"), line())
+        "#,
+    );
+}
+
+#[test]
+fn far_out_the_chase_camera_keeps_the_earth_in_view() {
+    run_plugin(
+        r#"
+        view.eye = function() return { fov = 45 } end
+        view.area_height = function() return 50 end
+        local half = math.deg(math.atan(2 * 50, 200 / math.tan(math.rad(22.5))))
+        for _, alt in ipairs({ 100000000, 384400000 }) do
+            tps.fly("shuttle", { lon = 140, lat = 36, alt = alt, heading = 60 })
+            for _ = 1, 20 do tick() end
+            -- The earth's middle lies straight down, cam.pitch from the view's middle.
+            assert(cam.pitch < half, alt .. ": " .. cam.pitch .. " " .. half)
+        end
+        "#,
+    );
+}
+
+#[test]
+fn far_out_the_dials_read_km_s_and_km_and_fit() {
+    run_ui(
+        r#"
+        ui(160, 45)
+        tps.fly("shuttle", { lon = 140, lat = 36, alt = 384400000, heading = 60, speed = 14000000 })
+        for _ = 1, 5 do look(0.1) end
+        local l = labels()
+        assert(l[1]:find("^ *%d+ km/s *$") and l[2]:find("^ *%d+ km *$"), l[1] .. "|" .. l[2])
+        local kms, km = tonumber(l[1]:match("%d+")), tonumber(l[2]:match("%d+"))
+        assert(math.abs(kms - 14000) < 200, kms)
+        assert(math.abs(km - (model.alt - 1000) / 1000) < 20, km .. " " .. model.alt)
+        for _, d in ipairs(drawn) do
+            assert(d.col >= 0 and d.col + utf8.len(d.text) <= 160, d.text)
+            assert(utf8.len(d.text) <= 13 or d.row ~= rows - 2, "within the dial's width: " .. d.text)
+        end
+        "#,
+    );
 }
 
 #[test]
@@ -1619,7 +1799,7 @@ fn run_plugin_iss(body: &str) {
         function behind_iss(back)
             local p = beside_iss(T - back / 7660)
             tps.fly("shuttle", { lon = p.lon - math.deg(7.2921158553e-5 * back / 7660), lat = p.lat, alt = p.alt,
-                heading = p.heading, speed = p.speed, pitch = p.pitch })
+                heading = p.heading, speed = p.speed, pitch = p.pitch, orbit = true })
         end
         function pick(on)
             package.loaded["plugin.satellite"] = on and { target = function() return { name = "ISS", tle = ISS } end } or nil
@@ -1667,7 +1847,8 @@ fn in_orbit_the_chase_camera_looks_up_to_keep_the_target_ahead_in_view() {
         assert(iss_in_view() < -half, "looked down")
         -- Too far up to bring in: it looks as before.
         local p = beside_iss(T + clock)
-        tps.fly("shuttle", { lon = p.lon, lat = p.lat, alt = p.alt - 300, heading = p.heading, speed = p.speed, pitch = p.pitch })
+        tps.fly("shuttle", { lon = p.lon, lat = p.lat, alt = p.alt - 300, heading = p.heading, speed = p.speed, pitch = p.pitch,
+            orbit = true })
         for _ = 1, 60 do tick() end
         assert(iss_in_view() < -half, "over the top")
         near(cam.pitch, pitch, 0.5)
@@ -1704,8 +1885,7 @@ fn another_plugin_starts_a_flight_where_how_high_and_how_fast_it_says() {
         near(f.lat, 36, 0.01)
         near(f.alt, 420000, 10)
         near(f.heading, 60, 0.1)
-        -- Its speed as measured along the ground under it.
-        near(f.speed, 7350 * 6378137 / (6378137 + 420000), 10)
+        near(f.speed, 7350, 10)
         tps.fly("fighter", { lon = 139, lat = 35 })
         tick(0.1)
         f = tps.current()
