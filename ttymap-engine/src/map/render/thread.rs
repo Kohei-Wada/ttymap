@@ -411,6 +411,7 @@ mod tests {
                 height: 20,
                 heading: 0.0,
                 view3d: None,
+                hold: None,
             },
             overlays: Default::default(),
         }

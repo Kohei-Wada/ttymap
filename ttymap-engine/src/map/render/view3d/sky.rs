@@ -869,6 +869,7 @@ mod tests {
             height: 120,
             heading: 0.0,
             view3d: None,
+            hold: None,
         };
         let cam = |pitch| {
             let view = View3d {
@@ -922,6 +923,7 @@ mod tests {
             height: 120,
             heading: 0.0,
             view3d: None,
+            hold: None,
         };
         let view = View3d {
             heading: 0.0,

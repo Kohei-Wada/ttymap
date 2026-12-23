@@ -129,6 +129,13 @@ pub(super) fn frame(
     (cam, at, zoom)
 }
 
+/// The screen row of the map center, as a fraction of the height, for
+/// a camera at `pitch`.
+pub(super) fn center_row(pitch: f64) -> f64 {
+    let t = (stand_back(pitch) - 1.0) / (LOW_DIST - 1.0);
+    0.5 + (LOW_ROW - 0.5) * t
+}
+
 /// Only z14 tiles know how tall buildings are, so a small canvas, which
 /// sees less ground, keeps using them below zoom 14.
 pub(crate) fn tile_zoom(zoom: f64, width: usize) -> u32 {
@@ -225,15 +232,13 @@ impl Camera {
         let pitch = view.pitch.to_radians();
         let (sin_r, cos_r) = view.roll.to_radians().sin_cos();
         let back = stand_back(view.pitch);
-        let t = (back - 1.0) / (LOW_DIST - 1.0);
-        let row = 0.5 + (LOW_ROW - 0.5) * t;
         // So that straight down matches the flat map's scale; a wider or
         // narrower view is seen from as far.
         let dist = back * focal(width, FOV_DEG) * tile_m / geo::tile_size_at(zoom, z);
         // As far in meters as before the camera stood back: ground costs time.
         let haze = f64::from(NEAR_END) / back;
         let mut cam = Camera {
-            cy: (height as f64 * row) as f32,
+            cy: (height as f64 * center_row(view.pitch)) as f32,
             near_end: haze.max(NEAR_FLOOR_M / dist) as f32,
             haze: haze as f32,
             w: width as f32,
@@ -461,14 +466,20 @@ impl Camera {
         zoom - f64::from(self.ground_dist() / self.dist).log2()
     }
 
-    /// Climb straight up, still facing the map center, to stand
-    /// `CLEARANCE` over the ground around the camera, less for ground
-    /// farther away, and to see the pivot over the ground between them,
-    /// unless that takes it `SIGHT_FARTHEST` away.
-    /// `ground` gives the height above the pivot of the ground `east`,
-    /// `north` metres from the center, where known. Returns how many
-    /// metres it climbed.
+    /// Climb straight up, still facing the map center, by the most
+    /// [`Camera::clear_of`] and [`Camera::sight_of`] ask. `ground` gives
+    /// the height above the pivot of the ground `east`, `north` metres
+    /// from the center, where known. Returns how many metres it climbed.
     pub(super) fn climb(&mut self, mut ground: impl FnMut([f32; 2]) -> Option<f32>) -> f32 {
+        let lift = self.clear_of(&mut ground).max(self.sight_of(&mut ground));
+        self.raise(lift);
+        lift
+    }
+
+    /// How many metres straight up the camera would climb to stand
+    /// `CLEARANCE` over the ground around it, less for ground farther
+    /// away, so that it climbs ahead of a slope.
+    pub(super) fn clear_of(&self, mut ground: impl FnMut([f32; 2]) -> Option<f32>) -> f32 {
         let back = self.dist * self.cos_p;
         let eye = self.dist * self.sin_p;
         let reach = CLIMB_REACH * self.dist;
@@ -486,6 +497,16 @@ impl Camera {
                 }
             }
         }
+        lift
+    }
+
+    /// How many metres straight up the camera would climb to see the
+    /// pivot over the ground between them, unless that takes it
+    /// `SIGHT_FARTHEST` away.
+    pub(super) fn sight_of(&self, mut ground: impl FnMut([f32; 2]) -> Option<f32>) -> f32 {
+        let back = self.dist * self.cos_p;
+        let eye = self.dist * self.sin_p;
+        let clear = CLEARANCE * self.dist;
         let mut sight = 0.0_f32;
         for k in 0..SIGHT_STEPS {
             let s = k as f32 / SIGHT_STEPS as f32;
@@ -497,9 +518,7 @@ impl Camera {
             }
         }
         let most = ((SIGHT_FARTHEST * self.dist).powi(2) - back * back).sqrt() - eye;
-        lift = lift.max(sight.min(most));
-        self.raise(lift);
-        lift
+        sight.min(most)
     }
 
     /// Move the camera `dz` metres straight up, still facing the map
@@ -1309,6 +1328,7 @@ mod tests {
             height: H,
             heading: 0.0,
             view3d: None,
+            hold: None,
         }
     }
 
@@ -1462,6 +1482,7 @@ mod tests {
             height: h,
             heading: 0.0,
             view3d: None,
+            hold: None,
         };
         let view = View3d {
             heading: 0.0,

@@ -577,6 +577,7 @@ mod tests {
         };
         let viewport = Viewport {
             aspect: 1.0,
+            hold: None,
             center: LonLat {
                 lon: 13.4,
                 lat: 52.5,

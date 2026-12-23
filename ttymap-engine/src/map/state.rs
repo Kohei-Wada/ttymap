@@ -1,10 +1,14 @@
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use super::action::{CameraChange, MapAction};
-use super::camera::{Orbit, View3d, stand_back};
+use super::camera::{Held, Orbit, View3d, stand_back};
 use super::flight::{self, Flight, FlyTo};
+use super::render::frame::MapFrame;
+use super::render::view3d::Lens;
 use crate::geo::{self, LonLat};
 
 /// Snapshot of the visible map region handed to the render pipeline:
@@ -25,6 +29,10 @@ pub struct Viewport {
     /// cell is twice as tall as wide.
     #[serde(default = "square")]
     pub aspect: f64,
+    /// The 3D camera's height held through a pan, which `view3d` does
+    /// not show.
+    #[serde(default)]
+    pub hold: Option<Held>,
 }
 
 fn square() -> f64 {
@@ -161,6 +169,23 @@ enum Owner {
     Follow(u64, Axes, CameraChange),
 }
 
+/// How long the map rests after a pan before the move has ended.
+const HOLD_QUIET: Duration = Duration::from_millis(400);
+
+/// A 3D camera held at its height through a pan.
+struct Hold {
+    held: Held,
+    /// When the last pan came.
+    last: Instant,
+    /// Moves that came before the frame of the held camera was in:
+    /// they wait for it, so that they start from the camera put back on
+    /// the ground where it stood.
+    waiting: Vec<MapAction>,
+    /// The camera found no ground to circle: it stays held until the
+    /// next move.
+    parked: bool,
+}
+
 /// Everything `MapState` needs to boot. Built by the app from `Config`, so
 /// `MapState` itself doesn't import `Config` and its tests don't need one.
 pub struct MapStateOptions {
@@ -191,6 +216,9 @@ pub struct MapState {
     ended: Vec<(u64, Ended)>,
     /// Followers that ended: their sets still queued are stale.
     retired: HashSet<u64>,
+    hold: Option<Hold>,
+    /// The latest frame drawn.
+    drawn: Option<Arc<MapFrame>>,
 }
 
 impl MapState {
@@ -218,6 +246,8 @@ impl MapState {
             owner: Owner::User,
             ended: Vec::new(),
             retired: HashSet::new(),
+            hold: None,
+            drawn: None,
         }
     }
 
@@ -248,6 +278,23 @@ impl MapState {
     /// other axes leaves it flying: turning the map during a flight that
     /// only pans turns it.
     pub fn process_action(&mut self, action: &MapAction) -> bool {
+        if let Some(hold) = &self.hold
+            && (!hold.waiting.is_empty() || !Self::pans(action))
+        {
+            if hold.parked {
+                if Self::places(action) {
+                    self.hold = None;
+                }
+            } else if !self.shows_settle() {
+                if let Some(hold) = &mut self.hold {
+                    hold.waiting.push(action.clone());
+                    // Redrawn with the ground to settle on.
+                    return !std::mem::replace(&mut hold.held.settle, true);
+                }
+            } else {
+                self.let_go();
+            }
+        }
         match action {
             MapAction::Fly { id, to } => return self.fly(*id, to),
             MapAction::Follow {
@@ -263,6 +310,9 @@ impl MapState {
                 return false;
             }
             _ => {}
+        }
+        if Self::pans(action) {
+            self.keep_height();
         }
         let released = self
             .driven()
@@ -490,6 +540,162 @@ impl MapState {
         self.orbit.easing() || matches!(self.owner, Owner::Flight(..))
     }
 
+    /// Whether `action` pans the map.
+    fn pans(action: &MapAction) -> bool {
+        match action {
+            MapAction::PanUp
+            | MapAction::PanDown
+            | MapAction::PanLeft
+            | MapAction::PanRight
+            | MapAction::PanLeftFast
+            | MapAction::PanRightFast
+            | MapAction::PanUpHalf
+            | MapAction::PanDownHalf => true,
+            MapAction::Drag { secondary, .. } => !secondary,
+            _ => false,
+        }
+    }
+
+    /// Whether `action` puts the camera somewhere else than where it is.
+    fn places(action: &MapAction) -> bool {
+        matches!(
+            action,
+            MapAction::Toggle3d
+                | MapAction::Jump(_)
+                | MapAction::SetCamera(_)
+                | MapAction::Fly { .. }
+                | MapAction::Follow { .. }
+                | MapAction::ResetPosition
+                | MapAction::ZoomToWorld
+        )
+    }
+
+    /// Hold the 3D camera's height through a pan, from the frame of the
+    /// camera at rest when the move begins. A camera put off the ground,
+    /// a follower's or a flight's keeps its own.
+    fn keep_height(&mut self) {
+        let now = Instant::now();
+        if let Some(hold) = &mut self.hold {
+            (hold.last, hold.parked, hold.held.settle) = (now, false, false);
+            return;
+        }
+        let Some(view) = self.orbit.view() else {
+            return;
+        };
+        if !self.orbit.steering()
+            || self.orbit.easing()
+            || view.alt.is_some()
+            || self.owner_id().is_some()
+        {
+            return;
+        }
+        let Some(lens) = self.shown().filter(|l| l.held().is_none() && !l.placed()) else {
+            return;
+        };
+        let (m, lift) = lens.pivot();
+        self.hold = Some(Hold {
+            held: Held {
+                m: f64::from(m),
+                lift: f64::from(lift),
+                settle: false,
+            },
+            last: now,
+            waiting: Vec::new(),
+            parked: false,
+        });
+    }
+
+    /// The lens of the latest frame, if it shows the camera as it is,
+    /// drawn in 3D over terrain.
+    fn shown(&self) -> Option<Lens> {
+        let frame = self.drawn.as_ref()?;
+        let current = frame.center == self.center
+            && frame.zoom == self.zoom
+            && frame.view3d == self.orbit.view();
+        let lens = Lens::new(
+            frame.center,
+            frame.zoom,
+            frame.view3d.filter(|_| current)?,
+            frame.relief.clone()?,
+        );
+        Some(lens)
+    }
+
+    /// Whether the latest frame shows the camera as it is held, with
+    /// the ground to put it back on.
+    fn shows_settle(&self) -> bool {
+        let held = self.hold.as_ref().map(|h| h.held);
+        held.is_some_and(|h| h.settle) && self.shown().is_some_and(|l| l.held() == held)
+    }
+
+    /// Take in the frame `frame` the engine drew.
+    pub fn drawn(&mut self, frame: Arc<MapFrame>) {
+        self.drawn = Some(frame);
+    }
+
+    /// End a held move, from the frame of the camera as it is held: the
+    /// camera stays where it is and circles the ground at the center of
+    /// the screen, at the zoom and pitch that stand it there. Where it
+    /// finds no ground, it stays held until a pan, or a move that puts
+    /// the camera somewhere else.
+    fn let_go(&mut self) {
+        match self.shown().and_then(|l| l.settle()) {
+            Some(s) => {
+                self.hold = None;
+                self.center = s.center;
+                self.zoom = s.zoom;
+                self.orbit.set(&CameraChange {
+                    pitch: Some(s.pitch),
+                    ..CameraChange::default()
+                });
+            }
+            None => {
+                if let Some(hold) = &mut self.hold {
+                    hold.parked = true;
+                }
+            }
+        }
+    }
+
+    /// Whether a pan holds the camera, its move not yet put back on the
+    /// ground.
+    pub fn holding(&self) -> bool {
+        self.hold.as_ref().is_some_and(|h| !h.parked)
+    }
+
+    /// When a held move ends, if no move comes before.
+    pub fn hold_due(&self) -> Option<Instant> {
+        let hold = self.hold.as_ref()?;
+        (!hold.parked && hold.waiting.is_empty() && !hold.held.settle)
+            .then(|| hold.last + HOLD_QUIET)
+    }
+
+    /// End a held move once the pans have rested by `now` or a move
+    /// waits: first ask for a frame with the ground to settle on, then,
+    /// once it is in, settle. Whether to draw.
+    pub fn step_hold(&mut self, now: Instant) -> bool {
+        let Some(hold) = &mut self.hold else {
+            return false;
+        };
+        let due = !hold.parked && (!hold.waiting.is_empty() || now >= hold.last + HOLD_QUIET);
+        if !due {
+            return false;
+        }
+        if !hold.held.settle {
+            hold.held.settle = true;
+            return true;
+        }
+        if !self.shows_settle() {
+            return false;
+        }
+        let waiting = self.hold.as_mut().map(|h| std::mem::take(&mut h.waiting));
+        self.let_go();
+        for action in waiting.unwrap_or_default() {
+            self.process_action(&action);
+        }
+        true
+    }
+
     /// Move the camera on by `dt` seconds: ease toward its target and fly.
     pub fn step(&mut self, dt: f64) {
         self.orbit.step(dt);
@@ -595,6 +801,7 @@ impl MapState {
             heading: self.orbit.heading(),
             view3d: self.orbit.view(),
             aspect: self.aspect,
+            hold: self.hold.as_ref().map(|h| h.held),
         }
     }
 
@@ -637,8 +844,11 @@ impl MapState {
     }
 
     /// Zoom in/out by a delta amount.
+    /// Zoom by `delta`, within the map's zoom range, or no farther out
+    /// of it where a held move left the camera.
     pub fn zoom_by(&mut self, delta: f64) {
-        self.zoom = (self.zoom + delta).clamp(self.min_zoom, self.max_zoom);
+        let (lo, hi) = (self.min_zoom.min(self.zoom), self.max_zoom.max(self.zoom));
+        self.zoom = (self.zoom + delta).clamp(lo, hi);
     }
 
     /// Zoom towards a screen position (in terminal cells relative to center).

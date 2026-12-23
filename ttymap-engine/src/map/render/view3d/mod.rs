@@ -12,10 +12,12 @@ mod globe;
 #[cfg(test)]
 mod golden_tests;
 mod ground;
+#[cfg(test)]
+mod hold_tests;
 mod labels;
 mod layers;
 mod lens;
-pub use self::lens::{Eye, KeptGrids, Lens, Relief, SentGrids, Wall};
+pub use self::lens::{Eye, KeptGrids, Lens, Relief, SentGrids, Settled, Wall};
 mod look;
 mod marks;
 mod pack;
@@ -59,7 +61,7 @@ use crate::map::Alt;
 use crate::map::terrain::grid::Grid;
 use crate::map::tile::TileKey;
 use crate::map::tile::decode::DecodedTile;
-use crate::map::{View3d, Viewport};
+use crate::map::{Held, View3d, Viewport};
 use crate::theme::ColorPalette;
 use crate::theme::palette::mix;
 
@@ -458,6 +460,43 @@ pub struct View3dRenderer {
     /// The cells the last frame laid a star in, shown or hidden.
     #[cfg(test)]
     laid: Vec<usize>,
+    kept_up: KeptUp,
+}
+
+/// How far the point a held camera circles was lifted off the height
+/// held, kept from frame to frame.
+#[derive(Default)]
+struct KeptUp {
+    /// The hold, where the map center was, and the lift.
+    last: Option<(Held, geo::LonLat, f32)>,
+}
+
+/// Camera distances the map moves for a lift to come down to about a
+/// third.
+const SINK_DISTANCES: f64 = 3.0;
+
+impl KeptUp {
+    /// The lift of the point a camera held by `held` circles, over the
+    /// center `center` of the anchor `at`, standing `dist` metres from
+    /// it, that the ground asks `need` of: all of it at once, and what
+    /// the frames before asked, less the farther the map moved since.
+    fn lift(&mut self, held: Held, center: geo::LonLat, at: &Anchor, need: f32, dist: f32) -> f32 {
+        let kept = match self.last {
+            Some((was, at_was, lift)) if (was.m, was.lift) == (held.m, held.lift) => {
+                let moved = at.place(at_was).map_or(f64::INFINITY, |[e, n]| e.hypot(n));
+                lift * (-moved / (SINK_DISTANCES * f64::from(dist))).exp() as f32
+            }
+            _ => 0.0,
+        };
+        let lift = need.max(kept);
+        self.last = Some((held, center, lift));
+        lift
+    }
+}
+
+/// The height `h` of the ground over `pivot`.
+fn over_pivot(h: Option<f32>, pivot: f32) -> Option<f32> {
+    h.map(|h| h - pivot)
 }
 
 impl Default for View3dRenderer {
@@ -488,6 +527,7 @@ impl View3dRenderer {
             drawn: None,
             #[cfg(test)]
             laid: Vec::new(),
+            kept_up: KeptUp::default(),
         }
     }
 
@@ -535,12 +575,17 @@ impl View3dRenderer {
             }
             self.pivot * keep
         });
-        let rise = view.alt.map_or(0.0, |a| rise(a, ground));
+        let held = vp.hold.filter(|_| view.alt.is_none() && !probe.eye);
+        let rise = match (held, view.alt) {
+            (Some(h), _) => ground.map_or(0.0, |g| h.m as f32 - g),
+            (None, alt) => alt.map_or(0.0, |a| rise(a, ground)),
+        };
         let (mut cam, at, zoom) = camera::frame(vp.center, vp.zoom, view, screen, rise);
         let (bands, mut relief) =
             self.gather(f, at, &mut cam, &mut tile, &mut stand_in, &mut terrain);
         relief.rise = rise;
         relief.aspect = vp.aspect;
+        relief.held = held;
         self.finish(f, cam, at, zoom, bands, relief)
     }
 
@@ -910,17 +955,41 @@ impl View3dRenderer {
             // An eye stands where it was put, over the ground.
             if !cam.eye {
                 pivot = alt.map_or(under, |a| a.above_sea(f64::from(under)) as f32);
-                lift = cam.climb(|[east, north]| {
+                let mut ground = |[east, north]: [f32; 2]| {
                     if keep == 0.0 {
-                        return Some(-pivot);
+                        return Some(0.0);
                     }
                     let (x, y) = at.tile(east, north);
                     let (tx, ty) = (x.floor(), y.floor());
                     (0.0..f64::from(grid)).contains(&ty).then_some(())?;
                     let key = TileKey::new(z, (tx as i32).rem_euclid(grid), ty as i32);
                     let g = self.store.grid(&key, source)?;
-                    Some(g.at([(x - tx) as f32, (y - ty) as f32]) * keep - pivot)
-                });
+                    Some(g.at([(x - tx) as f32, (y - ty) as f32]) * keep)
+                };
+                match f.vp.hold.filter(|_| alt.is_none()) {
+                    Some(h) => {
+                        let (held, lift0) = (h.m as f32, h.lift as f32);
+                        let rest = cam
+                            .clear_of(|p| over_pivot(ground(p), under))
+                            .max(cam.sight_of(|p| over_pivot(ground(p), under)));
+                        // Seeing the pivot over the ground between takes
+                        // the camera no higher than it would stand at rest.
+                        let sight = cam
+                            .sight_of(|p| over_pivot(ground(p), held))
+                            .min(under - held + rest);
+                        let need = cam.clear_of(|p| over_pivot(ground(p), held)).max(sight) - lift0;
+                        pivot = held
+                            + self
+                                .kept_up
+                                .lift(h, f.vp.center, &at, need.max(0.0), cam.dist);
+                        lift = lift0;
+                        cam.raise(lift);
+                    }
+                    None => {
+                        self.kept_up = KeptUp::default();
+                        lift = cam.climb(|p| over_pivot(ground(p), pivot));
+                    }
+                }
                 log::debug!("camera climbs {lift:.0} m");
             }
             let ground = under - pivot;
@@ -984,11 +1053,68 @@ impl View3dRenderer {
         if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
             g.mid(tiles.mid, source);
         }
+        if let Some(source) = terrain
+            .as_mut()
+            .filter(|_| f.vp.hold.is_some_and(|h| h.settle))
+        {
+            self.settle_ground(cam, &at, &mut relief, source);
+        }
         self.store.trim_scenes(bands.scenes.len() + bands.mid.len());
         bands.globe = share.map(|_| self.store.globe(cam, &at, pivot, renderer, tile));
         (bands, relief)
     }
 }
+
+impl View3dRenderer {
+    /// Hand the frame of a held camera about to be put back on the
+    /// ground the grids a camera at rest there reads, in sight or not:
+    /// about the eye, and down the line of sight to far past the center.
+    fn settle_ground(
+        &mut self,
+        cam: &Camera,
+        at: &Anchor,
+        relief: &mut Relief,
+        source: &mut GridSource<'_>,
+    ) {
+        const AROUND: f64 = 2.0;
+        const MOST: f64 = 8.0;
+        let back = cam.dist * cam.cos_p;
+        let points = [-back, 0.0, SETTLE_AHEAD * cam.dist].map(|y| {
+            let [east, north] = cam.unturn([0.0, y]);
+            at.tile(east, north)
+        });
+        let (x0, x1) = points
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+        let (y0, y1) = points
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+        let (cx, cy) = (points[0].0, points[0].1);
+        let clamp = |v: f64, c: f64| v.clamp(c - MOST, c + MOST);
+        let grid = geo::tile_grid_size(at.z);
+        let (xs, xe) = (
+            clamp(x0 - AROUND, cx).floor() as i32,
+            clamp(x1 + AROUND, cx).floor() as i32,
+        );
+        let (ys, ye) = (
+            clamp(y0 - AROUND, cy).floor() as i32,
+            clamp(y1 + AROUND, cy).floor() as i32,
+        );
+        for ty in ys.max(0)..=ye.min(grid - 1) {
+            for tx in xs..=xe {
+                let key = TileKey::new(at.z, tx.rem_euclid(grid), ty);
+                if let Some(g) = self.store.grid(&key, source) {
+                    relief.add(&key, &g);
+                }
+            }
+        }
+    }
+}
+
+/// Camera distances past the center the frame of a held camera about to
+/// be put back on the ground hands grids out to: where its line of sight
+/// may meet the ground.
+const SETTLE_AHEAD: f32 = 4.0;
 
 /// What gathers a frame's tiles into its bands: the tiles kept, what
 /// hands out those not kept, and the bands and relief it fills.
@@ -1280,6 +1406,7 @@ mod tests {
             height,
             heading: 0.0,
             view3d: None,
+            hold: None,
         };
         let view = View3d {
             heading: 0.0,

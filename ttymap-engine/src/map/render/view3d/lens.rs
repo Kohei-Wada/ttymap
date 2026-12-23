@@ -9,14 +9,15 @@ use lru::LruCache;
 use serde::{Deserialize, Serialize};
 
 use super::blocks::{self, Blocks, FRAME_POINTS, KeptBlocks, SentBlocks};
-use super::camera::{Anchor, Camera};
+use super::camera::{Anchor, Camera, center_row, tile_zoom};
 use super::globe::{self, Globe};
 use super::marks::Ground;
-use super::terrain::{Curve, FarMesh, TileGround};
+use super::terrain::{self, Curve, FarMesh, TileGround};
 use crate::geo::{self, LonLat};
-use crate::map::View3d;
+use crate::map::camera::{MAX_PITCH, MIN_PITCH};
 use crate::map::terrain::grid::{Grid, N};
 use crate::map::tile::TileKey;
+use crate::map::{Held, View3d};
 
 /// Steps a ray takes across the near ground before the crossing is
 /// narrowed down.
@@ -64,6 +65,9 @@ pub struct Relief {
     /// sorted.
     #[serde(default)]
     pub(super) blocks: Vec<((i32, i32), blocks::Shared)>,
+    /// The height the camera was held at through a pan, if it was.
+    #[serde(default)]
+    pub(super) held: Option<Held>,
 }
 
 fn square() -> f64 {
@@ -211,6 +215,7 @@ impl Relief {
             grids: Vec::new(),
             far_grids: Vec::new(),
             blocks: Vec::new(),
+            held: None,
         }
     }
 
@@ -355,9 +360,31 @@ pub struct Wall {
     pub facing: f64,
 }
 
+/// Metres the eye may stand off where it stood for a camera put back
+/// on the ground to count as standing there.
+/// Where a line of sight meets the ground: how far ahead of the eye,
+/// how far below it, and the point.
+type Meeting = (f32, f32, LonLat);
+
+const SETTLED_M: f64 = 0.1;
+
+/// A camera circling the ground that shows the picture a frame showed.
+#[derive(Clone, Copy, Debug)]
+pub struct Settled {
+    pub center: LonLat,
+    pub zoom: f64,
+    /// The engine's pitch: 90 looks straight down.
+    pub pitch: f64,
+    /// Metres the eye stands higher than it stood, where the camera
+    /// cannot stand where it stood; less than [`SETTLED_M`] otherwise.
+    pub jump: f64,
+}
+
 /// Maps a 3D frame's screen, in braille dots, to the ground and back.
 pub struct Lens {
     cam: Camera,
+    zoom: f64,
+    view: View3d,
     at: Anchor,
     relief: Arc<Relief>,
     /// Zooms of the far grids, finest first.
@@ -409,6 +436,8 @@ impl Lens {
             farther: cam.dist / stood,
             globe,
             cam,
+            zoom,
+            view,
             at,
             relief,
             far_zooms,
@@ -440,6 +469,192 @@ impl Lens {
         }
         let depth = cam.eye_z() / cam.sin_p;
         (depth <= cam.reach(self.relief.pivot)).then(|| f64::from(2.0 * depth / cam.f))
+    }
+
+    /// Metres above sea of the point the camera circled, and how many
+    /// metres it climbed over the ground around it.
+    pub fn pivot(&self) -> (f32, f32) {
+        (self.relief.pivot, self.relief.lift)
+    }
+
+    /// The height the camera was held at through a pan, if it was.
+    pub fn held(&self) -> Option<Held> {
+        self.relief.held
+    }
+
+    /// The camera circling the ground that shows this frame's picture
+    /// from where its eye stands, once it climbed over the ground there
+    /// as a camera at rest does; `None` for an eye, and where the
+    /// screen's center meets no near ground.
+    ///
+    /// The center is where the screen's center meets the ground, at the
+    /// row a camera at the new pitch puts the center on; the pitch is
+    /// the one, nearest the one the camera looks down at, whose climb
+    /// lifts the eye back to where it stood. Where no pitch does, the
+    /// one that leaves the eye least higher.
+    pub fn settle(&self) -> Option<Settled> {
+        let cam = &self.cam;
+        if cam.eye || self.relief.grids.is_empty() {
+            return None;
+        }
+        let looks = f64::from(cam.sin_p)
+            .asin()
+            .to_degrees()
+            .clamp(MIN_PITCH, MAX_PITCH);
+        let mut hits: Vec<((f32, u32), Option<Meeting>)> = Vec::new();
+        // The ground a camera at rest circles is averaged over its own
+        // tiles: meet it at the tile zoom the new zoom draws at.
+        let mut miss = |pitch: f64| -> Option<(f64, Settled)> {
+            let row = cam.h * center_row(pitch) as f32;
+            let mut z = self.at.z;
+            let mut out = None;
+            for _ in 0..3 {
+                let hit = match hits.iter().find(|(k, _)| *k == (row, z)) {
+                    Some((_, hit)) => *hit,
+                    None => {
+                        let hit = self.meet(row, z);
+                        hits.push(((row, z), hit));
+                        hit
+                    }
+                };
+                let (back, up, center) = hit?;
+                let (settled, eye) = self.rest(center, pitch, back)?;
+                out = Some((eye - f64::from(up), settled));
+                let drawn = tile_zoom(settled.zoom, self.relief.width);
+                if drawn == z {
+                    break;
+                }
+                z = drawn;
+            }
+            out
+        };
+        let (first, at) = miss(looks)?;
+        if first.abs() < SETTLED_M {
+            return Some(Settled { jump: first, ..at });
+        }
+        // Downward if the eye would stand too high, else upward.
+        let step = if first > 0.0 { -1.0 } else { 1.0 };
+        let mut best = (first, at, looks);
+        let (mut was, mut pitch) = (looks, looks);
+        let mut found = None;
+        while (MIN_PITCH..=MAX_PITCH).contains(&(pitch + step)) {
+            pitch += step;
+            let Some((g, at)) = miss(pitch) else { continue };
+            if g.abs() < best.0.abs() {
+                best = (g, at, pitch);
+            }
+            if g.signum() != first.signum() {
+                found = Some((was, pitch));
+                break;
+            }
+            was = pitch;
+        }
+        let Some((mut lo, mut hi)) = found else {
+            let (jump, at, _) = best;
+            return Some(Settled { jump, ..at });
+        };
+        for _ in 0..BISECT {
+            let mid = 0.5 * (lo + hi);
+            match miss(mid) {
+                Some((g, at)) => {
+                    if g.abs() < best.0.abs() {
+                        best = (g, at, mid);
+                    }
+                    if g.signum() == first.signum() {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                None => break,
+            }
+        }
+        let (jump, at, _) = best;
+        Some(Settled { jump, ..at })
+    }
+
+    /// Where the eye's line through the screen's center column at `row`
+    /// dots first meets the ground the camera would circle: how far
+    /// ahead of the eye, how far under it, in metres, and where.
+    fn meet(&self, row: f32, z: u32) -> Option<Meeting> {
+        const STEP: f32 = 0.01;
+        const FARTHEST: f32 = 8.0;
+        let cam = &self.cam;
+        let [_, ahead, up] = cam.ray(cam.w / 2.0, row);
+        if up >= 0.0 || ahead <= 0.0 {
+            return None;
+        }
+        let back = cam.dist * cam.cos_p;
+        let eye = self.relief.pivot + cam.eye_z();
+        let ground = |t: f32| {
+            let [east, north] = cam.unturn([0.0, t - back]);
+            let (x, y) = self.at.tile(east, north);
+            let ll = geo::tile2ll(x, y, self.at.z);
+            let h = self.pivot_at(ll, z)?;
+            Some((eye + t * up / ahead - h, h, ll))
+        };
+        let (mut lo, mut hi) = (0.0, STEP * cam.dist);
+        loop {
+            if ground(hi)?.0 <= 0.0 {
+                break;
+            }
+            lo = hi;
+            hi += STEP * cam.dist;
+            if hi > FARTHEST * cam.dist {
+                return None;
+            }
+        }
+        for _ in 0..BISECT {
+            let mid = 0.5 * (lo + hi);
+            if ground(mid)?.0 > 0.0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let (_, h, center) = ground(hi)?;
+        Some((hi, eye - h, center))
+    }
+
+    /// A camera at rest circling the ground at `center` at `pitch`,
+    /// standing `back` metres behind it, and how high over that ground
+    /// its eye stands once it climbed.
+    fn rest(&self, center: LonLat, pitch: f64, back: f32) -> Option<(Settled, f64)> {
+        let view = View3d {
+            pitch,
+            alt: None,
+            ..self.view
+        };
+        let screen = (self.relief.width, self.relief.height, self.relief.aspect);
+        let dist = f64::from(back) / pitch.to_radians().cos();
+        let (probe, _, _) = super::camera::frame(center, self.zoom, view, screen, 0.0);
+        let zoom = self.zoom + (f64::from(probe.dist) / dist).log2();
+        let (mut cam, at, _) = super::camera::frame(center, zoom, view, screen, 0.0);
+        let pivot = self.pivot_at(center, tile_zoom(zoom, self.relief.width))?;
+        let size = f64::from(geo::tile_grid_size(at.z));
+        cam.climb(|[east, north]| {
+            let (x, y) = at.tile(east, north);
+            Some(self.elevation(geo::tile2ll(x.rem_euclid(size), y, at.z))? - pivot)
+        });
+        let eye = f64::from(cam.dist * cam.sin_p);
+        let settled = Settled {
+            center,
+            zoom,
+            pitch,
+            jump: 0.0,
+        };
+        Some((settled, eye))
+    }
+
+    /// The point a camera at rest at `center` circles, drawn on tiles
+    /// at zoom `z`, over the ground of this frame.
+    fn pivot_at(&self, center: LonLat, z: u32) -> Option<f32> {
+        let size = f64::from(geo::tile_grid_size(z));
+        let c = geo::ll2tile(center.lon, center.lat, z);
+        terrain::pivot_of((c.x, c.y), false, |x, y| {
+            (0.0..size).contains(&y).then_some(())?;
+            self.elevation(geo::tile2ll(x.rem_euclid(size), y, z))
+        })
     }
 
     /// Where the camera stands, after any climb over the ground.
