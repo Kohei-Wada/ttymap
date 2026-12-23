@@ -74,6 +74,16 @@ pub(super) fn cells(dots: &Dots, ground: Color, face: Color, sky: Option<&Paint>
                         bg: down,
                     };
                 }
+                if open == 8
+                    && bits | fill | marked | solid == 0
+                    && let Some(star) = sky.star(dots.row0 / 4 + row, col)
+                {
+                    cell = MapCell {
+                        ch: star.ch(),
+                        fg: star.fg,
+                        bg: sky.bg(r, open, bg),
+                    };
+                }
                 // Roads, shores, buildings' edges, models and plugin lines keep
                 // their dots.
                 if sky.blocks() && (1..8).contains(&open) && marked | solid == 0 && !hard {

@@ -6,7 +6,7 @@
 use super::camera::{Camera, Rolled};
 use crate::config::{Sky, SkyTime};
 use crate::geo::LonLat;
-use crate::theme::palette::mix;
+use crate::theme::palette::{contrast, mix};
 use crate::theme::{Color, ColorPalette, SkyColors};
 
 /// How the 3D view draws its sky: the time it is drawn for, and what the
@@ -19,6 +19,8 @@ pub struct SkyLook {
     pub blocks: bool,
     /// A gradient in 24-bit colors, else one xterm color.
     pub truecolor: bool,
+    /// Stars over a night sky and in space.
+    pub stars: bool,
 }
 
 impl SkyLook {
@@ -26,6 +28,7 @@ impl SkyLook {
         when: Sky::Off,
         blocks: true,
         truecolor: false,
+        stars: false,
     };
 
     /// Unix seconds the sky is drawn for at `lon`, `now` being the time
@@ -303,6 +306,9 @@ pub(super) struct Paint {
     /// For a banked camera, its screen and the row of cells `rows`
     /// starts at on it.
     roll: Option<(Rolled, isize)>,
+    /// The stars on screen, by cell, `cols` a row.
+    stars: Vec<Option<StarCell>>,
+    cols: usize,
 }
 
 impl Paint {
@@ -385,6 +391,8 @@ impl Paint {
             halves,
             blocks: look.blocks,
             roll,
+            stars: Vec::new(),
+            cols: 0,
         }
     }
 
@@ -410,6 +418,8 @@ impl Paint {
             halves,
             blocks: true,
             roll: None,
+            stars: Vec::new(),
+            cols: 0,
         }
     }
 
@@ -421,6 +431,8 @@ impl Paint {
             halves: Vec::new(),
             blocks,
             roll: None,
+            stars: Vec::new(),
+            cols: 0,
         }
     }
 
@@ -441,6 +453,213 @@ impl Paint {
     /// in row `row`, to draw as `▀`; `None` where the row has one color.
     pub(super) fn halves(&self, row: usize) -> Option<[Color; 2]> {
         self.halves.get(row).copied()
+    }
+}
+
+/// The stars: J2000 right ascension and declination as a unit vector
+/// (x to the equinox, z to the north pole) and magnitude, from
+/// `data/stars.tsv` (scripts/gen-stars.py).
+struct Star {
+    way: [f64; 3],
+    mag: f32,
+}
+
+fn catalog() -> &'static [Star] {
+    static STARS: std::sync::OnceLock<Vec<Star>> = std::sync::OnceLock::new();
+    STARS.get_or_init(|| {
+        include_str!("../../../../data/stars.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut f = l.split('\t').map(str::parse::<f64>);
+                let (ra, dec, mag) = (f.next()?.ok()?, f.next()?.ok()?, f.next()?.ok()?);
+                let ((sd, cd), (sr, cr)) = (dec.to_radians().sin_cos(), ra.to_radians().sin_cos());
+                Some(Star {
+                    way: [cd * cr, cd * sr, sd],
+                    mag: mag as f32,
+                })
+            })
+            .collect()
+    })
+}
+
+/// Magnitudes brighter than which a star is drawn as `*`: Orion's
+/// seven, Mintaka at 2.2 the faintest of them.
+const ASTERISK: f32 = 2.5;
+/// The faintest star kept, which is drawn dimmest.
+const FAINTEST: f32 = 5.0;
+/// Degrees over the horizon by which stars fade in, from the ground.
+const STAR_FADE: f64 = 12.0;
+/// Least share of the way from the sky to the star's color a star is
+/// drawn at; fainter, it is left out.
+const LEAST_GLOW: f32 = 0.18;
+
+type Matrix = [[f64; 3]; 3];
+
+fn times(a: &Matrix, b: &Matrix) -> Matrix {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+/// From J2000 places to the earth's frame at unix time `t`, as `unit` in
+/// globe.rs: precession to the date (IAU 1976), then the earth's turn by
+/// the mean sidereal time.
+pub(super) fn sky_to_earth(t: f64) -> Matrix {
+    let c = (t / 86_400.0 - 10_957.5) / 36_525.0;
+    let arc = |a: f64, b: f64, d: f64| ((a + (b + d * c) * c) * c / 3600.0).to_radians();
+    let (sz, cz) = arc(2306.2181, 0.30188, 0.017998).sin_cos();
+    let (sy, cy) = arc(2306.2181, 1.09468, 0.018203).sin_cos();
+    let (st, ct) = arc(2004.3109, -0.42665, -0.041833).sin_cos();
+    let precess = [
+        [cy * ct * cz - sy * sz, -cy * ct * sz - sy * cz, -cy * st],
+        [sy * ct * cz + cy * sz, -sy * ct * sz + cy * cz, -sy * st],
+        [st * cz, -st * sz, ct],
+    ];
+    let (sg, cg) = (crate::geo::sun_at(t).2 * 15.0).to_radians().sin_cos();
+    let turn = [[cg, sg, 0.0], [-sg, cg, 0.0], [0.0, 0.0, 1.0]];
+    times(&turn, &precess)
+}
+
+/// The stars in one cell: braille dots, whether one is drawn as `*`,
+/// and the color of the brightest.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StarCell {
+    bits: u8,
+    big: bool,
+    glow: f32,
+    pub(super) fg: Color,
+}
+
+impl StarCell {
+    pub(super) fn ch(&self) -> char {
+        if self.big {
+            '*'
+        } else {
+            char::from_u32(0x2800 + u32::from(self.bits)).unwrap_or(' ')
+        }
+    }
+}
+
+impl Paint {
+    /// Lay the stars on this sky as seen at `now` by an eye `eye` metres
+    /// over the sea at `at`, the horizon `dip` degrees under its level:
+    /// over a night sky, and from high up whatever the time. `turn`
+    /// gives the turn from the earth's frame to the camera's right,
+    /// ahead and up; it is not asked for when no star shows.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn stars(
+        &mut self,
+        look: &SkyLook,
+        palette: &ColorPalette,
+        cam: &Camera,
+        turn: impl FnOnce() -> Matrix,
+        dip: f64,
+        eye: f64,
+        at: LonLat,
+        now: f64,
+    ) {
+        if !look.stars {
+            return;
+        }
+        let Some((el, _)) = look.sun(at.lon, at.lat, now) else {
+            return;
+        };
+        let high = space(eye).1;
+        let dark = (1.0 - smooth(DUSK.0, DUSK.1, el)).max(high);
+        if dark <= 0.0 {
+            return;
+        }
+        let t = look.time(at.lon, now).unwrap_or(now);
+        let m = times(&turn(), &sky_to_earth(t));
+        let (cols, rows) = (cam.w as usize / 2, cam.h as usize / 4);
+        self.cols = cols;
+        self.stars.clear();
+        self.stars.resize(cols * rows, None);
+        let (sp, cp) = (f64::from(cam.sin_p), f64::from(cam.cos_p));
+        // Far enough out that the eye's own height is lost in f32.
+        const FAR: f64 = 1e9;
+        for s in catalog() {
+            let d: [f64; 3] = std::array::from_fn(|i| (0..3).map(|k| m[i][k] * s.way[k]).sum());
+            let depth = d[1] * cp - d[2] * sp;
+            if depth <= 1e-6 {
+                continue;
+            }
+            let over = d[2].clamp(-1.0, 1.0).asin().to_degrees() + dip;
+            let fade = high + (1.0 - high) * smooth(0.0, STAR_FADE, over);
+            let bright = (0.45 + 0.55 * (FAINTEST - s.mag) / (FAINTEST - 1.0)).clamp(0.45, 1.0);
+            let glow = dark * fade * bright;
+            if glow < LEAST_GLOW {
+                continue;
+            }
+            let (x, y) = cam.screen(
+                (d[0] * FAR) as f32,
+                (d[1] * FAR) as f32,
+                (d[2] * FAR) as f32 + cam.zp,
+                (depth * FAR) as f32,
+            );
+            if !cam.on_screen(x, y) {
+                continue;
+            }
+            let (xi, yi) = (x as usize, y as usize);
+            let (col, row) = (xi / 2, yi / 4);
+            if col >= cols || row >= rows {
+                continue;
+            }
+            let Some(&sky) = self.rows.get(self.row(col, row)) else {
+                continue;
+            };
+            let fg = mix(sky, star_color(palette, sky), glow);
+            let bits = crate::map::render::braille::BRAILLE_MAP[yi % 4][xi % 2];
+            let big = s.mag < ASTERISK;
+            let cell = &mut self.stars[row * cols + col];
+            match cell {
+                Some(c) => {
+                    c.bits |= bits;
+                    c.big |= big;
+                    if glow > c.glow {
+                        c.glow = glow;
+                        c.fg = fg;
+                    }
+                }
+                None => {
+                    *cell = Some(StarCell {
+                        bits,
+                        big,
+                        glow,
+                        fg,
+                    })
+                }
+            }
+        }
+    }
+
+    /// The cells, as a frame's index, a star was laid in.
+    #[cfg(test)]
+    pub(super) fn laid(&self) -> Vec<usize> {
+        (0..self.stars.len())
+            .filter(|&i| self.stars[i].is_some())
+            .collect()
+    }
+
+    /// The stars in the cell at `col`, `row`, if any.
+    pub(super) fn star(&self, row: usize, col: usize) -> Option<StarCell> {
+        if col >= self.cols {
+            return None;
+        }
+        self.stars.get(row * self.cols + col).copied().flatten()
+    }
+}
+
+/// The color a star on `sky` is drawn toward: white, or on a light sky
+/// the style's text color.
+fn star_color(p: &ColorPalette, sky: Color) -> Color {
+    let white = match sky {
+        Color::Rgb(_) => Color::Rgb([255; 3]),
+        Color::Indexed(_) => Color::Indexed(231),
+    };
+    if contrast(sky, white) >= 0.5 {
+        white
+    } else {
+        p.fg
     }
 }
 
@@ -604,6 +823,7 @@ mod tests {
         let look = SkyLook {
             when: Sky::Clock,
             truecolor: true,
+            stars: true,
             blocks: true,
         };
         let key = |t: f64| key(&look, &DARK, 139.7, 35.7, t);
@@ -662,6 +882,7 @@ mod tests {
         let look = SkyLook {
             when: Sky::At(NOON as i64),
             truecolor: true,
+            stars: true,
             blocks: true,
         };
         let paint =
@@ -712,6 +933,7 @@ mod tests {
         let look = SkyLook {
             when: Sky::Look(SkyTime::Evening),
             truecolor: true,
+            stars: true,
             blocks: true,
         };
         let paint = |look: &SkyLook| Paint::new(look, &DARK, &cam, 0.0, 0.0, TOKYO, NOON).unwrap();
@@ -755,6 +977,7 @@ mod tests {
         let look = SkyLook {
             when: Sky::Clock,
             truecolor: false,
+            stars: true,
             blocks: true,
         };
         for m in 0..24 * 60 {
@@ -775,6 +998,7 @@ mod tests {
             let look = SkyLook {
                 when: Sky::Look(t),
                 truecolor: true,
+                stars: true,
                 blocks: true,
             };
             let want = Some([color(&colors, 0.0), color(&colors, 1.0)]);
@@ -818,6 +1042,7 @@ mod tests {
             let look = SkyLook {
                 when: Sky::Clock,
                 truecolor: false,
+                stars: true,
                 blocks: true,
             };
             let start = NOON + days * 86_400.0;
@@ -904,6 +1129,83 @@ mod tests {
             let (top, rest) = space(f64::from(km) * 1000.0);
             assert!(top >= rest && top >= last.0 && rest >= last.1, "{km} km");
             last = (top, rest);
+        }
+    }
+
+    /// Alt/az of five stars from Tokyo at 2026-12-16 13:00 UTC, from
+    /// astropy 7.2 (ICRS to AltAz, no refraction): the engine's way,
+    /// precessed but without nutation or aberration, is within 0.02°.
+    #[test]
+    fn stars_stand_where_astropy_puts_them() {
+        use super::super::camera;
+        use super::super::globe::Globe;
+        use crate::map::View3d;
+        use crate::map::camera::Alt;
+        const T: f64 = 1_797_426_000.0;
+        let site = LonLat {
+            lon: 139.6917,
+            lat: 35.6895,
+        };
+        // name, RA and Dec (J2000, degrees), astropy's alt and az.
+        let stars = [
+            (
+                "Sirius",
+                101.287_155_f64,
+                -16.716_116_f64,
+                24.361_f64,
+                135.612_f64,
+            ),
+            ("Vega", 279.234735, 38.783689, -7.020, 329.986),
+            ("Polaris", 37.954561, 89.264109, 36.293, 359.832),
+            ("Betelgeuse", 88.792939, 7.407064, 51.052, 129.495),
+            ("Rigel", 78.634467, -8.201638, 42.597, 153.915),
+        ];
+        // The way to a star at J2000 `ra`, `dec` (degrees), right, ahead
+        // and up, as `Paint::stars` takes it.
+        let way = |g: &Globe, ra: f64, dec: f64| -> [f64; 3] {
+            let m = times(&g.rot(), &sky_to_earth(T));
+            let ((sd, cd), (sr, cr)) = (dec.to_radians().sin_cos(), ra.to_radians().sin_cos());
+            let v = [cd * cr, cd * sr, sd];
+            std::array::from_fn(|i| (0..3).map(|k| m[i][k] * v[k]).sum())
+        };
+        let view = |heading: f64, pitch: f64| View3d {
+            heading,
+            pitch,
+            alt: Some(Alt {
+                m: 2.0,
+                sea: false,
+                eye: true,
+            }),
+            ..View3d::default()
+        };
+        for (name, ra, dec, alt, az) in stars {
+            let (cam, at, _) = camera::frame(site, 15.0, view(0.0, 0.0), (480, 268, 2.0), 2.0);
+            let d = way(&Globe::new(&cam, &at, 0.0), ra, dec);
+            let our_alt = d[2].asin().to_degrees();
+            let our_az = d[0].atan2(d[1]).to_degrees().rem_euclid(360.0);
+            let daz = ((our_az - az + 540.0).rem_euclid(360.0) - 180.0) * alt.to_radians().cos();
+            assert!(
+                (our_alt - alt).abs() < 0.02 && daz.abs() < 0.02,
+                "{name}: ours {our_alt:.3} {our_az:.3}, astropy {alt} {az}"
+            );
+            eprintln!("{name}: alt {our_alt:.3} (astropy {alt}), az {our_az:.3} (astropy {az})");
+            // Looking right at it, it stands in the middle of the screen.
+            if alt > 0.0 {
+                let (cam, at, _) = camera::frame(site, 15.0, view(az, -alt), (480, 268, 2.0), 2.0);
+                let d = way(&Globe::new(&cam, &at, 0.0), ra, dec);
+                let depth = d[1] * f64::from(cam.cos_p) - d[2] * f64::from(cam.sin_p);
+                let far = 1e9;
+                let (x, y) = cam.screen(
+                    (d[0] * far) as f32,
+                    (d[1] * far) as f32,
+                    (d[2] * far) as f32 + cam.zp,
+                    (depth * far) as f32,
+                );
+                let deg = |dots: f32| f64::from(dots / cam.f).atan().to_degrees();
+                let (dx, dy) = (deg(x - cam.w / 2.0), deg((y - cam.cy) * cam.f / cam.fy));
+                eprintln!("  on screen {dx:.3}° right, {dy:.3}° down of the middle");
+                assert!(dx.abs() < 0.02 && dy.abs() < 0.02, "{name}: {dx} {dy}");
+            }
         }
     }
 }

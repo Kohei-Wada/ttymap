@@ -43,7 +43,8 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
 - **Terrain**: the ground at its elevation, slopes shaded by dots,
   mountains out to the horizon, and the main roads running into the
   haze. In cities the dots thin out unless the mountains are big ([Terrain](configuration.md#terrain)).
-- **Sky**: colored by the sun at the map's center and the time of day
+- **Sky**: colored by the sun at the map's center and the time of day,
+  with the stars out at night and in space
   ([Sky](configuration.md#sky)).
 - **Day and night** from over 30 km up: the ground's night side
   darkens by the sun at each place, all the way from 100 km. On the
