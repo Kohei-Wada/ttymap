@@ -77,9 +77,9 @@ impl<O: Out> Painter<O> {
                             }
                             continue;
                         };
-                        for (p, q) in terrain::pieces(cam, place, lift, a, b) {
-                            self.shores.push((p, q, colors.water));
-                        }
+                        let pieces = terrain::pieces(cam, place, lift, a, b, &mut self.stops);
+                        self.shores
+                            .extend(pieces.map(|(p, q)| (p, q, colors.water)));
                     }
                 }
             }

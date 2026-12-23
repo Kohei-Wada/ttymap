@@ -1,7 +1,7 @@
 //! Roads in the 3D view: the near tiles' ways, and past them the mid
 //! band's and the far ground's, thinning out into the fog.
 
-use super::camera::{CORNERS, Camera, Placement, Surface, clip, cross_near};
+use super::camera::{CORNERS, Camera, Placement, ROUNDING, Surface, clip, cross_near, hypot};
 use super::cover::Patch;
 use super::fog::Fog;
 use super::look::Colors;
@@ -84,30 +84,51 @@ struct NearWay<'a> {
 /// Density, in eighths, of a band's fill.
 const BAND_DENS: u8 = 2;
 
-/// For each segment of `line` (tile units) a band's quad, left start,
-/// left end, right end, right start, where the road `width` metres wide
-/// spans at least `BAND_DOTS` on screen; `None` where it stays a line.
-fn band_segments(
-    cam: &Camera,
-    place: Placement,
-    lift: Option<TileGround<'_>>,
-    line: &[[f32; 2]],
-    width: f32,
-    end: f32,
-) -> Vec<Option<[[f32; 2]; 4]>> {
-    let n = line.len();
-    if width <= 0.0 || n < 2 {
-        return Vec::new();
-    }
-    let half = width / 2.0 / place.scale;
-    let normal = |a: [f32; 2], b: [f32; 2]| {
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let l = (dx * dx + dy * dy).sqrt().max(1e-9);
-        [-dy / l, dx / l]
-    };
-    // Mitred offsets at each vertex, capped at twice the half width.
-    let offs: Vec<[f32; 2]> = (0..n)
-        .map(|i| {
+/// A band's quad (tile units): left start, left end, right end, right
+/// start.
+type Quad = [[f32; 2]; 4];
+
+/// Where a way is drawn as a band, worked out in space kept from one
+/// way to the next.
+#[derive(Default)]
+pub(super) struct Kerbs {
+    offs: Vec<[f32; 2]>,
+    depths: Vec<f32>,
+    quads: Vec<Option<Quad>>,
+}
+
+impl Kerbs {
+    /// For each segment of `line` (tile units) a band's quad where the
+    /// road `width` metres wide spans at least `BAND_DOTS` on screen;
+    /// `None` where it stays a line.
+    fn of(
+        &mut self,
+        cam: &Camera,
+        place: Placement,
+        lift: Option<TileGround<'_>>,
+        line: &[[f32; 2]],
+        width: f32,
+        end: f32,
+    ) -> &[Option<Quad>] {
+        let Kerbs {
+            offs,
+            depths,
+            quads,
+        } = self;
+        quads.clear();
+        let n = line.len();
+        if width <= 0.0 || n < 2 {
+            return quads;
+        }
+        let half = width / 2.0 / place.scale;
+        let normal = |a: [f32; 2], b: [f32; 2]| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let l = (dx * dx + dy * dy).sqrt().max(1e-9);
+            [-dy / l, dx / l]
+        };
+        // Mitred offsets at each vertex, capped at twice the half width.
+        offs.clear();
+        offs.extend((0..n).map(|i| {
             let prev = (i > 0).then(|| normal(line[i - 1], line[i]));
             let next = (i + 1 < n).then(|| normal(line[i], line[i + 1]));
             match (prev, next) {
@@ -124,17 +145,13 @@ fn band_segments(
                 (Some(v), None) | (None, Some(v)) => [v[0] * half, v[1] * half],
                 (None, None) => [0.0, 0.0],
             }
-        })
-        .collect();
-    let depths: Vec<f32> = line
-        .iter()
-        .map(|&p| {
+        }));
+        depths.clear();
+        depths.extend(line.iter().map(|&p| {
             let turned = place.ground(cam, p);
             cam.depth(turned[1], terrain::z_at(cam, place, lift, p, turned))
-        })
-        .collect();
-    (0..n - 1)
-        .map(|i| {
+        }));
+        quads.extend((0..n - 1).map(|i| {
             let (a, b) = (line[i], line[i + 1]);
             // The nearer end decides: a long straight block runs on from it.
             let d = depths[i].min(depths[i + 1]);
@@ -151,8 +168,43 @@ fn band_segments(
                     [a[0] - oa[0], a[1] - oa[1]],
                 ]
             })
-        })
-        .collect()
+        }));
+        quads
+    }
+}
+
+/// Whether all of the segment from `a` to `b` (tile units) lies deeper
+/// than `end` camera distances, however high the ground under it: in
+/// `lift`'s grid's range, or flat, and dropped by the earth's curve.
+fn past(
+    cam: &Camera,
+    place: Placement,
+    lift: Option<TileGround<'_>>,
+    a: [f32; 2],
+    b: [f32; 2],
+    end: f32,
+) -> bool {
+    let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    let half = hypot(b[0] - a[0], b[1] - a[1]) / 2.0;
+    // On the ground it lies within `r` of its middle.
+    let r = place.stretch(middle, half) * half;
+    let [x, y] = place.ground(cam, middle);
+    let (lo, hi) = match lift.and_then(|g| Some((g.grid?, g.pivot))) {
+        Some((g, pivot)) => (g.lo - pivot, g.hi - pivot),
+        None => (0.0, 0.0),
+    };
+    // The curve drops the ground more the farther from where it bends.
+    let bend = cam.bend();
+    let from = hypot(x, y + bend.back);
+    let drop = |d: f32| d * d / (2.0 * bend.r) - bend.base;
+    let z = if cam.sin_p >= 0.0 {
+        hi - drop((from - r).max(0.0))
+    } else {
+        lo - drop(from + r)
+    };
+    let least = cam.depth(y, z) - r * cam.cos_p.abs();
+    let size = y.abs() + r + (z - cam.zp).abs() + cam.dist * (1.0 + end);
+    least - ROUNDING * size > cam.dist * end
 }
 
 /// Inverse depth as `a*x + b*y + c` through the first three points of
@@ -256,6 +308,7 @@ impl<O: Out> Painter<O> {
         let (way, carry) = (WAYS[c], fog.is_some());
         let end = way_end(cam, way);
         let mid = MID_WAYS.iter().position(|&m| m == way);
+        let mut kerbs = std::mem::take(&mut self.kerbs);
         // Fills first, so no band's fill covers another's kerbs.
         for fill in [true, false] {
             for i in self.mine(bands.scenes.len()) {
@@ -287,7 +340,7 @@ impl<O: Out> Painter<O> {
                         continue;
                     }
                     for line in &w.rings {
-                        let segs = band_segments(cam, place, lift, line, w.what.width, end);
+                        let segs = kerbs.of(cam, place, lift, line, w.what.width, end);
                         if fill {
                             for quad in segs.iter().flatten() {
                                 self.band_fill(cam, place, lift, *quad, color);
@@ -317,6 +370,7 @@ impl<O: Out> Painter<O> {
                 }
             }
         }
+        self.kerbs = kerbs;
     }
 
     /// One segment of a near way, on the flat ground or cut to the grid.
@@ -336,6 +390,10 @@ impl<O: Out> Painter<O> {
             fog,
         } = way;
         let (near, far) = (part != Part::Beyond, part != Part::Near);
+        let carried = far && cut.is_some() && fog.is_some();
+        if !carried && (!near || past(cam, place, lift, a, b, end)) {
+            return;
+        }
         let Some(lift) = lift else {
             if !near {
                 return;
@@ -348,7 +406,8 @@ impl<O: Out> Painter<O> {
             return;
         };
         // Cut to the grid, so the way follows the slope.
-        for (p, q) in terrain::pieces(cam, place, lift, a, b) {
+        let mut stops = std::mem::take(&mut self.stops);
+        for (p, q) in terrain::pieces(cam, place, lift, a, b, &mut stops) {
             let (here, beyond) = terrain::split(cam, p, q, end);
             if near && let Some((a, b)) = here.and_then(|(p, q)| clip(cam, p, q)) {
                 self.rec.terrain_line(a, b, color);
@@ -360,6 +419,7 @@ impl<O: Out> Painter<O> {
                 self.road(cam, fog, Some(class), k, (a, b, color, cut));
             }
         }
+        self.stops = stops;
     }
 
     /// A band's quad (tile units) filled on the ground in sparse dots of
@@ -488,11 +548,13 @@ impl<O: Out> Painter<O> {
                 let Some((a, b)) = terrain::on_tile(uv(pair[0]), uv(pair[1])) else {
                     continue;
                 };
-                for (p, q) in terrain::pieces(cam, tile.place, tile.ground, a, b) {
+                let mut stops = std::mem::take(&mut self.stops);
+                for (p, q) in terrain::pieces(cam, tile.place, tile.ground, a, b, &mut stops) {
                     if let Some((p, q)) = clip(cam, p, q) {
                         self.road(cam, fog, None, mid, (p, q, color, cut));
                     }
                 }
+                self.stops = stops;
             }
         }
     }
@@ -558,7 +620,8 @@ mod tests {
         let place = Placement::square(-0.5, 4000.0, 1.0);
         let line: Vec<[f32; 2]> = (0..200).map(|k| [0.5, 4000.0 - 20.0 * k as f32]).collect();
         let end = way_end(&cam, Way::Main);
-        let segs = band_segments(&cam, place, None, &line, 16.0, end);
+        let mut kerbs = Kerbs::default();
+        let segs = kerbs.of(&cam, place, None, &line, 16.0, end);
         assert!(16.0 * cam.f / cam.dist >= BAND_DOTS);
         assert!(segs[0].is_some(), "a band at the pivot");
         let first_line = segs
@@ -572,6 +635,66 @@ mod tests {
         let [l0, _, _, r0] = segs[0].unwrap();
         assert!(((r0[0] - l0[0]).abs() - 16.0).abs() < 1e-3, "{l0:?} {r0:?}");
         assert!((l0[0] + r0[0] - 1.0).abs() < 1e-3, "{l0:?} {r0:?}");
+    }
+
+    #[test]
+    fn a_segment_left_out_has_no_part_short_of_its_end() {
+        use super::super::terrain::{Curve, bent, pieces};
+        use super::super::tests::{Rng, somewhere};
+        use crate::map::terrain::grid::Grid;
+        let mut rng = Rng(11);
+        let (mut left_out, mut kept) = (0, 0);
+        let mut stops = Vec::new();
+        for _ in 0..1500 {
+            let (cam, tiles) = somewhere(&mut rng);
+            let pivot = rng.within(-50.0, 2000.0);
+            let (base, amp, k) = (
+                rng.within(-100.0, 3000.0),
+                rng.within(0.0, 1500.0),
+                rng.within(1.0, 20.0),
+            );
+            let grid =
+                Grid::from_fn(|[u, v]| base + amp * (u * k).sin() * (v * k * 0.7 + 1.0).cos());
+            for place in tiles {
+                // Flat ground, terrain whose grid is on its way, or hills.
+                let ground = match rng.unit() {
+                    t if t < 0.3 => None,
+                    t if t < 0.4 => Some(None),
+                    _ => Some(Some(&grid)),
+                };
+                let lift = ground.map(|grid| TileGround {
+                    grid,
+                    pivot,
+                    curve: Some(Curve::new(&cam, place)),
+                    far: None,
+                });
+                for _ in 0..20 {
+                    let a = [rng.within(-0.05, 1.05), rng.within(-0.05, 1.05)];
+                    let (len, turn) = (rng.within(0.0, 0.4), rng.within(0.0, 6.3));
+                    let b = [a[0] + len * turn.cos(), a[1] + len * turn.sin()];
+                    let end = rng.within(0.1, 6.0);
+                    if !past(&cam, place, lift, a, b, end) {
+                        kept += 1;
+                        continue;
+                    }
+                    left_out += 1;
+                    let short = |(p, q): ([f32; 3], [f32; 3])| {
+                        [p, q]
+                            .iter()
+                            .any(|p| cam.depth(p[1], p[2]) <= cam.dist * end)
+                    };
+                    let any = match lift {
+                        None => bent(&cam, place, a, b).any(short),
+                        Some(g) => pieces(&cam, place, g, a, b, &mut stops).any(short),
+                    };
+                    assert!(!any, "{a:?} {b:?} at {place:?}, end {end}");
+                }
+            }
+        }
+        assert!(
+            left_out > kept / 10 && kept > left_out / 10,
+            "{left_out} {kept}"
+        );
     }
 
     #[test]
