@@ -9,10 +9,11 @@ cargo clippy -- -D warnings
 echo '+cargo fmt -- --check'
 cargo fmt -- --check
 echo '+make lua-lint'
-if command -v stylua >/dev/null; then
-    make lua-lint
-elif command -v nix >/dev/null; then
+# The dev shell first: tools installed apart may be other versions, or not all there.
+if [ -z "$IN_NIX_SHELL" ] && command -v nix >/dev/null; then
     nix develop -c make lua-lint
+elif command -v stylua >/dev/null && command -v luacheck >/dev/null && command -v lua-language-server >/dev/null; then
+    make lua-lint
 else
-    echo 'no stylua or nix: Lua checks skipped (CI runs them)'
+    echo 'no nix, and not all of stylua, luacheck and lua-language-server: Lua checks skipped (CI runs them)'
 fi
