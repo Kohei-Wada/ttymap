@@ -383,6 +383,11 @@ function ttymap.json.parse(s) end
 ---@param value any
 ---@return string
 function ttymap.json.stringify(value) end
+--- Mark `t` as a list, so that `stringify` gives `[]` when it is empty.
+---@generic T: table
+---@param t T
+---@return T
+function ttymap.json.array(t) end
 
 ttymap.map = {}
 --- The latest camera.

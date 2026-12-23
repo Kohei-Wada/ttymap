@@ -1,6 +1,6 @@
 //! `ttymap.json` — JSON parsing surface for Lua plugins.
 //!
-//! Two methods on a single userdata:
+//! Three methods on a single userdata:
 //! - `ttymap.json.parse(s) -> value | nil, err` — JSON text → Lua
 //!   value. Objects become string-keyed tables, arrays become 1-indexed
 //!   tables, `null` becomes `nil`. Invalid JSON returns `nil` and
@@ -11,14 +11,17 @@
 //!   with an error so a silent drop can't corrupt persisted state.
 //!   Mixed-key tables (integer + string keys) are rejected for the
 //!   same reason. NaN / Infinity become JSON `null`.
+//! - `ttymap.json.array(t) -> t` — marks `t` as a list, so that it is
+//!   sent as `[]` when empty. An unmarked empty table is `{}`.
 //!
 //! `lua_to_json` is the bidirectional sibling of `json_to_lua` and
 //! is shared with `ttymap.storage` (which JSON-encodes values
 //! before atomic-writing to disk).
 //!
-//! The two methods round-trip: `parse(stringify(x))` preserves
-//! type for the supported value set (nil / boolean / integer /
-//! number / string / array table / object table).
+//! `parse(stringify(x))` preserves type for the supported value set
+//! (nil / boolean / integer / number / string / array table / object
+//! table), except that `parse` does not mark the tables it makes:
+//! `[]` comes back as an unmarked empty table, which is `{}` again.
 
 use super::ns::Methods;
 
@@ -38,7 +41,38 @@ impl HostJson {
             let json = lua_to_json(&value)?;
             serde_json::to_string(&json).map_err(mlua::Error::external)
         });
+
+        methods.add_method("array", |lua, _this, table: mlua::Table| {
+            match table.metatable() {
+                Some(mt) if is_array_marker(&mt) => {}
+                Some(_) => {
+                    return Err(mlua::Error::external(
+                        "ttymap.json.array: table already has a metatable",
+                    ));
+                }
+                None => table.set_metatable(Some(array_marker(lua)?))?,
+            }
+            Ok(table)
+        });
     }
+}
+
+/// The metatable `ttymap.json.array` sets; its `__name` is what
+/// [`table_to_json`] looks for.
+const ARRAY_MARKER: &str = "ttymap.json.array";
+
+fn array_marker(lua: &mlua::Lua) -> mlua::Result<mlua::Table> {
+    if let Some(mt) = lua.named_registry_value::<Option<mlua::Table>>(ARRAY_MARKER)? {
+        return Ok(mt);
+    }
+    let mt = lua.create_table()?;
+    mt.raw_set("__name", ARRAY_MARKER)?;
+    lua.set_named_registry_value(ARRAY_MARKER, &mt)?;
+    Ok(mt)
+}
+
+fn is_array_marker(mt: &mlua::Table) -> bool {
+    matches!(mt.raw_get::<Option<mlua::String>>("__name"), Ok(Some(n)) if n == ARRAY_MARKER)
 }
 
 /// Recursive translation of a `serde_json::Value` into a
@@ -208,7 +242,9 @@ fn open(lua: &mlua::Lua, value: serde_json::Value) -> mlua::Result<(mlua::Value,
 /// - `string` → JSON string (UTF-8; non-UTF-8 bytes are rejected)
 /// - `table` → array if every key is `1..=#t` consecutive integers,
 ///   otherwise object (string keys only). Mixed integer + string
-///   keys are rejected with an error.
+///   keys are rejected with an error. An empty table is an object
+///   unless `ttymap.json.array` marked it; a marked table with string
+///   keys is rejected with an error.
 /// - `function` / `userdata` / `thread` / `lightuserdata` are
 ///   rejected with an error.
 /// - tables nested deeper than [`MAX_DEPTH`] (as a cycle is) are
@@ -283,14 +319,23 @@ fn table_to_json(table: &mlua::Table, depth: usize) -> mlua::Result<serde_json::
     let is_pure_array = int_count > 0 && !has_string_key && max_int as usize == int_count;
     let is_pure_object = has_string_key && int_count == 0;
     let is_empty = int_count == 0 && !has_string_key;
+    let marked = table.metatable().is_some_and(|mt| is_array_marker(&mt));
+
+    if marked && has_string_key {
+        return Err(mlua::Error::external(
+            "ttymap.json.stringify: array has string keys (cannot encode as JSON)",
+        ));
+    }
 
     if is_empty {
-        // Empty Lua table → empty JSON object. Lua plugins overwhelm-
-        // ingly use `{}` to mean "object I haven't put anything in
-        // yet" (see config tables, opts arguments). The asymmetric
-        // rare case — empty array — can be expressed by stringifying
-        // a populated array; round-trip preserves it.
-        return Ok(serde_json::Value::Object(serde_json::Map::new()));
+        // Lua plugins overwhelmingly use `{}` to mean "object I haven't
+        // put anything in yet" (config tables, opts arguments); a list
+        // is marked with `ttymap.json.array`.
+        return Ok(if marked {
+            serde_json::Value::Array(Vec::new())
+        } else {
+            serde_json::Value::Object(serde_json::Map::new())
+        });
     }
 
     if is_pure_array {
@@ -399,6 +444,69 @@ mod tests {
         let lua = host();
         let got: String = lua.load("return json.stringify({})").eval().unwrap();
         assert_eq!(got, "{}");
+    }
+
+    #[test]
+    fn stringify_marked_empty_table_is_array() {
+        let lua = host();
+        let got: String = lua
+            .load("return json.stringify(json.array({}))")
+            .eval()
+            .unwrap();
+        assert_eq!(got, "[]");
+    }
+
+    #[test]
+    fn stringify_marked_filled_table_is_array() {
+        let lua = host();
+        let got: String = lua
+            .load("return json.stringify(json.array({1, 2}))")
+            .eval()
+            .unwrap();
+        assert_eq!(got, "[1,2]");
+    }
+
+    #[test]
+    fn stringify_nested_marked_table() {
+        let lua = host();
+        let got: String = lua
+            .load("return json.stringify({ list = json.array({}), more = { json.array({}) } })")
+            .eval()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&got).unwrap();
+        assert_eq!(v, serde_json::json!({ "list": [], "more": [[]] }));
+    }
+
+    #[test]
+    fn array_returns_the_same_table() {
+        let lua = host();
+        let same: bool = lua
+            .load("local t = {} return json.array(t) == t and json.array(t) == t")
+            .eval()
+            .unwrap();
+        assert!(same);
+    }
+
+    #[test]
+    fn stringify_marked_table_with_string_keys_errors() {
+        let lua = host();
+        let err = lua
+            .load("return json.stringify(json.array({ name = 'oops' }))")
+            .eval::<String>()
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("array has string keys"), "{msg}");
+    }
+
+    #[test]
+    fn array_refuses_a_table_with_its_own_metatable() {
+        let lua = host();
+        let err = lua
+            .load("return json.array(setmetatable({}, {}))")
+            .eval::<mlua::Value>()
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("already has a metatable"), "{msg}");
     }
 
     #[test]

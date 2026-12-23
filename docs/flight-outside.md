@@ -36,6 +36,5 @@ frame, from where the aircraft is then.
   the camera; past them an aircraft sees and meets none.
 - An added aircraft may fly 1.25 times its kind's top speed, so it can
   catch yours flying flat out. Yours keeps its own.
-- With no aircraft at all, `aircraft` answers `{"aircraft": {}}`: the
-  socket sends an empty list as `{}`.
+- With no aircraft at all, `aircraft` answers `{"aircraft": []}`.
 - With none added and no request waiting, they cost no frame time.
