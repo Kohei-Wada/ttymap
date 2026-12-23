@@ -316,6 +316,7 @@ function Frame:labels() end
 ---@field is_loading? fun(): boolean
 ---@field select? fun(index: integer?)
 
+---@class ttymap
 ttymap = {}
 
 ---@type string
@@ -366,6 +367,7 @@ function ttymap.register_palette_command(spec) end
 ---@return ttymap.Handle
 function ttymap.register_keybind(spec) end
 
+---@class ttymap.http
 ttymap.http = {}
 ---@param url string
 ---@param opts? { method?: string, headers?: table<string, string>, form?: table<string, string>, json?: boolean }
@@ -380,6 +382,7 @@ function ttymap.http.fetch_cached(url, ttl_secs, opts) end
 ---@return string
 function ttymap.http.url_encode(s) end
 
+---@class ttymap.json
 ttymap.json = {}
 ---@param s string
 ---@return any value
@@ -394,6 +397,7 @@ function ttymap.json.stringify(value) end
 ---@return T
 function ttymap.json.array(t) end
 
+---@class ttymap.map
 ttymap.map = {}
 --- The latest camera.
 ---@return ttymap.Camera
@@ -425,6 +429,7 @@ function ttymap.map.set_sky(sky) end
 ---@return boolean|string
 function ttymap.map.sky() end
 
+---@class ttymap.process
 ttymap.process = {}
 ---@param argv string[]
 ---@param opts? { cwd?: string, env?: table<string, string|false> }
@@ -436,6 +441,7 @@ function ttymap.process.spawn(argv, opts) end
 ---@return ttymap.Connection
 function ttymap.process.open(argv, opts) end
 
+---@class ttymap.sgp4
 ttymap.sgp4 = {}
 ---@param text string
 ---@return ttymap.Tle?
@@ -454,10 +460,12 @@ function ttymap.sgp4.propagate(tle, t) end
 ---@return ({ lon: number, lat: number, alt: number, speed: number }|false)[]
 function ttymap.sgp4.propagate_batch(tles, t) end
 
+---@class ttymap.tile
 ttymap.tile = {}
 ---@return string?
 function ttymap.tile.attribution() end
 
+---@class ttymap.keymap
 ttymap.keymap = {}
 ---@param name string
 ---@param keys string|string[]
@@ -470,6 +478,7 @@ function ttymap.keymap.list() end
 ---@return boolean
 function ttymap.keymap.releases() end
 
+---@class ttymap.log
 ttymap.log = {}
 ---@param message string
 function ttymap.log.info(message) end
@@ -478,11 +487,13 @@ function ttymap.log.warn(message) end
 ---@param message string
 function ttymap.log.error(message) end
 
+---@class ttymap.storage
 ttymap.storage = {}
 ---@param namespace string
 ---@return ttymap.Store
 function ttymap.storage.open(namespace) end
 
+---@class ttymap.window
 ttymap.window = {}
 ---@param spec ttymap.WindowSpec
 ---@return ttymap.Window
@@ -505,11 +516,13 @@ function ttymap.window.is_close_key(key) end
 ---@return integer
 function ttymap.window.cycle(index, n, dir) end
 
+---@class ttymap.palette
 ttymap.palette = {}
 ---@param spec ttymap.PaletteSpec
 ---@return ttymap.Window
 function ttymap.palette.open(spec) end
 
+---@class ttymap.frame
 ttymap.frame = {}
 --- The latest map frame as ANSI text, or nil before one arrived.
 ---@return string?
@@ -518,6 +531,7 @@ function ttymap.frame.to_ansi() end
 ---@return table
 function ttymap.frame.tick_stats(opts) end
 
+---@class ttymap.ctl
 ttymap.ctl = {}
 ---@param method string
 ---@param spec { doc?: string, params?: table<string, string> }
