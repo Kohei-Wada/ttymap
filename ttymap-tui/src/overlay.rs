@@ -105,6 +105,7 @@ mod tests {
             coords: vec![],
             color: Indexed(color),
             alts: vec![],
+            halo: true,
         }
     }
 

@@ -191,13 +191,13 @@ function Frame:point(lon, lat, glyph, color, opts) end
 function Frame:label(lon, lat, text, color, opts) end
 ---@param coords number[][] `{ lon, lat [, alt] }` each.
 ---@param color? ttymap.Color
----@param opts? { alt?: number }
+---@param opts? { alt?: number, halo?: boolean }
 function Frame:polyline(coords, color, opts) end
 --- A great-circle line between two points `{ lon, lat [, alt] }`.
 ---@param a number[]
 ---@param b number[]
 ---@param color? ttymap.Color
----@param opts? { alt?: number }
+---@param opts? { alt?: number, halo?: boolean }
 function Frame:arc(a, b, color, opts) end
 ---@param anchor ttymap.Anchor
 ---@param rows_in integer

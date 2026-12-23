@@ -545,6 +545,20 @@ fn opts_alt(what: &str, opts: Option<&mlua::Table>) -> mlua::Result<Option<f32>>
     }
 }
 
+/// A line's `opts`: `alt` as [`opts_alt`], and `halo` (default true).
+fn line_opts(what: &str, opts: Option<&mlua::Table>) -> mlua::Result<(Option<f32>, bool)> {
+    match opts {
+        Some(o) => {
+            check_keys(o, what, &["alt", "halo"])?;
+            Ok((
+                o.get::<Option<f64>>("alt")?.map(|a| a as f32),
+                o.get::<Option<bool>>("halo")?.unwrap_or(true),
+            ))
+        }
+        None => Ok((None, true)),
+    }
+}
+
 // `map:text_anchored(anchor, rows_in, text, color?, opts?)` — paints `text`
 // at one of the four screen-space corners, or centred at the bottom.
 // Anchor is a hyphenated keyword ("top-left" / "top-right" /
@@ -667,7 +681,7 @@ fn polyline(
         Option<mlua::Table>,
     ),
 ) -> mlua::Result<()> {
-    let base = opts_alt("polyline", opts.as_ref())?;
+    let (base, halo) = line_opts("polyline", opts.as_ref())?;
     let mut coords: Vec<LonLat> = Vec::new();
     let mut alts: Vec<Option<f32>> = Vec::new();
     for pair_res in coords_table.sequence_values::<mlua::Table>() {
@@ -685,7 +699,7 @@ fn polyline(
     };
     let mut p = cell.borrow_mut();
     let color = resolve_color_arg(lua, "polyline", &p, color_arg.as_ref())?;
-    p.push_polyline_overlay(coords, alts, color);
+    p.push_polyline_overlay(coords, alts, color, halo);
     Ok(())
 }
 
@@ -718,7 +732,7 @@ fn arc(
     if coords.len() < 2 {
         return Ok(());
     }
-    let base = opts_alt("arc", opts.as_ref())?;
+    let (base, halo) = line_opts("arc", opts.as_ref())?;
     let alt_a = a_table.get::<Option<f64>>(3)?.map(|a| a as f32);
     let alt_b = b_table.get::<Option<f64>>(3)?.map(|a| a as f32);
     let alts = if base.is_some() || alt_a.is_some() || alt_b.is_some() {
@@ -732,7 +746,7 @@ fn arc(
     };
     let mut p = cell.borrow_mut();
     let color = resolve_color_arg(lua, "arc", &p, color_arg.as_ref())?;
-    p.push_polyline_overlay(coords, alts, color);
+    p.push_polyline_overlay(coords, alts, color, halo);
     Ok(())
 }
 
@@ -1001,6 +1015,8 @@ mod tests {
                 map:polyline({{0,0},{1,1}}, "muted")
                 map:polyline({{0,0,10},{1,1}}, "muted", { alt = 50 })
                 map:arc({0,0}, {10,0,900}, "muted")
+                map:polyline({{0,0},{1,1}}, "muted", { halo = false })
+                map:arc({0,0}, {1,1}, "muted", { halo = false })
                 map:text_anchored("top-left", 0, "hud")
                 "#,
             )
@@ -1022,6 +1038,8 @@ mod tests {
         let arc = &sink.lines[2].alts;
         assert_eq!((arc[0], *arc.last().unwrap()), (0.0, 900.0));
         assert!(arc.windows(2).all(|w| w[0] <= w[1]));
+        let halos: Vec<bool> = sink.lines.iter().map(|l| l.halo).collect();
+        assert_eq!(halos, [true, true, true, false, false]);
         buf.show();
         assert_eq!(buf[(0, 0)].symbol(), "h", "screen text still draws");
     }

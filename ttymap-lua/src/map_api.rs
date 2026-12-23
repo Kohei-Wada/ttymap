@@ -394,17 +394,20 @@ impl<'a> MapApi<'a> {
     /// Lua-bridge filter in `ttymap-lua/src/api/draw.rs::polyline`.
     /// Off-canvas portions of the projected line are no-ops (Bresenham
     /// and `set_pixel`'s bounds check). `alts` (meters above the
-    /// ground, one per coordinate, or empty) only matter in 3D.
+    /// ground, one per coordinate, or empty) only matter in 3D; `halo`
+    /// only on the flat map ([`UserPolyline::halo`]).
     pub fn push_polyline_overlay(
         &mut self,
         coords: Vec<LonLat>,
         alts: Vec<f32>,
         color: PaletteColor,
+        halo: bool,
     ) {
         self.overlay_sink.lines.push(UserPolyline {
             coords,
             color,
             alts,
+            halo,
         });
     }
 
@@ -1076,6 +1079,7 @@ mod tests {
                 vec![LonLat { lon: 0.0, lat: 0.0 }, LonLat { lon: 1.0, lat: 1.0 }],
                 Vec::new(),
                 Indexed(42),
+                true,
             );
         }
         assert_eq!(sink.lines.len(), 1);
@@ -1230,7 +1234,7 @@ mod tests {
             api.point(center, 0.0, 'X', Color::Indexed(9));
             api.label(center, 250.0, "AB", Color::Indexed(10));
             let line = vec![center, LonLat { lon: 1.0, lat: 1.0 }];
-            api.push_polyline_overlay(line, vec![0.0, 100.0], Indexed(42));
+            api.push_polyline_overlay(line, vec![0.0, 100.0], Indexed(42), true);
             api.text_anchored(Anchor::TopLeft, 0, "Q", Color::Reset);
             api.draw_chrome();
         }

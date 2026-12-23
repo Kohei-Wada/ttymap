@@ -91,6 +91,12 @@ A polyline vertex or arc end without its own third element takes
 `opts.alt`, else the ground; an arc climbs evenly from one end's height
 to the other's.
 
+On the flat map a line clears the other dots of each cell a fill
+covers, such as the sea, so it stands out with a dark band round it.
+With `{ halo = false }` it takes those dots in its color instead, as
+lines always do in 3D; many short lines, such as moving trails, then
+leave the map underneath.
+
 Over a 3D frame (`frame:camera().mode == "3d"`) the same
 calls are drawn through the 3D camera: on the ground or at `alt`, in
 front of buildings, and dropped behind the camera or off screen. The
