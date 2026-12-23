@@ -17,6 +17,10 @@ same way. Part of [Writing plugins](plugin-api.md).
   before the first map frame arrives, over a `frame` with no map:
   screen-space text draws, points and labels draw nothing (notify uses
   this so popups show while the map loads).
+  With `opts.animate` the loop paints at its full rate (~60 Hz) and the
+  map redraws the lines and points `fn` draws each frame, for as long as
+  the handle stays; register it while something moves and `:remove()`
+  it when it stops, as an idle map then costs nothing.
 - `ttymap.register_palette_command({ label, invoke [, id, key] }) -> handle`
   — adds a palette row whose `invoke` callback runs in the shared
   Lua state when selected. With `key` (a key string or a list of them)

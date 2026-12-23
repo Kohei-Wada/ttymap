@@ -149,6 +149,8 @@ struct TickSubscriber {
     plugin: PluginId,
     /// Also fires before the first map frame.
     before_map: bool,
+    /// Asks the loop for a frame at the paint rate while subscribed.
+    animate: bool,
     stat: TickStat,
     warner: BudgetWarner,
 }
@@ -189,6 +191,16 @@ impl Default for Clock {
     }
 }
 
+/// What `ttymap.on_tick`'s `opts` ask of a subscriber.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TickOpts {
+    /// Also fire before the first map frame.
+    pub before_map: bool,
+    /// Keep the loop painting at its full rate, map frames included,
+    /// for as long as the subscriber stays.
+    pub animate: bool,
+}
+
 /// Lua-only registry of per-frame `tick` callbacks.
 ///
 /// Held by [`crate::LuaHandle`] (which calls [`Self::dispatch`]
@@ -212,12 +224,11 @@ impl TickRegistry {
     /// Register a Lua callback. Returns a monotonic ID
     /// that can be passed to [`Self::remove`].
     pub fn subscribe(&self, lua: Lua, callback: RegistryKey) -> u64 {
-        self.subscribe_with(lua, callback, false)
+        self.subscribe_with(lua, callback, TickOpts::default())
     }
 
-    /// [`Self::subscribe`], also firing from [`Self::dispatch_before_map`]
-    /// when `before_map` is set.
-    pub fn subscribe_with(&self, lua: Lua, callback: RegistryKey, before_map: bool) -> u64 {
+    /// [`Self::subscribe`] with the options `ttymap.on_tick` takes.
+    pub fn subscribe_with(&self, lua: Lua, callback: RegistryKey, opts: TickOpts) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let f = lua.registry_value::<mlua::Function>(&callback).ok();
         let label = f.as_ref().map_or_else(|| "?".to_string(), callback_label);
@@ -228,7 +239,8 @@ impl TickRegistry {
             callback,
             label,
             plugin,
-            before_map,
+            before_map: opts.before_map,
+            animate: opts.animate,
             stat: TickStat::default(),
             warner: BudgetWarner::default(),
         });
@@ -351,6 +363,11 @@ impl TickRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.subscribers.borrow().is_empty()
+    }
+
+    /// Whether a subscriber asked for frames at the paint rate.
+    pub fn animating(&self) -> bool {
+        self.subscribers.borrow().iter().any(|s| s.animate)
     }
 
     /// Fire every registered callback against a live `MapApi`, as
@@ -614,7 +631,14 @@ mod tests {
         let key_early = counter(&lua, "early");
         let ticks = TickRegistry::default();
         ticks.subscribe(lua.clone(), key_map);
-        ticks.subscribe_with(lua.clone(), key_early, true);
+        ticks.subscribe_with(
+            lua.clone(),
+            key_early,
+            TickOpts {
+                before_map: true,
+                ..TickOpts::default()
+            },
+        );
 
         let (mut buf, area, _, theme) = fixture(20, 5);
         let mut sink = Overlays::default();

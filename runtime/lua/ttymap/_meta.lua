@@ -344,7 +344,7 @@ function ttymap.now() end
 
 --- Call `fn(frame, dt)` once per frame.
 ---@param fn fun(frame: ttymap.Frame, dt: number)
----@param opts? { before_map?: boolean }
+---@param opts? { before_map?: boolean, animate?: boolean }
 ---@return ttymap.Handle
 function ttymap.on_tick(fn, opts) end
 

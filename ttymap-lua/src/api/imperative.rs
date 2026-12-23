@@ -279,13 +279,19 @@ fn build_frame_table(
                   (callback, opts): (mlua::Function, Option<Table>)|
                   -> mlua::Result<crate::bridge::event_handle::EventHandle> {
                 use crate::bridge::event_handle::EventHandle;
-                check_opts(opts.as_ref(), "on_tick", &["before_map"])?;
-                let before_map = match opts {
-                    Some(t) => t.get::<Option<bool>>("before_map")?.unwrap_or(false),
-                    None => false,
+                check_opts(opts.as_ref(), "on_tick", &["before_map", "animate"])?;
+                let flag = |name: &str| -> mlua::Result<bool> {
+                    Ok(match &opts {
+                        Some(t) => t.get::<Option<bool>>(name)?.unwrap_or(false),
+                        None => false,
+                    })
+                };
+                let tick_opts = crate::tick::TickOpts {
+                    before_map: flag("before_map")?,
+                    animate: flag("animate")?,
                 };
                 let key = lua.create_registry_value(callback)?;
-                let id = ticks_for_on_tick.subscribe_with(lua.clone(), key, before_map);
+                let id = ticks_for_on_tick.subscribe_with(lua.clone(), key, tick_opts);
                 let ticks_for_remove = Rc::clone(&ticks_for_on_tick);
                 Ok(EventHandle::new(Rc::new(move || {
                     ticks_for_remove.remove(id);
