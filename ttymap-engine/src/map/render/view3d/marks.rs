@@ -255,7 +255,22 @@ impl Ground<'_> {
             let Some(o) = self.near(p.at, p.alt, p.sea) else {
                 return;
             };
-            let ([ex, ey], [nx, ny]) = (self.cam.turn(1.0, 0.0), self.cam.turn(0.0, 1.0));
+            // North where the model stands: on ground laid out round a
+            // far center, the meridians close in from that center's north.
+            let step = if p.at.lat > 0.0 { -1e-5 } else { 1e-5 };
+            let (Some([e0, n0]), Some([e1, n1])) = (
+                self.at.place(p.at),
+                self.at.place(LonLat {
+                    lat: p.at.lat + step,
+                    ..p.at
+                }),
+            ) else {
+                return;
+            };
+            let (de, dn) = ((e1 - e0) * step.signum(), (n1 - n0) * step.signum());
+            let k = de.hypot(dn);
+            let (de, dn) = ((de / k) as f32, (dn / k) as f32);
+            let ([ex, ey], [nx, ny]) = (self.cam.turn(dn, -de), self.cam.turn(de, dn));
             (o, [[ex, ey, 0.0], [nx, ny, 0.0], [0.0, 0.0, 1.0]])
         };
         let [h, pt, r] = [p.heading, p.pitch, p.roll].map(f32::to_radians);
@@ -747,6 +762,93 @@ mod tests {
         };
         let (fixed, noon, night) = (fill(None), fill(Some(NOON)), fill(Some(NOON + 43_200)));
         assert!(fixed > noon && noon > night, "{fixed} {noon} {night}");
+    }
+
+    /// The dots, column and row, a segment of a model drawn level at
+    /// `heading` colors, seen from an eye `high` metres over the sea at
+    /// `at` looking the same way 20° down, the model 2 km ahead in the
+    /// middle of the view.
+    fn seen_from_eye(at: LonLat, high: f32, heading: f64, seg: [f32; 6]) -> Vec<(usize, usize)> {
+        use crate::map::Alt;
+        use crate::map::render::objects::Pose;
+        let (pitch, ahead) = (20.0_f64, 2000.0_f64);
+        let view = View3d {
+            heading,
+            pitch,
+            alt: Some(Alt {
+                m: f64::from(high),
+                sea: true,
+                eye: true,
+            }),
+            ..View3d::default()
+        };
+        let (mut cam, anchor, _) = super::super::camera::frame(at, 16.0, view, (W, H, 1.0), high);
+        cam.set_sea(0.0);
+        let (sh, ch) = heading.to_radians().sin_cos();
+        let m = Model {
+            pose: Pose {
+                at: LonLat {
+                    lon: at.lon + ahead * sh * DEG_PER_M / at.lat.to_radians().cos(),
+                    lat: at.lat + ahead * ch * DEG_PER_M,
+                },
+                alt: high - (ahead * pitch.to_radians().tan()) as f32,
+                sea: true,
+                heading: heading as f32,
+                pitch: 0.0,
+                roll: 0.0,
+            },
+            segments: std::sync::Arc::from([seg]),
+            faces: std::sync::Arc::from([]),
+            face_colors: std::sync::Arc::from([]),
+            scale: 1.0,
+            color: Indexed(201),
+        };
+        let mut layers = Layers::default();
+        layers.reset(W, H);
+        let g = Ground {
+            cam: &cam,
+            relief: &Relief::new(W, H, cam.near_end, 0.0),
+            at: anchor,
+            truecolor: false,
+            shades: &[],
+            globe: None,
+            daylight: None,
+        };
+        g.model(&m, &mut layers, false);
+        let dots = layers.dots();
+        (0..dots.over.len())
+            .filter(|&k| dots.over[k] == Indexed(201))
+            .map(|k| (k % dots.w, k / dots.w))
+            .collect()
+    }
+
+    #[test]
+    fn a_level_model_far_from_where_an_eye_faces_looks_level_and_ahead() {
+        // From orbit an eye faces ground over 1000 km ahead, where north
+        // is not north under the model.
+        for high in [500.0, 400_000.0] {
+            for lat in [0.0, 30.0, 50.0, 70.0, -50.0] {
+                for heading in [0.0, 45.0, 90.0, 135.0, 180.0, 270.0] {
+                    let at = LonLat { lon: -30.0, lat };
+                    let case = format!("{high} m, {lat}°, heading {heading}");
+                    let wing =
+                        seen_from_eye(at, high, heading, [-300.0, 0.0, 0.0, 300.0, 0.0, 0.0]);
+                    let left = wing.iter().min().expect("the wing shows");
+                    let right = wing.iter().max().expect("the wing shows");
+                    assert!(
+                        right.0 - left.0 > 40 && left.1.abs_diff(right.1) <= 1,
+                        "{case}: the wing runs from {left:?} to {right:?}"
+                    );
+                    let nose = seen_from_eye(at, high, heading, [0.0, 0.0, 0.0, 0.0, 300.0, 0.0]);
+                    let cols = nose.iter().map(|d| d.0.abs_diff(W / 2));
+                    assert!(
+                        cols.max().is_some_and(|c| c <= 1),
+                        "{case}: the nose runs over columns {:?}",
+                        nose.iter().map(|d| d.0).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
     }
 
     #[test]
