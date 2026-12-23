@@ -7,27 +7,27 @@
 
 local opensky = require("plugin.aircraft.opensky")
 local display = require("plugin.aircraft.display")
-local motion  = require("plugin.aircraft.motion")
-local models  = require("plugin.aircraft.models")
-local window  = require("ttymap.window")
+local motion = require("plugin.aircraft.motion")
+local models = require("plugin.aircraft.models")
+local window = require("ttymap.window")
 local options = require("ttymap.options")
 local ICAO, LON, LAT = opensky.ICAO, opensky.LON, opensky.LAT
 local HEADING, ON_GROUND = opensky.HEADING, opensky.ON_GROUND
 
 local state = {
-    aircraft       = {},  -- OpenSky state vectors (see aircraft.opensky)
-    selected       = 1,   -- 1-based index
-    job            = nil, -- pending fetch
-    last_fetch_sec = 0,   -- wall-clock second of last fetch start
-    initial_done   = false, -- whether the first fetch after open landed
-    failing        = false, -- last fetch failed (warn once per streak)
-    selected_icao  = nil, -- icao24 of the selected plane (pins selection
-                          -- across refreshes; index alone points elsewhere)
-    cur_col        = nil, -- last cursor cell (for hover-select movement gate)
-    cur_row        = nil,
+    aircraft = {}, -- OpenSky state vectors (see aircraft.opensky)
+    selected = 1, -- 1-based index
+    job = nil, -- pending fetch
+    last_fetch_sec = 0, -- wall-clock second of last fetch start
+    initial_done = false, -- whether the first fetch after open landed
+    failing = false, -- last fetch failed (warn once per streak)
+    selected_icao = nil, -- icao24 of the selected plane (pins selection
+    -- across refreshes; index alone points elsewhere)
+    cur_col = nil, -- last cursor cell (for hover-select movement gate)
+    cur_row = nil,
 }
-local w = nil       -- window handle while open; nil while closed
-local tick_handle = nil  -- on_tick subscription while open; nil while closed
+local w = nil -- window handle while open; nil while closed
+local tick_handle = nil -- on_tick subscription while open; nil while closed
 local markers = nil -- kept marker set while open; nil while closed
 local mark_items = {} -- reused by every refresh: thousands of tables
 local pose = {}
@@ -36,7 +36,7 @@ local pose = {}
 -- below is 0 (= no fetch result yet).
 local function build_lines()
     return {
-        { { text = "Loading...",          style = "muted" } },
+        { { text = "Loading...", style = "muted" } },
         { { text = "(fetching OpenSky…)", style = "muted" } },
     }
 end
@@ -57,7 +57,7 @@ local function fly_to_selected()
     local a = state.aircraft[state.selected]
     if a then
         state.selected_icao = a[ICAO]
-        ttymap.map.fly{ lon = a[LON], lat = a[LAT] }
+        ttymap.map.fly { lon = a[LON], lat = a[LAT] }
     end
 end
 
@@ -95,7 +95,9 @@ local function show_markers(frame)
         local a = state.aircraft[i]
         local t = motion.tracks[a[ICAO]]
         local lon, lat, alt, heading = a[LON], a[LAT], 0, nil
-        if t then lon, lat, alt, heading = motion.at(t, now) end
+        if t then
+            lon, lat, alt, heading = motion.at(t, now)
+        end
         if type(a[HEADING]) ~= "number" then heading = nil end
         local airborne = a[ON_GROUND] ~= true
         local cs = airborne and display.callsign(a) or ""
@@ -107,7 +109,9 @@ local function show_markers(frame)
         end
         d.lon, d.lat, d.alt, d.sea = lon, lat, 0, false
         local kind, scale
-        if view and airborne then kind, scale = models.place(view, lon, lat, alt) end
+        if view and airborne then
+            kind, scale = models.place(view, lon, lat, alt)
+        end
         if kind then
             pose.lon, pose.lat, pose.alt, pose.heading = lon, lat, alt, heading or 0
             pose.pitch = t and motion.pitch(t) or 0
@@ -128,9 +132,17 @@ local function show_markers(frame)
             if cs ~= "" then it.label = cs end
         end
     end
-    for k = n + 1, #items do items[k] = nil end
-    for k = #state.aircraft + 1, #drawn do drawn[k] = nil end
-    if view then models.sweep() else models.clear() end
+    for k = n + 1, #items do
+        items[k] = nil
+    end
+    for k = #state.aircraft + 1, #drawn do
+        drawn[k] = nil
+    end
+    if view then
+        models.sweep()
+    else
+        models.clear()
+    end
     if markers then
         markers:set(items)
     else
@@ -153,15 +165,12 @@ local function on_tick(frame)
             state.job = nil
             if not state.failing then
                 state.failing = true
-                ttymap.notify("aircraft: OpenSky fetch failed (" .. err
-                              .. "), retrying", { level = "warn" })
+                ttymap.notify("aircraft: OpenSky fetch failed (" .. err .. "), retrying", { level = "warn" })
             end
         elseif payload then
             state.failing = false
             local cam = frame:camera()
-            state.aircraft = opensky.limit_to_center(
-                opensky.parse(payload), cam.lon, cam.lat
-            )
+            state.aircraft = opensky.limit_to_center(opensky.parse(payload), cam.lon, cam.lat)
             motion.update(state.aircraft, ttymap.now(), payload.time)
             -- Re-pin the selection to the same physical plane (by
             -- icao) in the refreshed list, so the highlight doesn't
@@ -174,17 +183,13 @@ local function on_tick(frame)
                     end
                 end
             end
-            if state.selected > #state.aircraft then
-                state.selected = math.max(1, #state.aircraft)
-            end
+            if state.selected > #state.aircraft then state.selected = math.max(1, #state.aircraft) end
             -- One info popup on the first successful fetch after
             -- opening the panel; subsequent refreshes stay quiet so
             -- the corner doesn't get spammed every interval.
             if not state.initial_done then
                 state.initial_done = true
-                ttymap.notify(string.format(
-                    "aircraft: %d in view", #state.aircraft
-                ))
+                ttymap.notify(string.format("aircraft: %d in view", #state.aircraft))
             end
             state.job = nil
         end
@@ -205,13 +210,15 @@ local function on_tick(frame)
     local ccol, crow = frame:cursor_cell()
     if ccol and (ccol ~= state.cur_col or crow ~= state.cur_row) then
         state.cur_col, state.cur_row = ccol, crow
-        local best, best_d = nil, 3   -- chebyshev distance < 3 ⇒ within 2 cells
+        local best, best_d = nil, 3 -- chebyshev distance < 3 ⇒ within 2 cells
         for i, d in ipairs(drawn) do
             project_opts.alt, project_opts.sea = d.alt, d.sea
             local acol, arow = frame:project(d.lon, d.lat, project_opts)
             if acol then
                 local d = math.max(math.abs(acol - ccol), math.abs(arow - crow))
-                if d < best_d then best, best_d = i, d end
+                if d < best_d then
+                    best, best_d = i, d
+                end
             end
         end
         -- Hover only *highlights* (and pins the selection across
@@ -254,12 +261,12 @@ local function open()
         place = "right",
         keys = {
             { key = "C-n/C-p", label = "select" },
-            { key = "Enter",   label = "jump" },
+            { key = "Enter", label = "jump" },
             { key = "q / Esc", label = "close" },
         },
-        render   = build_lines,
-        count    = function() return #state.aircraft end,
-        items    = build_items,
+        render = build_lines,
+        count = function() return #state.aircraft end,
+        items = build_items,
         selected = function() return state.selected end,
         handle_key = function(key)
             local n = #state.aircraft
@@ -300,9 +307,9 @@ end
 -- docs/plugins.md lists them. OpenSky's anonymous access is capped at
 -- 400 credits a day, an API client's at 4000.
 local DEFAULTS = {
-    client_id     = false,
+    client_id = false,
     client_secret = false,
-    max_count     = false,
+    max_count = false,
     interval_secs = false,
     bbox_half_deg = 5,
 }
@@ -312,7 +319,7 @@ local M = {}
 function M.setup(opts)
     opensky.configure(options.merge(DEFAULTS, opts))
     ttymap.register_palette_command({
-        label  = "Toggle aircraft",
+        label = "Toggle aircraft",
         invoke = toggle,
     })
 end

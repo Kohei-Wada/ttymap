@@ -24,10 +24,16 @@ local pose = { lon = 0, lat = 0, alt = 0, sea = true, heading = 0, pitch = 0 }
 
 local function add(kind, scale, color)
     return ttymap.map.add_model({
-        segments = airliner[kind], faces = kind == "shape" and airliner.faces or nil,
-        scale = scale, color = color, sea = true,
-        lon = pose.lon, lat = pose.lat, alt = pose.alt,
-        heading = pose.heading, pitch = pose.pitch,
+        segments = airliner[kind],
+        faces = kind == "shape" and airliner.faces or nil,
+        scale = scale,
+        color = color,
+        sea = true,
+        lon = pose.lon,
+        lat = pose.lat,
+        alt = pose.alt,
+        heading = pose.heading,
+        pitch = pose.pitch,
     })
 end
 

@@ -60,13 +60,9 @@ local function on_first_tick()
     if #missing > 0 then runner.start("install", missing, hooks, locked) end
 end
 
-local function wait_for_first_tick()
-    subscription = subscription or ttymap.on_tick(on_first_tick)
-end
+local function wait_for_first_tick() subscription = subscription or ttymap.on_tick(on_first_tick) end
 
-local function notify(msg, level)
-    ttymap.notify(msg, { level = level })
-end
+local function notify(msg, level) ttymap.notify(msg, { level = level }) end
 
 local function warn(msg, detail)
     ttymap.log.warn("pack: " .. msg .. (detail and (": " .. detail) or ""))
@@ -74,13 +70,9 @@ local function warn(msg, detail)
     notify(first and (msg .. ": " .. runner.clean(first)) or msg, "warn")
 end
 
-local function problem(text)
-    problems[#problems + 1] = runner.clean(text)
-end
+local function problem(text) problems[#problems + 1] = runner.clean(text) end
 
-local function patterns(lua)
-    return lua .. "?.lua;" .. lua .. "?/init.lua"
-end
+local function patterns(lua) return lua .. "?.lua;" .. lua .. "?/init.lua" end
 
 -- Put `extra` in package.path right after runtime layer `layer`.
 local function insert_after_layer(layer, extra)
@@ -118,9 +110,7 @@ local function unexpected(p, file)
     if file:sub(1, #p.lua) == p.lua then return false end
     if not p.bundled then return true end
     local data = ttymap.data_dir
-    return data ~= nil
-        and file:sub(1, #data) == data
-        and file:find("^[/\\]", #data + 1) ~= nil
+    return data ~= nil and file:sub(1, #data) == data and file:find("^[/\\]", #data + 1) ~= nil
 end
 
 local function version_of(text)
@@ -141,9 +131,7 @@ local function too_old(p)
         return nil
     end
     for i = 1, 3 do
-        if have[i] ~= want[i] then
-            return have[i] < want[i] and table.concat(want, ".") or nil
-        end
+        if have[i] ~= want[i] then return have[i] < want[i] and table.concat(want, ".") or nil end
     end
 end
 
@@ -161,7 +149,9 @@ local function load_package(p)
         local why = ("needs ttymap %s or newer, this is %s"):format(needed, ttymap.version)
         warn(p.name .. ": " .. why)
         p.load_error = why
-        for _, name in ipairs(p.plugins) do p.plugin_states[name] = "failed" end
+        for _, name in ipairs(p.plugins) do
+            p.plugin_states[name] = "failed"
+        end
         return
     end
     if p.layer then
@@ -197,7 +187,9 @@ local function load_package(p)
         if not ok then
             warn(p.name .. ": config failed", tostring(err))
             p.load_error = runner.clean("config failed: " .. tostring(err))
-            for _, name in ipairs(p.plugins) do p.plugin_states[name] = "failed" end
+            for _, name in ipairs(p.plugins) do
+                p.plugin_states[name] = "failed"
+            end
         end
         return
     end
@@ -315,8 +307,14 @@ local function add(p)
         p.lua = p.local_dir .. (p.root and ("/" .. p.root) or "") .. "/lua/"
         return load_package(p)
     end
-    if p.follows then p.layer, p.lua = find_checkout(p) end
-    if p.layer then load_package(p) else manage(p) end
+    if p.follows then
+        p.layer, p.lua = find_checkout(p)
+    end
+    if p.layer then
+        load_package(p)
+    else
+        manage(p)
+    end
 end
 
 local function setup(list)
@@ -411,9 +409,15 @@ end
 function M.list()
     local out, own = {}, {}
     for _, p in ipairs(listed) do
-        if p.bundled then own[#own + 1] = p else out[#out + 1] = describe(p) end
+        if p.bundled then
+            own[#own + 1] = p
+        else
+            out[#out + 1] = describe(p)
+        end
     end
-    for _, p in ipairs(own) do out[#out + 1] = describe(p) end
+    for _, p in ipairs(own) do
+        out[#out + 1] = describe(p)
+    end
     return { packages = out, problems = table.move(problems, 1, #problems, 1, {}) }
 end
 

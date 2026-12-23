@@ -18,21 +18,21 @@
 -- the highest-magnitude quake so the user always lands somewhere
 -- meaningful.
 
-local window  = require("ttymap.window")
+local window = require("ttymap.window")
 local URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson"
 local INTERVAL_SEC = 300
 local NOTABLE_MAGNITUDE = 5.0
 
-local tick_handle = nil  -- on_tick subscription while feed is running
-local w = nil            -- window handle while open
+local tick_handle = nil -- on_tick subscription while feed is running
+local w = nil -- window handle while open
 
 local state = {
-    quakes = {},   -- list of { lon, lat, mag, place, time_ms }
-    selected = 1,  -- 1-based index into quakes
+    quakes = {}, -- list of { lon, lat, mag, place, time_ms }
+    selected = 1, -- 1-based index into quakes
     job = nil,
     last_fetch_sec = 0,
     initial_jump_done = false,
-    failing = false,  -- last fetch failed (warn once per streak)
+    failing = false, -- last fetch failed (warn once per streak)
 }
 
 local function parse_features(payload)
@@ -47,8 +47,7 @@ local function parse_features(payload)
                 local lon = coords[1]
                 local lat = coords[2]
                 local mag = props.mag
-                if type(lon) == "number" and type(lat) == "number"
-                    and type(mag) == "number" then
+                if type(lon) == "number" and type(lat) == "number" and type(mag) == "number" then
                     table.insert(out, {
                         lon = lon,
                         lat = lat,
@@ -93,12 +92,12 @@ end
 local function build_lines()
     if not tick_handle then
         return {
-            { { text = "(feed off)",                 style = "muted" } },
+            { { text = "(feed off)", style = "muted" } },
             { { text = "Toggle from :Toggle quakes", style = "muted" } },
         }
     end
     return {
-        { { text = "Loading...",       style = "muted" } },
+        { { text = "Loading...", style = "muted" } },
         { { text = "(USGS, 2.5+/24h)", style = "muted" } },
     }
 end
@@ -112,8 +111,7 @@ local function build_items()
         local place = q.place ~= "" and q.place or "(unknown location)"
         local item = {
             -- Line 1: magnitude + place
-            { { text = mag_str,        style = "accent" },
-              { text = "  " .. place,  style = "body" } },
+            { { text = mag_str, style = "accent" }, { text = "  " .. place, style = "body" } },
         }
         local secondary = ago(now_sec, q.time_ms)
         if secondary ~= "" then
@@ -136,22 +134,18 @@ local function on_tick(frame)
             state.job = nil
             if not state.failing then
                 state.failing = true
-                ttymap.notify("quake: USGS fetch failed (" .. err
-                              .. "), retrying", { level = "warn" })
+                ttymap.notify("quake: USGS fetch failed (" .. err .. "), retrying", { level = "warn" })
             end
         elseif body then
             state.failing = false
             local payload = ttymap.json.parse(body)
             if not payload then
-                ttymap.notify("quake: USGS response unparseable",
-                              { level = "warn" })
+                ttymap.notify("quake: USGS response unparseable", { level = "warn" })
                 state.job = nil
                 return
             end
             state.quakes = parse_features(payload)
-            if state.selected > #state.quakes then
-                state.selected = math.max(1, #state.quakes)
-            end
+            if state.selected > #state.quakes then state.selected = math.max(1, #state.quakes) end
             -- Auto-recentre on the first non-empty result so
             -- the user lands somewhere meaningful right after
             -- toggling on. The same flag gates the one-time info
@@ -160,10 +154,8 @@ local function on_tick(frame)
                 local top = highest_magnitude(state.quakes)
                 if top then
                     state.initial_jump_done = true
-                    ttymap.map.fly{ lon = top.lon, lat = top.lat }
-                    ttymap.notify(string.format(
-                        "quake: %d recent", #state.quakes
-                    ))
+                    ttymap.map.fly { lon = top.lon, lat = top.lat }
+                    ttymap.notify(string.format("quake: %d recent", #state.quakes))
                 end
             end
             state.job = nil
@@ -203,11 +195,11 @@ local function open_panel()
         name = "quake",
         keys = {
             { key = "C-n/C-p", label = "select" },
-            { key = "Enter",   label = "jump" },
+            { key = "Enter", label = "jump" },
             { key = "q / Esc", label = "close" },
         },
-        render   = build_lines,
-        items    = build_items,
+        render = build_lines,
+        items = build_items,
         selected = function() return state.selected end,
         handle_key = function(key)
             local n = #state.quakes
@@ -221,7 +213,7 @@ local function open_panel()
             end
             if key.code == "Enter" then
                 local q = state.quakes[state.selected]
-                if q then ttymap.map.fly{ lon = q.lon, lat = q.lat } end
+                if q then ttymap.map.fly { lon = q.lon, lat = q.lat } end
                 return nil
             end
             if window.is_close_key(key) then

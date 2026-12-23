@@ -36,8 +36,7 @@ local function ease(x, to, dt, tau) return x + (to - x) * (1 - math.exp(-dt / ta
 
 local function move(lon, lat, bearing, m)
     local b = math.rad(bearing)
-    return lon + math.deg(m * math.sin(b) / (R * math.cos(math.rad(lat)))),
-        lat + math.deg(m * math.cos(b) / R)
+    return lon + math.deg(m * math.sin(b) / (R * math.cos(math.rad(lat)))), lat + math.deg(m * math.cos(b) / R)
 end
 
 -- Without releases: how long a press keeps an axis going before the next
@@ -53,13 +52,13 @@ end
 local AXES = { "fwd", "side", "up", "turn" }
 local HELD = { "fwd", "side", "up", "turn", "tilt" }
 
-local function new_input()
-    return { fwd = {}, side = {}, up = {}, turn = { tap = TURN_TAP } }
-end
+local function new_input() return { fwd = {}, side = {}, up = {}, turn = { tap = TURN_TAP } } end
 
 local function new_held()
     local h = {}
-    for _, axis in ipairs(HELD) do h[axis] = { sign = 0, v = 0, age = 0, down = {} } end
+    for _, axis in ipairs(HELD) do
+        h[axis] = { sign = 0, v = 0, age = 0, down = {} }
+    end
     return h
 end
 
@@ -151,7 +150,11 @@ local function drive(a, dt)
             return a.sign * (slow * TAP_RATE + dt - slow)
         end
         local moved = math.max(0, math.min(a.age, TAP) - before) * TAP_RATE * a.sign
-        if a.age >= TAP and not a.held then a.sign, a.v = 0, 0 else a.v = a.sign * TAP_RATE end
+        if a.age >= TAP and not a.held then
+            a.sign, a.v = 0, 0
+        else
+            a.v = a.sign * TAP_RATE
+        end
         return moved
     end
     if a.v == 0 then return 0 end
@@ -179,7 +182,11 @@ end
 
 local function axis_key(id, label, where, axis, sign)
     local k = { id = id, label = label, press = press(axis, sign), release = let_go(axis, sign) }
-    if where.map then k.map = where.map else k.key = where.key end
+    if where.map then
+        k.map = where.map
+    else
+        k.key = where.key
+    end
     return k
 end
 
@@ -196,20 +203,28 @@ M.KEYS = {
     axis_key("drone_down", "Drone: down", { key = { "J" } }, "up", -1),
     axis_key("drone_look_up", "Drone: look up", { map = { "pitch_up" } }, "tilt", 1),
     axis_key("drone_look_down", "Drone: look down", { map = { "pitch_down" } }, "tilt", -1),
-    { id = "drone_speed", label = "Drone: speed walk / town / fast", key = { "e" },
-      press = function(c)
-          c.speed = c.speed % #c.speeds + 1
-          ttymap.notify("Drone: " .. c.speeds[c.speed].name)
-      end },
+    {
+        id = "drone_speed",
+        label = "Drone: speed walk / town / fast",
+        key = { "e" },
+        press = function(c)
+            c.speed = c.speed % #c.speeds + 1
+            ttymap.notify("Drone: " .. c.speeds[c.speed].name)
+        end,
+    },
     { id = "drone_stop", label = "Drone: stop", key = { " " }, press = still },
 }
 
 local function start(spec, at)
     local c = {
-        lon = at.lon, lat = at.lat, heading = at.heading, ground = at.ground,
+        lon = at.lon,
+        lat = at.lat,
+        heading = at.heading,
+        ground = at.ground,
         agl = at.alt and clamp(at.alt - at.ground, M.MIN_AGL, M.MAX_AGL) or M.START_AGL,
         pitch = PITCH_START,
-        speeds = spec.speeds, speed = spec.speed or 1,
+        speeds = spec.speeds,
+        speed = spec.speed or 1,
     }
     still(c)
     return c
@@ -228,17 +243,29 @@ local function step(c, dt, ground_at, frame)
         local target = hold_value(c.input, axis, t)
         local v = c.vel[axis]
         local rate = (target ~= 0 and v * target >= 0) and 1 / RAMP_UP or 1 / RAMP_DOWN
-        if v < target then v = math.min(target, v + rate * step_dt)
-        elseif v > target then v = math.max(target, v - rate * step_dt) end
+        if v < target then
+            v = math.min(target, v + rate * step_dt)
+        elseif v > target then
+            v = math.max(target, v - rate * step_dt)
+        end
         c.vel[axis] = v
     end
     local go = {}
-    for _, axis in ipairs(HELD) do go[axis] = drive(c.held[axis], step_dt) end
+    for _, axis in ipairs(HELD) do
+        go[axis] = drive(c.held[axis], step_dt)
+    end
     c.heading = (c.heading + (c.vel.turn * step_dt + go.turn) * sp.turn) % 360
     local fwd = (c.vel.fwd * step_dt + go.fwd) * sp.h
     local side = (c.vel.side * step_dt + go.side) * sp.h
     if frame and frame.wall then
-        plane.glide(c, frame, c.ground + c.agl, c.heading + math.deg(math.atan(side, fwd)), math.sqrt(fwd * fwd + side * side), 2 * WALL_R)
+        plane.glide(
+            c,
+            frame,
+            c.ground + c.agl,
+            c.heading + math.deg(math.atan(side, fwd)),
+            math.sqrt(fwd * fwd + side * side),
+            2 * WALL_R
+        )
     else
         c.lon, c.lat = move(c.lon, c.lat, c.heading, fwd)
         c.lon, c.lat = move(c.lon, c.lat, c.heading + 90, side)
@@ -256,14 +283,11 @@ end
 
 local function hud(c)
     local sp = c.speeds[c.speed]
-    return string.format("%s %2.0f km/h  %3.0f m over ground  look %+.0f",
-        sp.name, sp.h * 3.6, c.agl, c.pitch - 90)
+    return string.format("%s %2.0f km/h  %3.0f m over ground  look %+.0f", sp.name, sp.h * 3.6, c.agl, c.pitch - 90)
 end
 
 -- What the dials leave out: its speed and where it looks.
-local function note(c)
-    return string.format("%s  look %+.0f", c.speeds[c.speed].name, c.pitch - 90)
-end
+local function note(c) return string.format("%s  look %+.0f", c.speeds[c.speed].name, c.pitch - 90) end
 
 -- `spec` with what a drone does filled in: how it starts, its keys, how
 -- it moves, its pose, where its camera looks, its HUD line and note.
@@ -273,11 +297,14 @@ function M.aircraft(spec)
     spec.step = spec.step or step
     spec.pose = spec.pose or pose
     spec.look = spec.look or function(c) return c.heading, c.pitch end
-    spec.drag = spec.drag or function(c, turn, tilt)
-        c.heading = (c.heading + turn) % 360
-        c.pitch = clamp(c.pitch + tilt, PITCH_MIN, PITCH_MAX)
+    spec.drag = spec.drag
+        or function(c, turn, tilt)
+            c.heading = (c.heading + turn) % 360
+            c.pitch = clamp(c.pitch + tilt, PITCH_MIN, PITCH_MAX)
+        end
+    if not spec.hud then
+        spec.hud, spec.note = hud, spec.note or note
     end
-    if not spec.hud then spec.hud, spec.note = hud, spec.note or note end
     -- Its pose neither banks nor pitches.
     if spec.pose == pose and spec.attitude == nil then spec.attitude = false end
     spec.hint = spec.hint

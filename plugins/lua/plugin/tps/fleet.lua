@@ -61,18 +61,37 @@ end
 -- Where a plane or a drone is, as a plane's fields.
 local function at(a)
     local p = a.kind.aircraft.pose(a.craft)
-    return { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = p.pitch, bank = p.roll,
-        ground = a.craft.ground or 0, speed = a.craft.moves and a.craft.speed or a.speed or 0 }
+    return {
+        lon = p.lon,
+        lat = p.lat,
+        alt = p.alt,
+        heading = p.heading,
+        pitch = p.pitch,
+        bank = p.roll,
+        ground = a.craft.ground or 0,
+        speed = a.craft.moves and a.craft.speed or a.speed or 0,
+    }
 end
 
 local function read(a)
     local p, seen = at(a), a.seen or { wall = "unknown" }
     return {
-        id = a.id, label = a.label, aircraft = a.kind.id,
-        lon = p.lon, lat = p.lat, alt = r1(p.alt), over_ground = r1(p.alt - p.ground),
-        heading = r1(p.heading), pitch = r1(p.pitch), bank = r1(p.bank), speed = r1(p.speed),
-        hits = { ground = a.hits.ground, building = a.hits.building }, touching = a.touching or false,
-        hold = next(a.hold) and a.hold or nil, wall = seen.wall, ahead = seen.ahead,
+        id = a.id,
+        label = a.label,
+        aircraft = a.kind.id,
+        lon = p.lon,
+        lat = p.lat,
+        alt = r1(p.alt),
+        over_ground = r1(p.alt - p.ground),
+        heading = r1(p.heading),
+        pitch = r1(p.pitch),
+        bank = r1(p.bank),
+        speed = r1(p.speed),
+        hits = { ground = a.hits.ground, building = a.hits.building },
+        touching = a.touching or false,
+        hold = next(a.hold) and a.hold or nil,
+        wall = seen.wall,
+        ahead = seen.ahead,
     }
 end
 
@@ -81,8 +100,16 @@ local function user(frame)
     if not f then return nil end
     local g = frame:elevation(f.lon, f.lat)
     return {
-        id = "user", aircraft = f.id, lon = f.lon, lat = f.lat, alt = r1(f.alt), over_ground = g and r1(f.alt - g),
-        heading = r1(f.heading), pitch = r1(f.pitch), bank = r1(f.roll), speed = r1(f.speed),
+        id = "user",
+        aircraft = f.id,
+        lon = f.lon,
+        lat = f.lat,
+        alt = r1(f.alt),
+        over_ground = g and r1(f.alt - g),
+        heading = r1(f.heading),
+        pitch = r1(f.pitch),
+        bank = r1(f.roll),
+        speed = r1(f.speed),
     }
 end
 
@@ -92,7 +119,9 @@ end
 local function axis(c, name, v)
     local h = c.held[name]
     if v == 0 then
-        if h.held then h.sign, h.held = 0, false end
+        if h.held then
+            h.sign, h.held = 0, false
+        end
         return
     end
     h.sign, h.held, h.age = clamp(v, -1, 1), true, 1
@@ -149,8 +178,9 @@ local function fly(a, frame, dt)
     k.step(a.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end, frame)
     local p = at(a)
     local r = 6378137 + math.max(0, p.alt)
-    local moved = math.sqrt((math.rad(p.lat - before.lat) * r) ^ 2
-        + (math.rad(p.lon - before.lon) * r * math.cos(math.rad(p.lat))) ^ 2)
+    local moved = math.sqrt(
+        (math.rad(p.lat - before.lat) * r) ^ 2 + (math.rad(p.lon - before.lon) * r * math.cos(math.rad(p.lat))) ^ 2
+    )
     if dt > 0 and not a.craft.moves then a.speed = moved / dt end
     local floor = a.craft.moves and plane.CLEARANCE or hover.MIN_AGL
     local low = p.alt - p.ground <= floor + 0.5
@@ -170,12 +200,18 @@ local function fly(a, frame, dt)
 end
 
 tick = function(frame, dt)
-    for _, a in ipairs(list) do fly(a, frame, dt) end
+    for _, a in ipairs(list) do
+        fly(a, frame, dt)
+    end
     local waiting = asks
     asks = {}
     for _, q in ipairs(waiting) do
         local ok, out = pcall(q.fn, frame)
-        if ok then q.reply(out) else q.reply(nil, tostring(out)) end
+        if ok then
+            q.reply(out)
+        else
+            q.reply(nil, tostring(out))
+        end
     end
     if #list == 0 and #asks == 0 and sub then
         sub:remove()
@@ -198,12 +234,13 @@ end
 
 local function add(find, o)
     local e = find(o.aircraft or "fighter")
-    if not e or not (e.aircraft.handling or e.aircraft.speeds) then
-        error("no aircraft " .. tostring(o.aircraft), 0)
-    end
+    if not e or not (e.aircraft.handling or e.aircraft.speeds) then error("no aircraft " .. tostring(o.aircraft), 0) end
     local id = o.id
     if not id then
-        repeat count = count + 1; id = "ai" .. count until not by_id[id]
+        repeat
+            count = count + 1
+            id = "ai" .. count
+        until not by_id[id]
     end
     if id == "user" or by_id[id] then error("id " .. id .. " is taken", 0) end
     local cam = ttymap.map.camera()
@@ -219,15 +256,31 @@ local function add(find, o)
         p.speed = #p.speeds
     end
     local a = {
-        id = id, label = o.label or id, color = o.color or e.color, kind = e, plane = handling,
-        craft = p, stick = {}, hold = {}, hits = { ground = 0, building = 0 },
-        start_over = o.alt or (p.moves and 300 or 100), start_sea = o.alt ~= nil,
+        id = id,
+        label = o.label or id,
+        color = o.color or e.color,
+        kind = e,
+        plane = handling,
+        craft = p,
+        stick = {},
+        hold = {},
+        hits = { ground = 0, building = 0 },
+        start_over = o.alt or (p.moves and 300 or 100),
+        start_sea = o.alt ~= nil,
     }
     local pose = e.aircraft.pose(p)
     a.model = ttymap.map.add_model({
-        segments = e.aircraft.shape, color = a.color, sea = true,
-        faces = e.aircraft.faces, face_colors = not o.color and e.face_colors or nil,
-        lon = pose.lon, lat = pose.lat, alt = pose.alt, heading = pose.heading, pitch = pose.pitch, roll = pose.roll,
+        segments = e.aircraft.shape,
+        color = a.color,
+        sea = true,
+        faces = e.aircraft.faces,
+        face_colors = not o.color and e.face_colors or nil,
+        lon = pose.lon,
+        lat = pose.lat,
+        alt = pose.alt,
+        heading = pose.heading,
+        pitch = pose.pitch,
+        roll = pose.roll,
     })
     list[#list + 1], by_id[id] = a, a
     return a
@@ -250,48 +303,68 @@ end
 
 function M.setup(find, cur)
     current = cur
-    ttymap.ctl.handle("aircraft", {
-        doc = "Every aircraft, the user's first with id user while the user flies: lon, lat, alt and over_ground "
-            .. "(m), heading, pitch, bank (deg), speed (m/s). The added ones also have label, hits (times it met "
-            .. "the ground's floor or a building, which stop it), touching (against a building now), hold (what "
-            .. "its autopilot holds), wall (the first building higher than it within 2 km straight ahead: m "
-            .. "along and top in m above sea; false: clear as far as buildings are loaded; \"unknown\": none "
-            .. "loaded there) and ahead (the highest ground or roof at 250, 500, 1000, 2000 m ahead). "
-            .. "With none, aircraft is [].",
-        params = {},
-    }, later(function() end, function(_, frame)
-        local out = ttymap.json.array({ user(frame) })
-        for _, a in ipairs(list) do out[#out + 1] = read(a) end
-        return { aircraft = out }
-    end))
-    ttymap.ctl.handle("wall", {
-        doc = "Along each heading (deg, one or a list), the first building higher than the aircraft with this "
-            .. "id within distance m (default 2000): m along and top in m above sea; m false when the way is "
-            .. "clear as far as buildings are loaded, \"unknown\" where none are loaded.",
-        params = { id = "string", headings = "any", distance = "number?" },
-    }, later(function(p)
-        local a = one(p.id)
-        local hs = type(p.headings) == "table" and p.headings or { p.headings }
-        if #hs == 0 then error("headings: a number or a list of numbers", 0) end
-        for _, h in ipairs(hs) do
-            if type(h) ~= "number" then error("headings: a number or a list of numbers", 0) end
-        end
-        return { a = a, headings = hs, distance = p.distance or 2000 }
-    end, function(q, frame)
-        local p, out = at(q.a), {}
-        for _, h in ipairs(q.headings) do
-            local w = wall_at(frame, p.lon, p.lat, p.alt, h, q.distance)
-            out[#out + 1] = { heading = h, m = type(w) == "table" and w.m or w, top = type(w) == "table" and w.top or nil }
-        end
-        return out
-    end))
+    ttymap.ctl.handle(
+        "aircraft",
+        {
+            doc = "Every aircraft, the user's first with id user while the user flies: lon, lat, alt and over_ground "
+                .. "(m), heading, pitch, bank (deg), speed (m/s). The added ones also have label, hits (times it met "
+                .. "the ground's floor or a building, which stop it), touching (against a building now), hold (what "
+                .. "its autopilot holds), wall (the first building higher than it within 2 km straight ahead: m "
+                .. 'along and top in m above sea; false: clear as far as buildings are loaded; "unknown": none '
+                .. "loaded there) and ahead (the highest ground or roof at 250, 500, 1000, 2000 m ahead). "
+                .. "With none, aircraft is [].",
+            params = {},
+        },
+        later(function() end, function(_, frame)
+            local out = ttymap.json.array({ user(frame) })
+            for _, a in ipairs(list) do
+                out[#out + 1] = read(a)
+            end
+            return { aircraft = out }
+        end)
+    )
+    ttymap.ctl.handle(
+        "wall",
+        {
+            doc = "Along each heading (deg, one or a list), the first building higher than the aircraft with this "
+                .. "id within distance m (default 2000): m along and top in m above sea; m false when the way is "
+                .. 'clear as far as buildings are loaded, "unknown" where none are loaded.',
+            params = { id = "string", headings = "any", distance = "number?" },
+        },
+        later(function(p)
+            local a = one(p.id)
+            local hs = type(p.headings) == "table" and p.headings or { p.headings }
+            if #hs == 0 then error("headings: a number or a list of numbers", 0) end
+            for _, h in ipairs(hs) do
+                if type(h) ~= "number" then error("headings: a number or a list of numbers", 0) end
+            end
+            return { a = a, headings = hs, distance = p.distance or 2000 }
+        end, function(q, frame)
+            local p, out = at(q.a), {}
+            for _, h in ipairs(q.headings) do
+                local w = wall_at(frame, p.lon, p.lat, p.alt, h, q.distance)
+                out[#out + 1] =
+                    { heading = h, m = type(w) == "table" and w.m or w, top = type(w) == "table" and w.top or nil }
+            end
+            return out
+        end)
+    )
     ttymap.ctl.handle("aircraft_add", {
         doc = "Add an aircraft: aircraft (an id from Fly: fighter, airliner, drone, ...; default fighter), id "
             .. "(default ai1, ai2, ...), label, color (a 256-color index), lon, lat, alt (m above sea), heading, "
             .. "speed (m/s); where the map is centred, 300 m (a drone 100 m) over the ground by default. It may "
             .. "fly 1.25 times its kind's top speed. Answers it as aircraft does, after its first frame.",
-        params = { id = "string?", aircraft = "string?", label = "string?", color = "integer?", lon = "number?",
-            lat = "number?", alt = "number?", heading = "number?", speed = "number?" },
+        params = {
+            id = "string?",
+            aircraft = "string?",
+            label = "string?",
+            color = "integer?",
+            lon = "number?",
+            lat = "number?",
+            alt = "number?",
+            heading = "number?",
+            speed = "number?",
+        },
     }, later(function(p) return add(find, p) end, function(a) return read(a) end))
     ttymap.ctl.handle("aircraft_remove", {
         doc = "Remove the aircraft with this id.",
@@ -301,36 +374,58 @@ function M.setup(find, cur)
         if not ok then return reply(nil, a) end
         a.model:remove()
         by_id[a.id] = nil
-        for i, x in ipairs(list) do if x == a then table.remove(list, i) break end end
+        for i, x in ipairs(list) do
+            if x == a then
+                table.remove(list, i)
+                break
+            end
+        end
         reply({ removed = a.id })
     end)
-    ttymap.ctl.handle("stick", {
-        doc = "Move the stick of one aircraft. turn (-1 left .. 1 right) and climb (-1 down .. 1 up) hold that "
-            .. "much bank and pitch for seconds (default 2), then it levels out; a drone takes fwd, side, up "
-            .. "and turn, each -1..1 of its speed, and stops after. heading, alt (m above sea) "
-            .. "and speed (m/s) are held by an autopilot until changed; a raw turn or climb overrides it "
-            .. "while held; off = true lets go of all holds. Answers it as aircraft does, after the next frame.",
-        params = { id = "string", turn = "number?", climb = "number?", fwd = "number?", side = "number?",
-            up = "number?", seconds = "number?", heading = "number?",
-            alt = "number?", speed = "number?", off = "boolean?", label = "string?" },
-    }, later(function(p)
-        local a = one(p.id)
-        local now, secs = ttymap.now(), p.seconds or 2
-        if p.off then a.hold = {} end
-        for _, name in ipairs({ "turn", "climb", "fwd", "side", "up" }) do
-            if p[name] then a.stick[name], a.stick[name .. "_until"] = clamp(p[name], -1, 1), now + secs end
-        end
-        if p.heading then a.hold.heading = p.heading % 360 end
-        if p.alt then a.hold.alt = p.alt end
-        if p.speed and a.plane then
-            a.hold.speed = clamp(p.speed, a.plane.min_speed, a.plane.max_speed)
-            a.craft.target_speed = a.hold.speed
-        elseif p.speed then
-            a.hold.speed = clamp(p.speed, 0, a.craft.speeds[a.craft.speed].h)
-        end
-        if p.label then a.label = p.label end
-        return a
-    end, function(a) return read(a) end))
+    ttymap.ctl.handle(
+        "stick",
+        {
+            doc = "Move the stick of one aircraft. turn (-1 left .. 1 right) and climb (-1 down .. 1 up) hold that "
+                .. "much bank and pitch for seconds (default 2), then it levels out; a drone takes fwd, side, up "
+                .. "and turn, each -1..1 of its speed, and stops after. heading, alt (m above sea) "
+                .. "and speed (m/s) are held by an autopilot until changed; a raw turn or climb overrides it "
+                .. "while held; off = true lets go of all holds. Answers it as aircraft does, after the next frame.",
+            params = {
+                id = "string",
+                turn = "number?",
+                climb = "number?",
+                fwd = "number?",
+                side = "number?",
+                up = "number?",
+                seconds = "number?",
+                heading = "number?",
+                alt = "number?",
+                speed = "number?",
+                off = "boolean?",
+                label = "string?",
+            },
+        },
+        later(function(p)
+            local a = one(p.id)
+            local now, secs = ttymap.now(), p.seconds or 2
+            if p.off then a.hold = {} end
+            for _, name in ipairs({ "turn", "climb", "fwd", "side", "up" }) do
+                if p[name] then
+                    a.stick[name], a.stick[name .. "_until"] = clamp(p[name], -1, 1), now + secs
+                end
+            end
+            if p.heading then a.hold.heading = p.heading % 360 end
+            if p.alt then a.hold.alt = p.alt end
+            if p.speed and a.plane then
+                a.hold.speed = clamp(p.speed, a.plane.min_speed, a.plane.max_speed)
+                a.craft.target_speed = a.hold.speed
+            elseif p.speed then
+                a.hold.speed = clamp(p.speed, 0, a.craft.speeds[a.craft.speed].h)
+            end
+            if p.label then a.label = p.label end
+            return a
+        end, function(a) return read(a) end)
+    )
 end
 
 return M

@@ -35,21 +35,19 @@ local M = {
     ttl_seconds = 24 * 60 * 60,
 }
 
-local STORE_NS  = "location"
+local STORE_NS = "location"
 local STORE_KEY = "here"
 
-local store_handle = nil   -- resolved lazily; ttymap.storage may not
-                           -- exist when the module is loaded (no XDG
-                           -- data dir → see api/storage.rs `new()`).
+local store_handle = nil -- resolved lazily; ttymap.storage may not
+-- exist when the module is loaded (no XDG
+-- data dir → see api/storage.rs `new()`).
 
-local _mem         = nil   -- { lat, lon, ts } or nil
-local _job         = nil   -- in-flight ttymap.http job, if any
-local _waiters     = {}    -- callbacks awaiting the current job
-local _tick_handle = nil   -- on_tick subscription while job in flight
+local _mem = nil -- { lat, lon, ts } or nil
+local _job = nil -- in-flight ttymap.http job, if any
+local _waiters = {} -- callbacks awaiting the current job
+local _tick_handle = nil -- on_tick subscription while job in flight
 
-local function now()
-    return os.time()
-end
+local function now() return os.time() end
 
 local function fresh(entry)
     if not entry then return false end
@@ -58,9 +56,7 @@ end
 
 local function store()
     if not store_handle then
-        if not (ttymap and ttymap.storage) then
-            return nil
-        end
+        if not (ttymap and ttymap.storage) then return nil end
         store_handle = ttymap.storage.open(STORE_NS)
     end
     return store_handle
@@ -70,12 +66,7 @@ local function load_from_storage()
     local s = store()
     if not s then return nil end
     local hit = s:get(STORE_KEY, nil)
-    if hit
-        and type(hit.lat) == "number"
-        and type(hit.lon) == "number"
-        and type(hit.ts)  == "number" then
-        return hit
-    end
+    if hit and type(hit.lat) == "number" and type(hit.lon) == "number" and type(hit.ts) == "number" then return hit end
     return nil
 end
 
@@ -111,27 +102,23 @@ local function drain()
     clear_job()
 
     if err then
-        ttymap.notify("location: geoip fetch failed (" .. err .. ")",
-                      { level = "warn" })
+        ttymap.notify("location: geoip fetch failed (" .. err .. ")", { level = "warn" })
         notify_waiters(nil)
         return
     end
 
     local parsed = ttymap.json.parse(body)
-    if parsed
-        and type(parsed.latitude)  == "number"
-        and type(parsed.longitude) == "number" then
+    if parsed and type(parsed.latitude) == "number" and type(parsed.longitude) == "number" then
         local entry = {
             lat = parsed.latitude,
             lon = parsed.longitude,
-            ts  = now(),
+            ts = now(),
         }
         _mem = entry
         save_to_storage(entry)
         notify_waiters(entry, "network")
     else
-        ttymap.notify("location: geoip response missing lat/lon",
-                      { level = "warn" })
+        ttymap.notify("location: geoip response missing lat/lon", { level = "warn" })
         notify_waiters(nil)
     end
 end
@@ -145,9 +132,7 @@ local function start_fetch()
 end
 
 function M.get(cb)
-    if type(cb) ~= "function" then
-        error("ttymap.location.get: callback must be a function", 2)
-    end
+    if type(cb) ~= "function" then error("ttymap.location.get: callback must be a function", 2) end
 
     if fresh(_mem) then
         cb({ lon = _mem.lon, lat = _mem.lat, source = "memory" })
@@ -166,17 +151,13 @@ function M.get(cb)
 end
 
 function M.refresh(cb)
-    if type(cb) ~= "function" then
-        error("ttymap.location.refresh: callback must be a function", 2)
-    end
+    if type(cb) ~= "function" then error("ttymap.location.refresh: callback must be a function", 2) end
     _waiters[#_waiters + 1] = cb
     start_fetch()
 end
 
 function M.cached()
-    if fresh(_mem) then
-        return { lon = _mem.lon, lat = _mem.lat }
-    end
+    if fresh(_mem) then return { lon = _mem.lon, lat = _mem.lat } end
     local disk = load_from_storage()
     if fresh(disk) then
         _mem = disk

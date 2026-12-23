@@ -17,26 +17,26 @@ local STATES = {
     differs = "differs from the lockfile",
 }
 
-local w = nil       -- window handle while open
-local opened = {}   -- ids of the opened sources
-local rows = {}     -- what each item is: { id, line }, line 0 being the source's
-local cursor = nil  -- the selected one of `rows`
+local w = nil -- window handle while open
+local opened = {} -- ids of the opened sources
+local rows = {} -- what each item is: { id, line }, line 0 being the source's
+local cursor = nil -- the selected one of `rows`
 local selected = 1
-local last = nil    -- last item of the selected source, if opened
+local last = nil -- last item of the selected source, if opened
 
 ------------------------------------------------------------
 -- Text
 ------------------------------------------------------------
 
 -- Columns a character takes, rather too many than too few.
-local function char_columns(c)
-    return (c < 0x1100 or ("…▸▾✗"):find(utf8.char(c), 1, true)) and 1 or 2
-end
+local function char_columns(c) return (c < 0x1100 or ("…▸▾✗"):find(utf8.char(c), 1, true)) and 1 or 2 end
 
 local function columns(text)
     if not utf8.len(text) then return #text end
     local n = 0
-    for _, c in utf8.codes(text) do n = n + char_columns(c) end
+    for _, c in utf8.codes(text) do
+        n = n + char_columns(c)
+    end
     return n
 end
 
@@ -77,9 +77,7 @@ end
 -- Sources
 ------------------------------------------------------------
 
-local function slashes(path)
-    return (path:gsub("\\", "/"))
-end
+local function slashes(path) return (path:gsub("\\", "/")) end
 
 local function in_layer(file, dir)
     local lua = slashes(dir):gsub("/+$", "") .. "/lua/"
@@ -123,7 +121,9 @@ end
 -- The last `n` segments of a package's id, or all of them.
 local function tail(id, n)
     local segments = {}
-    for segment in id:gmatch("[^/]+") do segments[#segments + 1] = segment end
+    for segment in id:gmatch("[^/]+") do
+        segments[#segments + 1] = segment
+    end
     return table.concat(segments, "/", math.max(1, #segments - n + 1)), n >= #segments
 end
 
@@ -136,8 +136,7 @@ local function short_name(p, packages)
         n, taken = n + 1, false
         name, whole = tail(p.id, n)
         for _, other in ipairs(packages) do
-            taken = taken
-                or (other.id ~= p.id and not other.bundled and tail(other.id, n) == name)
+            taken = taken or (other.id ~= p.id and not other.bundled and tail(other.id, n) == name)
         end
     until whole or not taken
     return name
@@ -167,9 +166,7 @@ local function from_package(p, packages)
     }
 end
 
-local function cost(ms)
-    return ms and ("  %.2f ms"):format(ms) or ""
-end
+local function cost(ms) return ms and ("  %.2f ms"):format(ms) or "" end
 
 -- Milliseconds of Lua per frame by plugin name.
 local function costs()
@@ -197,26 +194,30 @@ local function sources()
     local out = {}
     for i, problem in ipairs(list.problems) do
         out[#out + 1] = {
-            id = "problem " .. i, name = "setup", problem = true, failed = true,
-            status = problem, message = problem, plugins = {},
+            id = "problem " .. i,
+            name = "setup",
+            problem = true,
+            failed = true,
+            status = problem,
+            message = problem,
+            plugins = {},
         }
     end
     out[#out + 1] = {
-        id = "built-in", name = "ttymap built-in",
-        version = "v" .. ttymap.version, plugins = here.ttymap,
+        id = "built-in",
+        name = "ttymap built-in",
+        version = "v" .. ttymap.version,
+        plugins = here.ttymap,
     }
     for _, p in ipairs(list.packages) do
         if p.bundled then out[#out + 1] = from_package(p, list.packages) end
     end
-    if #here.user > 0 then
-        out[#out + 1] = { id = "init.lua", name = "init.lua", plugins = here.user }
-    end
+    if #here.user > 0 then out[#out + 1] = { id = "init.lua", name = "init.lua", plugins = here.user } end
     for _, p in ipairs(list.packages) do
         if not p.bundled then out[#out + 1] = from_package(p, list.packages) end
     end
     return add_costs(out)
 end
-
 
 ------------------------------------------------------------
 -- Window
@@ -225,8 +226,13 @@ end
 -- How wide the columns of a window `width` columns wide are.
 local function layout(list, width)
     local out = {
-        width = width, margin = width >= 50 and 2 or 0, gap = width >= 40 and "  " or " ",
-        name = 0, version = 0, digits = 0, cost = 0,
+        width = width,
+        margin = width >= 50 and 2 or 0,
+        gap = width >= 40 and "  " or " ",
+        name = 0,
+        version = 0,
+        digits = 0,
+        cost = 0,
     }
     for _, source in ipairs(list) do
         out.name = math.max(out.name, columns(source.name))
@@ -375,10 +381,10 @@ local function toggle()
         place = "center",
         keys = {
             { key = "C-n/C-p", label = "select" },
-            { key = "Enter",   label = "open or close" },
-            { key = "↑↓",      label = "line by line" },
-            { key = "u",       label = "update every package" },
-            { key = "R",       label = "restore every package" },
+            { key = "Enter", label = "open or close" },
+            { key = "↑↓", label = "line by line" },
+            { key = "u", label = "update every package" },
+            { key = "R", label = "restore every package" },
             { key = "q / Esc", label = "close" },
         },
         items = build_items,

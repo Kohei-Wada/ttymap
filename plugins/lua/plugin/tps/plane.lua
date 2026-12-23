@@ -47,13 +47,21 @@ function M.new(plane, lon, lat, alt, heading, speed)
     return {
         moves = M,
         plane = plane,
-        lon = lon, lat = lat, alt = alt, heading = heading % 360,
-        speed = speed, target_speed = speed,
-        bank = 0, pitch = 0,
-        bank_in = 0, pitch_in = 0,
-        bank_age = math.huge, pitch_age = math.huge,
+        lon = lon,
+        lat = lat,
+        alt = alt,
+        heading = heading % 360,
+        speed = speed,
+        target_speed = speed,
+        bank = 0,
+        pitch = 0,
+        bank_in = 0,
+        pitch_in = 0,
+        bank_age = math.huge,
+        pitch_age = math.huge,
         down = { turn = {}, climb = {} },
-        gamma = 0, dv = { 0, 0, 0 },
+        gamma = 0,
+        dv = { 0, 0, 0 },
     }
 end
 
@@ -65,9 +73,7 @@ function M.top(plane, alt)
     return over > 0 and plane.max_speed * (1 + over / plane.speed_reach) or plane.max_speed
 end
 
-local function in_orbit(p)
-    return p.orbiting and p.plane.orbit_above and p.alt > p.plane.orbit_above
-end
+local function in_orbit(p) return p.orbiting and p.plane.orbit_above and p.alt > p.plane.orbit_above end
 
 -- Fly on as `plane`: where `p` is, as fast, its attitude easing into the
 -- new limits.
@@ -134,8 +140,14 @@ local function attitude(p, dt, hold_nose)
     p.bank_age, p.pitch_age = p.bank_age + dt, p.pitch_age + dt
     for what, keys in pairs(p.down) do
         if next(keys) then
-            for sign, t in pairs(keys) do keys[sign] = t + dt end
-            if what == "turn" then p.bank_age = 0 else p.pitch_age = 0 end
+            for sign, t in pairs(keys) do
+                keys[sign] = t + dt
+            end
+            if what == "turn" then
+                p.bank_age = 0
+            else
+                p.pitch_age = 0
+            end
         end
     end
     local plane = p.plane
@@ -161,7 +173,9 @@ local ORBIT_DT = 0.25
 local function to_xyz(lon, lat, alt)
     local l, f = math.rad(lon), math.rad(lat)
     local n = R / math.sqrt(1 - E2 * math.sin(f) ^ 2)
-    return (n + alt) * math.cos(f) * math.cos(l), (n + alt) * math.cos(f) * math.sin(l), (n * (1 - E2) + alt) * math.sin(f)
+    return (n + alt) * math.cos(f) * math.cos(l),
+        (n + alt) * math.cos(f) * math.sin(l),
+        (n * (1 - E2) + alt) * math.sin(f)
 end
 
 -- Bowring's closed form, as ttymap.sgp4 has it.
@@ -187,7 +201,9 @@ local function accel(s, push)
     local k = -GM / (r2 * math.sqrt(r2))
     local j, zz = 1.5 * J2 * R * R / r2, 5 * z * z / r2
     local kxy = k * (1 + j * (1 - zz))
-    return s[4], s[5], s[6],
+    return s[4],
+        s[5],
+        s[6],
         kxy * x + 2 * OMEGA * s[5] + OMEGA * OMEGA * x + push[1],
         kxy * y - 2 * OMEGA * s[4] + OMEGA * OMEGA * y + push[2],
         k * z * (1 + j * (3 - zz)) + push[3]
@@ -196,14 +212,18 @@ end
 local function rk4(s, h, push)
     local function at(d, c)
         local t = {}
-        for i = 1, 6 do t[i] = s[i] + d[i] * c end
+        for i = 1, 6 do
+            t[i] = s[i] + d[i] * c
+        end
         return t
     end
     local k1 = { accel(s, push) }
     local k2 = { accel(at(k1, h / 2), push) }
     local k3 = { accel(at(k2, h / 2), push) }
     local k4 = { accel(at(k3, h), push) }
-    for i = 1, 6 do s[i] = s[i] + h / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]) end
+    for i = 1, 6 do
+        s[i] = s[i] + h / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i])
+    end
 end
 
 -- Where `p` is and how it moves over the ground, from its orbit.
@@ -225,7 +245,9 @@ local function enter_orbit(p)
     local h, g = math.rad(p.heading), math.rad(p.pitch)
     local ve, vn, vu = p.speed * math.cos(g) * math.sin(h), p.speed * math.cos(g) * math.cos(h), p.speed * math.sin(g)
     p.orbit = { x, y, z }
-    for i = 1, 3 do p.orbit[3 + i] = ve * e[i] + vn * n[i] + vu * u[i] end
+    for i = 1, 3 do
+        p.orbit[3 + i] = ve * e[i] + vn * n[i] + vu * u[i]
+    end
     -- The nose from here on is a push off its path, which it holds.
     p.gamma, p.pitch, p.pitch_in = p.pitch, 0, 0
 end
@@ -242,7 +264,11 @@ function M.toggle(p)
     local above = p.plane.orbit_above
     if not above then return "no orbit for this aircraft" end
     if p.orbiting then
-        if p.orbit then leave_orbit(p) else p.orbiting = nil end
+        if p.orbit then
+            leave_orbit(p)
+        else
+            p.orbiting = nil
+        end
     elseif p.alt > above then
         p.orbiting = true
     else
@@ -257,7 +283,9 @@ local function orbit(p, dt)
     attitude(p, dt, false)
     local k = 1 - math.exp(-dt / plane.speed_tau)
     local dv = { p.dv[1] * k / dt, p.dv[2] * k / dt, p.dv[3] * k / dt }
-    for i = 1, 3 do p.dv[i] = p.dv[i] * (1 - k) end
+    for i = 1, 3 do
+        p.dv[i] = p.dv[i] * (1 - k)
+    end
     local steps = math.ceil(dt / ORBIT_DT)
     local h = dt / steps
     local o = p.orbit
@@ -308,7 +336,9 @@ end
 function M.closing(p, tle, t)
     local o = p.orbit
     local at
-    if o then at, t = sat_when(tle, t) end
+    if o then
+        at, t = sat_when(tle, t)
+    end
     if not at then return nil end
     local a, b = sat_at(tle, t - 0.5), sat_at(tle, t + 0.5)
     if not (a and b) then return nil end
@@ -332,7 +362,8 @@ function M.offset(p, tle, t)
     local flat = math.max(1e-9, math.sqrt(ve * ve + vn * vn))
     local right = { (vn * e[1] - ve * n[1]) / flat, (vn * e[2] - ve * n[2]) / flat, (vn * e[3] - ve * n[3]) / flat }
     -- Ahead square to the other two, so the three add up to the distance.
-    local ahead = { u[2] * right[3] - u[3] * right[2], u[3] * right[1] - u[1] * right[3], u[1] * right[2] - u[2] * right[1] }
+    local ahead =
+        { u[2] * right[3] - u[3] * right[2], u[3] * right[1] - u[1] * right[3], u[1] * right[2] - u[2] * right[1] }
     local d = sub(at, o)
     return dot(d, ahead), dot(d, right), dot(d, u)
 end
@@ -371,14 +402,24 @@ end
 function M.target_line(p, t)
     local sat = p.orbit and target()
     local r, c
-    if sat then r, c = M.closing(p, sat.tle, t) end
+    if sat then
+        r, c = M.closing(p, sat.tle, t)
+    end
     if not r then return nil end
     local ahead, right, up = M.offset(p, sat.tle, t)
-    return string.format("%s %s, %s %s, %s %s, %s %s, %s %s", sat.name, metres(r),
-        metres(math.abs(ahead)), ahead >= 0 and "ahead" or "behind",
-        metres(math.abs(up)), up >= 0 and "above" or "below",
-        metres(math.abs(right)), right >= 0 and "right" or "left",
-        c >= 0 and "closing" or "opening", rate(c))
+    return string.format(
+        "%s %s, %s %s, %s %s, %s %s, %s %s",
+        sat.name,
+        metres(r),
+        metres(math.abs(ahead)),
+        ahead >= 0 and "ahead" or "behind",
+        metres(math.abs(up)),
+        up >= 0 and "above" or "below",
+        metres(math.abs(right)),
+        right >= 0 and "right" or "left",
+        c >= 0 and "closing" or "opening",
+        rate(c)
+    )
 end
 
 -- Fly `dt` seconds over `ground` (metres above the sea under the plane,
@@ -401,7 +442,11 @@ function M.step(p, dt, ground)
     p.heading = (p.heading + rate * dt) % 360
     local pr = math.rad(p.pitch)
     p.lon, p.lat = M.move(p.lon, p.lat, p.heading, p.speed * math.cos(pr) * dt, p.alt)
-    if p.lon > 180 then p.lon = p.lon - 360 elseif p.lon < -180 then p.lon = p.lon + 360 end
+    if p.lon > 180 then
+        p.lon = p.lon - 360
+    elseif p.lon < -180 then
+        p.lon = p.lon + 360
+    end
     local alt = p.alt + p.speed * math.sin(pr) * dt
     if p.alt > plane.ceiling then
         local sink = math.max(SINK_MIN, (p.alt - plane.ceiling) / SINK_TAU)
@@ -430,8 +475,11 @@ local function start(handling, at, old)
         M.switch(old, handling)
         return old
     end
-    local p = M.new(handling, at.lon, at.lat, at.alt or at.ground + (handling.start_agl or START_AGL), at.heading, at.speed)
-    if at.pitch then p.pitch, p.pitch_in = at.pitch, at.pitch end
+    local p =
+        M.new(handling, at.lon, at.lat, at.alt or at.ground + (handling.start_agl or START_AGL), at.heading, at.speed)
+    if at.pitch then
+        p.pitch, p.pitch_in = at.pitch, at.pitch
+    end
     p.orbiting = at.orbit or nil
     p.ground, p.settle = at.ground, at.alt and 0 or SETTLE
     p.ground_lon, p.ground_lat = at.lon, at.lat
@@ -556,8 +604,13 @@ local function space_line(p)
 end
 
 local function hud(p)
-    local line = string.format("%3.0f km/h  alt %4.0f m (%4.0f over ground)  hdg %03.0f",
-        p.speed * 3.6, p.alt, p.alt - p.ground, p.heading)
+    local line = string.format(
+        "%3.0f km/h  alt %4.0f m (%4.0f over ground)  hdg %03.0f",
+        p.speed * 3.6,
+        p.alt,
+        p.alt - p.ground,
+        p.heading
+    )
     local space = space_line(p)
     return space and line .. "  " .. space or line
 end
@@ -578,14 +631,34 @@ end
 
 -- The map's pan keys turn and set the speed; K and J pitch the nose.
 M.KEYS = {
-    { id = "tps_left", label = "Flight: turn left", map = { "pan_left" },
-      press = steer("turn", -1), release = let_go("turn", -1) },
-    { id = "tps_right", label = "Flight: turn right", map = { "pan_right" },
-      press = steer("turn", 1), release = let_go("turn", 1) },
-    { id = "tps_climb", label = "Flight: nose up", key = { "K" },
-      press = steer("climb", 1), release = let_go("climb", 1) },
-    { id = "tps_descend", label = "Flight: nose down", key = { "J" },
-      press = steer("climb", -1), release = let_go("climb", -1) },
+    {
+        id = "tps_left",
+        label = "Flight: turn left",
+        map = { "pan_left" },
+        press = steer("turn", -1),
+        release = let_go("turn", -1),
+    },
+    {
+        id = "tps_right",
+        label = "Flight: turn right",
+        map = { "pan_right" },
+        press = steer("turn", 1),
+        release = let_go("turn", 1),
+    },
+    {
+        id = "tps_climb",
+        label = "Flight: nose up",
+        key = { "K" },
+        press = steer("climb", 1),
+        release = let_go("climb", 1),
+    },
+    {
+        id = "tps_descend",
+        label = "Flight: nose down",
+        key = { "J" },
+        press = steer("climb", -1),
+        release = let_go("climb", -1),
+    },
     { id = "tps_faster", label = "Flight: speed up", map = { "pan_up" }, press = steer("throttle", 1) },
     { id = "tps_slower", label = "Flight: slow down", map = { "pan_down" }, press = steer("throttle", -1) },
 }
@@ -596,12 +669,16 @@ M.ORBIT_KEYS = {}
 local PUSH = { tps_left = true, tps_right = true, tps_climb = true, tps_descend = true }
 for i, k in ipairs(M.KEYS) do
     local copy = {}
-    for name, v in pairs(k) do copy[name] = v end
+    for name, v in pairs(k) do
+        copy[name] = v
+    end
     if PUSH[k.id] then copy.label = k.label .. " / push in orbit" end
     M.ORBIT_KEYS[i] = copy
 end
 M.ORBIT_KEYS[#M.ORBIT_KEYS + 1] = {
-    id = "tps_orbit", label = "Flight: orbit on / off, over 100 km", key = { "o" },
+    id = "tps_orbit",
+    label = "Flight: orbit on / off, over 100 km",
+    key = { "o" },
     press = function(p)
         local why = M.toggle(p)
         if why then ttymap.notify("Flight: " .. why) end
@@ -618,7 +695,9 @@ function M.aircraft(spec)
     spec.step = spec.step or function(p, dt, ground_at, frame) return step(p, dt, ground_at, frame, body) end
     spec.pose = spec.pose or pose
     -- The dials show all its line says.
-    if not spec.hud then spec.hud, spec.note = hud, spec.note or note end
+    if not spec.hud then
+        spec.hud, spec.note = hud, spec.note or note
+    end
     spec.hint = spec.hint or "the map's keys fly and look around, K J nose (? lists them), f stop"
     return spec
 end

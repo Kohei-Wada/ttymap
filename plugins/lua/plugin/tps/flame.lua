@@ -80,7 +80,9 @@ function M.step(fl, exhaust, p, speed, dt)
     pose.segments, pose.faces, pose.face_colors = draw(exhaust.nozzles, len, frame, count, 0.35 + 0.35 * power)
     pose.color, pose.sea = AXIS, true
     local ok, model = pcall(ttymap.map.add_model, pose)
-    if ok then fl.model, fl.key = model, key end
+    if ok then
+        fl.model, fl.key = model, key
+    end
 end
 
 return M

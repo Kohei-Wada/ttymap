@@ -26,7 +26,9 @@ local function camera_params(extra)
         duration = "number?",
         wait = "boolean?",
     }
-    for k, v in pairs(extra or {}) do params[k] = v end
+    for k, v in pairs(extra or {}) do
+        params[k] = v
+    end
     return params
 end
 
@@ -56,9 +58,7 @@ function M.setup()
             .. "from the current heading, any amount (360 is a full turn). With wait, "
             .. "answer once the view has settled.",
         params = camera_params(),
-    }, function(params, reply)
-        fly(params, CAMERA_DURATION, reply)
-    end)
+    }, function(params, reply) fly(params, CAMERA_DURATION, reply) end)
 
     ttymap.ctl.handle("goto", {
         doc = "Fly to lon and lat, or to a place name (query) looked up with Nominatim "

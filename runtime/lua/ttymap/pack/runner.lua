@@ -47,10 +47,10 @@ end
 -- follow a repository inherited from, say, a git hook.
 local function git_env()
     local env = { GIT_TERMINAL_PROMPT = "0" }
-    for _, name in ipairs(REPOSITORY_VARS) do env[name] = false end
-    if not os.getenv("GIT_SSH_COMMAND") then
-        env.GIT_SSH_COMMAND = "ssh -oBatchMode=yes"
+    for _, name in ipairs(REPOSITORY_VARS) do
+        env[name] = false
     end
+    if not os.getenv("GIT_SSH_COMMAND") then env.GIT_SSH_COMMAND = "ssh -oBatchMode=yes" end
     return env
 end
 
@@ -85,8 +85,16 @@ local function fetch(p, target)
     if not out then return nil, "init", detail, no_git end
 
     out, detail, no_git = git({
-        "-C", p.dir, "-c", "core.autocrlf=false",
-        "fetch", "-q", "--depth", "1", p.url, target,
+        "-C",
+        p.dir,
+        "-c",
+        "core.autocrlf=false",
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        p.url,
+        target,
     })
     if not out then return nil, "fetch", detail, no_git end
 
@@ -154,9 +162,7 @@ local function operate(kind, packages, hooks, locked)
 
         p.state = "working"
         local target = p.version or "HEAD"
-        if kind ~= "update" and lock.declares(entry, p) then
-            target = entry.commit
-        end
+        if kind ~= "update" and lock.declares(entry, p) then target = entry.commit end
         local commit, step, detail, no_git = fetch(p, target)
         if not commit then
             git_missing = no_git
@@ -238,7 +244,9 @@ function M.start(kind, packages, hooks, locked)
     if #usable == 0 then return end
 
     running = true
-    for _, p in ipairs(usable) do p.state, p.message = "waiting", nil end
+    for _, p in ipairs(usable) do
+        p.state, p.message = "waiting", nil
+    end
     local co = coroutine.create(operate)
     local subscription
     subscription = ttymap.on_tick(function()
@@ -247,9 +255,7 @@ function M.start(kind, packages, hooks, locked)
             ttymap.log.error("pack: " .. tostring(err))
             hooks.notify("pack: internal error", "error")
             for _, p in ipairs(usable) do
-                if p.state == "waiting" or p.state == "working" then
-                    set_failed(p, "internal error")
-                end
+                if p.state == "waiting" or p.state == "working" then set_failed(p, "internal error") end
                 hooks.failed(p)
             end
         end

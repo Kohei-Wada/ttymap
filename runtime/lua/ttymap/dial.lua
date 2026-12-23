@@ -24,8 +24,13 @@ function M.new()
     -- A braille dot is about as wide as it is tall, so a circle in dots
     -- looks round on screen.
     return setmetatable({
-        layers = {}, by_color = {}, letters = {},
-        ox = W - 0.5, oy = H * 2 - 0.5, rx = W - 1.5, ry = H * 2 - 1.5,
+        layers = {},
+        by_color = {},
+        letters = {},
+        ox = W - 0.5,
+        oy = H * 2 - 0.5,
+        rx = W - 1.5,
+        ry = H * 2 - 1.5,
     }, Dial)
 end
 
@@ -38,7 +43,9 @@ local function layer(d, color, solo)
         l = { color = color, solo = solo, g = {} }
         for r = 1, H do
             l.g[r] = {}
-            for c = 1, W do l.g[r][c] = 0 end
+            for c = 1, W do
+                l.g[r][c] = 0
+            end
         end
         d.by_color[color] = l
         d.layers[#d.layers + 1] = l
@@ -153,7 +160,9 @@ function Dial:cells()
                         bits = bits | b
                     end
                 end
-                if solo then bits, color = solo.g[r][c], solo.color end
+                if solo then
+                    bits, color = solo.g[r][c], solo.color
+                end
                 row[c] = { bits == 0 and " " or utf8.char(0x2800 + bits), color }
             end
         end
@@ -164,7 +173,9 @@ end
 
 local function text(row, from, to)
     local t = {}
-    for c = from, to or #row do t[#t + 1] = row[c][1] end
+    for c = from, to or #row do
+        t[#t + 1] = row[c][1]
+    end
     return table.concat(t)
 end
 
@@ -179,7 +190,9 @@ function M.draw_anchored(frame, anchor, rows_in, row, base)
         local color = row[c][2]
         if color ~= "body" then
             local e = c
-            while e < #row and row[e + 1][2] == color do e = e + 1 end
+            while e < #row and row[e + 1][2] == color do
+                e = e + 1
+            end
             frame:text_anchored(anchor, rows_in, text(row, c), color)
             if e < #row then frame:text_anchored(anchor, rows_in, text(row, e + 1), base) end
             c = e + 1
@@ -198,7 +211,9 @@ function M.draw_at(frame, col, row, cells)
         while c <= #cs do
             local color = cs[c][2]
             local e = c
-            while e < #cs and cs[e + 1][2] == color do e = e + 1 end
+            while e < #cs and cs[e + 1][2] == color do
+                e = e + 1
+            end
             if color ~= "body" then frame:text_at(col + c - 1, row + r - 1, text(cs, c, e), color) end
             c = e + 1
         end
@@ -210,7 +225,9 @@ end
 function M.compass(heading, needle)
     local d = M.new()
     d:ring()
-    for t = 0, 1 do d:dot(d.ox, d.oy - d.ry + 2 + t) end
+    for t = 0, 1 do
+        d:dot(d.ox, d.oy - d.ry + 2 + t)
+    end
     d:needle(-heading, needle, { tail = "body" })
     d:letter(-heading, "N", needle)
     return d

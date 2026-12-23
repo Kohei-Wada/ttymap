@@ -8,12 +8,12 @@
 
 local M = {}
 
-function M.seg(out, a, b)
-    out[#out + 1] = { a[1], a[2], a[3], b[1], b[2], b[3] }
-end
+function M.seg(out, a, b) out[#out + 1] = { a[1], a[2], a[3], b[1], b[2], b[3] } end
 
 function M.ring(out, pts)
-    for i = 1, #pts do M.seg(out, pts[i], pts[i % #pts + 1]) end
+    for i = 1, #pts do
+        M.seg(out, pts[i], pts[i % #pts + 1])
+    end
 end
 
 function M.box(out, x0, y0, z0, x1, y1, z1)
@@ -21,14 +21,20 @@ function M.box(out, x0, y0, z0, x1, y1, z1)
     local t = { { x0, y0, z1 }, { x1, y0, z1 }, { x1, y1, z1 }, { x0, y1, z1 } }
     M.ring(out, b)
     M.ring(out, t)
-    for i = 1, 4 do M.seg(out, b[i], t[i]) end
+    for i = 1, 4 do
+        M.seg(out, b[i], t[i])
+    end
 end
 
 -- A face for `add_model`'s `faces`: corners in order, filled as
 -- triangles from the first, so a corner that dents in goes first.
 function M.face(out, pts)
     local f = {}
-    for _, p in ipairs(pts) do f[#f + 1] = p[1]; f[#f + 1] = p[2]; f[#f + 1] = p[3] end
+    for _, p in ipairs(pts) do
+        f[#f + 1] = p[1]
+        f[#f + 1] = p[2]
+        f[#f + 1] = p[3]
+    end
     out[#out + 1] = f
 end
 
@@ -41,14 +47,18 @@ function M.band(out, a, b)
 end
 
 function M.cone(out, ring, tip)
-    for i = 1, #ring do M.face(out, { ring[i], ring[i % #ring + 1], tip }) end
+    for i = 1, #ring do
+        M.face(out, { ring[i], ring[i % #ring + 1], tip })
+    end
 end
 
 -- Colors for `add_model`'s `face_colors`: the faces of `faces` that
 -- `colors` has none for yet take the colors given, in turn and over again.
 function M.paint(colors, faces, ...)
     local turn, from = { ... }, #colors
-    for i = from + 1, #faces do colors[i] = turn[(i - from - 1) % #turn + 1] end
+    for i = from + 1, #faces do
+        colors[i] = turn[(i - from - 1) % #turn + 1]
+    end
 end
 
 return M

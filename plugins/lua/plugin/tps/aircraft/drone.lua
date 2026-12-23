@@ -18,8 +18,10 @@ local function shape()
         local r = 0.22
         for i = 0, 5 do
             local t0, t1 = i * math.pi / 3, (i + 1) * math.pi / 3
-            line({ c[1] + r * math.cos(t0), c[2] + r * math.sin(t0), 0.05 },
-                 { c[1] + r * math.cos(t1), c[2] + r * math.sin(t1), 0.05 })
+            line(
+                { c[1] + r * math.cos(t0), c[2] + r * math.sin(t0), 0.05 },
+                { c[1] + r * math.cos(t1), c[2] + r * math.sin(t1), 0.05 }
+            )
         end
     end
     line({ 0, 0, 0 }, { 0, 0.35, -0.1 })
@@ -53,9 +55,13 @@ local skin, paint = faces()
 return hover.aircraft({
     name = "Drone",
     color = "accent_alt",
-    shape = shape(), faces = skin, face_colors = paint,
-    chase = { 12, 30, 60, 120 }, chase_start = 1,
-    eye = { 0, 0 }, eye_name = "own camera",
+    shape = shape(),
+    faces = skin,
+    face_colors = paint,
+    chase = { 12, 30, 60, 120 },
+    chase_start = 1,
+    eye = { 0, 0 },
+    eye_name = "own camera",
     speeds = {
         { name = "walk", h = 1.5, v = 1.5, turn = 50 },
         { name = "town", h = 8, v = 4, turn = 70 },

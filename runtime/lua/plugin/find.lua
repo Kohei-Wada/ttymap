@@ -11,10 +11,10 @@ local geo = require("ttymap.geo")
 local WORLD_ID = "search"
 
 local state = {
-    labels = {},     -- the frame's names: { text, lon, lat, col, row, kind, color, street }
-    center = nil,    -- the frame's camera, for the hints
+    labels = {}, -- the frame's names: { text, lon, lat, col, row, kind, color, street }
+    center = nil, -- the frame's camera, for the hints
     query = "",
-    found = {},      -- the names that match, best first
+    found = {}, -- the names that match, best first
     selected = nil,
 }
 local tick = nil
@@ -52,8 +52,7 @@ local function match()
     local found, within = {}, {}
     for _, l in ipairs(state.labels) do
         local name = fold(l.text)
-        local at = name:find(q, 1, true)
-            or l.street and fold(l.text .. " " .. l.street):find(q, 1, true)
+        local at = name:find(q, 1, true) or l.street and fold(l.text .. " " .. l.street):find(q, 1, true)
         local dx, dy = l.lon - state.center.lon, l.lat - state.center.lat
         if at then
             table.insert(found, { l = l, first = at == 1, d = dx * dx + dy * dy })
@@ -68,7 +67,9 @@ local function match()
         return a.d < b.d
     end)
     state.found = {}
-    for i, f in ipairs(found) do state.found[i] = f.l end
+    for i, f in ipairs(found) do
+        state.found[i] = f.l
+    end
 end
 
 local function close()
@@ -121,7 +122,7 @@ local function open()
         execute = function(idx)
             local l = state.found[idx]
             close()
-            if l then ttymap.map.fly{ lon = l.lon, lat = l.lat } end
+            if l then ttymap.map.fly { lon = l.lon, lat = l.lat } end
         end,
 
         cancel = close,

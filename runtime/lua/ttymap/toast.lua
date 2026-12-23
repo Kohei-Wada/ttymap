@@ -27,9 +27,7 @@ local M = {}
 
 -- Whole seconds of the core clock, which runs while the user does
 -- nothing.
-local function now_s()
-    return math.floor(ttymap.now())
-end
+local function now_s() return math.floor(ttymap.now()) end
 
 local dwidth = require("ttymap.fmt").width
 
@@ -80,9 +78,7 @@ function M.setup(opts)
             level = e.level,
             posted_at = now_s(),
         })
-        if #entries > ring_cap then
-            table.remove(entries, 1)
-        end
+        if #entries > ring_cap then table.remove(entries, 1) end
     end)
 
     ttymap.on_tick(function(frame)
@@ -108,8 +104,8 @@ function M.setup(opts)
             local inner = " " .. entries[i].message .. " "
             local border = string.rep("─", (dwidth(inner)))
             frame:text_anchored("bottom-right", row + 2, "╭" .. border .. "╮", "body", front)
-            frame:text_anchored("bottom-right", row + 1, "│" .. inner .. "│",  "body", front)
-            frame:text_anchored("bottom-right", row,     "╰" .. border .. "╯", "body", front)
+            frame:text_anchored("bottom-right", row + 1, "│" .. inner .. "│", "body", front)
+            frame:text_anchored("bottom-right", row, "╰" .. border .. "╯", "body", front)
             row = row + 4
         end
     end, { before_map = true })

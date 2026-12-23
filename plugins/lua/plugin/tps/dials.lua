@@ -32,7 +32,9 @@ end
 local function sweep(frac, ticks)
     local d = dial.new()
     d:ring(SWEEP0, SWEEP0 + SWEEP)
-    for _, t in ipairs(ticks) do d:tick(SWEEP0 + SWEEP * t[1], t[2]) end
+    for _, t in ipairs(ticks) do
+        d:tick(SWEEP0 + SWEEP * t[1], t[2])
+    end
     d:needle(SWEEP0 + SWEEP * frac, NEEDLE, { solo = true })
     return d
 end
@@ -69,9 +71,7 @@ end
 
 --- Where `kmh` sits on the speed dial ending at `top`, 0 to 1: still at
 --- the start, the top speed and over at the end.
-function M.speed_frac(kmh, top)
-    return math.max(0, math.min(1, kmh / top))
-end
+function M.speed_frac(kmh, top) return math.max(0, math.min(1, kmh / top)) end
 
 -- A tick at each quarter of the top speed, long at still, half and top.
 local SPEED_TICKS = { { 0, 3 }, { 0.25, 1 }, { 0.5, 3 }, { 0.75, 1 }, { 1, 3 } }
@@ -81,17 +81,19 @@ local function attitude(roll, pitch)
     d:ring()
     d:horizon(roll, pitch, "body", SKY)
     -- The aircraft: two short wings and a dot, alone in their cells.
-    for _, x in ipairs({ -6, -5, -4, 4, 5, 6 }) do d:dot(d.ox + x, d.oy, SIGN, true) end
+    for _, x in ipairs({ -6, -5, -4, 4, 5, 6 }) do
+        d:dot(d.ox + x, d.oy, SIGN, true)
+    end
     d:dot(d.ox, d.oy, SIGN, true)
     return d
 end
 
-function M.new()
-    return { shown_at = -math.huge, note_at = -math.huge }
-end
+function M.new() return { shown_at = -math.huge, note_at = -math.huge } end
 
 local function ease(st, key, v, dt)
-    if st[key] == nil or dt <= 0 then st[key] = st[key] or v else
+    if st[key] == nil or dt <= 0 then
+        st[key] = st[key] or v
+    else
         st[key] = st[key] + (v - st[key]) * (1 - math.exp(-math.min(dt, 0.2) / SETTLE))
     end
     return st[key]
@@ -109,10 +111,18 @@ end
 -- the note. The kept line changes as often as the numbers.
 local function line(st, a, craft, view, now)
     local said, kept
-    if a.note then said, kept = a.note(craft) else kept = a.hud(craft) end
+    if a.note then
+        said, kept = a.note(craft)
+    else
+        kept = a.hud(craft)
+    end
     local note = join(said, view)
-    if note ~= st.note then st.note, st.note_at = note, now end
-    if now - (st.kept_at or -math.huge) >= EVERY then st.kept, st.kept_at = kept or "", now end
+    if note ~= st.note then
+        st.note, st.note_at = note, now
+    end
+    if now - (st.kept_at or -math.huge) >= EVERY then
+        st.kept, st.kept_at = kept or "", now
+    end
     return st.kept, now - st.note_at < NOTE_FOR and note or ""
 end
 
@@ -141,8 +151,12 @@ function M.draw(st, frame, a, craft, flight, view, dt)
             height = high >= 100000000 and string.format("%d km", math.floor(high / 1000 + 0.5))
                 or high >= 100000 and string.format("%5d km high", math.floor(high / 1000 + 0.5))
                 or string.format("%5d m high", math.floor(high + 0.5)),
-            attitude = string.format("%s%2d° %+3d°", flight.roll > 0.5 and "R" or flight.roll < -0.5 and "L" or " ",
-                math.floor(math.abs(flight.roll) + 0.5), math.floor(flight.pitch + 0.5)),
+            attitude = string.format(
+                "%s%2d° %+3d°",
+                flight.roll > 0.5 and "R" or flight.roll < -0.5 and "L" or " ",
+                math.floor(math.abs(flight.roll) + 0.5),
+                math.floor(flight.pitch + 0.5)
+            ),
             compass = dial.compass_label(flight.heading),
         }
     end

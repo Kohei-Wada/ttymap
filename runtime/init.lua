@@ -23,23 +23,23 @@
 ------------------------------------------------------------
 -- 1. ttymap.opt.map — initial viewport + zoom envelope.
 ------------------------------------------------------------
-ttymap.opt.map.lat       = 52.51298   -- Berlin
-ttymap.opt.map.lon       = 13.42012
-ttymap.opt.map.zoom      = nil        -- nil → auto-zoom on startup. Set 0..max_zoom to pin.
-ttymap.opt.map.max_zoom  = 18.0       -- Upper bound on user zoom.
-ttymap.opt.map.zoom_step = 0.2        -- Per-keypress zoom delta (`+` / `-`).
+ttymap.opt.map.lat = 52.51298 -- Berlin
+ttymap.opt.map.lon = 13.42012
+ttymap.opt.map.zoom = nil -- nil → auto-zoom on startup. Set 0..max_zoom to pin.
+ttymap.opt.map.max_zoom = 18.0 -- Upper bound on user zoom.
+ttymap.opt.map.zoom_step = 0.2 -- Per-keypress zoom delta (`+` / `-`).
 
 ------------------------------------------------------------
 -- ttymap.opt.render — visual theme, label language, 3D terrain, sky, 24-bit colors.
 ------------------------------------------------------------
-ttymap.opt.render.style     = "dark"  -- "dark" | "bright"
-ttymap.opt.render.language  = "en"    -- MVT label tag suffix, e.g. "en", "ja", "de"
-ttymap.opt.render.terrain   = true    -- Mountains and valleys in the 3D view (AWS Terrain Tiles); false = flat ground
-ttymap.opt.render.sky       = true    -- The 3D view's sky: true = by the clock, "morning" / "noon" / "evening" / "night" = that look, "18:30" = that solar time at the map's center, false = none
-ttymap.opt.render.stars     = true    -- Stars in the 3D view's night sky and in space
-ttymap.opt.render.blocks    = true    -- Draw the 3D view's skyline in block elements; false if your terminal shows gaps between them
-ttymap.opt.render.truecolor = nil     -- Draw "#rrggbb" colors in 24 bits; nil → when $COLORTERM is truecolor or 24bit, or $WT_SESSION is set
-ttymap.opt.render.cell_aspect = nil   -- A cell's height over its width in pixels, e.g. 2.25 for 8x18; nil → ask the terminal
+ttymap.opt.render.style = "dark" -- "dark" | "bright"
+ttymap.opt.render.language = "en" -- MVT label tag suffix, e.g. "en", "ja", "de"
+ttymap.opt.render.terrain = true -- Mountains and valleys in the 3D view (AWS Terrain Tiles); false = flat ground
+ttymap.opt.render.sky = true -- The 3D view's sky: true = by the clock, "morning" / "noon" / "evening" / "night" = that look, "18:30" = that solar time at the map's center, false = none
+ttymap.opt.render.stars = true -- Stars in the 3D view's night sky and in space
+ttymap.opt.render.blocks = true -- Draw the 3D view's skyline in block elements; false if your terminal shows gaps between them
+ttymap.opt.render.truecolor = nil -- Draw "#rrggbb" colors in 24 bits; nil → when $COLORTERM is truecolor or 24bit, or $WT_SESSION is set
+ttymap.opt.render.cell_aspect = nil -- A cell's height over its width in pixels, e.g. 2.25 for 8x18; nil → ask the terminal
 
 ------------------------------------------------------------
 -- ttymap.opt.colors — colors over those of the style, by name. None
@@ -51,10 +51,10 @@ ttymap.opt.render.cell_aspect = nil   -- A cell's height over its width in pixel
 ------------------------------------------------------------
 -- ttymap.opt.cache — tile cache knobs.
 ------------------------------------------------------------
-ttymap.opt.cache.tiles        = true  -- Persist decoded tiles under ~/.cache/ttymap/
-ttymap.opt.cache.memory_tiles = 512   -- Decoded-tile LRU capacity. ~22 tiles per view.
-ttymap.opt.cache.memory_mb    = 256   -- ...and its size cap in MiB; a dense OpenFreeMap tile decodes to 3-6 MiB.
-ttymap.opt.cache.disk_mb      = 512   -- Size cap of ~/.cache/ttymap/ tiles in MiB; least-recently-used go first.
+ttymap.opt.cache.tiles = true -- Persist decoded tiles under ~/.cache/ttymap/
+ttymap.opt.cache.memory_tiles = 512 -- Decoded-tile LRU capacity. ~22 tiles per view.
+ttymap.opt.cache.memory_mb = 256 -- ...and its size cap in MiB; a dense OpenFreeMap tile decodes to 3-6 MiB.
+ttymap.opt.cache.disk_mb = 512 -- Size cap of ~/.cache/ttymap/ tiles in MiB; least-recently-used go first.
 
 ------------------------------------------------------------
 -- ttymap.opt.tile — where map tiles come from.
@@ -64,10 +64,10 @@ ttymap.opt.tile.source = "openfreemap" -- OpenFreeMap (weekly OSM builds), the o
 ------------------------------------------------------------
 -- ttymap.opt.runtime — event-loop / overlay redraw rates.
 ------------------------------------------------------------
-ttymap.opt.runtime.poll_timeout_ms   = 50   -- Main loop wake interval (20 Hz).
-ttymap.opt.runtime.overlay_redraw_ms = 100  -- Min interval between overlay-driven redraws (10 Hz).
-ttymap.opt.runtime.show_ui           = true -- Show border + bundled info/scale/compass/minimap/attribution chrome.
-ttymap.opt.runtime.window_width      = 40   -- Width of a left or right window, in columns.
+ttymap.opt.runtime.poll_timeout_ms = 50 -- Main loop wake interval (20 Hz).
+ttymap.opt.runtime.overlay_redraw_ms = 100 -- Min interval between overlay-driven redraws (10 Hz).
+ttymap.opt.runtime.show_ui = true -- Show border + bundled info/scale/compass/minimap/attribution chrome.
+ttymap.opt.runtime.window_width = 40 -- Width of a left or right window, in columns.
 
 ------------------------------------------------------------
 -- 2. Default keybindings. nvim-style: the defaults are ordinary

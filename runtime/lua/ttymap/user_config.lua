@@ -23,13 +23,9 @@ local M = {}
 -- The directory `load()` reads `init.lua` from, or nil.
 function M.config_dir()
     local xdg = os.getenv("XDG_CONFIG_HOME")
-    if xdg and xdg ~= "" then
-        return xdg .. "/ttymap"
-    end
+    if xdg and xdg ~= "" then return xdg .. "/ttymap" end
     local home = os.getenv("HOME")
-    if home and home ~= "" then
-        return home .. "/.config/ttymap"
-    end
+    if home and home ~= "" then return home .. "/.config/ttymap" end
     return nil
 end
 
@@ -40,9 +36,7 @@ local function require_here(name)
     local result = table.pack(pcall(plain_require, name))
     if result[1] then return table.unpack(result, 2, result.n) end
     local err = result[2]
-    if type(err) == "string" and not err:match("^[^\n]-:%d+:") then
-        error(err, 2)
-    end
+    if type(err) == "string" and not err:match("^[^\n]-:%d+:") then error(err, 2) end
     error(err, 0)
 end
 
@@ -51,8 +45,7 @@ end
 -- and line.
 local function brief(err)
     local text = tostring(err)
-    local line = text:match("^[^\n]*error loading module [^\n]*\n%s*([^\n]+)")
-        or text:match("^[^\n]*")
+    local line = text:match("^[^\n]*error loading module [^\n]*\n%s*([^\n]+)") or text:match("^[^\n]*")
     local dir = M.config_dir()
     if dir then line = line:gsub((dir .. "/"):gsub("%p", "%%%0"), "") end
     return (line:gsub(":$", ""))
@@ -81,7 +74,7 @@ function M.load()
     local path = dir .. "/init.lua"
     local f = io.open(path, "r")
     if not f then
-        return  -- no user config, that's fine
+        return -- no user config, that's fine
     end
     local text, err = f:read("a")
     f:close()

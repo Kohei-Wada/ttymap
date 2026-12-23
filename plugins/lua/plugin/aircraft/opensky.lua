@@ -14,35 +14,34 @@
 local cfg = {}
 
 local M = {
-    ICAO      = 1,   -- icao24 hex id (stable key)
-    CALLSIGN  = 2,   -- space-padded
-    TIME_POS  = 4,   -- unix time of the position
-    LON       = 6,
-    LAT       = 7,
-    ALT       = 8,   -- baro_altitude (m)
+    ICAO = 1, -- icao24 hex id (stable key)
+    CALLSIGN = 2, -- space-padded
+    TIME_POS = 4, -- unix time of the position
+    LON = 6,
+    LAT = 7,
+    ALT = 8, -- baro_altitude (m)
     ON_GROUND = 9,
-    VELOCITY  = 10,  -- ground speed (m/s)
-    HEADING   = 11,  -- true_track (deg)
-    VRATE     = 12,  -- vertical_rate (m/s, +up)
-    GEO_ALT   = 14,  -- geo_altitude (m)
+    VELOCITY = 10, -- ground speed (m/s)
+    HEADING = 11, -- true_track (deg)
+    VRATE = 12, -- vertical_rate (m/s, +up)
+    GEO_ALT = 14, -- geo_altitude (m)
 }
 local ICAO, LON, LAT = M.ICAO, M.LON, M.LAT
 
 function M.configure(options) cfg = options end
 
-local BASE_URL       = "https://opensky-network.org/api/states/all"
-local TOKEN_URL      =
-    "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token"
-local BBOX_HALF_DEG  = 5.0   -- half-side of the bbox sent per fetch
+local BASE_URL = "https://opensky-network.org/api/states/all"
+local TOKEN_URL = "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token"
+local BBOX_HALF_DEG = 5.0 -- half-side of the bbox sent per fetch
 
 -- OAuth2 client-credentials state. Anonymous
 -- when credentials are unset; otherwise we hold a Bearer token and
 -- refresh it ~1 min before its `expires_in` (≈30 min) lapses.
 local auth = {
-    token      = nil,
-    expires_at = 0,    -- os.time() past which `token` is treated as stale
-    job        = nil,  -- in-flight token POST
-    notified   = false,-- one-shot "authenticated" toast (per program run)
+    token = nil,
+    expires_at = 0, -- os.time() past which `token` is treated as stale
+    job = nil, -- in-flight token POST
+    notified = false, -- one-shot "authenticated" toast (per program run)
 }
 
 -- Refresh cadence. OpenSky's state resolution is 5 s authenticated /
@@ -71,16 +70,11 @@ function M.url(lon, lat)
     local lamax = clamp(lat + half, -90.0, 90.0)
     local lomin = clamp(lon - half, -180.0, 180.0)
     local lomax = clamp(lon + half, -180.0, 180.0)
-    return string.format(
-        "%s?lamin=%f&lomin=%f&lamax=%f&lomax=%f",
-        BASE_URL, lamin, lomin, lamax, lomax
-    )
+    return string.format("%s?lamin=%f&lomin=%f&lamax=%f&lomax=%f", BASE_URL, lamin, lomin, lamax, lomax)
 end
 
 -- True when OAuth2 credentials are configured.
-local function configured()
-    return cfg.client_id and cfg.client_secret and true or false
-end
+local function configured() return cfg.client_id and cfg.client_secret and true or false end
 
 -- Advance the token state machine. Call once per tick. No-op when
 -- unconfigured (anonymous). Drains an in-flight token POST, then kicks
@@ -108,8 +102,7 @@ function M.poll_auth()
                 auth.token = nil
                 auth.expires_at = os.time() + 60
                 ttymap.notify(
-                    "aircraft: OpenSky token fetch failed ("
-                        .. (err or "check credentials") .. ")",
+                    "aircraft: OpenSky token fetch failed (" .. (err or "check credentials") .. ")",
                     { level = "warn" }
                 )
             end
@@ -119,9 +112,9 @@ function M.poll_auth()
     if not auth.job and os.time() >= auth.expires_at then
         auth.job = ttymap.http.fetch(TOKEN_URL, {
             method = "POST",
-            form   = {
-                grant_type    = "client_credentials",
-                client_id     = cfg.client_id,
+            form = {
+                grant_type = "client_credentials",
+                client_id = cfg.client_id,
                 client_secret = cfg.client_secret,
             },
         })
@@ -133,9 +126,7 @@ end
 -- anonymous GET while unconfigured or before the first token lands.
 function M.fetch_states(lon, lat)
     local opts = { json = true }
-    if configured() and auth.token then
-        opts.headers = { Authorization = "Bearer " .. auth.token }
-    end
+    if configured() and auth.token then opts.headers = { Authorization = "Bearer " .. auth.token } end
     return ttymap.http.fetch(M.url(lon, lat), opts)
 end
 
@@ -150,14 +141,20 @@ function M.limit_to_center(list, lon, lat)
         local cos_lat = math.cos(math.rad(lat))
         local function d2(a)
             local dlon = a[LON] - lon
-            if dlon > 180 then dlon = dlon - 360 elseif dlon < -180 then dlon = dlon + 360 end
+            if dlon > 180 then
+                dlon = dlon - 360
+            elseif dlon < -180 then
+                dlon = dlon + 360
+            end
             dlon = dlon * cos_lat
             local dlat = a[LAT] - lat
             return dlon * dlon + dlat * dlat
         end
         table.sort(list, function(a, b) return d2(a) < d2(b) end)
         local nearest = {}
-        for i = 1, max do nearest[i] = list[i] end
+        for i = 1, max do
+            nearest[i] = list[i]
+        end
         list = nearest
     end
     -- Sorting the ids with the built-in comparison and putting the rows
@@ -173,7 +170,9 @@ function M.limit_to_center(list, lon, lat)
         ids[i], by_id[id] = id, a
     end
     table.sort(ids)
-    for i = 1, #ids do list[i] = by_id[ids[i]] end
+    for i = 1, #ids do
+        list[i] = by_id[ids[i]]
+    end
     return list
 end
 
@@ -191,7 +190,9 @@ function M.parse(payload)
         end
         i = i + 1
     end
-    for k = n + 1, i - 1 do states[k] = nil end
+    for k = n + 1, i - 1 do
+        states[k] = nil
+    end
     return states
 end
 

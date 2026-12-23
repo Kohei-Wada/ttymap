@@ -66,15 +66,23 @@ function M.update(list, now, server)
         local alt = num(a[GEO_ALT]) or num(a[ALT]) or 0
         local age = (server and num(a[TIME_POS])) and (server - a[TIME_POS]) or 0
         local t = {
-            lon = a[LON], lat = a[LAT], alt = alt,
+            lon = a[LON],
+            lat = a[LAT],
+            alt = alt,
             speed = num(a[VELOCITY]) or 0,
             heading = num(a[HEADING]) or 0,
             vrate = a[ON_GROUND] == true and 0 or (num(a[VRATE]) or 0),
             fixed = now - math.max(0, age),
             turn = 0,
-            de = 0, dn = 0, dalt = 0, dhead = 0, since = now,
+            de = 0,
+            dn = 0,
+            dalt = 0,
+            dhead = 0,
+            since = now,
         }
-        if age > M.MAX_AHEAD then t.speed, t.vrate = 0, 0 end
+        if age > M.MAX_AHEAD then
+            t.speed, t.vrate = 0, 0
+        end
         local was = id and old[id]
         if was then
             local gap = t.fixed - was.fixed

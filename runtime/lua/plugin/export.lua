@@ -12,9 +12,7 @@
 -- under `$XDG_DATA_HOME` can override this plugin in their own
 -- runtime path (a same-named `plugin/export.lua` shadows this one).
 
-local function build_path()
-    return string.format("/tmp/ttymap-%s.ans", os.date("%Y%m%d-%H%M%S"))
-end
+local function build_path() return string.format("/tmp/ttymap-%s.ans", os.date("%Y%m%d-%H%M%S")) end
 
 ttymap.register_palette_command({
     label = "Export frame as ANSI",
