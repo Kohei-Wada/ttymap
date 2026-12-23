@@ -329,6 +329,17 @@ where
             },
         )?,
     )?;
+    // `map:street() -> name, number | nil` — the street at the frame's
+    // center and its house number.
+    table.set(
+        "street",
+        scope.create_function(|_, _self: mlua::Table| {
+            Ok(match cell.borrow().street() {
+                Some(s) => (Some(s.name.clone()), s.number.clone()),
+                None => (None, None),
+            })
+        })?,
+    )?;
     // `map:roof(lon, lat) -> metres | false | nil` — the roof of the
     // building the 3D frame drew over the point; false over open ground,
     // nil where it has no buildings.
@@ -764,6 +775,7 @@ mod tests {
     use ttymap_engine::map::View3d;
     use ttymap_engine::map::render::frame::MapFrame;
     use ttymap_engine::map::render::overlay::Overlays;
+    use ttymap_engine::map::render::street::Street;
     use ttymap_tui::theme::DARK;
 
     /// Run `f` with the global `map` drawing on `api`.
@@ -1192,6 +1204,29 @@ mod tests {
         let named: Vec<Option<String>> = run(&frame, &mut buf.grid, &mut sink);
         let shinjuku = Some("Nishi-Shinjuku, Shinjuku".to_string());
         assert_eq!(named, [shinjuku.clone(), shinjuku, None]);
+    }
+
+    #[test]
+    fn street_gives_the_frames_street_and_number() {
+        let (mut buf, area, mut frame, theme) = fixture(40, 10);
+        let mut sink = Overlays::default();
+        let run = |frame: &MapFrame, buf: &mut ttymap_tui::grid::Grid, sink: &mut Overlays| {
+            let mut api = MapApi::new(buf, area, frame, &theme, None, sink);
+            with_map(&mut api, |lua| {
+                lua.load("return map:street()")
+                    .eval::<(Option<String>, Option<String>)>()
+            })
+            .expect("scope")
+        };
+        assert_eq!(run(&frame, &mut buf.grid, &mut sink), (None, None));
+        frame.street = Some(Street {
+            name: "Unter den Linden".into(),
+            number: Some("77".into()),
+        });
+        assert_eq!(
+            run(&frame, &mut buf.grid, &mut sink),
+            (Some("Unter den Linden".into()), Some("77".into()))
+        );
     }
 
     #[test]

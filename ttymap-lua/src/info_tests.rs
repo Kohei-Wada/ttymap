@@ -1,5 +1,5 @@
 //! What the info plugin asks the geoip service, and when, and where its
-//! place line comes from.
+//! street and place lines come from.
 
 struct Info {
     lua: mlua::Lua,
@@ -40,7 +40,7 @@ impl Info {
                 map = { camera = function() return { driver = driver } end },
                 log = { warn = function() end },
             }
-            center = { 13.4, 52.5 }
+            center, number = { 13.4, 52.5 }, "77"
             map = {
                 show_ui = function() return true end,
                 camera = function()
@@ -52,6 +52,9 @@ impl Info {
                 meters_per_cell = function() return mpc end,
                 place = function(_, lon, lat)
                     if lon == 13.4 and lat == 52.5 then return "Mitte, Berlin" end
+                end,
+                street = function()
+                    if center[1] == 13.4 then return "Unter den Linden", number end
                 end,
                 text_anchored = function(_, _, row, text) rows[row] = text end,
             }
@@ -77,28 +80,44 @@ impl Info {
 fn a_fresh_start_asks_nothing_and_names_the_place_from_the_tiles() {
     let info = Info::with("");
     info.run("tick(map)");
-    let place: String = info.lua.load("return rows[7]").eval().unwrap();
+    let place: String = info.lua.load("return rows[8]").eval().unwrap();
     assert_eq!(place, " place: Mitte, Berlin ");
     info.run("for s = 100, 160 do now = s; center = { s / 100, 50 }; tick(map) end");
     assert_eq!(info.urls(), Vec::<String>::new());
 }
 
 #[test]
-fn no_name_draws_no_place_line_and_leaves_the_rows_below_in_place() {
+fn no_name_draws_no_street_or_place_line_and_leaves_the_rows_below_in_place() {
     let info = Info::with("");
     info.run("center = { 0, 0 }; rows = {}; tick(map)");
-    let place: Option<String> = info.lua.load("return rows[7]").eval().unwrap();
-    assert_eq!(place, None);
-    let here: String = info.lua.load("return rows[9]").eval().unwrap();
+    let lines: (Option<String>, Option<String>) =
+        info.lua.load("return rows[7], rows[8]").eval().unwrap();
+    assert_eq!(lines, (None, None));
+    let here: String = info.lua.load("return rows[10]").eval().unwrap();
     assert_eq!(here, " from here: unknown ");
 }
 
 #[test]
-fn place_false_drops_the_line() {
-    let info = Info::with(r#"require("plugin.info").setup({ place = false })"#);
+fn the_street_goes_above_the_place_with_its_number_if_it_has_one() {
+    let info = Info::with("");
+    let street = |code: &str| -> String {
+        info.run(code);
+        info.lua.load("return rows[7]").eval().unwrap()
+    };
+    assert_eq!(street("tick(map)"), " street: Unter den Linden 77 ");
+    assert_eq!(
+        street("number = nil; tick(map)"),
+        " street: Unter den Linden "
+    );
+}
+
+#[test]
+fn street_false_and_place_false_drop_their_lines() {
+    let info = Info::with(r#"require("plugin.info").setup({ street = false, place = false })"#);
     info.run("tick(map)");
-    let place: Option<String> = info.lua.load("return rows[7]").eval().unwrap();
-    assert_eq!(place, None);
+    let lines: (Option<String>, Option<String>) =
+        info.lua.load("return rows[7], rows[8]").eval().unwrap();
+    assert_eq!(lines, (None, None));
 }
 
 #[test]

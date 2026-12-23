@@ -1,7 +1,8 @@
 -- info (Lua port) — top-right always-on chrome showing centre /
 -- cursor / zoom / pan speed + bearing / solar time / distance from
--- the user's IP-located home / the name of the place at the centre,
--- from the map's own tiles (`setup{ place = false }` drops it).
+-- the user's IP-located home / the street and the name of the place at
+-- the centre, from the map's own tiles (`setup{ street = false }` and
+-- `setup{ place = false }` drop them).
 --
 -- The home is looked up only with `setup{ locate = true }`; otherwise the
 -- line shows one that `here` or another plugin already looked up.
@@ -23,7 +24,7 @@ local geo = require "ttymap.geo"
 local loc = require "ttymap.location"
 local options = require "ttymap.options"
 
-local DEFAULTS = { place = true, locate = false }
+local DEFAULTS = { street = true, place = true, locate = false }
 local opts = DEFAULTS
 
 local state = {
@@ -132,9 +133,11 @@ ttymap.on_tick(function(frame)
     -- Layout grouped by topic, blank rows left as visual separators:
     --   rows 0-2   position  (center / cursor / zoom)
     --   row  4     motion    (speed + bearing)
-    --   rows 6-7   environment (solar time / place name)
-    --   row  9     relation  (distance from user's home)
-    --   row  11    cost      (Lua tick time, slowest plugin when over budget)
+    --   rows 6-8   environment (solar time / street / place name); the
+    --              street's row stays when no street is near, so the rows
+    --              below hold still while panning
+    --   row  10    relation  (distance from user's home)
+    --   row  12    cost      (Lua tick time, slowest plugin when over budget)
     frame:text_anchored("top-right", 0,
         string.format(" center: %.3f, %.3f ", lat, lon), "body")
 
@@ -171,9 +174,15 @@ ttymap.on_tick(function(frame)
     frame:text_anchored("top-right", 6,
         string.format(" solar: %s ", solar_time(lon)), "body")
 
+    local street, number = frame:street()
+    if opts.street and street then
+        frame:text_anchored("top-right", 7,
+            " street: " .. street .. (number and " " .. number or "") .. " ", "body")
+    end
+
     local place = opts.place and frame:place(lon, lat)
     if place then
-        frame:text_anchored("top-right", 7, " place: " .. place .. " ", "body")
+        frame:text_anchored("top-right", 8, " place: " .. place .. " ", "body")
     end
 
     -- "from here" — distance from the user's IP-located home to the
@@ -186,9 +195,9 @@ ttymap.on_tick(function(frame)
     else
         from_here_line = " from here: unknown "
     end
-    frame:text_anchored("top-right", 9, from_here_line, "body")
+    frame:text_anchored("top-right", 10, from_here_line, "body")
 
-    frame:text_anchored("top-right", 11, tick_cost_line())
+    frame:text_anchored("top-right", 12, tick_cost_line())
 end)
 
 local M = {}

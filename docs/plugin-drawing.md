@@ -21,7 +21,7 @@ non-window plugins happens here.**
 | `labels` | [the names on the map](#names-on-the-map) |
 | `elevation`, `eye` | [the ground and the eye](#the-ground-and-the-eye) |
 | `roof`, `wall` | [buildings](#buildings) |
-| `place` | [the place's name](#the-places-name) |
+| `place`, `street` | [the place's name and the street](#the-places-name) |
 | `meters_per_cell` | the metres of ground one cell spans at the frame's center, nil where a camera put at its eye sees sky there |
 | `inset`, `draw_inset` | [a small flat map](#a-small-flat-map) |
 | `credits` | credit for data the frame draws besides the map tiles, today the 3D terrain's elevation, or nil; the bundled `attribution` plugin appends it |
@@ -272,6 +272,15 @@ is clearly nearer, and a new answer is given once it has held for
 0.6 s. Each line of code that calls `place` keeps this memory for each
 point it follows: a point within 2 km of the one it asked about last.
 A call costs about 10 to 60 µs.
+
+```lua
+local name, number = frame:street()  -- "Unter den Linden", "77"; nil, nil
+```
+
+The street at the frame's center, once it is drawn from z14 tiles: the
+nearest road within 1/32 of a tile, by name or `ref` (`"A 100"`). Paths
+count only as pedestrian streets; indoor ways not at all. `number` is
+the nearest house number whose own nearest street it is; none in Japan.
 
 ## A small flat map
 

@@ -117,7 +117,7 @@ pub enum EngineEvent {
     /// (about 300 KB in Shinjuku) the first time each is in one;
     /// any frame the names of a tile about its center the first time.
     /// With the id of the latest `Draw` the engine had drawn.
-    FrameReady(MapFrame, u64),
+    FrameReady(Box<MapFrame>, u64),
     /// Protocol or runtime error from the child. Best-effort; the
     /// child may exit immediately after emitting this.
     Error(String),
@@ -341,7 +341,10 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
         }
         sent_places.strip(&mut frame.places);
         frame_tx
-            .send(Outbound::from(EngineEvent::FrameReady(frame, draw)))
+            .send(Outbound::from(EngineEvent::FrameReady(
+                Box::new(frame),
+                draw,
+            )))
             .is_ok()
     };
     // A panicked render thread produces no more frames. Report it and
@@ -719,7 +722,7 @@ mod tests {
             1,
         );
         let mut buf = Vec::new();
-        write_message(&mut buf, &EngineEvent::FrameReady(frame, 4)).unwrap();
+        write_message(&mut buf, &EngineEvent::FrameReady(Box::new(frame), 4)).unwrap();
         let mut cursor = io::Cursor::new(buf);
         let decoded: EngineEvent = read_message(&mut cursor).unwrap();
         match decoded {

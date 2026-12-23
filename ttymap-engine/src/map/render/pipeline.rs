@@ -13,6 +13,7 @@ use super::frame::MapFrame;
 use super::objects::{ObjectOp, Objects};
 use super::places::{Places, SharedPlaces};
 use super::renderer::{LayerData, Renderer, TileData};
+use super::street::{self, Around, Street};
 use super::view::{VisibleTile, misses, visible_tiles};
 use super::view3d::View3dRenderer;
 use crate::geo::ScreenTurn;
@@ -56,6 +57,8 @@ pub struct RenderPipeline {
     /// The names of recent tiles, and the tile generation they are from.
     places: lru::LruCache<TileKey, Arc<Places>>,
     places_from: u64,
+    /// The street the last frame gave.
+    street: Option<String>,
     /// Parts of coarser tiles drawn in place of tiles not in yet, by
     /// the tile they stand in for and the tile they were cut from.
     stand_ins: lru::LruCache<TileKey, (TileKey, Arc<DecodedTile>)>,
@@ -135,6 +138,7 @@ impl RenderPipeline {
             gaps: Gaps::default(),
             places: lru::LruCache::new(std::num::NonZeroUsize::new(PLACES).expect("nonzero")),
             places_from: 0,
+            street: None,
             stand_ins: lru::LruCache::new(std::num::NonZeroUsize::new(STAND_INS).expect("nonzero")),
             stand_ins_from: 0,
             inset: None,
@@ -167,6 +171,7 @@ impl RenderPipeline {
         let mut frame = self.draw(vp, overlays, time)?;
         frame.aspect = vp.aspect;
         frame.places = self.places_around(vp);
+        frame.street = self.street_at(vp);
         frame.inset = overlays
             .inset
             .and_then(|inset| self.draw_inset(&inset, vp.aspect))
@@ -361,10 +366,7 @@ impl RenderPipeline {
             self.places.clear();
             self.places_from = generation;
         }
-        let top = match vp.view3d {
-            Some(_) => super::view3d::tile_zoom(vp.zoom, self.renderer.width()),
-            None => crate::geo::base_zoom(vp.zoom),
-        };
+        let top = self.tile_zoom(vp);
         let mut out = Vec::new();
         for z in (0..=top).rev().step_by(2) {
             let c = crate::geo::ll2tile(vp.center.lon, vp.center.lat, z);
@@ -395,6 +397,50 @@ impl RenderPipeline {
             }
         }
         out.into_iter().map(|(_, p)| p).collect()
+    }
+
+    /// The street at the center from the loaded tiles of the finest
+    /// zoom about it, when the frame is drawn from them. Never fetches.
+    fn street_at(&mut self, vp: &Viewport) -> Option<Street> {
+        let z = crate::geo::MAX_TILE_ZOOM;
+        if self.tile_zoom(vp) < z {
+            self.street = None;
+            return None;
+        }
+        let c = crate::geo::ll2tile(vp.center.lon, vp.center.lat, z);
+        let size = crate::geo::tile_grid_size(z);
+        let (cx, cy) = (c.x.floor() as i32, c.y.floor() as i32);
+        let mut tiles = Vec::with_capacity(9);
+        for y in (cy - 1..=cy + 1).filter(|y| (0..size).contains(y)) {
+            for x in cx - 1..=cx + 1 {
+                if let Some(tile) =
+                    self.tile_cache
+                        .peek_tile(&TileKey::new(z, x.rem_euclid(size), y))
+                {
+                    tiles.push(Around {
+                        origin: [f64::from(x), f64::from(y)],
+                        tile,
+                    });
+                }
+            }
+        }
+        let found = street::at(
+            &tiles,
+            [c.x, c.y],
+            vp.center,
+            self.renderer.language(),
+            self.street.as_deref(),
+        );
+        self.street = found.as_ref().map(|s| s.name.clone());
+        found
+    }
+
+    /// The zoom of the tiles a frame of `vp` is drawn from.
+    fn tile_zoom(&self, vp: &Viewport) -> u32 {
+        match vp.view3d {
+            Some(_) => super::view3d::tile_zoom(vp.zoom, self.renderer.width()),
+            None => crate::geo::base_zoom(vp.zoom),
+        }
     }
 
     /// Draw `vp` once every tile it needs is in or has failed, or `max`
