@@ -2,7 +2,7 @@
 -- its own shape, the others one generic shape. Far off a model is drawn
 -- bigger, to stay MIN_DOTS across; near enough it is its true size.
 
-local wire = require("plugin.tps.wire")
+local wire = require("ttymap.wire")
 local seg, ring, face, band = wire.seg, wire.ring, wire.face, wire.band
 
 local M = {}
