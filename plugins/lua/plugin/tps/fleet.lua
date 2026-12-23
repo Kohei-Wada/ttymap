@@ -256,10 +256,10 @@ function M.setup(find, cur)
             .. "its autopilot holds), wall (the first building higher than it within 2 km straight ahead: m "
             .. "along and top in m above sea; false: clear as far as buildings are loaded; \"unknown\": none "
             .. "loaded there) and ahead (the highest ground or roof at 250, 500, 1000, 2000 m ahead). "
-            .. "With none, aircraft is {}.",
+            .. "With none, aircraft is [].",
         params = {},
     }, later(function() end, function(_, frame)
-        local out = { user(frame) }
+        local out = ttymap.json.array({ user(frame) })
         for _, a in ipairs(list) do out[#out + 1] = read(a) end
         return { aircraft = out }
     end))

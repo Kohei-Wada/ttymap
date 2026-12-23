@@ -85,6 +85,7 @@ fn with_none_added_it_does_not_tick_and_the_list_is_empty() {
         assert(subscribers() == 0)
         local list = answer("aircraft").aircraft
         assert(type(list) == "table" and next(list) == nil)
+        assert(ttymap.json.stringify(answer("aircraft")) == '{"aircraft":[]}')
         assert(subscribers() == 0, "a read leaves no tick behind")
         "#);
 }
