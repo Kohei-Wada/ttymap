@@ -374,6 +374,8 @@ struct Painter<O = Recorder> {
     stops: Vec<f32>,
     rings: Vec<Vec<(f32, f32)>>,
     walls: Vec<Vec<Corner>>,
+    /// Which cells of a tile may hold a building that shows.
+    live: Vec<bool>,
     /// Ground outlines, drawn once every ground face is down.
     shores: Vec<([f32; 3], [f32; 3], Color)>,
     pts: Vec<Option<(f32, f32, f32)>>,
@@ -402,6 +404,7 @@ impl<O> Painter<O> {
             stops: self.stops,
             rings: self.rings,
             walls: self.walls,
+            live: self.live,
             shores: self.shores,
             pts: self.pts,
         };
