@@ -532,22 +532,25 @@ impl Lens {
         if first.abs() < SETTLED_M {
             return Some(Settled { jump: first, ..at });
         }
-        // Downward if the eye would stand too high, else upward.
-        let step = if first > 0.0 { -1.0 } else { 1.0 };
+        // Downward if the eye would stand too high, else upward; then
+        // the other way, where the ground ahead turns the miss back.
+        let ahead = if first > 0.0 { -1.0 } else { 1.0 };
         let mut best = (first, at, looks);
-        let (mut was, mut pitch) = (looks, looks);
         let mut found = None;
-        while (MIN_PITCH..=MAX_PITCH).contains(&(pitch + step)) {
-            pitch += step;
-            let Some((g, at)) = miss(pitch) else { continue };
-            if g.abs() < best.0.abs() {
-                best = (g, at, pitch);
+        'search: for step in [ahead, -ahead] {
+            let (mut was, mut pitch) = (looks, looks);
+            while (MIN_PITCH..=MAX_PITCH).contains(&(pitch + step)) {
+                pitch += step;
+                let Some((g, at)) = miss(pitch) else { continue };
+                if g.abs() < best.0.abs() {
+                    best = (g, at, pitch);
+                }
+                if g.signum() != first.signum() {
+                    found = Some((was, pitch));
+                    break 'search;
+                }
+                was = pitch;
             }
-            if g.signum() != first.signum() {
-                found = Some((was, pitch));
-                break;
-            }
-            was = pitch;
         }
         let Some((mut lo, mut hi)) = found else {
             let (jump, at, _) = best;

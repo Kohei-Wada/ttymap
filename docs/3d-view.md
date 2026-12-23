@@ -24,13 +24,13 @@ The camera circles the map's center.
   keys and the mouse keep it between 10 and 78.
 - Over mountains the camera climbs to stay above the ground and to keep
   the center in sight, so the center can look smaller than its zoom.
-- While you pan, the camera keeps its height above the sea instead of
-  following every hill. It rises ahead of ground that comes too near and
-  sinks again only as the map moves on. When you stop, it stays where it
-  is: the center becomes the ground in the middle of the view, and the
-  zoom and pitch are worked out again for it, so they can read
-  differently, even past the zoom limit (zooming in then waits until you
-  zoom out).
+- While you pan, the camera glides over hills instead of following
+  each one. It rises ahead of ground that comes too near and comes back
+  down only as the map moves on. When you stop, it stays where it is:
+  the center becomes the ground in the middle of the view, and the zoom
+  and pitch are worked out again for it, so they can read differently,
+  even past the zoom limit (zooming in then waits until you zoom out).
+  The next pan brings them back to those you chose.
 
 All keys are actions you can rebind ([Keys](usage.md#keys)).
 

@@ -177,6 +177,10 @@ pub fn zoom_for_distance(lat: f64, metres: f64, width: usize, pitch: f64) -> f64
     (at_zoom_0 / metres).log2()
 }
 
+/// Camera distances the map moves for what a held move lifted the
+/// camera by to come down to about a third.
+pub(crate) const SINK_DISTANCES: f64 = 3.0;
+
 /// Highest zoom a distance sets: about 15 m at 200 columns.
 pub const MAX_DISTANCE_ZOOM: f64 = 22.0;
 

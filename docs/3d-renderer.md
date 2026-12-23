@@ -72,9 +72,9 @@ The ground is split by depth so each piece is drawn once.
   15° is how far the flight camera looks down, and such a slope filling
   the view went black.
 - The pivot is the ground averaged over about a tile, and the eye climbs
-  to clear a ridge (`Relief.lift`). A pan holds the pivot's height above
-  the sea instead (`Viewport.hold`), lifted where the ground asks and
-  sinking with distance moved (`KeptUp`).
+  to clear a ridge (`Relief.lift`). A pan holds the pivot instead
+  (`Viewport.hold`): lifted where the ground asks, it comes back toward
+  the camera at rest with distance moved (`KeptUp`).
 - Whatever stands on the ground reads the triangles drawn
   (`TileGround`): a far tile's coarser mesh too, whose cells `Relief`
   carries for the `Lens`.

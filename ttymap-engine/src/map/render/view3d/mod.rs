@@ -58,6 +58,7 @@ use super::overlay::Overlays;
 use super::renderer::Renderer;
 use crate::geo;
 use crate::map::Alt;
+use crate::map::camera::SINK_DISTANCES;
 use crate::map::terrain::grid::Grid;
 use crate::map::tile::TileKey;
 use crate::map::tile::decode::DecodedTile;
@@ -467,30 +468,25 @@ pub struct View3dRenderer {
 /// held, kept from frame to frame.
 #[derive(Default)]
 struct KeptUp {
-    /// The hold, where the map center was, and the lift.
-    last: Option<(Held, geo::LonLat, f32)>,
+    /// The hold, where the map center was, the height the held pivot
+    /// has come back to, and the lift over it the ground asked.
+    last: Option<(Held, geo::LonLat, f32, f32)>,
 }
 
-/// Camera distances the map moves for a lift to come down to about a
-/// third.
-const SINK_DISTANCES: f64 = 3.0;
-
 impl KeptUp {
-    /// The lift of the point a camera held by `held` circles, over the
-    /// center `center` of the anchor `at`, standing `dist` metres from
-    /// it, that the ground asks `need` of: all of it at once, and what
-    /// the frames before asked, less the farther the map moved since.
-    fn lift(&mut self, held: Held, center: geo::LonLat, at: &Anchor, need: f32, dist: f32) -> f32 {
-        let kept = match self.last {
-            Some((was, at_was, lift)) if (was.m, was.lift) == (held.m, held.lift) => {
+    /// For a camera held by `held`, over the anchor `at`, standing
+    /// `dist` metres from its pivot: the height the pivot comes back to,
+    /// from the held height toward `target` with distance moved, and the
+    /// lift the frames before kept, coming down the same.
+    fn kept(&self, held: Held, at: &Anchor, target: f32, dist: f32) -> (f32, f32) {
+        match self.last {
+            Some((was, at_was, base, lift)) if (was.m, was.lift) == (held.m, held.lift) => {
                 let moved = at.place(at_was).map_or(f64::INFINITY, |[e, n]| e.hypot(n));
-                lift * (-moved / (SINK_DISTANCES * f64::from(dist))).exp() as f32
+                let k = (-moved / (SINK_DISTANCES * f64::from(dist))).exp() as f32;
+                (target + (base - target) * k, lift * k)
             }
-            _ => 0.0,
-        };
-        let lift = need.max(kept);
-        self.last = Some((held, center, lift));
-        lift
+            _ => (held.m as f32, 0.0),
+        }
     }
 }
 
@@ -968,20 +964,23 @@ impl View3dRenderer {
                 };
                 match f.vp.hold.filter(|_| alt.is_none()) {
                     Some(h) => {
-                        let (held, lift0) = (h.m as f32, h.lift as f32);
+                        let lift0 = h.lift as f32;
                         let rest = cam
                             .clear_of(|p| over_pivot(ground(p), under))
                             .max(cam.sight_of(|p| over_pivot(ground(p), under)));
+                        // Where the camera at rest would circle, with the
+                        // lift it began the move with.
+                        let target = under + rest - lift0;
+                        let (base, kept) = self.kept_up.kept(h, &at, target, cam.dist);
                         // Seeing the pivot over the ground between takes
                         // the camera no higher than it would stand at rest.
                         let sight = cam
-                            .sight_of(|p| over_pivot(ground(p), held))
-                            .min(under - held + rest);
-                        let need = cam.clear_of(|p| over_pivot(ground(p), held)).max(sight) - lift0;
-                        pivot = held
-                            + self
-                                .kept_up
-                                .lift(h, f.vp.center, &at, need.max(0.0), cam.dist);
+                            .sight_of(|p| over_pivot(ground(p), base))
+                            .min(target - base + lift0);
+                        let need = cam.clear_of(|p| over_pivot(ground(p), base)).max(sight) - lift0;
+                        let up = need.max(kept);
+                        pivot = base + up;
+                        self.kept_up.last = Some((h, f.vp.center, base, up));
                         lift = lift0;
                         cam.raise(lift);
                     }

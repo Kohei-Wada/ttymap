@@ -168,17 +168,87 @@ fn settle(world: &mut World, map: &mut MapState) {
 }
 
 #[test]
-fn a_pan_keeps_the_eye_as_high_over_ground_below_it() {
+fn a_pan_keeps_the_eye_as_high_over_a_dip_below_it() {
     let mut world = World::new(ridge(800.0, -300.0, 1.0, 0.3));
     let mut map = map(START, 15.5, 0.0, 65.0);
     let frames = pan_east(&mut world, &mut map, 30);
     let alts: Vec<f64> = frames.iter().map(|f| lens(f).eye().alt).collect();
-    let (lo, hi) = alts
-        .iter()
-        .fold((f64::MAX, f64::MIN), |(lo, hi), &a| (lo.min(a), hi.max(a)));
-    assert!(hi - lo < 0.5, "{alts:?}");
-    // Main climbs and falls with the ground: the hold is what keeps it.
+    let lo = alts.iter().copied().fold(f64::MAX, f64::min);
+    eprintln!("dip: {:.0} m down of 300", alts[0] - lo);
+    // Main falls and climbs the 300 m with the ground.
+    assert!(alts[0] - lo < 100.0, "{alts:?}");
     assert!(map.viewport().hold.is_some());
+}
+
+/// Pan `map` east, then west, by `n` each, `times` times, resting after
+/// each: the zoom and pitch after each rest.
+fn there_and_back(
+    world: &mut World,
+    map: &mut MapState,
+    n: usize,
+    times: usize,
+) -> Vec<(f64, f64)> {
+    let mut rests = Vec::new();
+    for t in 0..times * 2 {
+        world.draw(map);
+        let pan = if t % 2 == 0 {
+            MapAction::PanRightFast
+        } else {
+            MapAction::PanLeftFast
+        };
+        for _ in 0..n {
+            map.process_action(&pan);
+            world.draw(map);
+        }
+        settle(world, map);
+        let vp = map.viewport();
+        rests.push((vp.zoom, vp.view3d.expect("3D").pitch));
+    }
+    rests
+}
+
+#[test]
+fn panning_there_and_back_over_a_ridge_ends_as_the_user_chose() {
+    let mut world = World::new(ridge(800.0, 400.0, 1.0, 0.3));
+    let mut map = map(START, 15.5, 0.0, 65.0);
+    let pitch = map.viewport().view3d.expect("3D").pitch;
+    let rests = there_and_back(&mut world, &mut map, 20, 6);
+    eprintln!("there and back: {rests:?}");
+    // What the ground lifted is still there at each rest, but it does
+    // not grow from one to the next.
+    let off = |r: &[(f64, f64)]| r.iter().map(|(z, _)| (z - 15.5).abs()).fold(0.0, f64::max);
+    assert!(off(&rests[6..]) <= off(&rests[..6]) + 0.05, "{rests:?}");
+    // Away from the ridge it comes back to what the user chose.
+    for _ in 0..80 {
+        map.process_action(&MapAction::PanLeftFast);
+        world.draw(&mut map);
+    }
+    settle(&mut world, &mut map);
+    let vp = map.viewport();
+    let last = vp.view3d.expect("3D").pitch;
+    eprintln!("away: zoom {:.3}, pitch {last:.2}", vp.zoom);
+    assert!((vp.zoom - 15.5).abs() < 0.05, "{}", vp.zoom);
+    assert!((last - pitch).abs() < 0.5, "{last}");
+}
+
+#[test]
+fn pans_with_rests_between_end_as_one_long_pan() {
+    let alt = |bursts: usize| {
+        let mut world = World::new(ridge(800.0, 1500.0, 1.5, 0.15));
+        let mut map = map(START, 15.5, 0.0, 65.0);
+        world.draw(&mut map);
+        for _ in 0..bursts {
+            for _ in 0..60 / bursts {
+                map.process_action(&MapAction::PanRightFast);
+                world.draw(&mut map);
+            }
+            settle(&mut world, &mut map);
+        }
+        lens(&world.draw(&mut map)).eye().alt
+    };
+    let (one, four) = (alt(1), alt(4));
+    eprintln!("one long pan {one:.0} m, four {four:.0} m");
+    assert!((one - four).abs() < 50.0);
 }
 
 #[test]
@@ -230,10 +300,14 @@ fn a_move_ends_where_the_camera_stands() {
         assert!(held.held().is_some());
         assert_eq!(map.hold_due().map(|_| ()), Some(()));
         assert!(!map.step_hold(Instant::now()), "not before the rest");
+        // Drawn again as it is, a held camera stays put.
+        let again = lens(&world.draw(&mut map));
+        assert!(apart(&held, &again) < 0.01, "pitch {pitch} zoom {zoom}");
         settle(&mut world, &mut map);
-        assert_eq!(map.viewport().hold, None);
+        // Put back on the ground, or held still where no ground would
+        // take it without a jump.
         let settled = lens(&world.draw(&mut map));
-        assert!(settled.held().is_none());
+        assert_eq!(settled.held().is_none(), map.viewport().hold.is_none());
         let (eye, dots) = (apart(&held, &settled), moved(&world, &held, &settled));
         // Under a cell: below 55° the center's row follows the pitch.
         assert!(
@@ -362,7 +436,7 @@ fn a_move_left_past_the_zoom_limit_stays_there() {
 #[test]
 fn a_camera_put_back_on_the_ground_shows_the_held_picture() {
     let mut rng = Rng(7);
-    let (mut exact, mut cases) = (0, 0);
+    let (mut exact, mut cases, mut held_on) = (0, 0, 0);
     let mut jumps: Vec<f64> = Vec::new();
     let mut worst_dots = 0.0_f32;
     for case in 0..48 {
@@ -397,7 +471,11 @@ fn a_camera_put_back_on_the_ground_shows_the_held_picture() {
         settle(&mut world, &mut map);
         cases += 1;
         if map.viewport().hold.is_some() {
-            // No ground at the center of the screen: it stays held.
+            // No ground it could stand over without a jump: it stays
+            // held, as it is.
+            held_on += 1;
+            let still = lens(&world.draw(&mut map));
+            assert!(apart(&held, &still) < 0.01, "case {case}");
             continue;
         }
         let settled = lens(&world.draw(&mut map));
@@ -412,8 +490,10 @@ fn a_camera_put_back_on_the_ground_shows_the_held_picture() {
     }
     jumps.sort_by(f64::total_cmp);
     eprintln!(
-        "settled {cases}: {exact} in place (worst {worst_dots:.2} dots), jumps {jumps:.1?} m"
+        "{cases} ends: {exact} put back in place (worst {worst_dots:.2} dots), {held_on} held on, jumps {jumps:.1?} m"
     );
     assert!(cases >= 30, "{cases}");
     assert!(exact * 10 >= cases * 9, "{exact} of {cases}");
+    assert!(jumps.iter().all(|&m| m < 5.0), "{jumps:?}");
+    assert!(held_on * 10 <= cases, "{held_on} of {cases}");
 }

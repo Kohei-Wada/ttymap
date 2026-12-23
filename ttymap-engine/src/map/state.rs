@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::action::{CameraChange, MapAction};
-use super::camera::{Held, Orbit, View3d, stand_back};
+use super::camera::{Held, Orbit, SINK_DISTANCES, View3d, stand_back};
 use super::flight::{self, Flight, FlyTo};
 use super::render::frame::MapFrame;
 use super::render::view3d::Lens;
@@ -169,6 +169,9 @@ enum Owner {
     Follow(u64, Axes, CameraChange),
 }
 
+/// Metres the eye of a camera put back on the ground may move.
+const SETTLE_JUMP_M: f64 = 1.0;
+
 /// How long the map rests after a pan before the move has ended.
 const HOLD_QUIET: Duration = Duration::from_millis(400);
 
@@ -217,6 +220,9 @@ pub struct MapState {
     /// Followers that ended: their sets still queued are stale.
     retired: HashSet<u64>,
     hold: Option<Hold>,
+    /// How far held moves left the zoom and the engine's pitch from
+    /// those the user chose.
+    away: Option<(f64, f64)>,
     /// The latest frame drawn.
     drawn: Option<Arc<MapFrame>>,
 }
@@ -247,6 +253,7 @@ impl MapState {
             ended: Vec::new(),
             retired: HashSet::new(),
             hold: None,
+            away: None,
             drawn: None,
         }
     }
@@ -311,13 +318,14 @@ impl MapState {
             }
             _ => {}
         }
+        let from = self.center;
+        let axes = Axes::of(action, self.orbit.view().is_none());
         if Self::pans(action) {
             self.keep_height();
+        } else if axes.zoom || axes.pitch || Self::places(action) {
+            self.away = None;
         }
-        let released = self
-            .driven()
-            .meets(Axes::of(action, self.orbit.view().is_none()))
-            && self.end(Ended::Cancelled);
+        let released = self.driven().meets(axes) && self.end(Ended::Cancelled);
         let moved = match action {
             MapAction::Toggle3d => self.orbit.toggle(),
             MapAction::Rotate(dir) => self.orbit.turn(f64::from(*dir) * HEADING_STEP, 0.0),
@@ -348,7 +356,34 @@ impl MapState {
                 matches!(action, MapAction::Jump(_)) || (self.center, self.zoom) != before
             }
         };
+        if Self::pans(action) {
+            self.come_back(from);
+        }
         moved || released
+    }
+
+    /// Bring the zoom and the pitch held moves left back toward those
+    /// the user chose, as the map moves on from `from`: as a held
+    /// camera's pivot comes down.
+    fn come_back(&mut self, from: LonLat) {
+        let (Some((zoom, pitch)), Some(view)) = (self.away, self.orbit.view()) else {
+            return;
+        };
+        let k = self.center.lat.to_radians().cos();
+        let dlon = (self.center.lon - from.lon + 540.0).rem_euclid(360.0) - 180.0;
+        let degrees = (dlon * k).hypot(self.center.lat - from.lat);
+        let moved = degrees * geo::EARTH_CIRCUMFERENCE_M / 360.0;
+        let dist = 2f64.powf(
+            super::camera::zoom_for_distance(self.center.lat, 1.0, self.width, view.pitch)
+                - self.zoom,
+        );
+        let keep = (-moved / (SINK_DISTANCES * dist)).exp();
+        self.zoom -= zoom * (1.0 - keep);
+        self.orbit.set(&CameraChange {
+            pitch: Some(view.pitch - pitch * (1.0 - keep)),
+            ..CameraChange::default()
+        });
+        self.away = Some((zoom * keep, pitch * keep));
     }
 
     fn set(&mut self, change: &CameraChange) -> bool {
@@ -636,12 +671,17 @@ impl MapState {
     /// End a held move, from the frame of the camera as it is held: the
     /// camera stays where it is and circles the ground at the center of
     /// the screen, at the zoom and pitch that stand it there. Where it
-    /// finds no ground, it stays held until a pan, or a move that puts
-    /// the camera somewhere else.
+    /// finds no ground, or none it could stand over without a jump, it
+    /// stays held until a pan, or a move that puts the camera somewhere
+    /// else.
     fn let_go(&mut self) {
-        match self.shown().and_then(|l| l.settle()) {
+        let settled = self.shown().and_then(|l| l.settle());
+        match settled.filter(|s| s.jump.abs() < SETTLE_JUMP_M) {
             Some(s) => {
                 self.hold = None;
+                let (zoom, pitch) = self.away.unwrap_or_default();
+                let now = self.orbit.view().map_or(s.pitch, |v| v.pitch);
+                self.away = Some((zoom + s.zoom - self.zoom, pitch + s.pitch - now));
                 self.center = s.center;
                 self.zoom = s.zoom;
                 self.orbit.set(&CameraChange {
@@ -843,7 +883,6 @@ impl MapState {
         self.center = geo::normalize(self.center);
     }
 
-    /// Zoom in/out by a delta amount.
     /// Zoom by `delta`, within the map's zoom range, or no farther out
     /// of it where a held move left the camera.
     pub fn zoom_by(&mut self, delta: f64) {
