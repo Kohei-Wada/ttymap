@@ -51,6 +51,8 @@ pub struct RenderConfig {
     pub blocks: bool,
     /// The terminal draws 24-bit colors.
     pub truecolor: bool,
+    /// Stars in the 3D view's night sky and in space.
+    pub stars: bool,
 }
 
 impl RenderConfig {
@@ -60,6 +62,7 @@ impl RenderConfig {
             when: self.sky,
             blocks: self.blocks,
             truecolor: self.truecolor,
+            stars: self.stars,
         }
     }
 }
@@ -117,6 +120,7 @@ impl Default for RenderConfig {
             sky: Sky::Clock,
             blocks: true,
             truecolor: false,
+            stars: true,
         }
     }
 }

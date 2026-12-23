@@ -450,6 +450,9 @@ pub struct View3dRenderer {
     nights: HashMap<(Color, Color, u8), Color>,
     #[cfg(test)]
     drawn: Option<(Camera, Anchor)>,
+    /// The cells the last frame laid a star in, shown or hidden.
+    #[cfg(test)]
+    laid: Vec<usize>,
 }
 
 impl Default for View3dRenderer {
@@ -478,6 +481,8 @@ impl View3dRenderer {
             nights: HashMap::new(),
             #[cfg(test)]
             drawn: None,
+            #[cfg(test)]
+            laid: Vec::new(),
         }
     }
 
@@ -565,6 +570,18 @@ impl View3dRenderer {
                     .as_ref()
                     .and_then(|_| sky::Paint::zenith(sky, palette, &cam, eye, vp.center, time))
             });
+        let mut paint = paint;
+        if let Some(p) = paint.as_mut() {
+            let turn = || match &bands.globe {
+                Some(g) => g.rot(),
+                None => globe::Globe::new(&cam, &at, bands.pivot).rot(),
+            };
+            p.stars(&self.sky, palette, &cam, turn, dip, eye, vp.center, time);
+        }
+        #[cfg(test)]
+        {
+            self.laid = paint.as_ref().map_or_else(Vec::new, sky::Paint::laid);
+        }
         let horizon = sky::horizon(&cam, dip, f64::from(cam.w / 2.0));
         let end = flat_end(&cam);
         let rim = if bands.terrain || cam.rolled().is_some() || horizon <= end {

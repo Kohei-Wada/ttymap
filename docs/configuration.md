@@ -280,6 +280,12 @@ steps once a cell row:
 ttymap.opt.render.blocks = false
 ```
 
+Stars come out at night, and by day from high up. To leave them out:
+
+```lua
+ttymap.opt.render.stars = false
+```
+
 The options are read at startup.
 
 ## Windows

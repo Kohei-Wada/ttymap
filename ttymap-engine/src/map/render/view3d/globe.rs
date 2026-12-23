@@ -291,6 +291,12 @@ impl Globe {
         self.rivers = self.scale(cam) >= RIVER_DOTS;
     }
 
+    /// The turn from the earth's frame of `unit` to the camera's: right,
+    /// ahead and up at the ground under the eye.
+    pub(super) fn rot(&self) -> [[f64; 3]; 3] {
+        self.rot
+    }
+
     /// The point at `lon`, `lat` (radians) from the sphere's center.
     fn point(&self, lon: f64, lat: f64) -> [f64; 3] {
         self.lay(unit(lon, lat))

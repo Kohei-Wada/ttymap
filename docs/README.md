@@ -33,3 +33,9 @@ fetched once from the
 release and cached. Like all OSM data it is under the
 [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/);
 the OpenStreetMap attribution on the map covers it.
+
+The stars of the 3D view are those brighter than magnitude 5 from
+[Wikidata](https://www.wikidata.org), under
+[CC0](https://www.wikidata.org/wiki/Wikidata:Licensing), kept in
+`ttymap-engine/data/stars.tsv` and made by
+[`scripts/gen-stars.py`](https://github.com/Kohei-Wada/ttymap/blob/main/scripts/gen-stars.py).

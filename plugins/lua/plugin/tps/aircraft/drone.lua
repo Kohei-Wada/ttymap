@@ -3,7 +3,7 @@
 -- its own, looking where it faces.
 
 local hover = require("plugin.tps.hover")
-local wire = require("plugin.tps.wire")
+local wire = require("ttymap.wire")
 local seg = wire.seg
 
 -- 1.35 m across the rotors, about a toy's size scaled up so it shows.

@@ -116,10 +116,10 @@ The ground is split by depth so each piece is drawn once.
   element in the ground's color, eighths from the terrain's true edge,
   else quadrants. A building's top cell keeps its braille roof line on
   the sky: of the three ways tried it read best and jittered least.
+- Stars (`data/stars.tsv`, made by `scripts/gen-stars.py`) are
+  precessed to the date, one matrix a frame. They fill only cells all
+  sky after packing, so the ground, models and labels hide them.
 - Colors keep a motorway at 2.9:1 or more at the horizon in every look.
-  A brighter set reached a real sky's light blue and orange but dropped
-  roads and white text to about 1.5:1, and the bright style's deeper set
-  dropped a motorway to 1:1 at night.
 
 ## Walls up close
 

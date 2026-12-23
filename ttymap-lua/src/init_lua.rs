@@ -243,6 +243,7 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     render.set("terrain", d.engine.render.terrain)?;
     render.set("sky", sky_value(lua, d.engine.render.sky)?)?;
     render.set("blocks", d.engine.render.blocks)?;
+    render.set("stars", d.engine.render.stars)?;
     render.set("cell_aspect", d.map.cell_aspect)?;
     opt.set("render", render)?;
 
@@ -357,6 +358,9 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
         }
         if let Ok(v) = t.get::<bool>("blocks") {
             cfg.engine.render.blocks = v;
+        }
+        if let Ok(v) = t.get::<bool>("stars") {
+            cfg.engine.render.stars = v;
         }
         if let Ok(v) = t.get::<Option<f64>>("cell_aspect") {
             cfg.map.cell_aspect = v;

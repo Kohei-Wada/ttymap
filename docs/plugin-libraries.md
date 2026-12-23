@@ -21,6 +21,7 @@ any plugin or `init.lua`. Their files carry their own comments.
 | `ttymap.toast`          | `.setup(opts?)` — draws `notify` events; `runtime/init.lua` calls it |
 | `ttymap.attribution`    | `.add(text)` → a credit shown on the attribution line after the map's own until `credit:remove()`; `.list()` — see [Data credits](plugin-host.md#data-credits) |
 | `ttymap.caption`        | `.show(text, seconds?)` / `.clear()` — the caption box behind `ttymap ctl say` |
+| `ttymap.wire`           | `.seg(out, a, b)` / `.ring(out, pts)` / `.box(out, x0, y0, z0, x1, y1, z1)` add lines to a model's `segments`; `.face(out, pts)` / `.band(out, ring_a, ring_b)` / `.cone(out, ring, tip)` add polygons to its `faces`; `.paint(colors, faces, ...)` fills `face_colors` — see [Models](#models) |
 
 `ttymap.location` resolves "where is the user, in lon/lat" once
 via IP geoip and serves the answer to every plugin that asks.
@@ -39,6 +40,21 @@ non-2xx status, or a response without lat/lon) fires `cb(nil)`
 plus a `ttymap.notify` warning, and the next `loc.get` retries. `loc.refresh(cb)` skips the TTL
 and always re-fetches; `loc.cached()` is a sync read that returns
 `{ lon =, lat = }`, or nil on miss / stale, and never starts a fetch.
+
+## Models
+
+`ttymap.wire` builds what [`ttymap.map.add_model`](plugin-marks.md#models)
+takes. A point is `{ x, y, z }`, x right, y ahead, z up; `out` is the
+list it appends to. It is stable, before API 1.0 too: its functions keep
+their names, arguments and results.
+
+```lua
+local wire = require("ttymap.wire")
+local s, f = {}, {}
+wire.box(s, -1, -2, 0, 1, 2, 1)
+wire.face(f, { { -1, 2, 1 }, { 1, 2, 1 }, { 0, 4, 0.5 } })
+ttymap.map.add_model({ segments = s, faces = f, lon = 139.7, lat = 35.7, alt = 100 })
+```
 
 ## Settings
 

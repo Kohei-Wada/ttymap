@@ -3,7 +3,7 @@
 -- real size, half the airliner's, its camera starts half as far away.
 
 local plane = require("plugin.tps.plane")
-local wire = require("plugin.tps.wire")
+local wire = require("ttymap.wire")
 local seg, ring, face = wire.seg, wire.ring, wire.face
 
 -- 17.5 m long, 11 m wingspan, twin fins canted out, 4.4 m tall. Origin
