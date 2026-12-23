@@ -50,6 +50,15 @@ pub enum Place {
     Center,
 }
 
+/// The outer size a [`Placement::Window`] card asks for, borders
+/// included. Each part left `None` takes what the layout gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Size {
+    pub width: Option<u16>,
+    /// How tall the window may grow; it stays as tall as its content.
+    pub height: Option<u16>,
+}
+
 impl Place {
     /// What [`Self::parse`] reads.
     pub const NAMES: &'static [&'static str] = &["left", "right", "center"];
@@ -122,6 +131,11 @@ pub trait Component {
     /// Where over the map a [`Placement::Window`] component sits.
     fn place(&self) -> Place {
         Place::default()
+    }
+
+    /// The size a [`Placement::Window`] component asks for.
+    fn size(&self) -> Size {
+        Size::default()
     }
 
     /// Advance async work and surface new messages. Called every tick
