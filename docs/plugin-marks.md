@@ -112,5 +112,7 @@ Plugin marks and per-frame labels are drawn over models.
 Changes ride the next redraw, throttled like overlays
 (`ttymap.opt.runtime.overlay_redraw_ms`), or every frame while an
 [`animate`](plugin-loops.md) tick is registered; a camera move redraws at once
-and carries every change made before it, so a model moved in the same
-tick as the camera shows in the same frame.
+(a flight's or a tick's after the paint while an `animate` tick is
+registered) and carries
+every change made before it, so a model moved in the same tick as the
+camera shows in the same frame.
