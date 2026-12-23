@@ -6,7 +6,7 @@
 -- hangs in space. Above 100 km it is in orbit (plugin.tps.plane).
 
 local plane = require("plugin.tps.plane")
-local wire = require("plugin.tps.wire")
+local wire = require("ttymap.wire")
 local seg, ring, face = wire.seg, wire.ring, wire.face
 
 -- 37 m long, 24 m wingspan, 17 m to the fin's top. Origin under the

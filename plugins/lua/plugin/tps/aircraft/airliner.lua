@@ -2,7 +2,7 @@
 -- plane (plugin.tps.plane).
 
 local plane = require("plugin.tps.plane")
-local wire = require("plugin.tps.wire")
+local wire = require("ttymap.wire")
 local seg, ring, box, face = wire.seg, wire.ring, wire.box, wire.face
 
 -- 39 m long, 34 m wingspan, fin 11.5 m tall. Origin at the wing root, on

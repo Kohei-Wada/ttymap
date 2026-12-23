@@ -339,6 +339,9 @@ mod tps_fleet_tests;
 mod tps_tests;
 
 #[cfg(test)]
+mod wire_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use mlua::Result;
