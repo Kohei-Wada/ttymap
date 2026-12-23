@@ -7,6 +7,12 @@ pub const MAX_LAT: f64 = 85.051_129_0;
 /// Equator length in metres of the Web Mercator sphere (WGS84
 /// equatorial radius 6378137 m): the ground one zoom-0 tile spans.
 pub const EARTH_CIRCUMFERENCE_M: f64 = 40_075_016.685_578_5;
+/// Radius in metres of that sphere: the ball the 3D view lays its far
+/// ground, its globe and its marks on.
+pub const EARTH_RADIUS_M: f64 = EARTH_CIRCUMFERENCE_M / std::f64::consts::TAU;
+/// Mean radius in metres of the earth: what the 3D view reckons how far
+/// the horizon dips, and bends it by refraction, on.
+pub const EARTH_MEAN_RADIUS_M: f32 = 6_371_000.0;
 /// The highest zoom the tiles exist at; deeper zooms scale z14 up.
 /// Only z14 tiles carry building heights.
 pub const MAX_TILE_ZOOM: u32 = 14;
@@ -107,11 +113,35 @@ pub fn ll2tile(lon: f64, lat: f64, zoom: u32) -> TileCoord {
 pub fn tile2ll(x: f64, y: f64, zoom: u32) -> LonLat {
     let n = (1u64 << zoom) as f64;
     let lon = x / n * 360.0 - 180.0;
-    let lat_rad = (PI * (1.0 - 2.0 * y / n)).sinh().atan();
+    let lat_rad = tile_lat(y, n);
     LonLat {
         lon,
         lat: lat_rad.to_degrees(),
     }
+}
+
+/// Latitude in radians of the row `y` tile units down a grid `n` tiles
+/// across: the inverse of [`tile_row`].
+pub fn tile_lat(y: f64, n: f64) -> f64 {
+    (PI * (1.0 - 2.0 * y / n)).sinh().atan()
+}
+
+/// Tile units down a grid `n` tiles across of the latitude `lat` in
+/// radians. [`ll2tile`] reckons the same row by another formula, which
+/// rounds differently.
+pub fn tile_row(lat: f64, n: f64) -> f64 {
+    (1.0 - lat.tan().asinh() / PI) / 2.0 * n
+}
+
+/// The Mercator `ln(tan(pi/4 + lat/2))` of the latitude `lat` in radians:
+/// the north of a point, in radians of the equator.
+pub fn mercator_north(lat: f64) -> f64 {
+    (std::f64::consts::FRAC_PI_4 + lat / 2.0).tan().ln()
+}
+
+/// Metres one tile at zoom `z` spans east to west at latitude `lat`.
+pub fn tile_meters(lat: f64, z: u32) -> f64 {
+    EARTH_CIRCUMFERENCE_M * lat.to_radians().cos() / f64::from(tile_grid_size(z))
 }
 
 /// Sine and cosine of a heading in degrees, `None` when it faces north,

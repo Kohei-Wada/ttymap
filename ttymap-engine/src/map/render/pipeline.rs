@@ -533,8 +533,8 @@ impl RenderPipeline {
             let parent_grid = crate::geo::tile_grid_size(parent_z);
             let mut seen: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
             for vt in &visible {
-                let py = vt.y / 2;
-                let px = vt.x.div_euclid(2).rem_euclid(parent_grid);
+                let up = TileKey::new(z, vt.x, vt.y).ancestor(1);
+                let (px, py) = (up.x.rem_euclid(parent_grid), up.y);
                 if py < 0 || py >= parent_grid {
                     continue;
                 }
@@ -758,7 +758,7 @@ fn stand_in(
     key: &TileKey,
 ) -> Option<Arc<DecodedTile>> {
     for depth in 1..=STAND_IN_DEPTH.min(key.z) {
-        let up = TileKey::new(key.z - depth, key.x >> depth, key.y >> depth);
+        let up = key.ancestor(depth);
         let Some(tile) = cache.peek_tile(&up) else {
             continue;
         };
@@ -767,8 +767,7 @@ fn stand_in(
         {
             return Some(part.clone());
         }
-        let mask = (1 << depth) - 1;
-        let part = Arc::new(tile.part(depth, ((key.x & mask) as u32, (key.y & mask) as u32)));
+        let part = Arc::new(tile.part(depth, key.offset_in_ancestor(depth)));
         kept.put(key.clone(), (up, part.clone()));
         return Some(part);
     }

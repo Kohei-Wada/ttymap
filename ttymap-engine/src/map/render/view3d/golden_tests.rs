@@ -1548,7 +1548,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
     // Circle a point 120 m ahead of the same eye, high in the air.
     let gap = on_ground.dist - up_close.dist;
     let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
-    let south = f64::from(gap * on_ground.cos_p) / super::camera::tile_meters(vp.center.lat, 14);
+    let south = f64::from(gap * on_ground.cos_p) / crate::geo::tile_meters(vp.center.lat, 14);
     let center = crate::geo::tile2ll(c.x, c.y + south, 14);
     let raised = View3d {
         alt: Some(crate::map::Alt {
@@ -1616,7 +1616,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
         heading: 0.0,
         view3d: None,
     };
-    let tile_m = super::camera::tile_meters(vp.center.lat, 14) as f32;
+    let tile_m = crate::geo::tile_meters(vp.center.lat, 14) as f32;
     let ground = move |x: f64, y: f64| {
         let toward = ((x - c.x) + (y - c.y)) as f32 * std::f32::consts::FRAC_1_SQRT_2;
         2500.0 + rise * toward * tile_m

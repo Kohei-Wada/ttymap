@@ -255,8 +255,9 @@ impl App {
             // Park on the unified queue until any source produces an
             // event; drain any further buffered events non-blockingly
             // so a burst doesn't push the paint behind. An easing
-            // camera needs no event; the pacer sets its pace.
-            if !self.map_state.easing() {
+            // camera, or a plugin animating, needs no event; the pacer
+            // sets its pace.
+            if !self.map_state.easing() && !self.lua.animating() {
                 match event_rx.recv() {
                     Ok(event) => self.handle_event(event, event_tx),
                     Err(_) => break,
@@ -331,7 +332,9 @@ impl App {
         // If plugin `on_tick` callbacks pushed polylines or moved
         // objects, throttle the redraw request to the configured
         // interval.
-        if self.overlay.should_redraw(self.lua.objects_unsent())
+        if self
+            .overlay
+            .should_redraw(self.lua.objects_unsent(), self.lua.animating())
             || self.sky_minute_turned(unix_now())
         {
             self.request_map_redraw();

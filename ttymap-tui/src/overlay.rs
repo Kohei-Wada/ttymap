@@ -70,12 +70,15 @@ impl OverlayThrottle {
     ///   * the sink is empty and differs — the one-shot "clearing"
     ///     redraw that wipes stale ghosts left by a plugin that
     ///     stopped pushing.
-    pub fn should_redraw(&mut self, objects_changed: bool) -> bool {
+    ///
+    /// With `animating`, any difference redraws at once: a plugin
+    /// asked for frames at the paint rate.
+    pub fn should_redraw(&mut self, objects_changed: bool, animating: bool) -> bool {
         let changed = self.sink != self.sent;
         if !changed && !objects_changed {
             return false;
         }
-        if changed && self.sink.is_empty() {
+        if animating || (changed && self.sink.is_empty()) {
             return true;
         }
         let now = Instant::now();
@@ -109,14 +112,28 @@ mod tests {
     #[test]
     fn empty_sink_no_history_returns_false() {
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
-        assert!(!throttle.should_redraw(false));
+        assert!(!throttle.should_redraw(false, false));
     }
 
     #[test]
     fn non_empty_sink_with_zero_interval_redraws() {
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
         throttle.frame_sink().lines.push(poly());
-        assert!(throttle.should_redraw(false));
+        assert!(throttle.should_redraw(false, false));
+    }
+
+    #[test]
+    fn animating_redraws_a_change_inside_the_interval() {
+        let mut throttle = OverlayThrottle::new(Duration::from_secs(3600));
+        throttle.frame_sink().lines.push(poly_colored(1));
+        assert!(!throttle.should_redraw(false, false), "throttled");
+        assert!(throttle.should_redraw(false, true));
+        throttle.mark_sent();
+        throttle.frame_sink().lines.push(poly_colored(1));
+        assert!(
+            !throttle.should_redraw(false, true),
+            "nothing changed, nothing to redraw"
+        );
     }
 
     #[test]
@@ -127,7 +144,7 @@ mod tests {
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
         throttle.frame_sink().lines.push(poly());
         assert!(
-            throttle.should_redraw(false),
+            throttle.should_redraw(false, false),
             "non-empty + interval elapsed"
         );
         throttle.mark_sent();
@@ -136,7 +153,7 @@ mod tests {
         // redraw to clear what we just sent.
         throttle.frame_sink();
         assert!(
-            throttle.should_redraw(false),
+            throttle.should_redraw(false, false),
             "first empty tick after overlays"
         );
         throttle.mark_sent();
@@ -146,7 +163,7 @@ mod tests {
         for _ in 0..2 {
             throttle.frame_sink();
             assert!(
-                !throttle.should_redraw(false),
+                !throttle.should_redraw(false, false),
                 "later empty ticks must not redraw"
             );
         }
@@ -156,27 +173,27 @@ mod tests {
     fn overlays_already_sent_do_not_redraw() {
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
         throttle.frame_sink().lines.push(poly());
-        assert!(throttle.should_redraw(false));
+        assert!(throttle.should_redraw(false, false));
         throttle.mark_sent();
         for _ in 0..3 {
             throttle.frame_sink().lines.push(poly());
             assert!(
-                !throttle.should_redraw(false),
+                !throttle.should_redraw(false, false),
                 "the frame already shows them"
             );
         }
         throttle.frame_sink().lines.push(poly_colored(1));
-        assert!(throttle.should_redraw(false), "a change redraws");
+        assert!(throttle.should_redraw(false, false), "a change redraws");
     }
 
     #[test]
     fn changed_objects_redraw_at_the_throttle_rate() {
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
         throttle.frame_sink();
-        assert!(!throttle.should_redraw(false));
-        assert!(throttle.should_redraw(true), "objects changed");
+        assert!(!throttle.should_redraw(false, false));
+        assert!(throttle.should_redraw(true, false), "objects changed");
         throttle.interval = Duration::from_secs(60);
-        assert!(!throttle.should_redraw(true), "within the interval");
+        assert!(!throttle.should_redraw(true, false), "within the interval");
     }
 
     #[test]
@@ -186,7 +203,10 @@ mod tests {
         // steady-state animation case.
         let mut throttle = OverlayThrottle::new(Duration::ZERO);
         throttle.frame_sink().lines.push(poly());
-        assert!(throttle.should_redraw(false), "first push always wins");
+        assert!(
+            throttle.should_redraw(false, false),
+            "first push always wins"
+        );
         throttle.mark_sent();
 
         // Pretend we just installed a long interval.
@@ -194,7 +214,7 @@ mod tests {
 
         throttle.frame_sink().lines.push(poly_colored(1));
         assert!(
-            !throttle.should_redraw(false),
+            !throttle.should_redraw(false, false),
             "second push within interval"
         );
     }

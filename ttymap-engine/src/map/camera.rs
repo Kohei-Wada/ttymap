@@ -377,12 +377,8 @@ impl Orbit {
 /// around `from` lays it out; no heading for a point straight above or
 /// below.
 pub(super) fn aim(from: LonLat, up: f64, at: &LookAt) -> (Option<f64>, f64) {
-    let m = geo::EARTH_CIRCUMFERENCE_M / std::f64::consts::TAU * from.lat.to_radians().cos();
-    let mercator = |lat: f64| {
-        (std::f64::consts::FRAC_PI_4 + lat.to_radians() / 2.0)
-            .tan()
-            .ln()
-    };
+    let m = geo::EARTH_RADIUS_M * from.lat.to_radians().cos();
+    let mercator = |lat: f64| geo::mercator_north(lat.to_radians());
     let east = near_heading(0.0, at.lon - from.lon).to_radians() * m;
     let north = (mercator(at.lat) - mercator(from.lat)) * m;
     let run = east.hypot(north);

@@ -141,9 +141,7 @@ impl<'a> Patch<'a> {
 /// The vector tile a far terrain tile reads its water from:
 /// `FAR_COVER_UP` zooms coarser, so one serves several far tiles.
 pub(super) fn cover_key(key: &TileKey) -> TileKey {
-    let z = key.z.saturating_sub(FAR_COVER_UP);
-    let s = 1 << (key.z - z);
-    TileKey::new(z, key.x.div_euclid(s), key.y.div_euclid(s))
+    key.ancestor(FAR_COVER_UP.min(key.z))
 }
 
 #[cfg(test)]

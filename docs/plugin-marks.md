@@ -110,6 +110,7 @@ blink. A model hidden behind a building or ridge holds no labels back.
 Plugin marks and per-frame labels are drawn over models.
 
 Changes ride the next redraw, throttled like overlays
-(`ttymap.opt.runtime.overlay_redraw_ms`); a camera move redraws at once
+(`ttymap.opt.runtime.overlay_redraw_ms`), or every frame while an
+[`animate`](plugin-loops.md) tick is registered; a camera move redraws at once
 and carries every change made before it, so a model moved in the same
 tick as the camera shows in the same frame.

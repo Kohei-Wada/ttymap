@@ -1,8 +1,8 @@
 //! How the ground past the near tiles fades: the earth's curve, the
 //! horizon, and the distance fog.
 
-/// Earth's radius in metres.
-const EARTH_M: f32 = 6_371_000.0;
+use crate::geo;
+
 /// Refraction low in the air: light bends with a radius this share of
 /// the earth's.
 const REFRACTION: f32 = 0.13;
@@ -30,7 +30,7 @@ const FAR_OUTLINE: f32 = 0.85;
 /// of its length (`2 * sqrt(AIR_M / height)`).
 pub(super) fn earth_r(height: f32) -> f32 {
     let share = (2.0 * (AIR_M / height.max(1.0)).sqrt()).min(1.0);
-    EARTH_M / (1.0 - REFRACTION * share)
+    geo::EARTH_MEAN_RADIUS_M / (1.0 - REFRACTION * share)
 }
 
 /// How the ground drops with the earth's curve, more and more away from
@@ -125,16 +125,20 @@ mod tests {
 
     #[test]
     fn refraction_lifts_the_low_horizon_and_fades_from_high_up() {
-        let low = EARTH_M / (1.0 - REFRACTION);
+        let low = geo::EARTH_MEAN_RADIUS_M / (1.0 - REFRACTION);
         assert_eq!(earth_r(1000.0), low);
         assert_eq!(earth_r(30_000.0), low);
         assert!(
-            earth_r(400_000.0) < EARTH_M * 1.05,
+            earth_r(400_000.0) < geo::EARTH_MEAN_RADIUS_M * 1.05,
             "{}",
             earth_r(400_000.0)
         );
         // The true dip of a horizon on a round earth without air.
-        let truth = |h: f32| (EARTH_M / (EARTH_M + h)).acos().to_degrees();
+        let truth = |h: f32| {
+            (geo::EARTH_MEAN_RADIUS_M / (geo::EARTH_MEAN_RADIUS_M + h))
+                .acos()
+                .to_degrees()
+        };
         for (h, slack) in [
             (1000.0, 0.1),
             (15_000.0, 0.3),

@@ -746,6 +746,32 @@ fn api_frame_on_tick_subscribes_each_callback_against_the_tick_registry() {
 }
 
 #[test]
+fn an_animate_tick_asks_for_frames_until_removed() {
+    let Vm {
+        lua,
+        ticks,
+        handles: _handles,
+        ..
+    } = Vm::install(mlua::Lua::new(), None);
+    lua.load("plain = ttymap.on_tick(function() end)")
+        .exec()
+        .expect("exec");
+    assert!(!ticks.animating(), "a plain tick asks for nothing");
+    lua.load("moving = ttymap.on_tick(function() end, { animate = true })")
+        .exec()
+        .expect("exec");
+    assert!(ticks.animating());
+    lua.load("moving:remove()").exec().expect("exec");
+    assert!(!ticks.animating(), "removing it gives the frames up");
+    let err = lua
+        .load("ttymap.on_tick(function() end, { animated = true })")
+        .exec()
+        .expect_err("unknown field")
+        .to_string();
+    assert!(err.contains("animate"), "{err}");
+}
+
+#[test]
 fn on_event_takes_only_bus_event_names() {
     // `ttymap.on_event(name, fn)` takes bus event names only; per-frame
     // work goes through `ttymap.on_tick`.
@@ -1914,7 +1940,7 @@ fn unknown_fields_and_values_are_errors() {
         ),
         (
             r#"ttymap.on_tick(function() end, { before = true })"#,
-            r#"on_tick: unknown field "before" (before_map)"#,
+            r#"on_tick: unknown field "before" (before_map, animate)"#,
         ),
         (
             r#"ttymap.http.fetch("http://127.0.0.1:1/", { timeout = 5 })"#,
