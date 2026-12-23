@@ -34,6 +34,10 @@ pub struct UserPolyline {
     /// Meters above the ground, one per coordinate, or empty for a line
     /// on the ground. Only the 3D view uses it.
     pub alts: Vec<f32>,
+    /// On the flat map, clear the other dots of each cell a fill covers,
+    /// so the line stands out from it. Without it the line's color takes
+    /// the cell's dots, as in the 3D view.
+    pub halo: bool,
 }
 
 /// Text pinned to a world point. The 3D view draws it into the frame;

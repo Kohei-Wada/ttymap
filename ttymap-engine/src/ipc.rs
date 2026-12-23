@@ -561,6 +561,7 @@ mod tests {
                 ],
                 color: Indexed(12),
                 alts: vec![0.0, 500.0],
+                halo: true,
             }],
             marks: vec![UserMark {
                 at: LonLat { lon: 1.0, lat: 2.0 },

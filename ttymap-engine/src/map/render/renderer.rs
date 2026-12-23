@@ -529,7 +529,7 @@ impl Renderer {
                     self.height,
                     turn,
                 );
-                self.picture.overlay(start, poly.color);
+                self.picture.overlay(start, poly.color, poly.halo);
             }
         }
     }
@@ -1326,6 +1326,7 @@ mod tests {
             ],
             color: Indexed(7),
             alts: Vec::new(),
+            halo: true,
         }];
         let frame = renderer
             .draw(&[], 6.0, center, &overlays, None)
@@ -1345,7 +1346,8 @@ mod tests {
     /// (single dot or similar) in the overlay's colour, on the cell's
     /// existing bg (typically the global bg, since punching does not
     /// transfer fg into bg). Net visual: a one-cell gap in the water
-    /// fill where the line passes through.
+    /// fill where the line passes through. Without its halo the cell
+    /// keeps the fill's dots, in the line's color.
     #[test]
     fn overlay_polyline_punches_thin_line_through_saturated_cell() {
         use crate::map::tile::Props;
@@ -1401,6 +1403,7 @@ mod tests {
             ],
             color: Indexed(222),
             alts: Vec::new(),
+            halo: true,
         };
 
         let styler = Arc::new(Styler::new(
@@ -1412,8 +1415,32 @@ mod tests {
             .draw(std::slice::from_ref(&tile), 6.0, center, &[], None)
             .expect("frame");
         let combined = renderer
-            .draw(&[tile], 6.0, center, &[overlay], None)
+            .draw(
+                std::slice::from_ref(&tile),
+                6.0,
+                center,
+                std::slice::from_ref(&overlay),
+                None,
+            )
             .expect("frame");
+        let plain = UserPolyline {
+            halo: false,
+            ..overlay
+        };
+        let without_halo = renderer
+            .draw(&[tile], 6.0, center, &[plain], None)
+            .expect("frame");
+        let mut taken = 0;
+        for (t, b) in tile_only.cells.iter().zip(without_halo.cells.iter()) {
+            if t.ch == '⣿' {
+                assert_eq!(b.ch, '⣿', "without a halo the fill keeps its dots");
+                taken += usize::from(b.fg == Indexed(222));
+            }
+        }
+        assert!(
+            taken > 0,
+            "the line takes the color of the cells it crosses"
+        );
 
         let mut found = false;
         for (i, (t, b)) in tile_only

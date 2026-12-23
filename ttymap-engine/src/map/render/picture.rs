@@ -12,8 +12,13 @@ use crate::theme::Color;
 pub(super) enum Shape {
     /// A polyline, its dots added to those under it.
     Line { points: Range<usize>, color: Color },
-    /// A plugin polyline, punched through cells a fill saturated.
-    Overlay { points: Range<usize>, color: Color },
+    /// A plugin polyline, punched through cells a fill saturated when
+    /// `halo` is set, else its dots added to those under it.
+    Overlay {
+        points: Range<usize>,
+        color: Color,
+        halo: bool,
+    },
     /// An outer ring and its holes, clipped to the padded viewport.
     /// Ranges into `Picture::rings`.
     Fill {
@@ -58,9 +63,13 @@ impl Picture {
     }
 
     /// `line` for a plugin polyline.
-    pub(super) fn overlay(&mut self, start: usize, color: Color) {
+    pub(super) fn overlay(&mut self, start: usize, color: Color, halo: bool) {
         if let Some(points) = self.span(start, 2) {
-            self.shapes.push(Shape::Overlay { points, color });
+            self.shapes.push(Shape::Overlay {
+                points,
+                color,
+                halo,
+            });
         }
     }
 

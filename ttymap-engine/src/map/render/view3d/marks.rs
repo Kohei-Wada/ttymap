@@ -587,6 +587,7 @@ mod tests {
             coords,
             color: Indexed(201),
             alts,
+            halo: true,
         };
         with_ground(|g| g.line(&line, &mut layers));
         pack::cells(&layers.dots(), Indexed(0), Indexed(0), None)
@@ -964,6 +965,7 @@ mod tests {
                 ],
                 color: Indexed(201),
                 alts,
+                halo: true,
             };
             with_ground(|g| g.line(&line, &mut layers));
             let cells = pack::cells(&layers.dots(), Indexed(0), Indexed(0), None);

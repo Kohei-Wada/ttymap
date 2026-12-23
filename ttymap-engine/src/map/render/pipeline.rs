@@ -1227,6 +1227,7 @@ mod tests {
             ],
             color: Indexed(201),
             alts,
+            halo: true,
         };
         let plain = Overlays {
             inset: None,

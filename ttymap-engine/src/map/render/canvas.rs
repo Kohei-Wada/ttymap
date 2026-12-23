@@ -113,8 +113,19 @@ impl Canvas {
                 Shape::Text { text, x, y, color } => {
                     self.text(&picture.text[text.clone()], *x, *y, *color);
                 }
-                Shape::Overlay { points, color } => {
+                Shape::Overlay {
+                    points,
+                    color,
+                    halo: true,
+                } => {
                     self.polyline_punching(&picture.points[points.clone()], *color);
+                }
+                Shape::Overlay {
+                    points,
+                    color,
+                    halo: false,
+                } => {
+                    self.polyline(&picture.points[points.clone()], *color);
                 }
             }
         }
@@ -493,7 +504,7 @@ mod tests {
         picture.text("Hi", 40, 20, Indexed(7));
         let start = picture.points.len();
         picture.points.extend_from_slice(&[(0, 36), (79, 36)]);
-        picture.overlay(start, Indexed(9));
+        picture.overlay(start, Indexed(9), true);
 
         let mut canvas = Canvas::new(80, 40);
         canvas.paint(&picture, || true);

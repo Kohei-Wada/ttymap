@@ -275,11 +275,13 @@ fn plugin_marks() -> Overlays {
             coords: around.map(|(x, y)| at(x * 0.002, y * 0.002)).to_vec(),
             color: Indexed(51),
             alts: Vec::new(),
+            halo: true,
         },
         UserPolyline {
             coords: vec![at(0.0, 0.0), at(0.003, 0.002)],
             color: Indexed(226),
             alts: vec![0.0, 150.0],
+            halo: true,
         },
     ];
     Overlays {
@@ -2610,6 +2612,7 @@ fn the_earth_from_36000_km_with_marks_and_a_line() {
             ],
             color: Indexed(226),
             alts: Vec::new(),
+            halo: true,
         }],
         marks: vec![mark(138.0, 36.0, "X"), mark(-60.0, -30.0, "Y")],
         inset: None,
