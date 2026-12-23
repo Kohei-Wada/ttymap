@@ -1,6 +1,7 @@
 //! The terrain: its triangles kept nearest per dot with their lighting,
 //! elevation and land cover, then dithered into dots by them.
 
+use super::super::camera::Surface;
 use super::super::cover::{self, Patch};
 use super::super::fog::Far;
 use super::super::ground::COVER_DENS;
@@ -175,22 +176,34 @@ impl Layers {
     pub(in crate::map::render::view3d) fn fill_on_terrain(
         &mut self,
         rings: &[Vec<(f32, f32)>],
-        plane: [f32; 3],
+        surface: Surface,
         color: Color,
         dens: u8,
     ) {
-        let [a, b, c] = plane;
         self.scan(rings, |l, r, x0, x1| {
-            let mut near = a * (x0 as f32 + 0.5) + b * (r as f32 + 0.5) + c;
             let row = r * l.w - l.base;
-            for i in row + x0..row + x1 {
+            let y = r as f32 + 0.5;
+            let on = |l: &mut Self, i: usize, near: f32| {
                 let g = l.ground[i];
                 if g > 0.0 && near >= g * (1.0 - WATER_SLACK) {
                     l.face[i] = color;
                     l.line[i] = Color::NONE;
                     l.dens[i] = dens;
                 }
-                near += a;
+            };
+            match surface {
+                Surface::Plane([a, b, c]) => {
+                    let mut near = a * (x0 as f32 + 0.5) + b * y + c;
+                    for i in row + x0..row + x1 {
+                        on(l, i, near);
+                        near += a;
+                    }
+                }
+                Surface::Water(water) => {
+                    for (x, i) in (x0..x1).zip(row + x0..row + x1) {
+                        on(l, i, water.near(x as f32 + 0.5, y));
+                    }
+                }
             }
         });
     }
