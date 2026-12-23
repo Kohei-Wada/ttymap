@@ -19,7 +19,7 @@ const H: usize = 67;
 const MARGIN: f64 = 3.0;
 
 const SWEEP: &str = r#"
-W, H = ...
+W, H, ONLY_ID, ONLY_HIGH = ...
 view.eye = function() return { fov = 45, row = 0.5, min_look_down = -60 } end
 view.area_width = function() return W end
 view.area_height = function() return H end
@@ -73,7 +73,8 @@ local function corners(a)
 end
 
 records, shapes = {}, {}
-for id, name in pairs(IDS) do
+do
+    local id, name = ONLY_ID, IDS[ONLY_ID]
     local a = require("plugin.tps.aircraft." .. id)
     pose.heading, pose.alt, pose.pitch, pose.roll = 0, GROUND + 500, 0, 0
     cam.heading = 0
@@ -98,7 +99,11 @@ for id, name in pairs(IDS) do
             shape = step > 0 and shape or 0,
         }
     end
+    local highs = {}
     for _, h in ipairs(id == "drone" and DRONE_HIGH or HIGH) do
+        if h[1] == ONLY_HIGH then highs[#highs + 1] = h end
+    end
+    for _, h in ipairs(highs) do
         local high = h[2]
         for _, terrain in ipairs({ "flat", "ridge" }) do
             ridge = terrain == "ridge"
@@ -150,8 +155,9 @@ struct Shot {
     shape: usize,
 }
 
-/// The shots, and the aircraft's corners where they are in each pose.
-fn shots() -> (Vec<Shot>, Vec<Vec<[f64; 3]>>) {
+/// The shots of aircraft `id` at height `high`, and the aircraft's
+/// corners where they are in each pose.
+fn shots(id: &str, high: &str) -> (Vec<Shot>, Vec<Vec<[f64; 3]>>) {
     let vm = crate::test_support::Vm::new();
     super::vm::prepend_package_path(&vm.lua, &crate::test_support::fetched_plugins());
     vm.exec(PRELUDE);
@@ -159,7 +165,7 @@ fn shots() -> (Vec<Shot>, Vec<Vec<[f64; 3]>>) {
     vm.exec("tps.setup({ look_back = false })");
     vm.lua
         .load(SWEEP)
-        .call::<()>((W, H))
+        .call::<()>((W, H, id, high))
         .unwrap_or_else(|e| panic!("{e}"));
     let records: mlua::Table = vm.lua.globals().get("records").expect("records");
     let xyz = |t: mlua::Table| -> [f64; 3] {
@@ -299,9 +305,11 @@ fn fits(cam: [f64; 5], corners: &[[f64; 3]]) -> bool {
     hi - lo <= 2.0 * (2.0 * H as f64 - 4.0 * MARGIN).atan2(f)
 }
 
-#[test]
-fn the_chase_camera_keeps_the_aircraft_in_place_on_screen_over_the_ground_over_its_whole_range() {
-    let (shots, corners) = shots();
+/// The chase camera of aircraft `id` at height `high` keeps the aircraft
+/// in place on screen over the ground over its whole range.
+fn holds(id: &str, high: &str) {
+    let (shots, corners) = shots(id, high);
+    assert!(!shots.is_empty(), "no shots for {id} {high}");
     // Failed shots by what failed and in which group of cases, and the first of each.
     let mut fails = std::collections::BTreeMap::<String, (usize, String)>::new();
     let mut fail = |kind: &str, s: &Shot, why: String| {
@@ -390,4 +398,31 @@ fn the_chase_camera_keeps_the_aircraft_in_place_on_screen_over_the_ground_over_i
         shots.len(),
         lines.join("\n")
     );
+}
+
+macro_rules! holds {
+    ($($name:ident: $id:literal $high:literal,)*) => {
+        $(#[test]
+        fn $name() {
+            holds($id, $high);
+        })*
+    };
+}
+
+holds! {
+    the_airliner_low_keeps_its_place: "airliner" "low",
+    the_airliner_at_500_m_keeps_its_place: "airliner" "500 m",
+    the_airliner_at_15_km_keeps_its_place: "airliner" "15 km",
+    the_airliner_in_orbit_keeps_its_place: "airliner" "orbit",
+    the_fighter_low_keeps_its_place: "fighter" "low",
+    the_fighter_at_500_m_keeps_its_place: "fighter" "500 m",
+    the_fighter_at_15_km_keeps_its_place: "fighter" "15 km",
+    the_fighter_in_orbit_keeps_its_place: "fighter" "orbit",
+    the_shuttle_low_keeps_its_place: "shuttle" "low",
+    the_shuttle_at_500_m_keeps_its_place: "shuttle" "500 m",
+    the_shuttle_at_15_km_keeps_its_place: "shuttle" "15 km",
+    the_shuttle_in_orbit_keeps_its_place: "shuttle" "orbit",
+    the_drone_at_2_m_keeps_its_place: "drone" "2 m",
+    the_drone_low_keeps_its_place: "drone" "low",
+    the_drone_at_300_m_keeps_its_place: "drone" "300 m",
 }
