@@ -51,10 +51,9 @@ impl std::fmt::Debug for Blocks {
     }
 }
 
-/// The footprints in tile units as drawn, each building's box and
-/// middle, and the buildings over each of `CELLS` × `CELLS` cells.
+/// Each building's box and middle in tile units as drawn, and the
+/// buildings over each of `CELLS` × `CELLS` cells.
 struct Index {
-    points: Vec<[f64; 2]>,
     boxes: Vec<[f64; 4]>,
     middles: Vec<[f32; 2]>,
     starts: Vec<u32>,
@@ -133,10 +132,6 @@ impl Blocks {
 
     fn index(&self) -> &Index {
         self.index.get_or_init(|| {
-            // As the scene reads them, so the ground under the middle is the drawn one's.
-            let scale = 1.0 / self.extent as f32;
-            let tile = |p: &[i32; 2]| [p[0] as f32 * scale, p[1] as f32 * scale];
-            let points = self.points.iter().map(|p| tile(p).map(f64::from)).collect();
             let mut boxes = Vec::with_capacity(self.buildings.len());
             let mut middles = Vec::with_capacity(self.buildings.len());
             let mut cells = vec![Vec::new(); CELLS * CELLS];
@@ -144,7 +139,7 @@ impl Blocks {
                 let (_, outer) = self.span(i);
                 let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
                 for p in &self.points[outer.clone()] {
-                    let p = tile(p);
+                    let p = self.tile(p);
                     for k in 0..2 {
                         lo[k] = lo[k].min(p[k]);
                         hi[k] = hi[k].max(p[k]);
@@ -169,13 +164,24 @@ impl Blocks {
             }
             starts.push(ids.len() as u32);
             Index {
-                points,
                 boxes,
                 middles,
                 starts,
                 ids,
             }
         })
+    }
+
+    /// `p` in tile units as the scene reads it, so the ground under a
+    /// middle is the drawn one's.
+    fn tile(&self, p: &[i32; 2]) -> [f32; 2] {
+        let scale = 1.0 / self.extent as f32;
+        p.map(|v| v as f32 * scale)
+    }
+
+    /// Point `k` in tile units.
+    fn point(&self, k: usize) -> V {
+        self.tile(&self.points[k]).map(f64::from)
     }
 
     /// Where ring `r` starts in `points`.
@@ -207,10 +213,10 @@ impl Blocks {
         })
     }
 
-    fn inside(&self, ix: &Index, i: usize, p: V) -> bool {
+    fn inside(&self, i: usize, p: V) -> bool {
         let mut inside = false;
         for (a, b) in self.edges(i) {
-            let (a, b) = (ix.points[a], ix.points[b]);
+            let (a, b) = (self.point(a), self.point(b));
             if (a[1] > p[1]) != (b[1] > p[1])
                 && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
             {
@@ -235,9 +241,7 @@ impl Blocks {
             .map(|&i| i as usize)
             .filter(|&i| {
                 let b = ix.boxes[i];
-                (b[0]..=b[2]).contains(&p[0])
-                    && (b[1]..=b[3]).contains(&p[1])
-                    && self.inside(ix, i, p)
+                (b[0]..=b[2]).contains(&p[0]) && (b[1]..=b[3]).contains(&p[1]) && self.inside(i, p)
             })
             .map(|i| self.top(ix, i, &ground))
             .reduce(f32::max)
@@ -292,7 +296,7 @@ impl Blocks {
                 continue;
             }
             let limit = best.map_or(len, |h| h.t);
-            if let Some((t, normal)) = self.meet(ix, i, s, u, limit, r) {
+            if let Some((t, normal)) = self.meet(i, s, u, limit, r) {
                 best = Some(Hit { t, top, normal });
             }
         }
@@ -301,16 +305,16 @@ impl Blocks {
 
     /// Where a disc of radius `r` going from `s` along `u` first touches
     /// building `i` within `limit`, and the wall's outward normal there.
-    fn meet(&self, ix: &Index, i: usize, s: V, u: V, limit: f64, r: f64) -> Option<(f64, V)> {
+    fn meet(&self, i: usize, s: V, u: V, limit: f64, r: f64) -> Option<(f64, V)> {
         // Starting in it or on it: out through the nearest wall.
         let near = self
             .edges(i)
             .map(|(a, b)| {
-                let (a, b) = (ix.points[a], ix.points[b]);
+                let (a, b) = (self.point(a), self.point(b));
                 (point_segment(s, a, b), a, b)
             })
             .min_by(|x, y| x.0.total_cmp(&y.0))?;
-        if near.0 <= r || self.inside(ix, i, s) {
+        if near.0 <= r || self.inside(i, s) {
             return Some((0.0, outward(near.1, near.2)));
         }
         let mut best: Option<(f64, V)> = None;
@@ -320,7 +324,7 @@ impl Blocks {
             }
         };
         for (a, b) in self.edges(i) {
-            let (a, b) = (ix.points[a], ix.points[b]);
+            let (a, b) = (self.point(a), self.point(b));
             let n = outward(a, b);
             if r == 0.0 {
                 if let Some(t) = ray_segment(s, u, a, b) {
