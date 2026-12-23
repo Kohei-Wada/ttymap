@@ -234,7 +234,7 @@ impl TileStore {
             // Until it comes, the coarser tile it is part of, if kept.
             let mut k = key;
             while k.z > 3 {
-                k = TileKey::new(k.z - 1, k.x / 2, k.y / 2);
+                k = k.ancestor(1);
                 if let Some(t) = self.globe_tiles.get(&k).cloned() {
                     if !g.tiles.iter().any(|(o, _)| *o == k) {
                         g.tiles.push((k, t));

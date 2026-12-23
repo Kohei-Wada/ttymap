@@ -522,7 +522,7 @@ impl Lens {
         }
         self.relief
             .blocks((t.x.floor() as i32).rem_euclid(size), t.y.floor() as i32)?;
-        let m = geo::EARTH_CIRCUMFERENCE_M * ll.lat.to_radians().cos() / f64::from(size);
+        let m = geo::tile_meters(ll.lat, z);
         let h = heading.to_radians();
         let u = [h.sin(), -h.cos()];
         let (len, r) = (distance.max(0.0) / m, width.max(0.0) / 2.0 / m);
