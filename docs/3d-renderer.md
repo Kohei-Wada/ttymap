@@ -87,9 +87,11 @@ The ground is split by depth so each piece is drawn once.
 - Roads stop with the fog (trunk and primary at 0.3 of it, motorways at
   0.6, tertiary 0.3 and secondary 0.45 in the mid band): ending them
   later piles them into level stripes along the horizon.
+- A near way's segment past its class's end over any ground of its tile
+  is not cut to the grid.
 - Buildings that cannot show are dropped a cell at a time
-  (`scene::Cells`, 8×8 a tile) before any corner is projected: out of
-  sight, or too low and far to draw anything (`look::gone`).
+  (`scene::Cells`, 8×8 a tile) before projecting: out of sight, or too
+  low and far to show (`look::gone`).
 - A building past `FADE_FROM` that shows no edge is left out: its faces
   hid most road dots in the near range's tail.
 - Lines on terrain test depth at each dot's center, where the terrain's

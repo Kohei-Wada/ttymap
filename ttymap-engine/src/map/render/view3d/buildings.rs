@@ -628,7 +628,7 @@ mod tests {
     use super::super::layers::{Layers, Tints};
     use super::super::pack;
     use super::super::scene::{Bounds, Cells, Vertex};
-    use super::super::tests::camera;
+    use super::super::tests::{Rng, camera, somewhere};
     use super::*;
     use crate::theme::Indexed;
 
@@ -720,77 +720,6 @@ mod tests {
         fn edges(&self) -> Vec<&Edge> {
             self.painter.rec.edges(record::EDGES).collect()
         }
-    }
-
-    /// The same cases each run.
-    struct Rng(u64);
-
-    impl Rng {
-        fn unit(&mut self) -> f32 {
-            self.0 = self
-                .0
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (self.0 >> 40) as f32 / (1u64 << 24) as f32
-        }
-
-        fn within(&mut self, lo: f32, hi: f32) -> f32 {
-            lo + (hi - lo) * self.unit()
-        }
-    }
-
-    /// A frame's camera of any kind, from anywhere between the poles'
-    /// circles and up to where the ball takes over, and the near tiles
-    /// around it.
-    fn somewhere(rng: &mut Rng) -> (Camera, Vec<Placement>) {
-        use super::super::camera::frame;
-        use crate::geo::LonLat;
-        use crate::map::camera::Alt;
-        let center = LonLat {
-            lon: f64::from(rng.within(-180.0, 180.0)),
-            lat: f64::from(rng.within(-72.0, 72.0)),
-        };
-        let eye = rng.unit() < 0.4;
-        let view = crate::map::View3d {
-            heading: f64::from(rng.within(0.0, 360.0)),
-            pitch: f64::from(if eye {
-                rng.within(-90.0, 90.0)
-            } else {
-                rng.within(12.0, 90.0)
-            }),
-            alt: eye.then_some(Alt {
-                m: 0.0,
-                sea: false,
-                eye: true,
-            }),
-            fov: f64::from(rng.within(30.0, 110.0)),
-            roll: f64::from(if rng.unit() < 0.5 {
-                0.0
-            } else {
-                rng.within(-80.0, 80.0)
-            }),
-        };
-        let size = (
-            rng.within(40.0, 400.0) as usize,
-            rng.within(20.0, 240.0) as usize,
-        );
-        let zoom = f64::from(rng.within(5.0, 19.0));
-        let rise = if rng.unit() < 0.5 {
-            0.0
-        } else {
-            rng.within(1.0, 4000.0)
-        };
-        let (mut cam, at, _) = frame(center, zoom, view, (size.0, size.1, 1.0), rise);
-        cam.set_ball(if rng.unit() < 0.7 { 0.0 } else { rng.unit() });
-        (cam.zlo, cam.zhi) = (rng.within(-800.0, 0.0), rng.within(0.0, 3000.0));
-        let zt = at.z.min(14);
-        let k = f64::from(1u32 << (at.z - zt));
-        let (x, y) = ((at.cx / k).floor(), (at.cy / k).floor());
-        let tiles = (-2..=2)
-            .flat_map(|i| (-2..=2).map(move |j| (f64::from(i), f64::from(j))))
-            .map(|(i, j)| at.placement(zt, x + i, y + j))
-            .collect();
-        (cam, tiles)
     }
 
     /// Buildings of any size and height over a tile and a little past it.
