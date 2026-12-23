@@ -10,6 +10,8 @@
 local caption = require("ttymap.caption")
 local place_search = require("ttymap.place_search")
 
+-- _meta.lua declares `setup` too, for plugins.
+---@diagnostic disable: duplicate-set-field
 local M = ttymap.ctl
 
 local CAMERA_DURATION = 1.0
@@ -32,6 +34,9 @@ local function camera_params(extra)
     return params
 end
 
+---@class ttymap.ctl.Reached: ttymap.Camera
+---@field found? { name: string, lon: number, lat: number }
+
 local function fly(params, duration, reply, found)
     ttymap.map.fly({
         lon = params.lon,
@@ -44,7 +49,7 @@ local function fly(params, duration, reply, found)
     }, {
         duration = params.duration or duration,
         on_done = function()
-            local cam = ttymap.map.camera()
+            local cam = ttymap.map.camera() --[[@as ttymap.ctl.Reached]]
             cam.found = found and { name = found.name, lon = found.lon, lat = found.lat }
             reply(cam)
         end,
@@ -76,7 +81,7 @@ function M.setup()
             return
         end
         local job = place_search.start(params.query, ttymap.map.camera())
-        local tick
+        local tick ---@type ttymap.Handle
         tick = ttymap.on_tick(function()
             local all, err = job:try_take()
             if not all and not err then return end
@@ -85,6 +90,7 @@ function M.setup()
                 reply(nil, err)
                 return
             end
+            ---@cast all -nil
             local found = all[1]
             if not found then
                 reply(nil, "no results for " .. params.query)

@@ -132,7 +132,7 @@ ttymap.on_tick(function(frame)
 
     local cam = frame:camera()
     local lon, lat = cam.lon, cam.lat
-    local zoom = cam.zoom
+    local zoom = cam.zoom ---@type number?
 
     tick_speed(lat, lon)
     if chrome.held("info") then return end

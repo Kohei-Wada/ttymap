@@ -98,11 +98,11 @@ local function at_address(p, q, words)
         end
         return false
     end
-    local rest = {}
+    local kept = {}
     for w in q:gmatch("[^%s,]+") do
-        if not w:find("%d") then rest[#rest + 1] = w end
+        if not w:find("%d") then kept[#kept + 1] = w end
     end
-    rest = table.concat(rest, " ")
+    local rest = table.concat(kept, " ")
     return q:find(street, 1, true) ~= nil or (rest ~= "" and street:find(rest, 1, true) ~= nil)
 end
 

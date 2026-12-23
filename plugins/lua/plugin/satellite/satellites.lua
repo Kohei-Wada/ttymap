@@ -216,6 +216,7 @@ function M.make(specs)
                 and sat.course
                 and models.place(view, models.shape_of(sat.norad_id).span, p.lon, p.lat, p.alt)
             if scale then
+                ---@cast p -false, -nil
                 local color = (i == selected) and "accent_alt" or sat.color
                 local shape = models.shape_of(sat.norad_id)
                 p.heading, p.pitch = sat.course[1], sat.course[2]

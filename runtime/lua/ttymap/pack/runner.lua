@@ -46,6 +46,7 @@ end
 -- git must fail rather than prompt on the raw-mode screen, and must not
 -- follow a repository inherited from, say, a git hook.
 local function git_env()
+    ---@type table<string, string|false>
     local env = { GIT_TERMINAL_PROMPT = "0" }
     for _, name in ipairs(REPOSITORY_VARS) do
         env[name] = false
@@ -140,7 +141,7 @@ end
 -- The whole operation; runs inside the coroutine.
 local function operate(kind, packages, hooks, locked)
     local changed, failed, restart = 0, 0, false
-    local git_missing = false
+    local git_missing = false ---@type boolean?
 
     local function fail(p, what, detail, quiet)
         failed = failed + 1

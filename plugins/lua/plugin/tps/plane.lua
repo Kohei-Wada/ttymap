@@ -406,7 +406,11 @@ function M.target_line(p, t)
         r, c = M.closing(p, sat.tle, t)
     end
     if not r then return nil end
+    ---@cast sat table
     local ahead, right, up = M.offset(p, sat.tle, t)
+    ---@cast ahead number
+    ---@cast right number
+    ---@cast up number
     return string.format(
         "%s %s, %s %s, %s %s, %s %s, %s %s",
         sat.name,
@@ -438,8 +442,8 @@ function M.step(p, dt, ground)
     if high > 0 then speed = math.max(speed, math.min(plane.max_speed, plane.min_speed + high / M.HIGH_TAU)) end
     p.speed = ease(p.speed, speed, dt, plane.speed_tau)
 
-    local rate = plane.turn_rate * math.tan(math.rad(p.bank)) / math.tan(math.rad(plane.max_bank))
-    p.heading = (p.heading + rate * dt) % 360
+    local turn = plane.turn_rate * math.tan(math.rad(p.bank)) / math.tan(math.rad(plane.max_bank))
+    p.heading = (p.heading + turn * dt) % 360
     local pr = math.rad(p.pitch)
     p.lon, p.lat = M.move(p.lon, p.lat, p.heading, p.speed * math.cos(pr) * dt, p.alt)
     if p.lon > 180 then

@@ -57,7 +57,14 @@ local confirm = nil -- name waiting for the second `d`
 -- Text being typed: { text, fresh, warn, place | rename, job }.
 -- `fresh` = the text is a suggestion, replaced by the first key;
 -- `warn` = the name is in use and Enter replaces it.
-local input = nil
+---@class bookmark.Input
+---@field text string
+---@field fresh? boolean
+---@field warn? boolean
+---@field place? table
+---@field rename? string
+---@field job? ttymap.Job
+local input = nil ---@type bookmark.Input?
 
 local function reload(keep)
     all, names = load(), {}
@@ -142,7 +149,9 @@ local function start_add()
     }
 end
 
+-- commit, edit, type_key and input_item run only while a name is typed.
 local function commit()
+    ---@cast input -nil
     local name = trim(input.text)
     if name == "" then return end
     reload(names[selected])
@@ -160,10 +169,12 @@ local function commit()
 end
 
 local function edit(text)
+    ---@cast input -nil
     input.text, input.fresh, input.warn = text, false, nil
 end
 
 local function type_key(key)
+    ---@cast input -nil
     if key.code == "Esc" then
         input = nil
     elseif key.code == "Enter" then
@@ -182,6 +193,7 @@ end
 -- Window
 ------------------------------------------------------------
 local function input_item()
+    ---@cast input -nil
     local hint = input.warn and "  name in use: Enter replaces it" or "  Enter save   Esc cancel"
     return {
         { { text = "› " .. input.text .. "▏", style = "accent" } },

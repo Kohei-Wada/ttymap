@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "Lua 5.4",
+  "runtime.path": ["?.lua", "?/init.lua"],
+  "workspace.library": ["runtime/lua", "plugins/lua"],
+  "workspace.ignoreDir": ["target", "docs", "site", "films", ".github"],
+  "workspace.checkThirdParty": false
+}

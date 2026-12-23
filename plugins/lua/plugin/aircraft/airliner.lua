@@ -46,7 +46,7 @@ end
 
 local FIN = { { 0, -12, 2 * R }, { 0, -18.5, 11.5 }, { 0, -20.5, 11.5 }, { 0, -19, 2 * R } }
 
-local shape, faces, far = {}, {}, {}
+local shape, faces, far = {}, {}, {} ---@type number[][], number[][], number[][]
 
 for i, r in ipairs(rings) do
     ring(shape, r)

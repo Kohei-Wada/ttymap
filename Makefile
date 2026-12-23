@@ -38,7 +38,7 @@ SYS_DATA_DIR  := $(DESTDIR)$(PREFIX)/share/ttymap
 
 .PHONY: help install install-bin install-runtime \
         install-system install-system-bin install-system-runtime \
-        uninstall clean docs docs-lint
+        uninstall clean docs docs-lint lua-lint
 
 # `make` with no target lists what's available. Mirrors the "first
 # target is the default" make convention while making the default
@@ -54,6 +54,7 @@ help:
 	@echo '  clean            cargo clean'
 	@echo '  docs             every docs check: lint, Lua examples, site build, links (in `nix develop`)'
 	@echo '  docs-lint        spelling, Markdown form, page and paragraph length (in `nix develop`)'
+	@echo '  lua-lint         form, lint and types of the bundled Lua (in `nix develop`)'
 	@echo '  help             show this message'
 	@echo ''
 	@echo 'Packaging (not for interactive use):'
@@ -129,3 +130,10 @@ docs: docs-lint
 	site/build.sh
 	lychee --offline --include-fragments --no-progress \
 		--exclude-path target/site/docs/404.html 'target/site/**/*.html' 'docs/*.md' README.md
+
+LUA := runtime plugins
+
+lua-lint:
+	stylua --check $(LUA)
+	luacheck -q $(LUA)
+	lua-language-server --check=. --checklevel=Warning --logpath=target/lua-language-server

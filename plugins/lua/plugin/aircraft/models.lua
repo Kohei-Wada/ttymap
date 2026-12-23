@@ -22,9 +22,10 @@ local SPAN = airliner.span
 local shown = {}
 local pose = { lon = 0, lat = 0, alt = 0, sea = true, heading = 0, pitch = 0 }
 
+---@param kind "shape"|"far"
 local function add(kind, scale, color)
     return ttymap.map.add_model({
-        segments = airliner[kind],
+        segments = airliner[kind] --[[@as number[][] ]],
         faces = kind == "shape" and airliner.faces or nil,
         scale = scale,
         color = color,

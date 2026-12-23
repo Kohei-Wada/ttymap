@@ -20,7 +20,7 @@ local STATES = {
 local w = nil -- window handle while open
 local opened = {} -- ids of the opened sources
 local rows = {} -- what each item is: { id, line }, line 0 being the source's
-local cursor = nil -- the selected one of `rows`
+local cursor = nil ---@type { id: string, line: integer }? the selected one of `rows`
 local selected = 1
 local last = nil -- last item of the selected source, if opened
 
@@ -323,13 +323,13 @@ local function build_items(width)
     for _, source in ipairs(list) do
         local lines = opened[source.id] and details(source, cols) or {}
         table.insert(lines, 1, source_row(source, cols))
-        local mine = cursor and cursor.id == source.id
-        if mine then at = #items + math.min(cursor.line, #lines - 1) + 1 end
+        local mine = cursor and cursor.id == source.id and cursor
+        if mine then at = #items + math.min(mine.line, #lines - 1) + 1 end
         for line, item in ipairs(lines) do
             items[#items + 1] = item
             rows[#rows + 1] = { id = source.id, line = line - 1 }
         end
-        if mine and cursor.line == 0 and #lines > 1 then last = #items end
+        if mine and mine.line == 0 and #lines > 1 then last = #items end
     end
     selected = at or math.min(selected, #rows)
     cursor = rows[selected]
@@ -355,6 +355,7 @@ local function handle_key(key)
     elseif window.down_pressed(key) then
         move(1, key.ctrl)
     elseif key.code == "Enter" then
+        ---@cast cursor -nil built-in is always a row
         opened[cursor.id] = not opened[cursor.id] or nil
         cursor = { id = cursor.id, line = 0 }
     elseif window.is_close_key(key) then

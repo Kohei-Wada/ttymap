@@ -191,7 +191,7 @@ end
 -- Let go of the aircraft's height, and come back within the map's zoom range.
 local RELEASE = { alt = false, zoom = 16 }
 
-local state = nil
+local state = nil ---@type table?
 local keys = {}
 -- Whether the look swings back by itself; *Flight: look back* turns it.
 local look_back = true
@@ -404,6 +404,8 @@ local function lift(s, frame, lon, lat, alt, heading, down, dt)
     if s.craft.moves == plane and s.turn == 0 and s.tilt >= 0 then
         e, n, u = plane.sight(s.craft, lon, lat, alt)
     end
+    ---@cast n number set with e
+    ---@cast u number set with e
     local eye = frame:eye()
     local h = math.rad(heading)
     if eye and e and e * math.sin(h) + n * math.cos(h) > 0 and math.sqrt(e * e + n * n + u * u) < FOLLOW then
@@ -734,6 +736,7 @@ end
 -- Fly on as entry `e` from where the aircraft is.
 local function switch(e)
     local s = state
+    ---@cast s -nil only called while flying
     local before = s.kind.aircraft
     if s.craft then
         local p = before.pose(s.craft)

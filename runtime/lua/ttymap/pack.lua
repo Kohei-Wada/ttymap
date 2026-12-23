@@ -52,10 +52,11 @@ local locked = {}
 -- Installs start at the first map frame. Messages show at once: the
 -- notify lib paints before that frame too.
 local missing = {}
-local subscription = nil
+local subscription = nil ---@type ttymap.Handle?
 local hooks
 
 local function on_first_tick()
+    ---@cast subscription -nil
     subscription:remove()
     if #missing > 0 then runner.start("install", missing, hooks, locked) end
 end
@@ -217,11 +218,11 @@ end
 local GRACE_S = 10
 
 local function fall_back_later(p)
-    local deadline, subscription
-    subscription = ttymap.on_tick(function()
+    local deadline, waiting
+    waiting = ttymap.on_tick(function()
         deadline = deadline or ttymap.now() + GRACE_S
         if not p.loaded and ttymap.now() >= deadline then fall_back(p) end
-        if p.loaded then subscription:remove() end
+        if p.loaded then waiting:remove() end
     end)
 end
 
