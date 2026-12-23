@@ -187,17 +187,14 @@ fn mercator(ll: LonLat) -> (f64, f64) {
     let phi = ll.lat.to_radians();
     (
         (ll.lon + 180.0) / 360.0,
-        0.5 - (std::f64::consts::FRAC_PI_4 + phi / 2.0).tan().ln() / (2.0 * std::f64::consts::PI),
+        0.5 - geo::mercator_north(phi) / (2.0 * std::f64::consts::PI),
     )
 }
 
 fn unmercator(x: f64, y: f64) -> LonLat {
     LonLat {
         lon: x.rem_euclid(1.0) * 360.0 - 180.0,
-        lat: (std::f64::consts::PI * (1.0 - 2.0 * y))
-            .sinh()
-            .atan()
-            .to_degrees(),
+        lat: geo::tile_lat(y, 1.0).to_degrees(),
     }
 }
 

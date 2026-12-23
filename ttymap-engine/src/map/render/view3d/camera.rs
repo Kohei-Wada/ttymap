@@ -10,9 +10,6 @@ use crate::map::camera::{FOV_DEG, LOW_DIST, MAX_EYE_PITCH, MIN_PITCH, UP_PITCH, 
 use crate::map::tile::TileKey;
 use std::f64::consts::{PI, TAU};
 
-/// Radius in metres of the sphere the tiles are drawn on.
-const SPHERE_M: f64 = geo::EARTH_CIRCUMFERENCE_M / TAU;
-
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
 pub(super) const NEAR_BUILDING: f32 = 0.15;
@@ -140,17 +137,6 @@ pub(crate) fn tile_zoom(zoom: f64, width: usize) -> u32 {
     }
 }
 
-pub(super) fn tile_meters(lat: f64, z: u32) -> f64 {
-    geo::EARTH_CIRCUMFERENCE_M * lat.to_radians().cos() / f64::from(geo::tile_grid_size(z))
-}
-
-/// Latitude in radians of the row `y` tile units down at zoom `z`.
-fn tile_lat(y: f64, z: u32) -> f64 {
-    (PI * (1.0 - 2.0 * y / f64::from(geo::tile_grid_size(z))))
-        .sinh()
-        .atan()
-}
-
 #[derive(Clone)]
 pub(super) struct Camera {
     pub(super) w: f32,
@@ -229,7 +215,7 @@ impl Camera {
         height: usize,
         z: u32,
     ) -> Self {
-        let tile_m = tile_meters(lat, z);
+        let tile_m = geo::tile_meters(lat, z);
         let f = focal(width, view.fov);
         let heading = view.heading.to_radians();
         let pitch = view.pitch.to_radians();
@@ -852,7 +838,7 @@ pub(super) struct Anchor {
 
 impl Anchor {
     pub(super) fn new(cx: f64, cy: f64, z: u32) -> Self {
-        let lat = tile_lat(cy, z);
+        let lat = geo::tile_lat(cy, f64::from(geo::tile_grid_size(z)));
         Anchor {
             cx,
             cy,
@@ -864,16 +850,17 @@ impl Anchor {
     /// Metres east and north of the center of the point `x`, `y` in tile
     /// units.
     pub(super) fn ground(&self, x: f64, y: f64) -> [f64; 2] {
-        let dlon = (x - self.cx) / f64::from(geo::tile_grid_size(self.z)) * TAU;
-        let (s, c) = tile_lat(y, self.z).sin_cos();
+        let n = f64::from(geo::tile_grid_size(self.z));
+        let dlon = (x - self.cx) / n * TAU;
+        let (s, c) = geo::tile_lat(y, n).sin_cos();
         let ((s0, c0), (sd, cd)) = (self.lat, dlon.sin_cos());
         let (east, north) = (sd * c, c0 * s - s0 * c * cd);
         let h = east.hypot(north);
         // Metres per unit of `h`: the arc over the chord's sine.
         let k = if h > 0.0 {
-            SPHERE_M * h.atan2(s0 * s + c0 * c * cd) / h
+            geo::EARTH_RADIUS_M * h.atan2(s0 * s + c0 * c * cd) / h
         } else {
-            SPHERE_M
+            geo::EARTH_RADIUS_M
         };
         [east * k, north * k]
     }
@@ -882,13 +869,17 @@ impl Anchor {
     pub(super) fn tile(&self, east: f32, north: f32) -> (f64, f64) {
         let (east, north) = (f64::from(east), f64::from(north));
         let h = east.hypot(north);
-        let (sa, ca) = (h / SPHERE_M).sin_cos();
-        let k = if h > 0.0 { sa / h } else { 1.0 / SPHERE_M };
+        let (sa, ca) = (h / geo::EARTH_RADIUS_M).sin_cos();
+        let k = if h > 0.0 {
+            sa / h
+        } else {
+            1.0 / geo::EARTH_RADIUS_M
+        };
         let (s0, c0) = self.lat;
         let s = (s0 * ca + c0 * k * north).clamp(-1.0, 1.0);
         let dlon = (east * k * c0).atan2(ca - s0 * s);
         let n = f64::from(geo::tile_grid_size(self.z));
-        let y = (1.0 - s.asin().tan().asinh() / PI) / 2.0 * n;
+        let y = geo::tile_row(s.asin(), n);
         (self.cx + dlon / TAU * n, y)
     }
 
@@ -904,7 +895,8 @@ impl Anchor {
         let s = f64::from(1u32 << (self.z - zt));
         let corner = |i: f64, j: f64| self.ground((x + i) * s, (y + j) * s);
         let o = corner(0.0, 0.0);
-        let scale = s * tile_meters(tile_lat((y + 0.5) * s, self.z).to_degrees(), self.z);
+        let n = f64::from(geo::tile_grid_size(self.z));
+        let scale = s * geo::tile_meters(geo::tile_lat((y + 0.5) * s, n).to_degrees(), self.z);
         let off = |i: f64, j: f64| {
             let c = corner(i, j);
             [
@@ -1105,15 +1097,15 @@ pub(super) fn sight(cam: &Camera, at: &Anchor, horizon: Option<f32>) -> Sight {
     let reach_m = f64::from(horizon.unwrap_or(0.0).max(near_m));
     // Tiles shrink toward the poles: as many as fit the reach where
     // they are smallest, but only one world round.
-    let lat = tile_lat(cy, z);
-    let arc = (reach_m / SPHERE_M).min(PI);
-    let narrow = (lat.abs() + arc).min(89.0_f64.to_radians());
     let n = f64::from(geo::tile_grid_size(z));
-    let row = |lat: f64| (1.0 - lat.tan().asinh() / PI) / 2.0 * n / s;
+    let lat = geo::tile_lat(cy, n);
+    let arc = (reach_m / geo::EARTH_RADIUS_M).min(PI);
+    let narrow = (lat.abs() + arc).min(89.0_f64.to_radians());
+    let row = |lat: f64| geo::tile_row(lat, n) / s;
     let rows = geo::tile_grid_size(zr);
     let top = (row((lat + arc).min(narrow)).floor() as i32 - 1).max(0);
     let bottom = (row((lat - arc).max(-narrow)).floor() as i32 + 1).min(rows - 1);
-    let reach = (reach_m / (tile_meters(narrow.to_degrees(), z) * s)).ceil() + 1.0;
+    let reach = (reach_m / (geo::tile_meters(narrow.to_degrees(), z) * s)).ceil() + 1.0;
     let reach = reach.min(f64::from(rows)) as i32;
     let bx = (cx / s).floor() as i32;
     let (from, across) = if 2 * reach < rows {
@@ -1390,7 +1382,7 @@ mod tests {
         let zoom = 15.3;
         let vp = viewport(35.69, zoom);
         let (cam, z) = camera(35.69, zoom, 0.0, 90.0);
-        let (sx, sy) = project(&cam, tile_meters(vp.center.lat, z) as f32, 0.0);
+        let (sx, sy) = project(&cam, geo::tile_meters(vp.center.lat, z) as f32, 0.0);
         let dots = 256.0 * (zoom - f64::from(z)).exp2();
         assert!(
             (f64::from(sx) - (W as f64 / 2.0 + dots)).abs() < 0.01,
@@ -1726,7 +1718,7 @@ mod tests {
         let back = cam.dist * cam.cos_p;
         let foot = [-back * cam.sin_h, -back * cam.cos_h];
         let mid = [t.2.east + t.2.scale / 2.0, t.2.north - t.2.scale / 2.0];
-        f64::from((mid[0] - foot[0]).hypot(mid[1] - foot[1])) / tile_meters(vp.center.lat, z)
+        f64::from((mid[0] - foot[0]).hypot(mid[1] - foot[1])) / geo::tile_meters(vp.center.lat, z)
     }
 
     #[test]
@@ -1926,7 +1918,7 @@ mod tests {
                     z,
                 );
                 let c = geo::ll2tile(vp.center.lon, vp.center.lat, z);
-                let tm = tile_meters(vp.center.lat, z);
+                let tm = geo::tile_meters(vp.center.lat, z);
                 let tiles = sight(&cam, &Anchor::new(c.x, c.y, z), Some(150_000.0));
                 let grid = geo::tile_grid_size(z);
                 let leaves: Vec<TileKey> = tiles

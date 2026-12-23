@@ -25,7 +25,7 @@ use crate::theme::Color;
 /// gives way to the ball.
 const BAND: (f32, f32) = (700_000.0, 1_500_000.0);
 /// The earth's radius.
-pub(super) const R: f64 = geo::EARTH_CIRCUMFERENCE_M / std::f64::consts::TAU;
+pub(super) const R: f64 = geo::EARTH_RADIUS_M;
 /// The coarsest tiles laid on it: coarser ones span so much of the ball
 /// that a ring round the far side would turn inside out at the limb.
 const MIN_ZOOM: u32 = 3;
@@ -196,10 +196,7 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// Longitude and latitude in radians of a point in tile units.
 fn lon_lat(z: u32, x: f64, y: f64) -> (f64, f64) {
     let n = f64::from(1u32 << z);
-    (
-        x / n * 2.0 * PI - PI,
-        (PI * (1.0 - 2.0 * y / n)).sinh().atan(),
-    )
+    (x / n * 2.0 * PI - PI, geo::tile_lat(y, n))
 }
 
 impl Globe {
