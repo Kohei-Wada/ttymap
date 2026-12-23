@@ -69,9 +69,7 @@ function M.wrap(s, cols, max_lines)
             local cw = char_width(c)
             if w + cw > cols and #line > 0 then
                 local rest = {}
-                if c == 32 then
-                    space = nil
-                elseif space then
+                if c ~= 32 and space then
                     for i = space + 1, #line do
                         rest[#rest + 1] = line[i]
                     end

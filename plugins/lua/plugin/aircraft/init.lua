@@ -215,9 +215,9 @@ local function on_tick(frame)
             project_opts.alt, project_opts.sea = d.alt, d.sea
             local acol, arow = frame:project(d.lon, d.lat, project_opts)
             if acol then
-                local d = math.max(math.abs(acol - ccol), math.abs(arow - crow))
-                if d < best_d then
-                    best, best_d = i, d
+                local cells = math.max(math.abs(acol - ccol), math.abs(arow - crow))
+                if cells < best_d then
+                    best, best_d = i, cells
                 end
             end
         end
