@@ -34,7 +34,7 @@ pub mod window;
 
 pub use activation::{Activation, ActivationIndex, PaletteEntry, PaletteIndex, SpawnComponent};
 pub use base::BaseLayer;
-pub use component::{Component, Context, Place, Placement};
+pub use component::{Component, Context, Place, Placement, Size};
 
 use ttymap_shared::key::{KeyCode, KeyEvent, KeyModifiers};
 

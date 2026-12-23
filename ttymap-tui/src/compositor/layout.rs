@@ -3,7 +3,7 @@
 
 use ratatui::layout::Rect;
 
-use super::Place;
+use super::{Place, Size};
 
 const CENTER_WIDTH: u16 = 60;
 /// Map columns that stay free between the two side columns.
@@ -19,10 +19,17 @@ pub(super) struct Screen {
     pub side_width: u16,
 }
 
+/// What a card asks for before it is measured.
+pub(super) struct Want {
+    pub place: Place,
+    pub size: Size,
+}
+
 /// `height` includes borders. `recency`: higher = focused later, unique.
 pub(super) struct Card {
     pub idx: usize,
     pub place: Place,
+    pub size: Size,
     pub height: u16,
     pub recency: usize,
 }
@@ -34,7 +41,7 @@ pub(super) struct Placed {
     pub folded: bool,
 }
 
-/// Outer width a card at `place` is measured at.
+/// Outer width a card at `place` gets when it asks for none.
 pub(super) fn width(screen: &Screen, place: Place) -> u16 {
     let wanted = match place {
         Place::Left | Place::Right => screen.side_width,
@@ -43,9 +50,91 @@ pub(super) fn width(screen: &Screen, place: Place) -> u16 {
     wanted.min(area(screen.map).width)
 }
 
-/// Outer rows the tallest card can get.
-pub(super) fn height(screen: &Screen) -> u16 {
-    area(screen.map).height
+/// Outer width a side card asking for `size` gets: what it asks for, up
+/// to the area less [`GAP`] or [`width`] if that is wider.
+fn side_width(screen: &Screen, size: Size) -> u16 {
+    let default = width(screen, Place::Left);
+    match size.width {
+        None => default,
+        Some(w) => w.min(area(screen.map).width.saturating_sub(GAP).max(default)),
+    }
+}
+
+fn center_width(screen: &Screen, size: Size) -> u16 {
+    match size.width {
+        None => width(screen, Place::Center),
+        Some(w) => w.min(area(screen.map).width),
+    }
+}
+
+/// The columns of the sides in use, from what each card asks for.
+struct Columns {
+    area: Rect,
+    left: Rect,
+    right: Rect,
+    /// Only one side is drawn, in `left`.
+    narrow: bool,
+}
+
+impl Columns {
+    fn new(screen: &Screen, wants: &[&Want]) -> Self {
+        let area = area(screen.map);
+        let widest = |place| {
+            wants
+                .iter()
+                .filter(|w| w.place == place)
+                .map(|w| side_width(screen, w.size))
+                .max()
+        };
+        let (left, right) = (widest(Place::Left), widest(Place::Right));
+        let narrow = match (left, right) {
+            (Some(l), Some(r)) => {
+                u32::from(area.width) < u32::from(l) + u32::from(r) + u32::from(GAP)
+            }
+            _ => false,
+        };
+        Self {
+            area,
+            left: area,
+            right: right_column(screen, area),
+            narrow,
+        }
+    }
+
+    /// The column a side card at `place` is stacked in.
+    fn of(&self, place: Place) -> Rect {
+        match place {
+            Place::Right if !self.narrow => self.right,
+            _ => self.left,
+        }
+    }
+}
+
+/// Outer rows a side card may take in a column `rows` tall.
+fn side_limit(size: Size, rows: u16) -> u16 {
+    let cap = (u32::from(rows) * 6 / 10).max(12) as u16;
+    size.height.unwrap_or(cap).min(rows)
+}
+
+/// The outer width and the most outer rows each of `wants` can get, in
+/// order.
+pub(super) fn bounds(screen: &Screen, wants: &[Want]) -> Vec<(u16, u16)> {
+    let all: Vec<&Want> = wants.iter().collect();
+    let columns = Columns::new(screen, &all);
+    let area = columns.area;
+    wants
+        .iter()
+        .map(|w| match w.place {
+            Place::Center => (
+                center_width(screen, w.size),
+                w.size.height.unwrap_or(area.height).min(area.height),
+            ),
+            side => (
+                side_width(screen, w.size),
+                side_limit(w.size, columns.of(side).height),
+            ),
+        })
+        .collect()
 }
 
 /// Cards to draw, in paint order. `focused` is a card's `idx`.
@@ -54,23 +143,34 @@ pub(super) fn arrange(screen: &Screen, cards: &[Card], focused: Option<usize>) -
     let (left, right) = (at(Place::Left), at(Place::Right));
     let side_focused = left.iter().chain(&right).any(|c| Some(c.idx) == focused);
 
-    let area = area(screen.map);
-    let width = width(screen, Place::Left);
-    let left_column = Rect { width, ..area };
-    let narrow = u32::from(area.width) < u32::from(width) * 2 + u32::from(GAP);
+    let wants: Vec<Want> = cards
+        .iter()
+        .map(|c| Want {
+            place: c.place,
+            size: c.size,
+        })
+        .collect();
+    let columns = Columns::new(screen, &wants.iter().collect::<Vec<_>>());
+    let area = columns.area;
+    let width = |c: &Card| side_width(screen, c.size);
 
-    let mut sides = if narrow && !left.is_empty() && !right.is_empty() {
+    let mut sides = if columns.narrow {
         let shown = last_focused(left.into_iter().chain(right));
-        column(left_column, Vec::from_iter(shown))
+        column(columns.left, Vec::from_iter(shown), |c| (area.x, width(c)))
     } else {
-        let mut out = column(left_column, left);
-        out.extend(column(right_column(screen, area, width), right));
+        let mut out = column(columns.left, left, |c| (area.x, width(c)));
+        out.extend(column(columns.right, right, |c| {
+            (area.right() - width(c), width(c))
+        }));
         out
     };
 
     let center = last_focused(at(Place::Center)).map(|c| {
-        let width = self::width(screen, Place::Center);
-        let height = c.height.min(area.height);
+        let width = center_width(screen, c.size);
+        let height = c
+            .height
+            .min(c.size.height.unwrap_or(u16::MAX))
+            .min(area.height);
         Placed {
             idx: c.idx,
             rect: Rect::new(
@@ -104,26 +204,25 @@ fn area(map: Rect) -> Rect {
     area
 }
 
-fn right_column(screen: &Screen, area: Rect, width: u16) -> Rect {
-    let x = area.right() - width;
-    let full = Rect::new(x, area.y, width, area.height);
+/// The rows of the right column, as wide as the area.
+fn right_column(screen: &Screen, area: Rect) -> Rect {
     if screen.top_right_rows == 0 {
-        return full;
+        return area;
     }
     let used = (screen.map.y + 1)
         .saturating_add(screen.top_right_rows)
         .saturating_sub(area.y);
     if area.height < used.saturating_add(MIN_ROWS_BELOW_TEXT) {
-        return full;
+        return area;
     }
-    Rect::new(x, area.y + used, width, area.height - used)
+    Rect::new(area.x, area.y + used, area.width, area.height - used)
 }
 
-/// Stack `cards` from the top of `rect`, folding all but the one
-/// focused last when they do not all fit.
-fn column(rect: Rect, mut cards: Vec<&Card>) -> Vec<Placed> {
-    let cap = (u32::from(rect.height) * 6 / 10).max(12) as u16;
-    let capped = |c: &Card| c.height.min(cap).min(rect.height);
+/// Stack `cards` from the top of the rows of `rect`, folding all but the
+/// one focused last when they do not all fit. `x` gives a card's first
+/// column and its width.
+fn column(rect: Rect, mut cards: Vec<&Card>, x: impl Fn(&Card) -> (u16, u16)) -> Vec<Placed> {
+    let capped = |c: &Card| c.height.min(side_limit(c.size, rect.height));
     let total: u32 = cards.iter().map(|c| u32::from(capped(c))).sum();
     let folds = total > u32::from(rect.height);
     if folds {
@@ -146,9 +245,10 @@ fn column(rect: Rect, mut cards: Vec<&Card>) -> Vec<Placed> {
                 (true, false) => capped(c).min(room),
                 (false, false) => capped(c),
             };
+            let (x, width) = x(c);
             let placed = Placed {
                 idx: c.idx,
-                rect: Rect::new(rect.x, y, rect.width, height),
+                rect: Rect::new(x, y, width, height),
                 folded,
             };
             y += height;
@@ -181,6 +281,7 @@ mod tests {
             .map(|(i, &(place, height, recency))| Card {
                 idx: i + 1,
                 place,
+                size: Size::default(),
                 height,
                 recency,
             })
@@ -336,7 +437,35 @@ mod tests {
             (Right, 3, 7),
             (Center, 40, 4),
         ];
-        let all = cards(&specs);
+        // What the cards ask for, by card: none, wide on one side and
+        // narrow on the other, huge, zero, and a mix.
+        let wishes: [fn(usize) -> Size; 5] = [
+            |_| Size::default(),
+            |i| match i {
+                1..=4 => size(Some(70), Some(30)),
+                _ => size(Some(28), None),
+            },
+            |_| size(Some(u16::MAX), Some(u16::MAX)),
+            |_| size(Some(0), Some(0)),
+            |i| match i % 3 {
+                0 => size(Some(50), None),
+                1 => size(None, Some(25)),
+                _ => Size::default(),
+            },
+        ];
+        for wish in wishes {
+            let mut all = cards(&specs);
+            for c in &mut all {
+                c.size = wish(c.idx);
+            }
+            sweep(&all);
+        }
+    }
+
+    /// Check `all` at every screen up to 130x40: nothing leaves the map,
+    /// side windows do not overlap, [`GAP`] columns stay free between
+    /// the two sides, and no window is wider or taller than it asked.
+    fn sweep(all: &[Card]) {
         for w in 1..=130 {
             for h in 1..=40 {
                 for (top_right_rows, side_width) in [(0, 40), (12, 40), (0, 0), (5, u16::MAX)] {
@@ -345,21 +474,128 @@ mod tests {
                         side_width,
                         ..screen(w, h)
                     };
-                    let out = arrange(&s, &all, None);
+                    let out = arrange(&s, all, None);
                     assert!(!out.is_empty(), "{w}x{h}");
-                    let sides: Vec<Rect> = out
-                        .iter()
-                        .inspect(|p| assert!(inside(s.map, p.rect), "{w}x{h}: {p:?}"))
-                        .filter(|p| p.idx != 7)
-                        .map(|p| p.rect)
-                        .collect();
+                    let area = area(s.map);
+                    for p in &out {
+                        let card = &all[p.idx - 1];
+                        assert!(inside(s.map, p.rect), "{w}x{h}: {p:?}");
+                        if !p.folded {
+                            let tall = card.size.height.unwrap_or(u16::MAX);
+                            assert!(p.rect.height <= tall, "{w}x{h}: {p:?}");
+                        }
+                        if card.place != Center && card.size.width.is_some() {
+                            let most = area.width.saturating_sub(GAP).max(width(&s, Left));
+                            assert!(p.rect.width <= most, "{w}x{h}: {p:?}");
+                        }
+                    }
+                    let side = |place| -> Vec<Rect> {
+                        out.iter()
+                            .filter(|p| all[p.idx - 1].place == place)
+                            .map(|p| p.rect)
+                            .collect()
+                    };
+                    let (left, right) = (side(Left), side(Right));
+                    let sides: Vec<Rect> = left.iter().chain(&right).copied().collect();
                     for (i, a) in sides.iter().enumerate() {
                         for b in &sides[i + 1..] {
                             assert!(!a.intersects(*b), "{w}x{h}: {a:?} {b:?}");
                         }
                     }
+                    for l in &left {
+                        for r in &right {
+                            assert!(r.x >= l.right() + GAP, "{w}x{h}: {l:?} {r:?}");
+                        }
+                    }
                 }
             }
         }
+    }
+
+    const fn size(width: Option<u16>, height: Option<u16>) -> Size {
+        Size { width, height }
+    }
+
+    fn sized(place: Place, height: u16, width: Option<u16>, tall: Option<u16>) -> Card {
+        Card {
+            idx: 1,
+            place,
+            size: Size {
+                width,
+                height: tall,
+            },
+            height,
+            recency: 1,
+        }
+    }
+
+    #[test]
+    fn a_window_gets_the_width_it_asks_for() {
+        let out = arrange(&screen(128, 35), &[sized(Left, 10, Some(60), None)], None);
+        assert_eq!(out[0].rect, Rect::new(3, 2, 60, 10));
+        let out = arrange(&screen(128, 35), &[sized(Right, 10, Some(30), None)], None);
+        assert_eq!(out[0].rect, Rect::new(127 - 30, 2, 30, 10));
+        let out = arrange(&screen(128, 35), &[sized(Center, 10, Some(80), None)], None);
+        assert_eq!(out[0].rect, Rect::new(25, 13, 80, 10));
+    }
+
+    #[test]
+    fn a_wide_side_window_leaves_the_gap_free() {
+        let out = arrange(&screen(128, 35), &[sized(Left, 10, Some(500), None)], None);
+        assert_eq!(out[0].rect.width, 124 - GAP);
+        // A wish never makes a window narrower than it would be without.
+        let out = arrange(&screen(40, 35), &[sized(Left, 10, Some(500), None)], None);
+        assert_eq!(out[0].rect.width, 40);
+    }
+
+    #[test]
+    fn a_window_may_grow_past_the_cap_to_the_height_it_asks_for() {
+        let out = arrange(&screen(128, 35), &[sized(Left, 200, None, Some(30))], None);
+        assert_eq!(out[0].rect.height, 30);
+        let out = arrange(&screen(128, 35), &[sized(Left, 200, None, Some(500))], None);
+        assert_eq!(out[0].rect.height, 32, "the whole column");
+        let out = arrange(&screen(128, 35), &[sized(Left, 7, None, Some(30))], None);
+        assert_eq!(out[0].rect.height, 7, "a short window stays short");
+        let out = arrange(&screen(128, 35), &[sized(Left, 200, None, Some(8))], None);
+        assert_eq!(out[0].rect.height, 8, "or shorter than the cap");
+    }
+
+    #[test]
+    fn two_widths_side_by_side() {
+        let both = |w| {
+            let mut c = cards(&[(Left, 10, 1), (Right, 10, 2)]);
+            c[0].size.width = Some(60);
+            c[1].size.width = Some(30);
+            arrange(&screen(w, 35), &c, None)
+        };
+        let out = both(114);
+        let rects: Vec<_> = out.iter().map(|p| p.rect).collect();
+        assert_eq!(rects, [Rect::new(3, 2, 60, 10), Rect::new(83, 2, 30, 10)]);
+        let out = both(113);
+        assert_eq!(out.len(), 1, "60 + 30 + {GAP} columns do not fit in 109");
+        assert_eq!(out[0].rect, Rect::new(3, 2, 30, 10));
+    }
+
+    #[test]
+    fn bounds_are_the_width_and_the_rows_a_window_can_get() {
+        let s = Screen {
+            top_right_rows: 12,
+            ..screen(128, 35)
+        };
+        let want = |place, width, height| Want {
+            place,
+            size: Size { width, height },
+        };
+        let wants = [
+            want(Left, None, None),
+            want(Right, None, None),
+            want(Right, Some(50), Some(30)),
+            want(Center, None, None),
+            want(Center, Some(70), Some(20)),
+        ];
+        assert_eq!(
+            bounds(&s, &wants),
+            [(40, 19), (40, 12), (50, 20), (60, 32), (70, 20)]
+        );
     }
 }

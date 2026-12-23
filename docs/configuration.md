@@ -293,16 +293,23 @@ ttymap.opt.windows.wiki = "right"
 
 -- or several at once
 ttymap.opt.windows = { wiki = "right", quake = "left", help = "center" }
+
+-- a place and a size, in cells inside the border
+ttymap.opt.windows.directions = { place = "right", width = 48, height = 30 }
 ```
 
-A window not listed goes where its plugin asks, or to the left. The
-setting is read when the window opens.
+A window not listed, or a part left out, is as its plugin asks
+([size](plugin-windows.md#window-size)), or at the left. The setting is
+read when the window opens.
 
-A window is as tall as its content, up to 60% of its column. When a column
-does not fit, the window focused last stays open and the others shrink to
-their title; `Tab` goes through them. On a terminal too narrow for both
-columns only the side window focused last is drawn. `\` hides and shows all
-windows. The key of a window that is open but hidden shows them too.
+A window is as tall as its content, up to 60% of its column or its
+`height`.
+
+When a column does not fit, the window focused last stays open and the
+others shrink to their title; `Tab` goes through them. On a terminal too
+narrow for both columns and 20 map columns between them, only the side
+window focused last is drawn. `\` hides and shows all windows. The key
+of a window that is open but hidden shows them too.
 
 ## Choosing plugins
 
