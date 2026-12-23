@@ -9,8 +9,8 @@
 //! frames. Throttling to `ttymap.opt.runtime.overlay_redraw_ms`
 //! (100 ms, 10 Hz, by default) cuts render-thread CPU while keeping
 //! animation smooth enough. User-event-driven redraws
-//! (pan, zoom, resize, theme change) bypass the throttle and fire
-//! immediately through `App::request_map_redraw`.
+//! (pan, zoom, resize, theme change) bypass the throttle and go
+//! through `App::request_map_redraw`, at once unless a plugin animates.
 //!
 //! When a plugin stops pushing overlays (e.g. user toggles
 //! `terminator` off), the sink goes empty but the previously-

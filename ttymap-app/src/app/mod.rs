@@ -129,6 +129,8 @@ pub struct App {
     frame_draw: u64,
     /// Control requests answered later: `wait` and `screen`.
     control: control::Pending,
+    /// A `Draw` is asked for and not yet sent.
+    draw_due: bool,
 }
 
 /// Paint at most ~60 Hz, the rate a terminal emulator redraws at.
@@ -216,6 +218,7 @@ impl App {
             drawn_for: 0.0,
             frame_draw: 0,
             control: control::Pending::default(),
+            draw_due: false,
         }
     }
 
@@ -339,6 +342,7 @@ impl App {
         {
             self.request_map_redraw();
         }
+        self.flush_draw();
         Ok(())
     }
 
@@ -628,22 +632,39 @@ impl App {
         self.request_map_redraw();
     }
 
+    /// Ask for a `Draw` of the view as it is now. It goes at once, unless
+    /// a plugin animates: then the paint's end sends one `Draw` for the
+    /// camera and that tick's overlays together.
     fn request_map_redraw(&mut self) {
-        self.send_draw(DrawMode::Hurry);
+        if self.lua.animating() {
+            self.draw_due = true;
+            self.sync_view();
+        } else {
+            self.send_draw(DrawMode::Hurry);
+        }
+    }
+
+    fn flush_draw(&mut self) {
+        if self.draw_due {
+            self.send_draw(DrawMode::Hurry);
+        }
+    }
+
+    /// Refresh the view mirror `ttymap.map.camera()` reads, so Lua
+    /// sees the view about to be drawn.
+    fn sync_view(&self) {
+        self.lua.sync_view(ViewMirror {
+            viewport: self.map_state.viewport(),
+            mode_3d: self.map_state.mode_3d(),
+            driver: self.map_state.driver(),
+        });
     }
 
     /// Send the camera's view to the engine; the id of the `Draw`.
     fn send_draw(&mut self, mode: DrawMode) -> u64 {
-        // Refresh the Lua-side view mirror in the same beat as
-        // queueing the next render task — Lua plugins read
-        // `ttymap.map.camera()` from this mirror and expect it to
-        // reflect the view about to be drawn.
+        self.draw_due = false;
+        self.sync_view();
         let viewport = self.map_state.viewport();
-        self.lua.sync_view(ViewMirror {
-            viewport,
-            mode_3d: self.map_state.mode_3d(),
-            driver: self.map_state.driver(),
-        });
         let overlays = self.overlay.mark_sent();
         for op in self.lua.take_object_ops(&self.ui_theme) {
             self.map.send_object(op);
@@ -987,6 +1008,87 @@ mod tests {
             matches!(&got[..], [(_, ops)] if matches!(&ops[..], [EngineCommand::Put { .. }])),
             "a theme change sends every object again: {got:?}"
         );
+    }
+
+    /// Each Draw's camera longitude and its overlay lines' first point.
+    fn draws_of(commands: &std::sync::mpsc::Receiver<EngineCommand>) -> Vec<(f64, Vec<f64>)> {
+        commands
+            .try_iter()
+            .filter_map(|c| match c {
+                EngineCommand::Draw {
+                    viewport, overlays, ..
+                } => Some((
+                    viewport.center.lon,
+                    overlays.lines.iter().map(|l| l.coords[0].lon).collect(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_moving_camera_and_an_animating_tick_send_one_draw_a_paint() {
+        let code = r#"local n = 0
+        ttymap.map.fly({ lon = 50, lat = 0 }, { duration = 10 })
+        ttymap.on_tick(function(map)
+            n = n + 1
+            map:polyline({ { n, 0 }, { n, 1 } }, "muted")
+        end, { animate = true })"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with_libs(code, engine);
+        let mut terminal = terminal();
+        app.apply_lua_ops();
+        app.paint(&mut terminal).unwrap();
+        draws_of(&commands);
+
+        for tick in 2..6 {
+            app.advance_camera(0.1);
+            assert!(app.map_state.easing());
+            let lon = app.map_state.center().lon;
+            app.paint(&mut terminal).unwrap();
+            assert_eq!(
+                draws_of(&commands),
+                [(lon, vec![tick as f64])],
+                "the stepped camera with the tick's line"
+            );
+        }
+
+        app.advance_camera(20.0);
+        assert!(!app.map_state.easing());
+        let lon = app.map_state.center().lon;
+        app.paint(&mut terminal).unwrap();
+        assert_eq!(draws_of(&commands), [(lon, vec![6.0])], "the last step");
+    }
+
+    #[test]
+    fn a_key_sends_its_draw_before_the_paint_unless_a_plugin_animates() {
+        for animate in [false, true] {
+            let code = format!(
+                r#"ttymap.on_tick(function(map)
+                    map:polyline({{ {{ 1, 0 }}, {{ 1, 1 }} }}, "muted")
+                end, {{ animate = {animate} }})"#
+            );
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let (engine, commands) = EngineHandle::capturing(tx);
+            let mut app = app_with(&code, engine);
+            let mut terminal = terminal();
+            app.paint(&mut terminal).unwrap();
+            draws_of(&commands);
+
+            app.dispatch(UserCommand::Map(ttymap_engine::map::MapAction::PanLeft));
+            let lon = app.map_state.center().lon;
+            let before = draws_of(&commands);
+            app.paint(&mut terminal).unwrap();
+            let after = draws_of(&commands);
+            let (sent, held) = if animate {
+                (&after, &before)
+            } else {
+                (&before, &after)
+            };
+            assert_eq!(sent, &[(lon, vec![1.0])], "animate {animate}");
+            assert!(held.is_empty(), "animate {animate}: {held:?}");
+        }
     }
 
     #[test]

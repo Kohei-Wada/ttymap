@@ -24,10 +24,12 @@ cross-cutting transitions, to a method on `App` (`handle_resize`,
 `restart_engine`). Arms that changed the map frame call
 `self.request_map_redraw()` inline.
 
+It sends the `Draw` at once, or after the paint while an `animate` tick
+runs: one a paint.
+
 This gives one place to audit what can happen to app state, one place
 for the redraw-after-map-change rule, and one vocabulary that keymap,
-palette, plugin callbacks and mouse all emit. Without it, the redraw
-rule would be repeated at every call site that changes the map.
+palette, plugin callbacks and mouse all emit.
 
 "Command" is kept for user-facing ideas: the CLI subcommands
 (`ttymap-cli/src/`) and the palette entries (`ttymap-tui/src/palette/`).
