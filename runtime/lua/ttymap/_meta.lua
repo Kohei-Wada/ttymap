@@ -288,8 +288,10 @@ function Frame:labels() end
 ---@class ttymap.WindowSpec
 ---@field name string
 ---@field place? "left"|"right"|"center"
----@field render? fun(width: integer): table
----@field items? fun(width: integer, first?: integer, n?: integer): table
+---@field width? integer Cells inside the border.
+---@field height? integer Rows inside the border the window may grow to.
+---@field render? fun(width: integer, height: integer): table
+---@field items? fun(width: integer, first?: integer, n?: integer, height: integer): table
 ---@field count? fun(): integer
 ---@field selected? fun(): integer, integer?
 ---@field handle_key? fun(key: ttymap.Key): table?

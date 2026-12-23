@@ -3,17 +3,22 @@
 //!
 //! Spec table fields (all optional):
 //! - `name = "..."` — title of the window, and its heading in the help
-//! - `render = function(width) return lines end` — panel body; `width` is
-//!   the columns a line may take before it wraps
-//! - `items = function(width) return items end` — the body as a list
+//! - `render = function(width, height) return lines end` — panel body;
+//!   `width` is the columns a line may take before it wraps, `height`
+//!   the rows the window may take inside
+//! - `items = function(width, first, n, height) return items end` — the
+//!   body as a list; `first` and `n` are nil without `count`
 //! - `count = function() return n end` — the list has `n` items, and
-//!   `items(width, first, n)` returns only items `first .. first + n - 1`
+//!   `items` returns only items `first .. first + n - 1`
 //! - `selected = function() return i, last end` — the selected item, and
 //!   optionally the last one to show along with it
 //! - `handle_key = function(key) return action end` — focused keys
 //! - `keys = { {key, label}, ... }` — its keys, for the help
-//! - `place = "left" | "right" | "center"` — where the window sits;
-//!   `ttymap.opt.windows[name]` in init.lua overrides it
+//! - `place = "left" | "right" | "center"` — where the window sits
+//! - `width`, `height` — the size asked for, in cells inside the border
+//!
+//! `ttymap.opt.windows[name]` in init.lua overrides the place, or with a
+//! table the place, width and height.
 //!
 //! **No map-paint or `poll` / `loop` keys** — per-frame work belongs
 //! on a `ttymap.on_tick(fn)` (or `ttymap.on_event`)
@@ -57,7 +62,7 @@ use super::handle::{CallOutcome, LuaBridgeHandle};
 use crate::api::args::{check_keys, unknown_value};
 use crate::plugin_stats::Charge;
 use ttymap_tui::compositor::window::{RenderWindow, Window};
-use ttymap_tui::compositor::{Component, Place};
+use ttymap_tui::compositor::{Component, Place, Size};
 use ttymap_tui::theme::StyleKind;
 
 type Spans = Vec<(String, StyleKind)>;
@@ -114,6 +119,8 @@ pub struct LuaCardComponent {
     /// `spec.keys`, read once at construction.
     keys: Vec<(String, String)>,
     place: Place,
+    /// Outer size the window asks for.
+    size: Size,
     /// First visible line index when the rendered content overflows
     /// the slot. Bridge-managed via the section scroll keys
     /// (PageUp / PageDown / C-n / C-p / Up / Down / Home / End).
@@ -180,7 +187,7 @@ impl LuaCardComponent {
             Ok(mlua::Value::Function(_))
         );
         let keys = parse_keys(&spec);
-        let place = resolve_place(&lua, &spec, display)?;
+        let (place, size) = resolve(&lua, &spec, display)?;
         let handle = LuaBridgeHandle::new(lua, spec, log_tag)?;
         Ok(Self {
             handle,
@@ -190,6 +197,7 @@ impl LuaCardComponent {
             has_count,
             keys,
             place,
+            size,
             scroll_offset: std::cell::Cell::new(0),
             last_inner_height: std::cell::Cell::new(10),
             list_offset: std::cell::Cell::new(0),
@@ -204,9 +212,9 @@ impl LuaCardComponent {
     /// Supported per-line shapes:
     /// - **string** → single Body span: `"hello"`
     /// - **array of `{text, style}` records** — multi-span line.
-    fn render_lines(&self, width: u16) -> Vec<Spans> {
+    fn render_lines(&self, width: u16, height: u16) -> Vec<Spans> {
         let read = |raw: Vec<mlua::Value>| raw.into_iter().map(parse_line_value).collect();
-        match self.handle.try_call_then("render", width, read) {
+        match self.handle.try_call_then("render", (width, height), read) {
             CallOutcome::Ok(lines) => lines,
             CallOutcome::Missing | CallOutcome::Errored => Vec::new(),
         }
@@ -230,7 +238,7 @@ impl LuaCardComponent {
     /// last frame. `None` for an empty list.
     fn ask_page(&self, width: u16, rows: u16) -> Option<Page> {
         if !self.has_count {
-            let items = self.render_items(width);
+            let items = self.render_items((width, mlua::Value::Nil, mlua::Value::Nil, rows));
             let count = items.len();
             let (selected, last) = self.selected_index(count);
             return (count > 0).then_some(Page {
@@ -247,6 +255,7 @@ impl LuaCardComponent {
         }
         .filter(|&n| n > 0)?;
         let (selected, last) = self.selected_index(count);
+        let height = rows;
         let rows = usize::from(rows).max(1);
         let mut first = self.list_offset.get().min(count - 1);
         if let Some(s) = selected {
@@ -260,7 +269,7 @@ impl LuaCardComponent {
             first = b + 1 - rows;
         }
         let n = rows.min(count - first);
-        let mut items = self.render_items((width, first + 1, n));
+        let mut items = self.render_items((width, first + 1, n, height));
         items.truncate(n);
         (!items.is_empty()).then_some(Page {
             first,
@@ -280,7 +289,7 @@ impl LuaCardComponent {
             return Content::List(page);
         }
         Content::Text(if self.has_render {
-            self.render_lines(width)
+            self.render_lines(width, rows)
         } else {
             Vec::new()
         })
@@ -578,6 +587,10 @@ impl Component for LuaCardComponent {
     fn place(&self) -> Place {
         self.place
     }
+
+    fn size(&self) -> Size {
+        self.size
+    }
 }
 
 // ── Helpers ────────────────────────────────────────────────────────
@@ -586,6 +599,8 @@ impl Component for LuaCardComponent {
 const SPEC_FIELDS: &[&str] = &[
     "name",
     "place",
+    "width",
+    "height",
     "render",
     "items",
     "count",
@@ -594,10 +609,11 @@ const SPEC_FIELDS: &[&str] = &[
     "keys",
 ];
 
-/// `ttymap.opt.windows[name]`, else the spec's `place`, else the
-/// default. An unusable value in the config logs a warning and falls
-/// through; one in the spec is an error.
-fn resolve_place(lua: &Lua, spec: &Table, name: &str) -> mlua::Result<Place> {
+/// The place and the outer size of the window named `name`: each part
+/// from `ttymap.opt.windows[name]`, else the spec, else the default. An
+/// unusable part in the config logs a warning and falls through; one in
+/// the spec is an error.
+fn resolve(lua: &Lua, spec: &Table, name: &str) -> mlua::Result<(Place, Size)> {
     let windows = lua
         .globals()
         .get::<Table>("ttymap")
@@ -615,6 +631,10 @@ fn resolve_place(lua: &Lua, spec: &Table, name: &str) -> mlua::Result<Place> {
             mlua::Value::Nil
         }
     };
+    let (setting, problems) = read_setting(&configured, &format!("ttymap.opt.windows.{name}"));
+    for problem in problems {
+        log::warn!("{problem}");
+    }
     let requested = match spec.get::<mlua::Value>("place")? {
         mlua::Value::Nil => None,
         mlua::Value::String(s) => match Place::parse(&s.to_string_lossy()) {
@@ -634,22 +654,103 @@ fn resolve_place(lua: &Lua, spec: &Table, name: &str) -> mlua::Result<Place> {
             )));
         }
     };
-    Ok(parse_place(&configured, name)
-        .or(requested)
-        .unwrap_or_default())
+    let wish = |field: &str| -> mlua::Result<Option<u16>> {
+        cells(&spec.get(field)?)
+            .map_err(|e| mlua::Error::runtime(format!("window.open: {field} {e}")))
+    };
+    let (width, height) = (wish("width")?, wish("height")?);
+    let outer = |inner: Option<u16>| inner.map(|n| n.saturating_add(2));
+    Ok((
+        setting.place.or(requested).unwrap_or_default(),
+        Size {
+            width: outer(setting.width.or(width)),
+            height: outer(setting.height.or(height)),
+        },
+    ))
 }
 
-fn parse_place(value: &mlua::Value, name: &str) -> Option<Place> {
-    let text = match value {
-        mlua::Value::Nil => return None,
-        mlua::Value::String(s) => s.to_string_lossy(),
-        other => other.type_name().to_string(),
+/// What a `ttymap.opt.windows` entry sets: the window's place, and the
+/// cells it asks for inside its border.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Setting {
+    pub place: Option<Place>,
+    pub width: Option<u16>,
+    pub height: Option<u16>,
+}
+
+/// Read a `ttymap.opt.windows` entry named `what`: a place, or a table of
+/// `place`, `width` and `height`. A part that is wrong is left out and
+/// said in the returned problems.
+pub(crate) fn read_setting(value: &mlua::Value, what: &str) -> (Setting, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut place = |value: &mlua::Value, what: &str| {
+        let got = match value {
+            mlua::Value::Nil => return None,
+            mlua::Value::String(s) => {
+                let text = s.to_string_lossy();
+                if let Some(place) = Place::parse(&text) {
+                    return Some(place);
+                }
+                format!("{text:?}")
+            }
+            other => other.type_name().to_string(),
+        };
+        problems.push(format!(
+            "{what}: unknown place {got} (expected {})",
+            Place::NAMES.join(", ")
+        ));
+        None
     };
-    let place = Place::parse(&text);
-    if place.is_none() {
-        log::warn!("window {name}: unknown place {text:?}");
+    let mlua::Value::Table(t) = value else {
+        let place = place(value, what);
+        return (
+            Setting {
+                place,
+                ..Setting::default()
+            },
+            problems,
+        );
+    };
+    let place = place(
+        &t.get("place").unwrap_or(mlua::Value::Nil),
+        &format!("{what}.place"),
+    );
+    match check_keys(t, what, &["place", "width", "height"]) {
+        Ok(()) => {}
+        Err(mlua::Error::RuntimeError(e)) => problems.push(e),
+        Err(e) => problems.push(e.to_string()),
     }
-    place
+    let mut wish = |field: &str| {
+        cells(&t.get(field).unwrap_or(mlua::Value::Nil))
+            .map_err(|e| problems.push(format!("{what}.{field} {e}")))
+            .ok()
+            .flatten()
+    };
+    let (width, height) = (wish("width"), wish("height"));
+    (
+        Setting {
+            place,
+            width,
+            height,
+        },
+        problems,
+    )
+}
+
+/// A size in cells: a number of 1 or more, its fraction dropped. `Err`
+/// says what is wrong with it.
+fn cells(value: &mlua::Value) -> Result<Option<u16>, String> {
+    let n = match value {
+        mlua::Value::Nil => return Ok(None),
+        mlua::Value::Integer(n) => *n as f64,
+        mlua::Value::Number(n) => *n,
+        other => return Err(format!("must be a number, got {}", other.type_name())),
+    };
+    if n >= 1.0 {
+        Ok(Some(n.min(f64::from(u16::MAX)) as u16))
+    } else {
+        Err(format!("must be 1 or more, got {n}"))
+    }
 }
 
 /// Word-wrap a single styled line so it fits inside `max_width`
@@ -780,7 +881,7 @@ mod tests {
             }"#,
             "demo",
         );
-        let lines = c.render_lines(80);
+        let lines = c.render_lines(80, 24);
         let texts: Vec<&str> = lines.iter().map(|spans| spans[0].0.as_str()).collect();
         assert_eq!(texts, vec!["alpha", "beta", "gamma"]);
         assert!(lines.iter().all(|spans| spans[0].1 == StyleKind::Body));
@@ -796,13 +897,13 @@ mod tests {
             "broken",
         );
         // Should not panic — error is logged, we get an empty result.
-        assert!(c.render_lines(80).is_empty());
+        assert!(c.render_lines(80, 24).is_empty());
     }
 
     #[test]
     fn render_lines_recovers_when_field_is_missing() {
         let c = make(r#"return { name = "noop" }"#, "noop");
-        assert!(c.render_lines(80).is_empty());
+        assert!(c.render_lines(80, 24).is_empty());
     }
 
     /// The place of a card opened with `spec` while
@@ -1166,6 +1267,134 @@ mod tests {
 
     /// A list of `count` items `<1>`, `<2>`, … that tells the host its
     /// `count` when `paged`, and logs each `items` call in `asked`.
+    #[test]
+    fn content_is_told_the_size_inside() {
+        let spec = |place: &str, size: &str, field: &str| {
+            let args = match field {
+                "render" => "width, height",
+                _ => "width, first, n, height",
+            };
+            format!(
+                r#"return {{ place = "{place}", {size}
+                    count = {paged},
+                    {field} = function({args})
+                        return {{ {{ {{ text = "size " .. width .. "x" .. height }} }} }}
+                    end }}"#,
+                paged = if field == "paged" {
+                    "function() return 1 end"
+                } else {
+                    "nil"
+                },
+                field = if field == "paged" { "items" } else { field },
+            )
+        };
+        for (place, size, want) in [
+            ("left", "", "size 38x56"),
+            ("right", "", "size 38x56"),
+            ("center", "", "size 58x95"),
+            ("left", "width = 50, height = 30,", "size 50x30"),
+            ("right", "width = 300, height = 300,", "size 174x95"),
+            ("center", "width = 70, height = 20,", "size 70x20"),
+        ] {
+            for field in ["items", "paged", "render"] {
+                let card = make(&spec(place, size, field), "demo");
+                let mut compositor = ttymap_tui::compositor::Compositor::new();
+                compositor.push(Box::new(card));
+                let rows = painted(&compositor);
+                assert!(
+                    rows.iter().any(|r| r.contains(want)),
+                    "{place} {size} {field}: {want}"
+                );
+            }
+        }
+    }
+
+    /// The outer size of a card opened with `spec` while
+    /// `ttymap.opt.windows` is `windows` (both Lua expressions).
+    fn size_of(windows: &str, spec: &str) -> (Place, Size) {
+        let lua = mlua::Lua::new();
+        lua.load(format!("ttymap = {{ opt = {{ windows = {windows} }} }}"))
+            .exec()
+            .expect("set opt");
+        let spec: Table = lua.load(format!("return {spec}")).eval().expect("spec");
+        let c = LuaCardComponent::from_spec(lua, spec, "tag").expect("from_spec");
+        (c.place(), c.size())
+    }
+
+    fn outer(width: Option<u16>, height: Option<u16>) -> Size {
+        Size { width, height }
+    }
+
+    #[test]
+    fn size_counts_the_cells_inside_the_border() {
+        let spec = r#"{ name = "demo", width = 50, height = 30 }"#;
+        assert_eq!(size_of("{}", spec).1, outer(Some(52), Some(32)));
+        let spec = r#"{ name = "demo", width = 2.9 }"#;
+        assert_eq!(size_of("{}", spec).1, outer(Some(4), None));
+        let spec = r#"{ name = "demo", width = 1e9 }"#;
+        assert_eq!(size_of("{}", spec).1, outer(Some(u16::MAX), None));
+        assert_eq!(size_of("{}", r#"{ name = "demo" }"#).1, Size::default());
+    }
+
+    #[test]
+    fn size_in_init_lua_beats_the_spec_part_by_part() {
+        let spec = r#"{ name = "demo", place = "center", width = 50, height = 30 }"#;
+        assert_eq!(
+            size_of(r#"{ demo = { width = 60 } }"#, spec),
+            (Place::Center, outer(Some(62), Some(32)))
+        );
+        assert_eq!(
+            size_of(r#"{ demo = { place = "right", height = 10 } }"#, spec),
+            (Place::Right, outer(Some(52), Some(12)))
+        );
+        assert_eq!(
+            size_of(r#"{ demo = "left" }"#, spec),
+            (Place::Left, outer(Some(52), Some(32)))
+        );
+        assert_eq!(
+            size_of(
+                r#"{ demo = { width = "wide", height = 0, size = 3 } }"#,
+                spec
+            ),
+            (Place::Center, outer(Some(52), Some(32))),
+            "what is wrong falls to the spec"
+        );
+    }
+
+    #[test]
+    fn a_size_that_is_not_one_or_more_cells_is_an_error() {
+        for (bad, expected) in [
+            (
+                r#"width = "wide""#,
+                "window.open: width must be a number, got string",
+            ),
+            ("width = 0", "window.open: width must be 1 or more, got 0"),
+            (
+                "height = -3",
+                "window.open: height must be 1 or more, got -3",
+            ),
+            (
+                "height = 0/0",
+                "window.open: height must be 1 or more, got NaN",
+            ),
+            (
+                "height = {}",
+                "window.open: height must be a number, got table",
+            ),
+        ] {
+            let lua = mlua::Lua::new();
+            let spec: Table = lua
+                .load(format!(r#"return {{ name = "demo", {bad} }}"#))
+                .eval()
+                .expect("spec");
+            let err = LuaCardComponent::from_spec(lua, spec, "tag")
+                .err()
+                .expect(bad)
+                .to_string();
+            assert!(err.contains(expected), "{bad}: {err}");
+        }
+    }
+
     fn numbered(count: usize, paged: bool) -> String {
         format!(
             r#"asked = {{}}

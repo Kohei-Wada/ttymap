@@ -73,11 +73,14 @@ How each one handles, its speeds and its camera steps:
 ## Dials
 
 While a flight runs, round dials bottom right take the place of the info
-window and the line bottom left: speed and height over the ground on
-log scales, the attitude and the compass turned to where the aircraft
-flies. The scales go up to 100,000 km/h and 10,000 km; from 100 km up the
-height reads in km. Where four do not fit, the attitude goes first; below three, the
-line comes back.
+window and the line bottom left: speed, height over the ground, the
+attitude and the compass turned to where the aircraft flies. Where four
+do not fit, the attitude goes first; below three, the line comes back.
+
+The speed dial runs evenly from still to the aircraft's top speed, a
+tick at each quarter; faster, its needle rests at the end and the
+number reads on. The height dial is a log scale up to 10,000 km; from
+100 km up the height reads in km.
 
 The camera's distance and the drone's speed and look show bottom left
 for a few seconds when they change. In orbit the line about the target

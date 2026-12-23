@@ -27,20 +27,54 @@ local function log_frac(v, lo, hi)
     return (math.log(v) - math.log(lo)) / (math.log(hi) - math.log(lo))
 end
 
--- A dial over 270 degrees on a log scale from `lo` to `hi`, a long tick
--- at each power of ten and a short one at each 3 between.
-local function gauge(v, lo, hi)
+-- A dial over 270 degrees: `frac` of the sweep for the needle, ticks as
+-- `{ frac, len }`.
+local function sweep(frac, ticks)
     local d = dial.new()
     d:ring(SWEEP0, SWEEP0 + SWEEP)
-    local t = lo
-    while t <= hi do
-        d:tick(SWEEP0 + SWEEP * log_frac(t, lo, hi), 3)
-        if t * 3 < hi then d:tick(SWEEP0 + SWEEP * log_frac(t * 3, lo, hi), 1) end
-        t = t * 10
-    end
-    d:needle(SWEEP0 + SWEEP * log_frac(v, lo, hi), NEEDLE, { solo = true })
+    for _, t in ipairs(ticks) do d:tick(SWEEP0 + SWEEP * t[1], t[2]) end
+    d:needle(SWEEP0 + SWEEP * frac, NEEDLE, { solo = true })
     return d
 end
+
+-- A log scale from `lo` to `hi`, a long tick at each power of ten and a
+-- short one at each 3 between.
+local function gauge(v, lo, hi)
+    local ticks = {}
+    local t = lo
+    while t <= hi do
+        ticks[#ticks + 1] = { log_frac(t, lo, hi), 3 }
+        if t * 3 < hi then ticks[#ticks + 1] = { log_frac(t * 3, lo, hi), 1 } end
+        t = t * 10
+    end
+    return sweep(log_frac(v, lo, hi), ticks)
+end
+
+-- km/h at the end of the speed dial for an aircraft that names no top speed.
+local NO_TOP = 1000
+
+--- The top speed of aircraft `a` in km/h: a plane's `max_speed`, the
+--- fastest of a drone's `speeds`, else NO_TOP.
+function M.top_kmh(a)
+    local h = a.handling
+    if type(h) == "table" and type(h.max_speed) == "number" and h.max_speed > 0 then return h.max_speed * 3.6 end
+    local top = 0
+    if type(a.speeds) == "table" then
+        for _, s in ipairs(a.speeds) do
+            if type(s.h) == "number" then top = math.max(top, s.h) end
+        end
+    end
+    return top > 0 and top * 3.6 or NO_TOP
+end
+
+--- Where `kmh` sits on the speed dial ending at `top`, 0 to 1: still at
+--- the start, the top speed and over at the end.
+function M.speed_frac(kmh, top)
+    return math.max(0, math.min(1, kmh / top))
+end
+
+-- A tick at each quarter of the top speed, long at still, half and top.
+local SPEED_TICKS = { { 0, 3 }, { 0.25, 1 }, { 0.5, 3 }, { 0.75, 1 }, { 1, 3 } }
 
 local function attitude(roll, pitch)
     local d = dial.new()
@@ -111,7 +145,7 @@ function M.draw(st, frame, a, craft, flight, view, dt)
         }
     end
     local dials = {
-        speed = function() return gauge(kmh, 10, 100000) end,
+        speed = function() return sweep(M.speed_frac(kmh, M.top_kmh(a)), SPEED_TICKS) end,
         height = function() return gauge(math.max(1, high), 1, 10000000) end,
         attitude = function() return attitude(flight.roll, flight.pitch) end,
         compass = function() return dial.compass(flight.heading, dial.compass_needle or NEEDLE) end,

@@ -35,6 +35,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::bridge::card_component::read_setting;
 use mlua::{Function, Lua, Table, Value};
 
 use ttymap_config::Config;
@@ -434,9 +435,8 @@ pub(crate) fn read_problems(lua: &Lua, render: &mut RenderConfig) -> Vec<String>
     problems
 }
 
-/// `ttymap.opt.windows` entries that name no place.
+/// What is wrong in the `ttymap.opt.windows` entries.
 fn read_windows(lua: &Lua) -> Vec<String> {
-    use ttymap_tui::compositor::Place;
     let windows = lua
         .globals()
         .get::<Table>("ttymap")
@@ -455,23 +455,12 @@ fn read_windows(lua: &Lua) -> Vec<String> {
     let mut problems: Vec<String> = table
         .pairs::<Value, Value>()
         .flatten()
-        .filter_map(|(name, place)| {
+        .flat_map(|(name, setting)| {
             let name = match &name {
                 Value::String(s) => s.to_string_lossy(),
                 other => format!("[{}]", other.type_name()),
             };
-            let ok =
-                matches!(&place, Value::String(s) if Place::parse(&s.to_string_lossy()).is_some());
-            let got = match &place {
-                Value::String(s) => format!("{:?}", s.to_string_lossy()),
-                other => other.type_name().to_string(),
-            };
-            (!ok).then(|| {
-                format!(
-                    "ttymap.opt.windows.{name}: unknown place {got} (expected {})",
-                    Place::NAMES.join(", ")
-                )
-            })
+            read_setting(&setting, &format!("ttymap.opt.windows.{name}")).1
         })
         .collect();
     problems.sort();
@@ -980,6 +969,25 @@ mod tests {
         assert_eq!(
             problems,
             ["ttymap.opt.windows: expected a table, got string"]
+        );
+    }
+
+    #[test]
+    fn opt_windows_with_a_wrong_size_is_a_problem() {
+        let (_, problems) = read_opt_problems(
+            r#"ttymap.opt.windows = {
+                wiki = { place = "right", width = 60, height = 30 },
+                quake = { place = "top", width = "wide", height = -1, size = 3 },
+            }"#,
+        );
+        assert_eq!(
+            problems,
+            [
+                r#"ttymap.opt.windows.quake.height must be 1 or more, got -1"#,
+                r#"ttymap.opt.windows.quake.place: unknown place "top" (expected left, right, center)"#,
+                r#"ttymap.opt.windows.quake.width must be a number, got string"#,
+                r#"ttymap.opt.windows.quake: unknown field "size" (place, width, height)"#,
+            ]
         );
     }
 

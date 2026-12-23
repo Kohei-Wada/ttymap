@@ -59,17 +59,30 @@ fn paint_windows(
     screen: &layout::Screen,
     theme: &UiTheme,
 ) {
-    let cards: Vec<layout::Card> = compositor
+    let windows: Vec<_> = compositor
         .stack
         .iter()
         .enumerate()
         .filter(|(_, (_, c))| c.placement() == Placement::Window)
-        .filter_map(|(idx, (id, c))| {
-            let place = c.place();
+        .collect();
+    let wants: Vec<layout::Want> = windows
+        .iter()
+        .map(|(_, (_, c))| layout::Want {
+            place: c.place(),
+            size: c.size(),
+        })
+        .collect();
+    let bounds = layout::bounds(screen, &wants);
+    let cards: Vec<layout::Card> = windows
+        .iter()
+        .zip(wants)
+        .zip(bounds)
+        .filter_map(|((&(idx, (id, c)), want), (width, height))| {
             Some(layout::Card {
                 idx,
-                place,
-                height: c.measure(layout::width(screen, place), layout::height(screen))?,
+                place: want.place,
+                size: want.size,
+                height: c.measure(width, height)?,
                 recency: compositor.recent.iter().position(|r| r == id)?,
             })
         })

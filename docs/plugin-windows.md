@@ -3,20 +3,24 @@
 Part of [Writing plugins](plugin-api.md).
 
 - **`ttymap.window.open(spec) -> window`** — open a focused window
-  floating over the map; `window:close()` closes it. Spec carries `name`, `place`, `render`, `items`, `count`,
+  floating over the map; `window:close()` closes it. Spec carries `name`, `place`, `width`, `height`, `render`, `items`, `count`,
   `selected`, `handle_key`, `keys`. `place` asks for `"left"` (the default),
   `"right"` or `"center"`; the user's `ttymap.opt.windows[<name>]` wins.
+  `width` and `height` ask for a [size](#window-size).
   The window is as tall as what `items` / `render` return, each called at
   most once per frame; `render` is shown while the list is empty. A spec
   with neither draws nothing. Both are passed the width inside the
-  window, in columns: longer lines wrap. `selected` returns the index of
+  window, in columns: longer lines wrap. They are passed last the rows
+  the window may take inside: `render(width, height)`,
+  `items(width, first, n, height)`.
+  `selected` returns the index of
   the selected item, which stays in view, and optionally that of the
   last item to show along with it. A long list also gives `count()`, its
-  number of items; `items` is then called as `items(width, first, n)` and
+  number of items; `items` is then called with `first` and `n`, and
   returns only items `first` to `first + n - 1`, about as many as the
   window can show around the selection, so a list of thousands costs a
-  window's worth of rows a frame. Without `count`, `items(width)`
-  returns the whole list.
+  window's worth of rows a frame. Without `count`, `first` and `n` are
+  nil and `items` returns the whole list.
 - **`ttymap.window.focused() -> { name, keys }`** — the window that
   has focus, with its spec's `keys`; `name` is `""` on the map. While
   the palette has focus, the window that had it before.
@@ -37,6 +41,24 @@ Part of [Writing plugins](plugin-api.md).
   palette's background (WCAG 4.5:1) or, a gray, to the grey `kind`;
   `kind`, a short word for what the row is, is shown in grey beside the
   label when the row has room for it after the label and the hint.
+
+## Window size
+
+`width` and `height` count the cells inside the border, the cells
+`items` and `render` are given. Each is optional, a number of 1 or more.
+Without them a window is [as usual](configuration.md#windows). ttymap
+trims a wish to the screen and leaves 20 map columns free beside a side
+window. `height` is how tall the window may grow, past the usual limit
+of a side column; it stays as tall as its content.
+
+The user's `ttymap.opt.windows[<name>]` may set both.
+
+```lua
+ttymap.window.open({
+    name = "directions", place = "right", width = 48, height = 30,
+    items = function(width, _, _, height) return turns(width, height) end,
+})
+```
 
 ## Window keys
 
