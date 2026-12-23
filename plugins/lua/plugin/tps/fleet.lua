@@ -148,8 +148,9 @@ local function fly(a, frame, dt)
     local before = at(a)
     k.step(a.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end, frame)
     local p = at(a)
-    local moved = math.sqrt((math.rad(p.lat - before.lat) * 6378137) ^ 2
-        + (math.rad(p.lon - before.lon) * 6378137 * math.cos(math.rad(p.lat))) ^ 2)
+    local r = 6378137 + math.max(0, p.alt)
+    local moved = math.sqrt((math.rad(p.lat - before.lat) * r) ^ 2
+        + (math.rad(p.lon - before.lon) * r * math.cos(math.rad(p.lat))) ^ 2)
     if dt > 0 and not a.craft.moves then a.speed = moved / dt end
     local floor = a.craft.moves and plane.CLEARANCE or hover.MIN_AGL
     local low = p.alt - p.ground <= floor + 0.5

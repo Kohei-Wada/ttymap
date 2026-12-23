@@ -60,14 +60,22 @@ More than 20 km over the ground, its nose stays where it was put instead
 of levelling out. Its least speed rises there by 1 m/s for every 60 m
 over 20 km, so it never hangs in space.
 
+Above 100 km it flies on free, as far as you like, its top speed
+growing by 7800 m/s for every 200 km over 100 km. With `k` held and the
+nose up, 1,000 km is a minute from the runway, the Moon's distance
+about four. Coming down, the top speed falls again and slows it.
+
 ## In orbit
 
-More than 100 km above the sea, where real flight stops leaning on the
-air, the shuttle is in orbit. Gravity alone moves it, round the turning
-earth: it follows a great circle, holds its height at orbital speed
-(the speed dial reads about 25,000 km/h beside the ISS), sinks slower
-and climbs faster. Started beside the ISS at its speed and
-heading, it stays with it.
+`o` puts the shuttle in orbit above 100 km, from where it is, as fast
+and the same way; `o` again frees it, as fast and as steep. Lower, `o`
+says why it does nothing.
+
+In orbit gravity alone moves it, round the turning earth: it follows a
+great circle, holds its height at orbital speed (the speed dial reads
+about 25,000 km/h beside the ISS), sinks slower and climbs faster.
+Started beside the ISS at its speed and heading, in orbit, it stays
+with it.
 
 Each press pushes it by a fixed step, along, across and over its path,
 and a press the other way takes it back:
@@ -83,8 +91,8 @@ banks nor pitches. Under 100 km it flies as above again, as fast and as
 steep as it left orbit.
 
 In orbit, the line bottom left says how far the target is, where it is
-and how fast it closes: `ISS 120 m, 113 m ahead, 40 m above, 10 m right,
-closing 2.1 m/s`. Ahead, right and above are along, across and over the
+and how fast it closes: `in orbit  ISS 120 m, 113 m ahead, 40 m above,
+10 m right, closing 2.1 m/s`. Ahead, right and above are along, across and over the
 shuttle's path, as `k`, `l` and `K` push it. The target is the
 satellite picked in the [satellite](plugins.md) panel, the ISS until
 another is picked. The line shows once the panel has loaded its orbit.
@@ -97,13 +105,13 @@ and only the line tells where the target is. A look down or round with
 the look keys lets go of it.
 
 - **Up**: hold `k` to its top speed and hold `K` until the nose is up.
-  100 km comes in about 20 seconds, 1000 km in under three minutes
-  where the terminal repeats a held key 25 times a second. Let go and it coasts up
-  and falls back, unless it is fast and level enough to stay up.
+  100 km comes in about 15 seconds where the terminal repeats a held key
+  25 times a second. Level out near the ISS's height and press `o`.
 - **To the ISS**: from behind it, press `k` twice and it closes at
   40 m/s. Going faster it climbs: tap `J` while the line says the ISS
   is below. Near it,
   press `j` twice to stop. When the line says it is closing or opening
   at under 1 m/s, it holds.
-- **Back**: hold `j` and it sinks. Under 100 km, pull up with `K` and
-  slow down with `j` below 20 km, where it levels out again.
+- **Back**: hold `j` and it sinks, or press `o` and fly down. Under
+  100 km, pull up with `K` and slow down with `j` below 20 km, where it
+  levels out again.

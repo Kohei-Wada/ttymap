@@ -55,11 +55,12 @@ local LOOK_UP, EYE_CLEAR, ROW = 5, 2, 0.75
 local PULL_IN, PULL_OUT, MIN_PULL = 0.25, 0.5, 0.1
 local function clamp_tilt(t) return math.max(LOOK_DOWN - 80, math.min(LOOK_DOWN + LOOK_UP, t)) end
 -- High up the camera looks down at least DIP_MARGIN past the horizon's
--- dip, so the earth stays in view.
-local EARTH_R, DIP_MARGIN = 6371000, 10
+-- dip, so the earth stays in view, up to FAR_DOWN, where far out the
+-- earth shows under the aircraft.
+local EARTH_R, DIP_MARGIN, FAR_DOWN = 6371000, 10, 86
 local function base_look_down(height)
     local dip = math.deg(math.acos(EARTH_R / (EARTH_R + math.max(0, height))))
-    return math.min(80, math.max(LOOK_DOWN, dip + DIP_MARGIN))
+    return math.min(FAR_DOWN, math.max(LOOK_DOWN, dip + DIP_MARGIN))
 end
 
 local move = plane.move
@@ -208,8 +209,9 @@ local function tell(list, ...)
 end
 
 local function metres(a, b)
-    local north = math.rad(b.lat - a.lat) * 6378137
-    local east = math.rad((b.lon - a.lon + 180) % 360 - 180) * 6378137 * math.cos(math.rad(a.lat))
+    local r = 6378137 + math.max(0, (a.alt + b.alt) / 2)
+    local north = math.rad(b.lat - a.lat) * r
+    local east = math.rad((b.lon - a.lon + 180) % 360 - 180) * r * math.cos(math.rad(a.lat))
     return math.sqrt(north * north + east * east + (b.alt - a.alt) ^ 2)
 end
 
@@ -337,7 +339,8 @@ local function aim(s, frame, p, dt)
     local k = 1 - math.exp(-math.min(dt, 0.2) / SWING)
     local d = (p.heading - s.cam_heading + 180) % 360 - 180
     s.cam_heading = (s.cam_heading + d * k) % 360
-    local down = base_look_down(p.alt - (frame:elevation(p.lon, p.lat) or 0)) - s.tilt
+    local base = base_look_down(p.alt - (frame:elevation(p.lon, p.lat) or 0))
+    local down = base - s.tilt
     if s.cockpit then
         down = down - p.pitch
     else
@@ -345,7 +348,7 @@ local function aim(s, frame, p, dt)
         s.lift_most = math.max(0, down + LOOK_UP)
         down = down - math.min(s.lift, s.lift_most)
     end
-    return at, dist, (s.cam_heading + s.turn) % 360, math.min(80, down)
+    return at, dist, (s.cam_heading + s.turn) % 360, math.min(math.max(80, base), down)
 end
 
 -- In orbit the chase camera stands lower and looks higher while the
@@ -694,13 +697,15 @@ function M.on_step(fn) return watch(watchers.step, fn) end
 -- `fn(flight)` when a flight starts or switches aircraft, `fn(nil)` when it ends.
 function M.on_change(fn) return watch(watchers.change, fn) end
 
--- Fly aircraft `id` from `at`: { lon, lat, alt, heading, speed, pitch },
--- all but lon and lat optional.
+-- Fly aircraft `id` from `at`: { lon, lat, alt, heading, speed, pitch,
+-- orbit }, all but lon and lat optional.
 function M.fly(id, at)
     local e = find(id)
     if not e then error("no aircraft " .. tostring(id), 2) end
     start(e)
-    state.from = { lon = at.lon, lat = at.lat, alt = at.alt, heading = at.heading or 0, speed = at.speed, pitch = at.pitch }
+    state.from = {
+        lon = at.lon, lat = at.lat, alt = at.alt, heading = at.heading or 0, speed = at.speed, pitch = at.pitch, orbit = at.orbit,
+    }
 end
 
 local fleet_on = false
