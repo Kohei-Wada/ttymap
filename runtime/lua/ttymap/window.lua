@@ -23,6 +23,8 @@
 -- helpers normalise *key recognition* and *index arithmetic* without
 -- imposing a lifecycle.
 
+-- _meta.lua declares these functions too, for plugins.
+---@diagnostic disable: duplicate-set-field
 local M = ttymap.window
 
 --- True for "scroll up one row" or "select previous item": Up arrow

@@ -12,7 +12,9 @@ local WORLD_ID = "search"
 
 local state = {
     labels = {}, -- the frame's names: { text, lon, lat, col, row, kind, color, street }
-    center = nil, -- the frame's camera, for the hints
+    -- the frame's camera, for the hints
+    ---@type ttymap.Camera?
+    center = nil,
     query = "",
     found = {}, -- the names that match, best first
     selected = nil,

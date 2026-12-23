@@ -42,7 +42,7 @@ local store_handle = nil -- resolved lazily; ttymap.storage may not
 -- exist when the module is loaded (no XDG
 -- data dir → see api/storage.rs `new()`).
 
-local _mem = nil -- { lat, lon, ts } or nil
+local _mem = nil ---@type { lat: number, lon: number, ts: number }?
 local _job = nil -- in-flight ttymap.http job, if any
 local _waiters = {} -- callbacks awaiting the current job
 local _tick_handle = nil -- on_tick subscription while job in flight
@@ -134,13 +134,13 @@ end
 function M.get(cb)
     if type(cb) ~= "function" then error("ttymap.location.get: callback must be a function", 2) end
 
-    if fresh(_mem) then
+    if _mem and fresh(_mem) then
         cb({ lon = _mem.lon, lat = _mem.lat, source = "memory" })
         return
     end
 
     local disk = load_from_storage()
-    if fresh(disk) then
+    if disk and fresh(disk) then
         _mem = disk
         cb({ lon = disk.lon, lat = disk.lat, source = "storage" })
         return
@@ -157,9 +157,9 @@ function M.refresh(cb)
 end
 
 function M.cached()
-    if fresh(_mem) then return { lon = _mem.lon, lat = _mem.lat } end
+    if _mem and fresh(_mem) then return { lon = _mem.lon, lat = _mem.lat } end
     local disk = load_from_storage()
-    if fresh(disk) then
+    if disk and fresh(disk) then
         _mem = disk
         return { lon = disk.lon, lat = disk.lat }
     end

@@ -406,7 +406,11 @@ function M.target_line(p, t)
         r, c = M.closing(p, sat.tle, t)
     end
     if not r then return nil end
+    ---@cast sat table
     local ahead, right, up = M.offset(p, sat.tle, t)
+    ---@cast ahead number
+    ---@cast right number
+    ---@cast up number
     return string.format(
         "%s %s, %s %s, %s %s, %s %s, %s %s",
         sat.name,

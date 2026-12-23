@@ -160,7 +160,7 @@ function M.parse(entry)
         if entry.plugins == nil then plugins = copy_plugins(default.plugins) end
     end
     local names = names_of(default, plugins)
-    local ok, err = true, nil
+    local ok, err = true, nil ---@type boolean?, string?
     if bundled then
         ok, err = check_moved(id, plugins, entry.opts, names)
     end
