@@ -5,6 +5,8 @@
 [![CI](https://github.com/Kohei-Wada/ttymap/actions/workflows/ci.yml/badge.svg)](https://github.com/Kohei-Wada/ttymap/actions/workflows/ci.yml)
 [![AUR version](https://img.shields.io/aur/version/ttymap)](https://aur.archlinux.org/packages/ttymap)
 
+<a href="https://terminaltrove.com/ttymap/"><img src="https://cdn.terminaltrove.com/media/badges/tool_of_the_week/svg/terminal_trove_tool_of_the_week_green_on_dark_grey_bg.svg" height="40" alt="Terminal Trove Tool of the Week"></a>
+
 The world in your terminal. Pan it, tilt it into 3D, fly over it, and script all of it in Lua.
 
 https://github.com/user-attachments/assets/5cd2ad02-5a60-452e-8fff-a2ceb39839d2
