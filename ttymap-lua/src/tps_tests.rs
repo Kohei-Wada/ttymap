@@ -940,6 +940,31 @@ fn high_up_the_chase_camera_looks_past_the_horizon() {
 }
 
 #[test]
+fn the_speed_dial_runs_from_still_to_each_aircraft_s_top_speed() {
+    run_plugin(
+        r#"
+        local dials = require("plugin.tps.dials")
+        for _, id in ipairs({ "airliner", "fighter", "drone", "shuttle" }) do
+            local top = dials.top_kmh(require("plugin.tps.aircraft." .. id))
+            assert(dials.speed_frac(0, top) == 0, id)
+            near(dials.speed_frac(top, top), 1)
+            assert(dials.speed_frac(top * 1.5, top) == 1, id)
+            local last = 0
+            for i = 1, 1000 do
+                local f = dials.speed_frac(top * i / 1000, top)
+                assert(f > last, id .. " at " .. i)
+                last = f
+            end
+        end
+        near(dials.top_kmh(require("plugin.tps.aircraft.airliner")), AIRLINER.max_speed * 3.6)
+        near(dials.top_kmh(require("plugin.tps.aircraft.drone")), 28 * 3.6)
+        near(dials.top_kmh({ handling = { max_speed = 160 } }), 576)
+        assert(dials.top_kmh({}) == 1000)
+        "#,
+    );
+}
+
+#[test]
 fn the_dials_read_km_high_up_and_fit() {
     run_ui(&format!(
         "{SHUTTLE_UP}{}",
