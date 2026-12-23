@@ -27,6 +27,7 @@ use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::{FrameLabel, MapFrame};
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use ttymap_engine::map::render::places::{Recent, SharedPlaces, place_at};
+use ttymap_engine::map::render::street::Street;
 use ttymap_engine::map::render::view3d::{Eye, Lens, Wall};
 use ttymap_engine::theme::Color as PaletteColor;
 use ttymap_tui::grid::Grid;
@@ -98,6 +99,8 @@ pub struct MapApi<'a> {
     frame_labels: &'a [FrameLabel],
     /// The names of places in the tiles about the frame's center.
     frame_places: &'a [SharedPlaces],
+    /// The street at the frame's center.
+    frame_street: Option<&'a Street>,
     /// The inset drawn with the frame.
     frame_inset: Option<&'a MapFrame>,
     /// Latest mouse cursor in absolute terminal cells. Surfaced
@@ -166,6 +169,7 @@ impl<'a> MapApi<'a> {
             frame_credits: frame.credits.clone(),
             frame_labels: &frame.labels,
             frame_places: &frame.places,
+            frame_street: frame.street.as_ref(),
             frame_inset: frame.inset.as_deref(),
             cursor,
             show_ui,
@@ -199,6 +203,7 @@ impl<'a> MapApi<'a> {
             frame_credits: None,
             frame_labels: &[],
             frame_places: &[],
+            frame_street: None,
             frame_inset: None,
             cursor: None,
             show_ui,
@@ -652,6 +657,11 @@ impl<'a> MapApi<'a> {
     /// [`place_at`].
     pub fn place(&self, ll: LonLat, recent: &mut Recent, now: f64) -> Option<String> {
         place_at(self.frame_places, ll, recent, now)
+    }
+
+    /// The street at the frame's center and its house number.
+    pub fn street(&self) -> Option<&Street> {
+        self.frame_street
     }
 
     /// The roof of the building the 3D frame drew over `ll`, in metres

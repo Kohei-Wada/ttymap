@@ -498,7 +498,7 @@ fn reader_loop(
                     Arc::make_mut(relief).fill_kept(&mut kept, &mut kept_grids);
                 }
                 kept_places.fill(&mut frame.places);
-                if event_tx.send(AppEvent::FrameReady(frame, draw)).is_err() {
+                if event_tx.send(AppEvent::FrameReady(*frame, draw)).is_err() {
                     return; // App is gone
                 }
             }

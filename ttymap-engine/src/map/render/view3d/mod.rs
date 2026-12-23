@@ -744,6 +744,7 @@ impl View3dRenderer {
             credits: None,
             labels: placed,
             places: Vec::new(),
+            street: None,
             missing: 0,
             render_ms: 0.0,
             inset: None,

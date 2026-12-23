@@ -280,6 +280,9 @@ function Frame:wall(lon, lat, alt, heading, distance, opts) end
 ---@param lat? number
 ---@return string?
 function Frame:place(lon, lat) end
+---@return string? name
+---@return string? number
+function Frame:street() end
 ---@return ttymap.Eye?
 function Frame:eye() end
 ---@return ttymap.Label[]
