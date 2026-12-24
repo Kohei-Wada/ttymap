@@ -922,7 +922,14 @@ mod tests {
             if after > 0 && n >= after {
                 *s.build.lock().unwrap() = "b2".into();
             }
-            s.paths.lock().unwrap().push(path.clone());
+            // Only this server's tiles: a port is reused, and a client of a
+            // test gone before may still retry there.
+            if ["/b1/", "/b2/", "/dem/"]
+                .iter()
+                .any(|p| path.starts_with(p))
+            {
+                s.paths.lock().unwrap().push(path.clone());
+            }
             s.in_flight.fetch_sub(1, Ordering::SeqCst);
             if s.broken.lock().unwrap().contains(&path) {
                 b"no tile".to_vec()
