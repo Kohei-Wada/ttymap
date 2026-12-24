@@ -3,7 +3,8 @@
 //! own in this process; the engine reads what it writes.
 //!
 //! - `plan(bounds [, id [, refresh]])` — what saving `bounds` takes,
-//!   counted from the area `id` and the cache
+//!   counted from the area `id` and the cache; past
+//!   [`save::MAX_AREA_TILES`] only how many tiles, and `too_large`
 //! - `save{ name, bounds, id?, refresh? }` — start one download,
 //!   returning a `Download` and the area's id
 //! - `list()`, `rename(id, name)`, `delete(id)`
@@ -11,6 +12,7 @@
 use std::path::PathBuf;
 
 use mlua::{Table, UserData};
+use ttymap_engine::geo;
 use ttymap_engine::map::area::{self, Bounds, save};
 use ttymap_engine::map::tile::TileSource;
 
@@ -31,14 +33,25 @@ impl HostAreas {
     }
 }
 
+/// `t` kept to the map; round the earth when its west is not west of its
+/// east, as a view across the date line or wider than the earth gives.
 fn bounds(t: &Table) -> mlua::Result<Bounds> {
-    let b = Bounds {
-        west: t.get("west")?,
-        south: t.get("south")?,
-        east: t.get("east")?,
-        north: t.get("north")?,
+    let lon = |v: f64| v.clamp(-180.0, 180.0);
+    let lat = |v: f64| v.clamp(-geo::MAX_LAT, geo::MAX_LAT);
+    let mut b = Bounds {
+        west: lon(t.get("west")?),
+        south: lat(t.get("south")?),
+        east: lon(t.get("east")?),
+        north: lat(t.get("north")?),
     };
-    if !(b.west < b.east && b.south < b.north) {
+    if b.west >= b.east {
+        (b.west, b.east) = (-180.0, 180.0);
+    }
+    if b.south >= b.north
+        || [b.west, b.south, b.east, b.north]
+            .iter()
+            .any(|v| v.is_nan())
+    {
         return Err(mlua::Error::external("ttymap.areas: empty bounds"));
     }
     Ok(b)
@@ -51,6 +64,15 @@ fn bounds_table(lua: &mlua::Lua, b: &Bounds) -> mlua::Result<Table> {
         ("east", b.east),
         ("north", b.north),
     ])
+}
+
+/// Refuses an area past [`save::MAX_AREA_TILES`], counted without
+/// making its tiles: `Err` holds how many it has.
+fn within_limit(b: &Bounds) -> Result<(), usize> {
+    match area::plan::size(b) {
+        n if n > save::MAX_AREA_TILES => Err(n),
+        _ => Ok(()),
+    }
 }
 
 fn checked_id(id: &str) -> mlua::Result<&str> {
@@ -68,6 +90,13 @@ impl HostAreas {
             "plan",
             |lua, this, (b, id, refresh): (Table, Option<String>, Option<bool>)| {
                 let b = bounds(&b)?;
+                if let Err(n) = within_limit(&b) {
+                    let t = lua.create_table()?;
+                    t.set("tiles", n)?;
+                    t.set("too_large", true)?;
+                    t.set("max_area_tiles", save::MAX_AREA_TILES)?;
+                    return Ok(t);
+                }
                 let dir = match &id {
                     Some(id) => this.root.join(checked_id(id)?),
                     None => this.root.join(".none"),
@@ -89,6 +118,8 @@ impl HostAreas {
                 t.set("by_bytes", c.by_bytes)?;
                 t.set("max_tiles", save::MAX_TILES)?;
                 t.set("max_mb", save::MAX_BYTES >> 20)?;
+                t.set("too_large", false)?;
+                t.set("max_area_tiles", save::MAX_AREA_TILES)?;
                 Ok(t)
             },
         );
@@ -100,6 +131,12 @@ impl HostAreas {
             )?;
             let name: String = opts.get("name")?;
             let b = bounds(&opts.get("bounds")?)?;
+            within_limit(&b).map_err(|n| {
+                mlua::Error::external(format!(
+                    "ttymap.areas.save: too large to save: {n} tiles, at most {}",
+                    save::MAX_AREA_TILES
+                ))
+            })?;
             let id = match opts.get::<Option<String>>("id")? {
                 Some(id) => checked_id(&id)?.to_string(),
                 None => area::new_id(&this.root, &name),
@@ -207,10 +244,49 @@ mod tests {
         assert!(tiles > 100 && fetch >= tiles, "{tiles} {fetch}");
         assert_eq!((parts, max_tiles), (1, 3000));
         let err = lua
-            .load("return areas.plan({ west = 1, south = 1, east = 1, north = 2 })")
+            .load("return areas.plan({ west = 1, south = 2, east = 2, north = 2 })")
             .exec()
             .unwrap_err();
         assert!(err.to_string().contains("empty bounds"), "{err}");
+    }
+
+    #[test]
+    fn an_area_too_large_is_refused_quickly_at_any_size() {
+        let (lua, root) = install("large");
+        let start = std::time::Instant::now();
+        // Japan; the whole earth; a view across the date line, and one
+        // wider than the earth, as `bounds_of` gives them.
+        let (japan, earth, across, wider): (u64, u64, u64, u64) = lua
+            .load(
+                "local function n(b)
+                     local p = areas.plan(b)
+                     assert(p.too_large and p.max_area_tiles == 30000 and p.fetch == nil)
+                     return p.tiles
+                 end
+                 return n({ west = 122.9, south = 24.0, east = 146.0, north = 45.6 }),
+                        n({ west = -180, south = -85, east = 180, north = 85 }),
+                        n({ west = 179.96, south = -17.72, east = 179.96, north = -17.68 }),
+                        n({ west = 59.3, south = 28.7, east = 300.7, north = 111.3 })",
+            )
+            .eval()
+            .unwrap();
+        assert!(japan > 2_000_000 && earth > 300_000_000, "{japan} {earth}");
+        assert!(across > 30_000 && wider > 30_000, "{across} {wider}");
+        let err = lua
+            .load(
+                "return areas.save{ name = 'Japan',
+                     bounds = { west = 122.9, south = 24.0, east = 146.0, north = 45.6 } }",
+            )
+            .exec()
+            .unwrap_err();
+        assert!(err.to_string().contains("too large to save"), "{err}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        assert!(!root.exists() || std::fs::read_dir(&root).unwrap().next().is_none());
+        let small: bool = lua
+            .load("return areas.plan({ west = 139.52, south = 35.30, east = 139.57, north = 35.33 }).too_large")
+            .eval()
+            .unwrap();
+        assert!(!small);
     }
 
     #[test]
