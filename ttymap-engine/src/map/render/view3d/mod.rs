@@ -1172,7 +1172,8 @@ impl View3dRenderer {
                 s.kept.clone_from(l);
             }
             (over.models)(l);
-            // Shapes may grow on into the other strips: those wait.
+            // Shapes grow only over models' lines, each in a strip with shaped
+            // dots: only those strips wait for them.
             if !over.grows || l.shaped_dots().is_empty() {
                 finish(s);
             }
