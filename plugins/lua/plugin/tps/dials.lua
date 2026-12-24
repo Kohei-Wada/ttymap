@@ -133,8 +133,9 @@ function M.draw(st, frame, a, craft, flight, view, dt)
     local now = ttymap.now()
     local kept, note = line(st, a, craft, view, now)
     local room = aw - math.max(RESERVE, utf8.len(kept) + 2)
-    local names = { "speed", "height", "attitude", "compass" }
-    if a.attitude == false or 4 * (W + 1) - 1 > room then table.remove(names, 3) end
+    local names = { "speed", "attitude", "compass" }
+    if a.height ~= false then table.insert(names, 2, "height") end
+    if a.attitude == false or #names * (W + 1) - 1 > room then table.remove(names, #names - 1) end
     if ah < MIN_ROWS or #names * (W + 1) - 1 > room then return false end
     chrome.hold("info")
     chrome.hold("compass")

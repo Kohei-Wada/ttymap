@@ -2629,6 +2629,87 @@ fn the_drone_has_no_attitude_dial_and_notes_its_speed_and_look() {
     );
 }
 
+/// A stand-in for an aircraft of another plugin: the airliner, titled
+/// "Drive", without the height dial, its step saying `say` and ending
+/// when `stop` is set.
+const KART: &str = r#"
+local kart = {}
+for k, v in pairs(require("plugin.tps.aircraft.airliner")) do kart[k] = v end
+kart.name, kart.title, kart.height, kart.hint = "Kart", "Drive", false, "go"
+local step = kart.step
+kart.step = function(craft, ...)
+    step(craft, ...)
+    if stop_kart then craft.ended = stop_kart end
+    local s = say
+    say = nil
+    return s
+end
+package.preload["kart"] = function() return kart end
+"#;
+
+#[test]
+fn an_aircraft_with_a_title_says_it_in_place_of_flight() {
+    run_unstarted(&format!(
+        r#"
+        {KART}
+        local said = {{}}
+        ttymap.notify = function(msg) said[#said + 1] = msg end
+        package.preload["broken"] = function() return {{ name = "Broken" }} end
+        tps.setup({{ aircraft = {{ "plugin.tps.aircraft.airliner", "kart", "broken" }} }})
+        commands["Fly"]()
+        assert(said[1]:find("^Flight: broken: "), said[1])
+        said = {{}}
+        choose("Kart")
+        tick()
+        assert(said[1] == "Drive: go", said[1])
+        say = "hit a wall"
+        tick()
+        assert(said[2] == "Drive: hit a wall", tostring(said[2]))
+        choose("Airliner")
+        assert(said[3] == "Flight: Airliner", said[3])
+        tick()
+        choose("Kart")
+        assert(said[4] == "Drive: Kart", said[4])
+        tick()
+        choose("Kart")
+        assert(said[5] == "Drive: off", said[5])
+        choose("Kart")
+        tick()
+        stop_kart = "crashed"
+        tick()
+        assert(said[#said] == "Drive: crashed", said[#said])
+        stop_kart = nil
+        choose("Airliner")
+        tick()
+        choose("Airliner")
+        assert(said[#said] == "Flight: off", said[#said])
+        "#
+    ));
+}
+
+#[test]
+fn an_aircraft_without_height_leaves_out_its_dial_and_the_others_close_up() {
+    run_unstarted(&format!(
+        r#"
+        {UI}
+        {KART}
+        tps.setup({{ aircraft = {{ "kart" }} }})
+        ui(160, 45)
+        choose("Kart")
+        for _ = 1, 40 do look(0.1) end
+        local l = labels()
+        assert(#l == 3, #l)
+        assert(l[1]:find("km/h") and l[2]:find("°") and l[3]:find("%u+ +%d+°"), table.concat(l, "|"))
+        for _, d in ipairs(drawn) do assert(not d.text:find("high"), d.text) end
+        local cols = {{}}
+        for _, d in ipairs(drawn) do
+            if d.row == rows - 2 then cols[#cols + 1] = d.col end
+        end
+        assert(cols[2] - cols[1] == cols[3] - cols[2], "closed up")
+        "#
+    ));
+}
+
 #[test]
 fn an_aircraft_with_its_own_line_keeps_it_beside_the_dials() {
     run_unstarted(&format!(
