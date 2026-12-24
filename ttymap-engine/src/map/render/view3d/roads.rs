@@ -10,6 +10,7 @@ use super::scene::{Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
 use crate::theme::Color;
+use std::ops::Range;
 
 /// Fog past which a major road is left out: farther on, more and more
 /// roads crowd into each row and pile up into level stripes, so the
@@ -88,19 +89,33 @@ const BAND_DENS: u8 = 2;
 /// start.
 type Quad = [[f32; 2]; 4];
 
-/// Where a way is drawn as a band, worked out in space kept from one
-/// way to the next.
+/// A line of a near way a frame draws: the `ring`th of the `way`th way
+/// of the `tile`th near tile, what of it carries on past its end, and
+/// its quads in [`Kerbs`].
+struct Chosen {
+    tile: usize,
+    way: usize,
+    ring: usize,
+    cut: Option<(f32, Option<usize>)>,
+    quads: Range<usize>,
+}
+
+/// The lines of one class of ways a frame draws, each with where it is
+/// drawn as a band, worked out once for its fill and its kerbs, in space
+/// kept from one frame to the next.
 #[derive(Default)]
 pub(super) struct Kerbs {
     offs: Vec<[f32; 2]>,
     depths: Vec<f32>,
     quads: Vec<Option<Quad>>,
+    lines: Vec<Chosen>,
 }
 
 impl Kerbs {
     /// For each segment of `line` (tile units) a band's quad where the
-    /// road `width` metres wide spans at least `BAND_DOTS` on screen;
-    /// `None` where it stays a line.
+    /// road `width` metres wide spans at least `BAND_DOTS` on screen,
+    /// `None` where it stays a line, kept after those of the lines
+    /// before it; none for a road with no width.
     fn of(
         &mut self,
         cam: &Camera,
@@ -109,16 +124,17 @@ impl Kerbs {
         line: &[[f32; 2]],
         width: f32,
         end: f32,
-    ) -> &[Option<Quad>] {
+    ) -> Range<usize> {
         let Kerbs {
             offs,
             depths,
             quads,
+            ..
         } = self;
-        quads.clear();
+        let from = quads.len();
         let n = line.len();
         if width <= 0.0 || n < 2 {
-            return quads;
+            return from..from;
         }
         let half = width / 2.0 / place.scale;
         let normal = |a: [f32; 2], b: [f32; 2]| {
@@ -169,7 +185,7 @@ impl Kerbs {
                 ]
             })
         }));
-        quads
+        from..quads.len()
     }
 }
 
@@ -309,64 +325,76 @@ impl<O: Out> Painter<O> {
         let end = way_end(cam, way);
         let mid = MID_WAYS.iter().position(|&m| m == way);
         let mut kerbs = std::mem::take(&mut self.kerbs);
-        // Fills first, so no band's fill covers another's kerbs.
-        for fill in [true, false] {
-            for i in self.mine(bands.scenes.len()) {
-                let (scene, place) = &bands.scenes[i];
-                let (place, lift) = (*place, bands.lift(cam, i));
-                let mut near = NearWay {
-                    place,
-                    lift,
-                    end,
-                    color,
-                    class: c,
-                    cut: None,
-                    fog,
+        kerbs.quads.clear();
+        kerbs.lines.clear();
+        for i in self.mine(bands.scenes.len()) {
+            let (scene, place) = &bands.scenes[i];
+            let (place, lift) = (*place, bands.lift(cam, i));
+            for (j, w) in scene.ways.iter().enumerate() {
+                if w.what.way != way {
+                    continue;
+                }
+                // Under the fog, major roads carry on to where the far ones
+                // take over, and the mid band's ones thin out into it.
+                let cut = if w.what.major {
+                    Some((road_fog(way), None))
+                } else {
+                    mid.map(|k| (mid_fog(way), Some(k)))
                 };
-                for w in scene.ways.iter().filter(|w| w.what.way == way) {
-                    if fill && w.what.width <= 0.0 {
-                        continue;
-                    }
-                    // Under the fog, major roads carry on to where the far ones
-                    // take over, and the mid band's ones thin out into it.
-                    let cut = if w.what.major {
-                        Some((road_fog(way), None))
-                    } else {
-                        mid.map(|k| (mid_fog(way), Some(k)))
-                    };
-                    near.cut = cut.filter(|_| carry && lift.is_some());
-                    let on = near.cut.is_some();
-                    if !place.sees(cam, w.bounds, 0.0, if on { f32::MAX } else { end }) {
-                        continue;
-                    }
-                    for line in &w.rings {
-                        let segs = kerbs.of(cam, place, lift, line, w.what.width, end);
-                        if fill {
-                            for quad in segs.iter().flatten() {
-                                self.band_fill(cam, place, lift, *quad, color);
-                            }
-                            continue;
-                        }
-                        for (k, pair) in line.windows(2).enumerate() {
-                            // A band's two kerbs, carried on past the near range
-                            // as its one line; else the way's one line.
-                            let (a, b) = (pair[0], pair[1]);
-                            let (n, pieces) = match segs.get(k).copied().flatten() {
-                                Some([l0, l1, r1, r0]) => (
-                                    3,
-                                    [
-                                        (l0, l1, Part::Near),
-                                        (r0, r1, Part::Near),
-                                        (a, b, Part::Beyond),
-                                    ],
-                                ),
-                                None => (1, [(a, b, Part::Both); 3]),
-                            };
-                            for &(a, b, part) in &pieces[..n] {
-                                self.way_segment(cam, &near, (a, b, part));
-                            }
-                        }
-                    }
+                let cut = cut.filter(|_| carry && lift.is_some());
+                let on = cut.is_some();
+                if !place.sees(cam, w.bounds, 0.0, if on { f32::MAX } else { end }) {
+                    continue;
+                }
+                for (ring, line) in w.rings.iter().enumerate() {
+                    let quads = kerbs.of(cam, place, lift, line, w.what.width, end);
+                    kerbs.lines.push(Chosen {
+                        tile: i,
+                        way: j,
+                        ring,
+                        cut,
+                        quads,
+                    });
+                }
+            }
+        }
+        // Fills first, so no band's fill covers another's kerbs.
+        for l in &kerbs.lines {
+            let (place, lift) = (bands.scenes[l.tile].1, bands.lift(cam, l.tile));
+            for quad in kerbs.quads[l.quads.clone()].iter().flatten() {
+                self.band_fill(cam, place, lift, *quad, color);
+            }
+        }
+        for l in &kerbs.lines {
+            let (scene, place) = &bands.scenes[l.tile];
+            let near = NearWay {
+                place: *place,
+                lift: bands.lift(cam, l.tile),
+                end,
+                color,
+                class: c,
+                cut: l.cut,
+                fog,
+            };
+            let segs = &kerbs.quads[l.quads.clone()];
+            let line = &scene.ways[l.way].rings[l.ring];
+            for (k, pair) in line.windows(2).enumerate() {
+                // A band's two kerbs, carried on past the near range
+                // as its one line; else the way's one line.
+                let (a, b) = (pair[0], pair[1]);
+                let (n, pieces) = match segs.get(k).copied().flatten() {
+                    Some([l0, l1, r1, r0]) => (
+                        3,
+                        [
+                            (l0, l1, Part::Near),
+                            (r0, r1, Part::Near),
+                            (a, b, Part::Beyond),
+                        ],
+                    ),
+                    None => (1, [(a, b, Part::Both); 3]),
+                };
+                for &(a, b, part) in &pieces[..n] {
+                    self.way_segment(cam, &near, (a, b, part));
                 }
             }
         }
@@ -621,7 +649,8 @@ mod tests {
         let line: Vec<[f32; 2]> = (0..200).map(|k| [0.5, 4000.0 - 20.0 * k as f32]).collect();
         let end = way_end(&cam, Way::Main);
         let mut kerbs = Kerbs::default();
-        let segs = kerbs.of(&cam, place, None, &line, 16.0, end);
+        let quads = kerbs.of(&cam, place, None, &line, 16.0, end);
+        let segs = &kerbs.quads[quads];
         assert!(16.0 * cam.f / cam.dist >= BAND_DOTS);
         assert!(segs[0].is_some(), "a band at the pivot");
         let first_line = segs
