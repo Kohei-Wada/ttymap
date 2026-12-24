@@ -39,6 +39,7 @@ use super::fetch::http::{self, HttpFetcher};
 use super::fetch::{FetchError, TileFetcher};
 use super::key::TileKey;
 use super::source::{REMOVED, TileSource};
+use super::store::Weighed;
 
 const RESOLVE_RETRY: Duration = Duration::from_secs(30);
 /// OpenFreeMap's TileJSON is cached for an hour (`max-age=3600`).
@@ -300,13 +301,13 @@ pub struct Fetch {
 }
 
 impl TileFetcher for Fetch {
-    type Tile = DecodedTile;
+    type Tile = Weighed;
 
-    fn fetch(&self, key: &TileKey) -> Result<DecodedTile, FetchError> {
+    fn fetch(&self, key: &TileKey) -> Result<Weighed, FetchError> {
         let (template, dir) = self.builds.template()?;
         let bytes = self.builds.0.http.tile(&template, key)?;
         if bytes.is_empty() {
-            return Ok(DecodedTile::empty());
+            return Ok(Weighed::default());
         }
         let decoded = panic::catch_unwind(AssertUnwindSafe(|| decode::try_decode(&bytes)))
             .unwrap_or_else(|_| {
@@ -315,7 +316,7 @@ impl TileFetcher for Fetch {
             });
         let Some(tile) = decoded else {
             log::warn!("tile {key}: undecodable ({} bytes)", bytes.len());
-            return Ok(DecodedTile::empty());
+            return Ok(Weighed::default());
         };
         if let Some(dir) = &dir {
             write_disk(dir, key, &bytes);
@@ -328,7 +329,7 @@ impl TileFetcher for Fetch {
             // asked for again from the new one.
             return Err(FetchError::Failed("the tile build changed".into()));
         }
-        Ok(tile)
+        Ok(tile.into())
     }
 
     fn attribution(&self) -> &str {
@@ -1193,7 +1194,7 @@ mod tests {
             .fetch(&key)
             .unwrap();
 
-        assert!(!tile.layers.is_empty());
+        assert!(!tile.tile.layers.is_empty());
         assert_eq!(read_disk(&root.0.join("b1"), &key), Some(SAMPLE.to_vec()));
     }
 
@@ -1205,7 +1206,7 @@ mod tests {
 
         let tile = fetch_from(&root.0, &url).fetch(&key).unwrap();
 
-        assert!(tile.layers.is_empty());
+        assert!(tile.tile.layers.is_empty());
         assert_eq!(read_disk(&root.0.join("b1"), &key), None);
     }
 

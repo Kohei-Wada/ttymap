@@ -9,6 +9,7 @@ use crate::theme::{Color, ColorPalette};
 const FADES: usize = 8;
 
 /// The palette's colors as the 3D view draws them.
+#[derive(Clone, PartialEq)]
 pub(super) struct Colors {
     pub(super) bg: Color,
     /// Behind cells mostly of building faces.

@@ -30,6 +30,10 @@ const RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
 /// Consecutive failures after which a key is dropped. It is not
 /// cached, so the next request for it starts over.
 const MAX_ATTEMPTS: u32 = 8;
+/// Failed attempts after which a key no longer keeps the lane from
+/// being idle, so a draw that waits for its tiles waits through the
+/// first retry only; later ones go on behind.
+const WAITED_ATTEMPTS: u32 = 2;
 
 struct Retry {
     due: Instant,
@@ -224,7 +228,13 @@ impl<F: TileFetcher + 'static> TileFetchLane for FetchLane<F> {
             .items()
             .chain(work.retry.keys())
             .chain(in_flight.iter())
-            .all(|key| work.background.contains(key))
+            .all(|key| {
+                work.background.contains(key)
+                    || work
+                        .failures
+                        .get(key)
+                        .is_some_and(|&n| n >= WAITED_ATTEMPTS)
+            })
             && self.shared.undelivered.is_empty()
     }
 
@@ -508,6 +518,24 @@ mod tests {
         assert_eq!(got, key);
         assert_eq!(bytes, b"2/3/4");
         assert!(lane.shared.lock_work().failures.is_empty());
+    }
+
+    #[test]
+    fn a_key_that_failed_twice_is_retried_with_the_lane_idle() {
+        let (tx, _rx) = mpsc::channel();
+        let lane = FetchLane::new(FailingFetcher, 0, tx, None);
+        let key = TileKey::new(1, 1, 1);
+        lane.enqueue(&key, p());
+        lane.shared.lock_work().queue.pop();
+
+        schedule_retry(&lane.shared, key.clone(), p(), "boom");
+        assert!(!lane.is_idle(), "its first retry is waited for");
+        lane.shared.lock_work().retry.clear();
+        schedule_retry(&lane.shared, key.clone(), p(), "boom");
+        assert!(lane.is_idle(), "the next ones are not");
+        lane.enqueue(&key, p());
+        assert!(lane.is_idle(), "however often it is asked for");
+        assert!(lane.shared.lock_work().retry.contains_key(&key));
     }
 
     #[test]

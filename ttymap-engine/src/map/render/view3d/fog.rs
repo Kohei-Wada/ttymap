@@ -37,7 +37,7 @@ pub(super) fn earth_r(height: f32) -> f32 {
 /// the camera's foot, `back` metres behind the map center on the turned
 /// ground, the earth `r` metres round as the eye sees it; all of it
 /// raised by `base` metres.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Bend {
     pub(super) back: f32,
     pub(super) r: f32,
@@ -53,7 +53,7 @@ impl Bend {
 
 /// Far terrain on screen: where it starts and the horizon, as inverse
 /// depths.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Far {
     pub(super) seam: f32,
     pub(super) horizon: f32,
@@ -95,7 +95,7 @@ pub(super) fn dip(height: f32, reach: f32, r: f32) -> f64 {
 /// Distance fog: nothing up to `start` metres of depth, thickest at
 /// `end`, the horizon. It thickens with inverse depth, as the screen
 /// shows depth: fast past the start, slowly toward the horizon.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Fog {
     pub(super) start: f32,
     pub(super) end: f32,
