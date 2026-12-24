@@ -258,6 +258,8 @@ local function operate(kind, packages, hooks, locked, op)
     if kind ~= "install" then
         local msg = ("%d changed, %d failed"):format(op.changed, op.failed)
         hooks.notify(op.restart and (msg .. ". Restart ttymap to load changes") or msg)
+    elseif op.restart then
+        hooks.notify("Restart ttymap to load changes")
     end
 end
 

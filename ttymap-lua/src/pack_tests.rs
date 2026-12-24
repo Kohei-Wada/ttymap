@@ -2322,11 +2322,31 @@ fn a_fetch_that_lands_after_the_fallback_asks_for_a_restart() {
     assert_eq!(vm.record(), "demo1 other1");
     assert_eq!(
         vm.notes(),
+        "ttymap plugins: using v1.0.0 until v2.0.0 can be fetched\n\
+         Restart ttymap to load changes"
+    );
+    assert_eq!(vm.followed(&id).0.as_deref(), Some("v2.0.0"));
+}
+
+#[test]
+fn a_restart_after_an_install_is_the_open_windows_to_say() {
+    let (vm, up, _) = with_defaults("d-late-open");
+    let vm = vm.restart_as(&up, "2.0.0");
+    vm.exec(RUSHING_CLOCK);
+    vm.open_plugin_window();
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert!(vm.eval::<bool>("return card ~= nil"));
+    assert_eq!(
+        vm.notes(),
         "ttymap plugins: using v1.0.0 until v2.0.0 can be fetched"
     );
-    let restart: bool = vm.eval(r#"return require("ttymap.pack").progress().restart"#);
-    assert!(restart, "the box asks for a restart");
-    assert_eq!(vm.followed(&id).0.as_deref(), Some("v2.0.0"));
+    assert!(
+        vm.whole_window_at(80)
+            .contains("restart ttymap to load the changes"),
+        "{}",
+        vm.whole_window_at(80)
+    );
 }
 
 #[test]
