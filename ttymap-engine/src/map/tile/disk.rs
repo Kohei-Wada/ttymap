@@ -391,6 +391,29 @@ pub fn read_checked<T>(path: &Path, check: impl FnOnce(&[u8]) -> Option<T>) -> O
     }
 }
 
+/// Read the file at `path` of a saved area without changing anything
+/// there: `Some(None)` for a tile saved empty (the source has none),
+/// `None` for one the area lacks or can't use, which the network is
+/// asked for instead.
+pub fn read_saved<T>(path: &Path, check: impl FnOnce(&[u8]) -> Option<T>) -> Option<Option<T>> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return Some(None);
+    }
+    let made = check(&bytes);
+    if made.is_none() {
+        log::warn!("saved area: skipping unusable {}", path.display());
+    }
+    made.map(Some)
+}
+
+/// `{root}/{id}/{source}/{build}` of a saved area, beside its `area.json`.
+fn is_saved(dir: &Path) -> bool {
+    dir.parent()
+        .and_then(Path::parent)
+        .is_some_and(|area| area.join(crate::map::area::META).is_file())
+}
+
 /// Read and decode a cached tile, as [`read_checked`] does.
 pub fn read_tile(dir: &Path, key: &TileKey) -> Option<DecodedTile> {
     read_checked(&tile_path(dir, key), decode::try_decode)
@@ -399,11 +422,17 @@ pub fn read_tile(dir: &Path, key: &TileKey) -> Option<DecodedTile> {
 /// Read and decode a cached tile from the first of `dirs` that has
 /// it, as [`read_tile`] does. The flag says it came from a build other
 /// than the first directory's: an older build's tile, to be fetched
-/// again.
+/// again. A saved area's tiles are read as [`read_saved`] does.
 pub fn read_newest(dirs: &[PathBuf], key: &TileKey) -> Option<(DecodedTile, bool)> {
     let first = dirs.first().and_then(|d| d.file_name());
-    dirs.iter()
-        .find_map(|dir| read_tile(dir, key).map(|d| (d, dir.file_name() != first)))
+    dirs.iter().find_map(|dir| {
+        let tile = if is_saved(dir) {
+            read_saved(&tile_path(dir, key), decode::try_decode)?.unwrap_or_else(DecodedTile::empty)
+        } else {
+            read_tile(dir, key)?
+        };
+        Some((tile, dir.file_name() != first))
+    })
 }
 
 /// Write a tile's bytes to disk atomically. Best-effort: any failure
