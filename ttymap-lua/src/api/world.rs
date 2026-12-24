@@ -1,11 +1,15 @@
-//! The questions about the world the per-frame `frame:elevation`,
-//! `roof`, `wall` and `place` ask of the [`World`] their frame loaded.
+//! `ttymap.world` — the terrain, buildings and place names the latest
+//! frame loaded, asked at any time. The per-frame `frame:elevation`,
+//! `roof`, `wall` and `place` ask the same questions of their frame.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use mlua::{Lua, Value};
 
 use super::args::{self, check_opts};
+use super::ns::Methods;
+use crate::host::LuaHostShared;
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::render::places::Recent;
 use ttymap_engine::map::render::view3d::World;
@@ -122,4 +126,35 @@ pub(crate) fn place(lua: &Lua, world: &World, at: LonLat) -> mlua::Result<Option
     };
     asked[i].0 = at;
     Ok(world.place(at, &mut asked[i].1, now))
+}
+
+pub(super) struct HostWorld {
+    shared: Arc<LuaHostShared>,
+}
+
+impl HostWorld {
+    pub(super) fn new(shared: Arc<LuaHostShared>) -> Self {
+        Self { shared }
+    }
+
+    fn world(&self) -> Arc<World> {
+        self.shared
+            .world
+            .lock()
+            .map(|w| w.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
+        methods.add_method("elevation", |_, this, (lon, lat): (f64, f64)| {
+            elevation(&this.world(), lon, lat)
+        });
+        methods.add_method("roof", |_, this, (lon, lat): (f64, f64)| {
+            roof(&this.world(), lon, lat)
+        });
+        methods.add_method("wall", |_, this, a: WallArgs| wall(&this.world(), a));
+        methods.add_method("place", |lua, this, (lon, lat): (f64, f64)| {
+            place(lua, &this.world(), args::point("place", lon, lat)?)
+        });
+    }
 }

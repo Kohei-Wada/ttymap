@@ -39,6 +39,9 @@ impl Info {
                 end },
                 json = { parse = function() return {} end },
                 map = { camera = function() return { driver = driver } end },
+                world = { place = function(lon, lat)
+                    if lon == 13.4 and lat == 52.5 then return "Mitte, Berlin" end
+                end },
                 log = { warn = function() end },
             }
             center, number = { 13.4, 52.5 }, "77"
@@ -51,9 +54,6 @@ impl Info {
                 cursor = function() end,
                 eye = function() return eye end,
                 meters_per_cell = function() return mpc end,
-                place = function(_, lon, lat)
-                    if lon == 13.4 and lat == 52.5 then return "Mitte, Berlin" end
-                end,
                 street = function()
                     if center[1] == 13.4 then return "Unter den Linden", number end
                 end,

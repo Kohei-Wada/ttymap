@@ -29,15 +29,9 @@ local TAP, TAP_RATE, STOP, TILT_RATE = 0.2, 0.5, 0.04, 50
 -- A tapped turn without releases is a small step: aiming matters more
 -- than an unbroken start.
 local TURN_TAP = 0.1
-local R = 6378137.0
 
 local function clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
 local function ease(x, to, dt, tau) return x + (to - x) * (1 - math.exp(-dt / tau)) end
-
-local function move(lon, lat, bearing, m)
-    local b = math.rad(bearing)
-    return lon + math.deg(m * math.sin(b) / (R * math.cos(math.rad(lat)))), lat + math.deg(m * math.cos(b) / R)
-end
 
 -- Without releases: how long a press keeps an axis going before the next
 -- one, learned across drones. The first press waits out the terminal's
@@ -233,7 +227,7 @@ end
 -- Metres it keeps from a wall: half its width and a little.
 local WALL_R = 1.5
 
-local function step(c, dt, ground_at, frame)
+local function step(c, dt, ground_at)
     local ground = ground_at(c.lon, c.lat)
     if ground then c.ground = ease(c.ground, ground, dt, 0.3) end
     local t = ttymap.now()
@@ -257,21 +251,15 @@ local function step(c, dt, ground_at, frame)
     c.heading = (c.heading + (c.vel.turn * step_dt + go.turn) * sp.turn) % 360
     local fwd = (c.vel.fwd * step_dt + go.fwd) * sp.h
     local side = (c.vel.side * step_dt + go.side) * sp.h
-    if frame and frame.wall then
-        plane.glide(
-            c,
-            frame,
-            c.ground + c.agl,
-            c.heading + math.deg(math.atan(side, fwd)),
-            math.sqrt(fwd * fwd + side * side),
-            2 * WALL_R
-        )
-    else
-        c.lon, c.lat = move(c.lon, c.lat, c.heading, fwd)
-        c.lon, c.lat = move(c.lon, c.lat, c.heading + 90, side)
-    end
+    plane.glide(
+        c,
+        c.ground + c.agl,
+        c.heading + math.deg(math.atan(side, fwd)),
+        math.sqrt(fwd * fwd + side * side),
+        2 * WALL_R
+    )
     -- A roof is ground to stand on; one over it lifts it out.
-    local roof = frame and frame.roof and frame:roof(c.lon, c.lat)
+    local roof = ttymap.world.roof(c.lon, c.lat)
     local low = roof and roof - c.ground + M.MIN_AGL or M.MIN_AGL
     c.agl = clamp(c.agl + (c.vel.up * step_dt + go.up) * sp.v, low, math.max(low, M.MAX_AGL))
     c.pitch = clamp(c.pitch + go.tilt * TILT_RATE, PITCH_MIN, PITCH_MAX)

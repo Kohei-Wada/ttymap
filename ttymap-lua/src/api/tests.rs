@@ -16,7 +16,7 @@ use crate::test_support::Vm;
 /// dropping a namespace from the plugin surface.
 const NAMESPACES: &[&str] = &[
     "http", "map", "json", "sgp4", "tile", "log", "storage", "process", "window", "palette",
-    "frame", "ctl", "keymap",
+    "frame", "ctl", "keymap", "world",
 ];
 
 /// Helper for tests: install the `ttymap` table into a fresh Lua

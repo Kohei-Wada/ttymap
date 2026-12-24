@@ -139,7 +139,7 @@ function M.draw(st, frame, a, craft, flight, view, dt)
     chrome.hold("info")
     chrome.hold("compass")
 
-    local ground = frame:elevation(flight.lon, flight.lat)
+    local ground = ttymap.world.elevation(flight.lon, flight.lat)
     if ground then st.ground = ground end
     local kmh = ease(st, "kmh", flight.speed * 3.6, dt)
     local high = ease(st, "high", flight.alt - (st.ground or 0), dt)
@@ -173,7 +173,7 @@ function M.draw(st, frame, a, craft, flight, view, dt)
         local read = name == "speed" or name == "height"
         frame:text_at(col, top + H, dial.centre(st.shown[name]), read and "body" or "muted")
     end
-    local place = frame.place and frame:place(flight.lon, flight.lat)
+    local place = ttymap.world.place(flight.lon, flight.lat)
     if place then frame:text_anchored("bottom-right", ROW + H + 1, " " .. place .. " ", "body") end
     local left = join(kept, note)
     local fits = aw - #names * (W + 1)
