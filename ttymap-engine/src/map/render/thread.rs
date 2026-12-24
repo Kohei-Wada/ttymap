@@ -374,10 +374,8 @@ mod tests {
         }
     }
 
-    type TileTx = std::sync::mpsc::Sender<(
-        crate::map::tile::TileKey,
-        crate::map::tile::decode::DecodedTile,
-    )>;
+    type TileTx =
+        std::sync::mpsc::Sender<(crate::map::tile::TileKey, crate::map::tile::store::Weighed)>;
 
     /// An engine with no fetches: tiles come only through the returned sender.
     fn test_engine(wake_rx: cb::Receiver<()>) -> (Engine, TileTx) {
@@ -463,7 +461,7 @@ mod tests {
             tiles
                 .send((
                     crate::map::tile::TileKey::new(3, x, 0),
-                    crate::map::tile::decode::DecodedTile::empty(),
+                    crate::map::tile::store::Weighed::default(),
                 ))
                 .unwrap();
             wake_tx.send(()).unwrap();
