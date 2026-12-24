@@ -13,6 +13,7 @@ use super::cover::Cover;
 use super::globe;
 use super::scene::{self, Scene, Shape, Way};
 use super::{GridSource, StandInSource};
+use crate::map::terrain::bare;
 use crate::map::terrain::grid::Grid;
 use crate::map::tile::TileKey;
 use crate::map::tile::decode::DecodedTile;
@@ -85,6 +86,26 @@ impl TileStore {
         self.far_covers.clear();
         self.globe_tiles.clear();
         self.stand_ins.clear();
+    }
+
+    /// Drop what was built from tile `key`, which has been replaced:
+    /// its scene, cover, footing, far cover and globe tile, and the
+    /// grids its tallest buildings lower.
+    pub(super) fn forget_tile(&mut self, key: &TileKey) {
+        if let Some((_, bytes)) = self.scenes.pop(key) {
+            self.scene_bytes -= bytes;
+        }
+        self.covers.remove(key);
+        self.footings.remove(key);
+        self.far_covers.pop(key);
+        self.globe_tiles.pop(key);
+        if key.z == bare::ZOOM {
+            for k in bare::around(key) {
+                if let Some(g) = self.grids.pop(&k) {
+                    self.grid_bytes -= g.bytes();
+                }
+            }
+        }
     }
 
     #[cfg(test)]
@@ -398,5 +419,135 @@ mod tests {
             assert!(r.grid(&key, &mut source).is_some());
         }
         assert_eq!(built.get(), 2);
+    }
+
+    /// Each form built from Shinjuku's tile asks for its tile again
+    /// once that tile has been replaced, and not before.
+    mod a_replaced_tile {
+        use super::*;
+        use crate::map::styler::{Schema, Styler};
+
+        const SHINJUKU: &[u8] =
+            include_bytes!("../../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
+        const KEY: TileKey = TileKey {
+            z: 14,
+            x: 14549,
+            y: 6451,
+        };
+
+        fn renderer() -> Renderer {
+            let styler = Arc::new(Styler::new(
+                crate::theme::ThemeId::Dark,
+                Schema::OpenMapTiles,
+            ));
+            Renderer::new(styler, "en".to_string(), 200, 120)
+        }
+
+        /// Build a form with `build` twice around `forget_tile(KEY)`,
+        /// returning how often its tile was read each time.
+        fn reads(
+            mut build: impl FnMut(
+                &mut TileStore,
+                &Renderer,
+                &mut dyn FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
+            ),
+        ) -> [usize; 3] {
+            let decoded = crate::map::tile::decode::decode(SHINJUKU);
+            let renderer = renderer();
+            let mut r = TileStore::new();
+            let read = std::cell::Cell::new(0);
+            let mut tile = |_: &TileKey, f: &mut dyn FnMut(&DecodedTile)| {
+                read.set(read.get() + 1);
+                f(&decoded)
+            };
+            let mut counts = [0; 3];
+            for (i, forget) in [false, false, true].into_iter().enumerate() {
+                if forget {
+                    r.forget_tile(&KEY);
+                }
+                read.set(0);
+                build(&mut r, &renderer, &mut tile);
+                counts[i] = read.get();
+            }
+            counts
+        }
+
+        #[test]
+        fn its_scene_is_built_again() {
+            let counts = reads(|r, renderer, tile| {
+                let mut tile = |k: &TileKey, f: &mut dyn FnMut(&DecodedTile)| tile(k, f);
+                r.scene(&KEY, renderer, &mut tile);
+            });
+            assert_eq!(counts, [1, 0, 1]);
+        }
+
+        #[test]
+        fn its_far_cover_is_built_again() {
+            let counts = reads(|r, renderer, tile| {
+                let mut tile = |k: &TileKey, f: &mut dyn FnMut(&DecodedTile)| tile(k, f);
+                r.far_cover(&KEY, renderer, &mut tile);
+            });
+            assert_eq!(counts, [1, 0, 1]);
+        }
+
+        #[test]
+        fn its_globe_tile_is_built_again() {
+            let counts = reads(|r, renderer, tile| {
+                let mut tile = |k: &TileKey, f: &mut dyn FnMut(&DecodedTile)| tile(k, f);
+                r.globe_tile(&KEY, renderer, &mut tile);
+            });
+            assert_eq!(counts, [1, 0, 1]);
+        }
+
+        #[test]
+        fn its_cover_and_footing_are_built_again() {
+            let decoded = crate::map::tile::decode::decode(SHINJUKU);
+            let renderer = renderer();
+            let mut r = TileStore::new();
+            let grid = Arc::new(Grid::from_fn(|_| 0.0));
+            let build = |r: &mut TileStore| {
+                let mut tile = |_: &TileKey, f: &mut dyn FnMut(&DecodedTile)| f(&decoded);
+                let scene = r.scene(&KEY, &renderer, &mut tile).expect("a scene");
+                (r.cover(&KEY, &scene), r.footing(&KEY, &scene, &grid, false))
+            };
+            let (cover, footing) = build(&mut r);
+            let (same_cover, same_footing) = build(&mut r);
+            assert!(Arc::ptr_eq(&cover, &same_cover) && Arc::ptr_eq(&footing, &same_footing));
+            r.forget_tile(&KEY);
+            let (new_cover, new_footing) = build(&mut r);
+            assert!(!Arc::ptr_eq(&cover, &new_cover));
+            assert!(!Arc::ptr_eq(&footing, &new_footing));
+        }
+
+        #[test]
+        fn the_grids_its_buildings_lower_are_built_again() {
+            let mut r = TileStore::new();
+            let built = std::cell::RefCell::new(Vec::new());
+            let mut source = |k: &TileKey| {
+                built.borrow_mut().push(k.clone());
+                Some(Grid::from_fn(|_| 0.0))
+            };
+            let mut source: GridSource<'_> = &mut source;
+            let far = TileKey::new(14, KEY.x + 5, KEY.y);
+            let mut keys = bare::around(&KEY);
+            keys.push(far.clone());
+            for k in &keys {
+                r.grid(k, &mut source);
+            }
+            built.borrow_mut().clear();
+            r.forget_tile(&KEY);
+            for k in &keys {
+                r.grid(k, &mut source);
+            }
+            let mut again = built.borrow().clone();
+            let mut around = bare::around(&KEY);
+            again.sort_by_key(|k| (k.x, k.y));
+            around.sort_by_key(|k| (k.x, k.y));
+            assert_eq!(again, around, "not {far}");
+            assert_eq!(
+                r.grid_bytes,
+                r.grids.iter().map(|(_, g)| g.bytes()).sum::<usize>()
+            );
+        }
     }
 }
