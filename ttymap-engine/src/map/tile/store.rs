@@ -15,6 +15,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel as cb;
 use log::{debug, error, trace};
@@ -32,7 +33,45 @@ use crate::map::terrain::source::DemCache;
 type LoadJob = (TileKey, Vec<PathBuf>, u64);
 /// The decoded tile and whether it is an older build's, or `None` when
 /// it isn't on disk (or is broken).
-type Loaded = (TileKey, u64, Option<(DecodedTile, bool)>);
+type Loaded = (TileKey, u64, Option<(Weighed, bool)>);
+
+/// How long one [`MapStore::poll_completed`] takes tiles in, past the
+/// first, so that a burst of them is spread over frames.
+const INTAKE_BUDGET: Duration = Duration::from_millis(4);
+
+/// A decoded tile and its [`DecodedTile::approx_bytes`], worked out on
+/// the thread that made the tile.
+pub struct Weighed {
+    pub tile: DecodedTile,
+    pub bytes: usize,
+}
+
+impl From<DecodedTile> for Weighed {
+    fn from(tile: DecodedTile) -> Self {
+        let bytes = tile.approx_bytes();
+        Weighed { tile, bytes }
+    }
+}
+
+impl Default for Weighed {
+    fn default() -> Self {
+        DecodedTile::empty().into()
+    }
+}
+
+/// A tile back from the fetch lane or the disk loader, not yet taken in.
+enum Landed {
+    Fetched(TileKey, Weighed),
+    Read(Loaded),
+}
+
+impl Landed {
+    fn key(&self) -> &TileKey {
+        match self {
+            Landed::Fetched(key, _) | Landed::Read((key, _, _)) => key,
+        }
+    }
+}
 
 /// Threads that read and decode disk-resident tiles off the render
 /// thread. Spawned on first use.
@@ -58,7 +97,7 @@ impl DiskLoader {
                 .spawn(move || {
                     for (key, dirs, generation) in job_rx {
                         let decoded = panic::catch_unwind(AssertUnwindSafe(|| {
-                            disk::read_newest(&dirs, &key)
+                            disk::read_newest(&dirs, &key).map(|(t, older)| (t.into(), older))
                         }))
                         .unwrap_or_else(|_| {
                             error!("cache: panic reading {} from disk", key);
@@ -91,7 +130,13 @@ pub struct MapStore {
     current_z: u32,
     center_x: f64,
     center_y: f64,
-    rx: mpsc::Receiver<(TileKey, DecodedTile)>,
+    rx: mpsc::Receiver<(TileKey, Weighed)>,
+    /// Tiles drained from `rx` and the disk loader that one
+    /// [`Self::poll_completed`] had no time left to take in.
+    landed: Vec<Landed>,
+    /// The keys of the fetched ones in `landed`, not asked for again.
+    landing: HashSet<TileKey>,
+    intake_budget: Duration,
     /// The lane's count of tiles still on their way through `rx`.
     undelivered: Option<Undelivered>,
     /// The builds on disk; `None` without a disk cache.
@@ -99,6 +144,9 @@ pub struct MapStore {
     disk_loader: Option<DiskLoader>,
     /// Pinged when a disk loader thread finishes a tile.
     wake: Option<cb::Sender<()>>,
+    /// Tiles out of memory, freed on a thread of their own: a dense
+    /// tile takes milliseconds to free.
+    freeing: Option<cb::Sender<DecodedTile>>,
     /// `Builds::generation` the memory cache was filled under.
     disk_generation: u64,
     maritime: Option<Maritime>,
@@ -109,6 +157,9 @@ pub struct MapStore {
     wanted: HashSet<TileKey>,
     /// Tiles drawn from an older build, until they arrive again.
     stale: HashSet<TileKey>,
+    /// Disk misses sent to the fetch lane: not read from disk again
+    /// until they come, or the file the lane writes is decoded twice.
+    asked: HashSet<TileKey>,
     /// Stale tiles that arrived again since [`Self::take_replaced`]:
     /// what was built from them is out of date.
     replaced: Vec<TileKey>,
@@ -126,7 +177,7 @@ impl MapStore {
     /// recent tile is always kept even if it alone exceeds `max_bytes`.
     pub fn new(
         client: Box<dyn TileFetchLane>,
-        rx: mpsc::Receiver<(TileKey, DecodedTile)>,
+        rx: mpsc::Receiver<(TileKey, Weighed)>,
         cache_size: usize,
         max_bytes: usize,
         builds: Option<Builds>,
@@ -143,16 +194,21 @@ impl MapStore {
             center_x: 0.0,
             center_y: 0.0,
             rx,
+            landed: Vec::new(),
+            landing: HashSet::new(),
+            intake_budget: INTAKE_BUDGET,
             undelivered: None,
             disk_generation: builds.as_ref().map_or(0, Builds::generation),
             builds,
             disk_loader: None,
             wake: None,
+            freeing: None,
             maritime: None,
             maritime_tiles: maritime::Tiles::new(),
             dem: None,
             wanted: HashSet::new(),
             stale: HashSet::new(),
+            asked: HashSet::new(),
             replaced: Vec::new(),
         }
     }
@@ -245,10 +301,11 @@ impl MapStore {
 
     /// Whether the fetch backend has finished all outstanding work.
     /// `true` means the queue is empty, no tiles are in-flight and every
-    /// fetched tile has been drained by [`Self::poll_completed`] —
+    /// fetched tile has been taken in by [`Self::poll_completed`] —
     /// there will be no more tile arrivals without a new request.
     pub fn is_fetch_idle(&self) -> bool {
-        self.client.is_idle()
+        self.landed.is_empty()
+            && self.client.is_idle()
             && self
                 .disk_loader
                 .as_ref()
@@ -308,9 +365,10 @@ impl MapStore {
     /// Fetch again behind the stale ones of `keys`, the tiles a frame
     /// used, after every tile missing altogether and without anyone
     /// waiting for them.
-    pub fn refresh_in_view<'a>(&self, keys: impl IntoIterator<Item = &'a TileKey>) {
+    pub fn refresh_in_view<'a>(&mut self, keys: impl IntoIterator<Item = &'a TileKey>) {
+        self.drain();
         for key in keys {
-            if self.stale.contains(key) {
+            if self.stale.contains(key) && !self.landing.contains(key) {
                 self.enqueue(key.clone(), false);
             }
         }
@@ -336,9 +394,11 @@ impl MapStore {
         }
     }
 
-    /// Drain decoded-tile arrivals into the memory LRU. Returns true
-    /// if any current-zoom tile arrived or the tile build changed
-    /// (i.e. the render thread should redraw).
+    /// Take decoded-tile arrivals into the memory LRU, those a frame
+    /// draws first, for at most [`INTAKE_BUDGET`]; what is left wakes
+    /// the render loop again. Returns true if any current-zoom tile
+    /// came in or the tile build changed (i.e. the render thread
+    /// should redraw).
     pub fn poll_completed(&mut self) -> bool {
         // A new build: the next frame marks what it draws stale.
         let mut any_new = self
@@ -352,29 +412,64 @@ impl MapStore {
         if let Some(dem) = &mut self.dem {
             any_new |= dem.poll();
         }
-        while let Ok((key, decoded)) = self.rx.try_recv() {
+        self.drain();
+        if let Some(l) = &self.disk_loader {
+            self.landed.extend(l.done.try_iter().map(Landed::Read));
+        }
+        let z = self.current_z;
+        let wanted = &self.wanted;
+        self.landed
+            .sort_by_key(|l| !(l.key().z.abs_diff(z) <= 1 || wanted.contains(l.key())));
+        let start = Instant::now();
+        let mut landed = std::mem::take(&mut self.landed).into_iter();
+        for l in landed.by_ref() {
+            any_new |= self.take_in(l);
+            if start.elapsed() >= self.intake_budget {
+                break;
+            }
+        }
+        self.landed.extend(landed);
+        if !self.landed.is_empty()
+            && let Some(wake) = &self.wake
+        {
+            let _ = wake.try_send(());
+        }
+        any_new
+    }
+
+    /// Move what the lane sent into `landed`, so that it isn't asked
+    /// for again.
+    fn drain(&mut self) {
+        while let Ok((key, tile)) = self.rx.try_recv() {
             if let Some(u) = &self.undelivered {
                 u.received();
             }
-            let is_current = key.z.abs_diff(self.current_z) <= 1 || self.wanted.remove(&key);
-            if is_current {
-                trace!("poll_completed: {} ({} layers)", key, decoded.layers.len());
-                any_new = true;
-            }
-            if self.stale.remove(&key) {
-                self.replaced.push(key.clone());
-                any_new = true;
-            }
-            self.insert(key, decoded);
+            self.landing.insert(key.clone());
+            self.landed.push(Landed::Fetched(key, tile));
         }
-        let loaded: Vec<Loaded> = self
-            .disk_loader
-            .as_ref()
-            .map(|l| l.done.try_iter().collect())
-            .unwrap_or_default();
-        for loaded in loaded {
-            any_new |= self.accept_loaded(loaded);
+    }
+
+    /// Put a landed tile in memory. Returns true if a frame waits for it.
+    fn take_in(&mut self, landed: Landed) -> bool {
+        let (key, tile) = match landed {
+            Landed::Read(loaded) => return self.accept_loaded(loaded),
+            Landed::Fetched(key, tile) => (key, tile),
+        };
+        self.landing.remove(&key);
+        self.asked.remove(&key);
+        let mut any_new = key.z.abs_diff(self.current_z) <= 1 || self.wanted.remove(&key);
+        if any_new {
+            trace!(
+                "poll_completed: {} ({} layers)",
+                key,
+                tile.tile.layers.len()
+            );
         }
+        if self.stale.remove(&key) {
+            self.replaced.push(key.clone());
+            any_new = true;
+        }
+        self.insert(key, tile);
         any_new
     }
 
@@ -392,7 +487,11 @@ impl MapStore {
         }
         match decoded {
             Some((decoded, stale)) => {
-                debug!("cache: disk hit {} ({} layers)", key, decoded.layers.len());
+                debug!(
+                    "cache: disk hit {} ({} layers)",
+                    key,
+                    decoded.tile.layers.len()
+                );
                 self.read_from_disk(&key, stale, wanted);
                 self.insert(key, decoded);
                 wanted
@@ -401,15 +500,26 @@ impl MapStore {
                 if wanted {
                     self.wanted.insert(key.clone());
                 }
+                self.asked.insert(key.clone());
                 self.enqueue(key, wanted);
                 false
             }
         }
     }
 
-    /// Hand `key` to the disk loader unless it is already there.
-    /// Returns false when there is no disk cache to read from.
+    /// Hand `key` to the disk loader unless it is already there or
+    /// has landed. Returns false when there is no disk cache to read
+    /// from, or the tile is on its way from the lane.
     fn load_in_background(&mut self, key: &TileKey, wanted: bool) -> bool {
+        if self.landing.contains(key) {
+            if wanted {
+                self.wanted.insert(key.clone());
+            }
+            return true;
+        }
+        if self.asked.contains(key) {
+            return false;
+        }
         let Some(dirs) = self
             .builds
             .as_ref()
@@ -442,6 +552,7 @@ impl MapStore {
     pub fn request_tile(&mut self, z: u32, x: i32, y: i32) {
         let key = TileKey::new(z, x, y);
         self.follow_build();
+        self.drain();
         if self.memory_cache.contains(&key) || self.load_in_background(&key, false) {
             return;
         }
@@ -453,6 +564,7 @@ impl MapStore {
     /// redraw.
     pub fn want_tile(&mut self, key: &TileKey) -> Option<&DecodedTile> {
         self.follow_build();
+        self.drain();
         if self.memory_cache.contains(key) {
             return self.memory_cache.get(key).map(|(t, _)| t);
         }
@@ -469,6 +581,7 @@ impl MapStore {
     /// go to the fetch lane.
     pub fn load_tiles(&mut self, keys: &[TileKey]) {
         self.follow_build();
+        self.drain();
         let mut waiting = 0;
         for key in keys {
             if self.memory_cache.get(key).is_some() {
@@ -482,6 +595,14 @@ impl MapStore {
         }
         if waiting == 0 {
             return;
+        }
+        // Those an earlier poll had no time for.
+        let (mine, rest) = std::mem::take(&mut self.landed)
+            .into_iter()
+            .partition(|l| keys.contains(l.key()));
+        self.landed = rest;
+        for l in mine {
+            self.take_in(l);
         }
         while keys.iter().any(|k| {
             self.disk_loader
@@ -497,19 +618,20 @@ impl MapStore {
 
     /// Insert as MRU, then evict least-recently-used tiles until both
     /// the count and the byte budget hold.
-    fn insert(&mut self, key: TileKey, tile: DecodedTile) {
-        let size = tile.approx_bytes();
+    fn insert(&mut self, key: TileKey, Weighed { tile, bytes: size }: Weighed) {
         // `push` hands back the replaced value for an existing key, or
         // the LRU entry it evicted at count capacity.
-        if let Some((_, (_, old))) = self.memory_cache.push(key, (tile, size)) {
-            self.memory_bytes -= old;
+        if let Some((_, (old, bytes))) = self.memory_cache.push(key, (tile, size)) {
+            self.memory_bytes -= bytes;
+            self.free(old);
         }
         self.memory_bytes += size;
         while self.memory_bytes > self.max_bytes && self.memory_cache.len() > 1 {
-            let Some((evicted, (_, freed))) = self.memory_cache.pop_lru() else {
+            let Some((evicted, (old, freed))) = self.memory_cache.pop_lru() else {
                 break;
             };
             self.memory_bytes -= freed;
+            self.free(old);
             debug!(
                 "cache: evicted {} ({} KiB) to stay under {} MiB",
                 evicted,
@@ -517,6 +639,18 @@ impl MapStore {
                 self.max_bytes >> 20
             );
         }
+    }
+
+    fn free(&mut self, tile: DecodedTile) {
+        let freeing = self.freeing.get_or_insert_with(|| {
+            let (tx, rx) = cb::unbounded::<DecodedTile>();
+            thread::Builder::new()
+                .name("ttymap-tile-free".into())
+                .spawn(move || rx.into_iter().for_each(drop))
+                .expect("spawn tile free thread");
+            tx
+        });
+        let _ = freeing.send(tile);
     }
 
     /// Send `key` to the fetch lane; `wanted` says a frame waits for it.
@@ -586,14 +720,14 @@ mod tests {
         let b = TileKey::new(0, 1, 0);
         let c = TileKey::new(0, 2, 0);
 
-        tx.send((a.clone(), DecodedTile::empty())).unwrap();
-        tx.send((b.clone(), DecodedTile::empty())).unwrap();
+        tx.send((a.clone(), DecodedTile::empty().into())).unwrap();
+        tx.send((b.clone(), DecodedTile::empty().into())).unwrap();
         cache.poll_completed();
 
         // Access A: bumps to MRU under LRU.
         assert!(get(&mut cache, &a).is_some());
 
-        tx.send((c.clone(), DecodedTile::empty())).unwrap();
+        tx.send((c.clone(), DecodedTile::empty().into())).unwrap();
         cache.poll_completed();
 
         assert!(
@@ -611,16 +745,17 @@ mod tests {
         let (far, other) = (TileKey::new(9, 454, 201), TileKey::new(9, 455, 201));
         assert!(cache.want_tile(&far).is_none());
         cache.request_tile(other.z, other.x, other.y);
-        tx.send((other.clone(), DecodedTile::empty())).unwrap();
+        tx.send((other.clone(), DecodedTile::empty().into()))
+            .unwrap();
         assert!(
             !cache.poll_completed(),
             "a prefetch five zooms off does not"
         );
-        tx.send((far.clone(), DecodedTile::empty())).unwrap();
+        tx.send((far.clone(), DecodedTile::empty().into())).unwrap();
         assert!(cache.poll_completed());
         assert!(cache.want_tile(&far).is_some());
         // Once in, it is no longer waited for.
-        tx.send((far.clone(), DecodedTile::empty())).unwrap();
+        tx.send((far.clone(), DecodedTile::empty().into())).unwrap();
         assert!(!cache.poll_completed());
     }
 
@@ -636,7 +771,7 @@ mod tests {
 
         let keys: Vec<_> = (0..3).map(|x| TileKey::new(14, x, 0)).collect();
         for k in &keys {
-            tx.send((k.clone(), sample_tile())).unwrap();
+            tx.send((k.clone(), sample_tile().into())).unwrap();
         }
         cache.poll_completed();
 
@@ -655,8 +790,8 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut cache = MapStore::new(Box::new(NoopLane), rx, 512, usize::MAX, None);
         let key = TileKey::new(14, 1, 1);
-        tx.send((key.clone(), sample_tile())).unwrap();
-        tx.send((key, sample_tile())).unwrap();
+        tx.send((key.clone(), sample_tile().into())).unwrap();
+        tx.send((key, sample_tile().into())).unwrap();
         cache.poll_completed();
         assert_eq!(cache.memory_bytes, size);
     }
@@ -667,7 +802,8 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut cache = MapStore::new(Box::new(NoopLane), rx, 2, usize::MAX, None);
         for x in 0..5 {
-            tx.send((TileKey::new(14, x, 0), sample_tile())).unwrap();
+            tx.send((TileKey::new(14, x, 0), sample_tile().into()))
+                .unwrap();
         }
         cache.poll_completed();
         assert_eq!(cache.memory_bytes, 2 * size);
@@ -678,7 +814,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut cache = MapStore::new(Box::new(NoopLane), rx, 512, 1, None);
         let key = TileKey::new(14, 1, 1);
-        tx.send((key.clone(), sample_tile())).unwrap();
+        tx.send((key.clone(), sample_tile().into())).unwrap();
         cache.poll_completed();
         assert!(get(&mut cache, &key).is_some());
     }
@@ -694,10 +830,10 @@ mod tests {
 
         struct EmptyFetcher;
         impl TileFetcher for EmptyFetcher {
-            type Tile = DecodedTile;
+            type Tile = Weighed;
 
-            fn fetch(&self, _: &TileKey) -> Result<DecodedTile, FetchError> {
-                Ok(DecodedTile::empty())
+            fn fetch(&self, _: &TileKey) -> Result<Weighed, FetchError> {
+                Ok(Weighed::default())
             }
             fn attribution(&self) -> &str {
                 ""
@@ -778,7 +914,7 @@ mod tests {
         let mut cache = MapStore::new(client, rx, 4, usize::MAX, None);
 
         let key = TileKey::new(2, 1, 1);
-        tx.send((key.clone(), DecodedTile::empty())).unwrap();
+        tx.send((key.clone(), DecodedTile::empty().into())).unwrap();
         cache.poll_completed();
 
         for _ in 0..3 {
@@ -886,7 +1022,7 @@ mod tests {
         );
         let (seen, away) = (TileKey::new(1, 0, 0), TileKey::new(1, 1, 0));
         for key in [&seen, &away] {
-            tx.send((key.clone(), sample_tile())).unwrap();
+            tx.send((key.clone(), sample_tile().into())).unwrap();
         }
         cache.poll_completed();
         let before = cache.generation();
@@ -906,7 +1042,11 @@ mod tests {
         cache.refresh_in_view([&seen]);
         assert_eq!(*log.lock().unwrap(), [(seen.clone(), false, true)]);
 
-        tx.send((seen.clone(), DecodedTile::empty())).unwrap();
+        tx.send((seen.clone(), DecodedTile::empty().into()))
+            .unwrap();
+        log.lock().unwrap().clear();
+        cache.refresh_in_view([&seen]);
+        assert!(log.lock().unwrap().is_empty(), "nor while its copy lands");
         assert!(cache.poll_completed());
         assert_eq!(cache.take_replaced(), std::slice::from_ref(&seen));
         assert!(get(&mut cache, &seen).is_some_and(|t| t.layers.is_empty()));
@@ -987,9 +1127,9 @@ mod tests {
         use super::super::fetch::{FetchError, FetchLane, TileFetcher};
         struct Offline;
         impl TileFetcher for Offline {
-            type Tile = DecodedTile;
+            type Tile = Weighed;
 
-            fn fetch(&self, _: &TileKey) -> Result<DecodedTile, FetchError> {
+            fn fetch(&self, _: &TileKey) -> Result<Weighed, FetchError> {
                 Err(FetchError::Failed("offline".into()))
             }
             fn attribution(&self) -> &str {
@@ -1002,7 +1142,7 @@ mod tests {
         let tile_dir = Builds::new(Some(std::env::temp_dir().join("ttymap-no-such-build-g")));
         let mut cache = MapStore::new(Box::new(lane), rx, 8, usize::MAX, Some(tile_dir.clone()));
         let key = TileKey::new(1, 0, 0);
-        tx.send((key.clone(), sample_tile())).unwrap();
+        tx.send((key.clone(), sample_tile().into())).unwrap();
         cache.poll_completed();
         assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-h")));
         cache.generation();
@@ -1168,7 +1308,8 @@ mod tests {
         );
 
         assert!(cache.take_replaced().is_empty());
-        tx.send((near.clone(), DecodedTile::empty())).unwrap();
+        tx.send((near.clone(), DecodedTile::empty().into()))
+            .unwrap();
         assert!(cache.poll_completed(), "the new copy asks for a redraw");
         assert_eq!(cache.take_replaced(), std::slice::from_ref(&near));
         assert!(cache.take_replaced().is_empty());
@@ -1178,6 +1319,86 @@ mod tests {
 
     /// Prefetch must not read or decode on the calling thread: the
     /// tile lands on a later poll, without asking for a redraw.
+    #[test]
+    fn a_burst_lands_over_several_polls_the_tiles_in_view_first() {
+        let (tx, rx) = mpsc::channel();
+        let (wake_tx, wake_rx) = cb::bounded(1);
+        let mut cache =
+            MapStore::new(Box::new(NoopLane), rx, 8, usize::MAX, None).with_wake(wake_tx);
+        cache.intake_budget = Duration::ZERO;
+        cache.set_view(139.7, 35.7, 14);
+        let far = TileKey::new(9, 454, 201);
+        let near = [TileKey::new(14, 14552, 6451), TileKey::new(14, 14553, 6451)];
+        for key in [&far, &near[0], &near[1]] {
+            tx.send((key.clone(), DecodedTile::empty().into())).unwrap();
+        }
+
+        for (i, key) in near.iter().enumerate() {
+            assert!(cache.poll_completed(), "{key} asks for a redraw");
+            assert!(cache.peek_tile(key).is_some());
+            assert!(cache.peek_tile(&far).is_none(), "{i}: the far tile waits");
+            assert!(wake_rx.try_recv().is_ok(), "{i}: the rest wakes the loop");
+            assert!(!cache.is_fetch_idle());
+        }
+        assert!(!cache.poll_completed());
+        assert!(cache.peek_tile(&far).is_some());
+        assert!(wake_rx.try_recv().is_err(), "nothing is left");
+        assert!(cache.is_fetch_idle());
+    }
+
+    #[test]
+    fn a_landed_tile_is_not_asked_for_again() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (tx, rx) = mpsc::channel();
+        let mut cache = MapStore::new(
+            Box::new(RecordingLane(log.clone())),
+            rx,
+            8,
+            usize::MAX,
+            None,
+        );
+        cache.intake_budget = Duration::ZERO;
+        cache.set_view(139.7, 35.7, 14);
+        let keys = [TileKey::new(14, 14552, 6451), TileKey::new(14, 14553, 6451)];
+        for key in &keys {
+            tx.send((key.clone(), DecodedTile::empty().into())).unwrap();
+        }
+        cache.poll_completed();
+        let unpolled = TileKey::new(14, 14554, 6451);
+        tx.send((unpolled.clone(), DecodedTile::empty().into()))
+            .unwrap();
+
+        assert!(cache.want_tile(&keys[1]).is_none());
+        assert!(cache.want_tile(&unpolled).is_none());
+        cache.load_tiles(&keys);
+        assert!(log.lock().unwrap().is_empty());
+        assert!(
+            keys.iter().all(|k| cache.peek_tile(k).is_some()),
+            "a waiting frame takes it in"
+        );
+    }
+
+    #[test]
+    fn a_waiting_frame_takes_the_disk_tiles_a_poll_left() {
+        let keys = [TileKey::new(3, 1, 2), TileKey::new(3, 2, 2)];
+        let (mut cache, _, dir) = cache_with_disk("left", &keys);
+        cache.intake_budget = Duration::ZERO;
+        for key in &keys {
+            cache.request_tile(key.z, key.x, key.y);
+        }
+        while cache.disk_loader.as_ref().unwrap().done.len() < keys.len() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        cache.poll_completed();
+        assert_eq!(cache.landed.len(), 1, "one is left for later");
+
+        cache.load_tiles(&keys);
+        assert!(keys.iter().all(|k| cache.peek_tile(k).is_some()));
+        assert!(cache.is_fetch_idle());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn request_tile_reads_disk_in_the_background() {
         use std::time::Duration;
@@ -1226,6 +1447,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_disk_miss_is_not_read_again_while_the_lane_fetches_it() {
+        use std::time::{Duration, Instant};
+
+        let (mut cache, log, dir) = cache_with_disk("asked", &[]);
+        let key = TileKey::new(3, 9, 9);
+        cache.request_tile(key.z, key.x, key.y);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while log.lock().unwrap().is_empty() && Instant::now() < deadline {
+            cache.poll_completed();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // The lane writes the file before its tile comes.
+        super::disk::write_disk(
+            &dir,
+            &key,
+            include_bytes!("../../../benches/fixtures/z14.pbf"),
+        );
+
+        cache.request_tile(key.z, key.x, key.y);
+        assert!(cache.disk_loader.as_ref().unwrap().pending.is_empty());
+        assert_eq!(*log.lock().unwrap(), vec![key.clone(), key]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #790: a prefetched tile whose fetch keeps failing is nobody's to
     /// wait for, until a frame asks for it.
     #[test]
@@ -1236,9 +1483,9 @@ mod tests {
 
         struct FailingFetcher;
         impl TileFetcher for FailingFetcher {
-            type Tile = DecodedTile;
+            type Tile = Weighed;
 
-            fn fetch(&self, _: &TileKey) -> Result<DecodedTile, FetchError> {
+            fn fetch(&self, _: &TileKey) -> Result<Weighed, FetchError> {
                 Err(FetchError::Failed("refused".into()))
             }
             fn attribution(&self) -> &str {

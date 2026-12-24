@@ -17,7 +17,9 @@ looks like to a user: [3D view](3d-view.md).
   dot resolution, ground first, then buildings far to near, then packs
   the dots into cells (`pack.rs`). `view3d/mod.rs` runs the stages.
 - The engine draws from the `Viewport` (`view3d: Option<View3d>`); only
-  a held camera's lift outlives a frame.
+  a held camera's lift outlives a frame, and the map while frames read
+  an equal `Still`; models and plugin lines are drawn over it. An input
+  to the map missing from `Still` shows a stale map.
 
 ## Bands
 
@@ -145,10 +147,8 @@ projected in the engine (`view3d/marks.rs`) against the same `Relief`,
 so a mark is found where it is drawn. A `World` (`view3d/world.rs`)
 answers its ground, roofs and walls without the camera, for `ttymap.world`.
 
-- Screen to ground marches the ray over the near ground in 256 steps,
-  then bisects; past the near ground it goes on over the far tiles with
-  steps growing with depth. Buildings are left out: the ground under a
-  roof is where a mark on it stands.
+- Screen to ground leaves buildings out: the ground under a roof is
+  where a mark on it stands.
 - `project` answers nil past the near ground, because marks are not
   drawn there.
 - Far grids cross the pipe in whole metres.
