@@ -280,6 +280,9 @@ mod bookmark_tests;
 mod caption_tests;
 
 #[cfg(test)]
+mod center_tests;
+
+#[cfg(test)]
 mod chrome_tests;
 
 #[cfg(test)]
