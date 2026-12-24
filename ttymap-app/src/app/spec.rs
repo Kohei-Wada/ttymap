@@ -48,9 +48,9 @@ pub fn run(args: TestArgs, dirs: Option<&AppDirs>) -> Result<bool, String> {
     let runtime = ttymap_lua::resolve_runtime_path(dirs)
         .map_err(|e| e.to_string())?
         .into_iter()
-        .filter(|layer| dirs.is_none_or(|d| *layer != d.config))
-        .collect();
-    ttymap_lua::set_runtime_path(runtime);
+        .find(|layer| dirs.is_none_or(|d| *layer != d.config))
+        .ok_or("no ttymap runtime but the user's config")?;
+    ttymap_lua::set_runtime_path(vec![runtime.clone()]);
     let saved = ttymap_lua::api::http::answer_from_saved();
     ttymap_lua::tick::fix_wall_clock(START);
     let root = std::env::temp_dir().join(format!("ttymap-test-{}", std::process::id()));
@@ -64,7 +64,7 @@ pub fn run(args: TestArgs, dirs: Option<&AppDirs>) -> Result<bool, String> {
         // SAFETY: no other thread runs yet.
         unsafe { std::env::set_var(var, root.join(dir)) };
     }
-    let init = init_lua(&dir, args.main.as_deref());
+    let init = init_lua(&runtime, &dir, args.main.as_deref());
 
     let result = (|| {
         let (mut passed, mut failed) = (0, 0);
@@ -119,9 +119,9 @@ fn spec_files(dir: &Path) -> Result<Vec<(PathBuf, String)>, String> {
 }
 
 /// The init.lua of a test: the plugin in `dir`, declared as a user
-/// declares it, and none of the default repositories. Its `setup` is
-/// left to the test.
-fn init_lua(dir: &Path, main: Option<&str>) -> String {
+/// declares it, and none of the default repositories. Its `lua/` comes
+/// right after `runtime`'s. Its `setup` is left to the test.
+fn init_lua(runtime: &Path, dir: &Path, main: Option<&str>) -> String {
     let repo: String = dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -137,11 +137,15 @@ fn init_lua(dir: &Path, main: Option<&str>) -> String {
         .collect();
     let main = main.map_or("nil".to_string(), |m| format!("{m:?}"));
     format!(
-        r#"local list = {{}}
+        r#"local runtime, own = [==[{runtime}/lua/?/init.lua;]==], [==[{dir}/lua/?.lua;{dir}/lua/?/init.lua;]==]
+local _, at = package.path:find(runtime, 1, true)
+package.path = package.path:sub(1, at) .. own .. package.path:sub(at + 1)
+local list = {{}}
 for _, d in ipairs(require "ttymap.pack.defaults") do list[#list + 1] = {{ d.source, enabled = false }} end
 list[#list + 1] = {{ "test/{repo}", dir = [==[{dir}]==], main = {main}, config = function() end }}
 require("ttymap.pack").setup(list)
 "#,
+        runtime = runtime.display(),
         dir = dir.display()
     )
 }

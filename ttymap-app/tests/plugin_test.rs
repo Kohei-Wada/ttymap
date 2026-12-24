@@ -62,6 +62,38 @@ ok   test/pin_spec.lua: pin starts the world's clock at noon UTC on 2026-01-01 a
 }
 
 #[test]
+fn the_plugin_loads_its_own_modules_first() {
+    let home = common::home("own");
+    let write = |file: &str, text: &str| {
+        let file = home.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    write("ttymap-own/lua/plugin/own.lua", "return {}");
+    write("ttymap-own/lua/own/util.lua", "return 'own'");
+    write(
+        "ttymap-own/test/own_spec.lua",
+        "it('loads its own', function() assert(require 'own.util' == 'own', package.path) end)",
+    );
+    for decoy in ["DATA/ttymap/lua", "."] {
+        write(&format!("{decoy}/plugin/own.lua"), "error 'not its own'");
+        write(&format!("{decoy}/own/util.lua"), "return 'not its own'");
+    }
+
+    let out = common::ttymap(&home)
+        .args(["test", "ttymap-own"])
+        .current_dir(&home)
+        .output()
+        .expect("run ttymap");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout,
+        "ok   test/own_spec.lua: loads its own\n1 passed, 0 failed\n"
+    );
+}
+
+#[test]
 fn a_plugin_it_cannot_find_is_an_error() {
     let out = test(&common::home("none"), &["plugins"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
