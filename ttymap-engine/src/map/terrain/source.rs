@@ -44,7 +44,7 @@ pub fn url(key: &TileKey) -> String {
     )
 }
 
-struct DemFetcher {
+pub(crate) struct DemFetcher {
     http: HttpClient,
     dir: Option<PathBuf>,
     areas: Option<crate::map::area::Areas>,
@@ -63,8 +63,11 @@ impl TileFetcher for DemFetcher {
             return Ok(Some(Arc::new(tile)));
         }
         let saved = self.areas.as_ref().map_or_else(Vec::new, |a| a.dem_dirs());
-        if let Some(tile) = saved.iter().find_map(|d| read(d)) {
-            return Ok(Some(Arc::new(tile)));
+        let in_area =
+            |d: &PathBuf| disk::read_saved(&disk::tile_path(d, key), |b| dem::decode(b).ok());
+        // A tile saved empty is the source's answer: there is none.
+        if let Some(tile) = saved.iter().find_map(in_area) {
+            return Ok(tile.map(Arc::new));
         }
         let bytes = self.http.get_bytes(&url(key)).map_err(|e| match e {
             HttpError::Http(404) => FetchError::Missing,
@@ -90,6 +93,20 @@ impl TileFetcher for DemFetcher {
 
     fn attribution(&self) -> &str {
         ATTRIBUTION
+    }
+}
+
+#[cfg(test)]
+impl DemFetcher {
+    /// Reads `areas` only, as the engine does after a cache miss.
+    pub(crate) fn reading(areas: crate::map::area::Areas) -> Self {
+        Self {
+            http: HttpClient::with_timeout("dem", Duration::from_millis(1)),
+            dir: None,
+            areas: Some(areas),
+            budget: None,
+            warned: AtomicBool::new(false),
+        }
     }
 }
 
