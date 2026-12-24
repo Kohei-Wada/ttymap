@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/5cd2ad02-5a60-452e-8fff-a2ceb39839d2
 - **Map**: OpenStreetMap in braille dots, moved with Vim keys or the mouse.
 - **3D**: press `3` for terrain out to the horizon and buildings at their real heights.
 - **Flight**: press `f` and fly an airliner, a fighter, a drone or a space shuttle over any place on Earth.
-- **Plugins**: live aircraft, satellites, earthquakes and more, all written in Lua, as yours can be.
+- **Plugins**: live aircraft, satellites, earthquakes and more, all written in Lua, as yours can be. More in the [ttymap org](https://github.com/ttymap).
 - **Remote control**: a script or an AI agent can drive a running map with `ttymap ctl`.
 
 ## Install
