@@ -149,11 +149,12 @@ error that says to use the dot.
 | `ttymap.keymap`  | `.set(name, keys)`, `.del(name)`, `.list()` → `{ { id, keys, label, builtin }, … }`: every built-in action, then every plugin key (`keys` empty when unbound); `.releases()` → whether the terminal sends key releases (see [Holding a key](plugin-loops.md#holding-a-key)) |
 | `ttymap.log`     | `.info(msg)`, `.warn(msg)`, `.error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `.open(namespace)` → `Store`; `Store:get(key, default)`, `Store:set(key, v)`, `Store:delete(key)` |
+| `ttymap.areas`   | Saved areas, kept outside the cache and read after it. `.plan(bounds [, id [, refresh]])` → `{ tiles, mb, fetch, fetch_mb, parts, by_bytes, max_tiles, max_mb }` for `bounds = { west, south, east, north }`: `mb` the whole area's estimated size, `fetch` the tiles still to download, `parts` the downloads they take; `.save{ name, bounds, id?, refresh? }` → a `Download` and the area's id, refused while another download fills it; `dl:progress()` → `{ state, total, done, copied, fetched, mb, failed, message }`, `state` one of `"running"`, `"done"`, `"part_done"` (a limit reached: save again for the rest), `"cancelled"`, `"failed"`; `dl:cancel()`; `.list()` → `{ { id, name, bounds, created, updated, complete, busy, files, mb }, … }`; `.rename(id, name)` and `.delete(id)` → `nil` or an error string |
 
 Four plain values sit beside them: `ttymap.version`, `ttymap.data_dir`
 (the per-user data directory), `ttymap.config_dir` (the per-user runtime
 layer) and `ttymap.runtime_path` (the resolved runtime layers, highest
-priority first). Both directories are `nil` when none could be resolved; without a data directory `ttymap.storage` is `nil` too. On macOS
+priority first). Both directories are `nil` when none could be resolved; without a data directory `ttymap.storage` and `ttymap.areas` are `nil` too. On macOS
 `config_dir` is not where `init.lua` is.
 
 `ttymap.sun(t?)` gives the point the sun stands straight over at unix

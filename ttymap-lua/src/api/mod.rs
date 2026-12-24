@@ -84,6 +84,7 @@
 //!                                            forward to host log at
 //!                                            target `lua`
 //! ttymap.storage.open(ns) -> Store           per-namespace persistent KV
+//! ttymap.areas.*                              saved areas for use offline
 //!                                            under XDG data dir; values
 //!                                            are JSON-encoded via the same
 //!                                            `lua_to_json` rules as
@@ -151,6 +152,7 @@ pub mod map;
 pub mod process;
 pub mod sgp4;
 
+mod areas;
 mod imperative;
 mod keymap;
 mod log;
@@ -376,6 +378,18 @@ pub fn install(
     ];
     for (name, table) in namespaces {
         ttymap.set(name, table)?;
+    }
+
+    if let Some(host_areas) = areas::HostAreas::new(dirs) {
+        ttymap.set(
+            "areas",
+            Namespace::build(
+                lua,
+                &build("areas"),
+                host_areas,
+                areas::HostAreas::add_methods,
+            )?,
+        )?;
     }
 
     if let Some(host_storage) = HostStorage::new(dirs) {
