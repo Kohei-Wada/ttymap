@@ -31,7 +31,7 @@ use crate::shared::http::HttpClient;
 const URL: &str =
     "https://github.com/Kohei-Wada/ttymap/releases/download/data-maritime-1/maritime.bin";
 const SHA256: &str = "8549f516c6cbe1988a6a151bfd996afc3e03143acb5b8dd3c52f3b7c344fc155";
-const FILE: &str = "maritime.bin";
+pub const FILE: &str = "maritime.bin";
 const MAGIC: &[u8] = b"TTMAR1";
 const RETRY: Duration = Duration::from_secs(300);
 
@@ -156,13 +156,19 @@ fn cached(path: &Path) -> Option<Tiles> {
     })
 }
 
-fn fetch(file: Option<PathBuf>) -> Result<Tiles, String> {
+/// The file's bytes from where it is published, checked.
+pub fn download() -> Result<Vec<u8>, String> {
     let bytes = HttpClient::with_timeout("maritime", Duration::from_secs(30))
         .get_bytes(URL)
         .map_err(|e| format!("{URL}: {e}"))?;
     if !verified(&bytes) {
         return Err(format!("{URL}: sha256 mismatch"));
     }
+    Ok(bytes)
+}
+
+fn fetch(file: Option<PathBuf>) -> Result<Tiles, String> {
+    let bytes = download()?;
     let tiles = parse(&bytes)?;
     if let Some(path) = &file {
         disk::write_file(path, &bytes);
@@ -170,7 +176,7 @@ fn fetch(file: Option<PathBuf>) -> Result<Tiles, String> {
     Ok(tiles)
 }
 
-fn verified(bytes: &[u8]) -> bool {
+pub fn verified(bytes: &[u8]) -> bool {
     let digest = Sha256::digest(bytes);
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     hex == SHA256

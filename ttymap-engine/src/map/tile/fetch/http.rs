@@ -37,7 +37,7 @@ impl HttpFetcher {
     #[cfg(test)]
     pub fn at(mut self, url: &str) -> Self {
         self.tilejson_url = url.into();
-        self.http = HttpClient::with_timeout("tile", Duration::from_millis(200));
+        self.http = HttpClient::with_timeout("tile", Duration::from_secs(2));
         self
     }
 

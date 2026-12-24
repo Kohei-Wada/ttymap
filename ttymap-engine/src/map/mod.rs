@@ -7,7 +7,7 @@
 //! - `tile/`    — MVT fetch + cache + decode
 //! - `styler/`  — GL-style rules (dark / bright presets)
 //! - `render/`  — render thread + pipeline + drawing primitives
-//! - `area/`    — saved areas, read after the disk cache
+//! - `area/`    — saved areas: what makes one whole, downloading it
 //! - `engine`   — the pipeline with its tiles, driven by `EngineCommand`s
 //!
 //! Everything map-specific lives under this module; the UI consumes

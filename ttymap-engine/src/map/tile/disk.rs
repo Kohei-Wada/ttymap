@@ -44,7 +44,7 @@ use super::store::Weighed;
 const RESOLVE_RETRY: Duration = Duration::from_secs(30);
 /// OpenFreeMap's TileJSON is cached for an hour (`max-age=3600`).
 const RESOLVE_EVERY: Duration = Duration::from_secs(3600);
-const TILEJSON_FILE: &str = "tilejson.json";
+pub(crate) const TILEJSON_FILE: &str = "tilejson.json";
 
 /// The builds of the tile source: the one in use, whose URL template
 /// the source's TileJSON names and whose directory tiles are written
