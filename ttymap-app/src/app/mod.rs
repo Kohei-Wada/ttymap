@@ -261,9 +261,18 @@ impl App {
             // camera, or a plugin animating, needs no event; the pacer
             // sets its pace.
             if !self.map_state.easing() && !self.lua.animating() {
-                match event_rx.recv() {
-                    Ok(event) => self.handle_event(event, event_tx),
-                    Err(_) => break,
+                // A held move ends after a rest, with no event to wake it.
+                let due = self.map_state.hold_due();
+                match due.map(|t| t.saturating_duration_since(Instant::now())) {
+                    Some(wait) => match event_rx.recv_timeout(wait) {
+                        Ok(event) => self.handle_event(event, event_tx),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    },
+                    None => match event_rx.recv() {
+                        Ok(event) => self.handle_event(event, event_tx),
+                        Err(_) => break,
+                    },
                 }
             }
             while let Ok(event) = event_rx.try_recv() {
@@ -271,6 +280,10 @@ impl App {
             }
             self.settle_keys();
             self.step_camera();
+            if self.map_state.step_hold(Instant::now()) {
+                self.request_map_redraw();
+                self.report_camera_ends();
+            }
             self.answer_waits();
 
             // Hold the paint until the pacer allows it, still handling
@@ -426,6 +439,7 @@ impl App {
         self.frame_draw = draw;
         self.control.frame_arrived(frame.render_ms);
         let frame = Arc::new(frame);
+        self.map_state.drawn(frame.clone());
         self.lua.set_current_frame(frame.clone());
         self.map_frame = Some(frame);
     }

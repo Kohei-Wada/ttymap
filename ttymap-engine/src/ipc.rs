@@ -34,7 +34,7 @@ use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -577,6 +577,7 @@ mod tests {
         };
         let viewport = Viewport {
             aspect: 1.0,
+            hold: None,
             center: LonLat {
                 lon: 13.4,
                 lat: 52.5,

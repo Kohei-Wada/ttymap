@@ -202,23 +202,36 @@ pub(super) fn pivot(
     eye: bool,
     mut grid: impl FnMut(i32, i32) -> Option<Arc<Grid>>,
 ) -> Option<f32> {
+    let mut grids: HashMap<(i32, i32), Option<Arc<Grid>>> = HashMap::new();
+    pivot_of(center, eye, |x, y| {
+        let (tx, ty) = (x.floor() as i32, y.floor() as i32);
+        let g = grids
+            .entry((tx, ty))
+            .or_insert_with(|| grid(tx, ty))
+            .as_ref()?;
+        Some(g.at([(x - f64::from(tx)) as f32, (y - f64::from(ty)) as f32]))
+    })
+}
+
+/// [`pivot`] over the ground `height` gives at a point in tile units.
+pub(super) fn pivot_of(
+    center: (f64, f64),
+    eye: bool,
+    mut height: impl FnMut(f64, f64) -> Option<f32>,
+) -> Option<f32> {
     const SAMPLES: i32 = 4;
     const SIGMA: f64 = 0.4;
     let reach = if eye { 0.0 } else { 0.75 };
     let (mut sum, mut weight) = (0.0, 0.0);
     let mut floor = f32::MIN;
-    let mut grids: HashMap<(i32, i32), Option<Arc<Grid>>> = HashMap::new();
     for j in -SAMPLES..=SAMPLES {
         for i in -SAMPLES..=SAMPLES {
             let dx = reach * f64::from(i) / f64::from(SAMPLES);
             let dy = reach * f64::from(j) / f64::from(SAMPLES);
-            let (x, y) = (center.0 + dx, center.1 + dy);
-            let (tx, ty) = (x.floor() as i32, y.floor() as i32);
-            let g = grids.entry((tx, ty)).or_insert_with(|| grid(tx, ty));
-            let Some(g) = g else { continue };
+            let Some(h) = height(center.0 + dx, center.1 + dy) else {
+                continue;
+            };
             let w = (-(dx * dx + dy * dy) / (2.0 * SIGMA * SIGMA)).exp();
-            let p = [(x - f64::from(tx)) as f32, (y - f64::from(ty)) as f32];
-            let h = g.at(p);
             if (i, j) == (0, 0) {
                 floor = h;
             }

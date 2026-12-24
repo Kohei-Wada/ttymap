@@ -23,7 +23,7 @@ pub mod terrain;
 pub mod tile;
 
 pub use action::{CameraChange, LookAt, MapAction};
-pub use camera::{Alt, View3d};
+pub use camera::{Alt, Held, View3d};
 pub use engine::Engine;
 pub use flight::FlyTo;
 pub use state::{Driver, Ended, FollowMouse, MapState, MapStateOptions, Viewport};

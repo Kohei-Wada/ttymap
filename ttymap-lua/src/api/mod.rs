@@ -216,6 +216,7 @@ pub fn install(
             height: 0,
             heading: 0.0,
             view3d: None,
+            hold: None,
         },
         mode_3d: false,
         driver: Driver::User,

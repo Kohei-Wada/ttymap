@@ -46,6 +46,20 @@ pub struct Alt {
     pub eye: bool,
 }
 
+/// A 3D camera held at its height above the sea while the map pans:
+/// the point it circles stands `m` metres above the sea, and the camera
+/// climbs `lift` metres over it as it did at rest when the pan began.
+/// Where the ground comes near, the renderer lifts the point higher.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Held {
+    pub m: f64,
+    pub lift: f64,
+    /// The move has ended: the frame carries the ground to put the
+    /// camera back on.
+    #[serde(default)]
+    pub settle: bool,
+}
+
 impl Alt {
     /// Metres above the sea, over ground that stands `ground` m high.
     pub fn above_sea(self, ground: f64) -> f64 {
@@ -162,6 +176,10 @@ pub fn zoom_for_distance(lat: f64, metres: f64, width: usize, pitch: f64) -> f64
         / geo::TILE_SIZE;
     (at_zoom_0 / metres).log2()
 }
+
+/// Camera distances the map moves for what a held move lifted the
+/// camera by to come down to about a third.
+pub(crate) const SINK_DISTANCES: f64 = 3.0;
 
 /// Highest zoom a distance sets: about 15 m at 200 columns.
 pub const MAX_DISTANCE_ZOOM: f64 = 22.0;

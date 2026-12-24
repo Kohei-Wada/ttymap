@@ -141,6 +141,7 @@ impl Shot<'_> {
             height,
             heading: 0.0,
             view3d: None,
+            hold: None,
         };
         let frame = r.draw(
             &FrameRequest {
@@ -549,6 +550,7 @@ fn small_canvases_draw_without_panicking() {
                     height,
                     heading: 0.0,
                     view3d: None,
+                    hold: None,
                 };
                 for (heading, pitch) in [(0.0, 12.0), (137.0, 35.0), (0.0, 80.0), (137.0, 90.0)] {
                     let view = View3d {
@@ -792,6 +794,7 @@ fn motorway_north(terrain: bool, far: bool) -> MapFrame {
         height,
         heading: 0.0,
         view3d: None,
+        hold: None,
     };
     let mut flat = |_: &TileKey| Some(Grid::from_fn(|_| 40.0));
     View3dRenderer::new().draw(
@@ -939,6 +942,7 @@ fn small_canvases_draw_on_terrain_without_panicking() {
             height: rows * 4,
             heading: 0.0,
             view3d: None,
+            hold: None,
         };
         for pitch in [12.0, 50.0, 80.0] {
             let mut grid = |key: &TileKey| {
@@ -1351,6 +1355,7 @@ fn no_sky_shows_under_the_horizon_before_the_terrain_is_in() {
         height,
         heading: 0.0,
         view3d: None,
+        hold: None,
     };
     let view = View3d {
         heading: 0.0,
@@ -1404,6 +1409,7 @@ fn bare_rows(zoom: f64, pitch: f64) -> (Camera, impl Fn(&Camera, f32) -> usize) 
         height,
         heading: 0.0,
         view3d: None,
+        hold: None,
     };
     let view = View3d {
         heading: 0.0,
@@ -1497,6 +1503,7 @@ fn countryside_from(center: LonLat, zoom: f64, view: View3d, overlays: &Overlays
         height,
         heading: 0.0,
         view3d: None,
+        hold: None,
     };
     let mut flat = |_: &TileKey| Some(Grid::from_fn(|_| 40.0));
     View3dRenderer::new().draw(
@@ -1532,6 +1539,7 @@ fn a_raised_pivot_draws_the_ground_as_the_camera_with_its_eye_there() {
         height,
         heading: 0.0,
         view3d: None,
+        hold: None,
     };
     let near = crate::map::camera::zoom_for_distance(BARE.center.lat, 120.0, width, pitch);
     let on_ground = Camera::new(
@@ -1620,6 +1628,7 @@ fn up_a_lit_slope(rise: f32) -> MapFrame {
         height,
         heading: 0.0,
         view3d: None,
+        hold: None,
     };
     let tile_m = crate::geo::tile_meters(vp.center.lat, 14) as f32;
     let ground = move |x: f64, y: f64| {
@@ -1928,6 +1937,7 @@ fn eye_views_draw_without_panicking() {
             height,
             heading: 0.0,
             view3d: None,
+            hold: None,
         };
         for pitch in [-60.0, 0.0, 12.0, 90.0] {
             for high in [0.0, 1.5, 5000.0] {
@@ -2336,6 +2346,7 @@ fn the_clocks_sky_is_the_sky_of_the_draws_time() {
         height,
         heading: 0.0,
         view3d: None,
+        hold: None,
     };
     let view = View3d {
         heading: 0.0,
@@ -2745,6 +2756,7 @@ fn grid_zooms(high: f64, sea: bool, eye: bool, pitch: f64) -> Vec<u32> {
         height,
         heading: 0.0,
         view3d: None,
+        hold: None,
     };
     let mut zooms = Vec::new();
     let mut grid = |key: &TileKey| {

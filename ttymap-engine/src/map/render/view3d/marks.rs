@@ -515,6 +515,7 @@ mod tests {
             height: H,
             heading: 0.0,
             view3d: None,
+            hold: None,
         };
         let z = tile_zoom(vp.zoom, W);
         let cam = Camera::new(

@@ -914,6 +914,7 @@ mod tests {
             height: 120,
             heading: 0.0,
             view3d,
+            hold: None,
         }
     }
 
@@ -1579,6 +1580,7 @@ mod tests {
                 height: 60,
                 heading: inset.heading,
                 view3d: None,
+                hold: None,
             };
             p.render(&vp, &Overlays::default(), 0.0).expect("frame")
         };

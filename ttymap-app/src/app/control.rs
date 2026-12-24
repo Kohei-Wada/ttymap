@@ -271,7 +271,9 @@ impl App {
             return;
         }
         let drawn = self.drawn_current_view();
-        let easing = self.map_state.easing() || self.map_state.driver() != Driver::User;
+        let easing = self.map_state.easing()
+            || self.map_state.holding()
+            || self.map_state.driver() != Driver::User;
         let missing = self.map_frame.as_ref().map_or(0, |f| f.missing);
         let quiet_for = now.duration_since(self.control.last_frame);
         let waits = std::mem::take(&mut self.control.waits);

@@ -65,6 +65,7 @@ fn record_with(path: &Path, over: impl Fn(&Recorder, usize)) {
                 height,
                 heading,
                 view3d: None,
+                hold: None,
             },
             overlays: Default::default(),
         });

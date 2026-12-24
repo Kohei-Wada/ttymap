@@ -18,10 +18,8 @@ looks like to a user: [3D view](3d-view.md).
   perspective camera into a depth-tested face layer and a line layer at
   dot resolution, ground first, then buildings far to near, then packs
   the dots into cells (`pack.rs`). `view3d/mod.rs` runs the stages.
-- The engine is stateless: everything a frame needs is in the
-  `Viewport` (`view3d: Option<View3d>`).
-- Pitch: Lua, keys and `snap --3d` use 0 = straight down (10..78); the
-  engine uses 90 = straight down (12..80) and converts at the boundary.
+- The engine draws from the `Viewport` (`view3d: Option<View3d>`); only
+  a held camera's lift outlives a frame.
 
 ## Bands
 
@@ -73,8 +71,10 @@ The ground is split by depth so each piece is drawn once.
 - Slopes over 15° that face the light get the far ground's land dots:
   15° is how far the flight camera looks down, and such a slope filling
   the view went black.
-- The pivot is the ground averaged over about a tile, so a pan glides
-  over bumps; the eye climbs to clear a ridge (`Relief.lift`).
+- The pivot is the ground averaged over about a tile, and the eye climbs
+  to clear a ridge (`Relief.lift`). A pan holds the pivot instead
+  (`Viewport.hold`): lifted where the ground asks, it comes back toward
+  the camera at rest with distance moved (`KeptUp`).
 - Whatever stands on the ground reads the triangles drawn
   (`TileGround`): a far tile's coarser mesh too, whose cells `Relief`
   carries for the `Lens`.
