@@ -370,7 +370,7 @@ fn engine_worker_sends_a_3d_frames_relief() {
             .collect();
         let middle = ground
             [usize::from(frame.rows / 2) * usize::from(frame.cols) + usize::from(frame.cols / 2)];
-        (middle, ground, lens.roof(tower))
+        (middle, ground, lens.world().roof(tower))
     };
 
     let mut engine =
