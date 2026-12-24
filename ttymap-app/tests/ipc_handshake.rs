@@ -85,6 +85,7 @@ fn engine_worker_init_ready_shutdown_round_trip() {
         &EngineCommand::Draw {
             id: 1,
             time: 0.0,
+            clock: None,
             mode: DrawMode::Hurry,
             viewport: Viewport {
                 aspect: 1.0,
@@ -189,6 +190,7 @@ fn engine_worker_draws_in_the_users_colors() {
         let draw = EngineCommand::Draw {
             id: 1,
             time: 0.0,
+            clock: None,
             mode: DrawMode::Hurry,
             viewport,
             overlays: Default::default(),
@@ -288,6 +290,7 @@ fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
     let draw = EngineCommand::Draw {
         id: 1,
         time: 0.0,
+        clock: None,
         mode: DrawMode::Hurry,
         viewport: Viewport {
             aspect: 1.0,
@@ -400,6 +403,7 @@ fn engine_worker_sends_a_3d_frames_relief() {
         let command = EngineCommand::Draw {
             id: draw,
             time: 0.0,
+            clock: None,
             mode: DrawMode::Wait { max_ms: 30_000 },
             viewport,
             overlays: Default::default(),

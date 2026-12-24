@@ -39,6 +39,8 @@ pub struct Draw {
     pub id: u64,
     /// Unix seconds the frame is drawn for.
     pub time: f64,
+    /// The world's time the sky is drawn for, when a plugin set it.
+    pub clock: Option<f64>,
     pub mode: DrawMode,
     pub viewport: Viewport,
     pub overlays: Overlays,
@@ -94,6 +96,11 @@ impl Engine {
         self.attribution.as_deref()
     }
 
+    /// The world's time a `Draw` carries, for the frames drawn next.
+    pub fn set_clock(&mut self, clock: Option<f64>) {
+        self.pipeline.set_clock(clock);
+    }
+
     /// The pipeline, to read what the last frame lacked.
     pub fn pipeline(&self) -> &RenderPipeline {
         &self.pipeline
@@ -109,6 +116,7 @@ impl Engine {
             EngineCommand::Draw {
                 id,
                 time,
+                clock,
                 mode,
                 viewport,
                 overlays,
@@ -116,6 +124,7 @@ impl Engine {
                 return Applied::Draw(Box::new(Draw {
                     id,
                     time,
+                    clock,
                     mode,
                     viewport,
                     overlays,

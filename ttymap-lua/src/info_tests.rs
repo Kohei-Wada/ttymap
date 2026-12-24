@@ -27,6 +27,7 @@ impl Info {
                 end,
                 notify = function() end,
                 now = function() return now end,
+                clock = function() return now end,
                 frame = {
                     tick_stats = function()
                         return { total = { avg_ms = 0 }, budget_ms = 8, subscribers = {} }

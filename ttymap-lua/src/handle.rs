@@ -102,6 +102,24 @@ impl LuaHandle {
         self.ticks.dispatch_before_map(map);
     }
 
+    /// The world's time, unix seconds: `ttymap.clock()`.
+    pub fn clock(&self) -> f64 {
+        self.ticks.clock()
+    }
+
+    /// The world's time while a plugin holds the clock.
+    pub fn held_clock(&self) -> Option<f64> {
+        self.ticks.held_clock()
+    }
+
+    /// How long until the world's clock, held and running, turns its
+    /// next minute.
+    pub fn clock_turns_in(&self) -> Option<std::time::Duration> {
+        self.ticks
+            .clock_turns_in()
+            .map(|s| std::time::Duration::from_secs_f64(s.max(0.0)))
+    }
+
     /// Whether an `on_tick` subscriber asked for frames at the paint
     /// rate (`{ animate = true }`).
     pub fn animating(&self) -> bool {

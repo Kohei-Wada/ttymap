@@ -261,9 +261,18 @@ impl App {
             // camera, or a plugin animating, needs no event; the pacer
             // sets its pace.
             if !self.map_state.easing() && !self.lua.animating() {
-                // A held move ends after a rest, with no event to wake it.
-                let due = self.map_state.hold_due();
-                match due.map(|t| t.saturating_duration_since(Instant::now())) {
+                // A held move ends after a rest, and a fast world clock
+                // turns its minute, with no event to wake it.
+                let wait = self
+                    .map_state
+                    .hold_due()
+                    .map(|t| t.saturating_duration_since(Instant::now()));
+                let turn = self
+                    .map_state
+                    .mode_3d()
+                    .then(|| self.lua.clock_turns_in())
+                    .flatten();
+                match wait.into_iter().chain(turn).min() {
                     Some(wait) => match event_rx.recv_timeout(wait) {
                         Ok(event) => self.handle_event(event, event_tx),
                         Err(RecvTimeoutError::Timeout) => {}
@@ -351,7 +360,7 @@ impl App {
         if self
             .overlay
             .should_redraw(self.lua.objects_unsent(), self.lua.animating())
-            || self.sky_minute_turned(unix_now())
+            || self.sky_minute_turned(self.lua.clock())
         {
             self.request_map_redraw();
         }
@@ -691,14 +700,15 @@ impl App {
             self.map.send_object(op);
         }
         let id = self.paint_pacer.frame_requested(Instant::now());
-        self.drawn_for = unix_now();
+        let (now, held) = (unix_now(), self.lua.held_clock());
+        self.drawn_for = held.unwrap_or(now);
         self.map
-            .request_redraw(id, self.drawn_for, mode, viewport, overlays);
+            .request_redraw(id, (now, held), mode, viewport, overlays);
         id
     }
 
     /// Whether a 3D view's sky, drawn to the minute, is a minute behind
-    /// the clock at `now`.
+    /// the world's clock at `now`.
     fn sky_minute_turned(&self, now: f64) -> bool {
         self.map_state.mode_3d() && (now / 60.0).floor() != (self.drawn_for / 60.0).floor()
     }
@@ -1165,6 +1175,51 @@ mod tests {
             assert_eq!(got.len(), again, "{mode}: {got:?}");
             assert!(got.iter().all(|&t| t == app.drawn_for));
         }
+    }
+
+    #[test]
+    fn a_3d_view_is_drawn_for_the_clock_a_plugin_holds() {
+        let plugin = r#"ttymap.map.set_camera{ mode = "3d" }
+        held = ttymap.set_clock{ at = 1797822000, rate = 0 }"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with(plugin, engine);
+        let mut terminal = terminal();
+        let draws = |commands: &std::sync::mpsc::Receiver<EngineCommand>| {
+            commands
+                .try_iter()
+                .filter_map(|c| match c {
+                    EngineCommand::Draw { time, clock, .. } => Some((time, clock)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        app.paint(&mut terminal).unwrap();
+        let got = draws(&commands);
+        assert!(!got.is_empty());
+        assert!(
+            got.iter()
+                .all(|&(t, c)| c == Some(1_797_822_000.0) && t > 1_797_822_000.0),
+            "{got:?}"
+        );
+        app.drawn_for -= 3600.0;
+        app.paint(&mut terminal).unwrap();
+        assert_eq!(draws(&commands).len(), 1, "the minute turned");
+        for _ in 0..3 {
+            app.paint(&mut terminal).unwrap();
+        }
+        assert!(draws(&commands).is_empty(), "a stopped clock draws nothing");
+
+        app.lua
+            .ctl_eval("ttymap.set_clock{ at = 1797822000 + 120, rate = 0 }; return true")
+            .unwrap();
+        app.paint(&mut terminal).unwrap();
+        let got = draws(&commands);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].1, Some(1_797_822_120.0));
+        assert_eq!(app.lua.clock_turns_in(), None, "stopped");
+        app.lua.ctl_eval("held:remove()").unwrap();
+        assert!(app.lua.held_clock().is_some(), "an older hold");
     }
 
     #[test]

@@ -60,9 +60,51 @@ ends. It never goes back.
 In the app it keeps pace with the wall clock; a headless run or a fast
 replay may run it faster. Use it for anything
 timed in the map (animations, deadlines, how long a popup stays). Use
-`os.time()` and `os.date()` for the time of day (where the sun is, when
-an earthquake happened) and for pacing requests to a server, which run
-in real time.
+[`ttymap.clock()`](#the-worlds-clock) for where the sun or a satellite
+is, and `os.time()` and `os.date()` for real time: when an earthquake
+happened, and pacing requests to a server.
+
+## The world's clock
+
+- `ttymap.clock() -> number` — the world's time in unix seconds, with a
+  fraction. It is the wall clock until a plugin sets it.
+- `ttymap.set_clock{ at?, rate? } -> handle` — set it to `at` (where it
+  is when nil), running `rate` times as fast (1 when nil). A `rate` of
+  0 stops it; below 0 it runs back. `:remove()` gives it back to the
+  wall clock.
+
+The 3D view's sky, the night side of the globe and the stars follow it,
+as do `ttymap.sun()` and `ttymap.sgp4.propagate` given no time, the
+`satellite` plugin and the solar time `info` shows. A
+[sky](configuration.md#sky) held at a look or a time stays held; one at
+a solar time such as `"18:30"` takes its day from it. `os.time()`,
+`os.date()` and `ttymap.now()` do not follow it.
+
+A clock that was set runs on [ttymap's own clock](#the-clock), so it
+stands still inside a callback, and a headless film runs it at its own
+pace. The sky is drawn to the minute: a still 3D view is drawn again as
+each minute of the world's clock turns, at most once a frame. Running
+at 60 it redraws once a second; stopped, never.
+
+There is one clock. A second `set_clock` takes it over, from any plugin,
+and the first handle's `:remove()` then does nothing. Nothing else gives
+it back, not an error in the plugin's callbacks: remove the handle when
+you are done, as when your window closes.
+
+```lua
+local fast
+ttymap.register_keybind({
+    id = "fast_day", key = "T",
+    invoke = function()
+        if fast then
+            fast:remove()
+            fast = nil
+        else
+            fast = ttymap.set_clock{ rate = 1440 } -- a day a minute
+        end
+    end,
+})
+```
 
 ## Holding a key
 

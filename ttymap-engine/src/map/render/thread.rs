@@ -214,9 +214,10 @@ fn run_loop(
                     Ok(d) => d,
                 };
                 match latest_draw {
-                    Some(Draw { id, time, mode, viewport, overlays }) => {
+                    Some(Draw { id, time, clock, mode, viewport, overlays }) => {
                         last_draw = id;
                         last_time = time;
+                        engine.pipeline.set_clock(clock);
                         trace!("render: drawing (zoom={:.1}, overlays={})", viewport.zoom, overlays.lines.len() + overlays.marks.len());
                         let frame = match mode {
                             DrawMode::Hurry => engine.pipeline.render(&viewport, &overlays, time),
@@ -402,6 +403,7 @@ mod tests {
         EngineCommand::Draw {
             id,
             time: 0.0,
+            clock: None,
             mode,
             viewport: Viewport {
                 aspect: 1.0,

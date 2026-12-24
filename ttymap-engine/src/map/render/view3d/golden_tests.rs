@@ -3473,3 +3473,32 @@ fn no_stars_by_day_from_the_ground() {
     assert!(laid.is_empty());
     assert!((0..on.cells.len()).all(|i| cell(&on, i) == cell(&off, i)));
 }
+
+#[test]
+fn the_sky_follows_the_world_clock_unless_a_time_or_look_is_held() {
+    let shot = |when: Sky, clock: Option<f64>| {
+        let mut r = View3dRenderer::new();
+        r.sky = SkyLook {
+            when,
+            ..night(true)
+        };
+        r.clock = clock;
+        Shot {
+            fixture: &BARE,
+            zoom: 13.0,
+            view: look(0.0, 5.0),
+            ground: Some(&**HILLS as &dyn Fn(f64, f64) -> f32),
+            others: Some(&countryside),
+            ..Shot::default()
+        }
+        .take_by(&mut r)
+        .to_ansi()
+    };
+    let sunset = shot(Sky::At(SUNSET), None);
+    assert_eq!(shot(Sky::Clock, Some(SUNSET as f64)), sunset);
+    assert_ne!(shot(Sky::Clock, None), sunset, "drawn for the frame's time");
+    let day = Sky::At(SUNSET - 5 * 3600);
+    assert_eq!(shot(day, Some(SUNSET as f64)), shot(day, None));
+    let noon = Sky::Look(SkyTime::Noon);
+    assert_eq!(shot(noon, Some(SUNSET as f64)), shot(noon, None));
+}

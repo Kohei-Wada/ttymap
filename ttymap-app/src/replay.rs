@@ -164,6 +164,7 @@ fn replay(
                 viewport.width = width;
                 viewport.height = height;
             }
+            engine.set_clock(draw.clock);
             let (frame, _) =
                 engine.render_waiting(&viewport, &draw.overlays, draw.time, options.max_wait);
             if let Some(frame) = frame {

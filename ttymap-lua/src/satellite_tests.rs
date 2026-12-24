@@ -23,6 +23,7 @@ ttymap = {
         return { remove = function() end }
     end,
     now = function() return now end,
+    clock = function() return now end,
     notify = function() end,
     window = { open = function() return { close = function() end } end },
     map = {

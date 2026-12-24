@@ -155,6 +155,12 @@ impl RenderPipeline {
         self.view3d.sky.when = when;
     }
 
+    /// The world's time the sky is drawn for from the next frame on,
+    /// in place of the frame's own; `None` draws it for the frame's.
+    pub fn set_clock(&mut self, clock: Option<f64>) {
+        self.view3d.clock = clock;
+    }
+
     pub fn apply_object(&mut self, op: ObjectOp) {
         self.objects.apply([op]);
     }
