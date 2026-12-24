@@ -28,7 +28,7 @@ the file or pipe it to `less -R`.
 
 `snap` always writes the frame it drew, but exits 1 when that frame is
 incomplete: a map tile in view, or with `--3d` and terrain an elevation
-tile, did not load because its fetch failed or the timeout ran out.
+tile, did not load because its fetch failed twice or the timeout ran out.
 stderr then lists the missing tiles and the last fetch error.
 
 A tile the
