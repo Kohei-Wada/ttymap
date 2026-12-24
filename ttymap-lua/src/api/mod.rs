@@ -155,6 +155,7 @@ pub(crate) mod ns;
 mod register;
 mod storage;
 mod tile;
+pub(crate) mod world;
 
 use log::HostLog;
 use map::HostMap;

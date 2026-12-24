@@ -2010,7 +2010,7 @@ fn the_eye_report_puts_the_eye_where_it_was_set() {
                 &Overlays::default(),
             );
             let lens = eye_lens(&f);
-            let base = lens.elevation(BARE.center).map_or(0.0, f64::from);
+            let base = lens.world().elevation(BARE.center).map_or(0.0, f64::from);
             assert!(ground.is_none() || base > 99.0, "{base}");
             let eye = lens.eye();
             assert!(

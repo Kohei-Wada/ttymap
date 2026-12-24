@@ -17,7 +17,7 @@ mod hold_tests;
 mod labels;
 mod layers;
 mod lens;
-pub use self::lens::{Eye, KeptGrids, Lens, Relief, SentGrids, Settled, Wall};
+pub use self::lens::{Eye, KeptGrids, Lens, Relief, SentGrids, Settled};
 mod look;
 mod marks;
 mod pack;
@@ -32,6 +32,8 @@ mod store;
 pub use self::sky::SkyLook;
 mod terrain;
 mod walls;
+mod world;
+pub use self::world::{Wall, World};
 
 use crate::theme::Color;
 use std::collections::HashMap;
