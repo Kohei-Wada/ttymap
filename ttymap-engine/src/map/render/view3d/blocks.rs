@@ -1078,6 +1078,34 @@ mod tests {
     }
 
     #[test]
+    fn a_car_off_a_ramps_middle_gets_on_it_from_the_ground() {
+        // A one-way ramp from the street up to a road, driven 2.5 m off
+        // its middle: one wheel of a car 1.5 m off it.
+        let ramp: &[(&str, &str)] = &[
+            ("class", "motorway"),
+            ("ramp", "1"),
+            ("oneway", "1"),
+            ("brunnel", "bridge"),
+            ("layer", "1"),
+        ];
+        let street: &[(&str, &str)] = &[("class", "motorway"), ("ramp", "1"), ("oneway", "1")];
+        let road: &[(&str, &str)] = &[("class", "motorway"), ("brunnel", "bridge"), ("layer", "1")];
+        let b = tile(
+            &[
+                (street, &[(1000, 2000), (1500, 2000)]),
+                (ramp, &[(1500, 2000), (2500, 2000)]),
+                (road, &[(2500, 2000), (3500, 2000)]),
+            ],
+            &[],
+        );
+        let off = (2.5 * 4096.0 / BAY).round() as i16;
+        let (alt, step, wall) = drive(&b, &[(1000, 2000 + off), (2400, 2000 + off)], 3.0);
+        assert!((alt - 9.0).abs() < 0.01, "on the ramp's top: {alt}");
+        assert!(step <= 0.3, "{step}");
+        assert_eq!(wall, None);
+    }
+
+    #[test]
     fn decks_side_by_side_stand_alike_over_a_hill() {
         // A carriageway on one long span beside its other carriageway on
         // short ones, 7 m apart, over a hill 6 m high in the middle.

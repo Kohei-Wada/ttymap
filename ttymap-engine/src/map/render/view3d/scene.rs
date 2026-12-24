@@ -318,8 +318,10 @@ pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
         "path" => 2.0,
         _ => 0.0,
     };
-    // A road mapped as one line a direction is half as wide.
-    let width = if number(f, "oneway").is_some_and(|o| o != 0.0) {
+    // A road mapped as one line a direction is half as wide; a ramp is
+    // one carriageway already.
+    let ramp = number(f, "ramp") == Some(1.0);
+    let width = if !ramp && number(f, "oneway").is_some_and(|o| o != 0.0) {
         width / 2.0
     } else {
         width
