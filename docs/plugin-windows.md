@@ -108,9 +108,9 @@ choice: the host gives `open`, `:show()` and `:close()` (idempotent).
 ## Keys in the help
 
 The help lists the keys of the window that had focus when it opened
-(`ttymap.window.focused()`), then the bound plugin keys, then the map
-keys (both from `ttymap.keymap.list()`). **The core names no
-plugin.**
+(`ttymap.window.focused()`), then the bound plugin keys. The map keys
+stand beside them, or below on a narrow screen. Both come from
+`ttymap.keymap.list()`. **The core names no plugin.**
 
 A window's keys live inline in the
 `ttymap.window.open(spec)` spec via
