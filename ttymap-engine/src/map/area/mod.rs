@@ -45,11 +45,9 @@ pub struct Meta {
     /// Unix seconds.
     pub created: u64,
     pub updated: u64,
-    /// Every tile of its plan is there.
+    /// Every tile of its plan is there; one the source has none of is an
+    /// empty file.
     pub complete: bool,
-    /// Tiles the server has no data for, so none is kept.
-    #[serde(default)]
-    pub empty: Vec<(u32, i32, i32)>,
 }
 
 /// One saved area, as [`list`] finds it.

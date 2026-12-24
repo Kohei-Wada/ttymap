@@ -6,7 +6,7 @@
 //! one [`start`]; the next goes on where the last stopped. Bytes are
 //! counted as kept (unzipped), never less than what crossed the wire.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -16,12 +16,14 @@ use std::time::Duration;
 
 use super::plan::{Bounds, Plan};
 use super::{LOCK, Meta, now, read_meta, write_meta};
+use crate::map::terrain::dem::decode as decode_dem;
 use crate::map::terrain::source::{self as dem, DIR as DEM_DIR};
 use crate::map::tile::TileKey;
 use crate::map::tile::TileSource;
+use crate::map::tile::decode;
 use crate::map::tile::disk::{TILEJSON_FILE, tile_path};
 use crate::map::tile::fetch::{FetchError, HttpFetcher, http};
-use crate::shared::http::HttpClient;
+use crate::shared::http::{FetchError as HttpError, HttpClient};
 
 pub const MAX_TILES: usize = 3_000;
 pub const MAX_BYTES: u64 = 50 << 20;
@@ -311,7 +313,6 @@ struct Shared {
     stopped: Mutex<Option<(State, String)>>,
     /// Set once the download has let go of the area.
     finished: Mutex<Option<(State, String)>>,
-    empty: Mutex<Vec<(u32, i32, i32)>>,
 }
 
 /// A running download; it goes on when dropped.
@@ -419,7 +420,6 @@ fn start_with(job: Job, servers: Servers) -> Result<Download, String> {
             created: now(),
             updated: now(),
             complete: false,
-            empty: Vec::new(),
         },
     };
     if let Err(e) = write_meta(&job.area, &meta) {
@@ -427,7 +427,6 @@ fn start_with(job: Job, servers: Servers) -> Result<Download, String> {
         return Err(e.to_string());
     }
     let shared = Arc::new(Shared::default());
-    *shared.empty.lock().unwrap_or_else(|e| e.into_inner()) = meta.empty.clone();
     let s = shared.clone();
     thread::Builder::new()
         .name("ttymap-area".into())
@@ -484,17 +483,15 @@ fn run(job: &Job, servers: &Servers, mut meta: Meta, s: &Shared) -> (State, Stri
     save_maritime(job, servers.maritime);
 
     let (area_builds, cache_builds) = (places.area_builds(), places.cache_builds());
-    let empty: HashSet<(u32, i32, i32)> = meta.empty.iter().copied().collect();
-    let (mut queue, mut copies) = (VecDeque::new(), VecDeque::new());
+    let (mut had, mut queue, mut copies) = (VecDeque::new(), VecDeque::new(), VecDeque::new());
     for (kind, keys) in [
         (Kind::Map, &job.plan.vector),
         (Kind::Elevation, &job.plan.dem),
     ] {
         for key in keys {
             s.total.fetch_add(1, Ordering::Relaxed);
-            let known_empty = kind == Kind::Map && empty.contains(&(key.z, key.x, key.y));
-            if known_empty || places.has(kind, key, &area_builds) {
-                s.done.fetch_add(1, Ordering::Relaxed);
+            if places.has(kind, key, &area_builds) {
+                had.push_back((kind, key.clone()));
             } else if places.in_cache(kind, key, &cache_builds).is_some() {
                 copies.push_back((kind, key.clone()));
             } else {
@@ -502,11 +499,13 @@ fn run(job: &Job, servers: &Servers, mut meta: Meta, s: &Shared) -> (State, Stri
             }
         }
     }
-    // What the cache has first: it needs no network.
-    copies.extend(queue);
-    let queue = Mutex::new(copies);
+    // What the area and the cache have first: it needs no network.
+    had.extend(copies);
+    had.extend(queue);
+    let queue = Mutex::new(had);
     let ctx = Worker {
         places: &places,
+        area_builds: &area_builds,
         cache_builds: &cache_builds,
         template: template.as_deref(),
         build: build.as_deref(),
@@ -534,7 +533,6 @@ fn run(job: &Job, servers: &Servers, mut meta: Meta, s: &Shared) -> (State, Stri
     let total = s.total.load(Ordering::Relaxed);
     meta.updated = now();
     meta.complete = done == total;
-    meta.empty = s.empty.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let saved = write_meta(&job.area, &meta);
     if meta.complete
         && job.refresh
@@ -593,6 +591,7 @@ fn save_maritime(job: &Job, download: fn() -> Result<Vec<u8>, String>) {
 
 struct Worker<'a> {
     places: &'a Places,
+    area_builds: &'a [PathBuf],
     cache_builds: &'a [PathBuf],
     template: Option<&'a str>,
     build: Option<&'a str>,
@@ -619,6 +618,7 @@ impl Worker<'_> {
         let limit = self.s.limit.load(Ordering::Relaxed);
         let at = q.iter().position(|(kind, key)| {
             !limit
+                || self.places.found(*kind, key, self.area_builds).is_some()
                 || self
                     .places
                     .in_cache(*kind, key, self.cache_builds)
@@ -639,7 +639,10 @@ impl Worker<'_> {
                     self.s.failed.fetch_add(1, Ordering::Relaxed);
                     log::warn!("area: {key}: {e}");
                     if self.s.failed_in_a_row.fetch_add(1, Ordering::Relaxed) + 1 >= GIVE_UP {
-                        self.stop(State::Failed, format!("no network: {e}"));
+                        self.stop(
+                            State::Failed,
+                            format!("{GIVE_UP} tiles failed in a row: {e}"),
+                        );
                     }
                 }
             }
@@ -656,16 +659,25 @@ impl Worker<'_> {
         }
     }
 
-    /// Copy or fetch one tile; `false` when it was put back, over the limit.
+    /// Keep, copy or fetch one tile; `false` when it was put back, over
+    /// the limit. A tile the area or the cache has but can't be used is
+    /// fetched again.
     fn one(&self, kind: Kind, key: &TileKey) -> Result<bool, String> {
-        if let Some(from) = self.places.in_cache(kind, key, self.cache_builds) {
+        if let Some(have) = self.places.found(kind, key, self.area_builds)
+            && fs::read(&have).is_ok_and(|b| usable(kind, &b))
+        {
+            return Ok(true);
+        }
+        if let Some(from) = self.places.in_cache(kind, key, self.cache_builds)
+            && let Ok(bytes) = fs::read(&from)
+            && usable(kind, &bytes)
+        {
             let build = from
                 .parent()
                 .and_then(Path::parent)
                 .and_then(Path::file_name)
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let bytes = fs::read(&from).map_err(|e| e.to_string())?;
             self.write(&self.target(kind, key, &build), &bytes)?;
             self.s.copied.fetch_add(1, Ordering::Relaxed);
             return Ok(true);
@@ -695,14 +707,13 @@ impl Worker<'_> {
         if total + IN_FLIGHT >= MAX_BYTES {
             self.s.limit.store(true, Ordering::Relaxed);
         }
-        if kind == Kind::Map && bytes.is_empty() {
-            self.s
-                .empty
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push((key.z, key.x, key.y));
-            return Ok(true);
+        if !usable(kind, &bytes) {
+            return Err(format!(
+                "an unusable tile from the server ({} bytes)",
+                bytes.len()
+            ));
         }
+        // An empty file: the source has no tile here.
         self.write(
             &self.target(kind, key, self.build.unwrap_or_default()),
             &bytes,
@@ -751,6 +762,7 @@ impl Worker<'_> {
     fn fetch_dem(&self, key: &TileKey) -> Result<Vec<u8>, String> {
         retry(|| match self.dem.get_bytes(&(self.dem_url)(key)) {
             Ok(bytes) => Ok(Some(bytes)),
+            Err(HttpError::Http(404)) => Ok(Some(Vec::new())),
             Err(e) => Err(e.to_string()),
         })
     }
@@ -763,6 +775,17 @@ impl Worker<'_> {
             msg
         })
     }
+}
+
+/// What the engine can read: a tile it decodes, or an empty one.
+fn usable(kind: Kind, bytes: &[u8]) -> bool {
+    bytes.is_empty()
+        || match kind {
+            Kind::Map => {
+                std::panic::catch_unwind(|| decode::try_decode(bytes).is_some()).unwrap_or(false)
+            }
+            Kind::Elevation => decode_dem(bytes).is_ok(),
+        }
 }
 
 fn retry(mut once: impl FnMut() -> Result<Option<Vec<u8>>, String>) -> Result<Vec<u8>, String> {
@@ -803,6 +826,7 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::time::{Instant, SystemTime};
@@ -822,6 +846,34 @@ mod tests {
         most_in_flight: AtomicUsize,
         paths: Mutex<Vec<String>>,
         agents: Mutex<HashSet<String>>,
+        /// Paths answered 404, and paths answered with bytes no tile is.
+        missing: Mutex<HashSet<String>>,
+        broken: Mutex<HashSet<String>>,
+    }
+
+    /// The tiles asked for so far; a retry asks for the same one again.
+    fn tiles_asked(s: &Served) -> usize {
+        s.paths.lock().unwrap().iter().collect::<HashSet<_>>().len()
+    }
+
+    /// A map tile of about `size` bytes: one layer, padded with a field
+    /// decoders skip.
+    fn map_tile(size: usize) -> Vec<u8> {
+        let mut tile = vec![0x1a, 5, 0x0a, 1, b'x', 0x78, 2, 0x9a, 0x06];
+        let pad = size.saturating_sub(12);
+        let mut n = pad;
+        while n >= 0x80 {
+            tile.push((n as u8 & 0x7f) | 0x80);
+            n >>= 7;
+        }
+        tile.push(n as u8);
+        tile.resize(tile.len() + pad, 0);
+        tile
+    }
+
+    fn elevation_tile() -> Vec<u8> {
+        use crate::map::terrain::dem::{TILE, tests::png};
+        png(TILE as u32, png::ColorType::Rgb, &[128, 0, 0])
     }
 
     fn serve(served: &Arc<Served>) -> String {
@@ -872,10 +924,21 @@ mod tests {
             }
             s.paths.lock().unwrap().push(path.clone());
             s.in_flight.fetch_sub(1, Ordering::SeqCst);
-            vec![b'x'; s.size.load(Ordering::Relaxed)]
+            if s.broken.lock().unwrap().contains(&path) {
+                b"no tile".to_vec()
+            } else if path.starts_with("/dem/") {
+                elevation_tile()
+            } else {
+                map_tile(s.size.load(Ordering::Relaxed))
+            }
+        };
+        let status = if s.missing.lock().unwrap().contains(&path) {
+            "404 Not Found"
+        } else {
+            "200 OK"
         };
         let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
         let _ = stream.write_all(head.as_bytes());
@@ -976,19 +1039,24 @@ mod tests {
         let served = Arc::new(Served::default());
         let url = serve(&served);
         served.size.store(1 << 20, Ordering::Relaxed);
-        let (area, plan) = (tmp("bytes"), tiles(60, 40));
+        let (area, plan) = (tmp("bytes"), tiles(100, 40));
         let mut downloads = 0;
-        let mut asked = 0;
+        let mut earlier = HashSet::new();
         loop {
+            let from = served.paths.lock().unwrap().len();
             let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
             downloads += 1;
-            let now = served.requests.load(Ordering::SeqCst);
+            let asked: HashSet<String> = served.paths.lock().unwrap()[from..]
+                .iter()
+                .cloned()
+                .collect();
+            assert!(asked.is_disjoint(&earlier), "a tile fetched twice");
+            earlier.extend(asked);
             assert!(
-                ((now - asked) as u64) << 20 <= MAX_BYTES,
+                p.fetched_bytes <= MAX_BYTES,
                 "{} MB in one download",
-                now - asked
+                p.fetched_bytes >> 20
             );
-            asked = now;
             match p.state {
                 State::PartDone => assert!(p.message.contains("tiles left"), "{p:?}"),
                 State::Done => break,
@@ -996,12 +1064,8 @@ mod tests {
             }
         }
         assert_eq!(downloads, 3);
-        assert_eq!(
-            served.requests.load(Ordering::SeqCst),
-            100,
-            "a tile fetched twice"
-        );
-        assert_eq!(files(&area), 100);
+        assert_eq!(tiles_asked(&served), 140);
+        assert_eq!(files(&area), 140);
         assert!(served.most_in_flight.load(Ordering::SeqCst) <= WORKERS);
         let agents = served.agents.lock().unwrap();
         assert!(
@@ -1019,10 +1083,10 @@ mod tests {
         let (area, plan) = (tmp("tiles"), tiles(3_100, 0));
         let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::PartDone);
-        assert_eq!(served.requests.load(Ordering::SeqCst), MAX_TILES);
+        assert_eq!(tiles_asked(&served), MAX_TILES);
         let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Done);
-        assert_eq!(served.requests.load(Ordering::SeqCst), 3_100);
+        assert_eq!(tiles_asked(&served), 3_100);
     }
 
     #[test]
@@ -1044,7 +1108,7 @@ mod tests {
         served.delay_ms.store(0, Ordering::Relaxed);
         let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Done);
-        assert_eq!(served.requests.load(Ordering::SeqCst), 80);
+        assert_eq!(tiles_asked(&served), 80);
     }
 
     #[test]
@@ -1056,7 +1120,11 @@ mod tests {
         // What a ttymap killed halfway leaves: ten tiles and its lock,
         // with no process named in it.
         for key in &plan.vector[..10] {
-            write(&tile_path(&area.join("openfreemap/b1"), key), b"x").unwrap();
+            write(
+                &tile_path(&area.join("openfreemap/b1"), key),
+                &map_tile(100),
+            )
+            .unwrap();
         }
         fs::write(area.join(LOCK), "").unwrap();
         let err = start_with(job(&area, &plan, false), servers(&url)).err();
@@ -1070,7 +1138,7 @@ mod tests {
             .unwrap();
         let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Done);
-        assert_eq!(served.requests.load(Ordering::SeqCst), 20);
+        assert_eq!(tiles_asked(&served), 20);
     }
 
     #[test]
@@ -1097,15 +1165,114 @@ mod tests {
         served.down.store(true, Ordering::Relaxed);
         let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Failed);
-        assert!(
-            p.message.contains("can't be reached") || p.message.contains("no network"),
-            "{p:?}"
-        );
+        assert!(p.message.contains("can't be reached"), "{p:?}");
         assert!(!area.join(LOCK).exists());
+        // Elevation needs no TileJSON: it fails tile by tile, said once.
+        let p = finish(
+            &start_with(
+                job(&tmp("offline-dem"), &tiles(0, 20), false),
+                servers(&url),
+            )
+            .unwrap(),
+        );
+        assert_eq!(p.state, State::Failed);
+        assert!(p.message.starts_with("8 tiles failed in a row: "), "{p:?}");
+        assert_eq!(p.message.matches("network").count(), 1, "{p:?}");
         served.down.store(false, Ordering::Relaxed);
         let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Done, "{p:?}");
         assert_eq!(files(&area), 60);
+    }
+
+    #[test]
+    fn what_the_source_lacks_is_saved_empty_and_reading_changes_nothing() {
+        use crate::map::area::Areas;
+        use crate::map::terrain::source::DemFetcher;
+        use crate::map::tile::disk::read_newest;
+        use crate::map::tile::fetch::TileFetcher;
+
+        let served = Arc::new(Served::default());
+        let url = serve(&served);
+        served.size.store(100, Ordering::Relaxed);
+        let root = tmp("answers");
+        let area = root.join("a");
+        let plan = tiles(4, 2);
+        let (empty, broken, spoilt) = (&plan.vector[1], &plan.vector[2], &plan.vector[3]);
+        let (elevation, no_elevation) = (&plan.dem[0], &plan.dem[1]);
+        let path = |k: &TileKey| format!("/b1/{}/{}/{}", k.z, k.x, k.y);
+        served.missing.lock().unwrap().extend([
+            path(empty),
+            format!(
+                "/dem/{}/{}/{}.png",
+                no_elevation.z, no_elevation.x, no_elevation.y
+            ),
+        ]);
+        served.broken.lock().unwrap().insert(path(broken));
+
+        let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+        assert_eq!((p.done, p.failed), (5, 1), "{p:?}");
+        assert!(!read_meta(&area).unwrap().complete);
+        let build = area.join("openfreemap/b1");
+        let dem_dir = area.join(DEM_DIR);
+        let len = |p: PathBuf| fs::metadata(p).map(|m| m.len()).ok();
+        assert_eq!(len(tile_path(&build, empty)), Some(0));
+        assert_eq!(len(tile_path(&dem_dir, no_elevation)), Some(0));
+        assert_eq!(
+            len(tile_path(&build, broken)),
+            None,
+            "an unusable tile is not kept"
+        );
+
+        fn walk(dir: &Path, out: &mut Vec<(PathBuf, u64, SystemTime)>) {
+            for e in fs::read_dir(dir).unwrap().flatten() {
+                let m = e.metadata().unwrap();
+                if m.is_dir() {
+                    walk(&e.path(), out);
+                } else {
+                    out.push((e.path(), m.len(), m.modified().unwrap()));
+                }
+            }
+            out.sort();
+        }
+        let old = SystemTime::now() - Duration::from_secs(7200);
+        let mut before = Vec::new();
+        walk(&area, &mut before);
+        for (p, ..) in &before {
+            fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        before.clear();
+        walk(&area, &mut before);
+        let dirs = [build.clone()];
+        for key in &plan.vector {
+            let tile = read_newest(&dirs, key);
+            assert_eq!(tile.is_some(), key != broken, "{key}");
+        }
+        let dem = DemFetcher::reading(Areas::open(root.clone()));
+        assert!(matches!(dem.fetch(elevation), Ok(Some(_))));
+        assert!(matches!(dem.fetch(no_elevation), Ok(None)));
+        let mut after = Vec::new();
+        walk(&area, &mut after);
+        assert_eq!(after, before, "reading changed the area");
+
+        // An update fetches what failed and replaces a file gone bad.
+        served.broken.lock().unwrap().clear();
+        fs::write(tile_path(&build, spoilt), b"no tile").unwrap();
+        let from = served.paths.lock().unwrap().len();
+        let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+        assert_eq!(p.state, State::Done);
+        assert!(read_meta(&area).unwrap().complete);
+        let asked: HashSet<String> = served.paths.lock().unwrap()[from..]
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(asked, HashSet::from([path(broken), path(spoilt)]));
+        assert!(read_newest(&dirs, broken).is_some() && read_newest(&dirs, spoilt).is_some());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -1140,7 +1307,7 @@ mod tests {
             "deleted while filled"
         );
         assert_eq!(finish(&d).state, State::Done);
-        assert_eq!(served.requests.load(Ordering::SeqCst), 40);
+        assert_eq!(tiles_asked(&served), 40);
     }
 
     #[test]
