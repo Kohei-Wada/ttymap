@@ -908,6 +908,7 @@ mod tests {
     use crate::map::tile::disk::Builds;
     use crate::map::tile::fetch::queue::PriorityFn;
     use crate::map::tile::fetch::{TileFetchLane, TilePriority};
+    use crate::map::tile::store::Weighed;
     use crate::theme::ThemeId;
 
     /// Drawn whole, the inset too: on a loaded machine a hurried pass runs out of time.
@@ -932,7 +933,7 @@ mod tests {
     /// A lane that delivers each tile it is asked for a moment later:
     /// the fixture for its key, an empty tile for the rest.
     struct SlowLane {
-        tx: std::sync::Mutex<mpsc::Sender<(TileKey, decode::DecodedTile)>>,
+        tx: std::sync::Mutex<mpsc::Sender<(TileKey, Weighed)>>,
         busy: Arc<std::sync::atomic::AtomicUsize>,
         fixture: (TileKey, Arc<Vec<u8>>),
     }
@@ -945,7 +946,7 @@ mod tests {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(20));
                 let bytes: &[u8] = if key == fixture.0 { &fixture.1 } else { &[] };
-                let _ = tx.send((key, decode::decode(bytes)));
+                let _ = tx.send((key, decode::decode(bytes).into()));
                 busy.fetch_sub(1, Ordering::SeqCst);
             });
         }
@@ -1018,7 +1019,8 @@ mod tests {
             alt: None,
             ..View3d::default()
         }));
-        tx.send((key.clone(), decode::decode(&bytes))).unwrap();
+        tx.send((key.clone(), decode::decode(&bytes).into()))
+            .unwrap();
         pipeline.poll_tiles();
 
         pipeline.render(&tilted, &Default::default(), 0.0);
@@ -1074,7 +1076,8 @@ mod tests {
         );
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
-        tx.send((parent.clone(), decode::decode(bytes))).unwrap();
+        tx.send((parent.clone(), decode::decode(bytes).into()))
+            .unwrap();
         pipeline.poll_tiles();
         pipeline.render(&shinjuku(None), &Default::default(), 0.0);
         assert!(
@@ -1107,7 +1110,7 @@ mod tests {
         pipeline.render(&shinjuku(None), &Default::default(), 0.0);
         assert!(pipeline.talls.contains(&key), "kept through the new build");
 
-        tx.send((key.clone(), decode::decode(&[]))).unwrap();
+        tx.send((key.clone(), decode::decode(&[]).into())).unwrap();
         pipeline.poll_tiles();
         pipeline.render(&shinjuku(None), &Default::default(), 0.0);
         assert!(
@@ -1127,7 +1130,8 @@ mod tests {
         let talls: Arc<[f32]> = bare::tallest(pipeline.tile_cache.peek_tile(&key).unwrap()).into();
         pipeline.talls.put(key.clone(), talls.clone());
 
-        tx.send((key.clone(), decode::decode(bytes))).unwrap();
+        tx.send((key.clone(), decode::decode(bytes).into()))
+            .unwrap();
         pipeline.poll_tiles();
         pipeline.render(&shinjuku(None), &Default::default(), 0.0);
         assert!(Arc::ptr_eq(&talls, pipeline.talls.peek(&key).unwrap()));
@@ -1142,7 +1146,7 @@ mod tests {
         bytes: &[u8],
     ) -> (
         MapStore,
-        mpsc::Sender<(TileKey, DecodedTile)>,
+        mpsc::Sender<(TileKey, Weighed)>,
         std::path::PathBuf,
     ) {
         let nanos = std::time::SystemTime::now()
@@ -1197,7 +1201,8 @@ mod tests {
         draw(&mut pipeline);
         assert!(Arc::ptr_eq(&places, pipeline.places.peek(&key).unwrap()));
 
-        tx.send((key.clone(), decode::decode(&bytes))).unwrap();
+        tx.send((key.clone(), decode::decode(&bytes).into()))
+            .unwrap();
         assert!(pipeline.poll_tiles());
         draw(&mut pipeline);
         for (k, part) in &parts {
@@ -1228,7 +1233,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let mut fresh = whole(cache, styler.clone(), 200, 120);
-        tx.send((key.clone(), DecodedTile::empty())).unwrap();
+        tx.send((key.clone(), DecodedTile::empty().into())).unwrap();
         fresh.poll_tiles();
         let want = fresh
             .render(&tilted, &Default::default(), 0.0)
@@ -1244,7 +1249,7 @@ mod tests {
             .expect("frame")
             .to_ansi();
         assert!(old != want, "the older build's tile is drawn");
-        tx.send((key.clone(), DecodedTile::empty())).unwrap();
+        tx.send((key.clone(), DecodedTile::empty().into())).unwrap();
         assert!(replaced.poll_tiles(), "its new copy asks for a redraw");
         let now = replaced
             .render(&tilted, &Default::default(), 0.0)
@@ -1257,7 +1262,7 @@ mod tests {
     /// Hands out an empty copy of every tile asked for, at once, and
     /// pings the render loop as the fetch lane does.
     struct Delivering {
-        tx: std::sync::Mutex<mpsc::Sender<(TileKey, DecodedTile)>>,
+        tx: std::sync::Mutex<mpsc::Sender<(TileKey, Weighed)>>,
         wake: crossbeam_channel::Sender<()>,
     }
     impl Delivering {
@@ -1266,7 +1271,7 @@ mod tests {
                 .tx
                 .lock()
                 .unwrap()
-                .send((key.clone(), DecodedTile::empty()));
+                .send((key.clone(), DecodedTile::empty().into()));
             let _ = self.wake.try_send(());
         }
     }
@@ -1408,7 +1413,8 @@ mod tests {
             assert!(pipeline.gaps().terrain.is_empty());
             assert_eq!(frame.missing, pipeline.gaps().count());
 
-            tx.send((key.clone(), decode::decode(&bytes))).unwrap();
+            tx.send((key.clone(), decode::decode(&bytes).into()))
+                .unwrap();
             pipeline.poll_tiles();
             let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             assert!(!pipeline.gaps().tiles.contains(&key), "{:?}", vp.view3d);
@@ -1444,7 +1450,7 @@ mod tests {
             let wanted = pipeline.gaps().tiles.clone();
             assert!(wanted.iter().all(|k| k.z == 14), "{wanted:?}");
 
-            tx.send((TileKey::new(13, 7274, 3225), decode::decode(&bytes)))
+            tx.send((TileKey::new(13, 7274, 3225), decode::decode(&bytes).into()))
                 .unwrap();
             pipeline.poll_tiles();
             let stood = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
@@ -1457,7 +1463,7 @@ mod tests {
             assert!(!pipeline.stand_ins.is_empty());
 
             for k in &wanted {
-                tx.send((k.clone(), decode::decode(&[]))).unwrap();
+                tx.send((k.clone(), decode::decode(&[]).into())).unwrap();
             }
             pipeline.poll_tiles();
             let came = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
@@ -1472,7 +1478,7 @@ mod tests {
     fn shinjuku_on_disk(
         name: &str,
         lane: Box<dyn TileFetchLane>,
-        rx: mpsc::Receiver<(TileKey, decode::DecodedTile)>,
+        rx: mpsc::Receiver<(TileKey, Weighed)>,
     ) -> (RenderPipeline, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("ttymap-{name}-{}", std::process::id()));
         crate::map::tile::disk::write_disk(
@@ -1550,7 +1556,7 @@ mod tests {
             ..View3d::default()
         }));
         pipeline.render(&vp, &Default::default(), 0.0);
-        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes).into()))
             .unwrap();
         pipeline.poll_tiles();
         // The Tokyo Metropolitan Government Building's north tower, a
@@ -1627,7 +1633,8 @@ mod tests {
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = whole(cache, styler, 200, 120);
             pipeline.render(&vp, &Default::default(), 0.0);
-            tx.send((key.clone(), decode::decode(&bytes))).unwrap();
+            tx.send((key.clone(), decode::decode(&bytes).into()))
+                .unwrap();
             pipeline.poll_tiles();
             let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
 
@@ -1676,7 +1683,7 @@ mod tests {
         let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
-        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes).into()))
             .unwrap();
         pipeline.poll_tiles();
         let vp = shinjuku(None);
@@ -1728,7 +1735,7 @@ mod tests {
         let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
-        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes).into()))
             .unwrap();
         pipeline.poll_tiles();
         let tilted = shinjuku(Some(View3d {
@@ -1797,7 +1804,7 @@ mod tests {
         let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
-        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes).into()))
             .unwrap();
         pipeline.poll_tiles();
         let tilted = shinjuku(Some(View3d {
@@ -1860,7 +1867,7 @@ mod tests {
         let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
-        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes).into()))
             .unwrap();
         pipeline.poll_tiles();
         let at = |pipeline: &mut RenderPipeline, heading: f64| {
@@ -1913,7 +1920,7 @@ mod tests {
         let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
-        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+        tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes).into()))
             .unwrap();
         pipeline.poll_tiles();
         let flat = pipeline
@@ -1937,7 +1944,7 @@ mod tests {
             ..View3d::default()
         }));
         pipeline.render(&tilted, &Default::default(), 0.0);
-        tx.send((TileKey::new(12, 3637, 1612), decode::decode(&bytes)))
+        tx.send((TileKey::new(12, 3637, 1612), decode::decode(&bytes).into()))
             .unwrap();
         pipeline.poll_tiles();
         pipeline.render(&tilted, &Default::default(), 0.0);
@@ -1960,7 +1967,7 @@ mod tests {
             let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut p = whole(cache, styler, w, h);
-            tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
+            tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes).into()))
                 .unwrap();
             p.poll_tiles();
             p
@@ -2112,14 +2119,14 @@ mod tests {
     fn a_waiting_draw_does_not_wait_for_a_refresh() {
         /// Delivers what a frame waits for at once, empty; never what
         /// nobody waits for.
-        struct NoRefresh(std::sync::Mutex<mpsc::Sender<(TileKey, decode::DecodedTile)>>);
+        struct NoRefresh(std::sync::Mutex<mpsc::Sender<(TileKey, Weighed)>>);
         impl TileFetchLane for NoRefresh {
             fn enqueue(&self, key: &TileKey, _: TilePriority) {
                 let _ = self
                     .0
                     .lock()
                     .unwrap()
-                    .send((key.clone(), decode::decode(&[])));
+                    .send((key.clone(), decode::decode(&[]).into()));
             }
             fn enqueue_background(&self, _: &TileKey, _: TilePriority) {}
             fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
