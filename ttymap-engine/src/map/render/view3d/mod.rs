@@ -79,6 +79,7 @@ const MIN_SEAM: f32 = 1.5;
 /// beyond it.
 pub(super) const HORIZON_M: f32 = 150_000.0;
 /// A near tile's ground on terrain: its grid and land cover, once in.
+#[derive(Clone)]
 struct NearGround {
     place: Placement,
     grid: Option<Arc<Grid>>,
@@ -88,6 +89,7 @@ struct NearGround {
 /// A far terrain tile in one frame, with the water and roads of the
 /// low-zoom tile that covers it: that tile's cover, the far tile's key
 /// and the low-zoom tile's.
+#[derive(Clone)]
 struct FarTile {
     place: Placement,
     grid: Arc<Grid>,
@@ -97,6 +99,7 @@ struct FarTile {
 }
 
 /// A mid tile in one frame, with its terrain and its scene.
+#[derive(Clone)]
 struct MidTile {
     place: Placement,
     grid: Arc<Grid>,
@@ -106,6 +109,7 @@ struct MidTile {
 }
 
 /// The tiles a frame draws, band by band, with what each carries.
+#[derive(Clone)]
 struct Bands {
     /// The near tiles with a scene, and the grid under each on terrain.
     scenes: Vec<(Arc<Scene>, Placement)>,
@@ -181,6 +185,74 @@ impl Bands {
     }
 }
 
+/// Whether `a` and `b` hold the same tile data, never changed in place.
+fn same<T: ?Sized>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+/// Whether `a` and `b` are alike item by item by `eq`.
+fn alike<T>(a: &[T], b: &[T], eq: impl Fn(&T, &T) -> bool) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| eq(x, y))
+}
+
+/// Equal when the same tiles are placed alike.
+impl PartialEq for Bands {
+    fn eq(&self, o: &Self) -> bool {
+        let Bands {
+            scenes,
+            grids,
+            footings,
+            ground,
+            far,
+            mid,
+            terrain,
+            pivot,
+            globe,
+        } = self;
+        let near = |a: &NearGround, b: &NearGround| {
+            let NearGround { place, grid, cover } = a;
+            *place == b.place && same(grid, &b.grid) && same(cover, &b.cover)
+        };
+        let far_tile = |a: &FarTile, b: &FarTile| {
+            let FarTile {
+                place,
+                grid,
+                cells,
+                cover,
+            } = a;
+            let cover = match (cover, &b.cover) {
+                (Some((c, k, on)), Some((d, l, un))) => Arc::ptr_eq(c, d) && k == l && on == un,
+                (c, d) => c.is_none() && d.is_none(),
+            };
+            *place == b.place && Arc::ptr_eq(grid, &b.grid) && *cells == b.cells && cover
+        };
+        let mid_tile = |a: &MidTile, b: &MidTile| {
+            let MidTile {
+                place,
+                grid,
+                cells,
+                scene,
+            } = a;
+            *place == b.place
+                && Arc::ptr_eq(grid, &b.grid)
+                && *cells == b.cells
+                && Arc::ptr_eq(scene, &b.scene)
+        };
+        alike(scenes, &o.scenes, |(a, p), (b, q)| {
+            Arc::ptr_eq(a, b) && p == q
+        }) && alike(grids, &o.grids, same)
+            && alike(footings, &o.footings, same)
+            && alike(ground, &o.ground, near)
+            && alike(far, &o.far, far_tile)
+            && alike(mid, &o.mid, mid_tile)
+            && (*terrain, *pivot) == (o.terrain, o.pivot)
+            && *globe == o.globe
+    }
+}
+
 /// Hands out the terrain grid of a tile, or `None` while it is on its way.
 pub(crate) type GridSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Grid>;
 
@@ -192,6 +264,8 @@ pub(crate) type StandInSource<'a> = &'a mut dyn FnMut(&TileKey) -> Option<Arc<De
 /// Rows of cells in a strip of the canvas: the threads take the strips
 /// one by one, so those with more to draw are shared out.
 const STRIP_ROWS: usize = 4;
+/// A debug build draws afresh one in this many maps drawn from a kept one.
+const CHECK_EVERY: u32 = 16;
 /// Steps a cell darkens toward night in, so that 256 colors are looked
 /// up once each.
 const NIGHT_STEPS: f32 = 32.0;
@@ -217,6 +291,7 @@ fn threads() -> usize {
 }
 
 /// How the terrain is shaded in a frame, worked out once for every band.
+#[derive(Clone, PartialEq)]
 struct Shading {
     colors: terrain::Colors,
     quiet: f32,
@@ -258,6 +333,55 @@ struct Frame<'a> {
     rim: Vec<f32>,
     /// The earth's disk in each column of dots, seen from far out.
     disk: Vec<(f32, f32)>,
+}
+
+/// Everything a frame's map is drawn from, before what moves over it:
+/// frames with equal ones draw the same map. Holding the frame's tiles,
+/// it keeps another from being built where one of them was freed.
+#[derive(PartialEq)]
+struct Still {
+    cam: Camera,
+    bands: Bands,
+    zoom: f64,
+    colors: Colors,
+    palette: ColorPalette,
+    shading: Option<Shading>,
+    horizon: f32,
+    rim: Vec<f32>,
+    disk: Vec<(f32, f32)>,
+    heights: bool,
+}
+
+impl Still {
+    /// What the map of `f` is drawn from; with `heights`, the tiles carry
+    /// building heights.
+    fn new(f: &Frame<'_>, heights: bool) -> Self {
+        // The sky only `pack` lays in, on every frame.
+        let Frame {
+            cam,
+            bands,
+            zoom,
+            colors,
+            palette,
+            shading,
+            sky: _,
+            horizon,
+            rim,
+            disk,
+        } = f;
+        Still {
+            cam: (*cam).clone(),
+            bands: (*bands).clone(),
+            zoom: *zoom,
+            colors: (*colors).clone(),
+            palette: **palette,
+            shading: shading.cloned(),
+            horizon: *horizon,
+            rim: rim.clone(),
+            disk: disk.clone(),
+            heights,
+        }
+    }
 }
 
 impl Frame<'_> {
@@ -428,6 +552,8 @@ struct Strip {
     rows: std::ops::Range<usize>,
     layers: Layers,
     cells: Vec<MapCell>,
+    /// Its map before what moves over it, kept while the camera stands still.
+    kept: Layers,
 }
 
 /// Run `f` on each item on the `pool`'s threads and this one, each
@@ -461,6 +587,12 @@ pub struct View3dRenderer {
     /// Colors in 256 colors darkened toward night, by the night's color
     /// and the step, kept across frames.
     nights: HashMap<(Color, Color, u8), Color>,
+    /// What the last frame's map was drawn from, and whether the strips
+    /// keep that map.
+    still: Option<Still>,
+    kept: bool,
+    /// Maps drawn from what was kept since it was kept.
+    repaints: u32,
     #[cfg(test)]
     drawn: Option<(Camera, Anchor)>,
     /// The cells the last frame laid a star in, shown or hidden.
@@ -525,6 +657,9 @@ impl View3dRenderer {
             held: HashMap::new(),
             shades: HashMap::new(),
             nights: HashMap::new(),
+            still: None,
+            kept: false,
+            repaints: 0,
             #[cfg(test)]
             drawn: None,
             #[cfg(test)]
@@ -537,6 +672,11 @@ impl View3dRenderer {
     /// hidden layers.
     pub fn forget(&mut self) {
         self.store.forget();
+        self.still = None;
+        self.kept = false;
+        for s in &mut self.strips {
+            s.kept = Layers::default();
+        }
     }
 
     /// Drop what was built from tile `key`, which has been replaced.
@@ -727,12 +867,25 @@ impl View3dRenderer {
                 ground.line(line, l);
             }
         };
-        let mut cells = if self.threads == 1 {
-            self.draw_alone(&frame, heights, over)
+        let still = Still::new(&frame, heights);
+        // Kept once two frames in a row draw the same map.
+        let again = self.still.as_ref() == Some(&still);
+        let mut cells = if again && self.kept {
+            self.repaints += 1;
+            // A debug build now and then draws the map afresh too.
+            if cfg!(debug_assertions) && self.repaints % CHECK_EVERY == 1 {
+                let fresh = self.draw_map(&frame, heights, &over, false);
+                let cells = self.repaint(&frame, over);
+                assert!(fresh == cells, "the kept map is stale");
+                cells
+            } else {
+                self.repaint(&frame, over)
+            }
         } else {
-            self.record(&frame, heights);
-            self.paint(&frame, over)
+            (self.kept, self.repaints) = (again, 0);
+            self.draw_map(&frame, heights, &over, again)
         };
+        self.still = Some(still);
         let (cols, rows) = (width / 2, height / 4);
         if let Some(day) = daylight {
             let night = sky::night(palette, truecolor);
@@ -829,21 +982,57 @@ impl View3dRenderer {
         }
     }
 
+    /// Draw the frame's map, with `over` drawing what comes in front last;
+    /// the cells of the whole canvas. With `heights`, the tiles carry
+    /// building heights; with `keep`, the strips keep the map.
+    fn draw_map(
+        &mut self,
+        f: &Frame<'_>,
+        heights: bool,
+        over: &(impl Fn(&mut Layers) + Sync),
+        keep: bool,
+    ) -> Vec<MapCell> {
+        if self.threads == 1 {
+            self.draw_alone(f, heights, over, keep)
+        } else {
+            self.record(f, heights);
+            self.paint(f, over, keep)
+        }
+    }
+
+    /// The map the strips keep with `over` drawing what moves over it;
+    /// the cells of the whole canvas.
+    fn repaint(&mut self, f: &Frame<'_>, over: impl Fn(&mut Layers)) -> Vec<MapCell> {
+        let mut cells = Vec::new();
+        // Too little to share out: waking the threads costs more.
+        for s in &mut self.strips {
+            s.layers.clone_from(&s.kept);
+            over(&mut s.layers);
+            s.cells = pack::cells(&s.layers.dots(), f.colors.bg, f.colors.face, f.sky);
+            cells.extend_from_slice(&s.cells);
+        }
+        cells
+    }
+
     /// Draw the frame on this thread alone, straight into one strip
     /// holding the whole canvas, with `over` drawing what comes in front
-    /// last; its cells. With `heights`, the tiles carry building heights.
+    /// last; its cells. With `heights`, the tiles carry building heights;
+    /// with `keep`, the strip keeps the map.
     fn draw_alone(
         &mut self,
         f: &Frame<'_>,
         heights: bool,
         over: impl Fn(&mut Layers),
+        keep: bool,
     ) -> Vec<MapCell> {
         let (w, h) = (f.cam.w as usize, f.cam.h as usize);
         let (cam, bands, colors, sky) = (f.cam, f.bands, f.colors, f.palette.sky);
         let mids = f.mids(heights);
         self.strips.resize_with(1, Strip::default);
         self.painters.resize_with(1, Painter::default);
-        let l = &mut self.strips[0].layers;
+        let Strip {
+            layers: l, kept, ..
+        } = &mut self.strips[0];
         f.reset(l, 0..h);
         let patches = bands.patches();
         let (p, mut later) = std::mem::take(&mut self.painters[0]).to(());
@@ -877,6 +1066,9 @@ impl View3dRenderer {
         p.draw_buildings(f, &mids);
         let d = &mut p.rec;
         record::play(&[&d.later], DECK_EDGES..SLOTS, 0, d.l, &patches, &mut tints);
+        if keep {
+            kept.clone_from(d.l);
+        }
         over(d.l);
         let cells = pack::cells(&d.l.dots(), colors.bg, colors.face, f.sky);
         let (p, d) = p.to(());
@@ -907,8 +1099,14 @@ impl View3dRenderer {
 
     /// Play what the painters recorded into the strips, on the threads,
     /// with the terrain's shading and outlines, and `over` drawing what
-    /// comes in front last; the cells of the whole canvas.
-    fn paint(&mut self, f: &Frame<'_>, over: impl Fn(&mut Layers) + Sync) -> Vec<MapCell> {
+    /// comes in front last; the cells of the whole canvas. With `keep`,
+    /// the strips keep the map.
+    fn paint(
+        &mut self,
+        f: &Frame<'_>,
+        over: impl Fn(&mut Layers) + Sync,
+        keep: bool,
+    ) -> Vec<MapCell> {
         let (w, h) = (f.cam.w as usize, f.cam.h as usize);
         let rows = STRIP_ROWS * 4;
         self.strips
@@ -949,6 +1147,9 @@ impl View3dRenderer {
             record::play(&recs, GROUND..WAYS, k, l, &patches, &mut tints);
             f.beyond(l, &tops);
             record::play(&recs, WAYS..SLOTS, k, l, &patches, &mut tints);
+            if keep {
+                s.kept.clone_from(l);
+            }
             over(l);
             s.cells = pack::cells(&s.layers.dots(), f.colors.bg, f.colors.face, f.sky);
         });

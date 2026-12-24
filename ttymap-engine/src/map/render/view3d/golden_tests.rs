@@ -3782,3 +3782,161 @@ fn a_road_under_a_deck_shows_from_low_down_and_is_hidden_from_above() {
     let under = seen(&low, 0.0, 96.0, 104.0);
     assert!(under.contains(&road) && !under.contains(&deck), "{under:?}");
 }
+
+/// What a frame is drawn from, changed one thing at a time below.
+#[derive(Clone)]
+struct Inputs<'a> {
+    tile: Arc<decode::DecodedTile>,
+    /// The hill's height on terrain, `None` without terrain.
+    hill: Option<f32>,
+    view: View3d,
+    zoom: f64,
+    center: LonLat,
+    size: (usize, usize),
+    theme: ThemeId,
+    overlays: &'a Overlays,
+    objects: &'a Objects,
+    time: f64,
+    sky: SkyLook,
+    clock: Option<f64>,
+}
+
+impl Inputs<'_> {
+    fn draw(&self, r: &mut View3dRenderer) -> String {
+        let (width, height) = (self.size.0 * 2, self.size.1 * 4);
+        let styler = Styler::new(self.theme, Schema::OpenMapTiles);
+        let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
+        let vp = Viewport {
+            aspect: 1.0,
+            center: self.center,
+            zoom: self.zoom,
+            width,
+            height,
+            heading: 0.0,
+            view3d: None,
+            hold: None,
+        };
+        (r.sky, r.clock) = (self.sky, self.clock);
+        let hills = self.hill.map(|top| cone(&SHINJUKU, top, 0.5, 0.6));
+        let mut grids = |key: &TileKey| {
+            let hills = hills.as_ref()?;
+            let s = (f64::from(SHINJUKU.key.z) - f64::from(key.z)).exp2();
+            let (x, y) = (f64::from(key.x) * s, f64::from(key.y) * s);
+            Some(Grid::from_fn(|[u, v]| {
+                hills(x + f64::from(u) * s, y + f64::from(v) * s)
+            }))
+        };
+        r.draw(
+            &FrameRequest {
+                vp: &vp,
+                view: self.view,
+                renderer: &renderer,
+                overlays: self.overlays,
+                objects: self.objects,
+                time: self.time,
+            },
+            |key, f| {
+                if *key == SHINJUKU.key {
+                    f(&self.tile);
+                }
+            },
+            None,
+            self.hill
+                .is_some()
+                .then_some(&mut grids as super::GridSource<'_>),
+        )
+        .to_ansi()
+    }
+}
+
+#[test]
+fn a_kept_map_draws_as_a_fresh_one_whatever_changes() {
+    let (marks, with) = (plugin_marks(), models());
+    let read = |f: &Fixture| Arc::new(decode::decode(&std::fs::read(f.path).expect("fixture")));
+    for threads in [1, 3] {
+        let mut inputs = Inputs {
+            tile: read(&SHINJUKU),
+            hill: Some(900.0),
+            view: look(120.0, 15.0),
+            zoom: 15.5,
+            center: SHINJUKU.center,
+            size: (COLS, ROWS),
+            theme: ThemeId::Dark,
+            overlays: &NO_OVERLAYS,
+            objects: &NO_OBJECTS,
+            time: (SUNSET - 5 * 3600) as f64,
+            sky: SkyLook {
+                when: Sky::Clock,
+                blocks: true,
+                truecolor: false,
+                stars: true,
+            },
+            clock: None,
+        };
+        // The first keeps its map; the second draws every frame anew.
+        let mut rs = (
+            View3dRenderer::with_threads(threads),
+            View3dRenderer::with_threads(threads),
+        );
+        let mut last = String::new();
+        // Three frames of `inputs`: the map is kept from the second on,
+        // or straight away if `same_map`.
+        let mut step = |name: &str,
+                        inputs: &Inputs<'_>,
+                        rs: &mut (View3dRenderer, View3dRenderer),
+                        same_map: bool| {
+            let (r, fresh) = rs;
+            for n in 0..3 {
+                let got = inputs.draw(r);
+                fresh.still = None;
+                let want = inputs.draw(fresh);
+                assert!(got == want, "{name}, frame {n}, {threads} threads");
+                let repainted = r.kept && r.repaints > 0;
+                assert_eq!(repainted, same_map || n == 2, "{name}, frame {n}");
+                if n == 0 && name != "first" {
+                    assert!(got != last, "{name} changes the frame");
+                }
+                last = got;
+            }
+        };
+        step("first", &inputs, &mut rs, false);
+        inputs.overlays = &marks;
+        step("plugin marks and lines", &inputs, &mut rs, true);
+        inputs.objects = &with;
+        step("models", &inputs, &mut rs, true);
+        inputs.time += 7.0 * 3600.0;
+        step("time", &inputs, &mut rs, true);
+        inputs.clock = Some(inputs.time + 30_000.0);
+        step("the world's clock", &inputs, &mut rs, true);
+        inputs.view.heading += 1.0;
+        step("heading", &inputs, &mut rs, false);
+        inputs.view.pitch += 1.0;
+        step("pitch", &inputs, &mut rs, false);
+        inputs.view.fov += 5.0;
+        step("field of view", &inputs, &mut rs, false);
+        inputs.zoom += 0.1;
+        step("zoom", &inputs, &mut rs, false);
+        inputs.center.lon += 0.0005;
+        step("center", &inputs, &mut rs, false);
+        inputs.size = (COLS - 10, ROWS + 2);
+        step("size", &inputs, &mut rs, false);
+        inputs.sky.truecolor = true;
+        step("24-bit colors", &inputs, &mut rs, false);
+        inputs.theme = ThemeId::Bright;
+        // As the pipeline does on a new style.
+        rs.0.forget();
+        rs.1.forget();
+        step("style", &inputs, &mut rs, false);
+        // A new copy of the tile, as on a new build of the tiles.
+        inputs.tile = read(&TOKYO);
+        rs.0.forget_tile(&SHINJUKU.key);
+        rs.1.forget_tile(&SHINJUKU.key);
+        step("a tile refreshed in place", &inputs, &mut rs, false);
+        inputs.hill = Some(1500.0);
+        rs.0.forget_grids_around(&SHINJUKU.key);
+        rs.1.forget_grids_around(&SHINJUKU.key);
+        step("a grid", &inputs, &mut rs, false);
+        inputs.hill = None;
+        step("no terrain", &inputs, &mut rs, false);
+    }
+}

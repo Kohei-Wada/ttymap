@@ -8,7 +8,7 @@ use crate::theme::Color;
 
 /// Which outlines the terrain gets: `near` those of near ground, `None`
 /// for none; `far` those past its seam.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::map::render::view3d) struct Outlines {
     pub(in crate::map::render::view3d) near: Option<Ridges>,
     pub(in crate::map::render::view3d) far: Option<(Far, Ridges)>,

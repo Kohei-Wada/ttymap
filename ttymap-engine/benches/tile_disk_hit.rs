@@ -104,7 +104,9 @@ fn bench_memory_hit(c: &mut Criterion) {
     let (seed_tx, seed_rx) = mpsc::channel();
     let mut store = MapStore::new(Box::new(NoopLane), seed_rx, 4096, usize::MAX, None);
     store.set_view(139.76, 35.68, 14);
-    seed_tx.send((key.clone(), decode::decode(SAMPLE))).unwrap();
+    seed_tx
+        .send((key.clone(), decode::decode(SAMPLE).into()))
+        .unwrap();
     store.poll_completed();
 
     c.bench_function("memory_hit", |b| {
