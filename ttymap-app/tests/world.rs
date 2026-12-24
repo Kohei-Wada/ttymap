@@ -80,6 +80,7 @@ fn the_world_answers_as_the_frame_does() {
     let mut engine = Engine::new(
         &config,
         Some(&common::cache(&home)),
+        None,
         width,
         height,
         ThemeId::Dark,

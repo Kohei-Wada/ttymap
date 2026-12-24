@@ -47,6 +47,7 @@ pub fn url(key: &TileKey) -> String {
 struct DemFetcher {
     http: HttpClient,
     dir: Option<PathBuf>,
+    areas: Option<crate::map::area::Areas>,
     budget: Option<Arc<DiskBudget>>,
     warned: AtomicBool,
 }
@@ -59,6 +60,10 @@ impl TileFetcher for DemFetcher {
             disk::read_checked(&disk::tile_path(dir, key), |b| dem::decode(b).ok())
         };
         if let Some(tile) = self.dir.as_deref().and_then(read) {
+            return Ok(Some(Arc::new(tile)));
+        }
+        let saved = self.areas.as_ref().map_or_else(Vec::new, |a| a.dem_dirs());
+        if let Some(tile) = saved.iter().find_map(|d| read(d)) {
             return Ok(Some(Arc::new(tile)));
         }
         let bytes = self.http.get_bytes(&url(key)).map_err(|e| match e {
@@ -109,8 +114,10 @@ pub struct DemCache {
 impl DemCache {
     /// `dir` is the DEM disk-cache directory (`None`: memory only);
     /// `wake` is pinged after each tile lands in the channel.
+    /// `areas` are read after `dir`, before fetching.
     pub fn new(
         dir: Option<PathBuf>,
+        areas: Option<crate::map::area::Areas>,
         budget: Option<Arc<DiskBudget>>,
         wake: cb::Sender<()>,
     ) -> Self {
@@ -120,6 +127,7 @@ impl DemCache {
             DemFetcher {
                 http,
                 dir,
+                areas,
                 budget,
                 warned,
             },
@@ -325,6 +333,7 @@ mod tests {
         let fetcher = DemFetcher {
             http: HttpClient::with_timeout("dem", Duration::from_millis(1)),
             dir: Some(dir.clone()),
+            areas: None,
             budget: None,
             warned: AtomicBool::new(false),
         };

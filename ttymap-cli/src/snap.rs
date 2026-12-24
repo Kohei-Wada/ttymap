@@ -146,10 +146,12 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
     // parallel — they run independently of us, so we can drive the
     // pipeline synchronously and just poll for completed tiles.
     let cache_dir = config.dirs.as_ref().map(|d| d.cache.clone());
+    let areas_dir = config.dirs.as_ref().map(|d| d.areas());
     let theme_id = ThemeId::from_name(&config.engine.render.style);
     let mut engine = Engine::new(
         &config.engine,
         cache_dir.as_deref(),
+        areas_dir.as_deref(),
         width,
         height,
         theme_id,

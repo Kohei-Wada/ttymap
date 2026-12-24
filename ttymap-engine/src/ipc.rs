@@ -34,7 +34,7 @@ use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -53,11 +53,13 @@ pub enum EngineCommand {
     /// (#362). `None` disables on-disk tile caching regardless of
     /// `config.cache.tiles`. The parent forwards
     /// `config.cache.tiles && AppDirs.cache` so the user-facing knob
-    /// still gates the directory's use.
+    /// still gates the directory's use. `areas_dir` holds the saved
+    /// areas (`~/.local/share/ttymap/areas/`), read only with a cache.
     Init {
         version: u32,
         config: Config,
         cache_dir: Option<PathBuf>,
+        areas_dir: Option<PathBuf>,
         width: usize,
         height: usize,
         theme: ThemeId,
@@ -312,15 +314,16 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
             return 1;
         }
     };
-    let (config, cache_dir, width, height, theme) = match cmd {
+    let (config, cache_dir, areas_dir, width, height, theme) = match cmd {
         EngineCommand::Init {
             version: _,
             config,
             cache_dir,
+            areas_dir,
             width,
             height,
             theme,
-        } => (config, cache_dir, width, height, theme),
+        } => (config, cache_dir, areas_dir, width, height, theme),
         EngineCommand::Shutdown => return 0,
         _ => {
             let _ = event_tx.send(Outbound::from(EngineEvent::Error(
@@ -360,7 +363,14 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
         let _ = panic_tx.send(Outbound::Exit(101));
     };
     log::info!("canvas size: {}x{}", width, height);
-    let engine = match Engine::new(&config, cache_dir.as_deref(), width, height, theme) {
+    let engine = match Engine::new(
+        &config,
+        cache_dir.as_deref(),
+        areas_dir.as_deref(),
+        width,
+        height,
+        theme,
+    ) {
         Ok(engine) => engine,
         Err(e) => {
             let _ = event_tx.send(Outbound::from(EngineEvent::Error(format!(
@@ -420,6 +430,7 @@ mod tests {
             version: PROTOCOL_VERSION,
             config: Config::default(),
             cache_dir: Some(PathBuf::from("/tmp/ttymap-test-cache")),
+            areas_dir: None,
             width: 480,
             height: 320,
             theme: ThemeId::Dark,
@@ -432,6 +443,7 @@ mod tests {
                 theme,
                 config,
                 cache_dir,
+                ..
             } => {
                 assert_eq!(version, PROTOCOL_VERSION);
                 assert_eq!(width, 480);
@@ -452,6 +464,7 @@ mod tests {
             version,
             config: Config::default(),
             cache_dir: None,
+            areas_dir: None,
             width: 2,
             height: 4,
             theme: ThemeId::Dark,

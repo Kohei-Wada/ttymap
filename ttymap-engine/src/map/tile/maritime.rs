@@ -59,14 +59,20 @@ struct Shared {
 pub struct Maritime {
     shared: Arc<Shared>,
     file: Option<PathBuf>,
+    areas: Option<crate::map::area::Areas>,
     wake: cb::Sender<()>,
 }
 
 impl Maritime {
     /// `dir` is the source's cache directory (`None`: memory only);
     /// `wake` is pinged when the tiles are ready.
-    pub fn new(dir: Option<PathBuf>, wake: cb::Sender<()>) -> Self {
+    pub fn new(
+        dir: Option<PathBuf>,
+        areas: Option<crate::map::area::Areas>,
+        wake: cb::Sender<()>,
+    ) -> Self {
         Self {
+            areas,
             shared: Arc::new(Shared {
                 state: Mutex::new(State::Idle),
                 logged: AtomicBool::new(false),
@@ -90,7 +96,12 @@ impl Maritime {
             State::Failed(at) if at.elapsed() >= RETRY => {}
             _ => return,
         }
-        if let Some(tiles) = self.file.as_deref().and_then(cached) {
+        let in_areas = || {
+            let areas = self.areas.as_ref()?;
+            let files = areas.source_files(super::TileSource::OpenFreeMap, FILE);
+            files.iter().find_map(|f| cached(f))
+        };
+        if let Some(tiles) = self.file.as_deref().and_then(cached).or_else(in_areas) {
             log::info!("maritime overlay: {} tiles", tiles.len());
             *state = State::Ready(tiles);
             return;

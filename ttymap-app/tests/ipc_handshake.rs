@@ -55,6 +55,7 @@ fn engine_worker_init_ready_shutdown_round_trip() {
             // `config.cache.tiles == false`, so a `None` cache_dir
             // is semantically correct — engine never touches disk.
             cache_dir: None,
+            areas_dir: None,
             width: 156,
             height: 84,
             theme: ThemeId::Dark,
@@ -167,6 +168,7 @@ fn engine_worker_draws_in_the_users_colors() {
         version: PROTOCOL_VERSION,
         config,
         cache_dir: None,
+        areas_dir: None,
         width: 156,
         height: 84,
         theme: ThemeId::Dark,
@@ -226,6 +228,7 @@ fn engine_worker_refuses_another_protocol_version() {
         version: PROTOCOL_VERSION + 1,
         config: workerless_config(),
         cache_dir: None,
+        areas_dir: None,
         width: 156,
         height: 84,
         theme: ThemeId::Dark,
@@ -282,6 +285,7 @@ fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
         version: PROTOCOL_VERSION,
         config: workerless_config(),
         cache_dir: None,
+        areas_dir: None,
         width,
         height,
         theme: ThemeId::Dark,
@@ -374,7 +378,7 @@ fn engine_worker_sends_a_3d_frames_relief() {
     };
 
     let mut engine =
-        Engine::new(&config, Some(&cache), width, height, ThemeId::Dark).expect("engine");
+        Engine::new(&config, Some(&cache), None, width, height, ThemeId::Dark).expect("engine");
     let (frame, _) =
         engine.render_waiting(&viewport, &Default::default(), 0.0, Duration::from_secs(30));
     let want = read(&frame.expect("the engine draws the view"));
@@ -393,6 +397,7 @@ fn engine_worker_sends_a_3d_frames_relief() {
         version: PROTOCOL_VERSION,
         config,
         cache_dir: Some(cache),
+        areas_dir: None,
         width,
         height,
         theme: ThemeId::Dark,

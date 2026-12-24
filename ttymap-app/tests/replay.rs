@@ -45,6 +45,7 @@ fn record_with(path: &Path, over: impl Fn(&Recorder, usize)) {
         version: PROTOCOL_VERSION,
         config: Default::default(),
         cache_dir: None,
+        areas_dir: None,
         width,
         height,
         theme: Default::default(),
