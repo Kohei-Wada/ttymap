@@ -74,17 +74,32 @@ impl Canvas {
         }
     }
 
-    /// Paint `picture` over a cleared buffer, in its order. Once `passed`
+    /// Paint `shapes` of `picture` over a cleared buffer, in order. Once `passed`
     /// says the frame is out of time, lines and fills left are skipped;
     /// text and plugin lines still go on, so every label the picture
     /// placed shows.
-    pub(super) fn paint(&mut self, picture: &Picture, mut passed: impl FnMut() -> bool) {
+    pub(super) fn paint(
+        &mut self,
+        picture: &Picture,
+        shapes: Range<usize>,
+        passed: impl FnMut() -> bool,
+    ) {
         self.buffer.clear();
         if let Some(bg) = picture.background {
             self.buffer.set_global_background(bg);
         }
+        self.paint_over(picture, shapes, passed);
+    }
+
+    /// `paint` over what the buffer holds.
+    pub(super) fn paint_over(
+        &mut self,
+        picture: &Picture,
+        shapes: Range<usize>,
+        mut passed: impl FnMut() -> bool,
+    ) {
         let mut late = false;
-        for (i, shape) in picture.shapes.iter().enumerate() {
+        for (i, shape) in picture.shapes[shapes].iter().enumerate() {
             if !late && i % DEADLINE_STRIDE == 0 && passed() {
                 log::debug!("paint: time budget exceeded");
                 late = true;
@@ -129,6 +144,19 @@ impl Canvas {
                 }
             }
         }
+    }
+
+    /// What the buffer holds, to paint over again with `restore`.
+    pub(super) fn keep(&self) -> BrailleBuffer {
+        self.buffer.clone()
+    }
+
+    pub(super) fn restore(&mut self, kept: &BrailleBuffer) {
+        self.buffer.clone_from(kept);
+    }
+
+    pub(super) fn shades_fills(&self) -> bool {
+        self.buffer.shades_fills()
     }
 
     pub fn to_map_frame(&self) -> MapFrame {
@@ -407,7 +435,7 @@ mod tests {
 
     fn painted(w: usize, h: usize, picture: &Picture) -> MapFrame {
         let mut canvas = Canvas::new(w, h);
-        canvas.paint(picture, || false);
+        canvas.paint(picture, 0..picture.shapes.len(), || false);
         canvas.to_map_frame()
     }
 
@@ -473,7 +501,7 @@ mod tests {
 
         let mut canvas = Canvas::new(80, 40);
         canvas.set_shade_fills(true);
-        canvas.paint(&picture, || false);
+        canvas.paint(&picture, 0..picture.shapes.len(), || false);
         let shaded = canvas.to_map_frame();
         assert!(
             shaded
@@ -507,7 +535,7 @@ mod tests {
         picture.overlay(start, Indexed(9), true);
 
         let mut canvas = Canvas::new(80, 40);
-        canvas.paint(&picture, || true);
+        canvas.paint(&picture, 0..picture.shapes.len(), || true);
         let frame = canvas.to_map_frame();
         let row = |r: usize| &frame.cells[r * 40..(r + 1) * 40];
         assert!(frame.cells.iter().any(|c| c.ch == 'H'));
