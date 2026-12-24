@@ -58,7 +58,7 @@ struct Summary {
 
 pub fn run(
     args: ReplayArgs,
-    cache_root: Option<PathBuf>,
+    dirs: Option<ttymap_config::AppDirs>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if args.fps == 0 {
         return Err("replay: --fps must be at least 1".into());
@@ -80,7 +80,7 @@ pub fn run(
             size: args.size,
             max_wait: Duration::from_millis(args.timeout_ms.into()),
         },
-        cache_root.as_deref(),
+        dirs.as_ref(),
         |n, screen| out.write(n, screen),
     )?;
     out.finish()?;
@@ -110,12 +110,12 @@ struct Options {
 
 /// Replay `recording`, handing each frame to `sink` with its number:
 /// the engine's map with the cells drawn over it at the same time laid
-/// over it. `cache_root` is the tile cache's directory, used when the
-/// recorded config keeps tiles on disk.
+/// over it. `dirs` gives the tile cache, used when the recorded config
+/// keeps tiles on disk, and the saved areas.
 fn replay(
     recording: &Recording,
     options: &Options,
-    cache_root: Option<&Path>,
+    dirs: Option<&ttymap_config::AppDirs>,
     mut sink: impl FnMut(usize, &Screen) -> Result<(), String>,
 ) -> Result<Summary, String> {
     let commands = &recording.commands;
@@ -148,7 +148,7 @@ fn replay(
         let mut changed = false;
         while let Some((_, command)) = next.next_if(|(t, _)| *t <= at) {
             changed = true;
-            apply(command.clone(), &mut engine, &mut draw, size, cache_root)?;
+            apply(command.clone(), &mut engine, &mut draw, size, dirs)?;
         }
         let mut over_changed = false;
         while let Some((_, change)) = next_over.next_if(|(t, _)| *t <= at) {
@@ -212,7 +212,7 @@ fn apply(
     engine: &mut Option<Engine>,
     draw: &mut Option<Draw>,
     size: Option<(usize, usize)>,
-    cache_root: Option<&Path>,
+    dirs: Option<&ttymap_config::AppDirs>,
 ) -> Result<(), String> {
     match command {
         EngineCommand::Init {
@@ -223,9 +223,19 @@ fn apply(
             ..
         } => {
             let (width, height) = size.unwrap_or((width, height));
-            let cache_dir = cache_root.filter(|_| config.cache.tiles);
-            let built = Engine::new(&config, cache_dir, width, height, theme)
-                .map_err(|e| format!("replay: cannot start the engine: {e}"))?;
+            let cache_dir = dirs
+                .map(|d| d.cache.as_path())
+                .filter(|_| config.cache.tiles);
+            let areas_dir = dirs.map(ttymap_config::AppDirs::areas);
+            let built = Engine::new(
+                &config,
+                cache_dir,
+                areas_dir.as_deref(),
+                width,
+                height,
+                theme,
+            )
+            .map_err(|e| format!("replay: cannot start the engine: {e}"))?;
             *engine = Some(built);
         }
         EngineCommand::Shutdown => *engine = None,

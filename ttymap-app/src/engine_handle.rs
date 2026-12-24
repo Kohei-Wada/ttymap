@@ -113,7 +113,7 @@ pub struct EngineHandle {
     // re-supplying what doesn't change across a restart. The view
     // (width / height / theme) *does* change, so `restart` takes those.
     config: EngineConfig,
-    cache_dir: Option<std::path::PathBuf>,
+    dirs: EngineDirs,
     event_tx: mpsc::Sender<AppEvent>,
     /// What `set_labels_visible` and `set_layer_visible` hid, sent
     /// again to a restarted engine.
@@ -123,13 +123,20 @@ pub struct EngineHandle {
     recorder: Option<Arc<Recorder>>,
 }
 
+/// Where the engine keeps tiles: the cache root and the saved areas.
+#[derive(Clone, Debug, Default)]
+pub struct EngineDirs {
+    pub cache: Option<std::path::PathBuf>,
+    pub areas: Option<std::path::PathBuf>,
+}
+
 impl EngineHandle {
     /// Spawn the engine-worker child, run the Init handshake, and
     /// return a handle wired to App's event channel. Blocks until
     /// the child emits Ready or exits with an error.
     pub fn spawn(
         config: &EngineConfig,
-        cache_dir: Option<std::path::PathBuf>,
+        dirs: EngineDirs,
         width: usize,
         height: usize,
         theme: ThemeId,
@@ -139,7 +146,7 @@ impl EngineHandle {
         let recorder = recorder.map(Arc::new);
         let conn = connect(
             config,
-            cache_dir.clone(),
+            dirs.clone(),
             width,
             height,
             theme,
@@ -154,7 +161,7 @@ impl EngineHandle {
             reader: Some(conn.reader),
             shutting_down: Some(conn.shutting_down),
             config: config.clone(),
-            cache_dir,
+            dirs,
             event_tx,
             labels_hidden: false,
             hidden_layers: BTreeSet::new(),
@@ -172,7 +179,7 @@ impl EngineHandle {
             reader: None,
             shutting_down: None,
             config: EngineConfig::default(),
-            cache_dir: None,
+            dirs: EngineDirs::default(),
             event_tx,
             labels_hidden: false,
             hidden_layers: BTreeSet::new(),
@@ -208,7 +215,7 @@ impl EngineHandle {
         self.teardown();
         let conn = connect(
             &self.config,
-            self.cache_dir.clone(),
+            self.dirs.clone(),
             width,
             height,
             theme,
@@ -359,7 +366,7 @@ impl Drop for EngineHandle {
 /// [`EngineHandle::spawn`] and [`EngineHandle::restart`].
 fn connect(
     config: &EngineConfig,
-    cache_dir: Option<std::path::PathBuf>,
+    dirs: EngineDirs,
     width: usize,
     height: usize,
     theme: ThemeId,
@@ -398,7 +405,8 @@ fn connect(
     let init = EngineCommand::Init {
         version: PROTOCOL_VERSION,
         config: config.clone(),
-        cache_dir,
+        cache_dir: dirs.cache,
+        areas_dir: dirs.areas,
         width,
         height,
         theme,
@@ -551,7 +559,7 @@ mod tests {
             })),
             shutting_down: Some(shutting_down),
             config: EngineConfig::default(),
-            cache_dir: None,
+            dirs: EngineDirs::default(),
             event_tx,
             labels_hidden: false,
             hidden_layers: BTreeSet::new(),

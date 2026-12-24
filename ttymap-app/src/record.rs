@@ -330,15 +330,17 @@ impl Recorder {
             EngineCommand::Init {
                 version,
                 config,
-                cache_dir: Some(_),
+                cache_dir,
+                areas_dir,
                 width,
                 height,
                 theme,
-            } => {
+            } if cache_dir.is_some() || areas_dir.is_some() => {
                 stripped = EngineCommand::Init {
                     version: *version,
                     config: config.clone(),
                     cache_dir: None,
+                    areas_dir: None,
                     width: *width,
                     height: *height,
                     theme: *theme,
@@ -468,6 +470,7 @@ mod tests {
             version: PROTOCOL_VERSION,
             config: Default::default(),
             cache_dir: Some("/home/someone/.cache/ttymap".into()),
+            areas_dir: Some("/home/someone/.local/share/ttymap/areas".into()),
             width: 4,
             height: 8,
             theme: Default::default(),

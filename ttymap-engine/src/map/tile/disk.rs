@@ -59,6 +59,7 @@ pub struct Builds(Arc<BuildsState>);
 
 struct BuildsState {
     http: HttpFetcher,
+    areas: Option<crate::map::area::Areas>,
     dirs: RwLock<Dirs>,
     generation: AtomicU64,
     wake: Mutex<Option<cb::Sender<()>>>,
@@ -92,6 +93,15 @@ impl Builds {
         Self::with_dirs(http, root, current)
     }
 
+    /// Read the saved areas' tiles too (see [`Self::read_order`]).
+    pub fn with_areas(self, areas: Option<crate::map::area::Areas>) -> Self {
+        let Ok(mut state) = Arc::try_unwrap(self.0) else {
+            unreachable!("areas are added before the builds are shared")
+        };
+        state.areas = areas;
+        Self(Arc::new(state))
+    }
+
     /// A single directory, with no other builds to fall back to.
     #[cfg(test)]
     pub fn new(dir: Option<PathBuf>) -> Self {
@@ -110,6 +120,7 @@ impl Builds {
             .map_or_else(Vec::new, |r| older_builds(r, current.as_deref()));
         Self(Arc::new(BuildsState {
             http,
+            areas: None,
             dirs: RwLock::new(Dirs {
                 root,
                 current,
@@ -138,17 +149,29 @@ impl Builds {
         self.dirs().current.clone()
     }
 
-    /// The directories to read, in order: the current build's, then
-    /// the older ones newest first. None before a build is known.
+    /// The directories to read, in order: the current build's and the
+    /// saved areas' of the same build, then the older builds of the
+    /// cache and the areas newest first. Only the areas' before a build
+    /// is known.
     pub fn read_order(&self) -> Vec<PathBuf> {
         let dirs = self.dirs();
-        match &dirs.current {
-            Some(current) => std::iter::once(current)
-                .chain(&dirs.older)
-                .cloned()
-                .collect(),
-            None => Vec::new(),
+        let areas = self
+            .0
+            .areas
+            .as_ref()
+            .map_or_else(Vec::new, |a| a.builds(self.0.http.source()));
+        let current = dirs.current.as_ref().and_then(|c| c.file_name());
+        let (same, other): (Vec<_>, Vec<_>) = areas
+            .into_iter()
+            .partition(|p| current.is_some() && p.file_name() == current);
+        let mut order: Vec<PathBuf> = dirs.current.iter().cloned().chain(same).collect();
+        let mut rest: Vec<PathBuf> = other;
+        if dirs.current.is_some() {
+            rest.extend(dirs.older.iter().cloned());
         }
+        rest.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+        order.extend(rest);
+        order
     }
 
     pub fn generation(&self) -> u64 {
@@ -369,18 +392,48 @@ pub fn read_checked<T>(path: &Path, check: impl FnOnce(&[u8]) -> Option<T>) -> O
     }
 }
 
+/// Read the file at `path` of a saved area without changing anything
+/// there: `Some(None)` for a tile saved empty (the source has none),
+/// `None` for one the area lacks or can't use, which the network is
+/// asked for instead.
+pub fn read_saved<T>(path: &Path, check: impl FnOnce(&[u8]) -> Option<T>) -> Option<Option<T>> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return Some(None);
+    }
+    let made = check(&bytes);
+    if made.is_none() {
+        log::warn!("saved area: skipping unusable {}", path.display());
+    }
+    made.map(Some)
+}
+
+/// `{root}/{id}/{source}/{build}` of a saved area, beside its `area.json`.
+fn is_saved(dir: &Path) -> bool {
+    dir.parent()
+        .and_then(Path::parent)
+        .is_some_and(|area| area.join(crate::map::area::META).is_file())
+}
+
 /// Read and decode a cached tile, as [`read_checked`] does.
 pub fn read_tile(dir: &Path, key: &TileKey) -> Option<DecodedTile> {
     read_checked(&tile_path(dir, key), decode::try_decode)
 }
 
 /// Read and decode a cached tile from the first of `dirs` that has
-/// it, as [`read_tile`] does. The flag says it came from a later one:
-/// an older build's tile, to be fetched again.
+/// it, as [`read_tile`] does. The flag says it came from a build other
+/// than the first directory's: an older build's tile, to be fetched
+/// again. A saved area's tiles are read as [`read_saved`] does.
 pub fn read_newest(dirs: &[PathBuf], key: &TileKey) -> Option<(DecodedTile, bool)> {
-    dirs.iter()
-        .enumerate()
-        .find_map(|(i, dir)| read_tile(dir, key).map(|d| (d, i > 0)))
+    let first = dirs.first().and_then(|d| d.file_name());
+    dirs.iter().find_map(|dir| {
+        let tile = if is_saved(dir) {
+            read_saved(&tile_path(dir, key), decode::try_decode)?.unwrap_or_else(DecodedTile::empty)
+        } else {
+            read_tile(dir, key)?
+        };
+        Some((tile, dir.file_name() != first))
+    })
 }
 
 /// Write a tile's bytes to disk atomically. Best-effort: any failure
@@ -943,6 +996,33 @@ mod tests {
     }
 
     #[test]
+    fn saved_areas_are_read_after_the_build_in_use_with_their_copy_of_it() {
+        let root = TempDir::new("disk-areas");
+        let (cache, areas) = (root.0.join("cache"), root.0.join("areas"));
+        for d in [
+            "cache/b2",
+            "cache/b1",
+            "areas/a/openfreemap/b2",
+            "areas/a/openfreemap/b0",
+            "areas/unsaved/openfreemap/b3",
+        ] {
+            fs::create_dir_all(root.0.join(d)).unwrap();
+        }
+        fs::write(areas.join("a/area.json"), b"{}").unwrap();
+        let dir = Builds::versioned(cache.clone(), Some(cache.join("b2")))
+            .with_areas(Some(crate::map::area::Areas::open(areas.clone())));
+        assert_eq!(
+            dir.read_order(),
+            [
+                cache.join("b2"),
+                areas.join("a/openfreemap/b2"),
+                cache.join("b1"),
+                areas.join("a/openfreemap/b0"),
+            ]
+        );
+    }
+
+    #[test]
     fn read_newest_takes_the_first_build_that_has_the_tile() {
         let root = TempDir::new("disk-newest");
         let dirs = ["b3", "b2", "b1"].map(|b| root.0.join(b)).to_vec();
@@ -952,6 +1032,11 @@ mod tests {
         assert!(read_newest(&dirs, &key).is_some_and(|(_, stale)| stale));
         write_disk(&dirs[0], &key, SAMPLE);
         assert!(read_newest(&dirs, &key).is_some_and(|(_, stale)| !stale));
+        // A saved area's copy of the build in use is as new as the cache's.
+        let other = TileKey::new(14, 3, 4);
+        write_disk(&root.0.join("area/b3"), &other, SAMPLE);
+        let dirs = ["b3", "area/b3", "b2"].map(|b| root.0.join(b)).to_vec();
+        assert!(read_newest(&dirs, &other).is_some_and(|(_, stale)| !stale));
     }
 
     #[test]

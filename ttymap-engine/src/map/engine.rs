@@ -61,15 +61,16 @@ pub enum Applied {
 impl Engine {
     /// Build the tile cache and the pipeline from the fields of an
     /// [`EngineCommand::Init`]. `cache_dir` of `None` keeps no tiles on
-    /// disk.
+    /// disk; `areas_dir` holds the saved areas.
     pub fn new(
         config: &Config,
         cache_dir: Option<&Path>,
+        areas_dir: Option<&Path>,
         width: usize,
         height: usize,
         theme: ThemeId,
     ) -> Result<Self, crate::EngineError> {
-        let (tile_cache, wake_rx) = tile::build(config, cache_dir)?;
+        let (tile_cache, wake_rx) = tile::build(config, cache_dir, areas_dir)?;
         let attribution = tile_cache.attribution();
         let schema = config.tile.source.schema();
         let colors = config.render.colors.clone();

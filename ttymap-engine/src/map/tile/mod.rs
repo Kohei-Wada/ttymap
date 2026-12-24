@@ -36,10 +36,12 @@ use crate::config::Config;
 
 /// Compose the tile subsystem from `config` and return the live
 /// [`MapStore`] plus the wake channel its arrivals ping (the render
-/// thread waits on it).
+/// thread waits on it). Saved areas under `areas_dir` are read when
+/// the disk cache is on.
 pub fn build(
     config: &Config,
     cache_dir: Option<&std::path::Path>,
+    areas_dir: Option<&std::path::Path>,
 ) -> Result<(MapStore, crossbeam_channel::Receiver<()>), crate::EngineError> {
     use crate::map::tile::fetch::{FetchLane, HttpFetcher};
 
@@ -70,7 +72,11 @@ pub fn build(
         })?;
     }
 
-    let builds = disk::Builds::open(HttpFetcher::new(source), source_dir.clone());
+    let areas = areas_dir
+        .filter(|_| cache_root.is_some())
+        .map(|d| crate::map::area::Areas::open(d.to_path_buf()));
+    let builds =
+        disk::Builds::open(HttpFetcher::new(source), source_dir.clone()).with_areas(areas.clone());
     builds.resolve_in_background();
     let (wake_tx, wake_rx) = crossbeam_channel::bounded::<()>(1);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -81,13 +87,14 @@ pub fn build(
     let lane = FetchLane::new(fetch, HTTP_WORKERS, tx, Some(wake_tx.clone()));
     let undelivered = lane.undelivered();
     let maritime = (source == TileSource::OpenFreeMap)
-        .then(|| maritime::Maritime::new(source_dir.clone(), wake_tx.clone()));
+        .then(|| maritime::Maritime::new(source_dir.clone(), areas.clone(), wake_tx.clone()));
     // Elevation for the 3D view's terrain; nothing is fetched until a
     // 3D frame asks for it.
     let dem = if config.render.terrain {
         use crate::map::terrain::source::{DIR, DemCache};
         Some(DemCache::new(
             cache_root.map(|root| root.join(DIR)),
+            areas,
             budget,
             wake_tx.clone(),
         ))

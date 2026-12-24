@@ -171,7 +171,7 @@ fn main() {
 
     // A replay takes everything it draws from the recording.
     if let Some(Command::Replay(args)) = cli.command {
-        if let Err(e) = ttymap_app::replay::run(*args, dirs.map(|d| d.cache)) {
+        if let Err(e) = ttymap_app::replay::run(*args, dirs) {
             eprintln!("ttymap {e}");
             std::process::exit(1);
         }
@@ -372,9 +372,13 @@ fn start_engine(
                 .map_err(|e| format!("--record {}: {e}", path.display()))
         })
         .transpose()?;
+    let areas_dir = config.dirs.as_ref().map(ttymap_config::AppDirs::areas);
     let map = EngineHandle::spawn(
         &config.engine,
-        cache_dir,
+        ttymap_app::engine_handle::EngineDirs {
+            cache: cache_dir,
+            areas: areas_dir,
+        },
         width,
         height,
         theme_id,

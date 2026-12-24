@@ -44,6 +44,11 @@ pub struct AppDirs {
 }
 
 impl AppDirs {
+    /// Where saved areas are kept, outside the cache.
+    pub fn areas(&self) -> PathBuf {
+        self.data.join("areas")
+    }
+
     /// Resolve the per-user XDG dirs for the `ttymap` brand. Returns
     /// `None` when `directories::ProjectDirs::from` can't find a home
     /// directory (rare: e.g. `HOME` unset in CI sandboxes).
