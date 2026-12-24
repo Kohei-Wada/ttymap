@@ -91,7 +91,8 @@ impl DecodedTile {
 
     /// Rough heap footprint, used to bound the memory cache by bytes.
     /// Counts each feature's struct, R-tree slot, geometry and
-    /// property map; within a few percent of the allocator's view.
+    /// property map, each allocation as the block the allocator gives
+    /// it; a city tile comes within a few percent of what glibc holds.
     pub fn approx_bytes(&self) -> usize {
         const FEATURE: usize = 2 * std::mem::size_of::<Feature>();
         const ARC_VEC: usize = 16 + std::mem::size_of::<Vec<()>>();
@@ -100,14 +101,26 @@ impl DecodedTile {
             .values()
             .flat_map(|l| l.tree.iter())
             .map(|f| {
-                let rings = f.points.capacity() * std::mem::size_of::<Vec<TilePoint>>();
-                let points: usize = f.points.iter().map(Vec::capacity).sum::<usize>()
-                    * std::mem::size_of::<TilePoint>();
-                FEATURE + 2 * ARC_VEC + rings + points + f.properties.heap_bytes()
+                let rings = block(f.points.capacity() * std::mem::size_of::<Vec<TilePoint>>());
+                let points: usize = f
+                    .points
+                    .iter()
+                    .map(|r| block(r.capacity() * std::mem::size_of::<TilePoint>()))
+                    .sum();
+                FEATURE + 2 * block(ARC_VEC) + rings + points + block(f.properties.heap_bytes())
             })
             .sum();
         std::mem::size_of::<Self>() + features
     }
+}
+
+/// What an allocation of `n` bytes takes in glibc: an 8-byte header,
+/// rounded up to 16 bytes, at least 32.
+fn block(n: usize) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    (n + 8).next_multiple_of(16).max(32)
 }
 
 // ── Bounds calculator ──────────────────────────────────────────────────────────
