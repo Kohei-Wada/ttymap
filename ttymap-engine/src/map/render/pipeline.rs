@@ -1559,7 +1559,8 @@ mod tests {
     /// the parent: whole the first time, from what it kept after.
     #[test]
     fn a_frame_tells_its_buildings_once_across_the_pipe() {
-        use crate::map::render::view3d::{KeptBlocks, KeptGrids, Lens, SentBlocks, SentGrids};
+        use crate::ipc::{EngineEvent, Fill, Trim};
+        use crate::map::render::view3d::Lens;
         let bytes = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/shinjuku-14-14549-6451.pbf"
@@ -1593,19 +1594,20 @@ mod tests {
             lon: 139.75,
             lat: 35.69,
         };
-        let (mut sent, mut kept) = (SentBlocks::default(), KeptBlocks::default());
-        let (mut sent_grids, mut kept_grids) = (SentGrids::default(), KeptGrids::default());
+        let (mut trim, mut fill) = (Trim::default(), Fill::default());
         let mut sizes = Vec::new();
         for _ in 0..2 {
-            let frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
-            let mut relief = (**frame.relief.as_ref().unwrap()).clone();
-            relief.strip_sent(&mut sent, &mut sent_grids);
-            let wire = postcard::to_allocvec(&relief).unwrap();
+            let mut frame = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
+            trim.frame(&mut frame);
+            let wire = postcard::to_allocvec(&EngineEvent::FrameReady(Box::new(frame), 0)).unwrap();
             sizes.push(wire.len());
-            let mut relief: crate::map::render::view3d::Relief =
-                postcard::from_bytes(&wire).unwrap();
-            relief.fill_kept(&mut kept, &mut kept_grids);
-            let lens = Lens::new(vp.center, vp.zoom, vp.view3d.unwrap(), Arc::new(relief));
+            let EngineEvent::FrameReady(frame, _) =
+                fill.event(postcard::from_bytes(&wire).unwrap())
+            else {
+                panic!("a frame")
+            };
+            let relief = frame.relief.expect("relief");
+            let lens = Lens::new(vp.center, vp.zoom, vp.view3d.unwrap(), relief);
             let top = lens.world().roof(tower).flatten().expect("a roof");
             assert!((200.0..260.0).contains(&top), "{top}");
             assert_eq!(lens.world().roof(street), Some(None), "open");

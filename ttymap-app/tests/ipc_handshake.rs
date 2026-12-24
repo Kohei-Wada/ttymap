@@ -10,18 +10,17 @@ mod common;
 
 use std::io::Read;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ttymap_engine::Config;
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::ipc::{
-    EngineCommand, EngineEvent, PROTOCOL_VERSION, read_message, write_message,
+    EngineCommand, EngineEvent, Fill, PROTOCOL_VERSION, read_message, write_message,
 };
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::DrawMode;
-use ttymap_engine::map::render::view3d::{KeptBlocks, KeptGrids, Lens};
+use ttymap_engine::map::render::view3d::Lens;
 use ttymap_engine::map::{Engine, View3d, Viewport};
 use ttymap_engine::theme::{Color, ThemeId};
 
@@ -406,7 +405,7 @@ fn engine_worker_sends_a_3d_frames_relief() {
         theme: ThemeId::Dark,
     };
     write_message(&mut stdin, &init).expect("write Init");
-    let (mut kept, mut kept_grids) = (KeptBlocks::default(), KeptGrids::default());
+    let mut fill = Fill::default();
     for draw in 1..=2 {
         let command = EngineCommand::Draw {
             id: draw,
@@ -417,22 +416,23 @@ fn engine_worker_sends_a_3d_frames_relief() {
             overlays: Default::default(),
         };
         write_message(&mut stdin, &command).expect("write Draw");
-        let mut frame = loop {
+        let event = loop {
             match read_message(&mut stdout).expect("read EngineEvent") {
-                EngineEvent::FrameReady(f, _) => break f,
-                EngineEvent::Error(e) => panic!("engine reported error: {e}"),
                 EngineEvent::Ready { .. } => {}
+                event => break event,
             }
         };
-        let sent = read(&frame).2;
+        let EngineEvent::FrameReady(frame, _) = &event else {
+            panic!("engine reported {event:?}");
+        };
         assert_eq!(
-            sent == want.2,
+            read(frame).2 == want.2,
             draw == 1,
             "draw {draw} sends the roofs once"
         );
-        if let Some(relief) = &mut frame.relief {
-            Arc::make_mut(relief).fill_kept(&mut kept, &mut kept_grids);
-        }
+        let EngineEvent::FrameReady(frame, _) = fill.event(event) else {
+            unreachable!()
+        };
         assert!(read(&frame) == want, "draw {draw}");
     }
 
