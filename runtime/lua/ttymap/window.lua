@@ -17,6 +17,7 @@
 --   window.down_pressed(key)       -> bool   (C-n OR Down)
 --   window.is_close_key(key)       -> bool   (q OR Esc)
 --   window.cycle(idx, n, dir)      -> int    (1..n with wraparound)
+--   window.bar(done, total, width) -> spans  (a thin progress bar)
 --
 -- Plugins still own their own `w` variable and decide what to do on
 -- close (e.g. quake separates feed-enabled from panel-open). The
@@ -60,6 +61,17 @@ function M.cycle(idx, n, dir)
     else
         return idx > 1 and idx - 1 or n
     end
+end
+
+--- A thin bar `width` columns wide: `━` in accent for `done` of
+--- `total`, `─` in muted for the rest. Spans for a window line.
+function M.bar(done, total, width)
+    width = math.max(width, 0)
+    local n = total > 0 and math.floor(width * math.min(done, total) / total + 0.5) or 0
+    return {
+        { text = string.rep("━", n), style = "accent" },
+        { text = string.rep("─", width - n), style = "muted" },
+    }
 end
 
 return M

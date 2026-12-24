@@ -74,8 +74,8 @@ local function git(args)
 end
 
 -- Put `target` of package `p` in its checkout.
--- fetch(p, target) -> commit | nil, failed_step, detail, no_git
-local function fetch(p, target)
+-- fetch(p, target, depth) -> commit | nil, failed_step, detail, no_git
+local function fetch(p, target, depth)
     -- Once initialized it would look like an interrupted install, whose
     -- files get overwritten.
     if exists(p.dir) and not exists(p.dir .. "/.git") then
@@ -93,7 +93,7 @@ local function fetch(p, target)
         "fetch",
         "-q",
         "--depth",
-        "1",
+        tostring(depth),
         p.url,
         target,
     })
@@ -118,6 +118,22 @@ local function fetch(p, target)
     return commit
 end
 
+-- Commits an update brings fetch this deep: their subjects say what changed.
+local LOG_DEPTH = 20
+
+-- log(p, from, to) -> { "abc1234 subject", ... } | nil when `from` is not
+-- among the commits fetched before `to`.
+local function log(p, from, to)
+    if not git({ "-C", p.dir, "merge-base", "--is-ancestor", from, to }) then return nil end
+    local out = git({ "-C", p.dir, "log", "--format=%h %s", from .. ".." .. to })
+    if not out then return nil end
+    local lines = {}
+    for line in out:gmatch("[^\n]+") do
+        lines[#lines + 1] = line
+    end
+    return lines
+end
+
 -- Read again for every package: another ttymap may have written since.
 local function write_lock(p, commit)
     local packages, err = lock.read(lock.path(p))
@@ -138,13 +154,21 @@ local function set_failed(p, message)
     p.state, p.message = "failed", M.clean(message)
 end
 
--- The whole operation; runs inside the coroutine.
-local function operate(kind, packages, hooks, locked)
-    local changed, failed, restart = 0, 0, false
+-- Fetches at once. lazy.nvim has no limit, vim-plug 16; a burst of git
+-- processes is what a limit prevents.
+M.CONCURRENCY = 8
+
+-- The operation running or last run, for `ttymap.pack.progress`.
+M.current = nil
+
+-- The whole operation; runs inside the coroutine. Packages are fetched
+-- at once, up to `CONCURRENCY`, and load in their order as each one and
+-- all before it have arrived.
+local function operate(kind, packages, hooks, locked, op)
     local git_missing = false ---@type boolean?
 
     local function fail(p, what, detail, quiet)
-        failed = failed + 1
+        op.failed = op.failed + 1
         local msg = p.name .. ": " .. what
         detail = M.clean(detail or "")
         set_failed(p, detail == "" and what or (what .. ": " .. detail))
@@ -152,56 +176,88 @@ local function operate(kind, packages, hooks, locked)
         if not quiet then hooks.notify(msg, "warn") end
     end
 
-    local function process(p)
+    -- Everything up to loading, in a coroutine of its own.
+    local function fetch_one(p)
         local entry = locked[lock.name(p)][p.id]
         local before = M.head(p.dir)
         local at_lock = before and lock.matches(entry, p, before)
         if kind == "restore" and at_lock then
-            p.state, p.message = "ok", nil
+            p.state, p.message, p.outcome = "ok", nil, "same"
             return
         end
 
-        p.state = "working"
+        p.state, p.started = "working", ttymap.now()
         local target = p.version or "HEAD"
         if kind ~= "update" and lock.declares(entry, p) then target = entry.commit end
-        local commit, step, detail, no_git = fetch(p, target)
+        local commit, step, detail, no_git = fetch(p, target, kind == "update" and LOG_DEPTH + 1 or 1)
+        p.took = ttymap.now() - p.started
         if not commit then
-            git_missing = no_git
+            -- The first to find git missing says so, for all.
+            local quiet = no_git and git_missing
+            git_missing = git_missing or no_git
             -- Offline, a package with a copy from before says so once, itself.
-            local quiet = kind == "install" and step == "fetch" and p.fallback ~= nil
+            quiet = quiet or (kind == "install" and step == "fetch" and p.fallback ~= nil)
             fail(p, no_git and "cannot run git" or (step .. " failed"), detail, quiet)
-            hooks.failed(p)
+            p.failed_fetch = true
             return
         end
 
         p.state, p.message, p.commit = "ok", nil, commit
-        if commit ~= before then changed = changed + 1 end
+        p.outcome = not before and "installed" or commit ~= before and "changed" or "same"
+        if commit ~= before then
+            op.changed = op.changed + 1
+            p.from = before
+            if kind == "update" and before then p.log = log(p, before, commit) end
+        end
         local ok, err = write_lock(p, commit)
         if not ok then fail(p, "lock failed", err) end
-        local stale = p.loaded and commit ~= before
-        if p.loaded then
-            restart = restart or stale
-        else
+        p.stale = p.loaded and commit ~= before
+        op.restart = op.restart or p.stale
+    end
+
+    local function arrive(p)
+        if p.failed_fetch then
+            hooks.failed(p)
+        elseif not p.loaded then
             hooks.load(p)
-        end
-        if kind == "install" then
-            hooks.notify(p.name .. (stale and ": installed, restart ttymap to load it" or ": installed"))
         end
     end
 
-    for _, p in ipairs(packages) do
-        if git_missing then
-            set_failed(p, "cannot run git")
-            hooks.failed(p)
-        else
-            process(p)
+    local fetching, next_up, to_load = {}, 1, 1
+    while to_load <= #packages do
+        while #fetching < M.CONCURRENCY and next_up <= #packages do
+            local p = packages[next_up]
+            next_up = next_up + 1
+            if git_missing then
+                set_failed(p, "cannot run git")
+                p.failed_fetch, p.done = true, true
+                op.done = op.done + 1
+            else
+                fetching[#fetching + 1] = { p = p, co = coroutine.create(fetch_one) }
+            end
         end
+        local still = {}
+        for _, r in ipairs(fetching) do
+            local ok, err = coroutine.resume(r.co, r.p)
+            if not ok then error(err, 0) end
+            if coroutine.status(r.co) == "dead" then
+                r.p.done = true
+                op.done = op.done + 1
+            else
+                still[#still + 1] = r
+            end
+        end
+        fetching = still
+        while to_load <= #packages and packages[to_load].done do
+            arrive(packages[to_load])
+            to_load = to_load + 1
+        end
+        if to_load <= #packages then coroutine.yield() end
     end
 
     if kind ~= "install" then
-        local msg = ("%d changed, %d failed"):format(changed, failed)
-        if restart then msg = msg .. ". Restart ttymap to load changes" end
-        hooks.notify(msg)
+        local msg = ("%d changed, %d failed"):format(op.changed, op.failed)
+        hooks.notify(op.restart and (msg .. ". Restart ttymap to load changes") or msg)
     end
 end
 
@@ -232,9 +288,11 @@ end
 --
 -- `kind` is "install", "restore" or "update"; `hooks` has
 -- `load(package)`, `failed(package)` for one that could not be installed,
--- and `notify(msg, level)`. Each package's `state`, `message` and `commit`
--- follow the operation, for `ttymap.pack.list`. `locked` is the content of the lockfiles the
--- caller has just read, by `lock.name`.
+-- `notify(msg, level)` and, optionally, `started(op)`. Each package's
+-- `state`, `message`, `commit`, `started`, `took`, `from` and `log`
+-- follow the operation, for `ttymap.pack.list`; `op`, also `M.current`,
+-- counts it. `locked` is the content of the lockfiles the caller has
+-- just read, by `lock.name`.
 function M.start(kind, packages, hooks, locked)
     if running then
         hooks.notify("pack: another operation is in progress", "warn")
@@ -246,22 +304,30 @@ function M.start(kind, packages, hooks, locked)
 
     running = true
     for _, p in ipairs(usable) do
-        p.state, p.message = "waiting", nil
+        p.state, p.message, p.started, p.took, p.from = "waiting", nil, nil, nil, nil
+        p.stale, p.done, p.failed_fetch, p.outcome, p.log = nil, nil, nil, nil, nil
     end
+    local op = { kind = kind, packages = usable, done = 0, failed = 0, changed = 0, restart = false, running = true }
+    M.current = op
+    if hooks.started then hooks.started(op) end
     local co = coroutine.create(operate)
     local subscription
     subscription = ttymap.on_tick(function()
-        local ok, err = coroutine.resume(co, kind, usable, hooks, locked)
+        local ok, err = coroutine.resume(co, kind, usable, hooks, locked, op)
         if not ok then
             ttymap.log.error("pack: " .. tostring(err))
             hooks.notify("pack: internal error", "error")
             for _, p in ipairs(usable) do
-                if p.state == "waiting" or p.state == "working" then set_failed(p, "internal error") end
+                if p.state == "waiting" or p.state == "working" then
+                    set_failed(p, "internal error")
+                    op.failed = op.failed + 1
+                end
                 hooks.failed(p)
             end
+            op.done = #usable
         end
         if coroutine.status(co) == "dead" then
-            running = false
+            running, op.running, op.ended = false, false, ttymap.now()
             subscription:remove()
         end
     end)
