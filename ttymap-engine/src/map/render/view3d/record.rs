@@ -32,22 +32,23 @@ pub(super) const NEAR_TERRAIN: usize = 0;
 pub(super) const FAR_TERRAIN: usize = 1;
 pub(super) const GROUND: usize = 2;
 pub(super) const SHORES: usize = 3;
-/// Then the near tiles' ways, kind by kind as `scene::WAYS` has them.
+/// Then the near tiles' ways, kind by kind as `scene::WAYS` has them:
+/// each kind's bands, then its lines.
 pub(super) const WAYS: usize = 4;
-/// Then the raised ways' decks, over every way on the ground.
-pub(super) const DECKS: usize = WAYS + WAY_KINDS.len();
+/// Then the raised ways' decks, kind by kind, over every way on the ground.
+pub(super) const DECKS: usize = WAYS + 2 * WAY_KINDS.len();
 /// Then the mid band's roads by `MID_WAYS`: for each, those the near
 /// tiles' ways carry on, then the mid tiles' own.
-pub(super) const MID_ROADS: usize = DECKS + 1;
+pub(super) const MID_ROADS: usize = DECKS + WAY_KINDS.len();
 /// Then the major roads the near tiles' ways carry on, kind by kind,
 /// then the far tiles'.
 pub(super) const FAR_ROADS: usize = MID_ROADS + 4;
 pub(super) const FAR_TILE_ROADS: usize = FAR_ROADS + WAY_KINDS.len();
 pub(super) const BUILDINGS: usize = FAR_TILE_ROADS + 1;
 pub(super) const MID_BUILDINGS: usize = BUILDINGS + 1;
-/// The raised ways' edges, before the buildings' so threads agree.
+/// The raised ways' edges, kind by kind, before the buildings' so threads agree.
 pub(super) const DECK_EDGES: usize = MID_BUILDINGS + 1;
-pub(super) const EDGES: usize = DECK_EDGES + 1;
+pub(super) const EDGES: usize = DECK_EDGES + WAY_KINDS.len();
 pub(super) const MID_EDGES: usize = EDGES + 1;
 pub(super) const SLOTS: usize = MID_EDGES + 1;
 

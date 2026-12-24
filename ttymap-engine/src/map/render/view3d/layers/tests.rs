@@ -147,7 +147,7 @@ fn with_sextants_lines_beside_faces_join_them_and_lines_apart_stay() {
         l.model_line((20.5, 4.5, 0.5), (20.5, 11.5, 0.5), Indexed(14), true);
         l.model_line((20.5, 6.5, 0.5), (30.5, 6.5, 0.5), Indexed(14), true);
         l.model_line((30.5, 14.5, 0.5), (38.5, 14.5, 0.5), Indexed(14), true);
-        l.grow_shapes();
+        grow_shapes(&mut [&mut l]);
         let at = |x: usize, y: usize| (l.over[y * 40 + x], l.mface[y * 40 + x]);
         if sextants {
             assert_eq!(at(20, 8), (Color::NONE, Indexed(30)));
@@ -156,6 +156,34 @@ fn with_sextants_lines_beside_faces_join_them_and_lines_apart_stay() {
             assert_eq!(at(20, 8), (Indexed(14), Color::NONE));
         }
         assert_eq!(at(34, 14), (Indexed(14), Color::NONE), "apart");
+    }
+}
+
+#[test]
+fn a_shape_grows_across_strips_as_on_one() {
+    let draw = |l: &mut Layers| {
+        l.sextants = true;
+        model_square(l);
+        l.model_line((20.5, 6.5, 0.5), (30.5, 6.5, 0.5), Indexed(14), true);
+        // On from there down into the strip below.
+        l.model_line((30.5, 6.5, 0.5), (30.5, 14.5, 0.5), Indexed(14), true);
+    };
+    let mut whole = layers(40, 16);
+    draw(&mut whole);
+    grow_shapes(&mut [&mut whole]);
+    assert_eq!(whole.mface[12 * 40 + 30], Indexed(30));
+    let mut strips = [0..8, 8..16].map(|rows| {
+        let mut l = Layers::default();
+        l.reset_strip(40, 16, rows);
+        draw(&mut l);
+        l
+    });
+    let [a, b] = &mut strips;
+    grow_shapes(&mut [a, b]);
+    for l in &strips {
+        let dots = l.base..l.base + l.over.len();
+        assert!(l.over == whole.over[dots.clone()], "{:?}", l.strip);
+        assert!(l.mface == whole.mface[dots], "{:?}", l.strip);
     }
 }
 

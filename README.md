@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/5cd2ad02-5a60-452e-8fff-a2ceb39839d2
 - **Map**: OpenStreetMap in braille dots, moved with Vim keys or the mouse.
 - **3D**: press `3` for terrain out to the horizon and buildings at their real heights.
 - **Flight**: press `f` and fly an airliner, a fighter, a drone or a space shuttle over any place on Earth.
-- **Plugins**: live aircraft, satellites, earthquakes and more, all written in Lua, as yours can be. More in the [ttymap org](https://github.com/ttymap).
+- **Plugins**: live aircraft, satellites, earthquakes and more, all written in Lua, as yours can be. [More to add](#more-plugins).
 - **Remote control**: a script or an AI agent can drive a running map with `ttymap ctl`.
 
 ## Install
@@ -36,6 +36,25 @@ Binaries for macOS, Windows and other Linux, and building from source: [Install]
 | `f` | Fly |
 | `:` | Every command |
 | `?` / `q` | Help with every key / quit |
+
+## More plugins
+
+These, from the [ttymap org](https://github.com/ttymap), do not come with ttymap:
+
+- [ttymap-directions](https://github.com/ttymap/ttymap-directions): a route by car, bicycle or on foot, its turns, and a flight along it.
+- [ttymap-creatures](https://github.com/ttymap/ttymap-creatures): a dragon, whales, a wyvern and a phoenix to fly with, and a dragon to ride.
+- [ttymap-demos](https://github.com/ttymap/ttymap-demos): scripted scenes for the 3D view.
+
+Name the ones you want in `~/.config/ttymap/init.lua`, and ttymap fetches them on its next start:
+
+```lua
+require("ttymap.pack").setup({
+    "ttymap/ttymap-directions",
+    "ttymap/ttymap-creatures",
+})
+```
+
+More on this: [Plugins from git](docs/plugins-from-git.md). What comes with ttymap: [Bundled plugins](docs/plugins.md).
 
 ## Documentation
 
