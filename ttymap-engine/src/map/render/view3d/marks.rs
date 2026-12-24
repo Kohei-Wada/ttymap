@@ -12,7 +12,7 @@ use super::lens::Relief;
 use super::sky::Daylight;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapCell;
-use crate::map::render::objects::Model;
+use crate::map::render::objects::{Model, Pose};
 use crate::map::render::overlay::{UserMark, UserPolyline};
 use crate::theme::palette::mix;
 
@@ -54,6 +54,7 @@ pub(super) fn shades(color: Color) -> [Color; SHADES] {
 }
 
 /// Where world coordinates land around the map center.
+#[derive(Clone, Copy)]
 pub(super) struct Ground<'a> {
     pub(super) cam: &'a Camera,
     /// The terrain marks stand on.
@@ -68,6 +69,17 @@ pub(super) struct Ground<'a> {
     pub(super) globe: Option<&'a Globe>,
     /// High up, the sun that lights models' faces.
     pub(super) daylight: Option<Daylight>,
+    /// Where an eye stands.
+    pub(super) eye: Option<Eye>,
+}
+
+/// Where an eye stands, how many metres over the pivot, and the way it
+/// faces there.
+#[derive(Clone, Copy)]
+pub(super) struct Eye {
+    pub(super) at: LonLat,
+    pub(super) high: f64,
+    pub(super) heading: f64,
 }
 
 impl Ground<'_> {
@@ -175,6 +187,43 @@ impl Ground<'_> {
         Some((x, y, 1.0 / d))
     }
 
+    /// Where a model at `p` stands from the eye, on the ground turned
+    /// its way, and the ways east and north there: laid out round the
+    /// eye as nearer ground is round the center.
+    fn by_eye(&self, eye: Eye, p: &Pose) -> Option<([f32; 3], [[f32; 2]; 2])> {
+        let c = crate::geo::ll2tile(eye.at.lon, eye.at.lat, self.at.z);
+        let round = Anchor::new(c.x, c.y, self.at.z);
+        let (s, c) = eye.heading.to_radians().sin_cos();
+        let turn = |e: f64, n: f64| [(e * c - n * s) as f32, (e * s + n * c) as f32];
+        let [east, north] = round.place(p.at)?;
+        let d2 = east * east + north * north;
+        let drop = d2 / (2.0 * f64::from(self.cam.bend().r));
+        let ground = match self.at.place(p.at) {
+            Some([e, n]) if !p.sea => {
+                f64::from(self.relief.height(&self.at, e as f32, n as f32) + self.relief.pivot)
+            }
+            _ => 0.0,
+        };
+        let up = p.alt + ground - drop - f64::from(self.relief.pivot) - eye.high;
+        let [x, y] = turn(east, north);
+        let [de, dn] = self.north(&round, p.at)?;
+        Some(([x, y, up as f32], [turn(dn, -de), turn(de, dn)]))
+    }
+
+    /// The way north at `ll` on ground laid out round `round`: round a far
+    /// center the meridians close in from that center's north.
+    fn north(&self, round: &Anchor, ll: LonLat) -> Option<[f64; 2]> {
+        let step = if ll.lat > 0.0 { -1e-5 } else { 1e-5 };
+        let [e0, n0] = round.place(ll)?;
+        let [e1, n1] = round.place(LonLat {
+            lat: ll.lat + step,
+            ..ll
+        })?;
+        let (de, dn) = ((e1 - e0) * step.signum(), (n1 - n0) * step.signum());
+        let k = de.hypot(dn);
+        Some([de / k, dn / k])
+    }
+
     /// A point `alt` metres above the ground (the sea with `sea`) at `ll`
     /// on the turned ground, as nearer ground has it.
     pub(super) fn near(&self, ll: LonLat, alt: f32, sea: bool) -> Option<[f32; 3]> {
@@ -240,37 +289,36 @@ impl Ground<'_> {
     /// where it stands.
     pub(super) fn model(&self, m: &Model, layers: &mut Layers, faces: bool) {
         let p = &m.pose;
+        let alt = p.alt as f32;
+        let from_eye;
+        let mut g = *self;
+        // An eye lays the nearer ground out round itself: far out, f32
+        // metres from the center it faces are too few for a model by it.
+        let near = match self.eye {
+            Some(eye) => {
+                from_eye = self.cam.at_eye();
+                g.cam = &from_eye;
+                self.by_eye(eye, p)
+            }
+            None => self.near(p.at, alt, p.sea).and_then(|o| {
+                let [de, dn] = self.north(&self.at, p.at)?;
+                let (de, dn) = (de as f32, dn as f32);
+                Some((o, [self.cam.turn(dn, -de), self.cam.turn(de, dn)]))
+            }),
+        };
         // A model past the ball's seam stands on the ball, upright there;
         // one nearer, or beside a camera high up, on the nearer ground.
-        let (o, [east, north, up]) = if let Some(g) = self.globe
-            && !self
-                .near(p.at, p.alt, p.sea)
-                .is_some_and(|q| self.cam.depth(q[1], q[2]) < g.seam.max(NEAR_MODEL))
+        let (o, [east, north, up]) = if let Some(ball) = self.globe
+            && !near.is_some_and(|(q, _)| g.cam.depth(q[1], q[2]) < ball.seam.max(NEAR_MODEL))
         {
-            let Some(f) = g.frame(p.at, p.alt) else {
+            let Some(f) = ball.frame(p.at, p.alt, self.eye.map(|e| (e.at, e.high))) else {
                 return;
             };
             f
         } else {
-            let Some(o) = self.near(p.at, p.alt, p.sea) else {
+            let Some((o, [[ex, ey], [nx, ny]])) = near else {
                 return;
             };
-            // North where the model stands: on ground laid out round a
-            // far center, the meridians close in from that center's north.
-            let step = if p.at.lat > 0.0 { -1e-5 } else { 1e-5 };
-            let (Some([e0, n0]), Some([e1, n1])) = (
-                self.at.place(p.at),
-                self.at.place(LonLat {
-                    lat: p.at.lat + step,
-                    ..p.at
-                }),
-            ) else {
-                return;
-            };
-            let (de, dn) = ((e1 - e0) * step.signum(), (n1 - n0) * step.signum());
-            let k = de.hypot(dn);
-            let (de, dn) = ((de / k) as f32, (dn / k) as f32);
-            let ([ex, ey], [nx, ny]) = (self.cam.turn(dn, -de), self.cam.turn(de, dn));
             (o, [[ex, ey, 0.0], [nx, ny, 0.0], [0.0, 0.0, 1.0]])
         };
         let [h, pt, r] = [p.heading, p.pitch, p.roll].map(f32::to_radians);
@@ -285,8 +333,7 @@ impl Ground<'_> {
         let mut span = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
         let mut lines = Vec::with_capacity(m.segments.len());
         for s in m.segments.iter() {
-            let Some((a, b)) = clip(self.cam, world(s[0], s[1], s[2]), world(s[3], s[4], s[5]))
-            else {
+            let Some((a, b)) = clip(g.cam, world(s[0], s[1], s[2]), world(s[3], s[4], s[5])) else {
                 continue;
             };
             for d in [a, b] {
@@ -304,7 +351,7 @@ impl Ground<'_> {
         }
         if (span.1 - span.0).max(span.3 - span.2) < MODEL_MIN_DOTS {
             let o = world(0.0, 0.0, 0.0);
-            if !faces && let Some((a, _)) = clip(self.cam, o, o) {
+            if !faces && let Some((a, _)) = clip(g.cam, o, o) {
                 layers.model_line(a, a, m.color, false);
             }
             return;
@@ -319,7 +366,7 @@ impl Ground<'_> {
                 ring.clear();
                 ring.extend(face.iter().map(|c| world(c[0], c[1], c[2])));
                 let color = m.face_colors.get(i).copied().unwrap_or(m.color);
-                self.face(&ring, self.fill(color, &ring, light), layers);
+                g.face(&ring, g.fill(color, &ring, light), layers);
             }
             return;
         }
@@ -540,6 +587,7 @@ mod tests {
             shades,
             globe: None,
             daylight: None,
+            eye: None,
         })
     }
 
@@ -597,7 +645,7 @@ mod tests {
             .count()
     }
 
-    fn model(at: LonLat, alt: f32, heading: f32, scale: f32) -> Model {
+    fn model(at: LonLat, alt: f64, heading: f32, scale: f32) -> Model {
         use crate::map::render::objects::Pose;
         Model {
             pose: Pose {
@@ -793,7 +841,7 @@ mod tests {
                     lon: at.lon + ahead * sh * DEG_PER_M / at.lat.to_radians().cos(),
                     lat: at.lat + ahead * ch * DEG_PER_M,
                 },
-                alt: high - (ahead * pitch.to_radians().tan()) as f32,
+                alt: f64::from(high) - ahead * pitch.to_radians().tan(),
                 sea: true,
                 heading: heading as f32,
                 pitch: 0.0,
@@ -815,6 +863,7 @@ mod tests {
             shades: &[],
             globe: None,
             daylight: None,
+            eye: None,
         };
         g.model(&m, &mut layers, false);
         let dots = layers.dots();

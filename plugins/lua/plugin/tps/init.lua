@@ -359,8 +359,9 @@ local function room(frame, lon, lat, alt, bearing, run)
     return d and math.max(0, d - ROOM) or run
 end
 
--- What the camera turns round, at what distance, from which heading
--- and how many degrees down at it it wants to look. In the cockpit it
+-- What the camera turns round, at what distance, from which heading,
+-- how many degrees down at it it wants to look, and how far down the
+-- view it puts it. In the cockpit it
 -- turns round the aircraft's eye at no distance, so it looks out from
 -- there. An aircraft with `look` aims it; else it swings behind the
 -- aircraft, looks down past the horizon high up, and the look keys turn
@@ -374,22 +375,25 @@ local function aim(s, frame, p, dt)
     end
     if a.look then
         local heading, pitch = a.look(s.craft)
-        return at, dist, heading, 90 - pitch
+        return at, dist, heading, 90 - pitch, 0.5
     end
     if s.cockpit or not s.cam_heading then s.cam_heading = p.heading end
     local k = 1 - math.exp(-math.min(dt, 0.2) / SWING)
     local d = (p.heading - s.cam_heading + 180) % 360 - 180
     s.cam_heading = (s.cam_heading + d * k) % 360
     local base = base_look_down(p.alt - (frame:elevation(p.lon, p.lat) or 0))
-    local down = base - s.tilt
+    local down, row = base - s.tilt, ROW
     if s.cockpit then
         down = down - p.pitch
+        -- No aircraft to leave room for: looking down for the earth, the
+        -- cockpit comes to put it in the middle.
+        row = ROW + (0.5 - ROW) * (base - LOOK_DOWN) / (FAR_DOWN - LOOK_DOWN)
     else
         -- No lower than LOOK_UP degrees under the aircraft.
         s.lift_most = math.max(0, down + LOOK_UP)
         down = down - math.min(s.lift, s.lift_most)
     end
-    return at, dist, (s.cam_heading + s.turn) % 360, math.min(math.max(80, base), down)
+    return at, dist, (s.cam_heading + s.turn) % 360, math.min(math.max(80, base), down), row
 end
 
 -- In orbit the chase camera stands lower and looks higher while the
@@ -422,12 +426,10 @@ end
 -- The camera: it turns round what `aim` gives at its distance, comes in
 -- front of a wall behind, swings round over the ground and roofs where
 -- it would stand below them, and looks back at the aircraft from where
--- it ends up, the aircraft ROW of the way down the view (in the middle
--- for an aircraft that aims its own camera), lower or higher only as
--- far as keeps all of it in view.
+-- it ends up, the aircraft as far down the view as `aim` says, lower or
+-- higher only as far as keeps all of it in view.
 local function chase(s, frame, p, dt)
-    local a = s.kind.aircraft
-    local at, dist, heading, down = aim(s, frame, p, dt)
+    local at, dist, heading, down, row = aim(s, frame, p, dt)
     local run = dist * math.cos(math.rad(down))
     if run > 0 then
         local pull = math.max(MIN_PULL, room(frame, at.lon, at.lat, at.alt, heading + 180, run) / run)
@@ -457,7 +459,7 @@ local function chase(s, frame, p, dt)
     local eye = frame:eye()
     if eye then
         local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
-        down = down - math.deg(math.atan(((a.look and 0.5 or ROW) - 0.5) * 4 * frame:area_height(), f))
+        down = down - math.deg(math.atan((row - 0.5) * 4 * frame:area_height(), f))
     end
     if not s.cockpit then
         down = fit(frame, s, p, back, eye_alt - p.alt, heading, down)

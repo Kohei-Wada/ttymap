@@ -17,7 +17,7 @@ use crate::map::render::overlay::UserMark;
 pub struct Pose {
     pub at: LonLat,
     /// Metres above the ground, or above the sea with `sea`.
-    pub alt: f32,
+    pub alt: f64,
     pub sea: bool,
     /// Degrees: heading clockwise from north, pitch nose up, roll right
     /// wing down.

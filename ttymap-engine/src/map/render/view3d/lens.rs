@@ -52,7 +52,7 @@ pub struct Relief {
     pub(super) lift: f32,
     /// Metres the point the camera circled, or the eye, stood over the
     /// ground at the center.
-    pub(super) rise: f32,
+    pub(super) rise: f64,
     /// Grids of the near tiles at the frame's tile zoom, by wrapped
     /// `(x, y)`, sorted; empty on flat ground.
     pub(super) grids: Vec<((i32, i32), NearGrid)>,
@@ -404,7 +404,7 @@ impl Lens {
     pub fn new(center: LonLat, zoom: f64, view: View3d, relief: Arc<Relief>) -> Self {
         let (width, height) = (relief.width, relief.height);
         let screen = (width, height, relief.aspect);
-        let (mut cam, at, _) = super::camera::frame(center, zoom, view, screen, relief.rise);
+        let (mut cam, at, _) = super::camera::frame(center, zoom, view, screen, relief.rise as f32);
         let stood = cam.dist;
         cam.raise(relief.lift);
         cam.near_end = relief.near_end;
@@ -865,6 +865,7 @@ impl Lens {
             shades: &[],
             globe: self.globe.as_ref(),
             daylight: None,
+            eye: None,
         }
     }
 
@@ -1103,7 +1104,7 @@ mod tests {
     fn an_eye_put_high_takes_the_scale_of_the_ground_it_looks_at() {
         let eye = |high: f32, pitch: f64| {
             let mut relief = flat();
-            relief.rise = high;
+            relief.rise = f64::from(high);
             let alt = crate::map::Alt {
                 m: f64::from(high),
                 sea: true,
@@ -1146,7 +1147,7 @@ mod tests {
             (430_000.0, 300.0, -10.0),
         ] {
             let mut relief = flat();
-            relief.rise = high;
+            relief.rise = f64::from(high);
             let alt = crate::map::Alt {
                 m: f64::from(high),
                 sea: true,

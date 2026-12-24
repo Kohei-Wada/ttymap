@@ -58,6 +58,9 @@ pub(super) const ROUNDING: f32 = 1e-5;
 /// An eye camera draws as far as a camera circling the ground this many
 /// metres away, or as one at its pitch with its eye as high.
 const EYE_RANGE_M: f32 = 300.0;
+/// Past this many metres from an eye to the point it faces, the way
+/// between them is found a step this long along it.
+pub(super) const STEP_M: f32 = 5_000_000.0;
 /// Samples of the ground on the way from the camera to the map center.
 const SIGHT_STEPS: usize = 48;
 /// Most the camera climbs to see the center over a ridge: until it
@@ -116,10 +119,18 @@ pub(super) fn frame(
     if cam.eye {
         let [east, north] = cam.ahead();
         let (cx, cy) = at.tile(east, north);
+        // Past half round the earth the shortest way back to the eye is
+        // not the way there: take a step back along that way instead.
+        let ahead = east.hypot(north);
+        let back = (ahead > STEP_M).then(|| {
+            let k = 1.0 - STEP_M / ahead;
+            at.tile(east * k, north * k)
+        });
         at = Anchor::new(cx, cy, z);
         // Far ahead on the ball the way back to the eye bears off the
         // heading by how much the meridians close in: face along it.
-        if let Some([e, n]) = at.place(center) {
+        if let Some([e, n]) = back.map_or_else(|| at.place(center), |(x, y)| Some(at.ground(x, y)))
+        {
             let h = e.hypot(n);
             if h > 0.0 {
                 (cam.sin_h, cam.cos_h) = ((-e / h) as f32, (-n / h) as f32);
@@ -313,6 +324,16 @@ impl Camera {
         };
         cam.rebend();
         cam
+    }
+
+    /// The same camera for points given from the eye, on the turned
+    /// ground: far out, points near the eye keep their metres in f32.
+    pub(super) fn at_eye(&self) -> Self {
+        Camera {
+            dist: 0.0,
+            zp: 0.0,
+            ..self.clone()
+        }
     }
 
     /// Metres east and north from where an eye stands to the point it
