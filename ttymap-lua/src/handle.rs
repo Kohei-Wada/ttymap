@@ -201,6 +201,10 @@ impl LuaHandle {
         }
     }
 
+    pub(crate) fn lua(&self) -> Option<mlua::Lua> {
+        self.host_handles.as_ref()?.ctl.lua()
+    }
+
     /// Run a Lua chunk from the control socket.
     pub fn ctl_eval(&self, code: &str) -> ttymap_tui::app_event::ControlReply {
         self.host_handles

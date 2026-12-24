@@ -15,6 +15,8 @@ struct Faults {
     /// The callbacks already shown, by their Lua address; held, so a
     /// collected one's address is not taken by a new callback.
     shown: RefCell<HashMap<usize, Function>>,
+    /// Every error raised, kept for `ttymap test` once [`keep`] asks.
+    kept: RefCell<Option<Vec<String>>>,
 }
 
 /// Show callback errors raised in `lua` through `ops`.
@@ -22,7 +24,22 @@ pub(crate) fn install(lua: &Lua, ops: OpsBuffer) {
     lua.set_app_data(Faults {
         ops,
         shown: RefCell::default(),
+        kept: RefCell::default(),
     });
+}
+
+/// Keep every callback error raised in `lua` from now, for [`take_kept`].
+pub(crate) fn keep(lua: &Lua) {
+    if let Some(faults) = lua.app_data_ref::<Faults>() {
+        faults.kept.borrow_mut().get_or_insert_with(Vec::new);
+    }
+}
+
+/// The callback errors kept since the last call.
+pub(crate) fn take_kept(lua: &Lua) -> Vec<String> {
+    lua.app_data_ref::<Faults>()
+        .and_then(|f| f.kept.borrow_mut().as_mut().map(std::mem::take))
+        .unwrap_or_default()
 }
 
 /// Log `err`, which `f` raised while `what` ran, and notify it the
@@ -32,6 +49,9 @@ pub(crate) fn report(lua: &Lua, f: &Function, what: &str, err: &mlua::Error) {
     let Some(faults) = lua.app_data_ref::<Faults>() else {
         return;
     };
+    if let Some(kept) = faults.kept.borrow_mut().as_mut() {
+        kept.push(brief(err));
+    }
     if let Entry::Vacant(e) = faults.shown.borrow_mut().entry(f.to_pointer() as usize) {
         e.insert(f.clone());
         faults.ops.borrow_mut().push(Op::Publish(Event::Notify {

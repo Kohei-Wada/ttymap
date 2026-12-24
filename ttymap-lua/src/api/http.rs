@@ -43,13 +43,13 @@
 
 use super::ns::Methods;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use mlua::UserData;
 
-use ttymap_engine::shared::http::HttpClient;
+use ttymap_engine::shared::http::{FetchError, HttpClient};
 
 use super::json::LuaDecoder;
 
@@ -59,6 +59,59 @@ pub struct HostHttp {
     /// (#362). The `lua-http/` subdir is appended at write time.
     /// `None` disables on-disk caching for `fetch_cached`.
     pub cache_root: Option<std::path::PathBuf>,
+}
+
+/// Answers kept in place of the network, for `ttymap test`. Once
+/// [`answer_from_saved`] is called, no request in this process leaves
+/// it: a URL that no answer matches fails and is listed.
+#[derive(Default)]
+pub struct Saved {
+    answers: Mutex<Vec<(String, Answer)>>,
+    unanswered: Mutex<Vec<String>>,
+}
+
+/// A body, or why there is none.
+pub type Answer = Result<Vec<u8>, FetchError>;
+
+static SAVED: OnceLock<Saved> = OnceLock::new();
+
+pub(crate) fn saved() -> Option<&'static Saved> {
+    SAVED.get()
+}
+
+/// Answer every request of this process from the saved answers.
+pub fn answer_from_saved() -> &'static Saved {
+    SAVED.get_or_init(Saved::default)
+}
+
+impl Saved {
+    /// Answer requests whose URL contains `part` with `answer`; the
+    /// first such answer saved wins.
+    pub fn add(&self, part: String, answer: Answer) {
+        self.answers.lock().expect("saved").push((part, answer));
+    }
+
+    /// The URLs asked for since the last call that no answer matched.
+    pub fn take_unanswered(&self) -> Vec<String> {
+        std::mem::take(&mut *self.unanswered.lock().expect("saved"))
+    }
+
+    /// Forget every answer and every unanswered URL.
+    pub fn clear(&self) {
+        self.answers.lock().expect("saved").clear();
+        self.unanswered.lock().expect("saved").clear();
+    }
+
+    fn answer(&self, url: &str) -> Answer {
+        let answers = self.answers.lock().expect("saved");
+        match answers.iter().find(|(part, _)| url.contains(part.as_str())) {
+            Some((_, answer)) => answer.clone(),
+            None => {
+                self.unanswered.lock().expect("saved").push(url.to_string());
+                Err(FetchError::Network(format!("no saved answer for {url}")))
+            }
+        }
+    }
 }
 
 /// A Lua-specified request: method + extra headers + optional form
@@ -248,7 +301,8 @@ impl LuaJob {
         let cancelled_for_worker = cancelled.clone();
         let http = http.clone();
         let path = cache_ttl.and_then(|_| http_cache_path(cache_root.as_deref(), &url));
-        thread::spawn(move || {
+        let saved = SAVED.get();
+        let work = move || {
             let json = spec.json;
             let send = |outcome: Result<String, String>, stale: Option<Stale>| {
                 if !cancelled_for_worker.load(Ordering::Relaxed) {
@@ -278,7 +332,11 @@ impl LuaJob {
                 &spec.method
             };
             log::debug!("lua-host: http:fetch {method} {url}");
-            match http.request_bytes(&spec.method, &url, &spec.headers, &spec.form) {
+            let fetched = match saved {
+                Some(saved) => saved.answer(&url),
+                None => http.request_bytes(&spec.method, &url, &spec.headers, &spec.form),
+            };
+            match fetched {
                 Ok(bytes) => match String::from_utf8(bytes) {
                     Ok(body) => {
                         if let Some(p) = path.as_ref() {
@@ -306,7 +364,13 @@ impl LuaJob {
                     }
                 }
             }
-        });
+        };
+        // Saved answers come at once, so a test's frames see them in order.
+        if saved.is_some() {
+            work();
+        } else {
+            thread::spawn(work);
+        }
         Self {
             rx,
             cancelled,
