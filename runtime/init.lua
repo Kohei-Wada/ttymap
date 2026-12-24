@@ -129,6 +129,7 @@ try "plugin.compass"
 try "plugin.minimap"
 try "plugin.help"
 
+try "plugin.areas"
 try "plugin.bookmark"
 try "plugin.center"
 try "plugin.export"

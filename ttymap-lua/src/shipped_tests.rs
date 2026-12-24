@@ -40,7 +40,7 @@ fn palette_of(registry: &LuaRegistryHandle) -> Vec<String> {
     palette
 }
 
-const SHIPPED_PALETTE: [&str; 18] = [
+const SHIPPED_PALETTE: [&str; 20] = [
     "Export frame as ANSI|",
     "Find a place in view|/",
     "Flight: look back|",
@@ -48,6 +48,8 @@ const SHIPPED_PALETTE: [&str; 18] = [
     "Jump to here (current location)|",
     "Plugins|",
     "Restore plugins|",
+    "Save this area|",
+    "Saved areas|",
     "Search the world|s",
     "Show quake panel|",
     "Sky|",
@@ -75,8 +77,8 @@ fn checkout_registers_the_same_surface() {
     assert_eq!(vm.ticks.len(), 9);
     assert_eq!(palette_of(&vm.registry), SHIPPED_PALETTE);
     let registry = vm.registry.borrow();
-    // Seven keys and `sky`, which has none until a user binds one.
-    assert_eq!(registry.key_count(), 8);
+    // Seven keys, and `sky` and the two of `areas`, which have none until a user binds one.
+    assert_eq!(registry.key_count(), 10);
     for key in "/?cfmsM".chars() {
         assert!(
             registry

@@ -591,6 +591,13 @@ function ttymap.window.is_close_key(key) end
 ---@param dir integer
 ---@return integer
 function ttymap.window.cycle(index, n, dir) end
+--- A thin bar `width` columns wide: `━` in accent for `done` of `total`,
+--- `─` in muted for the rest, as spans for a window line.
+---@param done number
+---@param total number
+---@param width integer
+---@return { text: string, style: string }[]
+function ttymap.window.bar(done, total, width) end
 
 ---@class ttymap.palette
 ttymap.palette = {}
