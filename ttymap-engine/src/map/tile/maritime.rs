@@ -99,7 +99,9 @@ impl Maritime {
         let in_areas = || {
             let areas = self.areas.as_ref()?;
             let files = areas.source_files(super::TileSource::OpenFreeMap, FILE);
-            files.iter().find_map(|f| cached(f))
+            files.iter().find_map(|f| {
+                disk::read_saved(f, |b| verified(b).then(|| parse(b).ok()).flatten()).flatten()
+            })
         };
         if let Some(tiles) = self.file.as_deref().and_then(cached).or_else(in_areas) {
             log::info!("maritime overlay: {} tiles", tiles.len());

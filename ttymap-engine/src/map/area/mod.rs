@@ -30,7 +30,7 @@ pub use save::{Count, Download, Progress, count, start};
 use crate::map::terrain::source::DIR as DEM_DIR;
 use crate::map::tile::TileSource;
 
-const META: &str = "area.json";
+pub(crate) const META: &str = "area.json";
 const LOCK: &str = ".lock";
 /// A lock not touched for this long was left by a process that died.
 const LOCK_STALE: Duration = Duration::from_secs(60);
@@ -246,7 +246,78 @@ impl Areas {
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use super::*;
+    use crate::map::terrain::source::DemFetcher;
+    use crate::map::tile::TileKey;
+    use crate::map::tile::disk::{read_newest, tile_path};
+    use crate::map::tile::fetch::TileFetcher;
+
+    const TILE: &[u8] = include_bytes!("../../../benches/fixtures/z14.pbf");
+
+    fn files(dir: &std::path::Path, out: &mut Vec<(PathBuf, u64, SystemTime)>) {
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            let m = e.metadata().unwrap();
+            if m.is_dir() {
+                files(&e.path(), out);
+            } else {
+                out.push((e.path(), m.len(), m.modified().unwrap()));
+            }
+        }
+        out.sort();
+    }
+
+    #[test]
+    fn reading_every_tile_of_an_area_changes_nothing_in_it() {
+        let root = std::env::temp_dir().join(format!("ttymap-area-read-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let area = root.join("a");
+        let build = area.join("openfreemap/b1");
+        let (good, empty, broken) = (
+            TileKey::new(14, 1, 1),
+            TileKey::new(14, 1, 2),
+            TileKey::new(14, 1, 3),
+        );
+        let no_elevation = TileKey::new(11, 1, 1);
+        for (path, body) in [
+            (area.join(META), &b"{}"[..]),
+            (tile_path(&build, &good), TILE),
+            (tile_path(&build, &empty), b""),
+            (tile_path(&build, &broken), b"not a tile"),
+            (tile_path(&area.join(DEM_DIR), &no_elevation), b""),
+        ] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, body).unwrap();
+            let old = SystemTime::now() - Duration::from_secs(7200);
+            let f = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            f.set_modified(old).unwrap();
+        }
+        let mut before = Vec::new();
+        files(&root, &mut before);
+
+        let dirs = [build];
+        let read = |key| read_newest(&dirs, key);
+        assert!(read(&good).is_some_and(|(t, older)| !t.layers.is_empty() && !older));
+        assert!(
+            read(&empty).is_some_and(|(t, older)| t.layers.is_empty() && !older),
+            "a tile saved empty is there, not missing"
+        );
+        assert!(
+            read(&broken).is_none(),
+            "a broken one is asked of the network"
+        );
+        let dem = DemFetcher::reading(Areas::open(root.clone()));
+        assert!(
+            matches!(dem.fetch(&no_elevation), Ok(None)),
+            "no elevation is an answer, not a miss"
+        );
+
+        let mut after = Vec::new();
+        files(&root, &mut after);
+        assert_eq!(after, before);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn ids_are_plain_and_unique() {
