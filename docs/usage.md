@@ -68,9 +68,9 @@ Every request carries the User-Agent `ttymap/<version> (https://github.com/Kohei
 
 | Service | When | What is sent | To stop it |
 | --- | --- | --- | --- |
-| OpenFreeMap (map tiles) | each view not in the disk cache | tile numbers | none; a cached view needs no network |
+| OpenFreeMap (map tiles) | each view not in the disk cache, and *Save this area* | tile numbers | none; a cached view needs no network |
 | GitHub release asset (sea borders for zooms 0–3) | once, the first time the world is in view | nothing else | none |
-| AWS Terrain Tiles (elevation) | in the 3D view | tile numbers | `ttymap.opt.render.terrain = false` |
+| AWS Terrain Tiles (elevation) | in the 3D view, and *Save this area* | tile numbers | `ttymap.opt.render.terrain = false` |
 | GitHub (`git fetch` of the bundled plugins) | at start, after an install or update | what git sends | `plugins = {}` on ttymap's repository and `enabled = false` on each of the others ([Choosing plugins](plugins-from-git.md#choosing-plugins)) |
 | ipapi.co (your place from your IP) | *Jump to here*, *Geohash today*, or at start with `locate = true` ([info](configuration.md#options-reference)); at most once a day | your IP address | don't use them (`require("ttymap.here").endpoint` points it elsewhere) |
 | Nominatim, then Photon (search) | `s` and `ttymap ctl goto NAME` | your query, the area in view and the label language | don't search |
@@ -79,10 +79,11 @@ Every request carries the User-Agent `ttymap/<version> (https://github.com/Kohei
 | OpenSky, USGS, CelesTrak, Wikipedia, geo.crox.net | only while that plugin's window is open or its command runs | the area in view (OpenSky, Wikipedia), satellite numbers (CelesTrak), a date (geo.crox.net, plain HTTP) | close it, or turn it off ([Choosing plugins](plugins-from-git.md#choosing-plugins)) |
 
 Map tiles, elevation and sea borders are kept in the cache directory, within `ttymap.opt.cache.disk_mb` ([Configuration](configuration.md)).
+Saved areas are kept apart, in the data directory, outside that limit.
 
-OpenFreeMap publishes a new build of its map each week; ttymap looks for one at start and every hour. When a new build comes, the map stays as it is: each tile in view is fetched again behind it, after any tile still missing, and drawn anew as it comes; one that fails keeps its old copy.
+OpenFreeMap publishes a new map build each week; ttymap looks for one at start and every hour. When one comes, each tile in view is fetched again behind the map, after any still missing, and redrawn as it comes; one that fails keeps its old copy.
 
-Tiles of earlier builds stay on disk. A tile the new build has not brought yet is drawn from the newest earlier one; `snap` and `ctl wait` draw it without waiting for the new one.
+Tiles of earlier builds stay on disk; one the new build lacks yet is drawn from the newest earlier one; `snap` and `ctl wait` draw it without waiting for the new one.
 When the cache is full, replaced tiles go first, then those used longest ago.
 
 Until a tile comes, the nearest coarser one in memory is drawn in its place, scaled up, without its buildings and names; terrain likewise. `ctl wait`, `snap` and films still wait for the real tiles.
@@ -105,8 +106,7 @@ HTTPS_PROXY=http://proxy.example:3128 ttymap   # HTTP proxy for https:// URLs
 | `ALL_PROXY` | both, when the specific one is unset |
 | `NO_PROXY` | comma-separated hosts, domains or IP ranges reached directly |
 
-If the proxy is down, requests fail; they don't fall back to a direct
-connection. [Plugins from git](plugins-from-git.md) are fetched by
+If the proxy is down, requests fail; none goes direct. [Plugins from git](plugins-from-git.md) are fetched by
 `git`, which has its own proxy settings (`http.proxy` in `git config`).
 
 ## External control (Unix only, opt-in)
