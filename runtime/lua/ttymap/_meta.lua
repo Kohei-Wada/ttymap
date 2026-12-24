@@ -84,6 +84,14 @@ function Connection:send(line) end
 --- Stop the program. Idempotent.
 function Connection:close() end
 
+---@class ttymap.Download
+local Download = {}
+--- `{ state, total, done, copied, fetched, mb, failed, message }`; `state` is `"running"`, `"done"`, `"part_done"`, `"cancelled"` or `"failed"`.
+---@return table
+function Download:progress() end
+--- Stop after the tiles on their way.
+function Download:cancel() end
+
 ---@class ttymap.Store
 local Store = {}
 ---@param key string
@@ -533,6 +541,27 @@ function ttymap.log.info(message) end
 function ttymap.log.warn(message) end
 ---@param message string
 function ttymap.log.error(message) end
+
+---@class ttymap.areas
+ttymap.areas = {}
+---@param bounds { west: number, south: number, east: number, north: number }
+---@param id? string
+---@param refresh? boolean
+---@return { tiles: integer, too_large: boolean, max_area_tiles: integer, mb?: number, fetch?: integer, fetch_mb?: number, parts?: integer, by_bytes?: boolean, max_tiles?: integer, max_mb?: integer }
+function ttymap.areas.plan(bounds, id, refresh) end
+---@param opts { name: string, bounds: table, id?: string, refresh?: boolean }
+---@return ttymap.Download
+---@return string id
+function ttymap.areas.save(opts) end
+---@return table[]
+function ttymap.areas.list() end
+---@param id string
+---@param name string
+---@return string? err
+function ttymap.areas.rename(id, name) end
+---@param id string
+---@return string? err
+function ttymap.areas.delete(id) end
 
 ---@class ttymap.storage
 ttymap.storage = {}
