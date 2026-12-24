@@ -148,6 +148,7 @@ impl GlobeTile {
 /// The ball as one frame's camera sees it. Points are kept from the
 /// sphere's center, turned with the camera: x right, y ahead, z up at
 /// the ground under the eye.
+#[derive(Clone)]
 pub(super) struct Globe {
     pub(super) tiles: Vec<(TileKey, Arc<GlobeTile>)>,
     /// The sphere's center is `R` + `pivot` under the camera's ground,
@@ -181,6 +182,37 @@ pub(super) struct Globe {
     /// ring is pushed all round the limb.
     opposite: LonLat,
     behind: Option<LonLat>,
+}
+
+/// Equal when laid out alike from the same tiles.
+impl PartialEq for Globe {
+    fn eq(&self, o: &Self) -> bool {
+        let Globe {
+            tiles,
+            pivot,
+            rho,
+            base,
+            foot,
+            shrink,
+            eye,
+            lat0,
+            lon0,
+            turn,
+            rot,
+            seam,
+            rivers,
+            opposite,
+            behind,
+        } = self;
+        tiles.len() == o.tiles.len()
+            && (tiles.iter().zip(&o.tiles)).all(|((k, t), (l, u))| k == l && Arc::ptr_eq(t, u))
+            && (pivot, rho, base, foot, shrink, eye, lat0, lon0)
+                == (
+                    &o.pivot, &o.rho, &o.base, &o.foot, &o.shrink, &o.eye, &o.lat0, &o.lon0,
+                )
+            && (turn, rot, seam, rivers, opposite, behind)
+                == (&o.turn, &o.rot, &o.seam, &o.rivers, &o.opposite, &o.behind)
+    }
 }
 
 /// The unit vector to `lon`, `lat` (radians) from the earth's center.

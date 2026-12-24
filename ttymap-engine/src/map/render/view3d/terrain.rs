@@ -244,6 +244,7 @@ pub(super) fn pivot_of(
 
 /// The terrain's colors: one per `RAMP_STEP` metres from the sea up, and
 /// the ridge outline.
+#[derive(Clone, PartialEq)]
 pub(super) struct Colors {
     ramp: Vec<Color>,
     pub(super) ridge: Color,
