@@ -18,6 +18,10 @@
 //! reads the system clock for them, so tests and a headless or fast
 //! replay decide what time it is.
 //!
+//! `ttymap.clock()` is the world's time, unix seconds: the wall clock
+//! until a plugin sets it ([`TickRegistry::set_clock`]). Set, it runs
+//! on the core's clock, so it too stands still inside a callback.
+//!
 //! # Identity, removal, reentrancy
 //!
 //! Each `subscribe` call returns a monotonic `u64`. The Lua surface
@@ -191,6 +195,12 @@ impl Default for Clock {
     }
 }
 
+fn wall_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
 /// What `ttymap.on_tick`'s `opts` ask of a subscriber.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TickOpts {
@@ -218,6 +228,17 @@ pub struct TickRegistry {
     /// Kept apart so the first map frame still gets `dt` 0.
     last_before_map: Cell<Option<Instant>>,
     plugins: Rc<PluginStats>,
+    world: Cell<Option<World>>,
+}
+
+/// The world's time a plugin set: unix seconds `at` when the core's
+/// clock read `since`, running `rate` times as fast.
+#[derive(Clone, Copy, Debug)]
+struct World {
+    at: f64,
+    since: f64,
+    rate: f64,
+    id: u64,
 }
 
 impl TickRegistry {
@@ -262,6 +283,54 @@ impl TickRegistry {
             .get()
             .duration_since(self.clock.epoch)
             .as_secs_f64()
+    }
+
+    /// The world's time in unix seconds, as `ttymap.clock()` gives it.
+    pub fn clock(&self) -> f64 {
+        self.held_clock().unwrap_or_else(wall_now)
+    }
+
+    /// The world's time while a plugin holds the clock.
+    pub fn held_clock(&self) -> Option<f64> {
+        let w = self.world.get()?;
+        Some(w.at + w.rate * (self.now_secs() - w.since))
+    }
+
+    /// Hold the world's clock at `at` (where it is when `None`),
+    /// running `rate` times as fast, until [`Self::release_clock`] with
+    /// the id returned or another hold.
+    pub fn set_clock(&self, at: Option<f64>, rate: f64) -> u64 {
+        let at = at.unwrap_or_else(|| self.clock());
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.world.set(Some(World {
+            at,
+            since: self.now_secs(),
+            rate,
+            id,
+        }));
+        id
+    }
+
+    /// Give the clock back to the wall, if hold `id` still has it.
+    pub fn release_clock(&self, id: u64) {
+        if self.world.get().is_some_and(|w| w.id == id) {
+            self.world.set(None);
+        }
+    }
+
+    /// Seconds on the core's clock until the world's clock, held,
+    /// turns its next minute; `None` unheld or stopped, or so far out
+    /// that a minute is lost in the time's precision.
+    pub fn clock_turns_in(&self) -> Option<f64> {
+        let w = self.world.get().filter(|w| w.rate != 0.0)?;
+        let t = self.held_clock()?;
+        let next = if w.rate > 0.0 {
+            ((t / 60.0).floor() + 1.0) * 60.0
+        } else {
+            ((t / 60.0).ceil() - 1.0) * 60.0
+        };
+        let wait = (next - t) / w.rate;
+        (wait > 0.0).then_some(wait)
     }
 
     /// What each plugin cost, charged by every kind of callback.

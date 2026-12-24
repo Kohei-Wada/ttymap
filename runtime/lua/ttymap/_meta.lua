@@ -340,9 +340,20 @@ ttymap.opt = {}
 function ttymap.notify(message, opts) end
 
 --- The point the sun stands straight over, in degrees.
----@param t? number Unix seconds; now when nil.
+---@param t? number Unix seconds; `ttymap.clock()` when nil.
 ---@return { lon: number, lat: number }
 function ttymap.sun(t) end
+
+--- The world's time in unix seconds: the wall clock unless a plugin set it.
+---@return number
+function ttymap.clock() end
+
+--- Set the world's time: `at` unix seconds (where it is when nil), running
+--- `rate` times as fast (1 when nil; 0 stops it, below 0 runs it back).
+--- `:remove()` gives it back to the wall clock, unless another set it since.
+---@param spec? { at?: number, rate?: number }
+---@return ttymap.Handle
+function ttymap.set_clock(spec) end
 
 --- ttymap's clock in seconds: moved by the loop, not the wall clock.
 ---@return number

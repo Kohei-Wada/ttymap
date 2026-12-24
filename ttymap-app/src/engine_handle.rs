@@ -311,7 +311,7 @@ impl EngineHandle {
     pub fn request_redraw(
         &self,
         id: u64,
-        time: f64,
+        (time, clock): (f64, Option<f64>),
         mode: DrawMode,
         viewport: Viewport,
         overlays: Overlays,
@@ -319,6 +319,7 @@ impl EngineHandle {
         self.send(EngineCommand::Draw {
             id,
             time,
+            clock,
             mode,
             viewport,
             overlays,

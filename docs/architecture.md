@@ -7,7 +7,7 @@ The reasons behind the rules: [Design philosophy](design.md). The 3D renderer:
 
 ## Crates
 
-Seven crates (#351). Each depends only on crates above it in this list;
+Seven crates. Each depends only on crates above it in this list;
 Cargo rejects anything else.
 
 | Crate | What it holds | Depends on |
@@ -56,8 +56,8 @@ The parent owns input, drawing, the Lua runtime, the compositor, and
 the only `MapState` (the camera). The child owns the tile cache, the
 fetch and decode pipeline and the render thread, and no camera: it draws
 the `Viewport` it is sent. On a `MapAction` the parent updates
-`MapState` and sends `EngineCommand::Draw { id, time, mode, viewport,
-overlays }`. Lua's `ttymap.map.camera()` reads the parent's copy, never
+`MapState` and sends `EngineCommand::Draw { id, time, clock, mode,
+viewport, overlays }`. Lua's `ttymap.map.camera()` reads the parent's copy, never
 crossing the pipe.
 
 The engine keeps the objects Lua places between draws. Before a `Draw`,

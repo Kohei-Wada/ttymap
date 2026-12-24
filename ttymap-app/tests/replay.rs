@@ -53,6 +53,7 @@ fn record_with(path: &Path, over: impl Fn(&Recorder, usize)) {
         recorder.write(&EngineCommand::Draw {
             id,
             time: 1_800_000_000.0,
+            clock: None,
             mode: DrawMode::Hurry,
             viewport: Viewport {
                 aspect: 1.0,

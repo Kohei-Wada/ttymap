@@ -46,14 +46,13 @@ local function format_speed(mps)
     return string.format("%.1f km/s", mps / 1000)
 end
 
--- Mean solar time at `lon` derived from the system UTC clock —
+-- Mean solar time at `lon` derived from `ttymap.clock()` —
 -- 15° east of Greenwich is +1h, antimeridian is ±12h, normalised to
 -- the 0–24h range. No DST, no time zones — this is "where is the
 -- sun" not "what time is it on someone's wristwatch".
 local function solar_time(lon)
-    local t = os.date("!*t", os.time())
-    local utc_h = t.hour + t.min / 60 + t.sec / 3600
-    local h = (utc_h + lon / 15) % 24
+    local h = ((ttymap.clock() // 1) / 3600 + lon / 15) % 24
+    if h ~= h then return "--:--" end -- NaN: a clock set past the range of numbers
     if h < 0 then h = h + 24 end
     local hh = math.floor(h)
     local mm = math.floor((h - hh) * 60 + 0.5)

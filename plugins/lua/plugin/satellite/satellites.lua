@@ -374,7 +374,7 @@ function M.make(specs)
 
             -- Re-propagate every loop tick while visible. Pure-Rust
             -- SGP4 runs in microseconds; passing nil for the time
-            -- arg uses sub-second wall-clock for smooth motion.
+            -- arg uses `ttymap.clock()`, sub-second, for smooth motion.
             -- `propagate_batch` keeps a few-thousand-sat group to
             -- one Lua/Rust crossing per frame.
             if sat.visible and sat.tles then
@@ -384,7 +384,7 @@ function M.make(specs)
                     local pos = ttymap.sgp4.propagate(sat.tles)
                     if pos then sat.positions = pos end
                     -- Which way it flies, from where it is a few seconds on.
-                    local t = os.time()
+                    local t = ttymap.clock()
                     local a, b = ttymap.sgp4.propagate(sat.tles, t), ttymap.sgp4.propagate(sat.tles, t + 10)
                     if a and b then sat.course = { course(a, b) } end
                 end

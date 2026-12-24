@@ -174,6 +174,44 @@ use ttymap_tui::compositor::op::Op;
 
 // ── Install entry point ─────────────────────────────────────────────
 
+/// `ttymap.clock()`, the world's time, and `ttymap.set_clock{ at, rate }`,
+/// which holds it until its handle's `:remove()` or another hold.
+fn install_clock(
+    lua: &Lua,
+    ttymap: &Table,
+    ticks: &std::rc::Rc<crate::tick::TickRegistry>,
+) -> mlua::Result<()> {
+    let ticks_for_clock = std::rc::Rc::clone(ticks);
+    ttymap.set(
+        "clock",
+        lua.create_function(move |_, ()| Ok(ticks_for_clock.clock()))?,
+    )?;
+    let ticks = std::rc::Rc::clone(ticks);
+    ttymap.set(
+        "set_clock",
+        lua.create_function(move |_, spec: Option<Table>| {
+            args::check_opts(spec.as_ref(), "set_clock", &["at", "rate"])?;
+            let field = |name: &str| -> mlua::Result<Option<f64>> {
+                let v = match &spec {
+                    Some(t) => t.get::<Option<f64>>(name)?,
+                    None => None,
+                };
+                match v {
+                    Some(v) if !v.is_finite() => Err(mlua::Error::runtime(format!(
+                        "set_clock: {name} must be a finite number"
+                    ))),
+                    v => Ok(v),
+                }
+            };
+            let id = ticks.set_clock(field("at")?, field("rate")?.unwrap_or(1.0));
+            let ticks = std::rc::Rc::clone(&ticks);
+            Ok(crate::bridge::event_handle::EventHandle::new(
+                std::rc::Rc::new(move || ticks.release_clock(id)),
+            ))
+        })?,
+    )
+}
+
 /// Extend the `ttymap` global with the plugin runtime API
 /// (`http` / `map` / `api` / `register_*` / `notify` / `on_event` …)
 /// and return the host handles plugins read view state through.
@@ -298,7 +336,9 @@ pub fn install(
             Namespace::build(
                 lua,
                 &build("sgp4"),
-                sgp4::HostSgp4,
+                sgp4::HostSgp4 {
+                    ticks: std::rc::Rc::clone(&ticks),
+                },
                 sgp4::HostSgp4::add_methods,
             )?,
         ),
@@ -360,9 +400,10 @@ pub fn install(
         &ttymap,
         ops.clone(),
         shared.clone(),
-        ticks,
+        std::rc::Rc::clone(&ticks),
         ctl.clone(),
     )?;
+    install_clock(lua, &ttymap, &ticks)?;
 
     // ── ttymap.notify ────────────────────────────────────────────────
     //
@@ -394,16 +435,13 @@ pub fn install(
 
     // ── ttymap.sun ───────────────────────────────────────────────────
     //
-    // The subsolar point at unix time `t` (the wall clock when nil), by
+    // The subsolar point at unix time `t` (`ttymap.clock()` when nil), by
     // the sums the 3D view lights the earth with.
+    let ticks_for_sun = std::rc::Rc::clone(&ticks);
     ttymap.set(
         "sun",
-        lua.create_function(|lua, t: Option<f64>| {
-            let t = t.unwrap_or_else(|| {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0.0, |d| d.as_secs_f64())
-            });
+        lua.create_function(move |lua, t: Option<f64>| {
+            let t = t.unwrap_or_else(|| ticks_for_sun.clock());
             let at = ttymap_engine::geo::subsolar(t);
             let out = lua.create_table()?;
             out.set("lon", at.lon)?;

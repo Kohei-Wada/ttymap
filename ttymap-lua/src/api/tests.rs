@@ -2162,3 +2162,124 @@ fn sun_gives_the_point_under_the_sun_now_or_at_a_time() {
     );
     assert!(lua.load("ttymap.sun('noon')").exec().is_err());
 }
+
+#[test]
+fn the_clock_is_the_wall_clock_until_a_plugin_sets_it() {
+    let Vm {
+        lua,
+        ticks,
+        handles: _handles,
+        ..
+    } = Vm::install(mlua::Lua::new(), None);
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let clock: f64 = lua.load("return ttymap.clock()").eval().expect("clock");
+    assert!((clock - wall).abs() < 5.0, "{clock} {wall}");
+    assert_eq!(ticks.held_clock(), None);
+
+    let start = std::time::Instant::now();
+    ticks.set_now(start);
+    lua.load("held = ttymap.set_clock{ at = 1797822000, rate = 60 }")
+        .exec()
+        .expect("set");
+    let at = |s: f64| {
+        ticks.set_now(start + std::time::Duration::from_secs_f64(s));
+        lua.load("return ttymap.clock()")
+            .eval::<f64>()
+            .expect("clock")
+    };
+    assert_eq!(at(0.0), 1_797_822_000.0);
+    assert_eq!(at(2.0), 1_797_822_120.0, "a minute a second");
+    assert_eq!(ticks.held_clock(), Some(1_797_822_120.0));
+    assert_eq!(ticks.clock_turns_in(), Some(1.0));
+
+    // The sun and the satellites read it when given no time.
+    let (lon, at_lon): (f64, f64) = lua
+        .load("return ttymap.sun().lon, ttymap.sun(ttymap.clock()).lon")
+        .eval()
+        .expect("sun");
+    assert_eq!(lon, at_lon);
+    let (lat, at_lat): (f64, f64) = lua
+        .load(
+            r#"
+            local tle = ttymap.sgp4.parse_tle(
+                "ISS (ZARYA)\n" ..
+                "1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927\n" ..
+                "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537"
+            )
+            return ttymap.sgp4.propagate(tle).lat, ttymap.sgp4.propagate(tle, ttymap.clock()).lat
+            "#,
+        )
+        .eval()
+        .expect("propagate");
+    assert_eq!(lat, at_lat);
+
+    lua.load("ttymap.set_clock{ rate = 0 }")
+        .exec()
+        .expect("stop");
+    assert_eq!(at(10.0), 1_797_822_120.0, "stopped where it was");
+    assert_eq!(ticks.clock_turns_in(), None);
+    lua.load("back = ttymap.set_clock{ rate = -120 }")
+        .exec()
+        .expect("back");
+    assert_eq!(at(11.0), 1_797_822_000.0);
+    assert_eq!(ticks.clock_turns_in(), Some(0.5), "the minute before");
+
+    lua.load("held:remove()").exec().expect("remove");
+    assert!(
+        ticks.held_clock().is_some(),
+        "an older hold gives nothing back"
+    );
+    lua.load("back:remove(); back:remove()")
+        .exec()
+        .expect("remove");
+    assert_eq!(ticks.held_clock(), None, "back to the wall clock");
+
+    for bad in [
+        "ttymap.set_clock{ speed = 2 }",
+        "ttymap.set_clock{ rate = 0/0 }",
+        "ttymap.set_clock{ at = 'noon' }",
+    ] {
+        assert!(lua.load(bad).exec().is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_world_clock_far_out_of_range_gives_answers_without_panicking() {
+    let Vm {
+        lua,
+        ticks,
+        handles: _handles,
+        ..
+    } = Vm::install(mlua::Lua::new(), None);
+    let start = std::time::Instant::now();
+    ticks.set_now(start);
+    for spec in [
+        "at = 1e300, rate = 1e300",
+        "at = -1e300, rate = -1e300",
+        "at = 1.7e308, rate = 1e308",
+    ] {
+        lua.load(format!("held = ttymap.set_clock{{ {spec} }}"))
+            .exec()
+            .expect(spec);
+        for s in [0.0, 5.0] {
+            ticks.set_now(start + std::time::Duration::from_secs_f64(s));
+            lua.load(
+                r#"
+                local tle = ttymap.sgp4.parse_tle(
+                    "ISS (ZARYA)\n" ..
+                    "1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927\n" ..
+                    "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537"
+                )
+                local _ = ttymap.clock(), ttymap.sun(), ttymap.sun(ttymap.clock())
+                local _ = ttymap.sgp4.propagate(tle), ttymap.sgp4.propagate_batch({ tle })
+                "#,
+            )
+            .exec()
+            .expect(spec);
+        }
+        assert!(ticks.clock_turns_in().is_none(), "{spec}");
+    }
+}

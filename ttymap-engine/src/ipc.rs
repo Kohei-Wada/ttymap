@@ -34,7 +34,7 @@ use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -90,11 +90,13 @@ pub enum EngineCommand {
     /// renders exactly the viewport it is handed. `id`
     /// comes back with the frame drawn for it. `time` is the unix
     /// seconds it is drawn for: the sky's, and how long labels stay
-    /// hidden; the engine reads no clock for what it draws. `mode`
-    /// says whether it waits for the tiles.
+    /// hidden; the engine reads no clock for what it draws. `clock`,
+    /// when a plugin set the world's time, is the sky's in its place.
+    /// `mode` says whether it waits for the tiles.
     Draw {
         id: u64,
         time: f64,
+        clock: Option<f64>,
         mode: DrawMode,
         viewport: Viewport,
         overlays: Overlays,
@@ -596,6 +598,7 @@ mod tests {
         let cmd = EngineCommand::Draw {
             id: 9,
             time: 1_800_000_000.5,
+            clock: Some(1_700_000_000.25),
             mode: DrawMode::Wait { max_ms: 30_000 },
             viewport,
             overlays,
@@ -604,12 +607,14 @@ mod tests {
             EngineCommand::Draw {
                 id,
                 time,
+                clock,
                 mode,
                 viewport,
                 overlays,
             } => {
                 assert_eq!(id, 9);
                 assert_eq!(time, 1_800_000_000.5);
+                assert_eq!(clock, Some(1_700_000_000.25));
                 assert_eq!(mode, DrawMode::Wait { max_ms: 30_000 });
                 assert_eq!(viewport.zoom, 6.5);
                 assert_eq!(viewport.center.lon, 13.4);

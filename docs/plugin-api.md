@@ -140,7 +140,7 @@ error that says to use the dot.
 | `ttymap.map`     | `.camera()` → `{lon, lat, zoom, heading, pitch, mode, ...}` (see [The camera](plugin-camera.md)), `.set_camera{...}` changes any of those fields at once, `.fly(target, opts?)` → a flight / `.follow{...}` → a follower (see [Who drives the camera](plugin-camera.md#who-drives-the-camera)), `.add_model{...}` places a 3D wireframe kept until removed (see [Models](plugin-marks.md#models)), `.add_marks{...}` keeps points and labels drawn every frame until removed (see [Marks](plugin-marks.md#marks)), `.set_labels_visible(bool)` (all map labels), `.set_layer_visible(name, bool)` (every feature of one tile layer the map draws, e.g. `"water"`, `"building"`; another name is an error) |
 | `ttymap.json`    | `.parse(s)` → value, or `nil, err`; `.stringify(value)` → string. An empty table is `{}` unless `.array(t)` marked it a list; `.array` returns `t`. A list with string keys is an error, and so is marking a table that has a metatable |
 | `ttymap.process` | `.spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome. `.open(argv [, opts])` starts a program the same way and keeps it as a connection. `local line, err = conn:try_take()` is the next line of its stdout, or `nil, nil` when none waits. Once the program has ended and its lines are taken, it is `nil, err` from then on: `"closed"` after a clean exit, else the exit code and the last line of stderr. A line over 1 MiB comes in pieces. `conn:send(line)` queues a line for its stdin and returns `true`, or `nil, "full"` while the program is not reading, or `nil, "closed"`. `conn:close()` stops it as `job:cancel()` does; so do dropping the connection and quitting ttymap. Opening it again after it ends is the plugin's job |
-| `ttymap.sgp4`    | `.parse_tle(text)` → handle, or `nil, err`; `.parse_tles(text)` → handles, or an empty list and `err` when any TLE in the block is malformed; `.propagate(handle, t?)` → `{ lon, lat, alt, speed }` (metres above the ellipsoid, m/s), `.propagate_batch` |
+| `ttymap.sgp4`    | `.parse_tle(text)` → handle, or `nil, err`; `.parse_tles(text)` → handles, or an empty list and `err` when any TLE in the block is malformed; `.propagate(handle, t?)` → `{ lon, lat, alt, speed }` (metres above the ellipsoid, m/s; `t` is `ttymap.clock()` when nil), `.propagate_batch` |
 | `ttymap.tile`    | `.attribution()`                                                                               |
 | `ttymap.keymap`  | `.set(name, keys)`, `.del(name)`, `.list()` → `{ { id, keys, label, builtin }, … }`: every built-in action, then every plugin key (`keys` empty when unbound); `.releases()` → whether the terminal sends key releases (see [Holding a key](plugin-loops.md#holding-a-key)) |
 | `ttymap.log`     | `.info(msg)`, `.warn(msg)`, `.error(msg)` — forward to host log at target `lua`                |
@@ -153,8 +153,9 @@ priority first). Both directories are `nil` when none could be resolved; without
 `config_dir` is not where `init.lua` is.
 
 `ttymap.sun(t?)` gives the point the sun stands straight over at unix
-time `t`, now when nil: `{ lon, lat }` in degrees, to about 0.5°, the
-sun the [3D view](3d-view.md) lights the earth by.
+time `t`, [`ttymap.clock()`](plugin-loops.md#the-worlds-clock) when nil:
+`{ lon, lat }` in degrees, to about 0.5°, the sun the
+[3D view](3d-view.md) lights the earth by.
 
 `ttymap.api.*`, where `window`, `palette`, `frame` and `ctl` lived
 before, is kept for one release: every name under it is an error that
@@ -200,8 +201,10 @@ the costs `tick_stats` measures (`avg_ms`).
 - `ttymap.json.parse` and `fetch(url, { json = true })` turn JSON `null`
   into `nil`, so a `null` in an array leaves a hole: walk it with a
   numeric `for` up to the length you expect, not `ipairs`.
-- `os.time()` and `os.date()` work; for a deadline or an animation use
-  `ttymap.now()`, ttymap's own [clock](plugin-loops.md#the-clock).
+- `os.time()` and `os.date()` work and give real time; for a deadline or
+  an animation use `ttymap.now()`, ttymap's own
+  [clock](plugin-loops.md#the-clock), and for where the sun is,
+  `ttymap.clock()`, which a plugin may speed up.
 - A plugin key takes precedence over a built-in action on the same key:
   `key = "f"` hides the map's own `f` until the plugin's handle is
   removed.

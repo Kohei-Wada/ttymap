@@ -3475,6 +3475,79 @@ fn no_stars_by_day_from_the_ground() {
     assert!((0..on.cells.len()).all(|i| cell(&on, i) == cell(&off, i)));
 }
 
+#[test]
+fn the_sky_follows_the_world_clock_unless_a_time_or_look_is_held() {
+    let shot = |when: Sky, clock: Option<f64>| {
+        let mut r = View3dRenderer::new();
+        r.sky = SkyLook {
+            when,
+            ..night(true)
+        };
+        r.clock = clock;
+        Shot {
+            fixture: &BARE,
+            zoom: 13.0,
+            view: look(0.0, 5.0),
+            ground: Some(&**HILLS as &dyn Fn(f64, f64) -> f32),
+            others: Some(&countryside),
+            ..Shot::default()
+        }
+        .take_by(&mut r)
+        .to_ansi()
+    };
+    let sunset = shot(Sky::At(SUNSET), None);
+    assert_eq!(shot(Sky::Clock, Some(SUNSET as f64)), sunset);
+    assert_ne!(shot(Sky::Clock, None), sunset, "drawn for the frame's time");
+    let day = Sky::At(SUNSET - 5 * 3600);
+    assert_eq!(shot(day, Some(SUNSET as f64)), shot(day, None));
+    let noon = Sky::Look(SkyTime::Noon);
+    assert_eq!(shot(noon, Some(SUNSET as f64)), shot(noon, None));
+}
+
+#[test]
+fn a_world_clock_far_out_of_range_draws_without_panicking() {
+    let space = Fixture {
+        center: JAPAN,
+        ..TOKYO
+    };
+    let high = View3d {
+        heading: 0.0,
+        pitch: 90.0,
+        alt: Some(crate::map::Alt {
+            m: 36_000_000.0,
+            sea: false,
+            eye: true,
+        }),
+        ..View3d::default()
+    };
+    for clock in [1e300, -1e300, f64::MAX, f64::INFINITY, f64::NEG_INFINITY] {
+        for when in [Sky::Clock, Sky::SolarTime(18 * 60 + 30)] {
+            let mut r = View3dRenderer::new();
+            r.sky = SkyLook {
+                when,
+                ..night(true)
+            };
+            r.clock = Some(clock);
+            Shot {
+                fixture: &BARE,
+                zoom: 13.0,
+                view: look(0.0, 5.0),
+                ground: Some(&**HILLS as &dyn Fn(f64, f64) -> f32),
+                others: Some(&countryside),
+                ..Shot::default()
+            }
+            .take_by(&mut r);
+            Shot {
+                fixture: &space,
+                view: high,
+                others: Some(&world),
+                ..Shot::default()
+            }
+            .take_by(&mut r);
+        }
+    }
+}
+
 /// An eye `away` metres from a model `alt` metres over the sea at `at`,
 /// looking at it from `heading` and `pitch` as the chase camera does,
 /// a little off it so that it lies inside cells: the cells the model

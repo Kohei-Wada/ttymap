@@ -234,7 +234,8 @@ ttymap.opt.render.sky = "18:30"   -- mean solar time at the map's center: "12:00
 ttymap.opt.render.sky = false
 ```
 
-`true`, the default, follows the clock. The *Sky* command in the `:`
+`true`, the default, follows the clock, which a plugin may set
+([`ttymap.set_clock`](plugin-loops.md#the-worlds-clock)). The *Sky* command in the `:`
 palette changes it while ttymap runs, for that session only: moving
 through its list shows each sky, Enter keeps one, Escape goes back. To
 keep a choice, set the option above in your `init.lua`; to give the

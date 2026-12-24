@@ -24,7 +24,6 @@
 
 use super::ns::Methods;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use mlua::{AnyUserData, Lua, Table, UserData};
 use sgp4::{Constants, Elements, MinutesSinceEpoch};
@@ -37,7 +36,10 @@ const SECS_PER_JULIAN_YEAR: f64 = 365.25 * 86400.0;
 
 // ── ttymap.sgp4 namespace ───────────────────────────────────────────
 
-pub struct HostSgp4;
+/// Propagates to `ttymap.clock()` when no time is given.
+pub struct HostSgp4 {
+    pub(crate) ticks: std::rc::Rc<crate::tick::TickRegistry>,
+}
 
 impl HostSgp4 {
     pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
@@ -70,14 +72,14 @@ impl HostSgp4 {
         });
 
         // `ttymap.sgp4.propagate(handle [, unix_time])` — propagate
-        // to wall-clock now (or `unix_time` if provided) and return
+        // to `ttymap.clock()` (or `unix_time` if provided) and return
         // `{lon, lat, alt, speed}` (metres, m/s). Nil on propagate error so
         // a degraded TLE just stops moving rather than crashing.
         methods.add_method(
             "propagate",
-            |lua, _this, (handle, t): (AnyUserData, Option<f64>)| {
+            |lua, this, (handle, t): (AnyUserData, Option<f64>)| {
                 let tle = handle.borrow::<LuaTle>()?;
-                let when = t.unwrap_or_else(unix_now);
+                let when = t.unwrap_or_else(|| this.ticks.clock());
                 propagate_one(&tle, when)
                     .map(|p| position_to_lua(lua, &p))
                     .transpose()
@@ -93,8 +95,8 @@ impl HostSgp4 {
         // round-trip, which is why this lives on the Rust side.
         methods.add_method(
             "propagate_batch",
-            |lua, _this, (handles, t): (Table, Option<f64>)| {
-                let when = t.unwrap_or_else(unix_now);
+            |lua, this, (handles, t): (Table, Option<f64>)| {
+                let when = t.unwrap_or_else(|| this.ticks.clock());
                 let result = lua.create_table()?;
                 let len = handles.raw_len();
                 for i in 1..=len {
@@ -270,13 +272,6 @@ fn position_to_lua(lua: &Lua, p: &Position) -> mlua::Result<Table> {
     t.set("alt", p.alt_m)?;
     t.set("speed", p.speed_ms)?;
     Ok(t)
-}
-
-fn unix_now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
 }
 
 // ── tests ──────────────────────────────────────────────────────────

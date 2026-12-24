@@ -175,6 +175,7 @@ fn satellites_at(cached: bool, answer: &str, seconds: f64, dt: f64, speed: f64) 
         os.time = function() return math.floor(now) end
         ttymap = {{
             now = function() return now * {speed} end,
+            clock = function() return now end,
             on_tick = function(fn)
                 ticks[#ticks + 1] = fn
                 return {{ remove = function() end }}

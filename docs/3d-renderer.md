@@ -106,8 +106,9 @@ The ground is split by depth so each piece is drawn once.
   approximate solar coordinates, with no network. Four looks blend by
   the sun's height (−12° to −4° night to morning or evening, +2° to +20°
   to noon), the hour angle telling morning from evening. The sky is
-  drawn for the time each `Draw` carries, to the minute; the app sends
-  a still 3D view again when the clock's minute turns.
+  drawn for the world's time each `Draw` carries (`ttymap.clock()`), to
+  the minute. The app wakes to send a still 3D view again when that
+  clock's minute turns.
 - With 24-bit colors a cell all sky is an upper half block in two
   colors, so the gradient steps twice a row; a dither of whole cells
   showed a checkered grain. The cursor is moved to the cell after each

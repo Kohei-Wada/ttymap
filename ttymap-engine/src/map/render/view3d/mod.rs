@@ -449,6 +449,8 @@ pub struct View3dRenderer {
     /// center are on their way.
     pivot: f32,
     pub(crate) sky: SkyLook,
+    /// The world's time a plugin set, the sky's in place of the frame's.
+    pub(crate) clock: Option<f64>,
     /// Labels a model kept off, and when one was last near them.
     held: HashMap<String, f64>,
     /// The shades in 256 colors of models' faces by color, kept across frames.
@@ -516,6 +518,7 @@ impl View3dRenderer {
             pool: None,
             pivot: 0.0,
             sky: SkyLook::OFF,
+            clock: None,
             held: HashMap::new(),
             shades: HashMap::new(),
             nights: HashMap::new(),
@@ -596,6 +599,7 @@ impl View3dRenderer {
         relief: Relief,
     ) -> MapFrame {
         let (vp, view, renderer, objects, time) = (f.vp, f.view, f.renderer, f.objects, f.time);
+        let world = self.clock.unwrap_or(time);
         let (width, height) = (renderer.width(), renderer.height());
         let z = at.z;
         let palette = &renderer.styler().palette().in_3d(self.sky.truecolor);
@@ -609,12 +613,12 @@ impl View3dRenderer {
         );
         let eye = f64::from(eye_height(&cam, bands.pivot));
         let paint =
-            sky::Paint::new(&self.sky, palette, &cam, dip, eye, vp.center, time).or_else(|| {
+            sky::Paint::new(&self.sky, palette, &cam, dip, eye, vp.center, world).or_else(|| {
                 let sky = &self.sky;
                 bands
                     .globe
                     .as_ref()
-                    .and_then(|_| sky::Paint::zenith(sky, palette, &cam, eye, vp.center, time))
+                    .and_then(|_| sky::Paint::zenith(sky, palette, &cam, eye, vp.center, world))
             });
         let mut paint = paint;
         if let Some(p) = paint.as_mut() {
@@ -622,7 +626,7 @@ impl View3dRenderer {
                 Some(g) => g.rot(),
                 None => globe::Globe::new(&cam, &at, bands.pivot).rot(),
             };
-            p.stars(&self.sky, palette, &cam, turn, dip, eye, vp.center, time);
+            p.stars(&self.sky, palette, &cam, turn, dip, eye, vp.center, world);
         }
         #[cfg(test)]
         {
@@ -640,7 +644,7 @@ impl View3dRenderer {
                 })
                 .collect()
         };
-        let daylight = sky::Daylight::new(&self.sky, eye, vp.center, time);
+        let daylight = sky::Daylight::new(&self.sky, eye, vp.center, world);
         let disk = bands.globe.as_ref().map_or_else(Vec::new, |g| g.disk(&cam));
         let rim = if disk.is_empty() { rim } else { Vec::new() };
         let shading = shading(&mut cam, &bands, palette);
