@@ -32,19 +32,44 @@ pub fn ttymap(home: &Path) -> Command {
     for var in ["CONFIG", "DATA", "CACHE", "STATE"] {
         command.env(format!("XDG_{var}_HOME"), home.join(var));
     }
-    for var in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
-        command
-            .env(var, "socks5h://127.0.0.1:1")
-            .env(var.to_lowercase(), "socks5h://127.0.0.1:1");
-    }
-    command
-        .env_remove("NO_PROXY")
-        .env_remove("no_proxy")
+    offline(&mut command)
         .env_remove("TTYMAP_LISTEN")
         .env("HOME", home)
         .env("TTYMAP_RUNTIME", runtime)
         .stdin(Stdio::null());
     command
+}
+
+/// `command` with every proxy a closed port.
+fn offline(command: &mut Command) -> &mut Command {
+    for var in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
+        command
+            .env(var, "socks5h://127.0.0.1:1")
+            .env(var.to_lowercase(), "socks5h://127.0.0.1:1");
+    }
+    command.env_remove("NO_PROXY").env_remove("no_proxy")
+}
+
+/// Run `test` of this binary again in a child whose proxies are closed
+/// ports, for a test that draws in its own process. True once the child
+/// passed; false in the child, which runs the test.
+pub fn rerun_offline(test: &str) -> bool {
+    const CHILD: &str = "TTYMAP_TEST_OFFLINE";
+    if std::env::var_os(CHILD).is_some() {
+        return false;
+    }
+    let out = offline(&mut Command::new(std::env::current_exe().unwrap()))
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .expect("run the test again");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{test} offline:\n{stdout}\n{stderr}"
+    );
+    true
 }
 
 /// Where `ttymap` under `home` keeps its tile cache.
@@ -68,10 +93,10 @@ pub fn put_tile(home: &Path, tiles: &str) {
     fs::copy(FIXTURE, source.join("b1/14/14549-6451.pbf")).unwrap();
 }
 
-/// `ttymap engine-worker` with its stdin and stdout piped.
+/// `ttymap engine-worker` with its stdin and stdout piped, and no network.
 pub fn engine_worker() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ttymap"));
-    command
+    offline(&mut command)
         .arg("engine-worker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());

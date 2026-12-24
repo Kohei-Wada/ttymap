@@ -151,8 +151,11 @@ and the manager fetches, pins and loads them. It is Lua only, built on
 `ttymap.process`, `ttymap.read_dir` and `ttymap.data_dir`; the Rust side does not know it
 exists. `ttymap.pack` holds `setup`, `add_defaults`, loading and the
 palette commands; `pack.defaults` the default repositories; `pack.spec`
-turns a declaration into a package (pure); `pack.lock` the lockfiles;
-`pack.runner` the git steps, a coroutine polled from `on_tick`.
+turns a declaration into a package (pure); `pack.lock` the lockfiles.
+
+`pack.runner` holds the git steps: a coroutine polled from `on_tick` runs one
+coroutine a package, `CONCURRENCY` at most. A package loads in declared
+order, once it and all before it have arrived or failed.
 
 - A checkout lives at `<ttymap.data_dir>/pack/<id>`, with `id` the source
   without scheme, credentials and `.git` (`github.com/owner/repo`). It is
@@ -175,13 +178,10 @@ turns a declaration into a package (pure); `pack.lock` the lockfiles;
   loads as it is, with a notification.
 - Files a user edited in a checkout are never overwritten; the operation
   fails for that package instead.
-- `list()` returns `{ packages, problems }`, a fresh copy each call. A
-  package has `id`, `bundled`, `source` (without credentials), `version`,
-  `commit`, `checkout`, `plugins` (`name`, `state`: `loaded`, `failed`,
-  `waiting`) and a `state` (`waiting`, `working`, `differs` from the
-  lockfile, `ok`, or `failed` with a `message`); `problems` are `setup`
-  entries that could not be read. `run("update")` and `run("restore")`
-  do what the palette commands do.
+- `list()` and `progress()` return fresh copies of the state, for the
+  Plugins window, which `show_with` opens for an operation; `pack.lua`
+  lists their fields.
+  `run("update")` and `run("restore")` do what the palette commands do.
 - Notifications are one line each. git's own message goes to the log
   (`ttymap --log`).
 
