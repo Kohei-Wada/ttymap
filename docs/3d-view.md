@@ -44,8 +44,9 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
   still the 3D view shows tilted ground only.
 - **Roads** near the camera as bands as wide as the road, lightly
   dotted between two kerb lines; farther off, where a band would be
-  under four dots wide, as one line. Bridges and viaducts stand 6 m a
-  `layer` up, straight over valleys, ramping to the roads they meet.
+  under four dots wide, as one line. Bridges stand 6 m a `layer` up,
+  straight over valleys, ramping to the roads they meet; tunnels,
+  dashes from a dark mouth.
 - **Parks and woods** in a green dot pattern half as dense as the sea's,
   under roads and paths. On a shaded slope the slope's dots show instead.
 - **Terrain**: the ground at its elevation, slopes shaded by dots,

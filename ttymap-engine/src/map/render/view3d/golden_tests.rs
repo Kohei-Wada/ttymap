@@ -3815,8 +3815,19 @@ fn ways_and_decks_of_several_kinds_draw_the_same_on_more_threads() {
     };
     let (minor, major) = (bridge("tertiary"), bridge("motorway"));
     let road = [("class", PropertyValue::String("primary".into()))];
-    // Bridges of two kinds crossing each other and roads over tiles of
-    // their own.
+    let tunnel = |class: &str| {
+        vec![
+            ("class", PropertyValue::String(class.into())),
+            ("brunnel", PropertyValue::String("tunnel".into())),
+        ]
+    };
+    let (rail, rail_tunnel) = (
+        [("class", PropertyValue::String("rail".into()))],
+        tunnel("rail"),
+    );
+    let road_tunnel = tunnel("primary");
+    // Bridges of two kinds crossing each other, roads over tiles of their
+    // own, and tunnels of two kinds coming out onto them.
     let mut lines = Vec::new();
     for k in -6..=6 {
         let d = f64::from(k) * 300.0;
@@ -3824,6 +3835,10 @@ fn ways_and_decks_of_several_kinds_draw_the_same_on_more_threads() {
         lines.push((&major[..], [(d + 100.0, -2000.0), (d + 100.0, 2000.0)]));
         lines.push((&road[..], [(-2000.0, d + 150.0), (2000.0, d + 150.0)]));
         lines.push((&road[..], [(d + 250.0, -2000.0), (d + 250.0, 2000.0)]));
+        lines.push((&road_tunnel[..], [(d + 200.0, -2000.0), (d + 200.0, d)]));
+        lines.push((&road[..], [(d + 200.0, d), (d + 200.0, 2000.0)]));
+        lines.push((&rail_tunnel[..], [(-2000.0, d + 50.0), (d, d + 50.0)]));
+        lines.push((&rail[..], [(d, d + 50.0), (2000.0, d + 50.0)]));
     }
     let others = |key: &TileKey| roads_tile(key, &lines);
     // Low down, ways and decks of other tiles cross each other on screen.

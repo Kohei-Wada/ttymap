@@ -1,13 +1,13 @@
 //! One tile's geometry, extracted once for the 3D view. Coordinates are in
 //! tile units, 0..1 across the tile, y down.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use super::blocks::{Blocks, Slab};
-use super::roads::{RAMP, rise};
+use super::roads::{RAMP, lerp, rise};
 use crate::geo;
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::StyleType;
@@ -88,6 +88,134 @@ pub(super) struct Line {
     pub(super) width: f32,
     /// Metres a bridge or viaduct stands over the ground, from its `layer`.
     pub(super) deck: f32,
+    /// It runs under the ground.
+    pub(super) tunnel: bool,
+}
+
+/// Where a tunnel comes out onto a way on the ground: the mouth, the way
+/// out (a unit step in tile units), and the way's kind and width.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Portal {
+    pub(super) p: [f32; 2],
+    pub(super) out: [f32; 2],
+    pub(super) way: Way,
+    pub(super) width: f32,
+}
+
+/// Metres from a tunnel within which a way on the ground along it runs
+/// over it: a city's tunnel under its street has no dashes there.
+const OVER_M: f32 = 25.0;
+/// How near to along a tunnel a way over it runs: the cosine of 20°.
+const ALONG: f32 = 0.94;
+
+/// The segments of the ways drawn on the ground, sorted into square
+/// cells `OVER_M` across, to find those that run over a tunnel.
+struct Over {
+    cell: f32,
+    cells: HashMap<(i32, i32), Vec<[[f32; 2]; 2]>>,
+}
+
+impl Over {
+    fn new(ways: &[Shape<Line>], cell: f32) -> Self {
+        let at = |q: [f32; 2]| ((q[0] / cell).floor() as i32, (q[1] / cell).floor() as i32);
+        // Each segment's cells, in steps shorter than a cell.
+        let walk = |a: [f32; 2], b: [f32; 2], f: &mut dyn FnMut((i32, i32))| {
+            let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / cell).ceil().max(1.0) as usize;
+            let mut last = None;
+            for k in 0..=n {
+                let c = at(lerp(a, b, k as f32 / n as f32));
+                if last != Some(c) {
+                    f(c);
+                    last = Some(c);
+                }
+            }
+        };
+        // Only the cells by a tunnel are looked in.
+        let tunnels: Vec<_> = ways.iter().filter(|w| w.what.tunnel).collect();
+        let mut near = HashSet::new();
+        for line in tunnels.iter().flat_map(|w| &w.rings) {
+            for p in line.windows(2) {
+                walk(p[0], p[1], &mut |(x, y)| {
+                    near.extend((x - 1..=x + 1).flat_map(|x| (y - 1..=y + 1).map(move |y| (x, y))));
+                });
+            }
+        }
+        let by = |w: &&Shape<Line>| {
+            tunnels.iter().any(|t| {
+                let r = w.bounds.r + t.bounds.r + 2.0 * cell;
+                (w.bounds.x - t.bounds.x).hypot(w.bounds.y - t.bounds.y) <= r
+            })
+        };
+        let mut cells: HashMap<_, Vec<_>> = HashMap::new();
+        let on_ground = ways.iter().filter(|w| {
+            !w.what.tunnel && !matches!(w.what.way, Way::Path | Way::Stream | Way::River)
+        });
+        for line in on_ground.filter(by).flat_map(|w| &w.rings) {
+            for p in line.windows(2) {
+                walk(p[0], p[1], &mut |c| {
+                    if near.contains(&c) {
+                        cells.entry(c).or_default().push([p[0], p[1]]);
+                    }
+                });
+            }
+        }
+        Over { cell, cells }
+    }
+
+    /// Whether a way on the ground runs within a cell of `p`, along the
+    /// unit step `dir`.
+    fn over(&self, p: [f32; 2], dir: [f32; 2]) -> bool {
+        let (cx, cy) = (
+            (p[0] / self.cell).floor() as i32,
+            (p[1] / self.cell).floor() as i32,
+        );
+        let near = (cx - 1..=cx + 1).flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y)));
+        near.filter_map(|c| self.cells.get(&c))
+            .flatten()
+            .any(|&[a, b]| {
+                let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                if len <= 0.0 {
+                    return false;
+                }
+                let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+                let t = ((p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]).clamp(0.0, len);
+                let q = [a[0] + u[0] * t, a[1] + u[1] * t];
+                (u[0] * dir[0] + u[1] * dir[1]).abs() >= ALONG
+                    && (p[0] - q[0]).hypot(p[1] - q[1]) < self.cell
+            })
+    }
+
+    /// The stretches of a tunnel's `line` no way on the ground runs over,
+    /// or `None` when there is none such.
+    fn bare(&self, line: &[[f32; 2]]) -> Option<Vec<Vec<[f32; 2]>>> {
+        let mut out: Vec<Vec<[f32; 2]>> = Vec::new();
+        let (mut open, mut covered) = (false, false);
+        for p in line.windows(2) {
+            let (a, b) = (p[0], p[1]);
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            if len <= 0.0 {
+                continue;
+            }
+            let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+            let n = (len / self.cell).ceil() as usize;
+            for k in 0..n {
+                let (q0, q1) = (
+                    lerp(a, b, k as f32 / n as f32),
+                    lerp(a, b, (k + 1) as f32 / n as f32),
+                );
+                if self.over(lerp(q0, q1, 0.5), dir) {
+                    (open, covered) = (false, true);
+                    continue;
+                }
+                match out.last_mut() {
+                    Some(ring) if open => ring.push(q1),
+                    _ => out.push(vec![q0, q1]),
+                }
+                open = true;
+            }
+        }
+        covered.then_some(out)
+    }
 }
 
 /// Metres one `layer` stands above the one below.
@@ -284,13 +412,18 @@ fn within_tile(a: [f32; 2], b: [f32; 2]) -> Option<(f32, f32)> {
 }
 
 /// What a line of the `transportation` or `waterway` layer is drawn as,
-/// or `None` when it is not drawn. Tunnels run under the ground the 3D
-/// view shows.
+/// or `None` when it is not drawn. Of the tunnels only roads' and
+/// railways', which come out somewhere; not subways or passages.
 pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
-    if text(f, "brunnel") == "tunnel" {
+    let class = text(f, "class");
+    let tunnel = text(f, "brunnel") == "tunnel";
+    let surfaces = matches!(
+        class,
+        "motorway" | "trunk" | "primary" | "secondary" | "tertiary" | "minor" | "rail"
+    );
+    if tunnel && !(layer == "transportation" && surfaces) {
         return None;
     }
-    let class = text(f, "class");
     let way = match (layer, class) {
         ("waterway", "stream" | "canal") => Way::Stream,
         ("waterway", _) => Way::River,
@@ -303,6 +436,7 @@ pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
         _ => return None,
     };
     let major = layer == "transportation"
+        && !tunnel
         && matches!(class, "motorway" | "trunk" | "primary")
         && number(f, "ramp") != Some(1.0);
     let width = match class {
@@ -336,6 +470,7 @@ pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
         major,
         width,
         deck,
+        tunnel,
     })
 }
 
@@ -372,6 +507,7 @@ pub(super) struct Scene {
     pub(super) ground: Vec<Shape<Ground>>,
     pub(super) ways: Vec<Shape<Line>>,
     pub(super) decks: Vec<Deck>,
+    pub(super) portals: Vec<Portal>,
     pub(super) buildings: Vec<Building>,
     pub(super) labels: Vec<Label>,
     /// The buildings as solid blocks, for a plugin's questions.
@@ -522,6 +658,7 @@ impl Scene {
             + shape_bytes(&self.ground)
             + shape_bytes(&self.ways)
             + self.decks.capacity() * size_of::<Deck>()
+            + self.portals.capacity() * size_of::<Portal>()
             + self
                 .decks
                 .iter()
@@ -542,6 +679,7 @@ impl Scene {
             ground: Vec::new(),
             ways: Vec::new(),
             decks: Vec::new(),
+            portals: Vec::new(),
             buildings: Vec::new(),
             labels: Vec::new(),
             blocks: Arc::default(),
@@ -552,6 +690,10 @@ impl Scene {
         // that goes on through it, and the raised ways' lines.
         let mut lowest: HashMap<(i16, i16), (f32, u32, f32)> = HashMap::new();
         let mut raised = Vec::new();
+        // The tunnels' lines, and the ends of them that ways on the ground
+        // reach.
+        let mut tunnels = Vec::new();
+        let mut surface = Vec::new();
         let mut edge = (0, 0);
         let mut way_extent = 4096;
         // Sorted, so the same tile always yields the same scene.
@@ -605,6 +747,11 @@ impl Scene {
                         if what.deck > 0.0 {
                             raised.push((s.ways.len(), f.points.clone()));
                         }
+                        if what.tunnel {
+                            tunnels.push((s.ways.len(), f.points.clone()));
+                        } else if name == "transportation" {
+                            surface.push(f.points.clone());
+                        }
                         s.ways.push(Shape {
                             what,
                             bounds: bounds(f, scale),
@@ -619,6 +766,62 @@ impl Scene {
                         s.add_label(f, renderer, scale)
                     }
                     _ => {}
+                }
+            }
+        }
+        let mut open: HashSet<(i16, i16)> = tunnels
+            .iter()
+            .flat_map(|(_, rings)| rings.iter())
+            .filter(|l| !l.is_empty())
+            .flat_map(|l| [(l[0].x, l[0].y), (l[l.len() - 1].x, l[l.len() - 1].y)])
+            .collect();
+        if !open.is_empty() {
+            let reached: HashSet<_> = surface
+                .iter()
+                .flat_map(|rings| rings.iter().flatten())
+                .map(|p| (p.x, p.y))
+                .filter(|p| open.contains(p))
+                .collect();
+            open = reached;
+        }
+        for &(way, ref rings) in &tunnels {
+            let w = s.ways[way].what;
+            for (ring, line) in rings.iter().enumerate() {
+                let n = line.len();
+                if n < 2 {
+                    continue;
+                }
+                let pts = &s.ways[way].rings[ring];
+                for (end, from) in [(0, 1), (n - 1, n - 2)] {
+                    let p = &line[end];
+                    // One in the buffer around the tile is the neighbour's.
+                    let inside = (0..way_extent).contains(&i32::from(p.x))
+                        && (0..way_extent).contains(&i32::from(p.y));
+                    if !inside || !open.contains(&(p.x, p.y)) {
+                        continue;
+                    }
+                    let (a, b) = (pts[from], pts[end]);
+                    let len = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+                    s.portals.push(Portal {
+                        p: b,
+                        out: [(b[0] - a[0]) / len, (b[1] - a[1]) / len],
+                        way: w.way,
+                        width: w.width,
+                    });
+                }
+            }
+        }
+        if !tunnels.is_empty() {
+            let over = Over::new(&s.ways, OVER_M / m);
+            for &(way, _) in &tunnels {
+                let rings = &s.ways[way].rings;
+                let bare: Vec<_> = rings.iter().map(|r| over.bare(r)).collect();
+                if bare.iter().any(Option::is_some) {
+                    let kept = bare
+                        .into_iter()
+                        .zip(rings)
+                        .flat_map(|(b, r)| b.unwrap_or_else(|| vec![r.clone()]));
+                    s.ways[way].rings = kept.collect();
                 }
             }
         }
@@ -1022,9 +1225,9 @@ mod tests {
             .collect();
         far.sort_by_key(|&w| w as u8);
         assert_eq!(far, [Way::Main, Way::Main, Way::Motorway]);
-        // Near tiles draw them all but the tunnel, and know which go on.
+        // Near tiles hold them all, the tunnel too, and know which go on.
         let scene = Scene::new(&tile, &renderer(), 1990.0);
-        assert_eq!(scene.ways.len(), 7);
+        assert_eq!(scene.ways.len(), 8);
         assert_eq!(scene.ways.iter().filter(|w| w.what.major).count(), 3);
         let mut hidden = renderer();
         hidden.set_layer_visible("transportation", false);
