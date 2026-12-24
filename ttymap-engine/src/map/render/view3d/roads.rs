@@ -313,7 +313,7 @@ impl<O: Out> Painter<O> {
             if zoom < way.min_zoom() {
                 continue;
             }
-            self.rec.set_slot(record::WAYS + c);
+            self.rec.set_slot(record::WAYS + 2 * c);
             self.draw_ways(cam, bands, c, colors.way(way), fog);
         }
         self.draw_decks(cam, bands, zoom, colors);
@@ -405,6 +405,7 @@ impl<O: Out> Painter<O> {
                 self.band_fill(cam, place, lift, *quad, color);
             }
         }
+        self.rec.set_slot(record::WAYS + 2 * c + 1);
         for l in &kerbs.lines {
             let (scene, place) = &bands.scenes[l.tile];
             let near = NearWay {
@@ -457,12 +458,12 @@ impl<O: Out> Painter<O> {
         if !self.marks {
             return;
         }
-        self.rec.set_slot(record::DECKS);
         let mut kerbs = std::mem::take(&mut self.kerbs);
         for (c, way) in WAYS.into_iter().enumerate() {
             if zoom < way.min_zoom() {
                 continue;
             }
+            self.rec.set_slot(record::DECKS + c);
             let (end, color) = (way_end(cam, way), colors.way(way));
             for i in self.mine(bands.scenes.len()) {
                 let (scene, place) = &bands.scenes[i];
@@ -502,7 +503,7 @@ impl<O: Out> Painter<O> {
                     self.next_id += 1;
                     let edge = |rec: &mut O, p, q| {
                         if let Some((a, b)) = clip(cam, p, q) {
-                            rec.edge(record::DECK_EDGES, Edge { a, b, color, id });
+                            rec.edge(record::DECK_EDGES + c, Edge { a, b, color, id });
                         }
                     };
                     // Where the ramps meet the deck's full height, so a long

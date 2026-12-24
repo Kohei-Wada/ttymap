@@ -3675,6 +3675,31 @@ fn flying_straight_far_out_the_chased_model_holds_still() {
 /// road on the ground 300 m out, over a motorway on the ground running
 /// north.
 fn crossing(key: &TileKey) -> decode::DecodedTile {
+    use crate::map::tile::PropertyValue;
+
+    let tertiary: &[(&str, PropertyValue)] = &[("class", PropertyValue::String("tertiary".into()))];
+    let bridge: &[(&str, PropertyValue)] = &[
+        ("class", PropertyValue::String("tertiary".into())),
+        ("brunnel", PropertyValue::String("bridge".into())),
+        ("layer", PropertyValue::Number(1.0)),
+    ];
+    let motorway: &[(&str, PropertyValue)] = &[("class", PropertyValue::String("motorway".into()))];
+    roads_tile(
+        key,
+        &[
+            (tertiary, [(-400.0, 100.0), (-300.0, 100.0)]),
+            (bridge, [(-300.0, 100.0), (300.0, 100.0)]),
+            (tertiary, [(300.0, 100.0), (400.0, 100.0)]),
+            (motorway, [(0.0, -200.0), (0.0, 400.0)]),
+        ],
+    )
+}
+
+type Tags<'a> = &'a [(&'a str, crate::map::tile::PropertyValue)];
+
+/// A tile of the bare fixture with `lines` tagged as roads, their ends in
+/// metres east and north of the center.
+fn roads_tile(key: &TileKey, lines: &[(Tags<'_>, [(f64, f64); 2])]) -> decode::DecodedTile {
     use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
     use crate::map::tile::{PropertyValue, Props};
 
@@ -3686,20 +3711,6 @@ fn crossing(key: &TileKey) -> decode::DecodedTile {
         x: (((c.x + east / m) * s - f64::from(key.x)) * EXTENT) as i16,
         y: (((c.y - north / m) * s - f64::from(key.y)) * EXTENT) as i16,
     };
-    let tertiary: &[(&str, PropertyValue)] = &[("class", PropertyValue::String("tertiary".into()))];
-    let bridge: &[(&str, PropertyValue)] = &[
-        ("class", PropertyValue::String("tertiary".into())),
-        ("brunnel", PropertyValue::String("bridge".into())),
-        ("layer", PropertyValue::Number(1.0)),
-    ];
-    let motorway: &[(&str, PropertyValue)] = &[("class", PropertyValue::String("motorway".into()))];
-    type Tags<'a> = &'a [(&'a str, PropertyValue)];
-    let lines: [(Tags<'_>, [(f64, f64); 2]); 4] = [
-        (tertiary, [(-400.0, 100.0), (-300.0, 100.0)]),
-        (bridge, [(-300.0, 100.0), (300.0, 100.0)]),
-        (tertiary, [(300.0, 100.0), (400.0, 100.0)]),
-        (motorway, [(0.0, -200.0), (0.0, 400.0)]),
-    ];
     let features: Vec<Feature> = lines
         .iter()
         .map(|(props, ends)| {
@@ -3785,6 +3796,50 @@ fn a_road_under_a_deck_shows_from_low_down_and_is_hidden_from_above() {
     assert!(deck_seen.contains(&deck), "{deck_seen:?}");
     let under = seen(&low, 0.0, 96.0, 104.0);
     assert!(under.contains(&road) && !under.contains(&deck), "{under:?}");
+}
+
+#[test]
+fn ways_and_decks_of_several_kinds_draw_the_same_on_more_threads() {
+    use crate::map::tile::PropertyValue;
+
+    let bridge = |class: &str| {
+        vec![
+            ("class", PropertyValue::String(class.into())),
+            ("brunnel", PropertyValue::String("bridge".into())),
+            ("layer", PropertyValue::Number(1.0)),
+        ]
+    };
+    let (minor, major) = (bridge("tertiary"), bridge("motorway"));
+    let road = [("class", PropertyValue::String("primary".into()))];
+    // Bridges of two kinds crossing each other and roads over tiles of
+    // their own.
+    let mut lines = Vec::new();
+    for k in -6..=6 {
+        let d = f64::from(k) * 300.0;
+        lines.push((&minor[..], [(-2000.0, d), (2000.0, d)]));
+        lines.push((&major[..], [(d + 100.0, -2000.0), (d + 100.0, 2000.0)]));
+        lines.push((&road[..], [(-2000.0, d + 150.0), (2000.0, d + 150.0)]));
+        lines.push((&road[..], [(d + 250.0, -2000.0), (d + 250.0, 2000.0)]));
+    }
+    let others = |key: &TileKey| roads_tile(key, &lines);
+    // Low down, ways and decks of other tiles cross each other on screen.
+    for (heading, pitch) in [(150.0, 5.0), (0.0, 15.0), (45.0, 50.0)] {
+        let draw = |threads| {
+            Shot {
+                fixture: &BARE,
+                zoom: 15.0,
+                view: look(heading, pitch),
+                others: Some(&others),
+                ..Shot::default()
+            }
+            .take_by(&mut View3dRenderer::with_threads(threads))
+            .to_ansi()
+        };
+        let one = draw(1);
+        for threads in [2, 3, 8] {
+            assert!(draw(threads) == one, "{threads} threads, heading {heading}");
+        }
+    }
 }
 
 /// Metres north of the bare fixture's center of `y`, in tiles at z14.

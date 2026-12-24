@@ -45,34 +45,6 @@ impl Layers {
         self.loose = loose;
     }
 
-    /// With sextants, make the lines of models with faces that run
-    /// beside the faces part of them, and so on along those lines: in the
-    /// fill of the face they touch, not as bright dots outside the shape.
-    pub(in crate::map::render::view3d) fn grow_shapes(&mut self) {
-        if !self.sextants {
-            return;
-        }
-        let (w, rows) = (self.w, self.strip.len());
-        let mut todo: Vec<usize> = (0..self.mnear.len())
-            .filter(|&k| self.mnear[k] > 0.0)
-            .collect();
-        while let Some(k) = todo.pop() {
-            let (r, c) = (k / w, k % w);
-            for rr in r.saturating_sub(1)..(r + 2).min(rows) {
-                for cc in c.saturating_sub(1)..(c + 2).min(w) {
-                    let n = rr * w + cc;
-                    if self.loose[n] {
-                        self.loose[n] = false;
-                        self.mnear[n] = f32::MIN_POSITIVE;
-                        self.mface[n] = self.mface[k];
-                        self.over[n] = Color::NONE;
-                        todo.push(n);
-                    }
-                }
-            }
-        }
-    }
-
     /// A triangle of a model's face, hidden behind nearer terrain and
     /// models' faces.
     pub(in crate::map::render::view3d) fn model_face(&mut self, k: [Dot; 3], fill: Color) {
@@ -131,5 +103,50 @@ impl Layers {
     /// Canvas dots a model with faces shows on.
     pub(in crate::map::render::view3d) fn shaped_dots(&self) -> &[usize] {
         &self.shaped
+    }
+}
+
+/// With sextants, make the lines of models with faces that run beside
+/// the faces part of them, and so on along those lines, across all the
+/// `strips` of one canvas: in the fill of the face they touch, not as
+/// bright dots outside the shape.
+pub(in crate::map::render::view3d) fn grow_shapes(strips: &mut [&mut Layers]) {
+    let Some(first) = strips.first() else {
+        return;
+    };
+    if !first.sextants {
+        return;
+    }
+    let (w, h) = (first.w, first.h);
+    let of = |strips: &[&mut Layers], r: usize| strips.partition_point(|l| l.strip.end <= r);
+    let mut todo: Vec<usize> = strips
+        .iter()
+        .filter(|l| !l.shaped.is_empty())
+        .flat_map(|l| {
+            (0..l.mnear.len())
+                .filter(|&k| l.mnear[k] > 0.0)
+                .map(|k| k + l.base)
+        })
+        .collect();
+    while let Some(i) = todo.pop() {
+        let (r, c) = (i / w, i % w);
+        let l = &strips[of(strips, r)];
+        let face = l.mface[i - l.base];
+        for rr in r.saturating_sub(1)..(r + 2).min(h) {
+            let s = of(strips, rr);
+            let Some(l) = strips.get_mut(s).filter(|l| l.strip.contains(&rr)) else {
+                continue;
+            };
+            for n in rr * w + c.saturating_sub(1)..rr * w + (c + 2).min(w) {
+                let k = n - l.base;
+                if l.loose[k] {
+                    l.loose[k] = false;
+                    l.mnear[k] = f32::MIN_POSITIVE;
+                    l.mface[k] = face;
+                    l.over[k] = Color::NONE;
+                    todo.push(n);
+                }
+            }
+        }
     }
 }
