@@ -11,6 +11,34 @@ use serde::{Deserialize, Serialize};
 use super::action::{CameraChange, LookAt};
 use crate::geo::{self, LonLat};
 
+/// Snapshot of the visible map region handed to the render pipeline:
+/// where the camera is pointing (`center`, `zoom`, `heading`) and the
+/// canvas dimensions that frame it. Produced by [`MapState::viewport`](super::MapState::viewport) and
+/// wrapped in `EngineCommand::Draw` for the render thread to consume.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Viewport {
+    pub center: LonLat,
+    pub zoom: f64,
+    pub width: usize,
+    pub height: usize,
+    /// Degrees clockwise from north the top of the flat map faces. In
+    /// 3D the heading of `view3d` is drawn.
+    pub heading: f64,
+    pub view3d: Option<View3d>,
+    /// How many times taller than wide a dot is on screen: 1 when a
+    /// cell is twice as tall as wide.
+    #[serde(default = "square")]
+    pub aspect: f64,
+    /// The 3D camera's height held through a pan, which `view3d` does
+    /// not show.
+    #[serde(default)]
+    pub hold: Option<Held>,
+}
+
+fn square() -> f64 {
+    1.0
+}
+
 /// Tilted-camera parameters in degrees. `heading` is the compass
 /// direction the camera faces; `pitch` 90 looks straight down.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
