@@ -195,7 +195,7 @@ impl TestApp {
         if let Some(why) = loaded.as_str() {
             return Err(format!("the plugin did not load: {why}"));
         }
-        let terminal = Terminal::new(TestBackend::new(COLS, ROWS)).map_err(|e| e.to_string())?;
+        let Ok(terminal) = Terminal::new(TestBackend::new(COLS, ROWS));
         Ok(Self {
             app,
             terminal,
@@ -206,7 +206,7 @@ impl TestApp {
 
     fn run(&mut self, file: &Path, name: &str, index: usize) -> Result<(), String> {
         let mut spec = self.app.lua.start_spec(file, name, index)?;
-        self.frame(0.0)?;
+        self.frame(0.0);
         let mut screen = None;
         loop {
             match spec.resume(screen.take()) {
@@ -214,12 +214,12 @@ impl TestApp {
                 Turn::Ask(Ask::Keys(keys)) => {
                     for key in keys {
                         self.app.handle_key_event(key);
-                        self.frame(1.0 / 60.0)?;
+                        self.frame(1.0 / 60.0);
                     }
                 }
                 Turn::Ask(Ask::Step { frames, dt }) => {
                     for _ in 0..frames {
-                        self.frame(dt)?;
+                        self.frame(dt);
                     }
                 }
                 Turn::Ask(Ask::Screen) => {
@@ -231,7 +231,7 @@ impl TestApp {
 
     /// One frame `dt` seconds after the last: the camera eases, the
     /// engine's stand-in draws a blank map of the view, and it paints.
-    fn frame(&mut self, dt: f64) -> Result<(), String> {
+    fn frame(&mut self, dt: f64) {
         self.clock += Duration::from_secs_f64(dt);
         if self.app.map_state.easing() {
             self.app.advance_camera(dt);
@@ -256,8 +256,8 @@ impl TestApp {
             )
         };
         self.app.accept_frame(frame, self.app.frame_draw + 1);
-        self.app
-            .paint_at(self.started + self.clock, &mut self.terminal)
-            .map_err(|e| e.to_string())
+        let Ok(()) = self
+            .app
+            .paint_at(self.started + self.clock, &mut self.terminal);
     }
 }
