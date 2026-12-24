@@ -36,7 +36,10 @@ on an error: `assert` or `error` gives the reason printed.
 
 Each `it` runs in a ttymap of its own, on an 80×24 screen. The plugin is
 on the path but not yet required: the test requires it and calls its
-`setup` with the options it wants. The shipped plugins load as in
+`setup` with the options it wants.
+
+Its `lua/` comes right after ttymap's own on the path, before the
+system's Lua and the current directory. The shipped plugins load as in
 ttymap; your `init.lua` and the plugins `ttymap.pack` fetches do not.
 Its config, data and cache directories are empty ones that go away after
 the test.
