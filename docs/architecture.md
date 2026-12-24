@@ -23,11 +23,8 @@ Cargo rejects anything else.
 `runtime/` (bundled `init.lua`, libs and plugins) and `plugins/` (the
 plugins `ttymap.pack` fetches) sit at the workspace root, not in a crate.
 
-Inside a crate, modules are flat peers named for what they do. A strict
-`core/` / `front/` split (#212 Phase 4) was tried and reverted: it forced
-too many exceptions (sidebar policy was "UI" but lived in core because
-the dispatcher owned it; `theme_id` leaked into core because every
-command tracked it). The real layering boundary is between crates.
+Inside a crate, modules are flat peers named for what they do. The
+layering boundary is between crates.
 
 ## Layers
 
@@ -124,8 +121,10 @@ frame too.
 
 Flat map: `Viewport` → visible tiles → R-tree query per layer → a
 `Picture` (shapes in paint order) → `Canvas` packs it into braille →
-`MapFrame` (cells of `ch`, `fg`, `bg`). In 3D, `render/view3d/` draws it
-instead ([3D renderer](3d-renderer.md)).
+`MapFrame` (cells of `ch`, `fg`, `bg`). Frames that read an equal
+`Still` (`renderer.rs`) draw plugin lines over the kept map, as does the
+3D view's minimap; an input missing from `Still` leaves the map stale. In 3D, `render/view3d/` draws it instead
+([3D renderer](3d-renderer.md)).
 
 ```text
 main thread: ui::compose(&mut Screen, DrawInputs { .. }), then

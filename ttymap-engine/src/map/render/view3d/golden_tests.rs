@@ -743,46 +743,50 @@ fn a_national_park_leaves_its_mountains_to_the_terrain() {
     assert!(count(&f, &ramp) > 50, "{}", count(&f, &ramp));
 }
 
+/// A motorway running north through the bare fixture's center, in the
+/// tiles at z14, and with `far` in the lower-zoom tiles too.
+fn motorway_tile(key: &TileKey, far: bool) -> decode::DecodedTile {
+    use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+    use crate::map::tile::{PropertyValue, Props};
+
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, key.z);
+    let u = c.x - f64::from(key.x);
+    let mut tile = decode::DecodedTile::empty();
+    if !(0.0..1.0).contains(&u) || (!far && key.z != 14) {
+        return tile;
+    }
+    let x = (u * 4096.0) as i16;
+    let mut p = Props::new();
+    p.insert(
+        Arc::from("$type"),
+        PropertyValue::String("LineString".into()),
+    );
+    p.insert(Arc::from("class"), PropertyValue::String("motorway".into()));
+    let feature = Feature {
+        layer_name: Arc::from("transportation"),
+        properties: Arc::new(p),
+        points: Arc::new(vec![vec![TilePoint { x, y: 0 }, TilePoint { x, y: 4096 }]]),
+        min_x: f64::from(x),
+        max_x: f64::from(x),
+        min_y: 0.0,
+        max_y: 4096.0,
+    };
+    tile.layers.insert(
+        "transportation".to_string(),
+        TileLayer {
+            extent: 4096,
+            tree: rstar::RTree::bulk_load(vec![feature]),
+        },
+    );
+    tile
+}
+
 /// A motorway due north through `BARE`'s center, on every tile it
 /// crosses at any zoom; frames looking north along it, with flat
 /// terrain or none, and with the low-zoom tiles of the far ground or
 /// only the near tiles' zoom.
 fn motorway_north(terrain: bool, far: bool) -> MapFrame {
-    use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
-    use crate::map::tile::{PropertyValue, Props};
-
-    let road = |key: &TileKey| {
-        let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, key.z);
-        let u = c.x - f64::from(key.x);
-        let mut tile = decode::DecodedTile::empty();
-        if !(0.0..1.0).contains(&u) || (!far && key.z != 14) {
-            return tile;
-        }
-        let x = (u * 4096.0) as i16;
-        let mut p = Props::new();
-        p.insert(
-            Arc::from("$type"),
-            PropertyValue::String("LineString".into()),
-        );
-        p.insert(Arc::from("class"), PropertyValue::String("motorway".into()));
-        let feature = Feature {
-            layer_name: Arc::from("transportation"),
-            properties: Arc::new(p),
-            points: Arc::new(vec![vec![TilePoint { x, y: 0 }, TilePoint { x, y: 4096 }]]),
-            min_x: f64::from(x),
-            max_x: f64::from(x),
-            min_y: 0.0,
-            max_y: 4096.0,
-        };
-        tile.layers.insert(
-            "transportation".to_string(),
-            TileLayer {
-                extent: 4096,
-                tree: rstar::RTree::bulk_load(vec![feature]),
-            },
-        );
-        tile
-    };
+    let road = |key: &TileKey| motorway_tile(key, far);
     let (width, height) = (COLS * 2, ROWS * 4);
     let styler = Styler::new(ThemeId::Dark, Schema::OpenMapTiles);
     let renderer = Renderer::new(Arc::new(styler), "en".to_string(), width, height);
@@ -3835,6 +3839,72 @@ fn ways_and_decks_of_several_kinds_draw_the_same_on_more_threads() {
         for threads in [2, 3, 8] {
             assert!(draw(threads) == one, "{threads} threads, heading {heading}");
         }
+    }
+}
+
+/// Metres north of the bare fixture's center of `y`, in tiles at z14.
+fn north_of(y: f64) -> f64 {
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
+    (c.y - y) * 40_075_016.686 * BARE.center.lat.to_radians().cos() / 16384.0
+}
+
+/// The bare fixture's motorway seen along from `high` metres up on its
+/// middle, tilted `pitch` down, over the ground `ground` of metres north.
+fn along_the_motorway(high: f64, pitch: f64, ground: fn(f64) -> f32) -> MapFrame {
+    let road = |key: &TileKey| motorway_tile(key, false);
+    let ground = move |_: f64, y: f64| ground(north_of(y));
+    eye_at(
+        &BARE,
+        BARE.center,
+        (0.0, pitch, high),
+        Some(&ground),
+        Some(&road),
+        &Overlays::default(),
+    )
+}
+
+#[test]
+fn a_road_seen_along_from_low_down_is_filled_from_kerb_to_kerb() {
+    // A tenth of a metre of ripple, as the terrain has under a straight
+    // road, is enough to hide the fill of a band seen along from low down.
+    let ripple = |n: f64| 40.0 + (0.1 * (n / 100.0 * std::f64::consts::TAU).sin()) as f32;
+    for high in [1.5, 4.0] {
+        let rows = motorway_cells(&along_the_motorway(high, 4.0, ripple));
+        let low = &rows[ROWS / 2..];
+        assert!(low.iter().all(|r| !r.is_empty()), "{high} m: {low:?}");
+        for r in low {
+            let (lo, hi) = (r[0], r[r.len() - 1]);
+            assert!(r.len() * 10 >= (hi - lo + 1) * 9, "{high} m: {r:?}");
+        }
+    }
+}
+
+#[test]
+fn a_road_behind_a_hill_is_hidden() {
+    // A hill 15 m high 150 m ahead hides the road past it from an eye
+    // 10 m up.
+    let hill = |n: f64| 40.0 + (15.0 * (-((n - 150.0) / 80.0).powi(2)).exp()) as f32;
+    let f = along_the_motorway(10.0, 4.0, hill);
+    let lens = eye_lens(&f);
+    let tints = {
+        let p = crate::theme::DARK;
+        let road = Colors::new(&p).way(Way::Motorway);
+        (0..8)
+            .map(|k| crate::theme::palette::mix(road, p.sky, k as f32 / 7.0))
+            .collect::<Vec<Color>>()
+    };
+    let shows = |north: f64| {
+        let ll = LonLat {
+            lon: BARE.center.lon,
+            lat: BARE.center.lat + north / 111_320.0,
+        };
+        let (x, y) = lens.screen(ll, 0.0, false).expect("on screen");
+        let cell = &f.cells[(y / 4.0) as usize * COLS + (x / 2.0) as usize];
+        cell.ch != '\u{2800}' && tints.contains(&cell.fg)
+    };
+    assert!(shows(30.0), "the road short of the hill shows");
+    for north in (200..=300).step_by(25) {
+        assert!(!shows(f64::from(north)), "{north} m north shows");
     }
 }
 
