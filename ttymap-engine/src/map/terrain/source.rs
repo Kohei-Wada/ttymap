@@ -1,18 +1,19 @@
 //! Fetch and cache AWS Terrain Tiles (Terrarium).
 //!
 //! DEM tiles reuse [`TileKey`] and the generic [`FetchLane`]: queueing, dedup,
-//! retry with backoff, and a 404 arriving as an empty body. A relay
-//! thread decodes PNGs off the render thread and pings the render
-//! thread's wake channel. Tiles are kept on disk under
-//! `{cache}/terrarium/{z}/{x}-{y}.pbf` (PNG bytes; the shared [`disk`]
-//! helpers name every file `.pbf`), inside the tile disk budget; a 404
-//! is remembered in memory only. A tile is asked of the lane once until
-//! it arrives: the lane forgets it as it hands the bytes over, before
-//! the relay has decoded them.
+//! retry with backoff, and a 404 arriving as no tile. Its workers read,
+//! fetch and decode PNGs off the render thread and ping the render
+//! thread's wake channel. Tiles are kept on disk through the tile
+//! store's [`disk`] helpers, under `{cache}/terrarium/{z}/{x}-{y}.pbf`
+//! (PNG bytes; the helpers name every file `.pbf`), inside the tile
+//! disk budget; a 404 is remembered in memory only. A tile is asked of
+//! the lane once until it arrives: the lane forgets it as it hands the
+//! tile over, before the cache has polled it.
 
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -47,26 +48,39 @@ struct DemFetcher {
     http: HttpClient,
     dir: Option<PathBuf>,
     budget: Option<Arc<DiskBudget>>,
+    warned: AtomicBool,
 }
 
 impl TileFetcher for DemFetcher {
-    type Tile = Vec<u8>;
+    type Tile = Option<Arc<DemTile>>;
 
-    fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
-        if let Some(bytes) = self.dir.as_deref().and_then(|d| disk::read_disk(d, key)) {
-            return Ok(bytes);
+    fn fetch(&self, key: &TileKey) -> Result<Self::Tile, FetchError> {
+        let read = |dir: &std::path::Path| {
+            disk::read_checked(&disk::tile_path(dir, key), |b| dem::decode(b).ok())
+        };
+        if let Some(tile) = self.dir.as_deref().and_then(read) {
+            return Ok(Some(Arc::new(tile)));
         }
         let bytes = self.http.get_bytes(&url(key)).map_err(|e| match e {
             HttpError::Http(404) => FetchError::Missing,
             e => FetchError::Failed(e.to_string()),
         })?;
+        let tile = match dem::decode(&bytes) {
+            Ok(tile) => tile,
+            Err(e) => {
+                if !self.warned.swap(true, Ordering::Relaxed) {
+                    log::warn!("DEM tile {key}: {e}");
+                }
+                return Ok(None);
+            }
+        };
         if let Some(dir) = &self.dir {
             disk::write_disk(dir, key, &bytes);
             if let Some(budget) = &self.budget {
                 budget.note_write();
             }
         }
-        Ok(bytes)
+        Ok(Some(Arc::new(tile)))
     }
 
     fn attribution(&self) -> &str {
@@ -101,18 +115,25 @@ impl DemCache {
         wake: cb::Sender<()>,
     ) -> Self {
         let http = HttpClient::with_timeout("dem", Duration::from_secs(10));
-        Self::with_fetcher(DemFetcher { http, dir, budget }, wake)
+        let warned = AtomicBool::new(false);
+        Self::with_fetcher(
+            DemFetcher {
+                http,
+                dir,
+                budget,
+                warned,
+            },
+            wake,
+        )
     }
 
     fn with_fetcher(
-        fetcher: impl TileFetcher<Tile = Vec<u8>> + 'static,
+        fetcher: impl TileFetcher<Tile = Option<Arc<DemTile>>> + 'static,
         wake: cb::Sender<()>,
     ) -> Self {
-        let (bytes_tx, bytes_rx) = mpsc::channel::<(TileKey, Vec<u8>)>();
-        let lane = FetchLane::new(fetcher, WORKERS, bytes_tx, None);
-        let undelivered = lane.undelivered();
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || relay(bytes_rx, tx, wake));
+        let lane = FetchLane::new(fetcher, WORKERS, tx, Some(wake));
+        let undelivered = lane.undelivered();
         Self {
             lane: Box::new(lane),
             undelivered,
@@ -180,34 +201,6 @@ impl DemCache {
     }
 }
 
-fn relay(
-    rx: mpsc::Receiver<(TileKey, Vec<u8>)>,
-    tx: mpsc::Sender<(TileKey, Option<Arc<DemTile>>)>,
-    wake: cb::Sender<()>,
-) {
-    let mut warned = false;
-    for (key, bytes) in rx {
-        let tile = if bytes.is_empty() {
-            None
-        } else {
-            match dem::decode(&bytes) {
-                Ok(t) => Some(Arc::new(t)),
-                Err(e) => {
-                    if !warned {
-                        warned = true;
-                        log::warn!("DEM tile {key}: {e}");
-                    }
-                    None
-                }
-            }
-        };
-        if tx.send((key, tile)).is_err() {
-            return;
-        }
-        let _ = wake.try_send(());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,9 +210,9 @@ mod tests {
     struct Counting(Arc<AtomicUsize>);
 
     impl TileFetcher for Counting {
-        type Tile = Vec<u8>;
+        type Tile = Option<Arc<DemTile>>;
 
-        fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, FetchError> {
+        fn fetch(&self, _: &TileKey) -> Result<Self::Tile, FetchError> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Err(FetchError::Missing)
         }
@@ -240,7 +233,7 @@ mod tests {
         // not been polled yet: frames drawn now still look it up.
         wake_rx
             .recv_timeout(Duration::from_secs(60))
-            .expect("relayed");
+            .expect("delivered");
         for _ in 0..20 {
             assert!(matches!(dem.lookup(&key, 0.0), Lookup::Pending));
             std::thread::sleep(Duration::from_millis(2));
@@ -258,9 +251,9 @@ mod tests {
     }
 
     impl TileFetcher for Gated {
-        type Tile = Vec<u8>;
+        type Tile = Option<Arc<DemTile>>;
 
-        fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
+        fn fetch(&self, key: &TileKey) -> Result<Self::Tile, FetchError> {
             drop(self.gate.lock().expect("gate"));
             self.seen.lock().expect("seen").push(key.clone());
             Err(FetchError::Missing)
@@ -317,5 +310,30 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(keys.iter().all(|k| count(k) <= 1), "{:?}", seen.lock());
+    }
+
+    #[test]
+    fn a_tile_on_disk_is_read_and_counts_as_used() {
+        let dir = std::env::temp_dir().join(format!("ttymap-dem-read-{}", std::process::id()));
+        let key = TileKey::new(10, 909, 403);
+        let path = disk::tile_path(&dir, &key);
+        let png = dem::tests::png(256, png::ColorType::Rgb, &[128, 0, 0]);
+        disk::write_disk(&dir, &key, &png);
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(7 * 86400);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(long_ago).unwrap();
+        let fetcher = DemFetcher {
+            http: HttpClient::with_timeout("dem", Duration::from_millis(1)),
+            dir: Some(dir.clone()),
+            budget: None,
+            warned: AtomicBool::new(false),
+        };
+
+        let tile = fetcher.fetch(&key);
+        let used = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(matches!(tile, Ok(Some(_))));
+        assert!(used > long_ago, "a read must count as a use for eviction");
     }
 }

@@ -4,8 +4,9 @@
 //! world view would show none. `scripts/gen-maritime.py` re-tiles the
 //! z4 lines (OpenStreetMap, ODbL) for z0–z3 into one small file,
 //! published as a GitHub release asset. It is fetched the first time a
-//! z0–z3 view is drawn, checked against [`SHA256`], kept in the
-//! source's cache directory and reused offline. Any failure just leaves
+//! z0–z3 view is drawn, checked against [`SHA256`], kept through the
+//! tile store's disk helpers in the source's cache directory, inside
+//! the disk budget, and reused offline. Any failure just leaves
 //! the overlay off: it is logged once and retried after [`RETRY`].
 //!
 //! The tiles hold a `boundary` layer with `admin_level` / `maritime` /
@@ -13,7 +14,6 @@
 //! own z4+ lines.
 
 use std::collections::HashMap;
-use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +24,7 @@ use crossbeam_channel as cb;
 use sha2::{Digest, Sha256};
 
 use super::decode::{self, TileLayer};
+use super::disk;
 use super::key::TileKey;
 use crate::shared::http::HttpClient;
 
@@ -137,12 +138,9 @@ impl Maritime {
 
 /// The tiles from the cache file, if it is there and current.
 fn cached(path: &Path) -> Option<Tiles> {
-    let bytes = fs::read(path).ok()?;
-    if !verified(&bytes) {
-        log::info!("maritime overlay: {} is stale, refetching", path.display());
-        return None;
-    }
-    parse(&bytes).ok()
+    disk::read_checked(path, |bytes| {
+        verified(bytes).then(|| parse(bytes).ok()).flatten()
+    })
 }
 
 fn fetch(file: Option<PathBuf>) -> Result<Tiles, String> {
@@ -154,13 +152,7 @@ fn fetch(file: Option<PathBuf>) -> Result<Tiles, String> {
     }
     let tiles = parse(&bytes)?;
     if let Some(path) = &file {
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        if fs::write(&tmp, &bytes)
-            .and_then(|()| fs::rename(&tmp, path))
-            .is_err()
-        {
-            let _ = fs::remove_file(&tmp);
-        }
+        disk::write_file(path, &bytes);
     }
     Ok(tiles)
 }

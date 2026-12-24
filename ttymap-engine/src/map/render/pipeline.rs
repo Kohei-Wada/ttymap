@@ -557,7 +557,7 @@ impl RenderPipeline {
     }
 
     /// Whether the tile backend has finished all outstanding fetches.
-    /// See [`crate::map::tile::cache::MapStore::is_fetch_idle`].
+    /// See [`crate::map::tile::store::MapStore::is_fetch_idle`].
     pub fn is_tile_fetch_idle(&self) -> bool {
         self.tile_cache.is_fetch_idle()
     }
