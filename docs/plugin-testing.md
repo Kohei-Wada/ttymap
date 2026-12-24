@@ -49,8 +49,10 @@ the test.
   `t.keys(":", "Toggle quakes", "Enter")` runs a palette command.
 - `t.step(n?, dt?)` — run `n` frames (1), each moving
   [`ttymap.now()`](plugin-loops.md#the-clock) by `dt` seconds (1/60).
-  Nothing else moves it. The world's clock, `ttymap.clock()`, is the
-  wall clock until the test [sets it](plugin-loops.md#the-worlds-clock).
+  Nothing else moves it. The world's clock, `ttymap.clock()`, starts
+  every test at noon UTC on 2026-01-01 and moves with it, never with the
+  wall clock, until the test [sets it](plugin-loops.md#the-worlds-clock).
+  Lua's own `os.time()` and `os.date()` still read the wall clock.
 - `t.screen()` — the screen the last frame left, its rows joined by `"\n"`.
 - `t.http(url_part, answer)` — answer `ttymap.http` requests whose URL
   contains `url_part`: `answer` is the body, or a number for that HTTP

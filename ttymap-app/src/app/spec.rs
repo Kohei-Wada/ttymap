@@ -34,6 +34,8 @@ pub struct TestArgs {
 
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
+/// Where `ttymap.clock()` starts in every test: 2026-01-01 12:00 UTC.
+const START: f64 = 1_767_268_800.0;
 
 /// Run the tests and print each; `Ok(false)` when one failed.
 /// `dirs` are the user's, read only to leave out their config layer.
@@ -50,6 +52,7 @@ pub fn run(args: TestArgs, dirs: Option<&AppDirs>) -> Result<bool, String> {
         .collect();
     ttymap_lua::set_runtime_path(runtime);
     let saved = ttymap_lua::api::http::answer_from_saved();
+    ttymap_lua::tick::fix_wall_clock(START);
     let root = std::env::temp_dir().join(format!("ttymap-test-{}", std::process::id()));
     // Lua finds the user's init.lua through these, not through `AppDirs`.
     for (var, dir) in [
@@ -197,9 +200,9 @@ impl TestApp {
         }
         let Ok(terminal) = Terminal::new(TestBackend::new(COLS, ROWS));
         Ok(Self {
+            started: app.lua.epoch(),
             app,
             terminal,
-            started: Instant::now(),
             clock: Duration::ZERO,
         })
     }

@@ -51,7 +51,8 @@ FAIL test/pin_spec.lua: pin fails on a request no answer matches
      no saved answer for https://example.com/none
 ok   test/pin_spec.lua: pin answers from what it saved
 ok   test/pin_spec.lua: pin moves the clock it is given
-3 passed, 3 failed
+ok   test/pin_spec.lua: pin starts the world's clock at noon UTC on 2026-01-01 and steps it
+4 passed, 3 failed
 "
     );
     assert!(!ran.exists(), "the user's init.lua ran");

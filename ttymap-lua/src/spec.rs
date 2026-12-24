@@ -178,7 +178,11 @@ impl SpecRun {
             ))),
             Some("step") => {
                 let frames = rest.first().and_then(Value::as_integer).unwrap_or(1);
-                let dt = rest.get(1).and_then(Value::as_number).unwrap_or(1.0 / 60.0);
+                let dt = match rest.get(1) {
+                    Some(Value::Integer(n)) => *n as f64,
+                    Some(Value::Number(n)) => *n,
+                    _ => 1.0 / 60.0,
+                };
                 Ok(Some(Ask::Step {
                     frames: u32::try_from(frames).map_err(|e| format!("ttymap.test.step: {e}"))?,
                     dt,

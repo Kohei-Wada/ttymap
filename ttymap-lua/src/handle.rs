@@ -102,6 +102,11 @@ impl LuaHandle {
         self.ticks.dispatch_before_map(map);
     }
 
+    /// When the core's clock, `ttymap.now()`, reads zero.
+    pub fn epoch(&self) -> std::time::Instant {
+        self.ticks.epoch()
+    }
+
     /// The world's time, unix seconds: `ttymap.clock()`.
     pub fn clock(&self) -> f64 {
         self.ticks.clock()
