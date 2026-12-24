@@ -392,6 +392,8 @@ impl RenderPipeline {
             turn.as_ref(),
         );
         self.load_visible(&visible);
+        self.used
+            .extend(visible.iter().map(|v| TileKey::new(v.z, v.x, v.y)));
         let (_, parts) = self.stand_ins_for(&visible);
         let tile_data = Self::collect_tile_data(
             &self.tile_cache,
@@ -722,6 +724,11 @@ impl RenderPipeline {
                 ))
             })
             .collect();
+        self.used.extend(
+            missing
+                .iter()
+                .filter_map(|k| self.stand_ins.peek(k).map(|(from, _)| from.clone())),
+        );
         (missing, parts)
     }
 
@@ -898,6 +905,7 @@ mod tests {
     use super::*;
     use crate::geo::LonLat;
     use crate::map::View3d;
+    use crate::map::render::overlay::{Inset, Overlays};
     use crate::map::styler::Schema;
     use crate::map::tile::cache::DiskFastPath;
     use crate::map::tile::decode;
@@ -1054,6 +1062,37 @@ mod tests {
             refreshed.lock().unwrap().contains(&key),
             "the flat map refreshes what it draws too"
         );
+    }
+
+    #[test]
+    fn the_tile_a_stand_in_is_cut_from_is_refreshed() {
+        let bytes = include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
+        let parent = TileKey::new(13, 7274, 3225);
+        let (tx, rx) = mpsc::channel();
+        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-m")));
+        let refreshed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cache = TileCache::new(
+            Box::new(RefreshLog(refreshed.clone())),
+            rx,
+            64,
+            usize::MAX,
+            Some(DiskFastPath {
+                dir: tile_dir.clone(),
+            }),
+        );
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = whole(cache, styler, 200, 120);
+        tx.send((parent.clone(), decode::decode(bytes))).unwrap();
+        pipeline.poll_tiles();
+        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
+        assert!(
+            !pipeline.stand_ins.is_empty(),
+            "the view is drawn from its parent"
+        );
+
+        assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-n")));
+        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
+        assert!(refreshed.lock().unwrap().contains(&parent));
     }
 
     #[test]
@@ -1224,6 +1263,135 @@ mod tests {
             .to_ansi();
         assert!(now == want, "nothing of the old copy stays drawn");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Hands out an empty copy of every tile asked for, at once, and
+    /// pings the render loop as the decoder does.
+    struct Delivering {
+        tx: std::sync::Mutex<mpsc::Sender<(TileKey, DecodedTile)>>,
+        wake: crossbeam_channel::Sender<()>,
+    }
+    impl Delivering {
+        fn deliver(&self, key: &TileKey) {
+            let _ = self
+                .tx
+                .lock()
+                .unwrap()
+                .send((key.clone(), DecodedTile::empty()));
+            let _ = self.wake.try_send(());
+        }
+    }
+    impl TileFetchLane for Delivering {
+        fn enqueue(&self, key: &TileKey, _: TilePriority) {
+            self.deliver(key);
+        }
+        fn enqueue_background(&self, key: &TileKey, _: TilePriority) {
+            self.deliver(key);
+        }
+        fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+        fn attribution(&self) -> &str {
+            ""
+        }
+        fn is_idle(&self) -> bool {
+            true
+        }
+    }
+
+    /// Runs `pipeline` as the render thread does with no input: a
+    /// frame each time a wake brings something to draw, until wakes
+    /// stop. Returns the frames drawn and the last one.
+    fn draw_on_wakes(
+        pipeline: &mut RenderPipeline,
+        wake: &crossbeam_channel::Receiver<()>,
+        vp: &Viewport,
+        overlays: &Overlays,
+        mut last: String,
+    ) -> (usize, String) {
+        let mut draws = 0;
+        while wake.recv_timeout(Duration::from_millis(300)).is_ok() {
+            if pipeline.poll_tiles() {
+                last = frame_and_inset(pipeline.render(vp, overlays, 0.0).expect("frame"));
+                draws += 1;
+            }
+        }
+        (draws, last)
+    }
+
+    fn frame_and_inset(frame: MapFrame) -> String {
+        let inset = frame.inset.as_ref().expect("inset").to_ansi();
+        frame.to_ansi() + &inset
+    }
+
+    /// A still view, flat or 3D, and its minimap follow a new build
+    /// with no input: they end as if drawn from the new copies alone,
+    /// and then the render loop is quiet.
+    #[test]
+    fn a_still_view_follows_a_new_build_on_its_own() {
+        let bytes = include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
+        let key = TileKey::new(14, 14549, 6451);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            alt: None,
+            ..View3d::default()
+        }));
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let inset_key = TileKey::new(11, 1818, 806);
+        for vp in [shinjuku(None), tilted] {
+            let overlays = Overlays {
+                inset: Some(Inset {
+                    center: vp.center,
+                    zoom: 11.5,
+                    heading: 0.0,
+                    cols: 40,
+                    rows: 15,
+                }),
+                ..Default::default()
+            };
+            let start = |disk: Option<DiskFastPath>| {
+                let (tx, rx) = mpsc::channel();
+                let (wake_tx, wake_rx) = crossbeam_channel::bounded(1);
+                let lane = Delivering {
+                    tx: std::sync::Mutex::new(tx),
+                    wake: wake_tx.clone(),
+                };
+                let cache =
+                    TileCache::new(Box::new(lane), rx, 4096, usize::MAX, disk).with_wake(wake_tx);
+                let mut pipeline = whole(cache, styler.clone(), 200, 120);
+                let first = frame_and_inset(pipeline.render(&vp, &overlays, 0.0).expect("frame"));
+                let (_, last) = draw_on_wakes(&mut pipeline, &wake_rx, &vp, &overlays, first);
+                (pipeline, wake_rx, last)
+            };
+            let (_, _, want) = start(None);
+
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().join(format!("ttymap-pipeline-still-{nanos}"));
+            for k in [&key, &inset_key] {
+                crate::map::tile::disk::write_disk(&root.join("b1"), k, bytes);
+            }
+            let dir = TileDir::versioned(root.clone(), Some(root.join("b1")));
+            let (mut pipeline, wake, old) = start(Some(DiskFastPath { dir: dir.clone() }));
+            assert!(old != want, "{:?}: the old copy is drawn", vp.view3d);
+
+            assert!(dir.set(root.join("b2")));
+            let (draws, now) = draw_on_wakes(&mut pipeline, &wake, &vp, &overlays, old);
+            let _ = std::fs::remove_dir_all(&root);
+            assert!(draws > 0, "{:?}: the new build woke it", vp.view3d);
+            assert!(
+                now == want,
+                "{:?}: nothing of the old copy stays",
+                vp.view3d
+            );
+            assert!(!pipeline.poll_tiles(), "{:?}: and it is quiet", vp.view3d);
+            assert!(
+                pipeline.tile_cache.is_fetch_idle(),
+                "{:?}: refreshes leave the fetch idle",
+                vp.view3d
+            );
+        }
     }
 
     #[test]
@@ -1794,7 +1962,6 @@ mod tests {
     /// with its few layers, its water shaded and no railways.
     #[test]
     fn the_inset_is_the_flat_map_of_its_layers() {
-        use crate::map::render::overlay::{Inset, Overlays};
         use crate::theme::Color;
         let bytes = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),

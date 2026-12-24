@@ -181,8 +181,12 @@ impl TileCache {
         self
     }
 
-    /// Wake the render loop when a tile read in the background lands.
+    /// Wake the render loop when a tile read in the background lands,
+    /// and when the tile build changes.
     pub fn with_wake(mut self, wake: cb::Sender<()>) -> Self {
+        if let Some(fast) = &self.disk_fast_path {
+            fast.dir.wake_on_move(wake.clone());
+        }
         self.wake = Some(wake);
         self
     }
@@ -350,10 +354,14 @@ impl TileCache {
     }
 
     /// Drain decoded-tile arrivals into the memory LRU. Returns true
-    /// if any current-zoom tile arrived (i.e. the render thread
-    /// should redraw).
+    /// if any current-zoom tile arrived or the tile build changed
+    /// (i.e. the render thread should redraw).
     pub fn poll_completed(&mut self) -> bool {
-        let mut any_new = false;
+        // A new build: the next frame marks what it draws stale.
+        let mut any_new = self
+            .disk_fast_path
+            .as_ref()
+            .is_some_and(|f| f.dir.generation() != self.disk_generation);
         if let Some(tiles) = self.maritime.as_ref().and_then(Maritime::take) {
             self.maritime_tiles = tiles;
             any_new = true;
@@ -935,8 +943,10 @@ mod tests {
         let before = cache.generation();
 
         assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-b")));
+        assert!(cache.poll_completed(), "a new build asks for a frame");
 
         assert_ne!(cache.generation(), before);
+        assert!(!cache.poll_completed(), "once");
         assert!(
             cache.get_tile(seen.z, seen.x, seen.y).is_some(),
             "still drawn"
