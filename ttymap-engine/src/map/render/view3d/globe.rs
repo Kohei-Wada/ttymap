@@ -13,7 +13,7 @@ use super::camera::{Anchor, Camera, Dot, STEP_M};
 use super::labels::Projected;
 use super::look::Colors;
 use super::record::{self, Out};
-use super::scene::{Ground, Label, Scene, Way};
+use super::scene::{self, Ground, Label, Scene, Way};
 use crate::geo::{self, LonLat};
 use crate::map::render::renderer::Renderer;
 use crate::map::tile::PropertyValue;
@@ -111,7 +111,7 @@ impl GlobeTile {
                 }
             }
         }
-        let scene = Scene::new(t, renderer);
+        let scene = Scene::new(t, renderer, scene::meters(key));
         let water = scene
             .ground
             .iter()

@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
 
-use super::roads::{RAMP, deck_z, lerp, mitres};
+use super::roads::{deck_z, knees, lerp, mitres};
 use super::scene::{Building, Deck};
 
 /// Cells across a tile in the index.
@@ -449,8 +449,7 @@ impl Blocks {
         let mut offs = Vec::with_capacity(n);
         mitres(line, width / 2.0 / m, &mut offs);
         let chord = [ground(d.on(line, s0)), ground(d.on(line, s1))];
-        let up = |e: usize| (high - d.ends[e]) / (RAMP * m);
-        let knees = [up(0), d.along[n - 1] - up(1)];
+        let knees = knees(d, *high, m);
         for j in 0..n - 1 {
             let (sa, sb) = (d.along[j], d.along[j + 1]);
             let (ca, cb) = (sa.max(s0), sb.min(s1));
@@ -461,7 +460,10 @@ impl Blocks {
             let (a, b, oa, ob) = (line[j], line[j + 1], offs[j], offs[j + 1]);
             let (l0, l1) = (side(a, oa, 1.0), side(b, ob, 1.0));
             let (r0, r1) = (side(a, oa, -1.0), side(b, ob, -1.0));
-            let mut cuts = [ca, knees[0].clamp(ca, cb), knees[1].clamp(ca, cb), cb];
+            let mut cuts = [ca, cb, ca, ca, ca, ca];
+            for (c, k) in cuts[2..].iter_mut().zip(knees) {
+                *c = k.clamp(ca, cb);
+            }
             cuts.sort_by(f32::total_cmp);
             for c in cuts.windows(2).filter(|c| c[0] < c[1]) {
                 let t = |c: f32| (c - sa) / (sb - sa).max(1e-9);
@@ -865,6 +867,7 @@ mod tests {
                 way: 0,
                 ring: 0,
                 ends,
+                inset: [0.0; 2],
                 along: vec![0.0, len],
                 within: [0.0, len],
             },
@@ -938,6 +941,173 @@ mod tests {
         let side = side.expect("its side");
         assert!((side.t - 0.09).abs() < 1e-6, "{side:?}");
         assert!((side.normal[0] + 1.0).abs() < 1e-9, "faces west: {side:?}");
+    }
+
+    /// Ways' properties and points, and buildings' heights, bases and
+    /// rings, in a tile's units.
+    type Ways<'a> = &'a [(&'a [(&'a str, &'a str)], &'a [(i16, i16)])];
+    type Roofs<'a> = &'a [(f64, f64, &'a [(i16, i16)])];
+
+    /// The blocks of a tile of `ways` and `buildings`.
+    fn tile(ways: Ways, buildings: Roofs) -> Arc<Blocks> {
+        use crate::map::render::renderer::Renderer;
+        use crate::map::render::view3d::scene::Scene;
+        use crate::map::styler::{Schema, Styler};
+        use crate::map::tile::decode::{DecodedTile, Feature, TileLayer, TilePoint};
+        use crate::map::tile::{PropertyValue, Props};
+        use crate::theme::ThemeId;
+
+        let feature =
+            |layer: &str, kind: &str, props: Vec<(&str, PropertyValue)>, pts: &[(i16, i16)]| {
+                let mut p = Props::new();
+                p.insert(Arc::from("$type"), PropertyValue::String(kind.into()));
+                for (k, v) in props {
+                    p.insert(Arc::from(k), v);
+                }
+                let (xs, ys) = (
+                    pts.iter().map(|q| f64::from(q.0)),
+                    pts.iter().map(|q| f64::from(q.1)),
+                );
+                Feature {
+                    layer_name: Arc::from(layer),
+                    properties: Arc::new(p),
+                    points: Arc::new(vec![pts.iter().map(|&(x, y)| TilePoint { x, y }).collect()]),
+                    min_x: xs.clone().fold(f64::MAX, f64::min),
+                    max_x: xs.fold(f64::MIN, f64::max),
+                    min_y: ys.clone().fold(f64::MAX, f64::min),
+                    max_y: ys.fold(f64::MIN, f64::max),
+                }
+            };
+        let value = |v: &str| match v.parse::<f64>() {
+            Ok(n) => PropertyValue::Number(n),
+            Err(_) => PropertyValue::String(v.into()),
+        };
+        let lines = ways
+            .iter()
+            .map(|(props, pts)| {
+                let props = props.iter().map(|&(k, v)| (k, value(v))).collect();
+                feature("transportation", "LineString", props, pts)
+            })
+            .collect();
+        let roofs = buildings
+            .iter()
+            .map(|&(top, base, ring)| {
+                let props = vec![
+                    ("render_height", PropertyValue::Number(top)),
+                    ("render_min_height", PropertyValue::Number(base)),
+                ];
+                feature("building", "Polygon", props, ring)
+            })
+            .collect();
+        let mut tile = DecodedTile::empty();
+        for (name, features) in [("transportation", lines), ("building", roofs)] {
+            let tree = rstar::RTree::bulk_load(features);
+            tile.layers
+                .insert(name.to_string(), TileLayer { extent: 4096, tree });
+        }
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        Scene::new(
+            &tile,
+            &Renderer::new(styler, "en".to_string(), 200, 120),
+            BAY,
+        )
+        .blocks
+        .clone()
+    }
+
+    /// Metres a tile unit at zoom 14 over Tokyo Bay, and the ground there.
+    const BAY: f32 = 1988.0;
+    const SHORE: fn([f32; 2]) -> f32 = |_| 3.0;
+
+    /// Moves a point along `path` (a tile's units) from `alt` a metre at
+    /// a time as a car does, standing on the deck at most 1.2 m over it or
+    /// else the ground, and looking for a wall 0.8 m up: where it stands
+    /// at the end, its biggest step, and where it first meets a wall.
+    fn drive(b: &Blocks, path: &[(i16, i16)], mut alt: f32) -> (f32, f32, Option<V>) {
+        let (mut step, mut wall) = (0.0f32, None);
+        let unit = 1.0 / f64::from(BAY);
+        for w in path.windows(2) {
+            let v = |q: (i16, i16)| [f64::from(q.0) / 4096.0, f64::from(q.1) / 4096.0];
+            let (a, b2) = (v(w[0]), v(w[1]));
+            let len = ((b2[0] - a[0]).powi(2) + (b2[1] - a[1]).powi(2)).sqrt();
+            let u = [(b2[0] - a[0]) / len, (b2[1] - a[1]) / len];
+            let n = (len / unit).ceil() as usize;
+            for k in 0..n {
+                let p = [
+                    a[0] + u[0] * len * k as f64 / n as f64,
+                    a[1] + u[1] * len * k as f64 / n as f64,
+                ];
+                if wall.is_none()
+                    && b.wall(p, u, len / n as f64, 0.0, alt + 0.8, BAY, SHORE)
+                        .is_some()
+                {
+                    wall = Some(p);
+                }
+                let q = [p[0] + u[0] * len / n as f64, p[1] + u[1] * len / n as f64];
+                let under = b.deck(q, alt + 1.2, BAY, SHORE).unwrap_or(3.0).max(3.0);
+                step = step.max((under - alt).abs());
+                alt = under;
+            }
+        }
+        (alt, step, wall)
+    }
+
+    type Line = &'static [(i16, i16)];
+
+    /// The Shiba-koen entrance in 14/14552/6453: the street, the ramp up
+    /// at layer 1 and on at layer 2, and the main line it ends on, whose
+    /// vertex there the tile drops, and that line on to the tile's edge.
+    #[rustfmt::skip]
+    const SHIBA: [Line; 7] = [
+        &[(673, 890), (724, 891), (737, 888)],
+        &[(737, 888), (807, 843), (824, 834), (845, 826), (868, 821), (892, 818), (917, 817),
+          (973, 820), (1056, 837)],
+        &[(1056, 837), (1133, 857), (1282, 902)],
+        &[(-64, 627), (-20, 662), (8, 693), (23, 711), (65, 772), (101, 819), (119, 839),
+          (143, 861), (166, 878), (202, 899), (222, 908), (280, 925), (317, 933), (510, 961),
+          (575, 964), (605, 963), (646, 954), (710, 929), (822, 866), (866, 848), (889, 842),
+          (911, 839), (960, 837), (1035, 849), (1456, 937), (1580, 957)],
+        &[(1580, 957), (1905, 993), (2107, 1013)],
+        &[(2107, 1013), (2406, 1018), (2428, 1017), (2460, 1013), (2474, 1010), (2499, 1001)],
+        &[(2499, 1001), (2528, 986), (2560, 957), (2578, 926), (2587, 904), (2593, 881),
+          (2597, 845), (2609, 518), (2610, -37), (2608, -64)],
+    ];
+
+    #[test]
+    fn a_ramp_joins_the_road_it_meets_on_its_line() {
+        let way = |ramp, layer| {
+            let mut p = vec![
+                ("class", "motorway"),
+                ("brunnel", "bridge"),
+                ("layer", layer),
+            ];
+            if ramp {
+                p.push(("ramp", "1"));
+            }
+            p
+        };
+        let props = [
+            vec![("class", "motorway"), ("ramp", "1")],
+            way(true, "1"),
+            way(true, "2"),
+            way(false, "2"),
+            way(false, "2"),
+            way(false, "3"),
+            way(false, "2"),
+        ];
+        let ways: Vec<_> = props.iter().zip(SHIBA).map(|(p, l)| (&p[..], l)).collect();
+        let b = tile(&ways, &[]);
+        let path: Vec<(i16, i16)> = SHIBA[0]
+            .iter()
+            .chain(&SHIBA[1][1..])
+            .chain(&SHIBA[2][1..])
+            .copied()
+            .chain([(1456, 937)])
+            .collect();
+        let (alt, step, wall) = drive(&b, &path, 3.0);
+        assert!((alt - 15.0).abs() < 0.01, "on the main line: {alt}");
+        assert!(step <= 0.3, "{step}");
+        assert_eq!(wall, None);
     }
 
     #[test]

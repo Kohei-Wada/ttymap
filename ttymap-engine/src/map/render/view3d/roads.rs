@@ -54,20 +54,43 @@ fn mid_fog(way: Way) -> f32 {
     }
 }
 
-/// Slope a raised way comes down at to where it meets a lower one.
+/// Slope a raised way comes down or up at to where it meets another.
 pub(super) const RAMP: f32 = 0.06;
 
+/// How high a raised way's deck stands over the ground `s` along it,
+/// `len` long: `deck`, coming down or up at `RAMP` to the heights its
+/// `ends` stand at, from `inset` in from each, straight between them
+/// where it is too short for that, `m` metres a tile unit.
+pub(super) fn rise(ends: [f32; 2], inset: [f32; 2], deck: f32, m: f32, s: f32, len: f32) -> f32 {
+    let ([a, b], r) = (ends, RAMP * m);
+    let len = (len - inset[0] - inset[1]).max(0.0);
+    let s = (s - inset[0]).clamp(0.0, len);
+    if (a - b).abs() > r * len {
+        return a + (b - a) * s / len.max(1e-9);
+    }
+    deck.max(a - r * s)
+        .max(b - r * (len - s))
+        .min(a + r * s)
+        .min(b + r * (len - s))
+}
+
 /// How high a raised way's deck stands `s` along it over the ground `z`
-/// there: `deck` over the higher of that and the straight line between
-/// the ground `chord` where it enters and leaves the tile, coming down at
-/// `RAMP` to the heights its ends may stand at, `m` metres a tile unit.
+/// there: as `rise` gives over the higher of that and the straight line
+/// between the ground `chord` where it enters and leaves the tile, `m`
+/// metres a tile unit.
 pub(super) fn deck_z(d: &Deck, deck: f32, m: f32, s: f32, z: f32, chord: [f32; 2]) -> f32 {
     let ([s0, s1], len) = (d.within, d.along[d.along.len() - 1]);
-    let rise = deck
-        .min(d.ends[0] + RAMP * m * s)
-        .min(d.ends[1] + RAMP * m * (len - s));
     let line = chord[0] + (chord[1] - chord[0]) * (s - s0) / (s1 - s0).max(1e-9);
-    z.max(line) + rise
+    z.max(line) + rise(d.ends, d.inset, deck, m, s, len)
+}
+
+/// How far along a raised way its slope changes: where it leaves the ways
+/// it runs alongside, and where the ramps from its ends meet its `deck`,
+/// `m` metres a tile unit.
+pub(super) fn knees(d: &Deck, deck: f32, m: f32) -> [f32; 4] {
+    let len = d.along[d.along.len() - 1];
+    let up = |e: usize| d.inset[e] + (deck - d.ends[e]).abs() / (RAMP * m);
+    [d.inset[0], up(0), len - up(1), len - d.inset[1]]
 }
 
 pub(super) fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
@@ -449,8 +472,9 @@ impl<O: Out> Painter<O> {
     /// This painter's share of the near tiles' raised ways, each with its
     /// deck at its height over the ground, or over the straight line
     /// between the ground at its ends where that is higher, coming down
-    /// at `RAMP` to where it meets a lower way: a face where it is a band,
-    /// so it hides what is under it, and its kerbs or its line as edges.
+    /// or going up at `RAMP` to where it meets another way: a face where
+    /// it is a band, so it hides what is under it, and its kerbs or its
+    /// line as edges.
     /// Past its end it carries on on the ground, with the other ways.
     fn draw_decks(&mut self, cam: &Camera, bands: &Bands, zoom: f64, colors: &Colors) {
         if !self.marks {
@@ -498,9 +522,7 @@ impl<O: Out> Painter<O> {
                     };
                     // Where the ramps meet the deck's full height, so a long
                     // segment bends there.
-                    let len = d.along[line.len() - 1];
-                    let up = |e: usize| (w.what.deck - d.ends[e]) / (RAMP * place.scale);
-                    let knees = [up(0), len - up(1)];
+                    let knees = knees(d, w.what.deck, place.scale);
                     for (k, pair) in line.windows(2).enumerate() {
                         // Only the stretch within the tile: the neighbour draws the rest.
                         let (sa, sb) = (d.along[k], d.along[k + 1]);
@@ -508,7 +530,10 @@ impl<O: Out> Painter<O> {
                         if ca >= cb {
                             continue;
                         }
-                        let mut cuts = [ca, knees[0].clamp(ca, cb), knees[1].clamp(ca, cb), cb];
+                        let mut cuts = [ca, cb, ca, ca, ca, ca];
+                        for (c, k) in cuts[2..].iter_mut().zip(knees) {
+                            *c = k.clamp(ca, cb);
+                        }
                         cuts.sort_by(f32::total_cmp);
                         let quad = segs.get(k).copied().flatten();
                         for c in cuts.windows(2).filter(|c| c[0] < c[1]) {
@@ -998,7 +1023,11 @@ mod tests {
             },
         );
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        Scene::new(&tile, &Renderer::new(styler, "en".to_string(), 200, 120))
+        Scene::new(
+            &tile,
+            &Renderer::new(styler, "en".to_string(), 200, 120),
+            2400.0,
+        )
     }
 
     /// The deck of the way starting at `start`, with that way's height.

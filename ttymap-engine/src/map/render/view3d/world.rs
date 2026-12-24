@@ -215,6 +215,7 @@ mod tests {
                 way: 0,
                 ring: 0,
                 ends: [12.0, 12.0],
+                inset: [0.0; 2],
                 along: vec![0.0, 1.0],
                 within: [0.0, 1.0],
             },

@@ -66,8 +66,12 @@ in flight; they cost nothing until called.
 Bridges and viaducts stand in the air, at the height the
 [3D view](3d-view.md) draws them: things pass over and under them. Each
 deck is a slab 2 m deep under its top, as wide as its road is drawn,
-coming down its ramps to the ground or the road it meets with no step.
-A railway, drawn as a line, has no deck.
+coming down or up its ramps to the ground or the road it meets with no
+step. A railway, drawn as a line, has no deck.
+
+A ramp that ends on another raised road's line, where the tile drops
+that road's vertex, joins it there; one that passes under a road does
+not.
 
 `deck` gives the top of the highest deck drawn over the point that
 stands no higher than `alt` metres above sea (any height without it),
