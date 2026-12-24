@@ -12,6 +12,7 @@
 
 local pack = require "ttymap.pack"
 local defaults = require "ttymap.pack.defaults"
+local runner = require "ttymap.pack.runner"
 local window = require "ttymap.window"
 local user_config = require "ttymap.user_config"
 
@@ -34,6 +35,7 @@ local cursor = nil ---@type { id: string, line: integer }? the selected one of `
 local selected = 1
 local last = nil -- last item of the selected source, if opened
 local tallest = 0 -- items since it opened: it only grows, so it does not jump about
+local follow = false -- an operation started and no key moved the selection since
 
 ------------------------------------------------------------
 -- Text
@@ -41,7 +43,7 @@ local tallest = 0 -- items since it opened: it only grows, so it does not jump a
 
 -- Columns a character takes, rather too many than too few.
 local function char_columns(c)
-    return (c < 0x1100 or ("…▸▾✗◌→━─"):find(utf8.char(c), 1, true)) and 1 or 2
+    return (c < 0x1100 or ("…▸▾✗◌●→━─"):find(utf8.char(c), 1, true)) and 1 or 2
 end
 
 local function columns(text)
@@ -201,6 +203,7 @@ local function from_package(p, packages)
         message = message,
         fetched = not p.dir and not p.checkout,
         log = p.log,
+        at = p.updated_at,
         plugins = plugins,
     }
 end
@@ -308,14 +311,18 @@ local function source_row(source, cols)
     if source.problem then
         return row(cols, { { text = "✗ ", style = "accent" }, { text = source.name, style = "accent" } })
     end
+    local changed = source.section == "Updated"
     local mark = source.failed and "✗"
         or source.section == "Working" and "◌"
+        or changed and "●"
         or opened[source.id] and "▾"
         or "▸"
+    -- Apart from the selection's color, which is "highlight".
+    local style = changed and "road" or "accent"
     local spans = {
-        { text = mark, style = "accent" },
+        { text = mark, style = style },
         { text = " " },
-        { text = source.problem and source.name or pad(source.name, cols.name), style = "accent" },
+        { text = source.problem and source.name or pad(source.name, cols.name), style = style },
         { text = cols.gap },
     }
     if not source.failed then
@@ -409,21 +416,42 @@ local function header(list, cols)
     return row(cols, spans)
 end
 
--- Under it: the bar while something runs, then what came of it.
-local function progress(cols)
-    local op = pack.progress()
+local function ago(at)
+    local s = math.max(0, math.floor(os.time() - at))
+    if s < 60 then return "just now" end
+    if s < 3600 then return ("%d min ago"):format(s // 60) end
+    if s < 86400 then return ("%d h ago"):format(s // 3600) end
+    return s < 2 * 86400 and "1 day ago" or ("%d days ago"):format(s // 86400)
+end
+
+-- Under it: the bar while something runs, then what came of it, and
+-- whether to restart beside that or, where it does not fit, under it.
+local function progress(op, list, cols)
     if not op then return nil end
     if op.running then
         local count = (" %d/%d"):format(op.done, op.total)
         local line = window.bar(op.done, op.total, cols.width - 2 * cols.margin - #count)
         line[#line + 1] = span(count, "muted")
-        return row(cols, line)
+        return { row(cols, line) }
     end
-    local text = op.kind == "install" and ("%d installed, %d failed"):format(op.total - op.failed, op.failed)
-        or ("%d changed, %d failed"):format(op.changed, op.failed)
-    local line = { span(text, "muted") }
-    if op.restart then line[#line + 1] = span("   restart ttymap to load the changes", "accent") end
-    return row(cols, line)
+    local restart = op.restart and "   restart ttymap to load the changes" or ""
+    local text
+    if op.kind == "install" then
+        text = ("%d installed, %d failed"):format(op.total - op.failed, op.failed)
+    else
+        local names = {}
+        for _, id in ipairs(op.changed_ids) do
+            for _, source in ipairs(list) do
+                if source.id == id then names[#names + 1] = source.name end
+            end
+        end
+        text = runner.summary(op.changed, op.failed, names, cols.width - 2 * cols.margin)
+    end
+    local room = cols.width - 2 * cols.margin
+    if columns(text) + #restart <= room or not op.restart then
+        return { row(cols, { span(text, "muted"), span(restart, "accent") }) }
+    end
+    return { row(cols, { span(text, "muted") }), row(cols, { span(restart:match("^ *(.*)$"), "accent") }) }
 end
 
 local function build_items(width)
@@ -435,16 +463,32 @@ local function build_items(width)
         items[#items + 1] = item
         rows[#rows + 1] = false
     end
-    local bar = progress(cols)
-    if bar then other(bar) end
+    local op = pack.progress()
+    for _, line in ipairs(progress(op, list, cols) or {}) do
+        other(line)
+    end
+    if follow and op and not op.running then
+        follow = false
+        for _, source in ipairs(op.changed > 0 and list or {}) do
+            if source.section == "Updated" then
+                cursor = { id = source.id, line = 0 }
+                break
+            end
+        end
+    end
     for _, section in ipairs(SECTIONS) do
-        local mine = {}
+        local mine, newest = {}, nil
         for _, source in ipairs(list) do
-            if source.section == section then mine[#mine + 1] = source end
+            if source.section == section then
+                mine[#mine + 1] = source
+                newest = source.at and math.max(newest or source.at, source.at) or newest
+            end
         end
         if #mine > 0 then
             other({})
-            other(row(cols, { span(section, "accent"), span((" (%d)"):format(#mine), "muted") }))
+            local title = { span(section, "accent"), span((" (%d)"):format(#mine), "muted") }
+            if section == "Updated" and newest then title[#title + 1] = span("  " .. ago(newest), "muted") end
+            other(row(cols, title))
         end
         for _, source in ipairs(mine) do
             local lines = under(source, cols, opened[source.id])
@@ -479,6 +523,7 @@ local function build_items(width)
 end
 
 local function move(dir, only_sources)
+    follow = false
     local from = selected
     repeat
         selected = window.cycle(selected, #rows, dir)
@@ -570,6 +615,7 @@ end
 
 pack.show_with({
     open = function(kind)
+        follow = true
         if not w then
             open()
             auto = kind == "install"

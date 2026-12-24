@@ -9,6 +9,8 @@ local lock = require "ttymap.pack.lock"
 local M = {}
 
 local TIME_LIMIT_S = 120
+-- Columns of a toast, as `ttymap.toast` draws one by default.
+local TOAST_WIDTH = 60
 local ENOENT = 2
 
 -- The variables that point git at another repository or its objects.
@@ -154,6 +156,34 @@ local function set_failed(p, message)
     p.state, p.message = "failed", M.clean(message)
 end
 
+local function width(text) return utf8.len(text) or #text end
+
+-- summary(changed, failed, names, width) -> "1 failed, 2 changed: a, b",
+-- with the names that do not fit in `width` columns as "and N more";
+-- the first is always there.
+function M.summary(changed, failed, names, room)
+    if changed == 0 or #names == 0 then return ("%d changed, %d failed"):format(changed, failed) end
+    local head = (failed > 0 and ("%d failed, "):format(failed) or "") .. ("%d changed: "):format(changed)
+    local text
+    for n = #names, 1, -1 do
+        text = head .. table.concat(names, ", ", 1, n)
+        if n < #names then text = text .. (" and %d more"):format(#names - n) end
+        if width(text) <= room then return text end
+    end
+    return text
+end
+
+-- What the update changed, for the next start.
+local function remember(packages)
+    local changed = {}
+    for _, p in ipairs(packages) do
+        if p.outcome == "changed" then changed[p.id] = { from = p.from, commit = p.commit, log = p.log or {} } end
+    end
+    if not next(changed) then return end
+    local ok, err = lock.write_updated(os.time(), changed)
+    if not ok then ttymap.log.warn("pack: cannot write updated.json: " .. tostring(err)) end
+end
+
 -- Fetches at once. lazy.nvim has no limit, vim-plug 16; a burst of git
 -- processes is what a limit prevents.
 M.CONCURRENCY = 8
@@ -206,7 +236,7 @@ local function operate(kind, packages, hooks, locked, op)
         p.outcome = not before and "installed" or commit ~= before and "changed" or "same"
         if commit ~= before then
             op.changed = op.changed + 1
-            p.from = before
+            p.from, p.updated_at = before, os.time()
             if kind == "update" and before then p.log = log(p, before, commit) end
         end
         local ok, err = write_lock(p, commit)
@@ -255,9 +285,23 @@ local function operate(kind, packages, hooks, locked, op)
         if to_load <= #packages then coroutine.yield() end
     end
 
+    if kind == "update" then remember(packages) end
     if kind ~= "install" then
-        local msg = ("%d changed, %d failed"):format(op.changed, op.failed)
-        hooks.notify(op.restart and (msg .. ". Restart ttymap to load changes") or msg)
+        local names = {}
+        for _, p in ipairs(packages) do
+            if p.outcome == "changed" or p.outcome == "installed" then names[#names + 1] = p.name end
+        end
+        local summary = M.summary(op.changed, op.failed, names, TOAST_WIDTH)
+        local restart = "Restart ttymap to load changes"
+        if not op.restart then
+            hooks.notify(summary)
+        elseif width(summary) + 2 + #restart <= TOAST_WIDTH then
+            hooks.notify(summary .. ". " .. restart)
+        else
+            -- Two toasts, rather than one cut short.
+            hooks.notify(summary)
+            hooks.notify(restart)
+        end
     elseif op.restart then
         hooks.notify("Restart ttymap to load changes")
     end
@@ -291,7 +335,7 @@ end
 -- `kind` is "install", "restore" or "update"; `hooks` has
 -- `load(package)`, `failed(package)` for one that could not be installed,
 -- `notify(msg, level)` and, optionally, `started(op)`. Each package's
--- `state`, `message`, `commit`, `started`, `took`, `from` and `log`
+-- `state`, `message`, `commit`, `started`, `took`, `from`, `updated_at` and `log`
 -- follow the operation, for `ttymap.pack.list`; `op`, also `M.current`,
 -- counts it. `locked` is the content of the lockfiles the caller has
 -- just read, by `lock.name`.
@@ -307,7 +351,7 @@ function M.start(kind, packages, hooks, locked)
     running = true
     for _, p in ipairs(usable) do
         p.state, p.message, p.started, p.took, p.from = "waiting", nil, nil, nil, nil
-        p.stale, p.done, p.failed_fetch, p.outcome, p.log = nil, nil, nil, nil, nil
+        p.stale, p.done, p.failed_fetch, p.outcome, p.log, p.updated_at = nil, nil, nil, nil, nil, nil
     end
     local op = { kind = kind, packages = usable, done = 0, failed = 0, changed = 0, restart = false, running = true }
     M.current = op

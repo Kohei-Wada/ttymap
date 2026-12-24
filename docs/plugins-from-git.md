@@ -144,16 +144,22 @@ your own (`init.lua`), and each package. The rows stand in sections by
 state, those that need you first: Failed, Working, Updated, Installed,
 Loaded, Not loaded.
 
-A failed row shows why under it; an updated one shows
-the commits it moved from and to, and the newest commit subjects.
+A failed row shows why under it; an updated one, marked `●` in a color
+of its own, shows the commits it moved from and to, and the newest
+commit subjects. The last update that changed something stays under
+Updated after a restart, with when it ran, until another one changes
+something or the commit is no longer checked out.
+
 Enter opens a row: its plugins and the installed commit. Each plugin row
 also shows its Lua time per frame. `u` and `R` do the same as the two
 commands, and the window opens by itself for those.
 
 The top right counts the repositories fetched from git. While they are
 fetched, a thin bar under the keys shows how many are done, and the
-selection stays on its row as rows change section. Afterwards that line says what came of it, and once whether to
-restart. While the window is open, what it shows is not also a toast.
+selection stays on its row as rows change section. Afterwards that line
+says what came of it, naming what changed, and once whether to restart.
+After an update the selection moves to the first changed row, unless you
+moved it. While the window is open, what it shows is not also a toast.
 
 The exact commits are recorded in `pack-lock.json` next to your
 `init.lua`. Keep both in your dotfiles and another machine installs the
