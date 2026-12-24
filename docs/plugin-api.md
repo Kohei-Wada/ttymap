@@ -69,10 +69,11 @@ A plugin may also return a table for other Lua to call:
 
 ### In a git repository
 
-A repository mirrors the runtime layout and may hold several plugins:
+A repository mirrors the runtime layout and holds one plugin, named like
+the repository ([how it is found](plugins-from-git.md#plugins-from-git-repositories)):
 
 ```text
-my-plugins/
+ttymap-hello/
   lua/plugin/hello.lua      loaded as require "plugin.hello"
 ```
 
@@ -111,8 +112,8 @@ later.
 Plugin and lib names are shared by everything that is loaded, so pick ones
 that are unlikely to collide. Tag releases, so users can pin them.
 
-A `ttymap-version` file beside `lua/` holds the oldest ttymap the plugins
-run on, such as `0.14.0`. On an older one `ttymap.pack` loads none of them
+A `ttymap-version` file beside `lua/` holds the oldest ttymap the plugin
+runs on, such as `0.14.0`. On an older one `ttymap.pack` does not load it
 and shows one notification with both versions.
 
 While you work on one, point `ttymap.pack` at your copy instead of
@@ -121,7 +122,7 @@ your edits show on the next start.
 
 ```lua
 require("ttymap.pack").setup({
-    { "me/my-plugins", dir = "/home/me/src/my-plugins", plugins = { "hello" } },
+    { "me/ttymap-hello", dir = "/home/me/src/ttymap-hello" },
 })
 ```
 
@@ -156,6 +157,9 @@ priority first). Both directories are `nil` when none could be resolved; without
 time `t`, [`ttymap.clock()`](plugin-loops.md#the-worlds-clock) when nil:
 `{ lon, lat }` in degrees, to about 0.5°, the sun the
 [3D view](3d-view.md) lights the earth by.
+
+`ttymap.read_dir(path)` gives the names in a directory, sorted, or
+`nil, err`.
 
 `ttymap.api.*`, where `window`, `palette`, `frame` and `ctl` lived
 before, is kept for one release: every name under it is an error that

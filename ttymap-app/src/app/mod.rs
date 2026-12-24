@@ -838,8 +838,8 @@ mod tests {
 
     /// The plugins of the checkouts under `$TTYMAP_ORG_PLUGINS` (CI's
     /// `org-plugins` job clones them at the commits in
-    /// `.github/org-plugins.txt`): each loads beside the bundled libs, is
-    /// set up as `ttymap.pack` does it, draws, and runs each palette
+    /// `.github/org-plugins.txt`): each is declared to `ttymap.pack` by its
+    /// repository alone, found, set up, draws, and runs each palette
     /// command it registers, with no error.
     #[test]
     #[ignore = "needs TTYMAP_ORG_PLUGINS, set by CI's org-plugins job"]
@@ -848,53 +848,49 @@ mod tests {
         let mut checked = Vec::new();
         for repo in std::fs::read_dir(&root).expect("read TTYMAP_ORG_PLUGINS") {
             let repo = repo.unwrap().path();
-            let lua = repo.join("lua");
-            for entry in std::fs::read_dir(lua.join("plugin")).expect("lua/plugin") {
-                let path = entry.unwrap().path();
-                let name = match path.extension() {
-                    Some(ext) if ext == "lua" => path.file_stem(),
-                    None => path.file_name(),
-                    _ => continue,
-                };
-                let name = name.unwrap().to_string_lossy().into_owned();
-                let lua_dir = lua.to_string_lossy();
-                let code = format!(
-                    r#"package.path = [==[{lua_dir}/?.lua;{lua_dir}/?/init.lua;]==] .. package.path
-                    notes, invokes = {{}}, {{}}
-                    ttymap.on_event("notify", function(e)
-                        if e.level == "error" then notes[#notes + 1] = e.message end
-                    end)
-                    local register = ttymap.register_palette_command
-                    ttymap.register_palette_command = function(spec)
-                        invokes[#invokes + 1] = spec.invoke
-                        return register(spec)
-                    end
-                    local plugin = require "plugin.{name}"
-                    if type(plugin) == "table" and type(plugin.setup) == "function" then
-                        plugin.setup({{}})
-                    end
-                    ttymap.register_palette_command = register"#
-                );
-                let (tx, _rx) = std::sync::mpsc::channel();
-                let mut app = app_with_libs(&code, EngineHandle::detached(tx));
-                let mut terminal = terminal();
-                for _ in 0..3 {
-                    app.paint(&mut terminal).unwrap();
-                }
-                app.lua
-                    .ctl_eval("for _, invoke in ipairs(invokes) do invoke() end")
-                    .unwrap_or_else(|e| panic!("{name}: {e}"));
-                for _ in 0..3 {
-                    app.apply_lua_ops();
-                    app.paint(&mut terminal).unwrap();
-                }
-                let notes = app
-                    .lua
-                    .ctl_eval("return table.concat(notes, '\\n')")
-                    .unwrap();
-                assert_eq!(notes, "", "{name}");
-                checked.push(name);
+            let name = repo.file_name().unwrap().to_string_lossy().into_owned();
+            let dir = repo.to_string_lossy();
+            let code = format!(
+                r#"notes, invokes = {{}}, {{}}
+                ttymap.on_event("notify", function(e)
+                    if e.level == "error" then notes[#notes + 1] = e.message end
+                end)
+                local register = ttymap.register_palette_command
+                ttymap.register_palette_command = function(spec)
+                    invokes[#invokes + 1] = spec.invoke
+                    return register(spec)
+                end
+                local pack = require "ttymap.pack"
+                pack.setup({{ {{ "ttymap/{name}", dir = [==[{dir}]==] }} }})
+                ttymap.register_palette_command = register
+                local p = pack.list().packages[1]
+                found = p.state .. " " .. (p.plugins[1] and (p.plugins[1].name .. "=" .. p.plugins[1].state) or "none")"#
+            );
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let mut app = app_with_libs(&code, EngineHandle::detached(tx));
+            let mut terminal = terminal();
+            for _ in 0..3 {
+                app.paint(&mut terminal).unwrap();
             }
+            app.lua
+                .ctl_eval("for _, invoke in ipairs(invokes) do invoke() end")
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            for _ in 0..3 {
+                app.apply_lua_ops();
+                app.paint(&mut terminal).unwrap();
+            }
+            let notes = app
+                .lua
+                .ctl_eval("return table.concat(notes, '\\n')")
+                .unwrap();
+            assert_eq!(notes, "", "{name}");
+            let found = app.lua.ctl_eval("return found").unwrap();
+            let found = found.as_str().unwrap_or_default().to_string();
+            assert!(
+                found.starts_with("ok ") && found.ends_with("=loaded"),
+                "{name}: {found}"
+            );
+            checked.push(format!("{name}: {found}"));
         }
         assert!(!checked.is_empty(), "no plugins under {root}");
         eprintln!("checked: {}", checked.join(", "));

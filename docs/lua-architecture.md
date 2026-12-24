@@ -148,7 +148,7 @@ tag. A directory plugin's entry is
 Plugins can also live in their own git repositories. The user declares
 them in `init.lua` (see [Configuration](plugins-from-git.md#plugins-from-git-repositories))
 and the manager fetches, pins and loads them. It is Lua only, built on
-`ttymap.process` and `ttymap.data_dir`; the Rust side does not know it
+`ttymap.process`, `ttymap.read_dir` and `ttymap.data_dir`; the Rust side does not know it
 exists. `ttymap.pack` holds `setup`, `add_defaults`, loading and the
 palette commands; `pack.defaults` the default repositories; `pack.spec`
 turns a declaration into a package (pure); `pack.lock` the lockfiles;
@@ -163,8 +163,9 @@ turns a declaration into a package (pure); `pack.lock` the lockfiles;
   replace a bundled or user file. A plugin name that is already loaded is
   reported and skipped.
 - `root` names the directory inside the repository that holds `lua/`.
-- A package's plugins are required in order; then its `config(opts)` runs,
-  or else each plugin module that returned a table with `setup` gets
+- A package's plugin is found as it loads (lazy.nvim's `get_main`);
+  ttymap's own repository keeps its list. Then `config(opts)` runs, or
+  else each plugin module that returned a table with `setup` gets
   `setup(opts)`. An error in one fails that plugin, or with `config` the
   package, and the rest go on.
 - A declaration of a default repository starts from its default entry:
@@ -208,5 +209,4 @@ package **follows** ttymap:
 
 A declaration with `dir` skips the checkout: its `lua/` is appended to
 `package.path` like a checkout's, it is not in the lockfile, and the
-palette commands leave it alone. Laying out a plugin repository:
-[Writing plugins](plugin-api.md#in-a-git-repository).
+palette commands leave it alone.
