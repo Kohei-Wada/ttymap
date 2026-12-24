@@ -80,7 +80,9 @@ Every request carries the User-Agent `ttymap/<version> (https://github.com/Kohei
 
 Map and elevation tiles are kept in the cache directory, within `ttymap.opt.cache.disk_mb` ([Configuration](configuration.md)).
 
-OpenFreeMap publishes a new build of its map each week. Tiles of earlier builds stay: a tile this build has not brought yet is drawn from the newest earlier one, and fetched again behind it when there is a network; `snap` and `ctl wait` draw it without waiting for the new one.
+OpenFreeMap publishes a new build of its map each week; ttymap looks for one at start and every hour. When a new build comes, the map stays as it is: each tile in view is fetched again behind it, after any tile still missing, and drawn anew as it comes; one that fails keeps its old copy.
+
+Tiles of earlier builds stay on disk. A tile the new build has not brought yet is drawn from the newest earlier one; `snap` and `ctl wait` draw it without waiting for the new one.
 When the cache is full, tiles a newer build has replaced go first, then those used longest ago.
 
 Until a tile comes, the nearest coarser one in memory is drawn in its place, scaled up, without its buildings and names; terrain likewise. `ctl wait`, `snap` and films still wait for the real tiles.

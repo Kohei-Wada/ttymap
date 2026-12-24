@@ -47,22 +47,25 @@ pub struct RenderPipeline {
     view3d: View3dRenderer,
     /// Objects drawn in every 3D frame until removed.
     objects: Objects,
-    /// The tile generation the 3D scenes were built from; `None` while flat.
-    scenes_from: Option<u64>,
+    /// Whether the last frame was 3D: its scenes are kept until a flat one.
+    in_3d: bool,
+    /// The tile build what is kept here was last checked against: a
+    /// new one makes it stale, to be replaced tile by tile.
+    built_from: u64,
+    /// The tiles the frame being drawn uses.
+    used: HashSet<TileKey>,
     /// The tallest building over each grid cell of recent z14 tiles,
     /// which lower the ground under them (`terrain::bare`).
     talls: lru::LruCache<TileKey, Arc<[f32]>>,
     /// What the last frame needed and did not have.
     gaps: Gaps,
-    /// The names of recent tiles, and the tile generation they are from.
+    /// The names of recent tiles.
     places: lru::LruCache<TileKey, Arc<Places>>,
-    places_from: u64,
     /// The street the last frame gave.
     street: Option<String>,
     /// Parts of coarser tiles drawn in place of tiles not in yet, by
     /// the tile they stand in for and the tile they were cut from.
     stand_ins: lru::LruCache<TileKey, (TileKey, Arc<DecodedTile>)>,
-    stand_ins_from: u64,
     /// Draws the inset; made at the first one.
     inset: Option<Renderer>,
 }
@@ -133,14 +136,14 @@ impl RenderPipeline {
             renderer,
             view3d: View3dRenderer::new(),
             objects: Objects::default(),
-            scenes_from: None,
+            in_3d: false,
+            built_from: 0,
+            used: HashSet::new(),
             talls: lru::LruCache::new(std::num::NonZeroUsize::new(TALLS).expect("nonzero")),
             gaps: Gaps::default(),
             places: lru::LruCache::new(std::num::NonZeroUsize::new(PLACES).expect("nonzero")),
-            places_from: 0,
             street: None,
             stand_ins: lru::LruCache::new(std::num::NonZeroUsize::new(STAND_INS).expect("nonzero")),
-            stand_ins_from: 0,
             inset: None,
         }
     }
@@ -174,14 +177,19 @@ impl RenderPipeline {
         time: f64,
     ) -> Option<MapFrame> {
         let started = std::time::Instant::now();
-        let mut frame = self.draw(vp, overlays, time)?;
-        frame.aspect = vp.aspect;
-        frame.places = self.places_around(vp);
-        frame.street = self.street_at(vp);
-        frame.inset = overlays
-            .inset
-            .and_then(|inset| self.draw_inset(&inset, vp.aspect))
-            .map(Box::new);
+        let mut frame = self.draw(vp, overlays, time);
+        if let Some(frame) = &mut frame {
+            frame.aspect = vp.aspect;
+            frame.places = self.places_around(vp);
+            frame.street = self.street_at(vp);
+            frame.inset = overlays
+                .inset
+                .and_then(|inset| self.draw_inset(&inset, vp.aspect))
+                .map(Box::new);
+        }
+        let used = std::mem::take(&mut self.used);
+        self.tile_cache.refresh_in_view(&used);
+        let mut frame = frame?;
         frame.render_ms = started.elapsed().as_secs_f32() * 1000.0;
         Some(frame)
     }
@@ -192,22 +200,14 @@ impl RenderPipeline {
         overlays: &crate::map::render::overlay::Overlays,
         time: f64,
     ) -> Option<MapFrame> {
-        let generation = self.tile_cache.generation();
-        if generation != self.stand_ins_from {
-            self.stand_ins.clear();
-            self.stand_ins_from = generation;
-        }
-        for key in self.tile_cache.take_replaced() {
-            self.forget_tile(&key);
-        }
+        self.follow_build();
         if let Some(view) = vp.view3d {
             let z = super::view3d::tile_zoom(vp.zoom, self.renderer.width());
             self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
-            let generation = self.tile_cache.generation();
-            if self.scenes_from != Some(generation) {
+            self.follow_build();
+            if !std::mem::replace(&mut self.in_3d, true) {
                 self.view3d.forget();
                 self.talls.clear();
-                self.scenes_from = Some(generation);
             }
             let started = std::time::Instant::now();
             let center = crate::geo::ll2tile(vp.center.lon, vp.center.lat, z);
@@ -270,6 +270,7 @@ impl RenderPipeline {
                 Some(&mut stand_in),
                 terrain.then_some(&mut grid as super::view3d::GridSource<'_>),
             );
+            self.used.extend(self.view3d.take_used());
             self.gaps = Gaps::from_sets(missing.into_inner(), flat);
             frame.missing = self.gaps.count();
             if terrain {
@@ -278,7 +279,7 @@ impl RenderPipeline {
             log::debug!("3d frame: {:?}", started.elapsed());
             return Some(frame);
         }
-        if self.scenes_from.take().is_some() {
+        if std::mem::take(&mut self.in_3d) {
             self.view3d.forget();
         }
         let z = crate::geo::base_zoom(vp.zoom);
@@ -286,6 +287,8 @@ impl RenderPipeline {
         let turn = self.turn_for(vp);
         let visible = self.visible_tiles_for(vp);
         self.load_visible(&visible);
+        self.used
+            .extend(visible.iter().map(|v| TileKey::new(v.z, v.x, v.y)));
         let (missing, parts) = self.stand_ins_for(&visible);
         let tile_data = Self::collect_tile_data(
             &self.tile_cache,
@@ -307,6 +310,23 @@ impl RenderPipeline {
             })
     }
 
+    /// On a new tile build, mark what is kept here stale; drop what was
+    /// built from each tile whose new copy has come.
+    fn follow_build(&mut self) {
+        let generation = self.tile_cache.generation();
+        if generation != self.built_from {
+            self.built_from = generation;
+            let mut sources = self.view3d.sources();
+            sources.extend(self.stand_ins.iter().map(|(_, (from, _))| from.clone()));
+            sources.extend(self.talls.iter().map(|(k, _)| k.clone()));
+            sources.extend(self.places.iter().map(|(k, _)| k.clone()));
+            self.tile_cache.mark_stale(sources);
+        }
+        for key in self.tile_cache.take_replaced() {
+            self.forget_tile(&key);
+        }
+    }
+
     /// Drop what was built from tile `key`, which has been replaced.
     fn forget_tile(&mut self, key: &TileKey) {
         let cut: Vec<TileKey> = self
@@ -318,9 +338,20 @@ impl RenderPipeline {
         for k in cut {
             self.stand_ins.pop(&k);
         }
-        self.talls.pop(key);
         self.places.pop(key);
         self.view3d.forget_tile(key);
+        let old = self.talls.pop(key);
+        if key.z == bare::ZOOM {
+            // The grids around only change if its tallest buildings did,
+            // which a new build seldom brings.
+            let now = self.tile_cache.peek_tile(key).map(bare::tallest);
+            match (old, now) {
+                (Some(old), Some(now)) if *old == *now => {
+                    self.talls.put(key.clone(), old);
+                }
+                _ => self.view3d.forget_grids_around(key),
+            }
+        }
     }
 
     /// A small flat map of [`INSET_LAYERS`], without names, its water
@@ -386,11 +417,6 @@ impl RenderPipeline {
     /// The names of the loaded tiles about the center: the 3×3 at the
     /// frame's tile zoom and at every second zoom below. Never fetches.
     fn places_around(&mut self, vp: &Viewport) -> Vec<SharedPlaces> {
-        let generation = self.tile_cache.generation();
-        if generation != self.places_from {
-            self.places.clear();
-            self.places_from = generation;
-        }
         let top = self.tile_zoom(vp);
         let mut out = Vec::new();
         for z in (0..=top).rev().step_by(2) {
@@ -417,6 +443,7 @@ impl RenderPipeline {
                             p
                         }
                     };
+                    self.used.insert(key.clone());
                     out.push((key, SharedPlaces::new(places)));
                 }
             }
@@ -943,15 +970,97 @@ mod tests {
         }
     }
 
+    /// Records each key sent to the lane as a refresh.
+    struct RefreshLog(Arc<std::sync::Mutex<Vec<TileKey>>>);
+    impl TileFetchLane for RefreshLog {
+        fn enqueue(&self, _: &TileKey, _: TilePriority) {}
+        fn enqueue_background(&self, key: &TileKey, p: TilePriority) {
+            if p.refresh {
+                self.0.lock().unwrap().push(key.clone());
+            }
+        }
+        fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+        fn attribution(&self) -> &str {
+            "log"
+        }
+        fn is_idle(&self) -> bool {
+            true
+        }
+    }
+
     #[test]
-    fn scenes_are_forgotten_on_leaving_3d_and_on_a_new_tile_build() {
+    fn scenes_are_forgotten_on_leaving_3d_and_kept_through_a_new_tile_build() {
         let bytes = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/shinjuku-14-14549-6451.pbf"
         ))
         .expect("fixture");
+        let key = TileKey::new(14, 14549, 6451);
         let (tx, rx) = mpsc::channel();
         let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-e")));
+        let refreshed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cache = TileCache::new(
+            Box::new(RefreshLog(refreshed.clone())),
+            rx,
+            64,
+            usize::MAX,
+            Some(DiskFastPath {
+                dir: tile_dir.clone(),
+            }),
+        );
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = whole(cache, styler, 200, 120);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            alt: None,
+            ..View3d::default()
+        }));
+        tx.send((key.clone(), decode::decode(&bytes))).unwrap();
+        pipeline.poll_tiles();
+
+        pipeline.render(&tilted, &Default::default(), 0.0);
+        assert!(pipeline.view3d.kept_scenes() > 0);
+
+        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
+        assert_eq!(pipeline.view3d.kept_scenes(), 0, "left 3D");
+
+        let before = pipeline
+            .render(&tilted, &Default::default(), 0.0)
+            .expect("frame")
+            .to_ansi();
+        let kept = pipeline.view3d.kept_scenes();
+        assert!(kept > 0);
+        assert!(refreshed.lock().unwrap().is_empty());
+        assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-f")));
+        let after = pipeline
+            .render(&tilted, &Default::default(), 0.0)
+            .expect("frame")
+            .to_ansi();
+        assert_eq!(
+            pipeline.view3d.kept_scenes(),
+            kept,
+            "a new build keeps them"
+        );
+        assert!(after == before, "and draws the same until new tiles come");
+        assert!(
+            refreshed.lock().unwrap().contains(&key),
+            "the tile drawn is fetched again"
+        );
+
+        refreshed.lock().unwrap().clear();
+        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
+        assert!(
+            refreshed.lock().unwrap().contains(&key),
+            "the flat map refreshes what it draws too"
+        );
+    }
+
+    #[test]
+    fn a_new_build_makes_what_is_kept_from_tiles_gone_from_memory_stale() {
+        let key = TileKey::new(14, 14549, 6451);
+        let (tx, rx) = mpsc::channel();
+        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-k")));
         let cache = TileCache::new(
             Box::new(NoopLane),
             rx,
@@ -962,31 +1071,38 @@ mod tests {
             }),
         );
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
-        let tilted = shinjuku(Some(View3d {
-            heading: 30.0,
-            pitch: 40.0,
-            alt: None,
-            ..View3d::default()
-        }));
-        let feed = |pipeline: &mut RenderPipeline| {
-            tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
-                .unwrap();
-            pipeline.poll_tiles();
-        };
-
-        feed(&mut pipeline);
-        pipeline.render(&tilted, &Default::default(), 0.0);
-        assert!(pipeline.view3d.kept_scenes() > 0);
-
+        let mut pipeline = whole(cache, styler, 200, 120);
+        pipeline.talls.put(key.clone(), Arc::from(vec![1.0f32]));
         pipeline.render(&shinjuku(None), &Default::default(), 0.0);
-        assert_eq!(pipeline.view3d.kept_scenes(), 0, "left 3D");
+        assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-l")));
+        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
+        assert!(pipeline.talls.contains(&key), "kept through the new build");
 
-        pipeline.render(&tilted, &Default::default(), 0.0);
-        assert!(pipeline.view3d.kept_scenes() > 0);
-        assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-f")));
-        pipeline.render(&tilted, &Default::default(), 0.0);
-        assert_eq!(pipeline.view3d.kept_scenes(), 0, "new tile build");
+        tx.send((key.clone(), decode::decode(&[]))).unwrap();
+        pipeline.poll_tiles();
+        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
+        assert!(
+            !pipeline.talls.contains(&key),
+            "dropped once its new copy came"
+        );
+    }
+
+    #[test]
+    fn a_new_copy_with_the_same_tallest_buildings_keeps_them() {
+        let bytes = include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
+        let key = TileKey::new(14, 14549, 6451);
+        let (cache, tx, root) = stale_on_disk("same-talls", &key, bytes);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = whole(cache, styler, 200, 120);
+        assert!(pipeline.tile_cache.get_tile(key.z, key.x, key.y).is_some());
+        let talls: Arc<[f32]> = bare::tallest(pipeline.tile_cache.peek_tile(&key).unwrap()).into();
+        pipeline.talls.put(key.clone(), talls.clone());
+
+        tx.send((key.clone(), decode::decode(bytes))).unwrap();
+        pipeline.poll_tiles();
+        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
+        assert!(Arc::ptr_eq(&talls, pipeline.talls.peek(&key).unwrap()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A cache whose disk has `key` only in an older build than the
@@ -1831,6 +1947,73 @@ mod tests {
                     .layers
                     .is_empty(),
                 "{:?}",
+                vp.view3d
+            );
+        }
+    }
+
+    /// A tile only an older build has on disk counts as there: a
+    /// waiting draw draws it and does not wait for its refresh.
+    #[test]
+    fn a_waiting_draw_does_not_wait_for_a_refresh() {
+        /// Delivers what a frame waits for at once, empty; never what
+        /// nobody waits for.
+        struct NoRefresh(std::sync::Mutex<mpsc::Sender<(TileKey, decode::DecodedTile)>>);
+        impl TileFetchLane for NoRefresh {
+            fn enqueue(&self, key: &TileKey, _: TilePriority) {
+                let _ = self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .send((key.clone(), decode::decode(&[])));
+            }
+            fn enqueue_background(&self, _: &TileKey, _: TilePriority) {}
+            fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+            fn attribution(&self) -> &str {
+                ""
+            }
+            fn is_idle(&self) -> bool {
+                true
+            }
+        }
+        let bytes = include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
+        let key = TileKey::new(14, 14549, 6451);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            alt: None,
+            ..View3d::default()
+        }));
+        for vp in [shinjuku(None), tilted] {
+            let (_, _, root) = stale_on_disk("wait-stale", &key, bytes);
+            let (tx, rx) = mpsc::channel();
+            let cache = TileCache::new(
+                Box::new(NoRefresh(std::sync::Mutex::new(tx))),
+                rx,
+                4096,
+                usize::MAX,
+                Some(DiskFastPath {
+                    dir: TileDir::versioned(root.clone(), Some(root.join("b2"))),
+                }),
+            );
+            let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+            let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+            let (frame, timed_out) = pipeline.render_waiting(
+                &vp,
+                &Default::default(),
+                0.0,
+                Duration::from_secs(20),
+                std::thread::sleep,
+            );
+            let _ = std::fs::remove_dir_all(&root);
+            assert!(!timed_out, "{:?}", vp.view3d);
+            assert_eq!(frame.unwrap().missing, 0, "{:?}", vp.view3d);
+            assert!(
+                pipeline
+                    .tile_cache
+                    .peek_tile(&key)
+                    .is_some_and(|t| !t.layers.is_empty()),
+                "{:?}: drawn from the older build",
                 vp.view3d
             );
         }

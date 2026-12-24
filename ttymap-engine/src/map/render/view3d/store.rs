@@ -1,6 +1,6 @@
 //! What the 3D view keeps of tiles across frames.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -59,6 +59,8 @@ pub(super) struct TileStore {
     far_covers: LruCache<TileKey, Arc<FarCover>>,
     globe_tiles: LruCache<TileKey, Arc<globe::GlobeTile>>,
     stand_ins: LruCache<TileKey, StandIn>,
+    /// The tiles what was drawn since [`Self::take_used`] is built from.
+    used: HashSet<TileKey>,
 }
 
 impl TileStore {
@@ -73,7 +75,29 @@ impl TileStore {
             far_covers: LruCache::new(NonZeroUsize::new(FAR_COVERS * 2).expect("nonzero")),
             globe_tiles: LruCache::new(NonZeroUsize::new(256).expect("nonzero")),
             stand_ins: LruCache::new(NonZeroUsize::new(STAND_INS).expect("nonzero")),
+            used: HashSet::new(),
         }
+    }
+
+    /// The tiles what was drawn since the last call is built from.
+    pub(super) fn take_used(&mut self) -> HashSet<TileKey> {
+        std::mem::take(&mut self.used)
+    }
+
+    /// The tiles anything kept is built from.
+    pub(super) fn sources(&self) -> HashSet<TileKey> {
+        let mut keys: HashSet<TileKey> = self
+            .scenes
+            .iter()
+            .map(|(k, _)| k)
+            .chain(self.far_covers.iter().map(|(k, _)| k))
+            .chain(self.globe_tiles.iter().map(|(k, _)| k))
+            .cloned()
+            .collect();
+        for (k, _) in self.grids.iter().filter(|(k, _)| k.z == bare::ZOOM) {
+            keys.extend(bare::around(k));
+        }
+        keys
     }
 
     /// Drop all but the grids: what is built from vector tiles carries
@@ -89,8 +113,7 @@ impl TileStore {
     }
 
     /// Drop what was built from tile `key`, which has been replaced:
-    /// its scene, cover, footing, far cover and globe tile, and the
-    /// grids its tallest buildings lower.
+    /// its scene, cover, footing, far cover and globe tile.
     pub(super) fn forget_tile(&mut self, key: &TileKey) {
         if let Some((_, bytes)) = self.scenes.pop(key) {
             self.scene_bytes -= bytes;
@@ -99,11 +122,13 @@ impl TileStore {
         self.footings.remove(key);
         self.far_covers.pop(key);
         self.globe_tiles.pop(key);
-        if key.z == bare::ZOOM {
-            for k in bare::around(key) {
-                if let Some(g) = self.grids.pop(&k) {
-                    self.grid_bytes -= g.bytes();
-                }
+    }
+
+    /// Drop the grids the tallest buildings of the z14 tile `key` lower.
+    pub(super) fn forget_grids_around(&mut self, key: &TileKey) {
+        for k in bare::around(key) {
+            if let Some(g) = self.grids.pop(&k) {
+                self.grid_bytes -= g.bytes();
             }
         }
     }
@@ -120,6 +145,9 @@ impl TileStore {
 
     /// The terrain grid of tile `key`, kept unless provisional.
     pub(super) fn grid(&mut self, key: &TileKey, source: &mut GridSource<'_>) -> Option<Arc<Grid>> {
+        if key.z == bare::ZOOM {
+            self.used.extend(bare::around(key));
+        }
         if let Some(g) = self.grids.get(key) {
             return Some(g.clone());
         }
@@ -145,6 +173,7 @@ impl TileStore {
         renderer: &Renderer,
         tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
     ) -> Option<Arc<Scene>> {
+        self.used.insert(key.clone());
         if let Some((s, _)) = self.scenes.get(key) {
             return Some(s.clone());
         }
@@ -257,6 +286,7 @@ impl TileStore {
             while k.z > 3 {
                 k = k.ancestor(1);
                 if let Some(t) = self.globe_tiles.get(&k).cloned() {
+                    self.used.insert(k.clone());
                     if !g.tiles.iter().any(|(o, _)| *o == k) {
                         g.tiles.push((k, t));
                     }
@@ -275,6 +305,7 @@ impl TileStore {
         renderer: &Renderer,
         tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
     ) -> Option<Arc<globe::GlobeTile>> {
+        self.used.insert(key.clone());
         if let Some(t) = self.globe_tiles.get(key) {
             return Some(t.clone());
         }
@@ -295,6 +326,7 @@ impl TileStore {
         renderer: &Renderer,
         tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
     ) -> Option<Arc<FarCover>> {
+        self.used.insert(key.clone());
         if let Some(c) = self.far_covers.get(key) {
             return Some(c.clone());
         }
@@ -536,6 +568,11 @@ mod tests {
             }
             built.borrow_mut().clear();
             r.forget_tile(&KEY);
+            for k in &keys {
+                r.grid(k, &mut source);
+            }
+            assert!(built.borrow().is_empty(), "a tile's own forms only");
+            r.forget_grids_around(&KEY);
             for k in &keys {
                 r.grid(k, &mut source);
             }

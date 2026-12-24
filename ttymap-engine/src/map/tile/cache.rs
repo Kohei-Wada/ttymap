@@ -122,7 +122,7 @@ pub struct TileCache {
     /// Tiles of another zoom a frame asked for with [`Self::want_tile`]:
     /// their arrival asks for a redraw.
     wanted: HashSet<TileKey>,
-    /// Tiles read from an older build, until they arrive again.
+    /// Tiles drawn from an older build, until they arrive again.
     stale: HashSet<TileKey>,
     /// Stale tiles that arrived again since [`Self::take_replaced`]:
     /// what was built from them is out of date.
@@ -247,8 +247,10 @@ impl TileCache {
         // scoring is approximate but `zoom_diff` already dominates the
         // composite priority.
         let grid_size = crate::geo::tile_grid_size(cz);
+        let stale = &self.stale;
 
         self.client.update_view(&|key: &TileKey| TilePriority {
+            refresh: stale.contains(key),
             zoom_diff: key.z.abs_diff(cz),
             distance_sq: crate::geo::tile_distance_sq(key.x, key.y, cx, cy, grid_size),
         });
@@ -288,9 +290,9 @@ impl TileCache {
         (!s.is_empty()).then(|| s.to_string())
     }
 
-    /// The tile build the memory tiles come from. It changes when they
-    /// are dropped for a new build, so anything derived from them can
-    /// be dropped too.
+    /// The tile build the source is on. It changes when a new build
+    /// resolves: every tile in memory is then stale, and so is
+    /// anything built from earlier tiles (see [`Self::mark_stale`]).
     pub fn generation(&mut self) -> u64 {
         self.follow_build();
         self.disk_generation
@@ -300,31 +302,51 @@ impl TileCache {
         if let Some(fast) = &self.disk_fast_path
             && fast.dir.generation() != self.disk_generation
         {
-            // The source moved to a new build: drop the old build's
-            // tiles so the two never meet at a tile border.
             self.disk_generation = fast.dir.generation();
             debug!(
-                "cache: tile build changed, clearing {} tiles",
+                "cache: tile build changed, {} tiles in memory are stale",
                 self.memory_cache.len()
             );
-            self.memory_cache.clear();
-            self.memory_bytes = 0;
-            self.stale.clear();
-            self.replaced.clear();
+            self.stale
+                .extend(self.memory_cache.iter().map(|(k, _)| k.clone()));
         }
     }
 
-    /// The tiles that arrived in place of an earlier copy since the
-    /// last call.
+    /// Note that what was built from the tiles `keys` comes from an
+    /// older build: their new copies replace it when they come.
+    pub fn mark_stale(&mut self, keys: impl IntoIterator<Item = TileKey>) {
+        self.stale.extend(keys);
+    }
+
+    /// Fetch again behind the stale ones of `keys`, the tiles a frame
+    /// used, after every tile missing altogether and without anyone
+    /// waiting for them.
+    pub fn refresh_in_view<'a>(&self, keys: impl IntoIterator<Item = &'a TileKey>) {
+        for key in keys {
+            if self.stale.contains(key) {
+                self.enqueue(key.clone(), false);
+            }
+        }
+    }
+
+    /// The tiles that arrived in place of a stale copy since the last
+    /// call.
     pub fn take_replaced(&mut self) -> Vec<TileKey> {
         std::mem::take(&mut self.replaced)
     }
 
-    /// Note that `key` was read from an older build and fetch it again
-    /// behind, without anyone waiting for it.
-    fn refresh(&mut self, key: &TileKey) {
-        self.stale.insert(key.clone());
-        self.enqueue(key.clone(), false);
+    /// Note where `key` was read from: an older build's copy is
+    /// fetched again behind if a frame wants it; the current build's
+    /// replaces a stale one.
+    fn read_from_disk(&mut self, key: &TileKey, older: bool, wanted: bool) {
+        if older {
+            self.stale.insert(key.clone());
+            if wanted {
+                self.enqueue(key.clone(), false);
+            }
+        } else if self.stale.remove(key) {
+            self.replaced.push(key.clone());
+        }
     }
 
     /// Drain decoded-tile arrivals into the memory LRU. Returns true
@@ -380,9 +402,7 @@ impl TileCache {
         match decoded {
             Some((decoded, stale)) => {
                 debug!("cache: disk hit {} ({} layers)", key, decoded.layers.len());
-                if stale {
-                    self.refresh(&key);
-                }
+                self.read_from_disk(&key, stale, wanted);
                 self.insert(key, decoded);
                 wanted
             }
@@ -529,9 +549,7 @@ impl TileCache {
             && let Some((decoded, stale)) = disk::read_newest(&fast.dir.read_order(), &key)
         {
             debug!("cache: disk hit {} ({} layers)", key, decoded.layers.len());
-            if stale {
-                self.refresh(&key);
-            }
+            self.read_from_disk(&key, stale, true);
             self.insert(key.clone(), decoded);
             return self.memory_cache.get(&key).map(|(t, _)| t);
         }
@@ -544,6 +562,7 @@ impl TileCache {
     fn enqueue(&self, key: TileKey, wanted: bool) {
         let grid_size = crate::geo::tile_grid_size(self.current_z);
         let priority = TilePriority {
+            refresh: self.stale.contains(&key),
             zoom_diff: key.z.abs_diff(self.current_z),
             distance_sq: crate::geo::tile_distance_sq(
                 key.x,
@@ -875,12 +894,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Records each key sent to the lane, whether a frame waits for it
+    /// and whether it is a refresh.
+    struct RefreshLane(Arc<Mutex<Vec<(TileKey, bool, bool)>>>);
+    impl TileFetchLane for RefreshLane {
+        fn enqueue(&self, key: &TileKey, p: TilePriority) {
+            self.0.lock().unwrap().push((key.clone(), true, p.refresh));
+        }
+        fn enqueue_background(&self, key: &TileKey, p: TilePriority) {
+            self.0.lock().unwrap().push((key.clone(), false, p.refresh));
+        }
+        fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+        fn attribution(&self) -> &str {
+            ""
+        }
+        fn is_idle(&self) -> bool {
+            true
+        }
+    }
+
     #[test]
-    fn build_change_clears_memory_cache() {
+    fn a_new_build_keeps_the_tiles_and_refreshes_those_in_view() {
         let (tx, rx) = mpsc::channel();
         let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-a")));
+        let log = Arc::new(Mutex::new(Vec::new()));
         let mut cache = TileCache::new(
-            Box::new(NoopLane),
+            Box::new(RefreshLane(log.clone())),
             rx,
             8,
             usize::MAX,
@@ -888,25 +927,131 @@ mod tests {
                 dir: tile_dir.clone(),
             }),
         );
-        let key = TileKey::new(1, 0, 0);
-        tx.send((key.clone(), DecodedTile::empty())).unwrap();
+        let (seen, away) = (TileKey::new(1, 0, 0), TileKey::new(1, 1, 0));
+        for key in [&seen, &away] {
+            tx.send((key.clone(), sample_tile())).unwrap();
+        }
         cache.poll_completed();
-        assert!(cache.get_tile(key.z, key.x, key.y).is_some());
+        let before = cache.generation();
 
         assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-b")));
 
+        assert_ne!(cache.generation(), before);
         assert!(
-            cache.get_tile(key.z, key.x, key.y).is_none(),
-            "tiles of the previous build must not be served"
+            cache.get_tile(seen.z, seen.x, seen.y).is_some(),
+            "still drawn"
+        );
+        assert!(cache.peek_tile(&away).is_some());
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "nothing fetched before a frame uses it"
+        );
+
+        cache.refresh_in_view([&seen]);
+        assert_eq!(*log.lock().unwrap(), [(seen.clone(), false, true)]);
+
+        tx.send((seen.clone(), DecodedTile::empty())).unwrap();
+        assert!(cache.poll_completed());
+        assert_eq!(cache.take_replaced(), std::slice::from_ref(&seen));
+        assert!(
+            cache
+                .get_tile(seen.z, seen.x, seen.y)
+                .is_some_and(|t| t.layers.is_empty())
+        );
+        log.lock().unwrap().clear();
+        cache.refresh_in_view([&seen, &away]);
+        assert_eq!(
+            *log.lock().unwrap(),
+            [(away.clone(), false, true)],
+            "a refreshed tile is not fetched again"
         );
     }
 
     #[test]
-    fn generation_follows_the_tile_build() {
-        let (tx, rx) = mpsc::channel();
-        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-c")));
+    fn a_refresh_comes_after_every_missing_tile() {
+        let refresh = TilePriority {
+            refresh: true,
+            zoom_diff: 0,
+            distance_sq: 0.0,
+        };
+        let missing = TilePriority {
+            refresh: false,
+            zoom_diff: 3,
+            distance_sq: 1e9,
+        };
+        assert!(missing < refresh);
+    }
+
+    #[test]
+    fn a_prefetched_tile_of_an_older_build_waits_for_a_frame_to_refresh() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ttymap-cache-prefetch-{nanos}"));
+        let key = TileKey::new(3, 1, 2);
+        let fixture = include_bytes!("../../../benches/fixtures/z14.pbf");
+        super::disk::write_disk(&root.join("b1"), &key, fixture);
+        std::fs::create_dir_all(root.join("b2")).unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (_tx, rx) = mpsc::channel();
+        let (wake_tx, wake_rx) = cb::bounded(1);
         let mut cache = TileCache::new(
-            Box::new(NoopLane),
+            Box::new(RefreshLane(log.clone())),
+            rx,
+            8,
+            usize::MAX,
+            Some(DiskFastPath {
+                dir: TileDir::versioned(root.clone(), Some(root.join("b2"))),
+            }),
+        )
+        .with_wake(wake_tx);
+
+        cache.request_tile(key.z, key.x, key.y);
+        wake_rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("read");
+        cache.poll_completed();
+        assert!(cache.peek_tile(&key).is_some());
+        assert!(log.lock().unwrap().is_empty());
+        cache.refresh_in_view([&key]);
+        assert_eq!(*log.lock().unwrap(), [(key.clone(), false, true)]);
+
+        // The current build's copy, written by another fetch, replaces it.
+        super::disk::write_disk(&root.join("b2"), &key, fixture);
+        let mut fresh = TileCache::new(
+            Box::new(RefreshLane(log.clone())),
+            mpsc::channel().1,
+            8,
+            usize::MAX,
+            Some(DiskFastPath {
+                dir: TileDir::versioned(root.clone(), Some(root.join("b2"))),
+            }),
+        );
+        fresh.mark_stale([key.clone()]);
+        assert!(fresh.get_tile(key.z, key.x, key.y).is_some());
+        assert_eq!(fresh.take_replaced(), std::slice::from_ref(&key));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failing_refresh_keeps_the_tile_and_does_not_keep_the_fetch_busy() {
+        use super::super::fetch::{FetchError, FetchLane, TileFetcher};
+        struct Offline;
+        impl TileFetcher for Offline {
+            fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, FetchError> {
+                Err(FetchError::Failed("offline".into()))
+            }
+            fn attribution(&self) -> &str {
+                ""
+            }
+        }
+        let (bytes_tx, _bytes_rx) = mpsc::channel();
+        let lane = FetchLane::new(Offline, 1, bytes_tx);
+        let (tx, rx) = mpsc::channel();
+        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-g")));
+        let mut cache = TileCache::new(
+            Box::new(lane),
             rx,
             8,
             usize::MAX,
@@ -915,16 +1060,19 @@ mod tests {
             }),
         );
         let key = TileKey::new(1, 0, 0);
-        tx.send((key.clone(), DecodedTile::empty())).unwrap();
+        tx.send((key.clone(), sample_tile())).unwrap();
         cache.poll_completed();
-        let before = cache.generation();
+        assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-h")));
+        cache.generation();
 
-        assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-d")));
-
-        assert_ne!(cache.generation(), before);
+        cache.refresh_in_view([&key]);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(cache.is_fetch_idle(), "nobody waits for a refresh");
+        assert!(!cache.poll_completed(), "a failure asks for no redraw");
+        assert!(cache.last_fetch_error().is_some(), "it failed");
         assert!(
-            cache.peek_tile(&key).is_none(),
-            "asking drops the old tiles"
+            cache.peek_tile(&key).is_some_and(|t| !t.layers.is_empty()),
+            "the old copy stays"
         );
     }
 

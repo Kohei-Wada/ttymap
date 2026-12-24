@@ -4,9 +4,11 @@
 //!
 //! A TileJSON endpoint is resolved in the background at startup (see
 //! [`HttpFetcher::resolve_in_background`]) and otherwise on the first
-//! fetch, so a disk-cached start never waits on it. The fetched document is kept
-//! next to the disk cache and used when the endpoint can't be reached;
-//! failed lookups are retried at most every [`RESOLVE_RETRY`].
+//! fetch, so a disk-cached start never waits on it; then again every
+//! [`RESOLVE_EVERY`], so an open session notices a new build. The
+//! fetched document is kept next to the disk cache and used when the
+//! endpoint can't be reached; failed lookups are retried at most every
+//! [`RESOLVE_RETRY`].
 //!
 //! A TileJSON source versions its tile URLs per build, so its disk
 //! cache is keyed by build too: `{source dir}/{build id}/{z}/…`. When
@@ -31,6 +33,8 @@ use crate::map::tile::source::TileSource;
 use crate::shared::http::{FetchError as HttpError, HttpClient};
 
 const RESOLVE_RETRY: Duration = Duration::from_secs(30);
+/// OpenFreeMap's TileJSON is cached for an hour (`max-age=3600`).
+const RESOLVE_EVERY: Duration = Duration::from_secs(3600);
 const TILEJSON_FILE: &str = "tilejson.json";
 
 #[derive(Deserialize)]
@@ -70,15 +74,38 @@ impl HttpFetcher {
     }
 
     /// Resolve the TileJSON on a background thread now, rather than
-    /// on the first fetch: when every visible tile is on disk no fetch
+    /// on the first fetch, and again every [`RESOLVE_EVERY`] while the
+    /// fetcher lives: when every visible tile is on disk no fetch
     /// happens, and a newer build would never be noticed.
     pub fn resolve_in_background(&self) {
         let this = self.clone();
         std::thread::spawn(move || {
-            if let Err(e) = this.template() {
-                log::warn!("tile source {}: {e}", this.source.name());
+            let mut result = this.template().map(drop);
+            loop {
+                if let Err(e) = &result {
+                    log::warn!("tile source {}: {e}", this.source.name());
+                }
+                std::thread::sleep(if result.is_ok() {
+                    RESOLVE_EVERY
+                } else {
+                    RESOLVE_RETRY
+                });
+                if Arc::strong_count(&this.resolved) == 1 {
+                    return;
+                }
+                result = this.resolve_again(this.source.tilejson_url());
             }
         });
+    }
+
+    /// Look the TileJSON at `url` up again while fetches go on with
+    /// the template in use, and move to what it names.
+    fn resolve_again(&self, url: &str) -> Result<(), FetchError> {
+        let template = self.resolve(url)?;
+        let mut r = self.resolved.lock().unwrap_or_else(|e| e.into_inner());
+        r.template = Some(template);
+        r.last_failure = None;
+        Ok(())
     }
 
     fn template(&self) -> Result<String, FetchError> {
@@ -314,6 +341,28 @@ mod tests {
             [root.join("b2"), root.join("b1"), root.join("b0")]
         );
         assert!(root.join("b1/12").exists() && root.join("b0/3").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolving_again_moves_to_the_build_now_named() {
+        let root = temp_root("again");
+        fs::write(root.join(TILEJSON_FILE), tilejson("b1")).unwrap();
+        let dir = TileDir::versioned(root.clone(), initial_tile_dir(&root));
+        let mut fetcher =
+            HttpFetcher::new(TileSource::OpenFreeMap, Some((root.clone(), dir.clone())));
+        // Offline: the cached copy stands in for the endpoint.
+        fetcher.http = HttpClient::with_timeout("tile", Duration::from_millis(200));
+        let unreachable = "http://127.0.0.1:9/planet";
+        fetcher.resolve_again(unreachable).unwrap();
+        assert!(fetcher.template().unwrap().contains("/b1/"));
+        fs::write(root.join(TILEJSON_FILE), tilejson("b2")).unwrap();
+
+        fetcher.resolve_again(unreachable).unwrap();
+
+        assert_eq!(dir.get(), Some(root.join("b2")));
+        assert_eq!(dir.generation(), 1);
+        assert!(fetcher.template().unwrap().contains("/b2/"));
         let _ = fs::remove_dir_all(&root);
     }
 
