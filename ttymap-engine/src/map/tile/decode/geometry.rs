@@ -33,7 +33,9 @@ fn point(x: i32, y: i32) -> TilePoint {
 /// than the buffer carries leaves a partial result instead of
 /// panicking.
 pub(super) fn decode_geometry(geometry: &[u32]) -> Vec<Vec<TilePoint>> {
-    let mut rings: Vec<Vec<TilePoint>> = Vec::new();
+    // Sized from the stream: tiles stay in memory, so spare capacity
+    // would be held as long as they are.
+    let mut rings: Vec<Vec<TilePoint>> = Vec::with_capacity(ring_count(geometry));
     let mut current: Vec<TilePoint> = Vec::new();
     let mut cx: i32 = 0;
     let mut cy: i32 = 0;
@@ -49,7 +51,7 @@ pub(super) fn decode_geometry(geometry: &[u32]) -> Vec<Vec<TilePoint>> {
         match cmd {
             1 => {
                 // MoveTo
-                for _ in 0..count {
+                for k in 1..=count {
                     // Truncated / malformed tile: the command header
                     // claims more parameter pairs than the buffer
                     // actually carries. Stop instead of panicking on
@@ -65,6 +67,7 @@ pub(super) fn decode_geometry(geometry: &[u32]) -> Vec<Vec<TilePoint>> {
                     i += 2;
                     cx += dx;
                     cy += dy;
+                    current.reserve_exact(if k == count { ring_len(geometry, i) } else { 1 });
                     current.push(point(cx, cy));
                 }
             }
@@ -98,6 +101,37 @@ pub(super) fn decode_geometry(geometry: &[u32]) -> Vec<Vec<TilePoint>> {
     }
 
     rings
+}
+
+/// The rings of a stream: one for each MoveTo point.
+fn ring_count(geometry: &[u32]) -> usize {
+    let (mut i, mut n) = (0, 0);
+    while let Some(&cmd) = geometry.get(i) {
+        let count = (cmd >> 3) as usize;
+        match cmd & 0x7 {
+            1 => {
+                n += count;
+                i += 1 + 2 * count;
+            }
+            2 => i += 1 + 2 * count,
+            _ => i += 1,
+        }
+    }
+    n.min(geometry.len() / 2)
+}
+
+/// The points of the ring the last point of a MoveTo starts, the
+/// stream going on at `i`: it, the LineTo after it, and the point a
+/// ClosePath adds.
+fn ring_len(geometry: &[u32], i: usize) -> usize {
+    match geometry.get(i) {
+        Some(&cmd) if cmd & 0x7 == 2 => {
+            let n = ((cmd >> 3) as usize).min((geometry.len() - i - 1) / 2);
+            let closed = geometry.get(i + 1 + 2 * n).is_some_and(|c| c & 0x7 == 7);
+            1 + n + usize::from(closed)
+        }
+        _ => 1,
+    }
 }
 
 #[cfg(test)]
@@ -147,6 +181,26 @@ mod tests {
         let rings = decode_geometry(&geometry);
         assert_eq!((rings[0][0].x, rings[0][0].y), (i16::MAX, i16::MIN));
         assert_eq!((rings[0][1].x, rings[0][1].y), (10, -10));
+    }
+
+    #[test]
+    fn decode_geometry_holds_no_spare_capacity() {
+        // A polygon of two closed rings, a line of two parts, and a
+        // multipoint of three.
+        let streams: [&[u32]; 3] = [
+            &[
+                9, 0, 0, 26, 8, 0, 0, 8, 7, 0, 15, 9, 2, 1, 18, 2, 0, 0, 2, 15,
+            ],
+            &[9, 0, 0, 18, 2, 2, 2, 0, 9, 4, 4, 10, 2, 0],
+            &[25, 2, 2, 2, 2, 2, 2],
+        ];
+        for geometry in streams {
+            let rings = decode_geometry(geometry);
+            assert_eq!(rings.capacity(), rings.len(), "{geometry:?}");
+            for r in &rings {
+                assert_eq!(r.capacity(), r.len(), "{geometry:?}");
+            }
+        }
     }
 
     /// Regression for issue #102. A MoveTo command claiming more
