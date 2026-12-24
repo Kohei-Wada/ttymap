@@ -10,7 +10,8 @@ The reference, by part:
 | Part | What is there |
 | --- | --- |
 | [Keys, events and ticks](plugin-loops.md) | `on_tick`, `on_event`, palette commands, keybinds, holding a key, `now` |
-| [Drawing each frame](plugin-drawing.md) | the per-frame `frame`: points, labels, lines, text, screen and ground, labels on the map, terrain and buildings |
+| [Drawing each frame](plugin-drawing.md) | the per-frame `frame`: points, labels, lines, text, screen and ground, labels on the map |
+| [Asking about the world](plugin-world.md) | `ttymap.world`: the ground, buildings and place names loaded, at any time |
 | [The camera](plugin-camera.md) | `camera`, `set_camera`, `fly`, `follow`, who drives the camera |
 | [Marks and models](plugin-marks.md) | things kept on the map: marks, wireframe models, labels, layers and the sky |
 | [Windows and palettes](plugin-windows.md) | `ttymap.window`, `ttymap.palette`, window keys |
@@ -143,6 +144,7 @@ error that says to use the dot.
 | `ttymap.process` | `.spawn(argv [, opts])` runs a program in the background, without a shell or a terminal (`opts.cwd`; `opts.env = { NAME = "value" }`, where `false` removes a variable). Returns a `Job`: `local result, err = job:try_take()` is `nil, nil` while running, then once either `{ code, stdout, stderr }` or `nil, err`. A non-zero exit is a result; `err` means the program could not run. `job:cancel()` stops it (SIGTERM, then SIGKILL a second later; immediate on Windows) and discards the outcome. `.open(argv [, opts])` starts a program the same way and keeps it as a connection. `local line, err = conn:try_take()` is the next line of its stdout, or `nil, nil` when none waits. Once the program has ended and its lines are taken, it is `nil, err` from then on: `"closed"` after a clean exit, else the exit code and the last line of stderr. A line over 1 MiB comes in pieces. `conn:send(line)` queues a line for its stdin and returns `true`, or `nil, "full"` while the program is not reading, or `nil, "closed"`. `conn:close()` stops it as `job:cancel()` does; so do dropping the connection and quitting ttymap. Opening it again after it ends is the plugin's job |
 | `ttymap.sgp4`    | `.parse_tle(text)` → handle, or `nil, err`; `.parse_tles(text)` → handles, or an empty list and `err` when any TLE in the block is malformed; `.propagate(handle, t?)` → `{ lon, lat, alt, speed }` (metres above the ellipsoid, m/s; `t` is `ttymap.clock()` when nil), `.propagate_batch` |
 | `ttymap.tile`    | `.attribution()`                                                                               |
+| `ttymap.world`   | `.elevation(lon, lat)`, `.roof(lon, lat)`, `.wall(lon, lat, alt, heading, distance, opts?)`, `.place(lon, lat)` (see [Asking about the world](plugin-world.md)) |
 | `ttymap.keymap`  | `.set(name, keys)`, `.del(name)`, `.list()` → `{ { id, keys, label, builtin }, … }`: every built-in action, then every plugin key (`keys` empty when unbound); `.releases()` → whether the terminal sends key releases (see [Holding a key](plugin-loops.md#holding-a-key)) |
 | `ttymap.log`     | `.info(msg)`, `.warn(msg)`, `.error(msg)` — forward to host log at target `lua`                |
 | `ttymap.storage` | `.open(namespace)` → `Store`; `Store:get(key, default)`, `Store:set(key, v)`, `Store:delete(key)` |
@@ -192,8 +194,8 @@ the costs `tick_stats` measures (`avg_ms`).
   `execute` / `cancel` returns (`{ close = true }` or `{ switch = spec }`).
 - A latitude outside -90..90 is an error wherever a point goes in
   (`set_camera`, `fly`, `follower:set`, models, marks, and the
-  per-frame `point`, `label`, `polyline`, `arc`, `project`,
-  `elevation`). That catches most `lat, lon` pairs passed as `lon, lat`.
+  per-frame `point`, `label`, `polyline`, `arc`, `project`, and
+  `ttymap.world`). That catches most `lat, lon` pairs passed as `lon, lat`.
 - An error raised in a callback (`on_tick`, a palette or key `invoke`,
   an `on_event` subscriber, a window or palette spec's functions, the
   `fly` / `follow` callbacks) goes to the log each time and shows once

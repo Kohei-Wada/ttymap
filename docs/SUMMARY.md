@@ -26,6 +26,7 @@
 - [Writing plugins](plugin-api.md)
   - [Keys, events and ticks](plugin-loops.md)
   - [Drawing each frame](plugin-drawing.md)
+  - [Asking about the world](plugin-world.md)
   - [The camera](plugin-camera.md)
   - [Marks and models](plugin-marks.md)
   - [Windows and palettes](plugin-windows.md)

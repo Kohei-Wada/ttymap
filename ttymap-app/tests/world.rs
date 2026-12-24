@@ -1,0 +1,134 @@
+//! `ttymap.world` answers at any time, here from the control socket,
+//! from the latest frame, as that frame's own `elevation`, `roof`,
+//! `wall` and `place` do in its tick.
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ratatui::layout::Rect;
+use ttymap_engine::Config;
+use ttymap_engine::geo::LonLat;
+use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_engine::map::render::overlay::Overlays;
+use ttymap_engine::map::{Engine, View3d, Viewport};
+use ttymap_engine::theme::ThemeId;
+use ttymap_lua::{LuaHandle, MapApi};
+use ttymap_tui::grid::Grid;
+use ttymap_tui::theme::{DARK, UiTheme};
+
+/// `answers(ask)`: what `ask(name, ...)` says of a few points round the
+/// tower and of the way east from it, as one string each.
+const ANSWERS: &str = r#"
+function answers(ask)
+    local out = {}
+    for i = -2, 2 do
+        for j = -2, 2 do
+            local lon, lat = 139.69164 + i * 0.0006, 35.68978 + j * 0.0005
+            local d, top, facing = ask("wall", lon, lat, 100, 90, 400, { width = 10 })
+            out[#out + 1] = table.concat({
+                tostring(ask("elevation", lon, lat)),
+                tostring(ask("roof", lon, lat)),
+                tostring(d), tostring(top), tostring(facing),
+                tostring(ask("place", lon, lat)),
+            }, " ")
+        end
+    end
+    return out
+end
+ttymap.on_tick(function(frame)
+    in_tick = answers(function(name, ...) return frame[name](frame, ...) end)
+end)
+"#;
+
+const FROM_WORLD: &str =
+    r#"return answers(function(name, ...) return ttymap.world[name](...) end)"#;
+
+fn tick(handle: &LuaHandle, frame: &MapFrame) {
+    let area = Rect::new(0, 0, frame.cols, frame.rows);
+    let mut grid = Grid::new(area);
+    let theme = UiTheme::from_palette(&DARK);
+    let mut sink = Overlays::default();
+    handle.tick(&mut MapApi::new(
+        &mut grid, area, frame, &theme, None, &mut sink,
+    ));
+}
+
+#[test]
+fn the_world_answers_as_the_frame_does() {
+    ttymap_lua::set_runtime_path(vec![
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../runtime"),
+    ]);
+    let (sub, ..) =
+        ttymap_lua::build_subsystem(ttymap_config::Config::default(), None).expect("lua");
+    let handle = &sub.handle;
+    handle.ctl_eval(ANSWERS).expect("answers");
+
+    // From another line: `place` holds a line's last answer for 0.6 s.
+    let nothing = handle
+        .ctl_eval(&format!("\n{FROM_WORLD}"))
+        .expect("before a frame");
+    let nils = serde_json::json!(vec!["nil nil nil nil nil nil"; 25]);
+    assert_eq!(nothing, nils, "nothing is loaded before the first frame");
+
+    let home = common::home("world");
+    common::put_tile(&home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
+    let mut config = Config::default();
+    config.render.terrain = false;
+    let (width, height) = (200, 120);
+    let mut engine = Engine::new(
+        &config,
+        Some(&common::cache(&home)),
+        width,
+        height,
+        ThemeId::Dark,
+    )
+    .expect("engine");
+    let mut viewport = Viewport {
+        aspect: 1.0,
+        hold: None,
+        center: LonLat {
+            lon: 139.6915,
+            lat: 35.6895,
+        },
+        zoom: 15.0,
+        width,
+        height,
+        heading: 0.0,
+        view3d: None,
+    };
+    let mut roofs = 0;
+    for view3d in [
+        None,
+        Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            ..View3d::default()
+        }),
+    ] {
+        viewport.view3d = view3d;
+        let (frame, _) =
+            engine.render_waiting(&viewport, &Default::default(), 0.0, Duration::from_secs(30));
+        let frame = Arc::new(frame.expect("the engine draws the view"));
+        handle.set_current_frame(frame.clone());
+        tick(handle, &frame);
+        let in_tick = handle.ctl_eval("return in_tick").expect("in tick");
+        let world = handle.ctl_eval(FROM_WORLD).expect("from ctl");
+        assert_eq!(world, in_tick, "3D: {}", view3d.is_some());
+        let rows: Vec<String> = serde_json::from_value(world).unwrap();
+        assert!(
+            rows.iter().all(|r| !r.ends_with(" nil")),
+            "every point has a place name: {rows:?}"
+        );
+        roofs = rows
+            .iter()
+            .filter(|r| {
+                r.split(' ')
+                    .nth(1)
+                    .is_some_and(|roof| roof.parse::<f64>().is_ok())
+            })
+            .count();
+    }
+    assert!(roofs > 0, "the 3D frame has roofs");
+}
