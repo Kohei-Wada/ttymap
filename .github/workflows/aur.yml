@@ -2,9 +2,11 @@ name: AUR
 
 # Publishes packaging/PKGBUILD to aur.archlinux.org/ttymap.git for a
 # published release: pkgver from the tag, pkgrel=1, sha256 of the tag
-# tarball; the action regenerates .SRCINFO with makepkg in an Arch
-# container. Then commits the same PKGBUILD to main, so main and the
-# AUR stay equal.
+# tarball. First `build` makes the package from that PKGBUILD as an AUR
+# helper would (Arch container, not root, in a git clone of its own,
+# with check()) and installs it; only then does `publish` push the very
+# file it built; the action regenerates .SRCINFO. Then commits the same
+# PKGBUILD to main, so main and the AUR stay equal.
 #
 # Called by release.yml after it creates the release (a release made
 # with GITHUB_TOKEN fires no `release` event). Manual run: set `tag`
@@ -34,10 +36,55 @@ env:
   TAG: ${{ inputs.tag }}
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
+    # No secrets here: the package's own code runs in this job.
+    permissions:
+      contents: read
+    container: archlinux:base-devel@sha256:9ab5aada7a50a0605f5ec839d8f8ea9213b64739cc9a0e4785d63f3b076eff28
     outputs:
       sha256: ${{ steps.pkgbuild.outputs.sha256 }}
+    steps:
+      - name: Install git
+        run: pacman -Syu --noconfirm --needed git
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+
+      - name: Update PKGBUILD
+        id: pkgbuild
+        run: |
+          pkgver="${TAG#v}"
+          curl -fsSL -o source.tar.gz "https://github.com/${{ github.repository }}/archive/refs/tags/$TAG.tar.gz"
+          sha256=$(sha256sum source.tar.gz | cut -d' ' -f1)
+          sed -i \
+            -e "s/^pkgver=.*/pkgver=$pkgver/" \
+            -e "s/^pkgrel=.*/pkgrel=1/" \
+            -e "s/^sha256sums=.*/sha256sums=('$sha256')/" \
+            packaging/PKGBUILD
+          git -c safe.directory='*' diff
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      # The clone holds only the PKGBUILD, like aur.archlinux.org/ttymap.git.
+      - name: Build and install as an AUR helper would
+        run: |
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          install -d -o builder /home/builder/ttymap
+          install -m644 -o builder packaging/PKGBUILD /home/builder/ttymap/
+          runuser -u builder -- bash -c 'cd ~/ttymap && git init -q && makepkg --syncdeps --install --noconfirm'
+          test "$(ttymap --version)" = "ttymap ${TAG#v}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: PKGBUILD
+          path: packaging/PKGBUILD
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
     steps:
       - name: Check secret
         env:
@@ -62,23 +109,10 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          ref: main
-
-      - name: Update PKGBUILD
-        id: pkgbuild
-        run: |
-          pkgver="${TAG#v}"
-          curl -fsSL -o source.tar.gz "https://github.com/${{ github.repository }}/archive/refs/tags/$TAG.tar.gz"
-          sha256=$(sha256sum source.tar.gz | cut -d' ' -f1)
-          sed -i \
-            -e "s/^pkgver=.*/pkgver=$pkgver/" \
-            -e "s/^pkgrel=.*/pkgrel=1/" \
-            -e "s/^sha256sums=.*/sha256sums=('$sha256')/" \
-            packaging/PKGBUILD
-          git diff
-          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          name: PKGBUILD
+          path: packaging
 
       - name: Publish to AUR
         uses: KSXGitHub/github-actions-deploy-aur@084b0d9b15415bf9cdb65d44dad1efe37a354050 # v4.2.0
@@ -91,7 +125,7 @@ jobs:
           commit_message: Update to ${{ env.TAG }}
 
   write-back:
-    needs: publish
+    needs: [build, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -102,7 +136,7 @@ jobs:
 
       - name: Commit PKGBUILD to main
         env:
-          SHA256: ${{ needs.publish.outputs.sha256 }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
           pkgver="${TAG#v}"
           current=$(sed -n 's/^pkgver=//p' packaging/PKGBUILD)
