@@ -32,6 +32,7 @@
   - [Windows and palettes](plugin-windows.md)
   - [Notifications, costs and the control socket](plugin-host.md)
   - [Libraries and settings](plugin-libraries.md)
+  - [Testing a plugin](plugin-testing.md)
   - [Your own aircraft](flight-api.md)
 
 # Internals

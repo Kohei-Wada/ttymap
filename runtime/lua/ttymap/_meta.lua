@@ -586,3 +586,12 @@ ttymap.ctl = {}
 function ttymap.ctl.handle(method, spec, fn) end
 --- Register the control socket's `camera`, `goto` and `say` methods.
 function ttymap.ctl.setup() end
+
+--- In a spec file under `ttymap test`: a group of tests, named before each of theirs.
+---@param name string
+---@param fn fun()
+function describe(name, fn) end
+--- In a spec file under `ttymap test`: one test, run in a ttymap of its own.
+---@param name string
+---@param fn fun()
+function it(name, fn) end
