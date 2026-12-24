@@ -7,6 +7,7 @@
 local window = require "ttymap.window"
 
 local URL_MAPSCII = "https://github.com/rastapasta/mapscii"
+local URL_PLUGINS = "https://github.com/ttymap"
 local URL_HOME = "https://github.com/Kohei-Wada/ttymap"
 
 local w = nil -- popup handle while open; nil while closed
@@ -82,6 +83,8 @@ local function build_lines()
     add(head_line("ttymap v" .. ttymap.version))
     add(text_line(" Inspired by and built on ideas from mapscii:"))
     add(url_line(URL_MAPSCII))
+    add(text_line(" More plugins:"))
+    add(url_line(URL_PLUGINS))
     add(text_line(" Bug reports and pull requests welcome:"))
     add(url_line(URL_HOME))
 
