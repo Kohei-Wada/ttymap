@@ -50,6 +50,8 @@ struct DemFetcher {
 }
 
 impl TileFetcher for DemFetcher {
+    type Tile = Vec<u8>;
+
     fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
         if let Some(bytes) = self.dir.as_deref().and_then(|d| disk::read_disk(d, key)) {
             return Ok(bytes);
@@ -102,9 +104,12 @@ impl DemCache {
         Self::with_fetcher(DemFetcher { http, dir, budget }, wake)
     }
 
-    fn with_fetcher(fetcher: impl TileFetcher + 'static, wake: cb::Sender<()>) -> Self {
+    fn with_fetcher(
+        fetcher: impl TileFetcher<Tile = Vec<u8>> + 'static,
+        wake: cb::Sender<()>,
+    ) -> Self {
         let (bytes_tx, bytes_rx) = mpsc::channel::<(TileKey, Vec<u8>)>();
-        let lane = FetchLane::new(fetcher, WORKERS, bytes_tx);
+        let lane = FetchLane::new(fetcher, WORKERS, bytes_tx, None);
         let undelivered = lane.undelivered();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || relay(bytes_rx, tx, wake));
@@ -212,6 +217,8 @@ mod tests {
     struct Counting(Arc<AtomicUsize>);
 
     impl TileFetcher for Counting {
+        type Tile = Vec<u8>;
+
         fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, FetchError> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Err(FetchError::Missing)
@@ -251,6 +258,8 @@ mod tests {
     }
 
     impl TileFetcher for Gated {
+        type Tile = Vec<u8>;
+
         fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
             drop(self.gate.lock().expect("gate"));
             self.seen.lock().expect("seen").push(key.clone());

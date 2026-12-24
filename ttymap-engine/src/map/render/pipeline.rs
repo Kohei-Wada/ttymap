@@ -21,7 +21,7 @@ use crate::map::Viewport;
 use crate::map::styler::{StyleType, Styler};
 use crate::map::terrain::bare;
 use crate::map::tile::decode::{DecodedTile, TileLayer};
-use crate::map::tile::{Feature, TileCache, TileKey, maritime};
+use crate::map::tile::{Feature, MapStore, TileKey, maritime};
 
 /// z14 tiles whose tallest buildings are kept: the 3×3 around each of
 /// the at most 40 near and 24 mid tiles.
@@ -42,7 +42,7 @@ const INSET_LAYERS: &[&str] = &["water", "waterway", "transportation"];
 const INSET_WITHOUT: &[&str] = &["rail", "transit"];
 
 pub struct RenderPipeline {
-    tile_cache: TileCache,
+    tile_cache: MapStore,
     renderer: Renderer,
     view3d: View3dRenderer,
     /// Objects drawn in every 3D frame until removed.
@@ -121,10 +121,10 @@ impl Gaps {
 
 impl RenderPipeline {
     /// Build a pipeline from its two owned subsystems. The caller
-    /// constructs the `TileCache` (see [`crate::map::tile::build`]) so
+    /// constructs the `MapStore` (see [`crate::map::tile::build`]) so
     /// the backend selection stays visible at the composition root.
     pub fn new(
-        tile_cache: TileCache,
+        tile_cache: MapStore,
         styler: Arc<Styler>,
         language: String,
         width: usize,
@@ -557,7 +557,7 @@ impl RenderPipeline {
     }
 
     /// Whether the tile backend has finished all outstanding fetches.
-    /// See [`crate::map::tile::cache::TileCache::is_fetch_idle`].
+    /// See [`crate::map::tile::cache::MapStore::is_fetch_idle`].
     pub fn is_tile_fetch_idle(&self) -> bool {
         self.tile_cache.is_fetch_idle()
     }
@@ -742,9 +742,6 @@ impl RenderPipeline {
             .map(|v| TileKey::new(v.z, v.x, v.y))
             .collect();
         self.tile_cache.load_tiles(&keys);
-        for k in &keys {
-            self.tile_cache.get_tile(k.z, k.x, k.y);
-        }
     }
 
     /// Collect features from tile cache for visible tiles.
@@ -754,7 +751,7 @@ impl RenderPipeline {
     /// tile's own, as a second `boundary` layer right after it. A tile
     /// not in is drawn from its stand-in in `parts`, if any, without names.
     fn collect_tile_data<'a>(
-        cache: &'a TileCache,
+        cache: &'a MapStore,
         renderer: &Renderer,
         visible: &[VisibleTile],
         zoom: f64,
@@ -858,7 +855,7 @@ impl RenderPipeline {
 /// The part of the nearest coarser tile in memory, at most
 /// [`STAND_IN_DEPTH`] zooms up, that covers `key`. Never fetches.
 fn stand_in(
-    cache: &TileCache,
+    cache: &MapStore,
     kept: &mut lru::LruCache<TileKey, (TileKey, Arc<DecodedTile>)>,
     key: &TileKey,
 ) -> Option<Arc<DecodedTile>> {
@@ -907,15 +904,14 @@ mod tests {
     use crate::map::View3d;
     use crate::map::render::overlay::{Inset, Overlays};
     use crate::map::styler::Schema;
-    use crate::map::tile::cache::DiskFastPath;
     use crate::map::tile::decode;
-    use crate::map::tile::disk::TileDir;
+    use crate::map::tile::disk::Builds;
     use crate::map::tile::fetch::queue::PriorityFn;
     use crate::map::tile::fetch::{TileFetchLane, TilePriority};
     use crate::theme::ThemeId;
 
     /// Drawn whole, the inset too: on a loaded machine a hurried pass runs out of time.
-    fn whole(cache: TileCache, styler: Arc<Styler>, width: usize, height: usize) -> RenderPipeline {
+    fn whole(cache: MapStore, styler: Arc<Styler>, width: usize, height: usize) -> RenderPipeline {
         let mut p = RenderPipeline::new(cache, styler, "en".into(), width, height);
         p.renderer.hurry = false;
         p
@@ -1005,16 +1001,14 @@ mod tests {
         .expect("fixture");
         let key = TileKey::new(14, 14549, 6451);
         let (tx, rx) = mpsc::channel();
-        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-e")));
+        let tile_dir = Builds::new(Some(std::env::temp_dir().join("ttymap-no-such-build-e")));
         let refreshed = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let cache = TileCache::new(
+        let cache = MapStore::new(
             Box::new(RefreshLog(refreshed.clone())),
             rx,
             64,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: tile_dir.clone(),
-            }),
+            Some(tile_dir.clone()),
         );
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
@@ -1069,16 +1063,14 @@ mod tests {
         let bytes = include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
         let parent = TileKey::new(13, 7274, 3225);
         let (tx, rx) = mpsc::channel();
-        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-m")));
+        let tile_dir = Builds::new(Some(std::env::temp_dir().join("ttymap-no-such-build-m")));
         let refreshed = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let cache = TileCache::new(
+        let cache = MapStore::new(
             Box::new(RefreshLog(refreshed.clone())),
             rx,
             64,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: tile_dir.clone(),
-            }),
+            Some(tile_dir.clone()),
         );
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
@@ -1099,15 +1091,13 @@ mod tests {
     fn a_new_build_makes_what_is_kept_from_tiles_gone_from_memory_stale() {
         let key = TileKey::new(14, 14549, 6451);
         let (tx, rx) = mpsc::channel();
-        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-k")));
-        let cache = TileCache::new(
+        let tile_dir = Builds::new(Some(std::env::temp_dir().join("ttymap-no-such-build-k")));
+        let cache = MapStore::new(
             Box::new(NoopLane),
             rx,
             64,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: tile_dir.clone(),
-            }),
+            Some(tile_dir.clone()),
         );
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
@@ -1133,7 +1123,7 @@ mod tests {
         let (cache, tx, root) = stale_on_disk("same-talls", &key, bytes);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
-        assert!(pipeline.tile_cache.get_tile(key.z, key.x, key.y).is_some());
+        pipeline.tile_cache.load_tiles(std::slice::from_ref(&key));
         let talls: Arc<[f32]> = bare::tallest(pipeline.tile_cache.peek_tile(&key).unwrap()).into();
         pipeline.talls.put(key.clone(), talls.clone());
 
@@ -1151,7 +1141,7 @@ mod tests {
         key: &TileKey,
         bytes: &[u8],
     ) -> (
-        TileCache,
+        MapStore,
         mpsc::Sender<(TileKey, DecodedTile)>,
         std::path::PathBuf,
     ) {
@@ -1163,14 +1153,12 @@ mod tests {
         crate::map::tile::disk::write_disk(&root.join("b1"), key, bytes);
         std::fs::create_dir_all(root.join("b2")).unwrap();
         let (tx, rx) = mpsc::channel();
-        let cache = TileCache::new(
+        let cache = MapStore::new(
             Box::new(NoopLane),
             rx,
             64,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: TileDir::versioned(root.clone(), Some(root.join("b2"))),
-            }),
+            Some(Builds::versioned(root.clone(), Some(root.join("b2")))),
         );
         (cache, tx, root)
     }
@@ -1238,7 +1226,7 @@ mod tests {
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
 
         let (tx, rx) = mpsc::channel();
-        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let mut fresh = whole(cache, styler.clone(), 200, 120);
         tx.send((key.clone(), DecodedTile::empty())).unwrap();
         fresh.poll_tiles();
@@ -1249,7 +1237,8 @@ mod tests {
 
         let (cache, tx, root) = stale_on_disk("redraw", &key, &bytes);
         let mut replaced = whole(cache, styler, 200, 120);
-        assert!(replaced.tile_cache.get_tile(key.z, key.x, key.y).is_some());
+        replaced.tile_cache.load_tiles(std::slice::from_ref(&key));
+        assert!(replaced.tile_cache.peek_tile(&key).is_some());
         let old = replaced
             .render(&tilted, &Default::default(), 0.0)
             .expect("frame")
@@ -1266,7 +1255,7 @@ mod tests {
     }
 
     /// Hands out an empty copy of every tile asked for, at once, and
-    /// pings the render loop as the decoder does.
+    /// pings the render loop as the fetch lane does.
     struct Delivering {
         tx: std::sync::Mutex<mpsc::Sender<(TileKey, DecodedTile)>>,
         wake: crossbeam_channel::Sender<()>,
@@ -1348,7 +1337,7 @@ mod tests {
                 }),
                 ..Default::default()
             };
-            let start = |disk: Option<DiskFastPath>| {
+            let start = |disk: Option<Builds>| {
                 let (tx, rx) = mpsc::channel();
                 let (wake_tx, wake_rx) = crossbeam_channel::bounded(1);
                 let lane = Delivering {
@@ -1356,7 +1345,7 @@ mod tests {
                     wake: wake_tx.clone(),
                 };
                 let cache =
-                    TileCache::new(Box::new(lane), rx, 4096, usize::MAX, disk).with_wake(wake_tx);
+                    MapStore::new(Box::new(lane), rx, 4096, usize::MAX, disk).with_wake(wake_tx);
                 let mut pipeline = whole(cache, styler.clone(), 200, 120);
                 let first = frame_and_inset(pipeline.render(&vp, &overlays, 0.0).expect("frame"));
                 let (_, last) = draw_on_wakes(&mut pipeline, &wake_rx, &vp, &overlays, first);
@@ -1372,8 +1361,8 @@ mod tests {
             for k in [&key, &inset_key] {
                 crate::map::tile::disk::write_disk(&root.join("b1"), k, bytes);
             }
-            let dir = TileDir::versioned(root.clone(), Some(root.join("b1")));
-            let (mut pipeline, wake, old) = start(Some(DiskFastPath { dir: dir.clone() }));
+            let dir = Builds::versioned(root.clone(), Some(root.join("b1")));
+            let (mut pipeline, wake, old) = start(Some(dir.clone()));
             assert!(old != want, "{:?}: the old copy is drawn", vp.view3d);
 
             assert!(dir.set(root.join("b2")));
@@ -1410,7 +1399,7 @@ mod tests {
         }));
         for vp in [shinjuku(None), tilted] {
             let (tx, rx) = mpsc::channel();
-            let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+            let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
 
@@ -1448,7 +1437,7 @@ mod tests {
         });
         for vp in [at(None), at(tilted)] {
             let (tx, rx) = mpsc::channel();
-            let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+            let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = whole(cache, styler, 200, 120);
             let blank = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
@@ -1491,14 +1480,12 @@ mod tests {
             &TileKey::new(14, 14549, 6451),
             include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf"),
         );
-        let cache = TileCache::new(
+        let cache = MapStore::new(
             lane,
             rx,
             4096,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: TileDir::new(Some(dir.clone())),
-            }),
+            Some(Builds::new(Some(dir.clone()))),
         );
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         (
@@ -1553,7 +1540,7 @@ mod tests {
         ))
         .expect("fixture");
         let (tx, rx) = mpsc::channel();
-        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
         let vp = shinjuku(Some(View3d {
@@ -1636,7 +1623,7 @@ mod tests {
         }));
         for vp in [shinjuku(None), tilted] {
             let (tx, rx) = mpsc::channel();
-            let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+            let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = whole(cache, styler, 200, 120);
             pipeline.render(&vp, &Default::default(), 0.0);
@@ -1686,7 +1673,7 @@ mod tests {
         ))
         .expect("fixture");
         let (tx, rx) = mpsc::channel();
-        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
@@ -1738,7 +1725,7 @@ mod tests {
         ))
         .expect("fixture");
         let (tx, rx) = mpsc::channel();
-        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
@@ -1807,7 +1794,7 @@ mod tests {
         ))
         .expect("fixture");
         let (tx, rx) = mpsc::channel();
-        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
@@ -1870,7 +1857,7 @@ mod tests {
         ))
         .expect("fixture");
         let (tx, rx) = mpsc::channel();
-        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
@@ -1923,7 +1910,7 @@ mod tests {
         ))
         .expect("fixture");
         let (tx, rx) = mpsc::channel();
-        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = whole(cache, styler, 200, 120);
         tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
@@ -1970,7 +1957,7 @@ mod tests {
         .expect("fixture");
         let pipeline = |w: usize, h: usize| {
             let (tx, rx) = mpsc::channel();
-            let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+            let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut p = whole(cache, styler, w, h);
             tx.send((TileKey::new(14, 14549, 6451), decode::decode(&bytes)))
@@ -2045,7 +2032,7 @@ mod tests {
                 busy: Default::default(),
                 fixture: (key.clone(), Arc::new(bytes.clone())),
             };
-            let cache = TileCache::new(Box::new(lane), rx, 4096, usize::MAX, None);
+            let cache = MapStore::new(Box::new(lane), rx, 4096, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
 
@@ -2154,14 +2141,12 @@ mod tests {
         for vp in [shinjuku(None), tilted] {
             let (_, _, root) = stale_on_disk("wait-stale", &key, bytes);
             let (tx, rx) = mpsc::channel();
-            let cache = TileCache::new(
+            let cache = MapStore::new(
                 Box::new(NoRefresh(std::sync::Mutex::new(tx))),
                 rx,
                 4096,
                 usize::MAX,
-                Some(DiskFastPath {
-                    dir: TileDir::versioned(root.clone(), Some(root.join("b2"))),
-                }),
+                Some(Builds::versioned(root.clone(), Some(root.join("b2")))),
             );
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
@@ -2201,7 +2186,7 @@ mod tests {
             }
         }
         let (_tx, rx) = mpsc::channel();
-        let cache = TileCache::new(Box::new(StuckLane), rx, 64, usize::MAX, None);
+        let cache = MapStore::new(Box::new(StuckLane), rx, 64, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
         let (frame, timed_out) = pipeline.render_waiting(

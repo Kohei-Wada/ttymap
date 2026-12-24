@@ -2,7 +2,7 @@
 //! Does not know about tiles, caching, or drawing internals.
 //!
 //! The loop is **purely event-driven** since #62: it parks on a
-//! `crossbeam_channel::select!` over (command channel, decoder wake
+//! `crossbeam_channel::select!` over (command channel, tile wake
 //! channel). Tile arrivals push-notify the render thread directly;
 //! only tiles held for the next `Draw` (`HOLD`) set a timer.
 
@@ -190,8 +190,8 @@ fn run_loop(
 
         // Park until something happens. Either a command (Draw / Resize
         // / SetTheme / Shutdown) arrives on `command_rx`, or the
-        // decoder pings `wake_rx` because at least one tile is now
-        // in the cache. Or tiles held for a `Draw` that did not come.
+        // store pings `wake_rx` because at least one tile is now
+        // in it. Or tiles held for a `Draw` that did not come.
         let held_timer = if held {
             cb::at(held_until)
         } else {
@@ -383,11 +383,11 @@ mod tests {
     fn test_engine(wake_rx: cb::Receiver<()>) -> (Engine, TileTx) {
         use crate::map::render::pipeline::RenderPipeline;
         use crate::map::styler::{Schema, Styler};
-        use crate::map::tile::TileCache;
+        use crate::map::tile::MapStore;
         use crate::theme::ThemeId;
 
         let (tx, rx) = std::sync::mpsc::channel();
-        let cache = TileCache::new(Box::new(NoLane), rx, 8, usize::MAX, None);
+        let cache = MapStore::new(Box::new(NoLane), rx, 8, usize::MAX, None);
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
         let engine = Engine {
             pipeline: RenderPipeline::new(cache, styler, "en".into(), 20, 20),

@@ -3,25 +3,24 @@
 //! Two trait layers, deliberately separate:
 //!
 //! - [`TileFetcher`] — small per-backend trait. Given a `TileKey`,
-//!   return bytes (or an error). Backends only implement this; they
+//!   return a tile (or an error). Backends only implement this; they
 //!   don't see queues, workers, in-flight sets, or priority logic.
-//! - [`TileFetchLane`] — facade the orchestrator (`TileCache`) sees.
+//! - [`TileFetchLane`] — facade the store (`MapStore`) sees.
 //!   Exposes `enqueue` / `update_view` / `is_idle` / `attribution`.
 //!   The generic [`lane::FetchLane<F>`] wraps any `TileFetcher` and
 //!   provides this interface for free, so a backend is just one
 //!   [`TileFetcher`] impl.
 //!
-//! Vector tiles come from [`http::HttpFetcher`] (MVT over HTTP from a
-//! [`crate::map::tile::TileSource`]); the DEM path in
+//! Vector tiles come over [`http::HttpFetcher`] (MVT over HTTP from a
+//! [`crate::map::tile::TileSource`]) into the store's fetcher in
+//! `crate::map::tile::disk`; the DEM path in
 //! `crate::map::terrain::source` brings its own [`TileFetcher`].
 
-pub mod disk_cached;
 pub mod http;
 pub mod lane;
 pub mod priority;
 pub mod queue;
 
-pub use disk_cached::DiskCachedFetcher;
 pub use http::HttpFetcher;
 pub use lane::{FetchLane, Undelivered};
 pub use priority::TilePriority;
@@ -32,15 +31,16 @@ use queue::PriorityFn;
 
 use crate::map::tile::key::TileKey;
 
-/// Per-backend trait — "given a key, return bytes". Stays minimal so
+/// Per-backend trait — "given a key, return a tile". Stays minimal so
 /// backends only deal with their own protocol; the queue,
 /// concurrency, dedup, and priority machinery lives in
 /// [`FetchLane`].
 pub trait TileFetcher: Send + Sync {
-    /// Fetch the bytes of `key`. Backends are free to do disk-cache
-    /// reads, HTTP, etc. The returned bytes are
-    /// forwarded raw to the decoder.
-    fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError>;
+    /// What a fetch brings; a tile the source doesn't have
+    /// ([`FetchError::Missing`]) arrives as the default.
+    type Tile: Default + Send + 'static;
+
+    fn fetch(&self, key: &TileKey) -> Result<Self::Tile, FetchError>;
 
     /// Static attribution string for this source — shown by the
     /// attribution overlay. OSM-derived sources return

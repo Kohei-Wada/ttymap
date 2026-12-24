@@ -23,7 +23,7 @@ use crate::theme::{ColorOverrides, ThemeId};
 
 pub struct Engine {
     pub(crate) pipeline: RenderPipeline,
-    /// Pinged by the decoder each time a tile reaches the cache.
+    /// Pinged each time a tile reaches the store.
     pub(crate) wake_rx: cb::Receiver<()>,
     /// Schema of the tile source; a theme switch rebuilds the styler
     /// over it.

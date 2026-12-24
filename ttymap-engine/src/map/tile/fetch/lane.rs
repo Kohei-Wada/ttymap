@@ -1,7 +1,7 @@
 //! Generic per-backend fetch lane: owns the priority queue, the
 //! in-flight set, and a fixed-size worker pool. Each worker pops a
 //! key, calls the wrapped [`TileFetcher`]'s `fetch`, and forwards the
-//! resulting bytes to the cache through an `mpsc` channel.
+//! resulting tile to the cache through an `mpsc` channel.
 //!
 //! By keeping queue / worker / dedup logic here, every concrete
 //! backend (vector-tile HTTP, DEM) only writes its `TileFetcher`
@@ -15,6 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crossbeam_channel as cb;
 use log::debug;
 
 use super::priority::TilePriority;
@@ -79,7 +80,7 @@ fn retry_delay(failures: u32) -> Duration {
 }
 
 /// Tiles a lane has sent toward the cache that the cache hasn't
-/// received yet, i.e. still in the channel or the decoder. The cache
+/// received yet, i.e. still in the channel. The store
 /// calls [`Undelivered::received`] for each tile it drains, so the
 /// lane stays busy until its output has actually landed (#465).
 #[derive(Clone, Default)]
@@ -129,10 +130,16 @@ pub struct FetchLane<F: TileFetcher> {
 
 impl<F: TileFetcher + 'static> FetchLane<F> {
     /// Wrap `fetcher` in a `num_workers`-sized worker pool. Each
-    /// worker forwards completed fetches as `(key, bytes)` to `tx`.
-    /// A tile the source doesn't have arrives as `(key, Vec::new())`;
-    /// a failed fetch sends nothing and is retried with backoff.
-    pub fn new(fetcher: F, num_workers: usize, tx: mpsc::Sender<(TileKey, Vec<u8>)>) -> Self {
+    /// worker forwards completed fetches as `(key, tile)` to `tx` and
+    /// pings `wake`. A tile the source doesn't have arrives as the
+    /// default tile; a failed fetch sends nothing and is retried with
+    /// backoff.
+    pub fn new(
+        fetcher: F,
+        num_workers: usize,
+        tx: mpsc::Sender<(TileKey, F::Tile)>,
+        wake: Option<cb::Sender<()>>,
+    ) -> Self {
         let shared = Arc::new(SharedState {
             work: Mutex::new(Work::default()),
             condvar: Condvar::new(),
@@ -147,9 +154,10 @@ impl<F: TileFetcher + 'static> FetchLane<F> {
         for _ in 0..num_workers {
             let shared = shared.clone();
             let tx = tx.clone();
+            let wake = wake.clone();
             let fetcher = fetcher.clone();
             workers.push(thread::spawn(move || {
-                worker_loop(&shared, &tx, &*fetcher);
+                worker_loop(&shared, &tx, wake.as_ref(), &*fetcher);
             }));
         }
 
@@ -240,7 +248,8 @@ impl<F: TileFetcher> Drop for FetchLane<F> {
 
 fn worker_loop<F: TileFetcher + ?Sized>(
     shared: &SharedState,
-    tx: &mpsc::Sender<(TileKey, Vec<u8>)>,
+    tx: &mpsc::Sender<(TileKey, F::Tile)>,
+    wake: Option<&cb::Sender<()>>,
     fetcher: &F,
 ) {
     loop {
@@ -278,11 +287,11 @@ fn worker_loop<F: TileFetcher + ?Sized>(
         };
 
         debug!("worker: fetching {}", key);
-        let bytes = match fetcher.fetch(&key) {
-            Ok(b) => b,
+        let tile = match fetcher.fetch(&key) {
+            Ok(t) => t,
             Err(FetchError::Missing) => {
                 debug!("worker: {} not found at source", key);
-                Vec::new()
+                F::Tile::default()
             }
             Err(FetchError::Failed(e)) => {
                 schedule_retry(shared, key, priority, &e);
@@ -302,10 +311,13 @@ fn worker_loop<F: TileFetcher + ?Sized>(
         shared.undelivered.sent();
         shared.lock_in_flight().remove(&key);
 
-        debug!("worker: fetched {} ({} bytes)", key, bytes.len());
-        if tx.send((key, bytes)).is_err() {
+        debug!("worker: fetched {}", key);
+        if tx.send((key, tile)).is_err() {
             log::warn!("tile channel closed");
             return;
+        }
+        if let Some(wake) = wake {
+            let _ = wake.try_send(());
         }
     }
 }
@@ -353,6 +365,7 @@ mod tests {
     }
 
     impl TileFetcher for EchoFetcher {
+        type Tile = Vec<u8>;
         fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
             Ok(format!("{}", key).into_bytes())
         }
@@ -363,6 +376,7 @@ mod tests {
 
     struct FailingFetcher;
     impl TileFetcher for FailingFetcher {
+        type Tile = Vec<u8>;
         fn fetch(&self, _key: &TileKey) -> Result<Vec<u8>, FetchError> {
             Err(FetchError::Failed("nope".into()))
         }
@@ -373,6 +387,7 @@ mod tests {
 
     struct MissingFetcher;
     impl TileFetcher for MissingFetcher {
+        type Tile = Vec<u8>;
         fn fetch(&self, _key: &TileKey) -> Result<Vec<u8>, FetchError> {
             Err(FetchError::Missing)
         }
@@ -387,6 +402,7 @@ mod tests {
         fail_first: u32,
     }
     impl TileFetcher for FlakyFetcher {
+        type Tile = Vec<u8>;
         fn fetch(&self, key: &TileKey) -> Result<Vec<u8>, FetchError> {
             if self.calls.fetch_add(1, Ordering::SeqCst) < self.fail_first {
                 Err(FetchError::Failed("transient".into()))
@@ -416,6 +432,7 @@ mod tests {
             },
             1,
             tx,
+            None,
         );
         lane.enqueue(&TileKey::new(2, 3, 4), p());
 
@@ -437,6 +454,7 @@ mod tests {
             // get drained out from under the assertion.
             0,
             tx,
+            None,
         );
         let key = TileKey::new(0, 0, 0);
 
@@ -451,7 +469,7 @@ mod tests {
     #[test]
     fn missing_tile_yields_empty_bytes_on_channel() {
         let (tx, rx) = mpsc::channel();
-        let lane = FetchLane::new(MissingFetcher, 1, tx);
+        let lane = FetchLane::new(MissingFetcher, 1, tx, None);
         lane.enqueue(&TileKey::new(0, 0, 0), p());
         let (_, bytes) = rx
             .recv_timeout(Duration::from_secs(60))
@@ -469,6 +487,7 @@ mod tests {
             },
             1,
             tx,
+            None,
         );
         let key = TileKey::new(2, 3, 4);
         lane.enqueue(&key, p());
@@ -494,7 +513,7 @@ mod tests {
     #[test]
     fn enqueue_skips_key_waiting_for_retry() {
         let (tx, _rx) = mpsc::channel();
-        let lane = FetchLane::new(FailingFetcher, 0, tx);
+        let lane = FetchLane::new(FailingFetcher, 0, tx, None);
         let key = TileKey::new(1, 1, 1);
         schedule_retry(&lane.shared, key.clone(), p(), "boom");
 
@@ -508,7 +527,7 @@ mod tests {
     #[test]
     fn gives_up_after_max_attempts() {
         let (tx, _rx) = mpsc::channel();
-        let lane = FetchLane::new(FailingFetcher, 0, tx);
+        let lane = FetchLane::new(FailingFetcher, 0, tx, None);
         let key = TileKey::new(1, 0, 0);
         for _ in 0..MAX_ATTEMPTS {
             lane.shared.lock_work().retry.clear();
@@ -537,6 +556,7 @@ mod tests {
             // 0 workers — we don't need to drain.
             0,
             tx,
+            None,
         );
         assert_eq!(
             <FetchLane<EchoFetcher> as TileFetchLane>::attribution(&lane),
@@ -553,14 +573,18 @@ mod tests {
             },
             1,
             tx,
+            None,
         );
         let undelivered = lane.undelivered();
         lane.enqueue(&TileKey::new(1, 0, 0), p());
 
-        // The test thread stands in for the decoder holding the bytes.
+        // The test thread stands in for the store not yet polled.
         rx.recv_timeout(Duration::from_secs(60))
             .expect("worker should forward result");
-        assert!(!lane.is_idle(), "a tile still decoding keeps the lane busy");
+        assert!(
+            !lane.is_idle(),
+            "a tile not yet received keeps the lane busy"
+        );
 
         undelivered.received();
         assert!(lane.is_idle());
@@ -569,7 +593,7 @@ mod tests {
     #[test]
     fn a_background_fetch_keeps_the_lane_idle_until_someone_waits_for_it() {
         let (tx, _rx) = mpsc::channel();
-        let lane = FetchLane::new(FailingFetcher, 0, tx);
+        let lane = FetchLane::new(FailingFetcher, 0, tx, None);
         let key = TileKey::new(1, 1, 1);
 
         lane.enqueue_background(&key, p());
@@ -589,7 +613,7 @@ mod tests {
     #[test]
     fn a_failing_background_fetch_is_retried_with_the_lane_idle() {
         let (tx, _rx) = mpsc::channel();
-        let lane = FetchLane::new(FailingFetcher, 1, tx);
+        let lane = FetchLane::new(FailingFetcher, 1, tx, None);
         let key = TileKey::new(1, 1, 1);
         lane.enqueue_background(&key, p());
 
@@ -607,7 +631,7 @@ mod tests {
     #[test]
     fn a_background_key_is_forgotten_when_given_up_or_dropped_from_a_full_queue() {
         let (tx, _rx) = mpsc::channel();
-        let lane = FetchLane::new(FailingFetcher, 0, tx);
+        let lane = FetchLane::new(FailingFetcher, 0, tx, None);
         let key = TileKey::new(1, 0, 0);
         lane.enqueue_background(&key, p());
         lane.shared.lock_work().queue.pop();
@@ -629,7 +653,7 @@ mod tests {
     #[test]
     fn is_idle_reflects_queue_and_in_flight_state() {
         let (tx, _rx) = mpsc::channel();
-        let lane = FetchLane::new(FailingFetcher, 0, tx);
+        let lane = FetchLane::new(FailingFetcher, 0, tx, None);
         assert!(<FetchLane<FailingFetcher> as TileFetchLane>::is_idle(&lane));
 
         lane.shared

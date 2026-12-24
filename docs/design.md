@@ -202,10 +202,9 @@ paths keep `unwrap` / `expect`.
   antimeridian split. They are per-frame or per-tile invariants; a
   `Result` would add an error path to every draw with nothing for the
   caller to recover.
-- **`catch_unwind` islands** (`render::thread`,
-  `tile::decoder::spawn_decoder`): a render thread panic is reported
-  through `on_panic` and ends that thread; a panic in one tile decode
-  is logged and the decoder goes on. They don't replace the `Result`
+- **`catch_unwind` islands** (`render::thread`, `tile::disk::Fetch`):
+  a render thread panic is reported through `on_panic` and ends that
+  thread; a panic in one tile decode is logged and the thread goes on. They don't replace the `Result`
   rule: they keep one bad tile from tearing down the pipeline.
 - **Mutex poisoning** ends the process:
   [below](#mutex-poison--process-death).
