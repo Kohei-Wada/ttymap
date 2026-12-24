@@ -573,10 +573,10 @@ impl View3dRenderer {
         });
         let held = vp.hold.filter(|_| view.alt.is_none() && !probe.eye);
         let rise = match (held, view.alt) {
-            (Some(h), _) => ground.map_or(0.0, |g| h.m as f32 - g),
+            (Some(h), _) => ground.map_or(0.0, |g| h.m - f64::from(g)),
             (None, alt) => alt.map_or(0.0, |a| rise(a, ground)),
         };
-        let (mut cam, at, zoom) = camera::frame(vp.center, vp.zoom, view, screen, rise);
+        let (mut cam, at, zoom) = camera::frame(vp.center, vp.zoom, view, screen, rise as f32);
         let (bands, mut relief) =
             self.gather(f, at, &mut cam, &mut tile, &mut stand_in, &mut terrain);
         relief.rise = rise;
@@ -681,6 +681,11 @@ impl View3dRenderer {
             shades: &shades,
             globe: bands.globe.as_ref(),
             daylight,
+            eye: cam.eye.then(|| marks::Eye {
+                at: vp.center,
+                high: relief.rise.max(f64::from(camera::EYE_CLEAR)),
+                heading: view.heading,
+            }),
         };
         let sextants = self.sky.blocks;
         let over = |l: &mut Layers| {
@@ -1261,11 +1266,11 @@ fn kept(alt: Option<Alt>) -> f32 {
 /// Metres the point the camera circles, or an eye, stands over the
 /// ground at the map center, `alt` up over `ground` where terrain is
 /// drawn. Without terrain the camera circles the flat ground.
-fn rise(alt: Alt, ground: Option<f32>) -> f32 {
+fn rise(alt: Alt, ground: Option<f32>) -> f64 {
     match ground {
-        Some(g) if alt.sea => alt.m as f32 - g,
+        Some(g) if alt.sea => alt.m - f64::from(g),
         None if !alt.eye => 0.0,
-        _ => alt.m as f32,
+        _ => alt.m,
     }
 }
 

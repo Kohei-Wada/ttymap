@@ -63,7 +63,9 @@ How each one handles, its speeds and its camera steps:
   swings up and stays 2 m over the ground or roofs. The view tilts only
   as far as keeps all of a close plane in it.
 - The cockpit is the pilot's eye: the look keys and the nose turn it,
-  up past level too. It does not roll with the plane.
+  up past level too. It does not roll with the plane. Its line 15°
+  down sits three quarters down the view; as it looks down for the
+  earth high up, that comes to the middle.
 - High up, the camera, in the cockpit too, looks down at least 10° past the horizon, so
   the earth stays in view. That starts about 25 km up; at 1000 km it
   looks 40° down, and at most 86°, where far out the earth shows under

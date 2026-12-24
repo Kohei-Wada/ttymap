@@ -2309,6 +2309,7 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
                 shades: &[],
                 globe: None,
                 daylight: None,
+                eye: None,
             };
             let lens = eye_lens(&f);
             let (mut worst, mut apart) = (0.0_f32, 0);
@@ -2671,7 +2672,7 @@ fn model_by_eye(at: LonLat, high: f64, ahead: f64, on_ground: bool) -> Objects {
                     lon: at.lon,
                     lat: at.lat + north / 111_195.0,
                 },
-                alt: (high - down) as f32,
+                alt: high - down,
                 sea: false,
                 heading: 90.0,
                 pitch: 0.0,
@@ -2801,7 +2802,7 @@ fn far_above_the_ground_no_z14_grid_is_asked_for() {
 
 /// `model_by_eye`'s model `ahead` metres north of the eye's foot, `alt`
 /// metres over the sea and `scale` times as big.
-fn model_on_ball(at: LonLat, ahead: f64, alt: f32, scale: f32) -> Objects {
+fn model_on_ball(at: LonLat, ahead: f64, alt: f64, scale: f32) -> Objects {
     let mut objects = model_by_eye(at, 0.0, ahead, true);
     objects.apply([ObjectOp::Put {
         id: 0,
@@ -3472,4 +3473,122 @@ fn no_stars_by_day_from_the_ground() {
     let (on, off, laid, _) = with_and_without_stars(&shot, noon);
     assert!(laid.is_empty());
     assert!((0..on.cells.len()).all(|i| cell(&on, i) == cell(&off, i)));
+}
+
+/// An eye `away` metres from a model `alt` metres over the sea at `at`,
+/// looking at it from `heading` and `pitch` as the chase camera does,
+/// a little off it so that it lies inside cells: the cells the model
+/// colors.
+fn chased(at: LonLat, alt: f64, heading: f64, pitch: f64, away: f64) -> Vec<usize> {
+    let (rise, back) = (
+        away * pitch.to_radians().sin(),
+        away * pitch.to_radians().cos(),
+    );
+    // Metres along the ground, as the chase camera stands back.
+    let arc = back / crate::geo::EARTH_RADIUS_M;
+    let (lat, (sh, ch)) = (at.lat.to_radians(), heading.to_radians().sin_cos());
+    let lat2 = (lat.sin() * arc.cos() - lat.cos() * arc.sin() * ch).asin();
+    let lon2 = at.lon.to_radians()
+        - (sh * arc.sin() * lat.cos()).atan2(arc.cos() - lat.sin() * lat2.sin());
+    let eye = LonLat {
+        lon: lon2.to_degrees(),
+        lat: lat2.to_degrees(),
+    };
+    // The way to the model from the eye, which near a pole bears off.
+    let dl = at.lon.to_radians() - lon2;
+    let look = (dl.sin() * lat.cos())
+        .atan2(lat2.cos() * lat.sin() - lat2.sin() * lat.cos() * dl.cos())
+        .to_degrees();
+    let mut objects = Objects::default();
+    objects.apply([ObjectOp::Put {
+        id: 0,
+        object: Object::Model(Model {
+            pose: Pose {
+                at,
+                alt,
+                sea: true,
+                heading: heading as f32,
+                pitch: 0.0,
+                roll: 0.0,
+            },
+            segments: Arc::from([
+                [0.0, -12.0, 0.0, 0.0, 12.0, 0.0],
+                [-12.0, 0.0, 0.0, 12.0, 0.0, 0.0],
+                [0.0, 12.0, 0.0, 0.0, 12.0, 4.0],
+            ]),
+            scale: 1.0,
+            color: Indexed(202),
+            faces: Arc::from([]),
+            face_colors: Arc::from([]),
+        }),
+    }]);
+    let at = Fixture {
+        center: eye,
+        ..TOKYO
+    };
+    let f = Shot {
+        fixture: &at,
+        view: View3d {
+            heading: look + 1.3,
+            pitch: pitch - 2.1,
+            alt: Some(crate::map::Alt {
+                m: alt + rise,
+                sea: true,
+                eye: true,
+            }),
+            ..View3d::default()
+        },
+        objects: &objects,
+        others: Some(&world),
+        ..Shot::default()
+    }
+    .take();
+    colored(&f, Indexed(202))
+}
+
+#[test]
+fn the_chased_model_is_drawn_alike_however_far_out() {
+    const FARTHEST: f64 = 384_400_000.0;
+    let highs = [100_000.0, 650_000.0, 750_000.0, 1_500_000.0, 36_000_000.0];
+    let highs = highs
+        .into_iter()
+        .chain([70e6, 80e6, 100e6, 200e6, FARTHEST]);
+    let mut k = 0;
+    for lon in [-179.9, -120.0, 0.0, 60.0, 150.0, 179.9] {
+        for lat in [-89.5, -45.0, 0.0, 35.68, 70.0, 89.5] {
+            k += 1;
+            let heading = [0.0, 60.0, 135.0, 200.0, 300.0][k % 5];
+            let pitch = [80.8, 60.0, 89.0, 40.0][k % 4];
+            let at = LonLat { lon, lat };
+            let low = chased(at, 10_000.0, heading, pitch, 160.0);
+            assert!(low.len() > 10, "{at:?}: {} cells", low.len());
+            for high in highs.clone() {
+                let got = chased(at, high, heading, pitch, 160.0);
+                assert_eq!(
+                    got, low,
+                    "{at:?} {high} m, heading {heading}, pitch {pitch}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn flying_straight_far_out_the_chased_model_holds_still() {
+    // 14,000 km/s outward and along, thirty frames a second.
+    let (mut at, mut high) = (
+        LonLat {
+            lon: 150.0,
+            lat: 20.0,
+        },
+        300_000_000.0,
+    );
+    let first = chased(at, high, 60.0, 80.8, 160.0);
+    assert!(first.len() > 10);
+    for _ in 0..30 {
+        at.lon += 0.002;
+        at.lat += 0.001;
+        high += 300_000.0;
+        assert_eq!(chased(at, high, 60.0, 80.8, 160.0), first, "{at:?} {high}");
+    }
 }

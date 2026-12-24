@@ -47,7 +47,7 @@ fn pose_field(pose: &mut Pose, what: &str, key: &str, value: &mlua::Value) -> ml
     match key {
         "lon" => pose.at.lon = number()?,
         "lat" => pose.at.lat = args::lat(what, number()?)?,
-        "alt" => pose.alt = number()? as f32,
+        "alt" => pose.alt = number()?,
         "heading" => pose.heading = number()? as f32,
         "pitch" => pose.pitch = number()? as f32,
         "roll" => pose.roll = number()? as f32,

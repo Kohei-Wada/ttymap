@@ -9,7 +9,7 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use super::Painter;
-use super::camera::{Anchor, Camera, Dot};
+use super::camera::{Anchor, Camera, Dot, STEP_M};
 use super::labels::Projected;
 use super::look::Colors;
 use super::record::{self, Out};
@@ -228,7 +228,15 @@ impl Globe {
         // the eye as the meridians close in: it faces along the great
         // circle from its foot to the center.
         let turn = if back > 1.0 {
-            let (lon1, lat1) = lon_lat(at.z, at.cx, at.cy);
+            // Far off, a step toward the center: past half round the
+            // earth the shortest way there turns back.
+            let (lon1, lat1) = if back > STEP_M {
+                let [east, north] = cam.unturn([0.0, STEP_M - back]);
+                let (x, y) = at.tile(east, north);
+                lon_lat(at.z, x, y)
+            } else {
+                lon_lat(at.z, at.cx, at.cy)
+            };
             let (sl, cl) = (lon1 - lon).sin_cos();
             let ((s0, c0), (s1, c1)) = (lat.sin_cos(), lat1.sin_cos());
             let bearing = (sl * c1).atan2(c0 * s1 - s0 * c1 * cl);
@@ -398,11 +406,17 @@ impl Globe {
     }
 
     /// `place`'s point and the ways east, north and up from it on the
-    /// camera's frame; `None` where the ball hides it.
-    pub(super) fn frame(&self, ll: LonLat, alt: f32) -> Option<([f32; 3], [[f32; 3]; 3])> {
+    /// camera's frame, or from an eye at `eye` so many metres over the
+    /// pivot; `None` where the ball hides it.
+    pub(super) fn frame(
+        &self,
+        ll: LonLat,
+        alt: f64,
+        eye: Option<(LonLat, f64)>,
+    ) -> Option<([f32; 3], [[f32; 3]; 3])> {
         const STEP: f64 = 1e-6;
         let (lon, lat) = (ll.lon.to_radians(), ll.lat.to_radians());
-        let up = 1.0 + f64::from(alt) / self.rho;
+        let up = 1.0 + alt / self.rho;
         let at = |lon: f64, lat: f64| self.point(lon, lat).map(|v| v * up);
         let q = at(lon, lat);
         if self.hides(q) {
@@ -420,10 +434,18 @@ impl Globe {
             north[2] * up[0] - north[0] * up[2],
             north[0] * up[1] - north[1] * up[0],
         ];
-        Some((
-            self.ground(q),
-            [east, north, up].map(|v| v.map(|c| c as f32)),
-        ))
+        let o = match eye {
+            // From where the eye truly stands: far out, the ball's own
+            // eye is a few metres off, and that many metres show up close.
+            Some((e, high)) => {
+                let (r, r_eye) = (self.rho + alt, self.rho + self.pivot - self.base + high);
+                let (u, u_eye) = (unit(lon, lat), unit(e.lon.to_radians(), e.lat.to_radians()));
+                let d: [f64; 3] = std::array::from_fn(|k| u[k] * r - u_eye[k] * r_eye);
+                self.rot.map(|row| dot(row, d) as f32)
+            }
+            None => self.ground(q),
+        };
+        Some((o, [east, north, up].map(|v| v.map(|c| c as f32))))
     }
 
     /// Where the ray through screen dot `x`, `y` meets the ball past the
