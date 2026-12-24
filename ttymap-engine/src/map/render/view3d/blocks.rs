@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
 
-use super::roads::{deck_z, knees, lerp, mitres};
+use super::roads::{deck_z, knees, lerp, mitres, spans};
 use super::scene::{Building, Deck};
 
 /// Cells across a tile in the index.
@@ -476,8 +476,7 @@ impl Blocks {
             for (c, k) in cuts[2..].iter_mut().zip(knees) {
                 *c = k.clamp(ca, cb);
             }
-            cuts.sort_by(f32::total_cmp);
-            for c in cuts.windows(2).filter(|c| c[0] < c[1]) {
+            for c in spans(cuts, m) {
                 let t = |c: f32| (c - sa) / (sb - sa).max(1e-9);
                 let (ta, tb) = (t(c[0]), t(c[1]));
                 let corners = [
@@ -1035,7 +1034,17 @@ mod tests {
     /// a time as a car does, standing on the deck at most 1.2 m over it or
     /// else the ground, and looking for a wall 0.8 m up: where it stands
     /// at the end, its biggest step, and where it first meets a wall.
-    fn drive(b: &Blocks, path: &[(i16, i16)], mut alt: f32) -> (f32, f32, Option<V>) {
+    fn drive(b: &Blocks, path: &[(i16, i16)], alt: f32) -> (f32, f32, Option<V>) {
+        drive_on(b, path, alt, SHORE)
+    }
+
+    /// As `drive`, over the ground `ground`.
+    fn drive_on(
+        b: &Blocks,
+        path: &[(i16, i16)],
+        mut alt: f32,
+        ground: fn([f32; 2]) -> f32,
+    ) -> (f32, f32, Option<V>) {
         let (mut step, mut wall) = (0.0f32, None);
         let unit = 1.0 / f64::from(BAY);
         for w in path.windows(2) {
@@ -1050,18 +1059,51 @@ mod tests {
                     a[1] + u[1] * len * k as f64 / n as f64,
                 ];
                 if wall.is_none()
-                    && b.wall(p, u, len / n as f64, 0.0, alt + 0.8, BAY, SHORE)
+                    && b.wall(p, u, len / n as f64, 0.0, alt + 0.8, BAY, ground)
                         .is_some()
                 {
                     wall = Some(p);
                 }
                 let q = [p[0] + u[0] * len / n as f64, p[1] + u[1] * len / n as f64];
-                let under = b.deck(q, alt + 1.2, BAY, SHORE).unwrap_or(3.0).max(3.0);
+                let floor = ground(q.map(|v| v as f32));
+                let under = b
+                    .deck(q, alt + 1.2, BAY, ground)
+                    .unwrap_or(floor)
+                    .max(floor);
                 step = step.max((under - alt).abs());
                 alt = under;
             }
         }
         (alt, step, wall)
+    }
+
+    #[test]
+    fn decks_side_by_side_stand_alike_over_a_hill() {
+        // A carriageway on one long span beside its other carriageway on
+        // short ones, 7 m apart, over a hill 6 m high in the middle.
+        let way: &[(&str, &str)] = &[
+            ("class", "motorway"),
+            ("brunnel", "bridge"),
+            ("layer", "2"),
+            ("oneway", "1"),
+        ];
+        let long: Line = &[(100, 2000), (4000, 2000)];
+        let short: Line = &[
+            (100, 2014),
+            (1000, 2014),
+            (2000, 2014),
+            (3000, 2014),
+            (4000, 2014),
+        ];
+        let b = tile(&[(way, long), (way, short)], &[]);
+        let hill: fn([f32; 2]) -> f32 = |p| 3.0 + 6.0 * (std::f32::consts::PI * p[0]).sin();
+        let on = |x: i16, y: i16| [f64::from(x) / 4096.0, f64::from(y) / 4096.0];
+        for x in [1500, 2000, 2600] {
+            let alt = b.deck(on(x, 1990), 100.0, BAY, hill).unwrap();
+            let (_, step, wall) = drive_on(&b, &[(x, 1990), (x, 2024)], alt, hill);
+            assert!(step <= 0.3, "at {x}: {step}");
+            assert_eq!(wall, None, "at {x}");
+        }
     }
 
     type Point = (i16, i16);

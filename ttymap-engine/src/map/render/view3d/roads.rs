@@ -84,6 +84,27 @@ pub(super) fn deck_z(d: &Deck, deck: f32, m: f32, s: f32, z: f32, chord: [f32; 2
     z.max(line) + rise(d.ends, d.inset, deck, m, s, len)
 }
 
+/// Metres at most between the points where a deck takes up the ground
+/// under it again, so decks side by side stand alike over a slope.
+const GROUND_STEP: f32 = 10.0;
+
+/// The stretches between `cuts` along a deck, none longer than
+/// `GROUND_STEP`, `m` metres a tile unit.
+pub(super) fn spans(mut cuts: [f32; 6], m: f32) -> impl Iterator<Item = [f32; 2]> {
+    cuts.sort_by(f32::total_cmp);
+    let step = GROUND_STEP / m;
+    (0..5).flat_map(move |k| {
+        let (a, b) = (cuts[k], cuts[k + 1]);
+        let n = if b > a {
+            ((b - a) / step).ceil() as usize
+        } else {
+            0
+        };
+        let at = move |j: usize| a + (b - a) * j as f32 / n as f32;
+        (0..n).map(move |j| [at(j), at(j + 1)])
+    })
+}
+
 /// How far along a raised way its slope changes: where it leaves the ways
 /// it runs alongside, and where the ramps from its ends meet its `deck`,
 /// `m` metres a tile unit.
@@ -540,9 +561,8 @@ impl<O: Out> Painter<O> {
                         for (c, k) in cuts[2..].iter_mut().zip(knees) {
                             *c = k.clamp(ca, cb);
                         }
-                        cuts.sort_by(f32::total_cmp);
                         let quad = segs.get(k).copied().flatten();
-                        for c in cuts.windows(2).filter(|c| c[0] < c[1]) {
+                        for c in spans(cuts, place.scale) {
                             let t = |c: f32| (c - sa) / (sb - sa).max(1e-9);
                             let (ta, tb) = (t(c[0]), t(c[1]));
                             let a = raise(lerp(pair[0], pair[1], ta), c[0]);
