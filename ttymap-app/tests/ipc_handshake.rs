@@ -334,6 +334,9 @@ fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
 /// leaves them for the app to keep (#897).
 #[test]
 fn engine_worker_sends_a_3d_frames_relief() {
+    if common::rerun_offline("engine_worker_sends_a_3d_frames_relief") {
+        return;
+    }
     let home = common::home("relief");
     common::put_tile(&home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
     let cache = common::cache(&home);
