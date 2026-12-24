@@ -743,10 +743,6 @@ fn a_national_park_leaves_its_mountains_to_the_terrain() {
     assert!(count(&f, &ramp) > 50, "{}", count(&f, &ramp));
 }
 
-/// A motorway due north through `BARE`'s center, on every tile it
-/// crosses at any zoom; frames looking north along it, with flat
-/// terrain or none, and with the low-zoom tiles of the far ground or
-/// only the near tiles' zoom.
 /// A motorway running north through the bare fixture's center, in the
 /// tiles at z14, and with `far` in the lower-zoom tiles too.
 fn motorway_tile(key: &TileKey, far: bool) -> decode::DecodedTile {
@@ -785,6 +781,10 @@ fn motorway_tile(key: &TileKey, far: bool) -> decode::DecodedTile {
     tile
 }
 
+/// A motorway due north through `BARE`'s center, on every tile it
+/// crosses at any zoom; frames looking north along it, with flat
+/// terrain or none, and with the low-zoom tiles of the far ground or
+/// only the near tiles' zoom.
 fn motorway_north(terrain: bool, far: bool) -> MapFrame {
     let road = |key: &TileKey| motorway_tile(key, far);
     let (width, height) = (COLS * 2, ROWS * 4);
