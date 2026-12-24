@@ -476,7 +476,7 @@ impl Blocks {
             for (c, k) in cuts[2..].iter_mut().zip(knees) {
                 *c = k.clamp(ca, cb);
             }
-            for c in spans(cuts, m) {
+            for (c, knee) in spans(cuts, m) {
                 let t = |c: f32| (c - sa) / (sb - sa).max(1e-9);
                 let (ta, tb) = (t(c[0]), t(c[1]));
                 let corners = [
@@ -496,7 +496,7 @@ impl Blocks {
                 if !keep([lo[0], lo[1], hi[0], hi[1]]) {
                     continue;
                 }
-                let z = corners.map(|(p, c)| deck_z(d, *high, m, c, ground(p), chord));
+                let z = corners.map(|(p, c)| deck_z(d, *high, m, c, ground(p), chord, knee));
                 each(&Piece { p, z });
             }
         }
@@ -1103,6 +1103,31 @@ mod tests {
         assert!((alt - 9.0).abs() < 0.01, "on the ramp's top: {alt}");
         assert!(step <= 0.3, "{step}");
         assert_eq!(wall, None);
+    }
+
+    #[test]
+    fn a_short_bridge_lies_level_with_the_street() {
+        // A 30 m bridge over a river, the street on at the ground each side.
+        let street: &[(&str, &str)] = &[("class", "secondary")];
+        let bridge: &[(&str, &str)] = &[
+            ("class", "secondary"),
+            ("brunnel", "bridge"),
+            ("layer", "1"),
+        ];
+        let b = tile(
+            &[
+                (street, &[(1000, 2000), (1500, 2000)]),
+                (bridge, &[(1500, 2000), (1562, 2000)]),
+                (street, &[(1562, 2000), (2000, 2000)]),
+            ],
+            &[],
+        );
+        let (_, step, wall) = drive(&b, &[(1000, 2000), (2000, 2000)], 3.0);
+        assert!(step <= 0.3, "{step}");
+        assert_eq!(wall, None);
+        let mid = [1531.0 / 4096.0, 2000.0 / 4096.0];
+        let top = b.deck(mid, 100.0, BAY, SHORE);
+        assert!(top.is_some_and(|t| (t - 3.0).abs() < 0.1), "{top:?}");
     }
 
     #[test]
