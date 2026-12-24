@@ -1,6 +1,7 @@
 //! One tile's geometry, extracted once for the 3D view. Coordinates are in
 //! tile units, 0..1 across the tile, y down.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::blocks::Blocks;
@@ -80,6 +81,54 @@ pub(super) struct Line {
     pub(super) major: bool,
     /// Metres from kerb to kerb, by class: the tiles carry no width.
     pub(super) width: f32,
+    /// Metres a bridge or viaduct stands over the ground, from its `layer`.
+    pub(super) deck: f32,
+}
+
+/// Metres one `layer` stands above the one below.
+const LAYER_M: f32 = 6.0;
+
+/// How high a way of the `transportation` layer stands, by its `layer`
+/// (a bridge without one at the first), 0 on the ground.
+fn deck(f: &Feature) -> f32 {
+    let layer = number(f, "layer").unwrap_or(0.0) as f32;
+    match text(f, "brunnel") {
+        "tunnel" => 0.0,
+        "bridge" => layer.max(1.0) * LAYER_M,
+        _ => layer.max(0.0) * LAYER_M,
+    }
+}
+
+/// A raised ring of a way: its `ring`th of the `way`th way, the height
+/// at each end it may stand at (lower where it meets a lower way), the
+/// length along it to each vertex, and the stretch of that within the
+/// tile, in tile units.
+pub(super) struct Deck {
+    pub(super) way: usize,
+    pub(super) ring: usize,
+    pub(super) ends: [f32; 2],
+    pub(super) along: Vec<f32>,
+    pub(super) within: [f32; 2],
+}
+
+/// The part `t0..t1` of the segment `a`-`b` within the tile, if any.
+fn within_tile(a: [f32; 2], b: [f32; 2]) -> Option<(f32, f32)> {
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    for k in 0..2 {
+        let d = b[k] - a[k];
+        for (q, r) in [(-d, a[k]), (d, 1.0 - a[k])] {
+            if q == 0.0 {
+                if r < 0.0 {
+                    return None;
+                }
+            } else if q < 0.0 {
+                t0 = t0.max(r / q);
+            } else {
+                t1 = t1.min(r / q);
+            }
+        }
+    }
+    (t0 <= t1).then_some((t0, t1))
 }
 
 /// What a line of the `transportation` or `waterway` layer is drawn as,
@@ -123,7 +172,17 @@ pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
     } else {
         width
     };
-    Some(Line { way, major, width })
+    let deck = if layer == "transportation" {
+        deck(f)
+    } else {
+        0.0
+    };
+    Some(Line {
+        way,
+        major,
+        width,
+        deck,
+    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -158,6 +217,7 @@ pub(super) struct Label {
 pub(super) struct Scene {
     pub(super) ground: Vec<Shape<Ground>>,
     pub(super) ways: Vec<Shape<Line>>,
+    pub(super) decks: Vec<Deck>,
     pub(super) buildings: Vec<Building>,
     pub(super) labels: Vec<Label>,
     /// The buildings as solid blocks, for a plugin's questions.
@@ -307,6 +367,12 @@ impl Scene {
         size_of::<Self>()
             + shape_bytes(&self.ground)
             + shape_bytes(&self.ways)
+            + self.decks.capacity() * size_of::<Deck>()
+            + self
+                .decks
+                .iter()
+                .map(|d| d.along.capacity() * 4)
+                .sum::<usize>()
             + self.buildings.capacity() * size_of::<Building>()
             + ring_lists.sum::<usize>() * size_of::<Vec<Vertex>>()
             + rings.map(Vec::capacity).sum::<usize>() * size_of::<Vertex>()
@@ -320,12 +386,18 @@ impl Scene {
         let mut s = Scene {
             ground: Vec::new(),
             ways: Vec::new(),
+            decks: Vec::new(),
             buildings: Vec::new(),
             labels: Vec::new(),
             blocks: Arc::default(),
             cells: Cells::default(),
         };
         let mut building_extent = 4096;
+        // The lowest way at each vertex and how many meet there, and the
+        // raised ways' lines.
+        let mut lowest: HashMap<(i16, i16), (f32, u32)> = HashMap::new();
+        let mut raised = Vec::new();
+        let mut edge = (0, 0);
         // Sorted, so the same tile always yields the same scene.
         let mut layers: Vec<_> = tile.layers.iter().collect();
         layers.sort_by_key(|(name, _)| name.as_str());
@@ -353,9 +425,21 @@ impl Scene {
                         rings: scaled(f, scale),
                     });
                 }
+                if name == "transportation" && !polygon {
+                    let h = deck(f);
+                    for p in f.points.iter().flatten() {
+                        let (low, ways) = lowest.entry((p.x, p.y)).or_insert((h, 0));
+                        (*low, *ways) = (low.min(h), *ways + 1);
+                        let far = edge.1.max(p.x).max(p.y).max(extent as i16);
+                        edge = (edge.0.min(p.x).min(p.y), far);
+                    }
+                }
                 match name.as_str() {
                     "transportation" | "waterway" if !polygon => {
                         let Some(what) = line(name, f) else { continue };
+                        if what.deck > 0.0 {
+                            raised.push((s.ways.len(), f.points.clone()));
+                        }
                         s.ways.push(Shape {
                             what,
                             bounds: bounds(f, scale),
@@ -371,6 +455,49 @@ impl Scene {
                     }
                     _ => {}
                 }
+            }
+        }
+        for (way, rings) in raised {
+            let h = s.ways[way].what.deck;
+            for (ring, line) in rings.iter().enumerate() {
+                let (Some(a), Some(b)) = (line.first(), line.last()) else {
+                    continue;
+                };
+                if line.len() < 2 {
+                    continue;
+                }
+                // Cut at the tile's buffer, it goes on in the neighbour at
+                // its full height; else it comes down to the lowest way there.
+                let end = |p: &TilePoint| {
+                    let cut = [p.x, p.y].iter().any(|&v| v == edge.0 || v == edge.1);
+                    if cut {
+                        h
+                    } else {
+                        // Alone there, it comes down to the ground.
+                        lowest
+                            .get(&(p.x, p.y))
+                            .filter(|&&(_, ways)| ways > 1)
+                            .map_or(0.0, |&(l, _)| l.min(h))
+                    }
+                };
+                let line = &s.ways[way].rings[ring];
+                let mut along = vec![0.0];
+                let mut within = [f32::MAX, f32::MIN];
+                for w in line.windows(2) {
+                    let s0 = along[along.len() - 1];
+                    let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                    if let Some((t0, t1)) = within_tile(w[0], w[1]) {
+                        within = [within[0].min(s0 + t0 * len), within[1].max(s0 + t1 * len)];
+                    }
+                    along.push(s0 + len);
+                }
+                s.decks.push(Deck {
+                    way,
+                    ring,
+                    ends: [end(a), end(b)],
+                    along,
+                    within,
+                });
             }
         }
         s.ground.sort_by_key(|g| g.what == Ground::Water);

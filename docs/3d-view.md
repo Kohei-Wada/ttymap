@@ -44,7 +44,8 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
   still the 3D view shows tilted ground only.
 - **Roads** near the camera as bands as wide as the road, lightly
   dotted between two kerb lines; farther off, where a band would be
-  under four dots wide, as one line.
+  under four dots wide, as one line. Bridges and viaducts stand 6 m a
+  `layer` up, straight over valleys, ramping to the roads they meet.
 - **Parks and woods** in a green dot pattern half as dense as the sea's,
   under roads and paths. On a shaded slope the slope's dots show instead.
 - **Terrain**: the ground at its elevation, slopes shaded by dots,
@@ -97,9 +98,9 @@ a map 35 columns wide and 21 rows tall.
 - In cities the elevation data counts buildings as ground. ttymap lowers
   the ground under towers, but only on the near tiles, so where they
   meet coarser ones the ground can step by about 10 m.
+- A `layer` is no height: Akashi Kaikyō stands 12 m up, not 65.
 - National parks and nature reserves get no green dots: they span whole
   ranges, and the dots would hide the slopes.
-- The 3D view draws at any terminal size.
 - `ttymap snap --3d HEADING,PITCH` writes a still of the 3D view, and
   `--time` fixes the sky ([Headless snapshot](scripting.md#headless-snapshot)).
 
