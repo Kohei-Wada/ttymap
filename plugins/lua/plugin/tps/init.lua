@@ -125,6 +125,8 @@ local DEFAULTS = {
     },
     -- Colors by aircraft id over the aircraft's own.
     colors = {},
+    -- Ids of aircraft other plugins bring that are left out of the fleet.
+    leave_out = {},
     -- Round dials bottom right while flying; false: the line bottom left.
     dials = true,
     -- Swing the look back behind the aircraft LOOK_HOLD seconds after the last look; false: hold it.
@@ -143,6 +145,9 @@ local function warn(module, why)
     ttymap.notify("Flight: " .. module .. ": " .. why, { level = "warn" })
 end
 
+-- An aircraft's id, the last part of its module's name.
+local function id_of(module) return module:match("([^.]+)$") end
+
 -- The aircraft `module` returns, as the flight uses it, or nil.
 local entries = setmetatable({}, { __mode = "k" })
 local function entry(module)
@@ -151,7 +156,7 @@ local function entry(module)
     if why then return warn(module, why) end
     local e = entries[a]
     if not e then
-        e = { aircraft = a, id = module:match("([^.]+)$"), corners = corners(a.shape) }
+        e = { aircraft = a, id = id_of(module), corners = corners(a.shape) }
         e.span = span(e.corners)
         entries[a] = e
     end
@@ -161,11 +166,32 @@ local function entry(module)
     return e
 end
 
--- The aircraft in the config, in its order.
+-- Modules of the aircraft other plugins bring, in the order brought.
+local brought = {}
+
+-- The aircraft in the config, in its order, then those brought; each
+-- module once, and of two with one id the first.
 local function fleet()
-    local list = {}
+    local list, seen, ids, out = {}, {}, {}, {}
+    for _, id in ipairs(config.leave_out) do
+        out[id] = true
+    end
+    local function add(module, own)
+        if seen[module] or not own and out[id_of(module)] then return end
+        seen[module] = true
+        local taken = ids[id_of(module)]
+        if taken then return warn(module, "its id is " .. taken .. "'s too") end
+        local e = entry(module)
+        if e then
+            ids[e.id] = module
+            list[#list + 1] = e
+        end
+    end
     for _, module in ipairs(config.aircraft) do
-        list[#list + 1] = entry(module)
+        add(module, true)
+    end
+    for _, module in ipairs(brought) do
+        add(module, false)
     end
     return list
 end
@@ -864,6 +890,15 @@ function M.fly(id, at)
 end
 
 local fleet_on = false
+
+--- Add aircraft module `module` to the fleet, after the user's, as
+--- another plugin's own; loaded only when the fleet is listed.
+function M.bring(module)
+    for _, m in ipairs(brought) do
+        if m == module then return end
+    end
+    brought[#brought + 1] = module
+end
 
 function M.setup(opts)
     config = options.merge(DEFAULTS, opts)

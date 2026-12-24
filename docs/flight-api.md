@@ -79,6 +79,35 @@ plugin's panel: `require("plugin.satellite").target()` gives its
 `{ name, tle }`, the TLE as `ttymap.sgp4` parses it, or nil until its
 orbit is in.
 
+## A plugin's own aircraft
+
+A plugin brings its aircraft to *Fly* itself, so that its one line in
+`ttymap.pack` is enough: `require("plugin.tps").bring(module)` adds
+`module` after the user's `aircraft`. Each module is there once, and of
+two with one id the first stays and the other is reported. `bring` keeps
+only the name: the module loads when *Fly* lists it.
+
+A plugin declared in `init.lua` loads before ttymap's own, so it brings
+them on the first tick, when `plugin.tps` is loaded if the flight is on:
+
+```lua
+-- lua/plugin/kites.lua in a plugin repository
+local M = {}
+
+function M.setup()
+    local wait
+    wait = ttymap.on_tick(function()
+        wait:remove()
+        local tps = package.loaded["plugin.tps"]
+        if tps then tps.bring("kites.aircraft.red_kite") end
+    end)
+end
+
+return M
+```
+
+The user leaves out one of them with the `leave_out` [setting](flight.md#settings).
+
 ## For other plugins
 
 Another plugin reads the aircraft that flies from `require("plugin.tps")`:
