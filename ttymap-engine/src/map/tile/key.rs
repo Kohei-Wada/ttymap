@@ -1,9 +1,9 @@
 //! `TileKey` — the universal `(z, x, y)` slippy-map tile identifier.
 //!
 //! Lives at the top of the tile subsystem because every layer below
-//! (cache, fetch backends, decoder) speaks in these keys. Keeping the
-//! type out of `cache.rs` avoids the awkwardness of fetch backends
-//! reaching back into the cache module just for the address type.
+//! (store, fetch backends) speaks in these keys. Keeping the type out
+//! of `store.rs` avoids the awkwardness of fetch backends reaching
+//! back into the store module just for the address type.
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TileKey {

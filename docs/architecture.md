@@ -175,8 +175,7 @@ pushes two instances, and toggling is the plugin's job. Why:
 | child | main | stdin → `EngineCommand` |
 | child | `ttymap-engine-writer` | events → stdout (single writer) |
 | child | render | builds each `MapFrame` |
-| child | tile fetch | worker pools with priority queues: map tiles, DEM tiles |
-| child | tile decoder | MVT decode off the render thread |
+| child | tile fetch | worker pools with priority queues: map tiles (fetched, decoded, written), DEM tiles |
 | child | `ttymap-tile-disk` | parallel disk read and decode of cached tiles |
 | child | terrain relay | DEM bytes → heights |
 | child | `draw-3d-{k}` | pool the 3D view draws each frame on |

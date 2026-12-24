@@ -1,20 +1,15 @@
-//! On-disk tile cache layout + read/write primitives.
+//! The store's disk side: which build of the tile source is in use,
+//! the on-disk layout, reads, writes and the budget.
 //!
-//! Two consumers share these helpers:
-//!
-//! - [`fetch::DiskCachedFetcher`] writes through on every successful
-//!   inner-fetch and short-circuits on hit when called from the
-//!   worker pool.
-//! - [`cache::TileCache`] reads and decodes on the render thread or
-//!   its disk loader threads, bypassing the worker queue. Skipping the
-//!   worker queue matters under fast zoom where overflow drop would
-//!   otherwise discard legitimate disk-resident tiles.
-//!
-//! Layout, where `dir` is the per-source directory
-//! (`{cache_root}/{source}`, see [`super::build`]) and `build` the
-//! source's build the tile was fetched from (see [`TileDir`]):
+//! The render side (`super::store::MapStore`) reads tiles on its disk
+//! loader threads; [`Fetch`] brings the rest over HTTP on the fetch
+//! lane's workers, decodes them once and writes them here. Layout,
+//! where `dir` is the per-source directory (`{cache_root}/{source}`,
+//! see [`super::build`]) and `build` the build the tile was fetched
+//! from (see [`Builds`]):
 //!
 //! ```text
+//!   {dir}/tilejson.json
 //!   {dir}/{build}/{z}/{x}-{y}.pbf
 //! ```
 //!
@@ -31,31 +26,49 @@
 //! on read), off the hot path.
 
 use std::fs;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crossbeam_channel as cb;
 
 use super::decode::{self, DecodedTile};
+use super::fetch::http::{self, HttpFetcher};
+use super::fetch::{FetchError, TileFetcher};
 use super::key::TileKey;
 use super::source::{REMOVED, TileSource};
 
-/// The directory the disk cache writes, and the ones it reads. Fixed
-/// for a fixed-template source; for a TileJSON source it names the
-/// build in use (`None` until one is known) and moves when a different
-/// build resolves. `generation` counts such moves so the memory cache
-/// can follow. The other build directories of the source are read
-/// after it, newest first.
-#[derive(Clone, Default)]
-pub struct TileDir(Arc<TileDirState>);
+const RESOLVE_RETRY: Duration = Duration::from_secs(30);
+/// OpenFreeMap's TileJSON is cached for an hour (`max-age=3600`).
+const RESOLVE_EVERY: Duration = Duration::from_secs(3600);
+const TILEJSON_FILE: &str = "tilejson.json";
 
-#[derive(Default)]
-struct TileDirState {
+/// The builds of the tile source: the one in use, whose URL template
+/// the source's TileJSON names and whose directory tiles are written
+/// to, and the other build directories, read after it newest first.
+/// The TileJSON is looked up in the background at startup, on the
+/// first fetch if that comes sooner, and every [`RESOLVE_EVERY`]; the
+/// last document fetched is kept on disk and used when the endpoint
+/// can't be reached. `generation` counts moves to another build so the
+/// memory side can follow.
+#[derive(Clone)]
+pub struct Builds(Arc<BuildsState>);
+
+struct BuildsState {
+    http: HttpFetcher,
     dirs: RwLock<Dirs>,
     generation: AtomicU64,
     wake: Mutex<Option<cb::Sender<()>>>,
+    /// Held across a lookup so concurrent workers wait for one.
+    resolved: Mutex<Resolved>,
+}
+
+#[derive(Default)]
+struct Resolved {
+    template: Option<String>,
+    last_failure: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -67,37 +80,56 @@ struct Dirs {
     older: Vec<PathBuf>,
 }
 
-impl TileDir {
+impl Builds {
+    /// The builds under the source directory `root` (`None`: no disk
+    /// cache), starting on the build of the TileJSON kept there.
+    pub fn open(http: HttpFetcher, root: Option<PathBuf>) -> Self {
+        let current = root.as_deref().and_then(|root| {
+            let body = fs::read(root.join(TILEJSON_FILE)).ok()?;
+            Some(root.join(http::build_id(&http::parse_template(&body).ok()?)))
+        });
+        Self::with_dirs(http, root, current)
+    }
+
     /// A single directory, with no other builds to fall back to.
+    #[cfg(test)]
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Self::with_dirs(Dirs {
-            root: None,
-            current: dir,
-            older: Vec::new(),
-        })
+        Self::with_dirs(HttpFetcher::new(TileSource::DEFAULT), None, dir)
     }
 
-    /// The build directory `current` of the source directory `root`,
-    /// falling back to the other builds under `root`.
+    /// The build directory `current` of the source directory `root`.
+    #[cfg(test)]
     pub fn versioned(root: PathBuf, current: Option<PathBuf>) -> Self {
-        let older = older_builds(&root, current.as_deref());
-        Self::with_dirs(Dirs {
-            root: Some(root),
-            current,
-            older,
-        })
+        Self::with_dirs(HttpFetcher::new(TileSource::DEFAULT), Some(root), current)
     }
 
-    fn with_dirs(dirs: Dirs) -> Self {
-        Self(Arc::new(TileDirState {
-            dirs: RwLock::new(dirs),
+    fn with_dirs(http: HttpFetcher, root: Option<PathBuf>, current: Option<PathBuf>) -> Self {
+        let older = root
+            .as_deref()
+            .map_or_else(Vec::new, |r| older_builds(r, current.as_deref()));
+        Self(Arc::new(BuildsState {
+            http,
+            dirs: RwLock::new(Dirs {
+                root,
+                current,
+                older,
+            }),
             generation: AtomicU64::new(0),
             wake: Mutex::new(None),
+            resolved: Mutex::new(Resolved::default()),
         }))
     }
 
     fn dirs(&self) -> std::sync::RwLockReadGuard<'_, Dirs> {
         self.0.dirs.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn resolved(&self) -> std::sync::MutexGuard<'_, Resolved> {
+        self.0.resolved.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn attribution(&self) -> &str {
+        self.0.http.attribution()
     }
 
     /// The directory tiles are written to.
@@ -144,6 +176,141 @@ impl TileDir {
         }
         moved
     }
+
+    /// The URL template in use and the directory its tiles go to,
+    /// looking the TileJSON up first if none is known yet.
+    fn template(&self) -> Result<(String, Option<PathBuf>), FetchError> {
+        let mut r = self.resolved();
+        if r.template.is_none() {
+            if r.last_failure
+                .is_some_and(|at| at.elapsed() < RESOLVE_RETRY)
+            {
+                return Err(FetchError::Failed("tile URL template unresolved".into()));
+            }
+            match self.look_up() {
+                Ok((template, body)) => self.adopt(&mut r, template, body),
+                Err(e) => {
+                    r.last_failure = Some(Instant::now());
+                    return Err(e);
+                }
+            }
+        }
+        let template = r.template.clone().unwrap_or_default();
+        Ok((template, self.get()))
+    }
+
+    /// Look the TileJSON up now, rather than on the first fetch, and
+    /// again every [`RESOLVE_EVERY`] while the builds are in use: when
+    /// every visible tile is on disk no fetch happens, and a newer
+    /// build would never be noticed.
+    pub fn resolve_in_background(&self) {
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let mut result = this.template().map(drop);
+            loop {
+                if let Err(e) = &result {
+                    log::warn!("tile source {}: {e}", this.0.http.source().name());
+                }
+                std::thread::sleep(if result.is_ok() {
+                    RESOLVE_EVERY
+                } else {
+                    RESOLVE_RETRY
+                });
+                if Arc::strong_count(&this.0) == 1 {
+                    return;
+                }
+                result = this.resolve_again();
+            }
+        });
+    }
+
+    /// Look the TileJSON up again while fetches go on with the
+    /// template in use, and move to what it names.
+    fn resolve_again(&self) -> Result<(), FetchError> {
+        let (template, body) = self.look_up()?;
+        let mut r = self.resolved();
+        self.adopt(&mut r, template, body);
+        r.last_failure = None;
+        Ok(())
+    }
+
+    /// The template the TileJSON names, and the document if it came
+    /// from the network; the copy on disk when it can't be reached.
+    fn look_up(&self) -> Result<(String, Option<Vec<u8>>), FetchError> {
+        match self.0.http.tilejson() {
+            Ok(body) => Ok((http::parse_template(&body)?, Some(body))),
+            Err(e) => {
+                let root = self.dirs().root.clone();
+                let cached = root
+                    .and_then(|root| fs::read(root.join(TILEJSON_FILE)).ok())
+                    .ok_or(e)?;
+                log::warn!("TileJSON unreachable; using cached copy");
+                Ok((http::parse_template(&cached)?, None))
+            }
+        }
+    }
+
+    /// Use `template`, keeping the document it came in and moving to
+    /// its build.
+    fn adopt(&self, r: &mut Resolved, template: String, body: Option<Vec<u8>>) {
+        let root = self.dirs().root.clone();
+        if let Some(root) = root {
+            if let Some(body) = body {
+                write_file(&root.join(TILEJSON_FILE), &body);
+            }
+            let build = root.join(http::build_id(&template));
+            if self.set(build.clone()) {
+                log::info!("tile cache: switched to {}", build.display());
+            }
+        }
+        log::info!("tile source {}: {}", self.0.http.source().name(), template);
+        r.template = Some(template);
+    }
+}
+
+/// The store's fetcher, run on the fetch lane's workers: a tile over
+/// HTTP from the build in use, decoded once and written to that
+/// build's directory.
+pub struct Fetch {
+    pub builds: Builds,
+    pub budget: Option<Arc<DiskBudget>>,
+}
+
+impl TileFetcher for Fetch {
+    type Tile = DecodedTile;
+
+    fn fetch(&self, key: &TileKey) -> Result<DecodedTile, FetchError> {
+        let (template, dir) = self.builds.template()?;
+        let bytes = self.builds.0.http.tile(&template, key)?;
+        if bytes.is_empty() {
+            return Ok(DecodedTile::empty());
+        }
+        let decoded = panic::catch_unwind(AssertUnwindSafe(|| decode::try_decode(&bytes)))
+            .unwrap_or_else(|_| {
+                log::error!("tile {key}: panic decoding");
+                None
+            });
+        let Some(tile) = decoded else {
+            log::warn!("tile {key}: undecodable ({} bytes)", bytes.len());
+            return Ok(DecodedTile::empty());
+        };
+        if let Some(dir) = &dir {
+            write_disk(dir, key, &bytes);
+            if let Some(budget) = &self.budget {
+                budget.note_write();
+            }
+        }
+        if dir.is_some() && dir != self.builds.get() {
+            // Fetched from the build just left: kept as its tile, and
+            // asked for again from the new one.
+            return Err(FetchError::Failed("the tile build changed".into()));
+        }
+        Ok(tile)
+    }
+
+    fn attribution(&self) -> &str {
+        self.builds.attribution()
+    }
 }
 
 /// The build directories under a source directory `root` but
@@ -181,7 +348,7 @@ pub fn read_disk(dir: &Path, key: &TileKey) -> Option<Vec<u8>> {
 /// Read and decode a cached tile. A file that is empty or doesn't
 /// decode is deleted and reported as a miss, so the caller refetches
 /// it instead of caching a broken tile.
-pub fn read_tile(dir: &Path, key: &TileKey) -> Option<(Vec<u8>, DecodedTile)> {
+pub fn read_tile(dir: &Path, key: &TileKey) -> Option<DecodedTile> {
     let path = tile_path(dir, key);
     let bytes = fs::read(&path).ok()?;
     match (!bytes.is_empty())
@@ -190,7 +357,7 @@ pub fn read_tile(dir: &Path, key: &TileKey) -> Option<(Vec<u8>, DecodedTile)> {
     {
         Some(decoded) => {
             touch(&path);
-            Some((bytes, decoded))
+            Some(decoded)
         }
         None => {
             log::warn!(
@@ -210,33 +377,34 @@ pub fn read_tile(dir: &Path, key: &TileKey) -> Option<(Vec<u8>, DecodedTile)> {
 pub fn read_newest(dirs: &[PathBuf], key: &TileKey) -> Option<(DecodedTile, bool)> {
     dirs.iter()
         .enumerate()
-        .find_map(|(i, dir)| read_tile(dir, key).map(|(_, d)| (d, i > 0)))
+        .find_map(|(i, dir)| read_tile(dir, key).map(|d| (d, i > 0)))
 }
 
-/// Write a tile's bytes to disk atomically (temp file + rename).
-/// Best-effort: any failure is logged and dropped (the in-memory
-/// cache still has the tile; the next process refetches it). Empty
-/// bodies are not written, so an empty file on disk is always a
-/// broken one.
+/// Write a tile's bytes to disk atomically. Best-effort: any failure
+/// is logged and dropped (the in-memory cache still has the tile; the
+/// next process refetches it). Empty bodies are not written, so an
+/// empty file on disk is always a broken one.
 pub fn write_disk(dir: &Path, key: &TileKey, bytes: &[u8]) {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    if bytes.is_empty() {
-        return;
+    if !bytes.is_empty() {
+        write_file(&tile_path(dir, key), bytes);
     }
-    let path = tile_path(dir, key);
-    let Some(tile_dir) = path.parent() else {
+}
+
+/// Write `path` through a unique temp file beside it and a rename.
+fn write_file(path: &Path, bytes: &[u8]) {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return;
     };
-    let tmp = tile_dir.join(format!(
-        ".{}-{}.pbf.{}.{}.tmp",
-        key.x,
-        key.y,
+    let tmp = parent.join(format!(
+        ".{}.{}.{}.tmp",
+        name.to_string_lossy(),
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    let result = fs::create_dir_all(tile_dir)
+    let result = fs::create_dir_all(parent)
         .and_then(|()| fs::write(&tmp, bytes))
-        .and_then(|()| fs::rename(&tmp, &path));
+        .and_then(|()| fs::rename(&tmp, path));
     if let Err(e) = result {
         log::debug!("tile cache: write {} failed: {e}", path.display());
         let _ = fs::remove_file(&tmp);
@@ -546,8 +714,7 @@ mod tests {
         let dir = TempDir::new("disk-valid");
         let key = TileKey::new(14, 1, 2);
         write_disk(&dir.0, &key, SAMPLE);
-        let (bytes, decoded) = read_tile(&dir.0, &key).expect("valid tile");
-        assert_eq!(bytes, SAMPLE);
+        let decoded = read_tile(&dir.0, &key).expect("valid tile");
         assert!(!decoded.layers.is_empty());
     }
 
@@ -719,7 +886,7 @@ mod tests {
 
     #[test]
     fn a_move_to_another_build_wakes_and_the_same_build_does_not() {
-        let dir = TileDir::new(Some(PathBuf::from("b1")));
+        let dir = Builds::new(Some(PathBuf::from("b1")));
         let (tx, rx) = cb::bounded(1);
         dir.wake_on_move(tx);
         assert!(!dir.set(PathBuf::from("b1")));
@@ -740,7 +907,7 @@ mod tests {
             fs::create_dir_all(root.0.join(d)).unwrap();
         }
         fs::write(root.0.join("tilejson.json"), b"{}").unwrap();
-        let dir = TileDir::versioned(root.0.clone(), Some(root.0.join("20261214_190122_pt")));
+        let dir = Builds::versioned(root.0.clone(), Some(root.0.join("20261214_190122_pt")));
         assert_eq!(
             dir.read_order(),
             [
@@ -755,7 +922,7 @@ mod tests {
         assert_eq!(dir.read_order()[0], root.0.join("20261227_080001_pt"));
         assert_eq!(dir.read_order().len(), 4);
         assert!(
-            TileDir::versioned(root.0.clone(), None)
+            Builds::versioned(root.0.clone(), None)
                 .read_order()
                 .is_empty()
         );
@@ -823,5 +990,144 @@ mod tests {
         assert!(!root.0.join("openfreemap/14").exists());
         assert!(root.0.join("openfreemap/b1/14/1-1.pbf").exists());
         assert!(root.0.join("openfreemap/b0/14/1-1.pbf").exists());
+    }
+
+    fn tilejson(build: &str) -> String {
+        format!(r#"{{"tiles":["https://t.test/planet/{build}/{{z}}/{{x}}/{{y}}.pbf"]}}"#)
+    }
+
+    /// Builds under `root`, whose TileJSON endpoint is unreachable.
+    fn offline(root: &Path) -> Builds {
+        Builds::open(
+            HttpFetcher::new(TileSource::DEFAULT).at("http://127.0.0.1:9/planet"),
+            Some(root.to_path_buf()),
+        )
+    }
+
+    #[test]
+    fn offline_the_kept_tilejson_names_the_build() {
+        let root = TempDir::new("builds-offline");
+        assert_eq!(offline(&root.0).get(), None);
+        assert!(offline(&root.0).template().is_err(), "nothing kept");
+        fs::write(root.0.join(TILEJSON_FILE), tilejson("b1")).unwrap();
+        fs::create_dir_all(root.0.join("b1/12")).unwrap();
+        let builds = offline(&root.0);
+        assert_eq!(builds.get(), Some(root.0.join("b1")));
+
+        let (template, dir) = builds.template().unwrap();
+
+        assert_eq!(template, "https://t.test/planet/b1/{z}/{x}/{y}.pbf");
+        assert_eq!(dir, Some(root.0.join("b1")));
+        assert_eq!(builds.generation(), 0);
+        assert!(root.0.join("b1/12").exists());
+    }
+
+    #[test]
+    fn a_new_build_moves_the_builds_and_keeps_the_old_ones() {
+        let root = TempDir::new("builds-new");
+        for d in ["b1/12", "b0/3"] {
+            fs::create_dir_all(root.0.join(d)).unwrap();
+        }
+        fs::write(root.0.join(TILEJSON_FILE), tilejson("b1")).unwrap();
+        let builds = offline(&root.0);
+        assert!(builds.template().unwrap().0.contains("/b1/"));
+        // The document says b2; it arrives through the kept copy here
+        // only because the test has no TileJSON server.
+        fs::write(root.0.join(TILEJSON_FILE), tilejson("b2")).unwrap();
+
+        builds.resolve_again().unwrap();
+
+        assert_eq!(builds.generation(), 1);
+        assert!(builds.template().unwrap().0.contains("/b2/"));
+        assert_eq!(
+            builds.read_order(),
+            [root.0.join("b2"), root.0.join("b1"), root.0.join("b0")]
+        );
+        assert!(root.0.join("b1/12").exists() && root.0.join("b0/3").exists());
+    }
+
+    /// Answers every request on a local port with `body`, after
+    /// calling `on_request`.
+    fn serve(body: &'static [u8], on_request: impl Fn() + Send + 'static) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                // Read the whole request: closing on unread bytes resets the connection.
+                let mut request = Vec::new();
+                let mut buf = [0; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                on_request();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        url
+    }
+
+    /// A fetcher on the builds under `root`, whose build b1 is served
+    /// at `url`.
+    fn fetch_from(root: &Path, url: &str) -> Fetch {
+        let doc = format!(r#"{{"tiles":["{url}/b1/{{z}}/{{x}}/{{y}}"]}}"#);
+        fs::write(root.join(TILEJSON_FILE), doc).unwrap();
+        Fetch {
+            builds: offline(root),
+            budget: None,
+        }
+    }
+
+    #[test]
+    fn a_fetched_tile_is_decoded_and_written_to_its_build() {
+        let root = TempDir::new("fetch-write");
+        let key = TileKey::new(14, 1, 2);
+
+        let tile = fetch_from(&root.0, &serve(SAMPLE, || {}))
+            .fetch(&key)
+            .unwrap();
+
+        assert!(!tile.layers.is_empty());
+        assert_eq!(read_disk(&root.0.join("b1"), &key), Some(SAMPLE.to_vec()));
+    }
+
+    #[test]
+    fn an_undecodable_tile_is_drawn_empty_and_not_written() {
+        let root = TempDir::new("fetch-broken");
+        let key = TileKey::new(14, 1, 2);
+        let url = serve(&SAMPLE[..SAMPLE.len() / 2], || {});
+
+        let tile = fetch_from(&root.0, &url).fetch(&key).unwrap();
+
+        assert!(tile.layers.is_empty());
+        assert_eq!(read_disk(&root.0.join("b1"), &key), None);
+    }
+
+    #[test]
+    fn a_fetch_across_a_build_change_is_kept_in_the_old_build_and_asked_again() {
+        let root = TempDir::new("fetch-straddle");
+        let slot = Arc::new(Mutex::new(None::<Builds>));
+        let mover = slot.clone();
+        let b2 = root.0.join("b2");
+        let url = serve(SAMPLE, move || {
+            if let Some(builds) = &*mover.lock().unwrap() {
+                builds.set(b2.clone());
+            }
+        });
+        let fetch = fetch_from(&root.0, &url);
+        *slot.lock().unwrap() = Some(fetch.builds.clone());
+        let key = TileKey::new(3, 1, 2);
+
+        assert!(matches!(fetch.fetch(&key), Err(FetchError::Failed(_))));
+        assert_eq!(read_disk(&root.0.join("b1"), &key), Some(SAMPLE.to_vec()));
+        assert_eq!(read_disk(&root.0.join("b2"), &key), None);
     }
 }

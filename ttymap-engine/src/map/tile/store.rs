@@ -1,22 +1,13 @@
-//! Tile cache (orchestrator) — memory LRU + view state.
+//! The store's render side: tiles in memory, which of them are stale,
+//! and the view that orders fetches.
 //!
-//! After the three-layer-pipe refactor, decoding is on its own thread
-//! (`super::decoder`) and arrivals here are already `DecodedTile`s.
-//!
-//! In addition to that "slow path" (FetchLane → decoder → cache), the
-//! cache holds an optional **disk fast path** for tiles the user
-//! already has on disk, **bypassing the worker queue entirely**. This
-//! avoids the worker handoff latency and the queue-overflow drops that
-//! fast pan / zoom would otherwise inflict on disk-resident tiles.
-//! Prefetch hands those reads to a small pool of disk loader threads
-//! ([`TileCache::request_tile`]); the flat view loads its visible
-//! tiles on that pool in parallel and waits for them
-//! ([`TileCache::load_tiles`]), so it still draws them in the same
-//! frame.
-//!
-//! Writes still go through the `TileFetcher` layer (specifically
-//! `DiskCachedFetcher`'s write-through). The two readers (decorator
-//! and this fast path) share the layout in `super::disk`.
+//! A memory miss is read from disk on a small pool of loader threads
+//! (`super::disk` holds the layout and the build in use); a tile not
+//! on disk goes to the fetch lane, whose workers decode it and write
+//! it to disk (`super::disk::Fetch`). The flat view loads its visible
+//! tiles on the loader threads in parallel and waits for them
+//! ([`MapStore::load_tiles`]), so it still draws them in the same
+//! frame; prefetch and the 3D view don't wait.
 
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
@@ -30,18 +21,11 @@ use log::{debug, error, trace};
 use lru::LruCache;
 
 use super::decode::{DecodedTile, TileLayer};
-use super::disk::{self, TileDir};
+use super::disk::{self, Builds};
 use super::fetch::{TileFetchLane, TilePriority, Undelivered};
 use super::key::TileKey;
 use super::maritime::{self, Maritime};
 use crate::map::terrain::source::DemCache;
-
-/// The fast path for disk-resident tiles. A disk hit lands in the
-/// same render frame instead of paying a poll-cycle round trip
-/// through the fetch and decoder lanes.
-pub struct DiskFastPath {
-    pub dir: TileDir,
-}
 
 /// A disk read job: the tile, the build directories to read it from
 /// in order, and the build generation they belong to.
@@ -98,7 +82,7 @@ impl DiskLoader {
     }
 }
 
-pub struct TileCache {
+pub struct MapStore {
     client: Box<dyn TileFetchLane>,
     /// Each entry carries its `approx_bytes`, summed in `memory_bytes`.
     memory_cache: LruCache<TileKey, (DecodedTile, usize)>,
@@ -110,11 +94,12 @@ pub struct TileCache {
     rx: mpsc::Receiver<(TileKey, DecodedTile)>,
     /// The lane's count of tiles still on their way through `rx`.
     undelivered: Option<Undelivered>,
-    disk_fast_path: Option<DiskFastPath>,
+    /// The builds on disk; `None` without a disk cache.
+    builds: Option<Builds>,
     disk_loader: Option<DiskLoader>,
     /// Pinged when a disk loader thread finishes a tile.
     wake: Option<cb::Sender<()>>,
-    /// `TileDir::generation` the memory cache was filled under.
+    /// `Builds::generation` the memory cache was filled under.
     disk_generation: u64,
     maritime: Option<Maritime>,
     maritime_tiles: maritime::Tiles,
@@ -129,14 +114,12 @@ pub struct TileCache {
     replaced: Vec<TileKey>,
 }
 
-impl TileCache {
-    /// Build a cache around an injected `TileFetchLane` and the
-    /// receiving end of the **decoder** channel.
+impl MapStore {
+    /// Build a store around an injected `TileFetchLane` and the
+    /// channel its tiles arrive on.
     ///
-    /// `disk_fast_path` is optional: if disk caching is configured,
-    /// the composition root passes a `DiskFastPath` that lets the
-    /// cache short-circuit memory misses against disk on the render
-    /// thread, sending the bytes straight to the decoder.
+    /// `builds` is the disk cache's (`None` without one): memory
+    /// misses are read from it before they are fetched.
     ///
     /// The memory LRU holds at most `cache_size` tiles and roughly
     /// `max_bytes` of decoded data, whichever binds first; the most
@@ -146,12 +129,12 @@ impl TileCache {
         rx: mpsc::Receiver<(TileKey, DecodedTile)>,
         cache_size: usize,
         max_bytes: usize,
-        disk_fast_path: Option<DiskFastPath>,
+        builds: Option<Builds>,
     ) -> Self {
         // `cache_size` may legitimately be configured to 0 by paranoid
         // users; clamp to 1 since `NonZeroUsize::new` rejects zero.
         let capacity = NonZeroUsize::new(cache_size.max(1)).unwrap();
-        TileCache {
+        MapStore {
             client,
             memory_cache: LruCache::new(capacity),
             memory_bytes: 0,
@@ -161,8 +144,8 @@ impl TileCache {
             center_y: 0.0,
             rx,
             undelivered: None,
-            disk_generation: disk_fast_path.as_ref().map_or(0, |f| f.dir.generation()),
-            disk_fast_path,
+            disk_generation: builds.as_ref().map_or(0, Builds::generation),
+            builds,
             disk_loader: None,
             wake: None,
             maritime: None,
@@ -175,7 +158,7 @@ impl TileCache {
     }
 
     /// Report each arrival on `rx` to the lane feeding it, so the lane
-    /// isn't idle while a tile is still decoding.
+    /// isn't idle while a tile is still on its way.
     pub fn with_undelivered(mut self, undelivered: Undelivered) -> Self {
         self.undelivered = Some(undelivered);
         self
@@ -184,8 +167,8 @@ impl TileCache {
     /// Wake the render loop when a tile read in the background lands,
     /// and when the tile build changes.
     pub fn with_wake(mut self, wake: cb::Sender<()>) -> Self {
-        if let Some(fast) = &self.disk_fast_path {
-            fast.dir.wake_on_move(wake.clone());
+        if let Some(builds) = &self.builds {
+            builds.wake_on_move(wake.clone());
         }
         self.wake = Some(wake);
         self
@@ -303,10 +286,10 @@ impl TileCache {
     }
 
     fn follow_build(&mut self) {
-        if let Some(fast) = &self.disk_fast_path
-            && fast.dir.generation() != self.disk_generation
+        if let Some(builds) = &self.builds
+            && builds.generation() != self.disk_generation
         {
-            self.disk_generation = fast.dir.generation();
+            self.disk_generation = builds.generation();
             debug!(
                 "cache: tile build changed, {} tiles in memory are stale",
                 self.memory_cache.len()
@@ -359,9 +342,9 @@ impl TileCache {
     pub fn poll_completed(&mut self) -> bool {
         // A new build: the next frame marks what it draws stale.
         let mut any_new = self
-            .disk_fast_path
+            .builds
             .as_ref()
-            .is_some_and(|f| f.dir.generation() != self.disk_generation);
+            .is_some_and(|b| b.generation() != self.disk_generation);
         if let Some(tiles) = self.maritime.as_ref().and_then(Maritime::take) {
             self.maritime_tiles = tiles;
             any_new = true;
@@ -428,9 +411,9 @@ impl TileCache {
     /// Returns false when there is no disk cache to read from.
     fn load_in_background(&mut self, key: &TileKey, wanted: bool) -> bool {
         let Some(dirs) = self
-            .disk_fast_path
+            .builds
             .as_ref()
-            .map(|f| f.dir.read_order())
+            .map(Builds::read_order)
             .filter(|d| !d.is_empty())
         else {
             return false;
@@ -480,15 +463,21 @@ impl TileCache {
         None
     }
 
-    /// Bring the disk-resident ones of `keys` into memory, reading
-    /// them in parallel on the loader threads and waiting for them.
-    /// Tiles that aren't on disk go to the fetch lane.
+    /// The tiles of a frame that waits for them: those in memory
+    /// become the most recently used, the disk-resident ones are read
+    /// in parallel on the loader threads and waited for, and the rest
+    /// go to the fetch lane.
     pub fn load_tiles(&mut self, keys: &[TileKey]) {
         self.follow_build();
         let mut waiting = 0;
         for key in keys {
-            if !self.memory_cache.contains(key) && self.load_in_background(key, true) {
+            if self.memory_cache.get(key).is_some() {
+                continue;
+            }
+            if self.load_in_background(key, true) {
                 waiting += 1;
+            } else {
+                self.enqueue(key.clone(), true);
             }
         }
         if waiting == 0 {
@@ -530,42 +519,6 @@ impl TileCache {
         }
     }
 
-    /// Get a tile.
-    ///
-    /// 1. Memory LRU hit → return immediately, bumping to MRU.
-    /// 2. **Disk fast path** (if configured): synchronous file read
-    ///    **and decode** on the calling thread, from the current build
-    ///    or else the newest older one (then fetched again behind),
-    ///    then insert into
-    ///    memory and return the reference, so a disk hit lands in the
-    ///    same frame. Callers that know their tiles up front use
-    ///    [`Self::load_tiles`] first to read them in parallel.
-    /// 3. Otherwise enqueue the key on the fetch lane (HTTP
-    ///    fetches still go through the decoder thread, since they
-    ///    arrive at random times and would otherwise block the
-    ///    render thread on each completion).
-    pub fn get_tile(&mut self, z: u32, x: i32, y: i32) -> Option<&DecodedTile> {
-        let key = TileKey::new(z, x, y);
-        self.follow_build();
-
-        if self.memory_cache.contains(&key) {
-            trace!("cache: memory hit {}", key);
-            return self.memory_cache.get(&key).map(|(t, _)| t);
-        }
-
-        if let Some(fast) = &self.disk_fast_path
-            && let Some((decoded, stale)) = disk::read_newest(&fast.dir.read_order(), &key)
-        {
-            debug!("cache: disk hit {} ({} layers)", key, decoded.layers.len());
-            self.read_from_disk(&key, stale, true);
-            self.insert(key.clone(), decoded);
-            return self.memory_cache.get(&key).map(|(t, _)| t);
-        }
-
-        self.enqueue(key, true);
-        None
-    }
-
     /// Send `key` to the fetch lane; `wanted` says a frame waits for it.
     fn enqueue(&self, key: TileKey, wanted: bool) {
         let grid_size = crate::geo::tile_grid_size(self.current_z);
@@ -595,6 +548,12 @@ mod tests {
     use super::super::fetch::queue::PriorityFn;
     use super::*;
 
+    /// What a frame drawing `key` gets: memory, else disk, else asked for.
+    fn get<'a>(cache: &'a mut MapStore, key: &TileKey) -> Option<&'a DecodedTile> {
+        cache.load_tiles(std::slice::from_ref(key));
+        cache.peek_tile(key)
+    }
+
     /// A no-op `TileFetchLane` that swallows everything. Suitable
     /// for tests that exercise cache state without checking dispatch.
     struct NoopLane;
@@ -617,11 +576,11 @@ mod tests {
     #[test]
     fn lru_eviction_keeps_recently_accessed_tile() {
         // cache_size = 2. Inject A, B as empty `DecodedTile`s through
-        // the decoder channel. Hit A (LRU bumps it to MRU). Insert C.
+        // the arrival channel. Hit A (LRU bumps it to MRU). Insert C.
         // With LRU, B is evicted; A survives. With FIFO, A (oldest
         // insert) is evicted regardless of the hit.
         let (tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(Box::new(NoopLane), rx, 2, usize::MAX, None);
+        let mut cache = MapStore::new(Box::new(NoopLane), rx, 2, usize::MAX, None);
 
         let a = TileKey::new(0, 0, 0);
         let b = TileKey::new(0, 1, 0);
@@ -632,13 +591,13 @@ mod tests {
         cache.poll_completed();
 
         // Access A: bumps to MRU under LRU.
-        assert!(cache.get_tile(a.z, a.x, a.y).is_some());
+        assert!(get(&mut cache, &a).is_some());
 
         tx.send((c.clone(), DecodedTile::empty())).unwrap();
         cache.poll_completed();
 
         assert!(
-            cache.get_tile(a.z, a.x, a.y).is_some(),
+            get(&mut cache, &a).is_some(),
             "recently-accessed tile A must survive when C displaces \
              the LRU entry (B), not the most-recently-touched one"
         );
@@ -647,7 +606,7 @@ mod tests {
     #[test]
     fn a_wanted_tile_of_another_zoom_asks_for_a_redraw() {
         let (tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(Box::new(NoopLane), rx, 8, usize::MAX, None);
+        let mut cache = MapStore::new(Box::new(NoopLane), rx, 8, usize::MAX, None);
         cache.set_view(139.7, 35.7, 14);
         let (far, other) = (TileKey::new(9, 454, 201), TileKey::new(9, 455, 201));
         assert!(cache.want_tile(&far).is_none());
@@ -673,7 +632,7 @@ mod tests {
     fn byte_budget_evicts_lru_tiles() {
         let size = sample_tile().approx_bytes();
         let (tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(Box::new(NoopLane), rx, 512, size * 5 / 2, None);
+        let mut cache = MapStore::new(Box::new(NoopLane), rx, 512, size * 5 / 2, None);
 
         let keys: Vec<_> = (0..3).map(|x| TileKey::new(14, x, 0)).collect();
         for k in &keys {
@@ -694,7 +653,7 @@ mod tests {
     fn replacing_a_tile_does_not_double_count() {
         let size = sample_tile().approx_bytes();
         let (tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(Box::new(NoopLane), rx, 512, usize::MAX, None);
+        let mut cache = MapStore::new(Box::new(NoopLane), rx, 512, usize::MAX, None);
         let key = TileKey::new(14, 1, 1);
         tx.send((key.clone(), sample_tile())).unwrap();
         tx.send((key, sample_tile())).unwrap();
@@ -706,7 +665,7 @@ mod tests {
     fn count_eviction_releases_bytes() {
         let size = sample_tile().approx_bytes();
         let (tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(Box::new(NoopLane), rx, 2, usize::MAX, None);
+        let mut cache = MapStore::new(Box::new(NoopLane), rx, 2, usize::MAX, None);
         for x in 0..5 {
             tx.send((TileKey::new(14, x, 0), sample_tile())).unwrap();
         }
@@ -717,54 +676,52 @@ mod tests {
     #[test]
     fn oversized_tile_is_still_kept() {
         let (tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(Box::new(NoopLane), rx, 512, 1, None);
+        let mut cache = MapStore::new(Box::new(NoopLane), rx, 512, 1, None);
         let key = TileKey::new(14, 1, 1);
         tx.send((key.clone(), sample_tile())).unwrap();
         cache.poll_completed();
-        assert!(cache.get_tile(key.z, key.x, key.y).is_some());
+        assert!(get(&mut cache, &key).is_some());
     }
 
     /// Regression for #465: `ttymap snap` stops at the first idle
-    /// check, so the cache must not report idle while a fetched tile
+    /// check, so the store must not report idle while a fetched tile
     /// is still between the lane and `poll_completed`.
     #[test]
-    fn fetch_is_not_idle_while_a_tile_is_decoding() {
+    fn fetch_is_not_idle_while_a_tile_is_on_its_way() {
         use std::time::Duration;
 
         use super::super::fetch::{FetchError, FetchLane, TileFetcher};
 
-        struct OneByteFetcher;
-        impl TileFetcher for OneByteFetcher {
-            fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, FetchError> {
-                Ok(vec![0])
+        struct EmptyFetcher;
+        impl TileFetcher for EmptyFetcher {
+            type Tile = DecodedTile;
+
+            fn fetch(&self, _: &TileKey) -> Result<DecodedTile, FetchError> {
+                Ok(DecodedTile::empty())
             }
             fn attribution(&self) -> &str {
                 ""
             }
         }
 
-        let (bytes_tx, bytes_rx) = mpsc::channel();
-        let lane = FetchLane::new(OneByteFetcher, 1, bytes_tx);
+        let (tx, rx) = mpsc::channel();
+        let (wake_tx, wake_rx) = cb::bounded(1);
+        let lane = FetchLane::new(EmptyFetcher, 1, tx, Some(wake_tx));
         let undelivered = lane.undelivered();
-        let (decoded_tx, decoded_rx) = mpsc::channel();
-        let mut cache = TileCache::new(Box::new(lane), decoded_rx, 4, usize::MAX, None)
-            .with_undelivered(undelivered);
+        let mut cache =
+            MapStore::new(Box::new(lane), rx, 4, usize::MAX, None).with_undelivered(undelivered);
 
-        assert!(cache.get_tile(1, 0, 0).is_none());
-        // The test thread stands in for a decoder that is still busy.
-        let (key, _) = bytes_rx
+        assert!(get(&mut cache, &TileKey::new(1, 0, 0)).is_none());
+        wake_rx
             .recv_timeout(Duration::from_secs(60))
-            .expect("lane should forward the fetched bytes");
-        assert!(!cache.is_fetch_idle(), "tile is still decoding");
-
-        decoded_tx.send((key, DecodedTile::empty())).unwrap();
+            .expect("lane should deliver the tile");
         assert!(!cache.is_fetch_idle(), "tile is not drained yet");
         assert!(cache.poll_completed());
         assert!(cache.is_fetch_idle());
-        assert!(cache.get_tile(1, 0, 0).is_some());
+        assert!(get(&mut cache, &TileKey::new(1, 0, 0)).is_some());
     }
 
-    /// Proves `TileCache` drives its backend purely through the
+    /// Proves `MapStore` drives its backend purely through the
     /// `TileFetchLane` trait: cache misses dispatch to the injected
     /// lane, with no HTTP or worker threads involved.
     #[test]
@@ -786,10 +743,10 @@ mod tests {
         let log = Arc::new(Mutex::new(Vec::<TileKey>::new()));
         let client: Box<dyn TileFetchLane> = Box::new(RecordingLane(log.clone()));
         let (_tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(client, rx, 64, usize::MAX, None);
+        let mut cache = MapStore::new(client, rx, 64, usize::MAX, None);
 
-        cache.get_tile(3, 1, 2);
-        cache.get_tile(3, 5, 6);
+        get(&mut cache, &TileKey::new(3, 1, 2));
+        get(&mut cache, &TileKey::new(3, 5, 6));
 
         assert_eq!(
             *log.lock().unwrap(),
@@ -798,7 +755,7 @@ mod tests {
     }
 
     /// Memory hit short-circuits the lane: a tile already inserted
-    /// via the decoder channel must not result in another `enqueue`.
+    /// via the arrival channel must not result in another `enqueue`.
     #[test]
     fn memory_hit_does_not_dispatch_to_lane() {
         struct CountingLane(Arc<Mutex<usize>>);
@@ -818,14 +775,14 @@ mod tests {
         let calls = Arc::new(Mutex::new(0usize));
         let client: Box<dyn TileFetchLane> = Box::new(CountingLane(calls.clone()));
         let (tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(client, rx, 4, usize::MAX, None);
+        let mut cache = MapStore::new(client, rx, 4, usize::MAX, None);
 
         let key = TileKey::new(2, 1, 1);
         tx.send((key.clone(), DecodedTile::empty())).unwrap();
         cache.poll_completed();
 
         for _ in 0..3 {
-            assert!(cache.get_tile(key.z, key.x, key.y).is_some());
+            assert!(get(&mut cache, &key).is_some());
         }
         assert_eq!(
             *calls.lock().unwrap(),
@@ -834,14 +791,11 @@ mod tests {
         );
     }
 
-    /// Disk fast path: a tile that's already on disk must be read,
-    /// decoded, and inserted into the memory LRU **on the same
-    /// `get_tile` call** — so the visible-tile path can use it
-    /// immediately. Verified by sending no bytes through any
-    /// channel: the cache resolves the tile entirely on the render
-    /// thread.
+    /// A tile that's already on disk is read, decoded and in memory
+    /// when `load_tiles` returns, so the frame that asked draws it;
+    /// nothing reaches the fetch lane.
     #[test]
-    fn disk_fast_path_resolves_synchronously_on_hit() {
+    fn a_disk_resident_tile_is_there_in_the_same_frame() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
         struct CountingLane(Arc<Mutex<usize>>);
@@ -876,19 +830,16 @@ mod tests {
         let client: Box<dyn TileFetchLane> = Box::new(CountingLane(enqueue_calls.clone()));
 
         let (_decoded_tx, decoded_rx) = mpsc::channel();
-        let mut cache = TileCache::new(
+        let mut cache = MapStore::new(
             client,
             decoded_rx,
             4,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: TileDir::new(Some(dir.clone())),
-            }),
+            Some(Builds::new(Some(dir.clone()))),
         );
 
-        // Memory miss → fast path → returns the just-inserted tile.
         assert!(
-            cache.get_tile(key.z, key.x, key.y).is_some(),
+            get(&mut cache, &key).is_some(),
             "disk-resident tile must be available in the same call"
         );
         // No worker dispatch.
@@ -924,16 +875,14 @@ mod tests {
     #[test]
     fn a_new_build_keeps_the_tiles_and_refreshes_those_in_view() {
         let (tx, rx) = mpsc::channel();
-        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-a")));
+        let tile_dir = Builds::new(Some(std::env::temp_dir().join("ttymap-no-such-build-a")));
         let log = Arc::new(Mutex::new(Vec::new()));
-        let mut cache = TileCache::new(
+        let mut cache = MapStore::new(
             Box::new(RefreshLane(log.clone())),
             rx,
             8,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: tile_dir.clone(),
-            }),
+            Some(tile_dir.clone()),
         );
         let (seen, away) = (TileKey::new(1, 0, 0), TileKey::new(1, 1, 0));
         for key in [&seen, &away] {
@@ -947,10 +896,7 @@ mod tests {
 
         assert_ne!(cache.generation(), before);
         assert!(!cache.poll_completed(), "once");
-        assert!(
-            cache.get_tile(seen.z, seen.x, seen.y).is_some(),
-            "still drawn"
-        );
+        assert!(get(&mut cache, &seen).is_some(), "still drawn");
         assert!(cache.peek_tile(&away).is_some());
         assert!(
             log.lock().unwrap().is_empty(),
@@ -963,11 +909,7 @@ mod tests {
         tx.send((seen.clone(), DecodedTile::empty())).unwrap();
         assert!(cache.poll_completed());
         assert_eq!(cache.take_replaced(), std::slice::from_ref(&seen));
-        assert!(
-            cache
-                .get_tile(seen.z, seen.x, seen.y)
-                .is_some_and(|t| t.layers.is_empty())
-        );
+        assert!(get(&mut cache, &seen).is_some_and(|t| t.layers.is_empty()));
         log.lock().unwrap().clear();
         cache.refresh_in_view([&seen, &away]);
         assert_eq!(
@@ -1006,14 +948,12 @@ mod tests {
         let log = Arc::new(Mutex::new(Vec::new()));
         let (_tx, rx) = mpsc::channel();
         let (wake_tx, wake_rx) = cb::bounded(1);
-        let mut cache = TileCache::new(
+        let mut cache = MapStore::new(
             Box::new(RefreshLane(log.clone())),
             rx,
             8,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: TileDir::versioned(root.clone(), Some(root.join("b2"))),
-            }),
+            Some(Builds::versioned(root.clone(), Some(root.join("b2")))),
         )
         .with_wake(wake_tx);
 
@@ -1029,17 +969,15 @@ mod tests {
 
         // The current build's copy, written by another fetch, replaces it.
         super::disk::write_disk(&root.join("b2"), &key, fixture);
-        let mut fresh = TileCache::new(
+        let mut fresh = MapStore::new(
             Box::new(RefreshLane(log.clone())),
             mpsc::channel().1,
             8,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: TileDir::versioned(root.clone(), Some(root.join("b2"))),
-            }),
+            Some(Builds::versioned(root.clone(), Some(root.join("b2")))),
         );
         fresh.mark_stale([key.clone()]);
-        assert!(fresh.get_tile(key.z, key.x, key.y).is_some());
+        assert!(get(&mut fresh, &key).is_some());
         assert_eq!(fresh.take_replaced(), std::slice::from_ref(&key));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1049,26 +987,20 @@ mod tests {
         use super::super::fetch::{FetchError, FetchLane, TileFetcher};
         struct Offline;
         impl TileFetcher for Offline {
-            fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, FetchError> {
+            type Tile = DecodedTile;
+
+            fn fetch(&self, _: &TileKey) -> Result<DecodedTile, FetchError> {
                 Err(FetchError::Failed("offline".into()))
             }
             fn attribution(&self) -> &str {
                 ""
             }
         }
-        let (bytes_tx, _bytes_rx) = mpsc::channel();
-        let lane = FetchLane::new(Offline, 1, bytes_tx);
+        let (tx, _rx) = mpsc::channel();
+        let lane = FetchLane::new(Offline, 1, tx, None);
         let (tx, rx) = mpsc::channel();
-        let tile_dir = TileDir::new(Some(std::env::temp_dir().join("ttymap-no-such-build-g")));
-        let mut cache = TileCache::new(
-            Box::new(lane),
-            rx,
-            8,
-            usize::MAX,
-            Some(DiskFastPath {
-                dir: tile_dir.clone(),
-            }),
-        );
+        let tile_dir = Builds::new(Some(std::env::temp_dir().join("ttymap-no-such-build-g")));
+        let mut cache = MapStore::new(Box::new(lane), rx, 8, usize::MAX, Some(tile_dir.clone()));
         let key = TileKey::new(1, 0, 0);
         tx.send((key.clone(), sample_tile())).unwrap();
         cache.poll_completed();
@@ -1086,10 +1018,9 @@ mod tests {
         );
     }
 
-    /// Disk miss with `disk_fast_path = Some(...)` must fall through
-    /// to the lane (the slow path), not silently drop the request.
+    /// A tile not on disk goes to the lane, not silently dropped.
     #[test]
-    fn disk_fast_path_misses_fall_through_to_enqueue() {
+    fn a_disk_miss_goes_to_the_lane() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
         struct RecordingLane(Arc<Mutex<Vec<TileKey>>>);
@@ -1117,18 +1048,16 @@ mod tests {
         let client: Box<dyn TileFetchLane> = Box::new(RecordingLane(log.clone()));
 
         let (_decoded_tx, decoded_rx) = mpsc::channel();
-        let mut cache = TileCache::new(
+        let mut cache = MapStore::new(
             client,
             decoded_rx,
             4,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: TileDir::new(Some(dir.clone())),
-            }),
+            Some(Builds::new(Some(dir.clone()))),
         );
 
         let key = TileKey::new(3, 9, 9);
-        assert!(cache.get_tile(key.z, key.x, key.y).is_none());
+        assert!(get(&mut cache, &key).is_none());
 
         let recorded = log.lock().unwrap().clone();
         assert_eq!(recorded, vec![key], "disk miss must reach the lane");
@@ -1155,7 +1084,7 @@ mod tests {
     fn cache_with_disk(
         name: &str,
         on_disk: &[TileKey],
-    ) -> (TileCache, Arc<Mutex<Vec<TileKey>>>, std::path::PathBuf) {
+    ) -> (MapStore, Arc<Mutex<Vec<TileKey>>>, std::path::PathBuf) {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -1171,14 +1100,12 @@ mod tests {
         }
         let log = Arc::new(Mutex::new(Vec::new()));
         let (_tx, rx) = mpsc::channel();
-        let cache = TileCache::new(
+        let cache = MapStore::new(
             Box::new(RecordingLane(log.clone())),
             rx,
             16,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: TileDir::new(Some(dir.clone())),
-            }),
+            Some(Builds::new(Some(dir.clone()))),
         );
         (cache, log, dir)
     }
@@ -1221,17 +1148,15 @@ mod tests {
         std::fs::create_dir_all(root.join("b2")).unwrap();
         let log = Arc::new(Mutex::new(Vec::new()));
         let (tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(
+        let mut cache = MapStore::new(
             Box::new(BackgroundLane(log.clone())),
             rx,
             16,
             usize::MAX,
-            Some(DiskFastPath {
-                dir: TileDir::versioned(root.clone(), Some(root.join("b2"))),
-            }),
+            Some(Builds::versioned(root.clone(), Some(root.join("b2")))),
         );
 
-        assert!(cache.get_tile(near.z, near.x, near.y).is_some());
+        assert!(get(&mut cache, &near).is_some());
         cache.load_tiles(&[far.clone(), newer.clone()]);
         assert!(cache.peek_tile(&far).is_some() && cache.peek_tile(&newer).is_some());
         let mut sent = log.lock().unwrap().clone();
@@ -1311,7 +1236,9 @@ mod tests {
 
         struct FailingFetcher;
         impl TileFetcher for FailingFetcher {
-            fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, FetchError> {
+            type Tile = DecodedTile;
+
+            fn fetch(&self, _: &TileKey) -> Result<DecodedTile, FetchError> {
                 Err(FetchError::Failed("refused".into()))
             }
             fn attribution(&self) -> &str {
@@ -1319,10 +1246,10 @@ mod tests {
             }
         }
 
-        let (bytes_tx, _bytes_rx) = mpsc::channel();
-        let lane = FetchLane::new(FailingFetcher, 1, bytes_tx);
+        let (tx, _rx) = mpsc::channel();
+        let lane = FetchLane::new(FailingFetcher, 1, tx, None);
         let (_tx, rx) = mpsc::channel();
-        let mut cache = TileCache::new(Box::new(lane), rx, 16, usize::MAX, None);
+        let mut cache = MapStore::new(Box::new(lane), rx, 16, usize::MAX, None);
 
         cache.request_tile(3, 1, 2);
         let deadline = Instant::now() + Duration::from_secs(60);
@@ -1332,7 +1259,7 @@ mod tests {
         assert!(cache.last_fetch_error().is_some(), "the fetch was tried");
         assert!(cache.is_fetch_idle(), "nobody waits for a prefetched tile");
 
-        assert!(cache.get_tile(3, 1, 2).is_none());
+        assert!(get(&mut cache, &TileKey::new(3, 1, 2)).is_none());
         assert!(!cache.is_fetch_idle(), "a frame waits for it now");
     }
 

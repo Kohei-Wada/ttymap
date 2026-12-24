@@ -75,6 +75,7 @@ pub struct TileLayer {
     pub tree: RTree<Feature>,
 }
 
+#[derive(Default)]
 pub struct DecodedTile {
     pub layers: HashMap<String, TileLayer>,
     /// Filled at render time; lives here so it is dropped with the tile.
@@ -85,10 +86,7 @@ impl DecodedTile {
     /// A `DecodedTile` with no layers — the result for a tile the
     /// source doesn't have and for genuinely empty tile bodies.
     pub fn empty() -> Self {
-        Self {
-            layers: HashMap::new(),
-            styles: StyleMemo::default(),
-        }
+        Self::default()
     }
 
     /// Rough heap footprint, used to bound the memory cache by bytes.

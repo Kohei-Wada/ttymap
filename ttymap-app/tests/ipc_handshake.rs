@@ -31,7 +31,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn workerless_config() -> Config {
     let mut config = Config::default();
-    // Skip disk cache: no `~/.cache/` mkdir, no DiskCachedFetcher.
+    // Skip disk cache: no `~/.cache/` mkdir.
     // Engine still builds an in-memory tile cache + render thread.
     config.cache.tiles = false;
     config

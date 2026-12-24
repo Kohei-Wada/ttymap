@@ -111,7 +111,7 @@ pub enum EngineCommand {
 pub enum EngineEvent {
     /// Handshake reply: engine has built and is ready for commands.
     /// Carries the tile backend's attribution string so the parent
-    /// doesn't need an extra round-trip to read it (TileCache builds
+    /// doesn't need an extra round-trip to read it (the tile store builds
     /// it during `Engine::new`, IPC has no reason to lose it).
     Ready { attribution: Option<String> },
     /// A completed frame, postcard-encoded: about 115 KB flat at 240×80;
