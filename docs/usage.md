@@ -16,7 +16,7 @@ Colors, the 3D view's sky and every option are in [Configuration](configuration.
 
 ## Keys
 
-Until `?` has been opened once, each start says how to open it.
+Press `?` for help. Each start says so until you have.
 
 Map keys, rebound by action name in `init.lua` ([Keys](configuration.md#keys)):
 

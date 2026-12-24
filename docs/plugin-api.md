@@ -167,7 +167,9 @@ time `t`, [`ttymap.clock()`](plugin-loops.md#the-worlds-clock) when nil:
 
 `ttymap.scripted()` is `true` when this run was started with `-c`,
 `--no-ui`, `--headless`, `--record` or `--listen`, and in `ttymap test`:
-a hint meant for a person at the keyboard stays out of it.
+a hint meant for a person at the keyboard stays out of it. It is set
+after `init.lua` has run, so while plugins load it is always `false`:
+ask it from a tick or later.
 
 `ttymap.api.*`, where `window`, `palette`, `frame` and `ctl` lived
 before, is kept for one release: every name under it is an error that
