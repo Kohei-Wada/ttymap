@@ -1231,8 +1231,8 @@ mod tests {
     #[test]
     fn a_clock_too_slow_or_too_far_for_a_wait_wakes_nothing_and_draws() {
         for spec in [
-            "rate = 1e-20",
-            "rate = -1e-300",
+            "at = 1797822001, rate = 1e-20",
+            "at = 1797822001, rate = -1e-300",
             "at = 1e300, rate = 1e300",
             "at = -1e300, rate = -1e300",
             "at = 1.7e308, rate = 1e308",
