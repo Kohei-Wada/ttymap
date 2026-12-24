@@ -175,7 +175,7 @@ pushes two instances, and toggling is the plugin's job. Why:
 | child | main | stdin → `EngineCommand` |
 | child | `ttymap-engine-writer` | events → stdout (single writer) |
 | child | render | builds each `MapFrame` |
-| child | tile fetch | two worker pools with priority queues: map tiles, DEM tiles |
+| child | tile fetch | worker pools with priority queues: map tiles, DEM tiles |
 | child | tile decoder | MVT decode off the render thread |
 | child | `ttymap-tile-disk` | parallel disk read and decode of cached tiles |
 | child | terrain relay | DEM bytes → heights |
@@ -183,8 +183,8 @@ pushes two instances, and toggling is the plugin's job. Why:
 | child | earcut | polygon triangulation; replaced when it hangs (below) |
 
 The main thread never blocks on I/O. The render thread waits in a
-`crossbeam::select!` on its task channel, a wake channel pinged for
-each tile that lands, and a timer while tiles wait for a `Draw`.
+`crossbeam::select!` on its task channel, a wake channel pinged per
+landed tile or build change, and a timer while tiles wait for a `Draw`.
 It reads no clock for what it draws: each `Draw` carries the time it is drawn for.
 
 ### Known: earcut polygon hang leaks a thread

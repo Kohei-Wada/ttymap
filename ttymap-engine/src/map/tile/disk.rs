@@ -33,8 +33,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
+
+use crossbeam_channel as cb;
 
 use super::decode::{self, DecodedTile};
 use super::key::TileKey;
@@ -53,6 +55,7 @@ pub struct TileDir(Arc<TileDirState>);
 struct TileDirState {
     dirs: RwLock<Dirs>,
     generation: AtomicU64,
+    wake: Mutex<Option<cb::Sender<()>>>,
 }
 
 #[derive(Default)]
@@ -89,6 +92,7 @@ impl TileDir {
         Self(Arc::new(TileDirState {
             dirs: RwLock::new(dirs),
             generation: AtomicU64::new(0),
+            wake: Mutex::new(None),
         }))
     }
 
@@ -118,6 +122,11 @@ impl TileDir {
         self.0.generation.load(Ordering::Acquire)
     }
 
+    /// Ping `wake` each time [`Self::set`] moves to another build.
+    pub fn wake_on_move(&self, wake: cb::Sender<()>) {
+        *self.0.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake);
+    }
+
     /// Point at `dir`. Returns whether it replaced a different one.
     pub fn set(&self, dir: PathBuf) -> bool {
         let mut cur = self.0.dirs.write().unwrap_or_else(|e| e.into_inner());
@@ -126,8 +135,12 @@ impl TileDir {
             cur.older = older_builds(root, Some(&dir));
         }
         cur.current = Some(dir);
+        drop(cur);
         if moved {
             self.0.generation.fetch_add(1, Ordering::AcqRel);
+            if let Some(wake) = &*self.0.wake.lock().unwrap_or_else(|e| e.into_inner()) {
+                let _ = wake.try_send(());
+            }
         }
         moved
     }
@@ -702,6 +715,17 @@ mod tests {
         let dir = TempDir::new("disk-zoom-iso");
         write_disk(&dir.0, &TileKey::new(4, 1, 1), b"x");
         assert!(read_disk(&dir.0, &TileKey::new(5, 1, 1)).is_none());
+    }
+
+    #[test]
+    fn a_move_to_another_build_wakes_and_the_same_build_does_not() {
+        let dir = TileDir::new(Some(PathBuf::from("b1")));
+        let (tx, rx) = cb::bounded(1);
+        dir.wake_on_move(tx);
+        assert!(!dir.set(PathBuf::from("b1")));
+        assert!(rx.try_recv().is_err(), "same build");
+        assert!(dir.set(PathBuf::from("b2")));
+        assert!(rx.try_recv().is_ok(), "new build");
     }
 
     #[test]

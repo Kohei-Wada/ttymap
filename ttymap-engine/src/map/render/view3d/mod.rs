@@ -541,6 +541,21 @@ impl View3dRenderer {
         self.store.forget_tile(key);
     }
 
+    /// Drop the grids the tallest buildings of the z14 tile `key` lower.
+    pub fn forget_grids_around(&mut self, key: &TileKey) {
+        self.store.forget_grids_around(key);
+    }
+
+    /// The tiles what was drawn since the last call is built from.
+    pub fn take_used(&mut self) -> std::collections::HashSet<TileKey> {
+        self.store.take_used()
+    }
+
+    /// The tiles anything kept is built from.
+    pub fn sources(&self) -> std::collections::HashSet<TileKey> {
+        self.store.sources()
+    }
+
     #[cfg(test)]
     pub(crate) fn kept_scenes(&self) -> usize {
         self.store.kept_scenes()

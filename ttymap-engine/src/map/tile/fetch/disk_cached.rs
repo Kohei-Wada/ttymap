@@ -35,15 +35,22 @@ impl<F: TileFetcher> TileFetcher for DiskCachedFetcher<F> {
             return Ok(bytes);
         }
         // Miss: ask the inner fetcher (HTTP, …).
+        let before = self.dir.get();
         let bytes = self.inner.fetch(key)?;
         // Write-through, to the directory as of after the fetch: the
         // inner fetch is what resolves a TileJSON source's build.
         // Best-effort; disk failures don't fail the fetch.
-        if let Some(dir) = self.dir.get() {
-            disk::write_disk(&dir, key, &bytes);
+        let after = self.dir.get();
+        if let Some(dir) = before.as_ref().or(after.as_ref()) {
+            disk::write_disk(dir, key, &bytes);
             if let Some(budget) = &self.budget {
                 budget.note_write();
             }
+        }
+        if before.is_some() && before != after {
+            // Fetched from the build just left: kept as its tile, and
+            // asked for again from the new one.
+            return Err(FetchError::Failed("the tile build changed".into()));
         }
         Ok(bytes)
     }
@@ -243,5 +250,30 @@ mod tests {
             vec![TileKey::new(0, 0, 0), TileKey::new(0, 1, 0)],
             "third call (repeat of first) must hit disk, not inner"
         );
+    }
+
+    #[test]
+    fn a_fetch_across_a_build_change_is_kept_in_the_old_build_and_asked_again() {
+        let dir = TempDir::new();
+        let (old, new) = (dir.0.join("b1"), dir.0.join("b2"));
+        let tile_dir = TileDir::new(Some(old.clone()));
+        /// Moves the build while it fetches.
+        struct Switching(TileDir, PathBuf);
+        impl TileFetcher for Switching {
+            fn fetch(&self, _: &TileKey) -> Result<Vec<u8>, FetchError> {
+                self.0.set(self.1.clone());
+                Ok(TILE.to_vec())
+            }
+            fn attribution(&self) -> &str {
+                ""
+            }
+        }
+        let fetcher =
+            DiskCachedFetcher::new(Switching(tile_dir.clone(), new.clone()), tile_dir, None);
+        let key = TileKey::new(3, 1, 2);
+
+        assert!(matches!(fetcher.fetch(&key), Err(FetchError::Failed(_))));
+        assert_eq!(disk::read_disk(&old, &key), Some(TILE.to_vec()));
+        assert_eq!(disk::read_disk(&new, &key), None);
     }
 }
