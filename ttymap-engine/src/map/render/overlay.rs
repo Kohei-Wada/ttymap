@@ -152,9 +152,13 @@ pub fn split_antimeridian(coords: &[LonLat]) -> Vec<Vec<LonLat>> {
 /// Y is unaffected by the wrap math; we just compute it once per
 /// point as `canvas_h/2 + (pt.y - centre.y) * tile_size`.
 ///
+/// `shift` moves the line right by that many subpixels before a `turn`,
+/// to draw it in another world: [`world_shifts`] gives the ones on screen.
+///
 /// Use after [`split_antimeridian`] so each sub-polyline has well-
 /// behaved `|dlon| ≤ 180` segments going in. A `turn` turns the points
 /// about the canvas center.
+#[allow(clippy::too_many_arguments)]
 pub fn project_polyline_continuous(
     out: &mut Vec<(i32, i32)>,
     coords: &[LonLat],
@@ -163,50 +167,81 @@ pub fn project_polyline_continuous(
     canvas_w: usize,
     canvas_h: usize,
     turn: Option<&ScreenTurn>,
+    shift: f64,
 ) {
-    if coords.is_empty() {
-        return;
+    let canvas_w_half = canvas_w as f64 / 2.0;
+    out.reserve(coords.len());
+    for (dx, y) in continuous(coords, center, zoom, canvas_h) {
+        let (x, y) = ScreenTurn::apply_or_keep(turn, canvas_w_half + dx + shift, y);
+        out.push((x as i32, y as i32));
     }
+}
+
+/// The shifts, whole worlds apart, at which [`project_polyline_continuous`]
+/// puts a polyline on screen. Its first point picks the world nearest
+/// the centre, so a long line can lie mostly in the world beside the
+/// one on screen, and a line round the world needs a copy for each
+/// world the screen shows.
+pub fn world_shifts(
+    coords: &[LonLat],
+    center: LonLat,
+    zoom: f64,
+    canvas_w: usize,
+    canvas_h: usize,
+    turn: Option<&ScreenTurn>,
+) -> impl Iterator<Item = f64> {
+    let world = (1u64 << base_zoom(zoom)) as f64 * tile_size_at_zoom(zoom);
+    let (lo, hi) = continuous(coords, center, zoom, canvas_h)
+        .fold((f64::MAX, f64::MIN), |(lo, hi), (dx, _)| {
+            (lo.min(dx), hi.max(dx))
+        });
+    let (w, h) = (canvas_w as f64, canvas_h as f64);
+    let (left, right) = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)]
+        .into_iter()
+        .map(|(x, y)| ScreenTurn::undo_or_keep(turn, x, y).0 - w / 2.0)
+        .fold((f64::MAX, f64::MIN), |(l, r), x| (l.min(x), r.max(x)));
+    let first = ((left - hi) / world).ceil() as i64;
+    let last = ((right - lo) / world).floor() as i64;
+    (first..=last).map(move |k| k as f64 * world)
+}
+
+/// Each point's subpixel x from the canvas centre, kept continuous as
+/// [`project_polyline_continuous`] describes, and its subpixel y.
+fn continuous(
+    coords: &[LonLat],
+    center: LonLat,
+    zoom: f64,
+    canvas_h: usize,
+) -> impl Iterator<Item = (f64, f64)> {
     let z = base_zoom(zoom);
     let tile_size = tile_size_at_zoom(zoom);
     let grid_tiles = (1u64 << z) as f64;
     let grid_pixels = grid_tiles * tile_size;
     let center_t = ll2tile(center.lon, center.lat, z);
-    let canvas_w_half = canvas_w as f64 / 2.0;
     let canvas_h_half = canvas_h as f64 / 2.0;
-
-    out.reserve(coords.len());
-    let at = |x: f64, y: f64| {
-        let (x, y) = ScreenTurn::apply_or_keep(turn, x, y);
-        (x as i32, y as i32)
-    };
-
-    // First point: classic centre-aware shortest path.
-    let first = coords[0];
-    let pt0 = ll2tile(first.lon, first.lat, z);
-    let dx0 = shortest_modular_dx(pt0.x - center_t.x, grid_tiles);
-    let mut prev_dx_pixels = dx0 * tile_size;
-    let py0 = canvas_h_half + (pt0.y - center_t.y) * tile_size;
-    out.push(at(canvas_w_half + prev_dx_pixels, py0));
-
-    for ll in &coords[1..] {
+    let mut prev: Option<f64> = None;
+    coords.iter().map(move |ll| {
         let pt = ll2tile(ll.lon, ll.lat, z);
-        let raw_dx_pixels = (pt.x - center_t.x) * tile_size;
-        // Adjust by integer multiples of grid_pixels so we land
-        // within ±grid_pixels/2 of prev_dx_pixels.
-        let mut adjusted = raw_dx_pixels;
-        if grid_pixels > 0.0 {
-            while adjusted - prev_dx_pixels > grid_pixels / 2.0 {
-                adjusted -= grid_pixels;
+        let dx = match prev {
+            // First point: classic centre-aware shortest path.
+            None => shortest_modular_dx(pt.x - center_t.x, grid_tiles) * tile_size,
+            // Within ±grid_pixels/2 of the previous point.
+            Some(prev) => {
+                let mut dx = (pt.x - center_t.x) * tile_size;
+                if grid_pixels > 0.0 {
+                    while dx - prev > grid_pixels / 2.0 {
+                        dx -= grid_pixels;
+                    }
+                    while dx - prev < -grid_pixels / 2.0 {
+                        dx += grid_pixels;
+                    }
+                }
+                dx
             }
-            while adjusted - prev_dx_pixels < -grid_pixels / 2.0 {
-                adjusted += grid_pixels;
-            }
-        }
-        let py = canvas_h_half + (pt.y - center_t.y) * tile_size;
-        out.push(at(canvas_w_half + adjusted, py));
-        prev_dx_pixels = adjusted;
-    }
+        };
+        prev = Some(dx);
+        (dx, canvas_h_half + (pt.y - center_t.y) * tile_size)
+    })
 }
 
 #[cfg(test)]
@@ -221,7 +256,7 @@ mod tests {
         canvas_h: usize,
     ) -> (i32, i32) {
         let mut out = Vec::new();
-        project_polyline_continuous(&mut out, &[ll], center, zoom, canvas_w, canvas_h, None);
+        project_polyline_continuous(&mut out, &[ll], center, zoom, canvas_w, canvas_h, None, 0.0);
         out[0]
     }
 
@@ -361,7 +396,16 @@ mod tests {
             }, // 20° apart on the shorter arc
         ];
         let mut pts = Vec::new();
-        project_polyline_continuous(&mut pts, coords.as_slice(), center, 2.0, 800, 200, None);
+        project_polyline_continuous(
+            &mut pts,
+            coords.as_slice(),
+            center,
+            2.0,
+            800,
+            200,
+            None,
+            0.0,
+        );
         assert_eq!(pts.len(), 2);
         let (x0, _) = pts[0];
         let (x1, _) = pts[1];

@@ -20,7 +20,7 @@ use super::canvas::{Canvas, clip_bounds};
 use super::frame::{FrameLabel, MapFrame};
 use super::geom::sutherland_hodgman_into;
 use super::label::LabelBuffer;
-use super::overlay::{UserPolyline, project_polyline_continuous, split_antimeridian};
+use super::overlay::{UserPolyline, project_polyline_continuous, split_antimeridian, world_shifts};
 use super::picture::Picture;
 use super::polygon::classify_polygon_groups;
 use super::project::scale_ring_into;
@@ -709,6 +709,7 @@ impl Renderer {
     ///    points stay near each other in subpixel space — no Bresenham
     ///    "teleport" across the canvas when one point lands on the
     ///    far left and the other on the far right.
+    /// 3. Draw it once for each world it reaches on screen.
     fn collect_overlays(
         &mut self,
         overlays: &[UserPolyline],
@@ -725,17 +726,20 @@ impl Renderer {
                 if deadline.passed() {
                     break;
                 }
-                let start = self.picture.points.len();
-                project_polyline_continuous(
-                    &mut self.picture.points,
-                    &sub,
-                    center,
-                    zoom,
-                    self.width,
-                    self.height,
-                    turn,
-                );
-                self.picture.overlay(start, poly.color, poly.halo);
+                for shift in world_shifts(&sub, center, zoom, self.width, self.height, turn) {
+                    let start = self.picture.points.len();
+                    project_polyline_continuous(
+                        &mut self.picture.points,
+                        &sub,
+                        center,
+                        zoom,
+                        self.width,
+                        self.height,
+                        turn,
+                        shift,
+                    );
+                    self.picture.overlay(start, poly.color, poly.halo);
+                }
             }
         }
     }
@@ -1544,6 +1548,53 @@ mod tests {
             drawn >= 2,
             "overlay polyline must paint at least two non-empty braille cells, got {drawn}"
         );
+    }
+
+    /// A line round the whole world, as the terminator draws it, crosses
+    /// every column at any center and zoom, also where the screen is
+    /// wider than the world, and turned.
+    #[test]
+    fn overlay_polyline_round_the_world_crosses_every_column() {
+        use crate::geo::LonLat;
+        use crate::map::render::overlay::UserPolyline;
+
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::OpenMapTiles,
+        ));
+        let mut renderer = whole(styler, 480, 268);
+        let line = UserPolyline {
+            coords: (-180..=180)
+                .map(|lon| LonLat {
+                    lon: f64::from(lon),
+                    lat: 0.0,
+                })
+                .collect(),
+            color: Indexed(7),
+            alts: Vec::new(),
+            halo: true,
+        };
+        const EMPTY: char = '\u{2800}';
+        let turned = crate::geo::ScreenTurn::new(20.0, 2.0, 480.0, 268.0);
+        assert!(turned.is_some());
+        for turn in [None, turned] {
+            for lon in [0.0, 22.0, 139.0, 180.0, -158.0] {
+                for zoom in [0.5, 1.5, 3.0, 6.0, 10.0] {
+                    let center = LonLat { lon, lat: 0.0 };
+                    let frame = renderer
+                        .draw(&[], zoom, center, std::slice::from_ref(&line), turn)
+                        .expect("frame");
+                    let cols = usize::from(frame.cols);
+                    let crossed = (0..cols)
+                        .filter(|&c| {
+                            (0..usize::from(frame.rows))
+                                .any(|r| frame.cells[r * cols + c].ch != EMPTY)
+                        })
+                        .count();
+                    assert_eq!(crossed, cols, "center {lon}, zoom {zoom}, {turn:?}");
+                }
+            }
+        }
     }
 
     /// User overlay polylines crossing a saturated tile fill (e.g. the
