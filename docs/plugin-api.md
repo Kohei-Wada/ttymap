@@ -16,6 +16,7 @@ The reference, by part:
 | [Windows and palettes](plugin-windows.md) | `ttymap.window`, `ttymap.palette`, window keys |
 | [Notifications, costs and the control socket](plugin-host.md) | `notify`, `tick_stats`, `to_ansi`, data credits, `ttymap.ctl.handle` |
 | [Libraries and settings](plugin-libraries.md) | the `require`-only libraries and settings a user can change |
+| [Testing a plugin](plugin-testing.md) | `ttymap test` and `ttymap.test`: keys, frames, the screen, saved HTTP answers |
 
 What changed in v0.10.0 and how to move a plugin: [Migrating plugins](migrating.md).
 How the host side works: [Lua subsystem](lua-architecture.md).

@@ -10,9 +10,7 @@ looks like to a user: [3D view](3d-view.md).
   rejected. Background colors are for the sky and the skyline, and for
   the ground and building faces (a cell takes a face's background when
   four of its eight dots are building), so buildings stand as masses on
-  navy in the `dark` style and on cream in the `bright` one. Lit and dark
-  walls in two shades were left out: each change of shade is one more
-  background change to send.
+  navy in the `dark` style and on cream in the `bright` one.
 - No GPU or 3D library: each tile's geometry is extracted once into a
   scene (`view3d/scene.rs`); a frame projects the scenes through a
   perspective camera into a depth-tested face layer and a line layer at
@@ -61,9 +59,8 @@ The ground is split by depth so each piece is drawn once.
   lowered toward a morphological opening of the ground by at most half
   the tallest building within three cells, so a hill with houses keeps
   its height. Only where the DEM is SRTM, told by whole-metre heights:
-  3DEP, lidar and EU-DEM are bare already (without the check, Nob Hill
-  lost 38 m). While the neighbouring tiles' buildings load, the grid is
-  drawn as read and replaced: waiting for them stalled frames.
+  3DEP, lidar and EU-DEM are bare already. While the neighbouring tiles'
+  buildings load, the grid is drawn as read and replaced: waiting for them stalled frames.
 - **Quiet in cities.** Slope dots and ridge outlines are scaled by the
   relief in sight, the camera's distance and the ways per tile, so a
   city keeps only big mountains' dots. Protected areas get no land-cover
@@ -89,6 +86,9 @@ The ground is split by depth so each piece is drawn once.
   later piles them into level stripes along the horizon.
 - A near way's segment past its class's end over any ground of its tile
   is not cut to the grid.
+- Raised ways stand on the straight line between their ground at the
+  tile's edge where higher, so tiles agree. Each tile draws its own
+  stretch. Deck edges take a slot before buildings' so threads agree.
 - Buildings that cannot show are dropped a cell at a time
   (`scene::Cells`, 8×8 a tile) before projecting: out of sight, or too
   low and far to show (`look::gone`).
@@ -150,7 +150,7 @@ so a mark is found where it is drawn.
   roof is where a mark on it stands.
 - `project` answers nil past the near ground, because marks are not
   drawn there.
-- Far grids cross the pipe in whole metres, half the size of `f32`; the
+- Far grids cross the pipe in whole metres; the
   ground found moves under 10 m in all but about 1% of cells.
 
 ## Testing

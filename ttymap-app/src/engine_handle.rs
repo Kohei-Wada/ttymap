@@ -163,7 +163,6 @@ impl EngineHandle {
     }
 
     /// A handle with no child: every command is dropped.
-    #[cfg(test)]
     pub(crate) fn detached(event_tx: mpsc::Sender<AppEvent>) -> Self {
         Self {
             command_tx: None,

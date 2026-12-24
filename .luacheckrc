@@ -7,6 +7,9 @@ max_line_length = false
 files["runtime/lua/ttymap/_meta.lua"] = {
     -- Declarations for lua-language-server: bodies are empty and the classes are only named.
     ignore = { "212", "241" },
+    globals = { "describe", "it" },
 }
 -- Swaps `require` while the user's init.lua runs.
 files["runtime/lua/ttymap/user_config.lua"] = { globals = { "require" } }
+-- Spec files run under `ttymap test`, which defines these.
+files["plugins/test"] = { read_globals = { "describe", "it" } }

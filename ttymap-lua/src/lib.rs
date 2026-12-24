@@ -25,6 +25,7 @@ pub mod objects;
 pub mod plugin_stats;
 pub mod registrar;
 pub mod runtimepath;
+pub mod spec;
 pub mod tick;
 pub mod vm;
 
@@ -301,9 +302,6 @@ mod info_tests;
 
 #[cfg(test)]
 mod meta_tests;
-
-#[cfg(test)]
-mod quake_tests;
 
 #[cfg(test)]
 mod require_tests;
