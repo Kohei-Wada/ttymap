@@ -258,14 +258,17 @@ function Frame:project(lon, lat, opts) end
 ---@return number? lon
 ---@return number? lat
 function Frame:unproject(col, row) end
+--- `ttymap.world.elevation`, of this frame.
 ---@param lon number
 ---@param lat number
 ---@return number? metres
 function Frame:elevation(lon, lat) end
+--- `ttymap.world.roof`, of this frame.
 ---@param lon number
 ---@param lat number
 ---@return number|false|nil metres
 function Frame:roof(lon, lat) end
+--- `ttymap.world.wall`, of this frame.
 ---@param lon number
 ---@param lat number
 ---@param alt number metres above sea
@@ -276,6 +279,7 @@ function Frame:roof(lon, lat) end
 ---@return number? top
 ---@return number? facing
 function Frame:wall(lon, lat, alt, heading, distance, opts) end
+--- `ttymap.world.place`, of this frame; at its center when both are nil.
 ---@param lon? number
 ---@param lat? number
 ---@return string?
@@ -481,6 +485,32 @@ function ttymap.sgp4.propagate_batch(tles, t) end
 ttymap.tile = {}
 ---@return string?
 function ttymap.tile.attribution() end
+
+--- What the latest frame loaded: its terrain, buildings and place names.
+---@class ttymap.world
+ttymap.world = {}
+---@param lon number
+---@param lat number
+---@return number? metres
+function ttymap.world.elevation(lon, lat) end
+---@param lon number
+---@param lat number
+---@return number|false|nil metres
+function ttymap.world.roof(lon, lat) end
+---@param lon number
+---@param lat number
+---@param alt number metres above sea
+---@param heading number degrees
+---@param distance number metres
+---@param opts? { width?: number }
+---@return number|false|nil metres
+---@return number? top
+---@return number? facing
+function ttymap.world.wall(lon, lat, alt, heading, distance, opts) end
+---@param lon number
+---@param lat number
+---@return string?
+function ttymap.world.place(lon, lat) end
 
 ---@class ttymap.keymap
 ttymap.keymap = {}

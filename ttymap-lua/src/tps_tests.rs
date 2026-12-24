@@ -670,6 +670,12 @@ view = {
     -- The line bottom left, as with `--no-ui`; the dials' tests turn the UI on.
     show_ui = function() return false end,
 }
+-- The world answers as the stand-in frame does; nil where it has no answer.
+ttymap.world = setmetatable({}, {
+    __index = function(_, k)
+        return function(...) if view[k] then return view[k](view, ...) end end
+    end,
+})
 ttymap.map = {
     camera = function() return cam end,
     follow = function(opts)

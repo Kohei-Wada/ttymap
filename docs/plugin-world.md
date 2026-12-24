@@ -1,0 +1,83 @@
+# Asking about the world
+
+`ttymap.world` answers from the ground, buildings and place names the
+latest frame loaded, at any time: in a tick, a key, a timer or a
+[control socket](plugin-host.md#the-control-socket) handler. Part of
+[Writing plugins](plugin-api.md).
+
+```lua
+local m = ttymap.world.elevation(lon, lat)  -- metres above sea level, or nil
+local top = ttymap.world.roof(lon, lat)     -- metres above sea, false, or nil
+local d, top, facing = ttymap.world.wall(lon, lat, alt, heading, distance, { width = 30 })
+local name = ttymap.world.place(lon, lat)   -- "Nishi-Shinjuku, Shinjuku", or nil
+```
+
+## What is loaded
+
+The answers come from the frame on screen, and only from what it
+loaded, about its view; the next frame replaces it. So nil means not
+loaded, not nothing there:
+
+- Before the first frame, every answer is nil.
+- The flat map loads no terrain and no buildings: `elevation`, `roof`
+  and `wall` are nil on it. `place` answers on both.
+- Past what the 3D frame drew, and before a tile is in, they are nil too.
+
+The per-frame `frame:elevation`, `frame:roof`, `frame:wall` and
+`frame:place` ask the same of their own frame: in a tick, the same
+answers. `frame:place()` without a point asks at the frame's center.
+
+## The ground
+
+`elevation` reads the terrain the frame was drawn on: the near tiles'
+DEM, or past them the far terrain's as drawn, coarser the smaller it
+shows, in whole metres. It returns nil
+on the flat map, with terrain off, before that place's DEM tile has
+loaded, and anywhere the frame has no terrain (far off screen).
+
+## Buildings
+
+The buildings of a 3D frame, to fly round or stand on. Both read the
+buildings of the near tiles the frame was drawn with, each
+solid from the ground up to its roof as drawn, standing on the same
+ground; a courtyard is open. `roof` is the top of the highest building
+drawn over the point, `false` over open ground, nil where the frame has
+no buildings: the flat map, a tile not in yet, past the near tiles.
+
+`wall` follows a level path from the point at `alt` metres above sea,
+`distance` metres along `heading` (degrees clockwise from north), as a
+disc `width` metres across (default 0): only buildings whose roof stands
+above `alt` count.
+
+It returns the metres along the path to where the
+disc first touches one (0 when it starts in it or on it), that
+building's roof in metres above sea, and the bearing its wall faces,
+outward; `false` when the path is clear as far as buildings are loaded,
+nil where none are loaded at its start.
+
+They answer synchronously, so they lag the latest camera by the frames
+in flight; they cost nothing until called.
+
+## The place's name
+
+The name of the place at a point, from the map tiles already loaded
+around the frame's center, flat or 3D, in `ttymap.opt.render.language`.
+It never asks a server. Points far from the center have only coarse
+tiles to go on, or none.
+
+Over wide water it is the water's name, such as `"Tokyo Bay"`. On land
+it is the nearest neighbourhood, quarter or hamlet, and the town or
+city it lies in. A numbered part of a quarter goes by the quarter's
+name.
+
+Each kind of name reaches so far, from 1 km for a neighbourhood to
+20 km for a city: a town 30 km away is never given, and nil where no
+name reaches. Of names alike in distance, one with a town border in
+between comes last. Still, the nearest name is a guess, and at a
+border it may name the neighbour.
+
+So that the name holds still in flight, a name is kept until another
+is clearly nearer, and a new answer is given once it has held for
+0.6 s. Each line of code that calls `place` keeps this memory for each
+point it follows: a point within 2 km of the one it asked about last.
+A call costs about 10 to 60 µs.

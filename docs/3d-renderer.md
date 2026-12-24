@@ -142,7 +142,8 @@ size, where the near ground ends, the pivot, and the near and far grids
 
 A `Lens` built from it rebuilds the camera and maps both ways; marks are
 projected in the engine (`view3d/marks.rs`) against the same `Relief`,
-so a mark is found where it is drawn.
+so a mark is found where it is drawn. A `World` (`view3d/world.rs`)
+answers its ground, roofs and walls without the camera, for `ttymap.world`.
 
 - Screen to ground marches the ray over the near ground in 256 steps,
   then bisects; past the near ground it goes on over the far tiles with
@@ -150,8 +151,7 @@ so a mark is found where it is drawn.
   roof is where a mark on it stands.
 - `project` answers nil past the near ground, because marks are not
   drawn there.
-- Far grids cross the pipe in whole metres; the
-  ground found moves under 10 m in all but about 1% of cells.
+- Far grids cross the pipe in whole metres.
 
 ## Testing
 
