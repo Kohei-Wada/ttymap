@@ -282,6 +282,10 @@ impl CtlHandlers {
         Ok(())
     }
 
+    pub(crate) fn lua(&self) -> Option<Lua> {
+        self.lua.borrow().clone()
+    }
+
     /// Run a Lua chunk and answer with what it returns.
     pub fn eval(&self, code: &str) -> ControlReply {
         let lua = self.lua.borrow().clone();

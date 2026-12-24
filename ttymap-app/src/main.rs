@@ -17,6 +17,9 @@ enum Command {
 
     /// Draw a `--record` file's frames as PNGs or a video (headless).
     Replay(Box<ttymap_app::replay::ReplayArgs>),
+
+    /// Run a plugin's tests, `test/*_spec.lua`, headless.
+    Test(ttymap_app::app::spec::TestArgs),
 }
 
 #[derive(Parser)]
@@ -173,6 +176,18 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+
+    // Tests resolve their own runtime path, without the user's config.
+    if let Some(Command::Test(args)) = cli.command {
+        match ttymap_app::app::spec::run(args, dirs.as_ref()) {
+            Ok(true) => return,
+            Ok(false) => std::process::exit(1),
+            Err(e) => {
+                eprintln!("ttymap test: {e}");
+                std::process::exit(1);
+            }
+        }
     }
 
     // Resolve runtime path before any Lua state spins up. Both the

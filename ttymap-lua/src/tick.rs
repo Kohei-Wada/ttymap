@@ -20,7 +20,9 @@
 //!
 //! `ttymap.clock()` is the world's time, unix seconds: the wall clock
 //! until a plugin sets it ([`TickRegistry::set_clock`]). Set, it runs
-//! on the core's clock, so it too stands still inside a callback.
+//! on the core's clock, so it too stands still inside a callback. Under
+//! `ttymap test` the wall clock itself runs on the core's clock, from a
+//! fixed time ([`fix_wall_clock`]).
 //!
 //! # Identity, removal, reentrancy
 //!
@@ -201,6 +203,15 @@ fn wall_now() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
+static FIXED_WALL: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+
+/// For `ttymap test`: in this process the wall clock of every registry
+/// reads unix seconds `at` when it is made, then moves with its core's
+/// clock.
+pub fn fix_wall_clock(at: f64) {
+    let _ = FIXED_WALL.set(at);
+}
+
 /// What `ttymap.on_tick`'s `opts` ask of a subscriber.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TickOpts {
@@ -287,7 +298,15 @@ impl TickRegistry {
 
     /// The world's time in unix seconds, as `ttymap.clock()` gives it.
     pub fn clock(&self) -> f64 {
-        self.held_clock().unwrap_or_else(wall_now)
+        self.held_clock().unwrap_or_else(|| match FIXED_WALL.get() {
+            Some(at) => at + self.now_secs(),
+            None => wall_now(),
+        })
+    }
+
+    /// When the core's clock reads zero.
+    pub fn epoch(&self) -> Instant {
+        self.clock.epoch
     }
 
     /// The world's time while a plugin holds the clock.

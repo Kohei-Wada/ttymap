@@ -35,6 +35,7 @@ pub use ttymap_tui::AppEvent;
 mod control;
 pub mod frame_timer;
 pub(crate) mod screen;
+pub mod spec;
 pub mod ui;
 
 use std::rc::Rc;
@@ -322,12 +323,20 @@ impl App {
         &mut self,
         terminal: &mut ratatui::Terminal<B>,
     ) -> Result<(), B::Error> {
+        self.paint_at(Instant::now(), terminal)
+    }
+
+    /// [`Self::paint`] at `started`, the time `ttymap.now()` reads.
+    fn paint_at<B: ratatui::backend::Backend>(
+        &mut self,
+        started: Instant,
+        terminal: &mut ratatui::Terminal<B>,
+    ) -> Result<(), B::Error> {
         // Component poll: any handler-returned `Op`s apply through
         // the accumulator; any `Op::Publish` lands in
         // `pending_events` and ships out at the next drain.
         // Paints are spaced from start to start, so a paint's own time
         // does not lower the frame rate.
-        let started = Instant::now();
         self.lua.set_now(started);
         self.settle_keys();
         self.poll_compositor();
