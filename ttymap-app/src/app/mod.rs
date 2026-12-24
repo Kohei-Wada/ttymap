@@ -1223,6 +1223,31 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_too_slow_or_too_far_for_a_wait_wakes_nothing_and_draws() {
+        for spec in [
+            "rate = 1e-20",
+            "rate = -1e-300",
+            "at = 1e300, rate = 1e300",
+            "at = -1e300, rate = -1e300",
+            "at = 1.7e308, rate = 1e308",
+        ] {
+            let plugin = format!(
+                r#"ttymap.map.set_camera{{ mode = "3d" }}
+                held = ttymap.set_clock{{ {spec} }}"#
+            );
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let (engine, _commands) = EngineHandle::capturing(tx);
+            let mut app = app_with(&plugin, engine);
+            let mut terminal = terminal();
+            assert_eq!(app.lua.clock_turns_in(), None, "{spec}");
+            app.paint(&mut terminal).unwrap();
+            app.lua.set_now(Instant::now() + Duration::from_secs(2));
+            app.paint(&mut terminal).unwrap();
+            assert_eq!(app.lua.clock_turns_in(), None, "{spec}");
+        }
+    }
+
+    #[test]
     fn kept_marks_cross_to_the_engine_once_per_change() {
         let plugin = r#"local set
         local frames = 0

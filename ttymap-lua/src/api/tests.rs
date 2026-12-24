@@ -2245,3 +2245,41 @@ fn the_clock_is_the_wall_clock_until_a_plugin_sets_it() {
         assert!(lua.load(bad).exec().is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_world_clock_far_out_of_range_gives_answers_without_panicking() {
+    let Vm {
+        lua,
+        ticks,
+        handles: _handles,
+        ..
+    } = Vm::install(mlua::Lua::new(), None);
+    let start = std::time::Instant::now();
+    ticks.set_now(start);
+    for spec in [
+        "at = 1e300, rate = 1e300",
+        "at = -1e300, rate = -1e300",
+        "at = 1.7e308, rate = 1e308",
+    ] {
+        lua.load(format!("held = ttymap.set_clock{{ {spec} }}"))
+            .exec()
+            .expect(spec);
+        for s in [0.0, 5.0] {
+            ticks.set_now(start + std::time::Duration::from_secs_f64(s));
+            lua.load(
+                r#"
+                local tle = ttymap.sgp4.parse_tle(
+                    "ISS (ZARYA)\n" ..
+                    "1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927\n" ..
+                    "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537"
+                )
+                local _ = ttymap.clock(), ttymap.sun(), ttymap.sun(ttymap.clock())
+                local _ = ttymap.sgp4.propagate(tle), ttymap.sgp4.propagate_batch({ tle })
+                "#,
+            )
+            .exec()
+            .expect(spec);
+        }
+        assert!(ticks.clock_turns_in().is_none(), "{spec}");
+    }
+}

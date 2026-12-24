@@ -3502,3 +3502,47 @@ fn the_sky_follows_the_world_clock_unless_a_time_or_look_is_held() {
     let noon = Sky::Look(SkyTime::Noon);
     assert_eq!(shot(noon, Some(SUNSET as f64)), shot(noon, None));
 }
+
+#[test]
+fn a_world_clock_far_out_of_range_draws_without_panicking() {
+    let space = Fixture {
+        center: JAPAN,
+        ..TOKYO
+    };
+    let high = View3d {
+        heading: 0.0,
+        pitch: 90.0,
+        alt: Some(crate::map::Alt {
+            m: 36_000_000.0,
+            sea: false,
+            eye: true,
+        }),
+        ..View3d::default()
+    };
+    for clock in [1e300, -1e300, f64::MAX, f64::INFINITY, f64::NEG_INFINITY] {
+        for when in [Sky::Clock, Sky::SolarTime(18 * 60 + 30)] {
+            let mut r = View3dRenderer::new();
+            r.sky = SkyLook {
+                when,
+                ..night(true)
+            };
+            r.clock = Some(clock);
+            Shot {
+                fixture: &BARE,
+                zoom: 13.0,
+                view: look(0.0, 5.0),
+                ground: Some(&**HILLS as &dyn Fn(f64, f64) -> f32),
+                others: Some(&countryside),
+                ..Shot::default()
+            }
+            .take_by(&mut r);
+            Shot {
+                fixture: &space,
+                view: high,
+                others: Some(&world),
+                ..Shot::default()
+            }
+            .take_by(&mut r);
+        }
+    }
+}

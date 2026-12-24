@@ -51,9 +51,8 @@ end
 -- the 0–24h range. No DST, no time zones — this is "where is the
 -- sun" not "what time is it on someone's wristwatch".
 local function solar_time(lon)
-    local t = os.date("!*t", math.floor(ttymap.clock()))
-    local utc_h = t.hour + t.min / 60 + t.sec / 3600
-    local h = (utc_h + lon / 15) % 24
+    local h = ((ttymap.clock() // 1) / 3600 + lon / 15) % 24
+    if h ~= h then return "--:--" end -- NaN: a clock set past the range of numbers
     if h < 0 then h = h + 24 end
     local hh = math.floor(h)
     local mm = math.floor((h - hh) * 60 + 0.5)

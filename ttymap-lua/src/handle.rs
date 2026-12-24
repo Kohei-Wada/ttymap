@@ -113,11 +113,11 @@ impl LuaHandle {
     }
 
     /// How long until the world's clock, held and running, turns its
-    /// next minute.
+    /// next minute; `None` too when that wait does not fit a `Duration`.
     pub fn clock_turns_in(&self) -> Option<std::time::Duration> {
         self.ticks
             .clock_turns_in()
-            .map(|s| std::time::Duration::from_secs_f64(s.max(0.0)))
+            .and_then(|s| std::time::Duration::try_from_secs_f64(s).ok())
     }
 
     /// Whether an `on_tick` subscriber asked for frames at the paint

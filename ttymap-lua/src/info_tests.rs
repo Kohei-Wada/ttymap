@@ -167,3 +167,18 @@ fn an_eye_put_high_shows_the_zoom_of_the_ground_it_sees_and_none_over_the_sky() 
     info.run("eye = { min_look_down = 10 }; mpc = 1; rows = {}; tick(map)");
     assert_eq!(zoom().as_deref(), Some(" zoom: 10.0 "));
 }
+
+#[test]
+fn a_world_clock_far_out_of_range_still_draws_a_solar_time() {
+    let info = Info::with("");
+    let solar = || -> String { info.lua.load("return rows[6]").eval().unwrap() };
+    info.run("tick(map)");
+    assert_eq!(solar(), " solar: 00:55 ", "the clock at 100 s, at 13.4°E");
+    for clock in ["1e300", "-1e300", "1.7e308", "math.huge", "-math.huge"] {
+        info.run(&format!(
+            "ttymap.clock = function() return {clock} end; tick(map)"
+        ));
+        let got = solar();
+        assert!(got.starts_with(" solar: "), "{clock}: {got}");
+    }
+}

@@ -319,7 +319,8 @@ impl TickRegistry {
     }
 
     /// Seconds on the core's clock until the world's clock, held,
-    /// turns its next minute; `None` unheld or stopped.
+    /// turns its next minute; `None` unheld or stopped, or so far out
+    /// that a minute is lost in the time's precision.
     pub fn clock_turns_in(&self) -> Option<f64> {
         let w = self.world.get().filter(|w| w.rate != 0.0)?;
         let t = self.held_clock()?;
@@ -328,7 +329,8 @@ impl TickRegistry {
         } else {
             ((t / 60.0).ceil() - 1.0) * 60.0
         };
-        Some((next - t) / w.rate)
+        let wait = (next - t) / w.rate;
+        (wait > 0.0).then_some(wait)
     }
 
     /// What each plugin cost, charged by every kind of callback.
