@@ -475,24 +475,23 @@ impl MapStore {
 
     /// Take a tile back from the disk loader. Returns true if a frame
     /// was waiting for it. A tile that isn't on disk goes to the
-    /// fetch lane.
+    /// fetch lane; one read before the build changed is the older
+    /// build's.
     fn accept_loaded(&mut self, (key, generation, decoded): Loaded) -> bool {
         let wanted = self
             .disk_loader
             .as_mut()
             .and_then(|l| l.pending.remove(&key))
             .unwrap_or(false);
-        if generation != self.disk_generation {
-            return false;
-        }
+        let moved = generation != self.disk_generation;
         match decoded {
-            Some((decoded, stale)) => {
+            Some((decoded, older)) => {
                 debug!(
                     "cache: disk hit {} ({} layers)",
                     key,
                     decoded.tile.layers.len()
                 );
-                self.read_from_disk(&key, stale, wanted);
+                self.read_from_disk(&key, older || moved, wanted);
                 self.insert(key, decoded);
                 wanted
             }
@@ -1314,6 +1313,53 @@ mod tests {
         assert_eq!(cache.take_replaced(), std::slice::from_ref(&near));
         assert!(cache.take_replaced().is_empty());
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A frame asks for two tiles, the build changes, the frame asks
+    /// again, then the reads come back: the one on disk is drawn and
+    /// fetched again behind, the other is fetched.
+    #[test]
+    fn a_tile_read_while_the_build_changes_is_not_lost() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ttymap-cache-moved-{nanos}"));
+        let (on_disk, missing) = (TileKey::new(3, 1, 2), TileKey::new(3, 2, 2));
+        let fixture = include_bytes!("../../../benches/fixtures/z14.pbf");
+        super::disk::write_disk(&root.join("b1"), &on_disk, fixture);
+        let builds = Builds::versioned(root.clone(), Some(root.join("b1")));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (wake_tx, wake_rx) = cb::bounded(1);
+        let mut cache = MapStore::new(
+            Box::new(BackgroundLane(log.clone())),
+            mpsc::channel().1,
+            8,
+            usize::MAX,
+            Some(builds.clone()),
+        )
+        .with_wake(wake_tx);
+
+        for key in [&on_disk, &missing] {
+            assert!(cache.want_tile(key).is_none());
+        }
+        assert!(builds.set(root.join("b2")));
+        for key in [&on_disk, &missing] {
+            assert!(cache.want_tile(key).is_none(), "{key} is still being read");
+        }
+        while !cache.is_fetch_idle() {
+            let _ = wake_rx.recv_timeout(Duration::from_secs(60));
+            cache.poll_completed();
+        }
+
+        assert!(
+            cache.peek_tile(&on_disk).is_some(),
+            "the older build's copy is drawn"
+        );
+        let mut sent = log.lock().unwrap().clone();
+        sent.sort_by_key(|(k, _)| k.x);
+        assert_eq!(sent, [(on_disk, false), (missing, true)]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
