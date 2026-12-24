@@ -159,7 +159,7 @@ pub(crate) fn tile_zoom(zoom: f64, width: usize) -> u32 {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Camera {
     pub(super) w: f32,
     pub(super) h: f32,

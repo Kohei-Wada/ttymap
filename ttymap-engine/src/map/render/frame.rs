@@ -13,7 +13,7 @@ use crate::map::render::view3d::Relief;
 use crate::theme::{Color, Indexed};
 
 /// A single terminal cell in the rendered map.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MapCell {
     pub ch: char,
     pub fg: Color,

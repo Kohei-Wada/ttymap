@@ -25,7 +25,7 @@ pub(super) use self::fill::{between_dots, bounds};
 pub(super) use self::outline::{Outlines, silhouettes};
 pub(super) use self::terrain::tri_rows;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Layers {
     w: usize,
     /// Rows of the whole canvas.
