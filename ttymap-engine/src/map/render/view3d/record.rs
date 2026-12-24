@@ -51,6 +51,11 @@ pub(super) const EDGES: usize = DECK_EDGES + 1;
 pub(super) const MID_EDGES: usize = EDGES + 1;
 pub(super) const SLOTS: usize = MID_EDGES + 1;
 
+/// Frames after which a recorder gives back most of what its last frame
+/// did not fill: a painter's share of each slot changes from frame to
+/// frame, and each buffer would keep the most it ever held.
+const TRIM_EVERY: u32 = 64;
+
 /// A terrain triangle's cover, by its tile's place in the frame's list
 /// of patches; `NO_COVER` for none.
 pub(super) const NO_COVER: u32 = u32::MAX;
@@ -184,12 +189,17 @@ pub(super) struct Recorder {
     /// The rings of the fills, kept from frame to frame.
     rings: Vec<Vec<(f32, f32)>>,
     used: usize,
+    frames: u32,
 }
 
 impl Recorder {
     /// Start a frame on a `w` by `h` canvas played in strips of `strip`
     /// rows.
     pub(super) fn reset(&mut self, w: usize, h: usize, strip: usize) {
+        self.frames = self.frames.wrapping_add(1);
+        if self.frames.is_multiple_of(TRIM_EVERY) {
+            self.trim();
+        }
         (self.w, self.h, self.strip, self.slot, self.used) = (w, h, strip.max(1), 0, 0);
         self.slots.resize_with(SLOTS, Vec::new);
         self.slots.iter_mut().for_each(Vec::clear);
@@ -199,6 +209,16 @@ impl Recorder {
             strips.resize_with(n, Vec::new);
             strips.iter_mut().for_each(Vec::clear);
         }
+    }
+
+    /// Give back what the last frame did not fill, past room for twice
+    /// that: growing back would cost more than it saves.
+    fn trim(&mut self) {
+        self.slots.iter_mut().for_each(leave_room);
+        self.strips.iter_mut().flatten().for_each(leave_room);
+        self.rings.truncate(self.used);
+        leave_room(&mut self.rings);
+        self.rings.iter_mut().for_each(leave_room);
     }
 
     #[cfg(test)]
@@ -337,6 +357,10 @@ impl Out for Recorder {
     }
 }
 
+fn leave_room<T>(v: &mut Vec<T>) {
+    v.shrink_to(2 * v.len());
+}
+
 /// Play the calls `recs` recorded into `slots` that may reach the `k`th
 /// strip into its layers `l`, slot by slot, each recorder's in turn.
 /// `patches` are the frame's terrain covers, `tints` the strip's colors
@@ -436,6 +460,41 @@ mod tests {
         rec.fill(&[], PLANE, Indexed(61), 0, 1);
         assert_eq!(reaching(&rec), [0, 0, 0, 0]);
         assert_eq!((rec.slots[GROUND].len(), rec.used), (0, 0));
+    }
+
+    #[test]
+    fn a_recorder_gives_back_what_its_last_frames_did_not_need() {
+        let held = |rec: &Recorder| {
+            let calls: usize = rec.slots.iter().map(Vec::capacity).sum();
+            let rings: usize = rec.rings.iter().map(Vec::capacity).sum();
+            (calls, rings)
+        };
+        let mut rec = recorder();
+        let ring: Vec<Vec<_>> = vec![
+            (0..1000)
+                .map(|k| {
+                    (
+                        20.0 + (k as f32).cos() * 10.0,
+                        20.0 + (k as f32).sin() * 10.0,
+                    )
+                })
+                .collect(),
+        ];
+        for _ in 0..100 {
+            rec.fill(&ring, PLANE, Indexed(61), 0, 1);
+        }
+        let heavy = held(&rec);
+        for _ in 0..TRIM_EVERY {
+            rec.reset(40, 40, 10);
+            rec.set_slot(GROUND);
+            rec.fill(&rect(2.0, 12.0, 30.0, 17.0), PLANE, Indexed(61), 0, 1);
+        }
+        let light = held(&rec);
+        assert!(
+            light.0 < heavy.0 / 10 && light.1 < heavy.1 / 10,
+            "{heavy:?} {light:?}"
+        );
+        assert_eq!(reaching(&rec), [0, 1, 0, 0]);
     }
 
     #[test]
