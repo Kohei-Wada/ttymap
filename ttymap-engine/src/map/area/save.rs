@@ -27,6 +27,10 @@ use crate::shared::http::{FetchError as HttpError, HttpClient};
 
 pub const MAX_TILES: usize = 3_000;
 pub const MAX_BYTES: u64 = 50 << 20;
+/// The most tiles an area may have, ten downloads' worth: past it,
+/// count it with [`plan::size`](super::plan::size) and refuse. Planning
+/// and counting 31,000 tiles took 40 ms on thor; Japan, 2.1 million, 3.6 s.
+pub const MAX_AREA_TILES: usize = 10 * MAX_TILES;
 const WORKERS: usize = 4;
 /// Room left under [`MAX_BYTES`] for the tiles still on their way when
 /// it is reached: a dense z14 tile is under 2 MB unzipped.

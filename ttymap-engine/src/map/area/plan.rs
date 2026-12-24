@@ -59,6 +59,10 @@ struct Range {
 }
 
 impl Range {
+    fn is_empty(&self) -> bool {
+        self.x.0 > self.x.1 || self.y.0 > self.y.1
+    }
+
     fn insert(&self, out: &mut BTreeSet<(u32, i32, i32)>) {
         for x in self.x.0..=self.x.1 {
             for y in self.y.0..=self.y.1 {
@@ -117,27 +121,10 @@ pub struct Plan {
 ///   and roads and water at `f − 2` as far as tiles of `f` are drawn,
 ///   up to the horizon.
 pub fn plan(b: &Bounds) -> Plan {
-    let mut vector = BTreeSet::new();
-    let mut dem = BTreeSet::new();
-    let lat = b.center().1;
-    let near = b.grown(NEAR_M);
-    for z in 0..=MAX_TILE_ZOOM {
-        let width = geo::tile_meters(lat, z);
-        let span = (b.east - b.west).to_radians() * geo::EARTH_RADIUS_M * lat.to_radians().cos();
-        let tall = (b.north - b.south).to_radians() * geo::EARTH_RADIUS_M;
-        let short = (2.0 * width - span.min(tall)).max(0.0) / 2.0;
-        b.grown(short).range(z).insert(&mut vector);
-        if z >= FAR_MIN_ZOOM {
-            let tiles = near.range(z);
-            tiles.insert(&mut vector);
-            tiles.under(z - DEM_COARSER).insert(&mut dem);
-            tiles.under(z - DEM_FINER).insert(&mut dem);
-            let far = b.grown(HORIZON_M.min(2.0 * FAR_LOD * width));
-            far.range(z).under(z - DEM_COARSER).insert(&mut dem);
-            far.range(z - FAR_VECTOR_COARSER).insert(&mut vector);
-        }
-    }
-    dem.retain(|t| t.0 < MAX_TILE_ZOOM);
+    let (ranges, dem_ranges) = ranges(b);
+    let (mut vector, mut dem) = (BTreeSet::new(), BTreeSet::new());
+    ranges.iter().for_each(|r| r.insert(&mut vector));
+    dem_ranges.iter().for_each(|r| r.insert(&mut dem));
     let (cx, cy) = b.center();
     let order = |set: BTreeSet<(u32, i32, i32)>| {
         let mut keys: Vec<TileKey> = set
@@ -157,6 +144,69 @@ pub fn plan(b: &Bounds) -> Plan {
         vector: order(vector),
         dem: order(dem),
     }
+}
+
+/// How many tiles [`plan`] gives for `b`, counted without making them:
+/// quick at any size, the whole earth included.
+pub fn size(b: &Bounds) -> usize {
+    let (vector, dem) = ranges(b);
+    tiles_in(&vector) + tiles_in(&dem)
+}
+
+/// The tiles in the union of `ranges`, zoom by zoom.
+fn tiles_in(ranges: &[Range]) -> usize {
+    (0..=MAX_TILE_ZOOM)
+        .map(|z| {
+            let at_z: Vec<&Range> = ranges
+                .iter()
+                .filter(|r| r.z == z && !r.is_empty())
+                .collect();
+            let mut xs: Vec<i32> = at_z.iter().flat_map(|r| [r.x.0, r.x.1 + 1]).collect();
+            xs.sort_unstable();
+            xs.dedup();
+            xs.windows(2)
+                .map(|w| {
+                    let mut ys: Vec<(i32, i32)> = at_z
+                        .iter()
+                        .filter(|r| r.x.0 <= w[0] && w[0] <= r.x.1)
+                        .map(|r| r.y)
+                        .collect();
+                    ys.sort_unstable();
+                    let (mut rows, mut end) = (0, i32::MIN);
+                    for (first, last) in ys {
+                        rows += (last + 1 - first.max(end)).max(0) as usize;
+                        end = end.max(last + 1);
+                    }
+                    rows * (w[1] - w[0]) as usize
+                })
+                .sum::<usize>()
+        })
+        .sum()
+}
+
+/// The rectangles of map tiles and of elevation tiles [`plan`] takes.
+fn ranges(b: &Bounds) -> (Vec<Range>, Vec<Range>) {
+    let (mut vector, mut dem) = (Vec::new(), Vec::new());
+    let lat = b.center().1;
+    let near = b.grown(NEAR_M);
+    for z in 0..=MAX_TILE_ZOOM {
+        let width = geo::tile_meters(lat, z);
+        let span = (b.east - b.west).to_radians() * geo::EARTH_RADIUS_M * lat.to_radians().cos();
+        let tall = (b.north - b.south).to_radians() * geo::EARTH_RADIUS_M;
+        let short = (2.0 * width - span.min(tall)).max(0.0) / 2.0;
+        vector.push(b.grown(short).range(z));
+        if z >= FAR_MIN_ZOOM {
+            let tiles = near.range(z);
+            vector.push(tiles);
+            dem.push(tiles.under(z - DEM_COARSER));
+            dem.push(tiles.under(z - DEM_FINER));
+            let far = b.grown(HORIZON_M.min(2.0 * FAR_LOD * width));
+            dem.push(far.range(z).under(z - DEM_COARSER));
+            vector.push(far.range(z - FAR_VECTOR_COARSER));
+        }
+    }
+    dem.retain(|r| r.z < MAX_TILE_ZOOM);
+    (vector, dem)
 }
 
 #[cfg(test)]
@@ -189,6 +239,33 @@ mod tests {
                 .iter()
                 .any(|k| k.z == 8 && k.x < edge.x.floor() as i32)
         );
+    }
+
+    #[test]
+    fn the_size_is_the_plan_counted() {
+        let thin = Bounds {
+            west: 130.0,
+            south: 33.0,
+            east: 140.0,
+            north: 33.01,
+        };
+        let town = Bounds {
+            west: 139.52,
+            south: 35.30,
+            east: 139.57,
+            north: 35.33,
+        };
+        for b in [TOKYO_23, thin, town] {
+            let p = plan(&b);
+            assert_eq!(size(&b), p.vector.len() + p.dem.len(), "{b:?}");
+        }
+        let earth = Bounds {
+            west: -180.0,
+            south: -85.0,
+            east: 180.0,
+            north: 85.0,
+        };
+        assert!(size(&earth) > 300_000_000);
     }
 
     #[test]
