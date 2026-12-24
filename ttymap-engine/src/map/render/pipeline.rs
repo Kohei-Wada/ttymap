@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::frame::MapFrame;
 use super::objects::{ObjectOp, Objects};
 use super::places::{Places, SharedPlaces};
-use super::renderer::{LayerData, Renderer, TileData};
+use super::renderer::{LayerData, Renderer, TileData, Tiles};
 use super::street::{self, Around, Street};
 use super::view::{VisibleTile, misses, visible_tiles};
 use super::view3d::View3dRenderer;
@@ -300,7 +300,17 @@ impl RenderPipeline {
         );
         self.gaps = Gaps::from_sets(missing, HashSet::new());
         self.renderer
-            .draw(&tile_data, vp.zoom, vp.center, &overlays.lines, turn)
+            .draw_still(
+                Tiles {
+                    changes: self.tile_cache.changes(),
+                    parts: &parts,
+                },
+                &tile_data,
+                vp.zoom,
+                vp.center,
+                &overlays.lines,
+                turn,
+            )
             .map(|mut f| {
                 f.center = vp.center;
                 f.zoom = vp.zoom;
@@ -404,7 +414,17 @@ impl RenderPipeline {
             &parts,
         );
         let frame = renderer
-            .draw(&tile_data, inset.zoom, inset.center, &[], turn)
+            .draw_still(
+                Tiles {
+                    changes: self.tile_cache.changes(),
+                    parts: &parts,
+                },
+                &tile_data,
+                inset.zoom,
+                inset.center,
+                &[],
+                turn,
+            )
             .map(|mut f| {
                 f.center = inset.center;
                 f.zoom = inset.zoom;
@@ -902,7 +922,7 @@ mod tests {
     use super::*;
     use crate::geo::LonLat;
     use crate::map::View3d;
-    use crate::map::render::overlay::{Inset, Overlays};
+    use crate::map::render::overlay::{Inset, Overlays, UserPolyline};
     use crate::map::styler::Schema;
     use crate::map::tile::decode;
     use crate::map::tile::disk::Builds;
@@ -1951,6 +1971,145 @@ mod tests {
         pipeline.render(&tilted, &Default::default(), 0.0);
         let again = pipeline.render(&shinjuku(None), &Default::default(), 0.0);
         assert!(again.expect("frame").to_ansi() == want);
+    }
+
+    /// A flat map and its inset drawn over the maps they keep are the ones
+    /// drawn afresh, whatever changes; a map is kept from a change's third frame.
+    #[test]
+    fn a_kept_flat_map_draws_as_a_fresh_one_whatever_changes() {
+        type Tx = mpsc::Sender<(TileKey, Weighed)>;
+        type Change = fn(&mut RenderPipeline, &Tx, &mut Viewport, &mut Inset);
+        let start = || {
+            let (tx, rx) = mpsc::channel();
+            let cache = MapStore::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+            let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+            (whole(cache, styler, 200, 120), tx)
+        };
+        let (mut kept, kept_tx) = start();
+        let (mut fresh, fresh_tx) = start();
+        let mut vp = shinjuku(None);
+        let mut inset = Inset {
+            center: vp.center,
+            zoom: 13.0,
+            heading: 0.0,
+            cols: 40,
+            rows: 15,
+        };
+        let coarse = |_: &mut RenderPipeline, tx: &Tx, _: &mut Viewport, _: &mut Inset| {
+            let tile = decode::decode(include_bytes!(
+                "../../../tests/fixtures/shinjuku-14-14549-6451.pbf"
+            ));
+            tx.send((TileKey::new(13, 7274, 3225), tile.into()))
+                .unwrap();
+        };
+        let own = |_: &mut RenderPipeline, tx: &Tx, _: &mut Viewport, _: &mut Inset| {
+            let tile = decode::decode(include_bytes!(
+                "../../../tests/fixtures/shinjuku-14-14549-6451.pbf"
+            ));
+            tx.send((TileKey::new(14, 14549, 6451), tile.into()))
+                .unwrap();
+        };
+        let replaced = |_: &mut RenderPipeline, tx: &Tx, _: &mut Viewport, _: &mut Inset| {
+            let tile = decode::decode(&[]);
+            tx.send((TileKey::new(14, 14549, 6451), tile.into()))
+                .unwrap();
+        };
+        // Each change, and whether it changes the map and the inset.
+        let steps: [(&str, Change, bool, bool); 14] = [
+            ("nothing but the lines", |_, _, _, _| {}, true, true),
+            ("a coarser tile comes", coarse, true, true),
+            ("the tile comes", own, true, true),
+            ("the tile is replaced", replaced, true, true),
+            ("the tile again", own, true, true),
+            ("zoom", |_, _, v, _| v.zoom = 15.2, true, false),
+            ("center", |_, _, v, _| v.center.lon += 0.002, true, false),
+            ("heading", |_, _, v, _| v.heading = 30.0, true, false),
+            ("aspect", |_, _, v, _| v.aspect = 1.3, true, true),
+            (
+                "size",
+                |p, _, v, _| {
+                    (v.width, v.height) = (160, 100);
+                    p.resize(160, 100);
+                },
+                true,
+                false,
+            ),
+            (
+                "style",
+                |p, _, _, _| {
+                    p.set_styler(Arc::new(Styler::new(ThemeId::Bright, Schema::OpenMapTiles)))
+                },
+                true,
+                true,
+            ),
+            (
+                "labels",
+                |p, _, _, _| p.set_labels_visible(false),
+                true,
+                false,
+            ),
+            (
+                "a layer",
+                |p, _, _, _| p.set_layer_visible("water", false),
+                true,
+                false,
+            ),
+            (
+                "the inset",
+                |_, _, _, i| {
+                    i.heading = 45.0;
+                    i.center.lat += 0.01;
+                    i.zoom = 12.0;
+                },
+                false,
+                true,
+            ),
+        ];
+        let mut t = 0.0;
+        for (name, change, map, minimap) in steps {
+            let (mut v, mut i) = (vp, inset);
+            change(&mut fresh, &fresh_tx, &mut v, &mut i);
+            change(&mut kept, &kept_tx, &mut vp, &mut inset);
+            fresh.poll_tiles();
+            kept.poll_tiles();
+            for n in 0..3 {
+                t += 0.0004;
+                let overlays = Overlays {
+                    lines: vec![UserPolyline {
+                        coords: vec![
+                            LonLat {
+                                lon: vp.center.lon - 0.003 + t,
+                                lat: vp.center.lat,
+                            },
+                            LonLat {
+                                lon: vp.center.lon + t,
+                                lat: vp.center.lat + 0.001,
+                            },
+                        ],
+                        color: Indexed(9),
+                        alts: Vec::new(),
+                        halo: n % 2 == 0,
+                    }],
+                    inset: Some(inset),
+                    ..Default::default()
+                };
+                fresh.renderer.forget();
+                if let Some(r) = &mut fresh.inset {
+                    r.forget();
+                }
+                let want = fresh.render(&vp, &overlays, 0.0).expect("frame");
+                let got = kept.render(&vp, &overlays, 0.0).expect("frame");
+                assert!(
+                    frame_and_inset(got.clone()) == frame_and_inset(want.clone()),
+                    "{name}, frame {n}"
+                );
+                assert_eq!(got.labels, want.labels, "{name}, frame {n}");
+                let used = |r: &Renderer| r.repaints() > 0;
+                let inset_used = kept.inset.as_ref().is_some_and(used);
+                assert_eq!(used(&kept.renderer), !map || n == 2, "{name}, frame {n}");
+                assert_eq!(inset_used, !minimap || n == 2, "{name}, frame {n}: inset");
+            }
+        }
     }
 
     /// The inset is the flat map drawn at its center, zoom and heading,

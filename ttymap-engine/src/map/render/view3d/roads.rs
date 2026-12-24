@@ -154,6 +154,12 @@ struct NearWay<'a> {
     fog: Option<Fog>,
 }
 
+/// Metres over its ground the plane a band is filled on stands, at most
+/// half way up to the eye: the terrain bulges over a band's straight
+/// quad, by metres where a road is cut into a hillside, and would hide
+/// the fill, most of all seen along it from low down.
+const BAND_LIFT: f32 = 3.0;
+
 /// Density, in eighths, of a band's fill.
 const BAND_DENS: u8 = 2;
 
@@ -687,7 +693,18 @@ impl<O: Out> Painter<O> {
         match lift {
             None => self.rec.fill(&rings, None, color, BAND_DENS, 0),
             Some(_) => {
-                if let Some(plane) = plane_of(&scr) {
+                let top = ring.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
+                let up = BAND_LIFT.min((cam.eye_z() - top) / 2.0).max(0.0);
+                let raised: Vec<(f32, f32, f32)> = ring
+                    .iter()
+                    .map(|p| {
+                        let z = p[2] + up;
+                        let d = cam.depth(p[1], z).max(near);
+                        let (x, y) = cam.screen(p[0], p[1], z, d);
+                        (x, y, 1.0 / d)
+                    })
+                    .collect();
+                if let Some(plane) = plane_of(&raised) {
                     self.rec
                         .fill_on_terrain(&rings, Surface::Plane(plane), color, BAND_DENS);
                 }
