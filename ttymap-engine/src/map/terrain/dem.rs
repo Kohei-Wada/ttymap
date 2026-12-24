@@ -38,10 +38,10 @@ pub fn decode(bytes: &[u8]) -> Result<DemTile, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn png(width: u32, color: png::ColorType, pixel: &[u8]) -> Vec<u8> {
+    pub(crate) fn png(width: u32, color: png::ColorType, pixel: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut enc = png::Encoder::new(&mut out, width, width);
         enc.set_color(color);

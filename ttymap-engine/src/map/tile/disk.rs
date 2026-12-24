@@ -333,7 +333,7 @@ fn older_builds(root: &Path, current: Option<&Path>) -> Vec<PathBuf> {
     older
 }
 
-fn tile_path(dir: &Path, key: &TileKey) -> PathBuf {
+pub fn tile_path(dir: &Path, key: &TileKey) -> PathBuf {
     dir.join(key.z.to_string())
         .join(format!("{}-{}.pbf", key.x, key.y))
 }
@@ -345,30 +345,32 @@ pub fn read_disk(dir: &Path, key: &TileKey) -> Option<Vec<u8>> {
     fs::read(tile_path(dir, key)).ok()
 }
 
-/// Read and decode a cached tile. A file that is empty or doesn't
-/// decode is deleted and reported as a miss, so the caller refetches
-/// it instead of caching a broken tile.
-pub fn read_tile(dir: &Path, key: &TileKey) -> Option<DecodedTile> {
-    let path = tile_path(dir, key);
-    let bytes = fs::read(&path).ok()?;
-    match (!bytes.is_empty())
-        .then(|| decode::try_decode(&bytes))
-        .flatten()
-    {
-        Some(decoded) => {
-            touch(&path);
-            Some(decoded)
+/// Read the file at `path` and make it into what `check` makes of
+/// it. A file that is empty or `check` refuses is deleted and reported
+/// as a miss, so the caller fetches it again instead of keeping a
+/// broken copy; a good one counts as a use for eviction.
+pub fn read_checked<T>(path: &Path, check: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
+    let bytes = fs::read(path).ok()?;
+    match (!bytes.is_empty()).then(|| check(&bytes)).flatten() {
+        Some(made) => {
+            touch(path);
+            Some(made)
         }
         None => {
             log::warn!(
-                "tile cache: dropping undecodable {} ({} bytes)",
+                "tile cache: dropping unusable {} ({} bytes)",
                 path.display(),
                 bytes.len()
             );
-            let _ = fs::remove_file(&path);
+            let _ = fs::remove_file(path);
             None
         }
     }
+}
+
+/// Read and decode a cached tile, as [`read_checked`] does.
+pub fn read_tile(dir: &Path, key: &TileKey) -> Option<DecodedTile> {
+    read_checked(&tile_path(dir, key), decode::try_decode)
 }
 
 /// Read and decode a cached tile from the first of `dirs` that has
@@ -391,7 +393,7 @@ pub fn write_disk(dir: &Path, key: &TileKey, bytes: &[u8]) {
 }
 
 /// Write `path` through a unique temp file beside it and a rename.
-fn write_file(path: &Path, bytes: &[u8]) {
+pub fn write_file(path: &Path, bytes: &[u8]) {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return;
@@ -549,12 +551,13 @@ fn walk(dir: &Path, out: &mut Vec<(PathBuf, u64, SystemTime)>) {
     }
 }
 
-/// Delete stale temp files, then tiles until the `.pbf` files of all
-/// sources and the terrain tiles under the cache `root` total at most
-/// 90% of `max_bytes` (headroom so the next check isn't due right
-/// away): first those a newer build of their source also has, then the
-/// least recently used. Other directories under `root` are not
-/// touched. Returns the number of tiles and bytes deleted.
+/// Delete stale temp files, then files until the tiles of all sources,
+/// the files kept beside them (the low-zoom maritime boundaries) and
+/// the terrain tiles under the cache `root` total at most 90% of
+/// `max_bytes` (headroom so the next check isn't due right away):
+/// first tiles a newer build of their source also has, then the least
+/// recently used. The TileJSON and other directories under `root` are
+/// not touched. Returns the number of files and bytes deleted.
 pub fn evict(root: &Path, max_bytes: u64) -> (usize, u64) {
     let mut files = Vec::new();
     for source in TileSource::ALL {
@@ -562,6 +565,16 @@ pub fn evict(root: &Path, max_bytes: u64) -> (usize, u64) {
             continue;
         };
         for build in builds.flatten() {
+            if build.file_name() == TILEJSON_FILE {
+                continue;
+            }
+            if build.file_type().is_ok_and(|t| t.is_file())
+                && let Ok(m) = build.metadata()
+            {
+                let mtime = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                files.push((build.path(), m.len(), mtime, None));
+                continue;
+            }
             let mut found = Vec::new();
             walk(&build.path(), &mut found);
             let id = build.file_name();
@@ -582,11 +595,11 @@ pub fn evict(root: &Path, max_bytes: u64) -> (usize, u64) {
     let mut tiles = Vec::new();
     for (path, len, mtime, at) in files {
         match path.extension().and_then(|e| e.to_str()) {
-            Some("pbf") => tiles.push((path, len, mtime, at)),
             Some("tmp") if now.duration_since(mtime).is_ok_and(|age| age > STALE_TMP) => {
                 let _ = fs::remove_file(&path);
             }
-            _ => {}
+            Some("tmp") => {}
+            _ => tiles.push((path, len, mtime, at)),
         }
     }
     let mut total: u64 = tiles.iter().map(|t| t.1).sum();
@@ -1121,5 +1134,19 @@ mod tests {
         assert!(matches!(fetch.fetch(&key), Err(FetchError::Failed(_))));
         assert_eq!(read_disk(&root.0.join("b1"), &key), Some(SAMPLE.to_vec()));
         assert_eq!(read_disk(&root.0.join("b2"), &key), None);
+    }
+
+    #[test]
+    fn evict_counts_the_files_beside_the_builds_but_not_the_tilejson() {
+        let root = TempDir::new("disk-evict-beside");
+        let hour = Duration::from_secs(3600);
+        plant(&root.0.join("openfreemap/maritime.bin"), 1000, hour * 3);
+        plant(&root.0.join("openfreemap/tilejson.json"), 1000, hour * 4);
+        plant(&root.0.join("openfreemap/b1/14/0-0.pbf"), 1000, hour);
+
+        assert_eq!(evict(&root.0, 1500), (1, 1000));
+        assert!(!root.0.join("openfreemap/maritime.bin").exists());
+        assert!(root.0.join("openfreemap/tilejson.json").exists());
+        assert!(root.0.join("openfreemap/b1/14/0-0.pbf").exists());
     }
 }
