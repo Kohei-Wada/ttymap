@@ -346,6 +346,11 @@ ttymap.runtime_path = {}
 ---@type table
 ttymap.opt = {}
 
+--- Whether this run was started with `-c`, `--no-ui`, `--headless`,
+--- `--record` or `--listen`, or is `ttymap test`.
+---@return boolean
+function ttymap.scripted() end
+
 --- Show a notification.
 ---@param message string
 ---@param opts? { level?: "info"|"warn"|"error" }
