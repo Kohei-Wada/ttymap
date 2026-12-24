@@ -450,6 +450,20 @@ pub fn install(
         })?,
     )?;
 
+    ttymap.set(
+        "read_dir",
+        lua.create_function(|lua, path: String| match std::fs::read_dir(&path) {
+            Ok(entries) => {
+                let mut names: Vec<String> = entries
+                    .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                    .collect();
+                names.sort();
+                Ok((Some(lua.create_sequence_from(names)?), None))
+            }
+            Err(e) => Ok((None, Some(e.to_string()))),
+        })?,
+    )?;
+
     // ── ttymap.runtime_path ──────────────────────────────────────────
     //
     // The resolved runtime layer list as a 1-indexed Lua array.

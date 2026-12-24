@@ -134,9 +134,6 @@ gets `opts`, and takes the place of their `setup`. **A `config` that only
 set options now leaves the plugins that have `setup` unstarted.** Move its
 lines to `opts`, or call `require("plugin.<name>").setup(opts)` in it.
 
-ttymap's own plugins need no list any more: `{ "Kohei-Wada/ttymap", opts =
-{ ... } }` keeps the default plugins and version.
-
 ## More mistakes are errors
 
 These used to log and carry on; now they stop where they are written:
@@ -165,11 +162,14 @@ end)
 
 ## A plugin in its own repository
 
-A plugin with its own repository in the [ttymap org](https://github.com/ttymap)
-is declared by that repository, with its options unkeyed. Named in a
-declaration of `Kohei-Wada/ttymap`, it is an error that names the repository.
+A repository holds one plugin, found by its name
+([how](plugins-from-git.md#plugins-from-git-repositories)). Only
+`Kohei-Wada/ttymap` keeps `plugins = { ... }`. A plugin that moved to the
+[ttymap org](https://github.com/ttymap) is declared by its repository, with
+its options unkeyed.
 
 | Before | After |
 |---|---|
+| `{ "o/r", plugins = { "name" } }` | `"o/r"`, or `{ "o/r", main = "name" }` where it is not found |
 | `{ "Kohei-Wada/ttymap", opts = { x = { ... } } }` | `{ "ttymap/ttymap-x", opts = { ... } }` |
 | `{ "Kohei-Wada/ttymap", plugins = { ... } }` without `x` | `{ "ttymap/ttymap-x", enabled = false }` |

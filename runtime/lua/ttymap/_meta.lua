@@ -344,6 +344,12 @@ function ttymap.notify(message, opts) end
 ---@return { lon: number, lat: number }
 function ttymap.sun(t) end
 
+--- The names in a directory, sorted.
+---@param path string
+---@return string[]? names
+---@return string? err
+function ttymap.read_dir(path) end
+
 --- The world's time in unix seconds: the wall clock unless a plugin set it.
 ---@return number
 function ttymap.clock() end

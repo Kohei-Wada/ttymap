@@ -68,31 +68,35 @@ from the checkout's `plugins/` directory instead, and nothing is fetched.
 
 ## Plugins from git repositories
 
-Declare plugins that live outside ttymap in your `init.lua`. This needs
-`git`.
+Declare plugins that live outside ttymap in your `init.lua`, one
+repository each. This needs `git`.
 
 ```lua
 require("ttymap.pack").setup({
+    "ttymap/ttymap-demos",
     {
         "ttymap/ttymap-hello",
         version = "v2.0.0",      -- tag, branch or full commit; default: remote HEAD
-        plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
         opts = { greeting = "hi" }, -- optional; the plugin's options
     },
+    { "someone/odd-layout", main = "name" }, -- only where it cannot be found
 })
 ```
 
-Each plugin gets its `opts` when it starts, as with lazy.nvim. With more
-than one plugin in the repository, as far as ttymap knows (those you list,
-and the default ones of a [default repository](#choosing-plugins)), `opts`
-is keyed by plugin name, `opts = { aircraft = { ... }, quake = { ... } }`, and
-a name that is not one of them is an error that lists them. With one, it
-is that plugin's own. A wrong option name is an error where the plugin
-checks them.
+A repository holds one plugin. ttymap finds it as lazy.nvim finds a
+plugin's main module, once the repository is there: among the modules in
+its `lua/plugin/` (`name.lua` or `name/init.lua`), the one named like the
+repository, else the only one. Case, a `ttymap-` in front and anything
+but letters do not count: `ttymap-geo-quiz` holds `geo_quiz`. It loads as
+`require "plugin.<name>"`. Where none is found, or several and none
+matches, an error names what is there; `main = "name"` then says which.
 
-`config = function(opts) ... end` starts the plugins yourself: it runs
-once they are loaded, gets `opts` as you wrote it, and ttymap then calls
-no plugin's `setup`:
+The plugin gets its `opts` when it starts, as with lazy.nvim. A wrong
+option name is an error where the plugin checks them.
+
+`config = function(opts) ... end` starts the plugin yourself: it runs
+once it is loaded, gets `opts` as you wrote it, and ttymap then calls
+no `setup`:
 
 ```lua
 config = function(opts)
@@ -104,7 +108,7 @@ end
 > with your permissions: it can read your files and run programs. Install
 > only code you trust, and pin a `version`.
 
-`root = "some/dir"` loads the plugins from that directory of the
+`root = "some/dir"` loads the plugin from that directory of the
 repository instead of its top. `owner/repo` means GitHub; a full URL or `git@host:path` works too, with
 your usual git credentials. ttymap never prompts for a password.
 

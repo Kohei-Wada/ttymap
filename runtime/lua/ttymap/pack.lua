@@ -4,20 +4,26 @@
 -- the background and loaded without a restart:
 --
 --   require("ttymap.pack").setup({
+--       "owner/repo",
 --       {
 --           "owner/repo",
 --           version = "v1.0.0",      -- tag, branch or commit (default: remote HEAD)
 --           dir = "/home/me/src/repo", -- or load your own copy in place, unfetched
---           plugins = { "hello" },   -- each is loaded as require "plugin.<name>"
---           opts = { greeting = "hi" }, -- handed to each plugin's setup
+--           opts = { greeting = "hi" }, -- handed to the plugin's setup
+--           main = "hello",          -- only where the plugin cannot be found
 --           enabled = false,         -- neither fetched nor loaded
 --       },
 --   })
 --
--- A plugin module that returns a table with `setup` gets it called once,
--- with its `opts` or `{}`. With several plugins in the repository, `opts`
--- is keyed by plugin name. `config = function(opts) end` replaces those
--- calls: it runs once the plugins are required, and starts them itself.
+-- A repository holds one plugin, found as lazy.nvim finds a plugin's main
+-- module: the one in its `lua/plugin/` whose name matches the
+-- repository's (`ttymap-geo-quiz` holds `geo_quiz`), else the only one
+-- there. Once found it is loaded as require "plugin.<name>"; a module
+-- that returns a table with `setup` gets it called once, with `opts` or
+-- `{}`. `config = function(opts) end` replaces that call: it runs once
+-- the plugin is required, and starts it itself. ttymap's own repository
+-- alone still names its plugins, `plugins = { ... }`, with `opts` keyed by
+-- plugin name.
 --
 -- A `ttymap-version` file beside the package's `lua/` holds the oldest
 -- ttymap it runs on, such as `0.14.0`; on an older one it is not loaded.
@@ -136,6 +142,39 @@ local function too_old(p)
     end
 end
 
+-- The module names in `lua/plugin/` of package `p`.
+local function modules_of(p)
+    local dir = p.lua .. "plugin/"
+    local names = {}
+    for _, entry in ipairs(ttymap.read_dir(dir) or {}) do
+        local name = entry:match("^([%w_]+)%.lua$")
+        if not name and entry:find("^[%w_]+$") then
+            local f = io.open(dir .. entry .. "/init.lua", "rb")
+            if f then
+                f:close()
+                name = entry
+            end
+        end
+        names[#names + 1] = name
+    end
+    return names
+end
+
+-- The plugin of package `p`: `main`, the module named like the
+-- repository, or the only one. nil and why when none of them is.
+local function find_main(p)
+    if p.main then return p.main end
+    local names = modules_of(p)
+    local repo = spec.normname(p.id:match("[^/]+$"))
+    for _, name in ipairs(names) do
+        if spec.normname(name) == repo then return name end
+    end
+    if #names == 1 then return names[1] end
+    if #names == 0 then return nil, 'no plugin in lua/plugin/; set main = "name"' end
+    return nil,
+        ('lua/plugin/ holds %s, none named like the repository; set main = "name"'):format(table.concat(names, ", "))
+end
+
 local function opts_for(p, name)
     if p.keyed then return p.opts and p.opts[name] or {} end
     return p.opts or {}
@@ -145,14 +184,24 @@ end
 -- Never throws.
 local function load_package(p)
     p.loaded = true
+    local main, not_found
+    if not p.keyed then
+        main, not_found = find_main(p)
+        p.plugins = { main }
+    end
     local needed = too_old(p)
     if needed then
         local why = ("needs ttymap %s or newer, this is %s"):format(needed, ttymap.version)
         warn(p.name .. ": " .. why)
         p.load_error = why
-        for _, name in ipairs(p.plugins) do
+        for _, name in ipairs(p.plugins or {}) do
             p.plugin_states[name] = "failed"
         end
+        return
+    end
+    if not_found then
+        warn(p.name .. ": " .. not_found)
+        p.load_error = not_found
         return
     end
     if p.layer then
@@ -301,7 +350,7 @@ end
 local function add(p)
     declared[p.id] = true
     p.loaded = false
-    if not p.enabled or (p.bundled and #p.plugins == 0) then return end
+    if not p.enabled or (p.plugins and #p.plugins == 0) then return end
     p.state, p.plugin_states = "ok", {}
     listed[#listed + 1] = p
     if p.local_dir then
@@ -375,7 +424,7 @@ end
 
 local function describe(p)
     local plugins = {}
-    for i, name in ipairs(p.plugins) do
+    for i, name in ipairs(p.plugins or {}) do
         plugins[i] = { name = name, state = p.plugin_states[name] or "waiting" }
     end
     local state, message = p.state, p.message
@@ -406,7 +455,7 @@ end
 --
 -- `bundled` marks a default one. A package's state is "waiting", "working",
 -- "failed", "differs" (from the lockfile) or "ok"; a plugin's "loaded",
--- "failed" or "waiting".
+-- "failed" or "waiting". A repository's plugin is listed once it is found.
 function M.list()
     local out, own = {}, {}
     for _, p in ipairs(listed) do
