@@ -69,6 +69,8 @@ dial of an aircraft with neither ends at 1,000 km/h. An aircraft that moves anot
 | `hud(craft)` | The line shown bottom left; beside the [dials](flight.md#dials) unless it has a `note` |
 | `note(craft)` | Optional: with the dials, a line shown bottom left for a few seconds each time it changes, in place of `hud`, and a second line kept there; `plane.aircraft` and the drone's `aircraft` give one when they give `hud` |
 | `attitude` | Optional: false leaves out the attitude dial, for an aircraft whose pose neither banks nor pitches, as the drone |
+| `height` | Optional: false leaves out the height dial, for one that keeps to the ground; the other dials close up |
+| `title` | Optional: the word before what is notified while it moves: its `hint`, its `name` when switched to, what `step` returns and what ends it. `"Flight"` if nil |
 | `hint` | Optional: notified when it starts |
 | `look(craft)` | Optional: the heading and pitch (`0..150`, as `eye = true` takes it) its camera looks at; the camera then stands back along them with the aircraft in the middle of the view, or at `eye`, and keeps over the ground as the chase camera does. The map's turn and pitch actions do not look around |
 | `drag(craft, turn, tilt)` | Optional: what a drag does, in place of looking around |

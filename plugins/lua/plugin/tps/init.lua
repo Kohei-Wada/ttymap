@@ -95,7 +95,7 @@ local REQUIRED = {
     pose = "function",
     hud = "function",
 }
-local OPTIONAL = { note = "function", attitude = "boolean", exhaust = "table" }
+local OPTIONAL = { note = "function", attitude = "boolean", height = "boolean", title = "string", exhaust = "table" }
 
 local function check(a)
     if type(a) ~= "table" then return "returns " .. type(a) .. ", not an aircraft table" end
@@ -284,6 +284,9 @@ local function unbind()
     keys = {}
 end
 
+-- Notify `text` under the title of aircraft `a`, "Flight" if it has none.
+local function say(a, text) ttymap.notify((a.title or "Flight") .. ": " .. text) end
+
 -- `yielded` when another camera move ended the flight: the follower's
 -- release has already set the camera, before that move.
 local function stop(reason, yielded)
@@ -296,7 +299,7 @@ local function stop(reason, yielded)
     flame.clear(s.flame)
     if s.follower:active() then s.follower:stop() end
     if not yielded then ttymap.map.set_camera(RELEASE) end
-    ttymap.notify("Flight: " .. (reason or "off"))
+    say(s.kind.aircraft, reason or "off")
     tell(watchers.change, nil)
 end
 
@@ -651,7 +654,7 @@ local function tick(frame, dt)
         s.started = a.pose(s.craft)
     end
     local notice = a.step(s.craft, dt, ttymap.world.elevation, frame)
-    if notice then ttymap.notify("Flight: " .. notice) end
+    if notice then say(a, notice) end
     if s.craft.ended then
         stop(s.craft.ended)
         return
@@ -819,7 +822,7 @@ local function start(e)
     last = e.id
     s.tick = ttymap.on_tick(tick)
     controls(s)
-    if e.aircraft.hint then ttymap.notify("Flight: " .. e.aircraft.hint) end
+    if e.aircraft.hint then say(e.aircraft, e.aircraft.hint) end
 end
 
 -- Fly on as entry `e` from where the aircraft is.
@@ -844,7 +847,7 @@ local function switch(e)
         unbind()
         controls(s)
     end
-    ttymap.notify("Flight: " .. e.aircraft.name)
+    say(e.aircraft, e.aircraft.name)
 end
 
 -- The list's Enter: stop the aircraft of `e` if it flies, switch to it
