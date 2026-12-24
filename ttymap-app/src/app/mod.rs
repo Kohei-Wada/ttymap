@@ -456,6 +456,7 @@ impl App {
         self.paint_pacer.frame_arrived(draw);
         self.frame_draw = draw;
         self.control.frame_arrived(frame.render_ms);
+        ttymap_engine::map::area::save::view_loading(frame.missing > 0);
         let frame = Arc::new(frame);
         self.map_state.drawn(frame.clone());
         self.lua.set_current_frame(frame.clone());
