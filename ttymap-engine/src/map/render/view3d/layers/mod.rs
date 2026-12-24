@@ -22,6 +22,7 @@ mod tests;
 
 pub(super) use self::far::{Haze, Tints, ground_tops};
 pub(super) use self::fill::{between_dots, bounds};
+pub(super) use self::models::grow_shapes;
 pub(super) use self::outline::{Outlines, silhouettes};
 pub(super) use self::terrain::tri_rows;
 

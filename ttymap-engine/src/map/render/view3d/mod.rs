@@ -43,7 +43,7 @@ use self::buildings::{Corner, Footing, MidBuilding, mid_buildings};
 use self::camera::{Anchor, CORNERS, Camera, Placement, SKYLINE_M, sight};
 use self::cover::{Cover, Patch};
 use self::fog::{Far, Fog};
-use self::layers::{Haze, Layers, Outlines, Tints, ground_tops, silhouettes};
+use self::layers::{Haze, Layers, Outlines, Tints, ground_tops, grow_shapes, silhouettes};
 use self::look::Colors;
 use self::marks::Ground as MarkGround;
 use self::pool::Pool;
@@ -556,6 +556,15 @@ struct Strip {
     kept: Layers,
 }
 
+/// What moves over the map, drawn last: the models, then the plugin lines.
+struct Over<'a> {
+    models: &'a (dyn Fn(&mut Layers) + Sync),
+    lines: &'a (dyn Fn(&mut Layers) + Sync),
+    /// Whether the models' shapes grow, which takes the strips they are
+    /// in at once.
+    grows: bool,
+}
+
 /// Run `f` on each item on the `pool`'s threads and this one, each
 /// taking the next item once done with one.
 fn share<T: Send>(pool: &Pool, items: &mut [T], f: impl Fn(&mut T) + Sync) {
@@ -855,17 +864,23 @@ impl View3dRenderer {
             }),
         };
         let sextants = self.sky.blocks;
-        let over = |l: &mut Layers| {
+        let models = |l: &mut Layers| {
             l.sextants = sextants;
             for faces in [true, false] {
                 for model in objects.models() {
                     ground.model(model, l, faces);
                 }
             }
-            l.grow_shapes();
+        };
+        let lines = |l: &mut Layers| {
             for line in &f.overlays.lines {
                 ground.line(line, l);
             }
+        };
+        let over = Over {
+            models: &models,
+            lines: &lines,
+            grows: sextants && objects.models().any(|m| !m.faces.is_empty()),
         };
         let still = Still::new(&frame, heights);
         // Kept once two frames in a row draw the same map.
@@ -875,11 +890,11 @@ impl View3dRenderer {
             // A debug build now and then draws the map afresh too.
             if cfg!(debug_assertions) && self.repaints % CHECK_EVERY == 1 {
                 let fresh = self.draw_map(&frame, heights, &over, false);
-                let cells = self.repaint(&frame, over);
+                let cells = self.repaint(&frame, &over);
                 assert!(fresh == cells, "the kept map is stale");
                 cells
             } else {
-                self.repaint(&frame, over)
+                self.repaint(&frame, &over)
             }
         } else {
             (self.kept, self.repaints) = (again, 0);
@@ -989,7 +1004,7 @@ impl View3dRenderer {
         &mut self,
         f: &Frame<'_>,
         heights: bool,
-        over: &(impl Fn(&mut Layers) + Sync),
+        over: &Over<'_>,
         keep: bool,
     ) -> Vec<MapCell> {
         if self.threads == 1 {
@@ -1002,12 +1017,17 @@ impl View3dRenderer {
 
     /// The map the strips keep with `over` drawing what moves over it;
     /// the cells of the whole canvas.
-    fn repaint(&mut self, f: &Frame<'_>, over: impl Fn(&mut Layers)) -> Vec<MapCell> {
+    fn repaint(&mut self, f: &Frame<'_>, over: &Over<'_>) -> Vec<MapCell> {
         let mut cells = Vec::new();
         // Too little to share out: waking the threads costs more.
         for s in &mut self.strips {
             s.layers.clone_from(&s.kept);
-            over(&mut s.layers);
+            (over.models)(&mut s.layers);
+        }
+        let mut layers: Vec<_> = self.strips.iter_mut().map(|s| &mut s.layers).collect();
+        grow_shapes(&mut layers);
+        for s in &mut self.strips {
+            (over.lines)(&mut s.layers);
             s.cells = pack::cells(&s.layers.dots(), f.colors.bg, f.colors.face, f.sky);
             cells.extend_from_slice(&s.cells);
         }
@@ -1022,7 +1042,7 @@ impl View3dRenderer {
         &mut self,
         f: &Frame<'_>,
         heights: bool,
-        over: impl Fn(&mut Layers),
+        over: &Over<'_>,
         keep: bool,
     ) -> Vec<MapCell> {
         let (w, h) = (f.cam.w as usize, f.cam.h as usize);
@@ -1069,7 +1089,9 @@ impl View3dRenderer {
         if keep {
             kept.clone_from(d.l);
         }
-        over(d.l);
+        (over.models)(d.l);
+        grow_shapes(&mut [&mut *d.l]);
+        (over.lines)(d.l);
         let cells = pack::cells(&d.l.dots(), colors.bg, colors.face, f.sky);
         let (p, d) = p.to(());
         self.painters[0] = p.to(d.later).0;
@@ -1101,12 +1123,7 @@ impl View3dRenderer {
     /// with the terrain's shading and outlines, and `over` drawing what
     /// comes in front last; the cells of the whole canvas. With `keep`,
     /// the strips keep the map.
-    fn paint(
-        &mut self,
-        f: &Frame<'_>,
-        over: impl Fn(&mut Layers) + Sync,
-        keep: bool,
-    ) -> Vec<MapCell> {
+    fn paint(&mut self, f: &Frame<'_>, over: &Over<'_>, keep: bool) -> Vec<MapCell> {
         let (w, h) = (f.cam.w as usize, f.cam.h as usize);
         let rows = STRIP_ROWS * 4;
         self.strips
@@ -1120,6 +1137,10 @@ impl View3dRenderer {
         let patches = f.bands.patches();
         let sky = f.palette.sky;
         let mut tops = Vec::new();
+        let finish = |s: &mut Strip| {
+            (over.lines)(&mut s.layers);
+            s.cells = pack::cells(&s.layers.dots(), f.colors.bg, f.colors.face, f.sky);
+        };
         if f.shading.is_some() {
             share(pool, &mut self.strips, |s| {
                 f.reset(&mut s.layers, s.rows.clone());
@@ -1150,9 +1171,21 @@ impl View3dRenderer {
             if keep {
                 s.kept.clone_from(l);
             }
-            over(l);
-            s.cells = pack::cells(&s.layers.dots(), f.colors.bg, f.colors.face, f.sky);
+            (over.models)(l);
+            // Shapes may grow on into the other strips: those wait.
+            if !over.grows || l.shaped_dots().is_empty() {
+                finish(s);
+            }
         });
+        if over.grows {
+            let mut layers: Vec<_> = self.strips.iter_mut().map(|s| &mut s.layers).collect();
+            grow_shapes(&mut layers);
+            for s in &mut self.strips {
+                if !s.layers.shaped_dots().is_empty() {
+                    finish(s);
+                }
+            }
+        }
         let mut cells = Vec::with_capacity(w / 2 * (h / 4));
         for s in &self.strips {
             cells.extend_from_slice(&s.cells);
