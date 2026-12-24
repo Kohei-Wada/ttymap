@@ -57,6 +57,9 @@ fn tick(handle: &LuaHandle, frame: &MapFrame) {
 
 #[test]
 fn the_world_answers_as_the_frame_does() {
+    if common::rerun_offline("the_world_answers_as_the_frame_does") {
+        return;
+    }
     ttymap_lua::set_runtime_path(vec![
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../runtime"),
     ]);

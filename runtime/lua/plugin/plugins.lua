@@ -1,35 +1,48 @@
--- plugins — a window that shows which plugins are loaded and where
--- they came from: ttymap itself, files beside the user's init.lua, and
--- the packages of `ttymap.pack`. One row per source; Enter opens it.
+-- plugins — one window for the plugins, after lazy.nvim's: which are
+-- loaded and where they came from (ttymap itself, files beside the
+-- user's init.lua, the packages of `ttymap.pack`), and what an install,
+-- update or restore is doing to them. One row per source, in sections
+-- by state, those that need eyes first; Enter opens a row in place.
 -- Each shows the Lua time it takes per frame, once there are frames.
 --
--- Palette "Plugins" opens and closes the window. In it, `u` updates
--- every package and `R` restores them.
+-- Palette "Plugins" opens and closes the window; `u` in it updates every
+-- package and `R` restores them. It opens by itself for those and for an
+-- install at start; after an install that went well and that no key in
+-- it touched, it closes again a moment later.
 
 local pack = require "ttymap.pack"
 local defaults = require "ttymap.pack.defaults"
 local window = require "ttymap.window"
 local user_config = require "ttymap.user_config"
 
-local STATES = {
-    waiting = "waiting",
-    working = "fetching",
-    differs = "differs from the lockfile",
-}
+-- Cells asked for inside the border, as help does; the screen trims it.
+local WIDTH = 104
+local HEIGHT = 200
+-- Seconds an install that went well stays before the window closes.
+local LINGER_S = 2
+-- Commits shown under an updated package until it is opened.
+local LOG_LINES = 3
+
+local SECTIONS = { "Failed", "Working", "Updated", "Installed", "Loaded", "Not loaded" }
 
 local w = nil -- window handle while open
+local auto = false -- opened by an install at start, and no key acted on in it
+local watching = nil ---@type ttymap.Handle? closes an `auto` window when it is done
 local opened = {} -- ids of the opened sources
-local rows = {} -- what each item is: { id, line }, line 0 being the source's
+local rows = {} ---@type ({ id: string, line: integer }|false)[] each item: line 0 is a source's row, false no source
 local cursor = nil ---@type { id: string, line: integer }? the selected one of `rows`
 local selected = 1
 local last = nil -- last item of the selected source, if opened
+local tallest = 0 -- items since it opened: it only grows, so it does not jump about
 
 ------------------------------------------------------------
 -- Text
 ------------------------------------------------------------
 
 -- Columns a character takes, rather too many than too few.
-local function char_columns(c) return (c < 0x1100 or ("…▸▾✗"):find(utf8.char(c), 1, true)) and 1 or 2 end
+local function char_columns(c)
+    return (c < 0x1100 or ("…▸▾✗◌→━─"):find(utf8.char(c), 1, true)) and 1 or 2
+end
 
 local function columns(text)
     if not utf8.len(text) then return #text end
@@ -127,8 +140,7 @@ local function tail(id, n)
     return table.concat(segments, "/", math.max(1, #segments - n + 1)), n >= #segments
 end
 
--- The repository of package `p`, with as much before it as it takes to
--- tell it from the other packages.
+-- The repository, with as much before it as tells it from the others.
 local function short_name(p, packages)
     local n = 0
     local name, whole, taken
@@ -142,14 +154,38 @@ local function short_name(p, packages)
     return name
 end
 
+local function short(commit) return commit and commit:sub(1, 7) or "?" end
+
+-- The section of package `p` of `pack.list()`, and what its row says
+-- there in place of its plugin count, if anything.
+local function where(p)
+    if p.state == "failed" then return "Failed", p.message or "failed" end
+    local s = p.seconds and ("  %.1f s"):format(p.seconds) or ""
+    if p.state == "waiting" then return "Working", "waiting" end
+    if p.state == "working" then return "Working", "fetching" .. s end
+    if p.outcome == "changed" and p.from then return "Updated", short(p.from) .. " → " .. short(p.commit) .. s end
+    if p.outcome == "installed" then return "Installed", "installed" .. s end
+    if p.state == "differs" then return "Loaded", p.message or "differs from the lockfile" end
+    for _, plugin in ipairs(p.plugins) do
+        if plugin.state == "loaded" then return "Loaded" end
+    end
+    return "Not loaded"
+end
+
 local function from_package(p, packages)
     local plugins = {}
     for _, plugin in ipairs(p.plugins) do
         -- The user's own copy is listed under init.lua.
         if origins[plugin.name] ~= "user" then plugins[#plugins + 1] = plugin end
     end
-    local failed = p.state == "failed"
-    local message = failed and (p.message or "failed") or nil
+    local section, status = where(p)
+    local failed = section == "Failed"
+    -- The row says what failed; the line under it, why.
+    local message = nil
+    if failed and status then
+        local what, why = status:match("^(.-): (.*)$")
+        status, message = what or status, why
+    end
     local about = p.source
     if failed and p.version then about = about .. " " .. p.version end
     local commit = p.checkout and "checkout" or p.commit and p.commit:sub(1, 7)
@@ -158,10 +194,13 @@ local function from_package(p, packages)
         id = p.id,
         name = p.id == defaults[1].id and "ttymap extras" or short_name(p, packages),
         version = p.version,
+        section = section,
         failed = failed,
-        status = message and (message:match("^(.-): ") or message) or STATES[p.state],
+        status = status,
         about = about,
         message = message,
+        fetched = not p.dir and not p.checkout,
+        log = p.log,
         plugins = plugins,
     }
 end
@@ -196,9 +235,10 @@ local function sources()
         out[#out + 1] = {
             id = "problem " .. i,
             name = "setup",
+            section = "Failed",
             problem = true,
             failed = true,
-            status = problem,
+            status = "",
             message = problem,
             plugins = {},
         }
@@ -207,12 +247,15 @@ local function sources()
         id = "built-in",
         name = "ttymap built-in",
         version = "v" .. ttymap.version,
+        section = "Loaded",
         plugins = here.ttymap,
     }
     for _, p in ipairs(list.packages) do
         if p.bundled then out[#out + 1] = from_package(p, list.packages) end
     end
-    if #here.user > 0 then out[#out + 1] = { id = "init.lua", name = "init.lua", plugins = here.user } end
+    if #here.user > 0 then
+        out[#out + 1] = { id = "init.lua", name = "init.lua", section = "Loaded", plugins = here.user }
+    end
     for _, p in ipairs(list.packages) do
         if not p.bundled then out[#out + 1] = from_package(p, list.packages) end
     end
@@ -262,7 +305,13 @@ local function row(cols, spans)
 end
 
 local function source_row(source, cols)
-    local mark = source.failed and "✗" or opened[source.id] and "▾" or "▸"
+    if source.problem then
+        return row(cols, { { text = "✗ ", style = "accent" }, { text = source.name, style = "accent" } })
+    end
+    local mark = source.failed and "✗"
+        or source.section == "Working" and "◌"
+        or opened[source.id] and "▾"
+        or "▸"
     local spans = {
         { text = mark, style = "accent" },
         { text = " " },
@@ -285,6 +334,28 @@ local function source_row(source, cols)
     return row(cols, spans)
 end
 
+-- Under a row, opened or not: why it failed, or the commits an update
+-- brought, all of them once it is opened.
+local function under(source, cols, all)
+    local out, log = {}, source.log or {}
+    local indent = string.rep(" ", cols.margin + 4)
+    if source.message then
+        for _, line in ipairs(wrap(source.message, cols.width - #indent)) do
+            out[#out + 1] = row(cols, { { text = indent:sub(cols.margin + 1) .. line } })
+        end
+    end
+    local shown = all and #log or math.min(#log, LOG_LINES)
+    for i = 1, shown do
+        local hash, subject = log[i]:match("^(%S+) ?(.*)$")
+        out[#out + 1] = row(cols, {
+            { text = indent:sub(cols.margin + 1) .. hash .. " ", style = "muted" },
+            { text = subject },
+        })
+    end
+    if shown < #log then out[#out + 1] = { { text = indent .. ("%d more"):format(#log - shown), style = "muted" } } end
+    return out
+end
+
 local function details(source, cols)
     local out = {}
     local indent = string.rep(" ", cols.margin + 4)
@@ -294,7 +365,6 @@ local function details(source, cols)
         end
     end
     if source.about then add(source.about, "muted") end
-    if source.message then add(source.message) end
     local name_width = 0
     for _, plugin in ipairs(source.plugins) do
         name_width = math.max(name_width, columns(plugin.name))
@@ -315,37 +385,116 @@ local function details(source, cols)
     return out
 end
 
+local function span(text, style) return { text = text, style = style } end
+
+-- Along the top: the actions with their keys, and how many repositories
+-- are fetched, which the bar counts too.
+local function header(list, cols)
+    local n = 0
+    for _, source in ipairs(list) do
+        if source.fetched then n = n + 1 end
+    end
+    local count = n == 1 and "1 repository" or ("%d repositories"):format(n)
+    local spans, used = {}, cols.margin + #count
+    for _, action in ipairs({ { "Update", "u" }, { "Restore", "R" }, { "Help", "?" }, { "Close", "q" } }) do
+        local cells = #action[1] + #action[2] + 6
+        if used + cells > cols.width then break end
+        spans[#spans + 1] = span(action[1] .. " ")
+        spans[#spans + 1] = span("(" .. action[2] .. ")", "accent")
+        spans[#spans + 1] = span("   ")
+        used = used + cells
+    end
+    spans[#spans + 1] = span(string.rep(" ", cols.width - used), "muted")
+    spans[#spans + 1] = span(count, "muted")
+    return row(cols, spans)
+end
+
+-- Under it: the bar while something runs, then what came of it.
+local function progress(cols)
+    local op = pack.progress()
+    if not op then return nil end
+    if op.running then
+        local count = (" %d/%d"):format(op.done, op.total)
+        local line = window.bar(op.done, op.total, cols.width - 2 * cols.margin - #count)
+        line[#line + 1] = span(count, "muted")
+        return row(cols, line)
+    end
+    local text = op.kind == "install" and ("%d installed, %d failed"):format(op.total - op.failed, op.failed)
+        or ("%d changed, %d failed"):format(op.changed, op.failed)
+    local line = { span(text, "muted") }
+    if op.restart then line[#line + 1] = span("   restart ttymap to load the changes", "accent") end
+    return row(cols, line)
+end
+
 local function build_items(width)
     local list = sources()
     local cols = layout(list, width)
-    local items, at = {}, nil
-    rows, last = {}, nil
-    for _, source in ipairs(list) do
-        local lines = opened[source.id] and details(source, cols) or {}
-        table.insert(lines, 1, source_row(source, cols))
-        local mine = cursor and cursor.id == source.id and cursor
-        if mine then at = #items + math.min(mine.line, #lines - 1) + 1 end
-        for line, item in ipairs(lines) do
-            items[#items + 1] = item
-            rows[#rows + 1] = { id = source.id, line = line - 1 }
-        end
-        if mine and mine.line == 0 and #lines > 1 then last = #items end
+    local items, at = { header(list, cols) }, nil
+    rows, last = { false }, nil
+    local function other(item)
+        items[#items + 1] = item
+        rows[#rows + 1] = false
     end
-    selected = at or math.min(selected, #rows)
-    cursor = rows[selected]
+    local bar = progress(cols)
+    if bar then other(bar) end
+    for _, section in ipairs(SECTIONS) do
+        local mine = {}
+        for _, source in ipairs(list) do
+            if source.section == section then mine[#mine + 1] = source end
+        end
+        if #mine > 0 then
+            other({})
+            other(row(cols, { span(section, "accent"), span((" (%d)"):format(#mine), "muted") }))
+        end
+        for _, source in ipairs(mine) do
+            local lines = under(source, cols, opened[source.id])
+            table.insert(lines, 1, source_row(source, cols))
+            if opened[source.id] then
+                local more = details(source, cols)
+                table.move(more, 1, #more, #lines + 1, lines)
+            end
+            local mine_now = cursor and cursor.id == source.id and cursor
+            if mine_now then at = #items + math.min(mine_now.line, #lines - 1) + 1 end
+            for line, item in ipairs(lines) do
+                items[#items + 1] = item
+                rows[#rows + 1] = { id = source.id, line = line - 1 }
+            end
+            if mine_now and mine_now.line == 0 and #lines > 1 then last = #items end
+        end
+    end
+    while #items < tallest do
+        other({})
+    end
+    tallest = #items
+    -- The selection stays on its source as that moves between sections.
+    if not at then
+        at = 1
+        while not rows[at] and at < #rows do
+            at = at + 1
+        end
+        cursor = rows[at] or nil
+    end
+    selected = at
     return items
 end
 
 local function move(dir, only_sources)
+    local from = selected
     repeat
         selected = window.cycle(selected, #rows, dir)
-    until not only_sources or rows[selected].line == 0
-    cursor = rows[selected]
+    until (rows[selected] and (not only_sources or rows[selected].line == 0)) or selected == from
+    cursor = rows[selected] or nil
+end
+
+local function stop_watching()
+    if watching then watching:remove() end
+    watching = nil
 end
 
 local function close()
     if w then w:close() end
-    w = nil
+    w, auto = nil, false
+    stop_watching()
 end
 
 local function handle_key(key)
@@ -355,11 +504,14 @@ local function handle_key(key)
     elseif window.down_pressed(key) then
         move(1, key.ctrl)
     elseif key.code == "Enter" then
-        ---@cast cursor -nil built-in is always a row
-        opened[cursor.id] = not opened[cursor.id] or nil
-        cursor = { id = cursor.id, line = 0 }
+        cursor = cursor or rows[selected] or nil
+        if cursor then
+            opened[cursor.id] = not opened[cursor.id] or nil
+            cursor = { id = cursor.id, line = 0 }
+        end
     elseif window.is_close_key(key) then
         close()
+        return nil
     elseif char == "u" then
         pack.run("update")
     elseif char == "R" then
@@ -367,19 +519,18 @@ local function handle_key(key)
     else
         return { ignore = true }
     end
+    auto = false
     return nil
 end
 
-local function toggle()
-    if w then
-        if not w:show() then close() end
-        return
-    end
-    opened, cursor, selected = {}, nil, 1
+local function open()
+    opened, cursor, selected, tallest = {}, nil, 1, 0
     build_items(0)
     w = ttymap.window.open({
         name = "plugins",
         place = "center",
+        width = WIDTH,
+        height = HEIGHT,
         keys = {
             { key = "C-n/C-p", label = "select" },
             { key = "Enter", label = "open or close" },
@@ -393,5 +544,39 @@ local function toggle()
         handle_key = handle_key,
     })
 end
+
+local function toggle()
+    if w then
+        if not w:show() then close() end
+        return
+    end
+    open()
+end
+
+-- Closes a window an install opened, a moment after it went well.
+local function close_when_done()
+    stop_watching()
+    watching = ttymap.on_tick(function()
+        local op = pack.progress()
+        if not auto or not op then return stop_watching() end
+        if op.running then return end
+        if op.failed > 0 then
+            auto = false
+        elseif ttymap.now() - op.ended >= LINGER_S then
+            close()
+        end
+    end)
+end
+
+pack.show_with({
+    open = function(kind)
+        if not w then
+            open()
+            auto = kind == "install"
+        end
+        if auto then close_when_done() end
+    end,
+    is_open = function() return w ~= nil end,
+})
 
 ttymap.register_palette_command({ label = "Plugins", invoke = toggle })
