@@ -50,7 +50,9 @@ no buildings: the flat map, a tile not in yet, past the near tiles.
 disc `width` metres across (default 0): only buildings whose roof stands
 above `alt` count.
 
-A deck counts where its slab reaches `alt` (see below).
+A deck counts where its slab reaches `alt` (see below). A building a
+deck runs through, a bridge's tower or anchorage, does not count on the
+deck, up to 5 m over it.
 
 It returns the metres along the path to where the
 disc first touches one (0 when it starts in it or on it), that

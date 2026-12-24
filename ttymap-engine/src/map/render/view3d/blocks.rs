@@ -27,6 +27,10 @@ pub(super) const FRAME_POINTS: usize = 600_000;
 /// Metres a deck's slab reaches down under its top.
 pub(super) const DECK_DEPTH: f32 = 2.0;
 
+/// Metres over a deck's top within which what is on it passes through
+/// the buildings standing on it.
+const ON_DECK: f32 = 5.0;
+
 /// A raised way's deck as drawn: its line in tile units, metres from
 /// kerb to kerb and over the ground, and how it comes down.
 #[derive(Serialize, Deserialize)]
@@ -299,7 +303,8 @@ impl Blocks {
             .reduce(f32::max)
     }
 
-    /// The first building whose roof stands above `alt`, or deck whose
+    /// The first building whose roof stands above `alt`, but where a
+    /// deck runs through it at most `ON_DECK` under that, or deck whose
     /// slab reaches it, that a disc of radius `r` meets going `len` from
     /// `s` along the unit `u` (tile units), `m` metres a tile unit, the
     /// ground read by `ground`.
@@ -352,6 +357,13 @@ impl Blocks {
             }
             let limit = best.map_or(len, |h| h.t);
             if let Some((t, normal)) = self.meet(i, s, u, limit, r) {
+                // A bridge's tower or anchorage its deck goes through is no
+                // wall to what is on the deck.
+                let at = [s[0] + u[0] * t, s[1] + u[1] * t];
+                let on = self.deck(at, alt + DECK_DEPTH, m, &ground);
+                if on.is_some_and(|d| alt - d <= ON_DECK) {
+                    continue;
+                }
                 best = Some(Hit { t, top, normal });
             }
         }
@@ -1053,6 +1065,7 @@ mod tests {
     }
 
     type Line = &'static [(i16, i16)];
+    type Roof = (f64, f64, Line);
 
     /// The Shiba-koen entrance in 14/14552/6453: the street, the ramp up
     /// at layer 1 and on at layer 2, and the main line it ends on, whose
@@ -1108,6 +1121,109 @@ mod tests {
         assert!((alt - 15.0).abs() < 0.01, "on the main line: {alt}");
         assert!(step <= 0.3, "{step}");
         assert_eq!(wall, None);
+    }
+
+    /// Rainbow Bridge's upper road, east and west, in 14/14552/6454 with
+    /// the Shibaura anchorage, both towers and the Daiba anchorage, and
+    /// on east in 14/14553/6454.
+    #[rustfmt::skip]
+    const RAINBOW: [Line; 4] = [
+        &[(2193, -64), (2192, -39), (2196, 27), (2202, 65), (2213, 109), (2231, 155),
+          (2251, 194), (2278, 232), (2311, 269), (2357, 307), (2384, 326), (2442, 357)],
+        &[(2442, 357), (2520, 390), (3934, 940), (4130, 1012), (4160, 1021)],
+        &[(4160, 1044), (4123, 1034), (3925, 962), (2512, 411), (2433, 378)],
+        &[(-64, 976), (34, 1012), (63, 1021), (115, 1033)],
+    ];
+    #[rustfmt::skip]
+    const DAIBA: [Line; 3] = [
+        &[(115, 1033), (165, 1043), (193, 1046), (221, 1048), (280, 1049), (337, 1045),
+          (393, 1036), (425, 1028), (499, 1005), (568, 979), (949, 809), (1046, 771),
+          (1140, 738), (1239, 711), (1294, 698), (1385, 680), (1478, 669), (1518, 666),
+          (1593, 665), (1664, 670), (1697, 674), (1773, 689), (1813, 699), (1887, 724),
+          (1959, 755), (1996, 774), (2068, 817), (2104, 841), (2171, 897), (2232, 956),
+          (2267, 997), (2300, 1040)],
+        &[(109, 1056), (27, 1034), (-64, 1001)],
+        &[(2300, 1040), (2405, 1187), (2515, 1346)],
+    ];
+    #[rustfmt::skip]
+    const TOWERS: [Roof; 12] = [
+        (30.0, 0.0, &[(2442, 319), (2408, 406), (2276, 355), (2310, 268)]),
+        (45.0, 30.0, &[(2442, 319), (2408, 406), (2318, 371), (2350, 283)]),
+        (31.0, 27.0, &[(2640, 416), (2650, 419), (2629, 473), (2620, 469)]),
+        (126.0, 117.0, &[(2640, 416), (2650, 419), (2629, 473), (2620, 469)]),
+        (126.0, 0.0, &[(2616, 478), (2620, 469), (2629, 473), (2626, 482)]),
+        (126.0, 0.0, &[(2640, 416), (2644, 407), (2653, 411), (2650, 419)]),
+        (31.0, 27.0, &[(3733, 843), (3743, 847), (3722, 900), (3713, 896)]),
+        (126.0, 117.0, &[(3733, 843), (3743, 847), (3722, 900), (3713, 896)]),
+        (126.0, 0.0, &[(3709, 906), (3713, 896), (3722, 900), (3719, 909)]),
+        (126.0, 0.0, &[(3733, 843), (3737, 835), (3746, 838), (3743, 847)]),
+        (30.0, 0.0, &[(3922, 998), (3957, 912), (4088, 964), (4054, 1050)]),
+        (45.0, 30.0, &[(3922, 998), (3957, 912), (4046, 947), (4012, 1034)]),
+    ];
+    #[rustfmt::skip]
+    const ANCHORAGE: [Roof; 2] = [
+        (30.0, 0.0, &[(-64, 941), (-8, 964), (-42, 1050), (-64, 1042)]),
+        (45.0, 30.0, &[(-64, 941), (-50, 947), (-64, 983)]),
+    ];
+
+    /// The two tiles of Rainbow Bridge, each with the road east over it.
+    fn rainbow() -> [(Arc<Blocks>, Vec<(i16, i16)>); 2] {
+        let deck: &[(&str, &str)] = &[("class", "motorway"), ("brunnel", "bridge"), ("layer", "4")];
+        let below: &[(&str, &str)] =
+            &[("class", "motorway"), ("brunnel", "bridge"), ("layer", "2")];
+        let west = tile(
+            &RAINBOW[..3].iter().map(|&l| (deck, l)).collect::<Vec<_>>(),
+            &TOWERS,
+        );
+        let east = tile(
+            &[
+                (deck, RAINBOW[3]),
+                (deck, DAIBA[0]),
+                (deck, DAIBA[1]),
+                (below, DAIBA[2]),
+            ],
+            &ANCHORAGE,
+        );
+        let there = RAINBOW[0][2..].iter().chain(&RAINBOW[1][1..3]);
+        let on = DAIBA[0][1..10].iter();
+        [
+            (west, there.copied().chain([(4090, 997)]).collect()),
+            (
+                east,
+                [(0, 999)]
+                    .into_iter()
+                    .chain(RAINBOW[3][1..].iter().copied())
+                    .chain(on.copied())
+                    .collect(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_car_drives_over_rainbow_bridge_through_its_towers_and_anchorages() {
+        let [(west, there), (east, on)] = rainbow();
+        for (b, path) in [(west, there), (east, on)] {
+            let (alt, step, wall) = drive(&b, &path, 27.0);
+            assert!((alt - 27.0).abs() < 0.01, "{alt}");
+            assert!(step <= 0.3, "{step}");
+            assert_eq!(wall, None);
+        }
+    }
+
+    #[test]
+    fn a_tower_stops_what_flies_beside_the_bridge_or_high_over_it() {
+        let [(west, _), _] = rainbow();
+        let at = |x: i16, y: i16| [f64::from(x) / 4096.0, f64::from(y) / 4096.0];
+        // South at the north leg of the west tower, off the deck, at its height.
+        let beside = west.wall(at(2647, 353), [0.0, 1.0], 0.02, 0.0, 28.0, BAY, SHORE);
+        assert!(beside.is_some_and(|h| h.top == 129.0), "{beside:?}");
+        // East along the road 20 m over it, into the tower's top.
+        let u = [0.932, 0.362];
+        let over = west.wall(at(2520, 390), u, 0.04, 0.0, 47.0, BAY, SHORE);
+        assert!(over.is_some_and(|h| h.top == 129.0), "{over:?}");
+        // On the deck it goes through.
+        let on = west.wall(at(2520, 390), u, 0.04, 0.0, 28.0, BAY, SHORE);
+        assert_eq!(on, None);
     }
 
     #[test]
