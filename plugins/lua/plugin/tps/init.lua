@@ -352,9 +352,8 @@ local function fit(frame, s, p, back, rise, heading, want)
 end
 
 -- Metres of the `run` wanted back along `bearing` from `lon, lat` at `alt`
--- that an eye can stand clear of the buildings, ROOM m short of a wall.
--- A deck the line up to the eye, `rise` m up over the run, passes over is
--- none, as the one the aircraft stands on where it climbs behind.
+-- that an eye can stand clear of the buildings, ROOM m short of a wall. A
+-- deck is none: `stand` puts the eye over or under it.
 local ROOM, DECK_CLEAR = 2, 0.5
 local function room(lon, lat, alt, bearing, run, rise)
     local gone = 0
@@ -366,13 +365,63 @@ local function room(lon, lat, alt, bearing, run, rise)
         gone = gone + d
         local dlon, dlat = move(lon, lat, bearing, gone)
         local deck = ttymap.world.deck(dlon, dlat, top + DECK_CLEAR)
-        if not deck or math.abs(deck - top) > DECK_CLEAR or top > alt + rise * gone / run + DECK_CLEAR then
-            return math.max(0, gone - ROOM)
-        end
+        if not deck or math.abs(deck - top) > DECK_CLEAR then return math.max(0, gone - ROOM) end
         gone = gone + 1
         if gone >= run then return run end
     end
     return math.max(0, gone - ROOM)
+end
+
+-- The tops of the decks at `lon, lat`, highest first.
+local function decks(lon, lat)
+    local tops, top = {}, ttymap.world.deck(lon, lat)
+    while top and #tops < 4 do
+        tops[#tops + 1] = top
+        top = ttymap.world.deck(lon, lat, top - 0.01)
+    end
+    return tops
+end
+
+-- What an eye `back` m behind `at` along `heading` stands on and under,
+-- followed from the aircraft in steps of at least STEP m, at most STEPS:
+-- the floor is the ground, roof or deck nearest in height to the one
+-- before, a deck only where its slab is not over that; the ceiling the
+-- underside of a deck over the aircraft, nearest the one before while it
+-- goes on. There, below the ceiling, whatever the eye at `alt` is over
+-- is floor too.
+local STEP, STEPS = 2, 16
+local function stand(at, heading, back, alt)
+    local fallback = ttymap.world.elevation(at.lon, at.lat) or 0
+    local floor, ceiling = at.alt, nil
+    local n = math.min(STEPS, math.ceil(back / STEP))
+    local all
+    for i = 0, n do
+        local lon, lat = move(at.lon, at.lat, heading, n > 0 and -back * i / n or 0)
+        local ground, roof, tops =
+            ttymap.world.elevation(lon, lat) or fallback, ttymap.world.roof(lon, lat), decks(lon, lat)
+        local best = ground
+        if roof and math.abs(roof - floor) < math.abs(best - floor) then best = roof end
+        for _, t in ipairs(tops) do
+            if t - plane.DECK_DEPTH <= floor and math.abs(t - floor) < math.abs(best - floor) then best = t end
+        end
+        local over
+        for _, t in ipairs(tops) do
+            local u = t - plane.DECK_DEPTH
+            if u > best then
+                if i == 0 and u > at.alt and (not over or u < over) then over = u end
+                if i > 0 and ceiling and (not over or math.abs(u - ceiling) < math.abs(over - ceiling)) then
+                    over = u
+                end
+            end
+        end
+        floor, ceiling = best, over
+        all = { ground, roof or ground, table.unpack(tops) }
+    end
+    ceiling = ceiling or math.huge
+    for _, h in ipairs(all) do
+        if h <= alt and h < ceiling then floor = math.max(floor, h) end
+    end
+    return floor, ceiling
 end
 
 -- What the camera turns round, at what distance, from which heading,
@@ -456,30 +505,17 @@ local function chase(s, frame, p, dt)
         dist = dist * s.pull
     end
     local back, rise = dist * math.cos(math.rad(down)), dist * math.sin(math.rad(down))
-    -- The ground, roof or deck under an eye at `alt`, and how high it may
-    -- go: under a deck over the aircraft, clear of its slab.
-    local function ground(lon, lat, alt)
-        local under = ttymap.world.elevation(lon, lat) or ttymap.world.elevation(p.lon, p.lat) or 0
-        local roof = ttymap.world.roof(lon, lat)
-        under = roof and math.max(under, roof) or under
-        local deck = ttymap.world.deck(lon, lat, alt + plane.DECK_DEPTH + DECK_CLEAR)
-        if not deck then return under, math.huge end
-        local below = deck - plane.DECK_DEPTH
-        if below <= at.alt then return math.max(under, deck), math.huge end
-        local low = ttymap.world.deck(lon, lat, below)
-        return low and math.max(under, low) or under, below - DECK_CLEAR
-    end
-    -- No higher over the ground than the aircraft's own eye needs.
-    local clear = math.max(0, math.min(EYE_CLEAR, at.alt - ground(at.lon, at.lat, at.alt)))
+    -- No higher over what the aircraft is on than its own eye needs.
+    local clear = math.max(0, math.min(EYE_CLEAR, at.alt - stand(at, heading, 0, at.alt)))
     local lon, lat = move(at.lon, at.lat, heading, -back)
-    local under, top = ground(lon, lat, at.alt + rise)
+    local under, top = stand(at, heading, back, at.alt + rise)
     if at.alt + rise < under + clear then
         rise = math.min(dist, under + clear - at.alt)
         back = math.sqrt(dist * dist - rise * rise)
         lon, lat = move(at.lon, at.lat, heading, -back)
-        under, top = ground(lon, lat, at.alt + rise)
+        under, top = stand(at, heading, back, at.alt + rise)
     end
-    local eye_alt = math.min(math.max(at.alt + rise, under + clear), top)
+    local eye_alt = math.min(math.max(at.alt + rise, under + clear), top - DECK_CLEAR)
     if dist > 0 then down = math.deg(math.atan(eye_alt - at.alt, back)) end
     local eye = frame:eye()
     if eye then

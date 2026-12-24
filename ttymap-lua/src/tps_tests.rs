@@ -2330,8 +2330,69 @@ function ramp(top, slope)
         end
         return false
     end
+    return height
 end
 "#;
+
+/// `behind(top, roof)`: south of the aircraft from 0.4 m on, a deck whose
+/// top is `top` m above the sea, its side met 0.5 m on, or a roof `roof`
+/// m above the sea there, answering as `ttymap.world` does.
+const BEHIND: &str = r#"
+function behind(top, roof)
+    local lat0 = model.lat
+    local function back(lat) return -math.rad(lat - lat0) * 6378137 end
+    view.deck = function(_, _, lat, alt)
+        return top and back(lat) >= 0.4 and top <= (alt or math.huge) and top or false
+    end
+    view.roof = function(_, _, lat) return roof and back(lat) >= 0.4 and roof or false end
+    view.wall = function(_, _, lat, alt, heading, dist)
+        if not top or math.cos(math.rad(heading)) > -0.9 or alt <= top - 2 or alt >= top then return false end
+        local at = math.max(0, 0.5 - back(lat))
+        return at <= dist and at, top, 0
+    end
+end
+"#;
+
+#[test]
+fn the_chase_camera_stays_over_a_deck_rising_steeply_behind() {
+    run_drone(&format!(
+        "{RAMP}\n{}",
+        r#"
+        choose("Drone"); tick()
+        local height = ramp(model.alt - 1.5, 0.4)
+        ticks(50)
+        assert(last_follow.alt >= height(last_follow.lat), last_follow.alt - height(last_follow.lat))
+        "#
+    ));
+}
+
+#[test]
+fn the_chase_camera_does_not_stand_on_a_roof_over_the_deck_behind() {
+    run_drone(&format!(
+        "{BEHIND}\n{}",
+        r#"
+        choose("Drone"); tick()
+        behind(model.alt - 1.5, model.alt + 15)
+        ticks(50)
+        assert(last_follow.alt < model.alt + 10, last_follow.alt - model.alt)
+        "#
+    ));
+}
+
+#[test]
+fn the_chase_camera_stays_back_past_a_deck_a_little_higher_behind() {
+    run_drone(&format!(
+        "{BEHIND}\n{}",
+        r#"
+        choose("Drone"); tick()
+        behind(model.alt + 1)
+        ticks(50)
+        local north = offset(last_follow, model.lon, model.lat)
+        near(-north, 12 * math.sin(math.rad(66)), 0.01)
+        assert(last_follow.alt >= model.alt + 1, last_follow.alt - model.alt)
+        "#
+    ));
+}
 
 #[test]
 fn the_chase_camera_stays_back_over_the_deck_climbing_behind_its_aircraft() {
