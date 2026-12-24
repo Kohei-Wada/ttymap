@@ -465,6 +465,14 @@ local function describe(p)
     local source = p.source
     local github = source:match("^https://github%.com/(.*)$")
     local seconds = p.took or (p.state == "working" and p.started and ttymap.now() - p.started) or nil
+    local from, outcome, log, at = p.from, p.outcome, p.log, p.updated_at
+    if outcome ~= "changed" and outcome ~= "installed" then
+        local last = lock.read_updated()
+        local e = last.packages[p.id]
+        if e and e.commit == p.commit then
+            from, outcome, log, at = e.from, "changed", e.log, last.at
+        end
+    end
     return {
         id = p.id,
         bundled = p.bundled,
@@ -477,9 +485,10 @@ local function describe(p)
         message = message,
         plugins = plugins,
         seconds = seconds,
-        from = p.from,
-        outcome = p.outcome,
-        log = p.log,
+        from = from,
+        outcome = outcome,
+        log = log,
+        updated_at = at,
     }
 end
 
@@ -509,19 +518,23 @@ end
 
 -- progress() -> the operation running or the last one, or nil:
 --
---   { kind, ids, done, total, failed, changed, restart, running, ended? }
+--   { kind, ids, done, total, failed, changed, changed_ids, restart, running, ended? }
 --
 -- `ids` are its packages', `done` counts those that arrived or failed,
 -- `restart` says loaded code changed, `ended` is the `ttymap.now()` it
--- ended at. `list()` gives each package's `seconds` (fetching, or how
--- long it took), `outcome` ("installed", "changed" from commit `from`,
--- or "same") and, after an update, the `log` of new commits.
+-- ended at, `changed_ids` the packages it installed or changed. `list()`
+-- gives each package's `seconds` (fetching, or how long it took),
+-- `outcome` ("installed", "changed" from commit `from`, or "same") and,
+-- after an update, the `log` of new commits. A package the last update
+-- that changed something changed, and that is still at that commit, is
+-- "changed" after a restart too; `updated_at` is when, in `os.time()`.
 function M.progress()
     local op = runner.current
     if not op then return nil end
-    local ids = {}
+    local ids, changed_ids = {}, {}
     for i, p in ipairs(op.packages) do
         ids[i] = p.id
+        if p.outcome == "changed" or p.outcome == "installed" then changed_ids[#changed_ids + 1] = p.id end
     end
     return {
         kind = op.kind,
@@ -530,6 +543,7 @@ function M.progress()
         total = #op.packages,
         failed = op.failed,
         changed = op.changed,
+        changed_ids = changed_ids,
         restart = op.restart,
         running = op.running,
         ended = op.ended,

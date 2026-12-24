@@ -1516,10 +1516,7 @@ fn restore_returns_to_the_locked_commit() {
     vm.clear();
     vm.command("Restore plugins");
     assert_eq!(vm.head(&id), first);
-    assert_eq!(
-        vm.notes(),
-        "1 changed, 0 failed. Restart ttymap to load changes"
-    );
+    assert_eq!(vm.notes(), "1 changed: up. Restart ttymap to load changes");
 }
 
 #[test]
@@ -1541,7 +1538,7 @@ fn restore_installs_and_loads_a_missing_package() {
     vm.clear();
     vm.command("Restore plugins");
     assert_eq!(vm.record(), "one");
-    assert_eq!(vm.notes(), "1 changed, 0 failed");
+    assert_eq!(vm.notes(), "1 changed: up");
 }
 
 #[test]
@@ -1552,10 +1549,7 @@ fn update_follows_a_branch() {
     assert_ne!(first, second);
     assert_eq!(vm.head(&id), second);
     assert_eq!(vm.locked(&id).2, second);
-    assert_eq!(
-        vm.notes(),
-        "1 changed, 0 failed. Restart ttymap to load changes"
-    );
+    assert_eq!(vm.notes(), "1 changed: up. Restart ttymap to load changes");
 }
 
 #[test]
@@ -2026,11 +2020,11 @@ fn an_update_shows_its_commits_and_asks_for_a_restart_once() {
     }
     vm.command("Update plugins");
     let window = vm.whole_window_at(80);
-    assert!(window.contains("1 changed, 0 failed"), "{window}");
+    assert!(window.contains("1 changed: pb"), "{window}");
     assert_eq!(window.matches("restart ttymap").count(), 1, "{window}");
     assert!(
         window.contains(&format!(
-            "\n  Updated (1)\n  ▸ pb                        {} → {}",
+            "\n  Updated (1)  just now\n  ● pb                        {} → {}",
             &from[..7],
             &to[..7]
         )),
@@ -2047,11 +2041,8 @@ fn an_update_shows_its_commits_and_asks_for_a_restart_once() {
     vm.tick();
     assert!(vm.eval::<bool>("return card ~= nil"), "an update stays");
     assert_eq!(vm.whole_window_at(80).matches(" c\n").count(), 3);
-    assert!(
-        vm.selection().0.contains("pa"),
-        "the one selected when it opened"
-    );
-    vm.press_all(&["<C-n>", "<Enter>"]);
+    assert!(vm.selection().0.contains("● pb"), "{:?}", vm.selection());
+    vm.press_all(&["<Enter>"]);
     let window = vm.whole_window_at(80);
     assert_eq!(window.matches(" c\n").count(), 4, "{window}");
 }
@@ -2063,10 +2054,7 @@ fn an_update_with_the_window_closed_says_it_in_a_toast() {
     vm.run_to_end();
     ups[0].commit(&[("lua/plugin/pa.lua", "-- 2")]);
     vm.command("Update plugins");
-    assert_eq!(
-        vm.notes(),
-        "1 changed, 0 failed. Restart ttymap to load changes"
-    );
+    assert_eq!(vm.notes(), "1 changed: pa. Restart ttymap to load changes");
 }
 
 #[test]
@@ -2128,6 +2116,217 @@ fn the_bar_is_a_thin_line_in_two_styles() {
     assert_eq!(bar("0, 0, 4"), "accent: muted:────");
     assert_eq!(bar("12, 9, 4"), "accent:━━━━ muted:");
     assert_eq!(bar("1, 2, 0"), "accent: muted:");
+}
+
+/// Two packages installed, then `pb` updated by two commits; the
+/// commits it moved from and to.
+fn updated_pb(name: &str) -> (PackVm, Vec<Upstream>, String, String) {
+    let vm = PackVm::new(name);
+    let ups = several(&vm, &["pa", "pb"]);
+    vm.run_to_end();
+    let id: String = vm.eval(r#"return require("ttymap.pack").list().packages[2].id"#);
+    let from = vm.head(&id);
+    ups[1].commit(&[("lua/plugin/pb.lua", "-- 2")]);
+    let to = ups[1].commit(&[("lua/plugin/pb.lua", "-- 3")]);
+    vm.command("Update plugins");
+    (vm, ups, from, to)
+}
+
+/// The next start of ttymap with the same declarations, window open.
+fn restarted(vm: &PackVm, ups: &[Upstream]) -> PackVm {
+    let vm = vm.restart();
+    let urls: Vec<String> = ups.iter().map(|up| format!("{:?}", up.url())).collect();
+    vm.exec(&format!(
+        r#"require("ttymap.pack").setup({{ {} }})"#,
+        urls.join(", ")
+    ));
+    vm.open_plugin_window();
+    vm
+}
+
+#[test]
+fn the_last_update_is_still_shown_after_a_restart() {
+    let (vm, ups, from, to) = updated_pb("p-remember");
+    let vm = restarted(&vm, &ups);
+    let window = vm.whole_window_at(80);
+    assert!(
+        window.contains(&format!(
+            "\n  Updated (1)  just now\n  ● pb                        {} → {}\n      {} c\n      {} c\n",
+            &from[..7],
+            &to[..7],
+            &to[..7],
+            git(&ups[1].dir, &["rev-parse", "--short=7", "HEAD~1"]),
+        )),
+        "{window}"
+    );
+    assert!(window.contains("\n  ▸ pa "), "{window}");
+}
+
+#[test]
+fn an_update_that_changes_nothing_keeps_the_last_one() {
+    let (vm, ups, _, _) = updated_pb("p-keep-last");
+    let vm = restarted(&vm, &ups);
+    vm.command("Update plugins");
+    let vm = restarted(&vm, &ups);
+    assert!(
+        vm.whole_window_at(80).contains("\n  ● pb "),
+        "{}",
+        vm.whole_window_at(80)
+    );
+    ups[0].commit(&[("lua/plugin/pa.lua", "-- 2")]);
+    vm.command("Update plugins");
+    let vm = restarted(&vm, &ups);
+    let window = vm.whole_window_at(80);
+    assert!(
+        window.contains("\n  Updated (1)  just now\n  ● pa "),
+        "{window}"
+    );
+    assert!(window.contains("\n  ▸ pb "), "{window}");
+}
+
+#[test]
+fn the_last_update_says_when_it_was() {
+    let (vm, ups, _, _) = updated_pb("p-when");
+    vm.lua
+        .globals()
+        .set("file", path_str(&vm.root.join("data/pack/updated.json")))
+        .unwrap();
+    for (ago, says) in [(7200, "2 h ago"), (3 * 86400, "3 days ago")] {
+        vm.exec(&format!(
+            r#"local f = assert(io.open(file, "rb"))
+            local doc = ttymap.json.parse(f:read("a"))
+            f:close()
+            doc.at = os.time() - {ago}
+            f = assert(io.open(file, "wb"))
+            f:write(ttymap.json.stringify(doc))
+            f:close()"#
+        ));
+        let vm = restarted(&vm, &ups);
+        let window = vm.whole_window_at(80);
+        assert!(
+            window.contains(&format!("\n  Updated (1)  {says}\n")),
+            "{window}"
+        );
+    }
+}
+
+#[test]
+fn a_remembered_update_not_checked_out_or_unreadable_is_not_shown() {
+    let (vm, ups, from, _) = updated_pb("p-forget");
+    let id: String = vm.eval(r#"return require("ttymap.pack").list().packages[2].id"#);
+    let file = vm.root.join("data/pack/updated.json");
+    let text = std::fs::read_to_string(&file).expect("updated.json");
+    for broken in ["", "{", r#"{"version":2,"at":1,"packages":{}}"#, "[1]"] {
+        std::fs::write(&file, broken).unwrap();
+        let vm = restarted(&vm, &ups);
+        let window = vm.whole_window_at(80);
+        assert!(!window.contains("Updated"), "{broken}: {window}");
+        assert_eq!(vm.notes(), "", "{broken}");
+    }
+    std::fs::write(&file, &text).unwrap();
+    write_file(
+        &vm.checkout_dir(&id).join(".git/HEAD"),
+        &format!("{from}\n"),
+    );
+    let vm = restarted(&vm, &ups);
+    let window = vm.whole_window_at(80);
+    assert!(!window.contains("Updated"), "{window}");
+}
+
+#[test]
+fn a_changed_row_has_a_mark_and_a_color_of_its_own() {
+    let (vm, _, _, _) = updated_pb("p-mark");
+    vm.open_plugin_window();
+    let styles: String = vm.eval(
+        r#"for _, row in ipairs(card.items(80)) do
+            local text, styles = "", {}
+            for _, span in ipairs(row) do
+                text = text .. span.text
+                styles[#styles + 1] = span.style or "-"
+            end
+            if text:find("● pb", 1, true) then return table.concat(styles, " ") end
+        end"#,
+    );
+    assert!(styles.starts_with("- road - road "), "{styles}");
+    assert!(!styles.contains("highlight"), "{styles}");
+}
+
+#[test]
+fn the_selection_goes_to_the_first_changed_row_when_an_update_ends() {
+    let vm = PackVm::new("p-to-changed");
+    let ups = several(&vm, &["pa", "pb", "pc"]);
+    vm.run_to_end();
+    vm.watch_with_plugin_window();
+    ups[2].commit(&[("lua/plugin/pc.lua", "-- 2")]);
+    vm.command("Update plugins");
+    assert!(vm.selection().0.contains("● pc"), "{:?}", vm.selection());
+
+    ups[1].commit(&[("lua/plugin/pb.lua", "-- 2")]);
+    vm.exec(r#"slow["/pa"] = true"#);
+    vm.exec(r#"commands["Update plugins"]()"#);
+    vm.tick();
+    let name = |row: String| row.split_whitespace().nth(1).unwrap_or("").to_string();
+    vm.press_all(&["<C-n>"]);
+    while name(vm.selection().0) == "pb" {
+        vm.press_all(&["<C-n>"]);
+    }
+    let moved = name(vm.selection().0);
+    vm.exec(r#"slow["/pa"] = nil"#);
+    vm.run_to_end();
+    assert_eq!(name(vm.selection().0), moved);
+}
+
+#[test]
+fn the_summary_names_what_changed() {
+    let vm = PackVm::new("p-names");
+    let names = ["pa", "pb", "pc", "pd", "pe"];
+    let ups = several(&vm, &names);
+    vm.run_to_end();
+    vm.watch_with_plugin_window();
+    for (up, name) in ups.iter().zip(names) {
+        up.commit(&[(&format!("lua/plugin/{name}.lua"), "-- 2")]);
+    }
+    std::fs::remove_dir_all(&ups[0].dir).unwrap();
+    vm.command("Update plugins");
+    let window = vm.whole_window_at(100);
+    assert!(
+        window.contains("\n  1 failed, 4 changed: pb, pc, pd, pe   restart ttymap"),
+        "{window}"
+    );
+    let window = vm.whole_window_at(34);
+    assert!(
+        window
+            .contains("\n1 failed, 4 changed: pb and 3 more\nrestart ttymap to load the changes\n"),
+        "{window}"
+    );
+}
+
+#[test]
+fn the_toast_names_what_changed() {
+    let vm = PackVm::new("p-toast-names");
+    let names = [
+        "plugin_a", "plugin_b", "plugin_c", "plugin_d", "plugin_e", "plugin_f", "plugin_g",
+        "plugin_h",
+    ];
+    let ups = several(&vm, &names);
+    vm.run_to_end();
+    ups[0].commit(&[("lua/plugin/plugin_a.lua", "-- 2")]);
+    vm.command("Update plugins");
+    assert_eq!(
+        vm.notes(),
+        "1 changed: plugin_a. Restart ttymap to load changes"
+    );
+    vm.clear();
+    for (up, name) in ups.iter().zip(names) {
+        up.commit(&[(&format!("lua/plugin/{name}.lua"), "-- 3")]);
+    }
+    vm.command("Update plugins");
+    let notes = vm.notes();
+    let (summary, restart) = notes.split_once('\n').expect("two toasts");
+    assert!(summary.starts_with("8 changed: plugin_a, "), "{notes}");
+    assert!(summary.ends_with(" more"), "{notes}");
+    assert!(summary.chars().count() <= 60, "{notes}");
+    assert_eq!(restart, "Restart ttymap to load changes");
 }
 
 // ── ttymap's own plugins ────────────────────────────────────────────
@@ -2414,7 +2613,7 @@ fn update_retries_a_failed_install_and_loads_it() {
     vm.clear();
     vm.command("Update plugins");
     assert_eq!(vm.record(), "demo2 other2");
-    assert_eq!(vm.notes(), "1 changed, 0 failed");
+    assert_eq!(vm.notes(), "1 changed: ttymap plugins");
     assert!(!vm.lock_path().exists());
 }
 
@@ -3316,7 +3515,8 @@ impl PackVm {
                 let t = l.trim_start();
                 !(t.is_empty()
                     || t.starts_with(['━', '─'])
-                    || t.contains(" failed") && t.starts_with(|c: char| c.is_ascii_digit())
+                    || (t.contains(" failed") || t.contains(" changed"))
+                        && t.starts_with(|c: char| c.is_ascii_digit())
                     || t.ends_with(')') && t.starts_with(|c: char| c.is_ascii_uppercase()))
             })
             .collect();
