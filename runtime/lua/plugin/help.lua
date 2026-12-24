@@ -2,89 +2,202 @@
 --
 -- Starts with the keys of the window that had focus when it opened
 -- (`ttymap.window.focused()`). The rest is built at render time from
--- `ttymap.keymap.list()`, so registration order doesn't matter.
+-- `ttymap.keymap.list()`, so registration order doesn't matter. Two
+-- columns side by side where the window is wide enough, else one.
 
+local fmt = require "ttymap.fmt"
 local window = require "ttymap.window"
 
 local URL_MAPSCII = "https://github.com/rastapasta/mapscii"
+local URL_PLUGINS = "https://github.com/ttymap"
 local URL_HOME = "https://github.com/Kohei-Wada/ttymap"
+
+local GAP = 3 -- cells between the two columns
+
+-- Built-in actions in the order the map column shows them. Actions with
+-- a `label` share one row while all are bound with as many keys each.
+local MAP = {
+    { label = "Pan", "pan_left", "pan_down", "pan_up", "pan_right" },
+    { label = "Pan left / right (fast)", "pan_left_fast", "pan_right_fast" },
+    { label = "Pan up / down (half)", "pan_up_half", "pan_down_half" },
+    { label = "Zoom in / out", "zoom_in", "zoom_out" },
+    { "zoom_to_world" },
+    { key = "gg", label = "Zoom to world" },
+    { "reset_position" },
+    { "toggle_3d" },
+    { label = "Rotate left / right", "rotate_left", "rotate_right" },
+    { label = "Pitch up / down (3D)", "pitch_up", "pitch_down" },
+    { "north_up" },
+    { "toggle_windows" },
+    { "quit" },
+}
+
+local MOUSE = {
+    { key = "Drag / Scroll", label = "Pan / zoom" },
+    { key = "Right / C-Left drag", label = "Turn, tilt in 3D" },
+}
+
+local ARROWS = "Left Down Up Right"
 
 local w = nil -- popup handle while open; nil while closed
 
--- Pad `s` on the right with spaces so column-aligned cheatsheet
--- rows line up under each other.
-local function lpad_right(s, width)
-    local n = utf8.len(s) or #s
-    return s .. string.rep(" ", width - n)
+local function pad(s, width) return s .. string.rep(" ", width - fmt.width(s)) end
+
+local function keys_of(row) return table.concat(row.keys, ", ") end
+
+-- The keys of `rows` on one row: their first keys, then their second keys, ...
+local function shared_keys(rows)
+    local parts = {}
+    for i = 1, #rows[1].keys do
+        local keys = {}
+        for j, row in ipairs(rows) do
+            keys[j] = row.keys[i]
+        end
+        local s = table.concat(keys, " ")
+        parts[i] = s == ARROWS and "arrows" or s
+    end
+    return table.concat(parts, ", ")
 end
 
-local function text_line(t) return { { text = t, style = "body" } } end
-
-local function url_line(u)
-    return {
-        { text = " ", style = "body" },
-        { text = u, style = "link" },
-    }
+local function shareable(rows, n)
+    if n < 2 or #rows ~= n then return false end
+    for _, row in ipairs(rows) do
+        if #row.keys ~= #rows[1].keys then return false end
+    end
+    return true
 end
-
-local function blank_line() return { { text = "", style = "body" } } end
-
-local function key_line(key, label)
-    return {
-        { text = " ", style = "body" },
-        { text = lpad_right(key, 20), style = "accent" },
-        { text = " " .. label, style = "body" },
-    }
-end
-
-local function head_line(t) return { { text = " " .. t, style = "accent" } } end
 
 -- The window that had focus when help opened.
 local focused = { name = "", keys = {} }
 
-local function build_lines()
-    local lines = {}
-    local function add(line) table.insert(lines, line) end
-
-    if #focused.keys > 0 then
-        add(head_line(focused.name))
-        for _, entry in ipairs(focused.keys) do
-            add(key_line(entry.key, entry.label))
-        end
-        add(blank_line())
-    end
-
-    add(head_line("windows"))
-    add(key_line("Tab/S-Tab", "Cycle focus"))
-    add(key_line(":", "Command palette"))
-    local map_rows = {}
-    for _, row in ipairs(ttymap.keymap.list()) do
+-- The sections, `{ title, rows = { { key, label }, ... } }`, of the left
+-- column and of the right one.
+local function build_sections()
+    local list = ttymap.keymap.list()
+    local builtin = {}
+    local windows = {
+        { key = "Tab/S-Tab", label = "Cycle focus" },
+        { key = ":", label = "Command palette" },
+    }
+    for _, row in ipairs(list) do
         if #row.keys > 0 and row.label ~= "" then
-            local line = key_line(table.concat(row.keys, ", "), row.label)
             if row.builtin then
-                map_rows[#map_rows + 1] = line
+                builtin[row.id] = row
             else
-                add(line)
+                windows[#windows + 1] = { key = keys_of(row), label = row.label }
             end
         end
     end
-    add(blank_line())
 
-    add(head_line("map"))
-    for _, line in ipairs(map_rows) do
-        add(line)
+    local map = {}
+    for _, entry in ipairs(MAP) do
+        if entry.key then
+            map[#map + 1] = entry
+        else
+            local rows = {}
+            for _, id in ipairs(entry) do
+                rows[#rows + 1] = builtin[id]
+                builtin[id] = nil
+            end
+            if shareable(rows, #entry) then
+                map[#map + 1] = { key = shared_keys(rows), label = entry.label }
+            else
+                for _, row in ipairs(rows) do
+                    map[#map + 1] = { key = keys_of(row), label = row.label }
+                end
+            end
+        end
     end
-    add(key_line("gg", "Zoom to world"))
-    add(key_line("Drag / Scroll", "Pan / zoom (mouse)"))
-    add(key_line("Right / C-Left drag", "Turn, and tilt in 3D (mouse)"))
-    add(blank_line())
+    for _, row in ipairs(list) do
+        if builtin[row.id] then map[#map + 1] = { key = keys_of(row), label = row.label } end
+    end
+    for _, row in ipairs(MOUSE) do
+        map[#map + 1] = row
+    end
 
-    add(head_line("ttymap v" .. ttymap.version))
-    add(text_line(" Inspired by and built on ideas from mapscii:"))
-    add(url_line(URL_MAPSCII))
-    add(text_line(" Bug reports and pull requests welcome:"))
-    add(url_line(URL_HOME))
+    local left = {}
+    if #focused.keys > 0 then left[1] = { title = focused.name, rows = focused.keys } end
+    left[#left + 1] = { title = "windows", rows = windows }
+    return left, { { title = "map", rows = map } }
+end
 
+-- The lines of a column, `{ spans, cells }` each, and its width in cells.
+local function column(sections)
+    local keyw, width = 0, 0
+    for _, section in ipairs(sections) do
+        for _, row in ipairs(section.rows) do
+            keyw = math.max(keyw, fmt.width(row.key))
+        end
+    end
+    local lines = {}
+    for i, section in ipairs(sections) do
+        if i > 1 then lines[#lines + 1] = { {}, 0 } end
+        local cells = fmt.width(section.title)
+        width = math.max(width, cells)
+        lines[#lines + 1] = { { { text = section.title, style = "accent" } }, cells }
+        for _, row in ipairs(section.rows) do
+            cells = keyw + 1 + fmt.width(row.label)
+            width = math.max(width, cells)
+            lines[#lines + 1] = {
+                {
+                    { text = pad(row.key, keyw), style = "accent" },
+                    { text = " " .. row.label, style = "body" },
+                },
+                cells,
+            }
+        end
+    end
+    return lines, width
+end
+
+local function columns()
+    local left, right = build_sections()
+    local llines, lw = column(left)
+    local rlines, rw = column(right)
+    return llines, lw, rlines, rw
+end
+
+local function two_column_width()
+    local _, lw, _, rw = columns()
+    return 1 + lw + GAP + rw + 1
+end
+
+local function build_lines(width)
+    local llines, lw, rlines, rw = columns()
+    local lines = {}
+    local function add(...)
+        local line = { { text = " ", style = "body" } }
+        for _, spans in ipairs({ ... }) do
+            for _, span in ipairs(spans) do
+                line[#line + 1] = span
+            end
+        end
+        lines[#lines + 1] = line
+    end
+
+    if 1 + lw + GAP + rw + 1 <= width then
+        for i = 1, math.max(#llines, #rlines) do
+            local l, r = llines[i] or { {}, 0 }, rlines[i] or { {}, 0 }
+            add(l[1], { { text = string.rep(" ", lw - l[2] + GAP), style = "body" } }, r[1])
+        end
+    else
+        for _, l in ipairs(llines) do
+            add(l[1])
+        end
+        add({})
+        for _, r in ipairs(rlines) do
+            add(r[1])
+        end
+    end
+    add({})
+    add({ { text = "ttymap v" .. ttymap.version, style = "accent" } })
+    for _, link in ipairs({
+        { "Inspired by", URL_MAPSCII },
+        { "More plugins", URL_PLUGINS },
+        { "Bugs and PRs", URL_HOME },
+    }) do
+        add({ { text = pad(link[1], 15), style = "body" }, { text = link[2], style = "link" } })
+    end
     return lines
 end
 
@@ -101,6 +214,7 @@ local function open()
     w = ttymap.window.open({
         name = "help",
         place = "center",
+        width = two_column_width(),
         keys = {
             { key = "↑↓ PgUp PgDn", label = "scroll" },
             { key = "q / Esc", label = "close" },
