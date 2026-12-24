@@ -1064,7 +1064,8 @@ mod tests {
         (alt, step, wall)
     }
 
-    type Line = &'static [(i16, i16)];
+    type Point = (i16, i16);
+    type Line = &'static [Point];
     type Roof = (f64, f64, Line);
 
     /// The Shiba-koen entrance in 14/14552/6453: the street, the ramp up
@@ -1167,7 +1168,7 @@ mod tests {
     ];
 
     /// The two tiles of Rainbow Bridge, each with the road east over it.
-    fn rainbow() -> [(Arc<Blocks>, Vec<(i16, i16)>); 2] {
+    fn rainbow() -> [(Arc<Blocks>, Vec<Point>); 2] {
         let deck: &[(&str, &str)] = &[("class", "motorway"), ("brunnel", "bridge"), ("layer", "4")];
         let below: &[(&str, &str)] =
             &[("class", "motorway"), ("brunnel", "bridge"), ("layer", "2")];
