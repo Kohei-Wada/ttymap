@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use log::{debug, trace};
 use unicode_width::UnicodeWidthStr;
 
+use super::braille::BrailleBuffer;
 use super::canvas::{Canvas, clip_bounds};
 use super::frame::{FrameLabel, MapFrame};
 use super::geom::sutherland_hodgman_into;
@@ -27,7 +28,8 @@ use super::roadname::{self, Cells, Line};
 use super::view::VisibleTile;
 use crate::geo::{LonLat, ScreenTurn};
 use crate::map::styler::{RuleId, StyleRule, StyleType, Styler};
-use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+use crate::map::tile::TileKey;
+use crate::map::tile::decode::{DecodedTile, Feature, TileLayer, TilePoint};
 use crate::map::tile::property::{PropertyValue, Props, extract_kind, extract_label, extract_sort};
 
 /// Pre-collected tile data ready for rendering, borrowing the features
@@ -89,6 +91,9 @@ const RENDER_BUDGET: Duration = Duration::from_millis(100);
 /// Features drawn between two looks at the clock.
 const DEADLINE_STRIDE: usize = 64;
 
+/// A debug build draws afresh one in this many maps drawn from a kept one.
+const CHECK_EVERY: u32 = 16;
+
 #[derive(Clone, Copy)]
 struct Deadline(Option<Instant>);
 
@@ -133,6 +138,119 @@ pub struct Renderer {
     without_classes: &'static [&'static str],
     /// Stop each pass at `RENDER_BUDGET`; off for a frame drawn whole.
     pub(crate) hurry: bool,
+    /// What the last map was drawn from, the map and its names once two
+    /// frames in a row drew the same, and maps drawn from those since.
+    still: Option<Still>,
+    kept: Option<(BrailleBuffer, Vec<FrameLabel>)>,
+    repaints: u32,
+}
+
+/// The tiles a flat map is drawn from: those in a store after `changes`
+/// of them, and stand-ins cut from them for some not in.
+#[derive(Clone, Copy)]
+pub(crate) struct Tiles<'a> {
+    pub changes: u64,
+    pub parts: &'a [(TileKey, Arc<DecodedTile>)],
+}
+
+/// Everything a flat map is drawn from but the plugin lines over it:
+/// frames with equal ones draw the same map.
+struct Still {
+    tiles: u64,
+    parts: Vec<Arc<DecodedTile>>,
+    zoom: f64,
+    center: LonLat,
+    turn: Option<ScreenTurn>,
+    styler: Arc<Styler>,
+    language: String,
+    width: usize,
+    height: usize,
+    labels_visible: bool,
+    hidden_layers: HashSet<String>,
+    only_layers: Option<&'static [&'static str]>,
+    without_classes: &'static [&'static str],
+    shade_fills: bool,
+}
+
+impl Still {
+    /// What `r` draws the map from at `zoom`, `center` and `turn`, out of
+    /// the tiles of `tiles`.
+    fn new(
+        r: &Renderer,
+        tiles: Tiles,
+        zoom: f64,
+        center: LonLat,
+        turn: Option<ScreenTurn>,
+    ) -> Self {
+        // Scratch each draw clears; `hurry` only cuts a map short, never kept.
+        let Renderer {
+            picture: _,
+            labels: _,
+            cells: _,
+            canvas,
+            styler,
+            language,
+            width,
+            height,
+            scratches: _,
+            labels_visible,
+            hidden_layers,
+            only_layers,
+            without_classes,
+            hurry: _,
+            still: _,
+            kept: _,
+            repaints: _,
+        } = r;
+        Still {
+            tiles: tiles.changes,
+            parts: tiles.parts.iter().map(|(_, p)| p.clone()).collect(),
+            zoom,
+            center,
+            turn,
+            styler: styler.clone(),
+            language: language.clone(),
+            width: *width,
+            height: *height,
+            labels_visible: *labels_visible,
+            hidden_layers: hidden_layers.clone(),
+            only_layers: *only_layers,
+            without_classes,
+            shade_fills: canvas.shades_fills(),
+        }
+    }
+}
+
+impl PartialEq for Still {
+    fn eq(&self, o: &Self) -> bool {
+        let Still {
+            tiles,
+            parts,
+            zoom,
+            center,
+            turn,
+            styler,
+            language,
+            width,
+            height,
+            labels_visible,
+            hidden_layers,
+            only_layers,
+            without_classes,
+            shade_fills,
+        } = self;
+        (*tiles, *zoom, *center, *turn) == (o.tiles, o.zoom, o.center, o.turn)
+            && parts.len() == o.parts.len()
+            && parts.iter().zip(&o.parts).all(|(a, b)| Arc::ptr_eq(a, b))
+            && Arc::ptr_eq(styler, &o.styler)
+            && *language == o.language
+            && (*width, *height) == (o.width, o.height)
+            && *labels_visible == o.labels_visible
+            && *hidden_layers == o.hidden_layers
+            && *only_layers == o.only_layers
+            && *without_classes == o.without_classes
+            && *shade_fills == o.shade_fills
+    }
 }
 
 /// A symbol feature that survived the first pass. Holds the resolved
@@ -164,6 +282,9 @@ impl Renderer {
             only_layers: None,
             without_classes: &[],
             hurry: true,
+            still: None,
+            kept: None,
+            repaints: 0,
         }
     }
 
@@ -272,6 +393,86 @@ impl Renderer {
         overlays: &[UserPolyline],
         turn: Option<ScreenTurn>,
     ) -> Option<MapFrame> {
+        self.still = None;
+        Some(self.draw_map(tile_data, zoom, center, overlays, turn, false))
+    }
+
+    /// `draw` from `tiles`. While only `overlays` change, draws them over
+    /// the map it keeps.
+    pub(crate) fn draw_still(
+        &mut self,
+        tiles: Tiles,
+        tile_data: &[TileData],
+        zoom: f64,
+        center: LonLat,
+        overlays: &[UserPolyline],
+        turn: Option<ScreenTurn>,
+    ) -> Option<MapFrame> {
+        let still = Still::new(self, tiles, zoom, center, turn);
+        // Kept once two frames in a row draw the same map.
+        let again = self.still.as_ref() == Some(&still);
+        self.still = Some(still);
+        let frame = match self.kept.take() {
+            Some(kept) if again => {
+                self.repaints += 1;
+                // A debug build now and then draws the map afresh too.
+                let fresh = (cfg!(debug_assertions) && self.repaints % CHECK_EVERY == 1)
+                    .then(|| self.draw_map(tile_data, zoom, center, overlays, turn, false));
+                self.canvas.restore(&kept.0);
+                self.picture.clear();
+                let deadline = self.deadline();
+                self.collect_overlays(overlays, center, zoom, deadline, turn.as_ref());
+                self.canvas
+                    .paint_over(&self.picture, 0..self.picture.shapes.len(), || false);
+                let frame = self.frame(kept.1.clone());
+                if let Some(fresh) = fresh {
+                    assert!(
+                        fresh.cells == frame.cells && fresh.labels == frame.labels,
+                        "the kept map is stale"
+                    );
+                }
+                self.kept = Some(kept);
+                frame
+            }
+            _ => {
+                self.repaints = 0;
+                self.draw_map(tile_data, zoom, center, overlays, turn, again)
+            }
+        };
+        Some(frame)
+    }
+
+    /// Draw the next map afresh.
+    #[cfg(test)]
+    pub(super) fn forget(&mut self) {
+        self.still = None;
+    }
+
+    /// Maps drawn from the kept one since it was kept.
+    #[cfg(test)]
+    pub(super) fn repaints(&self) -> u32 {
+        self.repaints
+    }
+
+    fn deadline(&self) -> Deadline {
+        if self.hurry {
+            Deadline::after(RENDER_BUDGET)
+        } else {
+            Deadline(None)
+        }
+    }
+
+    /// Draw the map, then `overlays` over it; with `keep`, keep the map
+    /// unless it was cut short.
+    fn draw_map(
+        &mut self,
+        tile_data: &[TileData],
+        zoom: f64,
+        center: LonLat,
+        overlays: &[UserPolyline],
+        turn: Option<ScreenTurn>,
+        keep: bool,
+    ) -> MapFrame {
         self.picture.clear();
         self.labels.clear();
         self.cells.clear(self.width / 2, self.height / 4);
@@ -285,20 +486,25 @@ impl Renderer {
             .sum();
         trace!("draw: tiles={}, features={}", tiles_found, total_features);
 
-        let deadline = if self.hurry {
-            Deadline::after(RENDER_BUDGET)
-        } else {
-            Deadline(None)
-        };
+        let deadline = self.deadline();
         let symbols = self.collect_features(tile_data, zoom, deadline, turn.as_ref());
         let labels = self.collect_symbols(symbols, zoom, deadline, turn.as_ref());
+        let map = self.picture.shapes.len();
         self.collect_overlays(overlays, center, zoom, deadline, turn.as_ref());
-        self.canvas.paint(&self.picture, || deadline.passed());
+        self.canvas
+            .paint(&self.picture, 0..map, || deadline.passed());
+        self.kept = (keep && !deadline.passed()).then(|| (self.canvas.keep(), labels.clone()));
+        self.canvas
+            .paint_over(&self.picture, map..self.picture.shapes.len(), || false);
+        self.frame(labels)
+    }
 
+    /// The frame the canvas holds, with `labels`.
+    fn frame(&self, labels: Vec<FrameLabel>) -> MapFrame {
         let mut frame = self.canvas.to_map_frame();
         frame.labels = labels;
         trace!("draw: frame ready ({}x{})", frame.cols, frame.rows);
-        Some(frame)
+        frame
     }
 
     /// First pass: non-symbol features go into the picture in tile

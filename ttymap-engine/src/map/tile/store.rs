@@ -151,6 +151,8 @@ pub struct MapStore {
     disk_generation: u64,
     maritime: Option<Maritime>,
     maritime_tiles: maritime::Tiles,
+    /// Bumped each time a tile drawn from comes, goes or is replaced.
+    changes: u64,
     dem: Option<DemCache>,
     /// Tiles of another zoom a frame asked for with [`Self::want_tile`]:
     /// their arrival asks for a redraw.
@@ -205,6 +207,7 @@ impl MapStore {
             freeing: None,
             maritime: None,
             maritime_tiles: maritime::Tiles::new(),
+            changes: 0,
             dem: None,
             wanted: HashSet::new(),
             stale: HashSet::new(),
@@ -257,6 +260,7 @@ impl MapStore {
             m.request();
             if let Some(tiles) = m.take() {
                 self.maritime_tiles = tiles;
+                self.changes += 1;
             }
         }
     }
@@ -264,6 +268,12 @@ impl MapStore {
     /// A memory-resident tile, without touching LRU order or fetching.
     pub fn peek_tile(&self, key: &TileKey) -> Option<&DecodedTile> {
         self.memory_cache.peek(key).map(|(t, _)| t)
+    }
+
+    /// How many times a tile in memory came, went or was replaced: the
+    /// tiles `peek_tile` and `maritime_layer` give are the same while it stays.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     /// The overlay's `boundary` layer for `key`, once loaded.
@@ -407,6 +417,7 @@ impl MapStore {
             .is_some_and(|b| b.generation() != self.disk_generation);
         if let Some(tiles) = self.maritime.as_ref().and_then(Maritime::take) {
             self.maritime_tiles = tiles;
+            self.changes += 1;
             any_new = true;
         }
         if let Some(dem) = &mut self.dem {
@@ -618,6 +629,7 @@ impl MapStore {
     /// Insert as MRU, then evict least-recently-used tiles until both
     /// the count and the byte budget hold.
     fn insert(&mut self, key: TileKey, Weighed { tile, bytes: size }: Weighed) {
+        self.changes += 1;
         // `push` hands back the replaced value for an existing key, or
         // the LRU entry it evicted at count capacity.
         if let Some((_, (old, bytes))) = self.memory_cache.push(key, (tile, size)) {
