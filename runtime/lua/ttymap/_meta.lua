@@ -547,7 +547,7 @@ ttymap.areas = {}
 ---@param bounds { west: number, south: number, east: number, north: number }
 ---@param id? string
 ---@param refresh? boolean
----@return { tiles: integer, mb: number, fetch: integer, fetch_mb: number, parts: integer, by_bytes: boolean, max_tiles: integer, max_mb: integer }
+---@return { tiles: integer, too_large: boolean, max_area_tiles: integer, mb?: number, fetch?: integer, fetch_mb?: number, parts?: integer, by_bytes?: boolean, max_tiles?: integer, max_mb?: integer }
 function ttymap.areas.plan(bounds, id, refresh) end
 ---@param opts { name: string, bounds: table, id?: string, refresh?: boolean }
 ---@return ttymap.Download

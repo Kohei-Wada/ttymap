@@ -71,6 +71,15 @@ local function wait_for_first_tick() subscription = subscription or ttymap.on_ti
 
 local function notify(msg, level) ttymap.notify(msg, { level = level }) end
 
+-- What shows operations, from `M.show_with`.
+local view = nil
+
+-- What an operation says is in the view while that is open.
+local function tell(msg, level)
+    if view and view.is_open() then return end
+    notify(msg, level)
+end
+
 local function warn(msg, detail)
     ttymap.log.warn("pack: " .. msg .. (detail and (": " .. detail) or ""))
     local first = detail and detail:match("^[^\n]*")
@@ -275,7 +284,23 @@ local function fall_back_later(p)
     end)
 end
 
-hooks = { load = load_package, failed = fall_back, notify = notify }
+hooks = {
+    load = load_package,
+    failed = fall_back,
+    notify = tell,
+    started = function(op)
+        if not view then return end
+        -- A start that only moves a package on from a copy it has is quiet.
+        if op.kind == "install" then
+            local new = false
+            for _, p in ipairs(op.packages) do
+                new = new or not p.fallback
+            end
+            if not new then return end
+        end
+        view.open(op.kind)
+    end,
+}
 
 -- The entries of `list` in order, or nil when it is not a list. A
 -- declaration passed on its own would otherwise lose its `version`.
@@ -417,6 +442,12 @@ function M.add_defaults()
     end
 end
 
+-- show_with({ open = fn(kind), is_open = fn() -> bool }) — what shows
+-- operations: opened at an update, a restore, or an install of a package
+-- not there before. While it is open, an operation's messages are left
+-- to it.
+function M.show_with(v) view = v end
+
 -- run("update" | "restore") — what the palette commands do.
 function M.run(kind)
     if #packages > 0 then runner.start(kind, packages, hooks) end
@@ -433,6 +464,7 @@ local function describe(p)
     end
     local source = p.source
     local github = source:match("^https://github%.com/(.*)$")
+    local seconds = p.took or (p.state == "working" and p.started and ttymap.now() - p.started) or nil
     return {
         id = p.id,
         bundled = p.bundled,
@@ -444,6 +476,10 @@ local function describe(p)
         state = state,
         message = message,
         plugins = plugins,
+        seconds = seconds,
+        from = p.from,
+        outcome = p.outcome,
+        log = p.log,
     }
 end
 
@@ -469,6 +505,35 @@ function M.list()
         out[#out + 1] = describe(p)
     end
     return { packages = out, problems = table.move(problems, 1, #problems, 1, {}) }
+end
+
+-- progress() -> the operation running or the last one, or nil:
+--
+--   { kind, ids, done, total, failed, changed, restart, running, ended? }
+--
+-- `ids` are its packages', `done` counts those that arrived or failed,
+-- `restart` says loaded code changed, `ended` is the `ttymap.now()` it
+-- ended at. `list()` gives each package's `seconds` (fetching, or how
+-- long it took), `outcome` ("installed", "changed" from commit `from`,
+-- or "same") and, after an update, the `log` of new commits.
+function M.progress()
+    local op = runner.current
+    if not op then return nil end
+    local ids = {}
+    for i, p in ipairs(op.packages) do
+        ids[i] = p.id
+    end
+    return {
+        kind = op.kind,
+        ids = ids,
+        done = op.done,
+        total = #op.packages,
+        failed = op.failed,
+        changed = op.changed,
+        restart = op.restart,
+        running = op.running,
+        ended = op.ended,
+    }
 end
 
 return M

@@ -33,12 +33,37 @@ const HARNESS: &str = r#"
         return handle
     end
 
+    -- A fetch whose line holds a key of `slow` is held for that many
+    -- polls, or while the value is `true`.
     local process = ttymap.process
-    spawns = {}
+    spawns, slow, live_fetches, most_fetches = {}, {}, 0, 0
     ttymap.process = {
         spawn = function(argv, opts)
-            spawns[#spawns + 1] = { argv = argv, opts = opts, line = table.concat(argv, " ") }
-            return process.spawn(argv, opts)
+            local line = table.concat(argv, " ")
+            spawns[#spawns + 1] = { argv = argv, opts = opts, line = line }
+            local job = process.spawn(argv, opts)
+            if not line:find(" fetch ", 1, true) then return job end
+            live_fetches = live_fetches + 1
+            most_fetches = math.max(most_fetches, live_fetches)
+            local held, key = 0, nil
+            for part, polls in pairs(slow) do
+                if line:find(part, 1, true) then
+                    held, key = polls == true and 0 or polls, part
+                end
+            end
+            return {
+                try_take = function()
+                    if key and slow[key] == true then return nil end
+                    if held > 0 then
+                        held = held - 1
+                        return nil
+                    end
+                    local result, err = job:try_take()
+                    if result or err then live_fetches = live_fetches - 1 end
+                    return result, err
+                end,
+                cancel = function() job:cancel() end,
+            }
         end,
     }
 
@@ -1436,7 +1461,7 @@ fn install_fetches_loads_and_locks() {
     assert!(vm.commands().contains("Demo"), "{}", vm.notes());
     assert_eq!(vm.head(&id), tagged);
     assert_eq!(vm.locked(&id), (up.url(), Some("v1".into()), tagged));
-    assert_eq!(vm.notes(), "up: installed");
+    assert_eq!(vm.notes(), "");
 }
 
 #[test]
@@ -1550,7 +1575,7 @@ fn one_failure_does_not_stop_the_rest() {
     vm.declare(&up, r#"{ url .. "-gone", { url } }"#);
     vm.run_to_end();
     assert_eq!(vm.record(), "one");
-    assert_eq!(vm.notes(), "up-gone: fetch failed\nup: installed");
+    assert_eq!(vm.notes(), "up-gone: fetch failed");
 }
 
 #[test]
@@ -1806,6 +1831,305 @@ fn setup_of_nothing_registers_no_commands() {
     assert_eq!(vm.commands(), "");
 }
 
+// ── at once, and the box that shows it ──────────────────────────────
+
+/// Upstreams named `names`, each with a plugin of its name, declared in that order.
+fn several(vm: &PackVm, names: &[&str]) -> Vec<Upstream> {
+    let ups: Vec<Upstream> = names
+        .iter()
+        .map(|name| {
+            let up = Upstream::named(vm, name);
+            up.commit(&[(&format!("lua/plugin/{name}.lua"), &recorder(name))]);
+            up
+        })
+        .collect();
+    let urls: Vec<String> = ups.iter().map(|up| format!("{:?}", up.url())).collect();
+    vm.exec(&format!(
+        r#"require("ttymap.pack").setup({{ {} }})"#,
+        urls.join(", ")
+    ));
+    ups
+}
+
+/// Tick until `done` holds, at most `ticks` times.
+fn tick_until(vm: &PackVm, ticks: usize, done: impl Fn(&PackVm) -> bool) {
+    for _ in 0..ticks {
+        if done(vm) {
+            return;
+        }
+        vm.tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never happened");
+}
+
+/// Have the packages named `names` arrived?
+fn installed_ids(vm: &PackVm, names: &[&str]) -> bool {
+    names.iter().all(|name| {
+        vm.eval(&format!(
+            r#"for _, p in ipairs(require("ttymap.pack").list().packages) do
+                if p.id:match("[^/]+$") == {name:?} then return p.state == "ok" end
+            end
+            return false"#
+        ))
+    })
+}
+
+#[test]
+fn fetches_run_at_once_and_plugins_load_in_their_order() {
+    let vm = PackVm::new("p-once");
+    vm.exec(r#"slow["/pslow"] = true"#);
+    several(&vm, &["pslow", "pb", "pc"]);
+    tick_until(&vm, 3000, |vm| installed_ids(vm, &["pb", "pc"]));
+    assert!(!installed_ids(&vm, &["pslow"]));
+    let most: usize = vm.eval("return most_fetches");
+    assert!(most >= 2, "{most}");
+    assert_eq!(vm.record(), "", "pb and pc wait for pslow before them");
+    vm.exec(r#"slow["/pslow"] = nil"#);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "pslow pb pc");
+}
+
+#[test]
+fn no_more_fetches_at_once_than_the_limit() {
+    let vm = PackVm::new("p-limit");
+    vm.exec(
+        r#"require("ttymap.pack.runner").CONCURRENCY = 2
+        slow["/p"] = 20"#,
+    );
+    several(&vm, &["p1", "p2", "p3", "p4", "p5"]);
+    vm.run_to_end();
+    let most: usize = vm.eval("return most_fetches");
+    assert_eq!(most, 2);
+    assert_eq!(vm.record(), "p1 p2 p3 p4 p5");
+}
+
+#[test]
+fn a_failure_does_not_wait_for_a_slow_package() {
+    let vm = PackVm::new("p-fail");
+    vm.exec(r#"slow["/pslow"] = true"#);
+    let ups = several(&vm, &["pslow", "pgone"]);
+    std::fs::remove_dir_all(&ups[1].dir).unwrap();
+    tick_until(&vm, 3000, |vm| vm.notes().contains("pgone: fetch failed"));
+    assert!(!installed_ids(&vm, &["pslow"]));
+    vm.exec(r#"slow["/pslow"] = nil"#);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "pslow");
+}
+
+#[test]
+fn the_window_opens_at_a_start_with_something_to_install() {
+    let vm = PackVm::new("p-opens");
+    vm.watch_with_plugin_window();
+    vm.exec(r#"slow["/pslow"] = true"#);
+    several(&vm, &["pslow", "pb"]);
+    assert!(
+        vm.eval::<bool>("return card == nil"),
+        "not before the first frame"
+    );
+    tick_until(&vm, 3000, |vm| installed_ids(vm, &["pb"]));
+    let window = vm.whole_window_at(80);
+    let lines: Vec<&str> = window.lines().collect();
+    assert!(
+        lines[0].starts_with("  Update (u)   Restore (R)"),
+        "{window}"
+    );
+    assert!(lines[0].ends_with("2 repositories"), "{window}");
+    assert!(
+        lines[1].starts_with(&format!("  {}", "━".repeat(36))),
+        "{window}"
+    );
+    assert!(lines[1].ends_with("─ 1/2"), "{window}");
+    assert!(window.contains("\n  Working (1)\n  ◌ pslow "), "{window}");
+    assert!(window.contains("fetching  0.0 s"), "{window}");
+    assert!(window.contains("\n  Installed (1)\n  ▸ pb"), "{window}");
+    assert!(window.contains("installed  0.0 s"), "{window}");
+    vm.exec(r#"slow["/pslow"] = nil"#);
+    tick_until(&vm, 3000, |vm| installed_ids(vm, &["pslow"]));
+    assert_eq!(vm.notes(), "");
+}
+
+const MOVING_CLOCK: &str = r#"
+    clock = 0
+    ttymap.now = function() return clock end
+"#;
+
+#[test]
+fn the_window_closes_a_moment_after_an_install_went_well() {
+    let vm = PackVm::new("p-closes");
+    vm.exec(MOVING_CLOCK);
+    vm.watch_with_plugin_window();
+    several(&vm, &["pa", "pb"]);
+    tick_until(&vm, 3000, |vm| installed_ids(vm, &["pa", "pb"]));
+    vm.tick();
+    assert!(
+        vm.whole_window_at(80).contains("2 installed, 0 failed"),
+        "{}",
+        vm.whole_window_at(80)
+    );
+    vm.exec("clock = 1.5");
+    vm.tick();
+    assert!(vm.eval::<bool>("return card ~= nil"));
+    vm.exec("clock = 2");
+    vm.tick();
+    assert!(vm.eval::<bool>("return card == nil"));
+    assert_eq!(vm.callback_count(), 0);
+}
+
+#[test]
+fn a_key_the_window_acts_on_keeps_it_open() {
+    let vm = PackVm::new("p-stays");
+    vm.exec(MOVING_CLOCK);
+    vm.watch_with_plugin_window();
+    several(&vm, &["pa"]);
+    vm.tick();
+    assert!(vm.press("j"), "the map's keys go to the map");
+    vm.press_all(&["<C-n>"]);
+    tick_until(&vm, 3000, |vm| installed_ids(vm, &["pa"]));
+    vm.exec("clock = 100");
+    vm.run_to_end();
+    assert!(vm.eval::<bool>("return card ~= nil"));
+}
+
+#[test]
+fn the_window_keeps_a_failure_and_says_it_in_place_of_a_toast() {
+    let vm = PackVm::new("p-keep");
+    vm.exec(MOVING_CLOCK);
+    vm.watch_with_plugin_window();
+    let ups = several(&vm, &["pa", "pgone"]);
+    std::fs::remove_dir_all(&ups[1].dir).unwrap();
+    tick_until(&vm, 3000, |vm| installed_ids(vm, &["pa"]));
+    vm.exec("clock = 1000");
+    vm.run_to_end();
+    assert!(vm.eval::<bool>("return card ~= nil"));
+    let window = vm.whole_window_at(80);
+    assert!(window.contains("1 installed, 1 failed"), "{window}");
+    assert!(
+        window.contains("\n  Failed (1)\n  ✗ pgone            fetch failed\n      fatal:"),
+        "{window}"
+    );
+    assert_eq!(vm.notes(), "");
+}
+
+#[test]
+fn an_update_shows_its_commits_and_asks_for_a_restart_once() {
+    let vm = PackVm::new("p-update");
+    vm.exec(MOVING_CLOCK);
+    let ups = several(&vm, &["pa", "pb"]);
+    vm.run_to_end();
+    vm.watch_with_plugin_window();
+    let id: String = vm.eval(r#"return require("ttymap.pack").list().packages[2].id"#);
+    let from = vm.head(&id);
+    let mut to = String::new();
+    for n in 2..=5 {
+        to = ups[1].commit(&[("lua/plugin/pb.lua", &format!("-- {n}"))]);
+    }
+    vm.command("Update plugins");
+    let window = vm.whole_window_at(80);
+    assert!(window.contains("1 changed, 0 failed"), "{window}");
+    assert_eq!(window.matches("restart ttymap").count(), 1, "{window}");
+    assert!(
+        window.contains(&format!(
+            "\n  Updated (1)\n  ▸ pb                        {} → {}",
+            &from[..7],
+            &to[..7]
+        )),
+        "{window}"
+    );
+    assert!(
+        window.contains(&format!("\n      {} c\n", &to[..7])),
+        "{window}"
+    );
+    assert!(window.contains("\n      1 more\n"), "{window}");
+    assert!(window.contains("\n  Loaded (2)\n"), "{window}");
+    assert_eq!(vm.notes(), "", "the window says it all");
+    vm.exec("clock = 1000");
+    vm.tick();
+    assert!(vm.eval::<bool>("return card ~= nil"), "an update stays");
+    assert_eq!(vm.whole_window_at(80).matches(" c\n").count(), 3);
+    assert!(
+        vm.selection().0.contains("pa"),
+        "the one selected when it opened"
+    );
+    vm.press_all(&["<C-n>", "<Enter>"]);
+    let window = vm.whole_window_at(80);
+    assert_eq!(window.matches(" c\n").count(), 4, "{window}");
+}
+
+#[test]
+fn an_update_with_the_window_closed_says_it_in_a_toast() {
+    let vm = PackVm::new("p-toast");
+    let ups = several(&vm, &["pa"]);
+    vm.run_to_end();
+    ups[0].commit(&[("lua/plugin/pa.lua", "-- 2")]);
+    vm.command("Update plugins");
+    assert_eq!(
+        vm.notes(),
+        "1 changed, 0 failed. Restart ttymap to load changes"
+    );
+}
+
+#[test]
+fn a_start_with_nothing_to_do_opens_nothing() {
+    let vm = PackVm::new("p-quiet");
+    several(&vm, &["pa"]);
+    vm.run_to_end();
+    let vm = vm.restart();
+    vm.watch_with_plugin_window();
+    vm.lua
+        .globals()
+        .set(
+            "url",
+            Upstream {
+                dir: vm.root.join("pa"),
+            }
+            .url(),
+        )
+        .unwrap();
+    vm.exec(r#"require("ttymap.pack").setup({ url })"#);
+    vm.tick();
+    assert_eq!(vm.callback_count(), 0);
+    assert!(vm.eval::<bool>("return card == nil"));
+    assert_eq!(vm.record(), "pa");
+}
+
+#[test]
+fn the_selection_stays_on_its_source_as_it_changes_section() {
+    let vm = PackVm::new("p-select");
+    vm.exec(r#"slow["/p"] = true"#);
+    vm.watch_with_plugin_window();
+    several(&vm, &["pb", "pslow"]);
+    vm.tick();
+    let (at, _): (usize, Option<usize>) = vm.eval("return card.selected()");
+    assert!(vm.selection().0.contains("◌ pb"), "{:?}", vm.selection());
+    vm.exec(r#"slow["/p"] = nil; slow["/pslow"] = true"#);
+    tick_until(&vm, 3000, |vm| installed_ids(vm, &["pb"]));
+    assert!(vm.selection().0.contains("▸ pb"), "{:?}", vm.selection());
+    assert_ne!(vm.eval::<usize>("return (card.selected())"), at);
+    vm.exec(r#"slow["/pslow"] = nil"#);
+}
+
+#[test]
+fn the_bar_is_a_thin_line_in_two_styles() {
+    let vm = PackVm::new("p-bar");
+    let bar = |args: &str| -> String {
+        vm.eval(&format!(
+            r#"local out = {{}}
+            for _, s in ipairs(require("ttymap.window").bar({args})) do
+                out[#out + 1] = s.style .. ":" .. s.text
+            end
+            return table.concat(out, " ")"#
+        ))
+    };
+    assert_eq!(
+        bar("5, 9, 18"),
+        format!("accent:{} muted:{}", "━".repeat(10), "─".repeat(8))
+    );
+    assert_eq!(bar("0, 0, 4"), "accent: muted:────");
+    assert_eq!(bar("12, 9, 4"), "accent:━━━━ muted:");
+    assert_eq!(bar("1, 2, 0"), "accent: muted:");
+}
+
 // ── ttymap's own plugins ────────────────────────────────────────────
 
 const ADD_DEFAULTS: &str = r#"require("ttymap.pack").add_defaults()"#;
@@ -1907,7 +2231,7 @@ fn defaults_install_on_first_start() {
     let (vm, up, id) = with_defaults("d-first");
     let tagged = git(&up.dir, &["rev-parse", "v1.0.0^{commit}"]);
     assert_eq!(vm.followed(&id), (Some("v1.0.0".into()), tagged));
-    assert_eq!(vm.notes(), "ttymap plugins: installed");
+    assert_eq!(vm.notes(), "");
     assert!(!vm.lock_path().exists());
 }
 
@@ -1932,7 +2256,7 @@ fn defaults_follow_the_running_version() {
         assert_eq!(vm.record(), "", "before the fetch");
         vm.run_to_end();
         assert_eq!(vm.record(), record);
-        assert_eq!(vm.notes(), "ttymap plugins: installed");
+        assert_eq!(vm.notes(), "");
         let tag = format!("v{version}");
         let commit = git(&up.dir, &["rev-parse", &format!("{tag}^{{commit}}")]);
         assert_eq!(vm.followed(&id), (Some(tag), commit));
@@ -1945,12 +2269,17 @@ fn defaults_fall_back_to_old_code() {
     let (vm, up, id) = with_defaults("d-fallback");
     let record = vm.followed(&id);
     let vm = vm.restart_as(&up, "3.0.0");
+    vm.watch_with_plugin_window();
     vm.exec(ADD_DEFAULTS);
     vm.run_to_end();
     assert_eq!(vm.record(), "demo1 other1");
     assert_eq!(
         vm.notes(),
         "ttymap plugins: using v1.0.0 until v3.0.0 can be fetched"
+    );
+    assert!(
+        vm.eval::<bool>("return card == nil"),
+        "an older copy opens nothing"
     );
     assert_eq!(vm.followed(&id), record);
     let state: String = vm.eval(r#"return require("ttymap.pack").list().packages[1].state"#);
@@ -1994,9 +2323,30 @@ fn a_fetch_that_lands_after_the_fallback_asks_for_a_restart() {
     assert_eq!(
         vm.notes(),
         "ttymap plugins: using v1.0.0 until v2.0.0 can be fetched\n\
-         ttymap plugins: installed, restart ttymap to load it"
+         Restart ttymap to load changes"
     );
     assert_eq!(vm.followed(&id).0.as_deref(), Some("v2.0.0"));
+}
+
+#[test]
+fn a_restart_after_an_install_is_the_open_windows_to_say() {
+    let (vm, up, _) = with_defaults("d-late-open");
+    let vm = vm.restart_as(&up, "2.0.0");
+    vm.exec(RUSHING_CLOCK);
+    vm.open_plugin_window();
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert!(vm.eval::<bool>("return card ~= nil"));
+    assert_eq!(
+        vm.notes(),
+        "ttymap plugins: using v1.0.0 until v2.0.0 can be fetched"
+    );
+    assert!(
+        vm.whole_window_at(80)
+            .contains("restart ttymap to load the changes"),
+        "{}",
+        vm.whole_window_at(80)
+    );
 }
 
 #[test]
@@ -2158,7 +2508,7 @@ fn corrupt_user_lockfile_leaves_the_defaults_alone() {
     assert_eq!(vm.record(), "demo2 other2");
     assert_eq!(
         vm.notes(),
-        "pack: cannot read pack-lock.json: not valid JSON\nttymap plugins: installed"
+        "pack: cannot read pack-lock.json: not valid JSON"
     );
 }
 
@@ -2175,7 +2525,7 @@ fn corrupt_record_leaves_other_packages_alone() {
     assert_eq!(vm.record(), "demo1 other1 mine");
     assert_eq!(
         vm.notes(),
-        "pack: cannot read following.json: not valid JSON\nup: installed"
+        "pack: cannot read following.json: not valid JSON"
     );
 
     let moved = up.commit(&[("lua/plugin/mine.lua", &recorder("moved"))]);
@@ -2414,7 +2764,7 @@ fn a_second_default_installs_at_its_pin() {
     let (vm, _, org, id) = with_org("o-first");
     let tagged = git(&org.dir, &["rev-parse", "v1.0.0^{commit}"]);
     assert_eq!(vm.followed(&id), (Some("v1.0.0".into()), tagged));
-    assert_eq!(vm.notes(), "ttymap plugins: installed\norg: installed");
+    assert_eq!(vm.notes(), "");
     assert!(!vm.lock_path().exists());
 }
 
@@ -2427,7 +2777,7 @@ fn a_second_default_follows_a_new_pin() {
     assert_eq!(vm.record(), "demo1 other1", "before the fetch");
     vm.run_to_end();
     assert_eq!(vm.record(), "demo1 other1 solo2 solo2 setup nil");
-    assert_eq!(vm.notes(), "org: installed");
+    assert_eq!(vm.notes(), "");
     let tagged = git(&org.dir, &["rev-parse", "v2.0.0^{commit}"]);
     assert_eq!(vm.followed(&id), (Some("v2.0.0".into()), tagged));
 }
@@ -2449,12 +2799,15 @@ fn a_second_default_falls_back_to_old_code() {
 fn a_second_default_is_named_by_its_repository_in_the_plugin_window() {
     let (vm, _, _, _) = with_org("o-window");
     vm.open_plugin_window();
-    assert_eq!(
-        vm.window(),
-        "▸ ttymap built-in  v1.0.0  0 plugins\n\
-         ▸ ttymap extras    v1.0.0  2 plugins\n\
-         ▸ org              v1.0.0  1 plugin"
-    );
+    let names: Vec<String> = vm
+        .window_at(80)
+        .lines()
+        .map(|l| {
+            let name = l.trim_start().trim_start_matches("▸ ");
+            name.split("  ").next().unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(names, ["ttymap extras", "org", "ttymap built-in"]);
 }
 
 #[test]
@@ -2538,7 +2891,7 @@ fn a_package_for_a_newer_ttymap_says_so_once() {
     assert_eq!(vm.record(), "");
     assert_eq!(
         vm.notes(),
-        "up: needs ttymap 0.14.0 or newer, this is 0.13.2\nup: installed"
+        "up: needs ttymap 0.14.0 or newer, this is 0.13.2"
     );
     assert!(
         vm.listed_one()
@@ -2560,7 +2913,7 @@ fn a_package_for_this_ttymap_or_an_older_one_loads() {
     {
         let vm = needing(&format!("v-ok-{i}"), needs, running);
         assert_eq!(vm.record(), "demo", "{needs} on {running}");
-        assert_eq!(vm.notes(), "up: installed");
+        assert_eq!(vm.notes(), "");
     }
 }
 
@@ -2568,10 +2921,7 @@ fn a_package_for_this_ttymap_or_an_older_one_loads() {
 fn a_ttymap_version_that_is_not_one_warns_and_loads() {
     let vm = needing("v-bad", "soon", "0.14.0");
     assert_eq!(vm.record(), "demo");
-    assert_eq!(
-        vm.notes(),
-        "up: ttymap-version is not a version: soon\nup: installed"
-    );
+    assert_eq!(vm.notes(), "up: ttymap-version is not a version: soon");
 }
 
 // ── list ────────────────────────────────────────────────────────────
@@ -2729,7 +3079,7 @@ fn list_says_git_is_missing_for_every_package() {
     assert_eq!(
         vm.listed(),
         "o/r - - failed(cannot run git: git: not found) \n\
-         o/other - - failed(cannot run git) "
+         o/other - - failed(cannot run git: git: not found) "
     );
 }
 
@@ -2920,7 +3270,8 @@ fn run_starts_an_update_or_a_restore() {
 
 impl PackVm {
     /// Open the plugin window. Its spec becomes the global `card`.
-    fn open_plugin_window(&self) {
+    /// Load the plugin window, which opens when an operation starts.
+    fn watch_with_plugin_window(&self) {
         self.exec(
             r#"
             ttymap.window.open = function(spec)
@@ -2928,15 +3279,19 @@ impl PackVm {
                 return { close = function() card = nil end, show = function() return false end }
             end
             require "plugin.plugins"
-            commands["Plugins"]()
             "#,
         );
+    }
+
+    fn open_plugin_window(&self) {
+        self.watch_with_plugin_window();
+        self.exec(r#"commands["Plugins"]()"#);
         self.window();
     }
 
-    /// The rows of the plugin window, `width` columns wide inside.
-    fn window_at(&self, width: usize) -> String {
-        self.eval(&format!(
+    /// The lines of the plugin window, `width` columns wide inside.
+    fn whole_window_at(&self, width: usize) -> String {
+        let text: String = self.eval(&format!(
             r#"
             local out = {{}}
             for _, row in ipairs(card.items({width})) do
@@ -2946,7 +3301,26 @@ impl PackVm {
             end
             return table.concat(out, "\n")
             "#
-        ))
+        ));
+        text.trim_end_matches('\n').to_string()
+    }
+
+    /// Its rows of sources, without the lines along the top, the
+    /// section titles and the blank lines between them.
+    fn window_at(&self, width: usize) -> String {
+        let whole = self.whole_window_at(width);
+        let rows: Vec<&str> = whole
+            .lines()
+            .skip(1)
+            .filter(|l| {
+                let t = l.trim_start();
+                !(t.is_empty()
+                    || t.starts_with(['━', '─'])
+                    || t.contains(" failed") && t.starts_with(|c: char| c.is_ascii_digit())
+                    || t.ends_with(')') && t.starts_with(|c: char| c.is_ascii_uppercase()))
+            })
+            .collect();
+        rows.join("\n")
     }
 
     fn window(&self) -> String {
@@ -2955,7 +3329,7 @@ impl PackVm {
 
     /// The row the selection is on, and the last one to keep in view.
     fn selection(&self) -> (String, Option<String>) {
-        let window = self.window();
+        let window = self.whole_window_at(40);
         let (at, last): (usize, Option<usize>) = self.eval("return card.selected()");
         let row = |n: usize| window.lines().nth(n - 1).expect("a row").to_string();
         (row(at), last.map(row))
@@ -3036,7 +3410,8 @@ fn plugin_window_has_one_row_per_source() {
     assert_eq!(vm.eval::<String>("return card.place"), "center");
     assert_eq!(
         vm.window(),
-        "✗ setup  entry 1: no source\n\
+        "✗ setup\n\
+         \x20   entry 1: no source\n\
          ▸ ttymap built-in  v1.0.0  2 plugins\n\
          ▸ ttymap extras    v1.0.0  2 plugins\n\
          ▸ init.lua                 1 plugin\n\
@@ -3048,7 +3423,7 @@ fn plugin_window_has_one_row_per_source() {
     assert_eq!(
         vm.window_at(200),
         format!(
-            "  ✗ setup  entry 1: no source\n\
+            "  ✗ setup\n\
              \x20     entry 1: no source\n\
              \x20 ▾ ttymap built-in  v1.0.0  2 plugins\n\
              \x20     app\n\
@@ -3206,8 +3581,8 @@ fn plugin_window_says_what_state_a_package_is_in() {
     vm.fake_list("{}", "{}");
     vm.open_plugin_window();
     for (state, row) in [
-        ("state = 'waiting'", "▸ r                v2      waiting"),
-        ("state = 'working'", "▸ r                v2      fetching"),
+        ("state = 'waiting'", "◌ r                v2      waiting"),
+        ("state = 'working'", "◌ r                v2      fetching"),
         (
             "state = 'differs'",
             "▸ r                v2      differs from…",
@@ -3224,7 +3599,11 @@ fn plugin_window_says_what_state_a_package_is_in() {
     ] {
         let package = package("h/o/r", &format!("version = 'v2', {state}"));
         vm.fake_list(&format!("{{ {package} }}"), "{}");
-        assert_eq!(vm.window().lines().last(), Some(row));
+        let window = vm.window();
+        let r = window
+            .lines()
+            .find(|l| l.split_whitespace().nth(1) == Some("r"));
+        assert_eq!(r, Some(row));
     }
 }
 
@@ -3238,15 +3617,13 @@ fn plugin_window_shows_a_whole_message_when_opened() {
     );
     vm.fake_list(&format!("{{ {package} }}"), "{}");
     vm.open_plugin_window();
-    vm.press_all(&["<C-n>", "<Enter>"]);
+    let under = ["    remote: Repository not found. fatal:", "    終"];
     assert_eq!(
-        vm.window().lines().skip(2).collect::<Vec<_>>(),
-        [
-            "    h/o/r v2",
-            "    fetch failed: remote: Repository not",
-            "    found. fatal: 終"
-        ]
+        vm.window().lines().skip(1).take(2).collect::<Vec<_>>(),
+        under
     );
+    vm.press_all(&["<Enter>"]);
+    assert_eq!(vm.window().lines().nth(3), Some("    h/o/r v2"));
 }
 
 #[test]
@@ -3257,16 +3634,14 @@ fn plugin_window_shows_setup_problems_first() {
     vm.open_plugin_window();
     let rows = |vm: &PackVm| -> Vec<String> { vm.window().lines().map(String::from).collect() };
     assert_eq!(
-        rows(&vm)[..2],
+        rows(&vm)[..5],
         [
-            "✗ setup  entry 1: a source cannot start…",
-            "✗ setup  entry 2: no source"
+            "✗ setup",
+            "    entry 1: a source cannot start with",
+            "    '-'",
+            "✗ setup",
+            "    entry 2: no source"
         ]
-    );
-    vm.press_all(&["<Enter>"]);
-    assert_eq!(
-        rows(&vm)[1..3],
-        ["    entry 1: a source cannot start with", "    '-'"]
     );
 }
 
@@ -3287,8 +3662,7 @@ fn plugin_window_rows_never_wrap() {
     );
     vm.open_plugin_window();
     for width in 1..=70 {
-        let window = vm.window_at(width);
-        assert_eq!(window.lines().count(), 7, "{width}: {window}");
+        let window = vm.whole_window_at(width);
         for row in window.lines() {
             assert!(row.width() <= width, "{width}: {row}");
         }
@@ -3393,17 +3767,17 @@ fn plugin_window_selection_stays_when_states_change() {
         plugin,
     );
     vm.open_plugin_window();
-    vm.press_all(&["<C-n>", "<Enter>", "<C-n>"]);
+    vm.press_all(&["<Enter>", "<C-n>", "<C-n>"]);
     assert!(vm.selection().0.starts_with("▸ s"));
     list(plugin, "state = 'working'");
-    assert!(vm.selection().0.starts_with("▸ s"), "{:?}", vm.selection());
+    assert!(vm.selection().0.starts_with("◌ s"), "{:?}", vm.selection());
 
     list(
         &format!("state = 'failed', message = 'x: y', {plugin}"),
         plugin,
     );
     vm.window();
-    vm.press_all(&["<Up>"]);
+    vm.press_all(&["<Up>", "<Up>"]);
     assert_eq!(vm.selection().0, "    a");
     list("", "");
     assert_eq!(
@@ -3420,15 +3794,15 @@ fn plugin_window_follows_an_install() {
     let commit = up.commit_demo("one");
     vm.declare(&up, DEMO);
     vm.open_plugin_window();
-    vm.press_all(&["<C-n>", "<Enter>"]);
+    vm.press_all(&["<Enter>"]);
     let window = vm.window_at(200);
     assert!(window.contains("  waiting\n"), "{window}");
     assert!(!window.contains("demo"), "{window}");
     vm.run_to_end();
     let window = vm.window_at(200);
-    assert!(window.contains("  1 plugin\n"), "{window}");
+    assert!(window.contains("  installed  "), "{window}");
     assert!(
-        window.ends_with(&format!(" {}\n      demo", &commit[..7])),
+        window.contains(&format!(" {}\n      demo\n", &commit[..7])),
         "{window}"
     );
 }

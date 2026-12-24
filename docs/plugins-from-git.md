@@ -120,8 +120,15 @@ working on a plugin ([In a git repository](plugin-api.md#in-a-git-repository)).
 It does not go with `version`.
 
 A plugin that is not installed yet is fetched in the background when
-ttymap starts, and works as soon as it arrives. Apart from
-[ttymap's own plugins](#choosing-plugins), which follow the running version,
+ttymap starts, and works as soon as it arrives. Several repositories are
+fetched at once; their plugins still load in the order they are declared.
+
+When a start has plugins to install, the **Plugins** window (below) opens
+by itself. After an install that went well it closes again two seconds
+later, unless you pressed a key in it. Keys it does not use still move
+the map.
+
+Apart from [ttymap's own plugins](#choosing-plugins), which follow the running version,
 nothing else is fetched or changed without one of these palette (`:`) commands:
 
 | Command | What it does |
@@ -133,10 +140,20 @@ Code that is already loaded keeps running until you restart ttymap.
 
 **Plugins** opens a window with one row per source: ttymap itself, its
 fetched plugins (`ttymap extras`, and each that has its own repository),
-your own (`init.lua`), and each package.
-Enter opens a row: its plugins, the installed commit, and the whole message
-when something failed. Each plugin row also shows its Lua time per frame.
-`u` and `R` do the same as the two commands.
+your own (`init.lua`), and each package. The rows stand in sections by
+state, those that need you first: Failed, Working, Updated, Installed,
+Loaded, Not loaded.
+
+A failed row shows why under it; an updated one shows
+the commits it moved from and to, and the newest commit subjects.
+Enter opens a row: its plugins and the installed commit. Each plugin row
+also shows its Lua time per frame. `u` and `R` do the same as the two
+commands, and the window opens by itself for those.
+
+The top right counts the repositories fetched from git. While they are
+fetched, a thin bar under the keys shows how many are done, and the
+selection stays on its row as rows change section. Afterwards that line says what came of it, and once whether to
+restart. While the window is open, what it shows is not also a toast.
 
 The exact commits are recorded in `pack-lock.json` next to your
 `init.lua`. Keep both in your dotfiles and another machine installs the

@@ -91,6 +91,15 @@ fn a_headless_app_answers_ctl_at_its_size_and_writes_nothing_to_stdout() {
         (Some(20), Some(6))
     );
 
+    // A first start opens the Plugins window, which stays over the map
+    // when the fetches fail. Hide it once it is there.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !stdout(&ctl(&home, &socket, &["screen"])).contains("plugins") {
+        assert!(Instant::now() < deadline, "no Plugins window");
+        sleep(Duration::from_millis(100));
+    }
+    ctl(&home, &socket, &["send", r#"{"type":"ToggleWindows"}"#]);
+
     let asked = Instant::now();
     let text = stdout(&ctl(&home, &socket, &["screen"]));
     assert!(
