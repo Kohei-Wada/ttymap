@@ -908,6 +908,14 @@ mod tests {
         }
         let text = String::from_utf8_lossy(&request).into_owned();
         let path = text.split(' ').nth(1).unwrap_or("").to_string();
+        // Only this server's paths: something else on the machine may knock.
+        if path != "/tilejson"
+            && !["/b1/", "/b2/", "/dem/"]
+                .iter()
+                .any(|p| path.starts_with(p))
+        {
+            return;
+        }
         if let Some(agent) = text.lines().find_map(|l| {
             l.strip_prefix("user-agent: ")
                 .or(l.strip_prefix("User-Agent: "))
@@ -926,14 +934,7 @@ mod tests {
             if after > 0 && n >= after {
                 *s.build.lock().unwrap() = "b2".into();
             }
-            // Only this server's tiles: a port is reused, and a client of a
-            // test gone before may still retry there.
-            if ["/b1/", "/b2/", "/dem/"]
-                .iter()
-                .any(|p| path.starts_with(p))
-            {
-                s.paths.lock().unwrap().push(path.clone());
-            }
+            s.paths.lock().unwrap().push(path.clone());
             s.in_flight.fetch_sub(1, Ordering::SeqCst);
             if s.broken.lock().unwrap().contains(&path) {
                 b"no tile".to_vec()
