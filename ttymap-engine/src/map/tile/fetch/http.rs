@@ -10,8 +10,8 @@
 //!
 //! A TileJSON source versions its tile URLs per build, so its disk
 //! cache is keyed by build too: `{source dir}/{build id}/{z}/…`. When
-//! a different build resolves, the [`TileDir`] moves to it and the
-//! other build directories are deleted.
+//! a different build resolves, the [`TileDir`] moves to it; the older
+//! builds' tiles stay for the disk budget to evict.
 //!
 //! Disk cache is **not** this module's concern — wrap with
 //! `super::DiskCachedFetcher` to add a read-through / write-through
@@ -128,8 +128,6 @@ impl HttpFetcher {
             if tile_dir.set(build.clone()) {
                 log::info!("tile cache: switched to {}", build.display());
             }
-            let (root, build) = (root.clone(), build);
-            std::thread::spawn(move || remove_other_builds(&root, &build));
         }
         log::info!("tile source {}: {}", self.source.name(), template);
         Ok(template)
@@ -162,24 +160,6 @@ fn build_dir(root: &Path, template: &str) -> PathBuf {
         })
         .unwrap_or("unversioned");
     root.join(id)
-}
-
-/// Delete every directory under `root` except `keep`: tiles of older
-/// builds, and the unversioned `{z}` dirs of earlier ttymap versions.
-fn remove_other_builds(root: &Path, keep: &Path) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path == keep || !entry.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
-        match fs::remove_dir_all(&path) {
-            Ok(()) => log::info!("tile cache: removed stale {}", path.display()),
-            Err(e) => log::warn!("tile cache: removing {} failed: {e}", path.display()),
-        }
-    }
 }
 
 fn parse_template(body: &[u8]) -> Result<String, FetchError> {
@@ -314,12 +294,12 @@ mod tests {
     }
 
     #[test]
-    fn new_build_moves_tile_dir_and_removes_old_builds() {
+    fn new_build_moves_tile_dir_and_keeps_old_builds() {
         let root = temp_root("new-build");
-        for d in ["b1/12", "b0/3", "14"] {
+        for d in ["b1/12", "b0/3"] {
             fs::create_dir_all(root.join(d)).unwrap();
         }
-        let dir = TileDir::new(Some(root.join("b1")));
+        let dir = TileDir::versioned(root.clone(), Some(root.join("b1")));
         // The resolved document says b2; it arrives through the cached
         // copy here only because the test has no TileJSON server.
         fs::write(root.join(TILEJSON_FILE), tilejson("b2")).unwrap();
@@ -329,12 +309,11 @@ mod tests {
 
         assert_eq!(dir.get(), Some(root.join("b2")));
         assert_eq!(dir.generation(), 1);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while ["b1", "b0", "14"].iter().any(|d| root.join(d).exists()) {
-            assert!(Instant::now() < deadline, "old build dirs must be removed");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(root.join(TILEJSON_FILE).exists());
+        assert_eq!(
+            dir.read_order(),
+            [root.join("b2"), root.join("b1"), root.join("b0")]
+        );
+        assert!(root.join("b1/12").exists() && root.join("b0/3").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

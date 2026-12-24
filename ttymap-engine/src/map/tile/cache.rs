@@ -43,11 +43,12 @@ pub struct DiskFastPath {
     pub dir: TileDir,
 }
 
-/// A disk read job: the tile, the file layout to read it from, and
-/// the build generation that layout belongs to.
-type LoadJob = (TileKey, PathBuf, u64);
-/// The decoded tile, or `None` when it isn't on disk (or is broken).
-type Loaded = (TileKey, u64, Option<DecodedTile>);
+/// A disk read job: the tile, the build directories to read it from
+/// in order, and the build generation they belong to.
+type LoadJob = (TileKey, Vec<PathBuf>, u64);
+/// The decoded tile and whether it is an older build's, or `None` when
+/// it isn't on disk (or is broken).
+type Loaded = (TileKey, u64, Option<(DecodedTile, bool)>);
 
 /// Threads that read and decode disk-resident tiles off the render
 /// thread. Spawned on first use.
@@ -71,9 +72,9 @@ impl DiskLoader {
             thread::Builder::new()
                 .name("ttymap-tile-disk".into())
                 .spawn(move || {
-                    for (key, dir, generation) in job_rx {
+                    for (key, dirs, generation) in job_rx {
                         let decoded = panic::catch_unwind(AssertUnwindSafe(|| {
-                            disk::read_tile(&dir, &key).map(|(_, d)| d)
+                            disk::read_newest(&dirs, &key)
                         }))
                         .unwrap_or_else(|_| {
                             error!("cache: panic reading {} from disk", key);
@@ -121,6 +122,11 @@ pub struct TileCache {
     /// Tiles of another zoom a frame asked for with [`Self::want_tile`]:
     /// their arrival asks for a redraw.
     wanted: HashSet<TileKey>,
+    /// Tiles read from an older build, until they arrive again.
+    stale: HashSet<TileKey>,
+    /// Stale tiles that arrived again since [`Self::take_replaced`]:
+    /// what was built from them is out of date.
+    replaced: Vec<TileKey>,
 }
 
 impl TileCache {
@@ -163,6 +169,8 @@ impl TileCache {
             maritime_tiles: maritime::Tiles::new(),
             dem: None,
             wanted: HashSet::new(),
+            stale: HashSet::new(),
+            replaced: Vec::new(),
         }
     }
 
@@ -301,7 +309,22 @@ impl TileCache {
             );
             self.memory_cache.clear();
             self.memory_bytes = 0;
+            self.stale.clear();
+            self.replaced.clear();
         }
+    }
+
+    /// The tiles that arrived in place of an earlier copy since the
+    /// last call.
+    pub fn take_replaced(&mut self) -> Vec<TileKey> {
+        std::mem::take(&mut self.replaced)
+    }
+
+    /// Note that `key` was read from an older build and fetch it again
+    /// behind, without anyone waiting for it.
+    fn refresh(&mut self, key: &TileKey) {
+        self.stale.insert(key.clone());
+        self.enqueue(key.clone(), false);
     }
 
     /// Drain decoded-tile arrivals into the memory LRU. Returns true
@@ -323,6 +346,10 @@ impl TileCache {
             let is_current = key.z.abs_diff(self.current_z) <= 1 || self.wanted.remove(&key);
             if is_current {
                 trace!("poll_completed: {} ({} layers)", key, decoded.layers.len());
+                any_new = true;
+            }
+            if self.stale.remove(&key) {
+                self.replaced.push(key.clone());
                 any_new = true;
             }
             self.insert(key, decoded);
@@ -351,8 +378,11 @@ impl TileCache {
             return false;
         }
         match decoded {
-            Some(decoded) => {
+            Some((decoded, stale)) => {
                 debug!("cache: disk hit {} ({} layers)", key, decoded.layers.len());
+                if stale {
+                    self.refresh(&key);
+                }
                 self.insert(key, decoded);
                 wanted
             }
@@ -369,7 +399,12 @@ impl TileCache {
     /// Hand `key` to the disk loader unless it is already there.
     /// Returns false when there is no disk cache to read from.
     fn load_in_background(&mut self, key: &TileKey, wanted: bool) -> bool {
-        let Some(dir) = self.disk_fast_path.as_ref().and_then(|f| f.dir.get()) else {
+        let Some(dirs) = self
+            .disk_fast_path
+            .as_ref()
+            .map(|f| f.dir.read_order())
+            .filter(|d| !d.is_empty())
+        else {
             return false;
         };
         let generation = self.disk_generation;
@@ -380,7 +415,7 @@ impl TileCache {
         match loader.pending.get_mut(key) {
             Some(w) => *w |= wanted,
             None => {
-                if loader.jobs.send((key.clone(), dir, generation)).is_err() {
+                if loader.jobs.send((key.clone(), dirs, generation)).is_err() {
                     return false;
                 }
                 loader.pending.insert(key.clone(), wanted);
@@ -471,7 +506,9 @@ impl TileCache {
     ///
     /// 1. Memory LRU hit → return immediately, bumping to MRU.
     /// 2. **Disk fast path** (if configured): synchronous file read
-    ///    **and decode** on the calling thread, then insert into
+    ///    **and decode** on the calling thread, from the current build
+    ///    or else the newest older one (then fetched again behind),
+    ///    then insert into
     ///    memory and return the reference, so a disk hit lands in the
     ///    same frame. Callers that know their tiles up front use
     ///    [`Self::load_tiles`] first to read them in parallel.
@@ -489,15 +526,12 @@ impl TileCache {
         }
 
         if let Some(fast) = &self.disk_fast_path
-            && let Some(dir) = fast.dir.get()
-            && let Some((bytes, decoded)) = disk::read_tile(&dir, &key)
+            && let Some((decoded, stale)) = disk::read_newest(&fast.dir.read_order(), &key)
         {
-            debug!(
-                "cache: disk hit {} ({} bytes, {} layers)",
-                key,
-                bytes.len(),
-                decoded.layers.len()
-            );
+            debug!("cache: disk hit {} ({} layers)", key, decoded.layers.len());
+            if stale {
+                self.refresh(&key);
+            }
             self.insert(key.clone(), decoded);
             return self.memory_cache.get(&key).map(|(t, _)| t);
         }
@@ -989,6 +1023,74 @@ mod tests {
             }),
         );
         (cache, log, dir)
+    }
+
+    /// Records each key sent to the lane and whether a frame waits for it.
+    struct BackgroundLane(Arc<Mutex<Vec<(TileKey, bool)>>>);
+    impl TileFetchLane for BackgroundLane {
+        fn enqueue(&self, key: &TileKey, _: TilePriority) {
+            self.0.lock().unwrap().push((key.clone(), true));
+        }
+        fn enqueue_background(&self, key: &TileKey, _: TilePriority) {
+            self.0.lock().unwrap().push((key.clone(), false));
+        }
+        fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+        fn attribution(&self) -> &str {
+            ""
+        }
+        fn is_idle(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_tile_only_an_older_build_has_is_drawn_and_fetched_behind() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ttymap-cache-older-{nanos}"));
+        let (near, far, newer) = (
+            TileKey::new(3, 1, 2),
+            TileKey::new(3, 5, 5),
+            TileKey::new(3, 6, 6),
+        );
+        let fixture = include_bytes!("../../../benches/fixtures/z14.pbf");
+        for key in [&near, &far, &newer] {
+            super::disk::write_disk(&root.join("b1"), key, fixture);
+        }
+        super::disk::write_disk(&root.join("b2"), &newer, fixture);
+        std::fs::create_dir_all(root.join("b2")).unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (tx, rx) = mpsc::channel();
+        let mut cache = TileCache::new(
+            Box::new(BackgroundLane(log.clone())),
+            rx,
+            16,
+            usize::MAX,
+            Some(DiskFastPath {
+                dir: TileDir::versioned(root.clone(), Some(root.join("b2"))),
+            }),
+        );
+
+        assert!(cache.get_tile(near.z, near.x, near.y).is_some());
+        cache.load_tiles(&[far.clone(), newer.clone()]);
+        assert!(cache.peek_tile(&far).is_some() && cache.peek_tile(&newer).is_some());
+        let mut sent = log.lock().unwrap().clone();
+        sent.sort_by_key(|(k, _)| k.x);
+        assert_eq!(
+            sent,
+            [(near.clone(), false), (far.clone(), false)],
+            "older build's tiles are fetched again, nobody waiting; the current one's are not"
+        );
+
+        assert!(cache.take_replaced().is_empty());
+        tx.send((near.clone(), DecodedTile::empty())).unwrap();
+        assert!(cache.poll_completed(), "the new copy asks for a redraw");
+        assert_eq!(cache.take_replaced(), std::slice::from_ref(&near));
+        assert!(cache.take_replaced().is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Prefetch must not read or decode on the calling thread: the

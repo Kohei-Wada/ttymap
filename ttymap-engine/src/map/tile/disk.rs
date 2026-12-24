@@ -5,26 +5,30 @@
 //! - [`fetch::DiskCachedFetcher`] writes through on every successful
 //!   inner-fetch and short-circuits on hit when called from the
 //!   worker pool.
-//! - [`cache::TileCache`] uses the read side as a synchronous
-//!   render-thread fast path, sending hit-bytes straight to the
-//!   decoder lane and bypassing the worker queue. Skipping the
+//! - [`cache::TileCache`] reads and decodes on the render thread or
+//!   its disk loader threads, bypassing the worker queue. Skipping the
 //!   worker queue matters under fast zoom where overflow drop would
 //!   otherwise discard legitimate disk-resident tiles.
 //!
 //! Layout, where `dir` is the per-source directory
-//! (`{cache_root}/{source}`, see [`super::build`]):
+//! (`{cache_root}/{source}`, see [`super::build`]) and `build` the
+//! source's build the tile was fetched from (see [`TileDir`]):
 //!
 //! ```text
-//!   {dir}/{z}/{x}-{y}.pbf
+//!   {dir}/{build}/{z}/{x}-{y}.pbf
 //! ```
+//!
+//! Tiles of older builds stay: a tile the current build lacks on disk
+//! is read from the newest older build that has it.
 //!
 //! Writes go to a unique temp file in the same directory and are
 //! renamed into place, so a killed process or a second instance never
 //! leaves a half-written `.pbf` behind. Files that fail to decode
 //! anyway (left by older versions) are treated as misses and removed.
 //!
-//! [`DiskBudget`] caps the whole cache root: least-recently-used tiles
-//! (by mtime, bumped on read) are deleted off the hot path.
+//! [`DiskBudget`] caps the whole cache root: tiles a newer build has
+//! replaced go first, then the least-recently-used (by mtime, bumped
+//! on read), off the hot path.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,30 +40,78 @@ use super::decode::{self, DecodedTile};
 use super::key::TileKey;
 use super::source::{REMOVED, TileSource};
 
-/// The directory the disk cache currently reads and writes. Fixed for
-/// a fixed-template source; for a TileJSON source it names the build
-/// in use (`None` until one is known) and moves when a different build
-/// resolves. `generation` counts such moves so the memory cache can
-/// drop tiles of the old build.
+/// The directory the disk cache writes, and the ones it reads. Fixed
+/// for a fixed-template source; for a TileJSON source it names the
+/// build in use (`None` until one is known) and moves when a different
+/// build resolves. `generation` counts such moves so the memory cache
+/// can follow. The other build directories of the source are read
+/// after it, newest first.
 #[derive(Clone, Default)]
 pub struct TileDir(Arc<TileDirState>);
 
 #[derive(Default)]
 struct TileDirState {
-    dir: RwLock<Option<PathBuf>>,
+    dirs: RwLock<Dirs>,
     generation: AtomicU64,
 }
 
+#[derive(Default)]
+struct Dirs {
+    /// The source directory whose build directories are read too.
+    root: Option<PathBuf>,
+    current: Option<PathBuf>,
+    /// The other build directories under `root`, newest first.
+    older: Vec<PathBuf>,
+}
+
 impl TileDir {
+    /// A single directory, with no other builds to fall back to.
     pub fn new(dir: Option<PathBuf>) -> Self {
+        Self::with_dirs(Dirs {
+            root: None,
+            current: dir,
+            older: Vec::new(),
+        })
+    }
+
+    /// The build directory `current` of the source directory `root`,
+    /// falling back to the other builds under `root`.
+    pub fn versioned(root: PathBuf, current: Option<PathBuf>) -> Self {
+        let older = older_builds(&root, current.as_deref());
+        Self::with_dirs(Dirs {
+            root: Some(root),
+            current,
+            older,
+        })
+    }
+
+    fn with_dirs(dirs: Dirs) -> Self {
         Self(Arc::new(TileDirState {
-            dir: RwLock::new(dir),
+            dirs: RwLock::new(dirs),
             generation: AtomicU64::new(0),
         }))
     }
 
+    fn dirs(&self) -> std::sync::RwLockReadGuard<'_, Dirs> {
+        self.0.dirs.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The directory tiles are written to.
     pub fn get(&self) -> Option<PathBuf> {
-        self.0.dir.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.dirs().current.clone()
+    }
+
+    /// The directories to read, in order: the current build's, then
+    /// the older ones newest first. None before a build is known.
+    pub fn read_order(&self) -> Vec<PathBuf> {
+        let dirs = self.dirs();
+        match &dirs.current {
+            Some(current) => std::iter::once(current)
+                .chain(&dirs.older)
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        }
     }
 
     pub fn generation(&self) -> u64 {
@@ -68,14 +120,37 @@ impl TileDir {
 
     /// Point at `dir`. Returns whether it replaced a different one.
     pub fn set(&self, dir: PathBuf) -> bool {
-        let mut cur = self.0.dir.write().unwrap_or_else(|e| e.into_inner());
-        let moved = cur.as_ref().is_some_and(|c| *c != dir);
-        *cur = Some(dir);
+        let mut cur = self.0.dirs.write().unwrap_or_else(|e| e.into_inner());
+        let moved = cur.current.as_ref().is_some_and(|c| *c != dir);
+        if let Some(root) = &cur.root {
+            cur.older = older_builds(root, Some(&dir));
+        }
+        cur.current = Some(dir);
         if moved {
             self.0.generation.fetch_add(1, Ordering::AcqRel);
         }
         moved
     }
+}
+
+/// The build directories under a source directory `root` but
+/// `current`, newest first. Build ids sort by age: OpenFreeMap's start
+/// with the date they were built.
+fn older_builds(root: &Path, current: Option<&Path>) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut older: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| {
+            e.file_type().is_ok_and(|t| t.is_dir())
+                && !e.file_name().to_str().is_some_and(is_zoom_dir)
+        })
+        .map(|e| e.path())
+        .filter(|p| Some(p.as_path()) != current)
+        .collect();
+    older.sort_unstable_by(|a, b| b.cmp(a));
+    older
 }
 
 fn tile_path(dir: &Path, key: &TileKey) -> PathBuf {
@@ -114,6 +189,15 @@ pub fn read_tile(dir: &Path, key: &TileKey) -> Option<(Vec<u8>, DecodedTile)> {
             None
         }
     }
+}
+
+/// Read and decode a cached tile from the first of `dirs` that has
+/// it, as [`read_tile`] does. The flag says it came from a later one:
+/// an older build's tile, to be fetched again.
+pub fn read_newest(dirs: &[PathBuf], key: &TileKey) -> Option<(DecodedTile, bool)> {
+    dirs.iter()
+        .enumerate()
+        .find_map(|(i, dir)| read_tile(dir, key).map(|(_, d)| (d, i > 0)))
 }
 
 /// Write a tile's bytes to disk atomically (temp file + rename).
@@ -219,30 +303,41 @@ impl DiskBudget {
     }
 }
 
-/// Before #443 tiles lived in `{root}/{z}/` with no source directory.
-/// Those can't be attributed to a source; delete them. A removed
+/// Before #443 tiles lived in `{root}/{z}/` with no source directory,
+/// and before #463 in `{root}/{source}/{z}/` with no build directory.
+/// Neither can be attributed to a build; delete them. A removed
 /// source's directory is outside [`evict`]'s budget, so it goes too.
 pub fn remove_legacy_layout(root: &Path) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let legacy = entry.file_name().to_str().is_some_and(|n| {
-            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) || REMOVED.contains(&n)
-        });
-        if legacy && entry.file_type().is_ok_and(|t| t.is_dir()) {
-            let path = entry.path();
-            let (files, bytes) = tree_size(&path);
-            match fs::remove_dir_all(&path) {
-                Ok(()) => log::info!(
-                    "tile cache: removed legacy {} ({files} files, {} KiB)",
-                    path.display(),
-                    bytes / 1024
-                ),
-                Err(e) => log::warn!("tile cache: removing legacy {} failed: {e}", path.display()),
+    let sources = TileSource::ALL.map(|s| root.join(s.name()));
+    for dir in std::iter::once(root).chain(sources.iter().map(PathBuf::as_path)) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let legacy = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| is_zoom_dir(n) || (dir == root && REMOVED.contains(&n)));
+            if legacy && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                let path = entry.path();
+                let (files, bytes) = tree_size(&path);
+                match fs::remove_dir_all(&path) {
+                    Ok(()) => log::info!(
+                        "tile cache: removed legacy {} ({files} files, {} KiB)",
+                        path.display(),
+                        bytes / 1024
+                    ),
+                    Err(e) => {
+                        log::warn!("tile cache: removing legacy {} failed: {e}", path.display())
+                    }
+                }
             }
         }
     }
+}
+
+fn is_zoom_dir(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn tree_size(dir: &Path) -> (usize, u64) {
@@ -273,23 +368,40 @@ fn walk(dir: &Path, out: &mut Vec<(PathBuf, u64, SystemTime)>) {
     }
 }
 
-/// Delete stale temp files, then the least-recently-used tiles until
-/// the `.pbf` files of all sources and the terrain tiles under the
-/// cache `root` total at
-/// most 90% of `max_bytes` (headroom so the next check isn't due right
-/// away). Other directories under `root` are not touched. Returns the
-/// number of tiles and bytes deleted.
+/// Delete stale temp files, then tiles until the `.pbf` files of all
+/// sources and the terrain tiles under the cache `root` total at most
+/// 90% of `max_bytes` (headroom so the next check isn't due right
+/// away): first those a newer build of their source also has, then the
+/// least recently used. Other directories under `root` are not
+/// touched. Returns the number of tiles and bytes deleted.
 pub fn evict(root: &Path, max_bytes: u64) -> (usize, u64) {
     let mut files = Vec::new();
     for source in TileSource::ALL {
-        walk(&root.join(source.name()), &mut files);
+        let Ok(builds) = fs::read_dir(root.join(source.name())) else {
+            continue;
+        };
+        for build in builds.flatten() {
+            let mut found = Vec::new();
+            walk(&build.path(), &mut found);
+            let id = build.file_name();
+            files.extend(found.into_iter().map(|(path, len, mtime)| {
+                let at = path
+                    .strip_prefix(build.path())
+                    .ok()
+                    .map(|rel| (source.name(), rel.to_path_buf(), id.clone()));
+                (path, len, mtime, at)
+            }));
+        }
     }
-    walk(&root.join(crate::map::terrain::source::DIR), &mut files);
+    let mut terrain = Vec::new();
+    walk(&root.join(crate::map::terrain::source::DIR), &mut terrain);
+    files.extend(terrain.into_iter().map(|(p, l, m)| (p, l, m, None)));
+
     let now = SystemTime::now();
     let mut tiles = Vec::new();
-    for (path, len, mtime) in files {
+    for (path, len, mtime, at) in files {
         match path.extension().and_then(|e| e.to_str()) {
-            Some("pbf") => tiles.push((path, len, mtime)),
+            Some("pbf") => tiles.push((path, len, mtime, at)),
             Some("tmp") if now.duration_since(mtime).is_ok_and(|age| age > STALE_TMP) => {
                 let _ = fs::remove_file(&path);
             }
@@ -300,14 +412,32 @@ pub fn evict(root: &Path, max_bytes: u64) -> (usize, u64) {
     if total <= max_bytes {
         return (0, 0);
     }
+    let mut newest = std::collections::HashMap::new();
+    for (_, _, _, at) in &tiles {
+        if let Some((source, rel, id)) = at {
+            newest
+                .entry((*source, rel.as_path()))
+                .and_modify(|n: &mut &std::ffi::OsString| *n = (*n).max(id))
+                .or_insert(id);
+        }
+    }
+    let replaced: Vec<bool> = tiles
+        .iter()
+        .map(|(_, _, _, at)| {
+            at.as_ref()
+                .is_some_and(|(source, rel, id)| newest[&(*source, rel.as_path())] != id)
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..tiles.len()).collect();
+    order.sort_by_key(|&i| (!replaced[i], tiles[i].2));
     let target = max_bytes / 10 * 9;
-    tiles.sort_by_key(|t| t.2);
     let (mut n, mut freed) = (0, 0);
-    for (path, len, _) in tiles {
+    for i in order {
         if total <= target {
             break;
         }
-        if fs::remove_file(&path).is_ok() {
+        let (path, len, ..) = &tiles[i];
+        if fs::remove_file(path).is_ok() {
             total -= len;
             freed += len;
             n += 1;
@@ -572,5 +702,102 @@ mod tests {
         let dir = TempDir::new("disk-zoom-iso");
         write_disk(&dir.0, &TileKey::new(4, 1, 1), b"x");
         assert!(read_disk(&dir.0, &TileKey::new(5, 1, 1)).is_none());
+    }
+
+    #[test]
+    fn builds_are_read_current_first_then_newest_first() {
+        let root = TempDir::new("disk-builds");
+        for d in [
+            "20261214_190122_pt",
+            "20261122_124456_pt",
+            "20261220_080001_pt",
+            "14",
+        ] {
+            fs::create_dir_all(root.0.join(d)).unwrap();
+        }
+        fs::write(root.0.join("tilejson.json"), b"{}").unwrap();
+        let dir = TileDir::versioned(root.0.clone(), Some(root.0.join("20261214_190122_pt")));
+        assert_eq!(
+            dir.read_order(),
+            [
+                "20261214_190122_pt",
+                "20261220_080001_pt",
+                "20261122_124456_pt"
+            ]
+            .map(|d| root.0.join(d)),
+            "zoom dirs of the pre-build layout are not builds"
+        );
+        assert!(dir.set(root.0.join("20261227_080001_pt")));
+        assert_eq!(dir.read_order()[0], root.0.join("20261227_080001_pt"));
+        assert_eq!(dir.read_order().len(), 4);
+        assert!(
+            TileDir::versioned(root.0.clone(), None)
+                .read_order()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn read_newest_takes_the_first_build_that_has_the_tile() {
+        let root = TempDir::new("disk-newest");
+        let dirs = ["b3", "b2", "b1"].map(|b| root.0.join(b)).to_vec();
+        let key = TileKey::new(14, 1, 2);
+        assert!(read_newest(&dirs, &key).is_none());
+        write_disk(&dirs[2], &key, SAMPLE);
+        assert!(read_newest(&dirs, &key).is_some_and(|(_, stale)| stale));
+        write_disk(&dirs[0], &key, SAMPLE);
+        assert!(read_newest(&dirs, &key).is_some_and(|(_, stale)| !stale));
+    }
+
+    #[test]
+    fn evict_takes_tiles_a_newer_build_replaced_before_older_unreplaced_ones() {
+        let root = TempDir::new("disk-evict-replaced");
+        let hour = Duration::from_secs(3600);
+        // Only in b1, used longest ago: kept while replaced tiles remain.
+        plant(&root.0.join("openfreemap/b1/14/0-0.pbf"), 1000, hour * 30);
+        // In b1 and b2: b1's copy is replaced, though used recently.
+        plant(
+            &root.0.join("openfreemap/b1/14/1-0.pbf"),
+            1000,
+            Duration::ZERO,
+        );
+        plant(&root.0.join("openfreemap/b2/14/1-0.pbf"), 1000, hour);
+        plant(
+            &root.0.join("openfreemap/b0/14/1-0.pbf"),
+            1000,
+            Duration::ZERO,
+        );
+        plant(&root.0.join("terrarium/10/0-0.pbf"), 1000, hour * 2);
+
+        // 5000 B over a 4000 B cap: down to 3600, two tiles.
+        assert_eq!(evict(&root.0, 4000), (2, 2000));
+        assert!(!root.0.join("openfreemap/b1/14/1-0.pbf").exists());
+        assert!(!root.0.join("openfreemap/b0/14/1-0.pbf").exists());
+        assert!(root.0.join("openfreemap/b2/14/1-0.pbf").exists());
+        assert!(root.0.join("openfreemap/b1/14/0-0.pbf").exists());
+
+        // Then the least recently used, whatever its build.
+        assert_eq!(evict(&root.0, 2500), (1, 1000));
+        assert!(!root.0.join("openfreemap/b1/14/0-0.pbf").exists());
+    }
+
+    #[test]
+    fn zoom_dirs_of_the_pre_build_layout_go() {
+        let root = TempDir::new("disk-legacy-builds");
+        plant(&root.0.join("openfreemap/14/1-1.pbf"), 10, Duration::ZERO);
+        plant(
+            &root.0.join("openfreemap/b1/14/1-1.pbf"),
+            10,
+            Duration::ZERO,
+        );
+        plant(
+            &root.0.join("openfreemap/b0/14/1-1.pbf"),
+            10,
+            Duration::ZERO,
+        );
+        remove_legacy_layout(&root.0);
+        assert!(!root.0.join("openfreemap/14").exists());
+        assert!(root.0.join("openfreemap/b1/14/1-1.pbf").exists());
+        assert!(root.0.join("openfreemap/b0/14/1-1.pbf").exists());
     }
 }

@@ -536,6 +536,11 @@ impl View3dRenderer {
         self.store.forget();
     }
 
+    /// Drop what was built from tile `key`, which has been replaced.
+    pub fn forget_tile(&mut self, key: &TileKey) {
+        self.store.forget_tile(key);
+    }
+
     #[cfg(test)]
     pub(crate) fn kept_scenes(&self) -> usize {
         self.store.kept_scenes()

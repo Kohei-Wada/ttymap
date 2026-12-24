@@ -197,6 +197,9 @@ impl RenderPipeline {
             self.stand_ins.clear();
             self.stand_ins_from = generation;
         }
+        for key in self.tile_cache.take_replaced() {
+            self.forget_tile(&key);
+        }
         if let Some(view) = vp.view3d {
             let z = super::view3d::tile_zoom(vp.zoom, self.renderer.width());
             self.tile_cache.set_view(vp.center.lon, vp.center.lat, z);
@@ -302,6 +305,22 @@ impl RenderPipeline {
                 f.missing = self.gaps.count();
                 f
             })
+    }
+
+    /// Drop what was built from tile `key`, which has been replaced.
+    fn forget_tile(&mut self, key: &TileKey) {
+        let cut: Vec<TileKey> = self
+            .stand_ins
+            .iter()
+            .filter(|(k, (from, _))| *k == key || from == key)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in cut {
+            self.stand_ins.pop(&k);
+        }
+        self.talls.pop(key);
+        self.places.pop(key);
+        self.view3d.forget_tile(key);
     }
 
     /// A small flat map of [`INSET_LAYERS`], without names, its water
@@ -968,6 +987,127 @@ mod tests {
         assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-f")));
         pipeline.render(&tilted, &Default::default(), 0.0);
         assert_eq!(pipeline.view3d.kept_scenes(), 0, "new tile build");
+    }
+
+    /// A cache whose disk has `key` only in an older build than the
+    /// current one, and the sender of the tiles its lane brings.
+    fn stale_on_disk(
+        name: &str,
+        key: &TileKey,
+        bytes: &[u8],
+    ) -> (
+        TileCache,
+        mpsc::Sender<(TileKey, DecodedTile)>,
+        std::path::PathBuf,
+    ) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ttymap-pipeline-{name}-{nanos}"));
+        crate::map::tile::disk::write_disk(&root.join("b1"), key, bytes);
+        std::fs::create_dir_all(root.join("b2")).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let cache = TileCache::new(
+            Box::new(NoopLane),
+            rx,
+            64,
+            usize::MAX,
+            Some(DiskFastPath {
+                dir: TileDir::versioned(root.clone(), Some(root.join("b2"))),
+            }),
+        );
+        (cache, tx, root)
+    }
+
+    #[test]
+    fn what_was_built_from_a_replaced_tile_is_built_again() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        // Drawn in place of the z14 tiles of the view, and named at z13.
+        let key = TileKey::new(14, 14549, 6451).ancestor(1);
+        let (cache, tx, root) = stale_on_disk("replaced", &key, &bytes);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = whole(cache, styler, 200, 120);
+        let view = |zoom| Viewport {
+            zoom,
+            ..shinjuku(None)
+        };
+        let draw = |pipeline: &mut RenderPipeline| {
+            pipeline.render(&view(13.5), &Default::default(), 0.0);
+            pipeline.render(&view(14.5), &Default::default(), 0.0);
+        };
+
+        draw(&mut pipeline);
+        let parts: Vec<(TileKey, Arc<DecodedTile>)> = pipeline
+            .stand_ins
+            .iter()
+            .filter(|(_, (from, _))| *from == key)
+            .map(|(k, (_, part))| (k.clone(), part.clone()))
+            .collect();
+        assert!(!parts.is_empty(), "z14 tiles stand in from it");
+        let places = pipeline.places.peek(&key).cloned().expect("its names");
+        pipeline.talls.put(key.clone(), Arc::from(vec![1.0f32]));
+        draw(&mut pipeline);
+        assert!(Arc::ptr_eq(&places, pipeline.places.peek(&key).unwrap()));
+
+        tx.send((key.clone(), decode::decode(&bytes))).unwrap();
+        assert!(pipeline.poll_tiles());
+        draw(&mut pipeline);
+        for (k, part) in &parts {
+            let (_, now) = pipeline.stand_ins.peek(k).expect("cut again");
+            assert!(!Arc::ptr_eq(part, now), "stand-in for {k}");
+        }
+        assert!(!Arc::ptr_eq(&places, pipeline.places.peek(&key).unwrap()));
+        assert!(!pipeline.talls.contains(&key), "tallest buildings");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_replaced_tile_draws_as_if_it_had_come_first() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/shinjuku-14-14549-6451.pbf"
+        ))
+        .expect("fixture");
+        let key = TileKey::new(14, 14549, 6451);
+        let tilted = shinjuku(Some(View3d {
+            heading: 30.0,
+            pitch: 40.0,
+            alt: None,
+            ..View3d::default()
+        }));
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+
+        let (tx, rx) = mpsc::channel();
+        let cache = TileCache::new(Box::new(NoopLane), rx, 64, usize::MAX, None);
+        let mut fresh = whole(cache, styler.clone(), 200, 120);
+        tx.send((key.clone(), DecodedTile::empty())).unwrap();
+        fresh.poll_tiles();
+        let want = fresh
+            .render(&tilted, &Default::default(), 0.0)
+            .expect("frame")
+            .to_ansi();
+
+        let (cache, tx, root) = stale_on_disk("redraw", &key, &bytes);
+        let mut replaced = whole(cache, styler, 200, 120);
+        assert!(replaced.tile_cache.get_tile(key.z, key.x, key.y).is_some());
+        let old = replaced
+            .render(&tilted, &Default::default(), 0.0)
+            .expect("frame")
+            .to_ansi();
+        assert!(old != want, "the older build's tile is drawn");
+        tx.send((key.clone(), DecodedTile::empty())).unwrap();
+        assert!(replaced.poll_tiles(), "its new copy asks for a redraw");
+        let now = replaced
+            .render(&tilted, &Default::default(), 0.0)
+            .expect("frame")
+            .to_ansi();
+        assert!(now == want, "nothing of the old copy stays drawn");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
