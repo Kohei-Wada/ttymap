@@ -7,6 +7,9 @@ How the 3D view draws the earth as a ball from far out, part of the
 center, bends away from a sphere seen from far enough out. High above
 the sea, the earth is seen as a ball.
 
+- An eye faces a point on the ground ahead; past half round the earth
+  the shortest way back from there is not the way it came, so the
+  ball's foot and facing are found from a step back along that way.
 - Through a band of eye heights, 700 to 1500 km, the near ground ends at
   a depth that shrinks to nothing (`globe::near_end`). The ball draws
   everything past that depth, the seam. Fills are cut at the seam by
@@ -61,6 +64,9 @@ the sea, the earth is seen as a ball.
   once and kept.
 - Plugins' marks, lines and models, and the `Lens`, stand on the near
   ground short of the seam and on the ball past it, a model upright
-  there. A line on the ball is laid
+  there. An eye places models from where it stands, in `f64`: near
+  ones in ground metres round it, on the ball ones in space from it.
+  Its metres from the map center far ahead, in `f32`, are too coarse
+  for a model beside it. A line on the ball is laid
   in 0.1° steps. Names: the near ground's short of the seam, the ball's
   past it, placed together.

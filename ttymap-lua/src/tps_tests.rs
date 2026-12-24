@@ -1147,6 +1147,24 @@ fn far_out_the_chase_camera_keeps_the_earth_in_view() {
 }
 
 #[test]
+fn far_out_the_cockpit_looks_down_at_the_earth_in_the_middle_of_the_view() {
+    run_plugin(
+        r#"
+        view.eye = function() return { fov = 45 } end
+        view.area_height = function() return 50 end
+        for _, alt in ipairs({ 20000000, 100000000 }) do
+            tps.fly("shuttle", { lon = 140, lat = 36, alt = alt, heading = 60 })
+            tick()
+            for _ = 1, 8 do press("a") end
+            for _ = 1, 5 do tick() end
+            assert(model.removed, "in the cockpit")
+            near(cam.pitch, 90 - 86, 1e-9)
+        end
+        "#,
+    );
+}
+
+#[test]
 fn far_out_the_dials_read_km_s_and_km_and_fit() {
     run_ui(
         r#"
