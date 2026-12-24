@@ -1784,7 +1784,11 @@ fn wall_of(tall: f32, away: f64) -> (LonLat, f64, [LonLat; 2]) {
     let bytes = std::fs::read(SHINJUKU.path).expect("fixture");
     let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
     let renderer = Renderer::new(styler, "en".to_string(), 200, 120);
-    let scene = super::scene::Scene::new(&decode::decode(&bytes), &renderer);
+    let scene = super::scene::Scene::new(
+        &decode::decode(&bytes),
+        &renderer,
+        super::scene::meters(&SHINJUKU.key),
+    );
     let c = crate::geo::ll2tile(SHINJUKU.center.lon, SHINJUKU.center.lat, 14);
     let (cx, cy) = (
         c.x - f64::from(SHINJUKU.key.x),

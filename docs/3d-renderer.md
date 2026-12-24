@@ -145,7 +145,7 @@ size, where the near ground ends, the pivot, and the near and far grids
 A `Lens` built from it rebuilds the camera and maps both ways; marks are
 projected in the engine (`view3d/marks.rs`) against the same `Relief`,
 so a mark is found where it is drawn. A `World` (`view3d/world.rs`)
-answers its ground, roofs and walls without the camera, for `ttymap.world`.
+answers ground, roofs, decks and walls without the camera, for `ttymap.world`.
 
 - Screen to ground leaves buildings out: the ground under a roof is
   where a mark on it stands.

@@ -54,24 +54,110 @@ fn mid_fog(way: Way) -> f32 {
     }
 }
 
-/// Slope a raised way comes down at to where it meets a lower one.
-const RAMP: f32 = 0.06;
+/// Slope a raised way comes down or up at to where it meets another.
+pub(super) const RAMP: f32 = 0.06;
 
-/// How high a raised way's deck stands `s` along it over the ground `z`
-/// there: `deck` over the higher of that and the straight line between
-/// the ground `chord` where it enters and leaves the tile, coming down at
-/// `RAMP` to the heights its ends may stand at, `m` metres a tile unit.
-fn deck_z(d: &Deck, deck: f32, m: f32, s: f32, z: f32, chord: [f32; 2]) -> f32 {
-    let ([s0, s1], len) = (d.within, d.along[d.along.len() - 1]);
-    let rise = deck
-        .min(d.ends[0] + RAMP * m * s)
-        .min(d.ends[1] + RAMP * m * (len - s));
-    let line = chord[0] + (chord[1] - chord[0]) * (s - s0) / (s1 - s0).max(1e-9);
-    z.max(line) + rise
+/// How high a raised way's deck stands over the ground `s` along it,
+/// `len` long: `deck`, coming down or up at `RAMP` to the heights its
+/// `ends` stand at, from `inset` in from each, straight between them
+/// where it is too short for that, `m` metres a tile unit.
+pub(super) fn rise(ends: [f32; 2], inset: [f32; 2], deck: f32, m: f32, s: f32, len: f32) -> f32 {
+    let ([a, b], r) = (ends, RAMP * m);
+    let len = (len - inset[0] - inset[1]).max(0.0);
+    let s = (s - inset[0]).clamp(0.0, len);
+    if (a - b).abs() > r * len {
+        return a + (b - a) * s / len.max(1e-9);
+    }
+    deck.max(a - r * s)
+        .max(b - r * (len - s))
+        .min(a + r * s)
+        .min(b + r * (len - s))
 }
 
-fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+/// How high a raised way's deck stands `s` along it over the ground `z`
+/// there: over the higher of that and the straight line between the
+/// ground `chord` where it enters and leaves the tile, by `rise` taken
+/// straight between the ends of `knee`, the stretch between two of its
+/// cuts that `s` lies on, so a bridge too short to reach its height lies
+/// level; `m` metres a tile unit.
+pub(super) fn deck_z(
+    d: &Deck,
+    deck: f32,
+    m: f32,
+    s: f32,
+    z: f32,
+    chord: [f32; 2],
+    knee: [f32; 2],
+) -> f32 {
+    let ([s0, s1], len) = (d.within, d.along[d.along.len() - 1]);
+    let line = chord[0] + (chord[1] - chord[0]) * (s - s0) / (s1 - s0).max(1e-9);
+    let up = |s: f32| rise(d.ends, d.inset, deck, m, s, len);
+    let t = (s - knee[0]) / (knee[1] - knee[0]).max(1e-9);
+    z.max(line) + up(knee[0]) + (up(knee[1]) - up(knee[0])) * t.clamp(0.0, 1.0)
+}
+
+/// Metres at most between the points where a deck takes up the ground
+/// under it again, so decks side by side stand alike over a slope.
+const GROUND_STEP: f32 = 10.0;
+
+/// The stretches between `cuts` along a deck, none longer than
+/// `GROUND_STEP`, `m` metres a tile unit, each with the two cuts it lies
+/// between.
+pub(super) fn spans(mut cuts: [f32; 6], m: f32) -> impl Iterator<Item = ([f32; 2], [f32; 2])> {
+    cuts.sort_by(f32::total_cmp);
+    let step = GROUND_STEP / m;
+    (0..5).flat_map(move |k| {
+        let (a, b) = (cuts[k], cuts[k + 1]);
+        let n = if b > a {
+            ((b - a) / step).ceil() as usize
+        } else {
+            0
+        };
+        let at = move |j: usize| a + (b - a) * j as f32 / n as f32;
+        (0..n).map(move |j| ([at(j), at(j + 1)], [a, b]))
+    })
+}
+
+/// How far along a raised way its slope changes: where it leaves the ways
+/// it runs alongside, and where the ramps from its ends meet its `deck`,
+/// `m` metres a tile unit.
+pub(super) fn knees(d: &Deck, deck: f32, m: f32) -> [f32; 4] {
+    let len = d.along[d.along.len() - 1];
+    let up = |e: usize| d.inset[e] + (deck - d.ends[e]).abs() / (RAMP * m);
+    [d.inset[0], up(0), len - up(1), len - d.inset[1]]
+}
+
+pub(super) fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
+/// The offsets of a line's left kerb from each of its vertices, `half`
+/// its half width, mitred and capped at twice that, into `offs`.
+pub(super) fn mitres(line: &[[f32; 2]], half: f32, offs: &mut Vec<[f32; 2]>) {
+    let n = line.len();
+    let normal = |a: [f32; 2], b: [f32; 2]| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l = (dx * dx + dy * dy).sqrt().max(1e-9);
+        [-dy / l, dx / l]
+    };
+    offs.extend((0..n).map(|i| {
+        let prev = (i > 0).then(|| normal(line[i - 1], line[i]));
+        let next = (i + 1 < n).then(|| normal(line[i], line[i + 1]));
+        match (prev, next) {
+            (Some(p), Some(q)) => {
+                let m = [p[0] + q[0], p[1] + q[1]];
+                let l = (m[0] * m[0] + m[1] * m[1]).sqrt();
+                if l < 1e-6 {
+                    return [q[0] * half, q[1] * half];
+                }
+                let m = [m[0] / l, m[1] / l];
+                let k = (half / (m[0] * q[0] + m[1] * q[1]).max(0.5)).min(2.0 * half);
+                [m[0] * k, m[1] * k]
+            }
+            (Some(v), None) | (None, Some(v)) => [v[0] * half, v[1] * half],
+            (None, None) => [0.0, 0.0],
+        }
+    }));
 }
 
 /// Screen dots a road must span to be drawn as a band, else one line.
@@ -164,32 +250,8 @@ impl Kerbs {
         if width <= 0.0 || n < 2 {
             return from..from;
         }
-        let half = width / 2.0 / place.scale;
-        let normal = |a: [f32; 2], b: [f32; 2]| {
-            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-            let l = (dx * dx + dy * dy).sqrt().max(1e-9);
-            [-dy / l, dx / l]
-        };
-        // Mitred offsets at each vertex, capped at twice the half width.
         offs.clear();
-        offs.extend((0..n).map(|i| {
-            let prev = (i > 0).then(|| normal(line[i - 1], line[i]));
-            let next = (i + 1 < n).then(|| normal(line[i], line[i + 1]));
-            match (prev, next) {
-                (Some(p), Some(q)) => {
-                    let m = [p[0] + q[0], p[1] + q[1]];
-                    let l = (m[0] * m[0] + m[1] * m[1]).sqrt();
-                    if l < 1e-6 {
-                        return [q[0] * half, q[1] * half];
-                    }
-                    let m = [m[0] / l, m[1] / l];
-                    let k = (half / (m[0] * q[0] + m[1] * q[1]).max(0.5)).min(2.0 * half);
-                    [m[0] * k, m[1] * k]
-                }
-                (Some(v), None) | (None, Some(v)) => [v[0] * half, v[1] * half],
-                (None, None) => [0.0, 0.0],
-            }
-        }));
+        mitres(line, width / 2.0 / place.scale, offs);
         depths.clear();
         depths.extend(line.iter().map(|&p| {
             let turned = place.ground(cam, p);
@@ -451,8 +513,9 @@ impl<O: Out> Painter<O> {
     /// This painter's share of the near tiles' raised ways, each with its
     /// deck at its height over the ground, or over the straight line
     /// between the ground at its ends where that is higher, coming down
-    /// at `RAMP` to where it meets a lower way: a face where it is a band,
-    /// so it hides what is under it, and its kerbs or its line as edges.
+    /// or going up at `RAMP` to where it meets another way: a face where
+    /// it is a band, so it hides what is under it, and its kerbs or its
+    /// line as edges.
     /// Past its end it carries on on the ground, with the other ways.
     fn draw_decks(&mut self, cam: &Camera, bands: &Bands, zoom: f64, colors: &Colors) {
         if !self.marks {
@@ -485,18 +548,10 @@ impl<O: Out> Painter<O> {
                         let t = place.ground(cam, p);
                         [t[0], t[1], terrain::z_at(cam, place, lift, p, t)]
                     };
-                    let on = |s: f32| {
-                        let k = d
-                            .along
-                            .partition_point(|&a| a <= s)
-                            .clamp(1, line.len() - 1);
-                        let t = (s - d.along[k - 1]) / (d.along[k] - d.along[k - 1]).max(1e-9);
-                        lerp(line[k - 1], line[k], t)
-                    };
-                    let chord = [at(on(s0))[2], at(on(s1))[2]];
-                    let raise = |p: [f32; 2], s: f32| {
+                    let chord = [at(d.on(line, s0))[2], at(d.on(line, s1))[2]];
+                    let raise = |p: [f32; 2], s: f32, knee: [f32; 2]| {
                         let mut q = at(p);
-                        q[2] = deck_z(d, w.what.deck, place.scale, s, q[2], chord);
+                        q[2] = deck_z(d, w.what.deck, place.scale, s, q[2], chord, knee);
                         q
                     };
                     let id = self.next_id;
@@ -508,9 +563,7 @@ impl<O: Out> Painter<O> {
                     };
                     // Where the ramps meet the deck's full height, so a long
                     // segment bends there.
-                    let len = d.along[line.len() - 1];
-                    let up = |e: usize| (w.what.deck - d.ends[e]) / (RAMP * place.scale);
-                    let knees = [up(0), len - up(1)];
+                    let knees = knees(d, w.what.deck, place.scale);
                     for (k, pair) in line.windows(2).enumerate() {
                         // Only the stretch within the tile: the neighbour draws the rest.
                         let (sa, sb) = (d.along[k], d.along[k + 1]);
@@ -518,14 +571,16 @@ impl<O: Out> Painter<O> {
                         if ca >= cb {
                             continue;
                         }
-                        let mut cuts = [ca, knees[0].clamp(ca, cb), knees[1].clamp(ca, cb), cb];
-                        cuts.sort_by(f32::total_cmp);
+                        let mut cuts = [ca, cb, ca, ca, ca, ca];
+                        for (c, k) in cuts[2..].iter_mut().zip(knees) {
+                            *c = k.clamp(ca, cb);
+                        }
                         let quad = segs.get(k).copied().flatten();
-                        for c in cuts.windows(2).filter(|c| c[0] < c[1]) {
+                        for (c, knee) in spans(cuts, place.scale) {
                             let t = |c: f32| (c - sa) / (sb - sa).max(1e-9);
                             let (ta, tb) = (t(c[0]), t(c[1]));
-                            let a = raise(lerp(pair[0], pair[1], ta), c[0]);
-                            let b = raise(lerp(pair[0], pair[1], tb), c[1]);
+                            let a = raise(lerp(pair[0], pair[1], ta), c[0], knee);
+                            let b = raise(lerp(pair[0], pair[1], tb), c[1], knee);
                             if cam.depth(a[1], a[2]).min(cam.depth(b[1], b[2])) > cam.dist * end {
                                 continue;
                             }
@@ -539,7 +594,7 @@ impl<O: Out> Painter<O> {
                                 (r0, r1, tb, c[1]),
                                 (r0, r1, ta, c[0]),
                             ]
-                            .map(|(p, q, t, c)| raise(lerp(p, q, t), c));
+                            .map(|(p, q, t, c)| raise(lerp(p, q, t), c, knee));
                             self.deck_face(cam, corners, color, id);
                             edge(&mut self.rec, corners[0], corners[1]);
                             edge(&mut self.rec, corners[3], corners[2]);
@@ -1019,7 +1074,11 @@ mod tests {
             },
         );
         let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        Scene::new(&tile, &Renderer::new(styler, "en".to_string(), 200, 120))
+        Scene::new(
+            &tile,
+            &Renderer::new(styler, "en".to_string(), 200, 120),
+            2400.0,
+        )
     }
 
     /// The deck of the way starting at `start`, with that way's height.
@@ -1083,21 +1142,29 @@ mod tests {
         assert_eq!(two.ends, [h1, 0.0]);
         let m = 2400.0;
         for z in [0.0, 250.0] {
-            assert_eq!(deck_z(one, h1, m, 0.0, z, [z, z]), z, "meets the road");
             assert_eq!(
-                deck_z(two, h2, m, 0.0, z, [z, z]),
+                deck_z(one, h1, m, 0.0, z, [z, z], [0.0, 0.0]),
+                z,
+                "meets the road"
+            );
+            assert_eq!(
+                deck_z(two, h2, m, 0.0, z, [z, z], [0.0, 0.0]),
                 z + h1,
                 "meets the bridge"
             );
             let mid = one.along[1];
-            assert_eq!(deck_z(one, h1, m, mid, z, [z, z]), z + h1, "up between");
+            assert_eq!(
+                deck_z(one, h1, m, mid, z, [z, z], [mid, mid]),
+                z + h1,
+                "up between"
+            );
         }
         // Coming down no steeper than the ramp.
         let len = one.along[2];
         let ss: Vec<f32> = (0..=100).map(|k| len * k as f32 / 100.0).collect();
         for p in ss.windows(2) {
-            let rise = deck_z(one, h1, m, p[1], 0.0, [0.0, 0.0])
-                - deck_z(one, h1, m, p[0], 0.0, [0.0, 0.0]);
+            let rise = deck_z(one, h1, m, p[1], 0.0, [0.0, 0.0], [p[1], p[1]])
+                - deck_z(one, h1, m, p[0], 0.0, [0.0, 0.0], [p[0], p[0]]);
             assert!(rise.abs() <= RAMP * m * (p[1] - p[0]) + 1e-4, "{rise}");
         }
     }
@@ -1116,7 +1183,7 @@ mod tests {
         let ramp = h / (RAMP * m);
         for k in 0..=20 {
             let s = len * k as f32 / 20.0;
-            let z = deck_z(d, h, m, s, ground(s), chord);
+            let z = deck_z(d, h, m, s, ground(s), chord, [s, s]);
             let want = 300.0 + h.min(s / ramp * h).min((len - s) / ramp * h);
             assert!((z - want).abs() < 1e-3, "{s}: {z} {want}");
         }
@@ -1137,7 +1204,15 @@ mod tests {
         let tile = 1.0 / 4096.0;
         let wz = |s: f32| {
             let x = 3000.0 * tile + s;
-            deck_z(w, h, m, s, ground(x), [ground(3000.0 * tile), ground(1.0)])
+            deck_z(
+                w,
+                h,
+                m,
+                s,
+                ground(x),
+                [ground(3000.0 * tile), ground(1.0)],
+                [s, s],
+            )
         };
         let ez = |s: f32| {
             let x = 1.0 - 64.0 * tile + s;
@@ -1148,6 +1223,7 @@ mod tests {
                 s,
                 ground(x),
                 [ground(1.0), ground(1.0 + 1500.0 * tile)],
+                [s, s],
             )
         };
         assert_eq!(w.within[1], 1096.0 * tile);

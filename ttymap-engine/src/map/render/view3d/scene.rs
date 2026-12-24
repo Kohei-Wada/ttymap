@@ -4,11 +4,16 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::blocks::Blocks;
+use serde::{Deserialize, Serialize};
+
+use super::blocks::{Blocks, Slab};
+use super::roads::{RAMP, rise};
+use crate::geo;
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::StyleType;
 use crate::map::tile::PropertyValue;
 use crate::map::tile::decode::{DecodedTile, Feature, TilePoint};
+use crate::map::tile::key::TileKey;
 use crate::map::tile::property::{extract_kind, extract_label, extract_sort};
 use crate::theme::Color;
 use crate::theme::palette::mix;
@@ -100,15 +105,162 @@ fn deck(f: &Feature) -> f32 {
 }
 
 /// A raised ring of a way: its `ring`th of the `way`th way, the height
-/// at each end it may stand at (lower where it meets a lower way), the
-/// length along it to each vertex, and the stretch of that within the
-/// tile, in tile units.
+/// at each end it stands at where it meets another way, how far in from
+/// each it already stands so, alongside a way it joins, the length along
+/// it to each vertex, and the stretch of that within the tile, in tile
+/// units.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Deck {
     pub(super) way: usize,
     pub(super) ring: usize,
     pub(super) ends: [f32; 2],
+    pub(super) inset: [f32; 2],
     pub(super) along: Vec<f32>,
     pub(super) within: [f32; 2],
+}
+
+impl Deck {
+    /// The point `s` along `line`, its ring.
+    pub(super) fn on(&self, line: &[[f32; 2]], s: f32) -> [f32; 2] {
+        let k = self
+            .along
+            .partition_point(|&a| a <= s)
+            .clamp(1, line.len() - 1);
+        let t = (s - self.along[k - 1]) / (self.along[k] - self.along[k - 1]).max(1e-9);
+        let (a, b) = (line[k - 1], line[k]);
+        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+    }
+}
+
+/// How far off a raised way's line, in a 4096 tile's units, a lone end
+/// still joins it: the tiles' simplification moves a line about that far.
+const JOIN: f32 = 8.0;
+
+/// Where on a raised way's ring an end joins it, how far along it in tile
+/// units and how high that way stands.
+struct Join {
+    way: usize,
+    ring: usize,
+    s: f32,
+    h: f32,
+}
+
+/// The raised way, but `own`, that the end `p` of a way coming from
+/// `from` joins: one going on through `p` as high as `through`, or, `p`
+/// alone, the nearest of its kind, road, path or rail, whose line `p`
+/// lies on and runs along within 30 degrees. A tile drops the vertex
+/// where a ramp joins a road but keeps the ramp's end, and a way that
+/// passes under one crosses it wider.
+fn joins(
+    ways: &[Shape<Line>],
+    raised: &[(usize, Arc<Vec<Vec<TilePoint>>>)],
+    own: usize,
+    (p, from): (&TilePoint, &TilePoint),
+    through: Option<f32>,
+    extent: i32,
+) -> Option<Join> {
+    let v = |q: &TilePoint| [f32::from(q.x), f32::from(q.y)];
+    let (p, from) = (v(p), v(from));
+    let d = [p[0] - from[0], p[1] - from[1]];
+    let tol = JOIN * extent as f32 / 4096.0;
+    let kind = |w: usize| match ways[w].what.way {
+        Way::Path => 0,
+        Way::Rail => 1,
+        _ => 2,
+    };
+    let mut best: Option<(f32, Join)> = None;
+    for &(w, ref rings) in raised.iter().filter(|(w, _)| *w != own) {
+        let h = ways[w].what.deck;
+        if through.is_some_and(|t| t != h) || through.is_none() && kind(w) != kind(own) {
+            continue;
+        }
+        for (ring, line) in rings.iter().enumerate() {
+            let mut along = 0.0;
+            for (k, seg) in line.windows(2).enumerate() {
+                let (a, b) = (v(&seg[0]), v(&seg[1]));
+                let e = [b[0] - a[0], b[1] - a[1]];
+                let len = e[0].hypot(e[1]);
+                if len == 0.0 {
+                    continue;
+                }
+                let t =
+                    (((p[0] - a[0]) * e[0] + (p[1] - a[1]) * e[1]) / (len * len)).clamp(0.0, 1.0);
+                let off = (a[0] + e[0] * t - p[0]).hypot(a[1] + e[1] * t - p[1]);
+                let fits = match through {
+                    Some(_) => off == 0.0 && (k > 0 || t > 0.0) && (k + 2 < line.len() || t < 1.0),
+                    None => {
+                        let sin = (d[0] * e[1] - d[1] * e[0]).abs() / (d[0].hypot(d[1]) * len);
+                        off <= tol && sin <= 0.5
+                    }
+                };
+                if fits && best.as_ref().is_none_or(|(o, _)| off < *o) {
+                    let s = (along + t * len) / extent as f32;
+                    best = Some((off, Join { way: w, ring, s, h }));
+                }
+                along += len;
+            }
+        }
+    }
+    best.map(|(_, j)| j)
+}
+
+/// How far in from its end `e` the line `own` keeps within `band` of the
+/// line `other`, in tile units.
+fn alongside(own: &[[f32; 2]], e: usize, other: &[[f32; 2]], band: f32) -> f32 {
+    let off = |q: [f32; 2]| {
+        other
+            .windows(2)
+            .map(|w| point_segment(q, w[0], w[1]))
+            .fold(f32::MAX, f32::min)
+    };
+    let pts: Vec<[f32; 2]> = if e == 0 {
+        own.to_vec()
+    } else {
+        own.iter().rev().copied().collect()
+    };
+    let mut along = 0.0;
+    for w in pts.windows(2) {
+        let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        let at = |t: f32| {
+            [
+                w[0][0] + (w[1][0] - w[0][0]) * t,
+                w[0][1] + (w[1][1] - w[0][1]) * t,
+            ]
+        };
+        if off(w[1]) <= band {
+            along += len;
+            continue;
+        }
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..20 {
+            let mid = (lo + hi) / 2.0;
+            if off(at(mid)) <= band {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return along + lo * len;
+    }
+    along
+}
+
+/// How far `p` lies from the segment `a`-`b`.
+fn point_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let e = [b[0] - a[0], b[1] - a[1]];
+    let l2 = e[0] * e[0] + e[1] * e[1];
+    let t = if l2 > 0.0 {
+        (((p[0] - a[0]) * e[0] + (p[1] - a[1]) * e[1]) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (a[0] + e[0] * t - p[0]).hypot(a[1] + e[1] * t - p[1])
+}
+
+/// Metres a tile unit of the tile `key`, at its middle.
+pub(super) fn meters(key: &TileKey) -> f32 {
+    let n = f64::from(geo::tile_grid_size(key.z));
+    geo::tile_meters(geo::tile_lat(f64::from(key.y) + 0.5, n).to_degrees(), key.z) as f32
 }
 
 /// The part `t0..t1` of the segment `a`-`b` within the tile, if any.
@@ -166,8 +318,10 @@ pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
         "path" => 2.0,
         _ => 0.0,
     };
-    // A road mapped as one line a direction is half as wide.
-    let width = if number(f, "oneway").is_some_and(|o| o != 0.0) {
+    // A road mapped as one line a direction is half as wide; a ramp is
+    // one carriageway already.
+    let ramp = number(f, "ramp") == Some(1.0);
+    let width = if !ramp && number(f, "oneway").is_some_and(|o| o != 0.0) {
         width / 2.0
     } else {
         width
@@ -382,7 +536,8 @@ impl Scene {
             + self.cells.bytes()
     }
 
-    pub(super) fn new(tile: &DecodedTile, renderer: &Renderer) -> Self {
+    /// The scene of `tile`, `m` metres a tile unit.
+    pub(super) fn new(tile: &DecodedTile, renderer: &Renderer, m: f32) -> Self {
         let mut s = Scene {
             ground: Vec::new(),
             ways: Vec::new(),
@@ -393,11 +548,12 @@ impl Scene {
             cells: Cells::default(),
         };
         let mut building_extent = 4096;
-        // The lowest way at each vertex and how many meet there, and the
-        // raised ways' lines.
-        let mut lowest: HashMap<(i16, i16), (f32, u32)> = HashMap::new();
+        // At each vertex the lowest way, how many meet there and the lowest
+        // that goes on through it, and the raised ways' lines.
+        let mut lowest: HashMap<(i16, i16), (f32, u32, f32)> = HashMap::new();
         let mut raised = Vec::new();
         let mut edge = (0, 0);
+        let mut way_extent = 4096;
         // Sorted, so the same tile always yields the same scene.
         let mut layers: Vec<_> = tile.layers.iter().collect();
         layers.sort_by_key(|(name, _)| name.as_str());
@@ -426,12 +582,21 @@ impl Scene {
                     });
                 }
                 if name == "transportation" && !polygon {
+                    way_extent = extent;
                     let h = deck(f);
-                    for p in f.points.iter().flatten() {
-                        let (low, ways) = lowest.entry((p.x, p.y)).or_insert((h, 0));
-                        (*low, *ways) = (low.min(h), *ways + 1);
-                        let far = edge.1.max(p.x).max(p.y).max(extent as i16);
-                        edge = (edge.0.min(p.x).min(p.y), far);
+                    for ring in f.points.iter() {
+                        let (first, last) = (&ring[0], &ring[ring.len().max(1) - 1]);
+                        let closed = ring.len() > 2 && (first.x, first.y) == (last.x, last.y);
+                        for (k, p) in ring.iter().enumerate() {
+                            let entry = lowest.entry((p.x, p.y));
+                            let (low, ways, through) = entry.or_insert((h, 0, f32::MAX));
+                            (*low, *ways) = (low.min(h), *ways + 1);
+                            if closed || (k > 0 && k + 1 < ring.len()) {
+                                *through = through.min(h);
+                            }
+                            let far = edge.1.max(p.x).max(p.y).max(extent as i16);
+                            edge = (edge.0.min(p.x).min(p.y), far);
+                        }
                     }
                 }
                 match name.as_str() {
@@ -457,7 +622,12 @@ impl Scene {
                 }
             }
         }
-        for (way, rings) in raised {
+        // Each end that joins another raised way: its deck, which end, and
+        // where on what it joins; and the ends that meet only other ends,
+        // by vertex.
+        let mut joined = Vec::new();
+        let mut tips: HashMap<(i16, i16), Vec<(usize, usize)>> = HashMap::new();
+        for &(way, ref rings) in &raised {
             let h = s.ways[way].what.deck;
             for (ring, line) in rings.iter().enumerate() {
                 let (Some(a), Some(b)) = (line.first(), line.last()) else {
@@ -467,19 +637,26 @@ impl Scene {
                     continue;
                 }
                 // Cut at the tile's buffer, it goes on in the neighbour at
-                // its full height; else it comes down to the lowest way there.
-                let end = |p: &TilePoint| {
+                // its full height. Where ways meet it stands at the one that
+                // goes on through, or the lowest of those ending there. Alone,
+                // it joins a raised way it runs into along its line, else it
+                // comes down to the ground.
+                let end = |p: &TilePoint, from: &TilePoint| {
                     let cut = [p.x, p.y].iter().any(|&v| v == edge.0 || v == edge.1);
                     if cut {
-                        h
-                    } else {
-                        // Alone there, it comes down to the ground.
-                        lowest
-                            .get(&(p.x, p.y))
-                            .filter(|&&(_, ways)| ways > 1)
-                            .map_or(0.0, |&(l, _)| l.min(h))
+                        return (h, None);
+                    }
+                    let through = match lowest.get(&(p.x, p.y)) {
+                        Some(&(_, _, through)) if through < f32::MAX => Some(through),
+                        Some(&(low, ways, _)) if ways > 1 => return (low, None),
+                        _ => None,
+                    };
+                    match joins(&s.ways, &raised, way, (p, from), through, way_extent) {
+                        Some(j) => (j.h, Some(j)),
+                        None => (through.unwrap_or(0.0), None),
                     }
                 };
+                let ends = [end(a, &line[1]), end(b, &line[line.len() - 2])];
                 let line = &s.ways[way].rings[ring];
                 let mut along = vec![0.0];
                 let mut within = [f32::MAX, f32::MIN];
@@ -491,18 +668,93 @@ impl Scene {
                     }
                     along.push(s0 + len);
                 }
+                joined.extend(ends.iter().enumerate().filter_map(|(e, (_, j))| {
+                    j.as_ref().map(|j| (s.decks.len(), e, j.way, j.ring, j.s))
+                }));
+                for (e, p) in [a, b].into_iter().enumerate() {
+                    let ending = lowest
+                        .get(&(p.x, p.y))
+                        .is_some_and(|v| v.1 > 1 && v.2 == f32::MAX);
+                    if ending {
+                        tips.entry((p.x, p.y)).or_default().push((s.decks.len(), e));
+                    }
+                }
                 s.decks.push(Deck {
                     way,
                     ring,
-                    ends: [end(a), end(b)],
+                    ends: ends.map(|(h, _)| h),
+                    inset: [0.0; 2],
                     along,
                     within,
                 });
             }
         }
+        // An end that joins a way stands as that way does there, and so
+        // already from where it first runs on that way's deck, back onto
+        // the way it goes on from where it does so all its length.
+        let mut stands = Vec::new();
+        for &(i, e, way, ring, at) in &joined {
+            let Some(o) = s.decks.iter().find(|d| (d.way, d.ring) == (way, ring)) else {
+                continue;
+            };
+            let len = o.along[o.along.len() - 1];
+            let h = rise(o.ends, o.inset, s.ways[way].what.deck, m, at, len);
+            let other = &s.ways[way];
+            let mut next = vec![(i, e)];
+            let mut seen = Vec::new();
+            while let Some((k, e)) = next.pop() {
+                if seen.contains(&k) {
+                    continue;
+                }
+                seen.push(k);
+                let d = &s.decks[k];
+                let line = &s.ways[d.way].rings[d.ring];
+                let inset = alongside(line, e, &other.rings[ring], other.what.width / 2.0 / m);
+                let len = d.along[d.along.len() - 1];
+                let p = if e == 0 {
+                    line[line.len() - 1]
+                } else {
+                    line[0]
+                };
+                let unit = way_extent as f32;
+                let tip = ((p[0] * unit).round() as i16, (p[1] * unit).round() as i16);
+                let raised = lowest.get(&tip).is_some_and(|v| v.0 > 0.0);
+                if inset < len || !raised || !tips.contains_key(&tip) {
+                    // All along it but its other end on the ground: room to
+                    // come down there at the usual slope.
+                    let room = (h - d.ends[1 - e]).abs() / (RAMP * m);
+                    let inset = if inset < len {
+                        inset
+                    } else {
+                        (len - room).max(0.0)
+                    };
+                    stands.push((k, e, h, inset));
+                    continue;
+                }
+                stands.push((k, e, h, len));
+                stands.push((k, 1 - e, h, 0.0));
+                next.extend(tips[&tip].iter().filter(|&&(j, _)| j != k));
+            }
+        }
+        for (i, e, h, inset) in stands {
+            (s.decks[i].ends[e], s.decks[i].inset[e]) = (h, inset);
+        }
         s.ground.sort_by_key(|g| g.what == Ground::Water);
         s.buildings.shrink_to_fit();
-        s.blocks = Arc::new(Blocks::new(&s.buildings, building_extent));
+        let slabs = s
+            .decks
+            .iter()
+            .map(|d| {
+                let w = &s.ways[d.way];
+                Slab {
+                    line: w.rings[d.ring].clone(),
+                    width: w.what.width,
+                    high: w.what.deck,
+                    deck: d.clone(),
+                }
+            })
+            .collect();
+        s.blocks = Arc::new(Blocks::new(&s.buildings, slabs, building_extent));
         s.cells = Cells::new(&s.buildings);
         s
     }
@@ -638,7 +890,7 @@ mod tests {
     }
 
     fn shinjuku() -> Scene {
-        Scene::new(&decode::decode(SHINJUKU), &renderer())
+        Scene::new(&decode::decode(SHINJUKU), &renderer(), 1990.0)
     }
 
     #[test]
@@ -701,7 +953,7 @@ mod tests {
     fn hidden_layers_are_left_out() {
         let mut r = renderer();
         r.set_layer_visible("building", false);
-        let scene = Scene::new(&decode::decode(SHINJUKU), &r);
+        let scene = Scene::new(&decode::decode(SHINJUKU), &r, 1990.0);
         assert!(scene.buildings.is_empty());
         assert!(!scene.ways.is_empty());
     }
@@ -771,7 +1023,7 @@ mod tests {
         far.sort_by_key(|&w| w as u8);
         assert_eq!(far, [Way::Main, Way::Main, Way::Motorway]);
         // Near tiles draw them all but the tunnel, and know which go on.
-        let scene = Scene::new(&tile, &renderer());
+        let scene = Scene::new(&tile, &renderer(), 1990.0);
         assert_eq!(scene.ways.len(), 7);
         assert_eq!(scene.ways.iter().filter(|w| w.what.major).count(), 3);
         let mut hidden = renderer();
@@ -815,7 +1067,7 @@ mod tests {
                 tree: rstar::RTree::bulk_load(vec![square(true, Some(40.0)), square(false, None)]),
             },
         );
-        let scene = Scene::new(&tile, &renderer());
+        let scene = Scene::new(&tile, &renderer(), 1990.0);
         assert_eq!(scene.buildings.len(), 1);
         assert_eq!(
             (scene.buildings[0].base, scene.buildings[0].top),

@@ -500,6 +500,23 @@ local SPARE, WALL_BELOW, ROOF_GAP, TURN_TAU = 2, 1.5, 2.5, 0.2
 
 local function angle(a) return (a + 180) % 360 - 180 end
 
+-- Metres a bridge deck's slab reaches under its top.
+M.DECK_DEPTH = 2
+
+local function deck(lon, lat, alt) return ttymap.world.deck(lon, lat, alt) or nil end
+
+-- A height moved from `alt0` to `alt` at `lon, lat` kept `over` m over a
+-- deck it was over and `under` m under its slab where it was under one;
+-- and whether a deck moved it.
+function M.decks(lon, lat, alt0, alt, over, under)
+    local was = math.max(alt0, alt) - over + 1
+    local floor = deck(lon, lat, was)
+    local above = deck(lon, lat, alt + under + M.DECK_DEPTH)
+    if above and above > was and alt > above - M.DECK_DEPTH - under then return above - M.DECK_DEPTH - under, true end
+    if floor and alt < floor + over then return floor + over, true end
+    return alt, false
+end
+
 -- Move `p` (its `lon`, `lat`, a disc `width` m across at `alt` m above
 -- the sea) `m` metres along `bearing` up to the first wall and on along
 -- it. Returns the metres moved and the bearing along the last wall met.
@@ -565,6 +582,14 @@ local function slide(p, dt, body, lon0, lat0, alt0)
         p.alt = roof + ROOF_GAP
         p.pitch_in = math.max(p.pitch_in, 0)
         if p.pitch < 0 then p.pitch = p.pitch * (1 - k) end
+    end
+    -- A deck is a roof from above and a ceiling from below.
+    local alt, met = M.decks(p.lon, p.lat, alt0, p.alt, ROOF_GAP, ROOF_GAP)
+    if met then
+        local up = alt > p.alt and 1 or -1
+        p.alt = alt
+        p.pitch_in = up * math.max(up * p.pitch_in, 0)
+        if up * p.pitch < 0 then p.pitch = p.pitch * (1 - k) end
     end
 end
 

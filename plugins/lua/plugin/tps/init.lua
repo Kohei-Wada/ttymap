@@ -352,11 +352,76 @@ local function fit(frame, s, p, back, rise, heading, want)
 end
 
 -- Metres of the `run` wanted back along `bearing` from `lon, lat` at `alt`
--- that an eye can stand clear of the buildings, ROOM m short of a wall.
-local ROOM = 2
-local function room(lon, lat, alt, bearing, run)
-    local d = ttymap.world.wall(lon, lat, alt, bearing, run, { width = 2 * ROOM })
-    return d and math.max(0, d - ROOM) or run
+-- that an eye can stand clear of the buildings, ROOM m short of a wall. A
+-- deck is none: `stand` puts the eye over or under it.
+local ROOM, DECK_CLEAR = 2, 0.5
+local function room(lon, lat, alt, bearing, run, rise)
+    local gone = 0
+    for _ = 1, 8 do
+        local slon, slat = move(lon, lat, bearing, gone)
+        local line = alt + rise * gone / run
+        local d, top = ttymap.world.wall(slon, slat, line, bearing, run - gone, { width = 2 * ROOM })
+        if not d then return run end
+        gone = gone + d
+        local dlon, dlat = move(lon, lat, bearing, gone)
+        local deck = ttymap.world.deck(dlon, dlat, top + DECK_CLEAR)
+        if not deck or math.abs(deck - top) > DECK_CLEAR then return math.max(0, gone - ROOM) end
+        gone = gone + 1
+        if gone >= run then return run end
+    end
+    return math.max(0, gone - ROOM)
+end
+
+-- The tops of the decks at `lon, lat`, highest first.
+local function decks(lon, lat)
+    local tops, top = {}, ttymap.world.deck(lon, lat)
+    while top and #tops < 4 do
+        tops[#tops + 1] = top
+        top = ttymap.world.deck(lon, lat, top - 0.01)
+    end
+    return tops
+end
+
+-- What an eye `back` m behind `at` along `heading` stands on and under,
+-- followed from the aircraft in steps of at least STEP m, at most STEPS:
+-- the floor is the ground, roof or deck nearest in height to the one
+-- before, a deck only where its slab is not over that; the ceiling the
+-- underside of a deck over the aircraft, nearest the one before while it
+-- goes on. There, below the ceiling, whatever the eye at `alt` is over
+-- is floor too.
+local STEP, STEPS = 2, 16
+local function stand(at, heading, back, alt)
+    local fallback = ttymap.world.elevation(at.lon, at.lat) or 0
+    local floor, ceiling = at.alt, nil
+    local n = math.min(STEPS, math.ceil(back / STEP))
+    local all
+    for i = 0, n do
+        local lon, lat = move(at.lon, at.lat, heading, n > 0 and -back * i / n or 0)
+        local ground, roof, tops =
+            ttymap.world.elevation(lon, lat) or fallback, ttymap.world.roof(lon, lat), decks(lon, lat)
+        local best = ground
+        if roof and math.abs(roof - floor) < math.abs(best - floor) then best = roof end
+        for _, t in ipairs(tops) do
+            if t - plane.DECK_DEPTH <= floor and math.abs(t - floor) < math.abs(best - floor) then best = t end
+        end
+        local over
+        for _, t in ipairs(tops) do
+            local u = t - plane.DECK_DEPTH
+            if u > best then
+                if i == 0 and u > at.alt and (not over or u < over) then over = u end
+                if i > 0 and ceiling and (not over or math.abs(u - ceiling) < math.abs(over - ceiling)) then
+                    over = u
+                end
+            end
+        end
+        floor, ceiling = best, over
+        all = { ground, roof or ground, table.unpack(tops) }
+    end
+    ceiling = ceiling or math.huge
+    for _, h in ipairs(all) do
+        if h <= alt and h < ceiling then floor = math.max(floor, h) end
+    end
+    return floor, ceiling
 end
 
 -- What the camera turns round, at what distance, from which heading,
@@ -432,29 +497,25 @@ local function chase(s, frame, p, dt)
     local at, dist, heading, down, row = aim(s, p, dt)
     local run = dist * math.cos(math.rad(down))
     if run > 0 then
-        local pull = math.max(MIN_PULL, room(at.lon, at.lat, at.alt, heading + 180, run) / run)
+        local up = dist * math.sin(math.rad(down))
+        local pull = math.max(MIN_PULL, room(at.lon, at.lat, at.alt, heading + 180, run, up) / run)
         -- In over PULL_IN seconds to keep out of a wall, back out over PULL_OUT.
         local tau = s.pull and pull < s.pull and PULL_IN or PULL_OUT
         s.pull = s.pull and s.pull + (1 - math.exp(-math.min(dt, 0.2) / tau)) * (pull - s.pull) or pull
         dist = dist * s.pull
     end
     local back, rise = dist * math.cos(math.rad(down)), dist * math.sin(math.rad(down))
-    local function ground(lon, lat)
-        local under = ttymap.world.elevation(lon, lat) or ttymap.world.elevation(p.lon, p.lat) or 0
-        local roof = ttymap.world.roof(lon, lat)
-        return roof and math.max(under, roof) or under
-    end
-    -- No higher over the ground than the aircraft's own eye needs.
-    local clear = math.max(0, math.min(EYE_CLEAR, at.alt - ground(at.lon, at.lat)))
+    -- No higher over what the aircraft is on than its own eye needs.
+    local clear = math.max(0, math.min(EYE_CLEAR, at.alt - stand(at, heading, 0, at.alt)))
     local lon, lat = move(at.lon, at.lat, heading, -back)
-    local under = ground(lon, lat)
+    local under, top = stand(at, heading, back, at.alt + rise)
     if at.alt + rise < under + clear then
         rise = math.min(dist, under + clear - at.alt)
         back = math.sqrt(dist * dist - rise * rise)
         lon, lat = move(at.lon, at.lat, heading, -back)
-        under = ground(lon, lat)
+        under, top = stand(at, heading, back, at.alt + rise)
     end
-    local eye_alt = math.max(at.alt + rise, under + clear)
+    local eye_alt = math.min(math.max(at.alt + rise, under + clear), top - DECK_CLEAR)
     if dist > 0 then down = math.deg(math.atan(eye_alt - at.alt, back)) end
     local eye = frame:eye()
     if eye then

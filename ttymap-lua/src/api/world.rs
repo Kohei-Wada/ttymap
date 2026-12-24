@@ -1,5 +1,5 @@
-//! `ttymap.world` — the terrain, buildings and place names the latest
-//! frame loaded, asked at any time. The per-frame `frame:elevation`,
+//! `ttymap.world` — the terrain, buildings, bridge decks and place names
+//! the latest frame loaded, asked at any time. The per-frame `frame:elevation`,
 //! `roof`, `wall` and `place` ask the same questions of their frame.
 
 use std::collections::HashMap;
@@ -41,6 +41,20 @@ pub(crate) fn elevation(world: &World, lon: f64, lat: f64) -> mlua::Result<Optio
 /// `roof(lon, lat) -> metres | false | nil`.
 pub(crate) fn roof(world: &World, lon: f64, lat: f64) -> mlua::Result<Value> {
     Ok(match world.roof(args::point("roof", lon, lat)?) {
+        Some(Some(top)) => Value::Number(f64::from(top)),
+        Some(None) => Value::Boolean(false),
+        None => Value::Nil,
+    })
+}
+
+/// `deck(lon, lat, alt?) -> metres | false | nil`.
+pub(crate) fn deck(world: &World, lon: f64, lat: f64, alt: Option<f64>) -> mlua::Result<Value> {
+    let at = args::point("deck", lon, lat)?;
+    let alt = alt.unwrap_or(f64::INFINITY);
+    if alt.is_nan() {
+        return Err(mlua::Error::runtime("deck: alt must be a number"));
+    }
+    Ok(match world.deck(at, alt as f32) {
         Some(Some(top)) => Value::Number(f64::from(top)),
         Some(None) => Value::Boolean(false),
         None => Value::Nil,
@@ -152,6 +166,10 @@ impl HostWorld {
         methods.add_method("roof", |_, this, (lon, lat): (f64, f64)| {
             roof(&this.world(), lon, lat)
         });
+        methods.add_method(
+            "deck",
+            |_, this, (lon, lat, alt): (f64, f64, Option<f64>)| deck(&this.world(), lon, lat, alt),
+        );
         methods.add_method("wall", |_, this, a: WallArgs| wall(&this.world(), a));
         methods.add_method("place", |lua, this, (lon, lat): (f64, f64)| {
             place(lua, &this.world(), args::point("place", lon, lat)?)

@@ -224,10 +224,11 @@ local function start(spec, at)
     return c
 end
 
--- Metres it keeps from a wall: half its width and a little.
-local WALL_R = 1.5
+-- Metres it keeps from a wall: half its width and a little; and under a deck.
+local WALL_R, DECK_GAP = 1.5, 0.5
 
 local function step(c, dt, ground_at)
+    local alt0 = c.ground + c.agl
     local ground = ground_at(c.lon, c.lat)
     if ground then c.ground = ease(c.ground, ground, dt, 0.3) end
     local t = ttymap.now()
@@ -262,6 +263,8 @@ local function step(c, dt, ground_at)
     local roof = ttymap.world.roof(c.lon, c.lat)
     local low = roof and roof - c.ground + M.MIN_AGL or M.MIN_AGL
     c.agl = clamp(c.agl + (c.vel.up * step_dt + go.up) * sp.v, low, math.max(low, M.MAX_AGL))
+    -- So is a deck, and one over it holds it down.
+    c.agl = plane.decks(c.lon, c.lat, alt0, c.ground + c.agl, M.MIN_AGL, DECK_GAP) - c.ground
     c.pitch = clamp(c.pitch + go.tilt * TILT_RATE, PITCH_MIN, PITCH_MAX)
 end
 

@@ -2260,6 +2260,167 @@ fn the_drone_stands_on_a_roof_and_starts_out_of_a_building() {
     ));
 }
 
+/// `deck(top)`: a bridge deck everywhere, its top `top` m above the sea,
+/// answering as `ttymap.world.deck` does.
+const DECK: &str = r#"
+function deck(top)
+    view.deck = function(_, _, _, alt) return top <= (alt or math.huge) and top or false end
+end
+"#;
+
+#[test]
+fn the_drone_stands_on_a_deck_and_flies_on_under_one() {
+    run_drone(&format!(
+        "{DECK}\n{}",
+        r#"
+        releases = true
+        deck(1100)
+        choose("Drone"); tick()
+        near(model.alt, 1150, 1e-6)
+        press("J"); ticks(1000); release("J"); ticks(3)
+        near(model.alt, 1101.5, 1e-6)
+        deck(1130)
+        press("K"); ticks(1000); release("K"); ticks(3)
+        near(model.alt, 1130 - 2 - 0.5, 1e-6)
+        local from = at()
+        press("k"); ticks(20); release("k")
+        assert(moved(from) > 10, "flew on under it")
+        "#
+    ));
+}
+
+#[test]
+fn a_plane_stays_over_a_deck_below_it_and_under_one_above_it() {
+    run_plugin(&format!(
+        "{DECK}\n{}",
+        r#"
+        choose("Airliner")
+        for _ = 1, 5 do tick() end
+        local alt = model.alt
+        deck(alt - 20)
+        for _ = 1, 100 do press("J"); tick(); assert(model.alt >= alt - 20 + 2.5 - 1e-6, model.alt) end
+        near(model.alt, alt - 20 + 2.5, 1e-6)
+        deck(alt + 10)
+        for _ = 1, 100 do press("K"); tick(); assert(model.alt <= alt + 10 - 2 - 2.5 + 1e-6, model.alt) end
+        near(model.alt, alt + 10 - 4.5, 1e-6)
+        "#
+    ));
+}
+
+/// `ramp(top, slope)`: a deck under the aircraft, its top `top` m above
+/// the sea, climbing `slope` m a metre south of it, answering as
+/// `ttymap.world.deck` and `wall` do.
+const RAMP: &str = r#"
+function ramp(top, slope)
+    local lat0 = model.lat
+    local function height(lat) return top + slope * math.max(0, -math.rad(lat - lat0) * 6378137) end
+    view.deck = function(_, _, lat, alt)
+        local h = height(lat)
+        return h <= (alt or math.huge) and h or false
+    end
+    view.wall = function(_, _, lat, alt, heading, dist, opts)
+        local r = (opts and opts.width or 0) / 2
+        local north = math.deg(math.cos(math.rad(heading)) / 6378137)
+        for t = 0, dist + r, 0.05 do
+            local h = height(lat + north * t)
+            if h > alt and h < alt + 2 then
+                local at = math.max(0, t - r)
+                return at, height(lat + north * at), heading
+            end
+        end
+        return false
+    end
+    return height
+end
+"#;
+
+/// `behind(top, roof)`: south of the aircraft from 0.4 m on, a deck whose
+/// top is `top` m above the sea, its side met 0.5 m on, or a roof `roof`
+/// m above the sea there, answering as `ttymap.world` does.
+const BEHIND: &str = r#"
+function behind(top, roof)
+    local lat0 = model.lat
+    local function back(lat) return -math.rad(lat - lat0) * 6378137 end
+    view.deck = function(_, _, lat, alt)
+        return top and back(lat) >= 0.4 and top <= (alt or math.huge) and top or false
+    end
+    view.roof = function(_, _, lat) return roof and back(lat) >= 0.4 and roof or false end
+    view.wall = function(_, _, lat, alt, heading, dist)
+        if not top or math.cos(math.rad(heading)) > -0.9 or alt <= top - 2 or alt >= top then return false end
+        local at = math.max(0, 0.5 - back(lat))
+        return at <= dist and at, top, 0
+    end
+end
+"#;
+
+#[test]
+fn the_chase_camera_stays_over_a_deck_rising_steeply_behind() {
+    run_drone(&format!(
+        "{RAMP}\n{}",
+        r#"
+        choose("Drone"); tick()
+        local height = ramp(model.alt - 1.5, 0.4)
+        ticks(50)
+        assert(last_follow.alt >= height(last_follow.lat), last_follow.alt - height(last_follow.lat))
+        "#
+    ));
+}
+
+#[test]
+fn the_chase_camera_does_not_stand_on_a_roof_over_the_deck_behind() {
+    run_drone(&format!(
+        "{BEHIND}\n{}",
+        r#"
+        choose("Drone"); tick()
+        behind(model.alt - 1.5, model.alt + 15)
+        ticks(50)
+        assert(last_follow.alt < model.alt + 10, last_follow.alt - model.alt)
+        "#
+    ));
+}
+
+#[test]
+fn the_chase_camera_stays_back_past_a_deck_a_little_higher_behind() {
+    run_drone(&format!(
+        "{BEHIND}\n{}",
+        r#"
+        choose("Drone"); tick()
+        behind(model.alt + 1)
+        ticks(50)
+        local north = offset(last_follow, model.lon, model.lat)
+        near(-north, 12 * math.sin(math.rad(66)), 0.01)
+        assert(last_follow.alt >= model.alt + 1, last_follow.alt - model.alt)
+        "#
+    ));
+}
+
+#[test]
+fn the_chase_camera_stays_back_over_the_deck_climbing_behind_its_aircraft() {
+    run_drone(&format!(
+        "{RAMP}\n{}",
+        r#"
+        choose("Drone"); tick()
+        ramp(model.alt - 1.5, 0.3)
+        ticks(50)
+        local north = offset(last_follow, model.lon, model.lat)
+        near(-north, 12 * math.sin(math.rad(66)), 0.01)
+        "#
+    ));
+}
+
+#[test]
+fn under_a_low_deck_the_chase_camera_stays_under_its_slab() {
+    run_drone(&format!(
+        "{DECK}\n{}",
+        r#"
+        choose("Drone"); tick()
+        deck(model.alt + 4)
+        ticks(5)
+        assert(last_follow.alt <= model.alt + 4 - 2 - 0.5 + 1e-6, last_follow.alt - model.alt)
+        "#
+    ));
+}
+
 #[test]
 fn the_chase_camera_comes_in_short_of_a_tower_behind_and_goes_back_out() {
     run_tower(
