@@ -1,6 +1,6 @@
 //! `ttymap.world` answers at any time, here from the control socket,
 //! from the latest frame, as that frame's own `elevation`, `roof`,
-//! `wall` and `place` do in its tick.
+//! `wall` and `place` do in its tick; and `deck`, which has no frame form.
 
 mod common;
 
@@ -42,6 +42,20 @@ ttymap.on_tick(function(frame)
 end)
 "#;
 
+/// How many points of a grid over the tower's blocks stand under a
+/// deck, under none, and have no answer.
+const DECKS: &str = r#"
+local n = { 0, 0, 0 }
+for i = 0, 59 do
+    for j = 0, 59 do
+        local d = ttymap.world.deck(139.685 + i * 0.0002, 35.684 + j * 0.0002)
+        local k = d and 1 or d == false and 2 or 3
+        n[k] = n[k] + 1
+    end
+end
+return n
+"#;
+
 const FROM_WORLD: &str =
     r#"return answers(function(name, ...) return ttymap.world[name](...) end)"#;
 
@@ -74,6 +88,8 @@ fn the_world_answers_as_the_frame_does() {
         .expect("before a frame");
     let nils = serde_json::json!(vec!["nil nil nil nil nil nil"; 25]);
     assert_eq!(nothing, nils, "nothing is loaded before the first frame");
+    let decks = handle.ctl_eval(DECKS).expect("decks");
+    assert_eq!(decks, serde_json::json!([0, 0, 3600]), "no decks either");
 
     let home = common::home("world");
     common::put_tile(&home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
@@ -135,4 +151,8 @@ fn the_world_answers_as_the_frame_does() {
             .count();
     }
     assert!(roofs > 0, "the 3D frame has roofs");
+    let decks = handle.ctl_eval(DECKS).expect("decks");
+    let [on, off, unknown]: [u32; 3] = serde_json::from_value(decks).unwrap();
+    assert!(on > 0 && off > on, "the 3D frame has decks: {on} {off}");
+    assert!(unknown > 0, "and none past what it loaded");
 }

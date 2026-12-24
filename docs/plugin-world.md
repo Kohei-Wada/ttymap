@@ -1,13 +1,14 @@
 # Asking about the world
 
-`ttymap.world` answers from the ground, buildings and place names the
-latest frame loaded, at any time: in a tick, a key, a timer or a
+`ttymap.world` answers from the ground, buildings, bridge decks and
+place names the latest frame loaded, at any time: in a tick, a key, a timer or a
 [control socket](plugin-host.md#the-control-socket) handler. Part of
 [Writing plugins](plugin-api.md).
 
 ```lua
 local m = ttymap.world.elevation(lon, lat)  -- metres above sea level, or nil
 local top = ttymap.world.roof(lon, lat)     -- metres above sea, false, or nil
+local on = ttymap.world.deck(lon, lat, alt) -- metres above sea, false, or nil
 local d, top, facing = ttymap.world.wall(lon, lat, alt, heading, distance, { width = 30 })
 local name = ttymap.world.place(lon, lat)   -- "Nishi-Shinjuku, Shinjuku", or nil
 ```
@@ -24,7 +25,7 @@ loaded, not nothing there:
 - Past what the 3D frame drew, and before a tile is in, they are nil too.
 
 The per-frame `frame:elevation`, `frame:roof`, `frame:wall` and
-`frame:place` ask the same of their own frame: in a tick, the same
+`frame:place` ask the same of their own frame (decks have no `frame:` form): in a tick, the same
 answers. `frame:place()` without a point asks at the frame's center.
 
 ## The ground
@@ -49,6 +50,8 @@ no buildings: the flat map, a tile not in yet, past the near tiles.
 disc `width` metres across (default 0): only buildings whose roof stands
 above `alt` count.
 
+A deck counts where its slab reaches `alt` (see below).
+
 It returns the metres along the path to where the
 disc first touches one (0 when it starts in it or on it), that
 building's roof in metres above sea, and the bearing its wall faces,
@@ -57,6 +60,24 @@ nil where none are loaded at its start.
 
 They answer synchronously, so they lag the latest camera by the frames
 in flight; they cost nothing until called.
+
+## Bridge decks
+
+Bridges and viaducts stand in the air, at the height the
+[3D view](3d-view.md) draws them: things pass over and under them. Each
+deck is a slab 2 m deep under its top, as wide as its road is drawn,
+coming down its ramps to the ground or the road it meets with no step.
+A railway, drawn as a line, has no deck.
+
+`deck` gives the top of the highest deck drawn over the point that
+stands no higher than `alt` metres above sea (any height without it),
+`false` where there is none, nil where the frame has no buildings, as
+`roof`.
+
+Several decks may cross at a point: asked from just above where it
+stands, a car or an aircraft gets the deck under it and not one
+overhead. A model, or a mark with `sea = true`, stands on a deck at
+`alt` its top.
 
 ## The place's name
 

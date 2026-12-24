@@ -55,13 +55,13 @@ fn mid_fog(way: Way) -> f32 {
 }
 
 /// Slope a raised way comes down at to where it meets a lower one.
-const RAMP: f32 = 0.06;
+pub(super) const RAMP: f32 = 0.06;
 
 /// How high a raised way's deck stands `s` along it over the ground `z`
 /// there: `deck` over the higher of that and the straight line between
 /// the ground `chord` where it enters and leaves the tile, coming down at
 /// `RAMP` to the heights its ends may stand at, `m` metres a tile unit.
-fn deck_z(d: &Deck, deck: f32, m: f32, s: f32, z: f32, chord: [f32; 2]) -> f32 {
+pub(super) fn deck_z(d: &Deck, deck: f32, m: f32, s: f32, z: f32, chord: [f32; 2]) -> f32 {
     let ([s0, s1], len) = (d.within, d.along[d.along.len() - 1]);
     let rise = deck
         .min(d.ends[0] + RAMP * m * s)
@@ -70,8 +70,37 @@ fn deck_z(d: &Deck, deck: f32, m: f32, s: f32, z: f32, chord: [f32; 2]) -> f32 {
     z.max(line) + rise
 }
 
-fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+pub(super) fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
+/// The offsets of a line's left kerb from each of its vertices, `half`
+/// its half width, mitred and capped at twice that, into `offs`.
+pub(super) fn mitres(line: &[[f32; 2]], half: f32, offs: &mut Vec<[f32; 2]>) {
+    let n = line.len();
+    let normal = |a: [f32; 2], b: [f32; 2]| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l = (dx * dx + dy * dy).sqrt().max(1e-9);
+        [-dy / l, dx / l]
+    };
+    offs.extend((0..n).map(|i| {
+        let prev = (i > 0).then(|| normal(line[i - 1], line[i]));
+        let next = (i + 1 < n).then(|| normal(line[i], line[i + 1]));
+        match (prev, next) {
+            (Some(p), Some(q)) => {
+                let m = [p[0] + q[0], p[1] + q[1]];
+                let l = (m[0] * m[0] + m[1] * m[1]).sqrt();
+                if l < 1e-6 {
+                    return [q[0] * half, q[1] * half];
+                }
+                let m = [m[0] / l, m[1] / l];
+                let k = (half / (m[0] * q[0] + m[1] * q[1]).max(0.5)).min(2.0 * half);
+                [m[0] * k, m[1] * k]
+            }
+            (Some(v), None) | (None, Some(v)) => [v[0] * half, v[1] * half],
+            (None, None) => [0.0, 0.0],
+        }
+    }));
 }
 
 /// Screen dots a road must span to be drawn as a band, else one line.
@@ -158,32 +187,8 @@ impl Kerbs {
         if width <= 0.0 || n < 2 {
             return from..from;
         }
-        let half = width / 2.0 / place.scale;
-        let normal = |a: [f32; 2], b: [f32; 2]| {
-            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-            let l = (dx * dx + dy * dy).sqrt().max(1e-9);
-            [-dy / l, dx / l]
-        };
-        // Mitred offsets at each vertex, capped at twice the half width.
         offs.clear();
-        offs.extend((0..n).map(|i| {
-            let prev = (i > 0).then(|| normal(line[i - 1], line[i]));
-            let next = (i + 1 < n).then(|| normal(line[i], line[i + 1]));
-            match (prev, next) {
-                (Some(p), Some(q)) => {
-                    let m = [p[0] + q[0], p[1] + q[1]];
-                    let l = (m[0] * m[0] + m[1] * m[1]).sqrt();
-                    if l < 1e-6 {
-                        return [q[0] * half, q[1] * half];
-                    }
-                    let m = [m[0] / l, m[1] / l];
-                    let k = (half / (m[0] * q[0] + m[1] * q[1]).max(0.5)).min(2.0 * half);
-                    [m[0] * k, m[1] * k]
-                }
-                (Some(v), None) | (None, Some(v)) => [v[0] * half, v[1] * half],
-                (None, None) => [0.0, 0.0],
-            }
-        }));
+        mitres(line, width / 2.0 / place.scale, offs);
         depths.clear();
         depths.extend(line.iter().map(|&p| {
             let turned = place.ground(cam, p);
@@ -478,15 +483,7 @@ impl<O: Out> Painter<O> {
                         let t = place.ground(cam, p);
                         [t[0], t[1], terrain::z_at(cam, place, lift, p, t)]
                     };
-                    let on = |s: f32| {
-                        let k = d
-                            .along
-                            .partition_point(|&a| a <= s)
-                            .clamp(1, line.len() - 1);
-                        let t = (s - d.along[k - 1]) / (d.along[k] - d.along[k - 1]).max(1e-9);
-                        lerp(line[k - 1], line[k], t)
-                    };
-                    let chord = [at(on(s0))[2], at(on(s1))[2]];
+                    let chord = [at(d.on(line, s0))[2], at(d.on(line, s1))[2]];
                     let raise = |p: [f32; 2], s: f32| {
                         let mut q = at(p);
                         q[2] = deck_z(d, w.what.deck, place.scale, s, q[2], chord);

@@ -1,5 +1,5 @@
-//! What the latest frame loaded of the world: the terrain, buildings
-//! and place names, asked about without its camera.
+//! What the latest frame loaded of the world: the terrain, buildings,
+//! bridge decks and place names, asked about without its camera.
 
 use std::sync::Arc;
 
@@ -8,6 +8,10 @@ use super::lens::Relief;
 use crate::geo::{self, LonLat};
 use crate::map::render::frame::MapFrame;
 use crate::map::render::places::{Recent, SharedPlaces, place_at};
+
+/// Metres a deck may reach past its tile: the widest way's kerb, mitred,
+/// stands 22 m off its line.
+const DECK_REACH: f64 = 40.0;
 
 /// The first building in the way of a path: metres along it, its roof
 /// in metres above sea, and the bearing in degrees its wall faces.
@@ -104,7 +108,7 @@ impl World {
     }
 
     /// The first building whose roof stands above `alt` (metres above
-    /// sea) that a disc `width` metres across meets going `distance`
+    /// sea), or deck whose slab reaches it, that a disc `width` metres across meets going `distance`
     /// metres along `heading` (degrees) from `ll`: `Some(None)` when the
     /// path is clear as far as buildings are in, `None` where the frame
     /// has none at its start.
@@ -136,7 +140,8 @@ impl World {
                 };
                 let s = [t.x - f64::from(tx), t.y - f64::from(ty)];
                 let limit = best.map_or(len, |b| b.t);
-                if let Some(hit) = blocks.wall(s, u, limit, r, alt, |p| relief.footing(x, ty, p)) {
+                let ground = |p| relief.footing(x, ty, p);
+                if let Some(hit) = blocks.wall(s, u, limit, r, alt, m as f32, ground) {
                     best = Some(hit);
                 }
             }
@@ -153,9 +158,78 @@ impl World {
         }))
     }
 
+    /// Metres above sea of the top of the highest deck drawn over `ll`
+    /// no higher than `alt`: `Some(None)` where there is none, `None`
+    /// where the frame has no buildings or decks.
+    pub fn deck(&self, ll: LonLat, alt: f32) -> Option<Option<f32>> {
+        let (relief, t, size) = self.tile(ll)?;
+        relief.blocks((t.x.floor() as i32).rem_euclid(size), t.y.floor() as i32)?;
+        let m = geo::tile_meters(ll.lat, self.z);
+        // A deck of the tile next door may reach over the border.
+        let r = DECK_REACH / m;
+        let tiles = |a: f64| (a - r).floor() as i32..=(a + r).floor() as i32;
+        let mut best: Option<f32> = None;
+        for ty in tiles(t.y).filter(|ty| (0..size).contains(ty)) {
+            for tx in tiles(t.x) {
+                let x = tx.rem_euclid(size);
+                let Some(blocks) = relief.blocks(x, ty) else {
+                    continue;
+                };
+                let p = [t.x - f64::from(tx), t.y - f64::from(ty)];
+                if let Some(top) = blocks.deck(p, alt, m as f32, |p| relief.footing(x, ty, p)) {
+                    best = Some(best.map_or(top, |b| b.max(top)));
+                }
+            }
+        }
+        Some(best)
+    }
+
     /// The name of the place at `ll` from the tiles about the frame's
     /// center; see [`place_at`].
     pub fn place(&self, ll: LonLat, recent: &mut Recent, now: f64) -> Option<String> {
         place_at(&self.places, ll, recent, now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::blocks::{Blocks, Slab};
+    use super::super::scene::Deck;
+    use super::*;
+    use crate::map::tile::TileKey;
+
+    #[test]
+    fn a_deck_is_nil_where_nothing_is_loaded_and_false_where_none_is() {
+        let z = 15;
+        let key = TileKey {
+            z,
+            x: 29100,
+            y: 12903,
+        };
+        // Across the tile at its middle, 12 m over flat ground 5 m up.
+        let deck = Slab {
+            line: vec![[0.0, 0.5], [1.0, 0.5]],
+            width: 20.0,
+            high: 12.0,
+            deck: Deck {
+                way: 0,
+                ring: 0,
+                ends: [12.0, 12.0],
+                along: vec![0.0, 1.0],
+                within: [0.0, 1.0],
+            },
+        };
+        let mut relief = Relief::new(100, 100, 1.0, 5.0);
+        relief.add_blocks(&key, &Arc::new(Blocks::new(&[], vec![deck], 4096)));
+        let world = World::ground(z, Arc::new(relief));
+        let at = |x: f64, y: f64| {
+            let ll = geo::tile2ll(f64::from(key.x) + x, f64::from(key.y) + y, z);
+            world.deck(ll, f32::INFINITY)
+        };
+        assert_eq!(at(0.5, 0.5), Some(Some(17.0)));
+        assert_eq!(at(0.5, 0.2), Some(None), "loaded, no deck there");
+        assert_eq!(at(1.5, 0.5), None, "the tile east is not loaded");
+        let ll = geo::tile2ll(f64::from(key.x) + 0.5, f64::from(key.y) + 0.5, z);
+        assert_eq!(World::default().deck(ll, 100.0), None, "before a frame");
     }
 }

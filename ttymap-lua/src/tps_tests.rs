@@ -2260,6 +2260,53 @@ fn the_drone_stands_on_a_roof_and_starts_out_of_a_building() {
     ));
 }
 
+/// `deck(top)`: a bridge deck everywhere, its top `top` m above the sea,
+/// answering as `ttymap.world.deck` does.
+const DECK: &str = r#"
+function deck(top)
+    view.deck = function(_, _, _, alt) return top <= (alt or math.huge) and top or false end
+end
+"#;
+
+#[test]
+fn the_drone_stands_on_a_deck_and_flies_on_under_one() {
+    run_drone(&format!(
+        "{DECK}\n{}",
+        r#"
+        releases = true
+        deck(1100)
+        choose("Drone"); tick()
+        near(model.alt, 1150, 1e-6)
+        press("J"); ticks(1000); release("J"); ticks(3)
+        near(model.alt, 1101.5, 1e-6)
+        deck(1130)
+        press("K"); ticks(1000); release("K"); ticks(3)
+        near(model.alt, 1130 - 2 - 0.5, 1e-6)
+        local from = at()
+        press("k"); ticks(20); release("k")
+        assert(moved(from) > 10, "flew on under it")
+        "#
+    ));
+}
+
+#[test]
+fn a_plane_stays_over_a_deck_below_it_and_under_one_above_it() {
+    run_plugin(&format!(
+        "{DECK}\n{}",
+        r#"
+        choose("Airliner")
+        for _ = 1, 5 do tick() end
+        local alt = model.alt
+        deck(alt - 20)
+        for _ = 1, 100 do press("J"); tick(); assert(model.alt >= alt - 20 + 2.5 - 1e-6, model.alt) end
+        near(model.alt, alt - 20 + 2.5, 1e-6)
+        deck(alt + 10)
+        for _ = 1, 100 do press("K"); tick(); assert(model.alt <= alt + 10 - 2 - 2.5 + 1e-6, model.alt) end
+        near(model.alt, alt + 10 - 4.5, 1e-6)
+        "#
+    ));
+}
+
 #[test]
 fn the_chase_camera_comes_in_short_of_a_tower_behind_and_goes_back_out() {
     run_tower(

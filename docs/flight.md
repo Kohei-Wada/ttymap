@@ -56,8 +56,10 @@ How each one handles, its speeds and its camera steps:
   over the ground (over the sea where the terrain is not loaded), and
   pulls up there.
 - A plane meeting a wall slides along it and turns with it, or, met head
-  on, climbs its face; it keeps 2.5 m over roofs. Where the buildings
-  are not loaded yet, it flies through.
+  on, climbs its face; it keeps 2.5 m over roofs. A bridge deck is a
+  roof from above and stops it from below and at its side; under a
+  high one it flies through. Where the buildings are not loaded yet,
+  it flies through.
 - Looking up or down turns the chase camera round the plane at its
   distance, the plane three quarters down the view; near the ground it
   swings up and stays 2 m over the ground or roofs. The view tilts only

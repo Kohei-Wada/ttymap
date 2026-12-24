@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::blocks::Blocks;
+use serde::{Deserialize, Serialize};
+
+use super::blocks::{Blocks, Slab};
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::StyleType;
 use crate::map::tile::PropertyValue;
@@ -103,12 +105,26 @@ fn deck(f: &Feature) -> f32 {
 /// at each end it may stand at (lower where it meets a lower way), the
 /// length along it to each vertex, and the stretch of that within the
 /// tile, in tile units.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Deck {
     pub(super) way: usize,
     pub(super) ring: usize,
     pub(super) ends: [f32; 2],
     pub(super) along: Vec<f32>,
     pub(super) within: [f32; 2],
+}
+
+impl Deck {
+    /// The point `s` along `line`, its ring.
+    pub(super) fn on(&self, line: &[[f32; 2]], s: f32) -> [f32; 2] {
+        let k = self
+            .along
+            .partition_point(|&a| a <= s)
+            .clamp(1, line.len() - 1);
+        let t = (s - self.along[k - 1]) / (self.along[k] - self.along[k - 1]).max(1e-9);
+        let (a, b) = (line[k - 1], line[k]);
+        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+    }
 }
 
 /// The part `t0..t1` of the segment `a`-`b` within the tile, if any.
@@ -502,7 +518,20 @@ impl Scene {
         }
         s.ground.sort_by_key(|g| g.what == Ground::Water);
         s.buildings.shrink_to_fit();
-        s.blocks = Arc::new(Blocks::new(&s.buildings, building_extent));
+        let slabs = s
+            .decks
+            .iter()
+            .map(|d| {
+                let w = &s.ways[d.way];
+                Slab {
+                    line: w.rings[d.ring].clone(),
+                    width: w.what.width,
+                    high: w.what.deck,
+                    deck: d.clone(),
+                }
+            })
+            .collect();
+        s.blocks = Arc::new(Blocks::new(&s.buildings, slabs, building_extent));
         s.cells = Cells::new(&s.buildings);
         s
     }
