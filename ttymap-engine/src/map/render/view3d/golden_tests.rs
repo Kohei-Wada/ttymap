@@ -2010,7 +2010,7 @@ fn the_eye_report_puts_the_eye_where_it_was_set() {
                 &Overlays::default(),
             );
             let lens = eye_lens(&f);
-            let base = lens.elevation(BARE.center).map_or(0.0, f64::from);
+            let base = lens.world().elevation(BARE.center).map_or(0.0, f64::from);
             assert!(ground.is_none() || base > 99.0, "{base}");
             let eye = lens.eye();
             assert!(
@@ -3664,4 +3664,121 @@ fn flying_straight_far_out_the_chased_model_holds_still() {
         high += 300_000.0;
         assert_eq!(chased(at, high, 60.0, 80.8, 160.0), first, "{at:?} {high}");
     }
+}
+
+/// A tile of the bare fixture with a tertiary bridge (layer 1) running
+/// east and west 100 m north of the center, joined at its ends to the
+/// road on the ground 300 m out, over a motorway on the ground running
+/// north.
+fn crossing(key: &TileKey) -> decode::DecodedTile {
+    use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+    use crate::map::tile::{PropertyValue, Props};
+
+    const EXTENT: f64 = 4096.0;
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, 14);
+    let m = 40_075_016.686 * BARE.center.lat.to_radians().cos() / 16384.0;
+    let s = (f64::from(key.z) - 14.0).exp2();
+    let local = |(east, north): (f64, f64)| TilePoint {
+        x: (((c.x + east / m) * s - f64::from(key.x)) * EXTENT) as i16,
+        y: (((c.y - north / m) * s - f64::from(key.y)) * EXTENT) as i16,
+    };
+    let tertiary: &[(&str, PropertyValue)] = &[("class", PropertyValue::String("tertiary".into()))];
+    let bridge: &[(&str, PropertyValue)] = &[
+        ("class", PropertyValue::String("tertiary".into())),
+        ("brunnel", PropertyValue::String("bridge".into())),
+        ("layer", PropertyValue::Number(1.0)),
+    ];
+    let motorway: &[(&str, PropertyValue)] = &[("class", PropertyValue::String("motorway".into()))];
+    type Tags<'a> = &'a [(&'a str, PropertyValue)];
+    let lines: [(Tags<'_>, [(f64, f64); 2]); 4] = [
+        (tertiary, [(-400.0, 100.0), (-300.0, 100.0)]),
+        (bridge, [(-300.0, 100.0), (300.0, 100.0)]),
+        (tertiary, [(300.0, 100.0), (400.0, 100.0)]),
+        (motorway, [(0.0, -200.0), (0.0, 400.0)]),
+    ];
+    let features: Vec<Feature> = lines
+        .iter()
+        .map(|(props, ends)| {
+            let mut p = Props::new();
+            p.insert(
+                Arc::from("$type"),
+                PropertyValue::String("LineString".into()),
+            );
+            for (k, v) in *props {
+                p.insert(Arc::from(*k), v.clone());
+            }
+            let line: Vec<TilePoint> = ends.iter().map(|&e| local(e)).collect();
+            let (xs, ys) = (
+                line.iter().map(|p| f64::from(p.x)),
+                line.iter().map(|p| f64::from(p.y)),
+            );
+            Feature {
+                layer_name: Arc::from("transportation"),
+                properties: Arc::new(p),
+                min_x: xs.clone().fold(f64::MAX, f64::min),
+                max_x: xs.fold(f64::MIN, f64::max),
+                min_y: ys.clone().fold(f64::MAX, f64::min),
+                max_y: ys.fold(f64::MIN, f64::max),
+                points: Arc::new(vec![line]),
+            }
+        })
+        .collect();
+    let mut tile = decode::DecodedTile::empty();
+    if features
+        .iter()
+        .any(|f| f.max_x >= 0.0 && f.max_y >= 0.0 && f.min_x <= EXTENT && f.min_y <= EXTENT)
+    {
+        tile.layers.insert(
+            "transportation".to_string(),
+            TileLayer {
+                extent: EXTENT as u32,
+                tree: rstar::RTree::bulk_load(features),
+            },
+        );
+    }
+    tile
+}
+
+#[test]
+fn a_road_under_a_deck_shows_from_low_down_and_is_hidden_from_above() {
+    let colors = Colors::new(&Shot::default().styler.palette().in_3d(false));
+    let (deck, road) = (colors.way(Way::Tertiary), colors.way(Way::Motorway));
+    let at = |north: f64| LonLat {
+        lon: BARE.center.lon,
+        lat: BARE.center.lat + north / 111_320.0,
+    };
+    // The colors drawn on the motorway's column, from `alt` metres up
+    // `from` metres north to `to`.
+    let seen = |f: &MapFrame, alt: f32, from: f64, to: f64| {
+        let lens = eye_lens(f);
+        let dot = |north: f64| lens.screen(at(north), alt, false).expect("on screen");
+        let ((x, y0), (_, y1)) = (dot(from), dot(to));
+        let col = (x / 2.0) as usize;
+        let rows = (y0.min(y1) / 4.0) as usize..=(y0.max(y1) / 4.0) as usize;
+        rows.map(|r| &f.cells[r * COLS + col])
+            .filter(|c| c.ch != '\u{2800}' && c.ch != ' ')
+            .map(|c| c.fg)
+            .collect::<Vec<Color>>()
+    };
+    let others = |key: &TileKey| crossing(key);
+    let shot = |north: f64, pitch: f64, high: f64| {
+        eye_at(
+            &BARE,
+            at(north),
+            (0.0, pitch, high),
+            None,
+            Some(&others),
+            &Overlays::default(),
+        )
+    };
+    // From 150 m up, looking down on it, the deck covers the motorway.
+    let above = shot(40.0, 68.0, 150.0);
+    let over = seen(&above, 6.0, 98.0, 102.0);
+    assert!(over.contains(&deck) && !over.contains(&road), "{over:?}");
+    // From 2 m up 25 m south, the motorway runs on under the deck.
+    let low = shot(75.0, 0.0, 2.0);
+    let deck_seen = seen(&low, 6.0, 96.0, 104.0);
+    assert!(deck_seen.contains(&deck), "{deck_seen:?}");
+    let under = seen(&low, 0.0, 96.0, 104.0);
+    assert!(under.contains(&road) && !under.contains(&deck), "{under:?}");
 }

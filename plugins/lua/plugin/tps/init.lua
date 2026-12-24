@@ -354,8 +354,8 @@ end
 -- Metres of the `run` wanted back along `bearing` from `lon, lat` at `alt`
 -- that an eye can stand clear of the buildings, ROOM m short of a wall.
 local ROOM = 2
-local function room(frame, lon, lat, alt, bearing, run)
-    local d = frame.wall and frame:wall(lon, lat, alt, bearing, run, { width = 2 * ROOM })
+local function room(lon, lat, alt, bearing, run)
+    local d = ttymap.world.wall(lon, lat, alt, bearing, run, { width = 2 * ROOM })
     return d and math.max(0, d - ROOM) or run
 end
 
@@ -366,7 +366,7 @@ end
 -- there. An aircraft with `look` aims it; else it swings behind the
 -- aircraft, looks down past the horizon high up, and the look keys turn
 -- and tilt it, in the cockpit with the nose.
-local function aim(s, frame, p, dt)
+local function aim(s, p, dt)
     local a = s.kind.aircraft
     local at, dist = { lon = p.lon, lat = p.lat, alt = p.alt }, a.chase[s.chase]
     if s.cockpit then
@@ -381,7 +381,7 @@ local function aim(s, frame, p, dt)
     local k = 1 - math.exp(-math.min(dt, 0.2) / SWING)
     local d = (p.heading - s.cam_heading + 180) % 360 - 180
     s.cam_heading = (s.cam_heading + d * k) % 360
-    local base = base_look_down(p.alt - (frame:elevation(p.lon, p.lat) or 0))
+    local base = base_look_down(p.alt - (ttymap.world.elevation(p.lon, p.lat) or 0))
     local down, row = base - s.tilt, ROW
     if s.cockpit then
         down = down - p.pitch
@@ -429,10 +429,10 @@ end
 -- it ends up, the aircraft as far down the view as `aim` says, lower or
 -- higher only as far as keeps all of it in view.
 local function chase(s, frame, p, dt)
-    local at, dist, heading, down, row = aim(s, frame, p, dt)
+    local at, dist, heading, down, row = aim(s, p, dt)
     local run = dist * math.cos(math.rad(down))
     if run > 0 then
-        local pull = math.max(MIN_PULL, room(frame, at.lon, at.lat, at.alt, heading + 180, run) / run)
+        local pull = math.max(MIN_PULL, room(at.lon, at.lat, at.alt, heading + 180, run) / run)
         -- In over PULL_IN seconds to keep out of a wall, back out over PULL_OUT.
         local tau = s.pull and pull < s.pull and PULL_IN or PULL_OUT
         s.pull = s.pull and s.pull + (1 - math.exp(-math.min(dt, 0.2) / tau)) * (pull - s.pull) or pull
@@ -440,8 +440,8 @@ local function chase(s, frame, p, dt)
     end
     local back, rise = dist * math.cos(math.rad(down)), dist * math.sin(math.rad(down))
     local function ground(lon, lat)
-        local under = frame:elevation(lon, lat) or frame:elevation(p.lon, p.lat) or 0
-        local roof = frame.roof and frame:roof(lon, lat)
+        local under = ttymap.world.elevation(lon, lat) or ttymap.world.elevation(p.lon, p.lat) or 0
+        local roof = ttymap.world.roof(lon, lat)
         return roof and math.max(under, roof) or under
     end
     -- No higher over the ground than the aircraft's own eye needs.
@@ -547,11 +547,11 @@ local function tick(frame, dt)
     if new then
         local at = s.from
         if at then
-            at.ground = frame:elevation(at.lon, at.lat) or 0
+            at.ground = ttymap.world.elevation(at.lon, at.lat) or 0
         else
             -- Wait for the 3D frame to know the ground here, a few seconds at most.
             s.wait = s.wait + dt
-            local ground = frame:camera().mode == "3d" and frame:elevation(s.lon, s.lat)
+            local ground = frame:camera().mode == "3d" and ttymap.world.elevation(s.lon, s.lat)
             if not ground and s.wait < GROUND_WAIT then
                 s.follower:set({ lon = s.lon, lat = s.lat, mode = "3d" })
                 return
@@ -563,7 +563,7 @@ local function tick(frame, dt)
         -- So the first step's speed is measured too.
         s.started = a.pose(s.craft)
     end
-    local notice = a.step(s.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end, frame)
+    local notice = a.step(s.craft, dt, ttymap.world.elevation, frame)
     if notice then ttymap.notify("Flight: " .. notice) end
     if s.craft.ended then
         stop(s.craft.ended)

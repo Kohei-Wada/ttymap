@@ -5,8 +5,8 @@ use super::camera::{CORNERS, Camera, Placement, ROUNDING, Surface, clip, cross_n
 use super::cover::Patch;
 use super::fog::Fog;
 use super::look::Colors;
-use super::record::{self, Out, Segment};
-use super::scene::{Scene, Shape, WAYS, Way};
+use super::record::{self, Edge, Out, Segment};
+use super::scene::{Deck, Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
 use crate::theme::Color;
@@ -54,6 +54,26 @@ fn mid_fog(way: Way) -> f32 {
     }
 }
 
+/// Slope a raised way comes down at to where it meets a lower one.
+const RAMP: f32 = 0.06;
+
+/// How high a raised way's deck stands `s` along it over the ground `z`
+/// there: `deck` over the higher of that and the straight line between
+/// the ground `chord` where it enters and leaves the tile, coming down at
+/// `RAMP` to the heights its ends may stand at, `m` metres a tile unit.
+fn deck_z(d: &Deck, deck: f32, m: f32, s: f32, z: f32, chord: [f32; 2]) -> f32 {
+    let ([s0, s1], len) = (d.within, d.along[d.along.len() - 1]);
+    let rise = deck
+        .min(d.ends[0] + RAMP * m * s)
+        .min(d.ends[1] + RAMP * m * (len - s));
+    let line = chord[0] + (chord[1] - chord[0]) * (s - s0) / (s1 - s0).max(1e-9);
+    z.max(line) + rise
+}
+
+fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
 /// Screen dots a road must span to be drawn as a band, else one line.
 const BAND_DOTS: f32 = 4.0;
 
@@ -96,6 +116,8 @@ struct Chosen {
     tile: usize,
     way: usize,
     ring: usize,
+    /// Its place in the tile's `decks` when it is raised.
+    deck: Option<usize>,
     cut: Option<(f32, Option<usize>)>,
     quads: Range<usize>,
 }
@@ -288,6 +310,7 @@ impl<O: Out> Painter<O> {
             self.rec.set_slot(record::WAYS + c);
             self.draw_ways(cam, bands, c, colors.way(way), fog);
         }
+        self.draw_decks(cam, bands, zoom, colors);
         let Some(fog) = fog else {
             return;
         };
@@ -348,10 +371,21 @@ impl<O: Out> Painter<O> {
                 }
                 for (ring, line) in w.rings.iter().enumerate() {
                     let quads = kerbs.of(cam, place, lift, line, w.what.width, end);
+                    // From inside a building its walls would hide the decks.
+                    let deck = self
+                        .marks
+                        .then(|| {
+                            scene
+                                .decks
+                                .binary_search_by_key(&(j, ring), |d| (d.way, d.ring))
+                                .ok()
+                        })
+                        .flatten();
                     kerbs.lines.push(Chosen {
                         tile: i,
                         way: j,
                         ring,
+                        deck,
                         cut,
                         quads,
                     });
@@ -359,7 +393,7 @@ impl<O: Out> Painter<O> {
             }
         }
         // Fills first, so no band's fill covers another's kerbs.
-        for l in &kerbs.lines {
+        for l in kerbs.lines.iter().filter(|l| l.deck.is_none()) {
             let (place, lift) = (bands.scenes[l.tile].1, bands.lift(cam, l.tile));
             for quad in kerbs.quads[l.quads.clone()].iter().flatten() {
                 self.band_fill(cam, place, lift, *quad, color);
@@ -378,6 +412,12 @@ impl<O: Out> Painter<O> {
             };
             let segs = &kerbs.quads[l.quads.clone()];
             let line = &scene.ways[l.way].rings[l.ring];
+            if l.deck.is_some() {
+                for pair in line.windows(2) {
+                    self.way_segment(cam, &near, (pair[0], pair[1], Part::Beyond));
+                }
+                continue;
+            }
             for (k, pair) in line.windows(2).enumerate() {
                 // A band's two kerbs, carried on past the near range
                 // as its one line; else the way's one line.
@@ -399,6 +439,140 @@ impl<O: Out> Painter<O> {
             }
         }
         self.kerbs = kerbs;
+    }
+
+    /// This painter's share of the near tiles' raised ways, each with its
+    /// deck at its height over the ground, or over the straight line
+    /// between the ground at its ends where that is higher, coming down
+    /// at `RAMP` to where it meets a lower way: a face where it is a band,
+    /// so it hides what is under it, and its kerbs or its line as edges.
+    /// Past its end it carries on on the ground, with the other ways.
+    fn draw_decks(&mut self, cam: &Camera, bands: &Bands, zoom: f64, colors: &Colors) {
+        if !self.marks {
+            return;
+        }
+        self.rec.set_slot(record::DECKS);
+        let mut kerbs = std::mem::take(&mut self.kerbs);
+        for (c, way) in WAYS.into_iter().enumerate() {
+            if zoom < way.min_zoom() {
+                continue;
+            }
+            let (end, color) = (way_end(cam, way), colors.way(way));
+            for i in self.mine(bands.scenes.len()) {
+                let (scene, place) = &bands.scenes[i];
+                let (place, lift) = (*place, bands.lift(cam, i));
+                for d in &scene.decks {
+                    let w = &scene.ways[d.way];
+                    if WAYS[c] != w.what.way || !place.sees(cam, w.bounds, w.what.deck, end) {
+                        continue;
+                    }
+                    let [s0, s1] = d.within;
+                    if s0 >= s1 {
+                        continue;
+                    }
+                    kerbs.quads.clear();
+                    let line = &w.rings[d.ring];
+                    let quads = kerbs.of(cam, place, lift, line, w.what.width, end);
+                    let segs = &kerbs.quads[quads];
+                    let at = |p: [f32; 2]| {
+                        let t = place.ground(cam, p);
+                        [t[0], t[1], terrain::z_at(cam, place, lift, p, t)]
+                    };
+                    let on = |s: f32| {
+                        let k = d
+                            .along
+                            .partition_point(|&a| a <= s)
+                            .clamp(1, line.len() - 1);
+                        let t = (s - d.along[k - 1]) / (d.along[k] - d.along[k - 1]).max(1e-9);
+                        lerp(line[k - 1], line[k], t)
+                    };
+                    let chord = [at(on(s0))[2], at(on(s1))[2]];
+                    let raise = |p: [f32; 2], s: f32| {
+                        let mut q = at(p);
+                        q[2] = deck_z(d, w.what.deck, place.scale, s, q[2], chord);
+                        q
+                    };
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    let edge = |rec: &mut O, p, q| {
+                        if let Some((a, b)) = clip(cam, p, q) {
+                            rec.edge(record::DECK_EDGES, Edge { a, b, color, id });
+                        }
+                    };
+                    // Where the ramps meet the deck's full height, so a long
+                    // segment bends there.
+                    let len = d.along[line.len() - 1];
+                    let up = |e: usize| (w.what.deck - d.ends[e]) / (RAMP * place.scale);
+                    let knees = [up(0), len - up(1)];
+                    for (k, pair) in line.windows(2).enumerate() {
+                        // Only the stretch within the tile: the neighbour draws the rest.
+                        let (sa, sb) = (d.along[k], d.along[k + 1]);
+                        let (ca, cb) = (sa.max(s0), sb.min(s1));
+                        if ca >= cb {
+                            continue;
+                        }
+                        let mut cuts = [ca, knees[0].clamp(ca, cb), knees[1].clamp(ca, cb), cb];
+                        cuts.sort_by(f32::total_cmp);
+                        let quad = segs.get(k).copied().flatten();
+                        for c in cuts.windows(2).filter(|c| c[0] < c[1]) {
+                            let t = |c: f32| (c - sa) / (sb - sa).max(1e-9);
+                            let (ta, tb) = (t(c[0]), t(c[1]));
+                            let a = raise(lerp(pair[0], pair[1], ta), c[0]);
+                            let b = raise(lerp(pair[0], pair[1], tb), c[1]);
+                            if cam.depth(a[1], a[2]).min(cam.depth(b[1], b[2])) > cam.dist * end {
+                                continue;
+                            }
+                            let Some([l0, l1, r1, r0]) = quad else {
+                                edge(&mut self.rec, a, b);
+                                continue;
+                            };
+                            let corners = [
+                                (l0, l1, ta, c[0]),
+                                (l0, l1, tb, c[1]),
+                                (r0, r1, tb, c[1]),
+                                (r0, r1, ta, c[0]),
+                            ]
+                            .map(|(p, q, t, c)| raise(lerp(p, q, t), c));
+                            self.deck_face(cam, corners, color, id);
+                            edge(&mut self.rec, corners[0], corners[1]);
+                            edge(&mut self.rec, corners[3], corners[2]);
+                        }
+                    }
+                }
+            }
+        }
+        self.kerbs = kerbs;
+    }
+
+    /// A deck's quad on the turned ground filled as a face, depth-tested.
+    fn deck_face(&mut self, cam: &Camera, pts: [[f32; 3]; 4], color: Color, id: u32) {
+        let near = cam.near();
+        let mut ring: Vec<[f32; 3]> = Vec::with_capacity(6);
+        for k in 0..4 {
+            let (a, b) = (pts[k], pts[(k + 1) % 4]);
+            let (da, db) = (cam.depth(a[1], a[2]), cam.depth(b[1], b[2]));
+            if da >= near {
+                ring.push(a);
+            }
+            if (da < near) != (db < near) {
+                ring.push(cross_near(a, b, da, db, near));
+            }
+        }
+        if ring.len() < 3 {
+            return;
+        }
+        let scr: Vec<(f32, f32, f32)> = ring
+            .iter()
+            .map(|p| {
+                let d = cam.depth(p[1], p[2]).max(near);
+                let (x, y) = cam.screen(p[0], p[1], p[2], d);
+                (x, y, 1.0 / d)
+            })
+            .collect();
+        if let Some(plane) = plane_of(&scr) {
+            let rings = [scr.iter().map(|&(x, y, _)| (x, y)).collect::<Vec<_>>()];
+            self.rec.fill(&rings, Some(plane), color, BAND_DENS, id);
+        }
     }
 
     /// One segment of a near way, on the flat ground or cut to the grid.
@@ -770,5 +944,196 @@ mod tests {
         }
         // Main roads run on to about where the near buildings end.
         assert!(close.dist * way_end(&close, Way::Main) > 1500.0);
+    }
+
+    /// A line's properties and its points in tile coordinates.
+    type Drawn<'a> = (&'a [(&'a str, &'a str)], &'a [(i16, i16)]);
+
+    /// A scene of `transportation` lines.
+    fn lines(ways: &[Drawn<'_>]) -> Scene {
+        use std::sync::Arc;
+
+        use crate::map::render::renderer::Renderer;
+        use crate::map::styler::{Schema, Styler};
+        use crate::map::tile::decode::{DecodedTile, Feature, TileLayer, TilePoint};
+        use crate::map::tile::{PropertyValue, Props};
+        use crate::theme::ThemeId;
+
+        let features = ways
+            .iter()
+            .map(|(props, points)| {
+                let mut p = Props::new();
+                p.insert(
+                    Arc::from("$type"),
+                    PropertyValue::String("LineString".into()),
+                );
+                p.insert(Arc::from("class"), PropertyValue::String("primary".into()));
+                for &(k, v) in *props {
+                    let v = match v.parse::<f64>() {
+                        Ok(n) => PropertyValue::Number(n),
+                        Err(_) => PropertyValue::String(v.into()),
+                    };
+                    p.insert(Arc::from(k), v);
+                }
+                let (xs, ys) = (
+                    points.iter().map(|p| f64::from(p.0)),
+                    points.iter().map(|p| f64::from(p.1)),
+                );
+                Feature {
+                    layer_name: Arc::from("transportation"),
+                    properties: Arc::new(p),
+                    points: Arc::new(vec![
+                        points.iter().map(|&(x, y)| TilePoint { x, y }).collect(),
+                    ]),
+                    min_x: xs.clone().fold(f64::MAX, f64::min),
+                    max_x: xs.fold(f64::MIN, f64::max),
+                    min_y: ys.clone().fold(f64::MAX, f64::min),
+                    max_y: ys.fold(f64::MIN, f64::max),
+                }
+            })
+            .collect();
+        let mut tile = DecodedTile::empty();
+        tile.layers.insert(
+            "transportation".to_string(),
+            TileLayer {
+                extent: 4096,
+                tree: rstar::RTree::bulk_load(features),
+            },
+        );
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        Scene::new(&tile, &Renderer::new(styler, "en".to_string(), 200, 120))
+    }
+
+    /// The deck of the way starting at `start`, with that way's height.
+    fn deck_from(scene: &Scene, start: (i16, i16)) -> (&Deck, f32) {
+        let at = [f32::from(start.0) / 4096.0, f32::from(start.1) / 4096.0];
+        let d = scene
+            .decks
+            .iter()
+            .find(|d| scene.ways[d.way].rings[d.ring][0] == at)
+            .expect("a deck there");
+        (d, scene.ways[d.way].what.deck)
+    }
+
+    #[test]
+    fn a_way_stands_six_metres_a_layer_and_a_bridge_one_at_least() {
+        let cases: [(&[(&str, &str)], f32); 6] = [
+            (&[], 0.0),
+            (&[("brunnel", "bridge"), ("layer", "1")], 6.0),
+            (&[("brunnel", "bridge"), ("layer", "2")], 12.0),
+            (&[("layer", "3")], 18.0),
+            (&[("brunnel", "bridge")], 6.0),
+            (&[("layer", "-1")], 0.0),
+        ];
+        let ys: Vec<i16> = (0..cases.len() as i16).map(|i| 500 + 300 * i).collect();
+        let pts: Vec<[(i16, i16); 2]> = ys.iter().map(|&y| [(1000, y), (2000, y)]).collect();
+        let ways: Vec<_> = cases
+            .iter()
+            .zip(&pts)
+            .map(|((p, _), q)| (*p, &q[..]))
+            .collect();
+        let scene = lines(&ways);
+        for ((props, want), y) in cases.iter().zip(&ys) {
+            let w = scene
+                .ways
+                .iter()
+                .find(|w| w.rings[0][0][1] == f32::from(*y) / 4096.0)
+                .expect("the way");
+            assert_eq!(w.what.deck, *want, "{props:?}");
+        }
+        assert_eq!(scene.decks.len(), 4);
+    }
+
+    #[test]
+    fn a_deck_comes_down_to_the_lower_way_it_meets_with_no_step() {
+        let scene = lines(&[
+            (&[], &[(500, 1000), (1000, 1000)]),
+            (
+                &[("brunnel", "bridge"), ("layer", "1")],
+                &[(1000, 1000), (2000, 1000), (3000, 1000)],
+            ),
+            (
+                &[("brunnel", "bridge"), ("layer", "2")],
+                &[(2000, 1000), (2000, 3000)],
+            ),
+        ]);
+        let (one, h1) = deck_from(&scene, (1000, 1000));
+        // Down to the ground road at one end; nothing at the other.
+        assert_eq!(one.ends, [0.0, 0.0]);
+        let (two, h2) = deck_from(&scene, (2000, 1000));
+        // Down to the bridge below it where they meet.
+        assert_eq!(two.ends, [h1, 0.0]);
+        let m = 2400.0;
+        for z in [0.0, 250.0] {
+            assert_eq!(deck_z(one, h1, m, 0.0, z, [z, z]), z, "meets the road");
+            assert_eq!(
+                deck_z(two, h2, m, 0.0, z, [z, z]),
+                z + h1,
+                "meets the bridge"
+            );
+            let mid = one.along[1];
+            assert_eq!(deck_z(one, h1, m, mid, z, [z, z]), z + h1, "up between");
+        }
+        // Coming down no steeper than the ramp.
+        let len = one.along[2];
+        let ss: Vec<f32> = (0..=100).map(|k| len * k as f32 / 100.0).collect();
+        for p in ss.windows(2) {
+            let rise = deck_z(one, h1, m, p[1], 0.0, [0.0, 0.0])
+                - deck_z(one, h1, m, p[0], 0.0, [0.0, 0.0]);
+            assert!(rise.abs() <= RAMP * m * (p[1] - p[0]) + 1e-4, "{rise}");
+        }
+    }
+
+    #[test]
+    fn a_deck_runs_straight_over_a_dip() {
+        let scene = lines(&[(
+            &[("brunnel", "bridge"), ("layer", "2")],
+            &[(1000, 1000), (2000, 1000), (3000, 1000)],
+        )]);
+        let (d, h) = deck_from(&scene, (1000, 1000));
+        let (m, len) = (2400.0, d.along[2]);
+        // Ground 300 m at both ends, a valley 200 m deep between them.
+        let ground = |s: f32| 300.0 - 200.0 * (std::f32::consts::PI * s / len).sin();
+        let chord = [ground(0.0), ground(len)];
+        let ramp = h / (RAMP * m);
+        for k in 0..=20 {
+            let s = len * k as f32 / 20.0;
+            let z = deck_z(d, h, m, s, ground(s), chord);
+            let want = 300.0 + h.min(s / ramp * h).min((len - s) / ramp * h);
+            assert!((z - want).abs() < 1e-3, "{s}: {z} {want}");
+        }
+    }
+
+    #[test]
+    fn a_deck_cut_at_the_border_stands_the_same_in_both_tiles() {
+        // One bridge, clipped to each tile's buffer, over the curved
+        // side of a valley: x 4096 in the west tile is 0 in the east.
+        let bridge: &[(&str, &str)] = &[("brunnel", "bridge"), ("layer", "1")];
+        let west = lines(&[(bridge, &[(3000, 2000), (4160, 2000)])]);
+        let east = lines(&[(bridge, &[(-64, 2000), (1500, 2000)])]);
+        let (w, h) = deck_from(&west, (3000, 2000));
+        let (e, _) = deck_from(&east, (-64, 2000));
+        assert_eq!((w.ends[1], e.ends[0]), (h, h), "cut ends keep their height");
+        let ground = |x: f32| 400.0 * (x - 0.7).powi(2);
+        let m = 2400.0;
+        let tile = 1.0 / 4096.0;
+        let wz = |s: f32| {
+            let x = 3000.0 * tile + s;
+            deck_z(w, h, m, s, ground(x), [ground(3000.0 * tile), ground(1.0)])
+        };
+        let ez = |s: f32| {
+            let x = 1.0 - 64.0 * tile + s;
+            deck_z(
+                e,
+                h,
+                m,
+                s,
+                ground(x),
+                [ground(1.0), ground(1.0 + 1500.0 * tile)],
+            )
+        };
+        assert_eq!(w.within[1], 1096.0 * tile);
+        assert_eq!(e.within[0], 64.0 * tile);
+        assert!((wz(w.within[1]) - ez(e.within[0])).abs() < 1e-3);
     }
 }

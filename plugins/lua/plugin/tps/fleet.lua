@@ -38,21 +38,22 @@ end
 -- The first building higher than `alt` along `heading`: { m, top }, false
 -- when the way is clear as far as buildings are loaded, "unknown" where
 -- none are loaded.
-local function wall_at(f, lon, lat, alt, heading, distance)
-    local ok, d, top = pcall(function() return f:wall(lon, lat, alt, heading, distance, { width = 30 }) end)
+local function wall_at(lon, lat, alt, heading, distance)
+    local ok, d, top = pcall(ttymap.world.wall, lon, lat, alt, heading, distance, { width = 30 })
     if not ok or d == nil then return "unknown" end
     if d == false then return false end
+    ---@cast top number set with d
     return { m = math.floor(d), top = math.floor(top) }
 end
 
 -- What a pilot can know of the buildings: the first one higher than it
 -- within 2 km straight ahead, and the ground and roofs under points ahead.
-local function look(f, p)
-    local seen = { wall = wall_at(f, p.lon, p.lat, p.alt, p.heading, 2000), ahead = {} }
+local function look(p)
+    local seen = { wall = wall_at(p.lon, p.lat, p.alt, p.heading, 2000), ahead = {} }
     for _, m in ipairs({ 250, 500, 1000, 2000 }) do
         local lon, lat = plane.move(p.lon, p.lat, p.heading, m)
-        local ok, roof = pcall(function() return f:roof(lon, lat) end)
-        local high = math.max(f:elevation(lon, lat) or 0, ok and roof or 0)
+        local ok, roof = pcall(ttymap.world.roof, lon, lat)
+        local high = math.max(ttymap.world.elevation(lon, lat) or 0, ok and roof or 0)
         seen.ahead[#seen.ahead + 1] = { m = m, top = math.floor(high) }
     end
     return seen
@@ -95,10 +96,10 @@ local function read(a)
     }
 end
 
-local function user(frame)
+local function user()
     local f = current and current()
     if not f then return nil end
-    local g = frame:elevation(f.lon, f.lat)
+    local g = ttymap.world.elevation(f.lon, f.lat)
     return {
         id = "user",
         aircraft = f.id,
@@ -164,7 +165,7 @@ end
 
 local function fly(a, frame, dt)
     if a.start_over then
-        local g = frame:elevation(a.craft.lon, a.craft.lat) or 0
+        local g = ttymap.world.elevation(a.craft.lon, a.craft.lat) or 0
         if a.craft.moves then
             if not a.start_sea then a.craft.alt = g + a.start_over end
         else
@@ -175,7 +176,7 @@ local function fly(a, frame, dt)
     steer(a)
     local k = a.kind.aircraft
     local before = at(a)
-    k.step(a.craft, dt, function(lon, lat) return frame:elevation(lon, lat) end, frame)
+    k.step(a.craft, dt, ttymap.world.elevation, frame)
     local p = at(a)
     local r = 6378137 + math.max(0, p.alt)
     local moved = math.sqrt(
@@ -187,15 +188,15 @@ local function fly(a, frame, dt)
     if low and not a.low then a.hits.ground = a.hits.ground + 1 end
     a.low = low
     -- Buildings stop it, as they stop the user's: count where one cut its way short or lifted it.
-    local ok, roof = pcall(function() return frame:roof(p.lon, p.lat) end)
+    local ok, roof = pcall(ttymap.world.roof, p.lon, p.lat)
     local lifted = ok and roof and p.alt - roof <= (a.craft.moves and 2.8 or hover.MIN_AGL + 0.3)
     local free = a.craft.moves and p.speed * math.cos(math.rad(p.pitch)) * math.min(dt, 0.2) or 0
     local touching = lifted or free > 0.5 and moved < 0.7 * free or false
     if touching and not a.touching then a.hits.building = a.hits.building + 1 end
     a.touching = touching
-    a.seen = look(frame, p)
+    a.seen = look(p)
     a.model:set(k.pose(a.craft))
-    local g = frame:elevation(p.lon, p.lat) or 0
+    local g = ttymap.world.elevation(p.lon, p.lat) or 0
     frame:label(p.lon, p.lat, a.label, a.color, { alt = p.alt - g + 12 })
 end
 
@@ -315,8 +316,8 @@ function M.setup(find, cur)
                 .. "With none, aircraft is [].",
             params = {},
         },
-        later(function() end, function(_, frame)
-            local out = ttymap.json.array({ user(frame) })
+        later(function() end, function()
+            local out = ttymap.json.array({ user() })
             for _, a in ipairs(list) do
                 out[#out + 1] = read(a)
             end
@@ -339,10 +340,10 @@ function M.setup(find, cur)
                 if type(h) ~= "number" then error("headings: a number or a list of numbers", 0) end
             end
             return { a = a, headings = hs, distance = p.distance or 2000 }
-        end, function(q, frame)
+        end, function(q)
             local p, out = at(q.a), {}
             for _, h in ipairs(q.headings) do
-                local w = wall_at(frame, p.lon, p.lat, p.alt, h, q.distance)
+                local w = wall_at(p.lon, p.lat, p.alt, h, q.distance)
                 out[#out + 1] =
                     { heading = h, m = type(w) == "table" and w.m or w, top = type(w) == "table" and w.top or nil }
             end

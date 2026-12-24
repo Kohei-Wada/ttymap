@@ -14,16 +14,15 @@
 //! a direct xterm-256 integer index (0..=255) or `"#rrggbb"`.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 use mlua::{Lua, Scope, Table};
 
 use super::args::{self, check_keys, check_opts};
 use super::map::camera_table;
+use super::world;
 use crate::MapApi;
 use crate::map_api::Anchor;
 use ttymap_engine::geo::LonLat;
-use ttymap_engine::map::render::places::Recent;
 use ttymap_engine::theme::{Color, Indexed};
 use unicode_width::UnicodeWidthStr;
 
@@ -31,19 +30,6 @@ use unicode_width::UnicodeWidthStr;
 /// call. The closures borrow `cell` for `'scope`; once the host's
 /// `Lua::scope` returns the closures are dropped and the borrow is
 /// released, so it's safe to take the ratatui buffer back out.
-/// The names `map:place` gave lately, by the line that asked and the
-/// point it asked about last, so they stay put.
-struct PlaceMemory {
-    start: std::time::Instant,
-    sites: HashMap<String, Vec<(LonLat, Recent)>>,
-}
-
-/// Lines asking `map:place` remembered at once, and points for each.
-const PLACE_SITES: usize = 32;
-/// Metres from the point a line asked about last within which a point
-/// is taken to be the same one moved.
-const PLACE_NEAR_M: f64 = 2_000.0;
-
 pub(crate) fn make_map_table<'scope, 'lua_scope>(
     lua: &Lua,
     scope: &'scope Scope<'scope, 'lua_scope>,
@@ -254,17 +240,14 @@ where
             }
         })?,
     )?;
-    // `map:elevation(lon, lat) -> metres | nil` — the terrain the 3D
-    // frame was drawn on; nil on the flat map and where it has none.
+    // The world questions: the same as `ttymap.world`'s, of this frame.
     table.set(
         "elevation",
         scope.create_function(|_, (_self, lon, lat): (mlua::Table, f64, f64)| {
-            let at = args::point("elevation", lon, lat)?;
-            Ok(cell.borrow().elevation(at))
+            world::elevation(cell.borrow().world(), lon, lat)
         })?,
     )?;
-    // `map:place(lon?, lat?) -> name | nil` — the place at the point,
-    // the frame's center by default, from the tiles about the center.
+    // `map:place(lon?, lat?)`: the frame's center by default.
     table.set(
         "place",
         scope.create_function(
@@ -279,53 +262,7 @@ where
                         ));
                     }
                 };
-                // Each line that asks keeps its own names, so two points
-                // asked each frame do not take turns.
-                let mut site = String::new();
-                for level in 0..4 {
-                    let found = lua.inspect_stack(level, |d| {
-                        d.current_line()
-                            .map(|line| format!("{}:{line}", d.source().source.unwrap_or_default()))
-                    });
-                    match found {
-                        Some(Some(s)) => {
-                            site = s;
-                            break;
-                        }
-                        Some(None) => {}
-                        None => break,
-                    }
-                }
-                if lua.app_data_ref::<PlaceMemory>().is_none() {
-                    lua.set_app_data(PlaceMemory {
-                        start: std::time::Instant::now(),
-                        sites: HashMap::new(),
-                    });
-                }
-                let mut memory = lua
-                    .app_data_mut::<PlaceMemory>()
-                    .ok_or_else(|| mlua::Error::runtime("place: no memory"))?;
-                let now = memory.start.elapsed().as_secs_f64();
-                if memory.sites.len() >= PLACE_SITES && !memory.sites.contains_key(&site) {
-                    memory.sites.clear();
-                }
-                // A line asking about many points keeps one memory for each.
-                let asked = memory.sites.entry(site).or_default();
-                let i = match asked.iter().position(|(last, _)| {
-                    let dx = (last.lon - at.lon) * at.lat.to_radians().cos();
-                    dx.hypot(last.lat - at.lat) * 111_320.0 < PLACE_NEAR_M
-                }) {
-                    Some(i) => i,
-                    None => {
-                        if asked.len() >= PLACE_SITES {
-                            asked.remove(0);
-                        }
-                        asked.push((at, Recent::default()));
-                        asked.len() - 1
-                    }
-                };
-                asked[i].0 = at;
-                Ok(api.place(at, &mut asked[i].1, now))
+                world::place(lua, api.world(), at)
             },
         )?,
     )?;
@@ -340,28 +277,17 @@ where
             })
         })?,
     )?;
-    // `map:roof(lon, lat) -> metres | false | nil` — the roof of the
-    // building the 3D frame drew over the point; false over open ground,
-    // nil where it has no buildings.
     table.set(
         "roof",
         scope.create_function(|_, (_self, lon, lat): (mlua::Table, f64, f64)| {
-            let at = args::point("roof", lon, lat)?;
-            Ok(match cell.borrow().roof(at) {
-                Some(Some(top)) => mlua::Value::Number(f64::from(top)),
-                Some(None) => mlua::Value::Boolean(false),
-                None => mlua::Value::Nil,
-            })
+            world::roof(cell.borrow().world(), lon, lat)
         })?,
     )?;
-    // `map:wall(lon, lat, alt, heading, distance, {width}?) -> metres,
-    // top, facing | false | nil` — the first building whose roof stands
-    // above `alt` that a path `width` wide meets.
     table.set(
         "wall",
         scope.create_function(
             |_,
-             (_self, lon, lat, alt, heading, distance, opts): (
+             (_self, a, b, c, d, e, f): (
                 mlua::Table,
                 f64,
                 f64,
@@ -369,34 +295,7 @@ where
                 f64,
                 f64,
                 Option<mlua::Table>,
-            )| {
-                let at = args::point("wall", lon, lat)?;
-                check_opts(opts.as_ref(), "wall", &["width"])?;
-                let width = match &opts {
-                    Some(o) => o.get::<Option<f64>>("width")?.unwrap_or(0.0),
-                    None => 0.0,
-                };
-                if ![alt, heading, distance, width]
-                    .iter()
-                    .all(|v| v.is_finite())
-                {
-                    return Err(mlua::Error::runtime(
-                        "wall: alt, heading, distance and width must be finite",
-                    ));
-                }
-                let none = (mlua::Value::Nil, None, None);
-                Ok(
-                    match cell.borrow().wall(at, alt as f32, heading, distance, width) {
-                        Some(Some(w)) => (
-                            mlua::Value::Number(w.distance),
-                            Some(f64::from(w.top)),
-                            Some(w.facing),
-                        ),
-                        Some(None) => (mlua::Value::Boolean(false), None, None),
-                        None => none,
-                    },
-                )
-            },
+            )| { world::wall(cell.borrow().world(), (a, b, c, d, e, f)) },
         )?,
     )?;
     // `map:eye() -> {lon, lat, alt, fov, row, min_look_down} | nil` — where

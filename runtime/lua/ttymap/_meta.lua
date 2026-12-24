@@ -258,14 +258,17 @@ function Frame:project(lon, lat, opts) end
 ---@return number? lon
 ---@return number? lat
 function Frame:unproject(col, row) end
+--- `ttymap.world.elevation`, of this frame.
 ---@param lon number
 ---@param lat number
 ---@return number? metres
 function Frame:elevation(lon, lat) end
+--- `ttymap.world.roof`, of this frame.
 ---@param lon number
 ---@param lat number
 ---@return number|false|nil metres
 function Frame:roof(lon, lat) end
+--- `ttymap.world.wall`, of this frame.
 ---@param lon number
 ---@param lat number
 ---@param alt number metres above sea
@@ -276,6 +279,7 @@ function Frame:roof(lon, lat) end
 ---@return number? top
 ---@return number? facing
 function Frame:wall(lon, lat, alt, heading, distance, opts) end
+--- `ttymap.world.place`, of this frame; at its center when both are nil.
 ---@param lon? number
 ---@param lat? number
 ---@return string?
@@ -482,6 +486,32 @@ ttymap.tile = {}
 ---@return string?
 function ttymap.tile.attribution() end
 
+--- What the latest frame loaded: its terrain, buildings and place names.
+---@class ttymap.world
+ttymap.world = {}
+---@param lon number
+---@param lat number
+---@return number? metres
+function ttymap.world.elevation(lon, lat) end
+---@param lon number
+---@param lat number
+---@return number|false|nil metres
+function ttymap.world.roof(lon, lat) end
+---@param lon number
+---@param lat number
+---@param alt number metres above sea
+---@param heading number degrees
+---@param distance number metres
+---@param opts? { width?: number }
+---@return number|false|nil metres
+---@return number? top
+---@return number? facing
+function ttymap.world.wall(lon, lat, alt, heading, distance, opts) end
+---@param lon number
+---@param lat number
+---@return string?
+function ttymap.world.place(lon, lat) end
+
 ---@class ttymap.keymap
 ttymap.keymap = {}
 ---@param name string
@@ -556,3 +586,12 @@ ttymap.ctl = {}
 function ttymap.ctl.handle(method, spec, fn) end
 --- Register the control socket's `camera`, `goto` and `say` methods.
 function ttymap.ctl.setup() end
+
+--- In a spec file under `ttymap test`: a group of tests, named before each of theirs.
+---@param name string
+---@param fn fun()
+function describe(name, fn) end
+--- In a spec file under `ttymap test`: one test, run in a ttymap of its own.
+---@param name string
+---@param fn fun()
+function it(name, fn) end

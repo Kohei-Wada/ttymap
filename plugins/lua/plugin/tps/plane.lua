@@ -503,25 +503,27 @@ local function angle(a) return (a + 180) % 360 - 180 end
 -- Move `p` (its `lon`, `lat`, a disc `width` m across at `alt` m above
 -- the sea) `m` metres along `bearing` up to the first wall and on along
 -- it. Returns the metres moved and the bearing along the last wall met.
-function M.glide(p, frame, alt, bearing, m, width)
+function M.glide(p, alt, bearing, m, width)
     local gone, along, turns = 0, nil, 0
     while m >= 1e-3 and turns < 4 do
         turns = turns + 1
-        local d, _, facing = frame:wall(p.lon, p.lat, alt, bearing, m, { width = width })
-        local off = d and math.rad(bearing - facing)
+        local d, _, facing = ttymap.world.wall(p.lon, p.lat, alt, bearing, m, { width = width })
         if not d then
             p.lon, p.lat = M.move(p.lon, p.lat, bearing, m)
             return gone + m, along
         end
+        ---@cast facing number set with d
+        local off = math.rad(bearing - facing)
         if d < 0.01 and math.cos(off) >= 0 then
             -- Touching a wall it leaves or runs along, which hides the next: step off it and look again.
             p.lon, p.lat = M.move(p.lon, p.lat, facing, 0.05)
-            d, _, facing = frame:wall(p.lon, p.lat, alt, bearing, m, { width = width })
-            off = d and math.rad(bearing - facing)
-            if not d or d < 0.01 and math.cos(off) >= 0 then
+            d, _, facing = ttymap.world.wall(p.lon, p.lat, alt, bearing, m, { width = width })
+            if not d or d < 0.01 and math.cos(math.rad(bearing - facing)) >= 0 then
                 p.lon, p.lat = M.move(p.lon, p.lat, bearing, m)
                 return gone + m, along
             end
+            ---@cast facing number set with d
+            off = math.rad(bearing - facing)
         end
         local run = math.max(0, d - 0.01)
         p.lon, p.lat = M.move(p.lon, p.lat, bearing, run)
@@ -535,14 +537,14 @@ end
 
 -- Redo the horizontal part of a step from `lon0, lat0, alt0` along the
 -- buildings, then keep the plane over the roof under it.
-local function slide(p, dt, frame, body, lon0, lat0, alt0)
+local function slide(p, dt, body, lon0, lat0, alt0)
     local dx = math.rad(p.lon - lon0) * R * math.cos(math.rad(lat0))
     local dy = math.rad(p.lat - lat0) * R
     local alt1 = p.alt
     p.lon, p.lat, p.alt = lon0, lat0, alt0
     local m, v = math.sqrt(dx * dx + dy * dy), alt1 - alt0
-    local gone, along = M.glide(p, frame, alt0 - WALL_BELOW, math.deg(math.atan(dx, dy)), m, body + 2 * SPARE)
-    local roof = frame:roof(p.lon, p.lat)
+    local gone, along = M.glide(p, alt0 - WALL_BELOW, math.deg(math.atan(dx, dy)), m, body + 2 * SPARE)
+    local roof = ttymap.world.roof(p.lon, p.lat)
     if roof and roof + ROOF_GAP > math.max(alt0, alt1) + 1 then
         -- In a building's side after all (a wall the body already overlaps): stay out of it.
         p.lon, p.lat, gone, along = lon0, lat0, 0, along or p.heading
@@ -558,7 +560,7 @@ local function slide(p, dt, frame, body, lon0, lat0, alt0)
         local up = math.deg(math.atan(v, math.max(1e-3, gone)))
         if up > p.pitch then p.pitch = p.pitch + (up - p.pitch) * k end
     end
-    roof = frame:roof(p.lon, p.lat)
+    roof = ttymap.world.roof(p.lon, p.lat)
     if roof and p.alt < roof + ROOF_GAP then
         p.alt = roof + ROOF_GAP
         p.pitch_in = math.max(p.pitch_in, 0)
@@ -566,12 +568,11 @@ local function slide(p, dt, frame, body, lon0, lat0, alt0)
     end
 end
 
-local function step(p, dt, ground_at, frame, body)
-    local walls = frame and frame.wall and frame.roof
-    if walls and not p.placed then
+local function step(p, dt, ground_at, body)
+    if not p.placed then
         -- Start over a building it would start in.
         p.placed = true
-        p.alt = math.max(p.alt, (frame:roof(p.lon, p.lat) or 0) + ROOF_GAP)
+        p.alt = math.max(p.alt, (ttymap.world.roof(p.lon, p.lat) or 0) + ROOF_GAP)
     end
     if p.settle > 0 then
         -- Read where the last ground was read: a change there is finer terrain, not a slope.
@@ -584,7 +585,7 @@ local function step(p, dt, ground_at, frame, body)
     if ground then p.ground = ground end
     local lon0, lat0, alt0 = p.lon, p.lat, p.alt
     local pushed = M.step(p, dt, p.ground)
-    if walls and not p.orbit then slide(p, dt, frame, body, lon0, lat0, alt0) end
+    if not p.orbit then slide(p, dt, body, lon0, lat0, alt0) end
     if pushed and not p.warned then
         p.warned = true
         return "terrain, pull up"
@@ -696,7 +697,7 @@ function M.aircraft(spec)
     spec.start = spec.start or function(at, old) return start(handling, at, old) end
     spec.keys = spec.keys or (handling.orbit_above and M.ORBIT_KEYS or M.KEYS)
     local body = spec.body or 4
-    spec.step = spec.step or function(p, dt, ground_at, frame) return step(p, dt, ground_at, frame, body) end
+    spec.step = spec.step or function(p, dt, ground_at) return step(p, dt, ground_at, body) end
     spec.pose = spec.pose or pose
     -- The dials show all its line says.
     if not spec.hud then

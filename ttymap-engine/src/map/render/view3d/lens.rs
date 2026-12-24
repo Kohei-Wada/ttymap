@@ -13,6 +13,7 @@ use super::camera::{Anchor, Camera, center_row, tile_zoom};
 use super::globe::{self, Globe};
 use super::marks::Ground;
 use super::terrain::{self, Curve, FarMesh, TileGround};
+use super::world::World;
 use crate::geo::{self, LonLat};
 use crate::map::camera::{MAX_PITCH, MIN_PITCH};
 use crate::map::terrain::grid::{Grid, N};
@@ -254,7 +255,7 @@ impl Relief {
         }
     }
 
-    fn blocks(&self, x: i32, y: i32) -> Option<&Blocks> {
+    pub(super) fn blocks(&self, x: i32, y: i32) -> Option<&Blocks> {
         let i = self
             .blocks
             .binary_search_by(|(at, _)| at.cmp(&(x, y)))
@@ -265,7 +266,7 @@ impl Relief {
     /// Metres above sea of the ground the buildings of near tile `x`,
     /// `y` stand on at `p` (tile units): as drawn, the grid's, else flat
     /// at the pivot.
-    fn footing(&self, x: i32, y: i32, p: [f32; 2]) -> f32 {
+    pub(super) fn footing(&self, x: i32, y: i32, p: [f32; 2]) -> f32 {
         self.grid(x, y).map_or(self.pivot, |g| g.at(p))
     }
 
@@ -288,7 +289,7 @@ impl Relief {
         }
     }
 
-    fn grid(&self, x: i32, y: i32) -> Option<&Grid> {
+    pub(super) fn grid(&self, x: i32, y: i32) -> Option<&Grid> {
         let i = self
             .grids
             .binary_search_by(|(at, _)| at.cmp(&(x, y)))
@@ -297,7 +298,7 @@ impl Relief {
     }
 
     /// A far tile's grid and the cells across and down it was meshed with.
-    fn far_grid(&self, z: u32, x: i32, y: i32) -> Option<(&Grid, [usize; 2])> {
+    pub(super) fn far_grid(&self, z: u32, x: i32, y: i32) -> Option<(&Grid, [usize; 2])> {
         let i = self
             .far_grids
             .binary_search_by(|(at, _)| at.cmp(&(z, x, y)))
@@ -351,15 +352,6 @@ pub struct Eye {
     pub min_look_down: f64,
 }
 
-/// The first building in the way of a path: metres along it, its roof
-/// in metres above sea, and the bearing in degrees its wall faces.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Wall {
-    pub distance: f64,
-    pub top: f32,
-    pub facing: f64,
-}
-
 /// Metres the eye may stand off where it stood for a camera put back
 /// on the ground to count as standing there.
 /// Where a line of sight meets the ground: how far ahead of the eye,
@@ -387,8 +379,7 @@ pub struct Lens {
     view: View3d,
     at: Anchor,
     relief: Arc<Relief>,
-    /// Zooms of the far grids, finest first.
-    far_zooms: Vec<u32>,
+    world: World,
     /// Highest ground in the frame above the pivot, in metres; `None`
     /// on flat ground.
     top: Option<f32>,
@@ -409,15 +400,7 @@ impl Lens {
         cam.raise(relief.lift);
         cam.near_end = relief.near_end;
         cam.set_sea(relief.pivot.max(0.0));
-        let z = at.z;
-        let mut far_zooms: Vec<u32> = relief
-            .far_grids
-            .iter()
-            .map(|((z, _, _), _)| *z)
-            .filter(|&t| t <= z)
-            .collect();
-        far_zooms.dedup();
-        far_zooms.reverse();
+        let world = World::ground(at.z, relief.clone());
         let top = relief
             .grids
             .iter()
@@ -440,7 +423,7 @@ impl Lens {
             view,
             at,
             relief,
-            far_zooms,
+            world,
             top,
         }
     }
@@ -637,7 +620,11 @@ impl Lens {
         let size = f64::from(geo::tile_grid_size(at.z));
         cam.climb(|[east, north]| {
             let (x, y) = at.tile(east, north);
-            Some(self.elevation(geo::tile2ll(x.rem_euclid(size), y, at.z))? - pivot)
+            Some(
+                self.world
+                    .elevation(geo::tile2ll(x.rem_euclid(size), y, at.z))?
+                    - pivot,
+            )
         });
         let eye = f64::from(cam.dist * cam.sin_p);
         let settled = Settled {
@@ -656,7 +643,7 @@ impl Lens {
         let c = geo::ll2tile(center.lon, center.lat, z);
         terrain::pivot_of((c.x, c.y), false, |x, y| {
             (0.0..size).contains(&y).then_some(())?;
-            self.elevation(geo::tile2ll(x.rem_euclid(size), y, z))
+            self.world.elevation(geo::tile2ll(x.rem_euclid(size), y, z))
         })
     }
 
@@ -679,102 +666,9 @@ impl Lens {
         }
     }
 
-    /// Metres above sea level of the terrain the frame was drawn on at
-    /// `ll`: a near tile's, else a far tile's in whole metres. `None`
-    /// where the frame has no terrain.
-    pub fn elevation(&self, ll: LonLat) -> Option<f32> {
-        let z = self.at.z;
-        let t = geo::ll2tile(ll.lon, ll.lat, z);
-        let size = geo::tile_grid_size(z);
-        if !(t.x.is_finite() && (0.0..f64::from(size)).contains(&t.y)) {
-            return None;
-        }
-        let at = |x: f64, y: f64| [(x - x.floor()) as f32, (y - y.floor()) as f32];
-        let near = (t.x.floor() as i32).rem_euclid(size);
-        if let Some(g) = self.relief.grid(near, t.y.floor() as i32) {
-            return Some(g.at(at(t.x, t.y)));
-        }
-        self.far_zooms.iter().find_map(|&zt| {
-            let s = f64::from(1u32 << (z - zt));
-            let (x, y) = (t.x / s, t.y / s);
-            let wrap = (x.floor() as i32).rem_euclid(geo::tile_grid_size(zt));
-            let (g, cells) = self.relief.far_grid(zt, wrap, y.floor() as i32)?;
-            Some(g.on(cells, at(x, y)))
-        })
-    }
-
-    /// Metres above sea of the roof of the building drawn over `ll`,
-    /// the highest there: `Some(None)` over open ground, a courtyard
-    /// too, and `None` where the frame has no buildings.
-    pub fn roof(&self, ll: LonLat) -> Option<Option<f32>> {
-        let z = self.at.z;
-        let t = geo::ll2tile(ll.lon, ll.lat, z);
-        let size = geo::tile_grid_size(z);
-        if !(t.x.is_finite() && (0.0..f64::from(size)).contains(&t.y)) {
-            return None;
-        }
-        let (tx, ty) = (t.x.floor(), t.y.floor());
-        let (x, y) = ((tx as i32).rem_euclid(size), ty as i32);
-        let blocks = self.relief.blocks(x, y)?;
-        Some(blocks.roof([t.x - tx, t.y - ty], |p| self.relief.footing(x, y, p)))
-    }
-
-    /// The first building whose roof stands above `alt` (metres above
-    /// sea) that a disc `width` metres across meets going `distance`
-    /// metres along `heading` (degrees) from `ll`: `Some(None)` when the
-    /// path is clear as far as buildings are in, `None` where the frame
-    /// has none at its start.
-    pub fn wall(
-        &self,
-        ll: LonLat,
-        alt: f32,
-        heading: f64,
-        distance: f64,
-        width: f64,
-    ) -> Option<Option<Wall>> {
-        let z = self.at.z;
-        let t = geo::ll2tile(ll.lon, ll.lat, z);
-        let size = geo::tile_grid_size(z);
-        if !(t.x.is_finite() && (0.0..f64::from(size)).contains(&t.y)) {
-            return None;
-        }
-        self.relief
-            .blocks((t.x.floor() as i32).rem_euclid(size), t.y.floor() as i32)?;
-        let m = geo::tile_meters(ll.lat, z);
-        let h = heading.to_radians();
-        let u = [h.sin(), -h.cos()];
-        let (len, r) = (distance.max(0.0) / m, width.max(0.0) / 2.0 / m);
-        let e = [t.x + u[0] * len, t.y + u[1] * len];
-        let tiles = |a: f64, b: f64| (a.min(b) - r).floor() as i32..=(a.max(b) + r).floor() as i32;
-        let mut best: Option<super::blocks::Hit> = None;
-        for ty in tiles(t.y, e[1]) {
-            if !(0..size).contains(&ty) {
-                continue;
-            }
-            for tx in tiles(t.x, e[0]) {
-                let x = tx.rem_euclid(size);
-                let Some(blocks) = self.relief.blocks(x, ty) else {
-                    continue;
-                };
-                let s = [t.x - f64::from(tx), t.y - f64::from(ty)];
-                let limit = best.map_or(len, |b| b.t);
-                if let Some(hit) =
-                    blocks.wall(s, u, limit, r, alt, |p| self.relief.footing(x, ty, p))
-                {
-                    best = Some(hit);
-                }
-            }
-        }
-        Some(best.map(|b| {
-            Wall {
-                distance: b.t * m,
-                top: b.top,
-                facing: b.normal[0]
-                    .atan2(-b.normal[1])
-                    .to_degrees()
-                    .rem_euclid(360.0),
-            }
-        }))
+    /// The terrain and buildings the frame was drawn on.
+    pub fn world(&self) -> &World {
+        &self.world
     }
 
     /// Whether terrain stands between the camera and a point `alt`
@@ -829,7 +723,7 @@ impl Lens {
             };
             return Some(ground.lift(at(tx, ty, x, y)) - self.marks().drop(east, north));
         }
-        for &zt in &self.far_zooms {
+        for &zt in &self.world.far_zooms {
             let s = f64::from(1u32 << (self.at.z - zt));
             let (x, y) = (x / s, y / s);
             let (tx, ty) = (x.floor(), y.floor());
@@ -1231,22 +1125,28 @@ mod tests {
         let c = geo::ll2tile(CENTER.lon, CENTER.lat, z);
         let l = lens(90.0, 30.0, zoom, hilly(zoom));
         let ridge = geo::tile2ll(c.x + 0.3, c.y, z);
-        let got = l.elevation(ridge).expect("on a near tile");
+        let got = l.world().elevation(ridge).expect("on a near tile");
         assert!((got - 500.0).abs() < 10.0, "{got}");
         let plain = geo::tile2ll(c.x + 2.3, c.y, z);
-        assert!((l.elevation(plain).unwrap() - 100.0).abs() < 1.0);
+        assert!((l.world().elevation(plain).unwrap() - 100.0).abs() < 1.0);
         assert_eq!(
-            l.elevation(geo::tile2ll(c.x + 20.0, c.y, z)),
+            l.world().elevation(geo::tile2ll(c.x + 20.0, c.y, z)),
             None,
             "no tile in"
         );
-        assert_eq!(lens(90.0, 30.0, zoom, flat()).elevation(CENTER), None);
+        assert_eq!(
+            lens(90.0, 30.0, zoom, flat()).world().elevation(CENTER),
+            None
+        );
 
         let height = range(z, 10.0, 25_000.0);
         let far = far_lens(0.0, 14.0, zoom, &height);
         let (s, c) = 10f32.to_radians().sin_cos();
         let (x, y) = far.at.tile(25_000.0 * s, 25_000.0 * c);
-        let peak = far.elevation(geo::tile2ll(x, y, z)).expect("far terrain");
+        let peak = far
+            .world()
+            .elevation(geo::tile2ll(x, y, z))
+            .expect("far terrain");
         assert!(
             (peak - height(x, y)).abs() < 60.0,
             "{peak} vs {}",
@@ -1542,7 +1442,7 @@ mod tests {
             for j in 0..24 {
                 for i in 0..40 {
                     let at = lens.ground(i as f32 * 10.0 + 5.0, j as f32 * 10.0 + 5.0);
-                    let high = at.and_then(|ll| lens.elevation(ll));
+                    let high = at.and_then(|ll| lens.world().elevation(ll));
                     out.push((at.map(|ll| (ll.lon, ll.lat)), high));
                 }
             }

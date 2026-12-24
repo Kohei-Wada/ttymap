@@ -1586,11 +1586,12 @@ mod tests {
                 postcard::from_bytes(&wire).unwrap();
             relief.fill_kept(&mut kept, &mut kept_grids);
             let lens = Lens::new(vp.center, vp.zoom, vp.view3d.unwrap(), Arc::new(relief));
-            let top = lens.roof(tower).flatten().expect("a roof");
+            let top = lens.world().roof(tower).flatten().expect("a roof");
             assert!((200.0..260.0).contains(&top), "{top}");
-            assert_eq!(lens.roof(street), Some(None), "open");
-            assert_eq!(lens.roof(away), None, "not loaded");
+            assert_eq!(lens.world().roof(street), Some(None), "open");
+            assert_eq!(lens.world().roof(away), None, "not loaded");
             let wall = lens
+                .world()
                 .wall(street, 100.0, 90.0, 1000.0, 30.0)
                 .flatten()
                 .expect("in the way");
@@ -1600,7 +1601,7 @@ mod tests {
                 "faces west: {wall:?}"
             );
             assert_eq!(
-                lens.wall(street, 300.0, 90.0, 1000.0, 30.0),
+                lens.world().wall(street, 300.0, 90.0, 1000.0, 30.0),
                 Some(None),
                 "over it"
             );

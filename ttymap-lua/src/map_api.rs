@@ -26,9 +26,8 @@ use ttymap_engine::ipc::encoded_len;
 use ttymap_engine::map::View3d;
 use ttymap_engine::map::render::frame::{FrameLabel, MapFrame};
 use ttymap_engine::map::render::overlay::{Overlays, UserMark, UserPolyline};
-use ttymap_engine::map::render::places::{Recent, SharedPlaces, place_at};
 use ttymap_engine::map::render::street::Street;
-use ttymap_engine::map::render::view3d::{Eye, Lens, Wall};
+use ttymap_engine::map::render::view3d::{Eye, Lens, World};
 use ttymap_engine::theme::Color as PaletteColor;
 use ttymap_tui::grid::Grid;
 use ttymap_tui::theme::ui::palette_color;
@@ -97,8 +96,8 @@ pub struct MapApi<'a> {
     frame_credits: Option<String>,
     /// The names the engine wrote into the frame.
     frame_labels: &'a [FrameLabel],
-    /// The names of places in the tiles about the frame's center.
-    frame_places: &'a [SharedPlaces],
+    /// What the frame loaded of the world.
+    world: World,
     /// The street at the frame's center.
     frame_street: Option<&'a Street>,
     /// The inset drawn with the frame.
@@ -168,7 +167,7 @@ impl<'a> MapApi<'a> {
             frame_view3d: frame.view3d,
             frame_credits: frame.credits.clone(),
             frame_labels: &frame.labels,
-            frame_places: &frame.places,
+            world: World::new(frame),
             frame_street: frame.street.as_ref(),
             frame_inset: frame.inset.as_deref(),
             cursor,
@@ -202,7 +201,7 @@ impl<'a> MapApi<'a> {
             frame_view3d: None,
             frame_credits: None,
             frame_labels: &[],
-            frame_places: &[],
+            world: World::default(),
             frame_street: None,
             frame_inset: None,
             cursor: None,
@@ -647,41 +646,15 @@ impl<'a> MapApi<'a> {
         (col < self.map_area.width && row < self.map_area.height).then_some((col, row))
     }
 
-    /// Metres above sea level of the terrain the 3D frame was drawn on
-    /// at `ll`; `None` on the flat map and where the frame has none.
-    pub fn elevation(&self, ll: LonLat) -> Option<f32> {
-        self.lens.as_ref()?.elevation(ll)
-    }
-
-    /// The name of the place at `ll` from the frame's tiles; see
-    /// [`place_at`].
-    pub fn place(&self, ll: LonLat, recent: &mut Recent, now: f64) -> Option<String> {
-        place_at(self.frame_places, ll, recent, now)
+    /// What the frame loaded of the world: `frame:elevation`, `roof`,
+    /// `wall` and `place` ask it as `ttymap.world` asks the latest frame's.
+    pub fn world(&self) -> &World {
+        &self.world
     }
 
     /// The street at the frame's center and its house number.
     pub fn street(&self) -> Option<&Street> {
         self.frame_street
-    }
-
-    /// The roof of the building the 3D frame drew over `ll`, in metres
-    /// above sea: `Some(None)` over open ground, `None` where it has no
-    /// buildings.
-    pub fn roof(&self, ll: LonLat) -> Option<Option<f32>> {
-        self.lens.as_ref()?.roof(ll)
-    }
-
-    /// The first building the 3D frame drew in the way of a path; see
-    /// [`Lens::wall`].
-    pub fn wall(
-        &self,
-        ll: LonLat,
-        alt: f32,
-        heading: f64,
-        distance: f64,
-        width: f64,
-    ) -> Option<Option<Wall>> {
-        self.lens.as_ref()?.wall(ll, alt, heading, distance, width)
     }
 
     /// Where the 3D frame's camera stands; `None` on the flat map.

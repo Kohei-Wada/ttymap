@@ -179,7 +179,7 @@ ttymap.on_tick(function(frame)
         frame:text_anchored("top-right", 7, " street: " .. street .. (number and " " .. number or "") .. " ", "body")
     end
 
-    local place = opts.place and frame:place(lon, lat)
+    local place = opts.place and ttymap.world.place(lon, lat)
     if place then frame:text_anchored("top-right", 8, " place: " .. place .. " ", "body") end
 
     -- "from here" — distance from the user's IP-located home to the

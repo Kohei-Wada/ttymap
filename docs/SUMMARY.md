@@ -26,11 +26,13 @@
 - [Writing plugins](plugin-api.md)
   - [Keys, events and ticks](plugin-loops.md)
   - [Drawing each frame](plugin-drawing.md)
+  - [Asking about the world](plugin-world.md)
   - [The camera](plugin-camera.md)
   - [Marks and models](plugin-marks.md)
   - [Windows and palettes](plugin-windows.md)
   - [Notifications, costs and the control socket](plugin-host.md)
   - [Libraries and settings](plugin-libraries.md)
+  - [Testing a plugin](plugin-testing.md)
   - [Your own aircraft](flight-api.md)
 
 # Internals

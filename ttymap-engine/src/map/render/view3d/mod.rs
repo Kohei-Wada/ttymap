@@ -17,7 +17,7 @@ mod hold_tests;
 mod labels;
 mod layers;
 mod lens;
-pub use self::lens::{Eye, KeptGrids, Lens, Relief, SentGrids, Settled, Wall};
+pub use self::lens::{Eye, KeptGrids, Lens, Relief, SentGrids, Settled};
 mod look;
 mod marks;
 mod pack;
@@ -32,6 +32,8 @@ mod store;
 pub use self::sky::SkyLook;
 mod terrain;
 mod walls;
+mod world;
+pub use self::world::{Wall, World};
 
 use crate::theme::Color;
 use std::collections::HashMap;
@@ -46,7 +48,7 @@ use self::look::Colors;
 use self::marks::Ground as MarkGround;
 use self::pool::Pool;
 use self::record::{
-    BUILDINGS, Direct, EDGES, GROUND, MID_ROADS, NEAR_TERRAIN, Out, Recorder, SLOTS, WAYS,
+    BUILDINGS, DECK_EDGES, Direct, GROUND, MID_ROADS, NEAR_TERRAIN, Out, Recorder, SLOTS, WAYS,
 };
 use self::roads::{Kerbs, way_end};
 use self::scene::{Scene, Way};
@@ -362,7 +364,8 @@ struct Painter<O = Recorder> {
     part: (usize, usize),
     /// Whether the tiles on screen carry building heights.
     heights: bool,
-    /// Whether near low walls get their dots in this frame.
+    /// Whether near low walls get their dots, and decks are drawn, in
+    /// this frame: not from inside a building.
     marks: bool,
     next_id: u32,
     /// Where the edges of the buildings being drawn go.
@@ -873,7 +876,7 @@ impl View3dRenderer {
         );
         p.draw_buildings(f, &mids);
         let d = &mut p.rec;
-        record::play(&[&d.later], EDGES..SLOTS, 0, d.l, &patches, &mut tints);
+        record::play(&[&d.later], DECK_EDGES..SLOTS, 0, d.l, &patches, &mut tints);
         over(d.l);
         let cells = pack::cells(&d.l.dots(), colors.bg, colors.face, f.sky);
         let (p, d) = p.to(());

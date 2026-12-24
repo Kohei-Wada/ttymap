@@ -19,9 +19,9 @@ non-window plugins happens here.**
 | `area_width`, `area_height` | the map area's size in cells |
 | `cursor`, `cursor_cell`, `project`, `unproject` | [screen and ground](#screen-and-ground) |
 | `labels` | [the names on the map](#names-on-the-map) |
-| `elevation`, `eye` | [the ground and the eye](#the-ground-and-the-eye) |
-| `roof`, `wall` | [buildings](#buildings) |
-| `place`, `street` | [the place's name and the street](#the-places-name) |
+| `eye` | [the eye](#the-eye) |
+| `elevation`, `roof`, `wall`, `place` | [`ttymap.world`](plugin-world.md)'s questions, of this frame; `place()` at its center |
+| `street` | [the street](#the-street) |
 | `meters_per_cell` | the metres of ground one cell spans at the frame's center, nil where a camera put at its eye sees sky there |
 | `inset`, `draw_inset` | [a small flat map](#a-small-flat-map) |
 | `credits` | credit for data the frame draws besides the map tiles, today the 3D terrain's elevation, or nil; the bundled `attribution` plugin appends it |
@@ -180,20 +180,13 @@ its town and block rather than a street.
 In the order the engine placed them. Names it left out because they
 would overlap another are not in the list; names a window covers are.
 
-## The ground and the eye
+## The eye
 
-The ground and the camera of a 3D frame:
+The camera of a 3D frame:
 
 ```lua
-local m = frame:elevation(lon, lat)  -- metres above sea level, or nil
-local eye = frame:eye()              -- { lon, lat, alt, fov, row, min_look_down }, or nil
+local eye = frame:eye()  -- { lon, lat, alt, fov, row, min_look_down }, or nil
 ```
-
-`elevation` reads the terrain the frame was drawn on: the near tiles'
-DEM, or past them the far terrain's as drawn, coarser the smaller it
-shows, in whole metres. It returns nil
-on the flat map, with terrain off, before that place's DEM tile has
-loaded, and anywhere the frame has no terrain (far off screen).
 
 `eye` is where the camera stands: `alt` in metres above sea level, including
 the climb that keeps it over a ridge, so it can stand higher and
@@ -214,64 +207,7 @@ where it was put, `row` is 0.5 and `min_look_down` is -60: the keys tilt
 it up to 60° above level. [`set_camera`](plugin-camera.md) tilts either
 farther.
 
-## Buildings
-
-The buildings of a 3D frame, to fly round or stand on:
-
-```lua
-local top = frame:roof(lon, lat)  -- metres above sea, false, or nil
-local d, top, facing = frame:wall(lon, lat, alt, heading, distance, { width = 30 })
-```
-
-Both read the buildings of the near tiles the frame was drawn with, each
-solid from the ground up to its roof as drawn, standing on the same
-ground; a courtyard is open. `roof` is the top of the highest building
-drawn over the point, `false` over open ground, nil where the frame has
-no buildings: the flat map, a tile not in yet, past the near tiles.
-
-`wall` follows a level path from the point at `alt` metres above sea,
-`distance` metres along `heading` (degrees clockwise from north), as a
-disc `width` metres across (default 0): only buildings whose roof stands
-above `alt` count.
-
-It returns the metres along the path to where the
-disc first touches one (0 when it starts in it or on it), that
-building's roof in metres above sea, and the bearing its wall faces,
-outward; `false` when the path is clear as far as buildings are loaded,
-nil where none are loaded at its start.
-
-Like the rest of `frame` they read the frame on screen, synchronously,
-so they lag the latest camera by the frames in flight; they cost
-nothing until called.
-
-## The place's name
-
-```lua
-local name = frame:place(lon, lat)  -- "Nishi-Shinjuku, Shinjuku", or nil
-local here = frame:place()          -- at the frame's center
-```
-
-The name of the place at a point, from the map tiles already loaded
-around the frame's center, flat or 3D, in `ttymap.opt.render.language`.
-It never asks a server. Points far from the center have only coarse
-tiles to go on, or none.
-
-Over wide water it is the water's name, such as `"Tokyo Bay"`. On land
-it is the nearest neighbourhood, quarter or hamlet, and the town or
-city it lies in. A numbered part of a quarter goes by the quarter's
-name.
-
-Each kind of name reaches so far, from 1 km for a neighbourhood to
-20 km for a city: a town 30 km away is never given, and nil where no
-name reaches. Of names alike in distance, one with a town border in
-between comes last. Still, the nearest name is a guess, and at a
-border it may name the neighbour.
-
-So that the name holds still in flight, a name is kept until another
-is clearly nearer, and a new answer is given once it has held for
-0.6 s. Each line of code that calls `place` keeps this memory for each
-point it follows: a point within 2 km of the one it asked about last.
-A call costs about 10 to 60 µs.
+## The street
 
 ```lua
 local name, number = frame:street()  -- "Unter den Linden", "77"; nil, nil

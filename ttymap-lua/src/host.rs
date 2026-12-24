@@ -16,6 +16,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use ttymap_engine::map::render::frame::MapFrame;
+use ttymap_engine::map::render::view3d::World;
 use ttymap_engine::map::{Driver, Viewport};
 
 /// Shared, mostly-immutable runtime data that every Lua plugin can
@@ -49,6 +50,8 @@ pub struct LuaHostShared {
     /// uses `Mutex` for shape-uniformity with the other shared
     /// fields and to keep `LuaHostShared` Sync.
     pub current_frame: Mutex<Option<Arc<MapFrame>>>,
+    /// What the latest frame loaded of the world, for `ttymap.world`.
+    pub world: Mutex<Arc<World>>,
     /// Name and keys of the focused window, for `ttymap.window.focused()`.
     pub focused_window: Mutex<FocusedWindow>,
     /// Whether the open windows are hidden, for a card's `handle:show()`.
@@ -69,6 +72,7 @@ impl LuaHostShared {
             attribution: Mutex::new(None),
             builtin_keys: Mutex::new(Vec::new()),
             current_frame: Mutex::new(None),
+            world: Mutex::default(),
             focused_window: Mutex::default(),
             windows_hidden: AtomicBool::default(),
         }

@@ -22,6 +22,7 @@ use crate::host::{LuaHostHandles, LuaHostShared};
 use crate::tick::TickRegistry;
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::objects::ObjectOp;
+use ttymap_engine::map::render::view3d::World;
 use ttymap_tui::compositor::Compositor;
 use ttymap_tui::compositor::op::{Op, OpsBuffer};
 use ttymap_tui::theme::UiTheme;
@@ -102,6 +103,11 @@ impl LuaHandle {
         self.ticks.dispatch_before_map(map);
     }
 
+    /// When the core's clock, `ttymap.now()`, reads zero.
+    pub fn epoch(&self) -> std::time::Instant {
+        self.ticks.epoch()
+    }
+
     /// The world's time, unix seconds: `ttymap.clock()`.
     pub fn clock(&self) -> f64 {
         self.ticks.clock()
@@ -133,11 +139,13 @@ impl LuaHandle {
         self.ticks.stats_json()
     }
 
-    /// Mirror the latest [`MapFrame`] into the shared cell that
-    /// `ttymap.frame.to_ansi()` reads from. App calls this on
-    /// every `AppEvent::FrameReady` so Lua callers querying
-    /// `to_ansi()` see the fresh frame.
+    /// Mirror the latest [`MapFrame`] into the shared cells that
+    /// `ttymap.frame.to_ansi()` and `ttymap.world` read from. App calls
+    /// this on every `AppEvent::FrameReady`.
     pub fn set_current_frame(&self, frame: Arc<MapFrame>) {
+        if let Ok(mut slot) = self.shared.world.lock() {
+            *slot = Arc::new(World::new(&frame));
+        }
         if let Ok(mut slot) = self.shared.current_frame.lock() {
             *slot = Some(frame);
         }
@@ -199,6 +207,10 @@ impl LuaHandle {
             Some(h) => h.ctl.call(method, params, reply),
             None => Err(reply),
         }
+    }
+
+    pub(crate) fn lua(&self) -> Option<mlua::Lua> {
+        self.host_handles.as_ref()?.ctl.lua()
     }
 
     /// Run a Lua chunk from the control socket.
