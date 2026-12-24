@@ -166,13 +166,13 @@ pushes two instances, and toggling is the plugin's job. Why:
 | parent | main | event loop, compositor, Lua, UI state, draw |
 | parent | `ttymap-engine-writer` | `EngineCommand` mpsc → child stdin |
 | parent | `ttymap-engine-reader` | child stdout → `AppEvent::FrameReady` etc. |
-| parent | `terminal-write` | writes each painted frame to the terminal in one write |
+| parent | `terminal-write` | writes each painted frame in one write |
 | parent | input | polls `crossterm::event` with a timeout, then reads; sends `Input`, and a key's release once it counts |
 | parent | frame timer | wakes the loop |
 | parent | control | `--listen`: accept, one thread per client |
 | parent | `ttymap.http` | one per request; also decodes JSON for `json = true` |
 | parent | `ttymap.process` | per program started, and per pipe to it |
-| parent | `ttymap-area` | a saved area's download, four fetches at a time |
+| parent | `ttymap-area` | saves an area, four fetches at once |
 | child | main | stdin → `EngineCommand` |
 | child | `ttymap-engine-writer` | events → stdout (single writer) |
 | child | render | builds each `MapFrame` |
