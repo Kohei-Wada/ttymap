@@ -58,22 +58,24 @@ end
 
 local function start_pending(b, zoom)
     local lon, lat = (b.west + b.east) / 2, (b.south + b.north) / 2
+    local plan = ttymap.areas.plan(b)
     pending = {
         name = string.format("%.3f, %.3f", lat, lon),
         fresh = true,
         bounds = b,
-        plan = ttymap.areas.plan(b),
-        job = ttymap.http.fetch(
-            string.format(
-                "%s?lat=%f&lon=%f&format=json&zoom=%d",
-                NOMINATIM_URL,
-                lat,
-                lon,
-                math.max(8, math.min(14, math.floor(zoom)))
-            )
-        ),
+        plan = plan,
         part = 1,
     }
+    if plan.too_large then return end
+    pending.job = ttymap.http.fetch(
+        string.format(
+            "%s?lat=%f&lon=%f&format=json&zoom=%d",
+            NOMINATIM_URL,
+            lat,
+            lon,
+            math.max(8, math.min(14, math.floor(zoom)))
+        )
+    )
 end
 
 local function start_download()
@@ -131,10 +133,17 @@ local function parts_line(plan)
     return line(("  %d downloads: at most %s each"):format(plan.parts, limit))
 end
 
+-- `n` to two figures, with thousands separated: 2143269 → "2,100,000".
+local function about(n)
+    local unit = 10 ^ math.max(0, math.floor(math.log(n, 10)) - 1)
+    local s = ("%d"):format(math.floor(n / unit + 0.5) * unit)
+    return (s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+end
+
 local function pending_items(width)
     ---@cast pending -nil
     local p, plan = pending.progress, pending.plan
-    local typing = not (pending.dl or p or pending.id)
+    local typing = not (pending.dl or p or pending.id or plan.too_large)
     local items = {
         { { { text = "› " .. pending.name .. (typing and "▏" or ""), style = "accent" } } },
     }
@@ -159,6 +168,13 @@ local function pending_items(width)
             local again = p.state == "cancelled" and "Enter goes on" or "Enter tries again"
             add(line("  " .. (p.message ~= "" and p.message or p.state)), line("  " .. again .. "   Esc close"))
         end
+        return items
+    end
+    if plan.too_large then
+        add(
+            line(("  too large to save: about %s tiles"):format(about(plan.tiles))),
+            line("  zoom in and try again   Esc cancel")
+        )
         return items
     end
     local rows = { line(("  %d tiles, about %.0f MB"):format(plan.tiles, plan.mb)) }
@@ -248,6 +264,8 @@ local function handle_key(key)
         end
         if key.code == "Esc" then
             pending = nil
+        elseif pending.plan.too_large then
+            return nil
         elseif key.code == "Enter" then
             if trim(pending.name) ~= "" then start_download() end
         elseif not (pending.progress or pending.id) then

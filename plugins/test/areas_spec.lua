@@ -1,6 +1,7 @@
 -- The shipped "Save this area" and "Saved areas" windows (runtime/lua/plugin/areas.lua).
 ---@diagnostic disable: duplicate-set-field
 local t = require "ttymap.test"
+local real_plan = ttymap.areas.plan
 
 -- ttymap.areas without the disk or the network: what the window asked
 -- for is in `calls`.
@@ -120,6 +121,40 @@ describe("save this area", function()
         t.http("nominatim", "{}")
         t.keys(":", "Save this area", "Enter", "Enter", "x")
         assert(calls.cancelled)
+    end)
+end)
+
+describe("an area too large to save", function()
+    it("says how large and what to do, and Enter does nothing", function()
+        local calls = fake { plan = { tiles = 2143269, too_large = true, max_area_tiles = 30000 } }
+        ttymap.map.set_camera { lon = 134.5, lat = 35, zoom = 5 }
+        t.step()
+        t.keys(":", "Save this area", "Enter")
+        t.step(2)
+        has "too large to save: about 2,100,000 tiles"
+        has "zoom in and try again"
+        hasnt "Enter start"
+        t.keys("Enter", "x", "Enter")
+        t.step(2)
+        assert(#calls.saved == 0)
+        hasnt "▏"
+        hasnt "134.500x"
+        t.keys("Esc")
+        t.step()
+        hasnt "too large"
+    end)
+
+    it("refuses a view wider than the earth the same way", function()
+        local calls = fake {}
+        ttymap.areas.plan = real_plan
+        ttymap.map.set_camera { lon = 179.99, lat = 70, zoom = 0 }
+        t.step()
+        t.keys(":", "Save this area", "Enter")
+        t.step(2)
+        has "too large to save: about"
+        t.keys("Enter")
+        t.step(2)
+        assert(#calls.saved == 0)
     end)
 end)
 
