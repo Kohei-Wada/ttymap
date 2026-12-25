@@ -146,7 +146,7 @@ to `ttymap snap`. Your `background`, light or dark, also lies under the
 
 A color you do not set stays the one of the style. An
 unknown name or a bad value is left out, and a notification names it.
-The 3D view draws no borders, tunnels, or names of shops and roads, so
+The 3D view draws no borders or names of shops and roads, so
 `border`, `label_poi` and `label_road` do not show there.
 
 The compass needle takes its own color, `label_city` unless you set
