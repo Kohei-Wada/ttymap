@@ -90,18 +90,31 @@ A plugin brings its aircraft to *Fly* itself, so that its one line in
 two with one id the first stays and the other is reported. `bring` keeps
 only the name: the module loads when *Fly* lists it.
 
-A plugin declared in `init.lua` loads before ttymap's own, so it brings
-them on the first tick, when `plugin.tps` is loaded if the flight is on:
+On a first start `ttymap.pack` fetches the plugins and loads each as it
+arrives, so the flight may come after the plugin. The plugin looks on
+each tick until `plugin.tps` is loaded, and stops at once when
+`ttymap.pack` does not list `tps` as waiting, as when the flight is off:
 
 ```lua
 -- lua/plugin/kites.lua in a plugin repository
 local M = {}
 
+-- Is the flight on but not loaded yet?
+local function coming()
+    for _, p in ipairs(require("ttymap.pack").list().packages) do
+        for _, plugin in ipairs(p.plugins) do
+            if plugin.name == "tps" and plugin.state == "waiting" and p.state ~= "failed" then return true end
+        end
+    end
+    return false
+end
+
 function M.setup()
     local wait
     wait = ttymap.on_tick(function()
-        wait:remove()
         local tps = package.loaded["plugin.tps"]
+        if not tps and coming() then return end
+        wait:remove()
         if tps then tps.bring("kites.aircraft.red_kite") end
     end)
 end
