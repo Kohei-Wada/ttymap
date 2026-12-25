@@ -1,5 +1,6 @@
 """Tests for site/org.py, offline: python3 site/org_test.py"""
-import json, os, shutil, tempfile, unittest
+import io, json, os, shutil, tempfile, unittest, urllib.error
+from unittest import mock
 from PIL import Image
 import org
 
@@ -16,6 +17,56 @@ class Pick(unittest.TestCase):
         repos = [repo("ttymap-wiki"), repo("ttymap-cars"), repo("ttymap-hello", topics=()),
                  repo("ttymap-weather", private=True), repo("ttymap-old", archived=True)]
         self.assertEqual([r["name"] for r in org.pick(repos)], ["ttymap-cars", "ttymap-wiki"])
+
+
+class Get(unittest.TestCase):
+    def answers(self, *answers):
+        """Stand in for urlopen with these answers in turn: bytes, or an exception to raise."""
+        calls = []
+
+        def urlopen(req, timeout):
+            calls.append(req.full_url)
+            a = answers[len(calls) - 1]
+            if isinstance(a, Exception):
+                raise a
+            return io.BytesIO(a)
+        self.calls = calls
+        self.sleeps = []
+        for p in [mock.patch.object(org.urllib.request, "urlopen", urlopen),
+                  mock.patch.object(org.time, "sleep", self.sleeps.append)]:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def http(self, code):
+        return urllib.error.HTTPError("https://x", code, "busy", {}, None)
+
+    def test_a_busy_server_is_asked_again(self):
+        self.answers(self.http(503), self.http(429), b"ok")
+        self.assertEqual(org.get("https://x"), b"ok")
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.sleeps), 2)
+        self.assertTrue(all(s > 0 for s in self.sleeps))
+
+    def test_a_broken_connection_is_tried_again(self):
+        self.answers(ConnectionResetError("reset"), urllib.error.URLError("refused"), b"ok")
+        self.assertEqual(org.get("https://x"), b"ok")
+
+    def test_the_third_failure_ends_it(self):
+        self.answers(self.http(502), self.http(503), self.http(500))
+        with self.assertRaises(urllib.error.HTTPError):
+            org.get("https://x")
+        self.assertEqual(len(self.calls), 3)
+
+    def test_not_found_is_not_asked_again(self):
+        self.answers(self.http(404))
+        self.assertIsNone(org.maybe("https://x"))
+        self.assertEqual((len(self.calls), self.sleeps), (1, []))
+
+    def test_a_refusal_is_not_asked_again(self):
+        self.answers(self.http(403))
+        with self.assertRaises(urllib.error.HTTPError):
+            org.get("https://x")
+        self.assertEqual(len(self.calls), 1)
 
 
 class Media(unittest.TestCase):

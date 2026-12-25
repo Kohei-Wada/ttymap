@@ -9,12 +9,13 @@ hand in plugins.html, linking a repository of github.com/ttymap, plays that repo
 same way, over its own picture. Any failure to ask GitHub, or a broken answer, ends fetch with
 an error. GH_TOKEN, if set, is sent.
 """
-import html, json, os, re, shutil, subprocess, sys, urllib.error, urllib.request
+import html, http.client, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.request
 from PIL import Image
 
 ORG, TOPIC = "ttymap", "ttymap-plugin"
 MARK = "<!-- site/org.py adds the organization's other plugins here -->"
 WIDTH = 1280
+TRIES = 3
 
 
 def pick(repos):
@@ -35,8 +36,17 @@ def get(url):
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
     if os.environ.get("GH_TOKEN") and url.startswith("https://api.github.com/"):
         req.add_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.read()
+    for attempt in range(1, TRIES + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if attempt == TRIES or not (e.code == 429 or e.code >= 500):
+                raise
+        except (urllib.error.URLError, http.client.HTTPException, OSError):
+            if attempt == TRIES:
+                raise
+        time.sleep(5 * attempt)
 
 
 def maybe(url):
