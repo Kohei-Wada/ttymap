@@ -206,6 +206,18 @@ impl<F: TileFetcher + 'static> TileFetchLane for FetchLane<F> {
         self.push(key, priority, true);
     }
 
+    fn forget_waits(&self) {
+        let mut work = self.shared.lock_work();
+        let held: Vec<TileKey> = work
+            .queue
+            .items()
+            .chain(work.retry.keys())
+            .chain(self.shared.lock_in_flight().iter())
+            .cloned()
+            .collect();
+        work.background.extend(held);
+    }
+
     /// Recompute queue priorities. A `TilePriority` with a large
     /// `zoom_diff` sinks the entry to the back, where overflow drop
     /// will evict it as new work arrives.
@@ -616,6 +628,19 @@ mod tests {
 
         undelivered.received();
         assert!(lane.is_idle());
+    }
+
+    #[test]
+    fn what_the_lane_held_before_forget_waits_is_waited_for_once_asked_again() {
+        let (tx, _rx) = mpsc::channel();
+        let lane = FetchLane::new(FailingFetcher, 0, tx, None);
+        let key = TileKey::new(1, 1, 1);
+
+        lane.enqueue(&key, p());
+        lane.forget_waits();
+        assert!(lane.is_idle());
+        lane.enqueue(&key, p());
+        assert!(!lane.is_idle());
     }
 
     #[test]

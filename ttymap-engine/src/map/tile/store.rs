@@ -324,6 +324,15 @@ impl MapStore {
             && self.dem.as_ref().is_none_or(DemCache::is_idle)
     }
 
+    /// Let nobody wait for the fetches asked for so far; see
+    /// [`TileFetchLane::forget_waits`].
+    pub fn forget_waits(&mut self) {
+        self.client.forget_waits();
+        if let Some(dem) = &mut self.dem {
+            dem.forget_waits();
+        }
+    }
+
     /// The latest error of a failed tile fetch.
     pub fn last_fetch_error(&self) -> Option<String> {
         self.client.last_error()
