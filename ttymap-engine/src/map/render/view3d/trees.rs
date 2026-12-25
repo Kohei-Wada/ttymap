@@ -50,7 +50,7 @@ impl<O: Out> Painter<O> {
         let back = -cam.dist * cam.cos_p;
         let [east, north] = cam.unturn([0.0, back]);
         let sun = cam.turn(SUN.0, SUN.1);
-        let lit = colors.wood;
+        let lit = mix(colors.wood, Indexed(77), 0.35);
         // Toward dark green, not black, which turns gray in xterm's cube.
         let dark = mix(colors.wood, Indexed(22), 0.6);
         let eye = [0.0, back, cam.eye_z()];
