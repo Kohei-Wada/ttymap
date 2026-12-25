@@ -126,6 +126,8 @@ struct Bands {
     pivot: f32,
     /// Seen from far out, the earth as a ball past the seam.
     globe: Option<globe::Globe>,
+    /// The known bridges' ways in reach past the near tiles' decks.
+    known: Arc<Vec<bridges::Known>>,
 }
 
 impl Bands {
@@ -141,6 +143,7 @@ impl Bands {
             terrain,
             pivot,
             globe: None,
+            known: Arc::default(),
         }
     }
 
@@ -213,6 +216,7 @@ impl PartialEq for Bands {
             terrain,
             pivot,
             globe,
+            known: _,
         } = self;
         let near = |a: &NearGround, b: &NearGround| {
             let NearGround { place, grid, cover } = a;
@@ -1319,6 +1323,7 @@ impl View3dRenderer {
         if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
             g.far(&tiles.far, source);
         }
+        let keys: Vec<TileKey> = near.iter().map(|(key, _)| key.clone()).collect();
         g.near(near, terrain.as_mut());
         if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
             g.mid(tiles.mid, source);
@@ -1328,6 +1333,13 @@ impl View3dRenderer {
             .filter(|_| f.vp.hold.is_some_and(|h| h.settle))
         {
             self.settle_ground(cam, &at, &mut relief, source);
+        }
+        if share.is_none() {
+            let held: Vec<TileKey> = keys
+                .into_iter()
+                .filter(|k| self.store.has_scene(k))
+                .collect();
+            bands.known = Arc::new(bridges::known(&at, cam.reach(pivot), &held));
         }
         self.store.trim_scenes(bands.scenes.len() + bands.mid.len());
         bands.globe = share.map(|_| self.store.globe(cam, &at, pivot, renderer, tile));

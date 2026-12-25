@@ -48,7 +48,9 @@ pub(super) const BUILDINGS: usize = FAR_TILE_ROADS + 1;
 pub(super) const MID_BUILDINGS: usize = BUILDINGS + 1;
 /// The raised ways' edges, kind by kind, before the buildings' so threads agree.
 pub(super) const DECK_EDGES: usize = MID_BUILDINGS + 1;
-pub(super) const EDGES: usize = DECK_EDGES + WAY_KINDS.len();
+/// Then the known bridges' roads past their decks, in the air.
+pub(super) const RAISED: usize = DECK_EDGES + WAY_KINDS.len();
+pub(super) const EDGES: usize = RAISED + 1;
 pub(super) const MID_EDGES: usize = EDGES + 1;
 pub(super) const SLOTS: usize = MID_EDGES + 1;
 
@@ -81,6 +83,7 @@ enum Call {
         dens: u8,
     },
     Road(Segment, Fog, f32),
+    Raised(Segment, Fog, f32),
     Edge(Edge),
 }
 
@@ -110,6 +113,9 @@ pub(super) trait Out {
     /// A road past the near ones into `slot`, paled by `fog` and thinned
     /// over the last `fade` of it.
     fn road(&mut self, slot: usize, road: Segment, fog: Fog, fade: f32);
+    /// A road past the near ones standing in the air, as `road` draws one
+    /// but hidden by whatever stands in front, not only the terrain.
+    fn raised(&mut self, road: Segment, fog: Fog, fade: f32);
     fn edge(&mut self, slot: usize, e: Edge);
 }
 
@@ -163,6 +169,10 @@ impl Out for Direct<'_> {
         self.later.road(slot, road, fog, fade);
     }
 
+    fn raised(&mut self, road: Segment, fog: Fog, fade: f32) {
+        self.later.raised(road, fog, fade);
+    }
+
     fn edge(&mut self, slot: usize, e: Edge) {
         self.later.edge(slot, e);
     }
@@ -206,6 +216,14 @@ impl Recorder {
     pub(super) fn edges(&self, slot: usize) -> impl Iterator<Item = &Edge> {
         self.slots[slot].iter().filter_map(|c| match c {
             Call::Edge(e) => Some(e),
+            _ => None,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn raised_roads(&self) -> impl Iterator<Item = &Segment> {
+        self.slots[RAISED].iter().filter_map(|c| match c {
+            Call::Raised(road, ..) => Some(road),
             _ => None,
         })
     }
@@ -332,6 +350,11 @@ impl Out for Recorder {
         self.push(slot, rows, Call::Road(road, fog, fade));
     }
 
+    fn raised(&mut self, road: Segment, fog: Fog, fade: f32) {
+        let rows = self.line_rows(road.0.1, road.1.1);
+        self.push(RAISED, rows, Call::Raised(road, fog, fade));
+    }
+
     fn edge(&mut self, slot: usize, e: Edge) {
         let rows = self.line_rows(e.a.1, e.b.1);
         self.push(slot, rows, Call::Edge(e));
@@ -381,6 +404,7 @@ pub(super) fn play(
                         dens,
                     } => l.fill_on_terrain(&rec.rings[rings.clone()], *surface, *color, *dens),
                     Call::Road(road, fog, fade) => l.far_road(road, *fog, *fade, tints),
+                    Call::Raised(road, fog, fade) => l.raised_road(road, *fog, *fade, tints),
                     Call::Edge(e) => l.edge(e),
                 }
             }
