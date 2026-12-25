@@ -23,8 +23,11 @@
 local M = {}
 
 -- Lowest height over the ground; below it the plane is pushed up and
--- pulls up.
+-- pulls up. Over water the floor is WATER_GAP m under its own lowest
+-- point, as it is banked and pitched; from there onto land it climbs to
+-- CLEARANCE as a PULL_UP degree climb at its speed would.
 M.CLEARANCE = 15
+M.WATER_GAP = 1
 M.PULL_UP = 10
 -- Over its ceiling (after a switch) a plane sinks this fast, at least
 -- SINK_MIN m/s.
@@ -427,8 +430,9 @@ function M.target_line(p, t)
 end
 
 -- Fly `dt` seconds over `ground` (metres above the sea under the plane,
--- nil when unknown: the sea). Returns true when the ground pushed it up.
-function M.step(p, dt, ground)
+-- nil when unknown: the sea), kept `clear(p)` m over it, in its attitude
+-- after the step (CLEARANCE if nil). Returns true when the ground pushed it up.
+function M.step(p, dt, ground, clear)
     local plane = p.plane
     if in_orbit(p) then return orbit(p, dt) end
     if p.orbit then leave_orbit(p) end
@@ -459,10 +463,11 @@ function M.step(p, dt, ground)
         p.alt = math.min(alt, plane.ceiling)
     end
 
-    local floor = math.max(ground or 0, 0) + M.CLEARANCE
-    if p.alt < floor then
-        p.alt = floor
+    local base = math.max(ground or 0, 0)
+    local function floor() return base + (clear and clear(p) or M.CLEARANCE) end
+    if p.alt < floor() then
         p.pitch = math.max(p.pitch, 0)
+        p.alt = floor()
         p.pitch_in, p.pitch_age = M.PULL_UP, 0
         return true
     end
@@ -593,7 +598,27 @@ local function slide(p, dt, body, lon0, lat0, alt0)
     end
 end
 
-local function step(p, dt, ground_at, body)
+-- Metres the lowest of `pts` reaches under the origin, rolled `bank` and
+-- pitched `pitch` degrees as the 3D view draws a model.
+local function below(pts, bank, pitch)
+    local sr, cr = math.sin(math.rad(bank)), math.cos(math.rad(bank))
+    local sp, cp = math.sin(math.rad(pitch)), math.cos(math.rad(pitch))
+    local least = 0
+    for _, c in ipairs(pts) do
+        least = math.min(least, c[2] * sp + (c[3] * cr - c[1] * sr) * cp)
+    end
+    return -least
+end
+
+-- How many metres over the ground `p` keeps, as a function of its
+-- attitude: low over water, CLEARANCE elsewhere.
+local function clearance(p, dt, pts)
+    local rise = p.speed * math.sin(math.rad(M.PULL_UP)) * math.min(dt, MAX_DT)
+    p.lift = ttymap.world.water(p.lon, p.lat) and 0 or math.min(M.CLEARANCE, (p.lift or M.CLEARANCE) + rise)
+    return function() return math.max(p.lift, below(pts, p.bank, p.pitch) + M.WATER_GAP) end
+end
+
+local function step(p, dt, ground_at, body, pts)
     if not p.placed then
         -- Start over a building it would start in.
         p.placed = true
@@ -609,10 +634,11 @@ local function step(p, dt, ground_at, body)
     local ground = ground_at(p.lon, p.lat)
     if ground then p.ground = ground end
     local lon0, lat0, alt0 = p.lon, p.lat, p.alt
-    local pushed = M.step(p, dt, p.ground)
+    local pushed = M.step(p, dt, p.ground, clearance(p, dt, pts))
     p.pressed = pushed
     if not p.orbit then slide(p, dt, body, lon0, lat0, alt0) end
-    if pushed and not p.warned then
+    -- Skimming the water is no warning.
+    if pushed and not p.warned and p.lift >= M.CLEARANCE then
         p.warned = true
         return "terrain, pull up"
     elseif p.alt > p.ground + 3 * M.CLEARANCE then
@@ -731,7 +757,16 @@ function M.aircraft(spec)
     spec.start = spec.start or function(at, old) return start(handling, at, old) end
     spec.keys = spec.keys or (handling.orbit_above and M.ORBIT_KEYS or M.KEYS)
     local body = spec.body or 4
-    spec.step = spec.step or function(p, dt, ground_at) return step(p, dt, ground_at, body) end
+    local pts = {}
+    for _, s in ipairs(spec.shape) do
+        pts[#pts + 1], pts[#pts + 2] = { s[1], s[2], s[3] }, { s[4], s[5], s[6] }
+    end
+    for _, f in ipairs(spec.faces or {}) do
+        for i = 1, #f, 3 do
+            pts[#pts + 1] = { f[i], f[i + 1], f[i + 2] }
+        end
+    end
+    spec.step = spec.step or function(p, dt, ground_at) return step(p, dt, ground_at, body, pts) end
     spec.pose = spec.pose or pose
     -- The dials show all its line says.
     if not spec.hud then

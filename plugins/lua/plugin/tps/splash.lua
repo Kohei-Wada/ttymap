@@ -2,8 +2,8 @@
 -- floor over water at speed (its pose's `floor`), drawn filled in white
 -- that takes no shade: a band of foam laid on the water from under the
 -- aircraft back, solid where it starts and breaking up into patches and
--- dots as it lies and spreads; a plume low behind the aircraft, up to its
--- height at most; and the two arms of a V at the wake's edges. The band
+-- dots as it lies and spreads; a plume low behind the aircraft, no higher
+-- than it flies; and the two arms of a V at the wake's edges. The band
 -- stays where it was laid; the plume and the V go with the aircraft.
 
 local M = {}
@@ -219,7 +219,7 @@ local function plume(sp, h, span, high, v, e, out)
     local fx, fy = math.sin(h), math.cos(h)
     local rx, ry = fy, -fx
     local k = math.min(v / FULL, 1)
-    local top = math.min(high / 3, span * (0.08 + 0.06 * k)) * e
+    local top = math.min(high, span * (0.08 + 0.06 * k)) * e
     local beat = math.floor(sp.clock * 10)
     for s, slice in ipairs(SLICES) do
         local back, tall = span * slice[1], top * slice[2]
