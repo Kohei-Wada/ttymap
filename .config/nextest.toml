@@ -1,0 +1,3 @@
+# Marks a test that runs longer than this. No test is retried or cut short.
+[profile.default]
+slow-timeout = "5s"

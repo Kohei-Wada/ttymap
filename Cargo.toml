@@ -10,6 +10,10 @@ rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Kohei-Wada/ttymap"
 
+# The engine's tests draw thousands of 3D frames; `cargo build` stays unoptimized.
+[profile.test.package.ttymap-engine]
+opt-level = 1
+
 [profile.release]
 strip = "symbols"
 
