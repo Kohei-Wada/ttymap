@@ -3070,6 +3070,57 @@ fn an_aircraft_without_height_leaves_out_its_dial_and_the_others_close_up() {
 }
 
 #[test]
+fn a_level_aircraft_s_cockpit_looks_along_its_nose_with_the_horizon_in_the_middle() {
+    run_unstarted(&format!(
+        r#"
+        {LOOK}
+        {KART}
+        kart.level = true
+        local pose = kart.pose
+        kart.pose = function(craft)
+            local p = pose(craft)
+            p.pitch = hill
+            return p
+        end
+        local said = {{}}
+        ttymap.notify = function(msg) said[#said + 1] = msg end
+        package.preload["tilted"] = function()
+            local t = {{}}
+            for k, v in pairs(kart) do t[k] = v end
+            t.name, t.level = "Tilted", "yes"
+            return t
+        end
+        tps.setup({{ aircraft = {{ "kart", "tilted" }} }})
+        commands["Fly"]()
+        assert(said[1]:find("its level is not a boolean"), said[1])
+        releases = true
+        view.eye = function() return {{ fov = 45 }} end
+        view.area_height = function() return 50 end
+        hill = 0
+        choose("Kart")
+        ticks(5)
+        for _ = 1, 8 do press("+") end
+        ticks(5)
+        assert(last_follow.eye and model.removed, "in the cockpit")
+        near(cam.pitch, 90, 1e-9)
+        -- Up and down a hill it looks along the nose.
+        hill = 6
+        ticks(5)
+        near(cam.pitch, 96, 1e-9)
+        hill = -6
+        ticks(5)
+        near(cam.pitch, 84, 1e-9)
+        hill = 0
+        ticks(5)
+        press("("); ticks(10); release("(")
+        assert(cam.pitch > 95, "looks up: " .. cam.pitch)
+        ticks(80)
+        near(cam.pitch, 90, 1)
+        "#
+    ));
+}
+
+#[test]
 fn an_aircraft_with_its_own_line_keeps_it_beside_the_dials() {
     run_unstarted(&format!(
         r#"
