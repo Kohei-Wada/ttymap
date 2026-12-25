@@ -448,6 +448,16 @@ impl MapStore {
         any_new
     }
 
+    /// [`Self::poll_completed`] until nothing that landed is left.
+    #[cfg(test)]
+    pub(crate) fn poll_all(&mut self) -> bool {
+        let mut any_new = self.poll_completed();
+        while !self.landed.is_empty() {
+            any_new |= self.poll_completed();
+        }
+        any_new
+    }
+
     /// Move what the lane sent into `landed`, so that it isn't asked
     /// for again.
     fn drain(&mut self) {
@@ -733,13 +743,13 @@ mod tests {
 
         tx.send((a.clone(), DecodedTile::empty().into())).unwrap();
         tx.send((b.clone(), DecodedTile::empty().into())).unwrap();
-        cache.poll_completed();
+        cache.poll_all();
 
         // Access A: bumps to MRU under LRU.
         assert!(get(&mut cache, &a).is_some());
 
         tx.send((c.clone(), DecodedTile::empty().into())).unwrap();
-        cache.poll_completed();
+        cache.poll_all();
 
         assert!(
             get(&mut cache, &a).is_some(),
@@ -784,7 +794,7 @@ mod tests {
         for k in &keys {
             tx.send((k.clone(), sample_tile().into())).unwrap();
         }
-        cache.poll_completed();
+        cache.poll_all();
 
         assert_eq!(
             cache.memory_cache.len(),
@@ -803,7 +813,7 @@ mod tests {
         let key = TileKey::new(14, 1, 1);
         tx.send((key.clone(), sample_tile().into())).unwrap();
         tx.send((key, sample_tile().into())).unwrap();
-        cache.poll_completed();
+        cache.poll_all();
         assert_eq!(cache.memory_bytes, size);
     }
 
@@ -816,7 +826,7 @@ mod tests {
             tx.send((TileKey::new(14, x, 0), sample_tile().into()))
                 .unwrap();
         }
-        cache.poll_completed();
+        cache.poll_all();
         assert_eq!(cache.memory_bytes, 2 * size);
     }
 
@@ -1035,7 +1045,7 @@ mod tests {
         for key in [&seen, &away] {
             tx.send((key.clone(), sample_tile().into())).unwrap();
         }
-        cache.poll_completed();
+        cache.poll_all();
         let before = cache.generation();
 
         assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-b")));
