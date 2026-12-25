@@ -125,7 +125,8 @@ require("ttymap.pack").setup({
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `default` | `false` | The id of the aircraft `f` flies, the last part of its module's name |
-| `aircraft` | the airliner, the fighter, the drone and the shuttle | Aircraft modules, in *Fly*'s order; a list given replaces this one |
+| `aircraft` | the airliner, the fighter, the drone and the shuttle | Aircraft modules, in *Fly*'s order before those [other plugins bring](flight-api.md#a-plugins-own-aircraft); a list given replaces this one |
+| `leave_out` | `{}` | Ids of aircraft other plugins bring, left out of *Fly* |
 | `colors` | `{}` | One color by aircraft id for the whole aircraft, in place of its paint |
 | `dials` | `true` | The [dials](#dials) while flying; false: the line bottom left |
 | `look_back` | `true` | The look swings back behind the plane; false: it stays until `v` |
