@@ -74,7 +74,7 @@ fn checkout_registers_the_same_surface() {
     assert_eq!(spawned, 0);
     // The plugins' own subscriptions, the chrome's frame count, and the
     // wait for the first frame to install the others.
-    assert_eq!(vm.ticks.len(), 9);
+    assert_eq!(vm.ticks.len(), 10);
     assert_eq!(palette_of(&vm.registry), SHIPPED_PALETTE);
     let registry = vm.registry.borrow();
     // Seven keys, and `sky` and the two of `areas`, which have none until a user binds one.

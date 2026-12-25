@@ -10,7 +10,54 @@ use super::scene::{Deck, Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
 use crate::theme::Color;
+use crate::theme::palette::mix;
 use std::ops::Range;
+
+/// Dashes a tunnel's line takes along the camera's distance, and as many
+/// gaps.
+const DASHES: f32 = 60.0;
+/// The most dashes one segment of a tunnel takes; a longer one gets
+/// longer dashes.
+const MAX_DASHES: usize = 512;
+
+/// The dashes, `dash` metres long with gaps as long, along a segment
+/// `len` metres long that starts `at` metres along its line: each as
+/// the shares of the segment it starts and ends at.
+fn dashes(at: f32, len: f32, dash: f32) -> impl Iterator<Item = (f32, f32)> {
+    let dash = dash.max(len / MAX_DASHES as f32 / 2.0);
+    let ok = len > 0.0 && dash > 0.0 && at.is_finite();
+    let (k0, k1) = if ok {
+        (
+            (at / dash).floor() as i64,
+            ((at + len) / dash).ceil() as i64,
+        )
+    } else {
+        (0, 0)
+    };
+    let t = move |d: f64| ((d - f64::from(at)) / f64::from(len)).clamp(0.0, 1.0) as f32;
+    (k0..k1)
+        .filter(|k| k % 2 == 0)
+        .map(move |k| {
+            (
+                t(k as f64 * f64::from(dash)),
+                t((k + 1) as f64 * f64::from(dash)),
+            )
+        })
+        .filter(|(a, b)| a < b)
+}
+
+/// Metres a portal stands, and the least it spans: a railway has no width.
+const PORTAL_H: f32 = 6.0;
+const PORTAL_W: f32 = 8.0;
+/// Dots across under which a portal is left out: about two cells.
+const PORTAL_DOTS: f32 = 4.0;
+
+/// Whether a portal `half` metres across either way of its middle, `y`
+/// ahead on the turned ground, spans `PORTAL_DOTS` when it stands as near
+/// as the highest ground in sight would put it.
+fn portal_seen(cam: &Camera, half: f32, y: f32) -> bool {
+    2.0 * half * cam.f >= PORTAL_DOTS * cam.depth(y, cam.zhi).max(cam.near())
+}
 
 /// Fog past which a major road is left out: farther on, more and more
 /// roads crowd into each row and pile up into level stripes, so the
@@ -376,9 +423,11 @@ impl<O: Out> Painter<O> {
                 continue;
             }
             self.rec.set_slot(record::WAYS + 2 * c);
-            self.draw_ways(cam, bands, c, colors.way(way), fog);
+            let faint = mix(colors.way(way), colors.bg, 0.15);
+            self.draw_ways(cam, bands, c, (colors.way(way), faint), fog);
         }
         self.draw_decks(cam, bands, zoom, colors);
+        self.draw_portals(cam, bands, zoom, colors);
         let Some(fog) = fog else {
             return;
         };
@@ -411,18 +460,32 @@ impl<O: Out> Painter<O> {
     /// under the `fog`, those that carry on past their end are queued for
     /// later. Roads near enough to span `BAND_DOTS` are drawn as bands of
     /// their width.
-    fn draw_ways(&mut self, cam: &Camera, bands: &Bands, c: usize, color: Color, fog: Option<Fog>) {
+    fn draw_ways(
+        &mut self,
+        cam: &Camera,
+        bands: &Bands,
+        c: usize,
+        (color, faint): (Color, Color),
+        fog: Option<Fog>,
+    ) {
         let (way, carry) = (WAYS[c], fog.is_some());
         let end = way_end(cam, way);
         let mid = MID_WAYS.iter().position(|&m| m == way);
         let mut kerbs = std::mem::take(&mut self.kerbs);
         kerbs.quads.clear();
         kerbs.lines.clear();
+        let mut tunnels = Vec::new();
         for i in self.mine(bands.scenes.len()) {
             let (scene, place) = &bands.scenes[i];
             let (place, lift) = (*place, bands.lift(cam, i));
             for (j, w) in scene.ways.iter().enumerate() {
                 if w.what.way != way {
+                    continue;
+                }
+                if w.what.tunnel {
+                    if place.sees(cam, w.bounds, 0.0, end) {
+                        tunnels.push((i, j));
+                    }
                     continue;
                 }
                 // Under the fog, major roads carry on to where the far ones
@@ -468,6 +531,31 @@ impl<O: Out> Painter<O> {
             }
         }
         self.rec.set_slot(record::WAYS + 2 * c + 1);
+        let dash = cam.dist / DASHES;
+        for &(i, j) in &tunnels {
+            let (scene, place) = &bands.scenes[i];
+            let near = NearWay {
+                place: *place,
+                lift: bands.lift(cam, i),
+                end,
+                color: faint,
+                class: c,
+                cut: None,
+                fog,
+            };
+            for line in &scene.ways[j].rings {
+                let mut at = 0.0;
+                for pair in line.windows(2) {
+                    let len =
+                        (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]) * place.scale;
+                    for (ta, tb) in dashes(at, len, dash) {
+                        let (a, b) = (lerp(pair[0], pair[1], ta), lerp(pair[0], pair[1], tb));
+                        self.way_segment(cam, &near, (a, b, Part::Near));
+                    }
+                    at += len;
+                }
+            }
+        }
         for l in &kerbs.lines {
             let (scene, place) = &bands.scenes[l.tile];
             let near = NearWay {
@@ -604,6 +692,59 @@ impl<O: Out> Painter<O> {
             }
         }
         self.kerbs = kerbs;
+    }
+
+    /// This painter's share of the near tiles' tunnel mouths that face the
+    /// camera, each a frame across its way with the dark inside filled.
+    fn draw_portals(&mut self, cam: &Camera, bands: &Bands, zoom: f64, colors: &Colors) {
+        let eye = [0.0, -cam.dist * cam.cos_p];
+        for (c, way) in WAYS.into_iter().enumerate() {
+            if zoom < way.min_zoom() {
+                continue;
+            }
+            self.rec.set_slot(record::DECKS + c);
+            let (end, color) = (way_end(cam, way), colors.way(way));
+            for i in self.mine(bands.scenes.len()) {
+                let (scene, place) = &bands.scenes[i];
+                let (place, lift) = (*place, bands.lift(cam, i));
+                for p in scene.portals.iter().filter(|p| p.way == way) {
+                    let t = place.ground(cam, p.p);
+                    let ahead =
+                        place.ground(cam, [p.p[0] + p.out[0] * 1e-4, p.p[1] + p.out[1] * 1e-4]);
+                    let o = [ahead[0] - t[0], ahead[1] - t[1]];
+                    let n = o[0].hypot(o[1]).max(1e-9);
+                    let o = [o[0] / n, o[1] / n];
+                    if (eye[0] - t[0]) * o[0] + (eye[1] - t[1]) * o[1] <= 0.0 {
+                        continue;
+                    }
+                    let half = p.width.max(PORTAL_W) / 2.0 + 1.0;
+                    if !portal_seen(cam, half, t[1]) {
+                        continue;
+                    }
+                    let z = terrain::z_at(cam, place, lift, p.p, t);
+                    if cam.depth(t[1], z) > cam.dist * end {
+                        continue;
+                    }
+                    let side =
+                        |k: f32, up: f32| [t[0] - o[1] * half * k, t[1] + o[0] * half * k, z + up];
+                    let [a0, b0, b1, a1] = [
+                        side(-1.0, 0.0),
+                        side(1.0, 0.0),
+                        side(1.0, PORTAL_H),
+                        side(-1.0, PORTAL_H),
+                    ];
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    self.deck_face(cam, [a0, b0, b1, a1], colors.bg, id);
+                    for (p, q) in [(a0, a1), (a1, b1), (b1, b0)] {
+                        if let Some((a, b)) = clip(cam, p, q) {
+                            self.rec
+                                .edge(record::DECK_EDGES + c, Edge { a, b, color, id });
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// A deck's quad on the turned ground filled as a face, depth-tested.
@@ -780,7 +921,11 @@ impl<O: Out> Painter<O> {
         fog: Fog,
     ) {
         let nearest = tile.nearest(cam).max(1.0);
-        for w in scene.ways.iter().filter(|w| !w.what.major) {
+        for w in scene
+            .ways
+            .iter()
+            .filter(|w| !w.what.major && !w.what.tunnel)
+        {
             let way = w.what.way;
             let Some(k) = MID_WAYS.iter().position(|&m| m == way) else {
                 continue;
@@ -1229,5 +1374,125 @@ mod tests {
         assert_eq!(w.within[1], 1096.0 * tile);
         assert_eq!(e.within[0], 64.0 * tile);
         assert!((wz(w.within[1]) - ez(e.within[0])).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_road_or_railway_tunnel_is_kept_with_a_portal_where_it_comes_out() {
+        let tunnel = [("brunnel", "tunnel"), ("layer", "-1")];
+        let scene = lines(&[
+            (&[], &[(0, 2000), (1000, 2000)]),
+            (&tunnel, &[(1000, 2000), (3000, 2000)]),
+            (&[], &[(3000, 2000), (4000, 2000)]),
+            (
+                &[("class", "rail"), ("brunnel", "tunnel")],
+                &[(0, 3000), (4000, 3000)],
+            ),
+            (
+                &[("class", "transit"), ("brunnel", "tunnel")],
+                &[(0, 1000), (4000, 1000)],
+            ),
+            (
+                &[("class", "path"), ("brunnel", "tunnel")],
+                &[(0, 500), (4000, 500)],
+            ),
+            (
+                &[("class", "service"), ("brunnel", "tunnel")],
+                &[(0, 700), (4000, 700)],
+            ),
+        ]);
+        let tunnels: Vec<Way> = scene
+            .ways
+            .iter()
+            .filter(|w| w.what.tunnel)
+            .map(|w| w.what.way)
+            .collect();
+        assert_eq!(tunnels, [Way::Main, Way::Rail]);
+        assert!(scene.ways.iter().all(|w| !(w.what.tunnel && w.what.major)));
+        let u = |v: i16| f32::from(v) / 4096.0;
+        let mut mouths: Vec<_> = scene.portals.iter().map(|p| (p.p, p.out)).collect();
+        mouths.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        assert_eq!(
+            mouths,
+            [
+                ([u(1000), u(2000)], [-1.0, 0.0]),
+                ([u(3000), u(2000)], [1.0, 0.0])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tunnel_s_dashes_end_however_long_or_far_it_is() {
+        let all = |at: f32, len: f32, dash: f32| dashes(at, len, dash).collect::<Vec<_>>();
+        assert!(all(0.0, 0.0, 10.0).is_empty());
+        assert!(all(100.0, 0.0, 10.0).is_empty());
+        // Where s / dash rounds below a whole number, as a loop on floats stalled.
+        let d = all(4281.315, 500.0, 8.494_673);
+        assert!(!d.is_empty() && d.len() <= 31, "{}", d.len());
+        for (at, len, dash) in [
+            (0.0, 5.0e6, 0.5),
+            (1.0e9, 3000.0, 2.0),
+            (1.0e9, 1.0e9, 1.0e-3),
+        ] {
+            let d = all(at, len, dash);
+            assert!(d.len() <= MAX_DASHES, "{at} {len} {dash}: {}", d.len());
+            assert!(
+                d.iter()
+                    .all(|&(a, b)| (0.0..=1.0).contains(&a) && a < b && b <= 1.0)
+            );
+        }
+        // Half the line, in dashes as long as the gaps.
+        let d = all(0.0, 100.0, 10.0);
+        assert_eq!(d.len(), 5);
+        assert!((d.iter().map(|(a, b)| b - a).sum::<f32>() - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_portal_belongs_to_the_tile_it_lies_in() {
+        // In the buffer around the tile it is the neighbour's, which draws it.
+        let tunnel = [("brunnel", "tunnel")];
+        let scene = lines(&[
+            (&tunnel, &[(-40, 1000), (2000, 1000)]),
+            (&[], &[(-60, 1000), (-40, 1000)]),
+            (&tunnel, &[(2000, 3000), (4120, 3000)]),
+            (&[], &[(4120, 3000), (4150, 3000)]),
+            (&tunnel, &[(1000, 2000), (3000, 2000)]),
+            (&[], &[(3000, 2000), (4000, 2000)]),
+        ]);
+        let at: Vec<_> = scene.portals.iter().map(|p| p.p).collect();
+        assert_eq!(at, [[3000.0 / 4096.0, 2000.0 / 4096.0]]);
+    }
+
+    #[test]
+    fn a_tunnel_under_a_road_along_it_has_no_dashes_there() {
+        let tunnel = [("brunnel", "tunnel")];
+        // About 10 m beside a road along it, and across under it.
+        let scene = lines(&[
+            (&[], &[(0, 1000), (4000, 1000)]),
+            (&tunnel, &[(500, 1017), (3500, 1017)]),
+            (&tunnel, &[(2000, 100), (2000, 3900)]),
+        ]);
+        let mut left: Vec<f32> = scene
+            .ways
+            .iter()
+            .filter(|w| w.what.tunnel)
+            .map(|w| {
+                let pairs = w.rings.iter().flat_map(|r| r.windows(2));
+                pairs
+                    .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
+                    .sum()
+            })
+            .collect();
+        left.sort_by(f32::total_cmp);
+        assert!(left[0] < 1e-6, "{left:?}");
+        assert!((left[1] - 3800.0 / 4096.0).abs() < 1e-4, "{left:?}");
+    }
+
+    #[test]
+    fn a_portal_too_small_to_see_is_left_out() {
+        let cam = camera(200, 120);
+        // As wide as a street, at the pivot and far ahead on the ground.
+        let half = PORTAL_W / 2.0 + 1.0;
+        assert!(portal_seen(&cam, half, 0.0));
+        assert!(!portal_seen(&cam, half, 1.0e6));
     }
 }

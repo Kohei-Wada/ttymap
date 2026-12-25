@@ -8,6 +8,7 @@
 local fmt = require "ttymap.fmt"
 local window = require "ttymap.window"
 
+local URL_USAGE = "https://kohei-wada.github.io/ttymap/docs/usage.html"
 local URL_MAPSCII = "https://github.com/rastapasta/mapscii"
 local URL_PLUGINS = "https://github.com/ttymap"
 local URL_HOME = "https://github.com/Kohei-Wada/ttymap"
@@ -192,6 +193,7 @@ local function build_lines(width)
     add({})
     add({ { text = "ttymap v" .. ttymap.version, style = "accent" } })
     for _, link in ipairs({
+        { "How to use", URL_USAGE },
         { "Inspired by", URL_MAPSCII },
         { "More plugins", URL_PLUGINS },
         { "Bugs and PRs", URL_HOME },
@@ -210,6 +212,8 @@ end
 
 local function open()
     if w then return end
+    -- `plugin.turn_hint` stops saying how to open help once it has been.
+    if ttymap.storage then ttymap.storage.open("help"):set("opened", true) end
     focused = ttymap.window.focused()
     w = ttymap.window.open({
         name = "help",

@@ -165,6 +165,12 @@ time `t`, [`ttymap.clock()`](plugin-loops.md#the-worlds-clock) when nil:
 `ttymap.read_dir(path)` gives the names in a directory, sorted, or
 `nil, err`.
 
+`ttymap.scripted()` is `true` when this run was started with `-c`,
+`--no-ui`, `--headless`, `--record` or `--listen`, and in `ttymap test`:
+a hint meant for a person at the keyboard stays out of it. It is set
+after `init.lua` has run, so while plugins load it is always `false`:
+ask it from a tick or later.
+
 `ttymap.api.*`, where `window`, `palette`, `frame` and `ctl` lived
 before, is kept for one release: every name under it is an error that
 names the new place (`ttymap.api.frame.on_tick is now ttymap.on_tick`).

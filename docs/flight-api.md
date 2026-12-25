@@ -69,6 +69,8 @@ dial of an aircraft with neither ends at 1,000 km/h. An aircraft that moves anot
 | `hud(craft)` | The line shown bottom left; beside the [dials](flight.md#dials) unless it has a `note` |
 | `note(craft)` | Optional: with the dials, a line shown bottom left for a few seconds each time it changes, in place of `hud`, and a second line kept there; `plane.aircraft` and the drone's `aircraft` give one when they give `hud` |
 | `attitude` | Optional: false leaves out the attitude dial, for an aircraft whose pose neither banks nor pitches, as the drone |
+| `height` | Optional: false leaves out the height dial, for one that keeps to the ground; the other dials close up |
+| `title` | Optional: the word before what is notified while it moves: its `hint`, its `name` when switched to, what `step` returns and what ends it. `"Flight"` if nil |
 | `hint` | Optional: notified when it starts |
 | `look(craft)` | Optional: the heading and pitch (`0..150`, as `eye = true` takes it) its camera looks at; the camera then stands back along them with the aircraft in the middle of the view, or at `eye`, and keeps over the ground as the chase camera does. The map's turn and pitch actions do not look around |
 | `drag(craft, turn, tilt)` | Optional: what a drag does, in place of looking around |
@@ -78,6 +80,35 @@ In orbit, a plane's line names the satellite picked in the satellite
 plugin's panel: `require("plugin.satellite").target()` gives its
 `{ name, tle }`, the TLE as `ttymap.sgp4` parses it, or nil until its
 orbit is in.
+
+## A plugin's own aircraft
+
+A plugin brings its aircraft to *Fly* itself, so that its one line in
+`ttymap.pack` is enough: `require("plugin.tps").bring(module)` adds
+`module` after the user's `aircraft`. Each module is there once, and of
+two with one id the first stays and the other is reported. `bring` keeps
+only the name: the module loads when *Fly* lists it.
+
+A plugin declared in `init.lua` loads before ttymap's own, so it brings
+them on the first tick, when `plugin.tps` is loaded if the flight is on:
+
+```lua
+-- lua/plugin/kites.lua in a plugin repository
+local M = {}
+
+function M.setup()
+    local wait
+    wait = ttymap.on_tick(function()
+        wait:remove()
+        local tps = package.loaded["plugin.tps"]
+        if tps then tps.bring("kites.aircraft.red_kite") end
+    end)
+end
+
+return M
+```
+
+The user leaves out one of them with the `leave_out` [setting](flight.md#settings).
 
 ## For other plugins
 

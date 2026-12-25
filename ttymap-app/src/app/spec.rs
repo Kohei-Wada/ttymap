@@ -176,6 +176,7 @@ impl TestApp {
         };
         let (lua, config, keymap) =
             ttymap_lua::build_subsystem(defaults, None).map_err(|e| e.to_string())?;
+        lua.handle.set_scripted(true);
         let mut builtin = Vec::new();
         let index: Rc<dyn ttymap_tui::compositor::PaletteIndex> =
             Rc::new(ttymap_lua::LuaActivationIndex::new(lua.registry.clone()));

@@ -1704,7 +1704,7 @@ fn a_wrong_option_name_is_an_error_that_lists_the_options() {
     run_unstarted(
         r#"
         local ok, err = pcall(tps.setup, { defualt = "fighter" })
-        assert(not ok and err == "unknown option defualt; the options: afterburner, aircraft, colors, default, dials, look_back", err)
+        assert(not ok and err == "unknown option defualt; the options: afterburner, aircraft, colors, default, dials, leave_out, look_back", err)
         "#,
     );
 }
@@ -2627,6 +2627,211 @@ fn the_drone_has_no_attitude_dial_and_notes_its_speed_and_look() {
         assert(lines["bottom-left1"]:find("^fast  look"), tostring(lines["bottom-left1"]))
         "#,
     );
+}
+
+/// Stand-ins for aircraft another plugin brings: `kart` and `other.kart`
+/// (the same id), each counting its loads in `loads`.
+const BROUGHT: &str = r#"
+loads = {}
+local function stand_in(module, name)
+    package.preload[module] = function()
+        loads[module] = (loads[module] or 0) + 1
+        local a = {}
+        for k, v in pairs(require("plugin.tps.aircraft.airliner")) do a[k] = v end
+        a.name = name
+        return a
+    end
+end
+stand_in("kart", "Kart")
+stand_in("other.kart", "Other kart")
+said = {}
+ttymap.notify = function(msg) said[#said + 1] = msg end
+-- The rows of Fly, by name.
+function rows()
+    commands["Fly"]()
+    local out = {}
+    for i, row in ipairs(palette.items()) do out[i] = row.label end
+    return table.concat(out, ",")
+end
+"#;
+
+#[test]
+fn an_aircraft_brought_before_or_after_setup_follows_the_user_s_and_stays() {
+    run_unstarted(&format!(
+        r#"
+        {BROUGHT}
+        tps.bring("kart")
+        assert(next(loads) == nil, "bringing loads nothing")
+        tps.setup({{ aircraft = {{ "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.airliner" }} }})
+        assert(rows() == "Fighter,Airliner,Kart", rows())
+        tps.bring("plugin.tps.aircraft.drone")
+        assert(rows() == "Fighter,Airliner,Kart,Drone", rows())
+        choose("Kart")
+        tick()
+        assert(model and loads.kart == 1)
+        "#
+    ));
+}
+
+#[test]
+fn the_default_fleet_takes_brought_aircraft_after_its_own_and_one_in_both_once() {
+    run_unstarted(&format!(
+        r#"
+        {BROUGHT}
+        tps.setup({{}})
+        tps.bring("plugin.tps.aircraft.fighter")
+        tps.bring("kart")
+        tps.bring("kart")
+        assert(rows() == "Airliner,Fighter,Drone,Shuttle,Kart", rows())
+        "#
+    ));
+}
+
+#[test]
+fn of_two_with_one_id_the_first_stays_and_the_user_is_told_once() {
+    run_unstarted(&format!(
+        r#"
+        {BROUGHT}
+        tps.setup({{ aircraft = {{ "plugin.tps.aircraft.airliner" }} }})
+        tps.bring("kart")
+        tps.bring("other.kart")
+        assert(rows() == "Airliner,Kart", rows())
+        rows()
+        local about = 0
+        for _, m in ipairs(said) do
+            if m:find("other.kart", 1, true) then about = about + 1 end
+        end
+        assert(about == 1 and said[1]:find("^Flight: other%.kart: .*kart"), said[1])
+        "#
+    ));
+}
+
+#[test]
+fn a_broken_aircraft_brought_is_reported_once_by_its_module() {
+    run_unstarted(&format!(
+        r#"
+        {BROUGHT}
+        tps.setup({{ aircraft = {{ "plugin.tps.aircraft.airliner" }} }})
+        package.preload["cars.broken"] = function() return {{ name = "Broken" }} end
+        tps.bring("cars.broken")
+        assert(rows() == "Airliner", rows())
+        rows()
+        assert(#said == 1 and said[1]:find("^Flight: cars%.broken: "), said[1])
+        "#
+    ));
+}
+
+#[test]
+fn leave_out_drops_a_brought_aircraft_by_its_id() {
+    run_unstarted(&format!(
+        r#"
+        {BROUGHT}
+        tps.bring("kart")
+        tps.bring("plugin.tps.aircraft.drone")
+        tps.setup({{ aircraft = {{ "plugin.tps.aircraft.airliner" }}, leave_out = {{ "kart" }} }})
+        assert(rows() == "Airliner,Drone", rows())
+        assert(not loads.kart, "a left out one is not loaded")
+        "#
+    ));
+}
+
+#[test]
+fn the_plugin_in_the_docs_brings_its_aircraft_on_the_first_tick() {
+    let kites = doc_block("flight-api.md", "lua/plugin/kites.lua");
+    run_unstarted(&format!(
+        r#"
+        {BROUGHT}
+        package.preload["kites.aircraft.red_kite"] = package.preload["kart"]
+        local kites = load([==[{kites}]==])()
+        package.loaded["plugin.tps"] = nil
+        kites.setup()
+        package.loaded["plugin.tps"] = tps
+        tps.setup({{ aircraft = {{ "plugin.tps.aircraft.airliner" }} }})
+        tick()
+        assert(rows() == "Airliner,Kart", rows())
+        "#
+    ));
+}
+
+/// A stand-in for an aircraft of another plugin: the airliner, titled
+/// "Drive", without the height dial, its step saying `say` and ending
+/// when `stop` is set.
+const KART: &str = r#"
+local kart = {}
+for k, v in pairs(require("plugin.tps.aircraft.airliner")) do kart[k] = v end
+kart.name, kart.title, kart.height, kart.hint = "Kart", "Drive", false, "go"
+local step = kart.step
+kart.step = function(craft, ...)
+    step(craft, ...)
+    if stop_kart then craft.ended = stop_kart end
+    local s = say
+    say = nil
+    return s
+end
+package.preload["kart"] = function() return kart end
+"#;
+
+#[test]
+fn an_aircraft_with_a_title_says_it_in_place_of_flight() {
+    run_unstarted(&format!(
+        r#"
+        {KART}
+        local said = {{}}
+        ttymap.notify = function(msg) said[#said + 1] = msg end
+        package.preload["broken"] = function() return {{ name = "Broken" }} end
+        tps.setup({{ aircraft = {{ "plugin.tps.aircraft.airliner", "kart", "broken" }} }})
+        commands["Fly"]()
+        assert(said[1]:find("^Flight: broken: "), said[1])
+        said = {{}}
+        choose("Kart")
+        tick()
+        assert(said[1] == "Drive: go", said[1])
+        say = "hit a wall"
+        tick()
+        assert(said[2] == "Drive: hit a wall", tostring(said[2]))
+        choose("Airliner")
+        assert(said[3] == "Flight: Airliner", said[3])
+        tick()
+        choose("Kart")
+        assert(said[4] == "Drive: Kart", said[4])
+        tick()
+        choose("Kart")
+        assert(said[5] == "Drive: off", said[5])
+        choose("Kart")
+        tick()
+        stop_kart = "crashed"
+        tick()
+        assert(said[#said] == "Drive: crashed", said[#said])
+        stop_kart = nil
+        choose("Airliner")
+        tick()
+        choose("Airliner")
+        assert(said[#said] == "Flight: off", said[#said])
+        "#
+    ));
+}
+
+#[test]
+fn an_aircraft_without_height_leaves_out_its_dial_and_the_others_close_up() {
+    run_unstarted(&format!(
+        r#"
+        {UI}
+        {KART}
+        tps.setup({{ aircraft = {{ "kart" }} }})
+        ui(160, 45)
+        choose("Kart")
+        for _ = 1, 40 do look(0.1) end
+        local l = labels()
+        assert(#l == 3, #l)
+        assert(l[1]:find("km/h") and l[2]:find("°") and l[3]:find("%u+ +%d+°"), table.concat(l, "|"))
+        for _, d in ipairs(drawn) do assert(not d.text:find("high"), d.text) end
+        local cols = {{}}
+        for _, d in ipairs(drawn) do
+            if d.row == rows - 2 then cols[#cols + 1] = d.col end
+        end
+        assert(cols[2] - cols[1] == cols[3] - cols[2], "closed up")
+        "#
+    ));
 }
 
 #[test]

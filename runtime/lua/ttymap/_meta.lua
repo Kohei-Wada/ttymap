@@ -346,6 +346,12 @@ ttymap.runtime_path = {}
 ---@type table
 ttymap.opt = {}
 
+--- Whether this run was started with `-c`, `--no-ui`, `--headless`,
+--- `--record` or `--listen`, or is `ttymap test`. Set after `init.lua`
+--- has run, so `false` while plugins load: ask it from a tick or later.
+---@return boolean
+function ttymap.scripted() end
+
 --- Show a notification.
 ---@param message string
 ---@param opts? { level?: "info"|"warn"|"error" }

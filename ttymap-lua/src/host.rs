@@ -56,6 +56,8 @@ pub struct LuaHostShared {
     pub focused_window: Mutex<FocusedWindow>,
     /// Whether the open windows are hidden, for a card's `handle:show()`.
     pub windows_hidden: AtomicBool,
+    /// Whether the run was started by a script, for `ttymap.scripted()`.
+    pub scripted: AtomicBool,
 }
 
 pub type FocusedWindow = (&'static str, Vec<(String, String)>);
@@ -75,6 +77,7 @@ impl LuaHostShared {
             world: Mutex::default(),
             focused_window: Mutex::default(),
             windows_hidden: AtomicBool::default(),
+            scripted: AtomicBool::default(),
         }
     }
 

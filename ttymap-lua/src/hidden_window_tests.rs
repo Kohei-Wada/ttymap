@@ -30,7 +30,7 @@ impl Host {
             commands = {}
             ttymap.register_palette_command = function(spec) commands[spec.label] = spec.invoke end
             ttymap.storage = { open = function()
-                return { get = function(_, _, default) return default end }
+                return { get = function(_, _, default) return default end, set = function() end }
             end }
             ttymap.http = { fetch_cached = function()
                 return { try_take = function() end, cancel = function() end }
