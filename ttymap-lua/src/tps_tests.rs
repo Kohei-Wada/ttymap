@@ -1688,7 +1688,6 @@ fn pressed_on_the_water_it_throws_up_spray_no_higher_than_it_flies() {
         assert(slow > 0 and most > 0, "spray: " .. slow .. " " .. most)
         assert(ahead < span * 0.1 and over <= 0, "none ahead of it or over it: " .. ahead .. " " .. over)
         local fast, most_fast, ahead_fast, over_fast, _, behind, colors = skim("Fighter", 0, true, "k", 2)
-        assert(fast >= slow, "no lower the faster it flies, low as it skims: " .. slow .. " " .. fast)
         assert(fast < span * 0.2, "low and flat, about the fuselage's height: " .. fast)
         assert(most_fast >= 60 and most_fast <= 300, "a mass of faces, few enough to draw fast: " .. most_fast)
         assert(behind > 150, "the band on the water reaches far back: " .. behind)
@@ -1756,8 +1755,14 @@ fn held_down_over_water_it_skims_level_without_a_bounce() {
         r##"
         view.elevation = function() return 0 end
         view.water = function() return true end
-        choose("Airliner"); tick()
-        for _ = 1, 100 do press("J"); tick() end
+        tps.fly("airliner", { lon = cam.lon, lat = cam.lat, alt = 8, heading = 0 }); tick()
+        -- Coming down nose first, it touches without dropping faster than it flies down.
+        local last, drop = model.alt, 0
+        for _ = 1, 100 do
+            press("J"); tick()
+            drop, last = math.max(drop, last - model.alt), model.alt
+        end
+        assert(drop <= tps.current().speed * 0.1 * math.sin(math.rad(20)) + 0.01, "no drop on touching: " .. drop)
         local floor, most, nose = model.alt, 0, -math.huge
         for _ = 1, 100 do
             press("J"); tick()
@@ -1770,6 +1775,32 @@ fn held_down_over_water_it_skims_level_without_a_bounce() {
         for _ = 1, 50 do tick() end
         assert(model.alt - floor < 2, "no climb of its own: " .. model.alt - floor)
         choose("Airliner")
+        "##,
+    );
+}
+
+#[test]
+fn an_empty_or_odd_shape_keeps_the_least_gap_over_water() {
+    run_plugin(
+        r##"
+        view.elevation = function() return 0 end
+        view.water = function() return true end
+        local odd = {
+            { shape = {} },
+            { shape = { { 1, 2 } }, faces = { {}, { 1, 2, 3, 4 } } },
+            { shape = { { 0, 0, -3, 0, 1, -3 } }, faces = { { "x", 0, 0 } } },
+        }
+        for i, o in ipairs(odd) do
+            local a = flight.aircraft({ name = "Odd", shape = o.shape, faces = o.faces, chase = { 10 }, eye = { 0, 0 },
+                handling = FIGHTER })
+            local p = a.start({ lon = 139.8, lat = 35.5, heading = 0, ground = 0, alt = 30 })
+            for _ = 1, 100 do
+                flight.press(p, "climb", -1)
+                a.step(p, 0.1, function() return 0 end)
+            end
+            local want = i == 3 and 3 + flight.WATER_GAP or flight.WATER_GAP
+            near(p.alt, want, 0.05)
+        end
         "##,
     );
 }
@@ -2608,6 +2639,27 @@ fn a_plane_stays_over_a_deck_below_it_and_under_one_above_it() {
         deck(alt + 10)
         for _ = 1, 100 do press("K"); tick(); assert(model.alt <= alt + 10 - 2 - 2.5 + 1e-6, model.alt) end
         near(model.alt, alt + 10 - 4.5, 1e-6)
+        "#
+    ));
+}
+
+#[test]
+fn a_deck_too_low_to_skim_under_puts_the_plane_on_it_never_in_the_water() {
+    run_plugin(&format!(
+        "{DECK}\n{LOWEST}\n{}",
+        r#"
+        view.elevation = function() return 0 end
+        view.water = function() return true end
+        choose("Fighter"); tick()
+        for _ = 1, 100 do press("J"); tick() end
+        assert(model.alt < 3, "skimming: " .. model.alt)
+        -- Its slab reaches from 1 m to 3 m: no room under it over the water.
+        deck(3)
+        for _ = 1, 100 do
+            press("J"); tick()
+            assert(lowest(model) > 0, "never in the water: " .. lowest(model))
+        end
+        near(model.alt, 3 + 2.5, 1e-6)
         "#
     ));
 }

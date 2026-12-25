@@ -23,9 +23,9 @@
 local M = {}
 
 -- Lowest height over the ground; below it the plane is pushed up and
--- pulls up. Over water the floor is WATER_GAP m under its own lowest
--- point, as it is banked and pitched; from there onto land it climbs to
--- CLEARANCE as a PULL_UP degree climb at its speed would.
+-- pulls up. Over water it keeps its own lowest point, as it is banked
+-- and pitched, WATER_GAP m over the water and skims level; from there
+-- onto land it climbs to CLEARANCE as a PULL_UP degree climb would.
 M.CLEARANCE = 15
 M.WATER_GAP = 1
 M.PULL_UP = 10
@@ -467,7 +467,8 @@ function M.step(p, dt, ground, clear)
     local function floor() return base + (clear and clear(p) or M.CLEARANCE) end
     if p.alt < floor() then
         p.pitch = math.max(p.pitch, 0)
-        p.alt = floor()
+        -- Its nose coming up lowers its floor over water: never pushed down.
+        p.alt = math.max(p.alt, floor())
         -- Over water it levels out and skims; over ground it pulls up.
         p.pitch_in, p.pitch_age = p.wet and math.max(p.pitch_in, 0) or M.PULL_UP, 0
         return true
@@ -512,13 +513,16 @@ M.DECK_DEPTH = 2
 local function deck(lon, lat, alt) return ttymap.world.deck(lon, lat, alt) or nil end
 
 -- A height moved from `alt0` to `alt` at `lon, lat` kept `over` m over a
--- deck it was over and `under` m under its slab where it was under one;
--- and whether a deck moved it.
-function M.decks(lon, lat, alt0, alt, over, under)
+-- deck it was over and `under` m under its slab where it was under one,
+-- or over it where that is lower than `least`; and whether a deck moved it.
+function M.decks(lon, lat, alt0, alt, over, under, least)
     local was = math.max(alt0, alt) - over + 1
     local floor = deck(lon, lat, was)
     local above = deck(lon, lat, alt + under + M.DECK_DEPTH)
-    if above and above > was and alt > above - M.DECK_DEPTH - under then return above - M.DECK_DEPTH - under, true end
+    if above and above > was and alt > above - M.DECK_DEPTH - under then
+        if least and above - M.DECK_DEPTH - under < least then return above + over, true end
+        return above - M.DECK_DEPTH - under, true
+    end
     if floor and alt < floor + over then return floor + over, true end
     return alt, false
 end
@@ -559,8 +563,9 @@ function M.glide(p, alt, bearing, m, width)
 end
 
 -- Redo the horizontal part of a step from `lon0, lat0, alt0` along the
--- buildings, then keep the plane over the roof under it.
-local function slide(p, dt, body, lon0, lat0, alt0)
+-- buildings, then keep the plane over the roof under it, and on a deck
+-- with no room under it over `least`.
+local function slide(p, dt, body, lon0, lat0, alt0, least)
     local dx = math.rad(p.lon - lon0) * R * math.cos(math.rad(lat0))
     local dy = math.rad(p.lat - lat0) * R
     local alt1 = p.alt
@@ -590,7 +595,7 @@ local function slide(p, dt, body, lon0, lat0, alt0)
         if p.pitch < 0 then p.pitch = p.pitch * (1 - k) end
     end
     -- A deck is a roof from above and a ceiling from below.
-    local alt, met = M.decks(p.lon, p.lat, alt0, p.alt, ROOF_GAP, ROOF_GAP)
+    local alt, met = M.decks(p.lon, p.lat, alt0, p.alt, ROOF_GAP, ROOF_GAP, least)
     if met then
         local up = alt > p.alt and 1 or -1
         p.alt = alt
@@ -636,9 +641,10 @@ local function step(p, dt, ground_at, body, pts)
     local ground = ground_at(p.lon, p.lat)
     if ground then p.ground = ground end
     local lon0, lat0, alt0 = p.lon, p.lat, p.alt
-    local pushed = M.step(p, dt, p.ground, clearance(p, dt, pts))
+    local clear = clearance(p, dt, pts)
+    local pushed = M.step(p, dt, p.ground, clear)
     p.pressed = pushed
-    if not p.orbit then slide(p, dt, body, lon0, lat0, alt0) end
+    if not p.orbit then slide(p, dt, body, lon0, lat0, alt0, math.max(p.ground or 0, 0) + clear()) end
     -- Skimming the water is no warning.
     if pushed and not p.warned and p.lift >= M.CLEARANCE then
         p.warned = true
@@ -759,13 +765,19 @@ function M.aircraft(spec)
     spec.start = spec.start or function(at, old) return start(handling, at, old) end
     spec.keys = spec.keys or (handling.orbit_above and M.ORBIT_KEYS or M.KEYS)
     local body = spec.body or 4
+    -- Its corners, for its lowest point; what is not a point of three numbers is passed over.
     local pts = {}
+    local function corner(c, i)
+        local x, y, z = c[i], c[i + 1], c[i + 2]
+        if type(x) == "number" and type(y) == "number" and type(z) == "number" then pts[#pts + 1] = { x, y, z } end
+    end
     for _, s in ipairs(spec.shape) do
-        pts[#pts + 1], pts[#pts + 2] = { s[1], s[2], s[3] }, { s[4], s[5], s[6] }
+        corner(s, 1)
+        corner(s, 4)
     end
     for _, f in ipairs(spec.faces or {}) do
         for i = 1, #f, 3 do
-            pts[#pts + 1] = { f[i], f[i + 1], f[i + 2] }
+            corner(f, i)
         end
     end
     spec.step = spec.step or function(p, dt, ground_at) return step(p, dt, ground_at, body, pts) end
