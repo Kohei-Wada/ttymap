@@ -1794,6 +1794,7 @@ mod tests {
                 color: Indexed(201),
                 faces: std::sync::Arc::from([]),
                 face_colors: std::sync::Arc::from([]),
+                unlit: false,
             }),
         });
         let one = frame(&mut pipeline, &tilted);

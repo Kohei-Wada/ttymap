@@ -1,7 +1,7 @@
 # Asking about the world
 
-`ttymap.world` answers from the ground, buildings, bridge decks and
-place names the latest frame loaded, at any time: in a tick, a key, a timer or a
+`ttymap.world` answers from the ground, buildings, bridge decks, water
+and place names the latest frame loaded, at any time: in a tick, a key, a timer or a
 [control socket](plugin-host.md#the-control-socket) handler. Part of
 [Writing plugins](plugin-api.md).
 
@@ -9,6 +9,7 @@ place names the latest frame loaded, at any time: in a tick, a key, a timer or a
 local m = ttymap.world.elevation(lon, lat)  -- metres above sea level, or nil
 local top = ttymap.world.roof(lon, lat)     -- metres above sea, false, or nil
 local on = ttymap.world.deck(lon, lat, alt) -- metres above sea, false, or nil
+local wet = ttymap.world.water(lon, lat)     -- true, false, or nil
 local d, top, facing = ttymap.world.wall(lon, lat, alt, heading, distance, { width = 30 })
 local name = ttymap.world.place(lon, lat)   -- "Nishi-Shinjuku, Shinjuku", or nil
 ```
@@ -21,7 +22,7 @@ loaded, not nothing there:
 
 - Before the first frame, every answer is nil.
 - The flat map loads no terrain and no buildings: `elevation`, `roof`
-  and `wall` are nil on it. `place` answers on both.
+  and `wall` are nil on it. `water` and `place` answer on both.
 - Past what the 3D frame drew, and before a tile is in, they are nil too.
 
 The per-frame `frame:elevation`, `frame:roof`, `frame:wall` and
@@ -84,6 +85,14 @@ Several decks may cross at a point: asked from just above where it
 stands, a car or an aircraft gets the deck under it and not one
 overhead. A model, or a mark with `sea = true`, stands on a deck at
 `alt` its top.
+
+## Water
+
+`water` tells whether the map's water covers the point: sea, a lake, a
+river drawn as an area. It reads the same tiles as `place`, the finest
+one the point falls on, in cells about 40 m across at street zooms and
+coarser on coarser tiles: true over water, false over land, nil where
+no tile is loaded.
 
 ## The place's name
 

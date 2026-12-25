@@ -1,6 +1,6 @@
 //! `ttymap.world` answers at any time, here from the control socket,
 //! from the latest frame, as that frame's own `elevation`, `roof`,
-//! `wall` and `place` do in its tick; and `deck`, which has no frame form.
+//! `wall` and `place` do in its tick; and `deck` and `water`, which have no frame form.
 
 mod common;
 
@@ -56,6 +56,19 @@ end
 return n
 "#;
 
+/// How many points round the tower are water, land, and have no answer.
+const WATER: &str = r#"
+local n = { 0, 0, 0 }
+for i = -10, 10 do
+    for j = -10, 10 do
+        local w = ttymap.world.water(139.69164 + i * 0.001, 35.68978 + j * 0.001)
+        local k = w and 1 or w == false and 2 or 3
+        n[k] = n[k] + 1
+    end
+end
+return n
+"#;
+
 const FROM_WORLD: &str =
     r#"return answers(function(name, ...) return ttymap.world[name](...) end)"#;
 
@@ -90,6 +103,8 @@ fn the_world_answers_as_the_frame_does() {
     assert_eq!(nothing, nils, "nothing is loaded before the first frame");
     let decks = handle.ctl_eval(DECKS).expect("decks");
     assert_eq!(decks, serde_json::json!([0, 0, 3600]), "no decks either");
+    let water = handle.ctl_eval(WATER).expect("water");
+    assert_eq!(water, serde_json::json!([0, 0, 441]), "no water either");
 
     let home = common::home("world");
     common::put_tile(&home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
@@ -155,4 +170,7 @@ fn the_world_answers_as_the_frame_does() {
     let [on, off, unknown]: [u32; 3] = serde_json::from_value(decks).unwrap();
     assert!(on > 0 && off > on, "the 3D frame has decks: {on} {off}");
     assert!(unknown > 0, "and none past what it loaded");
+    let water = handle.ctl_eval(WATER).expect("water");
+    let [wet, dry, unknown]: [u32; 3] = serde_json::from_value(water).unwrap();
+    assert!(dry > wet, "land round the tower: {wet} {dry} {unknown}");
 }

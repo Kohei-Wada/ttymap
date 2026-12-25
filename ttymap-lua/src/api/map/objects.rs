@@ -82,6 +82,7 @@ pub(super) fn new_model(lua: &Lua, t: &Table) -> mlua::Result<Model<ObjectColor>
     let mut faces: Arc<[Vec<[f32; 3]>]> = Arc::from([]);
     let mut face_colors = Vec::new();
     let mut scale = 1.0;
+    let mut unlit = false;
     let mut color = ObjectColor::Name("accent".into());
     for pair in t.pairs::<String, mlua::Value>() {
         let (key, value) = pair?;
@@ -101,9 +102,14 @@ pub(super) fn new_model(lua: &Lua, t: &Table) -> mlua::Result<Model<ObjectColor>
                 }
             }
             "color" => color = object_color(lua, WHAT, &value, &dark_theme())?,
+            "unlit" => {
+                unlit = value
+                    .as_boolean()
+                    .ok_or_else(|| mlua::Error::runtime("add_model: unlit must be a boolean"))?
+            }
             _ => {
                 return Err(mlua::Error::runtime(format!(
-                    "add_model: unknown field {key:?} (segments, faces, face_colors, scale, color, {POSE_FIELDS})"
+                    "add_model: unknown field {key:?} (segments, faces, face_colors, unlit, scale, color, {POSE_FIELDS})"
                 )));
             }
         }
@@ -133,6 +139,7 @@ pub(super) fn new_model(lua: &Lua, t: &Table) -> mlua::Result<Model<ObjectColor>
         segments,
         faces,
         face_colors: colors.into(),
+        unlit,
         scale,
         color,
     })

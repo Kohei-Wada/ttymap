@@ -690,8 +690,14 @@ ttymap.map = {
         }
     end,
     add_model = function(spec)
-        -- The afterburner is a model of its own, by its color.
-        if spec.color == "#ff7a1a" then flame = spec else model = spec end
+        -- The afterburner and the splash's ages are models of their own, by their colors.
+        if spec.color == "#ff7a1a" then
+            flame = spec
+        elseif ({ ["#ffffff"] = 1, ["#dce9f7"] = 1, ["#a9c4ef"] = 1, river = 1 })[spec.color] then
+            splashes[#splashes + 1] = spec
+        else
+            model = spec
+        end
         return {
             set = function(_, t) for k, v in pairs(t) do spec[k] = v end end,
             remove = function() spec.removed = true end,
@@ -699,6 +705,7 @@ ttymap.map = {
     end,
     set_camera = function(t) last_set = t end,
 }
+splashes = {}
 local on_tick
 ttymap.on_tick = function(fn)
     on_tick = fn
@@ -1603,6 +1610,234 @@ fn each_aircraft_flies_in_its_paint_and_a_color_from_the_settings_is_all_of_it()
         press("f")
         "##,
     );
+}
+
+/// `skim(name, ground, wet, key, seconds)`: `name`, with `key` held to
+/// the end of its speed range, pressed down with `J` onto ground `ground`
+/// m above sea that is water or not, for `seconds` at its floor, then let
+/// go for 5 s: the highest spray in metres over the water, the most
+/// faces at once, the farthest any came ahead of the aircraft and over
+/// it, the farthest behind it and the colors the spray took.
+const SKIM: &str = r##"
+function live()
+    local n = 0
+    for _, s in ipairs(splashes) do
+        if not s.removed then n = n + 1 end
+    end
+    return n
+end
+function skim(name, ground, wet, key, seconds)
+    view.elevation = function() return ground end
+    view.water = function() return wet end
+    splashes = {}
+    choose(name); tick()
+    for _ = 1, key and 60 or 0 do press(key) end
+    local low, done = 0, nil
+    local highest, most, ahead, over, behind, colors = 0, 0, -math.huge, -math.huge, 0, {}
+    for _ = 1, 2000 do
+        if not done then press("J") end
+        tick()
+        local f = tps.current()
+        if f.alt < ground + flight.CLEARANCE + 1 then low = low + 0.1 end
+        if not done and low >= seconds then done = clock end
+        local now = 0
+        local h = math.rad(f.heading)
+        local fx, fy = math.sin(h), math.cos(h)
+        for _, s in ipairs(splashes) do
+            if not s.removed then
+                now = now + #(s.faces or {})
+                colors[s.color] = true
+                for _, c in ipairs(s.face_colors or {}) do
+                    colors[c] = true
+                end
+                assert(s.unlit, "filled in its own color")
+                local north = math.rad(f.lat - s.lat) * 6378137
+                local east = math.rad(f.lon - s.lon) * 6378137 * math.cos(math.rad(s.lat))
+                for _, face in ipairs(s.faces or {}) do
+                    for i = 1, #face, 3 do
+                        local c = { face[i], face[i + 1], face[i + 2] }
+                        local dx, dy = c[1] - east, c[2] - north
+                        local along = dx * fx + dy * fy
+                        ahead = math.max(ahead, along)
+                        behind = math.max(behind, -along)
+                        over = math.max(over, c[3] + s.alt - f.alt)
+                        highest = math.max(highest, c[3] + s.alt - math.max(ground, 0))
+                    end
+                end
+            end
+        end
+        most = math.max(most, now)
+        if done and clock - done > 5 then break end
+    end
+    assert(done, name .. " came down")
+    for _, s in ipairs(splashes) do
+        assert(s.removed, "nothing left once it fades")
+    end
+    local span = tps.current().span
+    choose(name)
+    return highest, most, ahead, over, span, behind, colors
+end
+"##;
+
+#[test]
+fn pressed_on_the_water_it_throws_up_spray_higher_the_faster_it_flies() {
+    run_plugin(&format!(
+        "{SKIM}{}",
+        r##"
+        local slow, most, ahead, over, span = skim("Fighter", 0, true, "j", 2)
+        assert(slow > 0 and most > 0, "spray: " .. slow .. " " .. most)
+        assert(ahead < span * 0.1 and over <= 0, "none ahead of it or over it: " .. ahead .. " " .. over)
+        local fast, most_fast, ahead_fast, over_fast, _, behind, colors = skim("Fighter", 0, true, "k", 2)
+        assert(fast > slow, slow .. " " .. fast)
+        assert(fast < span * 0.2, "low and flat, about the fuselage's height: " .. fast)
+        assert(most_fast >= 60 and most_fast <= 300, "a mass of faces, few enough to draw fast: " .. most_fast)
+        assert(behind > 150, "the band on the water reaches far back: " .. behind)
+        assert(colors["#ffffff"] and colors.river, "white where it starts, the water's color far back")
+        assert(ahead_fast < span * 0.1 and over_fast <= 0, "none ahead or over it fast: " .. ahead_fast .. " " .. over_fast)
+        local airliner, _, ahead_air, over_air, aspan = skim("Airliner", 0, true, nil, 2)
+        assert(airliner > slow, airliner .. " " .. slow)
+        assert(airliner < flight.CLEARANCE / 3 + 1, "a third of its height at most: " .. airliner)
+        assert(ahead_air < aspan * 0.1 and over_air <= 0, ahead_air .. " " .. over_air)
+        "##
+    ));
+}
+
+#[test]
+fn pressed_on_the_water_the_camera_stands_back_keeps_the_horizon_and_comes_back() {
+    run_plugin(&format!(
+        "{SKIM}{}",
+        r##"
+        view.elevation = function() return 0 end
+        local function settle(wet)
+            view.water = function() return wet end
+            choose("Fighter"); tick()
+            for _ = 1, 60 do press("k") end
+            for _ = 1, 300 do press("J"); tick() end
+            return sight()
+        end
+        local far, down = settle(false)
+        choose("Fighter")
+        local wet_far, wet_down = settle(true)
+        assert(math.abs(wet_far - 6 * flight.CLEARANCE) < 10, "six times its height back: " .. far .. " " .. wet_far)
+        assert(wet_down < down, "no more down, so the horizon stays: " .. down .. " " .. wet_down)
+        for _ = 1, 100 do tick() end
+        local back = sight()
+        assert(math.abs(back - far) < 2, "back where it was: " .. far .. " " .. back)
+        choose("Fighter")
+        "##
+    ));
+}
+
+#[test]
+fn pressed_on_the_water_the_camera_is_never_nearer_than_the_step_chosen() {
+    run_plugin(&format!(
+        "{SKIM}{}",
+        r##"
+        view.elevation = function() return 0 end
+        view.water = function() return true end
+        -- How far back the camera settles over the water, the step `steps`
+        -- farther than the airliner's own.
+        local function settle(steps)
+            choose("Airliner"); tick()
+            for _ = 1, steps do press("-") end
+            for _ = 1, 60 do press("k") end
+            for _ = 1, 300 do press("J"); tick() end
+            return sight()
+        end
+        local own = settle(0)
+        assert(math.abs(own - 120) < 10, "its own step, not nearer: " .. own)
+        choose("Airliner")
+        local farthest = settle(5)
+        assert(math.abs(farthest - 1000) < 30, "the farthest step stays: " .. farthest)
+        press("+")
+        for _ = 1, 300 do press("J"); tick() end
+        local nearer = sight()
+        assert(math.abs(nearer - 500) < 20, "the wheel still steps: " .. nearer)
+        choose("Airliner")
+        "##
+    ));
+}
+
+#[test]
+fn along_a_shore_the_spray_stays_on_the_water() {
+    run_plugin(&format!(
+        "{SKIM}{}",
+        r##"
+        -- How far left of the line the fighter starts on, along its heading,
+        -- the spray reached, with the shore `shore` m left of it or none.
+        local function leftmost(shore)
+            choose("Fighter"); tick()
+            local f = tps.current()
+            local lon0, lat0, h = f.lon, f.lat, math.rad(f.heading)
+            choose("Fighter")
+            local m = 6378137 * math.pi / 180
+            local function side(lon, lat)
+                local e, n = (lon - lon0) * m * math.cos(math.rad(lat0)), (lat - lat0) * m
+                return e * math.cos(h) - n * math.sin(h)
+            end
+            local most = 0
+            view.elevation = function() return 0 end
+            view.water = function(_, lon, lat) return not shore or side(lon, lat) > -shore end
+            splashes = {}
+            choose("Fighter"); tick()
+            for _ = 1, 60 do press("k") end
+            for _ = 1, 400 do
+                press("J"); tick()
+                for _, s in ipairs(splashes) do
+                    if not s.removed then
+                        for _, face in ipairs(s.faces) do
+                            for i = 1, #face, 3 do
+                                local lon = s.lon + face[i] / (m * math.cos(math.rad(s.lat)))
+                                local lat = s.lat + face[i + 1] / m
+                                most = math.min(most, side(lon, lat))
+                            end
+                        end
+                    end
+                end
+            end
+            choose("Fighter")
+            return most
+        end
+        local open = leftmost(nil)
+        assert(open < -20, "on open water it spreads: " .. open)
+        local shore = leftmost(5)
+        assert(shore > -9, "to the shore 5 m off and no farther: " .. shore)
+        "##
+    ));
+}
+
+#[test]
+fn no_spray_on_land_where_water_is_unknown_or_from_a_drone_hovering_low() {
+    run_plugin(&format!(
+        "{SKIM}{}",
+        r##"
+        skim("Fighter", 0, false, "k", 2)
+        assert(#splashes == 0, "none on land")
+        skim("Fighter", 0, nil, "k", 2)
+        assert(#splashes == 0, "none where water is not known")
+        skim("Drone", 0, true, nil, 3)
+        assert(#splashes == 0, "none from a drone that stops low")
+        "##
+    ));
+}
+
+#[test]
+fn a_splash_is_cleared_when_the_flight_stops() {
+    run_plugin(&format!(
+        "{SKIM}{}",
+        r##"
+        view.elevation = function() return 0 end
+        view.water = function() return true end
+        choose("Fighter"); tick()
+        for _ = 1, 1200 do
+            press("J"); tick()
+            if live() > 0 then break end
+        end
+        assert(live() > 0, "it splashed")
+        press("f")
+        assert(live() == 0, "cleared with the flight")
+        "##
+    ));
 }
 
 /// Bring the fighter to `speed` m/s, with `key` held to the end of its range, and measure its flame.
