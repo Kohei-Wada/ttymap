@@ -45,8 +45,8 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
 - **Roads** near the camera as bands as wide as the road, lightly
   dotted between two kerb lines; farther off, where a band would be
   under four dots wide, as one line. Bridges stand 6 m a `layer` up,
-  straight over valleys, ramping to the roads they meet; tunnels,
-  dashes from a dark mouth.
+  straight over valleys, ramping to the roads they meet; some 25 large
+  ones stand at their real height. Tunnels are dashes from a dark mouth.
 - **Parks and woods** in a green dot pattern half as dense as the sea's,
   under roads and paths. On a shaded slope the slope's dots show instead.
 - **Terrain**: the ground at its elevation, slopes shaded by dots,
@@ -99,7 +99,6 @@ a map 35 columns wide and 21 rows tall.
 - In cities the elevation data counts buildings as ground. ttymap lowers
   the ground under towers, but only on the near tiles, so where they
   meet coarser ones the ground can step by about 10 m.
-- A `layer` is no height: Akashi Kaikyō stands 12 m up, not 65.
 - National parks and nature reserves get no green dots: they span whole
   ranges, and the dots would hide the slopes.
 - `ttymap snap --3d HEADING,PITCH` writes a still of the 3D view, and

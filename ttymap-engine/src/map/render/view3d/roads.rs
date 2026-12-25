@@ -516,7 +516,9 @@ impl<O: Out> Painter<O> {
                 let (place, lift) = (*place, bands.lift(cam, i));
                 for d in &scene.decks {
                     let w = &scene.ways[d.way];
-                    if WAYS[c] != w.what.way || !place.sees(cam, w.bounds, w.what.deck, end) {
+                    if WAYS[c] != w.what.way
+                        || !place.sees(cam, w.bounds, w.what.deck.max(d.top()), end)
+                    {
                         continue;
                     }
                     let [s0, s1] = d.within;
@@ -534,7 +536,9 @@ impl<O: Out> Painter<O> {
                     let chord = [at(d.on(line, s0))[2], at(d.on(line, s1))[2]];
                     let raise = |p: [f32; 2], s: f32, knee: [f32; 2]| {
                         let mut q = at(p);
-                        q[2] = deck_z(d, w.what.deck, place.scale, s, q[2], chord, knee);
+                        let sea = terrain::sea_z(cam, lift, p, [q[0], q[1]]);
+                        q[2] = deck_z(d, w.what.deck, place.scale, s, q[2], chord, knee)
+                            .max(d.lifted(s) + sea);
                         q
                     };
                     let id = self.next_id;
@@ -1262,13 +1266,25 @@ mod tests {
 
     #[test]
     fn a_deck_is_drawn_as_high_as_it_answers() {
+        drawn_as_answered(false, 0.0);
+    }
+
+    #[test]
+    fn a_known_bridge_is_drawn_as_high_as_it_answers() {
+        drawn_as_answered(true, 25.0);
+    }
+
+    /// Draws a ramp up from a street to a level bridge, and a higher
+    /// bridge that goes on from its middle, over hills, the level one
+    /// `lifted` as a known bridge and the view's pivot `pivot` m up, and
+    /// asks where each was drawn how high its deck stands.
+    fn drawn_as_answered(lifted: bool, pivot: f32) {
+        use super::super::blocks::{Blocks, Slab};
         use super::super::{Bands, Painter};
         use crate::map::terrain::grid::Grid;
         use std::sync::Arc;
 
-        // A ramp up from a street to a level bridge, and a higher bridge
-        // that goes on from its middle, over hills.
-        let scene = Arc::new(lines(&[
+        let mut scene = lines(&[
             (&[], &[(500, 1000), (1000, 1000)]),
             (
                 &[("brunnel", "bridge"), ("layer", "1")],
@@ -1278,7 +1294,33 @@ mod tests {
                 &[("brunnel", "bridge"), ("layer", "2")],
                 &[(2000, 1000), (2000, 200)],
             ),
-        ]));
+        ]);
+        if lifted {
+            // Up to 90 m above sea in its middle, in from the ramp.
+            let d = &mut scene.decks[0];
+            let len = d.along[d.along.len() - 1];
+            d.lift = (0..=40)
+                .map(|i| {
+                    let s = len * i as f32 / 40.0;
+                    [s, 90.0 - 300.0 * (s / len - 0.5).abs()]
+                })
+                .collect();
+            let slabs = scene
+                .decks
+                .iter()
+                .map(|d| {
+                    let w = &scene.ways[d.way];
+                    Slab {
+                        line: w.rings[d.ring].clone(),
+                        width: w.what.width,
+                        high: w.what.deck,
+                        deck: d.clone(),
+                    }
+                })
+                .collect();
+            scene.blocks = Arc::new(Blocks::new(&[], slabs, 4096));
+        }
+        let scene = Arc::new(scene);
         let grid = Arc::new(Grid::from_fn(|[u, v]| {
             40.0 + 30.0 * (u * 9.0).sin() * (v * 7.0 + 1.0).cos()
         }));
@@ -1300,12 +1342,12 @@ mod tests {
                 v * cam.cos_p - (d - cam.dist) * cam.sin_p + cam.zp,
             ]
         };
-        let (mut ramp, mut level, mut joint) = (0, 0, 0);
+        let (mut ramp, mut level, mut joint, mut high) = (0, 0, 0, 0);
         // Looking at the ramp, the level deck, and where the higher one
         // leaves it, each from the south.
         for x in [1080.0, 1500.0, 2000.0] {
             let place = Placement::square(-x / 4096.0 * m, 1050.0 / 4096.0 * m, m);
-            let mut bands = Bands::new(true, 0.0);
+            let mut bands = Bands::new(true, pivot);
             bands.scenes.push((scene.clone(), place));
             bands.grids.push(Some(grid.clone()));
             let mut p: Painter = Painter {
@@ -1333,7 +1375,7 @@ mod tests {
                         });
                         let [east, north] = cam.unturn([x, y]);
                         let at = [(east - place.east) / m, (place.north - north) / m];
-                        let drawn = z + cam.bend().drop(x, y);
+                        let drawn = z + cam.bend().drop(x, y) + pivot;
                         // The top as high as drawn, of the lower one where decks
                         // meet; where none answers, as at its ends, the ground.
                         let answer = scene
@@ -1345,6 +1387,9 @@ mod tests {
                             (answer - drawn).abs() < 0.01,
                             "at {u}, {v}: drawn {drawn}, answered {answer}"
                         );
+                        if answer > 80.0 {
+                            high += 1;
+                        }
                         match (u, v) {
                             (1010.0..1160.0, 980.0..1020.0) => ramp += 1,
                             (1300.0..1900.0, 980.0..1020.0) => level += 1,
@@ -1356,6 +1401,7 @@ mod tests {
             }
         }
         assert!(ramp > 0 && level > 0 && joint > 0, "{ramp} {level} {joint}");
+        assert_eq!(high > 0, lifted, "{high} points over 80 m");
     }
 
     #[test]

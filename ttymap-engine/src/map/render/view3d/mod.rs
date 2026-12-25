@@ -2,6 +2,7 @@
 //! scene; a frame projects the scenes through a perspective camera.
 
 mod blocks;
+mod bridges;
 pub use self::blocks::{KeptBlocks, SentBlocks};
 mod buildings;
 mod camera;

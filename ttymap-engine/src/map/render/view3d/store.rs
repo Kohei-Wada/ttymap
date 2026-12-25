@@ -178,9 +178,7 @@ impl TileStore {
             return Some(s.clone());
         }
         let mut built = None;
-        tile(key, &mut |t| {
-            built = Some(Scene::new(t, renderer, scene::meters(key)))
-        });
+        tile(key, &mut |t| built = Some(Scene::at(t, renderer, key)));
         let s = Arc::new(built?);
         self.stand_ins.pop(key);
         let bytes = s.bytes();
@@ -238,7 +236,7 @@ impl TileStore {
         {
             return Some((s.scene.clone(), s.cover.clone()));
         }
-        let scene = Arc::new(Scene::new(&tile, renderer, scene::meters(key)));
+        let scene = Arc::new(Scene::at(&tile, renderer, key));
         let cover = Arc::new(Cover::new(&scene));
         self.stand_ins.put(
             key.clone(),

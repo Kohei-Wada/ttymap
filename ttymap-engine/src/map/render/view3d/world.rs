@@ -224,6 +224,7 @@ mod tests {
                 inset: [0.0; 2],
                 along: vec![0.0, 1.0],
                 within: [0.0, 1.0],
+                lift: Vec::new(),
             },
         };
         let mut relief = Relief::new(100, 100, 1.0, 5.0);

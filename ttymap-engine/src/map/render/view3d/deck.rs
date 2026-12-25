@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 /// A raised ring of a way: its `ring`th of the `way`th way, the height
 /// at each end it stands at where it meets another way, how far in from
 /// each it already stands so, alongside a way it joins, the length along
-/// it to each vertex, and the stretch of that within the tile, in tile
-/// units.
+/// it to each vertex, the stretch of that within the tile, in tile
+/// units, and on a known bridge the metres above sea it stands at along
+/// it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Deck {
     pub(super) way: usize,
@@ -16,6 +17,9 @@ pub(super) struct Deck {
     pub(super) inset: [f32; 2],
     pub(super) along: Vec<f32>,
     pub(super) within: [f32; 2],
+    /// Points along it and the height there, -inf off the bridge; empty
+    /// on no known bridge.
+    pub(super) lift: Vec<[f32; 2]>,
 }
 
 impl Deck {
@@ -28,6 +32,28 @@ impl Deck {
         let t = (s - self.along[k - 1]) / (self.along[k] - self.along[k - 1]).max(1e-9);
         let (a, b) = (line[k - 1], line[k]);
         [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+    }
+
+    /// The metres above sea a known bridge stands at `s` along it, -inf
+    /// off one: where higher, its deck stands there.
+    pub(super) fn lifted(&self, s: f32) -> f32 {
+        let k = self.lift.partition_point(|p| p[0] <= s);
+        match (
+            k.checked_sub(1).map(|i| self.lift[i]),
+            self.lift.get(k).copied(),
+        ) {
+            (Some(a), Some(b)) if a[1].is_finite() && b[1].is_finite() => {
+                let t = (s - a[0]) / (b[0] - a[0]).max(1e-9);
+                a[1] + (b[1] - a[1]) * t
+            }
+            (Some(p), None) | (None, Some(p)) => p[1],
+            _ => f32::NEG_INFINITY,
+        }
+    }
+
+    /// The highest it stands on a known bridge, -inf on none.
+    pub(super) fn top(&self) -> f32 {
+        self.lift.iter().fold(f32::NEG_INFINITY, |t, p| t.max(p[1]))
     }
 }
 

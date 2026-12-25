@@ -68,7 +68,7 @@ Usable every day; the command line, the Lua API and the settings may still chang
 
 ttymap grew from [mapscii](https://github.com/rastapasta/mapscii). Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, served by [OpenFreeMap](https://openfreemap.org) in the OpenMapTiles schema; terrain from [AWS Terrain Tiles](docs/3d-view.md#terrain-data-and-attribution). All sources and their licenses: [Map data](docs/README.md#map-data).
 
-License: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Pictures and films draw text in JetBrains Mono, under the [SIL Open Font License 1.1](ttymap-app/assets/fonts/OFL.txt). Contributing: [Contributing](CONTRIBUTING.md).
+License: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Pictures and films draw text in JetBrains Mono, under the [SIL Open Font License 1.1](ttymap-app/assets/fonts/OFL.txt). The table of known bridges is OpenStreetMap data under the [ODbL 1.0](ttymap-engine/data/bridges-LICENSE.txt). Contributing: [Contributing](CONTRIBUTING.md).
 
 ## Thanks
 
