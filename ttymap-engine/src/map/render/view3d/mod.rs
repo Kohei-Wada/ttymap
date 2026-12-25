@@ -1443,7 +1443,7 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
             if let Some(g) = &g {
                 self.relief.add(&key, g);
             }
-            let scene = self.store.scene(&key, self.renderer, self.tile);
+            let scene = self.store.scene(&key, false, self.renderer, self.tile);
             let part = match (&scene, self.stand_in.as_mut()) {
                 (None, Some(source)) => self.store.stand_in(&key, self.renderer, source),
                 _ => None,
@@ -1498,7 +1498,7 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
             }
             let scene = self
                 .store
-                .scene(&key, self.renderer, self.tile)
+                .scene(&key, true, self.renderer, self.tile)
                 .or_else(|| {
                     let source = self.stand_in.as_mut()?;
                     Some(self.store.stand_in(&key, self.renderer, source)?.0)

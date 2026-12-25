@@ -10,7 +10,7 @@ use super::fog::Fog;
 use super::look::{CORNER_GAP, Colors, Look, gone, look};
 use super::record::Edge;
 use super::record::{self, Out};
-use super::scene::{Building, Cell, Scene};
+use super::scene::{Building, Cell, MID_TOP, Scene};
 use super::terrain::{self, TileGround};
 use super::walls::{self, Wall};
 use super::{Bands, Frame, Painter};
@@ -21,11 +21,9 @@ use crate::theme::palette::mix;
 /// Depths, in camera distances, over which building faces thin out.
 const FADE_FROM: f32 = 1.0;
 const FADE_TO: f32 = 2.6;
-/// Buildings of the mid band: only those taller than this, in metres,
-/// the ones that show edges past the near ones; left out from this much
-/// fog on, thinning out over the last `MID_FADE` of it; at most this
-/// many a frame.
-const MID_TOP: f32 = 35.0;
+/// Buildings of the mid band, those over `MID_TOP`: left out from this
+/// much fog on, thinning out over the last `MID_FADE` of it; at most
+/// this many a frame.
 const MID_BUILDING_FOG: f32 = 0.4;
 const MID_FADE: f32 = 0.5;
 const MID_BUILDINGS: usize = 400;
@@ -207,7 +205,8 @@ pub(super) fn mid_buildings(cam: &Camera, bands: &Bands, fog: Fog) -> Vec<MidBui
             let t = fog.at(cam.depth(gy, 0.0).max(1.0));
             let keep = (MID_BUILDING_FOG - t) / (MID_BUILDING_FOG * MID_FADE);
             // Thinned in a fixed scatter, so a building does not flicker.
-            if (i as f32 * 0.618_034).fract() >= keep {
+            let n = m.scene.ids.get(i).map_or(i, |&n| n as usize);
+            if (n as f32 * 0.618_034).fract() >= keep {
                 continue;
             }
             if mids.len() == MID_BUILDINGS {
@@ -720,6 +719,59 @@ mod tests {
         fn edges(&self) -> Vec<&Edge> {
             self.painter.rec.edges(record::EDGES).collect()
         }
+    }
+
+    #[test]
+    fn the_mid_band_picks_the_same_buildings_from_a_light_scene() {
+        use super::super::MidTile;
+        use crate::map::render::renderer::Renderer;
+        use crate::map::styler::{Schema, Styler};
+        use crate::map::terrain::grid::Grid;
+        use crate::map::tile::decode;
+        use std::sync::Arc;
+
+        const SHINJUKU: &[u8] =
+            include_bytes!("../../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
+        let tile = decode::decode(SHINJUKU);
+        let styler = Styler::new(crate::theme::ThemeId::Dark, Schema::OpenMapTiles);
+        let renderer = Renderer::new(Arc::new(styler), "en".to_string(), 200, 120);
+        let key = crate::map::tile::TileKey {
+            z: 14,
+            x: 14549,
+            y: 6451,
+        };
+        let full = Arc::new(Scene::at(&tile, &renderer, &key));
+        let light = Arc::new(Scene::light(&tile, &renderer, &key));
+        let cam = camera(200, 120);
+        let place = Placement::square(-995.0, 3000.0, 1990.0);
+        let picks = |scene: &Arc<Scene>| {
+            let mut bands = Bands::new(false, 0.0);
+            bands.mid.push(MidTile {
+                place,
+                grid: Arc::new(Grid::from_fn(|_| 0.0)),
+                cells: [8, 8],
+                scene: scene.clone(),
+            });
+            let fog = Fog {
+                start: 800.0,
+                end: 100_000.0,
+            };
+            let mids = mid_buildings(&cam, &bands, fog);
+            let b = |m: &MidBuilding| &scene.buildings[m.building];
+            let seen: Vec<_> = mids
+                .iter()
+                .map(|m| (b(m).bounds, b(m).top, m.base, m.tint))
+                .collect();
+            format!("{seen:?}")
+        };
+        let tall = light.buildings.len();
+        let picked = picks(&full);
+        let n = picked.matches("Bounds").count();
+        assert!(
+            0 < n && n < tall,
+            "{n} of {tall}: the scatter thins some out"
+        );
+        assert_eq!(picks(&light), picked);
     }
 
     /// Buildings of any size and height over a tile and a little past it.
