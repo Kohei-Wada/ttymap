@@ -167,6 +167,23 @@ impl LuaHandle {
         self.shared.scripted.store(scripted, Ordering::Relaxed);
     }
 
+    /// Keep `ttymap.opt.render.style` the style the map is drawn in, which
+    /// `--style` and a theme change set past `init.lua`.
+    pub fn set_style(&self, style: &str) {
+        let render = self.lua().and_then(|lua| {
+            let opt = lua
+                .globals()
+                .get::<mlua::Table>("ttymap")
+                .ok()?
+                .get::<mlua::Table>("opt")
+                .ok()?;
+            opt.get::<mlua::Table>("render").ok()
+        });
+        if let Some(render) = render {
+            let _ = render.set("style", style);
+        }
+    }
+
     /// Mirror the focused window for `ttymap.window.focused()`, which the
     /// palette leaves as it was, and whether the windows are hidden.
     pub fn sync_focus(&self, compositor: &Compositor) {

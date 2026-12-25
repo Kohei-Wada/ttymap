@@ -230,7 +230,8 @@ the costs `tick_stats` measures (`avg_ms`).
   `key = "f"` hides the map's own `f` until the plugin's handle is
   removed.
 - `ttymap.opt.*` is read once `init.lua` has run; a plugin reads it, it
-  does not set it.
+  does not set it. `ttymap.opt.render.style` is the style the map is
+  drawn in, as `--style` or a later change of theme leaves it.
 
 ## Editor support
 
