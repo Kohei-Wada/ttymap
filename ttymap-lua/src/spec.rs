@@ -16,6 +16,8 @@ use crate::LuaHandle;
 pub enum Ask {
     /// Press these keys, each followed by one frame.
     Keys(Vec<KeyEvent>),
+    /// Let go of these keys, each followed by one frame.
+    Release(Vec<KeyEvent>),
     /// Run `frames` frames, each `dt` seconds apart.
     Step { frames: u32, dt: f64 },
     /// The screen's text, for the next [`SpecRun::resume`].
@@ -170,12 +172,18 @@ impl SpecRun {
             .and_then(|v| v.as_string().map(|s| s.to_string_lossy()));
         let rest: Vec<Value> = values.collect();
         match op.as_deref() {
-            Some("keys") => Ok(Some(Ask::Keys(
-                rest.iter()
-                    .filter_map(|v| v.as_string().map(|s| s.to_string_lossy()))
-                    .flat_map(|s| keys_of(&s))
-                    .collect(),
-            ))),
+            Some("keys") => Ok(Some(Ask::Keys(keys_in(&rest)))),
+            Some("release") => Ok(Some(Ask::Release(keys_in(&rest)))),
+            Some("ground") => {
+                let metres = match rest.first() {
+                    Some(Value::Integer(n)) => *n as f64,
+                    Some(Value::Number(n)) => *n,
+                    _ => return Err("ttymap.test.ground: metres is a finite number".into()),
+                };
+                self.lua
+                    .set_app_data(crate::api::world::Ground(metres as f32));
+                Ok(None)
+            }
             Some("step") => {
                 let frames = rest.first().and_then(Value::as_integer).unwrap_or(1);
                 let dt = match rest.get(1) {
@@ -219,6 +227,14 @@ fn why(err: &mlua::Error) -> String {
         }
         _ => crate::fault::brief(err),
     }
+}
+
+fn keys_in(values: &[Value]) -> Vec<KeyEvent> {
+    values
+        .iter()
+        .filter_map(|v| v.as_string().map(|s| s.to_string_lossy()))
+        .flat_map(|s| keys_of(&s))
+        .collect()
 }
 
 /// `s` as a key name, or as text typed a letter at a time.
