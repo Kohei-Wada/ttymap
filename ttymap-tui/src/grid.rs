@@ -9,7 +9,6 @@ use compact_str::CompactString;
 use ratatui::buffer::{Buffer, Cell, CellWidth};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ttymap_engine::theme::palette::xterm_rgb;
 use unicode_segmentation::UnicodeSegmentation;
 
 const UNDRAWN_SYMBOL: &str = "\u{FFFF}";
@@ -368,43 +367,7 @@ impl Grid {
                 cell.set_symbol(symbol);
             }
             cell.set_style(over.style);
-            if over.symbol.is_some() && over.style.bg.is_none() {
-                cell.bg = readable_under(cell.fg, cell.bg);
-            }
         }
-    }
-}
-
-/// The ground `bg` under text in `fg`, darkened where the two are too
-/// near in lightness to read, as text on a white face in the 3D view.
-fn readable_under(fg: Color, bg: Color) -> Color {
-    let rgb = |c: Color| match c {
-        Color::Rgb(r, g, b) => Some([r, g, b].map(i32::from)),
-        Color::Indexed(i) => Some(xterm_rgb(i)),
-        _ => None,
-    };
-    let (Some(f), Some(b)) = (rgb(fg), rgb(bg)) else {
-        return bg;
-    };
-    // WCAG relative luminance, and below 1.4 to 1 of contrast the text is lost.
-    let lum = |c: [i32; 3]| {
-        let lin = |v: i32| {
-            let v = v as f32 / 255.0;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
-    };
-    let (hi, lo) = (lum(f).max(lum(b)), lum(f).min(lum(b)));
-    if (hi + 0.05) / (lo + 0.05) >= 1.4 {
-        return bg;
-    }
-    match bg {
-        Color::Rgb(r, g, b) => Color::Rgb(r / 3, g / 3, b / 3),
-        _ => Color::Indexed(16),
     }
 }
 
@@ -466,32 +429,6 @@ mod tests {
             let mut laid = under(map, 12, ground);
             grid.draw(&mut laid);
             assert_eq!(laid, direct, "over {map:?}");
-        }
-    }
-
-    /// Text on a ground as light as itself, as a white face in the 3D
-    /// view, darkens that ground so it can be read; on a dark ground it
-    /// stays as it is.
-    #[test]
-    fn text_on_a_ground_as_light_as_itself_darkens_the_ground() {
-        let white = Color::Rgb(255, 255, 255);
-        for (fg, ground, readable) in [
-            (Color::Rgb(230, 230, 230), white, false),
-            (Color::Indexed(255), white, false),
-            (Color::Indexed(255), Color::Rgb(20, 30, 60), true),
-        ] {
-            let text = Style::new().fg(fg);
-            let mut grid = Grid::new(Rect::new(0, 0, 4, 1));
-            grid.set_stringn(0, 0, "km", 4, text);
-            let mut laid = under("", 4, ground);
-            grid.draw(&mut laid);
-            let bg = laid[(0, 0)].bg;
-            if readable {
-                assert_eq!(bg, ground);
-            } else {
-                assert!(matches!(bg, Color::Rgb(r, _, _) if r < 128), "{bg:?}");
-            }
-            assert_eq!(laid[(2, 0)].bg, ground, "the ground beside the text stays");
         }
     }
 
