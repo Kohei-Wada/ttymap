@@ -4,10 +4,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
-
 use super::blocks::{Blocks, Slab};
-use super::roads::{RAMP, lerp, rise};
+use super::deck::{Deck, RAMP, lerp, rise};
 use crate::geo;
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::StyleType;
@@ -229,34 +227,6 @@ fn deck(f: &Feature) -> f32 {
         "tunnel" => 0.0,
         "bridge" => layer.max(1.0) * LAYER_M,
         _ => layer.max(0.0) * LAYER_M,
-    }
-}
-
-/// A raised ring of a way: its `ring`th of the `way`th way, the height
-/// at each end it stands at where it meets another way, how far in from
-/// each it already stands so, alongside a way it joins, the length along
-/// it to each vertex, and the stretch of that within the tile, in tile
-/// units.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(super) struct Deck {
-    pub(super) way: usize,
-    pub(super) ring: usize,
-    pub(super) ends: [f32; 2],
-    pub(super) inset: [f32; 2],
-    pub(super) along: Vec<f32>,
-    pub(super) within: [f32; 2],
-}
-
-impl Deck {
-    /// The point `s` along `line`, its ring.
-    pub(super) fn on(&self, line: &[[f32; 2]], s: f32) -> [f32; 2] {
-        let k = self
-            .along
-            .partition_point(|&a| a <= s)
-            .clamp(1, line.len() - 1);
-        let t = (s - self.along[k - 1]) / (self.along[k] - self.along[k - 1]).max(1e-9);
-        let (a, b) = (line[k - 1], line[k]);
-        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
     }
 }
 
