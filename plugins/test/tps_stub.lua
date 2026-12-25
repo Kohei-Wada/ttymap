@@ -156,7 +156,7 @@ function M.plugin()
             -- The afterburner, the splash's ages and the shadow are models of their own, by their colors.
             if spec.color == "#ff7a1a" then
                 flame = spec
-            elseif ({ ["#ffffff"] = 1, ["#dce9f7"] = 1, ["#a9c4ef"] = 1, river = 1 })[spec.color] then
+            elseif ({ ["#e6f2ff"] = 1, ["#c0d9f6"] = 1, ["#8fb6eb"] = 1, river = 1 })[spec.color] then
                 splashes[#splashes + 1] = spec
             elseif ({ ["#05070d"] = 1, ["#a4b0c4"] = 1 })[spec.color] then
                 shadows[#shadows + 1] = spec
