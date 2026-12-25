@@ -347,10 +347,10 @@ mod tests {
             name(&[
                 "=[C]",
                 "@runtime/lua/ttymap/window.lua",
-                "@/src/ttymap/plugins/lua/plugin/aircraft/init.lua",
+                "@/src/ttymap/plugins/lua/plugin/tps/init.lua",
                 "@runtime/lua/ttymap/pack.lua",
             ]),
-            "aircraft"
+            "tps"
         );
         assert_eq!(name(&["@lua/plugin/mine.lua", "@init.lua"]), "mine");
     }

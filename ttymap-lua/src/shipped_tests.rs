@@ -40,7 +40,7 @@ fn palette_of(registry: &LuaRegistryHandle) -> Vec<String> {
     palette
 }
 
-const SHIPPED_PALETTE: [&str; 20] = [
+const SHIPPED_PALETTE: [&str; 17] = [
     "Export frame as ANSI|",
     "Find a place in view|/",
     "Flight: look back|",
@@ -51,14 +51,11 @@ const SHIPPED_PALETTE: [&str; 20] = [
     "Save this area|",
     "Saved areas|",
     "Search the world|s",
-    "Show quake panel|",
     "Sky|",
-    "Toggle aircraft|",
     "Toggle bookmarks|m",
     "Toggle center marker|c",
     "Toggle help|?",
     "Toggle minimap|M",
-    "Toggle quakes|",
     "Toggle satellite|",
     "Update plugins|",
 ];
@@ -158,7 +155,7 @@ fn a_moved_plugin_named_in_the_old_form_names_its_repository() {
             r#"
             ttymap = { version = "0.0.0" }
             local spec, out = require("ttymap.pack.spec"), {}
-            for _, name in ipairs({ "geo_quiz", "geohash", "terminator", "wiki" }) do
+            for _, name in ipairs({ "aircraft", "geo_quiz", "geohash", "quake", "terminator", "wiki" }) do
                 local _, err = spec.parse({ "Kohei-Wada/ttymap", opts = { [name] = {} } })
                 out[#out + 1] = err
             end
@@ -167,12 +164,19 @@ fn a_moved_plugin_named_in_the_old_form_names_its_repository() {
         )
         .eval()
         .expect("parse");
-    let want: Vec<String> = ["geo_quiz", "geohash", "terminator", "wiki"]
-        .iter()
-        .map(|name| {
-            let repo = format!("ttymap/ttymap-{}", name.replace('_', "-"));
-            format!("{name} is in {repo} now: declare {{ \"{repo}\" }} (docs/migrating.md)")
-        })
-        .collect();
+    let want: Vec<String> = [
+        "aircraft",
+        "geo_quiz",
+        "geohash",
+        "quake",
+        "terminator",
+        "wiki",
+    ]
+    .iter()
+    .map(|name| {
+        let repo = format!("ttymap/ttymap-{}", name.replace('_', "-"));
+        format!("{name} is in {repo} now: declare {{ \"{repo}\" }} (docs/migrating.md)")
+    })
+    .collect();
     assert_eq!(errors, want);
 }

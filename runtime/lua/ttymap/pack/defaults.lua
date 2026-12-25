@@ -14,11 +14,14 @@ return {
         root = "plugins",
         name = "ttymap plugins",
         plugins = {
-            "aircraft",
-            "quake",
             "satellite",
             "tps",
         },
+    },
+    {
+        id = "github.com/ttymap/ttymap-aircraft",
+        source = "ttymap/ttymap-aircraft",
+        version = "v1.0.0",
     },
     {
         id = "github.com/ttymap/ttymap-geo-quiz",
@@ -28,6 +31,11 @@ return {
     {
         id = "github.com/ttymap/ttymap-geohash",
         source = "ttymap/ttymap-geohash",
+        version = "v1.0.0",
+    },
+    {
+        id = "github.com/ttymap/ttymap-quake",
+        source = "ttymap/ttymap-quake",
         version = "v1.0.0",
     },
     {

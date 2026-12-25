@@ -26,7 +26,7 @@ the roadmap — even if you don't plan to implement it yourself.
   without rebuilding. See
   [Writing plugins](docs/plugin-api.md). Reference
   plugins:
-  - Simplest fetch+render: `plugins/lua/plugin/quake.lua`
+  - Simplest fetch+render: [ttymap-quake](https://github.com/ttymap/ttymap-quake)
   - Full panel + selection + modal: [ttymap-wiki](https://github.com/ttymap/ttymap-wiki)
   - Debounced palette picker: `runtime/lua/plugin/search.lua`
 - **Add a feature to core** — open an issue first to sanity-check it

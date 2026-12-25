@@ -388,13 +388,13 @@ fn spec_rejects_bad_declarations() {
         r#"{ "o/r", plugins = {} }"#,
         r#"{ "o/r", main = 1 }"#,
         r#"{ "o/r", main = "a.b" }"#,
-        r#"{ "Kohei-Wada/ttymap", main = "quake" }"#,
+        r#"{ "Kohei-Wada/ttymap", main = "satellite" }"#,
         r#"{ "Kohei-Wada/ttymap", plugins = "a" }"#,
         r#"{ "Kohei-Wada/ttymap", plugins = { 1 } }"#,
         r#"{ "o/r", config = "x" }"#,
         r#"{ "o/r", enabled = 0 }"#,
         r#"{ "o/r", opts = 1 }"#,
-        r#"{ "Kohei-Wada/ttymap", plugins = { "quake" }, opts = { greeting = "hi" } }"#,
+        r#"{ "Kohei-Wada/ttymap", plugins = { "satellite" }, opts = { greeting = "hi" } }"#,
         r#"{ "o/r", dir = 1 }"#,
         r#"{ "o/r", dir = "" }"#,
         r#"{ "o/r", dir = "/x", version = "v1" }"#,
@@ -478,13 +478,13 @@ fn spec_knows_the_ttymap_repository() {
         Some(false),
         Some(true),
         "ttymap plugins".into(),
-        4,
+        2,
     );
     for (entry, want) in [
-        (r#""Kohei-Wada/ttymap""#, following("plugins", 4)),
+        (r#""Kohei-Wada/ttymap""#, following("plugins", 2)),
         (
             r#""https://github.com/Kohei-Wada/ttymap.git""#,
-            following("plugins", 4),
+            following("plugins", 2),
         ),
         (r#"{ "Kohei-Wada/ttymap", version = "v9" }"#, pinned),
         (
@@ -492,7 +492,7 @@ fn spec_knows_the_ttymap_repository() {
             following("plugins", 0),
         ),
         (
-            r#"{ "Kohei-Wada/ttymap", root = "x", plugins = { "quake" } }"#,
+            r#"{ "Kohei-Wada/ttymap", root = "x", plugins = { "satellite" } }"#,
             following("x", 1),
         ),
     ] {
@@ -506,7 +506,10 @@ fn spec_keys_opts_by_name_where_the_repository_has_several_plugins() {
     for (entry, keyed) in [
         (r#"{ "o/r" }"#, false),
         (r#"{ "o/r", opts = { b = 1 } }"#, false),
-        (r#"{ "Kohei-Wada/ttymap", plugins = { "quake" } }"#, true),
+        (
+            r#"{ "Kohei-Wada/ttymap", plugins = { "satellite" } }"#,
+            true,
+        ),
     ] {
         let got: bool = vm.eval(&format!(
             r#"return assert(require("ttymap.pack.spec").parse({entry})).keyed"#
@@ -535,7 +538,7 @@ fn spec_copies_the_default_plugin_list() {
         return #require("ttymap.pack.defaults")[1].plugins
         "#,
     );
-    assert_eq!(names, 4);
+    assert_eq!(names, 2);
 }
 
 #[test]
@@ -726,30 +729,10 @@ fn an_old_settings_module_shows_the_new_lines() {
         "{notes}"
     );
     assert!(
-        notes.contains(r#"opts = { aircraft = { client_id = "...", client_secret = "..." } }"#),
+        notes.contains(
+            r#"{ "ttymap/ttymap-aircraft", opts = { client_id = "...", client_secret = "..." } }"#
+        ),
         "{notes}"
-    );
-}
-
-#[test]
-fn aircraft_takes_its_refresh_time_in_interval_secs() {
-    let vm = crate::test_support::Vm::new();
-    crate::vm::prepend_package_path(&vm.lua, &crate::test_support::fetched_plugins());
-    let run = |opts: &str| {
-        vm.lua
-            .load(format!(
-                "package.loaded['plugin.aircraft'] = nil
-                 require('plugin.aircraft').setup({opts})
-                 return require('plugin.aircraft.opensky').interval_secs()"
-            ))
-            .eval::<f64>()
-    };
-    assert_eq!(run("{ interval_secs = 8 }").unwrap(), 8.0);
-    assert_eq!(run("{}").unwrap(), 12.0, "anonymous default");
-    let err = run("{ interval_sec = 8 }").unwrap_err().to_string();
-    assert!(
-        err.contains("unknown option interval_sec;") && err.contains("interval_secs"),
-        "{err}"
     );
 }
 
@@ -1187,7 +1170,7 @@ fn opts_for_an_unknown_plugin_name_the_known_ones() {
     );
     assert_eq!(
         err,
-        "opts: no plugin three here; the plugins: aircraft, quake, satellite, tps"
+        "opts: no plugin three here; the plugins: satellite, tps"
     );
 }
 
