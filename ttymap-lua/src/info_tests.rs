@@ -113,6 +113,20 @@ fn the_street_goes_above_the_place_with_its_number_if_it_has_one() {
 }
 
 #[test]
+fn number_first_writes_the_number_before_the_street() {
+    let info = Info::with(r#"require("plugin.info").setup({ number_first = true })"#);
+    let street = |code: &str| -> String {
+        info.run(code);
+        info.lua.load("return rows[7]").eval().unwrap()
+    };
+    assert_eq!(street("tick(map)"), " street: 77 Unter den Linden ");
+    assert_eq!(
+        street("number = nil; tick(map)"),
+        " street: Unter den Linden "
+    );
+}
+
+#[test]
 fn street_false_and_place_false_drop_their_lines() {
     let info = Info::with(r#"require("plugin.info").setup({ street = false, place = false })"#);
     info.run("tick(map)");

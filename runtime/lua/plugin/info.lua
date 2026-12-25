@@ -2,7 +2,8 @@
 -- cursor / zoom / pan speed + bearing / solar time / distance from
 -- the user's IP-located home / the street and the name of the place at
 -- the centre, from the map's own tiles (`setup{ street = false }` and
--- `setup{ place = false }` drop them).
+-- `setup{ place = false }` drop them; `setup{ number_first = true }` writes
+-- the house number before the street).
 --
 -- The home is looked up only with `setup{ locate = true }`; otherwise the
 -- line shows one that `here` or another plugin already looked up.
@@ -24,7 +25,7 @@ local geo = require "ttymap.geo"
 local loc = require "ttymap.location"
 local options = require "ttymap.options"
 
-local DEFAULTS = { street = true, place = true, locate = false }
+local DEFAULTS = { street = true, place = true, locate = false, number_first = false }
 local opts = DEFAULTS
 
 local state = {
@@ -176,7 +177,8 @@ ttymap.on_tick(function(frame)
 
     local street, number = frame:street()
     if opts.street and street then
-        frame:text_anchored("top-right", 7, " street: " .. street .. (number and " " .. number or "") .. " ", "body")
+        if number then street = opts.number_first and number .. " " .. street or street .. " " .. number end
+        frame:text_anchored("top-right", 7, " street: " .. street .. " ", "body")
     end
 
     local place = opts.place and ttymap.world.place(lon, lat)
