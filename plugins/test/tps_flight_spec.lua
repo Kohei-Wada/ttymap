@@ -1,192 +1,33 @@
-//! The `tps` plugin's flight model, stepped in plain Lua.
+-- The flight (plugins/lua/plugin/tps): the flight, against the stand-ins of tps_stub.
+local stub = require "tps_stub"
 
-pub(super) const PRELUDE: &str = r##"
-flight = require "plugin.tps.plane"
-AIRLINER = require("plugin.tps.aircraft.airliner").handling
-FIGHTER = require("plugin.tps.aircraft.fighter").handling
-SHUTTLE = require("plugin.tps.aircraft.shuttle").handling
-near = function(a, b, eps)
-    assert(math.abs(a - b) < (eps or 1e-6), a .. " ~= " .. b)
-end
--- Metres north and east of where it started.
-function offset(p, lon, lat)
-    local north = math.rad(p.lat - lat) * 6378137
-    local east = math.rad(p.lon - lon) * 6378137 * math.cos(math.rad(lat))
-    return north, east
-end
-function fly(p, seconds, ground)
-    local pushed = false
-    for _ = 1, math.floor(seconds * 10 + 0.5) do
-        pushed = flight.step(p, 0.1, ground) or pushed
-    end
-    return pushed
-end
-"##;
-
-fn run(body: &str) {
-    super::runtimepath::ensure_runtime_path_for_tests();
-    let lua = super::new_lua();
-    super::vm::prepend_package_path(&lua, &crate::test_support::fetched_plugins());
-    crate::test_support::exec(&lua, PRELUDE);
-    crate::test_support::exec(&lua, body);
-}
-
-/// The plugin against stub map and keymap: the keys it binds while a
-/// flight runs, and where the follower puts the camera.
-pub(super) const PLUGIN: &str = r##"
--- The parts of the chrome the flight held in this tick.
-held = {}
-package.loaded["ttymap.chrome"] = {
-    hold = function(part) held[part] = true end,
-    held = function() return false end,
-}
-map_keys = {
-    { id = "pan_left", keys = { "h", "Left" }, builtin = true },
-    { id = "pan_right", keys = { "l", "Right" }, builtin = true },
-    { id = "pan_up", keys = { "k", "Up" }, builtin = true },
-    { id = "pan_down", keys = { "j", "Down" }, builtin = true },
-    { id = "zoom_in", keys = { "a", "+" }, builtin = true },
-    { id = "zoom_out", keys = { "z", "-" }, builtin = true },
-    { id = "rotate_left", keys = { "<" }, builtin = true },
-    { id = "rotate_right", keys = { ">" }, builtin = true },
-    { id = "pitch_up", keys = { "(" }, builtin = true },
-    { id = "pitch_down", keys = { ")" }, builtin = true },
-    { id = "north_up", keys = { "n" }, builtin = true },
-}
-ttymap.keymap.list = function() return map_keys end
-bound = {}
-ttymap.register_keybind = function(spec)
-    for _, k in ipairs(type(spec.key) == "table" and spec.key or { spec.key }) do
-        assert(not bound[k], k .. " bound twice")
-        bound[k] = spec
-    end
-    return { remove = function()
-        for k, s in pairs(bound) do if s == spec then bound[k] = nil end end
-    end }
-end
-commands = {}
-ttymap.register_palette_command = function(spec) commands[spec.label] = spec.invoke end
-ttymap.palette = { open = function(spec) palette = spec end }
--- Open `:` Fly and press Enter on the row labelled `name`.
-function choose(name)
-    commands["Fly"]()
-    for i, row in ipairs(palette.items()) do
-        if row.label == name then return palette.execute(i) end
-    end
-    error("no row " .. name)
-end
-ttymap.notify = function() end
-cam = { lon = 138.73, lat = 35.36, zoom = 12, heading = 0, pitch = 0, mode = "3d" }
-view = {
-    camera = function() return cam end,
-    elevation = function() return 1000 end,
-    eye = function() return nil end,
-    area_width = function() return 200 end,
-    text_anchored = function() end,
-    -- The line bottom left, as with `--no-ui`; the dials' tests turn the UI on.
-    show_ui = function() return false end,
-}
--- The world answers as the stand-in frame does; nil where it has no answer.
-ttymap.world = setmetatable({}, {
-    __index = function(_, k)
-        return function(...) if view[k] then return view[k](view, ...) end end
-    end,
-})
-ttymap.map = {
-    camera = function() return cam end,
-    follow = function(opts)
-        follow_opts = opts
-        return {
-            set = function(_, t)
-                last_follow = t
-                for k, v in pairs(t) do cam[k] = v end
-            end,
-            active = function() return true end,
-            stop = function() end,
-        }
-    end,
-    add_model = function(spec)
-        -- The afterburner and the splash's ages are models of their own, by their colors.
-        if spec.color == "#ff7a1a" then
-            flame = spec
-        elseif ({ ["#ffffff"] = 1, ["#dce9f7"] = 1, ["#a9c4ef"] = 1, river = 1 })[spec.color] then
-            splashes[#splashes + 1] = spec
-        else
-            model = spec
-        end
-        return {
-            set = function(_, t) for k, v in pairs(t) do spec[k] = v end end,
-            remove = function() spec.removed = true end,
-        }
-    end,
-    set_camera = function(t) last_set = t end,
-}
-splashes = {}
-local on_tick
-ttymap.on_tick = function(fn)
-    on_tick = fn
-    return { remove = function() on_tick = nil end }
-end
-clock = 0
-ttymap.now = function() return clock end
-function tick(dt)
-    dt = dt or 0.1
-    clock = clock + dt
-    if on_tick then on_tick(view, dt) end
-end
-function press(key) bound[key].invoke() end
-function release(key) if bound[key] and bound[key].on_release then bound[key].on_release() end end
-releases = false
-ttymap.keymap.releases = function() return releases end
--- Keys bound besides `f`, which is bound while nothing flies too.
-function flight_keys()
-    local n = 0
-    for k in pairs(bound) do if k ~= "f" then n = n + 1 end end
-    return n
-end
--- Metres from the chase camera to the aircraft, and degrees it looks down at it.
-function sight()
-    local north = math.rad(model.lat - cam.lat) * 6378137
-    local east = math.rad((model.lon - cam.lon + 180) % 360 - 180) * 6378137 * math.cos(math.rad(cam.lat))
-    local flat = math.sqrt(north * north + east * east)
-    local drop = cam.alt - model.alt
-    return math.sqrt(flat * flat + drop * drop), math.deg(math.atan(drop, flat))
-end
--- The chase camera's distance to the aircraft, to the metre.
-function distance() return math.floor(sight() + 0.5) end
-tps = require "plugin.tps"
-"##;
-
-fn run_plugin(body: &str) {
-    run_plugin_with("{}", body);
-}
-
-/// The plugin started with `opts`.
-fn run_plugin_with(opts: &str, body: &str) {
-    run_unstarted(&format!("tps.setup({opts})\n{body}"));
-}
-
-fn run_unstarted(body: &str) {
-    let vm = crate::test_support::Vm::new();
-    super::vm::prepend_package_path(&vm.lua, &crate::test_support::fetched_plugins());
-    vm.exec(PRELUDE);
-    vm.exec(PLUGIN);
-    vm.exec(body);
-}
-
-#[test]
-fn the_map_keys_fly_the_plane_only_while_it_flies() {
-    run_plugin(
-        r#"
+describe("the flight", function()
+    it("the map keys fly the plane only while it flies", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         assert(flight_keys() == 0 and bound.f.id == "tps")
         choose("Airliner")
         tick()
         local want = {
-            h = "tps_left", Left = "tps_left", ["<"] = "tps_look_left",
-            l = "tps_right", Right = "tps_right", [">"] = "tps_look_right",
-            ["("] = "tps_look_up", [")"] = "tps_look_down", K = "tps_climb", J = "tps_descend",
-            k = "tps_faster", Up = "tps_faster", j = "tps_slower", Down = "tps_slower",
-            a = "tps_closer", ["+"] = "tps_closer", z = "tps_farther", ["-"] = "tps_farther",
+            h = "tps_left",
+            Left = "tps_left",
+            ["<"] = "tps_look_left",
+            l = "tps_right",
+            Right = "tps_right",
+            [">"] = "tps_look_right",
+            ["("] = "tps_look_up",
+            [")"] = "tps_look_down",
+            K = "tps_climb",
+            J = "tps_descend",
+            k = "tps_faster",
+            Up = "tps_faster",
+            j = "tps_slower",
+            Down = "tps_slower",
+            a = "tps_closer",
+            ["+"] = "tps_closer",
+            z = "tps_farther",
+            ["-"] = "tps_farther",
         }
         for key, id in pairs(want) do
             assert(bound[key] and bound[key].id == id, key)
@@ -194,20 +35,22 @@ fn the_map_keys_fly_the_plane_only_while_it_flies() {
         assert(bound.n == nil, "n keeps its map meaning")
         assert(bound.K.on_release and bound.J.on_release)
         local heading = cam.heading
-        for _ = 1, 3 do press("l") end
-        for _ = 1, 20 do tick() end
+        for _ = 1, 3 do
+            press("l")
+        end
+        for _ = 1, 20 do
+            tick()
+        end
         local turned = (cam.heading - heading + 180) % 360 - 180
         assert(turned > 1, "l turns right: " .. turned)
         choose("Airliner")
         assert(flight_keys() == 0 and bound.f)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn the_shuttle_help_names_what_its_turn_and_climb_keys_do_in_orbit() {
-    run_plugin(
-        r#"
+    it("the shuttle help names what its turn and climb keys do in orbit", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         choose("Fighter")
         assert(bound.h.label == "Flight: turn left" and bound.K.label == "Flight: nose up")
         assert(bound.o == nil, "only the shuttle has o")
@@ -219,59 +62,61 @@ fn the_shuttle_help_names_what_its_turn_and_climb_keys_do_in_orbit() {
         assert(bound.K.label == "Flight: nose up / push in orbit")
         assert(bound.J.label == "Flight: nose down / push in orbit")
         assert(bound.k.label == "Flight: speed up" and bound.K.on_release)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn the_flight_takes_the_keys_the_map_was_given() {
-    run_plugin(
-        r#"
+    it("the flight takes the keys the map was given", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         map_keys[1].keys = { "y" }
         choose("Airliner")
         assert(bound.y.id == "tps_left")
         assert(bound.h == nil and bound.Left == nil)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn zooming_steps_the_chase_camera_and_in_past_the_nearest_enters_the_cockpit() {
-    run_plugin(
-        r#"
+    it("zooming steps the chase camera and in past the nearest enters the cockpit", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         choose("Airliner")
         tick()
         assert(distance() == 120 and math.abs(cam.pitch - 75) < 1e-9, distance())
-        press("z"); tick()
+        press("z")
+        tick()
         assert(distance() == 250)
-        for _ = 1, 5 do press("-") end
+        for _ = 1, 5 do
+            press("-")
+        end
         tick()
         assert(distance() == 1000)
-        for _ = 1, 4 do press("a") end
+        for _ = 1, 4 do
+            press("a")
+        end
         tick()
         assert(distance() == 60 and math.abs(cam.pitch - 75) < 1e-9)
         view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
         -- An eye at the nose, the line 15 degrees down three quarters down the view.
         local up = math.deg(math.atan(0.25 * 4 * 50, 200 / math.tan(math.rad(22.5))))
-        press("+"); tick()
+        press("+")
+        tick()
         assert(last_follow.eye and model.removed, "an eye, no airliner drawn")
         local at = tps.current()
         near(last_follow.alt, at.alt + 2, 1e-9)
         near(select(1, offset(last_follow, at.lon, at.lat)), 19, 1e-6)
         near(cam.pitch, 75 + up, 1e-9)
-        press("+"); tick()
+        press("+")
+        tick()
         near(cam.pitch, 75 + up, 1e-9)
-        press("z"); tick()
+        press("z")
+        tick()
         assert(distance() == 60 and math.abs(select(2, sight()) - 15) < 1e-9)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn f_flies_the_airliner_and_stops_whatever_flies() {
-    run_plugin(
-        r#"
+    it("f flies the airliner and stops whatever flies", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         press("f")
         tick()
         assert(distance() == 120, distance())
@@ -282,20 +127,22 @@ fn f_flies_the_airliner_and_stops_whatever_flies() {
         assert(distance() == 60, distance())
         press("f")
         assert(flight_keys() == 0)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn the_palette_switches_the_plane_in_flight_and_stops_the_one_flying() {
-    run_plugin(
-        r#"
+    it("the palette switches the plane in flight and stops the one flying", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         choose("Airliner")
         tick()
         local airliner = model.segments
-        for _ = 1, 10 do press("k") end
+        for _ = 1, 10 do
+            press("k")
+        end
         press("l")
-        for _ = 1, 20 do tick() end
+        for _ = 1, 20 do
+            tick()
+        end
         local before = { cam.lon, cam.lat, cam.alt, cam.heading }
         choose("Fighter")
         assert(flight_keys() > 0, "still flying")
@@ -312,14 +159,12 @@ fn the_palette_switches_the_plane_in_flight_and_stops_the_one_flying() {
         assert(model.segments == airliner and distance() == 120)
         choose("Airliner")
         assert(flight_keys() == 0)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn the_follower_releases_to_zoom_16_and_f_comes_back_to_it() {
-    run_plugin(
-        r#"
+    it("the follower releases to zoom 16 and f comes back to it", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         press("f")
         tick()
         local release = follow_opts.release
@@ -332,55 +177,61 @@ fn the_follower_releases_to_zoom_16_and_f_comes_back_to_it() {
         tick()
         press("f")
         assert(last_set.alt == false and last_set.zoom == 16, tostring(last_set.zoom))
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn the_wheel_steps_the_camera_once_a_swipe_and_a_drag_looks_around() {
-    run_plugin(
-        r#"
+    it("the wheel steps the camera once a swipe and a drag looks around", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         choose("Airliner")
         tick()
         local mouse = follow_opts.on_mouse
-        for _ = 1, 30 do mouse({ wheel = -1 }) end
+        for _ = 1, 30 do
+            mouse({ wheel = -1 })
+        end
         tick()
         assert(distance() == 250, "one swipe, one step: " .. distance())
-        for _ = 1, 3 do tick() end
-        mouse({ wheel = 1 }); tick()
+        for _ = 1, 3 do
+            tick()
+        end
+        mouse({ wheel = 1 })
+        tick()
         assert(distance() == 120, distance())
         local behind = cam.heading
-        mouse({ turn = -40, tilt = 2 }); mouse({ turn = -50, tilt = -12 })
+        mouse({ turn = -40, tilt = 2 })
+        mouse({ turn = -50, tilt = -12 })
         tick()
         local off = (cam.heading - behind + 180) % 360 - 180
         assert(math.abs(off + 90) < 1, "looks 90 degrees left: " .. off)
         assert(math.abs(cam.pitch - 65) < 1e-9, cam.pitch)
-        for _ = 1, 15 do tick() end
+        for _ = 1, 15 do
+            tick()
+        end
         off = (cam.heading - behind + 180) % 360 - 180
         assert(math.abs(off + 90) < 1, "holds the look a while: " .. off)
-        for _ = 1, 40 do tick() end
+        for _ = 1, 40 do
+            tick()
+        end
         off = (cam.heading - behind + 180) % 360 - 180
         assert(math.abs(off) < 1 and math.abs(cam.pitch - 75) < 1, "back behind: " .. off)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn the_fighter_camera_goes_no_farther_than_500_m() {
-    run_plugin(
-        r#"
+    it("the fighter camera goes no farther than 500 m", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         choose("Fighter")
-        for _ = 1, 10 do press("z") end
+        for _ = 1, 10 do
+            press("z")
+        end
         tick()
         assert(distance() == 500, distance())
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn the_chase_camera_looks_lower_to_keep_a_banked_plane_on_screen() {
-    run_plugin(
-        r#"
+    it("the chase camera looks lower to keep a banked plane on screen", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         view.eye = function() return { fov = 45, row = 0.75, min_look_down = 12 } end
         view.area_height = function() return 50 end
         -- Degrees the view looks lower than puts the plane three quarters down.
@@ -390,7 +241,9 @@ fn the_chase_camera_looks_lower_to_keep_a_banked_plane_on_screen() {
             return 90 - cam.pitch - (look - up)
         end
         choose("Fighter")
-        for _ = 1, 20 do tick() end
+        for _ = 1, 20 do
+            tick()
+        end
         near(lower(), 0)
         local drop, most = 0, 0
         for _ = 1, 20 do
@@ -401,69 +254,58 @@ fn the_chase_camera_looks_lower_to_keep_a_banked_plane_on_screen() {
             drop, most = now, math.max(most, now)
         end
         assert(most > 1, most)
-        for _ = 1, 60 do tick() end
+        for _ = 1, 60 do
+            tick()
+        end
         near(lower(), 0, 0.1)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn it_starts_500_m_over_the_ground_the_finer_terrain_shows() {
-    run_plugin(
-        r#"
+    it("it starts 500 m over the ground the finer terrain shows", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         local ground = 656
         view.elevation = function() return ground end
         choose("Airliner")
-        for _ = 1, 10 do tick() end
+        for _ = 1, 10 do
+            tick()
+        end
         near(model.alt, 1156)
         ground = 3700
-        for _ = 1, 10 do tick() end
+        for _ = 1, 10 do
+            tick()
+        end
         near(model.alt, 4200)
         choose("Airliner")
 
         -- Not known before the plane starts, then known.
         ground = nil
         choose("Airliner")
-        for _ = 1, 40 do tick() end
+        for _ = 1, 40 do
+            tick()
+        end
         near(model.alt, 500)
         ground = 2000
         tick()
         near(model.alt, 2500)
-        "#,
-    );
-}
+    end)
 
-/// `climb_shuttle(seconds)`: the shuttle flown from where it stands at
-/// full speed, nose up.
-const SHUTTLE_UP: &str = r#"
-function climb_shuttle(seconds, each)
-    choose("Shuttle")
-    tick()
-    for _ = 1, 30 do press("k") end
-    for _ = 1, math.floor(seconds / 0.2) do
-        press("K")
-        tick(0.2)
-        if each then each() end
-    end
-end
-"#;
-
-#[test]
-fn the_shuttle_starts_at_a_runway_height() {
-    run_plugin(
-        r#"
+    it("the shuttle starts at a runway height", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         choose("Shuttle")
-        for _ = 1, 5 do tick() end
+        for _ = 1, 5 do
+            tick()
+        end
         near(model.alt, 1015, 1)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn high_up_the_chase_camera_looks_past_the_horizon() {
-    run_plugin(&format!(
-        "{SHUTTLE_UP}{}",
-        r#"
+    it("high up the chase camera looks past the horizon", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        stub.shuttle_up()
         local function dip(m) return math.deg(math.acos(6371000 / (6371000 + m))) end
         local lowest = 90
         climb_shuttle(160, function() lowest = math.min(lowest, cam.pitch) end)
@@ -472,22 +314,27 @@ fn high_up_the_chase_camera_looks_past_the_horizon() {
         near(cam.pitch, 90 - (dip(high) + 10), 0.5)
         assert(cam.pitch < 90 - dip(high), "past the dip: " .. cam.pitch)
         -- A look up from there still turns it, no further than it could.
-        for _ = 1, 4 do press("(") end
-        for _ = 1, 3 do tick(0.2) end
+        for _ = 1, 4 do
+            press("(")
+        end
+        for _ = 1, 3 do
+            tick(0.2)
+        end
         assert(cam.pitch > 90 - (dip(high) + 10) + 5, cam.pitch)
         -- Low down it looks down as before.
-        press("f"); tick()
+        press("f")
+        tick()
         choose("Fighter")
-        for _ = 1, 10 do tick() end
+        for _ = 1, 10 do
+            tick()
+        end
         near(cam.pitch, 75, 0.5)
-        "#
-    ));
-}
+    end)
 
-#[test]
-fn the_speed_dial_runs_from_still_to_each_aircraft_s_top_speed() {
-    run_plugin(
-        r#"
+    it("the speed dial runs from still to each aircraft s top speed", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         local dials = require("plugin.tps.dials")
         for _, id in ipairs({ "airliner", "fighter", "drone", "shuttle" }) do
             local top = dials.top_kmh(require("plugin.tps.aircraft." .. id))
@@ -505,19 +352,20 @@ fn the_speed_dial_runs_from_still_to_each_aircraft_s_top_speed() {
         near(dials.top_kmh(require("plugin.tps.aircraft.drone")), 28 * 3.6)
         near(dials.top_kmh({ handling = { max_speed = 160 } }), 576)
         assert(dials.top_kmh({}) == 1000)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn the_dials_read_km_high_up_and_fit() {
-    run_ui(&format!(
-        "{SHUTTLE_UP}{}",
-        r#"
+    it("the dials read km high up and fit", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        stub.ui()
+        stub.shuttle_up()
         ui(160, 45)
         drawn, lines, line_colors = {}, {}, {}
         climb_shuttle(30)
-        for _ = 1, 5 do look(0.2) end
+        for _ = 1, 5 do
+            look(0.2)
+        end
         local l = labels()
         assert(l[1]:find("^ +%d+ km/h +$") and l[2]:find("^ +%d+ km high *$"), l[1] .. "|" .. l[2])
         assert(utf8.len(l[2]) <= 13, "within the dial's width: " .. l[2])
@@ -527,19 +375,20 @@ fn the_dials_read_km_high_up_and_fit() {
         for _, d in ipairs(drawn) do
             assert(d.col >= 0 and d.col + utf8.len(d.text) <= 160, d.text)
         end
-        "#
-    ));
-}
+    end)
 
-#[test]
-fn o_puts_the_shuttle_in_orbit_and_out_over_100_km_and_the_line_says_which() {
-    run_ui(
-        r#"
+    it("o puts the shuttle in orbit and out over 100 km and the line says which", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        stub.ui()
         local said
         ttymap.notify = function(msg) said = msg end
         ui(160, 45)
         local function line()
-            for _ = 1, 5 do look(0.1) end
+            for _ = 1, 5 do
+                look(0.1)
+            end
             return lines["bottom-left1"] or ""
         end
         choose("Shuttle")
@@ -554,52 +403,55 @@ fn o_puts_the_shuttle_in_orbit_and_out_over_100_km_and_the_line_says_which() {
         assert(line():find("^free flight"), line())
         tps.fly("shuttle", { lon = 140, lat = 36, alt = 420000, heading = 60, speed = 7660, orbit = true })
         assert(line():find("^in orbit"), line())
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn far_out_the_chase_camera_keeps_the_earth_in_view() {
-    run_plugin(
-        r#"
+    it("far out the chase camera keeps the earth in view", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         view.eye = function() return { fov = 45 } end
         view.area_height = function() return 50 end
         local half = math.deg(math.atan(2 * 50, 200 / math.tan(math.rad(22.5))))
         for _, alt in ipairs({ 100000000, 384400000 }) do
             tps.fly("shuttle", { lon = 140, lat = 36, alt = alt, heading = 60 })
-            for _ = 1, 20 do tick() end
+            for _ = 1, 20 do
+                tick()
+            end
             -- The earth's middle lies straight down, cam.pitch from the view's middle.
             assert(cam.pitch < half, alt .. ": " .. cam.pitch .. " " .. half)
         end
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn far_out_the_cockpit_looks_down_at_the_earth_in_the_middle_of_the_view() {
-    run_plugin(
-        r#"
+    it("far out the cockpit looks down at the earth in the middle of the view", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         view.eye = function() return { fov = 45 } end
         view.area_height = function() return 50 end
         for _, alt in ipairs({ 20000000, 100000000 }) do
             tps.fly("shuttle", { lon = 140, lat = 36, alt = alt, heading = 60 })
             tick()
-            for _ = 1, 8 do press("a") end
-            for _ = 1, 5 do tick() end
+            for _ = 1, 8 do
+                press("a")
+            end
+            for _ = 1, 5 do
+                tick()
+            end
             assert(model.removed, "in the cockpit")
             near(cam.pitch, 90 - 86, 1e-9)
         end
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn far_out_the_dials_read_km_s_and_km_and_fit() {
-    run_ui(
-        r#"
+    it("far out the dials read km s and km and fit", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        stub.ui()
         ui(160, 45)
         tps.fly("shuttle", { lon = 140, lat = 36, alt = 384400000, heading = 60, speed = 14000000 })
-        for _ = 1, 5 do look(0.1) end
+        for _ = 1, 5 do
+            look(0.1)
+        end
         local l = labels()
         assert(l[1]:find("^ *%d+ km/s *$") and l[2]:find("^ *%d+ km *$"), l[1] .. "|" .. l[2])
         local kms, km = tonumber(l[1]:match("%d+")), tonumber(l[2]:match("%d+"))
@@ -609,46 +461,45 @@ fn far_out_the_dials_read_km_s_and_km_and_fit() {
             assert(d.col >= 0 and d.col + utf8.len(d.text) <= 160, d.text)
             assert(utf8.len(d.text) <= 13 or d.row ~= rows - 2, "within the dial's width: " .. d.text)
         end
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn the_start_height_follows_no_slope_and_yields_to_the_pilot() {
-    run_plugin(
-        r#"
+    it("the start height follows no slope and yields to the pilot", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         local base = 1000
         view.elevation = function(_, _, lat) return base + (lat - 35.36) * 10000 end
         choose("Airliner")
-        for _ = 1, 50 do tick() end
+        for _ = 1, 50 do
+            tick()
+        end
         near(model.alt, 1500)
         press("K")
-        for _ = 1, 30 do tick() end
+        for _ = 1, 30 do
+            tick()
+        end
         local alt = model.alt
         base = 1100
         tick()
         near(model.alt, alt, 5)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn a_held_key_holds_the_bank_and_letting_go_levels_out_at_once() {
-    run(r#"
+    it("a held key holds the bank and letting go levels out at once", function()
+        stub.prelude()
         local p = flight.new(AIRLINER, 138.7, 35.3, 1000, 90)
-        for _ = 1, 3 do flight.press(p, "turn", 1) end
+        for _ = 1, 3 do
+            flight.press(p, "turn", 1)
+        end
         flight.hold(p, "turn", 1, true)
         fly(p, 3)
         near(p.bank_in, AIRLINER.max_bank)
         flight.hold(p, "turn", 1, false)
         fly(p, 0.5)
         assert(p.bank_in < 0.7 * AIRLINER.max_bank, p.bank_in)
-        "#);
-}
+    end)
 
-#[test]
-fn a_tap_still_holds_for_a_moment() {
-    run(r#"
+    it("a tap still holds for a moment", function()
+        stub.prelude()
         local p = flight.new(AIRLINER, 138.7, 35.3, 1000, 90)
         flight.press(p, "turn", 1)
         flight.hold(p, "turn", 1, true)
@@ -659,14 +510,14 @@ fn a_tap_still_holds_for_a_moment() {
         fly(p, 1)
         assert(p.bank_in < AIRLINER.bank_step, p.bank_in)
         assert(p.heading > 91, p.heading)
-        "#);
-}
+    end)
 
-#[test]
-fn letting_go_of_one_key_leaves_the_other_held() {
-    run(r#"
+    it("letting go of one key leaves the other held", function()
+        stub.prelude()
         local p = flight.new(AIRLINER, 138.7, 35.3, 1000, 90)
-        for _ = 1, 4 do flight.press(p, "climb", 1) end
+        for _ = 1, 4 do
+            flight.press(p, "climb", 1)
+        end
         flight.hold(p, "climb", 1, true)
         flight.press(p, "turn", 1)
         flight.hold(p, "turn", 1, true)
@@ -680,97 +531,107 @@ fn letting_go_of_one_key_leaves_the_other_held() {
         flight.hold(p, "climb", 1, false)
         fly(p, 3)
         assert(p.pitch_in < 2, p.pitch_in)
-        "#);
-}
+    end)
 
-#[test]
-fn the_plane_turns_while_a_key_is_held_where_releases_come() {
-    run_plugin(
-        r#"
+    it("the plane turns while a key is held where releases come", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         releases = true
-        press("f"); tick()
-        for _ = 1, 3 do press("l") end
-        for _ = 1, 30 do tick() end
+        press("f")
+        tick()
+        for _ = 1, 3 do
+            press("l")
+        end
+        for _ = 1, 30 do
+            tick()
+        end
         local plane_bank = model.roll
         assert(plane_bank > 30, plane_bank)
         release("l")
-        for _ = 1, 10 do tick() end
+        for _ = 1, 10 do
+            tick()
+        end
         assert(model.roll < 0.5 * plane_bank, model.roll)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn without_releases_the_plane_flies_as_before() {
-    run_plugin(
-        r#"
-        press("f"); tick()
-        for _ = 1, 3 do press("l") end
-        for _ = 1, 3 do tick() end
+    it("without releases the plane flies as before", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        press("f")
+        tick()
+        for _ = 1, 3 do
+            press("l")
+        end
+        for _ = 1, 3 do
+            tick()
+        end
         local bank = model.roll
         release("l")
-        for _ = 1, 4 do tick() end
+        for _ = 1, 4 do
+            tick()
+        end
         assert(model.roll > bank, model.roll .. " " .. bank)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn f_flies_the_default_aircraft_whichever_flew_last() {
-    run_plugin_with(
-        r#"{ default = "airliner" }"#,
-        r#"
-        choose("Fighter"); tick()
+    it("f flies the last one flown at first the airliner", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         press("f")
-        press("f"); tick()
+        tick()
+        assert(distance() == 120, "the airliner at first")
+        press("f")
+        choose("Fighter")
+        tick()
+        press("f")
+        press("f")
+        tick()
+        assert(distance() == 60, "the fighter, flown last")
+        press("f")
+    end)
+
+    it("f flies the default aircraft whichever flew last", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({ default = "airliner" })
+        choose("Fighter")
+        tick()
+        press("f")
+        press("f")
+        tick()
         assert(distance() == 120, "the default one")
         press("f")
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn each_aircraft_flies_in_its_paint_and_a_color_from_the_settings_is_all_of_it() {
-    run_plugin_with(
-        r##"{ colors = { fighter = "#ff8800" } }"##,
-        r##"
-        press("f"); tick()
+    it("each aircraft flies in its paint and a color from the settings is all of it", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({ colors = { fighter = "#ff8800" } })
+        press("f")
+        tick()
         assert(model.color == "accent_alt", model.color)
         assert(#model.face_colors == #model.faces and model.face_colors[1] == "#ffffff")
         local fin = model.face_colors[#model.faces]
         assert(fin ~= "#ffffff", "the fin is not the fuselage's white")
-        choose("Drone"); tick()
+        choose("Drone")
+        tick()
         assert(#model.faces == 5 and #model.face_colors == 5)
         assert(model.face_colors[1] ~= model.face_colors[2], "the body and a rotor")
-        choose("Fighter"); tick()
+        choose("Fighter")
+        tick()
         assert(model.color == "#ff8800" and model.faces and model.face_colors == nil)
         press("f")
-        "##,
-    );
-}
+    end)
 
-/// Bring the fighter to `speed` m/s, with `key` held to the end of its range, and measure its flame.
-const FLAME: &str = r##"
-function flame_at(speed, key)
-    for _ = 1, key and 60 or 0 do press(key) end
-    for _ = 1, 50 do tick() end
-    near(tps.current().speed, speed, 2)
-    local longest = 0
-    for _ = 1, 10 do
+    it("the fighter flame grows with its speed and follows it", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        stub.flame()
+        choose("Fighter")
         tick()
-        local s = flame.segments[1]
-        longest = math.max(longest, s[2] - s[5])
-    end
-    return longest, #flame.faces / 12
-end
-"##;
-
-#[test]
-fn the_fighter_flame_grows_with_its_speed_and_follows_it() {
-    run_plugin(&format!(
-        "{FLAME}{}",
-        r##"
-        choose("Fighter"); tick()
         assert(not flame.removed and flame.sea)
         near(flame.segments[1][2], -8.5 - 1.6)
         local cruise, diamonds = flame_at(250)
@@ -782,81 +643,83 @@ fn the_fighter_flame_grows_with_its_speed_and_follows_it() {
         local f = tps.current()
         assert(flame.lon == f.lon and flame.lat == f.lat and flame.alt == f.alt, "the pose drawn this frame")
         assert(flame.heading == model.heading and flame.pitch == model.pitch and flame.roll == model.roll)
-        "##
-    ));
-}
+    end)
 
-#[test]
-fn the_flame_flickers_and_is_drawn_again_only_when_it_changes() {
-    run_plugin(
-        r##"
-        choose("Fighter"); tick(0.01)
+    it("the flame flickers and is drawn again only when it changes", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        choose("Fighter")
+        tick(0.01)
         local first = flame
         tick(0.01)
         assert(flame == first and not first.removed, "the same model within a flicker frame")
         assert(first.lat == tps.current().lat, "moved with the aircraft")
         tick(0.08)
         assert(flame ~= first and first.removed and not flame.removed, "the next flicker frame")
-        "##,
-    );
-}
+    end)
 
-#[test]
-fn the_flame_goes_with_the_flight_the_fighter_and_its_drawing() {
-    run_plugin_with(
-        r##"{ colors = { fighter = "#00ff00" } }"##,
-        r##"
-        choose("Airliner"); tick()
+    it("the flame goes with the flight the fighter and its drawing", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({ colors = { fighter = "#00ff00" } })
+        choose("Airliner")
+        tick()
         assert(flame == nil, "the airliner has none")
-        choose("Fighter"); tick()
+        choose("Fighter")
+        tick()
         assert(model.color == "#00ff00" and flame.face_colors[1] == "#ffd34d", "the flame keeps its colors")
         local seen = flame
         choose("Drone")
         assert(seen.removed, "gone at the switch")
         tick()
         assert(flame == seen, "the drone has none")
-        choose("Fighter"); tick()
+        choose("Fighter")
+        tick()
         assert(not flame.removed)
-        for _ = 1, 3 do press("a") end
+        for _ = 1, 3 do
+            press("a")
+        end
         tick()
         assert(flame.removed and model.removed, "none from the cockpit")
-        press("z"); tick()
+        press("z")
+        tick()
         assert(not flame.removed)
         press("f")
         assert(flame.removed, "gone when the flight ends")
-        choose("Fighter"); tick()
+        choose("Fighter")
+        tick()
         seen = flame
         follow_opts.on_cancel()
         assert(seen.removed, "gone when the map takes the camera")
-        "##,
-    );
-}
+    end)
 
-#[test]
-fn the_afterburner_option_turns_the_flame_off() {
-    run_plugin_with(
-        "{ afterburner = false }",
-        r#"
-        choose("Fighter"); tick(); tick()
+    it("the afterburner option turns the flame off", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({ afterburner = false })
+        choose("Fighter")
+        tick()
+        tick()
         assert(flame == nil and model and not model.removed)
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn a_wrong_option_name_is_an_error_that_lists_the_options() {
-    run_unstarted(
-        r#"
+    it("a wrong option name is an error that lists the options", function()
+        stub.prelude()
+        stub.plugin()
         local ok, err = pcall(tps.setup, { defualt = "fighter" })
-        assert(not ok and err == "unknown option defualt; the options: afterburner, aircraft, colors, default, dials, leave_out, look_back", err)
-        "#,
-    );
-}
+        assert(
+            not ok
+                and err
+                    == "unknown option defualt; the options: afterburner, aircraft, colors, default, dials, leave_out, look_back",
+            err
+        )
+    end)
 
-#[test]
-fn the_list_shows_each_aircraft_and_marks_which_flies() {
-    run_plugin(
-        r#"
+    it("the list shows each aircraft and marks which flies", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         commands["Fly"]()
         local rows = palette.items()
         assert(#rows == 4, #rows)
@@ -870,18 +733,20 @@ fn the_list_shows_each_aircraft_and_marks_which_flies() {
         palette.filter("FIG")
         rows = palette.items()
         assert(#rows == 1 and rows[1].label == "Fighter")
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn a_broken_aircraft_module_is_left_out_with_a_warning() {
-    run_plugin_with(
-        r#"{ aircraft = {
-            "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter",
-            "plugin.tps.aircraft.drone", "no_wings", "not_there",
-        } }"#,
-        r#"
+    it("a broken aircraft module is left out with a warning", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({
+            aircraft = {
+                "plugin.tps.aircraft.airliner",
+                "plugin.tps.aircraft.fighter",
+                "plugin.tps.aircraft.drone",
+                "no_wings",
+                "not_there",
+            },
+        })
         local said = {}
         ttymap.notify = function(msg) said[#said + 1] = msg end
         package.preload["no_wings"] = function() return { name = "No wings" } end
@@ -891,16 +756,17 @@ fn a_broken_aircraft_module_is_left_out_with_a_warning() {
         assert(said[2]:find("not_there", 1, true), said[2])
         commands["Fly"]()
         assert(#said == 2, "warned once")
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn another_plugin_sees_each_step_with_the_time_the_aircraft_moved_by() {
-    run_plugin(
-        r#"
+    it("another plugin sees each step with the time the aircraft moved by", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         local seen = {}
-        local h = tps.on_step(function(f, frame) seen[#seen + 1] = f; assert(frame == view) end)
+        local h = tps.on_step(function(f, frame)
+            seen[#seen + 1] = f
+            assert(frame == view)
+        end)
         assert(tps.current() == nil)
         choose("Fighter")
         tick(0.1)
@@ -920,138 +786,110 @@ fn another_plugin_sees_each_step_with_the_time_the_aircraft_moved_by() {
         local f = tps.current()
         assert(f == seen[#seen] and f.id == "fighter" and f.name == "Fighter")
         near(f.span, 11, 1e-9)
-        h:remove(); h:remove()
+        h:remove()
+        h:remove()
         tick()
         assert(#seen == 4, "removed")
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn another_plugin_is_told_when_a_flight_starts_switches_and_ends() {
-    run_plugin(
-        r#"
+    it("another plugin is told when a flight starts switches and ends", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         local told = {}
         tps.on_change(function(f) told[#told + 1] = f and f.id or "end" end)
         choose("Airliner")
         assert(#told == 0, "not before it flies")
-        tick(); tick()
-        choose("Fighter"); tick()
+        tick()
+        tick()
+        choose("Fighter")
+        tick()
         press("f")
         assert(tps.current() == nil)
-        choose("Drone"); tick()
+        choose("Drone")
+        tick()
         near(tps.current().span, 2 * (0.45 + 0.22) * 1.5, 1e-9)
         follow_opts.on_cancel()
         assert(table.concat(told, " ") == "airliner fighter end drone end", table.concat(told, " "))
-        "#,
-    );
-}
+    end)
 
-#[test]
-fn a_watcher_that_fails_is_dropped_and_the_flight_flies_on() {
-    run_plugin(
-        r#"
+    it("another plugin starts a flight where how high and how fast it says", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        tps.fly("shuttle", { lon = 140, lat = 36, alt = 420000, heading = 60, speed = 7350 })
+        tick(0.1)
+        local f = tps.current()
+        assert(f.id == "shuttle")
+        near(f.lat, 36, 0.01)
+        near(f.alt, 420000, 10)
+        near(f.heading, 60, 0.1)
+        near(f.speed, 7350, 10)
+        tps.fly("fighter", { lon = 139, lat = 35 })
+        tick(0.1)
+        f = tps.current()
+        assert(f.id == "fighter")
+        near(f.speed, 250, 1)
+        assert(not pcall(tps.fly, "glider", { lon = 0, lat = 0 }))
+    end)
+
+    it("a watcher that fails is dropped and the flight flies on", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         local said
         ttymap.notify = function(msg) said = msg end
         local n = 0
-        tps.on_step(function() n = n + 1; error("boom") end)
-        press("f"); tick(); tick()
+        tps.on_step(function()
+            n = n + 1
+            error("boom")
+        end)
+        press("f")
+        tick()
+        tick()
         assert(n == 1 and said:find("boom", 1, true), tostring(said))
         assert(tps.current() and flight_keys() > 0, "still flying")
         local ok = pcall(tps.on_step, "nope")
         assert(not ok)
-        "#,
-    );
-}
+    end)
 
-/// The ```lua block of `docs/<page>` whose text contains `marker`.
-fn doc_block(page: &str, marker: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../docs")
-        .join(page);
-    let text = std::fs::read_to_string(path)
-        .expect(page)
-        .replace("\r\n", "\n");
-    text.split("```lua\n")
-        .skip(1)
-        .map(|b| b.split("```").next().unwrap())
-        .find(|b| b.contains(marker))
-        .unwrap_or_else(|| panic!("no block with {marker}"))
-        .to_string()
-}
-
-#[test]
-fn the_glider_in_the_docs_flies_with_the_settings_there() {
-    let glider = doc_block("flight-api.md", "~/.config/ttymap/lua/glider.lua");
-    let settings = doc_block("flight.md", "tps = {");
-    run_unstarted(&format!(
-        r##"
-        package.preload["glider"] = load([==[{glider}]==])
-        package.loaded["ttymap.pack"] = {{ setup = function(list) tps.setup(list[1].opts.tps) end }}
-        load([==[{settings}]==])()
-        press("f"); tick()
+    it("the glider in the docs flies with the settings there", function()
+        stub.prelude()
+        stub.plugin()
+        package.preload["glider"] = load(stub.doc_block("flight-api.md", "~/.config/ttymap/lua/glider.lua"))
+        package.loaded["ttymap.pack"] = { setup = function(list) tps.setup(list[1].opts.tps) end }
+        load(stub.doc_block("flight.md", "tps = {"))()
+        press("f")
+        tick()
         assert(distance() == 60, "f flies the fighter")
         press("f")
         local lon, lat = cam.lon, cam.lat
         choose("Glider")
-        for _ = 1, 10 do tick() end
+        for _ = 1, 10 do
+            tick()
+        end
         assert(distance() == 30 and model.color == "#e0e0e0", distance())
         near(offset(model, lon, lat), 25, 0.1)
-        choose("Airliner"); tick()
+        choose("Airliner")
+        tick()
         assert(model.color == "#ff8800", model.color)
-        "##
-    ));
-}
+    end)
 
-#[test]
-fn the_shadow_in_the_docs_follows_the_aircraft_and_goes_when_it_stops() {
-    let shadow = doc_block("flight-api.md", "plugin/shadow.lua");
-    run_plugin(&format!(
-        r##"
+    it("the shadow in the docs follows the aircraft and goes when it stops", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
         local marks
         ttymap.map.add_marks = function(list)
             marks = list
-            return {{ set = function(_, l) marks = l end }}
+            return { set = function(_, l) marks = l end }
         end
-        load([==[{shadow}]==])()
-        press("f"); tick(); tick()
+        load(stub.doc_block("flight-api.md", "plugin/shadow.lua"))()
+        press("f")
+        tick()
+        tick()
         assert(#marks == 1 and marks[1].lon == model.lon and marks[1].lat == model.lat)
         press("f")
         assert(#marks == 0)
-        "##
-    ));
-}
-
-/// A map `w` x `h` cells with the UI on, and `look(dt)`: one tick that
-/// keeps what it drew: `drawn` by `text_at`, `lines` by `text_anchored`.
-const UI: &str = r#"
-function ui(w, h)
-    view.show_ui = function() return true end
-    view.area_width = function() return w end
-    view.area_height = function() return h end
-    view.text_at = function(_, col, row, text, color)
-        drawn[#drawn + 1] = { col = col, row = row, text = text, color = color }
-    end
-    view.text_anchored = function(_, anchor, rows_in, text, color)
-        lines[anchor .. rows_in] = text
-        line_colors[anchor .. rows_in] = color
-    end
-    rows = h
-end
-function look(dt)
-    drawn, lines, line_colors, held = {}, {}, {}, {}
-    tick(dt)
-end
--- The numbers under the dials, left to right.
-function labels()
-    local out = {}
-    for _, d in ipairs(drawn) do
-        if d.row == rows - 2 then out[#out + 1] = d.text end
-    end
-    return out
-end
-"#;
-
-fn run_ui(body: &str) {
-    run_plugin(&format!("{UI}\n{body}"));
-}
+    end)
+end)

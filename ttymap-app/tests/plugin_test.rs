@@ -16,6 +16,7 @@ fn test(home: &Path, args: &[&str]) -> Output {
         .expect("run ttymap")
 }
 
+// About 6 s in a debug build: the flight's 149 specs run one after another.
 #[test]
 fn the_bundled_plugins_pass_their_tests() {
     let out = test(
