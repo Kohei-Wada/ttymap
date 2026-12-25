@@ -894,8 +894,7 @@ impl<O: Out> Painter<O> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::HORIZON_M;
-    use super::super::camera::MID_REACH;
+    use super::super::camera::{HORIZON_M, MID_REACH};
     use super::super::deck::{Deck, RAMP};
     use super::super::tests::camera;
     use super::*;

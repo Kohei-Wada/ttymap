@@ -1,15 +1,24 @@
 //! A perspective camera circling the map center, and which tiles it sees.
 
-use super::HORIZON_M;
 use super::fog::{self, Bend};
-use super::globe;
-use super::scene::Bounds;
 use crate::geo::{self, LonLat};
 use crate::map::View3d;
 use crate::map::camera::{FOV_DEG, LOW_DIST, MAX_EYE_PITCH, MIN_PITCH, UP_PITCH, stand_back};
 use crate::map::tile::TileKey;
 use std::f64::consts::{PI, TAU};
 
+/// A circle on the ground, in tile units.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Bounds {
+    pub(super) x: f32,
+    pub(super) y: f32,
+    pub(super) r: f32,
+}
+
+/// Least distance the far terrain reaches from the camera, in metres:
+/// farther than the sea's horizon from a low eye, for the mountains
+/// beyond it.
+pub(super) const HORIZON_M: f32 = 150_000.0;
 /// Depths in units of the camera's distance to the map center.
 pub(super) const NEAR: f32 = 0.05;
 pub(super) const NEAR_BUILDING: f32 = 0.15;
@@ -604,7 +613,7 @@ impl Camera {
         if s == 0.0 {
             return r;
         }
-        (1.0 / ((1.0 - s) / r + s / globe::R as f32)).max(least)
+        (1.0 / ((1.0 - s) / r + s / geo::EARTH_RADIUS_M as f32)).max(least)
     }
 
     /// How many times farther than its haze the near range reaches.

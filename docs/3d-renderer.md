@@ -138,7 +138,7 @@ nearer wall of the same building hides it.
 
 Lua runs in the app, the terrain in the engine, and the screen must be
 read against the frame on it, not the camera in flight. So a 3D
-`MapFrame` carries its `View3d` and a `Relief` (`view3d/lens.rs`): its
+`MapFrame` carries its `View3d` and a `Relief` (`view3d/relief.rs`): its
 size, where the near ground ends, the pivot, and the near and far grids
 (each sent once and kept by the app).
 

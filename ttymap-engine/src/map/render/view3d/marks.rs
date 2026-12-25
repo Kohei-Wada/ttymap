@@ -5,10 +5,10 @@
 use crate::theme::Color;
 use unicode_width::UnicodeWidthChar;
 
-use super::camera::{Anchor, Camera, Dot, clip, cross_near};
+use super::camera::{Anchor, Dot, clip, cross_near};
 use super::globe::Globe;
 use super::layers::Layers;
-use super::lens::Relief;
+use super::place::Place;
 use super::sky::Daylight;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapCell;
@@ -53,20 +53,16 @@ pub(super) fn shades(color: Color) -> [Color; SHADES] {
     })
 }
 
-/// Where world coordinates land around the map center.
+/// Where world coordinates land around the map center, and how marks
+/// and models are painted there.
 #[derive(Clone, Copy)]
 pub(super) struct Ground<'a> {
-    pub(super) cam: &'a Camera,
-    /// The terrain marks stand on.
-    pub(super) relief: &'a Relief,
-    pub(super) at: Anchor,
+    pub(super) place: Place<'a>,
     /// Whether colors may be 24-bit, for the shades of models' faces.
     pub(super) truecolor: bool,
     /// The shades in 256 colors of the colors models' faces have, as
     /// [`shades`] makes them.
     pub(super) shades: &'a [(Color, [Color; SHADES])],
-    /// The ball, seen from far out: what lies past its seam stands on it.
-    pub(super) globe: Option<&'a Globe>,
     /// High up, the sun that lights models' faces.
     pub(super) daylight: Option<Daylight>,
     /// Where an eye stands.
@@ -83,36 +79,9 @@ pub(super) struct Eye {
 }
 
 impl Ground<'_> {
-    /// Height above the pivot of the ground drawn `east` and `north`
-    /// metres from the center, lowered by the earth's curve.
-    pub(super) fn height(&self, east: f32, north: f32) -> f32 {
-        self.relief.height(&self.at, east, north) - self.drop(east, north)
-    }
-
-    /// Metres the earth's curve lowers the ground `east` and `north`
-    /// metres from the center.
-    pub(super) fn drop(&self, east: f32, north: f32) -> f32 {
-        let [x, y] = self.cam.turn(east, north);
-        self.cam.bend().drop(x, y)
-    }
-
-    /// Height above the pivot of a point `alt` metres above the sea,
-    /// lowered by the earth's curve as the far ground is.
-    pub(super) fn over_sea(&self, east: f32, north: f32, alt: f32) -> f32 {
-        alt - self.relief.pivot - self.drop(east, north)
-    }
-
-    /// Screen dots of a point `up` meters above the ground at the center,
-    /// or `None` behind the camera or past the far end.
-    fn screen(&self, east: f32, north: f32, up: f32) -> Option<(f32, f32)> {
-        let [x, y] = self.cam.turn(east, north);
-        let (sx, sy, _) = self.cam.project(x, y, up, self.cam.near_end)?;
-        Some((sx, sy))
-    }
-
     pub(super) fn line(&self, line: &UserPolyline, layers: &mut Layers) {
         let alt = |i: usize| line.alts.get(i).copied().unwrap_or(0.0);
-        if let Some(g) = self.globe {
+        if let Some(g) = self.place.globe {
             self.ball_line(g, line, layers);
             return;
         }
@@ -129,7 +98,7 @@ impl Ground<'_> {
                     lon: p.lon + dlon * t,
                     lat: p.lat + (q.lat - p.lat) * t,
                 };
-                let [east, north] = self.at.place(ll)?;
+                let [east, north] = self.place.at.place(ll)?;
                 let up = alt(i) + (alt(i + 1) - alt(i)) * t as f32;
                 Some([east as f32, north as f32, up])
             };
@@ -161,7 +130,7 @@ impl Ground<'_> {
                     lat: p.lat + (q.lat - p.lat) * t,
                 };
                 let up = alt(i) + (alt(i + 1) - alt(i)) * t as f32;
-                let here = self.spot(g, ll, up, false).map(|(x, y, _)| (x, y));
+                let here = self.place.spot(g, ll, up, false).map(|(x, y, _)| (x, y));
                 if let (Some(from), Some(to)) = (last, here) {
                     layers.mark_line(from, to, line.color);
                 }
@@ -174,37 +143,25 @@ impl Ground<'_> {
     /// `alt` metres above the ground (the sea with `sea`): as the nearer
     /// ground has it short of the ball's seam, else on the ball; `None`
     /// where hidden or behind the camera.
-    fn spot(&self, g: &Globe, ll: LonLat, alt: f32, sea: bool) -> Option<Dot> {
-        let cam = self.cam;
-        if let Some(p) = self.near(ll, alt, sea)
-            && cam.depth(p[1], p[2]) < g.seam
-        {
-            let (x, y, d) = cam.project(p[0], p[1], p[2], f32::MAX)?;
-            return Some((x, y, 1.0 / d));
-        }
-        let p = g.place(ll, alt)?;
-        let (x, y, d) = cam.project(p[0], p[1], p[2], f32::MAX)?;
-        Some((x, y, 1.0 / d))
-    }
-
     /// Where a model at `p` stands from the eye, on the ground turned
     /// its way, and the ways east and north there: laid out round the
     /// eye as nearer ground is round the center.
     fn by_eye(&self, eye: Eye, p: &Pose) -> Option<([f32; 3], [[f32; 2]; 2])> {
-        let c = crate::geo::ll2tile(eye.at.lon, eye.at.lat, self.at.z);
-        let round = Anchor::new(c.x, c.y, self.at.z);
+        let c = crate::geo::ll2tile(eye.at.lon, eye.at.lat, self.place.at.z);
+        let round = Anchor::new(c.x, c.y, self.place.at.z);
         let (s, c) = eye.heading.to_radians().sin_cos();
         let turn = |e: f64, n: f64| [(e * c - n * s) as f32, (e * s + n * c) as f32];
         let [east, north] = round.place(p.at)?;
         let d2 = east * east + north * north;
-        let drop = d2 / (2.0 * f64::from(self.cam.bend().r));
-        let ground = match self.at.place(p.at) {
-            Some([e, n]) if !p.sea => {
-                f64::from(self.relief.height(&self.at, e as f32, n as f32) + self.relief.pivot)
-            }
+        let drop = d2 / (2.0 * f64::from(self.place.cam.bend().r));
+        let ground = match self.place.at.place(p.at) {
+            Some([e, n]) if !p.sea => f64::from(
+                self.place.relief.height(&self.place.at, e as f32, n as f32)
+                    + self.place.relief.pivot,
+            ),
             _ => 0.0,
         };
-        let up = p.alt + ground - drop - f64::from(self.relief.pivot) - eye.high;
+        let up = p.alt + ground - drop - f64::from(self.place.relief.pivot) - eye.high;
         let [x, y] = turn(east, north);
         let [de, dn] = self.north(&round, p.at)?;
         Some(([x, y, up as f32], [turn(dn, -de), turn(de, dn)]))
@@ -224,24 +181,10 @@ impl Ground<'_> {
         Some([de / k, dn / k])
     }
 
-    /// A point `alt` metres above the ground (the sea with `sea`) at `ll`
-    /// on the turned ground, as nearer ground has it.
-    pub(super) fn near(&self, ll: LonLat, alt: f32, sea: bool) -> Option<[f32; 3]> {
-        let [east, north] = self.at.place(ll)?;
-        let (east, north) = (east as f32, north as f32);
-        let up = if sea {
-            self.over_sea(east, north, alt)
-        } else {
-            alt + self.height(east, north)
-        };
-        let [x, y] = self.cam.turn(east, north);
-        Some([x, y, up])
-    }
-
     /// Cut a segment to the part in front of the camera and on screen,
     /// then draw it in pieces that follow the ground.
     fn segment(&self, a: [f32; 3], b: [f32; 3], color: Color, layers: &mut Layers) {
-        let cam = self.cam;
+        let cam = self.place.cam;
         let ([ax, ay], [bx, by]) = (cam.turn(a[0], a[1]), cam.turn(b[0], b[1]));
         let (da, db) = (cam.depth(ay, a[2]), cam.depth(by, b[2]));
         let side = match cam.rolled() {
@@ -274,8 +217,8 @@ impl Ground<'_> {
         for s in 0..=pieces {
             let t = t0 + (t1 - t0) * s as f32 / pieces as f32;
             let p = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
-            let up = p[2] + self.height(p[0], p[1]);
-            let here = self.screen(p[0], p[1], up);
+            let up = p[2] + self.place.height(p[0], p[1]);
+            let here = self.place.screen(p[0], p[1], up);
             if let (Some(from), Some(to)) = (last, here) {
                 layers.mark_line(from, to, color);
             }
@@ -296,20 +239,23 @@ impl Ground<'_> {
         // metres from the center it faces are too few for a model by it.
         let near = match self.eye {
             Some(eye) => {
-                from_eye = self.cam.at_eye();
-                g.cam = &from_eye;
+                from_eye = self.place.cam.at_eye();
+                g.place.cam = &from_eye;
                 self.by_eye(eye, p)
             }
-            None => self.near(p.at, alt, p.sea).and_then(|o| {
-                let [de, dn] = self.north(&self.at, p.at)?;
+            None => self.place.near(p.at, alt, p.sea).and_then(|o| {
+                let [de, dn] = self.north(&self.place.at, p.at)?;
                 let (de, dn) = (de as f32, dn as f32);
-                Some((o, [self.cam.turn(dn, -de), self.cam.turn(de, dn)]))
+                Some((
+                    o,
+                    [self.place.cam.turn(dn, -de), self.place.cam.turn(de, dn)],
+                ))
             }),
         };
         // A model past the ball's seam stands on the ball, upright there;
         // one nearer, or beside a camera high up, on the nearer ground.
-        let (o, [east, north, up]) = if let Some(ball) = self.globe
-            && !near.is_some_and(|(q, _)| g.cam.depth(q[1], q[2]) < ball.seam.max(NEAR_MODEL))
+        let (o, [east, north, up]) = if let Some(ball) = self.place.globe
+            && !near.is_some_and(|(q, _)| g.place.cam.depth(q[1], q[2]) < ball.seam.max(NEAR_MODEL))
         {
             let Some(f) = ball.frame(p.at, p.alt, self.eye.map(|e| (e.at, e.high))) else {
                 return;
@@ -333,7 +279,11 @@ impl Ground<'_> {
         let mut span = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
         let mut lines = Vec::with_capacity(m.segments.len());
         for s in m.segments.iter() {
-            let Some((a, b)) = clip(g.cam, world(s[0], s[1], s[2]), world(s[3], s[4], s[5])) else {
+            let Some((a, b)) = clip(
+                g.place.cam,
+                world(s[0], s[1], s[2]),
+                world(s[3], s[4], s[5]),
+            ) else {
                 continue;
             };
             for d in [a, b] {
@@ -351,7 +301,7 @@ impl Ground<'_> {
         }
         if (span.1 - span.0).max(span.3 - span.2) < MODEL_MIN_DOTS {
             let o = world(0.0, 0.0, 0.0);
-            if !faces && let Some((a, _)) = clip(g.cam, o, o) {
+            if !faces && let Some((a, _)) = clip(g.place.cam, o, o) {
                 layers.model_line(a, a, m.color, false);
             }
             return;
@@ -423,7 +373,7 @@ impl Ground<'_> {
         let mid = ring.iter().fold([0.0; 3], |m, c| {
             [m[0] + c[0] * k, m[1] + c[1] * k, m[2] + c[2] * k]
         });
-        let cam = self.cam;
+        let cam = self.place.cam;
         let eye = [0.0, -cam.dist * cam.cos_p, cam.zp + cam.dist * cam.sin_p];
         let toward = if dot(n, sub(eye, mid)) < 0.0 {
             -1.0
@@ -441,7 +391,7 @@ impl Ground<'_> {
     /// A face with corners `ring` on the turned ground, cut at the near
     /// plane and filled as triangles from its first corner.
     fn face(&self, ring: &[[f32; 3]], fill: Color, layers: &mut Layers) {
-        let cam = self.cam;
+        let cam = self.place.cam;
         let near = cam.near();
         let mut dots: Vec<Dot> = Vec::with_capacity(ring.len() + 2);
         let mut put = |p: [f32; 3], d: f32| {
@@ -463,30 +413,9 @@ impl Ground<'_> {
         }
     }
 
-    /// Screen dots of a point `alt` meters above the ground, or `None`
-    /// behind the camera, past the far end or off screen. With `sea`,
-    /// `alt` meters above the sea, with no far end.
-    pub(super) fn at(&self, ll: LonLat, alt: f32, sea: bool) -> Option<(f32, f32)> {
-        if let Some(g) = self.globe {
-            let (x, y, _) = self.spot(g, ll, alt, sea)?;
-            return self.cam.on_screen(x, y).then_some((x, y));
-        }
-        let [east, north] = self.at.place(ll)?;
-        let (east, north) = (east as f32, north as f32);
-        let (x, y) = if sea {
-            let [tx, ty] = self.cam.turn(east, north);
-            let up = self.over_sea(east, north, alt);
-            let (x, y, _) = self.cam.project(tx, ty, up, f32::INFINITY)?;
-            (x, y)
-        } else {
-            self.screen(east, north, alt + self.height(east, north))?
-        };
-        self.cam.on_screen(x, y).then_some((x, y))
-    }
-
     /// Write a mark's text at its projected cell, cut at the right edge.
     pub(super) fn mark(&self, mark: &UserMark, cells: &mut [MapCell], cols: usize, bg: Color) {
-        let Some((x, y)) = self.at(mark.at, mark.alt, mark.sea) else {
+        let Some((x, y)) = self.place.at(mark.at, mark.alt, mark.sea) else {
             return;
         };
         let row = (y / 4.0) as usize;
@@ -519,8 +448,9 @@ impl Ground<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::camera::tile_zoom;
+    use super::super::camera::{Camera, tile_zoom};
     use super::super::pack;
+    use super::super::relief::Relief;
     use super::*;
     use crate::geo;
     use crate::map::{View3d, Viewport};
@@ -580,12 +510,14 @@ mod tests {
         );
         let c = geo::ll2tile(CENTER.lon, CENTER.lat, z);
         f(&Ground {
-            cam: &cam,
-            relief: &Relief::new(W, H, cam.near_end, 0.0),
-            at: Anchor::new(c.x, c.y, z),
+            place: Place {
+                cam: &cam,
+                relief: &Relief::new(W, H, cam.near_end, 0.0),
+                at: Anchor::new(c.x, c.y, z),
+                globe: None,
+            },
             truecolor,
             shades,
-            globe: None,
             daylight: None,
             eye: None,
         })
@@ -798,7 +730,6 @@ mod tests {
                 let g = Ground {
                     daylight,
                     shades: g.shades,
-                    globe: g.globe,
                     ..*g
                 };
                 g.model(&m, &mut layers, true);
@@ -856,12 +787,14 @@ mod tests {
         let mut layers = Layers::default();
         layers.reset(W, H);
         let g = Ground {
-            cam: &cam,
-            relief: &Relief::new(W, H, cam.near_end, 0.0),
-            at: anchor,
+            place: Place {
+                cam: &cam,
+                relief: &Relief::new(W, H, cam.near_end, 0.0),
+                at: anchor,
+                globe: None,
+            },
             truecolor: false,
             shades: &[],
-            globe: None,
             daylight: None,
             eye: None,
         };
@@ -904,13 +837,13 @@ mod tests {
 
     #[test]
     fn a_model_behind_the_camera_draws_nothing() {
-        let behind = with_ground(|g| -2.0 * g.cam.dist / g.cam.cos_p);
+        let behind = with_ground(|g| -2.0 * g.place.cam.dist / g.place.cam.cos_p);
         assert!(model_dots(&model(north(f64::from(behind)), 0.0, 0.0, 1.0)).is_empty());
     }
 
     #[test]
     fn the_center_lands_where_the_camera_looks() {
-        let cy = with_ground(|g| g.cam.cy);
+        let cy = with_ground(|g| g.place.cam.cy);
         assert_eq!(spot(CENTER, 0.0), Some((COLS / 2, (cy / 4.0) as usize)));
     }
 
@@ -924,7 +857,7 @@ mod tests {
 
     #[test]
     fn marks_behind_the_camera_or_off_the_side_are_dropped() {
-        let behind = with_ground(|g| -2.0 * g.cam.dist / g.cam.cos_p);
+        let behind = with_ground(|g| -2.0 * g.place.cam.dist / g.place.cam.cos_p);
         assert_eq!(spot(north(f64::from(behind)), 0.0), None);
         let side = LonLat {
             lon: CENTER.lon + 0.2,
@@ -938,7 +871,7 @@ mod tests {
     fn a_mark_over_the_sea_draws_past_the_near_ground() {
         let drawn = |sea: bool| {
             with_view(5.0, false, &[], |g| {
-                let at = north(f64::from(2.0 * g.cam.dist * g.cam.near_end));
+                let at = north(f64::from(2.0 * g.place.cam.dist * g.place.cam.near_end));
                 let mut cells = blank();
                 let mut m = mark(at, 0.0, "X");
                 m.sea = sea;
@@ -953,12 +886,13 @@ mod tests {
     #[test]
     fn over_the_sea_far_off_is_lowered_by_the_earths_curve() {
         with_view(5.0, false, &[], |g| {
-            let north_m = 20.0 * g.cam.dist * g.cam.near_end;
+            let north_m = 20.0 * g.place.cam.dist * g.place.cam.near_end;
             let (_, y) = g
+                .place
                 .at(north(f64::from(north_m)), 0.0, true)
                 .expect("on screen");
-            let [tx, ty] = g.cam.turn(0.0, north_m);
-            let (_, flat, _) = g.cam.project(tx, ty, 0.0, f32::INFINITY).unwrap();
+            let [tx, ty] = g.place.cam.turn(0.0, north_m);
+            let (_, flat, _) = g.place.cam.project(tx, ty, 0.0, f32::INFINITY).unwrap();
             assert!(y > flat + 0.5, "{y} vs {flat}");
         });
     }
@@ -985,7 +919,7 @@ mod tests {
 
     #[test]
     fn a_line_crossing_the_camera_keeps_its_front_part() {
-        let behind = with_ground(|g| -2.0 * g.cam.dist / g.cam.cos_p);
+        let behind = with_ground(|g| -2.0 * g.place.cam.dist / g.place.cam.cos_p);
         let whole = line_cells(vec![north(f64::from(behind)), north(300.0)], Vec::new());
         let front = line_cells(vec![CENTER, north(300.0)], Vec::new());
         assert!(front > 0);
