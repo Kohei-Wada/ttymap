@@ -20,7 +20,7 @@ use crate::map::tile::decode::DecodedTile;
 
 /// Most bytes of scenes kept past those of the frame last drawn, which
 /// are kept whatever they come to.
-const KEPT_SCENE_BYTES: usize = 64 << 20;
+const KEPT_SCENE_BYTES: usize = 32 << 20;
 /// Most bytes of terrain grids kept, about 1500 grids: a full turn sees
 /// up to about 560 (Kawasaki at zoom 16), which then are each built once.
 const KEPT_GRID_BYTES: usize = 8 << 20;
@@ -252,10 +252,12 @@ impl TileStore {
     }
 
     /// Drop the scenes used longest ago while they come to more than
-    /// `KEPT_SCENE_BYTES`, but none of the `drawn` used last: a frame's
-    /// own scenes are not built again for the next.
+    /// `KEPT_SCENE_BYTES` past those of the `drawn` used last, which are
+    /// kept: a frame's own scenes, and those just out of it, are not
+    /// built again for the next.
     pub(super) fn trim_scenes(&mut self, drawn: usize) {
-        while self.scene_bytes > KEPT_SCENE_BYTES && self.scenes.len() > drawn {
+        let frame: usize = self.scenes.iter().take(drawn).map(|(_, (_, b))| b).sum();
+        while self.scene_bytes > frame + KEPT_SCENE_BYTES && self.scenes.len() > drawn {
             let Some((key, (_, bytes))) = self.scenes.pop_lru() else {
                 break;
             };
@@ -264,14 +266,9 @@ impl TileStore {
             self.footings.remove(&key);
         }
         log::debug!(
-            "kept scenes: {}, {} bytes; frame {drawn}, {} bytes",
+            "kept scenes: {}, {} bytes; frame {drawn}, {frame} bytes",
             self.scenes.len(),
             self.scene_bytes,
-            self.scenes
-                .iter()
-                .take(drawn)
-                .map(|(_, (_, b))| b)
-                .sum::<usize>(),
         );
     }
 
@@ -418,9 +415,10 @@ mod tests {
     fn kept_scenes_stay_within_their_bytes() {
         let mut r = TileStore::new();
         let n = too_many(&mut r);
+        let one = r.scene_bytes;
         for x in 1..n {
             ask_scenes(&mut r, x..x + 1);
-            assert!(r.scene_bytes <= KEPT_SCENE_BYTES, "{}", r.scene_bytes);
+            assert!(r.scene_bytes <= one + KEPT_SCENE_BYTES, "{}", r.scene_bytes);
         }
         assert!(r.scenes.len() > 1);
         assert_eq!(
@@ -440,11 +438,21 @@ mod tests {
     fn a_frames_scenes_are_kept_past_the_bytes() {
         let mut r = TileStore::new();
         let n = too_many(&mut r);
+        let one = r.scene_bytes;
         assert_eq!(ask_scenes(&mut r, 0..n), n as usize - 1);
         assert!(r.scene_bytes > KEPT_SCENE_BYTES);
         assert_eq!(ask_scenes(&mut r, 0..n), 0);
         ask_scenes(&mut r, n..n + 1);
-        assert!(r.scene_bytes <= KEPT_SCENE_BYTES);
+        assert!(r.scene_bytes <= one + KEPT_SCENE_BYTES);
+    }
+
+    #[test]
+    fn a_scene_just_out_of_a_frame_over_the_bytes_is_kept() {
+        let mut r = TileStore::new();
+        let n = too_many(&mut r);
+        ask_scenes(&mut r, 0..n);
+        assert_eq!(ask_scenes(&mut r, 1..n + 1), 1);
+        assert_eq!(ask_scenes(&mut r, 0..n), 0);
     }
 
     #[test]
