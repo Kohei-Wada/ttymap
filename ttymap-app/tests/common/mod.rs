@@ -3,8 +3,10 @@
 #![allow(dead_code)]
 
 use std::fs;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 /// The one tile, 14/14549/6451 in Shinjuku, that tests put in the cache.
 pub const FIXTURE: &str = concat!(
@@ -24,8 +26,8 @@ pub fn home(test: &str) -> PathBuf {
     home
 }
 
-/// `ttymap` with its XDG directories under `home` and every proxy a
-/// closed port, so no request reaches the network.
+/// `ttymap` with its XDG directories under `home` and every proxy
+/// [`offline`], so no request reaches the network.
 pub fn ttymap(home: &Path) -> Command {
     let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../runtime");
     let mut command = Command::new(env!("CARGO_BIN_EXE_ttymap"));
@@ -40,18 +42,29 @@ pub fn ttymap(home: &Path) -> Command {
     command
 }
 
-/// `command` with every proxy a closed port.
+/// `command` with every proxy a port that closes each connection at once.
 fn offline(command: &mut Command) -> &mut Command {
+    let proxy = format!("socks5h://127.0.0.1:{}", closing_port());
     for var in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
-        command
-            .env(var, "socks5h://127.0.0.1:1")
-            .env(var.to_lowercase(), "socks5h://127.0.0.1:1");
+        command.env(var, &proxy).env(var.to_lowercase(), &proxy);
     }
     command.env_remove("NO_PROXY").env_remove("no_proxy")
 }
 
-/// Run `test` of this binary again in a child whose proxies are closed
-/// ports, for a test that draws in its own process. True once the child
+/// A port on this machine that takes each connection and closes it: a
+/// closed port takes Windows about 2 s to refuse.
+fn closing_port() -> u16 {
+    static PORT: OnceLock<u16> = OnceLock::new();
+    *PORT.get_or_init(|| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || listener.incoming().for_each(drop));
+        port
+    })
+}
+
+/// Run `test` of this binary again in a child whose proxies go nowhere,
+/// for a test that draws in its own process. True once the child
 /// passed; false in the child, which runs the test.
 pub fn rerun_offline(test: &str) -> bool {
     const CHILD: &str = "TTYMAP_TEST_OFFLINE";
