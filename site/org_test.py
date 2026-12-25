@@ -18,6 +18,19 @@ class Pick(unittest.TestCase):
         self.assertEqual([r["name"] for r in org.pick(repos)], ["ttymap-cars", "ttymap-wiki"])
 
 
+class Media(unittest.TestCase):
+    def test_the_hand_written_cards_repositories_too_without_the_topic(self):
+        repos = [repo("ttymap-cars"), repo("ttymap-wiki", topics=()), repo("ttymap-hello", topics=()),
+                 repo("ttymap-quake", topics=(), private=True)]
+        shown = {"ttymap-wiki", "ttymap-quake"}
+        self.assertEqual([r["name"] for r in org.with_media(repos, shown)], ["ttymap-cars", "ttymap-wiki"])
+
+    def test_the_hand_written_cards_repositories_are_read_from_the_page(self):
+        with open(f"{SITE}/plugins.html", encoding="utf-8") as f:
+            shown = org.shown(f.read())
+        self.assertTrue({"ttymap-wiki", "ttymap-geohash", "ttymap-geo-quiz", "ttymap-terminator"} <= shown)
+
+
 class Page(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.mkdtemp()
@@ -86,6 +99,40 @@ class Page(unittest.TestCase):
             open(f"{self.org}/{f}", "wb").close()
         s = self.section(self.build([{"repo": "ttymap-cars", "description": "Cars"}]))
         self.assertIn('<img class="still" src="img/org-ttymap-cars.jpg"', s)
+
+    def film(self, repo):
+        for f in [f"{repo}.mp4", f"{repo}-small.mp4"]:
+            open(f"{self.org}/{f}", "wb").close()
+        Image.new("RGB", (1280, 720)).save(f"{self.org}/{repo}.jpg")
+
+    def card(self, page, name):
+        start = page.index(f'<article id="{name}">')
+        return page[start:page.index("</article>", start)]
+
+    def test_a_hand_written_card_plays_its_plugins_film_over_its_own_picture(self):
+        self.film("ttymap-wiki")
+        before = self.card(open(f"{SITE}/plugins.html", encoding="utf-8").read(), "wiki")
+        img = before[before.index("<img "):before.index(">", before.index("<img ")) + 1]
+        c = self.card(self.build([]), "wiki")
+        self.assertTrue(c.startswith('<article id="wiki"><figure class="film" data-film="img/org-ttymap-wiki" '
+                                     'data-label="the wiki film">' + img.replace("<img ", '<img class="still" ', 1)
+                                     + '<button class="pause" hidden>Pause</button></figure>'), c)
+        for f in ["org-ttymap-wiki.mp4", "org-ttymap-wiki-small.mp4"]:
+            self.assertTrue(os.path.exists(f"{self.site}/img/{f}"))
+
+    def test_a_hand_written_card_without_a_film_keeps_its_picture(self):
+        before = open(f"{SITE}/plugins.html", encoding="utf-8").read()
+        page = self.build([])
+        self.assertEqual(self.card(page, "geohash"), self.card(before, "geohash"))
+        self.assertNotIn("org-ttymap-geohash", page)
+
+    def test_every_hand_written_card_of_the_organization_takes_its_film_the_same_way(self):
+        before = open(f"{SITE}/plugins.html", encoding="utf-8").read()
+        for repo in org.shown(before):
+            self.film(repo)
+        page = self.build([])
+        for repo in org.shown(before):
+            self.assertEqual(page.count(f'data-film="img/org-{repo}"'), 1, repo)
 
     def test_none_left_no_section(self):
         page = self.build([{"repo": "ttymap-wiki", "description": "Wiki"}])
