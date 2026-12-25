@@ -114,6 +114,13 @@ later.
 Plugin and lib names are shared by everything that is loaded, so pick ones
 that are unlikely to collide. Tag releases, so users can pin them.
 
+A public repository of the [ttymap organization](https://github.com/ttymap)
+with the topic `ttymap-plugin` gets a card on the
+[plugin page](https://kohei-wada.github.io/ttymap/plugins.html), rebuilt
+daily. The card shows the repository's description, its
+`assets/cover.png` as the picture, and `cover.mp4` from its release named
+`site-media` as the film.
+
 A `ttymap-version` file beside `lua/` holds the oldest ttymap the plugin
 runs on, such as `0.14.0`. On an older one `ttymap.pack` does not load it
 and shows one notification with both versions.

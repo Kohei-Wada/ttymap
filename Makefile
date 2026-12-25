@@ -126,6 +126,7 @@ docs-lint:
 
 docs: docs-lint
 	python3 site/check.py
+	python3 site/org_test.py
 	cargo test -q -p ttymap-lua --lib docs_tests
 	site/build.sh
 	lychee --offline --include-fragments --no-progress \
