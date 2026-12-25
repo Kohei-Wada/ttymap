@@ -191,10 +191,17 @@ impl TileStore {
 
     /// The land cover of the kept scene `scene` of tile `key`, built once.
     pub(super) fn cover(&mut self, key: &TileKey, scene: &Scene) -> Arc<Cover> {
-        self.covers
-            .entry(key.clone())
-            .or_insert_with(|| Arc::new(Cover::new(scene)))
-            .clone()
+        if let Some(c) = self.covers.get(key) {
+            return c.clone();
+        }
+        let c = Arc::new(Cover::new(scene));
+        // Counted with its scene, so that `KEPT_SCENE_BYTES` bounds it too.
+        if let Some((_, bytes)) = self.scenes.peek_mut(key) {
+            *bytes += c.bytes();
+            self.scene_bytes += c.bytes();
+        }
+        self.covers.insert(key.clone(), c.clone());
+        c
     }
 
     /// The footing of `scene` on `grid` for tile `key`, kept while it
@@ -418,7 +425,10 @@ mod tests {
         assert!(r.scenes.len() > 1);
         assert_eq!(
             r.scene_bytes,
-            r.scenes.iter().map(|(_, (s, _))| s.bytes()).sum::<usize>()
+            r.scenes
+                .iter()
+                .map(|(k, (s, _))| s.bytes() + r.covers[k].bytes())
+                .sum::<usize>()
         );
         assert_eq!(r.covers.len(), r.scenes.len());
         assert!(r.covers.keys().all(|k| r.scenes.contains(k)));
