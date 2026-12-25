@@ -8,9 +8,9 @@ Most plugins ship with ttymap; the [plugin page](https://kohei-wada.github.io/tt
 | `areas` | `:` palette → *Save this area* keeps the view's map and elevation for use offline, in several downloads when large; *Saved areas*: `Enter` flies there, `u` updates, `r` renames, `d` `d` deletes. |
 | `attribution` | The map data's credits, always on. |
 | `bookmark` | `m` opens the list of saved places: `Enter` flies there, `a` adds the current view, `r` renames, `d` `d` deletes. `require("plugin.bookmark").open("home")` goes there from Lua. Kept across sessions. |
-| `center` | Crosshair at the map center — handy when fast-panning. |
+| `center` | Crosshair at the map center. |
 | `compass` | On the flat map, a bottom-right dial above the scale bar: the needle points north and turns with the camera, a tick marks where the camera faces, and a line names the heading. Hidden on maps under 20 rows. The needle's color is `require("plugin.compass").needle`. |
-| `export` | `:` palette → save the frame as ANSI to a file, to `cat` or share. |
+| `export` | `:` palette → save the frame as ANSI to a file. |
 | `find` | `/` → find a place among the names on screen, as Vim's `/` does, without the network, flat or 3D. Each name is listed in its map color with what it is, a house number with the nearest named street (`1600 · near Pennsylvania Avenue`, a guess, and none in Japan; the street is matched too); the selected one is shown reversed on the map; Enter flies there. |
 | `geo_quiz` ⬇ [ttymap-geo-quiz](https://github.com/ttymap/ttymap-geo-quiz) | Find a city before time runs out: about 30 s to bring the map's center as close as you can, Enter to answer, then a view of your guess and the city. The score is the total km off, lower is better. Easy mode shows the country. |
 | `geohash` ⬇ [ttymap-geohash](https://github.com/ttymap/ttymap-geohash) | `:` palette → today's [xkcd #426](https://xkcd.com/426/) geohash in your graticule, or any date's in the map center's, from the DJIA opening at geo.crox.net; a marker, the graticule and your distance. |
@@ -26,7 +26,7 @@ Most plugins ship with ttymap; the [plugin page](https://kohei-wada.github.io/tt
 | `search` | `s` → search the world for a place or an address with Nominatim and Photon, and GSI for a Japanese address ([`goto`](scripting.md) says how), on Enter. Each result shows its distance and direction and what it is, in its map color; near places come first. Enter flies there and zooms to show the place whole, street level for a point, zoom 10 for a mountain; it does not zoom out when the place is already near the view. |
 | `terminator` ⬇ [ttymap-terminator](https://github.com/ttymap/ttymap-terminator) | The line between day and night, with where the sun and the opposite point are overhead. |
 | `tps` ⬇ [ttymap](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/tps) | `f` → fly an airliner, a fighter, a drone, a shuttle or your own aircraft over the 3D map, chosen with *Fly* in the `:` palette: [Flight](flight.md). |
-| `turn_hint` | Says how to open help at each start until it is opened, and how to turn the camera in 3D. |
+| `turn_hint` | Says how to open help at each start until it is opened, then, after an update, that it has what's new; and how to turn the camera in 3D. |
 | `wiki` ⬇ [ttymap-wiki](https://github.com/ttymap/ttymap-wiki) | Wikipedia articles near the map's center, as markers and a list; Enter shows the first paragraph. |
 
 Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](https://github.com/Kohei-Wada/ttymap/tree/main/runtime/lua/plugin) or [`plugins/lua/plugin/`](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin), or in its own repository — readable as examples for writing your own. How they are loaded: [Lua subsystem](lua-architecture.md#bundled-plugins).

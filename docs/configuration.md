@@ -14,7 +14,7 @@ ttymap.opt.render.language    = "ja"
 ttymap.opt.runtime.show_ui    = false      -- hide bundled info/scale/compass/minimap/attribution chrome
 
 -- Per-plugin endpoint overrides live in their own Lua libs, not on
--- `ttymap.opt.*`. e.g. point the bundled `here` plugin at a private
+-- `ttymap.opt.*`. e.g. point the `here` plugin at a private
 -- IP-geolocation service:
 require("ttymap.here").endpoint = "https://my-geoip.example.com/json"
 
@@ -25,7 +25,7 @@ ttymap.keymap.set("help",    "H")   -- a plugin's key, by its id
 -- Activate a user plugin.
 require "plugin.myplug"
 
--- Conditional / computed config (the killer feature):
+-- Computed config:
 local heavy = os.getenv("TTYMAP_HEAVY") ~= nil
 ttymap.opt.cache.memory_tiles = heavy and 2048 or 512
 ```
@@ -85,6 +85,7 @@ Top-level namespaces:
 | `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](plugins-from-git.md#choosing-plugins) |
 | `require("plugin.info").setup(opts)` | the info window: `street = false`, `place = false` drop the center's street and place, read from the tiles ([`frame:street`](plugin-drawing.md#the-street), [`ttymap.world.place`](plugin-world.md#the-places-name)); `number_first = true` writes the house number before the street; `locate = true` asks ipapi.co where you are at start |
 | `require("plugin.minimap").setup(opts)` | the 3D view's [minimap](3d-view.md#minimap): `shown = false` starts it hidden |
+| `require("plugin.turn_hint").setup(opts)` | `whats_new = false`: no what's-new notice |
 | `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
 | `ttymap.keymap.del(name)` | unbind it |
 | `require "plugin.<name>"` | activate a user plugin |
