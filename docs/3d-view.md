@@ -47,6 +47,7 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
   under four dots wide, as one line. Bridges stand 6 m a `layer` up,
   straight over valleys, ramping to the roads they meet; some 25 large
   ones stand at their real height. Tunnels are dashes from a dark mouth.
+- **Rivers** mapped only as a line, as water of a guessed width.
 - **Parks and woods** in a green dot pattern half as dense as the sea's,
   under roads and paths. On a shaded slope the slope's dots show instead.
 - **Terrain**: the ground at its elevation, slopes shaded by dots,
@@ -73,15 +74,12 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
   ([Drawing each frame](plugin-drawing.md)). The bundled
   flight (`f`) flies a model over it ([Flight](flight.md)).
 
-Colors come from the style and your `ttymap.opt.colors`
-([Colors](configuration.md#colors)).
-
 ## Minimap
 
 A small flat map sits bottom left: water, rivers and large roads,
 without names, the camera's heading up and an N on its frame. The
 camera's eye (●) is at its centre, or, while one [flies](flight.md),
-the aircraft (▲). It stands in for the flat map's compass. `M`, or
+the aircraft (▲). `M`, or
 *Toggle minimap* in the `:` palette, shows and hides it, in 3D only; an
 [option](configuration.md#options-reference) starts it hidden. It needs
 a map 35 columns wide and 21 rows tall.
