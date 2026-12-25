@@ -2283,3 +2283,17 @@ fn a_world_clock_far_out_of_range_gives_answers_without_panicking() {
         assert!(ticks.clock_turns_in().is_none(), "{spec}");
     }
 }
+
+#[test]
+fn scripted_says_what_the_binary_set() {
+    let vm = Vm::new();
+    let scripted = || -> bool {
+        vm.lua
+            .load("return ttymap.scripted()")
+            .eval()
+            .expect("scripted")
+    };
+    assert!(!scripted());
+    vm.handle().set_scripted(true);
+    assert!(scripted());
+}

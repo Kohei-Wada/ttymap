@@ -77,6 +77,9 @@
 //!                                            frame loaded
 //! ttymap.keymap.list() -> list              every key: {id, keys, label, builtin}
 //! ttymap.version                            workspace version string (e.g. "0.2.0")
+//! ttymap.scripted() -> bool                 started with -c, --no-ui, --headless,
+//!                                            --record or --listen, or in
+//!                                            `ttymap test`
 //! ttymap.data_dir                           per-user data directory (string),
 //!                                            nil when none could be resolved
 //! ttymap.config_dir                         per-user runtime layer, likewise
@@ -431,6 +434,16 @@ pub fn install(
         ctl.clone(),
     )?;
     install_clock(lua, &ttymap, &ticks)?;
+
+    let shared_for_scripted = shared.clone();
+    ttymap.set(
+        "scripted",
+        lua.create_function(move |_, ()| {
+            Ok(shared_for_scripted
+                .scripted
+                .load(std::sync::atomic::Ordering::Relaxed))
+        })?,
+    )?;
 
     // ── ttymap.notify ────────────────────────────────────────────────
     //

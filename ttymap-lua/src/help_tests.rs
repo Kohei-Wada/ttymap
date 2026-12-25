@@ -97,6 +97,7 @@ fn narrow_help_is_one_column() {
             "Right / C-Left drag Turn, tilt in 3D",
             "",
             "ttymap v9.9",
+            "How to use https://kohei-wada.github.io/ttymap/docs/usage.html",
             "Inspired by https://github.com/rastapasta/mapscii",
             "More plugins https://github.com/ttymap",
             "Bugs and PRs https://github.com/Kohei-Wada/ttymap",
@@ -115,7 +116,13 @@ fn help_asks_for_two_columns_and_draws_them_side_by_side() {
             " :         Command palette   gg                  Zoom to world",
         ]
     );
-    let widest = rows.iter().map(|r| r.chars().count()).max().unwrap();
+    // As wide as the columns; a longer link is cut on a narrow screen.
+    let widest = rows
+        .iter()
+        .take_while(|r| !r.contains("ttymap v"))
+        .map(|r| r.chars().count())
+        .max()
+        .unwrap();
     assert_eq!(width, widest + 1);
     // One cell less and it is one column.
     let (_, rows) = help(ON_THE_MAP, PAN, Some(width - 1));

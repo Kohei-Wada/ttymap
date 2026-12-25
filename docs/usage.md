@@ -16,7 +16,7 @@ Colors, the 3D view's sky and every option are in [Configuration](configuration.
 
 ## Keys
 
-Press `?` for the keys of the focused window, the plugins and the map.
+Press `?` for help. Each start says so until you have.
 
 Map keys, rebound by action name in `init.lua` ([Keys](configuration.md#keys)):
 
@@ -45,7 +45,7 @@ Keys of the [bundled plugins](plugins.md), rebound by their id the same way:
 | `:` | | Command palette |
 | `/` | `find` | Find a place among the names on screen, without the network |
 | `s` | `search` | Search the world (Nominatim) |
-| `?` | `help` | Help: the keys of the focused window, then those of plugins and the map |
+| `?` | `help` | Help: the keys of the focused window, plugins and map, and a link here |
 | `m` | `bookmark` | Bookmarks |
 | `M` | `minimap` | Show or hide the 3D view's [minimap](3d-view.md#minimap) |
 | `c` | `center` | Crosshair at the map center |

@@ -161,6 +161,12 @@ impl LuaHandle {
         self.shared.set_attribution(attribution);
     }
 
+    /// Say whether this run was started by a script, for
+    /// `ttymap.scripted()`. Called by the binary once its flags are read.
+    pub fn set_scripted(&self, scripted: bool) {
+        self.shared.scripted.store(scripted, Ordering::Relaxed);
+    }
+
     /// Mirror the focused window for `ttymap.window.focused()`, which the
     /// palette leaves as it was, and whether the windows are hidden.
     pub fn sync_focus(&self, compositor: &Compositor) {

@@ -224,6 +224,13 @@ fn main() {
 /// in its `Drop` impl, so teardown is just RAII at end of scope.
 fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::error::Error>> {
     let (lua, mut config, keymap) = load_lua(dirs.clone(), cli.startup.as_deref());
+    #[cfg(unix)]
+    let listening = cli.listen.is_some();
+    #[cfg(not(unix))]
+    let listening = false;
+    lua.handle.set_scripted(
+        cli.startup.is_some() || cli.no_ui || cli.headless || cli.record.is_some() || listening,
+    );
     let source_notice = config.apply(Flags {
         lat: cli.lat,
         lon: cli.lon,

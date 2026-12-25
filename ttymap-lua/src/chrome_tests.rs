@@ -272,8 +272,16 @@ fn the_compass_hides_on_a_short_map() {
 #[test]
 fn the_turn_hint_shows_once_on_the_first_3d_frame() {
     let Vm {
-        lua, ticks, ops, ..
+        lua,
+        ticks,
+        ops,
+        shared,
+        ..
     } = Vm::new();
+    // No start hint: a_start_says_which_keys_open_help_and_the_commands_once.
+    shared
+        .scripted
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     lua.load(r#"require "plugin.turn_hint""#)
         .exec()
         .expect("load turn_hint");
@@ -522,4 +530,97 @@ fn the_minimap_follows_the_aircraft_while_one_flies() {
         .inset
         .expect("asked");
     assert_eq!(inset.heading, 30.0, "the camera's again once it lands");
+}
+
+/// The notifications of the first three flat frames of a ttymap over
+/// `data` (None: no data directory), started by a script when
+/// `scripted`, with `help` and `turn_hint` loaded and then `init` run.
+fn start_hints(data: Option<&std::path::Path>, scripted: bool, init: &str) -> Vec<String> {
+    use ttymap_shared::event::Event;
+    use ttymap_tui::compositor::op::Op;
+    let dirs = data.map(crate::test_support::app_dirs);
+    let Vm {
+        lua,
+        ticks,
+        ops,
+        shared,
+        ..
+    } = Vm::with_dirs(dirs.as_ref());
+    lua.load(
+        r#"
+        require "plugin.help"
+        require "plugin.turn_hint"
+        "#,
+    )
+    .exec()
+    .expect("load help and turn_hint");
+    lua.load(init).exec().expect("init");
+    shared
+        .scripted
+        .store(scripted, std::sync::atomic::Ordering::Relaxed);
+
+    let area = Rect::new(0, 0, 80, 24);
+    let theme = UiTheme::from_palette(&DARK);
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        let mut buf = crate::test_support::Canvas::new(area);
+        let frame = MapFrame::new(Vec::new(), 80, 24);
+        let mut sink = Overlays::default();
+        ticks.dispatch(&mut MapApi::new(
+            &mut buf.grid,
+            area,
+            &frame,
+            &theme,
+            None,
+            &mut sink,
+        ));
+        said.extend(ops.borrow_mut().drain(..).filter_map(|op| match op {
+            Op::Publish(Event::Notify { message, .. }) => Some(message),
+            _ => None,
+        }));
+    }
+    said
+}
+
+#[test]
+fn a_start_says_which_keys_open_help_and_the_commands_once() {
+    assert_eq!(start_hints(None, false, ""), ["? help · : commands"]);
+}
+
+#[test]
+fn the_start_hint_names_the_key_help_is_bound_to() {
+    let rebound = r#"
+        ttymap.keymap.list = function()
+            return { { id = "help", keys = { "H", "F1" }, label = "Toggle help", builtin = false } }
+        end"#;
+    assert_eq!(start_hints(None, false, rebound), ["H help · : commands"]);
+    let unbound = r#"
+        ttymap.keymap.list = function()
+            return { { id = "help", keys = {}, label = "Toggle help", builtin = false } }
+        end"#;
+    assert_eq!(start_hints(None, false, unbound), [": commands"]);
+}
+
+#[test]
+fn a_scripted_start_has_no_hint() {
+    assert!(start_hints(None, true, "").is_empty());
+}
+
+#[test]
+fn the_start_hint_stops_once_help_has_been_opened() {
+    let data = crate::test_support::temp_dir("start-hint");
+    assert_eq!(start_hints(Some(&data), false, ""), ["? help · : commands"]);
+    assert_eq!(start_hints(Some(&data), false, ""), ["? help · : commands"]);
+
+    let dirs = crate::test_support::app_dirs(&data);
+    let vm = Vm::with_dirs(Some(&dirs));
+    vm.exec(
+        r#"
+        ttymap.window.open = function() return { close = function() end } end
+        ttymap.register_palette_command = function(spec) toggle = spec.invoke end
+        require "plugin.help"
+        toggle()
+        "#,
+    );
+    assert!(start_hints(Some(&data), false, "").is_empty());
 }
