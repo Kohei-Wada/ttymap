@@ -1,7 +1,7 @@
 # Asking about the world
 
-`ttymap.world` answers from the ground, buildings, bridge decks, water
-and place names the latest frame loaded, at any time: in a tick, a key, a timer or a
+`ttymap.world` answers from the ground, buildings, bridge decks, tunnels,
+water and place names the latest frame loaded, at any time: in a tick, a key, a timer or a
 [control socket](plugin-host.md#the-control-socket) handler. Part of
 [Writing plugins](plugin-api.md).
 
@@ -9,6 +9,7 @@ and place names the latest frame loaded, at any time: in a tick, a key, a timer 
 local m = ttymap.world.elevation(lon, lat)  -- metres above sea level, or nil
 local top = ttymap.world.roof(lon, lat)     -- metres above sea, false, or nil
 local on = ttymap.world.deck(lon, lat, alt) -- metres above sea, false, or nil
+local floor = ttymap.world.tunnel(lon, lat, alt) -- metres above sea, false, or nil
 local wet = ttymap.world.water(lon, lat)     -- true, false, or nil
 local d, top, facing = ttymap.world.wall(lon, lat, alt, heading, distance, { width = 30 })
 local name = ttymap.world.place(lon, lat)   -- "Nishi-Shinjuku, Shinjuku", or nil
@@ -85,6 +86,27 @@ Several decks may cross at a point: asked from just above where it
 stands, a car or an aircraft gets the deck under it and not one
 overhead. A model, or a mark with `sea = true`, stands on a deck at
 `alt` its top.
+
+## Tunnels
+
+A road tunnel is a bore as wide as its road is drawn and 5 m high.
+Its floor runs straight from the ground at one mouth to the ground at
+the other, followed across the tiles loaded; level from the one mouth
+loaded, if only one is.
+
+Where the ground over it is low, the floor sinks to
+keep its roof at least 1 m under the ground from 100 m in, less nearer
+a mouth, so a street over a city tunnel stays out of it.
+
+`tunnel` gives the floor of the bore at the point that holds `alt`,
+between its floor and its roof, `false` where none does, nil where the
+frame has no buildings, as `roof`. Something on the ground at a mouth
+is at the floor there, so a car drives in; over the hill or the street
+above, `alt` is over the roof, and it is `false`.
+
+`wall` from a point in a bore at `alt` meets only the bore's sides, not
+buildings over it, and nothing where the path goes out by a mouth; `top`
+is the roof.
 
 ## Water
 

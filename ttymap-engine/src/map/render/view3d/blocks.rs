@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::deck::{Deck, Step, deck_z, lerp, mitres, walk};
 use super::scene::Building;
+use super::tunnel::Bore;
 
 /// Cells across a tile in the index.
 const CELLS: usize = 64;
@@ -53,6 +54,7 @@ pub struct Blocks {
     /// and its roof in metres over the ground under its middle.
     buildings: Vec<(u32, f32)>,
     slabs: Vec<Slab>,
+    bores: Vec<Bore>,
     /// Stands for the content: equal blocks have equal ids.
     #[serde(skip)]
     id: u64,
@@ -62,7 +64,7 @@ pub struct Blocks {
 
 impl Default for Blocks {
     fn default() -> Self {
-        Blocks::new(&[], Vec::new(), 4096)
+        Blocks::new(&[], Vec::new(), Vec::new(), 4096)
     }
 }
 
@@ -110,7 +112,12 @@ fn unit(a: V) -> V {
 }
 
 impl Blocks {
-    pub(super) fn new(buildings: &[Building], slabs: Vec<Slab>, extent: i32) -> Self {
+    pub(super) fn new(
+        buildings: &[Building],
+        slabs: Vec<Slab>,
+        bores: Vec<Bore>,
+        extent: i32,
+    ) -> Self {
         let rings = || buildings.iter().flat_map(|b| &b.rings);
         let mut b = Blocks {
             extent,
@@ -118,6 +125,7 @@ impl Blocks {
             rings: Vec::with_capacity(rings().count()),
             buildings: Vec::with_capacity(buildings.len()),
             slabs,
+            bores,
             id: 0,
             index: OnceLock::new(),
         };
@@ -147,11 +155,25 @@ impl Blocks {
                 .iter()
                 .map(|d| size_of::<Slab>() + (d.line.capacity() + d.deck.along.capacity()) * 8)
                 .sum::<usize>()
+            + self
+                .bores
+                .iter()
+                .map(|b| size_of::<Bore>() + b.line.capacity() * 8)
+                .sum::<usize>()
+    }
+
+    /// Its road tunnels.
+    pub(super) fn bores(&self) -> &[Bore] {
+        &self.bores
     }
 
     /// Points it carries, to share a frame's room.
     fn len(&self) -> usize {
-        self.points.len() + self.slabs.iter().map(|d| d.line.len()).sum::<usize>()
+        let lines = self.slabs.iter().map(|d| d.line.len());
+        self.points.len()
+            + lines
+                .chain(self.bores.iter().map(|b| b.line.len()))
+                .sum::<usize>()
     }
 
     fn hash(&self) -> u64 {
@@ -171,6 +193,11 @@ impl Blocks {
                 .chain(k.lift.iter().flatten());
             let f = f.chain([&d.width, &d.high]);
             f.for_each(|v| v.to_bits().hash(&mut h));
+        }
+        for b in &self.bores {
+            let f = b.line.iter().flatten().chain([&b.width]);
+            f.for_each(|v| v.to_bits().hash(&mut h));
+            b.mouth.hash(&mut h);
         }
         h.finish()
     }
@@ -793,7 +820,12 @@ mod tests {
     fn courtyard() -> Blocks {
         let outer: &[[f32; 2]] = &[[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]];
         let hole: &[[f32; 2]] = &[[0.4, 0.4], [0.4, 0.6], [0.6, 0.6], [0.6, 0.4]];
-        Blocks::new(&[building(&[outer, hole], 100.0)], Vec::new(), 4096)
+        Blocks::new(
+            &[building(&[outer, hole], 100.0)],
+            Vec::new(),
+            Vec::new(),
+            4096,
+        )
     }
 
     #[test]
@@ -891,7 +923,7 @@ mod tests {
     fn decks() -> Blocks {
         let low = slab([0.2, 0.5], [0.8, 0.5], 20.0, 12.0, [0.0, 0.0]);
         let high = slab([0.5, 0.0], [0.5, 1.0], 20.0, 24.0, [24.0, 24.0]);
-        Blocks::new(&[], vec![low, high], 4096)
+        Blocks::new(&[], vec![low, high], Vec::new(), 4096)
     }
 
     const GROUND: fn([f32; 2]) -> f32 = |_| 10.0;

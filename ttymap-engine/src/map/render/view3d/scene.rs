@@ -8,6 +8,7 @@ use super::blocks::{Blocks, Slab};
 use super::bridges;
 use super::camera::Bounds;
 use super::deck::{Deck, RAMP, lerp, rise};
+use super::tunnel::Bore;
 use crate::geo;
 use crate::map::render::renderer::Renderer;
 use crate::map::styler::StyleType;
@@ -839,6 +840,23 @@ impl Scene {
                 }
             }
         }
+        // Road tunnels to drive through, whole, before a way over them cuts their dashes.
+        let bores: Vec<Bore> = tunnels
+            .iter()
+            .filter(|&&(way, _)| !matches!(s.ways[way].what.way, Way::Rail))
+            .flat_map(|&(way, ref rings)| {
+                let w = &s.ways[way];
+                rings
+                    .iter()
+                    .zip(&w.rings)
+                    .filter(|(l, _)| l.len() > 1)
+                    .map(|(l, pts)| Bore {
+                        line: pts.clone(),
+                        width: w.what.width,
+                        mouth: [&l[0], &l[l.len() - 1]].map(|p| open.contains(&(p.x, p.y))),
+                    })
+            })
+            .collect();
         if !tunnels.is_empty() {
             let over = Over::new(&s.ways, OVER_M / m);
             for &(way, _) in &tunnels {
@@ -992,7 +1010,7 @@ impl Scene {
                 }
             })
             .collect();
-        s.blocks = Arc::new(Blocks::new(&s.buildings, slabs, building_extent));
+        s.blocks = Arc::new(Blocks::new(&s.buildings, slabs, bores, building_extent));
         s.cells = Cells::new(&s.buildings);
         s
     }

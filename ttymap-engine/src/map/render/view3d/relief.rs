@@ -246,6 +246,13 @@ impl Relief {
         self.blocks[i].1.blocks.as_deref()
     }
 
+    /// Each near tile's blocks that are in, by wrapped `(x, y)`.
+    pub(super) fn all_blocks(&self) -> impl Iterator<Item = ((i32, i32), &Blocks)> {
+        self.blocks
+            .iter()
+            .filter_map(|(k, s)| Some((*k, s.blocks.as_deref()?)))
+    }
+
     /// Metres above sea of the ground the buildings of near tile `x`,
     /// `y` stand on at `p` (tile units): as drawn, the grid's, else flat
     /// at the pivot.

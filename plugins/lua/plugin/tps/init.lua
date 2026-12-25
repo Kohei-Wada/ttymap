@@ -428,8 +428,12 @@ end
 -- before, a deck only where its slab is not over that; the ceiling the
 -- underside of a deck over the aircraft, nearest the one before while it
 -- goes on. There, below the ceiling, whatever the eye at `alt` is over
--- is floor too.
+-- is floor too. In a tunnel from the floor before, its floor is the
+-- floor and its roof the ceiling.
 local STEP, STEPS = 2, 16
+-- Metres from a tunnel's floor to its roof, as `ttymap.world` has it, and
+-- how far over the floor before a tunnel's is looked for.
+local TUNNEL_ROOF, TUNNEL_REACH = 5, 1.2
 local function stand(at, heading, back, alt)
     local fallback = ttymap.world.elevation(at.lon, at.lat) or 0
     local floor, ceiling = at.alt, nil
@@ -437,8 +441,12 @@ local function stand(at, heading, back, alt)
     local all
     for i = 0, n do
         local lon, lat = move(at.lon, at.lat, heading, n > 0 and -back * i / n or 0)
+        local bore = ttymap.world.tunnel(lon, lat, floor + TUNNEL_REACH)
         local ground, roof, tops =
             ttymap.world.elevation(lon, lat) or fallback, ttymap.world.roof(lon, lat), decks(lon, lat)
+        if bore then
+            ground, roof, tops = bore, nil, {}
+        end
         local best = ground
         if roof and math.abs(roof - floor) < math.abs(best - floor) then best = roof end
         for _, t in ipairs(tops) do
@@ -454,6 +462,7 @@ local function stand(at, heading, back, alt)
                 end
             end
         end
+        if bore then over = bore + TUNNEL_ROOF end
         floor, ceiling = best, over
         all = { ground, roof or ground, table.unpack(tops) }
     end

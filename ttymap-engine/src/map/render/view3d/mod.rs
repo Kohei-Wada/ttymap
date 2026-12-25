@@ -36,6 +36,7 @@ mod sky;
 mod store;
 pub use self::sky::SkyLook;
 mod terrain;
+mod tunnel;
 mod walls;
 mod world;
 pub use self::world::{Wall, World};
@@ -62,7 +63,7 @@ use self::store::{FAR_COVERS, FarCover, TileStore};
 use self::terrain::{Curve, FarMesh, TileGround};
 use super::frame::{MapCell, MapFrame};
 use super::objects::Objects;
-use super::overlay::Overlays;
+use super::overlay::{Overlays, UserPolyline};
 use super::renderer::Renderer;
 use crate::geo;
 use crate::map::Alt;
@@ -597,6 +598,8 @@ pub struct View3dRenderer {
     /// Elevation the camera turns around, kept while the grids near the
     /// center are on their way.
     pivot: f32,
+    /// The floor of the road tunnel the eye stood in last frame.
+    bore: Option<f32>,
     pub(crate) sky: SkyLook,
     /// The world's time a plugin set, the sky's in place of the frame's.
     pub(crate) clock: Option<f64>,
@@ -672,6 +675,7 @@ impl View3dRenderer {
             threads: threads.max(1),
             pool: None,
             pivot: 0.0,
+            bore: None,
             sky: SkyLook::OFF,
             clock: None,
             held: HashMap::new(),
@@ -757,6 +761,16 @@ impl View3dRenderer {
             }
             self.pivot * keep
         });
+        // An eye in a road tunnel stands over its floor, under the hill.
+        let ground = match (self.bore, view.alt) {
+            (Some(floor), Some(a))
+                if a.eye && a.sea && (floor..=floor + tunnel::ROOF).contains(&(a.m as f32)) =>
+            {
+                self.pivot = floor;
+                ground.map(|_| floor * keep)
+            }
+            _ => ground,
+        };
         let held = vp.hold.filter(|_| view.alt.is_none() && !probe.eye);
         let rise = match (held, view.alt) {
             (Some(h), _) => ground.map_or(0.0, |g| h.m - f64::from(g)),
@@ -876,6 +890,9 @@ impl View3dRenderer {
                 heading: view.heading,
             }),
         };
+        let bore = self.bore_lines(&cam, &at, &relief, vp.center, &ground.place, truecolor);
+        self.bore = bore.as_ref().map(|b| b.0);
+        let bore = bore.map(|b| b.1);
         let sextants = self.sky.blocks;
         let models = |l: &mut Layers| {
             l.sextants = sextants;
@@ -886,7 +903,7 @@ impl View3dRenderer {
             }
         };
         let lines = |l: &mut Layers| {
-            for line in &f.overlays.lines {
+            for line in bore.iter().flatten().chain(&f.overlays.lines) {
                 ground.line(line, l);
             }
         };
@@ -898,7 +915,10 @@ impl View3dRenderer {
         let still = Still::new(&frame, heights);
         // Kept once two frames in a row draw the same map.
         let again = self.still.as_ref() == Some(&still);
-        let mut cells = if again && self.kept {
+        let mut cells = if bore.is_some() {
+            (self.kept, self.repaints) = (false, 0);
+            self.draw_bore(&frame, &over)
+        } else if again && self.kept {
             self.repaints += 1;
             // A debug build now and then draws the map afresh too.
             if cfg!(debug_assertions) && self.repaints % CHECK_EVERY == 1 {
@@ -1008,6 +1028,84 @@ impl View3dRenderer {
             render_ms: 0.0,
             inset: None,
         }
+    }
+
+    /// With the eye in a road tunnel, its floor there and the lines of
+    /// its bore within `BORE_SEEN_M` as `UserPolyline`s over the ground,
+    /// lamps lit; `None` with it in none.
+    fn bore_lines(
+        &self,
+        cam: &Camera,
+        at: &Anchor,
+        relief: &Relief,
+        center: geo::LonLat,
+        place: &Place<'_>,
+        truecolor: bool,
+    ) -> Option<(f32, Vec<UserPolyline>)> {
+        if !cam.eye {
+            return None;
+        }
+        let bores = tunnel::Bores::new(relief, at.z);
+        let c = geo::ll2tile(center.lon, center.lat, at.z);
+        let eye = f64::from(relief.pivot) + relief.rise;
+        let floor = bores.floor_at([c.x, c.y], eye as f32)?;
+        let unit = 1.0 / geo::tile_meters(center.lat, at.z);
+        let (wall, lamp, mouth) = if truecolor {
+            (
+                Color::Rgb([96, 96, 104]),
+                Color::Rgb([255, 214, 140]),
+                Color::Rgb([214, 232, 246]),
+            )
+        } else {
+            (
+                Color::Indexed(240),
+                Color::Indexed(222),
+                Color::Indexed(153),
+            )
+        };
+        let lines = bores
+            .seen([c.x, c.y], BORE_SEEN_M * unit)
+            .into_iter()
+            .map(|seen| {
+                let (coords, alts) = seen
+                    .points
+                    .iter()
+                    .filter_map(|p| {
+                        let ll = geo::tile2ll(p[0], p[1], at.z);
+                        let [east, north] = at.place(ll)?;
+                        let (east, north) = (east as f32, north as f32);
+                        let up = place.over_sea(east, north, p[2] as f32);
+                        Some((ll, up - place.height(east, north)))
+                    })
+                    .unzip();
+                UserPolyline {
+                    coords,
+                    color: match seen.kind {
+                        tunnel::Kind::Wall => wall,
+                        tunnel::Kind::Lamp => lamp,
+                        tunnel::Kind::Mouth => mouth,
+                    },
+                    alts,
+                    halo: false,
+                }
+            });
+        Some((floor, lines.collect()))
+    }
+
+    /// The frame with the eye in a road tunnel: no map, the hill all
+    /// round, only what `over` draws, its bore's lines among them.
+    fn draw_bore(&mut self, f: &Frame<'_>, over: &Over<'_>) -> Vec<MapCell> {
+        let h = f.cam.h as usize;
+        self.strips.resize_with(1, Strip::default);
+        let l = &mut self.strips[0].layers;
+        f.reset(l, 0..h);
+        l.sky = 0;
+        (over.models)(l);
+        grow_shapes(&mut [&mut *l]);
+        (over.lines)(l);
+        let cells = pack::cells(&l.dots(), f.colors.bg, f.colors.face, None);
+        self.strips[0].cells.clone_from(&cells);
+        cells
     }
 
     /// Draw the frame's map, with `over` drawing what comes in front last;
@@ -1577,6 +1675,9 @@ fn rise(alt: Alt, ground: Option<f32>) -> f64 {
         _ => alt.m,
     }
 }
+
+/// Metres of a road tunnel's bore drawn round an eye in it.
+const BORE_SEEN_M: f64 = 400.0;
 
 /// Canvas row of dots where the flat near ground ends.
 fn flat_end(cam: &Camera) -> f32 {

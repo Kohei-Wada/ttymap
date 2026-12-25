@@ -208,6 +208,21 @@ describe("buildings", function()
         near(-north, 12 * math.sin(math.rad(66)), 0.01)
     end)
 
+    it("in a tunnel the chase camera stays in its bore, not on the hill behind", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        stub.drone()
+        choose("Drone")
+        tick()
+        local floor, lat0 = model.alt - 1.5, model.lat
+        -- The hill rises behind; the bore, as `ttymap.world.tunnel` answers, runs on under it.
+        view.elevation = function(_, _, lat) return lat < lat0 - 1e-5 and floor + 60 or 1000 end
+        view.tunnel = function(_, _, _, alt) return alt >= floor and alt <= floor + 5 and floor or false end
+        ticks(50)
+        assert(last_follow.alt > floor and last_follow.alt <= floor + 5 - 0.5 + 1e-6, last_follow.alt - floor)
+    end)
+
     it("under a low deck the chase camera stays under its slab", function()
         stub.prelude()
         stub.plugin()
