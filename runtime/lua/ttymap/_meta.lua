@@ -446,7 +446,7 @@ function ttymap.map.fly(target, opts) end
 ---@param opts? { on_cancel?: fun(), on_mouse?: fun(m: { wheel?: integer, turn?: number, tilt?: number }), release?: ttymap.CameraChange }
 ---@return ttymap.Follower
 function ttymap.map.follow(opts) end
----@param model { segments: number[][], faces?: number[][], face_colors?: ttymap.Color[], scale?: number, color?: ttymap.Color } | ttymap.Pose
+---@param model { segments: number[][], faces?: number[][], face_colors?: ttymap.Color[], unlit?: boolean, scale?: number, color?: ttymap.Color } | ttymap.Pose
 ---@return ttymap.Model
 function ttymap.map.add_model(model) end
 ---@param marks ttymap.Mark[]

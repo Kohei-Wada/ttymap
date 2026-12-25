@@ -29,7 +29,7 @@ use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -505,6 +505,7 @@ mod tests {
             color: Indexed(9),
             faces: std::sync::Arc::from([]),
             face_colors: std::sync::Arc::from([]),
+            unlit: false,
         });
         let marks = Object::Marks(std::sync::Arc::from([UserMark {
             at: pose.at,

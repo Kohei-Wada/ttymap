@@ -239,6 +239,7 @@ mod tests {
             segments: Arc::from([[0.0; 6]]),
             faces: Arc::from([]),
             face_colors: Arc::from([]),
+            unlit: false,
             scale: 1.0,
             color,
         }

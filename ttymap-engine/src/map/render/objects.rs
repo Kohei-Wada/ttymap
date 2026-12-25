@@ -40,6 +40,9 @@ pub struct Model<C = Color> {
     /// The faces' colors in their order; a face past its end is filled
     /// in `color`.
     pub face_colors: Arc<[C]>,
+    /// Faces filled in their own color as it is, not shaded by the light.
+    #[serde(default)]
+    pub unlit: bool,
     pub scale: f32,
     pub color: C,
 }
@@ -52,6 +55,7 @@ impl<C> Model<C> {
             segments: self.segments.clone(),
             faces: self.faces.clone(),
             face_colors: self.face_colors.iter().map(&mut f).collect(),
+            unlit: self.unlit,
             scale: self.scale,
             color: f(&self.color),
         }
@@ -150,6 +154,7 @@ mod tests {
             segments: Arc::from([[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]]),
             faces: Arc::from([]),
             face_colors: Arc::from([]),
+            unlit: false,
             scale: 1.0,
             color: Indexed(1),
         }

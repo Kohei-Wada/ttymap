@@ -75,9 +75,10 @@ plane:remove()
 
 | Field | Meaning |
 |-------|---------|
-| `segments` | required; `{ x1, y1, z1, x2, y2, z2 }` lines in the model's own frame: x right, y ahead, z up, origin where it stands |
+| `segments` | required, empty for a model of faces alone; `{ x1, y1, z1, x2, y2, z2 }` lines in the model's own frame: x right, y ahead, z up, origin where it stands |
 | `faces` | optional; flat polygons in the same frame, `{ x1, y1, z1, x2, y2, z2, x3, y3, z3, ... }`, three corners or more in order |
 | `face_colors` | optional; a color for each of `faces` in their order, as `color` takes it; a face without one takes `color` |
+| `unlit` | optional; `true` fills the faces in their colors as they are, not darker the more they turn from the light: for what looks the same from every side, such as spray or foam; default `false` |
 | `scale` | metres per model unit, default 1 |
 | `color` | the lines' color, and the faces' without `face_colors`: a color as `frame:point` takes it, default `"accent"`; names follow the theme |
 | `lon`, `lat` | required on `add_model`; where the origin stands |

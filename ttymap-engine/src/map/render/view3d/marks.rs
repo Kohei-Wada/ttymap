@@ -296,10 +296,10 @@ impl Ground<'_> {
             }
             lines.push((a, b));
         }
-        if lines.is_empty() {
+        if lines.is_empty() && m.faces.is_empty() {
             return;
         }
-        if (span.1 - span.0).max(span.3 - span.2) < MODEL_MIN_DOTS {
+        if !lines.is_empty() && (span.1 - span.0).max(span.3 - span.2) < MODEL_MIN_DOTS {
             let o = world(0.0, 0.0, 0.0);
             if !faces && let Some((a, _)) = clip(g.place.cam, o, o) {
                 layers.model_line(a, a, m.color, false);
@@ -316,7 +316,12 @@ impl Ground<'_> {
                 ring.clear();
                 ring.extend(face.iter().map(|c| world(c[0], c[1], c[2])));
                 let color = m.face_colors.get(i).copied().unwrap_or(m.color);
-                g.face(&ring, g.fill(color, &ring, light), layers);
+                let fill = if m.unlit {
+                    color
+                } else {
+                    g.fill(color, &ring, light)
+                };
+                g.face(&ring, fill, layers);
             }
             return;
         }
@@ -596,6 +601,7 @@ mod tests {
             ]),
             faces: std::sync::Arc::from([]),
             face_colors: std::sync::Arc::from([]),
+            unlit: false,
             scale,
             color: Indexed(201),
         }
@@ -703,6 +709,38 @@ mod tests {
         }
     }
 
+    /// How many cells of a model of one white face alone, lit or not, are white.
+    fn white_cells(unlit: bool) -> usize {
+        let white = Color::Rgb([255, 255, 255]);
+        let mut m = model(CENTER, 50.0, 0.0, 1.0);
+        m.segments = std::sync::Arc::from([]);
+        m.faces = std::sync::Arc::from([vec![
+            [-20.0, -10.0, 0.0],
+            [20.0, -10.0, 0.0],
+            [20.0, 10.0, 0.0],
+            [-20.0, 10.0, 0.0],
+        ]]);
+        m.color = white;
+        m.unlit = unlit;
+        let mut layers = Layers::default();
+        layers.reset(W, H);
+        with_colors(true, &[], |g| g.model(&m, &mut layers, true));
+        pack::cells(&layers.dots(), Indexed(0), Indexed(0), None)
+            .iter()
+            .filter(|c| c.fg == white || c.bg == white)
+            .count()
+    }
+
+    #[test]
+    fn an_unlit_face_fills_in_its_own_color_without_any_segment() {
+        assert!(white_cells(true) > 0, "drawn with no segment, in white");
+    }
+
+    #[test]
+    fn a_lit_face_is_shaded_darker_than_its_color_as_before() {
+        assert_eq!(white_cells(false), 0);
+    }
+
     #[test]
     fn high_up_a_face_is_lit_by_the_sun() {
         use super::super::sky::SkyLook;
@@ -781,6 +819,7 @@ mod tests {
             segments: std::sync::Arc::from([seg]),
             faces: std::sync::Arc::from([]),
             face_colors: std::sync::Arc::from([]),
+            unlit: false,
             scale: 1.0,
             color: Indexed(201),
         };
