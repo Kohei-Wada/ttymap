@@ -10,7 +10,7 @@ use super::scene::Way;
 use super::{FrameRequest, SkyLook, View3dRenderer};
 use crate::config::{Sky, SkyTime};
 use crate::geo::LonLat;
-use crate::map::render::frame::MapFrame;
+use crate::map::render::frame::{MapCell, MapFrame};
 use crate::map::render::objects::{Model, Object, ObjectOp, Objects, Pose};
 use crate::map::render::overlay::{Overlays, UserMark, UserPolyline};
 use crate::map::render::renderer::Renderer;
@@ -211,8 +211,102 @@ fn compare(name: &str, got: &str) {
     let want = std::fs::read_to_string(&path).expect("golden file; run with UPDATE_GOLDEN=1");
     assert!(
         got == want,
-        "{path} differs; run with UPDATE_GOLDEN=1 and review the diff"
+        "{path} differs; run with UPDATE_GOLDEN=1 and review the diff\n{}",
+        differences(&want, got)
     );
+}
+
+/// How many differing cells [`differences`] lists before it only counts.
+const SHOWN: usize = 40;
+
+/// Each differing cell of two frames' ANSI: its row, column, and the
+/// cell wanted and got.
+fn differences(want: &str, got: &str) -> String {
+    let (want, got) = (cells(want), cells(got));
+    let mut lines = Vec::new();
+    for row in 0..want.len().max(got.len()) {
+        let (w, g) = (want.get(row), got.get(row));
+        for col in 0..w.map_or(0, Vec::len).max(g.map_or(0, Vec::len)) {
+            let (w, g) = (w.and_then(|r| r.get(col)), g.and_then(|r| r.get(col)));
+            if w != g {
+                let show = |c: Option<&String>| c.map_or("-".to_string(), String::clone);
+                lines.push(format!("{row:>3} {col:>3}  {:<16} {}", show(w), show(g)));
+            }
+        }
+    }
+    let mut out = format!(
+        "{} cells differ\nrow col  want             got",
+        lines.len()
+    );
+    for line in lines.iter().take(SHOWN) {
+        out += &format!("\n{line}");
+    }
+    if lines.len() > SHOWN {
+        out += &format!("\n... and {} more", lines.len() - SHOWN);
+    }
+    out
+}
+
+/// The rows of [`MapFrame::to_ansi`]'s text, each cell as its
+/// character and its colors.
+fn cells(ansi: &str) -> Vec<Vec<String>> {
+    let color = |code: &str| match code.split_once(';') {
+        Some(("2", rgb)) => {
+            let rgb: Vec<u8> = rgb.split(';').map(|c| c.parse().unwrap()).collect();
+            format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
+        }
+        _ => code.trim_start_matches("5;").to_string(),
+    };
+    ansi.lines()
+        .map(|mut line| {
+            let (mut fg, mut bg) = (String::new(), String::new());
+            let mut row = Vec::new();
+            while let Some(ch) = line.chars().next() {
+                if let Some(sgr) = line.strip_prefix("\x1b[") {
+                    let (code, rest) = sgr.split_once('m').expect("an SGR ends in m");
+                    if let Some(c) = code.strip_prefix("38;") {
+                        fg = color(c);
+                    } else if let Some(c) = code.strip_prefix("48;") {
+                        bg = color(c);
+                    }
+                    line = rest;
+                } else {
+                    row.push(format!("{ch:?} {fg}/{bg}"));
+                    line = &line[ch.len_utf8()..];
+                }
+            }
+            row
+        })
+        .collect()
+}
+
+#[test]
+fn a_golden_that_differs_says_which_cells() {
+    let frame = |cells: &[(char, u8)]| {
+        let cells = cells
+            .iter()
+            .map(|&(ch, fg)| MapCell {
+                ch,
+                fg: Indexed(fg),
+                bg: Color::Rgb([0, 0, 255]),
+            })
+            .collect();
+        MapFrame::new(cells, 2, 2).to_ansi()
+    };
+    let want = frame(&[('a', 1), ('b', 1), ('c', 1), ('d', 1)]);
+    let got = frame(&[('a', 1), ('x', 1), ('c', 1), ('d', 2)]);
+    assert_eq!(
+        differences(&want, &got),
+        "2 cells differ\n\
+         row col  want             got\n  \
+           0   1  'b' 1/#0000ff    'x' 1/#0000ff\n  \
+           1   1  'd' 1/#0000ff    'd' 2/#0000ff"
+    );
+    let many = frame(&[('x', 1); 4]).repeat(SHOWN);
+    let lines = differences(&frame(&[('a', 1); 4]).repeat(SHOWN), &many);
+    assert!(lines.starts_with(&format!("{} cells differ\n", 4 * SHOWN)));
+    assert!(lines.ends_with(&format!("\n... and {} more", 3 * SHOWN)));
+    assert_eq!(lines.lines().count(), 2 + SHOWN + 1);
 }
 
 #[test]
