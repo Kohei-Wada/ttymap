@@ -276,10 +276,8 @@ const CHECK_EVERY: u32 = 16;
 /// up once each.
 const NIGHT_STEPS: f32 = 32.0;
 
-/// Threads a 3D frame is drawn on: `TTYMAP_3D_THREADS`, else half the
-/// cores from 2 up to 8, leaving the rest to the app, the tiles and the
-/// terminal. On 32 cores, 8 drew a frame in about two thirds the time of 4
-/// for 8% more CPU.
+/// Threads a 3D frame is drawn on: `TTYMAP_3D_THREADS`, else
+/// [`default_threads`] of the cores.
 fn threads() -> usize {
     static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *THREADS.get_or_init(|| {
@@ -287,13 +285,20 @@ fn threads() -> usize {
         std::env::var("TTYMAP_3D_THREADS")
             .ok()
             .and_then(|n| n.parse().ok())
-            .unwrap_or(if cores == 1 {
-                1
-            } else {
-                (cores / 2).clamp(2, 8)
-            })
+            .unwrap_or(default_threads(cores))
             .max(1)
     })
+}
+
+/// Half the cores from 2 up to 4, then a quarter from 4 up to 8: more
+/// costs a laptop CPU, not time, and the rest is left to the app.
+/// 16 cores: 8 threads 3.5 cores 51-56 fps, 4 threads 2.4 cores 52-58 fps.
+fn default_threads(cores: usize) -> usize {
+    match cores {
+        1 => 1,
+        ..=9 => (cores / 2).max(2),
+        _ => (cores / 4).clamp(4, 8),
+    }
 }
 
 /// How the terrain is shaded in a frame, worked out once for every band.
@@ -1696,6 +1701,13 @@ impl<O: Out> Painter<O> {
 mod tests {
     use super::*;
     use crate::geo::LonLat;
+
+    #[test]
+    fn a_frame_takes_half_the_cores_up_to_4_then_a_quarter_up_to_8() {
+        for (cores, threads) in [(1, 1), (2, 2), (4, 2), (8, 4), (16, 4), (24, 6), (32, 8)] {
+            assert_eq!(default_threads(cores), threads, "{cores} cores");
+        }
+    }
 
     #[test]
     fn a_mid_tile_of_the_near_zoom_just_past_the_near_range_comes_near_soon() {
