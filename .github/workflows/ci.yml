@@ -50,11 +50,16 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # In the test profile, so that the Test step compiles nothing again.
       - name: Build
-        run: cargo build --workspace --all-targets
+        run: cargo build --workspace --all-targets --profile test
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9
 
       - name: Test
-        run: cargo test --workspace --all-targets
+        run: cargo nextest run --workspace --all-targets
 
       # deny.toml cannot forbid a feature, so it does not see ratatui's
       # `crossterm` feature turned back on in ttymap-lua or ttymap-tui.
