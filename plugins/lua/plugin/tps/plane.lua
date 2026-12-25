@@ -610,6 +610,7 @@ local function step(p, dt, ground_at, body)
     if ground then p.ground = ground end
     local lon0, lat0, alt0 = p.lon, p.lat, p.alt
     local pushed = M.step(p, dt, p.ground)
+    p.pressed = pushed
     if not p.orbit then slide(p, dt, body, lon0, lat0, alt0) end
     if pushed and not p.warned then
         p.warned = true
@@ -621,7 +622,15 @@ end
 
 local function pose(p)
     local pitch = p.orbit and p.gamma + p.pitch or p.pitch
-    return { lon = p.lon, lat = p.lat, alt = p.alt, heading = p.heading, pitch = pitch, roll = p.bank }
+    return {
+        lon = p.lon,
+        lat = p.lat,
+        alt = p.alt,
+        heading = p.heading,
+        pitch = pitch,
+        roll = p.bank,
+        floor = p.pressed,
+    }
 end
 
 -- Above `orbit_above`, whether it is in orbit or flies free, and in

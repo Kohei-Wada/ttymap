@@ -65,7 +65,7 @@ dial of an aircraft with neither ends at 1,000 km/h. An aircraft that moves anot
 | `start(at, old)` | Returns its state, `craft`, starting at `at` = `{ lon, lat, heading, ground }` (`ground`: metres above the sea), with `alt` too when switched to in flight, and whatever `fly` was given; `old` is the state of the aircraft switched from |
 | `keys` | A list of `{ id, label, map = { actions } or key = { keys }, press = fn(craft), release = fn(craft) }`: keys bound while it flies, `map` taking the keys of those [map actions](configuration.md#keys). The map's turn and pitch actions look around unless it takes them |
 | `step(craft, dt, ground_at, frame)` | Moves it `dt` seconds on; `ground_at(lon, lat)` gives the ground's height there, or nil, and `frame` is the tick's [frame](plugin-drawing.md); [`ttymap.world`](plugin-world.md) has the buildings. A string returned is notified; `craft.ended`, a reason, ends the flight |
-| `pose(craft)` | `{ lon, lat, alt, heading, pitch, roll }`, `alt` in metres above the sea |
+| `pose(craft)` | `{ lon, lat, alt, heading, pitch, roll }`, `alt` in metres above the sea; `floor = true` in a step where the ground or the sea pushed it up, as low as it may fly, which over water [splashes](flight.md#things-to-know) |
 | `hud(craft)` | The line shown bottom left; beside the [dials](flight.md#dials) unless it has a `note` |
 | `note(craft)` | Optional: with the dials, a line shown bottom left for a few seconds each time it changes, in place of `hud`, and a second line kept there; `plane.aircraft` and the drone's `aircraft` give one when they give `hud` |
 | `attitude` | Optional: false leaves out the attitude dial, for an aircraft whose pose neither banks nor pitches, as the drone |

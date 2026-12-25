@@ -21,6 +21,7 @@ local options = require("ttymap.options")
 local plane = require("plugin.tps.plane")
 local dials = require("plugin.tps.dials")
 local flame = require("plugin.tps.flame")
+local splash = require("plugin.tps.splash")
 
 -- Degrees the camera looks down at the aircraft.
 local LOOK_DOWN = 15
@@ -49,6 +50,12 @@ local LOOK = { turn = { rate = 90 }, tilt = { rate = 50 } }
 -- over the ground at least (as high as the aircraft's own eye where that
 -- is lower), and keeps the aircraft ROW of the way down.
 local LOOK_UP, EYE_CLEAR, ROW = 5, 2, 0.75
+-- While an aircraft throws up spray the chase camera eases, over WET_EASE
+-- seconds, to WET_BACK times the aircraft's height over the water, and
+-- from there looks WET_DOWN degrees down more (less, as it is negative)
+-- with the aircraft WET_ROW of the way down: the water behind it shows and
+-- the horizon stays.
+local WET_EASE, WET_DOWN, WET_ROW, WET_BACK = 0.6, -4, 0.45, 6
 -- Seconds the chase camera takes to come in front of a building behind
 -- the aircraft and to stand back again once it is passed, and the least
 -- share of its distance it keeps.
@@ -297,6 +304,7 @@ local function stop(reason, yielded)
     s.tick:remove()
     if s.model then s.model:remove() end
     flame.clear(s.flame)
+    splash.clear(s.splash)
     if s.follower:active() then s.follower:stop() end
     if not yielded then ttymap.map.set_camera(RELEASE) end
     say(s.kind.aircraft, reason or "off")
@@ -483,6 +491,11 @@ local function aim(s, p, dt)
         -- cockpit comes to put it in the middle.
         row = ROW + (0.5 - ROW) * (base - LOOK_DOWN) / (FAR_DOWN - LOOK_DOWN)
     else
+        local w = s.wet or 0
+        s.wet = w + ((s.splash.e or 0) - w) * (1 - math.exp(-math.min(dt, 0.2) / WET_EASE))
+        local high = p.alt - math.max(ttymap.world.elevation(p.lon, p.lat) or 0, 0)
+        down, row = down + WET_DOWN * s.wet, row + (WET_ROW - row) * s.wet
+        dist = dist + (WET_BACK * high - dist) * s.wet
         -- No lower than LOOK_UP degrees under the aircraft.
         s.lift_most = math.max(0, down + LOOK_UP)
         down = down - math.min(s.lift, s.lift_most)
@@ -678,6 +691,7 @@ local function tick(frame, dt)
     else
         flame.clear(s.flame)
     end
+    splash.step(s.splash, p, s.flight.speed, s.kind.span, dt)
     hud(s, frame, dt)
     if new then tell(watchers.change, s.flight) end
     tell(watchers.step, s.flight, frame)
@@ -809,6 +823,7 @@ local function start(e)
         look = {},
         dials = dials.new(),
         flame = flame.new(),
+        splash = splash.new(),
     }
     s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,
