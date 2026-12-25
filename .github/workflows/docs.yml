@@ -2,6 +2,7 @@ name: Docs
 
 # Checked on pull requests and on main; published from a release tag, so the site
 # describes what is released, or by hand from main: gh workflow run docs.yml --ref main.
+# Once a day it rebuilds the commit last published, for the organization's plugins.
 # Paths don't filter tag pushes.
 on:
   push:
@@ -22,9 +23,12 @@ on:
       - "README.md"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "23 3 * * *"
 
 permissions:
   contents: read
+  deployments: read
 
 env:
   MDBOOK_VERSION: v0.5.4
@@ -33,7 +37,24 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      # The live deployment is the newest whose latest status is success; older ones turn inactive.
+      - name: Find the commit last published
+        id: published
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=100" -q '.[].id' |
+            while read -r id; do
+              [ "$(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses?per_page=1" -q '.[0].state')" = success ] &&
+                gh api "repos/$GITHUB_REPOSITORY/deployments/$id" -q .sha && break
+            done)
+          [ -n "$sha" ] || { echo "::error::no live deployment of github-pages"; exit 1; }
+          echo "Published: $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.published.outputs.sha || github.sha }}
       - name: Install mdBook
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
@@ -58,6 +79,20 @@ jobs:
           if gh release download site-media -R "$GITHUB_REPOSITORY" -p 'film*' -D "$RUNNER_TEMP/film" 2>/dev/null; then
             echo "FILM_DIR=$RUNNER_TEMP/film" >> "$GITHUB_ENV"
           fi
+      # Not on pull requests, so their checks don't depend on the plugins. Any error fails the run,
+      # so the site published stays as it was.
+      - name: Install ffmpeg
+        if: github.event_name != 'pull_request'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
+      - name: Gather the organization's plugins
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 site/org.py fetch "$RUNNER_TEMP/org"
+          echo "ORG_DIR=$RUNNER_TEMP/org" >> "$GITHUB_ENV"
+      - name: Test the plugins page's build
+        run: python3 site/org_test.py
       - run: site/build.sh
       # Offline: files and #anchors, in the site and in the Markdown as GitHub shows it.
       # 404.html links to the site root, which exists only once deployed.
@@ -73,12 +108,13 @@ jobs:
         with:
           path: target/site
 
-  # Deploys a pushed release tag or a run dispatched on main, and only once Pages is set to
+  # Deploys a pushed release tag, a run dispatched on main or the daily run, and only once Pages is set to
   # build from GitHub Actions, so the workflow stays green until then.
   pages:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
       pages: read
