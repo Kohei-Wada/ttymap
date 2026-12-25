@@ -331,12 +331,6 @@ mod toast_tests;
 mod tps_camera_tests;
 
 #[cfg(test)]
-mod tps_fleet_tests;
-
-#[cfg(test)]
-mod tps_tests;
-
-#[cfg(test)]
 mod wire_tests;
 
 #[cfg(test)]

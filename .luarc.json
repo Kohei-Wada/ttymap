@@ -3,6 +3,6 @@
   "runtime.version": "Lua 5.4",
   "runtime.path": ["?.lua", "?/init.lua"],
   "workspace.library": ["runtime/lua", "plugins/lua"],
-  "workspace.ignoreDir": ["target", "docs", "site", "films", ".github"],
+  "workspace.ignoreDir": ["target", "docs", "site", "films", ".github", "plugins/test/tps_*.lua"],
   "workspace.checkThirdParty": false
 }
