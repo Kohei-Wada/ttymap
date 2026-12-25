@@ -103,7 +103,14 @@ local REQUIRED = {
     pose = "function",
     hud = "function",
 }
-local OPTIONAL = { note = "function", attitude = "boolean", height = "boolean", title = "string", exhaust = "table" }
+local OPTIONAL = {
+    note = "function",
+    attitude = "boolean",
+    height = "boolean",
+    title = "string",
+    exhaust = "table",
+    level = "boolean",
+}
 
 local function check(a)
     if type(a) ~= "table" then return "returns " .. type(a) .. ", not an aircraft table" end
@@ -468,7 +475,8 @@ end
 -- turns round the aircraft's eye at no distance, so it looks out from
 -- there. An aircraft with `look` aims it; else it swings behind the
 -- aircraft, looks down past the horizon high up, and the look keys turn
--- and tilt it, in the cockpit with the nose.
+-- and tilt it, in the cockpit with the nose. A `level` aircraft's cockpit
+-- looks level with its nose, the horizon in the middle of the view.
 local function aim(s, p, dt)
     local a = s.kind.aircraft
     local at, dist = { lon = p.lon, lat = p.lat, alt = p.alt }, a.chase[s.chase]
@@ -486,7 +494,9 @@ local function aim(s, p, dt)
     s.cam_heading = (s.cam_heading + d * k) % 360
     local base = base_look_down(p.alt - (ttymap.world.elevation(p.lon, p.lat) or 0))
     local down, row = base - s.tilt, ROW
-    if s.cockpit then
+    if s.cockpit and a.level then
+        down, row = -s.tilt - p.pitch, 0.5
+    elseif s.cockpit then
         down = down - p.pitch
         -- No aircraft to leave room for: looking down for the earth, the
         -- cockpit comes to put it in the middle.
