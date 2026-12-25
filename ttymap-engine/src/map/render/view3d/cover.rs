@@ -136,7 +136,7 @@ fn fill(cells: &mut [u8], n: usize, rings: &[Vec<[f32; 2]>], class: u8) {
             (lo.min(p[1]), hi.max(p[1]))
         });
     let rows = |y: f32| ((y * n as f32).max(0.0) as usize).min(n);
-    for row in rows(lo)..rows(hi) {
+    for row in rows(lo)..(rows(hi) + 1).min(n) {
         let y = (row as f32 + 0.5) / n as f32;
         xs.clear();
         for ring in rings {
@@ -226,6 +226,16 @@ mod tests {
         assert_eq!(west.at([0.5, 0.5]), 0);
         assert_eq!(Patch::whole(&cover).at([0.9, 0.1]), WATER);
         assert_eq!(cover_key(&TileKey::new(1, 1, 0)), TileKey::new(0, 0, 0));
+    }
+
+    #[test]
+    fn the_last_row_a_shape_reaches_past_its_middle_is_filled() {
+        let mut cells = vec![0u8; COVER * COVER];
+        let lake = [vec![[0.0, 0.0], [1.0, 0.0], [1.0, 0.605], [0.0, 0.605]]];
+        fill(&mut cells, COVER, &lake, WATER);
+        // Row 38's middle lies at 0.6016, inside.
+        assert_eq!(cells[38 * COVER], WATER);
+        assert_eq!(cells[39 * COVER], 0);
     }
 
     #[test]
