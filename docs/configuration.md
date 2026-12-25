@@ -83,7 +83,7 @@ Top-level namespaces:
 | `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`, default 40), UI chrome visibility |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](plugins-from-git.md#choosing-plugins) |
-| `require("plugin.info").setup(opts)` | the info window: `street = false`, `place = false` drop the center's street and place, read from the tiles ([`frame:street`](plugin-drawing.md#the-street), [`ttymap.world.place`](plugin-world.md#the-places-name)); `locate = true` asks ipapi.co where you are at start |
+| `require("plugin.info").setup(opts)` | the info window: `street = false`, `place = false` drop the center's street and place, read from the tiles ([`frame:street`](plugin-drawing.md#the-street), [`ttymap.world.place`](plugin-world.md#the-places-name)); `number_first = true` writes the house number before the street; `locate = true` asks ipapi.co where you are at start |
 | `require("plugin.minimap").setup(opts)` | the 3D view's [minimap](3d-view.md#minimap): `shown = false` starts it hidden |
 | `ttymap.keymap.set(name, keys)` | rebind a built-in action or a plugin key |
 | `ttymap.keymap.del(name)` | unbind it |
