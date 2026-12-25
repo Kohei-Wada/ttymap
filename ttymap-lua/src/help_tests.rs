@@ -24,7 +24,7 @@ fn help_at(version: &str, focused: &str, list: &str, width: Option<usize>) -> (u
     vm.exec(&format!(
         r#"
         ttymap.version = "{version}"
-        require("ttymap.whats_new")["9.9.0"] = {{ "Cars to drive", "Tunnels" }}
+        require("ttymap.whats_new").lines["9.9.0"] = {{ "Cars to drive", "Tunnels" }}
         ttymap.window.open = function(spec)
             spec_open = spec
             return {{ close = function() end }}
@@ -234,6 +234,22 @@ fn help_says_what_is_new_in_this_version_below_the_windows() {
 
 #[test]
 fn help_without_lines_for_this_version_says_nothing_new() {
-    let (_, rows) = help_at("9.9.1", ON_THE_MAP, PAN, Some(40));
+    let (_, rows) = help_at("9.10.1", ON_THE_MAP, PAN, Some(40));
     assert!(!rows.iter().any(|r| r.contains("new")), "{rows:#?}");
+}
+
+#[test]
+fn help_at_a_patch_version_says_what_is_new_in_its_minor() {
+    let (_, rows) = help_at("9.9.1", ON_THE_MAP, PAN, Some(40));
+    let rows = squeezed(&rows);
+    assert!(
+        rows.contains(&"What's new in 9.9.0".to_string()),
+        "{rows:#?}"
+    );
+    assert!(
+        rows.contains(
+            &"What's new https://github.com/Kohei-Wada/ttymap/releases/tag/v9.9.0".to_string()
+        ),
+        "{rows:#?}"
+    );
 }

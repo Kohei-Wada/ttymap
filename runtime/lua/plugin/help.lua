@@ -121,9 +121,8 @@ local function build_sections()
     local left = {}
     if #focused.keys > 0 then left[1] = { title = focused.name, rows = focused.keys } end
     left[#left + 1] = { title = "windows", rows = windows }
-    if whats_new[ttymap.version] then
-        left[#left + 1] = { title = "What's new in " .. ttymap.version, text = whats_new[ttymap.version] }
-    end
+    local news, version = whats_new.get(ttymap.version)
+    if news then left[#left + 1] = { title = "What's new in " .. version, text = news } end
     return left, { { title = "map", rows = map } }
 end
 
@@ -208,7 +207,8 @@ local function build_lines(width)
         { "More plugins", URL_PLUGINS },
         { "Bugs and PRs", URL_HOME },
     }
-    if whats_new[ttymap.version] then table.insert(links, 1, { "What's new", URL_RELEASE .. ttymap.version }) end
+    local news, version = whats_new.get(ttymap.version)
+    if news then table.insert(links, 1, { "What's new", URL_RELEASE .. version }) end
     for _, link in ipairs(links) do
         add({ { text = pad(link[1], 15), style = "body" }, { text = link[2], style = "link" } })
     end

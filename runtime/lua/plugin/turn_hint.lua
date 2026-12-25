@@ -54,8 +54,12 @@ start = ttymap.on_tick(function()
     local last = seen:get("seen")
     if last ~= nil and not older(last, ttymap.version) then return end
     seen:set("seen", ttymap.version)
-    if o.whats_new and whats_new[ttymap.version] then
-        ttymap.notify(("ttymap %s: what's new in %shelp"):format(ttymap.version, key and key .. " " or ""))
+    local lines, version = whats_new.get(ttymap.version)
+    if o.whats_new and lines and (last == nil or older(last, version)) then
+        ttymap.notify(
+            key and ("ttymap %s: press %s for what's new"):format(ttymap.version, key)
+                or ("ttymap %s: what's new is in the help"):format(ttymap.version)
+        )
     end
 end)
 
