@@ -242,3 +242,21 @@ fn a_building_stops_it_and_counts_as_a_hit() {
         assert(a.alt >= 1200, "lifted over the roof as the user's is")
         "#);
 }
+
+#[test]
+fn held_low_over_water_it_meets_no_floor_and_pressed_down_it_does() {
+    run(r#"
+        view.elevation = function() return 0 end
+        view.water = function() return true end
+        answer("aircraft_add", { alt = 8, heading = 90, speed = 200, color = 214 })
+        answer("stick", { id = "ai1", alt = 8 })
+        ticks(100)
+        local a = answer("aircraft").aircraft[1]
+        assert(a.alt > 5 and a.alt < 11, a.alt)
+        assert(a.hits.ground == 0, "8 m over water is over its floor: " .. a.hits.ground)
+        answer("stick", { id = "ai1", alt = -50 })
+        ticks(50)
+        a = answer("aircraft").aircraft[1]
+        assert(a.hits.ground == 1, "down on it: " .. a.hits.ground)
+        "#);
+}

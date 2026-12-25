@@ -183,8 +183,8 @@ local function fly(a, frame, dt)
         (math.rad(p.lat - before.lat) * r) ^ 2 + (math.rad(p.lon - before.lon) * r * math.cos(math.rad(p.lat))) ^ 2
     )
     if dt > 0 and not a.craft.moves then a.speed = moved / dt end
-    local floor = a.craft.moves and plane.CLEARANCE or hover.MIN_AGL
-    local low = p.alt - p.ground <= floor + 0.5
+    local low = p.alt - p.ground <= hover.MIN_AGL + 0.5
+    if a.craft.moves then low = a.craft.pressed end
     if low and not a.low then a.hits.ground = a.hits.ground + 1 end
     a.low = low
     -- Buildings stop it, as they stop the user's: count where one cut its way short or lifted it.
