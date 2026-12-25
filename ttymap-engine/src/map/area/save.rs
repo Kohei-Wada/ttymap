@@ -1001,14 +1001,19 @@ mod tests {
         }
     }
 
+    /// Wait for the end; fails once no tile has come for a minute, as a
+    /// slow machine may need longer than that for all of them.
     fn finish(d: &Download) -> Progress {
-        let start = Instant::now();
+        let (mut done, mut moved) = (0, Instant::now());
         loop {
             let p = d.progress();
             if p.state != State::Running {
                 return p;
             }
-            assert!(start.elapsed() < Duration::from_secs(60), "{p:?}");
+            if p.done != done {
+                (done, moved) = (p.done, Instant::now());
+            }
+            assert!(moved.elapsed() < Duration::from_secs(60), "{p:?}");
             thread::sleep(Duration::from_millis(5));
         }
     }
