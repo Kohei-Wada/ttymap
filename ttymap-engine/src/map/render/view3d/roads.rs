@@ -6,6 +6,7 @@ use super::camera::{CORNERS, Camera, Placement, ROUNDING, Surface, clip, cross_n
 use super::cover::Patch;
 use super::deck::{Deck, Step, deck_z, lerp, mitres, walk};
 use super::fog::Fog;
+use super::globe::SEA_DENS;
 use super::look::Colors;
 use super::record::{self, Edge, Out, Segment};
 use super::scene::{Scene, Shape, WAYS, Way};
@@ -257,6 +258,15 @@ impl Kerbs {
     }
 }
 
+/// Where the ground under each corner of a band's quad is read: under
+/// the corner, or for a water band under its middle from `a` to `b`.
+fn read_at(quad: Quad, centre: Option<([f32; 2], [f32; 2])>) -> Quad {
+    match centre {
+        Some((a, b)) => [a, b, b, a],
+        None => quad,
+    }
+}
+
 /// Whether all of the segment from `a` to `b` (tile units) lies deeper
 /// than `end` camera distances, however high the ground under it: in
 /// `lift`'s grid's range, or flat, and dropped by the earth's curve.
@@ -373,7 +383,7 @@ impl<O: Out> Painter<O> {
             }
             self.rec.set_slot(record::WAYS + 2 * c);
             let faint = mix(colors.way(way), colors.bg, 0.15);
-            self.draw_ways(cam, bands, c, (colors.way(way), faint), fog);
+            self.draw_ways(cam, bands, c, (colors.way(way), faint, colors.water), fog);
         }
         // A known bridge's lines in the air pale from where its decks end.
         let air = fog.map(|fog| Fog {
@@ -422,7 +432,7 @@ impl<O: Out> Painter<O> {
         cam: &Camera,
         bands: &Bands,
         c: usize,
-        (color, faint): (Color, Color),
+        (color, faint, water_color): (Color, Color, Color),
         fog: Option<Fog>,
     ) {
         let (way, carry) = (WAYS[c], fog.is_some());
@@ -480,11 +490,17 @@ impl<O: Out> Painter<O> {
                 }
             }
         }
+        let water = matches!(way, Way::River | Way::Stream);
         // Fills first, so no band's fill covers another's kerbs.
         for l in kerbs.lines.iter().filter(|l| l.deck.is_none()) {
-            let (place, lift) = (bands.scenes[l.tile].1, bands.lift(cam, l.tile));
-            for quad in kerbs.quads[l.quads.clone()].iter().flatten() {
-                self.band_fill(cam, place, lift, *quad, color);
+            let (scene, place) = &bands.scenes[l.tile];
+            let (place, lift) = (*place, bands.lift(cam, l.tile));
+            let line = &scene.ways[l.way].rings[l.ring];
+            let color = if water { water_color } else { color };
+            for (k, quad) in kerbs.quads[l.quads.clone()].iter().enumerate() {
+                let Some(quad) = quad else { continue };
+                let centre = water.then(|| (line[k], line[k + 1]));
+                self.band_fill(cam, place, lift, *quad, centre, color);
             }
         }
         self.rec.set_slot(record::WAYS + 2 * c + 1);
@@ -551,8 +567,16 @@ impl<O: Out> Painter<O> {
                     ),
                     None => (1, [(a, b, Part::Both); 3]),
                 };
-                for &(a, b, part) in &pieces[..n] {
-                    self.way_segment(cam, &near, (a, b, part));
+                for &(p, q, part) in &pieces[..n] {
+                    if water && part == Part::Near {
+                        let near = NearWay {
+                            color: water_color,
+                            ..near
+                        };
+                        self.water_kerb(cam, &near, (p, q), (a, b));
+                    } else {
+                        self.way_segment(cam, &near, (p, q, part));
+                    }
                 }
             }
         }
@@ -825,19 +849,68 @@ impl<O: Out> Painter<O> {
         self.stops = stops;
     }
 
+    /// A water band's kerb from `p` to `q` (tile units), level across
+    /// with its middle from `a` to `b`: water does not climb its banks.
+    fn water_kerb(
+        &mut self,
+        cam: &Camera,
+        way: &NearWay<'_>,
+        (p, q): ([f32; 2], [f32; 2]),
+        (a, b): ([f32; 2], [f32; 2]),
+    ) {
+        let &NearWay {
+            place,
+            lift,
+            end,
+            color,
+            ..
+        } = way;
+        let Some(lift) = lift else {
+            return self.way_segment(cam, way, (p, q, Part::Near));
+        };
+        if past(cam, place, Some(lift), p, q, end) {
+            return;
+        }
+        let at = |t: f32| {
+            let [x, y] = place.ground(cam, lerp(p, q, t));
+            [x, y, lift.z_at(place, lerp(a, b, t), [x, y])]
+        };
+        let mut stops = std::mem::take(&mut self.stops);
+        terrain::grid_stops(a, b, lift.cells(), &mut stops);
+        let mut from = at(0.0);
+        for &t in &stops {
+            let to = at(t);
+            if let (Some((u, v)), _) = terrain::split(cam, from, to, end)
+                && let Some((u, v)) = clip(cam, u, v)
+            {
+                self.rec.terrain_line(u, v, color);
+            }
+            from = to;
+        }
+        self.stops = stops;
+    }
+
     /// A band's quad (tile units) filled on the ground in sparse dots of
-    /// its road's color.
+    /// its road's color; a water band's level across with its middle,
+    /// `centre`.
     fn band_fill(
         &mut self,
         cam: &Camera,
         place: Placement,
         lift: Option<TileGround<'_>>,
         quad: [[f32; 2]; 4],
+        centre: Option<([f32; 2], [f32; 2])>,
         color: Color,
     ) {
-        let pts = quad.map(|p| {
-            let [x, y] = place.ground(cam, p);
-            [x, y, terrain::z_at(cam, place, lift, p, [x, y])]
+        let dens = if centre.is_some() {
+            SEA_DENS
+        } else {
+            BAND_DENS
+        };
+        let ground = read_at(quad, centre);
+        let pts: [[f32; 3]; 4] = std::array::from_fn(|k| {
+            let [x, y] = place.ground(cam, quad[k]);
+            [x, y, terrain::z_at(cam, place, lift, ground[k], [x, y])]
         });
         let near = cam.near();
         let mut ring: Vec<[f32; 3]> = Vec::with_capacity(6);
@@ -864,7 +937,7 @@ impl<O: Out> Painter<O> {
             .collect();
         let rings = [scr.iter().map(|&(x, y, _)| (x, y)).collect::<Vec<_>>()];
         match lift {
-            None => self.rec.fill(&rings, None, color, BAND_DENS, 0),
+            None => self.rec.fill(&rings, None, color, dens, 0),
             Some(_) => {
                 let top = ring.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
                 let up = BAND_LIFT.min((cam.eye_z() - top) / 2.0).max(0.0);
@@ -879,7 +952,7 @@ impl<O: Out> Painter<O> {
                     .collect();
                 if let Some(plane) = plane_of(&raised) {
                     self.rec
-                        .fill_on_terrain(&rings, Surface::Plane(plane), color, BAND_DENS);
+                        .fill_on_terrain(&rings, Surface::Plane(plane), color, dens);
                 }
             }
         }
@@ -1119,6 +1192,14 @@ mod tests {
             left_out > kept / 10 && kept > left_out / 10,
             "{left_out} {kept}"
         );
+    }
+
+    #[test]
+    fn a_river_band_reads_the_ground_at_its_middle_and_lies_level_across() {
+        let (a, b) = ([0.1, 0.5], [0.3, 0.5]);
+        let quad = [[0.1, 0.49], [0.3, 0.49], [0.3, 0.51], [0.1, 0.51]];
+        assert_eq!(read_at(quad, Some((a, b))), [a, b, b, a]);
+        assert_eq!(read_at(quad, None), quad);
     }
 
     #[test]

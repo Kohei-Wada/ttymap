@@ -18,7 +18,7 @@
 <main>
 <section class="plugins" aria-labelledby="own">
 <h2 id="own">In ttymap's repository</h2>
-<p class="from">Four plugins, one line: <code>{ "Kohei-Wada/ttymap" }</code>. <code>plugins = { ... }</code> picks among them.</p>
+<p class="from">Two plugins, one line: <code>{ "Kohei-Wada/ttymap" }</code>. <code>plugins = { ... }</code> picks among them.</p>
 <div class="plugs">
 <article id="tps"><figure class="film" data-film="" data-name="film-wingman" data-label="the flight film"><img class="still" src="img/plugin-tps.png" width="1280" height="1034" alt="Three aircraft flying together over Tokyo at dusk, with what their pilots say written at the top" loading="lazy"><button class="pause" hidden>Pause</button></figure>
 <h3><code>tps</code></h3><p>Fly an airliner, a fighter, a drone or the shuttle over the 3D map, or your own aircraft.</p>
@@ -28,6 +28,12 @@
 <h3><code>satellite</code></h3><p>The ISS, Hubble and other satellites where they are now, as models at their height in 3D.</p>
 <pre><code>{ "Kohei-Wada/ttymap" },</code></pre>
 <a href="https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/satellite">Kohei-Wada/ttymap</a></article>
+</div>
+</section>
+<section class="plugins" aria-labelledby="org">
+<h2 id="org">In the ttymap organization</h2>
+<p class="from">One repository each, in <a href="https://github.com/ttymap">github.com/ttymap</a>.</p>
+<div class="plugs">
 <article id="aircraft"><img src="img/live.png" width="960" height="544" alt="Live aircraft as arrows over South Korea and western Japan, with a list of callsigns, altitudes and speeds" loading="lazy">
 <h3><code>aircraft</code></h3><p>What is in the air now, from the OpenSky network: arrows on the map, and their callsigns, altitudes and speeds in a list.</p>
 <pre><code>{ "ttymap/ttymap-aircraft", opts = { max_count = 50 } },</code></pre>
@@ -36,12 +42,6 @@
 <h3><code>quake</code></h3><p>Earthquakes of magnitude 2.5 and more in the past day, from USGS: markers and a list.</p>
 <pre><code>{ "ttymap/ttymap-quake" },</code></pre>
 <a href="https://github.com/ttymap/ttymap-quake">ttymap/ttymap-quake</a></article>
-</div>
-</section>
-<section class="plugins" aria-labelledby="org">
-<h2 id="org">In the ttymap organization</h2>
-<p class="from">One repository each, in <a href="https://github.com/ttymap">github.com/ttymap</a>.</p>
-<div class="plugs">
 <article id="terminator"><img src="img/plugin-terminator.png" width="1280" height="715" alt="The earth as a ball in the 3D view, its night side dark, with the line between day and night drawn over it" loading="lazy">
 <h3><code>terminator</code></h3><p>The line between day and night, and where the sun is overhead.</p>
 <pre><code>{ "ttymap/ttymap-terminator" },</code></pre>

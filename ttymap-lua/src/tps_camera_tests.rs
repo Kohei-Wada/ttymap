@@ -10,7 +10,8 @@ use ttymap_engine::map::camera::zoom_for_distance;
 use ttymap_engine::map::render::view3d::{Lens, Relief};
 use ttymap_engine::map::{Alt, View3d};
 
-use super::tps_tests::{PLUGIN, PRELUDE};
+/// The stand-ins of the flight's specs.
+const STUB: &str = include_str!("../../plugins/test/tps_stub.lua");
 
 /// The map area, in cells.
 const W: usize = 240;
@@ -160,8 +161,12 @@ struct Shot {
 fn shots(id: &str, high: &str) -> (Vec<Shot>, Vec<Vec<[f64; 3]>>) {
     let vm = crate::test_support::Vm::new();
     super::vm::prepend_package_path(&vm.lua, &crate::test_support::fetched_plugins());
-    vm.exec(PRELUDE);
-    vm.exec(PLUGIN);
+    let stub: mlua::Table = vm.lua.load(STUB).eval().expect("tps_stub");
+    for part in ["prelude", "plugin"] {
+        stub.get::<mlua::Function>(part)
+            .and_then(|f| f.call::<()>(()))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
     vm.exec("tps.setup({ look_back = false })");
     vm.lua
         .load(SWEEP)

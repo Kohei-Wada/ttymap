@@ -186,6 +186,7 @@ impl App {
             activation_index,
         )));
 
+        lua.set_style(theme_id.name());
         let colors = config.engine.render.colors;
         let ui_theme = UiTheme::from_palette(&colors.palette(theme_id));
         let viewport = map_state.viewport();
@@ -588,6 +589,7 @@ impl App {
             }
             UserCommand::SetTheme(new_id) => {
                 self.theme_id = new_id;
+                self.lua.set_style(new_id.name());
                 self.ui_theme = UiTheme::from_palette(&self.colors.palette(new_id));
                 self.lua.resend_objects();
                 self.map.set_theme(new_id);
@@ -1545,5 +1547,38 @@ mod tests {
         ASPECT.store(1.2_f64.to_bits(), Ordering::Relaxed);
         app.dispatch(UserCommand::Resize(100, 30));
         assert_eq!(app.map_state.viewport().aspect, 1.2);
+    }
+
+    #[test]
+    fn opt_render_style_says_the_style_the_map_is_drawn_in() {
+        super::ui::tests::use_test_runtime();
+        let style = |app: &App| app.lua.ctl_eval("return ttymap.opt.render.style").unwrap();
+        // As `--style bright` starts it: init.lua left the option at "dark".
+        let (lua, config, keymap) =
+            ttymap_lua::build_subsystem(Config::default(), Some("")).expect("build");
+        let map_state = MapState::new(
+            ttymap_engine::map::state::MapStateOptions {
+                initial_lon: 0.0,
+                initial_lat: 0.0,
+                initial_zoom: Some(3.0),
+                zoom_step: 1.0,
+                max_zoom: 18.0,
+            },
+            160,
+            96,
+        );
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(
+            config,
+            keymap,
+            ThemeId::Bright,
+            map_state,
+            EngineHandle::detached(tx),
+            Vec::new(),
+            lua,
+        );
+        assert_eq!(style(&app), "bright");
+        app.dispatch(UserCommand::SetTheme(ThemeId::Dark));
+        assert_eq!(style(&app), "dark");
     }
 }

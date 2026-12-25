@@ -13,3 +13,5 @@ files["runtime/lua/ttymap/_meta.lua"] = {
 files["runtime/lua/ttymap/user_config.lua"] = { globals = { "require" } }
 -- Spec files run under `ttymap test`, which defines these.
 files["plugins/test"] = { read_globals = { "describe", "it" } }
+-- The flight's specs share their stand-ins in tps_stub.lua as globals.
+files["plugins/test/tps_*.lua"] = { ignore = { "111", "112", "113" } }

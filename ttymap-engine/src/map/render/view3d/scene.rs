@@ -375,6 +375,9 @@ fn within_tile(a: [f32; 2], b: [f32; 2]) -> Option<(f32, f32)> {
     (t0 <= t1).then_some((t0, t1))
 }
 
+/// Metres a river mapped as a line alone is drawn wide.
+const RIVER_M: f32 = 20.0;
+
 /// What a line of the `transportation` or `waterway` layer is drawn as,
 /// or `None` when it is not drawn. Of the tunnels only roads' and
 /// railways', which come out somewhere; not subways or passages.
@@ -389,7 +392,7 @@ pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
         return None;
     }
     let way = match (layer, class) {
-        ("waterway", "stream" | "canal") => Way::Stream,
+        ("waterway", "stream" | "canal" | "ditch" | "drain") => Way::Stream,
         ("waterway", _) => Way::River,
         ("transportation", "motorway") => Way::Motorway,
         ("transportation", "trunk" | "primary" | "secondary") => Way::Main,
@@ -404,6 +407,12 @@ pub(super) fn line(layer: &str, f: &Feature) -> Option<Line> {
         && matches!(class, "motorway" | "trunk" | "primary")
         && number(f, "ramp") != Some(1.0);
     let width = match class {
+        // Guessed: the tiles give a waterway no width, and a river's area
+        // only where it was mapped.
+        "canal" if layer == "waterway" => 12.0,
+        "stream" if layer == "waterway" => 4.0,
+        "ditch" | "drain" if layer == "waterway" => 2.0,
+        _ if layer == "waterway" => RIVER_M,
         _ if layer != "transportation" => 0.0,
         _ if number(f, "ramp") == Some(1.0) => 7.0,
         "motorway" => 22.0,
@@ -769,6 +778,25 @@ impl Scene {
                 }
             }
         }
+        // A waterway in a water area would draw that water a second time.
+        let Scene { ground, ways, .. } = &mut s;
+        let water: Vec<_> = ground.iter().filter(|g| g.what == Ground::Water).collect();
+        for w in ways.iter_mut() {
+            if !matches!(w.what.way, Way::River | Way::Stream) {
+                continue;
+            }
+            let near: Vec<_> = water
+                .iter()
+                .filter(|g| {
+                    let (a, b) = (g.bounds, w.bounds);
+                    (a.x - b.x).hypot(a.y - b.y) <= a.r + b.r
+                })
+                .map(|g| g.rings.as_slice())
+                .collect();
+            if !near.is_empty() {
+                w.rings = w.rings.iter().flat_map(|r| dry(r, &near)).collect();
+            }
+        }
         let mut open: HashSet<(i16, i16)> = tunnels
             .iter()
             .flat_map(|(_, rings)| rings.iter())
@@ -1086,6 +1114,81 @@ impl Scene {
         }
         self.buildings.extend(current);
     }
+}
+
+/// Whether `p` lies inside the polygon of `rings`, holes left out.
+fn inside(p: [f32; 2], rings: &[Vec<[f32; 2]>]) -> bool {
+    let mut odd = false;
+    for r in rings {
+        for (i, &a) in r.iter().enumerate() {
+            let b = r[(i + 1) % r.len()];
+            if (a[1] > p[1]) != (b[1] > p[1])
+                && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            {
+                odd = !odd;
+            }
+        }
+    }
+    odd
+}
+
+/// The pieces of `line` outside every polygon of `areas`, cut where it
+/// crosses their edges.
+fn dry(line: &[[f32; 2]], areas: &[&[Vec<[f32; 2]>]]) -> Vec<Vec<[f32; 2]>> {
+    let mut pieces = Vec::new();
+    let mut piece: Vec<[f32; 2]> = Vec::new();
+    let mut ts = Vec::new();
+    for pair in line.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        ts.clear();
+        ts.extend([0.0, 1.0]);
+        for r in areas.iter().flat_map(|rings| rings.iter()) {
+            for (i, &p) in r.iter().enumerate() {
+                let q = r[(i + 1) % r.len()];
+                if p[0].max(q[0]) < a[0].min(b[0])
+                    || p[0].min(q[0]) > a[0].max(b[0])
+                    || p[1].max(q[1]) < a[1].min(b[1])
+                    || p[1].min(q[1]) > a[1].max(b[1])
+                {
+                    continue;
+                }
+                let e = [q[0] - p[0], q[1] - p[1]];
+                let den = d[0] * e[1] - d[1] * e[0];
+                if den == 0.0 {
+                    continue;
+                }
+                let w = [p[0] - a[0], p[1] - a[1]];
+                let (t, u) = (
+                    (w[0] * e[1] - w[1] * e[0]) / den,
+                    (w[0] * d[1] - w[1] * d[0]) / den,
+                );
+                if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+                    ts.push(t);
+                }
+            }
+        }
+        ts.sort_by(f32::total_cmp);
+        for t in ts.windows(2) {
+            let (p, q) = (lerp(a, b, t[0]), lerp(a, b, t[1]));
+            let mid = lerp(a, b, (t[0] + t[1]) / 2.0);
+            if areas.iter().any(|rings| inside(mid, rings)) {
+                if piece.len() >= 2 {
+                    pieces.push(std::mem::take(&mut piece));
+                }
+                piece.clear();
+                continue;
+            }
+            if piece.last() != Some(&p) {
+                piece.push(p);
+            }
+            piece.push(q);
+        }
+    }
+    if piece.len() >= 2 {
+        pieces.push(piece);
+    }
+    pieces
 }
 
 fn vertices(ring: &[TilePoint], extent: i32) -> Vec<Vertex> {
@@ -1460,5 +1563,99 @@ mod tests {
         assert!(lifted(&full));
         assert_eq!(decks(&light), decks(&full));
         assert_eq!(light.ways.len(), 1);
+    }
+
+    /// A feature of `layer` with `class`, as a line or a polygon of `ring`.
+    fn water_feature(layer: &str, class: &str, ring: &[(i16, i16)]) -> Feature {
+        use crate::map::tile::Props;
+
+        let kind = if layer == "water" {
+            "Polygon"
+        } else {
+            "LineString"
+        };
+        let mut p = Props::new();
+        p.insert(Arc::from("$type"), PropertyValue::String(kind.into()));
+        p.insert(Arc::from("class"), PropertyValue::String(class.into()));
+        let (xs, ys) = (
+            ring.iter().map(|q| f64::from(q.0)),
+            ring.iter().map(|q| f64::from(q.1)),
+        );
+        Feature {
+            layer_name: Arc::from(layer),
+            properties: Arc::new(p),
+            points: Arc::new(vec![
+                ring.iter().map(|&(x, y)| TilePoint { x, y }).collect(),
+            ]),
+            min_x: xs.clone().fold(f64::MAX, f64::min),
+            max_x: xs.fold(f64::MIN, f64::max),
+            min_y: ys.clone().fold(f64::MAX, f64::min),
+            max_y: ys.fold(f64::MIN, f64::max),
+        }
+    }
+
+    #[test]
+    fn waterways_are_as_wide_as_their_class_is_guessed() {
+        let width = |class: &str| {
+            let f = water_feature("waterway", class, &[(0, 0), (10, 0)]);
+            line("waterway", &f).unwrap()
+        };
+        let [river, canal, stream, ditch, drain] =
+            ["river", "canal", "stream", "ditch", "drain"].map(width);
+        assert!(river.width > canal.width && canal.width > stream.width);
+        assert!(stream.width > ditch.width && ditch.width > 0.0);
+        assert_eq!(drain.width, ditch.width);
+        // A ditch is drawn as a stream is, not as a river.
+        assert_eq!((ditch.way, drain.way), (Way::Stream, Way::Stream));
+    }
+
+    #[test]
+    fn a_river_line_is_left_out_inside_its_area_and_kept_outside() {
+        use crate::map::tile::decode::TileLayer;
+
+        let area = water_feature(
+            "water",
+            "river",
+            &[
+                (1000, 1000),
+                (3000, 1000),
+                (3000, 3000),
+                (1000, 3000),
+                (1000, 1000),
+            ],
+        );
+        let river = water_feature(
+            "waterway",
+            "river",
+            &[(0, 2000), (2000, 2000), (4096, 2000)],
+        );
+        let mut tile = DecodedTile::empty();
+        for (name, f) in [("water", area), ("waterway", river)] {
+            tile.layers.insert(
+                name.to_string(),
+                TileLayer {
+                    extent: 4096,
+                    tree: rstar::RTree::bulk_load(vec![f]),
+                },
+            );
+        }
+        let scene = Scene::new(&tile, &renderer(), 1990.0);
+        let rings: Vec<_> = scene
+            .ways
+            .iter()
+            .filter(|w| w.what.way == Way::River)
+            .flat_map(|w| &w.rings)
+            .collect();
+        let len: f32 = rings
+            .iter()
+            .flat_map(|r| r.windows(2))
+            .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
+            .sum();
+        assert!((len - 2096.0 / 4096.0).abs() < 1e-4, "{len}");
+        let (lo, hi) = (1000.0 / 4096.0 + 1e-4, 3000.0 / 4096.0 - 1e-4);
+        for p in rings.iter().flat_map(|r| r.windows(2)) {
+            let mid = (p[0][0] + p[1][0]) / 2.0;
+            assert!(!(lo..hi).contains(&mid), "{p:?}");
+        }
     }
 }

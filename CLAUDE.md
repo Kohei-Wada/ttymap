@@ -61,6 +61,6 @@ and a page over its word limit is cut or split, never given a higher limit.
   (`docs/plugin-api.md` or `docs/plugin-*.md`) and
   `runtime/lua/ttymap/_meta.lua`; `meta_tests.rs` checks `_meta.lua`
   against the VM.
-- `tps_tests.rs` runs the ```lua blocks in `docs/flight.md` and
-  `docs/flight-api.md` (the glider, its settings and the shadow). Edit them
-  with the test in mind.
+- The flight's specs in `plugins/test/` run the ```lua blocks in
+  `docs/flight.md` and `docs/flight-api.md` (the glider, its settings, the
+  shadow and the kites). Edit them with the specs in mind.
