@@ -13,7 +13,7 @@
 <header class="sky low">
 <nav><a href="./">Home</a><a href="docs/">Docs</a><a href="docs/plugin-api.html">Write a plugin</a><a href="https://github.com/Kohei-Wada/ttymap">GitHub</a></nav>
 <h1 class="page">Plugins</h1>
-<p class="lead">Most of ttymap is Lua plugins. These load by default and are fetched from git on the first start; each line below goes in <code>require("ttymap.pack").setup({ ... })</code> in your <a href="docs/plugins-from-git.html#choosing-plugins"><code>init.lua</code></a>, with <code>opts</code> to set one or <code>enabled = false</code> to leave it out.</p>
+<p class="lead">Most of ttymap is Lua plugins. Those in the first two lists load by default and are fetched from git on the first start; each line below goes in <code>require("ttymap.pack").setup({ ... })</code> in your <a href="docs/plugins-from-git.html#choosing-plugins"><code>init.lua</code></a>, with <code>opts</code> to set one or <code>enabled = false</code> to leave it out.</p>
 </header>
 <main>
 <section class="plugins" aria-labelledby="own">
@@ -60,6 +60,7 @@
 <a href="https://github.com/ttymap/ttymap-geo-quiz">ttymap/ttymap-geo-quiz</a></article>
 </div>
 </section>
+<!-- site/org.py adds the organization's other plugins here -->
 <section class="code"><div><h2>Yours</h2><p>A plugin from any git repository goes in the same list, and one of your own is a Lua file.</p><a href="docs/plugin-api.html#a-first-plugin">Write a plugin</a></div>
 <pre><code>require("ttymap.pack").setup({
     { "ttymap/ttymap-hello" },

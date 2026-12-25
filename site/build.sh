@@ -2,6 +2,7 @@
 # Builds the site in target/site: the front page at its root, the book under docs/.
 # FILM_DIR, if set, holds what site/film.sh makes, to play on the front page and the plugin page:
 # each film-NAME a page names in a data-name, as .mp4, -small.mp4, .jpg and .txt.
+# ORG_DIR, if set, holds what `site/org.py fetch` makes: the organization's other plugins.
 # The header's sky runs from #09193c into the most common color of the top row of the picture shown
 # below it, read here; set SKY_EVENING to choose that color instead.
 set -euo pipefail
@@ -12,6 +13,9 @@ mdbook build "$root"
 cp -r "$root"/site/{index.html,plugins.html,front.css,front.js,logo.svg,planet.svg,img} "$out/"
 if [ -n "${FILM_DIR:-}" ]; then
   cp "$FILM_DIR"/film* "$out/img/"
+fi
+if [ -n "${ORG_DIR:-}" ]; then
+  python3 "$root/site/org.py" page "$ORG_DIR" "$out"
 fi
 python3 - "$out" "${SKY_EVENING:-}" <<'PY'
 import html, os, re, sys

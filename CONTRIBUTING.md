@@ -73,7 +73,7 @@ fact lives in one file; other files link to it.
 - Say a thing once and link to it; don't repeat the reference in a guide.
 - Each page has a word limit in `.vale.ini`. Over it, cut or split the page; never raise the limit.
 - `nix develop -c make docs` runs every docs check.
-- The site (`site/` and `docs/`) goes live on GitHub Pages with each release tag. To publish main in between, run `gh workflow run docs.yml --ref main`.
+- The site (`site/` and `docs/`) goes live on GitHub Pages with each release tag. To publish main in between, run `gh workflow run docs.yml --ref main`. Once a day the commit last published is rebuilt, with the organization's plugins as they are then.
 
 ## License
 
