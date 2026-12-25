@@ -7,10 +7,8 @@ if [ -z "$IN_NIX_SHELL" ] && ! cargo --version >/dev/null 2>&1 && command -v nix
     exec nix develop -c "$0"
 fi
 
-echo '+cargo test'
-cargo test
-echo '+cargo clippy -- -D warnings'
-cargo clippy -- -D warnings
+echo '+cargo clippy --workspace --all-targets -- -D warnings'
+cargo clippy --workspace --all-targets -- -D warnings
 echo '+cargo fmt -- --check'
 cargo fmt -- --check
 echo '+make lua-lint'

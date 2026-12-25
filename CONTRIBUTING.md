@@ -57,6 +57,11 @@ the build compiles the tile protobuf with `protox`, so no system
 its form (StyLua, `stylua runtime plugins` fixes it), luacheck and the types
 lua-language-server sees. CI and the pre-commit hook run it too.
 
+The pre-commit hook (`.cargo-husky/hooks/pre-commit`) checks the format,
+clippy over every target and the Lua, but runs no tests: run them before
+a PR. The first `cargo test` in a clone installs it. A changed hook replaces
+yours only after `cargo clean -p cargo-husky` and the next `cargo test`.
+
 Docs are part of done. When you change a key, flag, option or module,
 grep `README.md`, `CLAUDE.md` and `docs/` for it in the same PR. Each
 fact lives in one file; other files link to it.
