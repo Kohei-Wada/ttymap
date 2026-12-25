@@ -243,8 +243,8 @@ where
     // The world questions: the same as `ttymap.world`'s, of this frame.
     table.set(
         "elevation",
-        scope.create_function(|_, (_self, lon, lat): (mlua::Table, f64, f64)| {
-            world::elevation(cell.borrow().world(), lon, lat)
+        scope.create_function(|lua, (_self, lon, lat): (mlua::Table, f64, f64)| {
+            world::elevation(lua, cell.borrow().world(), lon, lat)
         })?,
     )?;
     // `map:place(lon?, lat?)`: the frame's center by default.

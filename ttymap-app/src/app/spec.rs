@@ -15,6 +15,10 @@ use ttymap_engine::map::render::frame::{MapCell, MapFrame};
 use ttymap_engine::map::state::MapState;
 use ttymap_engine::theme::Indexed;
 use ttymap_lua::spec::{Ask, Turn};
+use ttymap_shared::input::{Input, KeyKind};
+use ttymap_shared::key::{KeyEvent, KeyModifiers};
+use ttymap_tui::app_event::AppEvent;
+use ttymap_tui::input::release;
 use ttymap_tui::theme::ThemeId;
 
 use super::{App, screen};
@@ -49,7 +53,9 @@ pub fn run(args: TestArgs, dirs: Option<&AppDirs>) -> Result<bool, String> {
         .map_err(|e| e.to_string())?
         .into_iter()
         .find(|layer| dirs.is_none_or(|d| *layer != d.config))
-        .ok_or("no ttymap runtime but the user's config")?;
+        .ok_or("no ttymap runtime but the user's config")?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
     ttymap_lua::set_runtime_path(vec![runtime.clone()]);
     let saved = ttymap_lua::api::http::answer_from_saved();
     ttymap_lua::tick::fix_wall_clock(START);
@@ -65,6 +71,7 @@ pub fn run(args: TestArgs, dirs: Option<&AppDirs>) -> Result<bool, String> {
         unsafe { std::env::set_var(var, root.join(dir)) };
     }
     let init = init_lua(&runtime, &dir, args.main.as_deref());
+    std::env::set_current_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 
     let result = (|| {
         let (mut passed, mut failed) = (0, 0);
@@ -119,8 +126,8 @@ fn spec_files(dir: &Path) -> Result<Vec<(PathBuf, String)>, String> {
 }
 
 /// The init.lua of a test: the plugin in `dir`, declared as a user
-/// declares it, and none of the default repositories. Its `lua/` comes
-/// right after `runtime`'s. Its `setup` is left to the test.
+/// declares it, and none of the default repositories. Its `lua/` and
+/// `test/` come right after `runtime`'s. Its `setup` is left to the test.
 fn init_lua(runtime: &Path, dir: &Path, main: Option<&str>) -> String {
     let repo: String = dir
         .file_name()
@@ -137,7 +144,7 @@ fn init_lua(runtime: &Path, dir: &Path, main: Option<&str>) -> String {
         .collect();
     let main = main.map_or("nil".to_string(), |m| format!("{m:?}"));
     format!(
-        r#"local runtime, own = [==[{runtime}/lua/?/init.lua;]==], [==[{dir}/lua/?.lua;{dir}/lua/?/init.lua;]==]
+        r#"local runtime, own = [==[{runtime}/lua/?/init.lua;]==], [==[{dir}/lua/?.lua;{dir}/lua/?/init.lua;{dir}/test/?.lua;]==]
 local _, at = package.path:find(runtime, 1, true)
 package.path = package.path:sub(1, at) .. own .. package.path:sub(at + 1)
 local list = {{}}
@@ -155,6 +162,7 @@ struct TestApp {
     terminal: Terminal<TestBackend>,
     started: Instant,
     clock: Duration,
+    events: std::sync::mpsc::Sender<AppEvent>,
 }
 
 impl TestApp {
@@ -190,7 +198,7 @@ impl TestApp {
             keymap,
             theme_id,
             map_state,
-            EngineHandle::detached(tx),
+            EngineHandle::detached(tx.clone()),
             builtin,
             lua,
         );
@@ -209,6 +217,7 @@ impl TestApp {
             app,
             terminal,
             clock: Duration::ZERO,
+            events: tx,
         })
     }
 
@@ -222,6 +231,15 @@ impl TestApp {
                 Turn::Ask(Ask::Keys(keys)) => {
                     for key in keys {
                         self.app.handle_key_event(key);
+                        self.frame(1.0 / 60.0);
+                    }
+                }
+                Turn::Ask(Ask::Release(keys)) => {
+                    for key in keys {
+                        let key = KeyEvent::new(release::key_id(key.code), KeyModifiers::NONE);
+                        self.app.handle_input(Input::ReportsReleases, &self.events);
+                        self.app
+                            .handle_input(Input::Key(key, KeyKind::Release), &self.events);
                         self.frame(1.0 / 60.0);
                     }
                 }

@@ -93,6 +93,110 @@ fn the_plugin_loads_its_own_modules_first() {
     );
 }
 
+/// Run `ttymap test` from `home` on a repository `ttymap-own` there,
+/// with `files` written into it beside a plugin `own`.
+fn own(home: &Path, files: &[(&str, &str)]) -> Output {
+    let repo = home.join("ttymap-own");
+    for (file, text) in [("lua/plugin/own.lua", "return {}")].iter().chain(files) {
+        let file = repo.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    common::ttymap(home)
+        .args(["test", "ttymap-own"])
+        .current_dir(home)
+        .output()
+        .expect("run ttymap")
+}
+
+#[test]
+fn specs_share_what_test_holds_and_run_in_the_repository() {
+    let out = own(
+        &common::home("shared"),
+        &[
+            (
+                "test/helper.lua",
+                "return io.open('lua/plugin/own.lua') ~= nil",
+            ),
+            (
+                "test/own_spec.lua",
+                "it('shares a helper', function() assert(require 'helper') end)",
+            ),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout,
+        "ok   test/own_spec.lua: shares a helper\n1 passed, 0 failed\n"
+    );
+}
+
+#[test]
+fn a_test_lets_go_of_keys_as_a_terminal_does() {
+    let spec = r#"local t = require "ttymap.test"
+local log = {}
+local function bind()
+    ttymap.register_keybind({
+        id = "own_hold", key = "b",
+        invoke = function() log[#log + 1] = "down" end,
+        on_release = function() log[#log + 1] = "up" end,
+    })
+end
+it("holds no key where releases do not come", function()
+    bind()
+    t.keys("b", "b")
+    t.step(10)
+    assert(not ttymap.keymap.releases())
+    assert(table.concat(log, " ") == "down down", table.concat(log, " "))
+end)
+it("lets go of a key once releases come", function()
+    log = {}
+    bind()
+    t.keys("b")
+    t.release("b")
+    assert(ttymap.keymap.releases())
+    t.keys("b", "b")
+    t.step(10)
+    assert(table.concat(log, " ") == "down down down", table.concat(log, " "))
+    t.release("b")
+    assert(table.concat(log, " ") == "down down down up", table.concat(log, " "))
+end)
+"#;
+    let out = own(&common::home("release"), &[("test/own_spec.lua", spec)]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout,
+        "ok   test/own_spec.lua: holds no key where releases do not come
+ok   test/own_spec.lua: lets go of a key once releases come
+2 passed, 0 failed
+"
+    );
+}
+
+#[test]
+fn a_test_stands_on_the_ground_it_sets() {
+    let spec = r#"local t = require "ttymap.test"
+it("stands on the ground it sets", function()
+    assert(ttymap.world.elevation(139.7, 35.7) == nil)
+    local seen
+    ttymap.on_tick(function(frame) seen = frame:elevation(139.7, 35.7) end)
+    t.ground(120)
+    t.step()
+    assert(ttymap.world.elevation(139.7, 35.7) == 120)
+    assert(seen == 120, tostring(seen))
+end)
+"#;
+    let out = own(&common::home("ground"), &[("test/own_spec.lua", spec)]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout,
+        "ok   test/own_spec.lua: stands on the ground it sets\n1 passed, 0 failed\n"
+    );
+}
+
 #[test]
 fn a_plugin_it_cannot_find_is_an_error() {
     let out = test(&common::home("none"), &["plugins"]);

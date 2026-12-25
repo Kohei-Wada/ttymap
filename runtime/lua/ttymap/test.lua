@@ -20,6 +20,16 @@ function M.keys(...)
     ask("keys", ...)
 end
 
+--- Let go of keys, each followed by one frame, as a terminal that
+--- reports releases does: the first tells ttymap that releases come.
+---@param ... string
+function M.release(...)
+    for i = 1, select("#", ...) do
+        if type((select(i, ...))) ~= "string" then error("ttymap.test.release: keys are strings", 2) end
+    end
+    ask("release", ...)
+end
+
 --- Run `n` frames (1 when nil), each moving `ttymap.now()` by `dt`
 --- seconds (1/60 when nil).
 ---@param n? integer
@@ -31,6 +41,16 @@ function M.step(n, dt)
         error("ttymap.test.step: dt is seconds, 0 or more", 2)
     end
     ask("step", n, dt)
+end
+
+--- Stand the world on ground `metres` above sea wherever the frame
+--- knows none, as `ttymap.world.elevation` and `frame:elevation` answer.
+---@param metres number
+function M.ground(metres)
+    if type(metres) ~= "number" or not (metres > -math.huge and metres < math.huge) then
+        error("ttymap.test.ground: metres is a finite number", 2)
+    end
+    ask("ground", metres)
 end
 
 --- The screen as the last frame left it, its rows joined by "\n".
