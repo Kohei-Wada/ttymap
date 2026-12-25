@@ -1,9 +1,10 @@
 //! Roads in the 3D view: the near tiles' ways, and past them the mid
 //! band's and the far ground's, thinning out into the fog.
 
+use super::bridges::Known;
 use super::camera::{CORNERS, Camera, Placement, ROUNDING, Surface, clip, cross_near, hypot};
 use super::cover::Patch;
-use super::deck::{Step, deck_z, lerp, mitres, walk};
+use super::deck::{Deck, Step, deck_z, lerp, mitres, walk};
 use super::fog::Fog;
 use super::look::Colors;
 use super::record::{self, Edge, Out, Segment};
@@ -68,6 +69,41 @@ fn road_fog(way: Way) -> f32 {
         Way::Motorway => 0.6,
         _ => 0.3,
     }
+}
+
+/// Fog past which a known bridge's road is left out: as far as the far
+/// ground shows, to the horizon. A bridge alone crowds no row, as the far
+/// roads would.
+const KNOWN_FOG: f32 = 1.0;
+
+/// Whether deck `d`, of a way drawn as `way`, is on a known bridge and so
+/// carries on as a line in the air past its end: not a path's, too small.
+fn known(d: &Deck, way: Way) -> bool {
+    !d.lift.is_empty() && way != Way::Path
+}
+
+/// Metres off a known bridge's way a far road's line may lie and still be
+/// that way: a coarse tile moves a line that much.
+const ON_KNOWN: f32 = 30.0;
+
+/// Whether the segment from `a` to `b` (metres east and north) runs
+/// along one of the `known` bridges' ways, within `ON_KNOWN` of it.
+fn on_known(known: &[&Known], a: [f32; 2], b: [f32; 2]) -> bool {
+    let off = |p: [f32; 2], s: &[[f32; 3]]| {
+        let (e, q) = (
+            [s[1][0] - s[0][0], s[1][1] - s[0][1]],
+            [p[0] - s[0][0], p[1] - s[0][1]],
+        );
+        let t =
+            ((q[0] * e[0] + q[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]).max(1e-6)).clamp(0.0, 1.0);
+        (q[0] - e[0] * t).hypot(q[1] - e[1] * t)
+    };
+    let near = |p: [f32; 2]| {
+        known
+            .iter()
+            .any(|k| k.pts.windows(2).any(|s| off(p, s) <= ON_KNOWN))
+    };
+    near(a) && near(b) && near([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0])
 }
 
 /// Camera distances of depth past which a way of the near tiles is left
@@ -284,6 +320,8 @@ struct BandTile<'a> {
     /// Where the tile lies on the roads' tile, in its units.
     off: [f32; 2],
     scale: f32,
+    /// Those of the known bridges' ways that may lie on it.
+    known: Vec<&'a Known>,
 }
 
 impl BandTile<'_> {
@@ -299,6 +337,22 @@ impl BandTile<'_> {
             .into_iter()
             .fold(f32::MAX, f32::min)
     }
+}
+
+/// Those of the `known` bridges' ways that may lie on the tile at `place`.
+fn known_on(place: Placement, known: &[Known]) -> Vec<&Known> {
+    if known.is_empty() {
+        return Vec::new();
+    }
+    let c = CORNERS.map(|c| place.at(c));
+    let lo = |i: usize| c.iter().map(|c| c[i]).fold(f32::MAX, f32::min) - ON_KNOWN;
+    let hi = |i: usize| c.iter().map(|c| c[i]).fold(f32::MIN, f32::max) + ON_KNOWN;
+    known
+        .iter()
+        .filter(|k| {
+            k.bbox[0] <= hi(0) && k.bbox[2] >= lo(0) && k.bbox[1] <= hi(1) && k.bbox[3] >= lo(1)
+        })
+        .collect()
 }
 
 impl<O: Out> Painter<O> {
@@ -321,11 +375,17 @@ impl<O: Out> Painter<O> {
             let faint = mix(colors.way(way), colors.bg, 0.15);
             self.draw_ways(cam, bands, c, (colors.way(way), faint), fog);
         }
-        self.draw_decks(cam, bands, zoom, colors);
+        // A known bridge's lines in the air pale from where its decks end.
+        let air = fog.map(|fog| Fog {
+            start: cam.dist * way_end(cam, Way::Motorway),
+            ..fog
+        });
+        self.draw_decks(cam, bands, zoom, colors, air);
         self.draw_portals(cam, bands, zoom, colors);
-        let Some(fog) = fog else {
+        let (Some(fog), Some(air)) = (fog, air) else {
             return;
         };
+        self.draw_known(cam, bands, colors, air);
         for i in self.mine(bands.far.len()) {
             let t = &bands.far[i];
             if let Some((c, key, on)) = &t.cover {
@@ -335,6 +395,7 @@ impl<O: Out> Painter<O> {
                     ground: bands.band(cam, &t.grid, t.place, t.cells),
                     off,
                     scale,
+                    known: known_on(t.place, &bands.known),
                 };
                 self.far_ways(cam, &tile, &c.roads, zoom, colors, fog);
             }
@@ -346,6 +407,7 @@ impl<O: Out> Painter<O> {
                 ground: bands.band(cam, &m.grid, m.place, m.cells),
                 off: [0.0, 0.0],
                 scale: 1.0,
+                known: known_on(m.place, &bands.known),
             };
             self.mid_ways(cam, &tile, &m.scene, zoom, colors, fog);
         }
@@ -464,7 +526,11 @@ impl<O: Out> Painter<O> {
             };
             let segs = &kerbs.quads[l.quads.clone()];
             let line = &scene.ways[l.way].rings[l.ring];
-            if l.deck.is_some() {
+            if let Some(d) = l.deck {
+                // A known bridge's carries on in the air, with its deck.
+                if known(&scene.decks[d], way) {
+                    continue;
+                }
                 for pair in line.windows(2) {
                     self.way_segment(cam, &near, (pair[0], pair[1], Part::Beyond));
                 }
@@ -500,7 +566,16 @@ impl<O: Out> Painter<O> {
     /// it is a band, so it hides what is under it, and its kerbs or its
     /// line as edges.
     /// Past its end it carries on on the ground, with the other ways.
-    fn draw_decks(&mut self, cam: &Camera, bands: &Bands, zoom: f64, colors: &Colors) {
+    /// A known bridge's carries on past its end under the `fog` as a line
+    /// at the same height.
+    fn draw_decks(
+        &mut self,
+        cam: &Camera,
+        bands: &Bands,
+        zoom: f64,
+        colors: &Colors,
+        fog: Option<Fog>,
+    ) {
         if !self.marks {
             return;
         }
@@ -516,9 +591,16 @@ impl<O: Out> Painter<O> {
                 let (place, lift) = (*place, bands.lift(cam, i));
                 for d in &scene.decks {
                     let w = &scene.ways[d.way];
-                    if WAYS[c] != w.what.way
-                        || !place.sees(cam, w.bounds, w.what.deck.max(d.top()), end)
-                    {
+                    if WAYS[c] != w.what.way {
+                        continue;
+                    }
+                    // All of a known bridge's decks give way to lines alike.
+                    let on = fog.filter(|_| known(d, w.what.way));
+                    let (end, far) = match on {
+                        Some(_) => (way_end(cam, Way::Motorway), f32::MAX),
+                        None => (end, end),
+                    };
+                    if !place.sees(cam, w.bounds, w.what.deck.max(d.top()), far) {
                         continue;
                     }
                     let [s0, s1] = d.within;
@@ -559,6 +641,10 @@ impl<O: Out> Painter<O> {
                         let a = raise(lerp(pair[0], pair[1], ta), c[0], knee);
                         let b = raise(lerp(pair[0], pair[1], tb), c[1], knee);
                         if cam.depth(a[1], a[2]).min(cam.depth(b[1], b[2])) > cam.dist * end {
+                            if let (Some(fog), Some((a, b))) = (on, clip(cam, a, b)) {
+                                let road = (a, b, color, KNOWN_FOG);
+                                self.rec.raised(road, fog, record::ROAD_FADE);
+                            }
                             continue;
                         }
                         let Some([l0, l1, r1, r0]) = segs.get(seg).copied().flatten() else {
@@ -580,6 +666,30 @@ impl<O: Out> Painter<O> {
             }
         }
         self.kerbs = kerbs;
+    }
+
+    /// This painter's share of the known bridges' ways past the near tiles,
+    /// each at its height over the sea, under the `fog`.
+    fn draw_known(&mut self, cam: &Camera, bands: &Bands, colors: &Colors, fog: Fog) {
+        if !self.marks {
+            return;
+        }
+        let sea = if bands.terrain { -bands.pivot } else { 0.0 };
+        let bend = cam.bend();
+        let at = |p: [f32; 3]| {
+            let [x, y] = cam.turn(p[0], p[1]);
+            [x, y, p[2] + sea - bend.drop(x, y)]
+        };
+        for i in self.mine(bands.known.len()) {
+            let k = &bands.known[i];
+            let color = colors.way(k.class);
+            for pair in k.pts.windows(2) {
+                if let Some((a, b)) = clip(cam, at(pair[0]), at(pair[1])) {
+                    let road = (a, b, color, KNOWN_FOG);
+                    self.rec.raised(road, fog, record::ROAD_FADE);
+                }
+            }
+        }
     }
 
     /// This painter's share of the near tiles' tunnel mouths that face the
@@ -831,7 +941,8 @@ impl<O: Out> Painter<O> {
 
     /// Queue the part of a road's lines (in the low-zoom tile's units)
     /// that lies on the far tile `tile`, on its terrain and the earth's
-    /// curve.
+    /// curve; not where it runs along one of the known bridges' ways,
+    /// which stand in the air there.
     fn band_line<T>(
         &mut self,
         cam: &Camera,
@@ -856,6 +967,10 @@ impl<O: Out> Painter<O> {
                 let Some((a, b)) = terrain::on_tile(uv(pair[0]), uv(pair[1])) else {
                     continue;
                 };
+                let known = &tile.known;
+                if !known.is_empty() && on_known(known, tile.place.at(a), tile.place.at(b)) {
+                    continue;
+                }
                 let mut stops = std::mem::take(&mut self.stops);
                 for (p, q) in terrain::pieces(cam, tile.place, tile.ground, a, b, &mut stops) {
                     if let Some((p, q)) = clip(cam, p, q) {
@@ -1356,7 +1471,7 @@ mod tests {
                 ..Default::default()
             };
             p.rec.reset(cam.w as usize, cam.h as usize, cam.h as usize);
-            p.draw_decks(&cam, &bands, 18.0, &Colors::new(&crate::theme::DARK));
+            p.draw_decks(&cam, &bands, 18.0, &Colors::new(&crate::theme::DARK), None);
             for c in 0..WAYS.len() {
                 let edges: Vec<_> = p.rec.edges(record::DECK_EDGES + c).collect();
                 // A band's kerbs, one piece at a time.
@@ -1402,6 +1517,122 @@ mod tests {
         }
         assert!(ramp > 0 && level > 0 && joint > 0, "{ramp} {level} {joint}");
         assert_eq!(high > 0, lifted, "{high} points over 80 m");
+    }
+
+    #[test]
+    fn a_known_bridge_goes_on_past_its_decks_end_in_the_air() {
+        known_past_end(true);
+    }
+
+    #[test]
+    fn a_bridge_not_known_ends_with_its_deck() {
+        known_past_end(false);
+    }
+
+    /// Draws a bridge running north from the map center for about 2.3 km
+    /// over hills, `lifted` as a known one, and asks how high each line
+    /// past its deck's end stands where it was drawn.
+    fn known_past_end(lifted: bool) {
+        use super::super::blocks::{Blocks, Slab};
+        use super::super::{Bands, Painter};
+        use crate::map::terrain::grid::Grid;
+        use std::sync::Arc;
+
+        let mut scene = lines(&[(
+            &[("brunnel", "bridge"), ("layer", "1")],
+            &[(2000, 4000), (2000, 2000), (2000, 100)],
+        )]);
+        if lifted {
+            let d = &mut scene.decks[0];
+            let len = d.along[d.along.len() - 1];
+            d.lift = (0..=40)
+                .map(|i| {
+                    let s = len * i as f32 / 40.0;
+                    [s, 40.0 - 60.0 * (s / len - 0.5).abs()]
+                })
+                .collect();
+        }
+        let d = &scene.decks[0];
+        let w = &scene.ways[d.way];
+        let slab = Slab {
+            line: w.rings[d.ring].clone(),
+            width: w.what.width,
+            high: w.what.deck,
+            deck: d.clone(),
+        };
+        scene.blocks = Arc::new(Blocks::new(&[], vec![slab], 4096));
+        let scene = Arc::new(scene);
+        let grid = Arc::new(Grid::from_fn(|[u, v]| {
+            20.0 + 15.0 * (u * 9.0).sin() * (v * 7.0 + 1.0).cos()
+        }));
+        let ground = |p: [f32; 2]| grid.at(p);
+        let view = crate::map::View3d {
+            pitch: 20.0,
+            ..Default::default()
+        };
+        let (m, cam) = (2400.0, Camera::new(35.69, 17.0, view, 160, 400, 17));
+        let back = |(sx, sy, inv): (f32, f32, f32)| {
+            let d = 1.0 / inv;
+            let v = (cam.cy - sy) * d / cam.fy;
+            [
+                (sx - cam.w / 2.0) * d / cam.f,
+                v * cam.sin_p + (d - cam.dist) * cam.cos_p,
+                v * cam.cos_p - (d - cam.dist) * cam.sin_p + cam.zp,
+            ]
+        };
+        let place = Placement::square(-2000.0 / 4096.0 * m, 4000.0 / 4096.0 * m, m);
+        let mut bands = Bands::new(true, 0.0);
+        bands.scenes.push((scene.clone(), place));
+        bands.grids.push(Some(grid.clone()));
+        let mut p: Painter = Painter {
+            part: (0, 1),
+            marks: true,
+            ..Default::default()
+        };
+        p.rec.reset(cam.w as usize, cam.h as usize, cam.h as usize);
+        let fog = Fog {
+            start: cam.dist,
+            end: 1e6,
+        };
+        p.draw_decks(
+            &cam,
+            &bands,
+            18.0,
+            &Colors::new(&crate::theme::DARK),
+            Some(fog),
+        );
+        let end = cam.dist * way_end(&cam, Way::Motorway);
+        let raised: Vec<_> = p.rec.raised_roads().collect();
+        if !lifted {
+            assert!(raised.is_empty(), "{} lines in the air", raised.len());
+            return;
+        }
+        assert!(raised.len() > 10, "{} lines in the air", raised.len());
+        let (mut nearest, mut on) = (f32::MAX, 0);
+        for &&(a, b, ..) in &raised {
+            for dot in [a, b] {
+                nearest = nearest.min(1.0 / dot.2);
+                let [x, y, z] = back(dot);
+                let [east, north] = cam.unturn([x, y]);
+                let at = [(east - place.east) / m, (place.north - north) / m];
+                let drawn = z + cam.bend().drop(x, y);
+                // Where the deck answers: its far ramp meets coarser ground.
+                let Some(answer) = scene
+                    .blocks
+                    .deck(at.map(f64::from), drawn + 0.01, m, ground)
+                else {
+                    continue;
+                };
+                assert!(
+                    (answer - drawn).abs() < 0.05,
+                    "drawn {drawn}, answered {answer}"
+                );
+                on += 1;
+            }
+        }
+        assert!(on > 10, "{on} on the deck");
+        // They begin where the deck ends, a step of it away at most.
+        assert!((nearest - end).abs() < 0.02 * end, "{nearest} from {end}");
     }
 
     #[test]

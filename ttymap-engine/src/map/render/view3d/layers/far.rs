@@ -107,6 +107,37 @@ impl Layers {
         self.hard = hard;
     }
 
+    /// Draw a road past the near ones standing in the air, as `far_road`
+    /// does one on the terrain, but hidden by whatever stands in front of
+    /// it and over the sky.
+    pub(in crate::map::render::view3d) fn raised_road(
+        &mut self,
+        road: &Segment,
+        fog: Fog,
+        fade: f32,
+        tints: &mut Tints,
+    ) {
+        let &(a, b, color, cut) = road;
+        let mut line = std::mem::take(&mut self.line);
+        let mut hard = std::mem::take(&mut self.hard);
+        let (front, w, base) = (&self.near, self.w, self.base);
+        self.walk((a.0, a.1), (b.0, b.1), |i, t| {
+            let near = dot_depth(w, a, b, i, t);
+            if near < front[i - base] * (1.0 - SLACK) {
+                return;
+            }
+            let t = fog.at(1.0 / near);
+            let keep = ((cut - t) / (cut * fade)).min(1.0);
+            if order(i / w, i % w) >= keep * 16.0 {
+                return;
+            }
+            line[i - base] = tints.at(color, Fog::tint(t));
+            hard[i - base] = true;
+        });
+        self.line = line;
+        self.hard = hard;
+    }
+
     /// Draw the horizon along the top of the ground, `tops` as
     /// `ground_tops` gives it, where it lies at least `from` metres of depth away,
     /// colored by the water or land there, with a band of the sky's haze

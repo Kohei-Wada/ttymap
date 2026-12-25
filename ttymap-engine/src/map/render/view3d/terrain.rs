@@ -819,6 +819,7 @@ mod tests {
             _: f32,
         ) {
         }
+        fn raised(&mut self, _: super::super::record::Segment, _: super::super::fog::Fog, _: f32) {}
         fn edge(&mut self, _: usize, _: super::super::record::Edge) {}
     }
 
