@@ -36,6 +36,7 @@ mod sky;
 mod store;
 pub use self::sky::SkyLook;
 mod terrain;
+mod trees;
 mod walls;
 mod world;
 pub use self::world::{Wall, World};
@@ -1663,6 +1664,9 @@ impl<O: Out> Painter<O> {
         self.draw_ground(cam, bands, colors);
         self.draw_roads(cam, bands, f.zoom, colors, fog);
         self.draw_buildings(f, mids);
+        if bands.terrain {
+            self.draw_trees(cam, bands, colors);
+        }
     }
 
     /// Mesh this painter's share of the near and far terrain tiles.

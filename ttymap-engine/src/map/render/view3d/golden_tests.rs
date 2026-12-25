@@ -4210,3 +4210,24 @@ fn a_kept_map_draws_as_a_fresh_one_whatever_changes() {
         step("no terrain", &inputs, &mut rs, false);
     }
 }
+
+#[test]
+fn a_wood_on_terrain_stands_trees_near_the_eye() {
+    let wood = Colors::new(&crate::theme::DARK).wood;
+    let flat = |_: f64, _: f64| 300.0;
+    let woods = |_: &TileKey| inside("landcover", "wood");
+    let f = Shot {
+        fixture: &BARE,
+        zoom: 17.0,
+        view: look(0.0, 75.0),
+        ground: Some(&flat),
+        others: Some(&woods),
+        ..Shot::default()
+    }
+    .take();
+    // The woods' dots under the trees are two to a cell.
+    let solid = (f.cells.iter())
+        .filter(|c| c.fg == wood && (c.ch as u32 - 0x2800).count_ones() >= 6)
+        .count();
+    assert!(solid > COLS * ROWS / 10, "{solid}");
+}

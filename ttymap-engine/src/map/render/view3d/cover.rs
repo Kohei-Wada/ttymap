@@ -2,6 +2,7 @@
 //! tiles, and the water of the far ground.
 
 use super::scene::{Ground, Scene};
+use super::trees::Stands;
 use crate::map::render::renderer::Renderer;
 use crate::map::tile::decode::DecodedTile;
 use crate::map::tile::{PropertyValue, TileKey};
@@ -29,11 +30,13 @@ pub(super) struct Cover {
     cells: Vec<u16>,
     /// FINE² classes of 2 bits for each cell an edge crosses.
     fine: Vec<u8>,
+    /// The trees in its woods.
+    pub(super) trees: Stands,
 }
 
 impl Cover {
-    /// Parks and woods of a near tile.
-    pub(super) fn new(scene: &Scene) -> Self {
+    /// Parks and woods of the near tile `key`, and its trees.
+    pub(super) fn new(key: &TileKey, scene: &Scene) -> Self {
         let shapes: Vec<_> = (scene.ground.iter())
             .filter_map(|g| match g.what {
                 Ground::Green => Some((&g.rings[..], PARK)),
@@ -41,7 +44,9 @@ impl Cover {
                 Ground::Water => None,
             })
             .collect();
-        Self::near(&shapes)
+        let mut c = Self::near(&shapes);
+        c.trees = Stands::new(key, scene, &c);
+        c
     }
 
     /// `shapes`' rings (tile units) with their class, later ones on top.
@@ -125,13 +130,18 @@ impl Cover {
             );
         }
         fine.shrink_to_fit();
-        Cover { cells, fine }
+        Cover {
+            cells,
+            fine,
+            trees: Stands::default(),
+        }
     }
 
     fn coarse(cells: Vec<u8>) -> Self {
         Cover {
             cells: cells.into_iter().map(u16::from).collect(),
             fine: Vec::new(),
+            trees: Stands::default(),
         }
     }
 
@@ -165,7 +175,7 @@ impl Cover {
     }
 
     pub(super) fn bytes(&self) -> usize {
-        self.cells.len() * 2 + self.fine.len()
+        self.cells.len() * 2 + self.fine.len() + self.trees.bytes()
     }
 
     pub(super) fn at(&self, [u, v]: [f32; 2]) -> u8 {
