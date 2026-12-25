@@ -6,12 +6,14 @@
 -- columns side by side where the window is wide enough, else one.
 
 local fmt = require "ttymap.fmt"
+local whats_new = require "ttymap.whats_new"
 local window = require "ttymap.window"
 
 local URL_USAGE = "https://kohei-wada.github.io/ttymap/docs/usage.html"
 local URL_MAPSCII = "https://github.com/rastapasta/mapscii"
 local URL_PLUGINS = "https://github.com/ttymap"
 local URL_HOME = "https://github.com/Kohei-Wada/ttymap"
+local URL_RELEASE = "https://github.com/Kohei-Wada/ttymap/releases/tag/v"
 
 local GAP = 3 -- cells between the two columns
 
@@ -71,8 +73,8 @@ end
 -- The window that had focus when help opened.
 local focused = { name = "", keys = {} }
 
--- The sections, `{ title, rows = { { key, label }, ... } }`, of the left
--- column and of the right one.
+-- The sections, `{ title, rows = { { key, label }, ... } }` or
+-- `{ title, text = { line, ... } }`, of the left column and of the right one.
 local function build_sections()
     local list = ttymap.keymap.list()
     local builtin = {}
@@ -119,6 +121,9 @@ local function build_sections()
     local left = {}
     if #focused.keys > 0 then left[1] = { title = focused.name, rows = focused.keys } end
     left[#left + 1] = { title = "windows", rows = windows }
+    if whats_new[ttymap.version] then
+        left[#left + 1] = { title = "What's new in " .. ttymap.version, text = whats_new[ttymap.version] }
+    end
     return left, { { title = "map", rows = map } }
 end
 
@@ -126,7 +131,7 @@ end
 local function column(sections)
     local keyw, width = 0, 0
     for _, section in ipairs(sections) do
-        for _, row in ipairs(section.rows) do
+        for _, row in ipairs(section.rows or {}) do
             keyw = math.max(keyw, fmt.width(row.key))
         end
     end
@@ -136,7 +141,12 @@ local function column(sections)
         local cells = fmt.width(section.title)
         width = math.max(width, cells)
         lines[#lines + 1] = { { { text = section.title, style = "accent" } }, cells }
-        for _, row in ipairs(section.rows) do
+        for _, text in ipairs(section.text or {}) do
+            cells = fmt.width(text)
+            width = math.max(width, cells)
+            lines[#lines + 1] = { { { text = text, style = "body" } }, cells }
+        end
+        for _, row in ipairs(section.rows or {}) do
             cells = keyw + 1 + fmt.width(row.label)
             width = math.max(width, cells)
             lines[#lines + 1] = {
@@ -192,12 +202,14 @@ local function build_lines(width)
     end
     add({})
     add({ { text = "ttymap v" .. ttymap.version, style = "accent" } })
-    for _, link in ipairs({
+    local links = {
         { "How to use", URL_USAGE },
         { "Inspired by", URL_MAPSCII },
         { "More plugins", URL_PLUGINS },
         { "Bugs and PRs", URL_HOME },
-    }) do
+    }
+    if whats_new[ttymap.version] then table.insert(links, 1, { "What's new", URL_RELEASE .. ttymap.version }) end
+    for _, link in ipairs(links) do
         add({ { text = pad(link[1], 15), style = "body" }, { text = link[2], style = "link" } })
     end
     return lines

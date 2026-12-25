@@ -15,10 +15,16 @@ const PAN: &str = r#"
 /// returning `list`: the width it asks for, and its rows `width` cells
 /// wide (None: as wide as it asks for), one string each.
 fn help(focused: &str, list: &str, width: Option<usize>) -> (usize, Vec<String>) {
+    help_at("9.9", focused, list, width)
+}
+
+/// [`help`] in ttymap `version`.
+fn help_at(version: &str, focused: &str, list: &str, width: Option<usize>) -> (usize, Vec<String>) {
     let vm = Vm::new();
     vm.exec(&format!(
         r#"
-        ttymap.version = "9.9"
+        ttymap.version = "{version}"
+        require("ttymap.whats_new")["9.9.0"] = {{ "Cars to drive", "Tunnels" }}
         ttymap.window.open = function(spec)
             spec_open = spec
             return {{ close = function() end }}
@@ -187,4 +193,47 @@ fn wide_characters_keep_the_columns_straight() {
         .map(|(row, right)| cells(&row[..row.find(right).expect(right)]))
         .collect();
     assert_eq!(starts, [starts[0]; 4], "{rows:#?}");
+}
+
+#[test]
+fn help_says_what_is_new_in_this_version_below_the_windows() {
+    let (_, rows) = help_at("9.9.0", ON_THE_MAP, PAN, Some(40));
+    let rows = squeezed(&rows);
+    assert_eq!(
+        rows[..10],
+        [
+            "windows",
+            "Tab/S-Tab Cycle focus",
+            ": Command palette",
+            "",
+            "What's new in 9.9.0",
+            "Cars to drive",
+            "Tunnels",
+            "",
+            "map",
+            "h j k l, arrows Pan",
+        ]
+    );
+    assert_eq!(
+        rows[rows.len() - 6..rows.len() - 4],
+        [
+            "ttymap v9.9.0",
+            "What's new https://github.com/Kohei-Wada/ttymap/releases/tag/v9.9.0",
+        ]
+    );
+
+    let (_, rows) = help_at("9.9.0", ON_THE_MAP, PAN, None);
+    assert_eq!(
+        squeezed(&rows[4..6]),
+        [
+            "What's new in 9.9.0 Right / C-Left drag Turn, tilt in 3D",
+            "Cars to drive"
+        ]
+    );
+}
+
+#[test]
+fn help_without_lines_for_this_version_says_nothing_new() {
+    let (_, rows) = help_at("9.9.1", ON_THE_MAP, PAN, Some(40));
+    assert!(!rows.iter().any(|r| r.contains("new")), "{rows:#?}");
 }

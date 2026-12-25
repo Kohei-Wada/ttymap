@@ -624,3 +624,152 @@ fn the_start_hint_stops_once_help_has_been_opened() {
     );
     assert!(start_hints(Some(&data), false, "").is_empty());
 }
+
+/// `init` for [`start_hints`]: ttymap at 9.9.0 with lines for it, help
+/// opened before when `opened`, and `seen` the version kept (None: none).
+fn at_9_9_0(opened: bool, seen: Option<&str>) -> String {
+    let seen = seen.map_or(String::new(), |v| {
+        format!(r#"ttymap.storage.open("whats_new"):set("seen", "{v}")"#)
+    });
+    format!(
+        r#"
+        ttymap.version = "9.9.0"
+        require("ttymap.whats_new")["9.9.0"] = {{ "Something new" }}
+        if {opened} then ttymap.storage.open("help"):set("opened", true) end
+        {seen}
+        "#
+    )
+}
+
+const NOTICE: &str = "ttymap 9.9.0: what's new in ? help";
+
+#[test]
+fn a_first_install_keeps_the_version_and_says_only_the_start_hint() {
+    let data = crate::test_support::temp_dir("whats-new-first");
+    assert_eq!(
+        start_hints(Some(&data), false, &at_9_9_0(false, None)),
+        ["? help · : commands"]
+    );
+    // Help opened since: this version was seen at the install.
+    let opened = r#"
+        ttymap.version = "9.9.0"
+        require("ttymap.whats_new")["9.9.0"] = { "Something new" }
+        ttymap.storage.open("help"):set("opened", true)
+        "#;
+    assert!(start_hints(Some(&data), false, opened).is_empty());
+}
+
+#[test]
+fn an_update_from_before_the_notice_says_what_is_new_once() {
+    let data = crate::test_support::temp_dir("whats-new-before");
+    assert_eq!(
+        start_hints(Some(&data), false, &at_9_9_0(true, None)),
+        [NOTICE]
+    );
+    let again = r#"
+        ttymap.version = "9.9.0"
+        require("ttymap.whats_new")["9.9.0"] = { "Something new" }
+        "#;
+    assert!(start_hints(Some(&data), false, again).is_empty());
+}
+
+#[test]
+fn an_update_from_an_older_version_says_what_is_new() {
+    for older in ["9.8.3", "9.8.10", "8.99.0"] {
+        let data = crate::test_support::temp_dir(&format!("whats-new-older-{older}"));
+        assert_eq!(
+            start_hints(Some(&data), false, &at_9_9_0(true, Some(older))),
+            [NOTICE],
+            "{older}"
+        );
+    }
+}
+
+#[test]
+fn the_same_or_a_newer_version_says_nothing_new() {
+    for seen in ["9.9.0", "9.10.0", "10.0.0"] {
+        let data = crate::test_support::temp_dir(&format!("whats-new-same-{seen}"));
+        assert!(
+            start_hints(Some(&data), false, &at_9_9_0(true, Some(seen))).is_empty(),
+            "{seen}"
+        );
+    }
+}
+
+#[test]
+fn a_scripted_start_neither_says_nor_keeps_what_is_new() {
+    let data = crate::test_support::temp_dir("whats-new-scripted");
+    assert!(start_hints(Some(&data), true, &at_9_9_0(true, Some("9.8.0"))).is_empty());
+    assert_eq!(
+        start_hints(Some(&data), false, &at_9_9_0(true, None)),
+        [NOTICE]
+    );
+}
+
+#[test]
+fn a_version_without_lines_says_nothing_new() {
+    let data = crate::test_support::temp_dir("whats-new-no-lines");
+    let init = r#"
+        ttymap.version = "9.9.1"
+        require("ttymap.whats_new")["9.9.0"] = { "Something new" }
+        ttymap.storage.open("help"):set("opened", true)
+        ttymap.storage.open("whats_new"):set("seen", "9.8.0")
+        "#;
+    assert!(start_hints(Some(&data), false, init).is_empty());
+}
+
+#[test]
+fn the_start_hint_goes_first_and_the_notice_waits() {
+    let data = crate::test_support::temp_dir("whats-new-waits");
+    assert_eq!(
+        start_hints(Some(&data), false, &at_9_9_0(false, Some("9.8.0"))),
+        ["? help · : commands"]
+    );
+    assert_eq!(
+        start_hints(Some(&data), false, &at_9_9_0(true, None)),
+        [NOTICE]
+    );
+}
+
+#[test]
+fn the_notice_names_the_key_help_is_bound_to() {
+    let data = crate::test_support::temp_dir("whats-new-key");
+    let init = at_9_9_0(true, Some("9.8.0"))
+        + r#"
+        ttymap.keymap.list = function()
+            return { { id = "help", keys = { "H" }, label = "Toggle help", builtin = false } }
+        end"#;
+    assert_eq!(
+        start_hints(Some(&data), false, &init),
+        ["ttymap 9.9.0: what's new in H help"]
+    );
+}
+
+#[test]
+fn the_notice_can_be_turned_off() {
+    let data = crate::test_support::temp_dir("whats-new-off");
+    let init = at_9_9_0(true, Some("9.8.0"))
+        + r#"require("plugin.turn_hint").setup({ whats_new = false })"#;
+    assert!(start_hints(Some(&data), false, &init).is_empty());
+}
+
+/// Each new minor version comes with lines to say what is new in it.
+#[test]
+fn a_new_minor_version_has_lines_for_what_is_new() {
+    let version = env!("CARGO_PKG_VERSION");
+    if !version.ends_with(".0") {
+        return;
+    }
+    let vm = Vm::new();
+    let lines: Option<Vec<String>> = vm
+        .lua
+        .load(format!(
+            r#"return require("ttymap.whats_new")["{version}"]"#
+        ))
+        .eval()
+        .expect("read ttymap.whats_new");
+    assert!(
+        lines.is_some_and(|l| (3..=5).contains(&l.len())),
+        "write three to five lines for {version} in runtime/lua/ttymap/whats_new.lua"
+    );
+}
