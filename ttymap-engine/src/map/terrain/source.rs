@@ -221,6 +221,13 @@ impl DemCache {
         self.lane.is_idle()
     }
 
+    /// See [`TileFetchLane::forget_waits`]. A frame asks again for
+    /// what it still lacks.
+    pub fn forget_waits(&mut self) {
+        self.lane.forget_waits();
+        self.asked.clear();
+    }
+
     pub fn last_error(&self) -> Option<String> {
         self.lane.last_error()
     }
@@ -267,6 +274,26 @@ mod tests {
         assert!(matches!(dem.lookup(&key, 0.0), Lookup::Missing));
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(fetches.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_tile_looked_up_again_after_forget_waits_is_waited_for() {
+        let gate = Arc::new(std::sync::Mutex::new(()));
+        let (wake_tx, _wake_rx) = cb::bounded(16);
+        let mut dem = DemCache::with_fetcher(
+            Gated {
+                gate: gate.clone(),
+                seen: Default::default(),
+            },
+            wake_tx,
+        );
+        let key = TileKey::new(11, 1818, 806);
+        let _held = gate.lock().expect("gate");
+        dem.lookup(&key, 0.0);
+        dem.forget_waits();
+        assert!(dem.is_idle());
+        dem.lookup(&key, 0.0);
+        assert!(!dem.is_idle());
     }
 
     /// Waits for the gate on every fetch and counts fetches per tile.

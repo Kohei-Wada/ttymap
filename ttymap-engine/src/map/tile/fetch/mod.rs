@@ -63,6 +63,11 @@ pub trait TileFetchLane: Send + Sync {
         self.enqueue(key, priority);
     }
 
+    /// Let nobody wait for what the lane holds now, as if it had come
+    /// through [`Self::enqueue_background`]: a draw that waits for its
+    /// own tiles asks for them again after this.
+    fn forget_waits(&self) {}
+
     /// Recompute queue priorities (typically after a viewport change).
     /// Backends without a meaningful priority order can no-op.
     fn update_view(&self, priority_fn: &dyn PriorityFn<TileKey, TilePriority>);
