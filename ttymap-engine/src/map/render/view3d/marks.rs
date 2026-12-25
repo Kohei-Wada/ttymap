@@ -10,6 +10,7 @@ use super::globe::Globe;
 use super::layers::Layers;
 use super::place::Place;
 use super::sky::Daylight;
+use super::world::World;
 use crate::geo::LonLat;
 use crate::map::render::frame::MapCell;
 use crate::map::render::objects::{Model, Pose};
@@ -36,6 +37,10 @@ const LIGHT: [f32; 3] = [-0.82 * 0.6, 0.57 * 0.6, 1.0];
 /// How much of a model's color a face keeps, turned from the light and
 /// facing it.
 const SHADE: (f32, f32) = (0.35, 0.7);
+/// How dark a model's shadow makes what is under it, 0 to 1.
+const SHADOW: f32 = 0.5;
+/// Metres over the ground a shadow lies, so the ground does not hide it.
+const SHADOW_LIFT: f32 = 0.2;
 /// Steps between them in 256 colors.
 pub(super) const SHADES: usize = 5;
 
@@ -67,6 +72,8 @@ pub(super) struct Ground<'a> {
     pub(super) daylight: Option<Daylight>,
     /// Where an eye stands.
     pub(super) eye: Option<Eye>,
+    /// The decks and roofs shadows lie on.
+    pub(super) world: &'a World,
 }
 
 /// Where an eye stands, how many metres over the pivot, and the way it
@@ -269,13 +276,20 @@ impl Ground<'_> {
         };
         let [h, pt, r] = [p.heading, p.pitch, p.roll].map(f32::to_radians);
         let (sh, ch, sp, cp, sr, cr) = (h.sin(), h.cos(), pt.sin(), pt.cos(), r.sin(), r.cos());
-        let world = |x: f32, y: f32, z: f32| {
+        // Metres east, north and up of where it stands.
+        let turned = |x: f32, y: f32, z: f32| {
             let (x, y, z) = (x * m.scale, y * m.scale, z * m.scale);
             let (x, z) = (x * cr + z * sr, -x * sr + z * cr);
             let (y, z) = (y * cp - z * sp, y * sp + z * cp);
-            let (e, n) = (x * ch + y * sh, -x * sh + y * ch);
+            [x * ch + y * sh, -x * sh + y * ch, z]
+        };
+        let put = |[e, n, z]: [f32; 3]| -> [f32; 3] {
             std::array::from_fn(|k| o[k] + east[k] * e + north[k] * n + up[k] * z)
         };
+        let world = |x: f32, y: f32, z: f32| put(turned(x, y, z));
+        if faces && m.shadow && self.place.globe.is_none() {
+            g.shadow(m, &turned, &put, layers);
+        }
         let mut span = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
         let mut lines = Vec::with_capacity(m.segments.len());
         for s in m.segments.iter() {
@@ -321,12 +335,81 @@ impl Ground<'_> {
                 } else {
                     g.fill(color, &ring, light)
                 };
-                g.face(&ring, fill, layers);
+                g.face(&ring, |k| layers.model_face(k, fill));
             }
             return;
         }
         for (a, b) in lines {
             layers.model_line(a, b, m.color, !m.faces.is_empty());
+        }
+    }
+
+    /// The shadow of model `m` on the ground straight below it: its faces,
+    /// or its lines if it has none, `turned` to metres east, north and up
+    /// of where it stands and `put` on the turned ground there. It fades
+    /// as it rises and is gone a hundred times its size up, about where
+    /// the sun's width blurs a real one away.
+    fn shadow(
+        &self,
+        m: &Model,
+        turned: &dyn Fn(f32, f32, f32) -> [f32; 3],
+        put: &dyn Fn([f32; 3]) -> [f32; 3],
+        layers: &mut Layers,
+    ) {
+        let p = &m.pose;
+        let Some([e0, n0]) = self.place.at.place(p.at) else {
+            return;
+        };
+        let relief = self.place.relief;
+        let terrain = |e: f32, n: f32| {
+            relief.height(&self.place.at, e0 as f32 + e, n0 as f32 + n) + relief.pivot
+        };
+        let stand = p.alt as f32 + if p.sea { 0.0 } else { terrain(0.0, 0.0) };
+        // The highest of the ground, a deck and a roof under it.
+        let ground = |e: f32, n: f32| {
+            let per_deg = 6_378_137.0 * std::f64::consts::PI / 180.0;
+            let ll = LonLat {
+                lon: p.at.lon + f64::from(e) / (per_deg * p.at.lat.to_radians().cos()),
+                lat: p.at.lat + f64::from(n) / per_deg,
+            };
+            let deck = self.world.deck(ll, stand).flatten();
+            let roof = self.world.roof(ll).flatten().filter(|&r| r <= stand);
+            deck.into_iter().chain(roof).fold(terrain(e, n), f32::max)
+        };
+        let under = ground(0.0, 0.0);
+        let corners = m.faces.iter().flatten().copied();
+        let ends = m
+            .segments
+            .iter()
+            .flat_map(|s| [[s[0], s[1], s[2]], [s[3], s[4], s[5]]]);
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for [x, y, _] in corners.chain(ends) {
+            (lo, hi) = ([lo[0].min(x), lo[1].min(y)], [hi[0].max(x), hi[1].max(y)]);
+        }
+        let size = (hi[0] - lo[0]).max(hi[1] - lo[1]) * m.scale;
+        let fade = 1.0 - (stand - under) / (100.0 * size);
+        if !(stand >= under && fade > 0.0) {
+            return;
+        }
+        let dark = (SHADOW * fade * 255.0) as u8;
+        let laid = |[x, y, z]: [f32; 3]| {
+            let [e, n, _] = turned(x, y, z);
+            put([e, n, ground(e, n) - stand + SHADOW_LIFT])
+        };
+        if !m.faces.is_empty() {
+            let mut ring = Vec::new();
+            for face in m.faces.iter() {
+                ring.clear();
+                ring.extend(face.iter().map(|&c| laid(c)));
+                self.face(&ring, |k| layers.shadow_face(k, dark));
+            }
+            return;
+        }
+        for s in m.segments.iter() {
+            let (a, b) = (laid([s[0], s[1], s[2]]), laid([s[3], s[4], s[5]]));
+            if let Some((a, b)) = clip(self.place.cam, a, b) {
+                layers.shadow_line(a, b, dark);
+            }
         }
     }
 
@@ -394,8 +477,8 @@ impl Ground<'_> {
     }
 
     /// A face with corners `ring` on the turned ground, cut at the near
-    /// plane and filled as triangles from its first corner.
-    fn face(&self, ring: &[[f32; 3]], fill: Color, layers: &mut Layers) {
+    /// plane and handed to `tri` as triangles from its first corner.
+    fn face(&self, ring: &[[f32; 3]], mut tri: impl FnMut([Dot; 3])) {
         let cam = self.place.cam;
         let near = cam.near();
         let mut dots: Vec<Dot> = Vec::with_capacity(ring.len() + 2);
@@ -414,7 +497,7 @@ impl Ground<'_> {
             }
         }
         for k in 1..dots.len().saturating_sub(1) {
-            layers.model_face([dots[0], dots[k], dots[k + 1]], fill);
+            tri([dots[0], dots[k], dots[k + 1]]);
         }
     }
 
@@ -525,6 +608,7 @@ mod tests {
             shades,
             daylight: None,
             eye: None,
+            world: &World::default(),
         })
     }
 
@@ -602,6 +686,7 @@ mod tests {
             faces: std::sync::Arc::from([]),
             face_colors: std::sync::Arc::from([]),
             unlit: false,
+            shadow: false,
             scale,
             color: Indexed(201),
         }
@@ -820,6 +905,7 @@ mod tests {
             faces: std::sync::Arc::from([]),
             face_colors: std::sync::Arc::from([]),
             unlit: false,
+            shadow: false,
             scale: 1.0,
             color: Indexed(201),
         };
@@ -836,6 +922,7 @@ mod tests {
             shades: &[],
             daylight: None,
             eye: None,
+            world: &World::default(),
         };
         g.model(&m, &mut layers, false);
         let dots = layers.dots();
@@ -1018,6 +1105,170 @@ mod tests {
         assert_eq!(
             line_cells(around, Vec::new()),
             line_cells(short, Vec::new())
+        );
+    }
+
+    const GROUND: Color = Color::Rgb([40, 60, 120]);
+
+    /// The cells model `m` darkens on ground of `GROUND`, by darkness:
+    /// with `wall`, behind a building's face that fills the view; with
+    /// `ball`, seen as from far out.
+    fn shadow_cells(m: &Model, wall: bool, ball: bool) -> Vec<(usize, f32)> {
+        shadow_cells_on(m, wall, ball, &World::default())
+    }
+
+    /// As `shadow_cells`, with `world`'s decks and roofs.
+    fn shadow_cells_on(m: &Model, wall: bool, ball: bool, world: &World) -> Vec<(usize, f32)> {
+        let mut layers = Layers::default();
+        layers.reset(W, H);
+        if wall {
+            let all = vec![vec![
+                (0.0, 0.0),
+                (W as f32, 0.0),
+                (W as f32, H as f32),
+                (0.0, H as f32),
+            ]];
+            layers.fill(&all, Some([0.0, 0.0, 1e3]), Indexed(5), 0, 1);
+        }
+        with_ground(|g| {
+            let own;
+            let mut g = *g;
+            g.world = world;
+            if ball {
+                own = super::super::globe::Globe::new(g.place.cam, &g.place.at, 0.0);
+                g.place.globe = Some(&own);
+            }
+            g.model(m, &mut layers, true);
+            g.model(m, &mut layers, false);
+        });
+        let mut cells = pack::cells(&layers.dots(), GROUND, GROUND, None);
+        pack::shadow(
+            &mut cells,
+            COLS,
+            W,
+            layers.shadow_dots(),
+            layers.model_dots().iter().copied(),
+            |c, t| mix(c, Color::Rgb([0, 0, 0]), t),
+        );
+        cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (i, 1.0 - c.bg.rgb()[2] as f32 / 120.0))
+            .filter(|&(_, dark)| dark > 0.0)
+            .collect()
+    }
+
+    fn shadowed(alt: f64) -> Model {
+        let mut m = model(CENTER, alt, 0.0, 1.0);
+        m.shadow = true;
+        m
+    }
+
+    fn darkest(cells: &[(usize, f32)]) -> f32 {
+        cells.iter().map(|c| c.1).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_shadow_darkens_the_ground_straight_below_in_its_own_colors() {
+        // High enough that the shadow shows beside the model's lines.
+        let cells = shadow_cells(&shadowed(20.0), false, false);
+        assert!(!cells.is_empty(), "lines alone cast one");
+        let mut on = model(CENTER, 0.0, 0.0, 1.0);
+        on.color = Indexed(201);
+        let under: Vec<usize> = model_dots(&on).iter().map(|(c, r)| r * COLS + c).collect();
+        for (i, _) in &cells {
+            assert!(
+                under
+                    .iter()
+                    .any(|u| (u % COLS).abs_diff(i % COLS) <= 1
+                        && (u / COLS).abs_diff(i / COLS) <= 1),
+                "cell {i} is not under the model"
+            );
+        }
+        assert!(
+            shadow_cells(&model(CENTER, 20.0, 0.0, 1.0), false, false).is_empty(),
+            "only with shadow"
+        );
+    }
+
+    /// A square 160 m across lying level at `alt`, rolled `roll`.
+    fn square(alt: f64, roll: f32) -> Model {
+        let mut m = shadowed(alt);
+        m.segments = std::sync::Arc::from([]);
+        m.faces = std::sync::Arc::from([vec![
+            [-20.0, -20.0, 0.0],
+            [20.0, -20.0, 0.0],
+            [20.0, 20.0, 0.0],
+            [-20.0, 20.0, 0.0],
+        ]]);
+        m.pose.roll = roll;
+        m.scale = 4.0;
+        m
+    }
+
+    #[test]
+    fn a_shadow_is_the_faces_outline_turned_by_roll() {
+        let level = shadow_cells(&square(20.0, 0.0), false, false).len();
+        let edge_on = shadow_cells(&square(20.0, 90.0), false, false).len();
+        assert!(level > 0 && edge_on * 4 < level, "{edge_on} of {level}");
+    }
+
+    #[test]
+    fn a_shadow_fades_with_height_and_is_gone_a_hundred_sizes_up() {
+        let low = darkest(&shadow_cells(&square(20.0, 0.0), false, false));
+        let mid = darkest(&shadow_cells(&square(8000.0, 0.0), false, false));
+        assert!(low > mid && mid > 0.0, "{low} {mid}");
+        assert!(shadow_cells(&square(16100.0, 0.0), false, false).is_empty());
+    }
+
+    #[test]
+    fn a_shadow_behind_a_building_or_from_far_out_is_not_drawn() {
+        assert!(shadow_cells(&shadowed(20.0), true, false).is_empty());
+        assert!(shadow_cells(&shadowed(20.0), false, true).is_empty());
+    }
+
+    #[test]
+    fn a_shadow_lies_on_a_deck_under_the_model() {
+        use super::super::blocks::{Blocks, Slab};
+        use super::super::deck::Deck;
+        use crate::map::tile::TileKey;
+        let z = tile_zoom(15.5, W);
+        let t = geo::ll2tile(CENTER.lon, CENTER.lat, z);
+        let key = TileKey {
+            z,
+            x: t.x as i32,
+            y: t.y as i32,
+        };
+        let y = (t.y - t.y.floor()) as f32;
+        // Across the tile under the center, 200 m wide and 60 m up.
+        let deck = Slab {
+            line: vec![[0.0, y], [1.0, y]],
+            width: 200.0,
+            high: 60.0,
+            deck: Deck {
+                way: 0,
+                ring: 0,
+                ends: [60.0, 60.0],
+                inset: [0.0; 2],
+                along: vec![0.0, 1.0],
+                within: [0.0, 1.0],
+                lift: Vec::new(),
+            },
+        };
+        let mut relief = Relief::new(100, 100, 1.0, 0.0);
+        relief.add_blocks(
+            &key,
+            &std::sync::Arc::new(Blocks::new(&[], vec![deck], 4096)),
+        );
+        let world = World::ground(z, std::sync::Arc::new(relief));
+        // The model hides the shadow's far edge: its near one tells.
+        let low =
+            |cells: &[(usize, f32)]| cells.iter().map(|c| c.0 / COLS).max().expect("a shadow");
+        let ground = low(&shadow_cells(&square(100.0, 0.0), false, false));
+        let deck = low(&shadow_cells_on(&square(100.0, 0.0), false, false, &world));
+        assert!(
+            deck < ground,
+            "laid higher, on the deck: row {deck} against {ground}"
         );
     }
 }

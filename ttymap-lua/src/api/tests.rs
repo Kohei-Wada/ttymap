@@ -1380,6 +1380,30 @@ fn add_model_takes_faces() {
 }
 
 #[test]
+fn add_model_takes_a_shadow() {
+    use ttymap_engine::map::render::objects::{Object, ObjectOp};
+
+    let (lua, handles, _ops) = install_for_test();
+    lua.load(
+        r#"ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, shadow = true }
+        ttymap.map.add_model{ lon = 0, lat = 0, segments = {} }"#,
+    )
+    .exec()
+    .expect("add_model");
+    let shadows: Vec<bool> = object_ops(&handles)
+        .iter()
+        .map(|op| match op {
+            ObjectOp::Put {
+                object: Object::Model(model),
+                ..
+            } => model.shadow,
+            _ => panic!("{op:?}"),
+        })
+        .collect();
+    assert_eq!(shadows, [true, false]);
+}
+
+#[test]
 fn add_model_takes_a_color_for_each_face() {
     use ttymap_engine::map::render::objects::{Object, ObjectOp};
 
@@ -1471,6 +1495,10 @@ fn add_model_and_set_reject_bad_fields() {
         (
             "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, faces = { { 0, 0, 0, 1, 0, 0, 1, 1, 0 } }, face_colors = { 'nocolor' } }",
             "unknown color \"nocolor\"",
+        ),
+        (
+            "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, shadow = 1 }",
+            "shadow must be a boolean",
         ),
         (
             "ttymap.map.add_model{ lon = 0, lat = 0, segments = {}, scale = 0 }",

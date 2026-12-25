@@ -89,6 +89,10 @@ pub(super) struct Layers {
     shaped: Vec<usize>,
     /// Dots of the lines of models with faces that no face covers.
     loose: Vec<bool>,
+    /// How dark models' shadows make each dot, 0 for none.
+    shadow: Vec<u8>,
+    /// Canvas dots a shadow falls on.
+    shadowed: Vec<usize>,
     /// Whether models' outlines are drawn in sextants: their lines beside
     /// their faces then join the faces.
     pub(super) sextants: bool,
@@ -194,6 +198,9 @@ impl Layers {
         self.shaped.clear();
         self.loose.clear();
         self.loose.resize(n, false);
+        self.shadow.clear();
+        self.shadow.resize(n, 0);
+        self.shadowed.clear();
     }
 
     /// The canvas rows this strip holds.

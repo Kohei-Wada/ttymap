@@ -83,6 +83,7 @@ pub(super) fn new_model(lua: &Lua, t: &Table) -> mlua::Result<Model<ObjectColor>
     let mut face_colors = Vec::new();
     let mut scale = 1.0;
     let mut unlit = false;
+    let mut shadow = false;
     let mut color = ObjectColor::Name("accent".into());
     for pair in t.pairs::<String, mlua::Value>() {
         let (key, value) = pair?;
@@ -107,9 +108,14 @@ pub(super) fn new_model(lua: &Lua, t: &Table) -> mlua::Result<Model<ObjectColor>
                     .as_boolean()
                     .ok_or_else(|| mlua::Error::runtime("add_model: unlit must be a boolean"))?
             }
+            "shadow" => {
+                shadow = value
+                    .as_boolean()
+                    .ok_or_else(|| mlua::Error::runtime("add_model: shadow must be a boolean"))?
+            }
             _ => {
                 return Err(mlua::Error::runtime(format!(
-                    "add_model: unknown field {key:?} (segments, faces, face_colors, unlit, scale, color, {POSE_FIELDS})"
+                    "add_model: unknown field {key:?} (segments, faces, face_colors, unlit, shadow, scale, color, {POSE_FIELDS})"
                 )));
             }
         }
@@ -140,6 +146,7 @@ pub(super) fn new_model(lua: &Lua, t: &Table) -> mlua::Result<Model<ObjectColor>
         faces,
         face_colors: colors.into(),
         unlit,
+        shadow,
         scale,
         color,
     })

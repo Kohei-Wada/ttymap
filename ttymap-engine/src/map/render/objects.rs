@@ -43,6 +43,9 @@ pub struct Model<C = Color> {
     /// Faces filled in their own color as it is, not shaded by the light.
     #[serde(default)]
     pub unlit: bool,
+    /// Whether it darkens the ground straight below it.
+    #[serde(default)]
+    pub shadow: bool,
     pub scale: f32,
     pub color: C,
 }
@@ -56,6 +59,7 @@ impl<C> Model<C> {
             faces: self.faces.clone(),
             face_colors: self.face_colors.iter().map(&mut f).collect(),
             unlit: self.unlit,
+            shadow: self.shadow,
             scale: self.scale,
             color: f(&self.color),
         }
@@ -155,6 +159,7 @@ mod tests {
             faces: Arc::from([]),
             face_colors: Arc::from([]),
             unlit: false,
+            shadow: false,
             scale: 1.0,
             color: Indexed(1),
         }

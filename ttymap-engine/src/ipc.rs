@@ -506,6 +506,7 @@ mod tests {
             faces: std::sync::Arc::from([]),
             face_colors: std::sync::Arc::from([]),
             unlit: false,
+            shadow: false,
         });
         let marks = Object::Marks(std::sync::Arc::from([UserMark {
             at: pose.at,

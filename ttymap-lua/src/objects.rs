@@ -240,6 +240,7 @@ mod tests {
             faces: Arc::from([]),
             face_colors: Arc::from([]),
             unlit: false,
+            shadow: false,
             scale: 1.0,
             color,
         }
