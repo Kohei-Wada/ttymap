@@ -22,7 +22,7 @@ const MIN_ZOOM: u32 = 13;
 /// Every tree stands within `NEAR_M` metres of the eye; past it fewer
 /// and fewer, none past `FAR_M`, so one appears only that far out.
 const NEAR_M: f32 = 250.0;
-const FAR_M: f32 = 700.0;
+const FAR_M: f32 = 500.0;
 /// Tallest and lowest tree, in metres, and the cone's radius by its height.
 const TALL: (f32, f32) = (10.0, 20.0);
 const WIDE: f32 = 0.25;
