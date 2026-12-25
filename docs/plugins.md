@@ -4,7 +4,7 @@ Most plugins ship with ttymap; the [plugin page](https://kohei-wada.github.io/tt
 
 | Plugin | What it does |
 | --- | --- |
-| `aircraft` ⬇ [ttymap](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/aircraft) | Live aircraft from the OpenSky ADS-B feed, with their callsigns, in their own color ([`aircraft`](configuration.md#colors)). In 3D each one in the air is an airliner ([Aircraft in 3D](#aircraft-in-3d)). A window lists altitude / speed; Enter centers the map. Anonymous by default; give it OpenSky OAuth2 credentials to lift the rate limit (see [Aircraft settings](#aircraft-settings)). |
+| `aircraft` ⬇ [ttymap-aircraft](https://github.com/ttymap/ttymap-aircraft) | Live aircraft from the OpenSky ADS-B feed, with their callsigns, in their own color ([`aircraft`](configuration.md#colors)); in 3D, model airliners. A window lists altitude / speed; Enter centers the map. Anonymous by default; its options, OpenSky credentials among them, are in its README. |
 | `areas` | `:` palette → *Save this area* keeps the view's map and elevation for use offline, in several downloads when large; *Saved areas*: `Enter` flies there, `u` updates, `r` renames, `d` `d` deletes. |
 | `attribution` | The map data's credits, always on. |
 | `bookmark` | `m` opens the list of saved places: `Enter` flies there, `a` adds the current view, `r` renames, `d` `d` deletes. `require("plugin.bookmark").open("home")` goes there from Lua. Kept across sessions. |
@@ -19,7 +19,7 @@ Most plugins ship with ttymap; the [plugin page](https://kohei-wada.github.io/tt
 | `info` | Top right: the center, the cursor, the zoom, the pan speed and bearing, the solar time, the name of the place from the map tiles, and the distance from where you are once *Jump to here* found it. |
 | `minimap` | In 3D, a small flat map bottom left around the camera or the flying aircraft, heading up; `M` shows and hides it: [Minimap](3d-view.md#minimap). |
 | `plugins` | `:` palette → a window with where the loaded plugins come from, their versions, and what failed to install; Enter opens a row, `u` updates, `R` restores. |
-| `quake` ⬇ [ttymap](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/quake.lua) | Earthquakes of magnitude 2.5 and more in the past 24 hours, from USGS: markers and a list; it jumps to the strongest. |
+| `quake` ⬇ [ttymap-quake](https://github.com/ttymap/ttymap-quake) | Earthquakes of magnitude 2.5 and more in the past 24 hours, from USGS: markers and a list; it jumps to the strongest. |
 | `satellite` ⬇ [ttymap](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/satellite) | Where the ISS, Hubble and other satellites are now, from CelesTrak's orbits. In 3D each is a model at its height, about ten cells across far off and true size near. |
 | `scalebar` | Bottom-right scale; in 3D the scale at the screen's center. |
 | `sky` | `:` palette → *Sky*: hold the 3D view's [sky](configuration.md#sky) at a time of day, follow the clock again, or turn it off, for the session. Escape puts the old one back. |
@@ -30,43 +30,3 @@ Most plugins ship with ttymap; the [plugin page](https://kohei-wada.github.io/tt
 | `wiki` ⬇ [ttymap-wiki](https://github.com/ttymap/ttymap-wiki) | Wikipedia articles near the map's center, as markers and a list; Enter shows the first paragraph. |
 
 Each lives as a single `*.lua` (or directory with `init.lua`) under [`runtime/lua/plugin/`](https://github.com/Kohei-Wada/ttymap/tree/main/runtime/lua/plugin) or [`plugins/lua/plugin/`](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin), or in its own repository — readable as examples for writing your own. How they are loaded: [Lua subsystem](lua-architecture.md#bundled-plugins).
-
-## Aircraft in 3D
-
-In 3D, each aircraft in the air is a model airliner at
-its altitude, heading and climb, with its callsign beside it. One far off
-draws in five strokes, about five cells across.
-
-It is drawn out to the horizon, about as far as the box the feed is asked
-for (`bbox_half_deg`). Aircraft on the ground keep their marker, out to the near ground.
-
-Between the feed's updates each aircraft flies on at its speed, heading,
-climb and turn. An update that finds it elsewhere moves it there over
-three seconds. One whose position the feed has not
-had for a minute stays where it was last seen.
-
-## Aircraft settings
-
-OpenSky lets anonymous users spend 400 credits a day; a query around the
-map costs one to four. An API client, made at
-<https://opensky-network.org> under Account → API clients, gets 4000.
-Give `aircraft` its credentials as options of ttymap's repository in
-[`ttymap.pack`](plugins-from-git.md#choosing-plugins):
-
-```lua
-require("ttymap.pack").setup({
-    {
-        "Kohei-Wada/ttymap",
-        opts = {
-            aircraft = { client_id = "your-client-id", client_secret = "your-client-secret" },
-        },
-    },
-})
-```
-
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `client_id`, `client_secret` | `false` | OpenSky API client; false: anonymous |
-| `max_count` | `false` | Show only this many aircraft, those nearest the map's center; false: all |
-| `interval_secs` | `false` | Seconds between refreshes; false: 5 with credentials, 12 without |
-| `bbox_half_deg` | `5` | Half the side of the box queried around the map's center, in degrees. A bigger box shows more aircraft and costs more credits (up to 25 square degrees 1, 100 2, 400 3, else 4) |

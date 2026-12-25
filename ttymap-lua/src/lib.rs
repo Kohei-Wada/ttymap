@@ -271,9 +271,6 @@ pub fn build_subsystem(
 }
 
 #[cfg(test)]
-mod aircraft_tests;
-
-#[cfg(test)]
 mod bookmark_tests;
 
 #[cfg(test)]
@@ -382,7 +379,7 @@ mod tests {
         let (_, config, keymap) = build_with(
             r#"
             assert(package.loaded["plugin.bookmark"], "shipped plugins come first")
-            assert(package.loaded["plugin.quake"], "packages come first")
+            assert(package.loaded["plugin.satellite"], "packages come first")
             ttymap.opt.map.zoom = 7
             ttymap.keymap.set("quit", { "Q" })
             "#,
@@ -551,16 +548,7 @@ mod tests {
         // contains the plugin's stem (lowercased). `satellite` is the
         // single multi-sat tracker — ISS / Hubble live as in-panel
         // entries inside it, not as separate palette toggles.
-        for stem in [
-            "aircraft",
-            "satellite",
-            "quake",
-            "here",
-            "export",
-            "help",
-            "search",
-            "find",
-        ] {
+        for stem in ["satellite", "here", "export", "help", "search", "find"] {
             assert!(
                 palette.iter().any(|l| l.contains(stem)),
                 "expected `{stem}` palette entry, got {palette:?}",
