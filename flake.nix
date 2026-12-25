@@ -21,6 +21,8 @@
           inherit (cargoToml.workspace.package) version;
           src = self;
           cargoLock.lockFile = ./Cargo.lock;
+          # CI's check job runs every test on Linux, macOS and Windows.
+          doCheck = false;
 
           nativeBuildInputs = [
             pkgs.pkg-config
