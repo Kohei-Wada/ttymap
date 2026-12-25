@@ -33,6 +33,7 @@ mod scene;
 #[cfg(test)]
 mod seam_tests;
 mod sky;
+mod stands;
 mod store;
 pub use self::sky::SkyLook;
 mod terrain;

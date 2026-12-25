@@ -2,7 +2,7 @@
 //! tiles, and the water of the far ground.
 
 use super::scene::{Ground, Scene};
-use super::trees::Stands;
+use super::stands::Stands;
 use crate::map::render::renderer::Renderer;
 use crate::map::tile::decode::DecodedTile;
 use crate::map::tile::{PropertyValue, TileKey};
