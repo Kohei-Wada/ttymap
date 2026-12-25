@@ -81,3 +81,19 @@ No map engine runs. Each frame is a blank map of the camera's view: the
 screen holds what Lua and the windows draw, not tiles, marks or models.
 `elevation` knows no ground until `t.ground` sets it; `roof`, `wall`
 and `deck` never know any.
+
+## On GitHub
+
+The plugins of the [ttymap organization](https://github.com/ttymap) run
+their tests, and check their Lua's form, lint and types as ttymap checks
+its own, with two shared workflows. Any public repository can call them,
+in `.github/workflows/ci.yml`:
+
+```yaml
+on: [push, pull_request]
+jobs:
+  lua-lint:
+    uses: ttymap/.github/.github/workflows/lua-lint.yml@main
+  test:
+    uses: ttymap/.github/.github/workflows/test.yml@main
+```
