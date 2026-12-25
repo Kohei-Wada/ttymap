@@ -24,8 +24,8 @@ Data: OpenStreetMap contributors, ODbL 1.0; Terrarium (Mapzen, AWS Open
 Data). The clearances are from the sources named in BRIDGES.
 
 Output: for each bridge a line `=  name  clearance  source`, then its
-ways, one a line, each vertex lon,lat,metres above sea:
-`w  layer  lon,lat,alt ...`. Python 3.9+, stdlib only.
+ways, one a line, with its OpenMapTiles class and each vertex
+lon,lat,metres above sea: `w  layer  class  lon,lat,alt ...`. Python 3.9+, stdlib only.
 """
 
 import argparse
@@ -154,6 +154,16 @@ class Ground:
         px, py = int((fx - key[0]) * 256), int((fy - key[1]) * 256)
         r, g, b = rows[py][px * ch : px * ch + 3]
         return r * 256 + g + b / 256 - 32768
+
+
+def kind(t):
+    """The class OpenMapTiles gives a way of these tags."""
+    h = t.get("highway", "").removesuffix("_link")
+    if not h:
+        return "rail"
+    if h in ("motorway", "trunk", "primary", "secondary", "tertiary", "service", "track"):
+        return h
+    return "minor" if h in ("unclassified", "residential", "living_street", "road") else "path"
 
 
 def ways(lon, lat, radius, cache, name):
@@ -314,7 +324,7 @@ def build(name, h, span, at, cache, ground):
             if k is not None and best[k] > 0:
                 run.append((back(*pts[k]), pts[k], best[k]))
             elif run:
-                out.append((layer, thin(run)))
+                out.append((layer, kind(e["tags"]), thin(run)))
                 run = []
     return out, reach
 
@@ -346,13 +356,13 @@ def main():
     ap.add_argument("--cache", help="keep what is fetched here and read it again from there")
     args = ap.parse_args()
     ground = Ground(args.cache)
-    lines = ["# = name clearance source; w layer lon,lat,metres-above-sea ... (scripts/gen-bridges.py)"]
+    lines = ["# = name clearance source; w layer class lon,lat,metres-above-sea ... (scripts/gen-bridges.py)"]
     for name, h, span, at, src in BRIDGES:
         out, reach = build(name, h, span, at, args.cache, ground)
         lines.append(f"=\t{name}\t{'-' if h is None else f'{h:g}'}\t{src}")
-        for layer, run in out:
-            lines.append(f"w\t{layer}\t" + " ".join(f"{lon:.6f},{lat:.6f},{z:.1f}" for (lon, lat), z in run))
-        top = max(z for _, run in out for _, z in run)
+        for layer, cls, run in out:
+            lines.append(f"w\t{layer}\t{cls}\t" + " ".join(f"{lon:.6f},{lat:.6f},{z:.1f}" for (lon, lat), z in run))
+        top = max(z for _, _, run in out for _, z in run)
         print(f"{name}: {len(out)} ways, top {top:.1f} m, main span {reach:.0f} m", file=sys.stderr)
     with open(args.out, "w") as f:
         f.write("\n".join(lines) + "\n")

@@ -3,15 +3,18 @@
 
 use std::sync::OnceLock;
 
+use super::camera::Anchor;
 use super::deck::Deck;
-use super::scene::{Line, Shape};
+use super::scene::{Line, Shape, Way as Class};
 use crate::geo;
 use crate::map::tile::key::TileKey;
 
-/// One of a bridge's ways: the layer its tag gives, and each vertex's
+/// One of a bridge's ways: the layer its tag gives, what it is drawn as
+/// (`None` for a path, too small to see from afar), and each vertex's
 /// longitude, latitude and metres above sea.
 struct Way {
     layer: i32,
+    class: Option<Class>,
     pts: Vec<[f64; 3]>,
 }
 
@@ -36,7 +39,9 @@ fn parse(text: &str) -> Vec<Bridge> {
                 ways: Vec::new(),
             }),
             Some("w") => {
-                let (Some(b), Some(layer), Some(pts)) = (out.last_mut(), f.next(), f.next()) else {
+                let (Some(b), Some(layer), Some(class), Some(pts)) =
+                    (out.last_mut(), f.next(), f.next(), f.next())
+                else {
                     continue;
                 };
                 let pts: Vec<[f64; 3]> = pts
@@ -57,8 +62,17 @@ fn parse(text: &str) -> Vec<Bridge> {
                         b.bbox[3].max(p[1] + r),
                     ];
                 }
+                let class = match class {
+                    "motorway" => Some(Class::Motorway),
+                    "trunk" | "primary" | "secondary" => Some(Class::Main),
+                    "tertiary" => Some(Class::Tertiary),
+                    "minor" | "service" | "track" => Some(Class::Street),
+                    "rail" => Some(Class::Rail),
+                    _ => None,
+                };
                 b.ways.push(Way {
                     layer: layer.parse().unwrap_or(0),
+                    class,
                     pts,
                 });
             }
@@ -116,6 +130,103 @@ fn height(segs: &[[[f64; 3]; 2]], p: [f64; 2], dir: [f64; 2]) -> Option<f64> {
         }
     }
     best.map(|(_, z)| z)
+}
+
+/// A known bridge's way as a frame draws it past its near tiles: what it
+/// is drawn as, each point's metres east and north of the map center and
+/// above sea, and the box east and north around them.
+pub(super) struct Known {
+    pub(super) class: Class,
+    pub(super) pts: Vec<[f32; 3]>,
+    pub(super) bbox: [f32; 4],
+}
+
+/// The known bridges' ways within `reach` metres of the center of `at`,
+/// left out where they lie on the tiles `held` (at its zoom), whose decks
+/// draw them.
+pub(super) fn known(at: &Anchor, reach: f32, held: &[TileKey]) -> Vec<Known> {
+    let grid = geo::tile_grid_size(at.z);
+    let tile = |p: &[f64; 3]| {
+        let t = geo::ll2tile(p[0], p[1], at.z);
+        (t.x, t.y)
+    };
+    let on_held = |(x, y): (f64, f64)| {
+        let key = TileKey::new(at.z, (x.floor() as i32).rem_euclid(grid), y.floor() as i32);
+        held.contains(&key)
+    };
+    let mut out = Vec::new();
+    for b in table() {
+        let corner = |lon: f64, lat: f64| {
+            let (x, y) = tile(&[lon, lat, 0.0]);
+            at.ground(x, y)
+        };
+        let [w, s, e, n] = b.bbox;
+        let (sw, ne) = (corner(w, s), corner(e, n));
+        // How far off the center the box lies, either way.
+        let off = |lo: f64, hi: f64| lo.max(-hi).max(0.0);
+        if off(sw[0], ne[0]).hypot(off(sw[1], ne[1])) > f64::from(reach) {
+            continue;
+        }
+        for way in &b.ways {
+            let Some(class) = way.class else { continue };
+            let mut run: Vec<[f32; 3]> = Vec::new();
+            let push = |run: &mut Vec<[f32; 3]>, t: (f64, f64), z: f64| {
+                let [x, y] = at.ground(t.0, t.1);
+                run.push([x as f32, y as f32, z as f32]);
+            };
+            for (i, p) in way.pts.iter().enumerate() {
+                let (t, held) = (tile(p), on_held(tile(p)));
+                let Some(q) = i.checked_sub(1).map(|j| &way.pts[j]) else {
+                    if !held {
+                        push(&mut run, t, p[2]);
+                    }
+                    continue;
+                };
+                // Where it crosses onto or off the held tiles: at tile edges.
+                let a = tile(q);
+                let at = |s: f64| (a.0 + (t.0 - a.0) * s, a.1 + (t.1 - a.1) * s);
+                let mut cuts: Vec<f64> = Vec::new();
+                for (u, v) in [(a.0, t.0), (a.1, t.1)] {
+                    let (lo, hi) = (u.min(v).ceil() as i64, u.max(v).floor() as i64);
+                    cuts.extend((lo..=hi).map(|e| (e as f64 - u) / (v - u)));
+                }
+                cuts.retain(|s| *s > 0.0 && *s < 1.0);
+                cuts.sort_by(f64::total_cmp);
+                let mut was = on_held(a);
+                for (k, &c) in cuts.iter().enumerate() {
+                    let next = cuts.get(k + 1).copied().unwrap_or(1.0);
+                    let now = on_held(at((c + next) / 2.0));
+                    if now != was {
+                        push(&mut run, at(c), q[2] + (p[2] - q[2]) * c);
+                        if now {
+                            out.push((class, std::mem::take(&mut run)));
+                        }
+                        was = now;
+                    }
+                }
+                if !held {
+                    push(&mut run, t, p[2]);
+                }
+            }
+            out.push((class, run));
+        }
+    }
+    out.into_iter()
+        .filter(|(_, r)| r.len() >= 2)
+        .map(|(class, pts)| {
+            let bbox = pts
+                .iter()
+                .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| {
+                    [
+                        b[0].min(p[0]),
+                        b[1].min(p[1]),
+                        b[2].max(p[0]),
+                        b[3].max(p[1]),
+                    ]
+                });
+            Known { class, pts, bbox }
+        })
+        .collect()
 }
 
 /// Gives each of `decks` that runs on a known bridge the height it
@@ -187,7 +298,91 @@ mod tests {
     /// 60 m up in its middle and on the ground at its ends.
     const WORLD: [f64; 4] = [-180.0, -90.0, 180.0, 90.0];
 
-    const ONE: &str = "=\tOne\tQ1\t60\tx\nw\t2\t0,0,0 0.005,0,60 0.01,0,0\n";
+    const ONE: &str = "=\tOne\tQ1\t60\tx\nw\t2\tmotorway\t0,0,0 0.005,0,60 0.01,0,0\n";
+
+    #[test]
+    fn a_known_bridge_is_drawn_at_its_height_off_the_tiles_its_decks_draw() {
+        // Akashi Kaikyo, seen from its middle.
+        let t = geo::ll2tile(135.02054, 34.61626, 14);
+        let at = Anchor::new(t.x, t.y, 14);
+        let akashi = |held: &[TileKey]| known(&at, 5_000.0, held);
+        let whole = akashi(&[]);
+        let top = whole
+            .iter()
+            .flat_map(|k| &k.pts)
+            .fold([0.0; 3], |a, &p| if p[2] > a[2] { p } else { a });
+        assert!(top[2] > 60.0, "{} m at most", top[2]);
+        let (x, y) = at.tile(top[0], top[1]);
+        let here = TileKey::new(14, x.floor() as i32, y.floor() as i32);
+        assert!(whole.iter().any(|k| k.class == Class::Motorway));
+        // Cut where it runs onto the tile held, none of it on it.
+        let on = |p: &[f32; 3]| {
+            let (x, y) = at.tile(p[0], p[1]);
+            let inside = |v: f64, k: i32| v > f64::from(k) + 1e-6 && v < f64::from(k + 1) - 1e-6;
+            inside(x, here.x) && inside(y, here.y)
+        };
+        assert!(whole.iter().flat_map(|k| &k.pts).any(on));
+        let off = akashi(std::slice::from_ref(&here));
+        assert!(!off.is_empty());
+        assert!(!off.iter().flat_map(|k| &k.pts).any(on));
+        // Nothing past its reach: from 20 km north of it.
+        let t = geo::ll2tile(135.02054, 34.796, 14);
+        let north = Anchor::new(t.x, t.y, 14);
+        assert!(known(&north, 15_000.0, &[]).is_empty());
+        assert!(!known(&north, 25_000.0, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_known_bridge_off_its_tiles_is_kept_whole_where_it_cuts_a_corner() {
+        let t = geo::ll2tile(135.02054, 34.61626, 14);
+        let at = Anchor::new(t.x, t.y, 14);
+        let tile = |p: &[f64; 3]| {
+            let t = geo::ll2tile(p[0], p[1], 14);
+            (t.x, t.y)
+        };
+        let key = |(x, y): (f64, f64)| TileKey::new(14, x.floor() as i32, y.floor() as i32);
+        let b = table()
+            .iter()
+            .find(|b| {
+                b.bbox[0] < 135.02 && 135.02 < b.bbox[2] && b.bbox[1] < 34.62 && 34.62 < b.bbox[3]
+            })
+            .unwrap();
+        let ways: Vec<_> = b.ways.iter().filter(|w| w.class.is_some()).collect();
+        // Every tile a vertex lies on held: what is left runs between them.
+        let held: Vec<TileKey> = ways
+            .iter()
+            .flat_map(|w| &w.pts)
+            .map(|p| key(tile(p)))
+            .collect();
+        let runs = known(&at, 5_000.0, &held);
+        let mut left = 0;
+        for w in &ways {
+            for s in w.pts.windows(2) {
+                let (a, c) = (tile(&s[0]), tile(&s[1]));
+                for k in 1..100 {
+                    let f = f64::from(k) / 100.0;
+                    let m = (a.0 + (c.0 - a.0) * f, a.1 + (c.1 - a.1) * f);
+                    if held.contains(&key(m)) {
+                        continue;
+                    }
+                    left += 1;
+                    let [x, y] = at.ground(m.0, m.1).map(|v| v as f32);
+                    let near = runs.iter().flat_map(|r| r.pts.windows(2)).any(|q| {
+                        let (e, d) = (
+                            [q[1][0] - q[0][0], q[1][1] - q[0][1]],
+                            [x - q[0][0], y - q[0][1]],
+                        );
+                        let u = ((d[0] * e[0] + d[1] * e[1])
+                            / (e[0] * e[0] + e[1] * e[1]).max(1e-6))
+                        .clamp(0.0, 1.0);
+                        (d[0] - e[0] * u).hypot(d[1] - e[1] * u) < 1.0
+                    });
+                    assert!(near, "{m:?} off the tiles held, not drawn");
+                }
+            }
+        }
+        assert!(left > 0, "no way crosses a tile not held");
+    }
 
     #[test]
     fn the_table_reads() {

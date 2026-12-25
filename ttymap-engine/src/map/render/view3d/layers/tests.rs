@@ -682,3 +682,20 @@ fn an_empty_canvas_does_not_panic() {
     );
     assert!(pack::cells(&l.dots(), Indexed(0), Indexed(0), None).is_empty());
 }
+
+#[test]
+fn raised_roads_stand_over_the_sky_and_hide_behind_what_is_nearer() {
+    let mut l = far_plain();
+    l.near.copy_from_slice(&l.ground);
+    let g = l.ground[39 * 40];
+    let raised = |l: &mut Layers, y: f32, inv: f32| {
+        let road = ((0.0, y, inv), (40.0, y, inv), Indexed(214), 1.0);
+        l.raised_road(&road, FOG, ROAD_FADE, &mut Tints::new(HAZE.sky));
+    };
+    raised(&mut l, 39.5, g * 0.5);
+    assert!(drawn(&l, 39).is_empty(), "behind the ground");
+    raised(&mut l, 38.5, g * 2.0);
+    assert_eq!(drawn(&l, 38).len(), 40, "before the ground");
+    raised(&mut l, 2.5, g);
+    assert_eq!(drawn(&l, 2).len(), 40, "over the sky");
+}
