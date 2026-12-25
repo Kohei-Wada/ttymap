@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::blocks::Hit;
-use super::lens::Relief;
+use super::relief::Relief;
 use crate::geo::{self, LonLat};
 use crate::map::render::frame::MapFrame;
 use crate::map::render::places::{Recent, SharedPlaces, place_at};

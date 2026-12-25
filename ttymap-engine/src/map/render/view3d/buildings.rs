@@ -5,12 +5,12 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::camera::{Camera, Placement, ROUNDING, clip, clip_near, clip_polygon};
+use super::camera::{Bounds, Camera, Placement, ROUNDING, clip, clip_near, clip_polygon};
 use super::fog::Fog;
 use super::look::{CORNER_GAP, Colors, Look, gone, look};
 use super::record::Edge;
 use super::record::{self, Out};
-use super::scene::{Bounds, Building, Cell, Scene};
+use super::scene::{Building, Cell, Scene};
 use super::terrain::{self, TileGround};
 use super::walls::{self, Wall};
 use super::{Bands, Frame, Painter};
@@ -627,7 +627,7 @@ fn facing(p: &Corner, q: &Corner, eye_y: f32) -> f32 {
 mod tests {
     use super::super::layers::{Layers, Tints};
     use super::super::pack;
-    use super::super::scene::{Bounds, Cells, Vertex};
+    use super::super::scene::{Cells, Vertex};
     use super::super::tests::{Rng, camera, somewhere};
     use super::*;
     use crate::theme::Indexed;

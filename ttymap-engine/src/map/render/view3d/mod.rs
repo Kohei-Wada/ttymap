@@ -18,12 +18,15 @@ mod hold_tests;
 mod labels;
 mod layers;
 mod lens;
-pub use self::lens::{Eye, KeptGrids, Lens, Relief, SentGrids, Settled};
+pub use self::lens::{Eye, Lens, Settled};
 mod look;
 mod marks;
 mod pack;
+mod place;
 mod pool;
 mod record;
+mod relief;
+pub use self::relief::{KeptGrids, Relief, SentGrids};
 mod roads;
 mod scene;
 #[cfg(test)]
@@ -47,6 +50,7 @@ use self::fog::{Far, Fog};
 use self::layers::{Haze, Layers, Outlines, Tints, ground_tops, grow_shapes, silhouettes};
 use self::look::Colors;
 use self::marks::Ground as MarkGround;
+use self::place::Place;
 use self::pool::Pool;
 use self::record::{
     BUILDINGS, DECK_EDGES, Direct, GROUND, MID_ROADS, NEAR_TERRAIN, Out, Recorder, SLOTS, WAYS,
@@ -75,10 +79,6 @@ const RELIEF_REACH: f32 = 4500.0;
 /// Nearest the near tiles may end when too many are in sight, in camera
 /// distances: looking straight down, all the ground is at one depth.
 const MIN_SEAM: f32 = 1.5;
-/// Least distance the far terrain reaches from the camera, in metres:
-/// farther than the sea's horizon from a low eye, for the mountains
-/// beyond it.
-pub(super) const HORIZON_M: f32 = 150_000.0;
 /// A near tile's ground on terrain: its grid and land cover, once in.
 #[derive(Clone)]
 struct NearGround {
@@ -851,12 +851,14 @@ impl View3dRenderer {
             }
         }
         let ground = MarkGround {
-            cam: &cam,
-            relief: &relief,
-            at,
+            place: Place {
+                cam: &cam,
+                relief: &relief,
+                at,
+                globe: bands.globe.as_ref(),
+            },
             truecolor,
             shades: &shades,
-            globe: bands.globe.as_ref(),
             daylight,
             eye: cam.eye.then(|| marks::Eye {
                 at: vp.center,

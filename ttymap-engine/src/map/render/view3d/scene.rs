@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::blocks::{Blocks, Slab};
+use super::camera::Bounds;
 use super::deck::{Deck, RAMP, lerp, rise};
 use crate::geo;
 use crate::map::render::renderer::Renderer;
@@ -15,14 +16,6 @@ use crate::map::tile::key::TileKey;
 use crate::map::tile::property::{extract_kind, extract_label, extract_sort};
 use crate::theme::Color;
 use crate::theme::palette::mix;
-
-/// A circle on the ground, in tile units.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Bounds {
-    pub(super) x: f32,
-    pub(super) y: f32,
-    pub(super) r: f32,
-}
 
 pub(super) struct Shape<T> {
     pub(super) what: T,
