@@ -2,7 +2,8 @@
 # Builds the site in target/site: the front page at its root, the book under docs/.
 # FILM_DIR, if set, holds what site/film.sh makes, to play on the front page and the plugin page:
 # each film-NAME a page names in a data-name, as .mp4, -small.mp4, .jpg and .txt.
-# ORG_DIR, if set, holds what `site/org.py fetch` makes: the organization's other plugins.
+# ORG_DIR, if set, holds what `site/org.py fetch` makes: the organization's other plugins. A data-name
+# org-REPO plays that repository's film over the page's own picture.
 # The header's sky runs from #09193c into the most common color of the top row of the picture shown
 # below it, read here; set SKY_EVENING to choose that color instead.
 set -euo pipefail
@@ -25,6 +26,8 @@ def film(m):
     fig, name, img = m[1], m[2], m[3]
     if not os.path.exists(f"{out}/img/{name}.mp4"):
         return m[0]
+    if name.startswith("org-"):
+        return fig.replace('data-film=""', f'data-film="img/{name}"') + img
     alt = open(f"{out}/img/{name}.txt", encoding="utf-8").read().strip()
     w, h = Image.open(f"{out}/img/{name}.jpg").size
     img = re.sub(r'src="[^"]*" width="\d+" height="\d+" alt="[^"]*"',
