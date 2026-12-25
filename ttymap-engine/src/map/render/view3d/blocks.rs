@@ -198,6 +198,7 @@ impl Blocks {
             let f = b.line.iter().flatten().chain([&b.width]);
             f.for_each(|v| v.to_bits().hash(&mut h));
             b.mouth.hash(&mut h);
+            b.way.hash(&mut h);
         }
         h.finish()
     }

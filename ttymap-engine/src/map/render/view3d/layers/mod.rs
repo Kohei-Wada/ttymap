@@ -9,6 +9,7 @@
 use std::ops::Range;
 
 use super::camera::Rolled;
+use super::record::MOUTH;
 use crate::theme::Color;
 
 mod far;
@@ -91,7 +92,23 @@ pub(super) struct Layers {
     /// Whether models' outlines are drawn in sextants: their lines beside
     /// their faces then join the faces.
     pub(super) sextants: bool,
+    /// Which side of a road tunnel's bore the lines drawn now are seen
+    /// from, if they are a bore's.
+    pub(super) bore: Bore,
 }
+
+/// Which side of a road tunnel's bore its lines are seen from: they stay
+/// behind models, and from outside show only through opened mouths.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Bore {
+    #[default]
+    No,
+    Inside,
+    Outside,
+}
+
+/// Inverse depth of an opened mouth's dots: a face, behind everything.
+const OPENED: f32 = f32::MIN_POSITIVE;
 
 /// Ordered-dither rank of each dot in a braille cell, out of 8.
 const BAYER: [[u8; 2]; 4] = [[0, 4], [6, 2], [1, 5], [7, 3]];
@@ -179,6 +196,31 @@ impl Layers {
     /// The canvas rows this strip holds.
     pub(super) fn strip(&self) -> Range<usize> {
         self.strip.clone()
+    }
+
+    /// Make the tunnel mouths in sight see-through: what stands in a bore
+    /// shows inside its mouth's dark face. Only opened dots keep `MOUTH`.
+    pub(super) fn open_mouths(&mut self) {
+        for k in 0..self.id.len() {
+            if self.id[k] & MOUTH == 0 {
+                continue;
+            }
+            if self.near[k] > 0.0 && self.near[k] >= self.ground[k] * (1.0 - SLACK) {
+                self.near[k] = OPENED;
+                self.ground[k] = 0.0;
+            } else {
+                self.id[k] &= !MOUTH;
+            }
+        }
+    }
+
+    /// Whether a bore drawn now shows at dot `k` of the strip.
+    fn bore_shows(&self, k: usize) -> bool {
+        match self.bore {
+            Bore::No => true,
+            Bore::Inside => self.mnear[k] == 0.0,
+            Bore::Outside => self.id[k] & MOUTH != 0 && self.mnear[k] == 0.0,
+        }
     }
 
     /// What the buffers drew, for `pack` to turn into cells: the strip's

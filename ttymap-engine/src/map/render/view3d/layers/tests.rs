@@ -1,7 +1,7 @@
 use super::super::cover;
 use super::super::fog::{Far, Fog};
 use super::super::pack;
-use super::super::record::{Edge, ROAD_FADE};
+use super::super::record::{Edge, MOUTH, ROAD_FADE};
 use super::super::terrain::{self, Ridges};
 use super::*;
 use crate::map::render::frame::MapCell;
@@ -698,4 +698,87 @@ fn raised_roads_stand_over_the_sky_and_hide_behind_what_is_nearer() {
     assert_eq!(drawn(&l, 38).len(), 40, "before the ground");
     raised(&mut l, 2.5, g);
     assert_eq!(drawn(&l, 2).len(), 40, "over the sky");
+}
+
+#[test]
+fn an_opened_mouth_shows_what_stands_in_its_bore_and_the_bores_lines_only_in_it() {
+    let mut l = layers(40, 20);
+    // The hill's face on dots 24 to 40, a mouth's face on 8 to 24, both in front.
+    l.fill(&rect(24.0, 0.0, 40.0, 20.0), flat(1.0), Indexed(61), 8, 3);
+    l.fill(
+        &rect(8.0, 0.0, 24.0, 20.0),
+        flat(1.0),
+        Indexed(16),
+        8,
+        MOUTH | 2,
+    );
+    l.open_mouths();
+    l.model_line((0.0, 10.5, 0.5), (39.9, 10.5, 0.5), Indexed(14), false);
+    let shown: Vec<_> = l.model_dots().iter().map(|i| i % 40).collect();
+    assert!(shown.contains(&4) && shown.contains(&16), "{shown:?}");
+    assert!(
+        shown.iter().all(|&x| x < 24),
+        "hidden by the hill: {shown:?}"
+    );
+    // A car in the mouth, in front of the bore's lines.
+    l.model_face(
+        [(12.0, 4.0, 0.5), (16.0, 4.0, 0.5), (16.0, 7.0, 0.5)],
+        Indexed(30),
+    );
+    l.model_face(
+        [(12.0, 4.0, 0.5), (16.0, 7.0, 0.5), (12.0, 7.0, 0.5)],
+        Indexed(30),
+    );
+    l.bore = Bore::Outside;
+    l.mark_line((0.0, 5.5), (39.9, 5.5), Indexed(222));
+    let lit: Vec<_> = (0..40)
+        .filter(|&x| l.over[5 * 40 + x] == Indexed(222))
+        .collect();
+    assert_eq!(lit, (8..12).chain(16..24).collect::<Vec<_>>());
+    // From inside, everywhere but behind the car.
+    l.bore = Bore::Inside;
+    l.mark_line((0.0, 6.5), (39.9, 6.5), Indexed(222));
+    let lit: Vec<_> = (0..40)
+        .filter(|&x| l.over[6 * 40 + x] == Indexed(222))
+        .collect();
+    assert_eq!(lit, (0..12).chain(16..40).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_bores_floor_fills_only_opened_mouths_while_it_is_seen_from_outside() {
+    let mut l = layers(40, 20);
+    l.fill(&rect(24.0, 0.0, 40.0, 20.0), flat(1.0), Indexed(61), 8, 3);
+    l.fill(
+        &rect(8.0, 0.0, 24.0, 20.0),
+        flat(1.0),
+        Indexed(16),
+        8,
+        MOUTH | 2,
+    );
+    // A mouth's face behind the terrain is not opened.
+    l.fill(
+        &rect(0.0, 0.0, 8.0, 20.0),
+        flat(0.5),
+        Indexed(16),
+        8,
+        MOUTH | 4,
+    );
+    l.ground[..].fill(0.8);
+    l.open_mouths();
+    l.bore = Bore::Outside;
+    l.fill_floor(
+        &rect(0.0, 0.0, 40.0, 20.0),
+        [0.0, 0.0, 0.6],
+        Indexed(250),
+        8,
+    );
+    let floor: Vec<_> = (0..40)
+        .filter(|&x| l.face[10 * 40 + x] == Indexed(250))
+        .collect();
+    assert_eq!(floor, (8..24).collect::<Vec<_>>());
+    l.mark_line((0.0, 5.5), (39.9, 5.5), Indexed(222));
+    let lit: Vec<_> = (0..40)
+        .filter(|&x| l.over[5 * 40 + x] == Indexed(222))
+        .collect();
+    assert_eq!(lit, (8..24).collect::<Vec<_>>(), "over the floor too");
 }

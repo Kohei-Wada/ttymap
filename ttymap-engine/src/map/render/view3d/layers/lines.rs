@@ -147,7 +147,12 @@ impl Layers {
         color: Color,
     ) {
         let mut over = std::mem::take(&mut self.over);
-        self.walk(a, b, |i, _| over[i - self.base] = color);
+        self.walk(a, b, |i, _| {
+            let k = i - self.base;
+            if self.bore_shows(k) {
+                over[k] = color;
+            }
+        });
         self.over = over;
     }
 }

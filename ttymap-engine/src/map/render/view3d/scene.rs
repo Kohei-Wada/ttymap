@@ -854,6 +854,7 @@ impl Scene {
                         line: pts.clone(),
                         width: w.what.width,
                         mouth: [&l[0], &l[l.len() - 1]].map(|p| open.contains(&(p.x, p.y))),
+                        way: w.what.way as u8,
                     })
             })
             .collect();

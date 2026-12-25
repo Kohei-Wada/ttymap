@@ -8,7 +8,7 @@ use super::deck::{Deck, Step, deck_z, lerp, mitres, walk};
 use super::fog::Fog;
 use super::globe::SEA_DENS;
 use super::look::Colors;
-use super::record::{self, Edge, Out, Segment};
+use super::record::{self, Edge, MOUTH, Out, Segment};
 use super::scene::{Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
@@ -174,7 +174,7 @@ struct NearWay<'a> {
 const BAND_LIFT: f32 = 3.0;
 
 /// Density, in eighths, of a band's fill.
-const BAND_DENS: u8 = 2;
+pub(super) const BAND_DENS: u8 = 2;
 
 /// A band's quad (tile units): left start, left end, right end, right
 /// start.
@@ -303,7 +303,7 @@ fn past(
 
 /// Inverse depth as `a*x + b*y + c` through the first three points of
 /// `pts` that span a triangle.
-fn plane_of(pts: &[(f32, f32, f32)]) -> Option<[f32; 3]> {
+pub(super) fn plane_of(pts: &[(f32, f32, f32)]) -> Option<[f32; 3]> {
     let p0 = pts[0];
     for j in 1..pts.len() {
         for k in j + 1..pts.len() {
@@ -755,7 +755,7 @@ impl<O: Out> Painter<O> {
                         side(1.0, PORTAL_H),
                         side(-1.0, PORTAL_H),
                     ];
-                    let id = self.next_id;
+                    let id = self.next_id | MOUTH;
                     self.next_id += 1;
                     self.deck_face(cam, [a0, b0, b1, a1], colors.bg, id);
                     for (p, q) in [(a0, a1), (a1, b1), (b1, b0)] {

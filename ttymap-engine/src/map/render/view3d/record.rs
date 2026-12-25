@@ -14,6 +14,9 @@ use super::scene::WAYS as WAY_KINDS;
 use super::terrain::Corner;
 use crate::theme::Color;
 
+/// The bit of a face's id that makes it a tunnel's mouth.
+pub(super) const MOUTH: u32 = 1 << 23;
+
 /// A screen-space line; `.2` of each end is its inverse depth.
 pub(super) struct Edge {
     pub(super) a: (f32, f32, f32),

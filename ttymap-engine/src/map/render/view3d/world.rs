@@ -291,6 +291,7 @@ mod tests {
             line,
             width: 10.0,
             mouth,
+            way: 6,
         };
         let buffer = 64.0 / 4096.0;
         let mut relief = Relief::new(100, 100, 1.0, 5.0);

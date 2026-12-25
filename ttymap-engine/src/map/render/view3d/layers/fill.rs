@@ -81,6 +81,30 @@ impl Layers {
         }
     }
 
+    /// A bore's floor, faced and depth-tested, its face's id kept: only in
+    /// opened mouths while seen from outside.
+    pub(in crate::map::render::view3d) fn fill_floor(
+        &mut self,
+        rings: &[Vec<(f32, f32)>],
+        [a, b, c]: [f32; 3],
+        color: Color,
+        dens: u8,
+    ) {
+        self.scan(rings, |l, r, x0, x1| {
+            let i0 = r * l.w + x0 - l.base;
+            let mut near = a * (x0 as f32 + 0.5) + b * (r as f32 + 0.5) + c;
+            for i in i0..i0 + x1 - x0 {
+                if near > l.near[i] && l.bore_shows(i) {
+                    l.near[i] = near;
+                    l.face[i] = color;
+                    l.line[i] = Color::NONE;
+                    l.dens[i] = dens;
+                }
+                near += a;
+            }
+        });
+    }
+
     /// `fill` for rings whose bounds are not `between_dots`.
     pub(in crate::map::render::view3d) fn fill_over_dots(
         &mut self,

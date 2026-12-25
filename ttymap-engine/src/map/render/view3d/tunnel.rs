@@ -26,16 +26,21 @@ const LAMP_M: f64 = 2.0;
 /// mouth, so that a street over it stays out of it.
 const CRUST_M: f32 = 1.0;
 const RAMP_M: f64 = 100.0;
-/// Lines across a mouth, floor to roof, that make it a patch of light.
+/// Lines across a mouth, floor to roof, that make it a patch of light,
+/// and metres within which it is only outlined, as they would stripe the
+/// view.
 const MOUTH_LINES: usize = 21;
+const OUTLINED_M: f64 = 50.0;
 
 /// A road tunnel's line in its tile, in tile units, its metres from kerb
-/// to kerb, and whether each end comes out onto a way on the ground.
+/// to kerb, whether each end comes out onto a way on the ground, and its
+/// way's kind, as `scene::Way` numbers it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Bore {
     pub(super) line: Vec<[f32; 2]>,
     pub(super) width: f32,
     pub(super) mouth: [bool; 2],
+    pub(super) way: u8,
 }
 
 /// What an end of a piece meets.
@@ -58,6 +63,7 @@ struct Piece {
     line: Vec<V>,
     along: Vec<f64>,
     half: f64,
+    way: u8,
     /// Tile units a metre.
     unit: f64,
     ends: [End; 2],
@@ -103,6 +109,7 @@ impl Bores {
                     };
                     let ends = [end(0, run[0]), end(1, run[run.len() - 1])];
                     let mut piece = Piece::new(run, f64::from(b.width) / 2.0 / m, 1.0 / m, ends);
+                    piece.way = b.way;
                     let len = piece.along[piece.along.len() - 1];
                     let n = (len / (LINE_M * piece.unit)).ceil() as usize;
                     piece.ground = (0..=n)
@@ -240,11 +247,13 @@ impl Bores {
     }
 }
 
-/// A line of a bore as seen from inside: points in tile units at the
-/// frame's zoom with their metres above sea, and what it is.
+/// A line of a bore as seen from inside, or a quad of its floor: points
+/// in tile units at the frame's zoom with their metres above sea, what it
+/// is, and the kind of its way.
 pub(super) struct Seen {
     pub(super) points: Vec<[f64; 3]>,
     pub(super) kind: Kind,
+    pub(super) way: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -253,13 +262,14 @@ pub(super) enum Kind {
     Lamp,
     /// Across a mouth, the outside showing through it.
     Mouth,
+    Floor,
 }
 
 impl Bores {
     /// The lines of the bores within `reach` (tile units) of `p`: each
     /// kerb at the floor and at the roof, and lamps in a row under the
     /// roof along the middle, and each mouth filled with light.
-    pub(super) fn seen(&self, p: V, reach: f64) -> Vec<Seen> {
+    pub(super) fn seen(&self, p: V, reach: f64, outside: bool) -> Vec<Seen> {
         let mut out = Vec::new();
         for (i, piece) in self.pieces.iter().enumerate() {
             let b = piece.bbox;
@@ -287,6 +297,16 @@ impl Bores {
                     kerb[1].push([q[0], q[1], f + f64::from(ROOF)]);
                 }
             }
+            for w in kerbs[0].windows(2).zip(kerbs[2].windows(2)) {
+                let ([a0, a1], [b0, b1]) = (w.0, w.1) else {
+                    continue;
+                };
+                out.push(Seen {
+                    points: vec![*a0, *b0, *b1, *a1],
+                    kind: Kind::Floor,
+                    way: piece.way,
+                });
+            }
             out.extend(
                 kerbs
                     .into_iter()
@@ -294,6 +314,7 @@ impl Bores {
                     .map(|points| Seen {
                         points,
                         kind: Kind::Wall,
+                        way: piece.way,
                     }),
             );
             for (e, s) in [(0, 0.0), (1, len)] {
@@ -302,6 +323,25 @@ impl Bores {
                 };
                 let (c, d) = piece.point(s);
                 let side = [-d[1] * piece.half, d[0] * piece.half];
+                if outside && dist(p, c) < OUTLINED_M * piece.unit {
+                    let (f, r) = (f64::from(floor), f64::from(floor + ROOF));
+                    let (a, b) = (
+                        [c[0] + side[0], c[1] + side[1]],
+                        [c[0] - side[0], c[1] - side[1]],
+                    );
+                    out.push(Seen {
+                        points: vec![
+                            [a[0], a[1], f],
+                            [a[0], a[1], r],
+                            [b[0], b[1], r],
+                            [b[0], b[1], f],
+                            [a[0], a[1], f],
+                        ],
+                        kind: Kind::Mouth,
+                        way: piece.way,
+                    });
+                    continue;
+                }
                 out.extend((0..MOUTH_LINES).map(|k| {
                     let z = f64::from(floor + ROOF * k as f32 / (MOUTH_LINES - 1) as f32);
                     Seen {
@@ -310,6 +350,7 @@ impl Bores {
                             [c[0] - side[0], c[1] - side[1], z],
                         ],
                         kind: Kind::Mouth,
+                        way: piece.way,
                     }
                 }));
             }
@@ -329,6 +370,7 @@ impl Bores {
                     out.push(Seen {
                         points,
                         kind: Kind::Lamp,
+                        way: piece.way,
                     });
                 }
             }
@@ -374,6 +416,7 @@ impl Piece {
             ends,
             bbox: [lo[0], lo[1], hi[0], hi[1]],
             ground: Vec::new(),
+            way: 0,
         }
     }
 
@@ -591,6 +634,7 @@ mod tests {
             line: vec![[0.2, 0.5], [0.8, 0.5]],
             width: 10.0,
             mouth: [true, true],
+            way: 6,
         };
         let mut relief = Relief::new(100, 100, 1.0, 5.0);
         relief.add_blocks(
@@ -624,6 +668,7 @@ mod tests {
             line: vec![[0.2, 0.5], [0.8, 0.5]],
             width: 10.0,
             mouth: [true, true],
+            way: 6,
         };
         let mut relief = Relief::new(100, 100, 1.0, 5.0);
         relief.add_blocks(
@@ -636,7 +681,7 @@ mod tests {
         let h = f64::from(relief.footing(key.x, key.y, [0.2, 0.5]));
         let bores = Bores::new(&relief, 15);
         let o = [f64::from(key.x), f64::from(key.y)];
-        let seen = bores.seen([o[0] + 0.5, o[1] + 0.5], 0.1);
+        let seen = bores.seen([o[0] + 0.5, o[1] + 0.5], 0.1, false);
         let kind = |k| seen.iter().filter(|s| s.kind == k).collect::<Vec<_>>();
         let (lamps, kerbs, mouths) = (kind(Kind::Lamp), kind(Kind::Wall), kind(Kind::Mouth));
         let mut heights: Vec<_> = kerbs.iter().map(|k| k.points[0][2]).collect();
@@ -667,8 +712,33 @@ mod tests {
                 .iter()
                 .all(|l| l.points.len() == 2 && (h..=h + 5.0).contains(&l.points[0][2]))
         );
+        // The floor in quads kerb to kerb, every 5 m or so.
+        let floors = kind(Kind::Floor);
         assert!(
-            bores.seen([o[0] + 0.5, o[1] + 0.9], 0.1).is_empty(),
+            floors.len() as f64 >= 0.6 * m / LINE_M - 1.0,
+            "{}",
+            floors.len()
+        );
+        assert!(floors.iter().all(|q| q.points.len() == 4 && q.way == 6));
+        let wide = |q: &Seen| ((q.points[0][1] - q.points[1][1]) * m).abs();
+        assert!(floors.iter().all(|q| (wide(q) - 10.0).abs() < 0.01));
+        // Near a mouth seen from outside, only its outline: its lines
+        // would stripe the view of the bore through it.
+        let at = [o[0] + 0.2 - 20.0 / m, o[1] + 0.5];
+        let mouth = |s: &&Seen| s.kind == Kind::Mouth && s.points[0][0] < o[0] + 0.5;
+        assert_eq!(
+            bores.seen(at, 0.1, false).iter().filter(mouth).count(),
+            MOUTH_LINES
+        );
+        let by = bores.seen(at, 0.1, true);
+        let near: Vec<_> = by
+            .iter()
+            .filter(|s| s.kind == Kind::Mouth && s.points[0][0] < o[0] + 0.5)
+            .collect();
+        assert_eq!(near.len(), 1, "one ring");
+        assert_eq!(near[0].points.len(), 5);
+        assert!(
+            bores.seen([o[0] + 0.5, o[1] + 0.9], 0.1, false).is_empty(),
             "too far off"
         );
     }
