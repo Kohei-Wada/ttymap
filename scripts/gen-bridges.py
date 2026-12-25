@@ -265,7 +265,7 @@ def build(name, h, span, at, cache, ground):
         for _, layer, idx in main:
             for k in idx:
                 if math.dist(pts[k], (0, 0)) <= span / 2:
-                    alt[k] = h + (DECK_GAP if layer == max(decks) and len(decks) > 1 else 0.0)
+                    alt[k] = h + (DECK_GAP if len(decks) > 1 and layer == max(decks) else 0.0)
     else:
         on = {k for e, _, idx in ways_out if e["tags"].get("wikidata") == span for k in idx}
         ends = [k for e, _, idx in ways_out if e["tags"].get("wikidata") == span for k in (idx[0], idx[-1])]
