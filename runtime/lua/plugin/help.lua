@@ -2,8 +2,10 @@
 --
 -- Starts with the keys of the window that had focus when it opened
 -- (`ttymap.window.focused()`). The rest is built at render time from
--- `ttymap.keymap.list()`, so registration order doesn't matter. Two
--- columns side by side where the window is wide enough, else one.
+-- `ttymap.keymap.list()`, so registration order doesn't matter. What is
+-- new in this version (`ttymap.whats_new`) is a third column where the
+-- window is wide enough; else it goes below two columns, its items side
+-- by side as far as they fit; else everything is one column.
 
 local fmt = require "ttymap.fmt"
 local whats_new = require "ttymap.whats_new"
@@ -15,7 +17,8 @@ local URL_PLUGINS = "https://github.com/ttymap"
 local URL_HOME = "https://github.com/Kohei-Wada/ttymap"
 local URL_RELEASE = "https://github.com/Kohei-Wada/ttymap/releases/tag/v"
 
-local GAP = 3 -- cells between the two columns
+local GAP = 6 -- cells between columns
+local PAD = 2 -- blank cells inside the border, left and right
 
 -- Built-in actions in the order the map column shows them. Actions with
 -- a `label` share one row while all are bound with as many keys each.
@@ -121,8 +124,6 @@ local function build_sections()
     local left = {}
     if #focused.keys > 0 then left[1] = { title = focused.name, rows = focused.keys } end
     left[#left + 1] = { title = "windows", rows = windows }
-    local news, version = whats_new.get(ttymap.version)
-    if news then left[#left + 1] = { title = "What's new in " .. version, text = news } end
     return left, { { title = "map", rows = map } }
 end
 
@@ -130,7 +131,7 @@ end
 local function column(sections)
     local keyw, width = 0, 0
     for _, section in ipairs(sections) do
-        for _, row in ipairs(section.rows or {}) do
+        for _, row in ipairs(section.rows) do
             keyw = math.max(keyw, fmt.width(row.key))
         end
     end
@@ -140,12 +141,7 @@ local function column(sections)
         local cells = fmt.width(section.title)
         width = math.max(width, cells)
         lines[#lines + 1] = { { { text = section.title, style = "accent" } }, cells }
-        for _, text in ipairs(section.text or {}) do
-            cells = fmt.width(text)
-            width = math.max(width, cells)
-            lines[#lines + 1] = { { { text = text, style = "body" } }, cells }
-        end
-        for _, row in ipairs(section.rows or {}) do
+        for _, row in ipairs(section.rows) do
             cells = keyw + 1 + fmt.width(row.label)
             width = math.max(width, cells)
             lines[#lines + 1] = {
@@ -160,58 +156,143 @@ local function column(sections)
     return lines, width
 end
 
+local BLANK = { {}, 0 }
+
+local function line(text, style) return { { { text = text, style = style } }, fmt.width(text) } end
+
+-- An item of what is new: its name in the accent color, then the line
+-- that explains it.
+local function item_lines(item) return { line(item[1], "accent"), line(item[2], "body") } end
+
+-- What is new in this version as `{ head, items, link, width }`: the
+-- lines of its title, of each item and of the release link, and the
+-- widest item; nil without lines for this version.
+local function news()
+    local items, version = whats_new.get(ttymap.version)
+    if not items then return nil end
+    local n = { head = line("What's new in " .. version, "accent"), items = {}, width = 0 }
+    n.link = line(URL_RELEASE .. version, "link")
+    for i, item in ipairs(items) do
+        n.items[i] = item_lines(item)
+        for _, l in ipairs(n.items[i]) do
+            n.width = math.max(n.width, l[2])
+        end
+    end
+    return n
+end
+
+-- `{ lines, width }` side by side: the lines of the rows.
+local function side_by_side(cols)
+    local rows = 0
+    for _, c in ipairs(cols) do
+        rows = math.max(rows, #c[1])
+    end
+    local out = {}
+    for i = 1, rows do
+        local spans = {}
+        for j, c in ipairs(cols) do
+            local l = c[1][i] or BLANK
+            for _, span in ipairs(l[1]) do
+                spans[#spans + 1] = span
+            end
+            if j < #cols then spans[#spans + 1] = { text = string.rep(" ", c[2] - l[2] + GAP), style = "body" } end
+        end
+        out[i] = { spans, 0 }
+    end
+    return out
+end
+
+-- The window's width for `cols` side by side.
+local function span(cols)
+    local cells = PAD + PAD
+    for j, c in ipairs(cols) do
+        cells = cells + c[2] + (j > 1 and GAP or 0)
+    end
+    return cells
+end
+
+-- What is new as lines, its items `k` side by side.
+local function news_lines(n, k)
+    local out = { n.head, BLANK }
+    for i = 1, #n.items, k do
+        if i > 1 then out[#out + 1] = BLANK end
+        local cols = {}
+        for j = i, math.min(i + k - 1, #n.items) do
+            cols[#cols + 1] = { n.items[j], n.width }
+        end
+        for _, l in ipairs(side_by_side(cols)) do
+            out[#out + 1] = l
+        end
+    end
+    out[#out + 1] = BLANK
+    out[#out + 1] = n.link
+    return out
+end
+
+local function news_width(n) return math.max(n.head[2], n.link[2], n.width) end
+
+-- The left and right columns, `{ lines, width }` each.
 local function columns()
     local left, right = build_sections()
     local llines, lw = column(left)
     local rlines, rw = column(right)
-    return llines, lw, rlines, rw
+    return { llines, lw }, { rlines, rw }
 end
 
-local function two_column_width()
-    local _, lw, _, rw = columns()
-    return 1 + lw + GAP + rw + 1
+local function wanted_width()
+    local l, r = columns()
+    local n = news()
+    if n then return span({ l, r, { news_lines(n, 1), news_width(n) } }) end
+    return span({ l, r })
 end
 
 local function build_lines(width)
-    local llines, lw, rlines, rw = columns()
+    local l, r = columns()
+    local n = news()
     local lines = {}
-    local function add(...)
-        local line = { { text = " ", style = "body" } }
-        for _, spans in ipairs({ ... }) do
-            for _, span in ipairs(spans) do
-                line[#line + 1] = span
+    local function add(ls)
+        for _, ln in ipairs(ls) do
+            local spans = #ln[1] > 0 and { { text = string.rep(" ", PAD), style = "body" } } or {}
+            for _, s in ipairs(ln[1]) do
+                spans[#spans + 1] = s
             end
+            lines[#lines + 1] = spans
         end
-        lines[#lines + 1] = line
     end
 
-    if 1 + lw + GAP + rw + 1 <= width then
-        for i = 1, math.max(#llines, #rlines) do
-            local l, r = llines[i] or { {}, 0 }, rlines[i] or { {}, 0 }
-            add(l[1], { { text = string.rep(" ", lw - l[2] + GAP), style = "body" } }, r[1])
+    add({ BLANK })
+    local third = n and { news_lines(n, 1), news_width(n) }
+    if third and span({ l, r, third }) <= width then
+        add(side_by_side({ l, r, third }))
+    elseif span({ l, r }) <= width and (not n or span({ third }) <= width) then
+        add(side_by_side({ l, r }))
+        if n then
+            local k = 1
+            while k < #n.items and span({ { {}, (k + 1) * n.width + k * GAP } }) <= width do
+                k = k + 1
+            end
+            add({ BLANK })
+            add(news_lines(n, k))
         end
     else
-        for _, l in ipairs(llines) do
-            add(l[1])
+        add(l[1])
+        if third then
+            add({ BLANK })
+            add(third[1])
         end
-        add({})
-        for _, r in ipairs(rlines) do
-            add(r[1])
-        end
+        add({ BLANK })
+        add(r[1])
     end
-    add({})
-    add({ { text = "ttymap v" .. ttymap.version, style = "accent" } })
-    local links = {
+    add({ BLANK, line("ttymap v" .. ttymap.version, "accent") })
+    for _, link in ipairs({
         { "How to use", URL_USAGE },
         { "Inspired by", URL_MAPSCII },
         { "More plugins", URL_PLUGINS },
         { "Bugs and PRs", URL_HOME },
-    }
-    local news, version = whats_new.get(ttymap.version)
-    if news then table.insert(links, 1, { "What's new", URL_RELEASE .. version }) end
-    for _, link in ipairs(links) do
-        add({ { text = pad(link[1], 15), style = "body" }, { text = link[2], style = "link" } })
+    }) do
+        add({ { { { text = pad(link[1], 15), style = "body" }, { text = link[2], style = "link" } }, 0 } })
     end
+    add({ BLANK })
     return lines
 end
 
@@ -230,7 +311,7 @@ local function open()
     w = ttymap.window.open({
         name = "help",
         place = "center",
-        width = two_column_width(),
+        width = wanted_width(),
         keys = {
             { key = "↑↓ PgUp PgDn", label = "scroll" },
             { key = "q / Esc", label = "close" },

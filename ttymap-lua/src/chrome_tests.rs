@@ -634,7 +634,7 @@ fn at_9_9_0(opened: bool, seen: Option<&str>) -> String {
     format!(
         r#"
         ttymap.version = "9.9.0"
-        require("ttymap.whats_new").lines["9.9.0"] = {{ "Something new" }}
+        require("ttymap.whats_new").lines["9.9.0"] = {{ {{ "Something new", "Why" }} }}
         if {opened} then ttymap.storage.open("help"):set("opened", true) end
         {seen}
         "#
@@ -653,7 +653,7 @@ fn a_first_install_keeps_the_version_and_says_only_the_start_hint() {
     // Help opened since: this version was seen at the install.
     let opened = r#"
         ttymap.version = "9.9.0"
-        require("ttymap.whats_new").lines["9.9.0"] = { "Something new" }
+        require("ttymap.whats_new").lines["9.9.0"] = { { "Something new", "Why" } }
         ttymap.storage.open("help"):set("opened", true)
         "#;
     assert!(start_hints(Some(&data), false, opened).is_empty());
@@ -668,7 +668,7 @@ fn an_update_from_before_the_notice_says_what_is_new_once() {
     );
     let again = r#"
         ttymap.version = "9.9.0"
-        require("ttymap.whats_new").lines["9.9.0"] = { "Something new" }
+        require("ttymap.whats_new").lines["9.9.0"] = { { "Something new", "Why" } }
         "#;
     assert!(start_hints(Some(&data), false, again).is_empty());
 }
@@ -711,7 +711,7 @@ fn a_version_without_lines_says_nothing_new() {
     let data = crate::test_support::temp_dir("whats-new-no-lines");
     let init = r#"
         ttymap.version = "9.9.1"
-        require("ttymap.whats_new").lines["9.8.0"] = { "Something old" }
+        require("ttymap.whats_new").lines["9.8.0"] = { { "Something old", "Why" } }
         ttymap.storage.open("help"):set("opened", true)
         ttymap.storage.open("whats_new"):set("seen", "9.8.0")
         "#;
@@ -761,17 +761,24 @@ fn a_new_minor_version_has_lines_for_what_is_new() {
         return;
     }
     let vm = Vm::new();
-    let lines: Option<Vec<String>> = vm
+    let items: Option<Vec<Vec<String>>> = vm
         .lua
         .load(format!(
             r#"return require("ttymap.whats_new").lines["{version}"]"#
         ))
         .eval()
         .expect("read ttymap.whats_new");
+    let items = items.unwrap_or_default();
     assert!(
-        lines.is_some_and(|l| (3..=5).contains(&l.len())),
-        "write three to five lines for {version} in runtime/lua/ttymap/whats_new.lua"
+        (3..=5).contains(&items.len()),
+        "write three to five items for {version} in runtime/lua/ttymap/whats_new.lua"
     );
+    for item in &items {
+        assert!(
+            item.len() == 2 && item.iter().all(|s| !s.is_empty()),
+            "give {item:?} of {version} an item and a line explaining it"
+        );
+    }
 }
 
 /// `init` for [`start_hints`]: ttymap at `version`, help opened before,
@@ -786,7 +793,7 @@ fn at(version: &str, seen: &str, lines: &[&str]) -> String {
     );
     for v in lines {
         init += &format!(
-            r#"require("ttymap.whats_new").lines["{v}"] = {{ "New in {v}" }}
+            r#"require("ttymap.whats_new").lines["{v}"] = {{ {{ "New in {v}", "Why" }} }}
 "#
         );
     }

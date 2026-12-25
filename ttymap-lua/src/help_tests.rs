@@ -20,11 +20,30 @@ fn help(focused: &str, list: &str, width: Option<usize>) -> (usize, Vec<String>)
 
 /// [`help`] in ttymap `version`.
 fn help_at(version: &str, focused: &str, list: &str, width: Option<usize>) -> (usize, Vec<String>) {
+    render(version, focused, list, width, false)
+}
+
+/// [`help_at`] with only the text in the accent color on each row.
+fn accents(version: &str, width: usize) -> Vec<String> {
+    render(version, ON_THE_MAP, PAN, Some(width), true).1
+}
+
+fn render(
+    version: &str,
+    focused: &str,
+    list: &str,
+    width: Option<usize>,
+    accent_only: bool,
+) -> (usize, Vec<String>) {
     let vm = Vm::new();
     vm.exec(&format!(
         r#"
         ttymap.version = "{version}"
-        require("ttymap.whats_new").lines["9.9.0"] = {{ "Cars to drive", "Tunnels" }}
+        require("ttymap.whats_new").lines["9.9.0"] = {{
+            {{ "Cars to drive", "Add ttymap-cars to ttymap.pack" }},
+            {{ "Tunnels", "Dashes from a dark mouth" }},
+            {{ "Bridges", "Twenty-five at their real height" }},
+        }}
         ttymap.window.open = function(spec)
             spec_open = spec
             return {{ close = function() end }}
@@ -48,7 +67,9 @@ fn help_at(version: &str, focused: &str, list: &str, width: Option<usize>) -> (u
             local out = {{}}
             for _, line in ipairs(spec_open.render({width}, 30)) do
                 local text = ""
-                for _, span in ipairs(line) do text = text .. span.text end
+                for _, span in ipairs(line) do
+                    if not {accent_only} or span.style == "accent" then text = text .. span.text end
+                end
                 out[#out + 1] = text
             end
             return spec_open.width, out
@@ -74,8 +95,8 @@ fn help_starts_with_the_keys_of_the_focused_window() {
         Some(30),
     );
     assert_eq!(
-        squeezed(&rows)[..5],
-        ["wiki", "↑↓ select", "q close", "", "windows"]
+        squeezed(&rows)[..6],
+        ["", "wiki", "↑↓ select", "q close", "", "windows"]
     );
 }
 
@@ -91,6 +112,7 @@ fn narrow_help_is_one_column() {
     assert_eq!(
         squeezed(&rows),
         [
+            "",
             "windows",
             "Tab/S-Tab Cycle focus",
             ": Command palette",
@@ -107,6 +129,7 @@ fn narrow_help_is_one_column() {
             "Inspired by https://github.com/rastapasta/mapscii",
             "More plugins https://github.com/ttymap",
             "Bugs and PRs https://github.com/Kohei-Wada/ttymap",
+            "",
         ]
     );
 }
@@ -115,11 +138,11 @@ fn narrow_help_is_one_column() {
 fn help_asks_for_two_columns_and_draws_them_side_by_side() {
     let (width, rows) = help(ON_THE_MAP, PAN, None);
     assert_eq!(
-        rows[..3],
+        rows[1..4],
         [
-            " windows                     map",
-            " Tab/S-Tab Cycle focus       h j k l, arrows     Pan",
-            " :         Command palette   gg                  Zoom to world",
+            "  windows                        map",
+            "  Tab/S-Tab Cycle focus          h j k l, arrows     Pan",
+            "  :         Command palette      gg                  Zoom to world",
         ]
     );
     // As wide as the columns; a longer link is cut on a narrow screen.
@@ -129,10 +152,10 @@ fn help_asks_for_two_columns_and_draws_them_side_by_side() {
         .map(|r| r.chars().count())
         .max()
         .unwrap();
-    assert_eq!(width, widest + 1);
+    assert_eq!(width, widest + 2);
     // One cell less and it is one column.
     let (_, rows) = help(ON_THE_MAP, PAN, Some(width - 1));
-    assert_eq!(squeezed(&rows)[..2], ["windows", "Tab/S-Tab Cycle focus"]);
+    assert_eq!(squeezed(&rows)[1..3], ["windows", "Tab/S-Tab Cycle focus"]);
 }
 
 #[test]
@@ -187,7 +210,7 @@ fn wide_characters_keep_the_columns_straight() {
             })
             .sum()
     };
-    let starts: Vec<usize> = rows[1..5]
+    let starts: Vec<usize> = rows[2..6]
         .iter()
         .zip(["h j k l", "gg", "Drag", "Right"])
         .map(|(row, right)| cells(&row[..row.find(right).expect(right)]))
@@ -195,61 +218,230 @@ fn wide_characters_keep_the_columns_straight() {
     assert_eq!(starts, [starts[0]; 4], "{rows:#?}");
 }
 
+const WIKI: &str = r#"{ name = "wiki", keys = {
+    { key = "↑↓", label = "select" }, { key = "Enter", label = "show the article" } } }"#;
+
+/// [`PAN`] and a plugin key bound to a long list of keys.
+const LONG_KEY: &str = r#"
+    { id = "pan_left", keys = { "h", "Left" }, label = "Pan left", builtin = true },
+    { id = "pan_right", keys = { "l", "Right" }, label = "Pan right", builtin = true },
+    { id = "pan_up", keys = { "k", "Up" }, label = "Pan up", builtin = true },
+    { id = "pan_down", keys = { "j", "Down" }, label = "Pan down", builtin = true },
+    { id = "wiki", keys = { "C-S-PageDown", "C-S-PageUp", "F12" }, label = "Toggle wiki", builtin = false },
+"#;
+
 #[test]
-fn help_says_what_is_new_in_this_version_below_the_windows() {
+fn wide_help_puts_what_is_new_in_a_third_column() {
+    let (width, rows) = help_at("9.9.0", ON_THE_MAP, PAN, None);
+    let rows = squeezed(&rows);
+    assert_eq!(
+        rows[..8],
+        [
+            "",
+            "windows map What's new in 9.9.0",
+            "Tab/S-Tab Cycle focus h j k l, arrows Pan",
+            ": Command palette gg Zoom to world Cars to drive",
+            "Drag / Scroll Pan / zoom Add ttymap-cars to ttymap.pack",
+            "Right / C-Left drag Turn, tilt in 3D",
+            "Tunnels",
+            "Dashes from a dark mouth",
+        ]
+    );
+    // The release link sits with What's new, and only there.
+    let link = "https://github.com/Kohei-Wada/ttymap/releases/tag/v9.9.0";
+    assert_eq!(rows.iter().filter(|r| r.contains(link)).count(), 1);
+    assert!(rows[..13].iter().any(|r| r.ends_with(link)), "{rows:#?}");
+    // Items stand out from their explanations.
+    let accented = accents("9.9.0", width);
+    assert!(accented.iter().any(|r| r.ends_with("Cars to drive")));
+    assert!(!accented.iter().any(|r| r.contains("Add ttymap-cars")));
+}
+
+#[test]
+fn help_has_a_blank_row_and_two_blank_columns_inside_the_border() {
+    for version in ["9.9.0", "9.10.0"] {
+        let (width, rows) = help_at(version, ON_THE_MAP, PAN, None);
+        assert_eq!(rows[0].trim(), "", "{version}");
+        assert_eq!(rows.last().unwrap().trim(), "", "{version}");
+        assert!(
+            rows.iter()
+                .all(|r| r.trim().is_empty() || r.starts_with("  "))
+        );
+        let widest = rows.iter().map(|r| r.chars().count()).max().unwrap();
+        assert_eq!(width, widest + 2, "{version}: {rows:#?}");
+    }
+}
+
+#[test]
+fn without_lines_help_is_two_columns_with_the_wider_gap() {
+    let (_, rows) = help_at("9.10.1", ON_THE_MAP, PAN, None);
+    assert!(!rows.iter().any(|r| r.contains("new")), "{rows:#?}");
+    assert_eq!(rows[1], "  windows                        map");
+}
+
+/// The layout at `width`: 3 columns, 2 with What's new in `k` columns
+/// below them (k 0 without it), or 1.
+fn layout(rows: &[String]) -> (usize, usize) {
+    let header = squeezed(&rows[1..2]).remove(0);
+    if header.ends_with("What's new in 9.9.0") {
+        return (3, 0);
+    }
+    if !header.contains(" map") {
+        return (1, 0);
+    }
+    let items = rows.iter().find(|r| r.contains("Cars to drive"));
+    let k = items.map_or(0, |r| {
+        ["Cars to drive", "Tunnels", "Bridges"]
+            .iter()
+            .filter(|t| r.contains(*t))
+            .count()
+    });
+    (2, k)
+}
+
+/// Where each column of the rows `from..to` starts, from the row that
+/// names them all.
+fn starts(rows: &[String], names: &[&str]) -> (usize, Vec<usize>) {
+    let at = rows
+        .iter()
+        .position(|r| names.iter().all(|n| r.contains(n)))
+        .expect("a row that names every column");
+    let row: Vec<char> = rows[at].chars().collect();
+    let text: String = row.iter().collect();
+    let starts = names[1..]
+        .iter()
+        .map(|n| text[..text.find(n).unwrap()].chars().count())
+        .collect();
+    (at, starts)
+}
+
+/// No row of `rows[from..to]` runs into the six cells before a column.
+fn gaps_clear(rows: &[String], from: usize, to: usize, starts: &[usize], width: usize) {
+    // The release link runs across the items under it.
+    for row in rows[from..to]
+        .iter()
+        .filter(|r| !r.trim_start().starts_with("https://"))
+    {
+        let chars: Vec<char> = row.chars().collect();
+        for &s in starts {
+            let gap = &chars[s.saturating_sub(6).min(chars.len())..s.min(chars.len())];
+            assert!(
+                gap.iter().all(|c| *c == ' '),
+                "at {width}, a column touches the one at {s}: {row:?}\n{rows:#?}"
+            );
+        }
+    }
+}
+
+/// From the narrowest width at which one column is cut nowhere to a
+/// little past the widest: every row fits, columns keep apart, and the
+/// layout only ever gets wider with the width.
+fn every_width_fits(focused: &str, list: &str) -> Vec<(usize, usize)> {
+    let (asked, _) = help_at("9.9.0", focused, list, None);
+    let narrowest = help_at("9.9.0", focused, list, Some(20))
+        .1
+        .iter()
+        .map(|r| r.chars().count() + 2)
+        .max()
+        .unwrap();
+    let mut seen = Vec::new();
+    for width in narrowest..=asked + 2 {
+        let (_, rows) = help_at("9.9.0", focused, list, Some(width));
+        for row in &rows {
+            assert!(
+                row.chars().count() <= width,
+                "cut at {width}: {row:?}\n{rows:#?}"
+            );
+        }
+        let (cols, k) = layout(&rows);
+        let first = squeezed(&rows[1..2])[0]
+            .split(' ')
+            .next()
+            .unwrap()
+            .to_string();
+        let end = rows.iter().position(|r| r.contains("ttymap v")).unwrap();
+        match cols {
+            3 => {
+                let (at, s) = starts(&rows, &[&first, "map", "What's new in"]);
+                gaps_clear(&rows, at, end, &s, width);
+            }
+            2 => {
+                let (at, s) = starts(&rows, &[&first, "map"]);
+                let news = rows
+                    .iter()
+                    .position(|r| r.contains("What's new in"))
+                    .unwrap();
+                gaps_clear(&rows, at, news, &s, width);
+                let titles = ["Cars to drive", "Tunnels", "Bridges"];
+                let (at, s) = starts(&rows, &titles[..k]);
+                gaps_clear(&rows, at, end, &s, width);
+            }
+            _ => {}
+        }
+        if seen.last() != Some(&(cols, k)) {
+            seen.push((cols, k));
+        }
+    }
+    assert!(seen.is_sorted() && seen.len() > 3, "{focused}: {seen:?}");
+    assert_eq!(
+        (seen[0], seen[seen.len() - 1]),
+        ((1, 0), (3, 0)),
+        "{focused}"
+    );
+    seen
+}
+
+#[test]
+fn help_fits_at_every_width_and_falls_back_to_fewer_columns() {
+    assert_eq!(
+        every_width_fits(ON_THE_MAP, PAN),
+        [(1, 0), (2, 1), (2, 2), (2, 3), (3, 0)]
+    );
+}
+
+#[test]
+fn help_fits_with_a_plugin_window_focused() {
+    every_width_fits(WIKI, PAN);
+}
+
+#[test]
+fn help_fits_with_a_long_key_binding() {
+    every_width_fits(ON_THE_MAP, LONG_KEY);
+}
+
+#[test]
+fn narrow_help_says_what_is_new_right_after_the_windows() {
     let (_, rows) = help_at("9.9.0", ON_THE_MAP, PAN, Some(40));
     let rows = squeezed(&rows);
     assert_eq!(
-        rows[..10],
+        rows[..17],
         [
+            "",
             "windows",
             "Tab/S-Tab Cycle focus",
             ": Command palette",
             "",
             "What's new in 9.9.0",
-            "Cars to drive",
-            "Tunnels",
             "",
-            "map",
-            "h j k l, arrows Pan",
+            "Cars to drive",
+            "Add ttymap-cars to ttymap.pack",
+            "",
+            "Tunnels",
+            "Dashes from a dark mouth",
+            "",
+            "Bridges",
+            "Twenty-five at their real height",
+            "",
+            "https://github.com/Kohei-Wada/ttymap/releases/tag/v9.9.0",
         ]
     );
-    assert_eq!(
-        rows[rows.len() - 6..rows.len() - 4],
-        [
-            "ttymap v9.9.0",
-            "What's new https://github.com/Kohei-Wada/ttymap/releases/tag/v9.9.0",
-        ]
-    );
-
-    let (_, rows) = help_at("9.9.0", ON_THE_MAP, PAN, None);
-    assert_eq!(
-        squeezed(&rows[4..6]),
-        [
-            "What's new in 9.9.0 Right / C-Left drag Turn, tilt in 3D",
-            "Cars to drive"
-        ]
-    );
-}
-
-#[test]
-fn help_without_lines_for_this_version_says_nothing_new() {
-    let (_, rows) = help_at("9.10.1", ON_THE_MAP, PAN, Some(40));
-    assert!(!rows.iter().any(|r| r.contains("new")), "{rows:#?}");
+    assert_eq!(rows[18], "map");
 }
 
 #[test]
 fn help_at_a_patch_version_says_what_is_new_in_its_minor() {
     let (_, rows) = help_at("9.9.1", ON_THE_MAP, PAN, Some(40));
     let rows = squeezed(&rows);
-    assert!(
-        rows.contains(&"What's new in 9.9.0".to_string()),
-        "{rows:#?}"
-    );
-    assert!(
-        rows.contains(
-            &"What's new https://github.com/Kohei-Wada/ttymap/releases/tag/v9.9.0".to_string()
-        ),
-        "{rows:#?}"
-    );
+    assert!(rows.contains(&"What's new in 9.9.0".to_string()));
+    assert!(rows.contains(&"https://github.com/Kohei-Wada/ttymap/releases/tag/v9.9.0".to_string()));
 }
