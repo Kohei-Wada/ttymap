@@ -126,6 +126,8 @@ function M.plugin()
         text_anchored = function() end,
         -- The line bottom left, as with `--no-ui`; the dials' tests turn the UI on.
         show_ui = function() return false end,
+        -- Nothing is on the map area: no shadow is drawn unless a test says where.
+        project = function() end,
     }
     -- The world answers as the stand-in frame does; nil where it has no answer.
     ttymap.world = setmetatable({}, {
@@ -151,11 +153,13 @@ function M.plugin()
             }
         end,
         add_model = function(spec)
-            -- The afterburner and the splash's ages are models of their own, by their colors.
+            -- The afterburner, the splash's ages and the shadow are models of their own, by their colors.
             if spec.color == "#ff7a1a" then
                 flame = spec
             elseif ({ ["#ffffff"] = 1, ["#dce9f7"] = 1, ["#a9c4ef"] = 1, river = 1 })[spec.color] then
                 splashes[#splashes + 1] = spec
+            elseif ({ ["#05070d"] = 1, ["#a4b0c4"] = 1 })[spec.color] then
+                shadows[#shadows + 1] = spec
             else
                 model = spec
             end
@@ -170,7 +174,7 @@ function M.plugin()
         end,
         set_camera = function(t) last_set = t end,
     }
-    splashes = {}
+    splashes, shadows = {}, {}
     local on_tick
     ttymap.on_tick = function(fn)
         on_tick = fn
