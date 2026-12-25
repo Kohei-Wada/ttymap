@@ -23,8 +23,9 @@ Cargo rejects anything else.
 `runtime/` (bundled `init.lua`, libs and plugins) and `plugins/` (the
 plugins `ttymap.pack` fetches) sit at the workspace root, not in a crate.
 
-Inside a crate, modules are flat peers named for what they do. The
-layering boundary is between crates.
+Inside a crate, modules are peers named for what they do. In
+`ttymap-engine`, `layer_tests.rs` keeps them in layers: data, drawing,
+`ipc`, the child.
 
 ## Layers
 
@@ -64,8 +65,9 @@ They talk over the child's stdin and stdout, postcard-framed
 (`ttymap-engine/src/ipc.rs`). The first command, `Init`, carries the
 protocol version; an engine of another version answers with an error
 and exits. The start location stays in the parent. The parent end is
-`ttymap-app/src/engine_handle.rs`. `engine-worker` is dispatched before
-the Lua runtime path is resolved, so a missing runtime never stops the
+`ttymap-app/src/engine_handle.rs`, the child's
+`ttymap-engine/src/worker.rs`. `engine-worker` is dispatched before the
+Lua runtime path is resolved, so a missing runtime never stops the
 worker.
 
 `snap` and `replay` drive the engine in their own process
