@@ -7,7 +7,7 @@ use super::blocks::Hit;
 use super::relief::Relief;
 use crate::geo::{self, LonLat};
 use crate::map::render::frame::MapFrame;
-use crate::map::render::places::{Recent, SharedPlaces, place_at};
+use crate::map::render::places::{Recent, SharedPlaces, place_at, water_at};
 
 /// Metres a deck may reach past its tile: the widest way's kerb, mitred,
 /// stands 22 m off its line.
@@ -182,6 +182,12 @@ impl World {
             }
         }
         Some(best)
+    }
+
+    /// Whether `ll` is water on the tiles about the frame's center; see
+    /// [`water_at`].
+    pub fn water(&self, ll: LonLat) -> Option<bool> {
+        water_at(&self.places, ll)
     }
 
     /// The name of the place at `ll` from the tiles about the frame's

@@ -337,10 +337,10 @@ impl Places {
         }
     }
 
-    /// Whether `ll` is wide water, its cell and those about it, so a
-    /// stream or a pond passed over does not name itself; `None` off
-    /// the tile.
-    fn water_at(&self, ll: LonLat) -> Option<bool> {
+    /// Whether `ll` is water, its cell and those `reach` cells about it
+    /// (1 for wide water, so a stream or a pond passed over does not
+    /// name itself); `None` off the tile.
+    fn water_at(&self, ll: LonLat, reach: usize) -> Option<bool> {
         let (z, x, y) = self.key;
         let t = geo::ll2tile(ll.lon, ll.lat, z);
         let size = geo::tile_grid_size(z);
@@ -350,7 +350,7 @@ impl Places {
         }
         let cell = |v: f64| ((v * CELLS as f64) as usize).min(CELLS - 1);
         let (cx, cy) = (cell(t.x - fx), cell(t.y - fy));
-        let around = |c: usize| c.saturating_sub(1)..=(c + 1).min(CELLS - 1);
+        let around = |c: usize| c.saturating_sub(reach)..=(c + reach).min(CELLS - 1);
         Some(around(cy).all(|y| around(cx).all(|x| self.water[y] >> x & 1 == 1)))
     }
 
@@ -504,6 +504,17 @@ pub struct Recent {
     asked: f64,
 }
 
+/// Whether `ll` is water on the finest of `places` it falls on, to the
+/// shore; `None` off them.
+pub fn water_at(places: &[SharedPlaces], ll: LonLat) -> Option<bool> {
+    places
+        .iter()
+        .filter_map(|s| s.places.as_deref())
+        .filter_map(|p| Some((p.key.0, p.water_at(ll, 0)?)))
+        .max_by_key(|(z, _)| *z)
+        .map(|(_, w)| w)
+}
+
 /// The name of the place at `ll` from `places`: over water the water's,
 /// else the nearest neighbourhood and the town or city it lies in, "a,
 /// b"; `None` where no name reaches. A new answer is given once it has
@@ -537,7 +548,7 @@ fn choose(places: &[SharedPlaces], ll: LonLat, recent: &mut Recent, now: f64) ->
     let tiles: Vec<&Places> = places.iter().filter_map(|s| s.places.as_deref()).collect();
     let wet = tiles
         .iter()
-        .filter_map(|p| Some((p.key.0, p.water_at(ll)?)))
+        .filter_map(|p| Some((p.key.0, p.water_at(ll, 1)?)))
         .max_by_key(|(z, _)| *z)
         .is_some_and(|(_, w)| w);
     // Each name that reaches `ll`, and its distance as a share of its reach.
@@ -601,7 +612,7 @@ fn choose(places: &[SharedPlaces], ll: LonLat, recent: &mut Recent, now: f64) ->
                     lon: to[0],
                     lat: to[1],
                 };
-                if finest.iter().any(|p| p.water_at(ll).is_some()) {
+                if finest.iter().any(|p| p.water_at(ll, 1).is_some()) {
                     seen
                 } else {
                     seen.max(1)
@@ -774,6 +785,16 @@ mod tests {
         assert_eq!(name(3000.0, 1000.0).as_deref(), Some("Seaside"));
         // At the shore, a cell from land.
         assert_eq!(name(2030.0, 1000.0).as_deref(), Some("Seaside"));
+    }
+
+    #[test]
+    fn water_is_where_the_finest_tile_draws_it_to_the_shore() {
+        let places = coast();
+        let wet = |x| water_at(&places, at_tile(x, 1000.0));
+        assert_eq!(wet(1000.0), Some(true));
+        assert_eq!(wet(2030.0), Some(true));
+        assert_eq!(wet(2070.0), Some(false));
+        assert_eq!(water_at(&[], at_tile(1000.0, 1000.0)), None);
     }
 
     #[test]

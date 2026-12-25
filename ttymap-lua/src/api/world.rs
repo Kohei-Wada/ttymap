@@ -1,4 +1,4 @@
-//! `ttymap.world` — the terrain, buildings, bridge decks and place names
+//! `ttymap.world` — the terrain, buildings, bridge decks, water and place names
 //! the latest frame loaded, asked at any time. The per-frame `frame:elevation`,
 //! `roof`, `wall` and `place` ask the same questions of their frame.
 
@@ -59,6 +59,11 @@ pub(crate) fn deck(world: &World, lon: f64, lat: f64, alt: Option<f64>) -> mlua:
         Some(None) => Value::Boolean(false),
         None => Value::Nil,
     })
+}
+
+/// `water(lon, lat) -> boolean | nil`.
+pub(crate) fn water(world: &World, lon: f64, lat: f64) -> mlua::Result<Option<bool>> {
+    Ok(world.water(args::point("water", lon, lat)?))
 }
 
 /// `wall(lon, lat, alt, heading, distance, {width}?) -> metres, top,
@@ -170,6 +175,9 @@ impl HostWorld {
             "deck",
             |_, this, (lon, lat, alt): (f64, f64, Option<f64>)| deck(&this.world(), lon, lat, alt),
         );
+        methods.add_method("water", |_, this, (lon, lat): (f64, f64)| {
+            water(&this.world(), lon, lat)
+        });
         methods.add_method("wall", |_, this, a: WallArgs| wall(&this.world(), a));
         methods.add_method("place", |lua, this, (lon, lat): (f64, f64)| {
             place(lua, &this.world(), args::point("place", lon, lat)?)
