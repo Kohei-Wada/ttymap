@@ -57,8 +57,8 @@ How each one handles, its speeds and its camera steps:
   pulls up there. Pressed down there over [water](plugin-world.md#water)
   at speed, it throws up white spray behind it and lays a band of foam
   on the water that breaks up and fades, wider the faster it flies; the
-  camera stands back a little to show it. A drone that stops low throws
-  none.
+  camera, if it was nearer, stands back to show it. A drone that stops
+  low throws none.
 - A plane meeting a wall slides along it and turns with it, or, met head
   on, climbs its face; it keeps 2.5 m over roofs. A bridge deck is a
   roof from above and stops it from below and at its side; under a

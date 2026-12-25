@@ -1729,6 +1729,36 @@ fn pressed_on_the_water_the_camera_stands_back_keeps_the_horizon_and_comes_back(
 }
 
 #[test]
+fn pressed_on_the_water_the_camera_is_never_nearer_than_the_step_chosen() {
+    run_plugin(&format!(
+        "{SKIM}{}",
+        r##"
+        view.elevation = function() return 0 end
+        view.water = function() return true end
+        -- How far back the camera settles over the water, the step `steps`
+        -- farther than the airliner's own.
+        local function settle(steps)
+            choose("Airliner"); tick()
+            for _ = 1, steps do press("-") end
+            for _ = 1, 60 do press("k") end
+            for _ = 1, 300 do press("J"); tick() end
+            return sight()
+        end
+        local own = settle(0)
+        assert(math.abs(own - 120) < 10, "its own step, not nearer: " .. own)
+        choose("Airliner")
+        local farthest = settle(5)
+        assert(math.abs(farthest - 1000) < 30, "the farthest step stays: " .. farthest)
+        press("+")
+        for _ = 1, 300 do press("J"); tick() end
+        local nearer = sight()
+        assert(math.abs(nearer - 500) < 20, "the wheel still steps: " .. nearer)
+        choose("Airliner")
+        "##
+    ));
+}
+
+#[test]
 fn along_a_shore_the_spray_stays_on_the_water() {
     run_plugin(&format!(
         "{SKIM}{}",

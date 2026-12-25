@@ -51,7 +51,8 @@ local LOOK = { turn = { rate = 90 }, tilt = { rate = 50 } }
 -- is lower), and keeps the aircraft ROW of the way down.
 local LOOK_UP, EYE_CLEAR, ROW = 5, 2, 0.75
 -- While an aircraft throws up spray the chase camera eases, over WET_EASE
--- seconds, to WET_BACK times the aircraft's height over the water, and
+-- seconds, to WET_BACK times the aircraft's height over the water if the
+-- chosen step is nearer, and
 -- from there looks WET_DOWN degrees down more (less, as it is negative)
 -- with the aircraft WET_ROW of the way down: the water behind it shows and
 -- the horizon stays.
@@ -495,7 +496,7 @@ local function aim(s, p, dt)
         s.wet = w + ((s.splash.e or 0) - w) * (1 - math.exp(-math.min(dt, 0.2) / WET_EASE))
         local high = p.alt - math.max(ttymap.world.elevation(p.lon, p.lat) or 0, 0)
         down, row = down + WET_DOWN * s.wet, row + (WET_ROW - row) * s.wet
-        dist = dist + (WET_BACK * high - dist) * s.wet
+        dist = dist + (math.max(WET_BACK * high, dist) - dist) * s.wet
         -- No lower than LOOK_UP degrees under the aircraft.
         s.lift_most = math.max(0, down + LOOK_UP)
         down = down - math.min(s.lift, s.lift_most)
