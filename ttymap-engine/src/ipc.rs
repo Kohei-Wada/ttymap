@@ -26,9 +26,9 @@ use crate::map::render::frame::MapFrame;
 use crate::map::render::objects::{Object, Pose};
 use crate::map::render::overlay::Overlays;
 use crate::map::render::pipeline::DrawMode;
-use crate::map::render::places::SentPlaces;
+use crate::map::render::places::{KeptPlaces, SentPlaces};
 use crate::map::render::thread::RenderHandle;
-use crate::map::render::view3d::{SentBlocks, SentGrids};
+use crate::map::render::view3d::{KeptBlocks, KeptGrids, SentBlocks, SentGrids};
 use crate::map::{Engine, Viewport};
 use crate::theme::ThemeId;
 
@@ -125,6 +125,47 @@ pub enum EngineEvent {
     /// Protocol or runtime error from the child. Best-effort; the
     /// child may exit immediately after emitting this.
     Error(String),
+}
+
+/// What an engine leaves out of the frames it sends: a tile's buildings,
+/// grids and names cross once, and [`Fill`] puts them back.
+#[derive(Default)]
+pub struct Trim {
+    blocks: SentBlocks,
+    grids: SentGrids,
+    places: SentPlaces,
+}
+
+impl Trim {
+    pub fn frame(&mut self, frame: &mut MapFrame) {
+        if let Some(relief) = &mut frame.relief {
+            Arc::make_mut(relief).strip_sent(&mut self.blocks, &mut self.grids);
+        }
+        self.places.strip(&mut frame.places);
+    }
+}
+
+/// What the parent was sent, to make each received event whole again.
+#[derive(Default)]
+pub struct Fill {
+    blocks: KeptBlocks,
+    grids: KeptGrids,
+    places: KeptPlaces,
+}
+
+impl Fill {
+    pub fn event(&mut self, event: EngineEvent) -> EngineEvent {
+        match event {
+            EngineEvent::FrameReady(mut frame, draw) => {
+                if let Some(relief) = &mut frame.relief {
+                    Arc::make_mut(relief).fill_kept(&mut self.blocks, &mut self.grids);
+                }
+                self.places.fill(&mut frame.places);
+                EngineEvent::FrameReady(frame, draw)
+            }
+            other => other,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -335,16 +376,9 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
 
     // Build the engine. The frame sink routes frames into the event channel.
     let frame_tx = event_tx.clone();
-    // A tile's buildings and its grid cross once; the parent keeps them
-    // (`KeptBlocks`, `KeptGrids`).
-    let mut sent = SentBlocks::default();
-    let mut sent_grids = SentGrids::default();
-    let mut sent_places = SentPlaces::default();
+    let mut trim = Trim::default();
     let frame_sink = move |mut frame: MapFrame, draw| {
-        if let Some(relief) = &mut frame.relief {
-            Arc::make_mut(relief).strip_sent(&mut sent, &mut sent_grids);
-        }
-        sent_places.strip(&mut frame.places);
+        trim.frame(&mut frame);
         frame_tx
             .send(Outbound::from(EngineEvent::FrameReady(
                 Box::new(frame),

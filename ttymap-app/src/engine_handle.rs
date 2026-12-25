@@ -29,14 +29,12 @@ use std::time::{Duration, Instant};
 
 use ttymap_engine::Config as EngineConfig;
 use ttymap_engine::ipc::{
-    EngineCommand, EngineEvent, PROTOCOL_VERSION, read_message, write_message,
+    EngineCommand, EngineEvent, Fill, PROTOCOL_VERSION, read_message, write_message,
 };
 use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::objects::ObjectOp;
 use ttymap_engine::map::render::overlay::Overlays;
 use ttymap_engine::map::render::pipeline::DrawMode;
-use ttymap_engine::map::render::places::KeptPlaces;
-use ttymap_engine::map::render::view3d::{KeptBlocks, KeptGrids};
 use ttymap_engine::theme::ThemeId;
 
 use crate::app::AppEvent;
@@ -496,16 +494,10 @@ fn reader_loop(
     event_tx: mpsc::Sender<AppEvent>,
     shutting_down: Arc<AtomicBool>,
 ) {
-    let mut kept = KeptBlocks::default();
-    let mut kept_grids = KeptGrids::default();
-    let mut kept_places = KeptPlaces::default();
+    let mut fill = Fill::default();
     while let Ok(ev) = read_message::<EngineEvent, _>(&mut stdout) {
-        match ev {
-            EngineEvent::FrameReady(mut frame, draw) => {
-                if let Some(relief) = &mut frame.relief {
-                    Arc::make_mut(relief).fill_kept(&mut kept, &mut kept_grids);
-                }
-                kept_places.fill(&mut frame.places);
+        match fill.event(ev) {
+            EngineEvent::FrameReady(frame, draw) => {
                 if event_tx.send(AppEvent::FrameReady(*frame, draw)).is_err() {
                     return; // App is gone
                 }
