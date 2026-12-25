@@ -33,11 +33,11 @@ return {
     {
         id = "github.com/ttymap/ttymap-terminator",
         source = "ttymap/ttymap-terminator",
-        version = "v1.0.0",
+        version = "v1.0.1",
     },
     {
         id = "github.com/ttymap/ttymap-wiki",
         source = "ttymap/ttymap-wiki",
-        version = "v1.0.0",
+        version = "v1.0.1",
     },
 }
