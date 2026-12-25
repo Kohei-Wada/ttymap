@@ -18,6 +18,7 @@ pub struct MapFrameWidget<'a>(pub &'a MapFrame);
 impl<'a> Widget for MapFrameWidget<'a> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let frame = self.0;
+        let area = area.intersection(buf.area);
         let draw_cols = frame.cols.min(area.width);
         let draw_rows = frame.rows.min(area.height);
 
@@ -105,5 +106,19 @@ mod tests {
         assert_eq!(buf[(0, 138)].symbol(), "A");
         assert_eq!(buf[(0, 139)].symbol(), "B");
         assert_eq!(buf[(499, 139)].symbol(), "B");
+    }
+
+    /// The terminal can shrink between composing a screen and drawing it.
+    #[test]
+    fn a_frame_larger_than_the_buffer_is_cut_to_it() {
+        let cell = MapCell {
+            ch: 'A',
+            fg: Indexed(0),
+            bg: Indexed(0),
+        };
+        let frame = MapFrame::new(vec![cell; 12], 4, 3);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 3, 2));
+        MapFrameWidget(&frame).render(Rect::new(0, 0, 4, 3), &mut buf);
+        assert_eq!(buf, Buffer::with_lines(["AAA", "AAA"]));
     }
 }
