@@ -28,7 +28,11 @@ pub mod ipc;
 pub mod map;
 pub mod shared;
 pub mod theme;
+pub mod worker;
 
 pub use config::Config;
 pub use error::EngineError;
-pub use ipc::run_as_subprocess;
+pub use worker::run_as_subprocess;
+
+#[cfg(test)]
+mod layer_tests;

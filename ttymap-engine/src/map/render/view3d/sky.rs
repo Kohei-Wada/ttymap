@@ -4,7 +4,7 @@
 //! docs/3d-renderer.md.
 
 use super::camera::{Camera, Rolled};
-use crate::config::{Sky, SkyTime};
+use crate::config::{RenderConfig, Sky, SkyTime};
 use crate::geo::LonLat;
 use crate::theme::palette::{contrast, mix};
 use crate::theme::{Color, ColorPalette, SkyColors};
@@ -21,6 +21,17 @@ pub struct SkyLook {
     pub truecolor: bool,
     /// Stars over a night sky and in space.
     pub stars: bool,
+}
+
+impl From<&RenderConfig> for SkyLook {
+    fn from(render: &RenderConfig) -> Self {
+        SkyLook {
+            when: render.sky,
+            blocks: render.blocks,
+            truecolor: render.truecolor,
+            stars: render.stars,
+        }
+    }
 }
 
 impl SkyLook {

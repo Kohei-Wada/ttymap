@@ -82,7 +82,7 @@ impl Engine {
             width,
             height,
         );
-        pipeline.set_sky(config.render.sky_look());
+        pipeline.set_sky((&config.render).into());
         Ok(Self {
             pipeline,
             wake_rx,
