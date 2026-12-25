@@ -2,42 +2,12 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-
 use super::action::{CameraChange, MapAction};
-use super::camera::{Held, Orbit, SINK_DISTANCES, View3d, stand_back};
+use super::camera::{Held, Orbit, SINK_DISTANCES, View3d, Viewport, stand_back};
 use super::flight::{self, Flight, FlyTo};
 use super::render::frame::MapFrame;
 use super::render::view3d::Lens;
 use crate::geo::{self, LonLat};
-
-/// Snapshot of the visible map region handed to the render pipeline:
-/// where the camera is pointing (`center`, `zoom`, `heading`) and the
-/// canvas dimensions that frame it. Produced by [`MapState::viewport`] and
-/// wrapped in `EngineCommand::Draw` for the render thread to consume.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub struct Viewport {
-    pub center: LonLat,
-    pub zoom: f64,
-    pub width: usize,
-    pub height: usize,
-    /// Degrees clockwise from north the top of the flat map faces. In
-    /// 3D the heading of `view3d` is drawn.
-    pub heading: f64,
-    pub view3d: Option<View3d>,
-    /// How many times taller than wide a dot is on screen: 1 when a
-    /// cell is twice as tall as wide.
-    #[serde(default = "square")]
-    pub aspect: f64,
-    /// The 3D camera's height held through a pan, which `view3d` does
-    /// not show.
-    #[serde(default)]
-    pub hold: Option<Held>,
-}
-
-fn square() -> f64 {
-    1.0
-}
 
 const HEADING_STEP: f64 = 5.0;
 const PITCH_STEP: f64 = 3.0;

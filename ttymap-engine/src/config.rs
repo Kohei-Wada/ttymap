@@ -55,18 +55,6 @@ pub struct RenderConfig {
     pub stars: bool,
 }
 
-impl RenderConfig {
-    /// How the 3D view draws its sky.
-    pub fn sky_look(&self) -> crate::map::render::view3d::SkyLook {
-        crate::map::render::view3d::SkyLook {
-            when: self.sky,
-            blocks: self.blocks,
-            truecolor: self.truecolor,
-            stars: self.stars,
-        }
-    }
-}
-
 /// The time the 3D view's sky is drawn for. The sky shows over a dark
 /// background only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
