@@ -95,6 +95,8 @@ pub(super) struct Layers {
     /// Which side of a road tunnel's bore the lines drawn now are seen
     /// from, if they are a bore's.
     pub(super) bore: Bore,
+    /// Columns and canvas rows round the strip's opened mouths, if any.
+    opened: Option<[Range<usize>; 2]>,
 }
 
 /// Which side of a road tunnel's bore its lines are seen from: they stay
@@ -171,6 +173,7 @@ impl Layers {
         self.id.clear();
         self.id.resize(n, 0);
         self.sky = 0;
+        self.opened = None;
         self.roll = None;
         self.rim.clear();
         self.disk.clear();
@@ -201,6 +204,7 @@ impl Layers {
     /// Make the tunnel mouths in sight see-through: what stands in a bore
     /// shows inside its mouth's dark face. Only opened dots keep `MOUTH`.
     pub(super) fn open_mouths(&mut self) {
+        let mut opened: Option<[Range<usize>; 2]> = None;
         for k in 0..self.id.len() {
             if self.id[k] & MOUTH == 0 {
                 continue;
@@ -208,10 +212,24 @@ impl Layers {
             if self.near[k] > 0.0 && self.near[k] >= self.ground[k] * (1.0 - SLACK) {
                 self.near[k] = OPENED;
                 self.ground[k] = 0.0;
+                let (x, r) = ((k + self.base) % self.w, (k + self.base) / self.w);
+                opened = Some(match opened {
+                    Some([xs, rs]) => [
+                        xs.start.min(x)..xs.end.max(x + 1),
+                        rs.start.min(r)..rs.end.max(r + 1),
+                    ],
+                    None => [x..x + 1, r..r + 1],
+                });
             } else {
                 self.id[k] &= !MOUTH;
             }
         }
+        self.opened = opened;
+    }
+
+    /// Whether a bore drawn now may show anywhere in the strip.
+    pub(super) fn bore_seen(&self) -> bool {
+        self.bore != Bore::Outside || self.opened.is_some()
     }
 
     /// Whether a bore drawn now shows at dot `k` of the strip.

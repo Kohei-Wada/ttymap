@@ -721,7 +721,7 @@ fn ray_circle(s: V, u: V, c: V, r: f64) -> Option<f64> {
 /// has them already.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Shared {
-    id: u64,
+    pub(super) id: u64,
     pub(super) blocks: Option<Arc<Blocks>>,
 }
 

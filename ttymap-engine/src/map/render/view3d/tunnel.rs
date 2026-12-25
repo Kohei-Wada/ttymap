@@ -126,6 +126,10 @@ impl Bores {
         Bores { pieces }
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.pieces.is_empty()
+    }
+
     /// The length of piece `i`.
     fn len(&self, i: usize) -> f64 {
         let a = &self.pieces[i].along;

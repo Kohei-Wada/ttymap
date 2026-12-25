@@ -1,7 +1,7 @@
 //! Faces: rings filled by the even-odd rule, with a depth test or on
 //! the ground.
 
-use super::Layers;
+use super::{Bore, Layers};
 use crate::theme::Color;
 
 /// The least and greatest x and y of `rings`, as `[x0, y0, x1, y1]`.
@@ -90,7 +90,17 @@ impl Layers {
         color: Color,
         dens: u8,
     ) {
+        // From outside only the opened mouths are scanned, if any.
+        let [cols, rows] = match (self.bore, &self.opened) {
+            (Bore::Outside, None) => return,
+            (Bore::Outside, Some(o)) => o.clone(),
+            _ => [0..usize::MAX, 0..usize::MAX],
+        };
         self.scan(rings, |l, r, x0, x1| {
+            let (x0, x1) = (x0.max(cols.start), x1.min(cols.end));
+            if !rows.contains(&r) || x0 >= x1 {
+                return;
+            }
             let i0 = r * l.w + x0 - l.base;
             let mut near = a * (x0 as f32 + 0.5) + b * (r as f32 + 0.5) + c;
             for i in i0..i0 + x1 - x0 {

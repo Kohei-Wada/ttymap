@@ -253,6 +253,22 @@ impl Relief {
             .filter_map(|(k, s)| Some((*k, s.blocks.as_deref()?)))
     }
 
+    /// What the road tunnels drawn from it are made of: each near tile's
+    /// blocks and the ground they stand on, the pivot's where no grid is.
+    pub(super) fn bores_key(&self) -> Vec<(i32, i32, u64, u64)> {
+        self.blocks
+            .iter()
+            .filter(|(_, s)| s.blocks.is_some())
+            .map(|&((x, y), ref s)| {
+                let grid = match self.grids.binary_search_by(|(at, _)| at.cmp(&(x, y))) {
+                    Ok(i) if self.grids[i].1.grid.is_some() => self.grids[i].1.id,
+                    _ => u64::from(self.pivot.to_bits()) | 1 << 32,
+                };
+                (x, y, s.id, grid)
+            })
+            .collect()
+    }
+
     /// Metres above sea of the ground the buildings of near tile `x`,
     /// `y` stand on at `p` (tile units): as drawn, the grid's, else flat
     /// at the pivot.
