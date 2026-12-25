@@ -10,6 +10,9 @@ use crate::geo;
 
 /// Metres from a bore's floor to its roof.
 pub(super) const ROOF: f32 = 5.0;
+/// Metres over a bore's roof an eye that was in it still counts as in it:
+/// a camera kept under the roof jumps a metre where the bore begins.
+const EYE_HOLD_M: f32 = 1.5;
 /// Metres within which the ends of two pieces of a bore meet: a tile
 /// simplifies its stretch of a line on its own.
 const JOIN_M: f64 = 8.0;
@@ -205,6 +208,13 @@ impl Bores {
     /// highest such; `None` in none.
     pub(super) fn floor_at(&self, p: V, alt: f32) -> Option<f32> {
         self.at(p, alt).map(|(f, _)| f)
+    }
+
+    /// `floor_at` for an eye: one that `was` in a bore stays in it up to
+    /// `EYE_HOLD_M` over its roof, so that it does not flicker in and out.
+    pub(super) fn eye_floor(&self, p: V, alt: f32, was: bool) -> Option<f32> {
+        self.floor_at(p, alt)
+            .or_else(|| was.then(|| self.floor_at(p, alt - EYE_HOLD_M)).flatten())
     }
 
     /// Where a disc of radius `r` going `len` from `s` along the unit `u`
@@ -659,6 +669,13 @@ mod tests {
             (half - (100.0 - (ROOF + CRUST_M) / 2.0)).abs() < 0.01,
             "{half}"
         );
+        // An eye that was in it stays in a little over its roof by the mouth.
+        let eye =
+            |alt: f32, was: bool| bores.eye_floor([o[0] + 0.2 + 1.0 / m, o[1] + 0.5], alt, was);
+        let over = 100.0 + ROOF + 0.6;
+        assert_eq!(eye(over, false), None);
+        assert!(eye(over, true).is_some_and(|f| f > 99.9));
+        assert_eq!(eye(over + EYE_HOLD_M, true), None, "risen out of it");
     }
 
     #[test]

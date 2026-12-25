@@ -897,7 +897,10 @@ impl View3dRenderer {
         let bores = bores.filter(|b| !b.is_empty());
         let c = geo::ll2tile(vp.center.lon, vp.center.lat, at.z);
         let eye = (f64::from(relief.pivot) + relief.rise) as f32;
-        self.bore = bores.as_ref().and_then(|b| b.floor_at([c.x, c.y], eye));
+        let was = self.bore.is_some();
+        self.bore = bores
+            .as_ref()
+            .and_then(|b| b.eye_floor([c.x, c.y], eye, was));
         let inside = self.bore.is_some();
         // Built once a strip has a bore to show, by the first that does.
         let seen = OnceLock::new();
