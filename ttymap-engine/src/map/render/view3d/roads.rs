@@ -3,10 +3,11 @@
 
 use super::camera::{CORNERS, Camera, Placement, ROUNDING, Surface, clip, cross_near, hypot};
 use super::cover::Patch;
+use super::deck::{Step, deck_z, lerp, mitres, walk};
 use super::fog::Fog;
 use super::look::Colors;
 use super::record::{self, Edge, Out, Segment};
-use super::scene::{Deck, Scene, Shape, WAYS, Way};
+use super::scene::{Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
 use crate::theme::Color;
@@ -99,112 +100,6 @@ fn mid_fog(way: Way) -> f32 {
         Way::Tertiary => 0.3,
         _ => 0.45,
     }
-}
-
-/// Slope a raised way comes down or up at to where it meets another.
-pub(super) const RAMP: f32 = 0.06;
-
-/// How high a raised way's deck stands over the ground `s` along it,
-/// `len` long: `deck`, coming down or up at `RAMP` to the heights its
-/// `ends` stand at, from `inset` in from each, straight between them
-/// where it is too short for that, `m` metres a tile unit.
-pub(super) fn rise(ends: [f32; 2], inset: [f32; 2], deck: f32, m: f32, s: f32, len: f32) -> f32 {
-    let ([a, b], r) = (ends, RAMP * m);
-    let len = (len - inset[0] - inset[1]).max(0.0);
-    let s = (s - inset[0]).clamp(0.0, len);
-    if (a - b).abs() > r * len {
-        return a + (b - a) * s / len.max(1e-9);
-    }
-    deck.max(a - r * s)
-        .max(b - r * (len - s))
-        .min(a + r * s)
-        .min(b + r * (len - s))
-}
-
-/// How high a raised way's deck stands `s` along it over the ground `z`
-/// there: over the higher of that and the straight line between the
-/// ground `chord` where it enters and leaves the tile, by `rise` taken
-/// straight between the ends of `knee`, the stretch between two of its
-/// cuts that `s` lies on, so a bridge too short to reach its height lies
-/// level; `m` metres a tile unit.
-pub(super) fn deck_z(
-    d: &Deck,
-    deck: f32,
-    m: f32,
-    s: f32,
-    z: f32,
-    chord: [f32; 2],
-    knee: [f32; 2],
-) -> f32 {
-    let ([s0, s1], len) = (d.within, d.along[d.along.len() - 1]);
-    let line = chord[0] + (chord[1] - chord[0]) * (s - s0) / (s1 - s0).max(1e-9);
-    let up = |s: f32| rise(d.ends, d.inset, deck, m, s, len);
-    let t = (s - knee[0]) / (knee[1] - knee[0]).max(1e-9);
-    z.max(line) + up(knee[0]) + (up(knee[1]) - up(knee[0])) * t.clamp(0.0, 1.0)
-}
-
-/// Metres at most between the points where a deck takes up the ground
-/// under it again, so decks side by side stand alike over a slope.
-const GROUND_STEP: f32 = 10.0;
-
-/// The stretches between `cuts` along a deck, none longer than
-/// `GROUND_STEP`, `m` metres a tile unit, each with the two cuts it lies
-/// between.
-pub(super) fn spans(mut cuts: [f32; 6], m: f32) -> impl Iterator<Item = ([f32; 2], [f32; 2])> {
-    cuts.sort_by(f32::total_cmp);
-    let step = GROUND_STEP / m;
-    (0..5).flat_map(move |k| {
-        let (a, b) = (cuts[k], cuts[k + 1]);
-        let n = if b > a {
-            ((b - a) / step).ceil() as usize
-        } else {
-            0
-        };
-        let at = move |j: usize| a + (b - a) * j as f32 / n as f32;
-        (0..n).map(move |j| ([at(j), at(j + 1)], [a, b]))
-    })
-}
-
-/// How far along a raised way its slope changes: where it leaves the ways
-/// it runs alongside, and where the ramps from its ends meet its `deck`,
-/// `m` metres a tile unit.
-pub(super) fn knees(d: &Deck, deck: f32, m: f32) -> [f32; 4] {
-    let len = d.along[d.along.len() - 1];
-    let up = |e: usize| d.inset[e] + (deck - d.ends[e]).abs() / (RAMP * m);
-    [d.inset[0], up(0), len - up(1), len - d.inset[1]]
-}
-
-pub(super) fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
-}
-
-/// The offsets of a line's left kerb from each of its vertices, `half`
-/// its half width, mitred and capped at twice that, into `offs`.
-pub(super) fn mitres(line: &[[f32; 2]], half: f32, offs: &mut Vec<[f32; 2]>) {
-    let n = line.len();
-    let normal = |a: [f32; 2], b: [f32; 2]| {
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let l = (dx * dx + dy * dy).sqrt().max(1e-9);
-        [-dy / l, dx / l]
-    };
-    offs.extend((0..n).map(|i| {
-        let prev = (i > 0).then(|| normal(line[i - 1], line[i]));
-        let next = (i + 1 < n).then(|| normal(line[i], line[i + 1]));
-        match (prev, next) {
-            (Some(p), Some(q)) => {
-                let m = [p[0] + q[0], p[1] + q[1]];
-                let l = (m[0] * m[0] + m[1] * m[1]).sqrt();
-                if l < 1e-6 {
-                    return [q[0] * half, q[1] * half];
-                }
-                let m = [m[0] / l, m[1] / l];
-                let k = (half / (m[0] * q[0] + m[1] * q[1]).max(0.5)).min(2.0 * half);
-                [m[0] * k, m[1] * k]
-            }
-            (Some(v), None) | (None, Some(v)) => [v[0] * half, v[1] * half],
-            (None, None) => [0.0, 0.0],
-        }
-    }));
 }
 
 /// Screen dots a road must span to be drawn as a band, else one line.
@@ -649,44 +544,33 @@ impl<O: Out> Painter<O> {
                             rec.edge(record::DECK_EDGES + c, Edge { a, b, color, id });
                         }
                     };
-                    // Where the ramps meet the deck's full height, so a long
-                    // segment bends there.
-                    let knees = knees(d, w.what.deck, place.scale);
-                    for (k, pair) in line.windows(2).enumerate() {
-                        // Only the stretch within the tile: the neighbour draws the rest.
-                        let (sa, sb) = (d.along[k], d.along[k + 1]);
-                        let (ca, cb) = (sa.max(s0), sb.min(s1));
-                        if ca >= cb {
+                    for step in walk(d, w.what.deck, place.scale) {
+                        let Step {
+                            seg,
+                            t: [ta, tb],
+                            s: c,
+                            knee,
+                        } = step;
+                        let pair = [line[seg], line[seg + 1]];
+                        let a = raise(lerp(pair[0], pair[1], ta), c[0], knee);
+                        let b = raise(lerp(pair[0], pair[1], tb), c[1], knee);
+                        if cam.depth(a[1], a[2]).min(cam.depth(b[1], b[2])) > cam.dist * end {
                             continue;
                         }
-                        let mut cuts = [ca, cb, ca, ca, ca, ca];
-                        for (c, k) in cuts[2..].iter_mut().zip(knees) {
-                            *c = k.clamp(ca, cb);
-                        }
-                        let quad = segs.get(k).copied().flatten();
-                        for (c, knee) in spans(cuts, place.scale) {
-                            let t = |c: f32| (c - sa) / (sb - sa).max(1e-9);
-                            let (ta, tb) = (t(c[0]), t(c[1]));
-                            let a = raise(lerp(pair[0], pair[1], ta), c[0], knee);
-                            let b = raise(lerp(pair[0], pair[1], tb), c[1], knee);
-                            if cam.depth(a[1], a[2]).min(cam.depth(b[1], b[2])) > cam.dist * end {
-                                continue;
-                            }
-                            let Some([l0, l1, r1, r0]) = quad else {
-                                edge(&mut self.rec, a, b);
-                                continue;
-                            };
-                            let corners = [
-                                (l0, l1, ta, c[0]),
-                                (l0, l1, tb, c[1]),
-                                (r0, r1, tb, c[1]),
-                                (r0, r1, ta, c[0]),
-                            ]
-                            .map(|(p, q, t, c)| raise(lerp(p, q, t), c, knee));
-                            self.deck_face(cam, corners, color, id);
-                            edge(&mut self.rec, corners[0], corners[1]);
-                            edge(&mut self.rec, corners[3], corners[2]);
-                        }
+                        let Some([l0, l1, r1, r0]) = segs.get(seg).copied().flatten() else {
+                            edge(&mut self.rec, a, b);
+                            continue;
+                        };
+                        let corners = [
+                            (l0, l1, ta, c[0]),
+                            (l0, l1, tb, c[1]),
+                            (r0, r1, tb, c[1]),
+                            (r0, r1, ta, c[0]),
+                        ]
+                        .map(|(p, q, t, c)| raise(lerp(p, q, t), c, knee));
+                        self.deck_face(cam, corners, color, id);
+                        edge(&mut self.rec, corners[0], corners[1]);
+                        edge(&mut self.rec, corners[3], corners[2]);
                     }
                 }
             }
@@ -1012,6 +896,7 @@ impl<O: Out> Painter<O> {
 mod tests {
     use super::super::HORIZON_M;
     use super::super::camera::MID_REACH;
+    use super::super::deck::{Deck, RAMP};
     use super::super::tests::camera;
     use super::*;
 
@@ -1374,6 +1259,104 @@ mod tests {
         assert_eq!(w.within[1], 1096.0 * tile);
         assert_eq!(e.within[0], 64.0 * tile);
         assert!((wz(w.within[1]) - ez(e.within[0])).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_deck_is_drawn_as_high_as_it_answers() {
+        use super::super::{Bands, Painter};
+        use crate::map::terrain::grid::Grid;
+        use std::sync::Arc;
+
+        // A ramp up from a street to a level bridge, and a higher bridge
+        // that goes on from its middle, over hills.
+        let scene = Arc::new(lines(&[
+            (&[], &[(500, 1000), (1000, 1000)]),
+            (
+                &[("brunnel", "bridge"), ("layer", "1")],
+                &[(1000, 1000), (2000, 1000), (3000, 1000)],
+            ),
+            (
+                &[("brunnel", "bridge"), ("layer", "2")],
+                &[(2000, 1000), (2000, 200)],
+            ),
+        ]));
+        let grid = Arc::new(Grid::from_fn(|[u, v]| {
+            40.0 + 30.0 * (u * 9.0).sin() * (v * 7.0 + 1.0).cos()
+        }));
+        let ground = |p: [f32; 2]| grid.at(p);
+        // Near enough that each is a band: drawn as one line, a deck stands
+        // on the ground along its middle, not its kerbs'.
+        let view = crate::map::View3d {
+            pitch: 60.0,
+            ..Default::default()
+        };
+        let (m, cam) = (2400.0, Camera::new(35.69, 17.0, view, 160, 400, 17));
+        // Back from the screen to the turned ground, and the height there.
+        let back = |(sx, sy, inv): (f32, f32, f32)| {
+            let d = 1.0 / inv;
+            let v = (cam.cy - sy) * d / cam.fy;
+            [
+                (sx - cam.w / 2.0) * d / cam.f,
+                v * cam.sin_p + (d - cam.dist) * cam.cos_p,
+                v * cam.cos_p - (d - cam.dist) * cam.sin_p + cam.zp,
+            ]
+        };
+        let (mut ramp, mut level, mut joint) = (0, 0, 0);
+        // Looking at the ramp, the level deck, and where the higher one
+        // leaves it, each from the south.
+        for x in [1080.0, 1500.0, 2000.0] {
+            let place = Placement::square(-x / 4096.0 * m, 1050.0 / 4096.0 * m, m);
+            let mut bands = Bands::new(true, 0.0);
+            bands.scenes.push((scene.clone(), place));
+            bands.grids.push(Some(grid.clone()));
+            let mut p: Painter = Painter {
+                part: (0, 1),
+                marks: true,
+                ..Default::default()
+            };
+            p.rec.reset(cam.w as usize, cam.h as usize, cam.h as usize);
+            p.draw_decks(&cam, &bands, 18.0, &Colors::new(&crate::theme::DARK));
+            for c in 0..WAYS.len() {
+                let edges: Vec<_> = p.rec.edges(record::DECK_EDGES + c).collect();
+                // A band's kerbs, one piece at a time.
+                for pair in edges.chunks(2) {
+                    let [l, r] = pair else {
+                        panic!("a kerb alone");
+                    };
+                    let [la, lb, ra, rb] = [l.a, l.b, r.a, r.b].map(back);
+                    let across = (ra[0] - la[0]).hypot(ra[1] - la[1]);
+                    assert!((across - 16.0).abs() < 0.5, "not a band: {across} m across");
+                    // Just inside each corner: pieces meet at their edges.
+                    for (s, t) in [(1e-3, 1e-3), (1e-3, 0.999), (0.999, 1e-3), (0.999, 0.999)] {
+                        let [x, y, z] = [0, 1, 2].map(|k| {
+                            let a = la[k] + (lb[k] - la[k]) * s;
+                            a + (ra[k] + (rb[k] - ra[k]) * s - a) * t
+                        });
+                        let [east, north] = cam.unturn([x, y]);
+                        let at = [(east - place.east) / m, (place.north - north) / m];
+                        let drawn = z + cam.bend().drop(x, y);
+                        // The top as high as drawn, of the lower one where decks
+                        // meet; where none answers, as at its ends, the ground.
+                        let answer = scene
+                            .blocks
+                            .deck(at.map(f64::from), drawn + 0.01, m, ground)
+                            .unwrap_or(ground(at));
+                        let [u, v] = at.map(|v| v * 4096.0);
+                        assert!(
+                            (answer - drawn).abs() < 0.01,
+                            "at {u}, {v}: drawn {drawn}, answered {answer}"
+                        );
+                        match (u, v) {
+                            (1010.0..1160.0, 980.0..1020.0) => ramp += 1,
+                            (1300.0..1900.0, 980.0..1020.0) => level += 1,
+                            (1980.0..2020.0, 870.0..990.0) => joint += 1,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        assert!(ramp > 0 && level > 0 && joint > 0, "{ramp} {level} {joint}");
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub use self::blocks::{KeptBlocks, SentBlocks};
 mod buildings;
 mod camera;
 mod cover;
+mod deck;
 mod fog;
 pub(crate) use self::camera::tile_zoom;
 mod globe;

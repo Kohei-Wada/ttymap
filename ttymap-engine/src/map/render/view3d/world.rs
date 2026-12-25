@@ -194,7 +194,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::super::blocks::{Blocks, Slab};
-    use super::super::scene::Deck;
+    use super::super::deck::Deck;
     use super::*;
     use crate::map::tile::TileKey;
 
