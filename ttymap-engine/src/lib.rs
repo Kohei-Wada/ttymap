@@ -36,3 +36,5 @@ pub use worker::run_as_subprocess;
 
 #[cfg(test)]
 mod layer_tests;
+#[cfg(test)]
+mod view3d_layer_tests;

@@ -754,8 +754,9 @@ impl KeptBlocks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::render::view3d::camera::Bounds;
     use crate::map::render::view3d::deck::Deck;
-    use crate::map::render::view3d::scene::{Bounds, Vertex};
+    use crate::map::render::view3d::scene::Vertex;
 
     fn building(rings: &[&[[f32; 2]]], top: f32) -> Building {
         Building {

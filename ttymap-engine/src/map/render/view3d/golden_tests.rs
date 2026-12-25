@@ -2309,15 +2309,11 @@ fn the_lens_rebuilds_the_camera_the_frame_was_drawn_with() {
             let relief = f.relief.clone().expect("relief");
             climbed += usize::from(relief.lift > 0.0);
             let (cam, at) = r.drawn.take().expect("drawn");
-            let drawn = super::marks::Ground {
+            let drawn = super::place::Place {
                 cam: &cam,
                 relief: &relief,
                 at,
-                truecolor: false,
-                shades: &[],
                 globe: None,
-                daylight: None,
-                eye: None,
             };
             let lens = eye_lens(&f);
             let (mut worst, mut apart) = (0.0_f32, 0);

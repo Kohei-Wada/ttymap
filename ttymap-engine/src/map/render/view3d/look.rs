@@ -210,7 +210,7 @@ pub(super) fn look(
 
 #[cfg(test)]
 mod tests {
-    use super::super::scene::Bounds;
+    use super::super::camera::Bounds;
     use super::*;
     use crate::theme::Indexed;
     use crate::theme::{BRIGHT, DARK};
