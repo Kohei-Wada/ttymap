@@ -107,6 +107,10 @@ local function quad(out, i, cx, cy, ax, ay, bx, by)
     }
 end
 
+-- Half the band's width `back` m behind the aircraft, before it ages: the
+-- plume over it is no wider, so the two are one shape.
+local function spread(span, back, k) return span * 0.12 + back * (0.12 + 0.1 * k) end
+
 -- The band on the water, about the aircraft at `ax, ay`: a strip of faces a
 -- mark, one face for each run of pieces of one color across it.
 local function band(sp, ax, ay, h, span, k, out)
@@ -123,7 +127,7 @@ local function band(sp, ax, ay, h, span, k, out)
         local back = -(bx * fx + by * fy)
         if back > gap and back < far then
             local d = back / far
-            local half = span * 0.08 + back * (0.12 + 0.1 * k) + age * 1.5
+            local half = spread(span, back, k) + age * 1.5
             local w = 2 * half / ACROSS
             local mfx, mfy = math.sin(m.h), math.cos(m.h)
             local mrx, mry = mfy, -mfx
@@ -219,7 +223,7 @@ local function plume(sp, h, span, high, v, e, out)
     local beat = math.floor(sp.clock * 10)
     for s, slice in ipairs(SLICES) do
         local back, tall = span * slice[1], top * slice[2]
-        local wide = span * (0.2 + 0.12 * slice[1])
+        local wide = spread(span, back, k) * 0.9
         local cx, cy = -fx * back, -fy * back
         local ring = {}
         for i = 0, ARC do
