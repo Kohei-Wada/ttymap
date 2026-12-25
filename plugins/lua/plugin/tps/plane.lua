@@ -468,7 +468,8 @@ function M.step(p, dt, ground, clear)
     if p.alt < floor() then
         p.pitch = math.max(p.pitch, 0)
         p.alt = floor()
-        p.pitch_in, p.pitch_age = M.PULL_UP, 0
+        -- Over water it levels out and skims; over ground it pulls up.
+        p.pitch_in, p.pitch_age = p.wet and math.max(p.pitch_in, 0) or M.PULL_UP, 0
         return true
     end
     return false
@@ -614,7 +615,8 @@ end
 -- attitude: low over water, CLEARANCE elsewhere.
 local function clearance(p, dt, pts)
     local rise = p.speed * math.sin(math.rad(M.PULL_UP)) * math.min(dt, MAX_DT)
-    p.lift = ttymap.world.water(p.lon, p.lat) and 0 or math.min(M.CLEARANCE, (p.lift or M.CLEARANCE) + rise)
+    p.wet = ttymap.world.water(p.lon, p.lat)
+    p.lift = p.wet and 0 or math.min(M.CLEARANCE, (p.lift or M.CLEARANCE) + rise)
     return function() return math.max(p.lift, below(pts, p.bank, p.pitch) + M.WATER_GAP) end
 end
 

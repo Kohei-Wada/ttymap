@@ -1751,6 +1751,30 @@ fn over_water_it_flies_as_low_as_its_own_shape_lets_it_and_never_in_it() {
 }
 
 #[test]
+fn held_down_over_water_it_skims_level_without_a_bounce() {
+    run_plugin(
+        r##"
+        view.elevation = function() return 0 end
+        view.water = function() return true end
+        choose("Airliner"); tick()
+        for _ = 1, 100 do press("J"); tick() end
+        local floor, most, nose = model.alt, 0, -math.huge
+        for _ = 1, 100 do
+            press("J"); tick()
+            most = math.max(most, model.alt - floor)
+            nose = math.max(nose, model.pitch)
+        end
+        assert(most < 0.5, "it stays down: " .. most)
+        assert(nose < 1, "its nose is not thrown up: " .. nose)
+        -- Let go, it flies on low and level.
+        for _ = 1, 50 do tick() end
+        assert(model.alt - floor < 2, "no climb of its own: " .. model.alt - floor)
+        choose("Airliner")
+        "##,
+    );
+}
+
+#[test]
 fn from_the_water_onto_land_it_climbs_to_its_floor_there_without_a_jump() {
     run_plugin(
         r##"
