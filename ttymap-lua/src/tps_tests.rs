@@ -2970,20 +2970,71 @@ fn leave_out_drops_a_brought_aircraft_by_its_id() {
     ));
 }
 
+/// The plugin in the docs, set up before the flight is loaded, with
+/// `ttymap.pack` listing `tps` in state `TPS` (nil: not listed).
+const KITES: &str = r#"
+package.preload["kites.aircraft.red_kite"] = package.preload["kart"]
+local kites = load([==[KITES_BLOCK]==])()
+pack_tps = TPS
+package.loaded["ttymap.pack"] = { list = function()
+    local plugins = pack_tps and { { name = "tps", state = pack_tps } } or {}
+    return { packages = { { state = "ok", plugins = plugins } }, problems = {} }
+end }
+package.loaded["plugin.tps"] = nil
+kites.setup()
+"#;
+
+fn kites(tps: &str) -> String {
+    KITES
+        .replace(
+            "KITES_BLOCK",
+            &doc_block("flight-api.md", "lua/plugin/kites.lua"),
+        )
+        .replace("TPS", tps)
+}
+
 #[test]
-fn the_plugin_in_the_docs_brings_its_aircraft_on_the_first_tick() {
-    let kites = doc_block("flight-api.md", "lua/plugin/kites.lua");
+fn the_plugin_in_the_docs_brings_its_aircraft_whether_the_flight_loads_before_or_after_it() {
+    let kites_before = kites("\"loaded\"");
     run_unstarted(&format!(
         r#"
         {BROUGHT}
-        package.preload["kites.aircraft.red_kite"] = package.preload["kart"]
-        local kites = load([==[{kites}]==])()
-        package.loaded["plugin.tps"] = nil
-        kites.setup()
+        {kites_before}
         package.loaded["plugin.tps"] = tps
         tps.setup({{ aircraft = {{ "plugin.tps.aircraft.airliner" }} }})
         tick()
         assert(rows() == "Airliner,Kart", rows())
+        "#
+    ));
+    let kites_after = kites("\"waiting\"");
+    run_unstarted(&format!(
+        r#"
+        {BROUGHT}
+        {kites_after}
+        tick()
+        tick()
+        package.loaded["plugin.tps"] = tps
+        pack_tps = "loaded"
+        tps.setup({{ aircraft = {{ "plugin.tps.aircraft.airliner" }} }})
+        tick()
+        assert(rows() == "Airliner,Kart", rows())
+        "#
+    ));
+}
+
+#[test]
+fn the_plugin_in_the_docs_stops_looking_when_the_flight_is_off() {
+    let kites_off = kites("nil");
+    run_unstarted(&format!(
+        r#"
+        {BROUGHT}
+        {kites_off}
+        local looked = 0
+        local coming = require("ttymap.pack").list
+        require("ttymap.pack").list = function() looked = looked + 1 return coming() end
+        tick()
+        tick()
+        assert(looked == 1, looked)
         "#
     ));
 }
