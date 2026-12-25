@@ -21,6 +21,9 @@ use crate::map::tile::decode::DecodedTile;
 /// Most bytes of scenes kept past those of the frame last drawn, which
 /// are kept whatever they come to.
 const KEPT_SCENE_BYTES: usize = 32 << 20;
+/// Most bytes of light scenes kept past the frame before full ones are
+/// dropped, about a turn's mid tiles over Tokyo.
+const KEPT_LIGHT_BYTES: usize = 4 << 20;
 /// Most bytes of terrain grids kept, about 1500 grids: a full turn sees
 /// up to about 560 (Kawasaki at zoom 16), which then are each built once.
 const KEPT_GRID_BYTES: usize = 8 << 20;
@@ -46,8 +49,8 @@ struct StandIn {
 
 /// The scenes, grids and covers built from tiles, kept across frames.
 pub(super) struct TileStore {
-    /// Each scene with its bytes.
-    scenes: LruCache<TileKey, (Arc<Scene>, usize)>,
+    /// Each scene with its bytes, by its tile and whether it is light.
+    scenes: LruCache<(TileKey, bool), (Arc<Scene>, usize)>,
     scene_bytes: usize,
     grids: LruCache<TileKey, Arc<Grid>>,
     grid_bytes: usize,
@@ -89,7 +92,7 @@ impl TileStore {
         let mut keys: HashSet<TileKey> = self
             .scenes
             .iter()
-            .map(|(k, _)| k)
+            .map(|((k, _), _)| k)
             .chain(self.far_covers.iter().map(|(k, _)| k))
             .chain(self.globe_tiles.iter().map(|(k, _)| k))
             .cloned()
@@ -115,8 +118,10 @@ impl TileStore {
     /// Drop what was built from tile `key`, which has been replaced:
     /// its scene, cover, footing, far cover and globe tile.
     pub(super) fn forget_tile(&mut self, key: &TileKey) {
-        if let Some((_, bytes)) = self.scenes.pop(key) {
-            self.scene_bytes -= bytes;
+        for light in [false, true] {
+            if let Some((_, bytes)) = self.scenes.pop(&(key.clone(), light)) {
+                self.scene_bytes -= bytes;
+            }
         }
         self.covers.remove(key);
         self.footings.remove(key);
@@ -138,9 +143,9 @@ impl TileStore {
         self.scenes.len()
     }
 
-    /// Whether the scene of tile `key` is kept.
+    /// Whether the full scene of tile `key` is kept.
     pub(super) fn has_scene(&self, key: &TileKey) -> bool {
-        self.scenes.contains(key)
+        self.scenes.contains(&(key.clone(), false))
     }
 
     /// The terrain grid of tile `key`, kept unless provisional.
@@ -166,24 +171,37 @@ impl TileStore {
         Some(g)
     }
 
-    /// The scene of tile `key`, built once and kept.
+    /// The scene of tile `key`, built once and kept; for the mid band,
+    /// `light`, the light one unless the full one is kept.
     pub(super) fn scene(
         &mut self,
         key: &TileKey,
+        light: bool,
         renderer: &Renderer,
         tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
     ) -> Option<Arc<Scene>> {
         self.used.insert(key.clone());
-        if let Some((s, _)) = self.scenes.get(key) {
+        let full = (key.clone(), false);
+        if light && let Some((s, _)) = self.scenes.get(&full) {
+            return Some(s.clone());
+        }
+        let at = (key.clone(), light);
+        if let Some((s, _)) = self.scenes.get(&at) {
             return Some(s.clone());
         }
         let mut built = None;
-        tile(key, &mut |t| built = Some(Scene::at(t, renderer, key)));
+        tile(key, &mut |t| {
+            built = Some(if light {
+                Scene::light(t, renderer, key)
+            } else {
+                Scene::at(t, renderer, key)
+            })
+        });
         let s = Arc::new(built?);
         self.stand_ins.pop(key);
         let bytes = s.bytes();
         self.scene_bytes += bytes;
-        self.scenes.put(key.clone(), (s.clone(), bytes));
+        self.scenes.put(at, (s.clone(), bytes));
         Some(s)
     }
 
@@ -194,7 +212,7 @@ impl TileStore {
         }
         let c = Arc::new(Cover::new(scene));
         // Counted with its scene, so that `KEPT_SCENE_BYTES` bounds it too.
-        if let Some((_, bytes)) = self.scenes.peek_mut(key) {
+        if let Some((_, bytes)) = self.scenes.peek_mut(&(key.clone(), false)) {
             *bytes += c.bytes();
             self.scene_bytes += c.bytes();
         }
@@ -252,16 +270,33 @@ impl TileStore {
     /// Drop the scenes used longest ago while they come to more than
     /// `KEPT_SCENE_BYTES` past those of the `drawn` used last, which are
     /// kept: a frame's own scenes, and those just out of it, are not
-    /// built again for the next.
+    /// built again for the next. Light scenes go last while they come
+    /// to `KEPT_LIGHT_BYTES` or less: a turn sees each mid tile again.
     pub(super) fn trim_scenes(&mut self, drawn: usize) {
         let frame: usize = self.scenes.iter().take(drawn).map(|(_, (_, b))| b).sum();
-        while self.scene_bytes > frame + KEPT_SCENE_BYTES && self.scenes.len() > drawn {
-            let Some((key, (_, bytes))) = self.scenes.pop_lru() else {
+        let mut lights: usize = (self.scenes.iter().skip(drawn))
+            .filter(|((_, light), _)| *light)
+            .map(|(_, (_, b))| b)
+            .sum();
+        while self.scene_bytes > frame + KEPT_SCENE_BYTES {
+            let past = self.scenes.len().saturating_sub(drawn);
+            let Some(at) = (self.scenes.iter().rev().take(past))
+                .find(|((_, light), _)| !light || lights > KEPT_LIGHT_BYTES)
+                .map(|(at, _)| at.clone())
+            else {
+                break;
+            };
+            let Some((_, bytes)) = self.scenes.pop(&at) else {
                 break;
             };
             self.scene_bytes -= bytes;
-            self.covers.remove(&key);
-            self.footings.remove(&key);
+            let (key, light) = at;
+            if light {
+                lights -= bytes;
+            } else {
+                self.covers.remove(&key);
+                self.footings.remove(&key);
+            }
         }
         log::debug!(
             "kept scenes: {}, {} bytes; frame {drawn}, {frame} bytes",
@@ -379,6 +414,12 @@ mod tests {
     /// Ask `r` for the scenes of tiles `keys`, each Shinjuku's, as one
     /// frame does, and return how many it built.
     fn ask_scenes(r: &mut TileStore, keys: std::ops::Range<i32>) -> usize {
+        ask(r, keys, false)
+    }
+
+    /// Ask `r` for the scenes of tiles `keys`, light ones on a row of
+    /// their own, as one frame does, and return how many it built.
+    fn ask(r: &mut TileStore, keys: std::ops::Range<i32>, light: bool) -> usize {
         use crate::map::styler::{Schema, Styler};
         const SHINJUKU: &[u8] =
             include_bytes!("../../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
@@ -395,9 +436,11 @@ mod tests {
         };
         let drawn = keys.len();
         for x in keys {
-            let key = TileKey::new(14, x, 0);
-            let scene = r.scene(&key, &renderer, &mut tile).expect("a scene");
-            r.cover(&key, &scene);
+            let key = TileKey::new(14, x, i32::from(light));
+            let scene = r.scene(&key, light, &renderer, &mut tile).expect("a scene");
+            if !light {
+                r.cover(&key, &scene);
+            }
         }
         r.trim_scenes(drawn);
         built
@@ -423,11 +466,11 @@ mod tests {
             r.scene_bytes,
             r.scenes
                 .iter()
-                .map(|(k, (s, _))| s.bytes() + r.covers[k].bytes())
+                .map(|((k, _), (s, _))| s.bytes() + r.covers[k].bytes())
                 .sum::<usize>()
         );
         assert_eq!(r.covers.len(), r.scenes.len());
-        assert!(r.covers.keys().all(|k| r.scenes.contains(k)));
+        assert!(r.covers.keys().all(|k| r.has_scene(k)));
         assert_eq!(ask_scenes(&mut r, n - 1..n), 0, "the last is kept");
         assert_eq!(ask_scenes(&mut r, 0..1), 1, "the first is not");
     }
@@ -445,12 +488,81 @@ mod tests {
     }
 
     #[test]
+    fn light_scenes_past_a_frame_are_kept_before_full_ones_within_their_bytes() {
+        let mut r = TileStore::new();
+        let n = too_many(&mut r);
+        ask(&mut r, 0..1, true);
+        let light = light_bytes(&r);
+        let lights = (KEPT_LIGHT_BYTES / light) as i32;
+        for x in 1..lights + 8 {
+            ask(&mut r, x..x + 1, true);
+        }
+        for x in 1..n {
+            ask_scenes(&mut r, x..x + 1);
+        }
+        assert_eq!(ask(&mut r, lights + 7..lights + 8, true), 0);
+        let kept = r.scenes.iter().filter(|((_, l), _)| *l).count() as i32;
+        assert!(kept <= lights && kept > lights - 8, "{kept} of {lights}");
+        assert!(light_bytes(&r) <= KEPT_LIGHT_BYTES);
+        assert_eq!(ask(&mut r, 0..1, true), 1, "the first light is not kept");
+    }
+
+    /// Bytes of the light scenes `r` keeps.
+    fn light_bytes(r: &TileStore) -> usize {
+        r.scenes
+            .iter()
+            .filter(|((_, l), _)| *l)
+            .map(|(_, (_, b))| b)
+            .sum()
+    }
+
+    #[test]
     fn a_scene_just_out_of_a_frame_over_the_bytes_is_kept() {
         let mut r = TileStore::new();
         let n = too_many(&mut r);
         ask_scenes(&mut r, 0..n);
         assert_eq!(ask_scenes(&mut r, 1..n + 1), 1);
         assert_eq!(ask_scenes(&mut r, 0..n), 0);
+    }
+
+    #[test]
+    fn the_mid_band_builds_a_light_scene_only_while_no_full_one_is_kept() {
+        use crate::map::styler::{Schema, Styler};
+        const SHINJUKU: &[u8] =
+            include_bytes!("../../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
+        let decoded = crate::map::tile::decode::decode(SHINJUKU);
+        let styler = Arc::new(Styler::new(
+            crate::theme::ThemeId::Dark,
+            Schema::OpenMapTiles,
+        ));
+        let renderer = Renderer::new(styler, "en".to_string(), 200, 120);
+        let built = std::cell::Cell::new(0);
+        let mut tile = |_: &TileKey, f: &mut dyn FnMut(&DecodedTile)| {
+            built.set(built.get() + 1);
+            f(&decoded)
+        };
+        let mut ask = |r: &mut TileStore, key: &TileKey, light| {
+            r.scene(key, light, &renderer, &mut tile).expect("a scene")
+        };
+        let (a, b) = (TileKey::new(14, 0, 0), TileKey::new(14, 1, 0));
+        let mut r = TileStore::new();
+        let light = ask(&mut r, &a, true);
+        assert!(Arc::ptr_eq(&light, &ask(&mut r, &a, true)));
+        assert!(!r.has_scene(&a), "a light scene is not the near tile's");
+        let full = ask(&mut r, &a, false);
+        assert!(light.buildings.len() < full.buildings.len());
+        assert!(Arc::ptr_eq(&full, &ask(&mut r, &a, true)));
+        let kept = ask(&mut r, &b, false);
+        assert!(Arc::ptr_eq(&kept, &ask(&mut r, &b, true)));
+        assert_eq!(built.get(), 3);
+        r.cover(&a, &full);
+        assert_eq!(
+            r.scene_bytes,
+            light.bytes() + full.bytes() + kept.bytes() + r.covers[&a].bytes()
+        );
+        r.forget_tile(&a);
+        assert_eq!(r.kept_scenes(), 1);
+        assert_eq!(r.scene_bytes, kept.bytes());
     }
 
     #[test]
@@ -526,7 +638,7 @@ mod tests {
         fn its_scene_is_built_again() {
             let counts = reads(|r, renderer, tile| {
                 let mut tile = |k: &TileKey, f: &mut dyn FnMut(&DecodedTile)| tile(k, f);
-                r.scene(&KEY, renderer, &mut tile);
+                r.scene(&KEY, false, renderer, &mut tile);
             });
             assert_eq!(counts, [1, 0, 1]);
         }
@@ -557,7 +669,7 @@ mod tests {
             let grid = Arc::new(Grid::from_fn(|_| 0.0));
             let build = |r: &mut TileStore| {
                 let mut tile = |_: &TileKey, f: &mut dyn FnMut(&DecodedTile)| f(&decoded);
-                let scene = r.scene(&KEY, &renderer, &mut tile).expect("a scene");
+                let scene = r.scene(&KEY, false, &renderer, &mut tile).expect("a scene");
                 (r.cover(&KEY, &scene), r.footing(&KEY, &scene, &grid, false))
             };
             let (cover, footing) = build(&mut r);

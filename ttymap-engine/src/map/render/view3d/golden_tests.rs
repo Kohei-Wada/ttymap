@@ -1825,6 +1825,37 @@ fn eye_at(
     .take()
 }
 
+/// The mid band's towers: from about two tiles south of Shinjuku over
+/// empty tiles, looking north at Shinjuku's tile and copies of it
+/// beside and past it, on flat ground.
+#[test]
+fn shinjuku_mid_band() {
+    let bytes = std::fs::read(SHINJUKU.path).expect("fixture");
+    let k = &SHINJUKU.key;
+    let towers = |key: &TileKey| key.z == 14 && key.y <= k.y;
+    let others = |key: &TileKey| decode::decode(if towers(key) { &bytes } else { &[] });
+    let south = Fixture {
+        center: LonLat {
+            lat: SHINJUKU.center.lat - 0.03,
+            ..SHINJUKU.center
+        },
+        key: k.clone(),
+        ..SHINJUKU
+    };
+    let got = Shot {
+        fixture: &south,
+        zoom: 14.0,
+        view: look(0.0, 15.0),
+        ground: Some(&|_, _| 40.0),
+        others: Some(&others),
+        size: (80, 20),
+        ..Shot::default()
+    }
+    .take()
+    .to_ansi();
+    compare("shinjuku-mid-0-15", &got);
+}
+
 /// A camera circling `at` from `pitch`, zoomed out to `zoom`, over the
 /// world of [`world`].
 fn orbit_at(at: LonLat, zoom: f64, pitch: f64) -> MapFrame {

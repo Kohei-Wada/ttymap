@@ -1326,7 +1326,7 @@ impl View3dRenderer {
         let keys: Vec<TileKey> = near.iter().map(|(key, _)| key.clone()).collect();
         g.near(near, terrain.as_mut());
         if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
-            g.mid(tiles.mid, source);
+            g.mid(tiles.mid, z, source);
         }
         if let Some(source) = terrain
             .as_mut()
@@ -1455,7 +1455,7 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
             if let Some(g) = &g {
                 self.relief.add(&key, g);
             }
-            let scene = self.store.scene(&key, self.renderer, self.tile);
+            let scene = self.store.scene(&key, false, self.renderer, self.tile);
             let part = match (&scene, self.stand_in.as_mut()) {
                 (None, Some(source)) => self.store.stand_in(&key, self.renderer, source),
                 _ => None,
@@ -1485,8 +1485,9 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
     }
 
     /// The mid tiles `mids` whose grid is in and whose ground may show,
-    /// with a scene or a stand-in's.
-    fn mid(&mut self, mids: Vec<(TileKey, Placement)>, source: &mut GridSource<'_>) {
+    /// with a scene or a stand-in's: a light one unless it may soon be
+    /// one of the near tiles, at zoom `z`.
+    fn mid(&mut self, mids: Vec<(TileKey, Placement)>, z: u32, source: &mut GridSource<'_>) {
         let (cam, pivot) = (self.cam, self.bands.pivot);
         let curve = cam.bend();
         for (key, place) in mids {
@@ -1508,9 +1509,18 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
             if !place.shows(cam, lo, g.hi - pivot + SKYLINE_M) {
                 continue;
             }
+            let nearest = CORNERS
+                .map(|c| cam.depth(place.ground(cam, c)[1], 0.0))
+                .into_iter()
+                .fold(f32::MAX, f32::min);
             let scene = self
                 .store
-                .scene(&key, self.renderer, self.tile)
+                .scene(
+                    &key,
+                    !comes_near(&key, z, nearest, cam),
+                    self.renderer,
+                    self.tile,
+                )
                 .or_else(|| {
                     let source = self.stand_in.as_mut()?;
                     Some(self.store.stand_in(&key, self.renderer, source)?.0)
@@ -1526,6 +1536,17 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
         }
         log::debug!("mid band: {} tiles drawn", self.bands.mid.len());
     }
+}
+
+/// Near ranges within which a mid tile of the near tiles' zoom gets its
+/// full scene: built only once it came near, with its cover and footing,
+/// it slowed that frame of a flight.
+const SOON: f32 = 1.2;
+
+/// Whether the mid tile `key`, its nearest corner `nearest` metres deep,
+/// may soon be one of the near tiles, at zoom `z`.
+fn comes_near(key: &TileKey, z: u32, nearest: f32, cam: &Camera) -> bool {
+    key.z == z && nearest < SOON * cam.near_end * cam.dist
 }
 
 /// Metres up from which the ground under the camera fades to the sea,
@@ -1675,6 +1696,16 @@ impl<O: Out> Painter<O> {
 mod tests {
     use super::*;
     use crate::geo::LonLat;
+
+    #[test]
+    fn a_mid_tile_of_the_near_zoom_just_past_the_near_range_comes_near_soon() {
+        let cam = camera(200, 120);
+        let end = cam.near_end * cam.dist;
+        let key = TileKey::new(15, 30, 30);
+        assert!(comes_near(&key, 15, end * 1.1, &cam));
+        assert!(!comes_near(&key, 15, end * 1.3, &cam));
+        assert!(!comes_near(&key, 16, end * 1.1, &cam));
+    }
 
     pub(super) fn camera(width: usize, height: usize) -> Camera {
         let vp = Viewport {

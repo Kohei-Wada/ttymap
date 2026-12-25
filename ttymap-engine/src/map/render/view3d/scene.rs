@@ -478,10 +478,21 @@ pub(super) struct Scene {
     pub(super) blocks: Arc<Blocks>,
     /// The buildings sorted into cells, to leave out a cell at a time.
     pub(super) cells: Cells,
+    /// In a light scene, each building's place among all its tile's.
+    pub(super) ids: Vec<u32>,
 }
 
 /// Cells across and down a tile that its buildings are sorted into.
 const CELLS: usize = 8;
+
+/// Buildings of the mid band: only those taller than this, in metres,
+/// the ones that show edges past the near ones.
+pub(super) const MID_TOP: f32 = 35.0;
+
+/// Whether the mid band draws the way `l`: the roads it fades out.
+fn mid_way(l: &Line) -> bool {
+    !l.major && !l.tunnel && matches!(l.way, Way::Tertiary | Way::Main)
+}
 
 /// A tile's buildings sorted into `CELLS` × `CELLS` cells by their
 /// middles: each building's cell, and what each cell holds.
@@ -635,20 +646,34 @@ impl Scene {
             + labels.sum::<usize>()
             + self.blocks.bytes()
             + self.cells.bytes()
+            + self.ids.capacity() * size_of::<u32>()
     }
 
     /// The scene of `tile` at `key`, its known bridges at their height.
     pub(super) fn at(tile: &DecodedTile, renderer: &Renderer, key: &TileKey) -> Self {
-        Self::build(tile, renderer, meters(key), Some(key))
+        Self::build(tile, renderer, meters(key), Some(key), false)
+    }
+
+    /// The scene of `tile` at `key` as the mid band draws it: the buildings
+    /// over `MID_TOP`, and the roads it fades out with their decks.
+    pub(super) fn light(tile: &DecodedTile, renderer: &Renderer, key: &TileKey) -> Self {
+        Self::build(tile, renderer, meters(key), Some(key), true)
     }
 
     /// The scene of `tile`, `m` metres a tile unit.
     #[cfg(test)]
     pub(super) fn new(tile: &DecodedTile, renderer: &Renderer, m: f32) -> Self {
-        Self::build(tile, renderer, m, None)
+        Self::build(tile, renderer, m, None, false)
     }
 
-    fn build(tile: &DecodedTile, renderer: &Renderer, m: f32, key: Option<&TileKey>) -> Self {
+    /// The scene, or with `light` only what [`Scene::light`] keeps of it.
+    fn build(
+        tile: &DecodedTile,
+        renderer: &Renderer,
+        m: f32,
+        key: Option<&TileKey>,
+        light: bool,
+    ) -> Self {
         let mut s = Scene {
             ground: Vec::new(),
             ways: Vec::new(),
@@ -658,6 +683,7 @@ impl Scene {
             labels: Vec::new(),
             blocks: Arc::default(),
             cells: Cells::default(),
+            ids: Vec::new(),
         };
         let mut building_extent = 4096;
         // At each vertex the lowest way, how many meet there and the lowest
@@ -690,7 +716,7 @@ impl Scene {
                     },
                     _ => None,
                 };
-                if let Some(what) = ground {
+                if let Some(what) = ground.filter(|_| !light) {
                     s.ground.push(Shape {
                         what,
                         bounds: bounds(f, scale),
@@ -736,7 +762,7 @@ impl Scene {
                         building_extent = extent;
                         s.add_building(f, extent)
                     }
-                    "place" | "water_name" | "aerodrome_label" | "poi" => {
+                    "place" | "water_name" | "aerodrome_label" | "poi" if !light => {
                         s.add_label(f, renderer, scale)
                     }
                     _ => {}
@@ -920,6 +946,9 @@ impl Scene {
         if let Some(key) = key {
             bridges::lift(&mut s.decks, &s.ways, key, m);
         }
+        if light {
+            return s.lighten();
+        }
         s.ground.sort_by_key(|g| g.what == Ground::Water);
         s.buildings.shrink_to_fit();
         let slabs = s
@@ -938,6 +967,37 @@ impl Scene {
         s.blocks = Arc::new(Blocks::new(&s.buildings, slabs, building_extent));
         s.cells = Cells::new(&s.buildings);
         s
+    }
+
+    /// Only what the mid band draws: its roads with their decks, and the
+    /// buildings over `MID_TOP` with their places among all.
+    fn lighten(mut self) -> Self {
+        // Each way's place among those kept.
+        let mut kept = 0..;
+        let at: Vec<_> = (self.ways.iter())
+            .map(|w| mid_way(&w.what).then(|| kept.next()).flatten())
+            .collect();
+        self.decks.retain_mut(|d| match at[d.way] {
+            Some(k) => {
+                d.way = k;
+                true
+            }
+            None => false,
+        });
+        let mut ways = at.iter();
+        self.ways
+            .retain(|_| ways.next().is_some_and(Option::is_some));
+        self.portals = Vec::new();
+        self.ids = (0..)
+            .zip(&self.buildings)
+            .filter(|(_, b)| b.top > MID_TOP)
+            .map(|(i, _)| i)
+            .collect();
+        self.buildings.retain(|b| b.top > MID_TOP);
+        self.ways.shrink_to_fit();
+        self.decks.shrink_to_fit();
+        self.buildings.shrink_to_fit();
+        self
     }
 
     fn add_label(&mut self, f: &Feature, renderer: &Renderer, scale: f32) {
@@ -1072,6 +1132,68 @@ mod tests {
 
     fn shinjuku() -> Scene {
         Scene::new(&decode::decode(SHINJUKU), &renderer(), 1990.0)
+    }
+
+    #[test]
+    fn a_light_scene_holds_what_the_mid_band_draws_and_little_else() {
+        use super::super::roads::MID_WAYS;
+
+        for way in WAYS {
+            let l = |major, tunnel| Line {
+                way,
+                major,
+                width: 0.0,
+                deck: 0.0,
+                tunnel,
+            };
+            assert_eq!(
+                mid_way(&l(false, false)),
+                MID_WAYS.contains(&way),
+                "{way:?}"
+            );
+            assert!(!mid_way(&l(true, false)) && !mid_way(&l(false, true)));
+        }
+
+        let key = TileKey {
+            z: 14,
+            x: 14549,
+            y: 6451,
+        };
+        let tile = decode::decode(SHINJUKU);
+        let full = Scene::at(&tile, &renderer(), &key);
+        let light = Scene::light(&tile, &renderer(), &key);
+        let tall: Vec<_> = (0..)
+            .zip(&full.buildings)
+            .filter(|(_, b)| b.top > MID_TOP)
+            .collect();
+        assert!(tall.len() > 10, "{}", tall.len());
+        assert_eq!(
+            light.ids,
+            tall.iter().map(|(i, _)| *i).collect::<Vec<u32>>()
+        );
+        assert_eq!(light.buildings.len(), tall.len());
+        for (b, (_, f)) in light.buildings.iter().zip(&tall) {
+            assert_eq!(format!("{:?}", b.rings), format!("{:?}", f.rings));
+            assert_eq!(format!("{:?}", b.bounds), format!("{:?}", f.bounds));
+            assert_eq!((b.base, b.top), (f.base, f.top));
+        }
+        let mid =
+            |w: &&Shape<Line>| !w.what.major && !w.what.tunnel && MID_WAYS.contains(&w.what.way);
+        let ways: Vec<_> = full.ways.iter().filter(mid).collect();
+        assert!(!ways.is_empty());
+        assert_eq!(light.ways.len(), ways.len());
+        for (w, f) in light.ways.iter().zip(&ways) {
+            assert_eq!(w.what, f.what);
+            assert_eq!(w.rings, f.rings);
+            assert_eq!(format!("{:?}", w.bounds), format!("{:?}", f.bounds));
+        }
+        assert!(full.ids.is_empty());
+        assert!(
+            light.bytes() * 20 < full.bytes(),
+            "{} {}",
+            light.bytes(),
+            full.bytes()
+        );
     }
 
     #[test]
@@ -1254,5 +1376,89 @@ mod tests {
             (scene.buildings[0].base, scene.buildings[0].top),
             (0.0, 5.0)
         );
+    }
+
+    #[test]
+    fn a_light_scene_holds_the_mid_roads_decks_as_high_as_their_known_bridge() {
+        use crate::map::tile::Props;
+        use crate::map::tile::decode::TileLayer;
+
+        // Rainbow Bridge's main span: its lower road at layer 3, a mid
+        // road, under the expressway at layer 4.
+        let key = TileKey {
+            z: 14,
+            x: 14552,
+            y: 6454,
+        };
+        let span = [
+            [139.767127, 35.635215],
+            [139.766306, 35.635475],
+            [139.760667, 35.637263],
+        ];
+        let road = |class: &str, layer: f64| {
+            let mut props = Props::new();
+            for (k, v) in [
+                ("$type", "LineString"),
+                ("class", class),
+                ("brunnel", "bridge"),
+            ] {
+                props.insert(Arc::from(k), PropertyValue::String(v.into()));
+            }
+            props.insert(Arc::from("layer"), PropertyValue::Number(layer));
+            let ring: Vec<_> = span
+                .iter()
+                .map(|&[lon, lat]| {
+                    let t = crate::geo::ll2tile(lon, lat, key.z);
+                    TilePoint {
+                        x: ((t.x - f64::from(key.x)) * 4096.0) as i16,
+                        y: ((t.y - f64::from(key.y)) * 4096.0) as i16,
+                    }
+                })
+                .collect();
+            let xs = ring.iter().map(|p| f64::from(p.x));
+            let ys = ring.iter().map(|p| f64::from(p.y));
+            Feature {
+                layer_name: Arc::from("transportation"),
+                properties: Arc::new(props),
+                min_x: xs.clone().fold(f64::MAX, f64::min),
+                max_x: xs.fold(f64::MIN, f64::max),
+                min_y: ys.clone().fold(f64::MAX, f64::min),
+                max_y: ys.fold(f64::MIN, f64::max),
+                points: Arc::new(vec![ring]),
+            }
+        };
+        let mut tile = DecodedTile::empty();
+        tile.layers.insert(
+            "transportation".to_string(),
+            TileLayer {
+                extent: 4096,
+                tree: rstar::RTree::bulk_load(vec![road("motorway", 4.0), road("secondary", 3.0)]),
+            },
+        );
+        // Each mid road's deck, by its line rather than its place.
+        let decks = |s: &Scene| -> Vec<String> {
+            (s.decks.iter())
+                .filter(|d| mid_way(&s.ways[d.way].what))
+                .map(|d| {
+                    format!(
+                        "{:?} {:?}",
+                        s.ways[d.way].rings,
+                        Deck {
+                            way: 0,
+                            ..d.clone()
+                        }
+                    )
+                })
+                .collect()
+        };
+        let full = Scene::at(&tile, &renderer(), &key);
+        let light = Scene::light(&tile, &renderer(), &key);
+        assert_eq!(full.decks.len(), 2);
+        let lifted = |s: &Scene| {
+            (s.decks.iter()).any(|d| mid_way(&s.ways[d.way].what) && !d.lift.is_empty())
+        };
+        assert!(lifted(&full));
+        assert_eq!(decks(&light), decks(&full));
+        assert_eq!(light.ways.len(), 1);
     }
 }
