@@ -530,6 +530,8 @@ impl RenderPipeline {
         mut wait: impl FnMut(Duration),
     ) -> (Option<MapFrame>, bool) {
         let deadline = Instant::now() + max;
+        // What earlier views asked for is not waited for, unless this one asks again.
+        self.tile_cache.forget_waits();
         // Each draw asks for the tiles it and its inset lack; a tile that comes may
         // show that more are needed.
         self.render(vp, overlays, time);
@@ -1485,7 +1487,7 @@ mod tests {
             for k in &wanted {
                 tx.send((k.clone(), decode::decode(&[]).into())).unwrap();
             }
-            pipeline.poll_tiles();
+            pipeline.tile_cache.poll_all();
             let came = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             assert_eq!(came.missing, 0);
             assert_eq!(look(&came), look(&blank), "{:?}", vp.view3d);
@@ -2368,5 +2370,56 @@ mod tests {
         );
         assert!(timed_out);
         assert!(frame.unwrap().missing > 0, "drawn all the same");
+    }
+
+    #[test]
+    fn a_waiting_draw_does_not_wait_for_an_earlier_views_tiles() {
+        use crate::map::tile::fetch::{FetchError, FetchLane, TileFetcher};
+        /// Serves Shinjuku's tile, and any other empty; a tile west of
+        /// 140°E hangs until the test ends.
+        struct HangsWest(std::sync::Mutex<mpsc::Receiver<()>>);
+        impl TileFetcher for HangsWest {
+            type Tile = Weighed;
+            fn fetch(&self, key: &TileKey) -> Result<Weighed, FetchError> {
+                if key.x < 14400 {
+                    let _ = self.0.lock().unwrap().recv();
+                    return Err(FetchError::Failed("hung".into()));
+                }
+                let bytes: &[u8] = if *key == TileKey::new(14, 14549, 6451) {
+                    include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf")
+                } else {
+                    &[]
+                };
+                Ok(decode::decode(bytes).into())
+            }
+            fn attribution(&self) -> &str {
+                ""
+            }
+        }
+        let (release, hang) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        let lane = FetchLane::new(HangsWest(std::sync::Mutex::new(hang)), 16, tx, None);
+        let undelivered = lane.undelivered();
+        let cache =
+            MapStore::new(Box::new(lane), rx, 4096, usize::MAX, None).with_undelivered(undelivered);
+        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
+        let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
+        let mut osaka = shinjuku(None);
+        osaka.center = LonLat {
+            lon: 135.5,
+            lat: 34.7,
+        };
+        pipeline.render(&osaka, &Default::default(), 0.0);
+
+        let (frame, timed_out) = pipeline.render_waiting(
+            &shinjuku(None),
+            &Default::default(),
+            0.0,
+            Duration::from_secs(5),
+            std::thread::sleep,
+        );
+        drop(release);
+        assert!(!timed_out);
+        assert_eq!(frame.unwrap().missing, 0, "{:?}", pipeline.gaps());
     }
 }

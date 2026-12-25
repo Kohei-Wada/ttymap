@@ -57,3 +57,20 @@ fn a_tile_from_the_disk_cache_passes() {
     assert!(stderr.is_empty(), "{stderr}");
     assert!(String::from_utf8_lossy(&out.stdout).contains('⣿'));
 }
+
+#[test]
+fn a_tile_cache_turned_off_is_not_read() {
+    let home = home("cache-off");
+    common::put_tile(&home, "https://tiles.invalid/b1/{z}/{x}/{y}.pbf");
+    let config = home.join("CONFIG/ttymap");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("init.lua"), "ttymap.opt.cache.tiles = false\n").unwrap();
+
+    let out = snap(&home);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("1 map tiles missing (14/14549/6451)"),
+        "{stderr}"
+    );
+}

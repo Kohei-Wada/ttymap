@@ -38,8 +38,11 @@ Each `it` runs in a ttymap of its own, on an 80×24 screen. The plugin is
 on the path but not yet required: the test requires it and calls its
 `setup` with the options it wants.
 
-Its `lua/` comes right after ttymap's own on the path, before the
-system's Lua and the current directory. The shipped plugins load as in
+Its `lua/`, then its `test/`, come right after ttymap's own on the path,
+before the system's Lua and the current directory, so specs share a
+helper: `require "helper"` loads `test/helper.lua`. Tests run in the
+repository's root, wherever `ttymap test` was started, so a path such as
+`"test/fixtures/a.json"` opens from there. The shipped plugins load as in
 ttymap; your `init.lua` and the plugins `ttymap.pack` fetches do not.
 Its config, data and cache directories are empty ones that go away after
 the test.
@@ -50,6 +53,13 @@ the test.
   as [`ttymap.keymap.set`](configuration.md#keys) names it (`"q"`, `"C-j"`,
   `"Enter"`, `"Esc"`); another string is typed a letter at a time, so
   `t.keys(":", "Toggle quakes", "Enter")` runs a palette command.
+- `t.release(...)` — let go of keys, each followed by one frame, for a key's
+  [`on_release`](plugin-loops.md#holding-a-key). Until a test calls it,
+  ttymap is in a terminal that reports no releases:
+  `ttymap.keymap.releases()` is false and no press is held. The first
+  release makes it true, as in a terminal, so only presses after it are
+  held: `t.keys("l")`, `t.release("l")`, then the presses under test.
+  Releases count at once, as from a terminal that sends real repeats.
 - `t.step(n?, dt?)` — run `n` frames (1), each moving
   [`ttymap.now()`](plugin-loops.md#the-clock) by `dt` seconds (1/60).
   Nothing else moves it. The world's clock, `ttymap.clock()`, starts
@@ -57,6 +67,9 @@ the test.
   wall clock, until the test [sets it](plugin-loops.md#the-worlds-clock).
   Lua's own `os.time()` and `os.date()` still read the wall clock.
 - `t.screen()` — the screen the last frame left, its rows joined by `"\n"`.
+- `t.ground(metres)` — stand the world on ground `metres` above sea
+  wherever the frame has none: `ttymap.world.elevation` and
+  `frame:elevation` answer it from then on.
 - `t.http(url_part, answer)` — answer `ttymap.http` requests whose URL
   contains `url_part`: `answer` is the body, or a number for that HTTP
   status. The first answer saved that matches wins. Answers come at once.
@@ -66,4 +79,5 @@ matches no saved answer; no request reaches the network.
 
 No map engine runs. Each frame is a blank map of the camera's view: the
 screen holds what Lua and the windows draw, not tiles, marks or models.
-`frame:elevation`, `roof` and `wall` know no ground.
+`elevation` knows no ground until `t.ground` sets it; `roof`, `wall`
+and `deck` never know any.

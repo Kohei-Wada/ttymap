@@ -33,9 +33,15 @@ const PLACE_SITES: usize = 32;
 /// is taken to be the same one moved.
 const PLACE_NEAR_M: f64 = 2_000.0;
 
+/// The ground a test under `ttymap test` set with `ttymap.test.ground`,
+/// where the frame has none.
+pub(crate) struct Ground(pub f32);
+
 /// `elevation(lon, lat) -> metres | nil`.
-pub(crate) fn elevation(world: &World, lon: f64, lat: f64) -> mlua::Result<Option<f32>> {
-    Ok(world.elevation(args::point("elevation", lon, lat)?))
+pub(crate) fn elevation(lua: &Lua, world: &World, lon: f64, lat: f64) -> mlua::Result<Option<f32>> {
+    Ok(world
+        .elevation(args::point("elevation", lon, lat)?)
+        .or_else(|| lua.app_data_ref::<Ground>().map(|g| g.0)))
 }
 
 /// `roof(lon, lat) -> metres | false | nil`.
@@ -165,8 +171,8 @@ impl HostWorld {
     }
 
     pub(crate) fn add_methods(methods: &mut Methods<'_, Self>) {
-        methods.add_method("elevation", |_, this, (lon, lat): (f64, f64)| {
-            elevation(&this.world(), lon, lat)
+        methods.add_method("elevation", |lua, this, (lon, lat): (f64, f64)| {
+            elevation(lua, &this.world(), lon, lat)
         });
         methods.add_method("roof", |_, this, (lon, lat): (f64, f64)| {
             roof(&this.world(), lon, lat)
