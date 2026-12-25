@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::blocks::{Blocks, Slab};
+use super::bridges;
 use super::camera::Bounds;
 use super::deck::{Deck, RAMP, lerp, rise};
 use crate::geo;
@@ -636,8 +637,18 @@ impl Scene {
             + self.cells.bytes()
     }
 
+    /// The scene of `tile` at `key`, its known bridges at their height.
+    pub(super) fn at(tile: &DecodedTile, renderer: &Renderer, key: &TileKey) -> Self {
+        Self::build(tile, renderer, meters(key), Some(key))
+    }
+
     /// The scene of `tile`, `m` metres a tile unit.
+    #[cfg(test)]
     pub(super) fn new(tile: &DecodedTile, renderer: &Renderer, m: f32) -> Self {
+        Self::build(tile, renderer, m, None)
+    }
+
+    fn build(tile: &DecodedTile, renderer: &Renderer, m: f32, key: Option<&TileKey>) -> Self {
         let mut s = Scene {
             ground: Vec::new(),
             ways: Vec::new(),
@@ -852,6 +863,7 @@ impl Scene {
                     inset: [0.0; 2],
                     along,
                     within,
+                    lift: Vec::new(),
                 });
             }
         }
@@ -904,6 +916,9 @@ impl Scene {
         }
         for (i, e, h, inset) in stands {
             (s.decks[i].ends[e], s.decks[i].inset[e]) = (h, inset);
+        }
+        if let Some(key) = key {
+            bridges::lift(&mut s.decks, &s.ways, key, m);
         }
         s.ground.sort_by_key(|g| g.what == Ground::Water);
         s.buildings.shrink_to_fit();

@@ -1,0 +1,17 @@
+bridges.tsv, the known bridges the 3D view stands at their real height
+
+This table is a database made from OpenStreetMap by
+scripts/gen-bridges.py. It is made available under the Open Database
+License 1.0 (ODbL), https://opendatacommons.org/licenses/odbl/1-0/,
+and not under ttymap's MIT or Apache-2.0 license, which covers the rest.
+
+Contains information from OpenStreetMap,
+https://www.openstreetmap.org/copyright, which is made available here
+under the Open Database License (ODbL).
+© OpenStreetMap contributors.
+
+The ways' positions and layers are OpenStreetMap's. Their heights are
+worked out from the ground of the Terrarium terrain tiles (Mapzen, AWS
+Open Data; their sources are listed in docs/3d-view.md, "Terrain data
+and attribution") and from each bridge's clearance below its main span,
+whose sources are named on its line of the table.

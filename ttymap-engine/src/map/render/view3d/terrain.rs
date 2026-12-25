@@ -624,6 +624,20 @@ pub(super) fn z_at(
     }
 }
 
+/// Height above the pivot of the sea at `p`, as [`z_at`] counts the
+/// ground there.
+pub(super) fn sea_z(
+    cam: &Camera,
+    lift: Option<TileGround<'_>>,
+    p: [f32; 2],
+    turned: [f32; 2],
+) -> f32 {
+    match lift {
+        Some(g) => g.grid.map_or(0.0, |_| -g.pivot) - g.drop(p),
+        None => -cam.bend().drop(turned[0], turned[1]),
+    }
+}
+
 /// The segment from `a` to `b` (tile units) on flat ground, in pieces
 /// that follow the earth's curve.
 pub(super) fn bent(

@@ -165,7 +165,11 @@ impl Blocks {
         for d in &self.slabs {
             let k = &d.deck;
             let f = d.line.iter().flatten().chain(&k.along);
-            let f = f.chain(&k.ends).chain(&k.within).chain([&d.width, &d.high]);
+            let f = f
+                .chain(&k.ends)
+                .chain(&k.within)
+                .chain(k.lift.iter().flatten());
+            let f = f.chain([&d.width, &d.high]);
             f.for_each(|v| v.to_bits().hash(&mut h));
         }
         h.finish()
@@ -489,7 +493,8 @@ impl Blocks {
             if !keep([lo[0], lo[1], hi[0], hi[1]]) {
                 continue;
             }
-            let z = corners.map(|(p, c)| deck_z(d, *high, m, c, ground(p), chord, knee));
+            let z = corners
+                .map(|(p, c)| deck_z(d, *high, m, c, ground(p), chord, knee).max(d.lifted(c)));
             each(&Piece { p, z });
         }
     }
@@ -875,6 +880,7 @@ mod tests {
                 inset: [0.0; 2],
                 along: vec![0.0, len],
                 within: [0.0, len],
+                lift: Vec::new(),
             },
         }
     }

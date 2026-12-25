@@ -39,3 +39,16 @@ The stars of the 3D view are those brighter than magnitude 5 from
 [CC0](https://www.wikidata.org/wiki/Wikidata:Licensing), kept in
 `ttymap-engine/data/stars.tsv` and made by
 [`scripts/gen-stars.py`](https://github.com/Kohei-Wada/ttymap/blob/main/scripts/gen-stars.py).
+
+The 3D view stands some 25 large bridges at their real height from
+`ttymap-engine/data/bridges.tsv`, made by
+[`scripts/gen-bridges.py`](https://github.com/Kohei-Wada/ttymap/blob/main/scripts/gen-bridges.py)
+from OpenStreetMap ways, the terrain tiles and each bridge's clearance.
+Being OSM data, the table is under the ODbL, not ttymap's license; see
+[its notice](https://github.com/Kohei-Wada/ttymap/blob/main/ttymap-engine/data/bridges-LICENSE.txt).
+
+To add a bridge, add a line to `BRIDGES` in the script. Give its
+clearance over the sea from two sources that agree within 2 m, and name
+them; give its main span's length and the middle of that span. Run the
+script as its first lines say, then look at the bridge from the side
+with `ttymap snap --3d`.

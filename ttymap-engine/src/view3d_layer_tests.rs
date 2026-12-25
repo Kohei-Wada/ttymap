@@ -12,7 +12,7 @@ const LAYERS: [&[&str]; 6] = [
     &["camera"],
     // the world's data
     &[
-        "scene", "deck", "cover", "blocks", "relief", "terrain", "store", "globe",
+        "scene", "bridges", "deck", "cover", "blocks", "relief", "terrain", "store", "globe",
     ],
     // questions to it, where a point lands, and the output, which do
     // not call each other

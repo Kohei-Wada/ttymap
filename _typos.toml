@@ -12,6 +12,8 @@ unparseable = "unparseable"
 Calle = "Calle"
 # German "under", in Berlin's Unter den Linden.
 Unter = "Unter"
+# French "bridge", in the Pont de Normandie of the known bridges.
+Pont = "Pont"
 # "N d ago" in a comment, a Tokyo code in a test.
 Nd = "Nd"
 tyo = "tyo"
