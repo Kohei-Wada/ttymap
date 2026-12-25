@@ -32,7 +32,7 @@ ttymap's own repository holds several plugins. To load only some, declare it:
 
 ```lua
 require("ttymap.pack").setup({
-    { "Kohei-Wada/ttymap", plugins = { "aircraft", "quake" } },
+    { "Kohei-Wada/ttymap", plugins = { "tps" } },
 })
 ```
 
@@ -45,7 +45,7 @@ Here `opts` is keyed by plugin name. Without `plugins`, all of them still load:
 
 ```lua
 require("ttymap.pack").setup({
-    { "Kohei-Wada/ttymap", opts = { tps = { default = "drone" }, aircraft = { max_count = 50 } } },
+    { "Kohei-Wada/ttymap", opts = { tps = { default = "drone" } } },
 })
 ```
 

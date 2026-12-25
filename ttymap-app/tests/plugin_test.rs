@@ -18,7 +18,10 @@ fn test(home: &Path, args: &[&str]) -> Output {
 
 #[test]
 fn the_bundled_plugins_pass_their_tests() {
-    let out = test(&common::home("bundled"), &["plugins", "--main", "quake"]);
+    let out = test(
+        &common::home("bundled"),
+        &["plugins", "--main", "satellite"],
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(stdout.ends_with(" passed, 0 failed\n"), "{stdout}");

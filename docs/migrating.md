@@ -122,8 +122,8 @@ modules are gone; each old name is an error that shows the new line.
 
 | Before | After |
 |---|---|
-| `require("ttymap.aircraft").client_id = "id"` | `{ "Kohei-Wada/ttymap", opts = { aircraft = { client_id = "id", client_secret = "secret" } } }` |
-| `require("ttymap.aircraft").interval_sec = 8` | `opts = { aircraft = { interval_secs = 8 } }` |
+| `require("ttymap.aircraft").client_id = "id"` | `{ "ttymap/ttymap-aircraft", opts = { client_id = "id", client_secret = "secret" } }` |
+| `require("ttymap.aircraft").interval_sec = 8` | `opts = { interval_secs = 8 }` |
 | `config = function() require("tps.config").default = "fighter" end` | `opts = { tps = { default = "fighter" } }` |
 | `table.insert(require("tps.config").aircraft, "glider")` | `opts = { tps = { aircraft = { "plugin.tps.aircraft.airliner", "plugin.tps.aircraft.fighter", "plugin.tps.aircraft.drone", "glider" } } }` |
 | `require "ttymap.cities"` | gone: geo_quiz keeps its own list, `plugin.geo_quiz.cities` |
@@ -147,19 +147,6 @@ These used to log and carry on; now they stop where they are written:
 A `ttymap.opt.windows` entry that names no place is shown at start, and
 a plugin from a git repository that fails to load says why.
 
-## Per-frame drawing is called `frame`
-
-Nothing to change: the name of the argument is yours. The docs and the
-bundled plugins now call it `frame`, so it is not mistaken for
-`ttymap.map`.
-
-```lua
-ttymap.on_tick(function(frame, dt)
-    local drawn = frame:camera()       -- the camera this frame was drawn from
-    local latest = ttymap.map.camera() -- the camera as it is now
-end)
-```
-
 ## A plugin in its own repository
 
 A repository holds one plugin, found by its name
@@ -172,4 +159,5 @@ its options unkeyed.
 |---|---|
 | `{ "o/r", plugins = { "name" } }` | `"o/r"`, or `{ "o/r", main = "name" }` where it is not found |
 | `{ "Kohei-Wada/ttymap", opts = { x = { ... } } }` | `{ "ttymap/ttymap-x", opts = { ... } }` |
+| `{ "Kohei-Wada/ttymap", opts = { aircraft = { ... } } }` | `{ "ttymap/ttymap-aircraft", opts = { ... } }` |
 | `{ "Kohei-Wada/ttymap", plugins = { ... } }` without `x` | `{ "ttymap/ttymap-x", enabled = false }` |

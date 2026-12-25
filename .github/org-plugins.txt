@@ -10,7 +10,9 @@
 # plugin that does not work with this build at any pushed commit is
 # commented out with the reason.
 ttymap/ttymap-hello 80e07a4a1a5bc6201808ffabc60a37202146406b
+ttymap/ttymap-aircraft ed10a0dc34672e6e2afe79cffd162ae966672c09
 ttymap/ttymap-geo-quiz fcaf7212bb1ee13d2ac06c98df9ad38d183f8594
 ttymap/ttymap-geohash ff0a7616dae23aa9374e4a0f5755deb87a9887ce
+ttymap/ttymap-quake eb7fecf9b6890da4eba0d643152f6f2f2495a6df
 ttymap/ttymap-terminator eb8c31bb63eb27901285778c6e6781bbc4644953
 ttymap/ttymap-wiki 6474a57dd0abb7b3059eb68ebb4b8ac598853bc2
