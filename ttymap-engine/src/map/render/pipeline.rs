@@ -1487,7 +1487,7 @@ mod tests {
             for k in &wanted {
                 tx.send((k.clone(), decode::decode(&[]).into())).unwrap();
             }
-            pipeline.poll_tiles();
+            pipeline.tile_cache.poll_all();
             let came = pipeline.render(&vp, &Default::default(), 0.0).unwrap();
             assert_eq!(came.missing, 0);
             assert_eq!(look(&came), look(&blank), "{:?}", vp.view3d);
