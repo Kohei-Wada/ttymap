@@ -242,6 +242,7 @@ fn engine_worker_refuses_another_protocol_version() {
 /// An engine started on another machine keeps its tiles in that
 /// machine's cache, not under a path the parent sent.
 #[test]
+#[cfg(unix)] // Windows finds its folders by API, not by `HOME` or XDG variables.
 fn engine_worker_asked_for_its_own_folders_caches_tiles_in_its_own() {
     let home = common::home("own_folders");
     let mut child = common::ttymap(&home)
