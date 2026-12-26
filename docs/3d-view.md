@@ -50,7 +50,8 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
   lamplit inside.
 - **Rivers** mapped only as a line, as water of a guessed width.
 - **Parks and woods** in a green dot pattern half as dense as the sea's,
-  under roads and paths. On a shaded slope the slope's dots show instead.
+  under roads and paths; on a shaded slope, the slope's dots. Trees stand
+  in nearby woods on terrain.
 - **Terrain**: the ground at its elevation, slopes shaded by dots,
   mountains out to the horizon, and the main roads running into the
   haze. In cities the dots thin out unless the mountains are big ([Terrain](configuration.md#terrain)).
