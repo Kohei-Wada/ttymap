@@ -29,7 +29,31 @@ use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
+
+/// Where an engine keeps tiles on disk and finds the saved areas.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Folders {
+    /// The parent's: the tile-cache root (e.g. `~/.cache/ttymap/`),
+    /// `None` for no disk cache, and the saved areas
+    /// (`~/.local/share/ttymap/areas/`), read only with a cache.
+    Given {
+        cache: Option<PathBuf>,
+        areas: Option<PathBuf>,
+    },
+    /// Those of the machine the engine runs on, which the parent may
+    /// not share; `cache` false keeps no tiles on disk.
+    Own { cache: bool },
+}
+
+impl Default for Folders {
+    fn default() -> Self {
+        Self::Given {
+            cache: None,
+            areas: None,
+        }
+    }
+}
 
 /// Parent → child commands. The first message after spawn must be
 /// [`EngineCommand::Init`]; everything else is either rejected with an
@@ -43,18 +67,12 @@ pub enum EngineCommand {
     /// variant stay first, so an engine reads it even when the rest of
     /// the message has changed shape.
     ///
-    /// `cache_dir` carries the parent-resolved tile-cache root (e.g.
-    /// `~/.cache/ttymap/`); engine itself never resolves XDG paths
-    /// (#362). `None` disables on-disk tile caching regardless of
-    /// `config.cache.tiles`. The parent forwards
-    /// `config.cache.tiles && AppDirs.cache` so the user-facing knob
-    /// still gates the directory's use. `areas_dir` holds the saved
-    /// areas (`~/.local/share/ttymap/areas/`), read only with a cache.
+    /// `folders` says where the tiles and saved areas are; the engine
+    /// itself never resolves XDG paths (#362).
     Init {
         version: u32,
         config: Config,
-        cache_dir: Option<PathBuf>,
-        areas_dir: Option<PathBuf>,
+        folders: Folders,
         width: usize,
         height: usize,
         theme: ThemeId,
@@ -233,7 +251,8 @@ pub(crate) fn refuse_init(frame: &[u8]) -> Option<String> {
         Some(PROTOCOL_VERSION) | None => None,
         Some(v) => Some(format!(
             "engine protocol mismatch: the app speaks version {v}, this engine \
-             version {PROTOCOL_VERSION}; restart ttymap"
+             (ttymap {}) version {PROTOCOL_VERSION}; run the same ttymap for both",
+            env!("CARGO_PKG_VERSION")
         )),
     }
 }
@@ -264,8 +283,10 @@ mod tests {
         let cmd = EngineCommand::Init {
             version: PROTOCOL_VERSION,
             config: Config::default(),
-            cache_dir: Some(PathBuf::from("/tmp/ttymap-test-cache")),
-            areas_dir: None,
+            folders: Folders::Given {
+                cache: Some(PathBuf::from("/tmp/ttymap-test-cache")),
+                areas: None,
+            },
             width: 480,
             height: 320,
             theme: ThemeId::Dark,
@@ -277,7 +298,7 @@ mod tests {
                 height,
                 theme,
                 config,
-                cache_dir,
+                folders,
                 ..
             } => {
                 assert_eq!(version, PROTOCOL_VERSION);
@@ -286,8 +307,11 @@ mod tests {
                 assert_eq!(theme, ThemeId::Dark);
                 assert_eq!(config.cache.disk_mb, Config::default().cache.disk_mb);
                 assert_eq!(
-                    cache_dir.as_deref(),
-                    Some(std::path::Path::new("/tmp/ttymap-test-cache"))
+                    folders,
+                    Folders::Given {
+                        cache: Some(PathBuf::from("/tmp/ttymap-test-cache")),
+                        areas: None,
+                    }
                 );
             }
             _ => panic!("expected Init"),
@@ -298,8 +322,7 @@ mod tests {
         postcard::to_stdvec(&EngineCommand::Init {
             version,
             config: Config::default(),
-            cache_dir: None,
-            areas_dir: None,
+            folders: Folders::default(),
             width: 2,
             height: 4,
             theme: ThemeId::Dark,
@@ -322,6 +345,10 @@ mod tests {
         assert!(msg.contains("protocol mismatch"), "{msg}");
         assert!(
             msg.contains(&format!("version {}", PROTOCOL_VERSION + 1)),
+            "{msg}"
+        );
+        assert!(
+            msg.contains(&format!("ttymap {}", env!("CARGO_PKG_VERSION"))),
             "{msg}"
         );
     }
