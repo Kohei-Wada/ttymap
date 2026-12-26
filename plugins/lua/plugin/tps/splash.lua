@@ -13,7 +13,7 @@ local MIN_SPEED = 20
 local FULL = 300
 local LIFT = 0.5
 -- From white where the spray is thickest over into the water's color.
-local AGES = { "#ffffff", "#dce9f7", "#a9c4ef", "river" }
+local AGES = { "#e6f2ff", "#c0d9f6", "#8fb6eb", "river" }
 local M_PER_DEG = 6378137 * math.pi / 180
 -- Seconds the foam lies on the water.
 local FOAM_LIFE = 4

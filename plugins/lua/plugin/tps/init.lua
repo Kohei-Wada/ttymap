@@ -22,7 +22,6 @@ local plane = require("plugin.tps.plane")
 local dials = require("plugin.tps.dials")
 local flame = require("plugin.tps.flame")
 local splash = require("plugin.tps.splash")
-local shadow = require("plugin.tps.shadow")
 
 -- Degrees the camera looks down at the aircraft.
 local LOOK_DOWN = 15
@@ -307,7 +306,6 @@ local function stop(reason, yielded)
     if s.model then s.model:remove() end
     flame.clear(s.flame)
     splash.clear(s.splash)
-    shadow.clear(s.shadow)
     if s.follower:active() then s.follower:stop() end
     if not yielded then ttymap.map.set_camera(RELEASE) end
     say(s.kind.aircraft, reason or "off")
@@ -341,6 +339,7 @@ local function place(s, frame, p)
             segments = s.kind.aircraft[want],
             color = s.kind.color,
             sea = true,
+            shadow = true,
             faces = want == "shape" and s.kind.aircraft.faces or nil,
             face_colors = want == "shape" and s.kind.aircraft.faces and s.kind.face_colors or nil,
             lon = p.lon,
@@ -428,8 +427,12 @@ end
 -- before, a deck only where its slab is not over that; the ceiling the
 -- underside of a deck over the aircraft, nearest the one before while it
 -- goes on. There, below the ceiling, whatever the eye at `alt` is over
--- is floor too.
+-- is floor too. In a tunnel from the floor before, its floor is the
+-- floor and its roof the ceiling.
 local STEP, STEPS = 2, 16
+-- Metres from a tunnel's floor to its roof, as `ttymap.world` has it, and
+-- how far over the floor before a tunnel's is looked for.
+local TUNNEL_ROOF, TUNNEL_REACH = 5, 1.2
 local function stand(at, heading, back, alt)
     local fallback = ttymap.world.elevation(at.lon, at.lat) or 0
     local floor, ceiling = at.alt, nil
@@ -437,8 +440,12 @@ local function stand(at, heading, back, alt)
     local all
     for i = 0, n do
         local lon, lat = move(at.lon, at.lat, heading, n > 0 and -back * i / n or 0)
+        local bore = ttymap.world.tunnel(lon, lat, floor + TUNNEL_REACH)
         local ground, roof, tops =
             ttymap.world.elevation(lon, lat) or fallback, ttymap.world.roof(lon, lat), decks(lon, lat)
+        if bore then
+            ground, roof, tops = bore, nil, {}
+        end
         local best = ground
         if roof and math.abs(roof - floor) < math.abs(best - floor) then best = roof end
         for _, t in ipairs(tops) do
@@ -454,6 +461,7 @@ local function stand(at, heading, back, alt)
                 end
             end
         end
+        if bore then over = bore + TUNNEL_ROOF end
         floor, ceiling = best, over
         all = { ground, roof or ground, table.unpack(tops) }
     end
@@ -693,7 +701,6 @@ local function tick(frame, dt)
         flame.clear(s.flame)
     end
     splash.step(s.splash, p, s.flight.speed, s.kind.span, dt)
-    shadow.step(s.shadow, frame, a, s.kind.span, p)
     hud(s, frame, dt)
     if new then tell(watchers.change, s.flight) end
     tell(watchers.step, s.flight, frame)
@@ -826,7 +833,6 @@ local function start(e)
         dials = dials.new(),
         flame = flame.new(),
         splash = splash.new(),
-        shadow = shadow.new(),
     }
     s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,

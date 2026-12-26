@@ -79,6 +79,7 @@ plane:remove()
 | `faces` | optional; flat polygons in the same frame, `{ x1, y1, z1, x2, y2, z2, x3, y3, z3, ... }`, three corners or more in order |
 | `face_colors` | optional; a color for each of `faces` in their order, as `color` takes it; a face without one takes `color` |
 | `unlit` | optional; `true` fills the faces in their colors as they are, not darker the more they turn from the light: for what looks the same from every side, such as spray or foam; default `false` |
+| `shadow` | optional; `true` darkens what lies straight below it, the ground, a roof, a deck or the water, in the outline of its faces (or of its lines if it has none) as it is turned; default `false` |
 | `scale` | metres per model unit, default 1 |
 | `color` | the lines' color, and the faces' without `face_colors`: a color as `frame:point` takes it, default `"accent"`; names follow the theme |
 | `lon`, `lat` | required on `add_model`; where the origin stands |
@@ -86,13 +87,18 @@ plane:remove()
 | `heading`, `pitch`, `roll` | degrees: clockwise from north, nose up, right wing down; default 0 |
 
 `set` takes the pose fields (`lon`, `lat`, `alt`, `sea`, `heading`,
-`pitch`, `roll`); omitted ones keep their value. Segments, faces, scale
+`pitch`, `roll`); omitted ones keep their value. Segments, faces, scale, the shadow
 and colors are fixed: remove the model and add another to change them. An
 unknown field or a non-number is an error.
 
 Models draw only in 3D, hidden behind nearer terrain and buildings and
 under plugin lines and marks. One a few dots across draws as one dot
 where it stands.
+
+A shadow is no color of its own: the cells under it keep theirs,
+darker, so it follows the style. It fades as the model rises and is
+gone a hundred times the model's size up; it is hidden where the
+ground under it is, and not drawn from far out or in a road tunnel.
 
 Faces hide what is behind them, every model's lines included. Each is
 filled in its color, darker as it turns from a light high in

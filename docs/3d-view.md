@@ -46,7 +46,8 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
   dotted between two kerb lines; farther off, where a band would be
   under four dots wide, as one line. Bridges stand 6 m a `layer` up,
   straight over valleys, ramping to the roads they meet; some 25 large
-  ones stand at their real height. Tunnels are dashes from a dark mouth.
+  ones stand at their real height. Tunnels are dashes from a dark mouth,
+  lamplit inside.
 - **Rivers** mapped only as a line, as water of a guessed width.
 - **Parks and woods** in a green dot pattern half as dense as the sea's,
   under roads and paths. On a shaded slope the slope's dots show instead.

@@ -8,7 +8,7 @@ use super::deck::{Deck, Step, deck_z, lerp, mitres, walk};
 use super::fog::Fog;
 use super::globe::SEA_DENS;
 use super::look::Colors;
-use super::record::{self, Edge, Out, Segment};
+use super::record::{self, Edge, MOUTH, Out, Segment};
 use super::scene::{Scene, Shape, WAYS, Way};
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
@@ -174,7 +174,7 @@ struct NearWay<'a> {
 const BAND_LIFT: f32 = 3.0;
 
 /// Density, in eighths, of a band's fill.
-const BAND_DENS: u8 = 2;
+pub(super) const BAND_DENS: u8 = 2;
 
 /// A band's quad (tile units): left start, left end, right end, right
 /// start.
@@ -303,7 +303,7 @@ fn past(
 
 /// Inverse depth as `a*x + b*y + c` through the first three points of
 /// `pts` that span a triangle.
-fn plane_of(pts: &[(f32, f32, f32)]) -> Option<[f32; 3]> {
+pub(super) fn plane_of(pts: &[(f32, f32, f32)]) -> Option<[f32; 3]> {
     let p0 = pts[0];
     for j in 1..pts.len() {
         for k in j + 1..pts.len() {
@@ -755,7 +755,7 @@ impl<O: Out> Painter<O> {
                         side(1.0, PORTAL_H),
                         side(-1.0, PORTAL_H),
                     ];
-                    let id = self.next_id;
+                    let id = self.next_id | MOUTH;
                     self.next_id += 1;
                     self.deck_face(cam, [a0, b0, b1, a1], colors.bg, id);
                     for (p, q) in [(a0, a1), (a1, b1), (b1, b0)] {
@@ -1514,7 +1514,7 @@ mod tests {
                     }
                 })
                 .collect();
-            scene.blocks = Arc::new(Blocks::new(&[], slabs, 4096));
+            scene.blocks = Arc::new(Blocks::new(&[], slabs, Vec::new(), 4096));
         }
         let scene = Arc::new(scene);
         let grid = Arc::new(Grid::from_fn(|[u, v]| {
@@ -1641,7 +1641,7 @@ mod tests {
             high: w.what.deck,
             deck: d.clone(),
         };
-        scene.blocks = Arc::new(Blocks::new(&[], vec![slab], 4096));
+        scene.blocks = Arc::new(Blocks::new(&[], vec![slab], Vec::new(), 4096));
         let scene = Arc::new(scene);
         let grid = Arc::new(Grid::from_fn(|[u, v]| {
             20.0 + 15.0 * (u * 9.0).sin() * (v * 7.0 + 1.0).cos()
@@ -1756,6 +1756,42 @@ mod tests {
             [
                 ([u(1000), u(2000)], [-1.0, 0.0]),
                 ([u(3000), u(2000)], [1.0, 0.0])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_road_tunnel_is_a_bore_with_its_mouths_where_ways_on_the_ground_reach_it() {
+        let tunnel = [("brunnel", "tunnel"), ("layer", "-1")];
+        let scene = lines(&[
+            (&[], &[(0, 2000), (1000, 2000)]),
+            (&tunnel, &[(1000, 2000), (3000, 2000)]),
+            (&[], &[(3000, 2000), (4000, 2000)]),
+            // Cut at the tile's buffer, it comes out on this side only.
+            (&tunnel, &[(-64, 3000), (2000, 3000)]),
+            (&[], &[(2000, 3000), (2500, 3000)]),
+            (
+                &[("class", "rail"), ("brunnel", "tunnel")],
+                &[(0, 1000), (4000, 1000)],
+            ),
+            // A road along over a tunnel cuts its dashes, not its bore.
+            (&tunnel, &[(500, 3500), (3500, 3500)]),
+            (&[], &[(500, 3510), (3500, 3510)]),
+        ]);
+        let u = |v: i16| f32::from(v) / 4096.0;
+        let mut bores: Vec<_> = scene
+            .blocks
+            .bores()
+            .iter()
+            .map(|b| (b.line.clone(), b.mouth))
+            .collect();
+        bores.sort_by(|a, b| a.0[0][1].total_cmp(&b.0[0][1]));
+        assert_eq!(
+            bores,
+            [
+                (vec![[u(1000), u(2000)], [u(3000), u(2000)]], [true, true]),
+                (vec![[u(-64), u(3000)], [u(2000), u(3000)]], [false, true]),
+                (vec![[u(500), u(3500)], [u(3500), u(3500)]], [false, false]),
             ]
         );
     }

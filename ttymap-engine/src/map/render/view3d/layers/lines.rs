@@ -2,7 +2,7 @@
 //! ground, as buildings' edges and as plugin lines.
 
 use super::super::record::Edge;
-use super::{Layers, SLACK};
+use super::{Bore, Layers, SLACK};
 use crate::theme::Color;
 
 impl Layers {
@@ -146,8 +146,16 @@ impl Layers {
         b: (f32, f32),
         color: Color,
     ) {
+        if self.bore == Bore::Outside && self.opened.is_none() {
+            return;
+        }
         let mut over = std::mem::take(&mut self.over);
-        self.walk(a, b, |i, _| over[i - self.base] = color);
+        self.walk(a, b, |i, _| {
+            let k = i - self.base;
+            if self.bore_shows(k) {
+                over[k] = color;
+            }
+        });
         self.over = over;
     }
 }

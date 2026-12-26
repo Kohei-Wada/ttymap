@@ -14,7 +14,7 @@ describe("over water", function()
         assert(fast < span * 0.2, "low and flat, about the fuselage's height: " .. fast)
         assert(most_fast >= 60 and most_fast <= 300, "a mass of faces, few enough to draw fast: " .. most_fast)
         assert(behind > 150, "the band on the water reaches far back: " .. behind)
-        assert(colors["#ffffff"] and colors.river, "white where it starts, the water's color far back")
+        assert(colors["#e6f2ff"] and colors.river, "near white where it starts, the water's color far back")
         assert(
             ahead_fast < span * 0.1 and over_fast <= 0,
             "none ahead or over it fast: " .. ahead_fast .. " " .. over_fast
