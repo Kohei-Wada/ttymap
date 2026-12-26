@@ -2,7 +2,7 @@
 //! to the earth, so each stands in the same place from any tile.
 
 use super::cover::{Cover, WOOD};
-use super::scene::{Ground, Scene};
+use super::scene::{Ground, Line, Portal, Scene, Shape};
 use crate::geo;
 use crate::map::tile::TileKey;
 
@@ -17,6 +17,8 @@ pub(super) const WIDE: f32 = 0.25;
 /// Metres a tree's middle keeps from the edge of a way and of a building:
 /// the widest cone's radius and a metre.
 const CLEAR_M: f32 = TALL.1 * WIDE + 1.0;
+/// Metres more a tree keeps from a tunnel's mouth, on the slope it cuts.
+const MOUTH_M: f32 = 10.0;
 
 /// Which cells of one tile's part of the lattice hold a tree.
 #[derive(Default)]
@@ -44,15 +46,10 @@ impl Stands {
         }
         let lat = geo::tile2ll(0.0, f64::from(key.y) + 0.5, key.z).lat;
         let metre = (1.0 / geo::tile_meters(lat, key.z)) as f32;
-        let mut clear = Clear::default();
-        for w in &scene.ways {
-            let keep = (w.what.width / 2.0 + CLEAR_M) * metre;
-            for line in &w.rings {
-                clear
-                    .lines
-                    .extend(line.windows(2).map(|p| (p[0], p[1], keep)));
-            }
-        }
+        let mut clear = Clear {
+            lines: clear_of(&scene.ways, &scene.portals, metre),
+            water: Vec::new(),
+        };
         for b in &scene.buildings {
             let p = [b.bounds.x, b.bounds.y];
             clear.lines.push((p, p, b.bounds.r + CLEAR_M * metre));
@@ -152,6 +149,27 @@ impl Stands {
     }
 }
 
+/// What keeps trees off `ways` (`metre` tile units a metre), each segment
+/// with how far: a way on the ground along it, a tunnel only around its
+/// mouths, as the wood over its bore stands.
+fn clear_of(
+    ways: &[Shape<Line>],
+    portals: &[Portal],
+    metre: f32,
+) -> Vec<([f32; 2], [f32; 2], f32)> {
+    let mut lines = Vec::new();
+    for w in ways.iter().filter(|w| !w.what.tunnel) {
+        let keep = (w.what.width / 2.0 + CLEAR_M) * metre;
+        for line in &w.rings {
+            lines.extend(line.windows(2).map(|p| (p[0], p[1], keep)));
+        }
+    }
+    for m in portals {
+        lines.push((m.p, m.p, (m.width / 2.0 + CLEAR_M + MOUTH_M) * metre));
+    }
+    lines
+}
+
 fn hash(x: u64, y: u64) -> u64 {
     let mut h = x.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ y.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
     h ^= h >> 31;
@@ -245,6 +263,50 @@ mod tests {
                 .any(|q| (p[0] - q[0]).abs() + (p[1] - q[1]).abs() < 1e-9)
         };
         assert!(a.iter().all(near));
+    }
+
+    #[test]
+    fn a_tunnel_keeps_trees_out_of_its_mouths_only() {
+        use super::super::camera::Bounds;
+        use super::super::scene::{Line, Portal, Shape, Way};
+
+        let key = TileKey::new(14, 8538, 5594);
+        let what = Line {
+            way: Way::Main,
+            major: false,
+            width: 8.0,
+            deck: 0.0,
+            tunnel: true,
+        };
+        let line = vec![[0.2, 0.5], [0.8, 0.5]];
+        let bounds = Bounds {
+            x: 0.5,
+            y: 0.5,
+            r: 0.3,
+        };
+        let ways = [Shape {
+            what,
+            bounds,
+            rings: vec![line],
+        }];
+        let portals = [[0.2, 0.5], [0.8, 0.5]].map(|p| Portal {
+            p,
+            out: [0.0, 0.0],
+            way: Way::Main,
+            width: 8.0,
+        });
+        let metre = 1.0 / 2400.0;
+        let clear = Clear {
+            lines: clear_of(&ways, &portals, metre),
+            water: Vec::new(),
+        };
+        let all = trees(&Stands::of(&key, |_| true, &clear));
+        let off = |p: &[f32; 2], q: [f32; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) / metre;
+        assert!(
+            all.iter()
+                .all(|p| off(p, [0.2, 0.5]) > 10.0 && off(p, [0.8, 0.5]) > 10.0)
+        );
+        assert!(all.iter().any(|p| off(p, [0.5, 0.5]) < 5.0));
     }
 
     #[test]
