@@ -66,7 +66,7 @@ say where the map will start.
 
 ## Options reference
 
-The complete option tree lives in `runtime/init.lua` —
+The option tree lives in `runtime/init.lua` —
 that file *is* the bundled defaults, and your
 `~/.config/ttymap/init.lua` runs near its end in the same Lua state
 (last-wins on `ttymap.opt.*`). Its comments describe each option.
@@ -80,7 +80,7 @@ Top-level namespaces:
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | memory and disk cache sizes, on-disk persist toggle |
 | `ttymap.opt.tile` | tile source: `"openfreemap"`, the only one (weekly OSM builds); the removed `"mapscii"` falls back to it with a notice |
-| `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`, default 40), UI chrome visibility |
+| `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`), UI chrome visibility, [the engine's command](install.md#the-engine-on-another-machine) |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](plugins-from-git.md#choosing-plugins) |
 | `require("plugin.info").setup(opts)` | the info window: `street = false`, `place = false` drop the center's street and place, read from the tiles ([`frame:street`](plugin-drawing.md#the-street), [`ttymap.world.place`](plugin-world.md#the-places-name)); `number_first = true` writes the house number before the street; `locate = true` asks ipapi.co where you are at start |

@@ -32,7 +32,7 @@ pub mod worker;
 
 pub use config::Config;
 pub use error::EngineError;
-pub use worker::run_as_subprocess;
+pub use worker::{OwnFolders, run_as_subprocess};
 
 #[cfg(test)]
 mod layer_tests;
