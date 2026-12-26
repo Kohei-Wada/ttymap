@@ -207,6 +207,10 @@ function M.plugin()
     end
     -- The chase camera's distance to the aircraft, to the metre.
     function distance() return math.floor(sight() + 0.5) end
+    -- With tps as `--main`, its modules were loaded against the real chrome.
+    for name in pairs(package.loaded) do
+        if name:find("^plugin%.tps") then package.loaded[name] = nil end
+    end
     tps = require "plugin.tps"
 end
 
