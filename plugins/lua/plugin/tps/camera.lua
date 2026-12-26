@@ -11,6 +11,8 @@ local LOOK_DOWN = 15
 local SWING = 0.5
 -- Cells the chase camera keeps between the aircraft and the map's edges.
 local MARGIN = 3
+-- Seconds after the last drag before the look swings back behind the aircraft.
+local LOOK_HOLD = 2
 -- The map's turn and pitch keys swing the look round the aircraft and up
 -- or down: `rate` degrees a second while held, LOOK_STEP degrees a press,
 -- over the first LOOK_TAP seconds of a hold or eased over LOOK_EASE where
@@ -44,7 +46,7 @@ local move = plane.move
 -- nearest `want` that keeps the turned aircraft `MARGIN` cells inside
 -- the map's top and bottom; where it cannot, nearest `want` that cuts
 -- off both its ends.
-local function fit(frame, s, p, back, rise, heading, want)
+local function fit(frame, e, p, back, rise, heading, want)
     local eye = frame:eye()
     if not eye then return want end
     local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
@@ -54,7 +56,7 @@ local function fit(frame, s, p, back, rise, heading, want)
     local d = math.rad(p.heading - heading)
     local sd, cd = math.sin(d), math.cos(d)
     local lo, hi = -math.huge, math.huge
-    for _, c in ipairs(s.kind.corners) do
+    for _, c in ipairs(e.corners) do
         local x = c[1] * cr + c[3] * sr
         local z = -c[1] * sr + c[3] * cr
         local y = c[2] * cp - z * sp
@@ -159,36 +161,36 @@ end
 -- aircraft, looks down past the horizon high up, and the look keys turn
 -- and tilt it, in the cockpit with the nose. A `level` aircraft's cockpit
 -- looks level with its nose, the horizon in the middle of the view.
-local function aim(s, p, dt)
-    local a = s.kind.aircraft
-    local at, dist = { lon = p.lon, lat = p.lat, alt = p.alt }, a.chase[s.chase]
-    if s.cockpit then
+local function aim(c, e, craft, cockpit, rung, p, dt)
+    local a = e.aircraft
+    local at, dist = { lon = p.lon, lat = p.lat, alt = p.alt }, a.chase[rung]
+    if cockpit then
         at.lon, at.lat = move(p.lon, p.lat, p.heading, a.eye[1])
         at.alt, dist = p.alt + a.eye[2], 0
     end
     if a.look then
-        local heading, pitch = a.look(s.craft)
+        local heading, pitch = a.look(craft)
         return at, dist, heading, 90 - pitch, 0.5
     end
-    if s.cockpit or not s.cam_heading then s.cam_heading = p.heading end
+    if cockpit or not c.cam_heading then c.cam_heading = p.heading end
     local k = 1 - math.exp(-math.min(dt, 0.2) / SWING)
-    local d = (p.heading - s.cam_heading + 180) % 360 - 180
-    s.cam_heading = (s.cam_heading + d * k) % 360
+    local d = (p.heading - c.cam_heading + 180) % 360 - 180
+    c.cam_heading = (c.cam_heading + d * k) % 360
     local base = base_look_down(p.alt - (ttymap.world.elevation(p.lon, p.lat) or 0))
-    local down, row = base - s.tilt, ROW
-    if s.cockpit and a.level then
-        down, row = -s.tilt - p.pitch, 0.5
-    elseif s.cockpit then
+    local down, row = base - c.tilt, ROW
+    if cockpit and a.level then
+        down, row = -c.tilt - p.pitch, 0.5
+    elseif cockpit then
         down = down - p.pitch
         -- No aircraft to leave room for: looking down for the earth, the
         -- cockpit comes to put it in the middle.
         row = ROW + (0.5 - ROW) * (base - LOOK_DOWN) / (FAR_DOWN - LOOK_DOWN)
     else
         -- No lower than LOOK_UP degrees under the aircraft.
-        s.lift_most = math.max(0, down + LOOK_UP)
-        down = down - math.min(s.lift, s.lift_most)
+        c.lift_most = math.max(0, down + LOOK_UP)
+        down = down - math.min(c.lift, c.lift_most)
     end
-    return at, dist, (s.cam_heading + s.turn) % 360, math.min(math.max(80, base), down), row
+    return at, dist, (c.cam_heading + c.turn) % 360, math.min(math.max(80, base), down), row
 end
 
 -- In orbit the chase camera stands lower and looks higher while the
@@ -197,11 +199,11 @@ end
 -- or tilt it down, or it would have to look more than LOOK_UP degrees up
 -- at the aircraft.
 local FOLLOW, AIM_ROW = 1000000, 0.2
-local function lift(s, frame, lon, lat, alt, heading, down, dt)
+local function lift(c, craft, frame, lon, lat, alt, heading, down, dt)
     local want = 0
     local e, n, u
-    if s.craft.moves == plane and s.turn == 0 and s.tilt >= 0 then
-        e, n, u = plane.sight(s.craft, lon, lat, alt)
+    if craft.moves == plane and c.turn == 0 and c.tilt >= 0 then
+        e, n, u = plane.sight(craft, lon, lat, alt)
     end
     ---@cast n number set with e
     ---@cast u number set with e
@@ -211,11 +213,11 @@ local function lift(s, frame, lon, lat, alt, heading, down, dt)
         local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
         local top = down - math.deg(math.atan((0.5 - AIM_ROW) * 4 * frame:area_height(), f))
         local below = -math.deg(math.atan(u, math.sqrt(e * e + n * n)))
-        want = math.max(0, s.lift + top - below)
+        want = math.max(0, c.lift + top - below)
         -- Where no look up brings it in, the line says where it is.
-        if want > s.lift_most then want = 0 end
+        if want > c.lift_most then want = 0 end
     end
-    s.lift = s.lift + (want - s.lift) * (1 - math.exp(-math.min(dt, 0.2) / SWING))
+    c.lift = c.lift + (want - c.lift) * (1 - math.exp(-math.min(dt, 0.2) / SWING))
 end
 
 -- The camera: it turns round what `aim` gives at its distance, comes in
@@ -223,16 +225,16 @@ end
 -- it would stand below them, and looks back at the aircraft from where
 -- it ends up, the aircraft as far down the view as `aim` says, lower or
 -- higher only as far as keeps all of it in view.
-local function chase(s, frame, p, dt)
-    local at, dist, heading, down, row = aim(s, p, dt)
+function M.chase(c, e, craft, cockpit, rung, frame, p, dt)
+    local at, dist, heading, down, row = aim(c, e, craft, cockpit, rung, p, dt)
     local run = dist * math.cos(math.rad(down))
     if run > 0 then
         local up = dist * math.sin(math.rad(down))
         local pull = math.max(MIN_PULL, room(at.lon, at.lat, at.alt, heading + 180, run, up) / run)
         -- In over PULL_IN seconds to keep out of a wall, back out over PULL_OUT.
-        local tau = s.pull and pull < s.pull and PULL_IN or PULL_OUT
-        s.pull = s.pull and s.pull + (1 - math.exp(-math.min(dt, 0.2) / tau)) * (pull - s.pull) or pull
-        dist = dist * s.pull
+        local tau = c.pull and pull < c.pull and PULL_IN or PULL_OUT
+        c.pull = c.pull and c.pull + (1 - math.exp(-math.min(dt, 0.2) / tau)) * (pull - c.pull) or pull
+        dist = dist * c.pull
     end
     local back, rise = dist * math.cos(math.rad(down)), dist * math.sin(math.rad(down))
     -- No higher over what the aircraft is on than its own eye needs.
@@ -252,11 +254,11 @@ local function chase(s, frame, p, dt)
         local f = frame:area_width() / math.tan(math.rad(eye.fov / 2))
         down = down - math.deg(math.atan((row - 0.5) * 4 * frame:area_height(), f))
     end
-    if not s.cockpit then
-        down = fit(frame, s, p, back, eye_alt - p.alt, heading, down)
-        lift(s, frame, lon, lat, eye_alt, heading, down, dt)
+    if not cockpit then
+        down = fit(frame, e, p, back, eye_alt - p.alt, heading, down)
+        lift(c, craft, frame, lon, lat, eye_alt, heading, down, dt)
     end
-    s.follower:set({
+    return {
         lon = lon,
         lat = lat,
         alt = eye_alt,
@@ -265,7 +267,15 @@ local function chase(s, frame, p, dt)
         heading = heading,
         pitch = math.max(0, math.min(150, 90 - down)),
         mode = "3d",
-    })
+    }
+end
+
+function M.new()
+    local c = { turn = 0, tilt = 0, lift = 0, lift_most = 0, dragged = -math.huge, back = false, look = {} }
+    for axis in pairs(LOOK) do
+        c.look[axis] = { sign = 0, age = 0, down = {}, queued = 0 }
+    end
+    return c
 end
 
 -- A look key of `axis` and `sign` (+1 right, up) went down where releases come.
@@ -304,27 +314,57 @@ local function looked(l, rate, dt)
     return by
 end
 
-local function look(s, dt)
+function M.look(c, clock, dt, look_back)
     local looking = false
     for axis, spec in pairs(LOOK) do
-        local l = s.look[axis]
+        local l = c.look[axis]
         local by = looked(l, spec.rate, dt)
         if by ~= 0 or next(l.down) then
             looking = true
             if axis == "turn" then
-                s.turn = (s.turn + by + 180) % 360 - 180
+                c.turn = (c.turn + by + 180) % 360 - 180
             else
-                s.tilt = clamp_tilt(s.tilt + by)
+                c.tilt = clamp_tilt(c.tilt + by)
             end
         end
     end
     if looking then
-        s.dragged, s.back = s.clock, false
+        c.dragged, c.back = clock, false
+    end
+    if c.back or look_back and clock - c.dragged > LOOK_HOLD then
+        local k = math.exp(-math.min(dt, 0.2) / SWING)
+        c.turn, c.tilt = c.turn * k, c.tilt * k
+        if math.abs(c.turn) < 0.01 and math.abs(c.tilt) < 0.01 then
+            c.turn, c.tilt, c.back = 0, 0, false
+        end
     end
 end
 
-M.LOOK, M.LOOK_STEP, M.SWING = LOOK, LOOK_STEP, SWING
-M.clamp_tilt, M.look_down, M.look_up = clamp_tilt, look_down, look_up
-M.chase, M.look = chase, look
+-- A look key of `axis` and `sign` went down.
+function M.press(c, axis, sign)
+    local l = c.look[axis]
+    if ttymap.keymap.releases() then
+        look_down(l, sign)
+    else
+        l.queued = l.queued + sign * LOOK_STEP
+    end
+end
+
+function M.release(c, axis, sign) look_up(c.look[axis], sign) end
+
+-- Swing the look back behind the aircraft now.
+function M.behind(c)
+    for _, l in pairs(c.look) do
+        l.queued = 0
+    end
+    c.back = true
+end
+
+-- A drag of the mouse, at `clock`.
+function M.drag(c, clock, turn, tilt)
+    c.dragged, c.back = clock, false
+    c.turn = (c.turn + turn + 180) % 360 - 180
+    c.tilt = clamp_tilt(c.tilt + tilt)
+end
 
 return M

@@ -31,8 +31,6 @@ local FAR_DOTS = 14
 
 -- Seconds without a wheel notch that end a swipe; a swipe steps the camera once.
 local WHEEL_GAP = 0.25
--- Seconds after the last drag before the look swings back behind the aircraft.
-local LOOK_HOLD = 2
 
 local DEFAULTS = {
     -- The id of the aircraft `f` flies; false: the one flown last.
@@ -243,17 +241,10 @@ local function tick(frame, dt)
         return
     end
     s.clock = s.clock + dt
-    camera.look(s, dt)
-    if s.back or look_back and s.clock - s.dragged > LOOK_HOLD then
-        local k = math.exp(-math.min(dt, 0.2) / camera.SWING)
-        s.turn, s.tilt = s.turn * k, s.tilt * k
-        if math.abs(s.turn) < 0.01 and math.abs(s.tilt) < 0.01 then
-            s.turn, s.tilt, s.back = 0, 0, false
-        end
-    end
+    camera.look(s.camera, s.clock, dt, look_back)
     local p = a.pose(s.craft)
     place(s, frame, p)
-    camera.chase(s, frame, p, dt)
+    s.follower:set(camera.chase(s.camera, s.kind, s.craft, s.cockpit, s.chase, frame, p, dt))
     s.flight = report(s, p, dt)
     -- No flame without the aircraft it comes from.
     if config.afterburner and a.exhaust and not s.cockpit then
@@ -312,26 +303,20 @@ local function controls(s)
     end
     local function look_key(id, label, action, axis, sign)
         if taken[action] then return end
-        local l = s.look[axis]
-        take(id, label, { action }, function()
-            if ttymap.keymap.releases() then
-                camera.look_down(l, sign)
-            else
-                l.queued = l.queued + sign * camera.LOOK_STEP
-            end
-        end, function() camera.look_up(l, sign) end)
+        take(
+            id,
+            label,
+            { action },
+            function() camera.press(s.camera, axis, sign) end,
+            function() camera.release(s.camera, axis, sign) end
+        )
     end
     look_key("tps_look_left", "Flight: look left", "rotate_left", "turn", -1)
     look_key("tps_look_right", "Flight: look right", "rotate_right", "turn", 1)
     look_key("tps_look_up", "Flight: look up", "pitch_up", "tilt", 1)
     look_key("tps_look_down", "Flight: look down", "pitch_down", "tilt", -1)
     if not s.kind.aircraft.look then
-        bind("tps_look_back", { "v" }, "Flight: look behind the aircraft", function()
-            for _, l in pairs(s.look) do
-                l.queued = 0
-            end
-            s.back = true
-        end)
+        bind("tps_look_back", { "v" }, "Flight: look behind the aircraft", function() camera.behind(s.camera) end)
     end
     for _, k in ipairs(s.kind.aircraft.keys) do
         local press = function()
@@ -363,9 +348,7 @@ local function mouse(s, m)
         if s.craft then drag(s.craft, m.turn, m.tilt) end
         return
     end
-    s.dragged, s.back = s.clock, false
-    s.turn = (s.turn + m.turn + 180) % 360 - 180
-    s.tilt = camera.clamp_tilt(s.tilt + m.tilt)
+    camera.drag(s.camera, s.clock, m.turn, m.tilt)
 end
 
 local function chase_start(a) return math.min(a.chase_start or 1, #a.chase) end
@@ -383,14 +366,8 @@ local function start(e)
         lat = cam.lat,
         heading = cam.heading,
         clock = 0,
-        turn = 0,
-        tilt = 0,
-        lift = 0,
-        lift_most = 0,
-        dragged = -math.huge,
         wheeled = -math.huge,
-        back = false,
-        look = {},
+        camera = camera.new(),
         dials = dials.new(),
         flame = flame.new(),
         splash = splash.new(),
@@ -400,9 +377,6 @@ local function start(e)
         on_mouse = function(m) mouse(s, m) end,
         release = RELEASE,
     })
-    for axis in pairs(camera.LOOK) do
-        s.look[axis] = { sign = 0, age = 0, down = {}, queued = 0 }
-    end
     state = s
     last = e.id
     s.tick = ttymap.on_tick(tick)
